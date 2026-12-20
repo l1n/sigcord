@@ -1,0 +1,318 @@
+// The friend map's pure-Dart pieces: draw-list decoding (the format in
+// crates/guild-map/src/draw.rs), the camera, words, and the screen against
+// a fake source (the FFI side is tested in guild-ffi's map.rs).
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+// ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:signal_guilds/friend_map.dart';
+import 'package:signal_guilds/map_draw.dart';
+import 'package:signal_guilds/pure.dart';
+import 'package:signal_guilds/theme.dart';
+
+/// A draw list as guild-map writes one: a water square, a road, a label.
+Uint8List sampleList({int z = 14, int x = 2619, int y = 6331}) {
+  final b = BytesBuilder();
+  void u8(int v) => b.addByte(v);
+  void u16(int v) => b.add((ByteData(2)..setUint16(0, v, Endian.little)).buffer.asUint8List());
+  void i16(int v) => b.add((ByteData(2)..setInt16(0, v, Endian.little)).buffer.asUint8List());
+  void u32(int v) => b.add((ByteData(4)..setUint32(0, v, Endian.little)).buffer.asUint8List());
+  void f32(double v) => b.add((ByteData(4)..setFloat32(0, v, Endian.little)).buffer.asUint8List());
+  b.add(ascii.encode('SGMT'));
+  u8(1);
+  u8(z);
+  u32(x);
+  u32(y);
+  u16(2);
+  // Fill: water.
+  u8(0);
+  u32(0x9DD0EEFF);
+  f32(0);
+  f32(1.4);
+  u32(1);
+  u32(4);
+  for (final (px, py) in [(0, 0), (4096, 0), (4096, 2048), (0, 0)]) {
+    i16(px);
+    i16(py);
+  }
+  // Line: a road running off the tile's edge.
+  u8(1);
+  u32(0xFFFFFFFF);
+  f32(2.8);
+  f32(1.4);
+  u32(1);
+  u32(2);
+  i16(-20);
+  i16(3000);
+  i16(4200);
+  i16(3000);
+  u16(1);
+  i16(2048);
+  i16(1024);
+  u8(12);
+  u32(0x2F6F99FF);
+  u8(40);
+  final text = utf8.encode('Marina · 海');
+  u16(text.length);
+  b.add(text);
+  return b.toBytes();
+}
+
+class FakeSource implements MapSource {
+  FakeSource(this.view, {this.people = const []});
+  Map<String, dynamic> view;
+  List<Map<String, dynamic>> people;
+  final calls = <(String, Map<String, dynamic>)>[];
+  final controller = StreamController<Map<String, dynamic>>.broadcast();
+
+  @override
+  Future<dynamic> call(String method, [Map<String, dynamic> params = const {}]) async {
+    calls.add((method, params));
+    switch (method) {
+      case 'map_view':
+        return {'view': view, 'people': people, 'attribution': '© OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors'};
+      case 'map_enable':
+        view = {...view, 'enabled': params['on']};
+        return null;
+      case 'map_visits':
+        return <dynamic>[];
+      case 'map_footprint':
+        return <dynamic>[];
+      case 'map_look':
+        return {
+          'land': 0xF5F1E8,
+          'night': [
+            [0xF5F1E8, 0x1B1D20],
+            [0x9DD0EE, 0x1B3349],
+            [0xFFFFFF, 0x3B4048],
+          ],
+        };
+      case 'map_source':
+        view = {...view, 'source': params['on']};
+        return null;
+    }
+    return null;
+  }
+
+  @override
+  Future<Uint8List?> tile(int z, int x, int y) async => sampleList(z: z, x: x, y: y);
+  @override
+  Stream<Map<String, dynamic>> get events => controller.stream;
+  @override
+  Future<Uint8List?> avatar(String aci) async => null;
+  @override
+  bool get demo => true;
+}
+
+Map<String, dynamic> enabledView() => {
+      'enabled': true,
+      'source': true,
+      'capture': 'background',
+      'me': {'lat': 37.80195, 'lon': -122.4477, 'acc': 8, 'at': 0, 'battery': 80, 'charging': false, 'speed': null, 'place': 'Studio', 'weather': null},
+      'friends': [
+        {
+          'aci': 'ada',
+          'name': 'Ada',
+          'mode': 'precise',
+          'lat': 37.8021,
+          'lon': -122.4479,
+          'acc': 6,
+          'at': DateTime.now().millisecondsSinceEpoch,
+          'received': DateTime.now().millisecondsSinceEpoch,
+          'battery': 81,
+          'charging': false,
+          'speed': 1.2,
+          'heading': null,
+          'weather': {'t': 13.4, 'c': 3, 'sky': 'Cloudy'},
+          'place': null,
+          'live': false,
+          'trip': null,
+          'bumps': 1,
+          'together': true,
+          'watching': false,
+          'watching_you': false,
+          'distance_m': 24.0,
+          'stale': false,
+          // Core's card lines (friend_map::words::facts), as the FFI sends them.
+          'facts': [
+            {'icon': 'distance', 'text': '20 m away'},
+            {'icon': 'updated', 'text': 'Updated just now'},
+            {'icon': 'battery', 'text': '81%'},
+            {'icon': 'speed', 'text': '4 km/h'},
+            {'icon': 'weather', 'text': '13°C, cloudy'},
+            {'icon': 'together', 'text': 'With you now · together once'},
+          ],
+        }
+      ],
+      'shares': [
+        {'aci': 'ada', 'name': 'Ada', 'mode': 'precise', 'until': null, 'frozen': null, 'place_names': true, 'weather': false, 'on_trip': false}
+      ],
+      'watchers': [],
+      'trip': null,
+      'places': [],
+      'footprint': {'cells': 12, 'km2': 0.42, 'around_explored': 12, 'around_total': 256},
+    };
+
+void main() {
+  test('draw lists decode as guild-map writes them, and refuse junk', () {
+    final bytes = sampleList();
+    final d = DrawList.decode(bytes);
+    expect((d.z, d.x, d.y), (14, 2619, 6331));
+    expect(d.items.length, 2);
+    expect(d.items[0].fill, isTrue);
+    expect(d.items[0].color, const Color(0xFF9DD0EE));
+    expect(d.items[1].paths.single, [-20, 3000, 4200, 3000]);
+    expect(d.items[1].width, closeTo(2.8, 1e-6));
+    expect(d.labels.single.text, 'Marina · 海');
+    expect(d.labels.single.color, const Color(0xFF2F6F99));
+    for (final cut in [0, 3, 10, 20, bytes.length - 1]) {
+      expect(() => DrawList.decode(Uint8List.sublistView(bytes, 0, cut)), throwsFormatException);
+    }
+  });
+
+  test('the camera: screen round trips, zooming about a point, tiles', () {
+    final c = Camera(37.8027, -122.4485, 15);
+    const s = Size(800, 600);
+    expect(c.toScreen(37.8027, -122.4485, s), const Offset(400, 300));
+    final (la, lo) = c.fromScreen(const Offset(123, 456), s);
+    final back = c.toScreen(la, lo, s);
+    expect(back.dx, closeTo(123, 1e-6));
+    expect(back.dy, closeTo(456, 1e-6));
+    final before = c.fromScreen(const Offset(200, 150), s);
+    c.zoomAt(1.5, const Offset(200, 150), s);
+    final p = c.toScreen(before.$1, before.$2, s);
+    expect(p.dx, closeTo(200, 1e-6));
+    expect(p.dy, closeTo(150, 1e-6));
+    final t = Camera(37.8027, -122.4485, 15).tiles(s);
+    expect(t.first.key, '14/2619/6331');
+    expect(t.every((p) => p.size == 512), isTrue);
+    expect(Camera(0, 179.99, 3).tiles(s).any((p) => p.x == 0), isTrue);
+  });
+
+  test('words are core’s', () {
+    final now = DateTime.now();
+    expect(Pure.mapAgo(now.millisecondsSinceEpoch - 5 * 60000, now: now), '5 min ago');
+    expect(Pure.mapDistance(1250), '1.3 km');
+    expect(Pure.mapEta(600), 'about 10 min');
+    expect(Pure.mapShareLabel('approximate', now.millisecondsSinceEpoch + 30 * 60000, now: now), 'Approximate · for 30 more min');
+    expect(Pure.mapShareLabel('off', null), 'Not sharing');
+  });
+
+  testWidgets('off until turned on: the onboarding, then the map', (tester) async {
+    final src = FakeSource({'enabled': false, 'friends': [], 'shares': [], 'places': [], 'footprint': {}});
+    await tester.pumpWidget(MaterialApp(home: FriendMapScreen(source: src)));
+    await tester.pumpAndSettle();
+    expect(find.text('See where your friends are'), findsOneWidget);
+    expect(src.calls.where((c) => c.$1 != 'map_view' && c.$1 != 'map_look'), isEmpty, reason: 'nothing happens before turning it on');
+    await tester.scrollUntilVisible(find.text('Turn on the friend map'), 200);
+    await tester.tap(find.text('Turn on the friend map'));
+    await tester.pumpAndSettle();
+    expect(src.calls.map((c) => c.$1), contains('map_enable'));
+    expect(find.text('See where your friends are'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a friend’s pin, their card, and a buzz', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2200);
+    tester.view.devicePixelRatio = 2.5;
+    addTearDown(tester.view.reset);
+    final src = FakeSource(enabledView(), people: [
+      {'aci': 'ada', 'name': 'Ada'}
+    ]);
+    await tester.pumpWidget(MaterialApp(home: FriendMapScreen(source: src)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.textContaining('OpenStreetMap'), findsOneWidget);
+    expect(find.text('81%'), findsOneWidget);
+    expect(src.calls.any((c) => c.$1 == 'map_view'), isTrue);
+    // The pin: tap it, and Ada goes live while we look.
+    await tester.tap(find.text('81%'));
+    await tester.pump();
+    expect(src.calls.any((c) => c.$1 == 'map_watch' && c.$2['aci'] == 'ada' && c.$2['on'] == true), isTrue);
+    expect(find.text('13°C, cloudy'), findsOneWidget);
+    expect(find.text('With you now · together once'), findsOneWidget);
+    await tester.tap(find.text('Buzz'));
+    await tester.pump();
+    expect(src.calls.any((c) => c.$1 == 'map_buzz' && c.$2['aci'] == 'ada'), isTrue);
+    // Moments show as a banner.
+    // With core's words, as the FFI sends a moment.
+    src.controller.add({'type': 'map', 'event': 'bump', 'name': 'Ada', 'count': 2, 'title': "You're with Ada", 'body': '2 times now'});
+    await tester.pump();
+    expect(find.text("You're with Ada · 2 times now"), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    expect(src.calls.any((c) => c.$1 == 'map_watch' && c.$2['on'] == false), isTrue, reason: 'stops watching on leaving');
+    await tester.pump(const Duration(seconds: 7));
+  });
+
+  testWidgets('our own pin is named, and follows our location', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2200);
+    tester.view.devicePixelRatio = 2.5;
+    addTearDown(tester.view.reset);
+    final handle = tester.ensureSemantics();
+    final src = FakeSource(enabledView());
+    await tester.pumpWidget(MaterialApp(home: FriendMapScreen(source: src)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    final pin = find.bySemanticsLabel('Your location');
+    expect(pin, findsOneWidget);
+    final was = tester.getCenter(pin);
+    // A fix 300 m north (the map doesn't follow; the pin does).
+    src.view = {
+      ...src.view,
+      'me': {...(src.view['me'] as Map<String, dynamic>), 'lat': 37.80465},
+    };
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    final now = tester.getCenter(pin);
+    expect(was.dy - now.dy, greaterThan(40), reason: 'north is up');
+    expect((now.dx - was.dx).abs(), lessThan(1));
+    handle.dispose();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 7));
+  });
+
+  test("dark themes get the map's night colours", () {
+    const day = MapLook.day();
+    const night = MapLook.night({0xF5F1E8: 0x1B1D20});
+    expect(day.of(land), land);
+    expect(night.of(land), const Color(0xFF1B1D20));
+    expect(night.of(const Color(0x80F5F1E8)), const Color(0x801B1D20), reason: 'alpha is kept');
+    // One the table doesn't know is inverted and dimmed, as in Rust.
+    expect(night.of(const Color(0xFFF0F0F0)), const Color(0xFF1B1B1B));
+    expect(night.dark && !day.dark, isTrue);
+  });
+
+  testWidgets('another device is the source: this one offers to take over', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2200);
+    tester.view.devicePixelRatio = 2.5;
+    addTearDown(tester.view.reset);
+    final src = FakeSource({...enabledView(), 'source': false}, people: [
+      {'aci': 'ada', 'name': 'Ada'}
+    ]);
+    for (final p in palettes) {
+      Palette.current = p;
+      await tester.pumpWidget(MaterialApp(theme: buildTheme(p), home: FriendMapScreen(source: src)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('81%'), findsOneWidget, reason: p.id);
+    }
+    Palette.current = defaultPalette;
+    await tester.tap(find.text('Sharing'));
+    await tester.pumpAndSettle();
+    expect(find.text('Shared from another of your devices'), findsOneWidget);
+    expect(find.byType(ListTile), findsNothing, reason: 'who sees it is chosen on the source');
+    // A phone that has allowed the location already: no questions (they're
+    // tested in location_disclosure_test.dart).
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(Whereabouts.ch, (call) async => call.method == 'state' ? {'precise': true, 'coarse': true, 'background': true} : null);
+    addTearDown(() => messenger.setMockMethodCallHandler(Whereabouts.ch, null));
+    await tester.tap(find.text('Share my location from this phone'));
+    await tester.pumpAndSettle();
+    expect(src.calls.any((c) => c.$1 == 'map_source' && c.$2['on'] == true), isTrue);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 7));
+  });
+}

@@ -1,0 +1,22 @@
+{
+ "about": "The @query the composer's cursor is just after, if any: where its @ is and what's typed after it, the query the mention list is asked for. The @ starts a word, what follows has no space and is at most 32 characters, and an @Name already picked isn't one. Offsets in UTF-16 code units, as Dart counts (the desktop asks guild_core::mention::query_at in bytes).",
+ "core": "guild_core::mention::query_at_utf16",
+ "pure": "mention_query_at",
+ "dart": null,
+ "cases": [
+  {"in": {"text": "hi @ad", "cursor": 6, "picked": []}, "out": {"at": 3, "query": "ad"}},
+  {"in": {"text": "@", "cursor": 1, "picked": []}, "out": {"at": 0, "query": ""}},
+  {"in": {"text": "me@example", "cursor": 10, "picked": []}, "out": null},
+  {"in": {"text": "hi @ada lovelace", "cursor": 16, "picked": []}, "out": null},
+  {"in": {"text": "hi @ad there", "cursor": 6, "picked": []}, "out": {"at": 3, "query": "ad"}},
+  {"in": {"text": "@Ada", "cursor": 4, "picked": [{"start": 0, "len": 4}]}, "out": null},
+  {"in": {"text": "@Ada @b", "cursor": 7, "picked": [{"start": 0, "len": 4}]}, "out": {"at": 5, "query": "b"}},
+  {"in": {"text": "@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "cursor": 33, "picked": []}, "out": {"at": 0, "query": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+  {"in": {"text": "@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "cursor": 34, "picked": []}, "out": null},
+  {"in": {"text": "🦉 @lo", "cursor": 6, "picked": []}, "out": {"at": 3, "query": "lo"}},
+  {"in": {"text": "🦉 @", "cursor": 1, "picked": []}, "out": null},
+  {"in": {"text": "@<x", "cursor": 3, "picked": []}, "out": {"at": 0, "query": "<x"}},
+  {"in": {"text": "hi", "cursor": 9, "picked": []}, "out": null},
+  {"in": {"text": "", "cursor": 0, "picked": []}, "out": null}
+ ]
+}

@@ -1,0 +1,12 @@
+{
+ "about": "A 1:1 call's Reactions button, which draws the emoji into the video we send: offered once the call's connected where the app can send video (the desktop with a camera or screen to capture, the phones that draw reactions); its hint says why it rests while our camera and screen are off. null: no button.",
+ "core": "guild_core::calls::words::video_react",
+ "pure": "video_react",
+ "dart": null,
+ "cases": [
+  {"why": "not before it's connected", "in": {"can_video": true, "connected": false, "sending": true}, "out": null},
+  {"why": "not where the app can't send video", "in": {"can_video": false, "connected": true, "sending": true}, "out": null},
+  {"why": "our video's on: ready", "in": {"can_video": true, "connected": true, "sending": true}, "out": {"hint": null}},
+  {"why": "our video's off: resting, saying why", "in": {"can_video": true, "connected": true, "sending": false}, "out": {"hint": "Turn on your camera to send reactions."}}
+ ]
+}

@@ -1,0 +1,995 @@
+//! The narrow interface every Signal backend implements: signal-cli (desktop,
+//! full admin powers), presage (mobile, no group admin yet) and the in-memory
+//! mock used by tests and demo mode.
+
+use crate::ids::*;
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Capabilities {
+    /// Can create groups and change membership, admins and settings.
+    pub group_admin: bool,
+    /// Can upload new sticker packs (server emoji).
+    pub sticker_upload: bool,
+    /// Can set its own group member label.
+    pub member_labels: bool,
+}
+
+/// A group invite link (`https://signal.group/#…`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupLink {
+    pub url: String,
+    /// Joining through it waits for an admin (else whoever has it joins).
+    #[serde(default)]
+    pub approval: bool,
+}
+
+/// What an invite link leads to, as someone outside the group sees it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InvitePreview {
+    pub group: GroupRef,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    pub member_count: u32,
+    /// Joining waits for an admin's approval.
+    pub approval: bool,
+    /// We've asked to join and are waiting.
+    #[serde(default)]
+    pub requested: bool,
+    /// We're in.
+    #[serde(default)]
+    pub joined: bool,
+    /// It's a server's link (its control group's); `title` is the server's
+    /// name. Set by `Client::preview_invite`, not by backends.
+    #[serde(default)]
+    pub server: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupInfo {
+    pub group: GroupRef,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    pub members: BTreeSet<Aci>,
+    #[serde(default)]
+    pub admins: BTreeSet<Aci>,
+    /// Signal's "only admins can send messages".
+    #[serde(default)]
+    pub announcement_only: bool,
+    /// Invited but not yet accepted.
+    #[serde(default)]
+    pub pending: BTreeSet<Aci>,
+    /// Asked to join through the group's invite link, waiting for an admin.
+    /// Adding one approves them; removing one turns them down.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub requesting: BTreeSet<Aci>,
+    /// The group's invite link, while it's on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invite_link: Option<GroupLink>,
+    /// Disappearing messages: seconds each message lives once seen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disappearing_timer: Option<u32>,
+}
+
+/// Details of a message beyond its text and media. Grouped so a new one
+/// doesn't touch every place a message is built.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageMeta {
+    /// Disappearing messages: seconds the message lives once seen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expire_timer: Option<u32>,
+    /// View-once media: opened once, then its attachment is gone (see
+    /// DESIGN.md, View-once media).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub view_once: bool,
+    /// Mentions and formatting (see [`crate::rich`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ranges: Vec<crate::rich::BodyRange>,
+    /// The message is a poll.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll: Option<PollSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub previews: Vec<LinkPreview>,
+    /// The message is a call's line (see [`BackendEvent::Call`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<CallInfo>,
+    /// A shared contact, payment, gift badge, story reply or reaction, or
+    /// a newer Signal's message (see [`crate::special`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub special: Option<crate::special::Special>,
+    /// The id Signal's server gave this message on its way to us (its
+    /// envelope's serverGuid): what Signal's "Report spam" names (see
+    /// DESIGN.md, Reporting). Only on others' messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_guid: Option<String>,
+}
+
+/// A link's preview, made by the sender's app.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkPreview {
+    pub url: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub image: Option<Attachment>,
+}
+
+/// What [`Backend::send_full`] sent, beyond its timestamp.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sent {
+    pub sent_at: u64,
+    /// The attachments as recipients get them.
+    pub attachments: Vec<Attachment>,
+    /// Link previews the backend added.
+    pub previews: Vec<LinkPreview>,
+}
+
+/// What a sticker pack holds.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StickerPackInfo {
+    pub title: String,
+    pub author: String,
+    pub stickers: Vec<PackSticker>,
+    /// The sticker the pack's tab shows, if the pack names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<u32>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackSticker {
+    pub id: u32,
+    /// The emoji it stands for.
+    #[serde(default)]
+    pub emoji: String,
+}
+
+/// A new poll, as Signal sends it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PollSpec {
+    pub question: String,
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub allow_multiple: bool,
+}
+
+impl MessageMeta {
+    /// A timer of 0 means none.
+    pub fn timer(&self) -> Option<u32> {
+        self.expire_timer.filter(|t| *t > 0)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Contact {
+    pub aci: Aci,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<String>,
+}
+
+/// Someone's Signal profile.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Profile {
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Signal's "About".
+    #[serde(default)]
+    pub about: Option<String>,
+    #[serde(default)]
+    pub about_emoji: Option<String>,
+    /// They have a profile photo (`Backend::avatar` gets it).
+    #[serde(default)]
+    pub has_avatar: bool,
+    /// The name's two parts (`name` joins them), where the backend knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub given_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family_name: Option<String>,
+}
+
+/// Our own new Signal profile, checked and with any photo ready (see
+/// [`crate::my_profile::check`]), for [`Backend::set_profile`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProfileUpdate {
+    pub given_name: String,
+    pub family_name: Option<String>,
+    pub about: Option<String>,
+    pub about_emoji: Option<String>,
+    pub avatar: AvatarUpdate,
+}
+
+impl ProfileUpdate {
+    /// The name as Signal shows it: first, then last.
+    pub fn joined_name(&self) -> String {
+        match &self.family_name {
+            Some(f) => format!("{} {f}", self.given_name),
+            None => self.given_name.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum AvatarUpdate {
+    #[default]
+    Keep,
+    Remove,
+    /// A square JPEG of at most 640 px, without metadata (from
+    /// [`crate::my_profile::prepare_photo`]).
+    Set(Vec<u8>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sticker {
+    pub pack: PackRef,
+    pub sticker_id: u32,
+    #[serde(default)]
+    pub emoji: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attachment {
+    /// Backend-specific handle for fetching the bytes.
+    pub id: String,
+    pub content_type: String,
+    #[serde(default)]
+    pub file_name: Option<String>,
+    #[serde(default)]
+    pub size: u64,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+    /// A voice message: show a player, not a file.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub voice: bool,
+    /// A video to loop silently like a GIF.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gif: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Quote {
+    pub author: Aci,
+    pub sent_at: u64,
+    #[serde(default)]
+    pub text: String,
+    /// Mentions and formatting in `text`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ranges: Vec<crate::rich::BodyRange>,
+}
+
+/// Something that happened on Signal.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "type")]
+pub enum BackendEvent {
+    /// A message in a group. Messages we sent from another of our devices
+    /// arrive here too, with `author` = us.
+    Message {
+        group: GroupId,
+        author: Aci,
+        sent_at: u64,
+        #[serde(default)]
+        body: String,
+        #[serde(default)]
+        quote: Option<Quote>,
+        #[serde(default)]
+        sticker: Option<Sticker>,
+        #[serde(default)]
+        attachments: Vec<Attachment>,
+        /// Set when this edits an earlier message (its original timestamp).
+        #[serde(default)]
+        edit_of: Option<u64>,
+        #[serde(default)]
+        meta: MessageMeta,
+    },
+    /// "Delete for everyone".
+    Delete { group: GroupId, author: Aci, target_sent_at: u64 },
+    Reaction { group: GroupId, author: Aci, target: MessageRef, emoji: String, remove: bool, at: u64 },
+    /// A call: we can't place or answer calls, but show them as Signal
+    /// Desktop does without a camera ("Missed voice call"). `id` is the
+    /// call's (for a group call, a hash of its era).
+    Call { group: GroupId, peer: Aci, at: u64, id: u64, update: CallUpdate },
+    /// A call signaling message for a calling engine (see [`CallSignal`]),
+    /// from `peer`'s device `device`; `to_device` names which of ours it's
+    /// for, if only one.
+    CallSignal { peer: Aci, device: u32, at: u64, to_device: Option<u32>, signal: CallSignal },
+    Typing { group: GroupId, author: Aci, started: bool },
+    /// Group state changed (or was first learned about).
+    GroupUpdated { info: GroupInfo },
+    /// We were removed from, or left, a group.
+    GroupLeft { group: GroupId },
+    Contact { contact: Contact },
+    /// The backend lost or regained its connection.
+    Connection { connected: bool },
+    /// Another of our devices read these messages (author, sent_at).
+    ReadSync { reads: Vec<(Aci, u64)> },
+    /// Another of our devices opened this view-once message (Signal's
+    /// `ViewOnceOpen` sync): it's viewed here too.
+    ViewOnceOpened { author: Aci, sent_at: u64 },
+    /// `by` viewed or played these messages of ours (Signal's VIEWED
+    /// receipt, which names them by their times alone; see DESIGN.md,
+    /// Viewed receipts).
+    Viewed { by: Aci, sent_at: Vec<u64> },
+    /// Another of our devices viewed or played these (author, sent_at):
+    /// Signal's `SyncMessage.viewed`.
+    ViewedSync { viewed: Vec<(Aci, u64)> },
+    /// Someone's story (Signal's `StoryMessage`; see DESIGN.md, Stories):
+    /// to their friends, or with `group`, to a group's members.
+    Story {
+        author: Aci,
+        sent_at: u64,
+        #[serde(default)]
+        group: Option<GroupId>,
+        story: crate::stories::StoryContent,
+    },
+    /// One of ours, posted from another of our devices (Signal's sent
+    /// transcript of a story), with who it went to.
+    StorySent {
+        sent_at: u64,
+        #[serde(default)]
+        group: Option<GroupId>,
+        story: crate::stories::StoryContent,
+        #[serde(default)]
+        recipients: Vec<crate::stories::StoryRecipient>,
+    },
+    /// Who has one of ours changed, on another of our devices (a sent
+    /// transcript's recipient update): those with no list left lost it,
+    /// and with no one left it was deleted for everyone.
+    StoryRecipients { sent_at: u64, recipients: Vec<crate::stories::StoryRecipient> },
+    /// A vote in a poll. Replaces the voter's earlier vote when `count`
+    /// (the voter's own counter for this poll) is higher.
+    PollVote { group: GroupId, author: Aci, target: MessageRef, options: Vec<u32>, count: u32 },
+    /// The poll's author closed it.
+    PollEnd { group: GroupId, author: Aci, target_sent_at: u64 },
+    /// A message pinned (until a time in ms, or for good) or unpinned.
+    Pin {
+        group: GroupId,
+        author: Aci,
+        target: MessageRef,
+        pinned: bool,
+        #[serde(default)]
+        until: Option<u64>,
+    },
+    /// A group admin deleted someone's message for everyone. Honoured only
+    /// if `author` is an admin of the Signal group.
+    AdminDelete { group: GroupId, author: Aci, target: MessageRef },
+    /// A 1:1 chat's disappearing timer was changed (by either side).
+    /// Groups' timers come with [`BackendEvent::GroupUpdated`].
+    DmTimer { group: GroupId, author: Aci, timer: Option<u32> },
+    /// We answered a message request on another device.
+    RequestAnswered { peer: Aci, answer: RequestAnswer },
+    /// Our blocked list, from another device: everyone blocked.
+    BlockedList { acis: Vec<Aci> },
+    /// Someone's identity key as we now have it (any encoding, compared
+    /// for equality). Sent when first seen and whenever it changes.
+    Identity { peer: Aci, key: String },
+    /// Messages from before we linked, from our phone's history transfer
+    /// (Signal's "Transfer message history" when linking). Our own
+    /// account's history, already read. An empty batch for a 1:1 chat
+    /// still lists the chat, as the phone does.
+    History { group: GroupId, items: Vec<crate::history::HistoryItem> },
+    /// How that transfer is going.
+    HistoryTransfer { status: TransferStatus },
+    /// Our phone changed what Signal keeps in its storage service (it says
+    /// so to linked devices), or we just linked: read
+    /// [`Backend::chat_organisation`] again.
+    StorageChanged,
+    /// Someone's Signal profile changed: fetch it again. For us, another of
+    /// our devices changed it (Signal's "fetch latest: local profile").
+    ProfileChanged { who: Aci },
+    /// One of our apps' own payloads from `from`'s device `device` (see
+    /// [`Backend::send_app_payload`]). Backends pass on only bytes that
+    /// [`is_app_payload`] accepts.
+    AppPayload { from: Aci, device: u32, bytes: Vec<u8> },
+}
+
+/// How our apps' payloads start: one magic per kind (only the friend map's
+/// so far). Anything else in a NullMessage is Signal's own random padding.
+pub const APP_PAYLOAD_MAGICS: &[&[u8]] = &[crate::friend_map::wire::MAGIC, crate::report::MAGIC];
+/// The biggest app payload sent or taken (a handover between our own
+/// devices; a friend's is at most 1 KiB).
+pub const MAX_APP_PAYLOAD: usize = 61440;
+
+/// Whether bytes are one of our apps' payloads.
+pub fn is_app_payload(bytes: &[u8]) -> bool {
+    bytes.len() <= MAX_APP_PAYLOAD && APP_PAYLOAD_MAGICS.iter().any(|m| bytes.starts_with(m))
+}
+
+/// A history transfer's progress, from linking until it's in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "status")]
+pub enum TransferStatus {
+    /// Our phone is packing it up (it may take a few minutes).
+    Waiting,
+    Downloading,
+    Adding,
+    Done { messages: u64 },
+    /// The phone chose not to send it.
+    Declined,
+    /// The phone asks us to link again to get it.
+    Relink,
+    Failed { reason: String },
+}
+
+impl TransferStatus {
+    /// What to tell the person.
+    pub fn text(&self) -> String {
+        match self {
+            TransferStatus::Waiting => "Waiting for your phone to send your message history…".into(),
+            TransferStatus::Downloading => "Downloading your message history…".into(),
+            TransferStatus::Adding => "Adding your message history…".into(),
+            TransferStatus::Done { messages: 1 } => "Your message history is here: 1 message.".into(),
+            TransferStatus::Done { messages } => format!("Your message history is here: {messages} messages."),
+            TransferStatus::Declined => "Your phone didn't send your message history. New messages still arrive here.".into(),
+            TransferStatus::Relink => "To get your message history, your phone asks you to link this device again: unlink it in Signal on your phone (Settings → Linked devices), then link again.".into(),
+            TransferStatus::Failed { reason } => format!("Couldn't get your message history: {reason}"),
+        }
+    }
+}
+
+/// An answer to a message request (Signal's choices).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestAnswer {
+    Accept,
+    Delete,
+    Block,
+    BlockAndDelete,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutgoingMessage {
+    pub body: String,
+    #[serde(default)]
+    pub quote: Option<Quote>,
+    #[serde(default)]
+    pub sticker: Option<Sticker>,
+    /// Local file paths.
+    #[serde(default)]
+    pub attachments: Vec<String>,
+    #[serde(default)]
+    pub edit_of: Option<u64>,
+    /// The group's disappearing timer, so other clients expire it too.
+    #[serde(default)]
+    pub expire_timer: Option<u32>,
+    /// Mentions and formatting in `body` (see [`crate::rich::compose`]).
+    #[serde(default)]
+    pub ranges: Vec<crate::rich::BodyRange>,
+    #[serde(default)]
+    pub poll: Option<PollSpec>,
+    /// The attachment is a voice message.
+    #[serde(default)]
+    pub voice: bool,
+    /// View-once media: the recipient's phone shows it once.
+    #[serde(default)]
+    pub view_once: bool,
+    /// The attachment is a GIF: loop it, muted (Signal's GIF flag).
+    #[serde(default)]
+    pub gif: bool,
+    /// The timestamp to send it under (Signal knows a message by it), as
+    /// Signal's apps stamp a message when you press send: a message with
+    /// files shows under it while they upload. None: when it goes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_at: Option<u64>,
+    /// A reply (or with `emoji`, a reaction) to a story: Signal's
+    /// `StoryContext` (see DESIGN.md, Stories).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub story: Option<StoryReplyTo>,
+}
+
+/// The story a message answers.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoryReplyTo {
+    pub author: Aci,
+    pub sent_at: u64,
+    /// A reaction: the emoji (then the message has no text).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emoji: Option<String>,
+}
+
+impl StoryReplyTo {
+    /// How the message shows (crate::special): "Replied to a story from
+    /// Ada", "Reacted ❤️ to your story".
+    pub fn special(&self) -> crate::special::Special {
+        let (author, sent_at) = (Some(self.author.clone()), Some(self.sent_at));
+        match &self.emoji {
+            Some(emoji) => crate::special::Special::StoryReaction { author, emoji: emoji.clone(), sent_at },
+            None => crate::special::Special::StoryReply { author, sent_at },
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupChange {
+    #[serde(default)]
+    pub add_members: Vec<Aci>,
+    #[serde(default)]
+    pub remove_members: Vec<Aci>,
+    #[serde(default)]
+    pub make_admin: Vec<Aci>,
+    #[serde(default)]
+    pub revoke_admin: Vec<Aci>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub announcement_only: Option<bool>,
+    /// Some(true): the invite link on, joins waiting for an admin (with a
+    /// fresh password if it had none). Some(false): off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invite_link: Option<bool>,
+    /// A new link password: links given out so far stop working.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reset_invite_link: bool,
+}
+
+impl GroupChange {
+    pub fn is_empty(&self) -> bool {
+        self == &GroupChange::default()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StickerUpload {
+    pub title: String,
+    pub author: String,
+    /// (image bytes as PNG/WebP/APNG, emoji) per sticker, ids assigned in order.
+    pub stickers: Vec<(Vec<u8>, String)>,
+    /// The cover's place in `stickers` (the manifest names it); none: the
+    /// first, as Signal's sticker creator does.
+    #[serde(default)]
+    pub cover: Option<u32>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum BackendError {
+    #[error("not supported by this backend: {0}")]
+    Unsupported(&'static str),
+    #[error("not allowed: {0}")]
+    Forbidden(String),
+    #[error("not found: {0}")]
+    NotFound(String),
+    #[error("{0}")]
+    Other(String),
+    /// A send we cancelled while its files uploaded.
+    #[error("cancelled")]
+    Cancelled,
+    /// Signal took no more from this account until it answers a spam
+    /// check (see DESIGN.md, Spam checks).
+    #[error("{}", .0.text())]
+    Challenge(crate::challenge::Challenge),
+    /// Signal's file servers didn't answer in time, or have just failed
+    /// several times in a row: a messaging-only network (an airplane's)
+    /// lets messages through but blocks them (see DESIGN.md, Slow networks).
+    #[error("can't reach Signal's file servers on this network")]
+    Unreachable,
+}
+
+pub type BResult<T> = Result<T, BackendError>;
+
+#[async_trait]
+pub trait Backend: Send + Sync + 'static {
+    fn me(&self) -> Aci;
+    fn capabilities(&self) -> Capabilities;
+
+    /// Wait for the next event. `None` means the backend has shut down.
+    async fn next_event(&self) -> Option<BackendEvent>;
+
+    async fn groups(&self) -> BResult<Vec<GroupInfo>>;
+    async fn contacts(&self) -> BResult<Vec<Contact>>;
+
+    /// Returns the timestamp Signal will identify the message by.
+    async fn send(&self, group: &GroupId, msg: OutgoingMessage) -> BResult<u64>;
+    /// [`Backend::send`], also returning what the backend added (uploaded
+    /// attachments, link previews), so our own copy of the message has it.
+    async fn send_full(&self, group: &GroupId, msg: OutgoingMessage) -> BResult<Sent> {
+        Ok(Sent { sent_at: self.send(group, msg).await?, ..Default::default() })
+    }
+    /// [`Backend::send_full`] for a message with files, telling `progress`
+    /// how the upload goes, and stopping before anyone gets it if it's
+    /// cancelled meanwhile (see DESIGN.md, Sending files). This default
+    /// uploads and sends in one go, so it can't be cancelled.
+    async fn send_tracked(&self, group: &GroupId, msg: OutgoingMessage, progress: crate::outbox::SendProgress) -> BResult<Sent> {
+        progress.commit()?;
+        self.send_full(group, msg).await
+    }
+    /// A message goes under the timestamp it carries
+    /// ([`OutgoingMessage::sent_at`]), so Retry sends the same message
+    /// again, and a new forum post can queue with its thread to come (see
+    /// DESIGN.md, Sending files). Not by default: signal-cli stamps each
+    /// message itself.
+    fn keeps_sent_at(&self) -> bool {
+        false
+    }
+    async fn react(&self, group: &GroupId, target: &MessageRef, emoji: &str, remove: bool) -> BResult<u64>;
+    async fn delete(&self, group: &GroupId, target_sent_at: u64) -> BResult<()>;
+    async fn typing(&self, _group: &GroupId, _started: bool) -> BResult<()> {
+        Ok(())
+    }
+
+    async fn create_group(&self, title: &str, description: &str, members: &[Aci]) -> BResult<GroupRef>;
+    async fn update_group(&self, group: &GroupId, change: GroupChange) -> BResult<()>;
+    async fn leave_group(&self, group: &GroupId) -> BResult<()>;
+
+    async fn upload_sticker_pack(&self, upload: StickerUpload) -> BResult<PackRef>;
+    /// A sticker pack's title, author and stickers (without images).
+    async fn sticker_pack(&self, _pack: &PackRef) -> BResult<StickerPackInfo> {
+        Err(BackendError::Unsupported("listing sticker packs"))
+    }
+    /// Image bytes of one sticker (fetching and caching the pack as needed).
+    async fn sticker_image(&self, pack: &PackRef, sticker_id: u32) -> BResult<Vec<u8>>;
+    /// The sticker packs installed in this account's Signal, as (pack,
+    /// title). The phone tells linked devices of each install and removal.
+    async fn installed_sticker_packs(&self) -> BResult<Vec<(PackRef, String)>> {
+        Ok(vec![])
+    }
+    /// Install a pack in (or remove it from) this account's Signal, on all
+    /// its devices.
+    async fn install_sticker_pack(&self, _pack: &PackRef, _install: bool) -> BResult<()> {
+        Err(BackendError::Unsupported("installing sticker packs"))
+    }
+    async fn attachment(&self, id: &str) -> BResult<Vec<u8>>;
+
+    async fn set_member_label(&self, _group: &GroupId, _emoji: Option<&str>, _text: &str) -> BResult<()> {
+        Err(BackendError::Unsupported("member labels"))
+    }
+
+    /// We read these messages here: tell our other devices, and with
+    /// `receipts` (never for a message request) the senders too, if the
+    /// account sends read receipts.
+    async fn mark_read(&self, _group: &GroupId, _read: &[MessageRef], _receipts: bool) -> BResult<()> {
+        Ok(())
+    }
+
+    /// We opened someone's view-once message here: tell our other devices
+    /// (Signal's `ViewOnceOpen` sync), so they show it viewed and drop it.
+    async fn view_once_opened(&self, _target: &MessageRef) -> BResult<()> {
+        Err(BackendError::Unsupported("view-once syncs"))
+    }
+
+    /// We viewed or played these here (view-once media, a voice message,
+    /// a video): tell our other devices (Signal's viewed sync), and with
+    /// `receipts` (never in a message request) their authors too, if the
+    /// account sends read receipts (Signal's VIEWED receipt).
+    async fn mark_viewed(&self, _viewed: &[MessageRef], _receipts: bool) -> BResult<()> {
+        Err(BackendError::Unsupported("viewed receipts"))
+    }
+
+    /// We viewed someone's story here: tell our other devices (Signal's
+    /// viewed sync), and with `receipts` (our story view receipts), its
+    /// author (a VIEWED receipt). As a message's, unless the backend knows
+    /// better (see DESIGN.md, Stories).
+    async fn story_viewed(&self, author: &Aci, sent_at: u64, receipts: bool) -> BResult<()> {
+        let Some(group) = dm_group(author) else { return Ok(()) };
+        self.mark_viewed(&[MessageRef { group, author: author.clone(), sent_at }], receipts).await
+    }
+
+    /// Post a story: Signal's `StoryMessage`, flagged as a story, to each
+    /// person in its audience (a list's people, or a group's members), and
+    /// the sent transcript to our other devices. Returns the file as sent.
+    async fn send_story(&self, _story: &crate::stories::OutgoingStory) -> BResult<Option<Attachment>> {
+        Err(BackendError::Unsupported("posting stories"))
+    }
+
+    /// Delete one of our stories for everyone: a delete naming it to each
+    /// person it went to (`to`; for a group story, its members), and the
+    /// transcript to our other devices.
+    async fn delete_story(&self, _sent_at: u64, _group: Option<&GroupId>, _to: &[Aci]) -> BResult<()> {
+        Err(BackendError::Unsupported("deleting stories"))
+    }
+
+    /// Someone's profile (we need their profile key: a contact, or someone
+    /// we share a group with).
+    async fn profile(&self, _who: &Aci) -> BResult<Profile> {
+        Err(BackendError::Unsupported("profiles"))
+    }
+
+    /// Whose Signal username this is (`name.42`), if anyone's.
+    async fn lookup_username(&self, _username: &str) -> BResult<Option<Aci>> {
+        Err(BackendError::Unsupported("username search"))
+    }
+
+    /// Who a `https://signal.me/#eu/…` username link belongs to.
+    async fn lookup_username_link(&self, _link: &str) -> BResult<Option<Aci>> {
+        Err(BackendError::Unsupported("username links"))
+    }
+
+    /// Send a call signaling message to `peer` (one of their devices, or
+    /// all). Only a calling engine asks for this.
+    async fn send_call_signal(&self, _peer: &Aci, _to_device: Option<u32>, _signal: CallSignal) -> BResult<()> {
+        Err(BackendError::Unsupported("calls"))
+    }
+
+    /// Identity keys for a call with `peer` (an error if we have no session
+    /// with them yet), and our device.
+    async fn call_keys(&self, _peer: &Aci) -> BResult<CallKeys> {
+        Err(BackendError::Unsupported("calls"))
+    }
+
+    /// A group call's token and members (see [`GroupCallAuth`]). Asked for
+    /// only as we join or look in on a group's call.
+    async fn group_call_auth(&self, _group: &GroupId) -> BResult<GroupCallAuth> {
+        Err(BackendError::Unsupported("group calls"))
+    }
+
+    /// What Signal's call server needs to let us into (or read) a call
+    /// link: a zero-knowledge presentation of today's call-link credential
+    /// for the link's root key. Asked for only as we open a link.
+    async fn call_link_auth(&self, _root_key: &[u8]) -> BResult<CallLinkAuth> {
+        Err(BackendError::Unsupported("call links"))
+    }
+
+    /// What creating a call link needs: a one-time credential for the
+    /// link's room (`room_id`, derived from the root key) from Signal's
+    /// chat server, presented, and the link's public zkgroup params.
+    async fn call_link_create_auth(&self, _root_key: &[u8], _room_id: &[u8]) -> BResult<CallLinkCreateAuth> {
+        Err(BackendError::Unsupported("call links"))
+    }
+
+    /// Signal's relay servers for calls. Asked for only as a call starts.
+    async fn call_relays(&self) -> BResult<Vec<CallRelay>> {
+        Err(BackendError::Unsupported("calls"))
+    }
+
+    /// A plain HTTPS GET, not through Signal, of at most `max` bytes. Core
+    /// asks only for GIPHY's hosts (see `gifsearch`), when the user has set
+    /// a GIPHY key.
+    async fn http_get(&self, _url: &str, _max: usize) -> BResult<Vec<u8>> {
+        Err(BackendError::Unsupported("web requests"))
+    }
+
+    /// Their profile photo, decrypted (JPEG or PNG), if they have one.
+    async fn avatar(&self, _who: &Aci) -> BResult<Option<Vec<u8>>> {
+        Err(BackendError::Unsupported("profile photos"))
+    }
+
+    /// Write our own Signal profile, then tell our other devices to fetch
+    /// it again (Signal's "fetch latest: local profile" sync). `update` has
+    /// passed [`crate::my_profile::check`].
+    async fn set_profile(&self, _update: &ProfileUpdate) -> BResult<()> {
+        Err(BackendError::Unsupported("editing your profile"))
+    }
+
+    /// What a group invite link leads to.
+    async fn invite_preview(&self, _url: &str) -> BResult<InvitePreview> {
+        Err(BackendError::Unsupported("invite links"))
+    }
+
+    /// Join through a group invite link, or ask to when it needs approval.
+    async fn join_by_link(&self, _url: &str) -> BResult<InvitePreview> {
+        Err(BackendError::Unsupported("invite links"))
+    }
+
+    /// Our safety number with someone (Signal's 60 digits).
+    async fn safety_number(&self, _peer: &Aci) -> BResult<String> {
+        Err(BackendError::Unsupported("safety numbers"))
+    }
+
+    /// Everyone this account has blocked, if the backend knows. (One that
+    /// reports changes with [`BackendEvent::BlockedList`] needn't.)
+    async fn blocked(&self) -> BResult<Vec<Aci>> {
+        Err(BackendError::Unsupported("blocked list"))
+    }
+    /// Block or unblock someone, telling our other devices.
+    async fn set_blocked(&self, _who: &Aci, _blocked: bool) -> BResult<()> {
+        Err(BackendError::Unsupported("blocking"))
+    }
+    /// Answer a message request (blocking if the answer says to) and tell
+    /// our other devices.
+    async fn answer_request(&self, peer: &Aci, answer: RequestAnswer) -> BResult<()> {
+        match answer {
+            RequestAnswer::Block | RequestAnswer::BlockAndDelete => self.set_blocked(peer, true).await,
+            _ => Ok(()),
+        }
+    }
+
+    /// Vote in a poll (replacing our earlier vote); `count` goes up by one
+    /// with each vote we cast in it.
+    async fn vote(&self, _group: &GroupId, _poll: &MessageRef, _options: &[u32], _count: u32) -> BResult<()> {
+        Err(BackendError::Unsupported("polls"))
+    }
+    async fn end_poll(&self, _group: &GroupId, _sent_at: u64) -> BResult<()> {
+        Err(BackendError::Unsupported("polls"))
+    }
+    /// Pin (for `duration` seconds, or for good) or unpin a message.
+    async fn pin(&self, _group: &GroupId, _target: &MessageRef, _pinned: bool, _duration: Option<u32>) -> BResult<()> {
+        Err(BackendError::Unsupported("pinned messages"))
+    }
+    /// Set a 1:1 chat's disappearing timer (`group` is a
+    /// [`crate::ids::dm_group`] id).
+    async fn set_dm_timer(&self, _group: &GroupId, _timer: Option<u32>) -> BResult<()> {
+        Err(BackendError::Unsupported("direct messages"))
+    }
+    /// As a group admin, delete someone else's message for everyone.
+    async fn admin_delete(&self, _group: &GroupId, _target: &MessageRef) -> BResult<()> {
+        Err(BackendError::Unsupported("deleting others' messages"))
+    }
+
+    /// Send one of our apps' payloads (see [`is_app_payload`]) to every
+    /// device of `to`, where only our apps read it: presage puts it in a
+    /// 1:1 NullMessage's padding, which every Signal app drops unseen. To
+    /// ourselves it goes to our other devices, in the padding of a sync
+    /// message with nothing else in it (which Signal's apps ignore too).
+    async fn send_app_payload(&self, _to: &Aci, _bytes: Vec<u8>) -> BResult<()> {
+        Err(BackendError::Unsupported("app payloads"))
+    }
+    /// How Signal on our phone organises plain chats: chat folders, pinned
+    /// chats, archived, muted and marked-unread chats, from Signal's
+    /// storage service. Read only: nothing may ever write it back. `None`:
+    /// this backend can't tell (the client keeps what it had).
+    async fn chat_organisation(&self) -> BResult<Option<crate::chats::ChatOrganisation>> {
+        Ok(None)
+    }
+    /// Answer a [`BackendError::Challenge`] with its token and a solved
+    /// captcha (the part after `signalcaptcha://`). Ok once Signal took it:
+    /// what it held up may go again.
+    async fn answer_challenge(&self, _token: &str, _captcha: &str) -> BResult<()> {
+        Err(BackendError::Unsupported("answering Signal's spam check"))
+    }
+    /// Signal's "Report spam": tell Signal's server that `sender` may be
+    /// sending spam, naming the server GUIDs of some of their messages to
+    /// us (at most three, Signal's limit), as Signal's apps do. The backend
+    /// adds the reporting token Signal gave with their messages, if it kept
+    /// one. Nothing of what they said goes (see DESIGN.md, Reporting).
+    async fn report_spam(&self, _sender: &Aci, _server_guids: &[String]) -> BResult<()> {
+        Err(BackendError::Unsupported("reporting spam to Signal"))
+    }
+    /// Who added (or invited) us to a group, if the backend knows: a
+    /// group's "Report spam" reports them, as Signal's apps do.
+    async fn group_inviter(&self, _group: &GroupId) -> BResult<Option<Aci>> {
+        Ok(None)
+    }
+    /// After a "Report spam" in `chat`, tell our other devices as Signal's
+    /// apps do: one MessageRequestResponse sync naming the chat (its
+    /// person, or the group), SPAM, or BLOCK_AND_SPAM with `block`. With
+    /// `block` a 1:1 chat's person is blocked here too, as by
+    /// [`Backend::set_blocked`], but our other devices get that one sync
+    /// rather than a Block as well. The client sets `block` only for a 1:1
+    /// chat (see DESIGN.md, Reporting). A backend with no such sync just
+    /// blocks.
+    async fn spam_reported(&self, chat: &GroupId, block: bool) -> BResult<()> {
+        match dm_peer(chat) {
+            Some(peer) if block => self.set_blocked(&peer, true).await,
+            _ => Ok(()),
+        }
+    }
+}
+
+/// What we learned about a call.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CallUpdate {
+    /// Someone is calling us (1:1); our phone rings too.
+    Ringing { video: bool },
+    /// The caller stopped: hung up, got busy, or (`accepted`) another of
+    /// our devices answered.
+    Ended { accepted: bool },
+    /// Our phone's call log, synced: how a 1:1 call went.
+    Logged { video: bool, outgoing: bool, accepted: bool },
+    /// Someone started or joined a group call.
+    GroupCall,
+}
+
+/// A call as a line in a chat.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallInfo {
+    pub id: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub video: bool,
+    /// A group call (someone started it in a group).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub group: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outgoing: bool,
+    /// "ringing", "missed", "answered", "unanswered" (ours, not picked
+    /// up) or "started" (a group call).
+    pub state: String,
+}
+
+impl CallInfo {
+    /// The line's text, as Signal words it.
+    pub fn describe(&self, now: u64, at: u64) -> String {
+        let kind = if self.video { "video call" } else { "voice call" };
+        match self.state_at(now, at) {
+            "ringing" => format!("📞 Incoming {kind}"),
+            "missed" => format!("📞 Missed {kind}"),
+            "answered" if self.outgoing => format!("📞 Outgoing {kind}"),
+            "answered" => format!("📞 Incoming {kind}"),
+            "unanswered" => format!("📞 Outgoing {kind} · no answer"),
+            _ => "📞 Group call".into(),
+        }
+    }
+
+    /// Ringing for over a minute without word means missed.
+    pub fn state_at(&self, now: u64, at: u64) -> &str {
+        if self.state == "ringing" && now > at.saturating_add(60_000) {
+            "missed"
+        } else {
+            &self.state
+        }
+    }
+}
+
+/// Signal's call signaling, as a calling engine (RingRTC) sends and takes
+/// it. We only carry it: `opaque` is the engine's own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CallSignal {
+    Offer { id: u64, video: bool, opaque: Vec<u8> },
+    Answer { id: u64, opaque: Vec<u8> },
+    /// Network paths (ICE candidates), each the engine's own bytes.
+    Ice { id: u64, candidates: Vec<Vec<u8>> },
+    Busy { id: u64 },
+    /// `device`: the callee device that accepted or declined, if any.
+    Hangup { id: u64, kind: HangupKind, device: u32 },
+    /// Group calls' messages between members.
+    Opaque { data: Vec<u8>, urgent: bool },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HangupKind {
+    #[default]
+    Normal,
+    /// Answered on another device.
+    Accepted,
+    /// Declined on another device.
+    Declined,
+    /// Busy on another device.
+    Busy,
+    /// The caller may not call us (a message request we haven't accepted).
+    NeedPermission,
+}
+
+/// What a calling engine needs to secure a 1:1 call: both identity keys
+/// (the 32 key bytes, without the type byte) and our own device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallKeys {
+    pub ours: Vec<u8>,
+    pub theirs: Vec<u8>,
+    pub device: u32,
+}
+
+/// A relay (TURN) server for calls, with short-lived credentials.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallRelay {
+    pub username: String,
+    pub password: String,
+    pub urls: Vec<String>,
+    /// The same with IP addresses, checked against `hostname`.
+    pub urls_with_ips: Vec<String>,
+    pub hostname: Option<String>,
+}
+
+/// What a group call needs: Signal's token showing we're in the group (its
+/// call server checks it), each member's id encrypted for the group, and our
+/// device.
+/// Joining or reading a call link (see [`Backend::call_link_auth`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallLinkAuth {
+    /// A `CallLinkAuthCredentialPresentation`, serialized.
+    pub presentation: Vec<u8>,
+    /// The key the call server's send endorsements are checked against
+    /// (from Signal's server public params).
+    pub endorsement_public_key: Vec<u8>,
+}
+
+/// Creating a call link (see [`Backend::call_link_create_auth`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallLinkCreateAuth {
+    /// A `CreateCallLinkCredentialPresentation`, serialized.
+    pub presentation: Vec<u8>,
+    /// The link's `CallLinkPublicParams`, serialized.
+    pub public_params: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupCallAuth {
+    pub proof: Vec<u8>,
+    pub members: Vec<(Aci, Vec<u8>)>,
+    pub device: u32,
+}

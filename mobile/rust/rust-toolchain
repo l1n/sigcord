@@ -1,0 +1,6 @@
+# presage 0.8 / sqlx 0.9 / libsignal need rustc >= 1.94. Pinned here (not
+# globally) so the rest of the repo keeps using the default toolchain.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+targets = ["aarch64-apple-darwin", "aarch64-apple-ios", "aarch64-apple-ios-sim", "aarch64-linux-android", "x86_64-linux-android"]

@@ -1,0 +1,17 @@
+{
+ "about": "How a 1:1 call is going, under the other person's name (phase as the call state's view names it; elapsed: ms since it connected).",
+ "core": "guild_core::calls::words::direct_status",
+ "pure": "call_status",
+ "dart": null,
+ "cases": [
+  {"in": {"phase": "starting", "video": false}, "out": "Calling…"},
+  {"in": {"phase": "outgoing", "video": false}, "out": "Calling…"},
+  {"in": {"phase": "ringing", "video": false}, "out": "Ringing…"},
+  {"in": {"phase": "connecting", "video": false}, "out": "Connecting…"},
+  {"in": {"elapsed": 62000, "phase": "connected", "video": false}, "out": "Connected · 1:02"},
+  {"in": {"elapsed": 3723000, "phase": "connected", "video": false}, "out": "Connected · 1:02:03"},
+  {"in": {"phase": "incoming", "video": false}, "out": "Incoming voice call"},
+  {"in": {"phase": "incoming", "video": true}, "out": "Incoming video call · you'll answer with voice"},
+  {"in": {"phase": "", "video": false}, "out": ""}
+ ]
+}

@@ -1,0 +1,12 @@
+{
+ "about": "A 1:1 call's line in its chat once it's over, tracked from its phases (in the bridge's shapes): the log so far (null: none), the phase, the time in ms. Out is the log and the line to write (null until the call ends). Each call is tracked by its id, so one ringing us during another keeps both; an end with call 0 is the peer's.",
+ "core": "guild_core::calls::door::log_json (CallLog)",
+ "pure": "call_log_track",
+ "dart": null,
+ "cases": [
+  {"why": "an answered call we made", "in": {"event": {"call": "77", "event": "phase", "peer": "ada", "phase": "ended", "reason": "LocalHangup"}, "log": {"calls": [{"accepted": true, "at": 1000, "call": 77, "outgoing": true, "peer": "ada"}]}, "now": 3000}, "out": {"line": {"accepted": true, "at": 1000, "call": "77", "outgoing": true, "peer": "ada", "reason": "LocalHangup"}, "log": {"calls": []}}},
+  {"why": "a missed call, ended before its id came", "in": {"event": {"call": "0", "event": "phase", "peer": "bo", "phase": "ended", "reason": "Timeout"}, "log": {"calls": [{"accepted": false, "at": 1000, "call": 78, "outgoing": false, "peer": "bo"}]}, "now": 3000}, "out": {"line": {"accepted": false, "at": 1000, "call": "78", "outgoing": false, "peer": "bo", "reason": "Timeout"}, "log": {"calls": []}}},
+  {"why": "a call coming in is tracked", "in": {"event": {"call": "78", "event": "phase", "peer": "bo", "phase": "incoming", "video": false}, "now": 1000}, "out": {"line": null, "log": {"calls": [{"accepted": false, "at": 1000, "call": 78, "outgoing": false, "peer": "bo"}]}}},
+  {"why": "a ring while we're in a call keeps both", "in": {"event": {"call": "78", "event": "phase", "peer": "bo", "phase": "incoming", "video": false}, "log": {"calls": [{"accepted": true, "at": 1000, "call": 77, "outgoing": true, "peer": "ada"}]}, "now": 2000}, "out": {"line": null, "log": {"calls": [{"accepted": true, "at": 1000, "call": 77, "outgoing": true, "peer": "ada"}, {"accepted": false, "at": 2000, "call": 78, "outgoing": false, "peer": "bo"}]}}}
+ ]
+}

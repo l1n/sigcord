@@ -1,0 +1,25 @@
+# GitHub Pages for sigcord: a front page (index.md) and the privacy policy
+# (privacy.md, at /privacy/), the URL Google Play's listing needs. Off until
+# it's turned on in the repository's Settings › Pages: "Deploy from a
+# branch", main, /docs. Jekyll's github-metadata fills in site.github (the
+# repository's URLs) when GitHub builds it.
+title: sigcord
+description: Discord-style servers on ordinary Signal groups
+
+# Where people write to about their data, as Google Play's listing says
+# (a dedicated address, not a personal one). Empty: the policy points to
+# the repository's issues instead.
+contact_email: ""
+# The privacy policy's effective date (YYYY-MM-DD): set it when the policy
+# is first published, and again whenever it changes.
+privacy_effective: ""
+
+# Everything else in docs/ is for developers, read in the repository. Pages
+# would publish any file not listed here (and Liquid would read its {{ }}),
+# so add new developer docs to this list.
+exclude:
+  - design
+  - release
+  - feature-matrix.md
+  - call-test-checklist.md
+  - vg-request-curve25519-xeddsa.md

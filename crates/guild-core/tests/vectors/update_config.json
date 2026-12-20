@@ -1,0 +1,31 @@
+{
+ "about": "update.json as the apps read it: the update group's link and publishers (on only when both are right; anything else is off, never half on) and who Send to developer sends to.",
+ "core": "guild_core::updates::config_view",
+ "pure": "update_config",
+ "dart": null,
+ "cases": [
+  {"in": {"text": "{\"about\": \"Where updates come from.\", \"invite_link\": \"\", \"publishers\": [], \"developer\": \"\"}"}, "out": {"developer": null, "enabled": false, "error": null, "link": "", "publishers": []}},
+  {"in": {"text": "{\"invite_link\": \"\", \"publishers\": []}"}, "out": {"developer": null, "enabled": false, "error": null, "link": "", "publishers": []}},
+  {"in": {"text": "{}"}, "out": {"developer": null, "enabled": false, "error": null, "link": "", "publishers": []}},
+  {"in": {"text": "{\"invite_link\": \" https://signal.group/#CjQKIAbc \", \"publishers\": [\"0F9A3B5C-1D2E-4F60-8A7B-9C0D1E2F3A4B\", \"7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f\"], \"developer\": \" 0F9A3B5C-1D2E-4F60-8A7B-9C0D1E2F3A4B \"}"}, "out": {"developer": "0f9a3b5c-1d2e-4f60-8a7b-9c0d1e2f3a4b", "enabled": true, "error": null, "link": "https://signal.group/#CjQKIAbc", "publishers": ["0f9a3b5c-1d2e-4f60-8a7b-9c0d1e2f3a4b", "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f"]}},
+  {"in": {"text": "{\"invite_link\": \"https://signal.group/#CjQKIAbc\", \"publishers\": [\"0f9a3b5c-1d2e-4f60-8a7b-9c0d1e2f3a4b\"]}"}, "out": {"developer": null, "enabled": true, "error": null, "link": "https://signal.group/#CjQKIAbc", "publishers": ["0f9a3b5c-1d2e-4f60-8a7b-9c0d1e2f3a4b"]}},
+  {"in": {"text": "{\"invite_link\": \"\\ufeffhttps://signal.group/#CjQKIAbc\\u0085\", \"publishers\": [\"0f9a3b5c-1d2e-4f60-8a7b-9c0d1e2f3a4b\"]}"}, "out": {"developer": null, "enabled": true, "error": null, "link": "https://signal.group/#CjQKIAbc", "publishers": ["0f9a3b5c-1d2e-4f60-8a7b-9c0d1e2f3a4b"]}},
+  {"in": {"text": "{\"invite_link\": \"https://signal.group/#CjQKIAbc\\u0085x\", \"publishers\": [\"0f9a3b5c-1d2e-4f60-8a7b-9c0d1e2f3a4b\"]}"}, "out": {"developer": null, "enabled": true, "error": null, "link": "https://signal.group/#CjQKIAbc\u0085x", "publishers": ["0f9a3b5c-1d2e-4f60-8a7b-9c0d1e2f3a4b"]}},
+  {"in": {"text": "{\"invite_link\": \"https://signal.group/#CjQKIAbc\\u00a0x\", \"publishers\": [\"0f9a3b5c-1d2e-4f60-8a7b-9c0d1e2f3a4b\"]}"}, "out": {"developer": null, "enabled": false, "error": "invite_link isn't a signal.group link", "link": "", "publishers": []}},
+  {"in": {"text": "{\"invite_link\": \"https://signal.group/#CjQKIAbc\", \"publishers\": []}"}, "out": {"developer": null, "enabled": false, "error": "publishers must be ACIs (UUIDs)", "link": "", "publishers": []}},
+  {"in": {"text": "{\"invite_link\": \"\", \"publishers\": [\"0f9a3b5c-1d2e-4f60-8a7b-9c0d1e2f3a4b\"]}"}, "out": {"developer": null, "enabled": false, "error": "invite_link isn't a signal.group link", "link": "", "publishers": []}},
+  {"in": {"text": "{\"invite_link\": \"https://signal.me/#p/x\", \"publishers\": [\"0f9a3b5c-1d2e-4f60-8a7b-9c0d1e2f3a4b\"]}"}, "out": {"developer": null, "enabled": false, "error": "invite_link isn't a signal.group link", "link": "", "publishers": []}},
+  {"in": {"text": "{\"invite_link\": \"https://signal.group/#a b\", \"publishers\": [\"0f9a3b5c-1d2e-4f60-8a7b-9c0d1e2f3a4b\"]}"}, "out": {"developer": null, "enabled": false, "error": "invite_link isn't a signal.group link", "link": "", "publishers": []}},
+  {"in": {"text": "{\"invite_link\": \"https://signal.group/#CjQKIAbc\", \"publishers\": [\"+15550100\"]}"}, "out": {"developer": null, "enabled": false, "error": "publishers must be ACIs (UUIDs)", "link": "", "publishers": []}},
+  {"in": {"text": "{\"invite_link\": \"https://signal.group/#CjQKIAbc\", \"publishers\": \"not a list\"}"}, "out": {"developer": null, "enabled": false, "error": "publishers isn't a list", "link": "", "publishers": []}},
+  {"in": {"text": "{\"invite_link\": \"https://signal.group/#CjQKIAbc\", \"publishers\": [\"0f9a3b5c-1d2e-4f60-8a7b-9c0d1e2f3a4b\", null]}"}, "out": {"developer": null, "enabled": false, "error": "publishers must be ACIs (UUIDs)", "link": "", "publishers": []}},
+  {"in": {"text": "{\"invite_link\": \"https://signal.group/#CjQKIAbc\", \"publishers\": [\"0f9a3b5c-1d2e-4f60-8a7b-9c0d1e2f3a4b\", \"\"]}"}, "out": {"developer": null, "enabled": true, "error": null, "link": "https://signal.group/#CjQKIAbc", "publishers": ["0f9a3b5c-1d2e-4f60-8a7b-9c0d1e2f3a4b"]}},
+  {"in": {"text": "{\"invite_link\": 5, \"publishers\": [\"0f9a3b5c-1d2e-4f60-8a7b-9c0d1e2f3a4b\"]}"}, "out": {"developer": null, "enabled": false, "error": "invite_link isn't text", "link": "", "publishers": []}},
+  {"in": {"text": "{\"invite_link\": null, \"publishers\": null}"}, "out": {"developer": null, "enabled": false, "error": null, "link": "", "publishers": []}},
+  {"in": {"text": "{\"developer\": \"0f9a3b5c-1d2e-4f60-8a7b-9c0d1e2f3a4b\"}"}, "out": {"developer": "0f9a3b5c-1d2e-4f60-8a7b-9c0d1e2f3a4b", "enabled": false, "error": null, "link": "", "publishers": []}},
+  {"in": {"text": "{\"developer\": \"+15550100\"}"}, "out": {"developer": null, "enabled": false, "error": null, "link": "", "publishers": []}},
+  {"in": {"text": "{\"developer\": 5}"}, "out": {"developer": null, "enabled": false, "error": null, "link": "", "publishers": []}},
+  {"in": {"text": "not json"}, "out": {"developer": null, "enabled": false, "error": "expected ident at line 1 column 2", "link": "", "publishers": []}},
+  {"in": {"text": "[]"}, "out": {"developer": null, "enabled": false, "error": "not an object", "link": "", "publishers": []}}
+ ]
+}

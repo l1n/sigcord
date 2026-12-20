@@ -1,0 +1,18 @@
+{
+ "about": "How long ago a friend's location was taken.",
+ "core": "guild_core::friend_map::words::ago",
+ "pure": "map_ago",
+ "dart": null,
+ "cases": [
+  {"in": {"ms": 1797775500000, "now": 1797775500000}, "out": "just now"},
+  {"in": {"ms": 1797775505000, "now": 1797775500000}, "out": "just now"},
+  {"in": {"ms": 1797775455001, "now": 1797775500000}, "out": "just now"},
+  {"in": {"ms": 1797775455000, "now": 1797775500000}, "out": "1 min ago"},
+  {"in": {"ms": 1797775200000, "now": 1797775500000}, "out": "5 min ago"},
+  {"in": {"ms": 1797771901000, "now": 1797775500000}, "out": "59 min ago"},
+  {"in": {"ms": 1797771900000, "now": 1797775500000}, "out": "1 h ago"},
+  {"in": {"ms": 1797764700000, "now": 1797775500000}, "out": "3 h ago"},
+  {"in": {"ms": 1797689100000, "now": 1797775500000}, "out": "1 d ago"},
+  {"in": {"ms": 1797516300000, "now": 1797775500000}, "out": "3 d ago"}
+ ]
+}

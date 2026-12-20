@@ -1,0 +1,13 @@
+{
+ "about": "What Join a server was given: a link to look up, or a vanity name (nightowls.01) to ask its account for the link. Anything that isn't a link is a name, so core's check says what a name looks like.",
+ "core": "guild_core::admin_view::join_input",
+ "pure": "join_input",
+ "dart": null,
+ "cases": [
+  {"in": {"text": "https://signal.group/#CjQKIA"}, "out": {"kind": "link", "value": "https://signal.group/#CjQKIA"}},
+  {"in": {"text": "signal.group/#CjQKIA"}, "out": {"kind": "link", "value": "signal.group/#CjQKIA"}},
+  {"in": {"text": "@nightowls.01"}, "out": {"kind": "vanity", "value": "nightowls.01"}},
+  {"in": {"text": "  nightowls.012 "}, "out": {"kind": "vanity", "value": "nightowls.012"}},
+  {"in": {"text": "night owls"}, "out": {"kind": "vanity", "value": "night owls"}}
+ ]
+}

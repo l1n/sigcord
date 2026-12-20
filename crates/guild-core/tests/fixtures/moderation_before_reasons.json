@@ -1,0 +1,148 @@
+{
+  "events": [
+    {
+      "delta": {
+        "header": {
+          "control_group": {
+            "id": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="
+          },
+          "description": "",
+          "everyone_permissions": 259,
+          "icon_emoji": null,
+          "name": "Night Owls",
+          "owner": "a1b2c3d4-0000-4000-8000-00000000000a"
+        },
+        "id": "b0b5d00d6469523941dfcb7c4fa7295d",
+        "members_del": [
+          "a1b2c3d4-0000-4000-8000-00000000000b"
+        ],
+        "parent": {
+          "author": "a1b2c3d4-0000-4000-8000-00000000000a",
+          "id": "91eb624d84b437c9d9bf1222c2987963",
+          "version": 1
+        },
+        "removed_add": [
+          "a1b2c3d4-0000-4000-8000-00000000000b"
+        ],
+        "server_id": "fixture-server",
+        "updated_at": 1766000100000,
+        "updated_by": "a1b2c3d4-0000-4000-8000-00000000000a",
+        "version": 2
+      },
+      "type": "delta"
+    },
+    {
+      "delta": {
+        "bans_add": [
+          "a1b2c3d4-0000-4000-8000-00000000000c"
+        ],
+        "header": {
+          "control_group": {
+            "id": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="
+          },
+          "description": "",
+          "everyone_permissions": 259,
+          "icon_emoji": null,
+          "name": "Night Owls",
+          "owner": "a1b2c3d4-0000-4000-8000-00000000000a"
+        },
+        "id": "b985fe012b8b7857099535557efbd446",
+        "members_del": [
+          "a1b2c3d4-0000-4000-8000-00000000000c"
+        ],
+        "parent": {
+          "author": "a1b2c3d4-0000-4000-8000-00000000000a",
+          "id": "b0b5d00d6469523941dfcb7c4fa7295d",
+          "version": 2
+        },
+        "removed_add": [
+          "a1b2c3d4-0000-4000-8000-00000000000c"
+        ],
+        "server_id": "fixture-server",
+        "updated_at": 1766000101000,
+        "updated_by": "a1b2c3d4-0000-4000-8000-00000000000a",
+        "version": 3
+      },
+      "type": "delta"
+    },
+    {
+      "delta": {
+        "header": {
+          "control_group": {
+            "id": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="
+          },
+          "description": "",
+          "everyone_permissions": 259,
+          "icon_emoji": null,
+          "name": "Night Owls",
+          "owner": "a1b2c3d4-0000-4000-8000-00000000000a"
+        },
+        "id": "0cf0e92c3bd527c2d80a85f5959b04e7",
+        "members_set": [
+          [
+            "a1b2c3d4-0000-4000-8000-00000000000d",
+            {
+              "joined_at": 1766000003000,
+              "roles": [],
+              "sync": true,
+              "timeout_until": 1766003600000
+            }
+          ]
+        ],
+        "parent": {
+          "author": "a1b2c3d4-0000-4000-8000-00000000000a",
+          "id": "b985fe012b8b7857099535557efbd446",
+          "version": 3
+        },
+        "server_id": "fixture-server",
+        "updated_at": 1766000102000,
+        "updated_by": "a1b2c3d4-0000-4000-8000-00000000000a",
+        "version": 4
+      },
+      "type": "delta"
+    }
+  ],
+  "parent": {
+    "bans": [],
+    "categories": [],
+    "channels": [],
+    "control_group": {
+      "id": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="
+    },
+    "description": "",
+    "emoji": [],
+    "everyone_permissions": 259,
+    "id": "91eb624d84b437c9d9bf1222c2987963",
+    "members": {
+      "a1b2c3d4-0000-4000-8000-00000000000a": {
+        "joined_at": 1766000000000,
+        "roles": [],
+        "sync": true
+      },
+      "a1b2c3d4-0000-4000-8000-00000000000b": {
+        "joined_at": 1766000001000,
+        "roles": [],
+        "sync": true
+      },
+      "a1b2c3d4-0000-4000-8000-00000000000c": {
+        "joined_at": 1766000002000,
+        "roles": [],
+        "sync": true
+      },
+      "a1b2c3d4-0000-4000-8000-00000000000d": {
+        "joined_at": 1766000003000,
+        "roles": [],
+        "sync": true
+      }
+    },
+    "name": "Night Owls",
+    "owner": "a1b2c3d4-0000-4000-8000-00000000000a",
+    "removed": [],
+    "roles": [],
+    "server_id": "fixture-server",
+    "sticker_packs": [],
+    "updated_at": 1766000000000,
+    "updated_by": "a1b2c3d4-0000-4000-8000-00000000000a",
+    "version": 1
+  }
+}

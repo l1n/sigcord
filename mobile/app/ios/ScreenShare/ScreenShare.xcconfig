@@ -1,0 +1,5 @@
+// The ScreenShare broadcast extension's settings: only Flutter's generated
+// ones (FLUTTER_BUILD_NAME and _NUMBER, so its version is the app's). Not
+// Flutter/Debug.xcconfig: that links the Rust core, which the extension
+// doesn't use (and an extension has 50 MB).
+#include "../Flutter/Generated.xcconfig"

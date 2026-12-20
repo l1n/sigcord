@@ -1,0 +1,68 @@
+{
+ "about": "When a new custom status clears, by the choice's index in Discord's list (Today, 4 hours, 1 hour, 30 minutes, Don't clear): Today is local midnight, by the offset where it's set; null never.",
+ "core": "guild_core::presence::clear_at",
+ "pure": "status_clear_at",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "choice": 0,
+    "now": {
+     "ms": 1797822000000,
+     "offset": -18000
+    }
+   },
+   "out": 1797829200000
+  },
+  {
+   "in": {
+    "choice": 0,
+    "now": {
+     "ms": 1797822000000,
+     "offset": 19800
+    }
+   },
+   "out": 1797877800000
+  },
+  {
+   "in": {
+    "choice": 1,
+    "now": {
+     "ms": 1797822000000,
+     "offset": -18000
+    }
+   },
+   "out": 1797836400000
+  },
+  {
+   "in": {
+    "choice": 2,
+    "now": {
+     "ms": 1797822000000,
+     "offset": -18000
+    }
+   },
+   "out": 1797825600000
+  },
+  {
+   "in": {
+    "choice": 3,
+    "now": {
+     "ms": 1797822000000,
+     "offset": -18000
+    }
+   },
+   "out": 1797823800000
+  },
+  {
+   "in": {
+    "choice": 4,
+    "now": {
+     "ms": 1797822000000,
+     "offset": -18000
+    }
+   },
+   "out": null
+  }
+ ]
+}

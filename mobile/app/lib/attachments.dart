@@ -1,0 +1,511 @@
+// Attachments: picking files to send, showing received ones (images inline,
+// anything else as a tile), and opening or sharing them.
+//
+// Picking, opening and sharing go through a small platform channel
+// ("signal_guilds/files": MainActivity.kt on Android, AppDelegate.swift on
+// iOS) rather than a plugin. It uses only the system pickers and share
+// sheets, so it needs no permissions.
+
+import 'dart:io';
+
+// ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'image_viewer.dart';
+import 'player.dart';
+import 'pure.dart';
+import 'store.dart';
+import 'theme.dart';
+import 'unreachable.dart';
+import 'voice.dart';
+
+/// Text and files another app shared to us (files already copied in).
+class SharedIn {
+  const SharedIn({required this.text, required this.files, this.failed = 0});
+  final String text;
+  final List<PickedFile> files;
+
+  /// Files we couldn't read (or past the first ten).
+  final int failed;
+}
+
+/// A file the user picked, already copied into the app's cache.
+class PickedFile {
+  const PickedFile({required this.path, required this.name, required this.size, required this.mime});
+  final String path;
+  final String name;
+  final int size;
+  final String mime;
+
+  bool get isImage => isImageType(mime);
+}
+
+class NativeFiles {
+  static const _ch = MethodChannel('signal_guilds/files');
+
+  /// The system file picker (or photo picker with [images], photos and
+  /// videos with [media]); null if cancelled.
+  static Future<PickedFile?> pick({bool images = false, bool media = false}) async {
+    final r = await _ch.invokeMapMethod<String, dynamic>('pick', {'images': images, 'media': media});
+    return r == null ? null : _picked(r);
+  }
+
+  static PickedFile _picked(Map r) {
+    final name = r['name'] as String? ?? 'file';
+    var mime = r['mime'] as String? ?? '';
+    if (mime.isEmpty || mime == 'application/octet-stream') mime = mimeOf(name);
+    return PickedFile(path: r['path'] as String, name: name, size: (r['size'] as num?)?.toInt() ?? 0, mime: mime);
+  }
+
+  /// Bumped when something was shared to us from another app (the share
+  /// sheet: Android's ShareActivity, iOS's Share extension); [takeShare]
+  /// then has it.
+  static final shareReady = ValueNotifier<int>(0);
+
+  /// What was shared to us, once (null if nothing, or nothing new).
+  static Future<SharedIn?> takeShare() async {
+    try {
+      final r = await _ch.invokeMapMethod<String, dynamic>('takeShare');
+      if (r == null) return null;
+      return SharedIn(
+        text: r['text'] as String? ?? '',
+        files: [for (final f in (r['files'] as List? ?? const [])) _picked(f as Map)],
+        failed: (r['failed'] as num?)?.toInt() ?? 0,
+      );
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  static String? _temp;
+
+  /// A cache directory the open and share actions can hand files out from.
+  static Future<String> tempDir() async {
+    if (_temp != null) return _temp!;
+    try {
+      _temp = await _ch.invokeMethod<String>('tempDir');
+    } on MissingPluginException {
+      _temp = null;
+    }
+    return _temp ??= Directory.systemTemp.path;
+  }
+
+  /// Open in another app (Android) or Quick Look (iOS). False if nothing
+  /// could show it.
+  static Future<bool> open(String path, String mime) async => await _ch.invokeMethod<bool>('open', {'path': path, 'mime': mime}) ?? false;
+
+  /// The system share sheet (send to an app, save to Files, ...).
+  static Future<void> share(String path, String mime) => _ch.invokeMethod('share', {'path': path, 'mime': mime});
+  static Future<void> shareText(String text) => _ch.invokeMethod('shareText', {'text': text});
+
+  /// A picture into the phone's photos (the image viewer's Save). False
+  /// where that can't be done here (Android 9 and older; Photos refused).
+  static Future<bool> saveImage(String path, String mime, String name) async {
+    try {
+      return await _ch.invokeMethod<bool>('saveImage', {'path': path, 'mime': mime, 'name': name}) ?? false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// Share to Signal's own share screen (Molly's if that's what's
+  /// installed), or Android's sheet if neither is.
+  static Future<void> shareToSignal(String text) => _ch.invokeMethod('shareToSignal', {'text': text});
+
+  /// A signal.group link the app was opened with (Android), and later ones.
+  static Future<String?> launchLink() async {
+    try {
+      return await _ch.invokeMethod<String>('launchLink');
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  static void Function(String url)? _onLink;
+  static bool _listening = false;
+
+  /// Hear from the platform side: links we're opened with, shares.
+  static void listen() {
+    if (_listening) return;
+    _listening = true;
+    _ch.setMethodCallHandler((call) async {
+      if (call.method == 'link' && call.arguments is String) _onLink?.call(call.arguments as String);
+      if (call.method == 'shareReady') shareReady.value++;
+    });
+  }
+
+  static void onLink(void Function(String url) f) {
+    _onLink = f;
+    listen();
+  }
+
+  /// A web link in the browser. False if it isn't http(s) or nothing opened it.
+  static Future<bool> openUrl(String url) async {
+    try {
+      return await _ch.invokeMethod<bool>('openUrl', {'url': url}) ?? false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// A cached video's first frame as PNG, or null.
+  static Future<Uint8List?> thumbnail(String path) async {
+    try {
+      return await _ch.invokeMethod<Uint8List>('thumbnail', {'path': path});
+    } on PlatformException {
+      return null;
+    }
+  }
+}
+
+bool isImageType(String? mime) {
+  final m = (mime ?? '').toLowerCase();
+  // Formats Flutter can decode; SVG and HEIC aren't among them everywhere.
+  return const ['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp', 'image/bmp'].contains(m);
+}
+
+const _mimeByExt = {
+  'png': 'image/png',
+  'jpg': 'image/jpeg',
+  'jpeg': 'image/jpeg',
+  'gif': 'image/gif',
+  'webp': 'image/webp',
+  'bmp': 'image/bmp',
+  'heic': 'image/heic',
+  'heif': 'image/heif',
+  'pdf': 'application/pdf',
+  'txt': 'text/plain',
+  'log': 'text/plain',
+  'md': 'text/markdown',
+  'json': 'application/json',
+  'zip': 'application/zip',
+  'mp4': 'video/mp4',
+  'mov': 'video/quicktime',
+  'webm': 'video/webm',
+  'm4v': 'video/x-m4v',
+  'mp3': 'audio/mpeg',
+  'm4a': 'audio/mp4',
+  'ogg': 'audio/ogg',
+  'aac': 'audio/aac',
+};
+
+String _extOf(String s) {
+  final base = s.split('/').last;
+  return base.contains('.') ? base.split('.').last.toLowerCase() : '';
+}
+
+/// The extension [f] goes view-once with, asked of core (Pure.viewOnceExt):
+/// null if it can't go view-once.
+String? viewOnceExtOf(PickedFile f) => Pure.viewOnceExt(f.path, f.name, f.mime);
+
+/// [f]'s path, renamed to end in [ext] if it doesn't (picked files can
+/// arrive without one).
+Future<String> pathWithExtension(PickedFile f, String ext) async {
+  if (_extOf(f.path) == ext) return f.path;
+  return (await File(f.path).rename('${f.path}.$ext')).path;
+}
+
+/// A file extension for a MIME type (the first that maps to it), or null.
+String? mimeExtension(String mime) => _mimeByExt.entries.where((e) => e.value == mime.toLowerCase()).map((e) => e.key).firstOrNull;
+
+/// A MIME type from a file name, for files that arrive without one.
+String mimeOf(String name) {
+  final dot = name.lastIndexOf('.');
+  if (dot < 0) return 'application/octet-stream';
+  return _mimeByExt[name.substring(dot + 1).toLowerCase()] ?? 'application/octet-stream';
+}
+
+IconData fileIcon(String mime) {
+  if (mime.startsWith('image/')) return Icons.image_outlined;
+  if (mime.startsWith('video/')) return Icons.movie_outlined;
+  if (mime.startsWith('audio/')) return Icons.audiotrack_rounded;
+  if (mime == 'application/pdf') return Icons.picture_as_pdf_outlined;
+  if (mime.startsWith('text/')) return Icons.description_outlined;
+  if (mime.contains('zip') || mime.contains('compressed')) return Icons.folder_zip_outlined;
+  return Icons.insert_drive_file_outlined;
+}
+
+/// Images up to this size load inline; bigger ones show as a file tile.
+const inlineImageLimit = 20 * 1024 * 1024;
+
+/// One attachment of a message: an inline image or a file tile.
+class AttachmentView extends StatelessWidget {
+  const AttachmentView({super.key, required this.store, required this.a, this.msg});
+  final GuildStore store;
+  final Json a;
+
+  /// The message it's in: the viewer pages through the chat from it.
+  final Json? msg;
+
+  @override
+  Widget build(BuildContext context) {
+    final size = (a['size'] as num?)?.toInt() ?? 0;
+    // What it is comes from core, by its type alone, as the desktop draws
+    // it (DESIGN.md, The message view).
+    final kind = a['kind'] as String?;
+    if (kind == 'voice') return VoicePlayer(store: store, a: a, msg: msg);
+    // Flutter plays GIF images itself (looping, silent, while on screen:
+    // player.dart's GifImageSlot); Signal's GIF (a silent video) and videos
+    // play in our own player (player.dart).
+    final gif = a['gif'] == true || attachmentMime(a) == 'image/gif';
+    if (kind == 'picture' && size <= inlineImageLimit) return _InlineImage(store: store, a: a, gif: gif, msg: msg);
+    if (kind == 'gif' && playsHere(a) && size <= inlineImageLimit) {
+      return InlineGifVideo(store: store, a: a, msg: msg, fallback: _FileTile(store: store, a: a));
+    }
+    if (playsHere(a)) return InlineVideo(store: store, a: a, msg: msg, fallback: _FileTile(store: store, a: a));
+    return _FileTile(store: store, a: a);
+  }
+}
+
+/// A file of one of our messages still on its way (or failed): its id is
+/// the core's local one until it's uploaded.
+bool isSendingFile(Json a) => (a['id'] as String? ?? '').startsWith('sending:');
+
+/// "GIF" in the corner of an animation: at the top while it's sending, as
+/// the sending strip covers its foot (sending.dart).
+class _GifBadge extends StatelessWidget {
+  const _GifBadge({required this.child, this.sending = false});
+  final Widget child;
+  final bool sending;
+  @override
+  Widget build(BuildContext context) => Stack(children: [
+        child,
+        Positioned(
+          left: 6,
+          top: sending ? 6 : null,
+          bottom: sending ? null : 6,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+            decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.65), borderRadius: BorderRadius.circular(4)),
+            child: const Text('GIF', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Colors.white)),
+          ),
+        ),
+      ]);
+}
+
+String attachmentMime(Json a) {
+  final t = a['content_type'] as String? ?? '';
+  if (t.isNotEmpty && t != 'application/octet-stream') return t;
+  return mimeOf(attachmentName(a));
+}
+
+String attachmentName(Json a) {
+  final n = (a['file_name'] as String? ?? '').trim();
+  if (n.isNotEmpty) return n;
+  final ext = _mimeByExt.entries.where((e) => e.value == a['content_type']).map((e) => '.${e.key}').firstOrNull ?? '';
+  return 'attachment$ext';
+}
+
+class _InlineImage extends StatelessWidget {
+  const _InlineImage({required this.store, required this.a, this.gif = false, this.msg});
+  final GuildStore store;
+  final Json a;
+  final bool gif;
+  final Json? msg;
+
+  @override
+  Widget build(BuildContext context) {
+    final w = (a['width'] as num?)?.toDouble() ?? 0;
+    final h = (a['height'] as num?)?.toDouble() ?? 0;
+    final maxW = (MediaQuery.sizeOf(context).width - 90).clamp(120.0, 320.0);
+    const maxH = 320.0;
+    // Reserve the final size while loading when the sender told us.
+    Size? box;
+    if (w > 0 && h > 0) {
+      final scale = [maxW / w, maxH / h, 1.0].reduce((x, y) => x < y ? x : y);
+      box = Size(w * scale, h * scale);
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: FutureBuilder<Uint8List?>(
+        future: store.attachmentBytes(a),
+        builder: (context, snap) {
+          final b = snap.data;
+          if (b == null) {
+            final failed = snap.connectionState == ConnectionState.done;
+            if (failed && store.filesUnreachable) return CantLoadHere(store: store, width: box?.width ?? 220, height: box?.height ?? 160);
+            if (failed) return _FileTile(store: store, a: a, note: 'Couldn’t load the image');
+            return Container(
+              width: box?.width ?? 220,
+              height: box?.height ?? 160,
+              decoration: BoxDecoration(color: Palette.sidebar, borderRadius: BorderRadius.circular(8)),
+              alignment: Alignment.center,
+              child: const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
+            );
+          }
+          final px = (maxW * MediaQuery.devicePixelRatioOf(context)).ceil();
+          // A tiny GIF (pixel art, a reaction) shows at least 128 across,
+          // crisp. Its size is in its header if the sender didn't say.
+          var shown = box ?? (gif ? gifHeaderSize(b) : null);
+          final small = gif && shown != null && shown.longestSide > 0 && shown.longestSide < _minGif;
+          if (small) shown = shown * (_minGif / shown.longestSide);
+          return GestureDetector(
+            onTap: () => viewAttachment(context, store, a, msg: msg, thumb: b),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxW, maxHeight: maxH),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: Semantics(
+                  label: 'Image ${attachmentName(a)}',
+                  image: true,
+                  child: () {
+                    final img = small
+                        ? Image.memory(b,
+                            width: shown!.width,
+                            height: shown.height,
+                            fit: BoxFit.contain,
+                            filterQuality: FilterQuality.none,
+                            gaplessPlayback: true,
+                            errorBuilder: (_, __, ___) => _FileTile(store: store, a: a, note: 'Can’t show this image'))
+                        : Image.memory(b,
+                            cacheWidth: px,
+                            fit: BoxFit.contain,
+                            gaplessPlayback: true,
+                            errorBuilder: (_, __, ___) => _FileTile(store: store, a: a, note: 'Can’t show this image'));
+                    return gif ? GifImageSlot(child: _GifBadge(sending: isSendingFile(a), child: img)) : img;
+                  }(),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// The smallest a GIF shows in the chat, across its longer side.
+const _minGif = 128.0;
+
+/// A GIF's size from its header ("GIF87a"/"GIF89a", then width and height
+/// as little-endian 16-bit numbers), or null if it isn't one.
+Size? gifHeaderSize(List<int> b) {
+  if (b.length < 10 || b[0] != 0x47 || b[1] != 0x49 || b[2] != 0x46 || b[3] != 0x38) return null;
+  final w = b[6] | (b[7] << 8);
+  final h = b[8] | (b[9] << 8);
+  return w > 0 && h > 0 ? Size(w.toDouble(), h.toDouble()) : null;
+}
+
+class _FileTile extends StatelessWidget {
+  const _FileTile({required this.store, required this.a, this.note});
+  final GuildStore store;
+  final Json a;
+  final String? note;
+
+  @override
+  Widget build(BuildContext context) {
+    final mime = attachmentMime(a);
+    final name = attachmentName(a);
+    // No size known (0): none shown.
+    final bytes = (a['size'] as num?)?.toInt() ?? 0;
+    final size = bytes > 0 ? Pure.sizeText(bytes) : '';
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Material(
+        color: Palette.sidebar,
+        borderRadius: BorderRadius.circular(8),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => store.openAttachment(a),
+          onLongPress: () => store.openAttachment(a, share: true),
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 340),
+            padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(8), border: Border.all(color: Palette.rail)),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(fileIcon(mime), size: 34, color: Palette.blurple),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  Text(name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: Palette.link, fontWeight: FontWeight.w600)),
+                  Text(note ?? [if (size.isNotEmpty) size, mime].join(' · '),
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: Palette.muted)),
+                ]),
+              ),
+              IconButton(
+                tooltip: 'Open',
+                icon: Icon(Icons.open_in_new_rounded, size: 20, color: Palette.muted),
+                onPressed: () => store.openAttachment(a),
+              ),
+              IconButton(
+                tooltip: 'Share',
+                icon: Icon(Platform.isIOS ? Icons.ios_share_rounded : Icons.share_rounded, size: 20, color: Palette.muted),
+                onPressed: () => store.openAttachment(a, share: true),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// What's about to be sent, above the composer.
+class PendingAttachment extends StatelessWidget {
+  const PendingAttachment({super.key, required this.file, required this.onRemove, this.viewOnce = false, this.onViewOnce});
+  final PickedFile file;
+  final VoidCallback onRemove;
+
+  /// Signal's "1": send it to be opened once, without a caption. Null
+  /// when [file] isn't a photo or video.
+  final bool viewOnce;
+  final ValueChanged<bool>? onViewOnce;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: Palette.sidebar,
+      padding: const EdgeInsets.fromLTRB(16, 8, 4, 8),
+      child: Row(children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: file.isImage
+              ? Image.file(File(file.path),
+                  width: 56, height: 56, fit: BoxFit.cover, cacheWidth: 168, errorBuilder: (_, __, ___) => _icon(file.mime))
+              : _icon(file.mime),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(file.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+            Text(
+                [if (file.size > 0) Pure.sizeText(file.size), viewOnce ? 'view once · no caption, and no copy kept here' : 'add a caption below, or just send']
+                    .where((s) => s.isNotEmpty)
+                    .join(' · '),
+                style: TextStyle(fontSize: 12, color: viewOnce ? Palette.blurple : Palette.muted)),
+          ]),
+        ),
+        if (onViewOnce != null)
+          Tooltip(
+            message: viewOnce ? 'View once: on' : 'View once: off',
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: () => onViewOnce!(!viewOnce),
+              child: Container(
+                width: 32,
+                height: 32,
+                margin: const EdgeInsets.symmetric(horizontal: 6),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: viewOnce ? Palette.blurple : Colors.transparent,
+                  border: Border.all(color: viewOnce ? Palette.blurple : Palette.muted, width: 1.6),
+                ),
+                child:
+                    Text('1', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: viewOnce ? Palette.onAccent : Palette.muted)),
+              ),
+            ),
+          ),
+        IconButton(tooltip: 'Remove attachment', icon: const Icon(Icons.close, size: 18), onPressed: onRemove),
+      ]),
+    );
+  }
+
+  Widget _icon(String mime) =>
+      Container(width: 56, height: 56, color: Palette.input, child: Icon(fileIcon(mime), color: Palette.blurple, size: 30));
+}

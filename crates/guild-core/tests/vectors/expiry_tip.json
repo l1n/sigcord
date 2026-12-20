@@ -1,0 +1,14 @@
+{
+ "about": "A disappearing message's tooltip: how long it has left once its timer runs (expires_at, ms), or how long it will have once seen (expires_in, seconds).",
+ "core": "guild_core::fmt::expiry_tip",
+ "pure": "expiry_tip",
+ "dart": null,
+ "cases": [
+  {"in": {"expires_at": null, "expires_in": 604800, "now": 0}, "out": "Disappears 1 week after it's seen"},
+  {"in": {"expires_at": null, "expires_in": 90, "now": 0}, "out": "Disappears 1 minute 30 seconds after it's seen"},
+  {"in": {"expires_at": 1000, "expires_in": 3600, "now": 1500}, "out": "Disappearing now"},
+  {"in": {"expires_at": 91500, "expires_in": 3600, "now": 1000}, "out": "Disappears in 1m 30s"},
+  {"in": {"expires_at": 90000000, "expires_in": null, "now": 0}, "out": "Disappears in 1d 1h"},
+  {"in": {"expires_at": null, "expires_in": null, "now": 0}, "out": ""}
+ ]
+}

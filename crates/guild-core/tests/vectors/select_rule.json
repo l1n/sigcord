@@ -1,0 +1,14 @@
+{
+ "about": "A bot's select menu's rule over its choices (min and max as the bot gave them, out of so many choices); empty when one choice is all it takes. The apps read it from the view's buttons (rule, max_picks).",
+ "core": "guild_core::views::message::select_rule",
+ "pure": null,
+ "dart": null,
+ "cases": [
+  {"in": {"min": 0, "max": 0, "options": 3}, "out": ""},
+  {"in": {"min": 1, "max": 1, "options": 3}, "out": ""},
+  {"in": {"min": 1, "max": 2, "options": 3}, "out": "Pick 1 to 2"},
+  {"in": {"min": 0, "max": 3, "options": 5}, "out": "Pick up to 3"},
+  {"in": {"min": 2, "max": 2, "options": 3}, "out": "Pick 2"},
+  {"in": {"min": 0, "max": 9, "options": 2}, "out": "Pick up to 2"}
+ ]
+}

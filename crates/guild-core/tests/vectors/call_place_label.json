@@ -1,0 +1,12 @@
+{
+ "about": "A group call's place, as its panel, ring card and notification say it: a server's channel with its server, a group chat's name, or Group call when it has none.",
+ "core": "guild_core::calls::words::place_label",
+ "pure": "call_place_label",
+ "dart": null,
+ "cases": [
+  {"in": {"channel": "Lounge", "server": "Night Owls"}, "out": "Lounge / Night Owls"},
+  {"in": {"channel": "Family"}, "out": "Family"},
+  {"in": {"channel": "Family", "server": " "}, "out": "Family"},
+  {"in": {"channel": "  "}, "out": "Group call"}
+ ]
+}

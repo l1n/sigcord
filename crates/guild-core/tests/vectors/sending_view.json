@@ -1,0 +1,17 @@
+{
+ "about": "The strip on a message that's sending: whole percent uploaded (when the backend counts bytes), its words, and the bytes. The phone reads them from the view's JSON (percent, label, bytes_label), so it has no copy.",
+ "core": "guild_core::outbox::SendingView percent, label, bytes_label",
+ "pure": null,
+ "dart": null,
+ "cases": [
+  {"in": {"sending": {"stage": "preparing"}}, "out": {"percent": null, "label": "Preparing…", "bytes_label": null}},
+  {"in": {"sending": {"stage": "uploading", "done": 0, "total": 5000, "measured": false}}, "out": {"percent": null, "label": "Sending…", "bytes_label": null}},
+  {"in": {"sending": {"stage": "uploading", "done": 500, "total": 800, "measured": true}}, "out": {"percent": 62, "label": "Sending… 62%", "bytes_label": "500 B of 800 B"}},
+  {"in": {"sending": {"stage": "uploading", "done": 2100, "total": 5000, "measured": true}}, "out": {"percent": 42, "label": "Sending… 42%", "bytes_label": "2.1 KB of 5 KB"}},
+  {"in": {"sending": {"stage": "uploading", "done": 1200000, "total": 3400000, "measured": true}}, "out": {"percent": 35, "label": "Sending… 35%", "bytes_label": "1.2 MB of 3.4 MB"}},
+  {"in": {"sending": {"stage": "uploading", "done": 9000, "total": 5000, "measured": true}}, "out": {"percent": 100, "label": "Sending… 100%", "bytes_label": "5 KB of 5 KB"}},
+  {"in": {"sending": {"stage": "sending", "done": 5000, "total": 5000, "measured": true}}, "out": {"percent": null, "label": "Sending…", "bytes_label": null}},
+  {"in": {"sending": {"stage": "failed"}}, "out": {"percent": null, "label": "Couldn't send", "bytes_label": null}},
+  {"in": {"sending": {"stage": "failed", "posted": true}}, "out": {"percent": null, "label": "Couldn't make the thread", "bytes_label": null}}
+ ]
+}

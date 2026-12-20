@@ -1,0 +1,10 @@
+{
+ "about": "Hiding someone's stories, Signal's words. Nothing is deleted, so it isn't red.",
+ "core": "guild_core::asks::hide_story_confirm",
+ "pure": "hide_story_confirm",
+ "dart": null,
+ "cases": [
+  {"in": {"name": "Ada"}, "out": {"title": "Hide story?", "body": "New story updates from Ada won't appear at the top of the stories list anymore.", "action": "Hide", "danger": false, "reason": null}},
+  {"in": {"name": "🦉 Night Owl"}, "out": {"title": "Hide story?", "body": "New story updates from 🦉 Night Owl won't appear at the top of the stories list anymore.", "action": "Hide", "danger": false, "reason": null}}
+ ]
+}

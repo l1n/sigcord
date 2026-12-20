@@ -1,0 +1,20 @@
+{
+ "about": "Why we're out of a group call, in a few words (null: we left).",
+ "core": "guild_core::calls::words::group_end_words",
+ "pure": "group_end_words",
+ "dart": null,
+ "cases": [
+  {"in": {"reason": "DeviceExplicitlyDisconnected"}, "out": null},
+  {"in": {"reason": "HasMaxDevices"}, "out": "The call is full"},
+  {"in": {"reason": "SfuClientFailedToJoin"}, "out": "Couldn't connect to the call"},
+  {"in": {"reason": "IceFailedWhileConnecting"}, "out": "Couldn't connect to the call"},
+  {"in": {"reason": "IceFailedAfterConnected"}, "out": "Lost the connection to the call"},
+  {"in": {"reason": "ServerExplicitlyDisconnected"}, "out": "The call server disconnected you"},
+  {"in": {"reason": "RemovedFromCall"}, "out": "You were removed from the call"},
+  {"in": {"reason": "DeniedRequestToJoinCall"}, "out": "You weren't let into the call"},
+  {"in": {"reason": "CallManagerIsBusy"}, "out": "You're in another call"},
+  {"in": {"reason": "ServerChangedDemuxId"}, "out": "The call restarted: join again"},
+  {"in": {"reason": "InternalFailure"}, "out": "Call failed"},
+  {"in": {"reason": "SomethingNew"}, "out": "Disconnected from the call"}
+ ]
+}

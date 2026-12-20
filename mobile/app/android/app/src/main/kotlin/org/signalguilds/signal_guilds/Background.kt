@@ -1,0 +1,295 @@
+package org.signalguilds.signal_guilds
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Person
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.Uri
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import android.provider.Settings
+import io.flutter.plugin.common.MethodChannel
+
+/**
+ * The "signal_guilds/background" channel (lib/background.dart).
+ *
+ * Stay connected: Signal's own app wakes for messages and calls through
+ * Google's push, which Signal's servers only send to Signal's app. So, as
+ * Molly-FOSS does without push, a foreground service (StayConnectedService)
+ * keeps our process, with its Flutter engine (Native.kt) and the bridge's
+ * Signal connection, running while the app is closed. It's a setting: on
+ * by itself once an account is linked, off in the demo.
+ *
+ * Rings: when a call rings us and the app isn't in front, an incoming-call
+ * notification (full screen when the phone's locked) with Answer and
+ * Decline. Answer opens the app, which answers; Decline declines without
+ * opening it. Dart says what's ringing (`ring`); we hear back `callAction`.
+ */
+class Background(private val app: Context, private val channel: MethodChannel) {
+    private val manager = app.getSystemService(NotificationManager::class.java)
+    private val prefs = prefs(app)
+    private var ring: Pair<String, String>? = null
+
+    /** An account is open in this process (the demo's never counts). */
+    private var accountOpen = false
+
+    /** The link screen is open: its code has to outlive a switch of apps. */
+    private var linking = false
+
+    init {
+        if (Build.VERSION.SDK_INT >= 26) {
+            val ch = NotificationChannel(RINGS, "Incoming calls", NotificationManager.IMPORTANCE_HIGH)
+            ch.description = "Calls ringing you while the app is closed"
+            // The ringtone and vibration come from CallAudio (Calls.kt).
+            ch.setSound(null, null)
+            ch.enableVibration(false)
+            ch.lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            manager.createNotificationChannel(ch)
+        }
+        channel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "state" -> result.success(state())
+                "setStay" -> {
+                    accountOpen = true
+                    prefs.edit().putBoolean(KEY_STAY, call.argument<Boolean>("on") == true).putBoolean(KEY_CHOSEN, true).apply()
+                    sync()
+                    result.success(state())
+                }
+                // A linked account opened: on, unless the user chose.
+                "defaultOn" -> {
+                    accountOpen = true
+                    if (!prefs.getBoolean(KEY_CHOSEN, false)) prefs.edit().putBoolean(KEY_STAY, true).apply()
+                    sync()
+                    result.success(state())
+                }
+                // Started with no linked account to open: nothing to stay
+                // connected for (the setting stays as it is).
+                "idle" -> {
+                    if (!accountOpen) StayConnectedService.stop(app)
+                    result.success(null)
+                }
+                // Without this, Android pauses the app soon after it leaves
+                // the screen and Signal closes the code's socket, so a code
+                // shown on another screen, or scanned by Signal on this
+                // phone, never links.
+                "linking" -> {
+                    linking = call.argument<Boolean>("on") == true
+                    // Done with nothing open yet: nothing to stay up for.
+                    if (!linking && !accountOpen) StayConnectedService.stop(app) else sync()
+                    result.success(null)
+                }
+                "ring" -> {
+                    val title = call.argument<String>("title")
+                    ring = if (title == null) null else title to (call.argument<String>("body") ?: "")
+                    update()
+                    result.success(null)
+                }
+                "askBatteryExempt" -> result.success(askBatteryExempt())
+                "fullScreenSettings" -> result.success(fullScreenSettings())
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun state(): Map<String, Any> = mapOf(
+        "stay" to prefs.getBoolean(KEY_STAY, false),
+        "battery_exempt" to batteryExempt(),
+        "full_screen" to (Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent()),
+    )
+
+    private fun batteryExempt() = app.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(app.packageName)
+
+    /** Start or stop the service to match the setting. */
+    fun sync() {
+        if (linking) StayConnectedService.start(app, linking = true)
+        else if (!prefs.getBoolean(KEY_STAY, false)) StayConnectedService.stop(app)
+        else if (accountOpen) StayConnectedService.start(app)
+    }
+
+    fun onForeground() {
+        // In front is when Android lets a foreground service start.
+        if (Native.foreground) sync()
+        update()
+    }
+
+    /** Answer or decline the ring, from the notification. */
+    fun callAction(action: String) {
+        manager.cancel(RING_ID)
+        channel.invokeMethod("callAction", action)
+    }
+
+    private fun update() {
+        val r = ring
+        if (r == null || Native.foreground) {
+            manager.cancel(RING_ID)
+            return
+        }
+        try {
+            manager.notify(RING_ID, ringNotice(r.first, r.second))
+        } catch (e: Exception) {
+            DebugLog.w("SGBackground", "ring notice: $e")
+        }
+    }
+
+    private fun ringNotice(title: String, body: String): Notification {
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val open = PendingIntent.getActivity(app, 0x5301, Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), flags)
+        val answer = PendingIntent.getActivity(
+            app, 0x5302,
+            Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(EXTRA_CALL_ACTION, "answer"),
+            flags,
+        )
+        val decline = PendingIntent.getBroadcast(app, 0x5303, Intent(app, CallActionReceiver::class.java).setAction(ACTION_DECLINE), flags)
+        @Suppress("DEPRECATION")
+        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(app, RINGS) else Notification.Builder(app).setPriority(Notification.PRIORITY_MAX)
+        b.setSmallIcon(android.R.drawable.sym_call_incoming)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setCategory(Notification.CATEGORY_CALL)
+            .setOngoing(true)
+            // Its own group: Android bundles ungrouped notifications together.
+            .setGroup("sg-ring")
+            .setContentIntent(open)
+            .setFullScreenIntent(open, true)
+        if (Build.VERSION.SDK_INT >= 26) b.setTimeoutAfter(RING_MS)
+        if (Build.VERSION.SDK_INT >= 31) {
+            val who = Person.Builder().setName(title).setImportant(true).build()
+            b.setStyle(Notification.CallStyle.forIncomingCall(who, decline, answer))
+        } else {
+            b.addAction(Notification.Action.Builder(null, "Decline", decline).build())
+            b.addAction(Notification.Action.Builder(null, "Answer", answer).build())
+        }
+        return b.build()
+    }
+
+    /** Android's "let it run in the background" question (Doze would cut
+     * the connection otherwise). */
+    private fun askBatteryExempt(): Boolean {
+        if (batteryExempt()) return true
+        val h = Native.host ?: return false
+        return try {
+            @Suppress("BatteryLife")
+            h.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + app.packageName)))
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** Android 14+: the setting that lets a ring take the locked screen. */
+    private fun fullScreenSettings(): Boolean {
+        if (Build.VERSION.SDK_INT < 34) return false
+        val h = Native.host ?: return false
+        return try {
+            h.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + app.packageName)))
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    companion object {
+        const val EXTRA_CALL_ACTION = "sg_call_action"
+        const val ACTION_DECLINE = "org.signalguilds.DECLINE"
+        private const val RINGS = "rings"
+        private const val RING_ID = 0x5300
+        private const val RING_MS = 65_000L
+        private const val KEY_STAY = "stay_connected"
+        private const val KEY_CHOSEN = "stay_connected_chosen"
+
+        fun prefs(context: Context) = context.getSharedPreferences("background", Context.MODE_PRIVATE)
+        fun wanted(context: Context) = prefs(context).getBoolean(KEY_STAY, false)
+
+        /** Off for good, as if the person chose it, and stopped now: this
+         * copy has moved (the direct build's Move.kt), maybe with no Dart
+         * running to say so. Nothing starts it again, not even a reboot. */
+        fun off(context: Context) {
+            prefs(context).edit().putBoolean(KEY_STAY, false).putBoolean(KEY_CHOSEN, true).apply()
+            StayConnectedService.stop(context)
+        }
+    }
+}
+
+/** Keeps the process (and so the Signal connection) up; see Background. */
+class StayConnectedService : Service() {
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val manager = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 26) {
+            val ch = NotificationChannel(CHANNEL, "Background connection", NotificationManager.IMPORTANCE_MIN)
+            ch.description = "Shown while the app stays connected for messages and calls"
+            ch.setShowBadge(false)
+            manager.createNotificationChannel(ch)
+        }
+        val open = PendingIntent.getActivity(
+            this, 0x5304,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        @Suppress("DEPRECATION")
+        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else Notification.Builder(this)
+        val linking = intent?.getBooleanExtra(LINKING, false) == true
+        val n = b.setSmallIcon(R.drawable.ic_stat_sigcord)
+            .setContentTitle(if (linking) "Waiting for Signal to link" else "Connected for messages and calls")
+            .setContentText(if (linking) "Keeps the link code working while you scan it" else "Turn this off in the app's settings")
+            .setOngoing(true)
+            .setGroup("sg-connection")
+            .setContentIntent(open)
+            .build()
+        try {
+            if (Build.VERSION.SDK_INT >= 34) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
+            else startForeground(ID, n)
+        } catch (e: Exception) {
+            DebugLog.w("SGBackground", "can't stay connected: $e")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        // Started by Android (after a restart, or at boot): bring the app up
+        // without a window; it opens the linked account by itself.
+        Native.engine(this)
+        // A restart has no link screen to come back to.
+        return if (linking) START_NOT_STICKY else START_STICKY
+    }
+
+    companion object {
+        private const val CHANNEL = "connection"
+        private const val ID = 0x5305
+        private const val LINKING = "linking"
+
+        fun start(context: Context, linking: Boolean = false) {
+            try {
+                val i = Intent(context, StayConnectedService::class.java).putExtra(LINKING, linking)
+                if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i)
+            } catch (e: Exception) {
+                DebugLog.w("SGBackground", "start: $e")
+            }
+        }
+
+        fun stop(context: Context) {
+            context.stopService(Intent(context, StayConnectedService::class.java))
+        }
+    }
+}
+
+/** At boot, and after an update, start staying connected if it's on. */
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        if (Background.wanted(context)) StayConnectedService.start(context)
+    }
+}
+
+/** Decline on the ring notification. */
+class CallActionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Background.ACTION_DECLINE) Native.background?.callAction("decline")
+    }
+}

@@ -1,0 +1,11 @@
+{
+ "about": "Delete for everyone's question: our own message (ours), or someone else's that we may delete as an admin of the chat's Signal group (author's). Both apps ask both, its button red.",
+ "core": "guild_core::asks::delete_message_confirm",
+ "pure": "delete_message_confirm",
+ "dart": null,
+ "cases": [
+  {"in": {"author": "Ada", "ours": true}, "out": {"title": "Delete Message", "body": "Are you sure you want to delete this message? It's deleted for everyone, including people on the regular Signal app.", "action": "Delete", "danger": true, "reason": null}},
+  {"in": {"author": "Linus", "ours": false}, "out": {"title": "Delete Message", "body": "Are you sure you want to delete this message from Linus? As an admin of this chat's Signal group you can delete anyone's message, and it's deleted for everyone, including people on the regular Signal app.", "action": "Delete", "danger": true, "reason": null}},
+  {"in": {"author": "🦉 Night Owl", "ours": false}, "out": {"title": "Delete Message", "body": "Are you sure you want to delete this message from 🦉 Night Owl? As an admin of this chat's Signal group you can delete anyone's message, and it's deleted for everyone, including people on the regular Signal app.", "action": "Delete", "danger": true, "reason": null}}
+ ]
+}

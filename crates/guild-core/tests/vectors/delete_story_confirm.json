@@ -1,0 +1,9 @@
+{
+ "about": "Deleting a story of ours, Signal's words: it goes for everyone who received it. Red.",
+ "core": "guild_core::asks::delete_story_confirm",
+ "pure": "delete_story_confirm",
+ "dart": null,
+ "cases": [
+  {"in": {}, "out": {"title": "Delete this story?", "body": "It will also be deleted for everyone who received it.", "action": "Delete", "danger": true, "reason": null}}
+ ]
+}

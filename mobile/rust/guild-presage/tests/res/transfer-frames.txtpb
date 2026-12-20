@@ -1,0 +1,119 @@
+# A made-up history archive's frames (before gzip and encryption), as
+# Signal's backup.proto text format: one message per block, the first a
+# BackupInfo, the rest Frames. `make-transfer-frames.py` encodes them with
+# protoc against libsignal's backup.proto (v0.108.2), so the field numbers
+# come from Signal's schema, not from our reader.
+# We are 00000000-0000-4000-8000-000000000000; Ada ...0001; Bo ...0002;
+# Cy ...0003 (pinned, no messages); Di ...0004 (only a chat update);
+# Ed ...0005 (an ACI along with a number and PNI, since unregistered).
+# Recipient 5 has only a number (SMS); 16 a number and PNI, no ACI (a
+# message request they never answered).
+version: 1 backupTimeMs: 12345
+---
+recipient { id: 1 self {} }
+---
+recipient { id: 2 contact { aci: "\000\000\000\000\000\000\100\000\200\000\000\000\000\000\000\001" profileSharing: true registered {} profileGivenName: "Ada" } }
+---
+recipient { id: 3 contact { aci: "\000\000\000\000\000\000\100\000\200\000\000\000\000\000\000\002" blocked: true profileSharing: true } }
+---
+recipient { id: 4 group { masterKey: "\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001\001" whitelisted: true } }
+---
+recipient { id: 5 contact { e164: 15550100 } }
+---
+recipient { id: 8 contact { aci: "\000\000\000\000\000\000\100\000\200\000\000\000\000\000\000\003" profileKey: "PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP" profileSharing: true profileGivenName: "Cyrus" nickname { given: "Cy" } systemGivenName: "C." } }
+---
+recipient { id: 9 contact { aci: "\000\000\000\000\000\000\100\000\200\000\000\000\000\000\000\004" systemGivenName: "Di" systemFamilyName: "Smith" } }
+---
+recipient { id: 6 contact { aci: "\000\000\000\000\000\000\100\000\200\000\000\000\000\000\000\005" pni: "\000\000\000\000\000\000\100\000\200\000\000\000\000\000\000\105" e164: 15550101 notRegistered { unregisteredTimestamp: 900 } } }
+---
+recipient { id: 16 contact { pni: "\000\000\000\000\000\000\100\000\200\000\000\000\000\000\000\106" e164: 15550102 registered {} } }
+---
+chat { id: 10 recipientId: 2 expirationTimerMs: 604800000 expireTimerVersion: 3 }
+---
+chat { id: 11 recipientId: 4 }
+---
+chat { id: 12 recipientId: 1 }
+---
+chat { id: 13 recipientId: 5 }
+---
+chat { id: 20 recipientId: 8 pinnedOrder: 1 }
+---
+chat { id: 21 recipientId: 9 }
+---
+chat { id: 15 recipientId: 6 }
+---
+chat { id: 16 recipientId: 16 }
+---
+chatItem { chatId: 10 authorId: 2 dateSent: 1000 incoming { dateReceived: 1001 read: true } standardMessage { text { body: "hi there" bodyRanges { start: 0 length: 2 style: BOLD } } reactions { emoji: "\360\237\230\242" authorId: 2 sentTimestamp: 1400 sortOrder: 1 } reactions { emoji: "\360\237\221\215" authorId: 2 sentTimestamp: 1500 sortOrder: 2 } reactions { emoji: "\342\235\244\357\270\217" authorId: 1 sentTimestamp: 1600 sortOrder: 3 } reactions { emoji: "\360\237\230\202" authorId: 5 sentTimestamp: 1700 sortOrder: 4 } reactions { emoji: "\360\237\230\202" authorId: 99 sentTimestamp: 1750 sortOrder: 5 } reactions { emoji: "nope" authorId: 8 sentTimestamp: 1800 sortOrder: 6 } } }
+---
+chatItem { chatId: 10 authorId: 1 dateSent: 2000 outgoing { dateReceived: 2000 } standardMessage { quote { targetSentTimestamp: 1000 authorId: 2 text { body: "hi there" } type: NORMAL } text { body: "hey Ada" } } }
+---
+chatItem { chatId: 11 authorId: 2 dateSent: 3000 incoming { dateReceived: 3001 } standardMessage { text { body: "\357\277\274 look" bodyRanges { start: 0 length: 1 mentionAci: "\000\000\000\000\000\000\100\000\200\000\000\000\000\000\000\000" } } attachments { pointer { contentType: "image/jpeg" width: 640 height: 480 locatorInfo { key: "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk" encryptedDigest: "dddddddddddddddddddddddddddddddd" size: 1234 transitCdnKey: "abcKey" transitCdnNumber: 3 } } flag: NONE } attachments { pointer { contentType: "audio/aac" locatorInfo { key: "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk" plaintextHash: "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh" size: 99 } } flag: VOICE_MESSAGE } } }
+---
+chatItem { chatId: 11 authorId: 2 dateSent: 4000 incoming { dateReceived: 4001 } stickerMessage { sticker { packId: "pppppppppppppppp" packKey: "KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK" stickerId: 7 emoji: "\360\237\231\202" } reactions { emoji: "\360\237\224\245" authorId: 1 sentTimestamp: 4100 sortOrder: 1 } } }
+---
+chatItem { chatId: 10 authorId: 2 dateSent: 5000 expiresInMs: 60000 expireStartDate: 5001 incoming { dateReceived: 5001 } standardMessage { text { body: "gone soon" } reactions { emoji: "\360\237\221\215" authorId: 1 sentTimestamp: 5100 sortOrder: 1 } } }
+---
+chatItem { chatId: 11 authorId: 2 dateSent: 6000 directionless {} updateMessage { simpleUpdate { type: JOINED_SIGNAL } } }
+---
+chatItem { chatId: 21 authorId: 9 dateSent: 6100 directionless {} updateMessage { simpleUpdate { type: JOINED_SIGNAL } } }
+---
+chatItem { chatId: 12 authorId: 1 dateSent: 7000 outgoing { dateReceived: 7000 } standardMessage { text { body: "note to self" } } }
+---
+chatItem { chatId: 10 authorId: 2 dateSent: 8000 incoming { dateReceived: 8001 } revisions { chatId: 10 authorId: 2 dateSent: 7500 incoming { dateReceived: 7501 } standardMessage { text { body: "frist" } } } standardMessage { text { body: "first" } } }
+---
+chatItem { chatId: 13 authorId: 5 dateSent: 9000 incoming { dateReceived: 9001 } standardMessage { text { body: "from a number https://example.org/x" } linkPreview { url: "https://example.org/x" title: "X" } reactions { emoji: "\360\237\221\215" authorId: 1 sentTimestamp: 9100 sortOrder: 1 } } }
+---
+chatItem { chatId: 10 authorId: 2 dateSent: 9500 incoming { dateReceived: 9501 } viewOnceMessage { reactions { emoji: "\360\237\230\256" authorId: 1 sentTimestamp: 9550 sortOrder: 1 } } }
+---
+chatItem { chatId: 10 authorId: 2 dateSent: 9600 incoming { dateReceived: 9601 } remoteDeletedMessage {} }
+---
+chatItem { chatId: 10 authorId: 2 dateSent: 10000 expireStartDate: 10001 expiresInMs: 4000000000000 incoming { dateReceived: 10001 read: true } standardMessage { text { body: "goes in a century" } } }
+---
+chatItem { chatId: 10 authorId: 2 dateSent: 10100 expiresInMs: 60000 incoming { dateReceived: 10101 } standardMessage { text { body: "not read yet" } } }
+---
+chatItem { chatId: 10 authorId: 1 dateSent: 10200 expiresInMs: 60000 outgoing { dateReceived: 10200 } standardMessage { text { body: "mine, long gone" } } }
+---
+chatItem { chatId: 11 authorId: 2 dateSent: 10300 incoming { dateReceived: 10301 } standardMessage { attachments { pointer { contentType: "image/jpeg" fileName: "IMG_1.jpg" caption: "sunset" width: 10 height: 20 locatorInfo { key: "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk" plaintextHash: "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh" size: 77 transitCdnKey: "plainKey" transitCdnNumber: 3 } } flag: NONE } } }
+---
+chatItem { chatId: 11 authorId: 2 dateSent: 10400 incoming { dateReceived: 10401 } standardMessage { attachments { pointer { contentType: "video/mp4" width: 4 height: 3 } flag: NONE } } }
+---
+chatItem { chatId: 11 authorId: 1 dateSent: 10500 outgoing { dateReceived: 10500 } standardMessage { text { body: "the start of a long one" } longText { contentType: "text/x-signal-plain" locatorInfo { key: "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk" encryptedDigest: "dddddddddddddddddddddddddddddddd" size: 5000 transitCdnKey: "longKey" transitCdnNumber: 3 } } } }
+---
+chatItem { chatId: 11 authorId: 2 dateSent: 10600 incoming { dateReceived: 10601 } poll { question: "Lunch?" allowMultiple: true options { option: "pizza" votes { voterId: 1 voteCount: 1 } votes { voterId: 2 voteCount: 2 } } options { option: "soup" votes { voterId: 2 voteCount: 2 } } reactions { emoji: "\360\237\215\225" authorId: 2 sentTimestamp: 10650 sortOrder: 1 } } }
+---
+chatItem { chatId: 10 authorId: 1 dateSent: 10700 directionless {} updateMessage { individualCall { callId: 77 type: VIDEO_CALL direction: OUTGOING state: NOT_ACCEPTED startedCallTimestamp: 10700 } } }
+---
+chatItem { chatId: 11 authorId: 2 dateSent: 10800 directionless {} updateMessage { groupCall { callId: 78 state: GENERIC startedCallRecipientId: 2 startedCallTimestamp: 10800 } } }
+---
+chatItem { chatId: 10 authorId: 2 dateSent: 10900 incoming { dateReceived: 10901 } contactMessage { contact { name { givenName: "Grace" familyName: "Hopper" } number { value: "+15550100" type: MOBILE } organization: "Navy" } reactions { emoji: "\360\237\221\215" authorId: 1 sortOrder: 1700000000000 } } }
+---
+chatItem { chatId: 10 authorId: 2 dateSent: 11000 incoming { dateReceived: 11001 } paymentNotification { amountMob: "1.5" feeMob: "0.01" note: "lunch" } }
+---
+chatItem { chatId: 10 authorId: 2 dateSent: 11100 incoming { dateReceived: 11101 } giftBadge { receiptCredentialPresentation: "rrrr" state: OPENED } }
+---
+chatItem { chatId: 10 authorId: 2 dateSent: 11200 incoming { dateReceived: 11201 } directStoryReplyMessage { textReply { text { body: "nice story" } } reactions { emoji: "\360\237\230\202" authorId: 1 sentTimestamp: 11250 sortOrder: 1 } } }
+---
+chatItem { chatId: 10 authorId: 1 dateSent: 11300 outgoing { dateReceived: 11300 } directStoryReplyMessage { emoji: "\360\237\224\245" } }
+---
+chatItem { chatId: 11 authorId: 2 dateSent: 11400 incoming { dateReceived: 11401 } adminDeletedMessage { adminId: 2 } }
+---
+recipient { id: 7 releaseNotes {} }
+---
+chat { id: 14 recipientId: 7 }
+---
+chatItem { chatId: 14 authorId: 7 dateSent: 11500 incoming { dateReceived: 11501 } standardMessage { text { body: "what's new" } } }
+---
+chatItem { chatId: 10 authorId: 1 dateSent: 11600 outgoing { dateReceived: 11600 } standardMessage { quote { authorId: 2 text { body: "lost" } type: NORMAL } text { body: "replying" } } }
+---
+chatItem { chatId: 11 authorId: 2 dateSent: 11700 standardMessage { text { body: "no direction https://example.org/x" } linkPreview { url: "https://example.org/x" title: "X" } reactions { emoji: "\360\237\221\215" authorId: 1 sentTimestamp: 11750 sortOrder: 1 } } }
+---
+chatItem { chatId: 10 authorId: 2 dateSent: 11800 directionless {} updateMessage { expirationTimerChange { expiresInMs: 604800000 } } }
+---
+chatItem { chatId: 10 authorId: 2 dateSent: 12000 incoming { dateReceived: 12001 } standardMessage { text { body: "see https://example.org/a" } linkPreview { url: "https://example.org/a" title: "A page" description: "About it" date: 11990 image { contentType: "image/jpeg" width: 300 height: 200 locatorInfo { key: "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk" plaintextHash: "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh" size: 55 transitCdnKey: "prevKey" transitCdnNumber: 3 } } } } }
+---
+chatItem { chatId: 10 authorId: 1 dateSent: 12100 outgoing { dateReceived: 12100 } standardMessage { text { body: "and https://example.org/b" } linkPreview { url: "https://example.org/b" title: "B" image { contentType: "image/png" locatorInfo { key: "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk" plaintextHash: "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh" size: 9 } } } linkPreview { url: "" title: "no link" } } }
+---
+chatItem { chatId: 15 authorId: 6 dateSent: 12200 incoming { dateReceived: 12201 } standardMessage { text { body: "still here?" } } }
+---
+chatItem { chatId: 16 authorId: 1 dateSent: 12300 outgoing { dateReceived: 12300 } standardMessage { text { body: "hello?" } } }

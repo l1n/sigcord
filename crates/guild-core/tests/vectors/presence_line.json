@@ -1,0 +1,169 @@
+{
+ "about": "The line under our own name and our avatar's dot: Not connected, else our custom status (shown and sent with sharing off too, until it runs out), else our state when shared (our offline is Invisible), else Connected to Signal; Do Not Disturb holds back notifications only while shared.",
+ "core": "guild_core::presence::my_view",
+ "pure": null,
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "presence": {
+     "share": false,
+     "state": "online"
+    },
+    "now": 1797822000000,
+    "connected": true
+   },
+   "out": {
+    "line": "Connected to Signal",
+    "line_kind": "connected",
+    "dot": "",
+    "status_line": null,
+    "dnd": false
+   }
+  },
+  {
+   "in": {
+    "presence": {
+     "share": true,
+     "state": "idle"
+    },
+    "now": 1797822000000,
+    "connected": false
+   },
+   "out": {
+    "line": "Not connected",
+    "line_kind": "disconnected",
+    "dot": "idle",
+    "status_line": null,
+    "dnd": false
+   }
+  },
+  {
+   "in": {
+    "presence": {
+     "share": false,
+     "state": "online",
+     "text": "on owl watch",
+     "emoji": "🦉",
+     "until": 1797822060000
+    },
+    "now": 1797822000000,
+    "connected": true
+   },
+   "out": {
+    "line": "🦉 on owl watch",
+    "line_kind": "status",
+    "dot": "",
+    "status_line": "🦉 on owl watch",
+    "dnd": false
+   }
+  },
+  {
+   "in": {
+    "presence": {
+     "share": false,
+     "state": "online",
+     "text": "on owl watch",
+     "emoji": "🦉",
+     "until": 1797822000000
+    },
+    "now": 1797822000000,
+    "connected": true
+   },
+   "out": {
+    "line": "Connected to Signal",
+    "line_kind": "connected",
+    "dot": "",
+    "status_line": null,
+    "dnd": false
+   }
+  },
+  {
+   "in": {
+    "presence": {
+     "share": false,
+     "state": "online",
+     "emoji": "🦉"
+    },
+    "now": 1797822000000,
+    "connected": true
+   },
+   "out": {
+    "line": "🦉",
+    "line_kind": "status",
+    "dot": "",
+    "status_line": "🦉",
+    "dnd": false
+   }
+  },
+  {
+   "in": {
+    "presence": {
+     "share": true,
+     "state": "idle"
+    },
+    "now": 1797822000000,
+    "connected": true
+   },
+   "out": {
+    "line": "Idle",
+    "line_kind": "state",
+    "dot": "idle",
+    "status_line": null,
+    "dnd": false
+   }
+  },
+  {
+   "in": {
+    "presence": {
+     "share": true,
+     "state": "offline"
+    },
+    "now": 1797822000000,
+    "connected": true
+   },
+   "out": {
+    "line": "Invisible",
+    "line_kind": "state",
+    "dot": "offline",
+    "status_line": null,
+    "dnd": false
+   }
+  },
+  {
+   "in": {
+    "presence": {
+     "share": true,
+     "state": "dnd",
+     "text": "heads down"
+    },
+    "now": 1797822000000,
+    "connected": true
+   },
+   "out": {
+    "line": "heads down",
+    "line_kind": "status",
+    "dot": "dnd",
+    "status_line": "heads down",
+    "dnd": true
+   }
+  },
+  {
+   "in": {
+    "presence": {
+     "share": false,
+     "state": "dnd"
+    },
+    "now": 1797822000000,
+    "connected": true
+   },
+   "out": {
+    "line": "Connected to Signal",
+    "line_kind": "connected",
+    "dot": "",
+    "status_line": null,
+    "dnd": false
+   }
+  }
+ ]
+}

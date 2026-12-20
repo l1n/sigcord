@@ -1,0 +1,34 @@
+sigcord turns group chats into servers: channels in categories, roles and permissions, threads and forums, voice and stage channels, events, and the tools to run them. It works with Signal groups: every channel is an ordinary Signal group, end-to-end encrypted, and people on the official Signal app can still read and reply.
+
+There's no sigcord server and no new account. sigcord links to your existing Signal account as another device, the way a desktop app does, and everything travels through Signal, end-to-end encrypted.
+
+SERVERS AND CHANNELS
+• Text channels in categories, announcement channels, threads and forum channels
+• Voice, video and stage channels, with screen sharing and a soundboard
+• Scheduled events, polls, pins, search, custom emoji and stickers
+• Invite links, server templates, vanity names and server discovery
+
+ROLES AND MODERATION
+• Roles with colours, icons and permissions, and channels only some roles see
+• Kick, ban, timeouts, slowmode, AutoMod, age-restricted channels, an audit log
+• Onboarding and rules for new members
+
+STILL YOUR SIGNAL
+• Direct messages and plain groups sit beside your servers
+• Replies, reactions, edits, deletes, formatting, view-once media and stories
+• Voice messages, photos, videos, files, and GIFs with your own GIPHY key
+• Voice and video calls
+• Friend map: share where you are with friends you pick, for as long as you pick (off until you turn it on)
+
+PRIVATE BY DESIGN
+• Messages, media, calls and shared locations are end-to-end encrypted by Signal's protocol
+• No ads, no analytics, no trackers; nothing is sent to us unless you send us a debug log yourself
+• Encrypted backups, with a recovery key only you hold
+• Free and open source (AGPL-3.0)
+
+You need a Signal account on your phone. sigcord shows a code; scan it in Signal under Settings › Linked devices.
+
+Source code: SOURCE_URL
+Privacy policy: PRIVACY_POLICY_URL
+
+sigcord is an independent project. It isn't affiliated with, endorsed by or sponsored by Signal Messenger LLC or the Signal Technology Foundation. "Signal" is their trademark, used here only to say what sigcord works with.

@@ -1,0 +1,23 @@
+{
+ "about": "Why core refused a send, in the words both apps show (the phone gets them as the error's text). A timeout says how long is left, so the words need no time zone.",
+ "core": "guild_core::ClientError::user_text",
+ "pure": null,
+ "dart": null,
+ "cases": [
+  {"in": {"error": {"code": "timed_out", "until": 8139500}, "now": 1000000}, "out": "You're timed out for another 1h 59m. You can read, but not send messages or react."},
+  {"in": {"error": {"code": "timed_out", "until": 1000400}, "now": 1000000}, "out": "You're timed out for another 1s. You can read, but not send messages or react."},
+  {"in": {"error": {"code": "timed_out", "until": 2210000000}, "now": 1000000}, "out": "You're timed out for another 3w 4d. You can read, but not send messages or react."},
+  {"in": {"error": {"code": "slowmode", "wait": 90}, "now": 0}, "out": "Slowmode is on: you can send another message in 1m 30s."},
+  {"in": {"error": {"code": "slowmode", "wait": 5}, "now": 0}, "out": "Slowmode is on: you can send another message in 5s."},
+  {"in": {"error": {"code": "automod", "reason": {"kind": "word", "word": "*darn*"}}, "now": 0}, "out": "Your message was blocked by AutoMod: it contains “darn”."},
+  {"in": {"error": {"code": "automod", "reason": {"kind": "word", "word": "cheap pills"}}, "now": 0}, "out": "Your message was blocked by AutoMod: it contains “cheap pills”."},
+  {"in": {"error": {"code": "automod", "reason": {"kind": "mentions", "count": 6}}, "now": 0}, "out": "Blocked by AutoMod: too many mentions (6)."},
+  {"in": {"error": {"code": "automod", "reason": {"kind": "spam", "spam": {"kind": "flooding"}}}, "now": 0}, "out": "Blocked by AutoMod: too many messages at once."},
+  {"in": {"error": {"code": "automod", "reason": {"kind": "spam", "spam": {"kind": "same_in_channels", "channels": 3}}}, "now": 0}, "out": "Blocked by AutoMod: the same message in 3 channels."},
+  {"in": {"error": {"code": "automod", "reason": {"kind": "spam", "spam": {"kind": "repeated", "times": 4}}}, "now": 0}, "out": "Blocked by AutoMod: the same message 4 times."},
+  {"in": {"error": {"code": "automod", "reason": {"kind": "spam", "spam": {"kind": "link_from_new_member"}}}, "now": 0}, "out": "Blocked by AutoMod: a link from a new member."},
+  {"in": {"error": {"code": "rules_first"}, "now": 0}, "out": "Read and agree to the server's rules before you post."},
+  {"in": {"error": {"code": "onboard_first"}, "now": 0}, "out": "Answer the server's onboarding questions before you post."},
+  {"in": {"error": {"code": "no_send"}, "now": 0}, "out": "You don't have permission to send messages in this channel."}
+ ]
+}

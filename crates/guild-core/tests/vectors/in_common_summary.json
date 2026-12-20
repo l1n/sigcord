@@ -1,0 +1,15 @@
+{
+ "about": "The line over the servers and groups we share with someone.",
+ "core": "guild_core::engine::in_common::summary",
+ "pure": "in_common_summary",
+ "dart": null,
+ "cases": [
+  {"in": {"servers": 0, "groups": 0}, "out": "No servers or groups in common"},
+  {"in": {"servers": 1, "groups": 0}, "out": "1 server in common"},
+  {"in": {"servers": 3, "groups": 0}, "out": "3 servers in common"},
+  {"in": {"servers": 0, "groups": 1}, "out": "1 group in common"},
+  {"in": {"servers": 0, "groups": 4}, "out": "4 groups in common"},
+  {"in": {"servers": 2, "groups": 1}, "out": "2 servers and 1 group in common"},
+  {"in": {"servers": 1, "groups": 2}, "out": "1 server and 2 groups in common"}
+ ]
+}

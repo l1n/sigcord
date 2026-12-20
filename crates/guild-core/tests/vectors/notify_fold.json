@@ -1,0 +1,887 @@
+{
+ "about": "What the apps show for core's notifications: one per chat, its newest message and how many more since the chat was read; a chat alerts at most every 5 s (sooner ones are held, and wake_at says when to fold again); more than 4 chats at once become one; the open chat is skipped; an event reminder stands alone.",
+ "core": "guild_core::notify_fold::fold",
+ "pure": "notify_fold",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "batch": [
+     {
+      "author": "aci-ada",
+      "author_name": "Ada",
+      "body": "hi",
+      "can_send": true,
+      "group": "g1",
+      "mention": false,
+      "sent_at": 1797821999100,
+      "title": "#general · Night Owls"
+     }
+    ],
+    "now": 1797822000000
+   },
+   "out": {
+    "shown": [
+     {
+      "body": "Ada: hi",
+      "chat": "#general · Night Owls",
+      "direct": false,
+      "event": null,
+      "group": "g1",
+      "mention": false,
+      "messages": [
+       {
+        "at": 1797821999100,
+        "author": "aci-ada",
+        "name": "Ada",
+        "seed": "aci-ada",
+        "sender": "aci-ada",
+        "text": "hi",
+        "webhook": false
+       }
+      ],
+      "reply": true,
+      "request": false,
+      "server": null,
+      "tag": "g1",
+      "title": "#general · Night Owls"
+     }
+    ],
+    "state": {
+     "chats": {
+      "g1": {
+       "can_send": true,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999100,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "hi",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#general · Night Owls",
+       "unseen": 1
+      }
+     }
+    },
+    "wake_at": null
+   }
+  },
+  {
+   "in": {
+    "batch": [
+     {
+      "author": "aci-ada",
+      "author_name": "Ada",
+      "body": "hi",
+      "can_send": true,
+      "group": "g1",
+      "mention": false,
+      "sent_at": 1797821999100,
+      "title": "#general · Night Owls"
+     },
+     {
+      "author": "aci-grace",
+      "author_name": "Grace",
+      "body": "lol",
+      "can_send": true,
+      "group": "g2",
+      "mention": false,
+      "sent_at": 1797821999200,
+      "title": "#memes · Night Owls"
+     }
+    ],
+    "now": 1797822000000,
+    "open": "g1"
+   },
+   "out": {
+    "shown": [
+     {
+      "body": "Grace: lol",
+      "chat": "#memes · Night Owls",
+      "direct": false,
+      "event": null,
+      "group": "g2",
+      "mention": false,
+      "messages": [
+       {
+        "at": 1797821999200,
+        "author": "aci-grace",
+        "name": "Grace",
+        "seed": "aci-grace",
+        "sender": "aci-grace",
+        "text": "lol",
+        "webhook": false
+       }
+      ],
+      "reply": true,
+      "request": false,
+      "server": null,
+      "tag": "g2",
+      "title": "#memes · Night Owls"
+     }
+    ],
+    "state": {
+     "chats": {
+      "g2": {
+       "can_send": true,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999200,
+         "author": "aci-grace",
+         "name": "Grace",
+         "seed": "aci-grace",
+         "sender": "aci-grace",
+         "text": "lol",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#memes · Night Owls",
+       "unseen": 1
+      }
+     }
+    },
+    "wake_at": null
+   }
+  },
+  {
+   "in": {
+    "batch": [
+     {
+      "author": "aci-grace",
+      "author_name": "Grace",
+      "body": "again",
+      "can_send": true,
+      "group": "g1",
+      "mention": false,
+      "sent_at": 1797822001500,
+      "title": "#general · Night Owls"
+     }
+    ],
+    "now": 1797822002000,
+    "state": {
+     "chats": {
+      "g1": {
+       "can_send": true,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999100,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "hi",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#general · Night Owls",
+       "unseen": 1
+      }
+     }
+    }
+   },
+   "out": {
+    "shown": [],
+    "state": {
+     "chats": {
+      "g1": {
+       "can_send": true,
+       "direct": false,
+       "held": 1,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999100,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "hi",
+         "webhook": false
+        },
+        {
+         "at": 1797822001500,
+         "author": "aci-grace",
+         "name": "Grace",
+         "seed": "aci-grace",
+         "sender": "aci-grace",
+         "text": "again",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#general · Night Owls",
+       "unseen": 2
+      }
+     }
+    },
+    "wake_at": 1797822005000
+   }
+  },
+  {
+   "in": {
+    "batch": [],
+    "now": 1797822005000,
+    "state": {
+     "chats": {
+      "g1": {
+       "can_send": true,
+       "direct": false,
+       "held": 1,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999100,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "hi",
+         "webhook": false
+        },
+        {
+         "at": 1797822001500,
+         "author": "aci-grace",
+         "name": "Grace",
+         "seed": "aci-grace",
+         "sender": "aci-grace",
+         "text": "again",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#general · Night Owls",
+       "unseen": 2
+      }
+     }
+    }
+   },
+   "out": {
+    "shown": [
+     {
+      "body": "Grace: again (+1 more)",
+      "chat": "#general · Night Owls",
+      "direct": false,
+      "event": null,
+      "group": "g1",
+      "mention": false,
+      "messages": [
+       {
+        "at": 1797821999100,
+        "author": "aci-ada",
+        "name": "Ada",
+        "seed": "aci-ada",
+        "sender": "aci-ada",
+        "text": "hi",
+        "webhook": false
+       },
+       {
+        "at": 1797822001500,
+        "author": "aci-grace",
+        "name": "Grace",
+        "seed": "aci-grace",
+        "sender": "aci-grace",
+        "text": "again",
+        "webhook": false
+       }
+      ],
+      "reply": true,
+      "request": false,
+      "server": null,
+      "tag": "g1",
+      "title": "#general · Night Owls"
+     }
+    ],
+    "state": {
+     "chats": {
+      "g1": {
+       "can_send": true,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999100,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "hi",
+         "webhook": false
+        },
+        {
+         "at": 1797822001500,
+         "author": "aci-grace",
+         "name": "Grace",
+         "seed": "aci-grace",
+         "sender": "aci-grace",
+         "text": "again",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "server": null,
+       "shown_at": 1797822005000,
+       "title": "#general · Night Owls",
+       "unseen": 2
+      }
+     }
+    },
+    "wake_at": null
+   }
+  },
+  {
+   "in": {
+    "batch": [
+     {
+      "author": "aci-ada",
+      "author_name": "Ada",
+      "body": "three",
+      "can_send": true,
+      "group": "g1",
+      "mention": false,
+      "read_up_to": 1797822001500,
+      "sent_at": 1797822020000,
+      "title": "#general · Night Owls"
+     }
+    ],
+    "now": 1797822020500,
+    "state": {
+     "chats": {
+      "g1": {
+       "can_send": true,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999100,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "hi",
+         "webhook": false
+        },
+        {
+         "at": 1797822001500,
+         "author": "aci-grace",
+         "name": "Grace",
+         "seed": "aci-grace",
+         "sender": "aci-grace",
+         "text": "again",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "server": null,
+       "shown_at": 1797822005000,
+       "title": "#general · Night Owls",
+       "unseen": 2
+      }
+     }
+    }
+   },
+   "out": {
+    "shown": [
+     {
+      "body": "Ada: three",
+      "chat": "#general · Night Owls",
+      "direct": false,
+      "event": null,
+      "group": "g1",
+      "mention": false,
+      "messages": [
+       {
+        "at": 1797822020000,
+        "author": "aci-ada",
+        "name": "Ada",
+        "seed": "aci-ada",
+        "sender": "aci-ada",
+        "text": "three",
+        "webhook": false
+       }
+      ],
+      "reply": true,
+      "request": false,
+      "server": null,
+      "tag": "g1",
+      "title": "#general · Night Owls"
+     }
+    ],
+    "state": {
+     "chats": {
+      "g1": {
+       "can_send": true,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 1797822001500,
+       "recent": [
+        {
+         "at": 1797822020000,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "three",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "server": null,
+       "shown_at": 1797822020500,
+       "title": "#general · Night Owls",
+       "unseen": 1
+      }
+     }
+    },
+    "wake_at": null
+   }
+  },
+  {
+   "in": {
+    "batch": [
+     {
+      "author": "aci-ada",
+      "author_name": "Ada",
+      "body": "x",
+      "can_send": true,
+      "group": "g0",
+      "mention": false,
+      "sent_at": 1797821999000,
+      "title": "#c0"
+     },
+     {
+      "author": "aci-ada",
+      "author_name": "Ada",
+      "body": "x",
+      "can_send": true,
+      "group": "g1",
+      "mention": false,
+      "sent_at": 1797821999001,
+      "title": "#c1"
+     },
+     {
+      "author": "aci-ada",
+      "author_name": "Ada",
+      "body": "x",
+      "can_send": true,
+      "group": "g2",
+      "mention": false,
+      "sent_at": 1797821999002,
+      "title": "#c2"
+     },
+     {
+      "author": "aci-ada",
+      "author_name": "Ada",
+      "body": "x",
+      "can_send": true,
+      "group": "g3",
+      "mention": true,
+      "sent_at": 1797821999003,
+      "title": "#c3"
+     },
+     {
+      "author": "aci-ada",
+      "author_name": "Ada",
+      "body": "x",
+      "can_send": true,
+      "group": "g4",
+      "mention": false,
+      "sent_at": 1797821999004,
+      "title": "#c4"
+     }
+    ],
+    "now": 1797822000000
+   },
+   "out": {
+    "shown": [
+     {
+      "body": "In #c0, #c1 and 3 more",
+      "chat": "",
+      "direct": false,
+      "event": null,
+      "group": null,
+      "mention": true,
+      "messages": [],
+      "reply": false,
+      "request": false,
+      "server": null,
+      "tag": "summary",
+      "title": "5 new messages"
+     }
+    ],
+    "state": {
+     "chats": {
+      "g0": {
+       "can_send": true,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999000,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "x",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#c0",
+       "unseen": 1
+      },
+      "g1": {
+       "can_send": true,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999001,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "x",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#c1",
+       "unseen": 1
+      },
+      "g2": {
+       "can_send": true,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999002,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "x",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#c2",
+       "unseen": 1
+      },
+      "g3": {
+       "can_send": true,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999003,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "x",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#c3",
+       "unseen": 1
+      },
+      "g4": {
+       "can_send": true,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999004,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "x",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#c4",
+       "unseen": 1
+      }
+     }
+    },
+    "wake_at": null
+   }
+  },
+  {
+   "in": {
+    "batch": [
+     {
+      "author": "aci-sam",
+      "author_name": "Sam",
+      "body": "hello?",
+      "can_send": true,
+      "direct": true,
+      "group": "dm",
+      "mention": false,
+      "request": true,
+      "sent_at": 1797821999100,
+      "title": "Sam"
+     },
+     {
+      "author": "aci-ada",
+      "author_name": "Ada",
+      "body": "news",
+      "can_send": false,
+      "group": "g3",
+      "mention": false,
+      "sent_at": 1797821999200,
+      "title": "#news · Night Owls"
+     },
+     {
+      "author": "aci-bridge",
+      "author_name": "Dee",
+      "body": "from Discord",
+      "can_send": true,
+      "group": "g1",
+      "mention": false,
+      "sent_at": 1797821999300,
+      "title": "#general · Night Owls",
+      "webhook": "Dee"
+     },
+     {
+      "author": "aci-ada",
+      "author_name": "Ada",
+      "body": "Movie night is starting now",
+      "can_send": false,
+      "event": "e1",
+      "group": "g9",
+      "mention": false,
+      "sent_at": 1797821999400,
+      "server": "s1",
+      "title": "Night Owls"
+     }
+    ],
+    "now": 1797822000000,
+    "open": "g9"
+   },
+   "out": {
+    "shown": [
+     {
+      "body": "Movie night is starting now",
+      "chat": "Night Owls",
+      "direct": false,
+      "event": "e1",
+      "group": null,
+      "mention": false,
+      "messages": [],
+      "reply": false,
+      "request": false,
+      "server": "s1",
+      "tag": "event:e1",
+      "title": "Night Owls"
+     },
+     {
+      "body": "hello?",
+      "chat": "Sam",
+      "direct": true,
+      "event": null,
+      "group": "dm",
+      "mention": false,
+      "messages": [
+       {
+        "at": 1797821999100,
+        "author": "aci-sam",
+        "name": "Sam",
+        "seed": "aci-sam",
+        "sender": "aci-sam",
+        "text": "hello?",
+        "webhook": false
+       }
+      ],
+      "reply": false,
+      "request": true,
+      "server": null,
+      "tag": "dm",
+      "title": "Message request · Sam"
+     },
+     {
+      "body": "Ada: news",
+      "chat": "#news · Night Owls",
+      "direct": false,
+      "event": null,
+      "group": "g3",
+      "mention": false,
+      "messages": [
+       {
+        "at": 1797821999200,
+        "author": "aci-ada",
+        "name": "Ada",
+        "seed": "aci-ada",
+        "sender": "aci-ada",
+        "text": "news",
+        "webhook": false
+       }
+      ],
+      "reply": false,
+      "request": false,
+      "server": null,
+      "tag": "g3",
+      "title": "#news · Night Owls"
+     },
+     {
+      "body": "Dee: from Discord",
+      "chat": "#general · Night Owls",
+      "direct": false,
+      "event": null,
+      "group": "g1",
+      "mention": false,
+      "messages": [
+       {
+        "at": 1797821999300,
+        "author": "aci-bridge",
+        "name": "Dee",
+        "seed": "webhook:Dee",
+        "sender": "webhook:aci-bridge:Dee",
+        "text": "from Discord",
+        "webhook": true
+       }
+      ],
+      "reply": true,
+      "request": false,
+      "server": null,
+      "tag": "g1",
+      "title": "#general · Night Owls"
+     }
+    ],
+    "state": {
+     "chats": {
+      "dm": {
+       "can_send": true,
+       "direct": true,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999100,
+         "author": "aci-sam",
+         "name": "Sam",
+         "seed": "aci-sam",
+         "sender": "aci-sam",
+         "text": "hello?",
+         "webhook": false
+        }
+       ],
+       "request": true,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "Sam",
+       "unseen": 1
+      },
+      "g1": {
+       "can_send": true,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999300,
+         "author": "aci-bridge",
+         "name": "Dee",
+         "seed": "webhook:Dee",
+         "sender": "webhook:aci-bridge:Dee",
+         "text": "from Discord",
+         "webhook": true
+        }
+       ],
+       "request": false,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#general · Night Owls",
+       "unseen": 1
+      },
+      "g3": {
+       "can_send": false,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999200,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "news",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#news · Night Owls",
+       "unseen": 1
+      }
+     }
+    },
+    "wake_at": null
+   }
+  }
+ ]
+}

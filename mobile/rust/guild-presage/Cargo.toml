@@ -1,0 +1,54 @@
+[package]
+name = "guild-presage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "signal-guilds backend on presage/libsignal (mobile and desktop), including group admin and sticker upload"
+
+[dependencies]
+guild-core = { path = "../../../crates/guild-core" }
+presage = { git = "https://github.com/whisperfish/presage", rev = "81815ab" }
+presage-store-sqlite = { git = "https://github.com/whisperfish/presage", rev = "81815ab" }
+anyhow = "1"
+async-trait = "0.1"
+base64 = "0.22"
+futures = "0.3"
+hex = "0.4"
+# Reading the phone's history transfer (Signal's backup format): the same
+# versions libsignal uses.
+aes = "0.9"
+flate2 = "1"
+hkdf = "0.13"
+hmac = "0.13"
+prost = "0.14"
+sha2 = "0.11"
+# Same majors as libsignal-service-rs (zkgroup takes rand 0.9 RNGs; PushService hands out reqwest 0.13 builders).
+rand = "0.9"
+reqwest = { version = "0.13", default-features = false }
+serde_json = "1"
+url = "2"
+# Our own profile photo: AES-256-GCM under the profile key, as libsignal-
+# service-rs encrypts profile fields; and presage's profile timestamps.
+aes-gcm = "0.11"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
+tracing = "0.1"
+uuid = "1"
+# Lets tungstenite's TRACE frame lines through, for the reporting tokens
+# on envelopes (spam_token.rs), whose subscriber hands on the current span
+# (tracing doesn't re-export that type).
+log = "0.4"
+tracing-core = "0.1"
+
+[dev-dependencies]
+proptest = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+qrcode = { version = "0.14", default-features = false }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# The websocket code libsignal-service reads frames with, for spam_token.rs's tests.
+tungstenite = { version = "0.28", default-features = false }
+
+# Android has no system OpenSSL/CommonCrypto for SQLCipher: build OpenSSL from
+# source (openssl-src, needs perl + make + the NDK clang).
+[target.'cfg(target_os = "android")'.dependencies]
+libsqlite3-sys = { version = "0.36", features = ["bundled-sqlcipher-vendored-openssl"] }

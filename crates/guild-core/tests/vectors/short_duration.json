@@ -1,0 +1,23 @@
+{
+ "about": "A duration, short: a disappearing timer (Signal's way), how long slowmode holds you, a channel's slowmode. The two largest parts.",
+ "core": "guild_core::fmt::short_duration",
+ "pure": "short_duration",
+ "dart": null,
+ "cases": [
+  {"in": {"secs": 0}, "out": "0s"},
+  {"in": {"secs": 1}, "out": "1s"},
+  {"in": {"secs": 30}, "out": "30s"},
+  {"in": {"secs": 59}, "out": "59s"},
+  {"in": {"secs": 60}, "out": "1m"},
+  {"in": {"secs": 90}, "out": "1m 30s"},
+  {"in": {"secs": 300}, "out": "5m"},
+  {"in": {"secs": 3601}, "out": "1h 1s"},
+  {"in": {"secs": 5400}, "out": "1h 30m"},
+  {"in": {"secs": 28800}, "out": "8h"},
+  {"in": {"secs": 86400}, "out": "1d"},
+  {"in": {"secs": 90000}, "out": "1d 1h"},
+  {"in": {"secs": 604800}, "out": "1w"},
+  {"in": {"secs": 691200}, "out": "1w 1d"},
+  {"in": {"secs": 2419200}, "out": "4w"}
+ ]
+}

@@ -1,0 +1,654 @@
+diff -ruN a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -3,20 +3,12 @@
+ # SPDX-License-Identifier: AGPL-3.0-only
+ #
+ 
++# sigcord: only the crates the ringrtc crate needs are vendored (see
++# SIGCORD-PATCH.md), so the workspace lists only those. Upstream also has
++# call_sim, webrtc-sys and webrtc-sys/build.
+ [workspace]
+ resolver = "2"
+ members = [
+-  "call_sim",
+-  "mrp",
+-  "protobuf",
+-  "src/rust",
+-  "webrtc-sys",
+-  "webrtc-sys/build",
+-]
+-
+-# prevents building webrtc-sys changes by default
+-default-members = [
+-  "call_sim",
+   "mrp",
+   "protobuf",
+   "src/rust",
+diff -ruN a/src/android/api/org/signal/ringrtc/CallManager.java b/src/android/api/org/signal/ringrtc/CallManager.java
+--- a/src/android/api/org/signal/ringrtc/CallManager.java
++++ b/src/android/api/org/signal/ringrtc/CallManager.java
+@@ -950,8 +950,30 @@
+     ringrtcSetAudioEnable(nativeCallManager, enable);
+   }
+ 
++  // sigcord: Deafen for 1:1 calls (Call::set_deafened in the Rust patch).
+   /**
+    *
++   * Deafen (hear nothing of the active 1:1 call) or undeafen. Only what
++   * plays: the microphone is setAudioEnable's. The call keeps it, so
++   * accepting doesn't start playout while deafened. Each new call
++   * starts heard; with no active call this does nothing.
++   *
++   * @param deafened     if true, nothing of the call plays
++   *
++   * @throws CallException for native code failures
++   *
++   */
++  public void setDeafened(boolean deafened)
++    throws CallException
++  {
++    checkCallManagerExists();
++
++    Log.i(TAG, "setDeafened(): " + deafened);
++    ringrtcSetDeafened(nativeCallManager, deafened);
++  }
++
++  /**
++   *
+    * Notification from application to enable/disable local video
+    * recording and transmission.
+    *
+@@ -2703,6 +2725,11 @@
+ 
+   private native
+     void ringrtcSetAudioEnable(long nativeCallManager, boolean enable)
++    throws CallException;
++
++  // sigcord: Deafen (setDeafened).
++  private native
++    void ringrtcSetDeafened(long nativeCallManager, boolean deafened)
+     throws CallException;
+ 
+   private native
+diff -ruN a/src/android/api/org/signal/ringrtc/GroupCall.java b/src/android/api/org/signal/ringrtc/GroupCall.java
+--- a/src/android/api/org/signal/ringrtc/GroupCall.java
++++ b/src/android/api/org/signal/ringrtc/GroupCall.java
+@@ -396,8 +396,30 @@
+         ringrtcSetOutgoingAudioMuted(nativeCallManager, this.clientId, muted);
+     }
+ 
++    // sigcord: Deafen for group and call link calls
++    // (group_call::Client::set_deafened in the Rust patch).
+     /**
+      *
++     * Deafen (hear nothing of the call) or undeafen. Only what plays: the
++     * microphone is setOutgoingAudioMuted's, and others aren't told.
++     * While deafened, nothing plays even as others join. Leaving clears
++     * it, so the next join starts heard.
++     *
++     * @param deafened       true: nothing of the call plays
++     *
++     * @throws CallException for native code failures
++     *
++     */
++    public void setDeafened(boolean deafened)
++        throws CallException
++    {
++        Log.i(TAG, "setDeafened(): " + deafened);
++
++        ringrtcSetDeafened(nativeCallManager, this.clientId, deafened);
++    }
++
++    /**
++     *
+      * Mute outgoing audio due to a request from another user.
+      * This adjusts the outgoing audio track and sends the status to the SFU.
+      *
+@@ -1423,6 +1445,13 @@
+         void ringrtcSetOutgoingAudioMuted(long nativeCallManager,
+                                           long clientId,
+                                           boolean muted)
++        throws CallException;
++
++    // sigcord: Deafen (setDeafened).
++    private native
++        void ringrtcSetDeafened(long nativeCallManager,
++                                long clientId,
++                                boolean deafened)
+         throws CallException;
+ 
+     private native
+diff -ruN a/src/rust/src/android/api/jni_call_manager.rs b/src/rust/src/android/api/jni_call_manager.rs
+--- a/src/rust/src/android/api/jni_call_manager.rs
++++ b/src/rust/src/android/api/jni_call_manager.rs
+@@ -543,8 +543,24 @@
+         .resolve::<ThrowCallException>();
+ }
+ 
++// sigcord: Deafen the active 1:1 call (CallManager.setDeafened).
+ #[unsafe(no_mangle)]
+ #[allow(non_snake_case)]
++pub unsafe extern "C" fn Java_org_signal_ringrtc_CallManager_ringrtcSetDeafened(
++    mut unowned_env: EnvUnowned,
++    _object: JObject,
++    call_manager: jlong,
++    deafened: jboolean,
++) {
++    unowned_env
++        .with_env(|_env| -> Result<()> {
++            call_manager::set_deafened(call_manager as *mut AndroidCallManager, deafened)
++        })
++        .resolve::<ThrowCallException>();
++}
++
++#[unsafe(no_mangle)]
++#[allow(non_snake_case)]
+ pub unsafe extern "C" fn Java_org_signal_ringrtc_CallManager_ringrtcSetVideoEnable(
+     mut unowned_env: EnvUnowned,
+     _object: JObject,
+@@ -997,6 +1013,27 @@
+                 call_manager as *mut AndroidCallManager,
+                 client_id as group_call::ClientId,
+                 muted,
++            )
++        })
++        .resolve::<ThrowCallException>();
++}
++
++// sigcord: Deafen a group or call link call (GroupCall.setDeafened).
++#[unsafe(no_mangle)]
++#[allow(non_snake_case)]
++pub unsafe extern "C" fn Java_org_signal_ringrtc_GroupCall_ringrtcSetDeafened(
++    mut unowned_env: EnvUnowned,
++    _object: JObject,
++    call_manager: jlong,
++    client_id: jlong,
++    deafened: bool,
++) {
++    unowned_env
++        .with_env(|_env| -> Result<()> {
++            call_manager::set_group_deafened(
++                call_manager as *mut AndroidCallManager,
++                client_id as group_call::ClientId,
++                deafened,
+             )
+         })
+         .resolve::<ThrowCallException>();
+diff -ruN a/src/rust/src/android/call_manager.rs b/src/rust/src/android/call_manager.rs
+--- a/src/rust/src/android/call_manager.rs
++++ b/src/rust/src/android/call_manager.rs
+@@ -552,6 +552,19 @@
+     }
+ }
+ 
++/// sigcord: Deafen the active 1:1 call (core's `Call::set_deafened`). With
++/// no active call there's nothing to deafen: the app applies its flag to the
++/// next call once RingRTC has made it.
++pub fn set_deafened(call_manager: *mut AndroidCallManager, deafened: bool) -> Result<()> {
++    let call_manager = unsafe { ptr_as_mut(call_manager)? };
++
++    if let Ok(active_call) = call_manager.active_call() {
++        active_call.set_deafened(deafened)
++    } else {
++        Ok(())
++    }
++}
++
+ /// CMI request to set the video status
+ pub fn set_video_enable(call_manager: *mut AndroidCallManager, enable: bool) -> Result<()> {
+     let call_manager = unsafe { ptr_as_mut(call_manager)? };
+@@ -1036,6 +1049,17 @@
+ ) -> Result<()> {
+     let call_manager = unsafe { ptr_as_mut(call_manager)? };
+     call_manager.set_outgoing_audio_muted(client_id, muted);
++    Ok(())
++}
++
++/// sigcord: Deafen a group call (`CallManager::set_deafened`).
++pub fn set_group_deafened(
++    call_manager: *mut AndroidCallManager,
++    client_id: group_call::ClientId,
++    deafened: bool,
++) -> Result<()> {
++    let call_manager = unsafe { ptr_as_mut(call_manager)? };
++    call_manager.set_deafened(client_id, deafened);
+     Ok(())
+ }
+ 
+diff -ruN a/src/rust/src/core/call.rs b/src/rust/src/core/call.rs
+--- a/src/rust/src/core/call.rs
++++ b/src/rust/src/core/call.rs
+@@ -118,6 +118,8 @@
+     call_summary: DirectCallSummary,
+     /// Registry for accessing large, pre-loaded assets
+     asset_registry: AssetRegistry,
++    /// sigcord: Deafen: nothing of the call plays while set (see `set_deafened`).
++    deafened: Arc<AtomicBool>,
+ }
+ 
+ impl<T> fmt::Display for Call<T>
+@@ -202,6 +204,7 @@
+             forking: Arc::clone(&self.forking),
+             call_summary: self.call_summary.clone(),
+             asset_registry: self.asset_registry.clone(),
++            deafened: Arc::clone(&self.deafened), // sigcord
+         }
+     }
+ }
+@@ -250,6 +253,7 @@
+             forking: Arc::new(CallMutex::new(None, "forking")),
+             call_summary: DirectCallSummary::default(),
+             asset_registry,
++            deafened: Arc::new(AtomicBool::new(false)), // sigcord: each call starts heard
+         };
+ 
+         Ok(call)
+@@ -340,6 +344,24 @@
+             Some(v) => Ok(v.clone()),
+             None => Err(RingRtcError::ConnectionNotFound(self.active_device_id()?).into()),
+         }
++    }
++
++    /// sigcord: Deafen (hear nothing of the call) or undeafen. Only what we
++    /// hear: the app mutes the microphone itself. It can be set any time:
++    /// playout comes on only once the call is accepted (`enable_media`),
++    /// and then not while deafened. Others aren't told.
++    pub fn set_deafened(&self, deafened: bool) -> Result<()> {
++        self.deafened.store(deafened, Ordering::SeqCst);
++        match self.active_connection() {
++            Ok(connection) => connection.update_audio_playout(),
++            // Nothing to play yet: `enable_media` reads the flag.
++            Err(_) => Ok(()),
++        }
++    }
++
++    /// sigcord: Whether we've deafened (`set_deafened`).
++    pub fn deafened(&self) -> bool {
++        self.deafened.load(Ordering::SeqCst)
+     }
+ 
+     /// For an incoming call, create a PendingCall structure for
+diff -ruN a/src/rust/src/core/call_manager.rs b/src/rust/src/core/call_manager.rs
+--- a/src/rust/src/core/call_manager.rs
++++ b/src/rust/src/core/call_manager.rs
+@@ -3530,6 +3530,8 @@
+     forward_group_call_api!(group_ring => ring(recipient: Option<UserId>));
+     forward_group_call_api!(set_outgoing_audio_muted(muted: bool));
+     forward_group_call_api!(set_outgoing_audio_muted_remotely(source: DemuxId));
++    // sigcord: Deafen a group call (group_call::Client::set_deafened).
++    forward_group_call_api!(set_deafened(deafened: bool));
+     forward_group_call_api!(send_remote_mute_request(target: DemuxId));
+     forward_group_call_api!(set_outgoing_video_muted(muted: bool));
+     forward_group_call_api!(set_presenting(presenting: bool));
+diff -ruN a/src/rust/src/core/connection.rs b/src/rust/src/core/connection.rs
+--- a/src/rust/src/core/connection.rs
++++ b/src/rust/src/core/connection.rs
+@@ -162,6 +162,8 @@
+     incoming_media: Option<<T as Platform>::AppIncomingMedia>,
+     /// Boxed copy of the stats collector object shared for callbacks.
+     stats_observer: Option<Box<StatsObserver>>,
++    /// sigcord: `enable_media` has run, so playout follows the call's Deafen.
++    media_enabled: bool,
+ }
+ 
+ // Send and Sync needed to share *const pointer types across threads.
+@@ -527,6 +529,7 @@
+             rtp_observer_ptr: None,
+             incoming_media: None,
+             stats_observer: None,
++            media_enabled: false, // sigcord
+         };
+ 
+         let poll_stats_config = PollStatsConfig::new(
+@@ -1626,6 +1629,19 @@
+         self.set_incoming_media(incoming_media)
+     }
+ 
++    /// sigcord: Playout on or off as the call's Deafen says, once media is
++    /// enabled (before that it stays off, as upstream has it).
++    pub fn update_audio_playout(&self) -> Result<()> {
++        let webrtc = self.webrtc.lock()?;
++        if webrtc.media_enabled {
++            let deafened = self.call()?.deafened();
++            webrtc
++                .peer_connection()?
++                .set_audio_playout_enabled(!deafened);
++        }
++        Ok(())
++    }
++
+     /// Connect incoming media (stored by webrtc.incoming_media) to the call and start
+     /// audio and RTP flows. The client should be notified that media is flowing.
+     pub fn enable_media(&self) -> Result<()> {
+@@ -1636,19 +1652,23 @@
+ 
+         StatsObserver::print_headers();
+ 
+-        let webrtc = self.webrtc.lock()?;
++        let mut webrtc = self.webrtc.lock()?;
++        // sigcord: a deafened call stays silent (Call::set_deafened). Read
++        // under the webrtc lock, as update_audio_playout does.
++        webrtc.media_enabled = true;
++        let playout = !self.call()?.deafened();
+         let pc = webrtc.peer_connection()?;
+         if self.direction() == CallDirection::Incoming {
+             // callee dictates accept timing and can send media first
+             // so setup outgoing/recording before setting up incoming/playout
+             pc.set_outgoing_media_enabled(true);
+             pc.set_audio_recording_enabled(true);
+-            pc.set_audio_playout_enabled(true);
++            pc.set_audio_playout_enabled(playout); // sigcord
+             pc.set_incoming_media_enabled(true);
+         } else {
+             // caller waits for accept and prioritizes receiving media first
+             // so setup incoming/playout before setting up outgoing/recording
+-            pc.set_audio_playout_enabled(true);
++            pc.set_audio_playout_enabled(playout); // sigcord
+             pc.set_incoming_media_enabled(true);
+             pc.set_outgoing_media_enabled(true);
+             pc.set_audio_recording_enabled(true);
+diff -ruN a/src/rust/src/core/group_call.rs b/src/rust/src/core/group_call.rs
+--- a/src/rust/src/core/group_call.rs
++++ b/src/rust/src/core/group_call.rs
+@@ -1197,6 +1197,12 @@
+     raise_hand_state: RaiseHandState,
+     mute_request: Option<DemuxId>,
+ 
++    // sigcord: Deafen. While set, nothing plays, even when others join.
++    // `playout_wanted` is what set_send_rates_inner last chose (on when
++    // there's someone to hear), for undeafening to go back to.
++    deafened: bool,
++    playout_wanted: bool,
++
+     sfu_reliable_stream: MrpStream<Vec<u8>, (rtp::Header, SfuToDevice)>,
+     actor: Actor<State>,
+ }
+@@ -1478,6 +1484,10 @@
+                     raise_hand_state: RaiseHandState::default(),
+                     mute_request: None,
+ 
++                    // sigcord: Deafen (see State).
++                    deafened: false,
++                    playout_wanted: false,
++
+                     sfu_reliable_stream: MrpStream::with_capacity_limit(RELIABLE_RTP_BUFFER_SIZE),
+ 
+                     actor,
+@@ -2081,6 +2091,8 @@
+         }
+ 
+         Self::release_busy(state);
++        // sigcord: the next join starts heard (nothing plays once we've left).
++        state.deafened = false;
+         Self::set_join_state_and_notify_observer(state, JoinState::NotJoined(None));
+         state.next_heartbeat_time = None;
+         state.next_stats_time = None;
+@@ -2228,6 +2240,25 @@
+         });
+     }
+ 
++    /// sigcord: Deafen (hear nothing of the call) or undeafen. Only what we
++    /// hear: the app mutes the microphone itself. It holds as others come and
++    /// go, until undeafened or we leave (the next join starts heard). Others
++    /// aren't told (there's no heartbeat field for it).
++    pub fn set_deafened(&self, deafened: bool) {
++        debug!(
++            "group_call::Client(outer)::set_deafened(client_id: {}, deafened: {})",
++            self.client_id, deafened
++        );
++        self.actor.send(move |state| {
++            state.deafened = deafened;
++            // While alone it's already off; set_send_rates_inner checks the
++            // flag when someone joins.
++            if state.playout_wanted {
++                state.peer_connection.set_audio_playout_enabled(!deafened);
++            }
++        });
++    }
++
+     pub fn send_remote_mute_request(&self, target: DemuxId) {
+         debug!(
+             "group_call::Client(outer)::send_remote_mute_request(client_id: {}, target: {})",
+@@ -2415,12 +2446,17 @@
+                 state.peer_connection.set_audio_recording_enabled(false);
+                 state.peer_connection.set_outgoing_media_enabled(false);
+                 state.peer_connection.set_audio_playout_enabled(false);
++                state.playout_wanted = false; // sigcord
+                 if let BweCheckState::At(_) = state.bwe_check_state {
+                     state.bwe_check_state = BweCheckState::Disabled;
+                 }
+             } else {
+                 info!("Enable audio and outgoing media because there are other devices.");
+-                state.peer_connection.set_audio_playout_enabled(true);
++                // sigcord: not while deafened (set_deafened turns it on after).
++                state.playout_wanted = true;
++                state
++                    .peer_connection
++                    .set_audio_playout_enabled(!state.deafened);
+                 state.peer_connection.set_outgoing_media_enabled(true);
+                 state.peer_connection.set_audio_recording_enabled(true);
+                 if state.bwe_check_state == BweCheckState::Disabled {
+@@ -9682,6 +9718,66 @@
+                 "Successful endorsements are only updated during client tick()"
+             );
+         }
++    }
++
++    /// sigcord: (playout on, deafened), once the client has done what it was told.
++    fn playout_and_deafened(client: &TestClient) -> (bool, bool) {
++        let (sender, receiver) = mpsc::channel();
++        client.client.actor.send(move |state| {
++            let rffi = state.peer_connection.rffi().as_borrowed();
++            // The peer connection lives as long as the state we're handed.
++            let playout = unsafe { rffi.as_ref() }.unwrap().audio_playout_enabled();
++            sender.send((playout, state.deafened)).unwrap();
++        });
++        receiver.recv_timeout(Duration::from_secs(5)).unwrap()
++    }
++
++    // sigcord: Deafen holds playout off as others join, until undeafened,
++    // and leaving resets it.
++    #[test]
++    fn deafen_keeps_playout_off_until_undeafened() {
++        let client1 = TestClient::new(vec![1], 1);
++        client1.connect_join_and_wait_until_joined();
++        assert_eq!((false, false), playout_and_deafened(&client1), "alone");
++
++        // Undeafening alone doesn't turn playout on.
++        client1.client.set_deafened(true);
++        client1.client.set_deafened(false);
++        assert_eq!((false, false), playout_and_deafened(&client1));
++
++        // Deafened, then someone joins: still nothing plays.
++        client1.client.set_deafened(true);
++        let client2 = TestClient::new(vec![2], 2);
++        client2.connect_join_and_wait_until_joined();
++        set_group_and_wait_until_applied(&[&client1, &client2]);
++        assert_eq!((true, false), playout_and_deafened(&client2));
++        assert_eq!((false, true), playout_and_deafened(&client1));
++
++        // More people, and a screen share: the send rates change again.
++        let client3 = TestClient::new(vec![3], 3);
++        client3.connect_join_and_wait_until_joined();
++        set_group_and_wait_until_applied(&[&client1, &client2, &client3]);
++        client1.client.set_sharing_screen(true);
++        assert_eq!((false, true), playout_and_deafened(&client1));
++
++        client1.client.set_deafened(false);
++        assert_eq!((true, false), playout_and_deafened(&client1), "undeafened");
++        client1.client.set_deafened(true);
++        assert_eq!(
++            (false, true),
++            playout_and_deafened(&client1),
++            "deafened again"
++        );
++
++        // Everyone else leaves (alone: off), then comes back (still deafened).
++        set_group_and_wait_until_applied(&[&client1]);
++        assert_eq!((false, true), playout_and_deafened(&client1));
++        set_group_and_wait_until_applied(&[&client1, &client2]);
++        assert_eq!((false, true), playout_and_deafened(&client1));
++
++        // Leaving: the next join starts heard.
++        client1.client.leave();
++        assert!(!playout_and_deafened(&client1).1);
+     }
+ }
+ 
+diff -ruN a/src/rust/src/webrtc/sim/peer_connection.rs b/src/rust/src/webrtc/sim/peer_connection.rs
+--- a/src/rust/src/webrtc/sim/peer_connection.rs
++++ b/src/rust/src/webrtc/sim/peer_connection.rs
+@@ -67,6 +67,7 @@
+                 max_bitrate_bps: None,
+                 last_sent_rtp_data: None,
+                 closed: false,
++                audio_playout_enabled: true, // sigcord: WebRTC's default
+             })),
+         }
+     }
+@@ -94,6 +95,11 @@
+         state.outgoing_audio_enabled
+     }
+ 
++    /// sigcord: what Rust_setAudioPlayoutEnabled last said, for Deafen's tests.
++    pub fn audio_playout_enabled(&self) -> bool {
++        self.state.lock().unwrap().audio_playout_enabled
++    }
++
+     fn close(&self) {
+         let mut state = self.state.lock().unwrap();
+         state.closed = true;
+@@ -165,6 +171,7 @@
+     max_bitrate_bps: Option<i32>,
+     last_sent_rtp_data: Option<Vec<u8>>,
+     closed: bool,
++    audio_playout_enabled: bool, // sigcord
+ }
+ 
+ #[allow(non_snake_case, clippy::missing_safety_doc)]
+@@ -260,10 +267,18 @@
+ 
+ #[allow(non_snake_case, clippy::missing_safety_doc)]
+ pub unsafe fn Rust_setAudioPlayoutEnabled(
+-    _peer_connection: webrtc::ptr::BorrowedRc<RffiPeerConnection>,
+-    _enabled: bool,
++    peer_connection: webrtc::ptr::BorrowedRc<RffiPeerConnection>,
++    enabled: bool,
+ ) {
+     info!("Rust_setAudioPlayoutEnabled:");
++    // sigcord: kept, for Deafen's tests.
++    unsafe {
++        (*peer_connection.as_ptr())
++            .state
++            .lock()
++            .unwrap()
++            .audio_playout_enabled = enabled;
++    }
+ }
+ 
+ #[allow(non_snake_case, clippy::missing_safety_doc)]
+diff -ruN a/src/rust/tests/incoming.rs b/src/rust/tests/incoming.rs
+--- a/src/rust/tests/incoming.rs
++++ b/src/rust/tests/incoming.rs
+@@ -2258,3 +2258,49 @@
+     assert_eq!(context.error_count(), 0);
+     assert!(cm.busy());
+ }
++
++// sigcord: Deafen. Nothing plays before accepting (as upstream), a call
++// deafened before it's accepted stays silent after, and deafening or
++// undeafening switches playout at once.
++#[test]
++fn inbound_call_deafened() {
++    test_init();
++
++    let context = connect_inbound_call();
++    let mut cm = context.cm();
++    let active_call = context.active_call();
++    let peer_connection = context.active_connection().peer_connection_rffi();
++    assert!(!active_call.deafened(), "each call starts heard");
++    assert!(!peer_connection.audio_playout_enabled());
++
++    // Undeafening before accepting doesn't start playout early.
++    active_call.set_deafened(true).expect(error_line!());
++    active_call.set_deafened(false).expect(error_line!());
++    assert!(!peer_connection.audio_playout_enabled());
++
++    active_call.set_deafened(true).expect(error_line!());
++    cm.accept_call(active_call.call_id());
++    cm.synchronize().expect(error_line!());
++    assert_eq!(
++        active_call.state().expect(error_line!()),
++        CallState::ConnectedAndAccepted
++    );
++    assert!(peer_connection.outgoing_audio_enabled(), "media is on");
++    assert!(!peer_connection.audio_playout_enabled(), "deafened");
++
++    active_call.set_deafened(false).expect(error_line!());
++    assert!(peer_connection.audio_playout_enabled(), "undeafened");
++    active_call.set_deafened(true).expect(error_line!());
++    assert!(!peer_connection.audio_playout_enabled(), "deafened again");
++    assert_eq!(context.error_count(), 0);
++}
++
++// sigcord: without Deafen, accepting turns playout on as upstream does.
++#[test]
++fn inbound_call_accepted_plays() {
++    test_init();
++
++    let context = connect_and_accept_inbound_call();
++    let peer_connection = context.active_connection().peer_connection_rffi();
++    assert!(peer_connection.audio_playout_enabled());
++}
+diff -ruN a/src/rust/tests/outgoing.rs b/src/rust/tests/outgoing.rs
+--- a/src/rust/tests/outgoing.rs
++++ b/src/rust/tests/outgoing.rs
+@@ -3851,3 +3851,47 @@
+     assert!(!peer_connection.outgoing_audio_enabled());
+     assert!(!peer_connection.rtp_sink_registered());
+ }
++
++// sigcord: Deafen on an outgoing call before they answer: still silent
++// once they do, until undeafened.
++#[test]
++fn outbound_call_deafened_before_accepted() {
++    test_init();
++
++    let context = connected_outbound_call();
++    let mut cm = context.cm();
++    let active_call = context.active_call();
++    let mut active_connection = context.active_connection();
++    let peer_connection = active_connection.peer_connection_rffi();
++    assert!(!peer_connection.audio_playout_enabled());
++
++    active_call.set_deafened(true).expect(error_line!());
++
++    active_connection
++        .inject_received_incoming_media(MediaStream::new(webrtc::Arc::null()))
++        .expect(error_line!());
++    cm.synchronize().expect(error_line!());
++    active_connection
++        .inject_received_accepted_via_rtp_data(active_call.call_id())
++        .expect(error_line!());
++    cm.synchronize().expect(error_line!());
++    assert_eq!(
++        active_call.state().expect(error_line!()),
++        CallState::ConnectedAndAccepted
++    );
++    assert!(!peer_connection.audio_playout_enabled(), "deafened");
++
++    active_call.set_deafened(false).expect(error_line!());
++    assert!(peer_connection.audio_playout_enabled(), "undeafened");
++    assert_eq!(context.error_count(), 0);
++}
++
++// sigcord: without Deafen, their answer turns playout on as upstream does.
++#[test]
++fn outbound_call_accepted_plays() {
++    test_init();
++
++    let context = connected_and_accepted_outbound_call();
++    let peer_connection = context.active_connection().peer_connection_rffi();
++    assert!(peer_connection.audio_playout_enabled());
++}

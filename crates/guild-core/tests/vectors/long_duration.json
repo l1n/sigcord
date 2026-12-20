@@ -1,0 +1,23 @@
+{
+ "about": "A duration in words: tooltips, settings and menus (a disappearing timer, slowmode, AutoMod's timeouts). The two largest parts.",
+ "core": "guild_core::fmt::long_duration",
+ "pure": "long_duration",
+ "dart": null,
+ "cases": [
+  {"in": {"secs": 0}, "out": "0 seconds"},
+  {"in": {"secs": 1}, "out": "1 second"},
+  {"in": {"secs": 30}, "out": "30 seconds"},
+  {"in": {"secs": 59}, "out": "59 seconds"},
+  {"in": {"secs": 60}, "out": "1 minute"},
+  {"in": {"secs": 90}, "out": "1 minute 30 seconds"},
+  {"in": {"secs": 300}, "out": "5 minutes"},
+  {"in": {"secs": 3601}, "out": "1 hour 1 second"},
+  {"in": {"secs": 5400}, "out": "1 hour 30 minutes"},
+  {"in": {"secs": 28800}, "out": "8 hours"},
+  {"in": {"secs": 86400}, "out": "1 day"},
+  {"in": {"secs": 90000}, "out": "1 day 1 hour"},
+  {"in": {"secs": 604800}, "out": "1 week"},
+  {"in": {"secs": 691200}, "out": "1 week 1 day"},
+  {"in": {"secs": 2419200}, "out": "4 weeks"}
+ ]
+}

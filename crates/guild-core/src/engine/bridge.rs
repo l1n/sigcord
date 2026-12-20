@@ -1,0 +1,169 @@
+//! What a bridge (to Discord) needs from the engine: copied history kept
+//! as our own posts without sending them through Signal, holding it back
+//! from history answers until the copy has reached the live messages, and
+//! the pictures shown beside bridged and webhook posts.
+//!
+//! See `crate::bridge` and DESIGN.md "Bridges".
+
+use super::*;
+
+/// Pictures kept per server, newest first; older ones are dropped.
+pub const MAX_PERSONAS: usize = 2000;
+/// A persona's picture is a small image (Discord's avatars are ≤ 1 MB at
+/// 4096 px; bridges send them at 128 px).
+pub const MAX_PERSONA_BYTES: u64 = 1 << 20;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct BridgeState {
+    /// Per channel: copied history from before this (ms) isn't shared
+    /// yet. A copy goes oldest first, so until it reaches the live
+    /// messages there's a gap a member who got part of it would never fill.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub holds: BTreeMap<GroupId, u64>,
+    /// Per server, `persona_key(host, name)` → the picture and when we
+    /// learned it. (String keys: the snapshot is JSON.)
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub personas: BTreeMap<ServerId, BTreeMap<String, (Attachment, u64)>>,
+}
+
+/// Names can't hold a newline, so this tells (host, name) pairs apart.
+fn persona_key(host: &Aci, name: &str) -> String {
+    format!("{}\n{name}", host.0)
+}
+
+impl BridgeState {
+    pub fn held(&self, g: &GroupId, sent_at: u64) -> bool {
+        self.holds.get(g).is_some_and(|h| sent_at < *h)
+    }
+}
+
+impl Engine {
+    /// A bridge's copy of a channel's past: kept as our own posts, in
+    /// their places and with their original times, without going through
+    /// Signal (so nobody's phone gets a flood of old messages). Members get
+    /// them as shared history. Already held ones (same time) are skipped,
+    /// so a copy can be sent again after a restart. How many were new.
+    pub fn bridge_import(&mut self, g: GroupId, items: Vec<crate::history::HistoryItem>) -> (usize, Vec<Change>) {
+        if !matches!(self.locate(&g), Some((_, Some(_)))) {
+            return (0, vec![]);
+        }
+        let me = self.me.clone();
+        // Ours, and only what a live post of ours could be.
+        let items = items.into_iter().map(|i| crate::history::HistoryItem {
+            author: me.clone(),
+            expires_in: None,
+            expire_start: None,
+            deleted: false,
+            view_once: false,
+            poll: None,
+            call: None,
+            reactions: vec![],
+            ..i
+        });
+        let n = self.add_old(g, items, None);
+        if n == 0 {
+            return (0, vec![]);
+        }
+        self.state_dirty = true;
+        (n, vec![Change::Messages { group: g }])
+    }
+
+    /// Hold copied history from before `at` back from history answers
+    /// (`None` lets it go).
+    pub fn set_history_hold(&mut self, g: GroupId, at: Option<u64>) {
+        let changed = match at {
+            Some(t) => self.bridge.holds.insert(g, t) != Some(t),
+            None => self.bridge.holds.remove(&g).is_some(),
+        };
+        if changed {
+            self.state_dirty = true;
+        }
+    }
+
+    pub fn history_hold(&self, g: &GroupId) -> Option<u64> {
+        self.bridge.holds.get(g).copied()
+    }
+
+    /// A channel admin says these channels' history grew below what we
+    /// have: ask again, now, for those we're in.
+    pub(super) fn history_ready(&mut self, control: GroupId, sender: &Aci, groups: Vec<GroupId>) -> Vec<Command> {
+        if sender == &self.me {
+            return vec![];
+        }
+        let Some((s, None)) = self.locate(&control) else { return vec![] };
+        let (sid, owner, max) = (s.manifest.server_id.clone(), s.manifest.owner == *sender, s.manifest.channels.len());
+        let groups: Vec<GroupId> = groups
+            .into_iter()
+            .take(max)
+            .filter(|g| matches!(self.locate(g), Some((s, Some(_))) if s.manifest.server_id == sid))
+            .filter(|g| self.groups.get(g).is_some_and(|i| i.members.contains(&self.me) && (owner || i.admins.contains(sender))))
+            .collect();
+        if groups.is_empty() {
+            return vec![];
+        }
+        for g in &groups {
+            self.history_last_ask.remove(g);
+            self.history_older.remove(g);
+        }
+        self.ask_history(groups).into_iter().collect()
+    }
+
+    /// A bridge or webhook host's picture for `name`.
+    pub(super) fn persona_arrived(&mut self, control: GroupId, sender: &Aci, server_id: ServerId, name: String, attachments: &[Attachment]) -> Vec<Change> {
+        let Some((s, None)) = self.locate(&control) else { return vec![] };
+        let m = &s.manifest;
+        let host = m.bridges.iter().any(|b| &b.host == sender) || m.webhooks.iter().any(|w| &w.host == sender);
+        let Some(att) = attachments.first() else { return vec![] };
+        let fits = !name.trim().is_empty() && name.chars().count() <= crate::webhook::MAX_NAME && !name.contains('\n');
+        if m.server_id != server_id || !host || !fits || !att.content_type.starts_with("image/") || att.size > MAX_PERSONA_BYTES {
+            return vec![];
+        }
+        let now = self.wall();
+        let list = self.bridge.personas.entry(server_id.clone()).or_default();
+        list.insert(persona_key(sender, &name), (att.clone(), now));
+        if list.len() > MAX_PERSONAS {
+            let mut by_age: Vec<(u64, String)> = list.iter().map(|(k, (_, at))| (*at, k.clone())).collect();
+            by_age.sort();
+            for (_, k) in by_age.into_iter().take(list.len() - MAX_PERSONAS) {
+                list.remove(&k);
+            }
+        }
+        self.state_dirty = true;
+        vec![Change::Channels { server: server_id.0 }]
+    }
+
+    /// The picture for a post `author` made as `name`, if they sent one.
+    pub(super) fn persona_avatar(&self, m: &Manifest, author: &Aci, name: &str) -> Option<Attachment> {
+        self.bridge.personas.get(&m.server_id)?.get(&persona_key(author, name)).map(|(a, _)| a.clone())
+    }
+
+    /// A post made through a webhook or a bridge notifies as it shows: under
+    /// the name it was posted as, with the picture its host sent, and
+    /// without its header line (not as "Host: 🪝 Name …").
+    pub(super) fn webhook_note(&self, n: &mut Notification, m: Option<&Manifest>, g: &GroupId, msg: &StoredMessage) {
+        let Some(m) = m else { return };
+        let Some(name) = self.webhook_of(m, g, msg) else { return };
+        let post = StoredMessage { body: msg.body.split_once('\n').map(|x| x.1).unwrap_or("").to_string(), ranges: vec![], ..msg.clone() };
+        n.body = self.preview(&post, Some(m));
+        n.webhook_avatar = self.persona_avatar(m, &msg.author, &name);
+        n.author_name = name.clone();
+        n.webhook = Some(name);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// It's part of the engine's snapshot, which is JSON.
+    #[test]
+    fn saves_as_json() {
+        let mut b = BridgeState::default();
+        b.holds.insert(GroupId([1; 32]), 5);
+        let att = Attachment { id: "a".into(), content_type: "image/png".into(), size: 3, ..Default::default() };
+        b.personas.entry(ServerId("s".into())).or_default().insert(persona_key(&Aci::new("host"), "Dee"), (att, 9));
+        let json = serde_json::to_string(&b).unwrap();
+        assert_eq!(serde_json::from_str::<BridgeState>(&json).unwrap(), b);
+        assert!(b.held(&GroupId([1; 32]), 4) && !b.held(&GroupId([1; 32]), 5) && !b.held(&GroupId([2; 32]), 0));
+    }
+}

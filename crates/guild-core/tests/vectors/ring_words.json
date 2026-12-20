@@ -1,0 +1,14 @@
+{
+ "about": "A ring's notification words: for a 1:1 call, who's calling and whether it's video; for a group's call, where (a channel and its server, or a group's name) and who started it. Both apps' system notifications say these.",
+ "core": "guild_core::calls::words::ring_words",
+ "pure": "ring_words",
+ "dart": null,
+ "cases": [
+  {"in": {"ring": {"direct": {"name": "Ada", "video": false}}}, "out": {"body": "Incoming voice call", "title": "Ada"}},
+  {"in": {"ring": {"direct": {"name": "Ada", "video": true}}}, "out": {"body": "Incoming video call", "title": "Ada"}},
+  {"in": {"ring": {"direct": {"name": "  "}}}, "out": {"body": "Incoming voice call", "title": "Someone"}},
+  {"in": {"ring": {"group": {"from": "Ada", "place": "Family"}}}, "out": {"body": "Ada is calling you", "title": "Family"}},
+  {"in": {"ring": {"group": {"from": "Ada", "place": "Lounge", "server": "Night Owls"}}}, "out": {"body": "Ada is calling you", "title": "Lounge / Night Owls"}},
+  {"in": {"ring": {"group": {"from": "", "place": ""}}}, "out": {"body": "Someone is calling you", "title": "Group call"}}
+ ]
+}

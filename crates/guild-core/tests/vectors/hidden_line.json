@@ -1,0 +1,12 @@
+{
+ "about": "Home's line when plain Signal chats are hidden and muted: HomeView's hidden_line, which both apps draw.",
+ "core": "guild_core::chats::hidden_line",
+ "pure": null,
+ "dart": null,
+ "cases": [
+  {"in": {"count": 0}, "out": "Plain Signal chats are hidden and muted."},
+  {"in": {"count": 1}, "out": "1 plain Signal chat is hidden and muted."},
+  {"in": {"count": 2}, "out": "2 plain Signal chats are hidden and muted."},
+  {"in": {"count": 17}, "out": "17 plain Signal chats are hidden and muted."}
+ ]
+}

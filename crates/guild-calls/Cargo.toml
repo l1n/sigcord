@@ -1,0 +1,35 @@
+[package]
+name = "guild-calls"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "Signal calls for signal-guilds: RingRTC driven by guild-core's call signaling"
+# Built and tested in the desktop's workspace (`PRESAGE=1 apps/desktop/build.sh test-calls`).
+workspace = "../../apps/desktop"
+
+[dependencies]
+guild-core = { path = "../guild-core" }
+# Signal's calling library (AGPL-3.0, as this project is). `prebuilt_webrtc`
+# fetches Signal's checksummed WebRTC build into $OUTPUT_DIR at build time.
+ringrtc = { git = "https://github.com/signalapp/ringrtc", tag = "v2.78.1", features = ["native", "prebuilt_webrtc"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tracing = "0.1"
+anyhow = "1"
+async-trait = "0.1"
+uuid = "1"
+# RingRTC's own (call link keys are generated with it).
+rand = { version = "0.10.2", features = ["sys_rng"] }
+# Signal's call server (SFU): its certificate is from Signal's own root, so
+# its client trusts only Signal's roots (src/tls.rs).
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+
+[dev-dependencies]
+env_logger = "0.11"
+base64 = "0.22"
+# RingRTC's zkgroup, for a real endorsement key in the call link test.
+zkgroup = { git = "https://github.com/signalapp/libsignal", tag = "v0.99.1" }
+hex = "0.4"
+serde_json = "1"
+# tls.rs's tests: a loopback TLS server, and the roots' fingerprints.
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
+sha2 = "0.10"

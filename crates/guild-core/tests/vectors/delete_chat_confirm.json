@@ -1,0 +1,12 @@
+{
+ "about": "Delete Chat's question, from a 1:1 chat's menu (Note to Self too): it goes from this device only, its button red.",
+ "core": "guild_core::asks::delete_chat_confirm",
+ "pure": "delete_chat_confirm",
+ "dart": null,
+ "cases": [
+  {"in": {"name": "Sam"}, "out": {"title": "Delete this chat?", "body": "Your chat with Sam and its messages are removed from this device. Your other devices keep theirs, and you can message Sam again any time.", "action": "Delete", "danger": true, "reason": null}},
+  {"in": {"name": "Ada Lovelace"}, "out": {"title": "Delete this chat?", "body": "Your chat with Ada Lovelace and its messages are removed from this device. Your other devices keep theirs, and you can message Ada Lovelace again any time.", "action": "Delete", "danger": true, "reason": null}},
+  {"in": {"name": "🦉 Night Owl"}, "out": {"title": "Delete this chat?", "body": "Your chat with 🦉 Night Owl and its messages are removed from this device. Your other devices keep theirs, and you can message 🦉 Night Owl again any time.", "action": "Delete", "danger": true, "reason": null}},
+  {"in": {"name": "Note to Self"}, "out": {"title": "Delete this chat?", "body": "Your chat with Note to Self and its messages are removed from this device. Your other devices keep theirs, and you can message Note to Self again any time.", "action": "Delete", "danger": true, "reason": null}}
+ ]
+}

@@ -1,0 +1,17 @@
+{
+ "about": "A Signal call link's key, from text that is one (case aside, https:// optional); null for anything else (the call engine checks the key).",
+ "core": "guild_core::calls::words::parse_call_link",
+ "pure": "parse_call_link",
+ "dart": null,
+ "cases": [
+  {"in": {"text": " https://signal.link/call/#key=bcdf-ghkm "}, "out": "bcdf-ghkm"},
+  {"in": {"text": "HTTPS://SIGNAL.LINK/CALL/#key=BCDF-ghkm&epoch=1"}, "out": "bcdf-ghkm"},
+  {"in": {"text": "https://signal.link/call/#epoch=2&key=bcdf"}, "out": "bcdf"},
+  {"in": {"text": "https://signal.link/call/#key="}, "out": null},
+  {"in": {"text": "https://example.com/?u=https://signal.link/call/#key=bcdf"}, "out": null},
+  {"in": {"text": "signal.link/call/#key=bcdf"}, "out": "bcdf"},
+  {"in": {"text": "http://signal.link/call/#key=bcdf"}, "out": null},
+  {"in": {"text": "https://signal.group/#abc"}, "out": null},
+  {"in": {"text": ""}, "out": null}
+ ]
+}

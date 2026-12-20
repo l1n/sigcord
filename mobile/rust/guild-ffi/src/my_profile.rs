@@ -1,0 +1,74 @@
+//! "My profile": our own Signal profile (name, About, its emoji, photo).
+//!
+//! ```text
+//! my_profile → {given_name, family_name, about, about_emoji, has_avatar}
+//! photo_open {path} → {width, height, preview}
+//!   the picked picture the right way up; preview is a base64 JPEG of it
+//!   (at most 1024 px), for choosing the square
+//! photo_prepare {path, crop?: {x, y, size}} → base64 JPEG
+//!   the photo Signal would get: that square, at most 640 px, no metadata
+//! set_my_profile {given_name, family_name?, about?, about_emoji?,
+//!                 photo?: {kind: "keep"} | {kind: "remove"} | {kind: "set", path, crop?}}
+//! ```
+//!
+//! A crop's `x` and `y` are its left and top as shares of the picture's
+//! width and height (as `photo_open` gives them), `size` its side as a share
+//! of the shorter side. Errors are Signal's rules in words, for the form.
+//! After a save, `{"type": "profile", "who": aci}` says to drop our photo
+//! and name, with `servers` and `members` when the name changed.
+
+use super::{Req, Session, B64};
+use base64::Engine as _;
+use guild_core::my_profile::{self, PhotoEdit, ProfileEdit, SquareCrop, PHOTO_MAX_INPUT};
+use guild_core::Client;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::io::Read as _;
+use std::sync::Arc;
+
+#[derive(Deserialize, Debug, Default)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum PhotoReq {
+    #[default]
+    Keep,
+    Remove,
+    Set {
+        path: String,
+        #[serde(default)]
+        crop: Option<SquareCrop>,
+    },
+}
+
+/// A picked picture: an absolute path to a regular file, read up to the
+/// size we take (a device file would never end).
+pub(crate) fn read_picture(path: &str) -> anyhow::Result<Vec<u8>> {
+    let p = std::path::Path::new(path);
+    anyhow::ensure!(p.is_absolute(), "the picture's path must be absolute");
+    let meta = std::fs::metadata(p).map_err(|e| anyhow::anyhow!("can't read the picture: {e}"))?;
+    anyhow::ensure!(meta.is_file(), "not a picture file");
+    let mut bytes = Vec::new();
+    std::fs::File::open(p)?.take(PHOTO_MAX_INPUT as u64 + 1).read_to_end(&mut bytes)?;
+    // One byte over the limit is enough for the size error.
+    Ok(bytes)
+}
+
+pub(crate) fn handle(s: &Arc<Session>, c: &Client, req: Req) -> anyhow::Result<Value> {
+    Ok(match req {
+        Req::MyProfile => super::to_value(s.rt.block_on(c.my_profile())?)?,
+        Req::PhotoOpen { path } => {
+            let src = my_profile::open_photo(&read_picture(&path)?)?;
+            json!({"width": src.width, "height": src.height, "preview": B64.encode(&src.preview)})
+        }
+        Req::PhotoPrepare { path, crop } => json!(B64.encode(my_profile::prepare_photo(&read_picture(&path)?, crop)?)),
+        Req::SetMyProfile { given_name, family_name, about, about_emoji, photo } => {
+            let photo = match photo {
+                PhotoReq::Keep => PhotoEdit::Keep,
+                PhotoReq::Remove => PhotoEdit::Remove,
+                PhotoReq::Set { path, crop } => PhotoEdit::Set { image: read_picture(&path)?, crop },
+            };
+            s.rt.block_on(c.set_my_profile(ProfileEdit { given_name, family_name, about, about_emoji, photo }))?;
+            Value::Null
+        }
+        _ => unreachable!("not a my-profile request"),
+    })
+}

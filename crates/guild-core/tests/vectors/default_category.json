@@ -1,0 +1,14 @@
+{
+ "about": "Where a new channel goes when no category was picked: a voice or stage channel under one called Voice or Voice Channels, else the first category.",
+ "core": "guild_core::admin_view::default_category",
+ "pure": "default_category",
+ "dart": null,
+ "cases": [
+  {"in": {"categories": [{"id": "t", "name": "Text Channels"}, {"id": "v", "name": "Voice Channels"}], "kind": "voice"}, "out": "v"},
+  {"in": {"categories": [{"id": "t", "name": "Text Channels"}, {"id": "v", "name": "Voice Channels"}], "kind": "stage"}, "out": "v"},
+  {"in": {"categories": [{"id": "t", "name": "Text Channels"}, {"id": "v", "name": "Voice Channels"}], "kind": "text"}, "out": "t"},
+  {"in": {"categories": [{"id": "a", "name": "General"}, {"id": "b", "name": "voice"}], "kind": "voice"}, "out": "b"},
+  {"in": {"categories": [{"id": "a", "name": "General"}], "kind": "voice"}, "out": "a"},
+  {"in": {"categories": [], "kind": "text"}, "out": null}
+ ]
+}

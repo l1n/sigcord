@@ -1,0 +1,12 @@
+{
+ "about": "Delete Category's question: its channels stay, at the top of the list without a category, as in Discord. Red.",
+ "core": "guild_core::asks::delete_category_confirm",
+ "pure": "delete_category_confirm",
+ "dart": null,
+ "cases": [
+  {"in": {"name": "Voice", "channels": 0}, "out": {"title": "Delete Category", "body": "Are you sure you want to delete Voice? It has no channels.", "action": "Delete Category", "danger": true, "reason": null}},
+  {"in": {"name": "Voice", "channels": 1}, "out": {"title": "Delete Category", "body": "Are you sure you want to delete Voice? Its channel stays, moved to the top of the list without a category.", "action": "Delete Category", "danger": true, "reason": null}},
+  {"in": {"name": "Text Channels", "channels": 4}, "out": {"title": "Delete Category", "body": "Are you sure you want to delete Text Channels? Its 4 channels stay, moved to the top of the list without a category.", "action": "Delete Category", "danger": true, "reason": null}},
+  {"in": {"name": "🦉 Owls", "channels": 2}, "out": {"title": "Delete Category", "body": "Are you sure you want to delete 🦉 Owls? Its 2 channels stay, moved to the top of the list without a category.", "action": "Delete Category", "danger": true, "reason": null}}
+ ]
+}

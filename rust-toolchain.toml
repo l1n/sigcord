@@ -1,0 +1,4 @@
+# Same compiler as mobile/rust (presage needs >= 1.94, verified-garbage >= 1.95).
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"

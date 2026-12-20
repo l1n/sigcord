@@ -1,0 +1,20 @@
+{
+ "about": "A distance on the friend map: to the nearest 10 m, then a tenth of a km, then a km, halves rounded up.",
+ "core": "guild_core::friend_map::words::distance",
+ "pure": "map_distance",
+ "dart": null,
+ "cases": [
+  {"in": {"m": 0}, "out": "0 m"},
+  {"in": {"m": 4}, "out": "0 m"},
+  {"in": {"m": 5}, "out": "10 m"},
+  {"in": {"m": 42}, "out": "40 m"},
+  {"in": {"m": 994}, "out": "990 m"},
+  {"in": {"m": 995}, "out": "1.0 km"},
+  {"in": {"m": 1234}, "out": "1.2 km"},
+  {"in": {"m": 1250}, "out": "1.3 km"},
+  {"in": {"m": 9949}, "out": "9.9 km"},
+  {"in": {"m": 9960}, "out": "10 km"},
+  {"in": {"m": 12500}, "out": "13 km"},
+  {"in": {"m": 250000}, "out": "250 km"}
+ ]
+}

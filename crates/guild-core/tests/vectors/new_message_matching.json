@@ -1,0 +1,15 @@
+{
+ "about": "Whom New Message's search finds among core's list (new_message_people: Note to Self, then contacts A to Z): a name with the text in it, ignoring case, or a number; everyone for nothing typed. In the list's order.",
+ "core": "guild_core::new_message::matching",
+ "pure": "new_message_matching",
+ "dart": null,
+ "cases": [
+  {"in": {"people": [{"aci": "me", "name": "Note to Self", "me": true}, {"aci": "a", "name": "Ada Lovelace", "number": "+15550100", "me": false}, {"aci": "b", "name": "Bo", "me": false}, {"aci": "c", "name": "+15550199", "number": "+15550199", "me": false}], "query": ""}, "out": [{"aci": "me", "name": "Note to Self", "me": true}, {"aci": "a", "name": "Ada Lovelace", "number": "+15550100", "me": false}, {"aci": "b", "name": "Bo", "me": false}, {"aci": "c", "name": "+15550199", "number": "+15550199", "me": false}]},
+  {"in": {"people": [{"aci": "me", "name": "Note to Self", "me": true}, {"aci": "a", "name": "Ada Lovelace", "number": "+15550100", "me": false}, {"aci": "b", "name": "Bo", "me": false}, {"aci": "c", "name": "+15550199", "number": "+15550199", "me": false}], "query": " LOVE"}, "out": [{"aci": "a", "name": "Ada Lovelace", "number": "+15550100", "me": false}]},
+  {"in": {"people": [{"aci": "me", "name": "Note to Self", "me": true}, {"aci": "a", "name": "Ada Lovelace", "number": "+15550100", "me": false}, {"aci": "b", "name": "Bo", "me": false}, {"aci": "c", "name": "+15550199", "number": "+15550199", "me": false}], "query": "0100"}, "out": [{"aci": "a", "name": "Ada Lovelace", "number": "+15550100", "me": false}]},
+  {"in": {"people": [{"aci": "me", "name": "Note to Self", "me": true}, {"aci": "a", "name": "Ada Lovelace", "number": "+15550100", "me": false}, {"aci": "b", "name": "Bo", "me": false}, {"aci": "c", "name": "+15550199", "number": "+15550199", "me": false}], "query": "555"}, "out": [{"aci": "a", "name": "Ada Lovelace", "number": "+15550100", "me": false}, {"aci": "c", "name": "+15550199", "number": "+15550199", "me": false}]},
+  {"in": {"people": [{"aci": "me", "name": "Note to Self", "me": true}, {"aci": "a", "name": "Ada Lovelace", "number": "+15550100", "me": false}, {"aci": "b", "name": "Bo", "me": false}, {"aci": "c", "name": "+15550199", "number": "+15550199", "me": false}], "query": "note"}, "out": [{"aci": "me", "name": "Note to Self", "me": true}]},
+  {"in": {"people": [{"aci": "me", "name": "Note to Self", "me": true}, {"aci": "a", "name": "Ada Lovelace", "number": "+15550100", "me": false}, {"aci": "b", "name": "Bo", "me": false}, {"aci": "c", "name": "+15550199", "number": "+15550199", "me": false}], "query": "o"}, "out": [{"aci": "me", "name": "Note to Self", "me": true}, {"aci": "a", "name": "Ada Lovelace", "number": "+15550100", "me": false}, {"aci": "b", "name": "Bo", "me": false}]},
+  {"in": {"people": [{"aci": "me", "name": "Note to Self", "me": true}, {"aci": "a", "name": "Ada Lovelace", "number": "+15550100", "me": false}, {"aci": "b", "name": "Bo", "me": false}, {"aci": "c", "name": "+15550199", "number": "+15550199", "me": false}], "query": "zz"}, "out": []}
+ ]
+}

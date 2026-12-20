@@ -1,0 +1,9 @@
+{
+ "about": "The story composer's backgrounds, in Signal's order.",
+ "core": "guild_core::stories::backgrounds",
+ "pure": "story_backgrounds",
+ "dart": null,
+ "cases": [
+  {"in": {}, "out": [{"kind": "color", "color": 4285041620}, {"kind": "color", "color": 4287006657}, {"kind": "color", "color": 4290019212}, {"kind": "color", "color": 4287205768}, {"kind": "color", "color": 4283667331}, {"kind": "gradient", "colors": [4279871994, 4285568983, 4291926413, 4294951785], "positions": [0.0, 0.33000001311302185, 0.6600000262260437, 1.0], "angle": 180}, {"kind": "gradient", "colors": [4282660824, 4285231326, 4290213088, 4294938254], "positions": [0.0, 0.33000001311302185, 0.6600000262260437, 1.0], "angle": 180}, {"kind": "gradient", "colors": [4278206532, 4281098053, 4284780114, 4287871076], "positions": [0.0, 0.33000001311302185, 0.6600000262260437, 1.0], "angle": 180}]}
+ ]
+}

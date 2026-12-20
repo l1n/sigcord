@@ -1,0 +1,18 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc a519875ef4240d8dfb6c01c3cad1814c80301bbcda32e4546abcb2636fc88d4d # shrinks to ops = [Msg { g: 0, who: 0, at: 25 }, Msg { g: 0, who: 0, at: 26 }, Msg { g: 0, who: 1, at: 25 }, Msg { g: 0, who: 0, at: 27 }]
+cc 4b17e428039fd4aa3344e963f9184b7fca39bf35d1c2196f596d2225fa20a501 # shrinks to ops = [Msg { g: 2, who: 1, at: 2 }, Msg { g: 2, who: 0, at: 21 }, Msg { g: 2, who: 0, at: 22 }, Msg { g: 2, who: 0, at: 3 }, Msg { g: 2, who: 0, at: 4 }, Msg { g: 2, who: 0, at: 23 }, Msg { g: 2, who: 1, at: 21 }, Msg { g: 2, who: 0, at: 24 }, Msg { g: 2, who: 0, at: 2 }]
+cc 1b2fa4e0012df52ae0f973b23a07a10c0c4a1ccae1e08c2a8521008a05a46524 # shrinks to ops = [React { g: 1, who: 0, target_who: 0, at: 26, emoji: 0, remove: false }, Flush, View { g: 1, limit: 1 }, Msg { g: 1, who: 0, at: 26 }]
+cc aa191684da145e291c2c2e1d22d82ddf64065125231016b6ea0abd99859808ea # shrinks to ops = [React { g: 1, who: 2, target_who: 1, at: 31, emoji: 0, remove: false }, Flush, View { g: 1, limit: 1 }, React { g: 1, who: 0, target_who: 1, at: 31, emoji: 0, remove: false }, Msg { g: 1, who: 1, at: 31 }]
+cc 4ce276f30866c2eb0b5aa3f523222132640a57451a4e5c1a5ecc72abdb0f5478 # shrinks to ops = [Msg { g: 1, who: 0, at: 0, timer: true }, Flush, ExpireAll, View { g: 1, limit: 1 }]
+cc e99f2d0452491494a2abd7a8a84f0be294f33ac1df8003db19a25ab3884e8534 # shrinks to ops = [Msg { g: 1, who: 0, at: 0, timer: false }, Msg { g: 1, who: 0, at: 1, timer: false }, Msg { g: 1, who: 0, at: 2, timer: false }, Msg { g: 1, who: 0, at: 3, timer: true }, Flush, ExpireAll, View { g: 1, limit: 3 }]
+cc c908bbd2f4803b8f6a50c46c54118f45c8e93ce7f60560cbe9b1ae3c92bfccd9 # shrinks to ops = [Msg { g: 1, who: 0, at: 0, timer: false }, Msg { g: 1, who: 0, at: 1, timer: true }, Msg { g: 1, who: 0, at: 2, timer: false }, Msg { g: 1, who: 0, at: 3, timer: true }, Msg { g: 0, who: 0, at: 0, timer: false }, View { g: 1, limit: 1 }, ExpireAll, View { g: 1, limit: 2 }]
+cc 20b0800514cbd42225e6362c11d7aa9f81041042e9e3e07411c99758efe87006 # shrinks to ops = [Msg { g: 2, who: 0, at: 22, timer: true }, ExpireAll, Msg { g: 2, who: 0, at: 22, timer: false }]
+cc 37a27e232e924b43bd611317d9b18486178b82d8beb5464e63c33d7d62aa9eee # shrinks to ops = [Msg { g: 1, who: 0, at: 2, timer: true }, Flush, ExpireAll, Msg { g: 1, who: 0, at: 2, timer: false }]
+cc e5f50c502d52eeb85c8675424b257e698c8d46c2d1e61adce8855038147b55cc # shrinks to ops = [Msg { g: 2, who: 2, at: 17, timer: true }, View { g: 2, limit: 1 }, Read { g: 2 }, Flush, ExpireAll, Msg { g: 2, who: 2, at: 17, timer: false }, ExpireAll, Restart]
+cc c1db5b659eb104b08556ffea93aede4d9ee109891743e55d279569a48b5fa912 # shrinks to ops = [View { g: 1, limit: 1 }, React { g: 1, who: 0, target_who: 0, at: 38, emoji: 0, remove: false }, Flush, Msg { g: 1, who: 0, at: 38, timer: true }, ExpireAll, Msg { g: 1, who: 0, at: 38, timer: false }]
+cc a16a8e214db10a221b054e0dd7fb0974f18a5b7b7ca65b96accc18768318d59d # shrinks to ops = [Msg { g: 1, who: 1, at: 13, timer: true }, Read { g: 1 }, ExpireAll, Msg { g: 1, who: 1, at: 13, timer: false }, React { g: 1, who: 0, target_who: 1, at: 13, emoji: 0, remove: false }]

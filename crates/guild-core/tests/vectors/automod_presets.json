@@ -1,0 +1,9 @@
+{
+ "about": "AutoMod's preset word lists, and how many words each has.",
+ "core": "guild_core::Client::automod_presets",
+ "pure": "automod_presets",
+ "dart": null,
+ "cases": [
+  {"in": {}, "out": [{"id": "profanity", "label": "Profanity", "words": 23}, {"id": "sexual", "label": "Sexual content", "words": 18}]}
+ ]
+}

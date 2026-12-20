@@ -1,0 +1,15 @@
+{
+ "about": "What we share with someone, in a line.",
+ "core": "guild_core::friend_map::words::share_label",
+ "pure": "map_share_label",
+ "dart": null,
+ "cases": [
+  {"in": {"mode": "off", "until": null, "now": 1797775500000}, "out": "Not sharing"},
+  {"in": {"mode": "off", "until": 1797775560000, "now": 1797775500000}, "out": "Not sharing"},
+  {"in": {"mode": "precise", "until": null, "now": 1797775500000}, "out": "Precise · always"},
+  {"in": {"mode": "approximate", "until": 1797777300000, "now": 1797775500000}, "out": "Approximate · for 30 more min"},
+  {"in": {"mode": "frozen", "until": 1797779099000, "now": 1797775500000}, "out": "Frozen · for 59 more min"},
+  {"in": {"mode": "ghost", "until": 1797793500000, "now": 1797775500000}, "out": "Ghost · for 5 more h"},
+  {"in": {"mode": "precise", "until": 1797775499000, "now": 1797775500000}, "out": "Precise · for 0 more min"}
+ ]
+}

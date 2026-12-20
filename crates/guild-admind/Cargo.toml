@@ -1,0 +1,24 @@
+[package]
+name = "guild-admind"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Headless signal-guilds admin: stays online and keeps every server's Signal groups in line with its manifest"
+
+[dependencies]
+guild-core = { path = "../guild-core" }
+guild-signalcli = { path = "../guild-signalcli" }
+tokio = { workspace = true, features = ["io-std"] }
+anyhow.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# The bridge (--bridge): its own small database, and its JSON lines.
+redb = "5"
+serde.workspace = true
+uuid.workspace = true
+async-trait.workspace = true
+# The dev bot's debug logs come from signal-cli base64 encoded (src/devbot/).
+base64.workspace = true
+# Webhook posts' avatar_url pictures, fetched warily (src/avatar.rs).
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }

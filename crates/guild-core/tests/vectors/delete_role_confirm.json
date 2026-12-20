@@ -1,0 +1,12 @@
+{
+ "about": "Delete Role's question: who loses it (holders), and the channels only it opens (orphaned), which only administrators see after. The role editor carries it (role_editor's delete.confirm), so the phone reads it there, not through sg_pure. Red.",
+ "core": "guild_core::asks::delete_role_confirm",
+ "pure": null,
+ "dart": null,
+ "cases": [
+  {"in": {"name": "Helper", "holders": 0, "orphaned": []}, "out": {"title": "Delete Role", "body": "Are you sure you want to delete the Helper role? Nobody will lose it. This can't be undone.", "action": "Delete Role", "danger": true, "reason": null}},
+  {"in": {"name": "VIP", "holders": 1, "orphaned": ["#vip", "#lounge"]}, "out": {"title": "Delete Role", "body": "Are you sure you want to delete the VIP role? 1 member will lose it. This can't be undone. Only administrators will still see #vip and #lounge.", "action": "Delete Role", "danger": true, "reason": null}},
+  {"in": {"name": "Moderator", "holders": 5, "orphaned": ["#mods"]}, "out": {"title": "Delete Role", "body": "Are you sure you want to delete the Moderator role? 5 members will lose it. This can't be undone. Only administrators will still see #mods.", "action": "Delete Role", "danger": true, "reason": null}},
+  {"in": {"name": "Owls", "holders": 12, "orphaned": ["#a", "#b", "#c"]}, "out": {"title": "Delete Role", "body": "Are you sure you want to delete the Owls role? 12 members will lose it. This can't be undone. Only administrators will still see #a, #b and #c.", "action": "Delete Role", "danger": true, "reason": null}}
+ ]
+}

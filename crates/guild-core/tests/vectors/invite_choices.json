@@ -1,0 +1,268 @@
+{
+ "about": "The invite pickers' choices: the link's modes, Discord's expiries (seconds; null: never) and max uses (null: no limit). A max set elsewhere stays among them.",
+ "core": "guild_core::admin_view::invite_choices",
+ "pure": "invite_choices",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "max_uses": null
+   },
+   "out": {
+    "modes": [
+     {
+      "mode": "off",
+      "label": "Off",
+      "meaning": "No link. Only people you add can join."
+     },
+     {
+      "mode": "approval",
+      "label": "Ask to join",
+      "meaning": "Anyone with the link asks to join. Someone who may invite lets them in."
+     },
+     {
+      "mode": "open",
+      "label": "Anyone with the link",
+      "meaning": "Anyone with the link joins right away."
+     }
+    ],
+    "expiries": [
+     {
+      "secs": 1800,
+      "label": "30 minutes"
+     },
+     {
+      "secs": 3600,
+      "label": "1 hour"
+     },
+     {
+      "secs": 21600,
+      "label": "6 hours"
+     },
+     {
+      "secs": 43200,
+      "label": "12 hours"
+     },
+     {
+      "secs": 86400,
+      "label": "1 day"
+     },
+     {
+      "secs": 604800,
+      "label": "7 days"
+     },
+     {
+      "secs": null,
+      "label": "Never"
+     }
+    ],
+    "max_uses": [
+     {
+      "max": null,
+      "label": "No limit"
+     },
+     {
+      "max": 1,
+      "label": "1 use"
+     },
+     {
+      "max": 5,
+      "label": "5 uses"
+     },
+     {
+      "max": 10,
+      "label": "10 uses"
+     },
+     {
+      "max": 25,
+      "label": "25 uses"
+     },
+     {
+      "max": 50,
+      "label": "50 uses"
+     },
+     {
+      "max": 100,
+      "label": "100 uses"
+     }
+    ]
+   }
+  },
+  {
+   "in": {
+    "max_uses": 7
+   },
+   "out": {
+    "modes": [
+     {
+      "mode": "off",
+      "label": "Off",
+      "meaning": "No link. Only people you add can join."
+     },
+     {
+      "mode": "approval",
+      "label": "Ask to join",
+      "meaning": "Anyone with the link asks to join. Someone who may invite lets them in."
+     },
+     {
+      "mode": "open",
+      "label": "Anyone with the link",
+      "meaning": "Anyone with the link joins right away."
+     }
+    ],
+    "expiries": [
+     {
+      "secs": 1800,
+      "label": "30 minutes"
+     },
+     {
+      "secs": 3600,
+      "label": "1 hour"
+     },
+     {
+      "secs": 21600,
+      "label": "6 hours"
+     },
+     {
+      "secs": 43200,
+      "label": "12 hours"
+     },
+     {
+      "secs": 86400,
+      "label": "1 day"
+     },
+     {
+      "secs": 604800,
+      "label": "7 days"
+     },
+     {
+      "secs": null,
+      "label": "Never"
+     }
+    ],
+    "max_uses": [
+     {
+      "max": null,
+      "label": "No limit"
+     },
+     {
+      "max": 1,
+      "label": "1 use"
+     },
+     {
+      "max": 5,
+      "label": "5 uses"
+     },
+     {
+      "max": 7,
+      "label": "7 uses"
+     },
+     {
+      "max": 10,
+      "label": "10 uses"
+     },
+     {
+      "max": 25,
+      "label": "25 uses"
+     },
+     {
+      "max": 50,
+      "label": "50 uses"
+     },
+     {
+      "max": 100,
+      "label": "100 uses"
+     }
+    ]
+   }
+  },
+  {
+   "in": {
+    "max_uses": 500
+   },
+   "out": {
+    "modes": [
+     {
+      "mode": "off",
+      "label": "Off",
+      "meaning": "No link. Only people you add can join."
+     },
+     {
+      "mode": "approval",
+      "label": "Ask to join",
+      "meaning": "Anyone with the link asks to join. Someone who may invite lets them in."
+     },
+     {
+      "mode": "open",
+      "label": "Anyone with the link",
+      "meaning": "Anyone with the link joins right away."
+     }
+    ],
+    "expiries": [
+     {
+      "secs": 1800,
+      "label": "30 minutes"
+     },
+     {
+      "secs": 3600,
+      "label": "1 hour"
+     },
+     {
+      "secs": 21600,
+      "label": "6 hours"
+     },
+     {
+      "secs": 43200,
+      "label": "12 hours"
+     },
+     {
+      "secs": 86400,
+      "label": "1 day"
+     },
+     {
+      "secs": 604800,
+      "label": "7 days"
+     },
+     {
+      "secs": null,
+      "label": "Never"
+     }
+    ],
+    "max_uses": [
+     {
+      "max": null,
+      "label": "No limit"
+     },
+     {
+      "max": 1,
+      "label": "1 use"
+     },
+     {
+      "max": 5,
+      "label": "5 uses"
+     },
+     {
+      "max": 10,
+      "label": "10 uses"
+     },
+     {
+      "max": 25,
+      "label": "25 uses"
+     },
+     {
+      "max": 50,
+      "label": "50 uses"
+     },
+     {
+      "max": 100,
+      "label": "100 uses"
+     },
+     {
+      "max": 500,
+      "label": "500 uses"
+     }
+    ]
+   }
+  }
+ ]
+}

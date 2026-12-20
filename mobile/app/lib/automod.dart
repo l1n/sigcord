@@ -1,0 +1,411 @@
+// AutoMod (blocked words) and rules screening: the settings pages for
+// people with Manage Server, the "Agree to the rules" sheet, and the cover
+// over messages AutoMod flagged.
+
+// ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
+import 'package:flutter/material.dart';
+
+import 'emoji.dart';
+import 'pure.dart';
+import 'store.dart';
+import 'theme.dart';
+
+List<Json> _roles(GuildStore store) =>
+    ((store.members?['roles'] as List?) ?? []).cast<Json>().where((r) => r['name'] != '@everyone').toList();
+
+/// Discord's timeout lengths, in seconds (named by core: Pure.longDuration).
+const automodTimeouts = [60, 300, 600, 3600, 86400, 604800];
+
+/// Blocked words (one per line, `*` as a wildcard), roles it skips, and
+/// what it does: mention spam, alerts, timeouts.
+Future<void> showAutomod(BuildContext context, GuildStore store) async {
+  Json st;
+  try {
+    st = await store.serverSettings();
+  } catch (e) {
+    store.showNotice('$e');
+    return;
+  }
+  if (!context.mounted) return;
+  final words = TextEditingController(text: ((st['automod_words'] as List?) ?? []).cast<String>().join('\n'));
+  final exempt = ((st['automod_exempt'] as List?) ?? []).cast<String>().toSet();
+  final roles = _roles(store);
+  int? mentionLimit = st['automod_mention_limit'] as int?;
+  final channels = store.allChannels.where((c) => c['id'] != null).toList();
+  String? alertChannel = st['automod_alert_channel'] as String?;
+  if (alertChannel != null && !channels.any((c) => c['id'] == alertChannel)) alertChannel = null;
+  int? timeout = st['automod_timeout_secs'] as int?;
+  final timeouts = [...automodTimeouts, if (timeout != null && !automodTimeouts.contains(timeout)) timeout];
+  final seen = <String>{};
+  final members = [
+    for (final m in store.memberList)
+      if (seen.add(m['aci'] as String)) m
+  ];
+  String? responder = st['automod_responder'] as String?;
+  if (responder != null && !members.any((m) => m['aci'] == responder)) responder = null;
+  // Preset word lists, the words they shouldn't catch, and the spam rule.
+  List<Json> presets;
+  try {
+    presets = ((await store.guild.call('automod_presets')) as List).cast<Json>();
+  } catch (_) {
+    presets = [];
+  }
+  if (!context.mounted) return;
+  final on = ((st['automod_presets'] as List?) ?? []).cast<String>().toSet();
+  final allow = ((st['automod_allow'] as List?) ?? []).cast<String>().toList();
+  var spam = st['automod_spam'] == true;
+  final allowInput = TextEditingController();
+  // Core's rule for typed words: commas or new lines, lowercased, no repeats.
+  void addAllowed(void Function(void Function()) set) {
+    final next = Pure.automodWords(allow, allowInput.text);
+    set(() {
+      allow
+        ..clear()
+        ..addAll(next);
+      allowInput.clear();
+    });
+  }
+
+  final ok = await Navigator.of(context).push<bool>(MaterialPageRoute(
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, set) => Scaffold(
+        appBar: AppBar(title: const Text('AutoMod'), actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+        ]),
+        body: ListView(padding: const EdgeInsets.all(16), children: [
+          Text(
+            'Messages with these words aren’t sent from sigcord, and copies that reach the server from other '
+            'Signal apps are covered for everyone using it. People who manage the server are never filtered.',
+            style: TextStyle(color: Palette.muted),
+          ),
+          if (presets.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Text('COMMONLY FLAGGED WORDS', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+            for (final p in presets)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(p['label'] as String? ?? p['id'] as String),
+                subtitle: Text('${p['words']} words and phrases'),
+                value: on.contains(p['id']),
+                onChanged: (v) => set(() => v ? on.add(p['id'] as String) : on.remove(p['id'])),
+              ),
+            const SizedBox(height: 4),
+            Text('Allowed words', style: TextStyle(fontWeight: FontWeight.w600, color: Palette.header)),
+            Text('Words the lists above shouldn’t catch here.', style: TextStyle(fontSize: 12.5, color: Palette.muted)),
+            const SizedBox(height: 6),
+            Wrap(spacing: 6, runSpacing: 4, children: [
+              for (final w in allow) InputChip(label: Text(w), onDeleted: () => set(() => allow.remove(w))),
+            ]),
+            TextField(
+              controller: allowInput,
+              autocorrect: false,
+              decoration: InputDecoration(
+                hintText: 'Add a word',
+                isDense: true,
+                suffixIcon: IconButton(tooltip: 'Add', icon: const Icon(Icons.add_rounded), onPressed: () => addAllowed(set)),
+              ),
+              onSubmitted: (_) => addAllowed(set),
+            ),
+          ],
+          const SizedBox(height: 20),
+          Text('SPAM', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Block suspected spam'),
+            subtitle: const Text('Flooding, the same message in several channels, and links from people who joined in the last 10 minutes'),
+            value: spam,
+            onChanged: (v) => set(() => spam = v),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: words,
+            minLines: 5,
+            maxLines: 12,
+            decoration: const InputDecoration(
+              labelText: 'Blocked words',
+              helperText: 'One per line. * matches anything: heck* blocks heck, hecking, …',
+              alignLabelWithHint: true,
+            ),
+          ),
+          const SizedBox(height: 20),
+          Text('EXEMPT ROLES', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+          const SizedBox(height: 6),
+          if (roles.isEmpty) Text('No roles yet.', style: TextStyle(color: Palette.muted)),
+          Wrap(spacing: 6, runSpacing: 4, children: [
+            for (final r in roles)
+              FilterChip(
+                avatar: CircleAvatar(backgroundColor: roleColor(r['color']), radius: 6),
+                label: EmojiText(r['name'] as String, store: store),
+                selected: exempt.contains(r['id']),
+                onSelected: (v) => set(() => v ? exempt.add(r['id'] as String) : exempt.remove(r['id'])),
+              ),
+          ]),
+          const SizedBox(height: 24),
+          Text('MENTION SPAM', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Limit mentions per message'),
+            subtitle: Text(mentionLimit == null
+                ? 'Off'
+                : 'At most $mentionLimit ${mentionLimit == 1 ? 'person or role' : 'people and roles'} (@everyone counts as one)'),
+            value: mentionLimit != null,
+            onChanged: (v) => set(() => mentionLimit = v ? 5 : null),
+          ),
+          if (mentionLimit != null)
+            Slider(
+              value: mentionLimit!.toDouble(),
+              min: 1,
+              max: 50,
+              divisions: 49,
+              label: '$mentionLimit',
+              onChanged: (v) => set(() => mentionLimit = v.round()),
+            ),
+          const SizedBox(height: 12),
+          Text('WHEN A MESSAGE IS FLAGGED', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+          const SizedBox(height: 4),
+          Text(
+            'For messages sent from Signal’s own apps, which can’t be stopped before they’re sent.',
+            style: TextStyle(fontSize: 12.5, color: Palette.muted),
+          ),
+          const SizedBox(height: 10),
+          DropdownButtonFormField<String?>(
+            initialValue: alertChannel,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Send an alert to'),
+            items: [
+              const DropdownMenuItem(value: null, child: Text('No alerts')),
+              for (final c in channels)
+                DropdownMenuItem(value: c['id'] as String, child: EmojiText('#${c['name']}', store: store, maxLines: 1)),
+            ],
+            onChanged: (v) => set(() => alertChannel = v),
+          ),
+          const SizedBox(height: 10),
+          DropdownButtonFormField<int?>(
+            initialValue: timeout,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Time out the sender'),
+            items: [
+              const DropdownMenuItem(value: null, child: Text('Don’t time out')),
+              for (final t in timeouts) DropdownMenuItem(value: t, child: Text('For ${Pure.longDuration(t)}')),
+            ],
+            onChanged: (v) => set(() => timeout = v),
+          ),
+          const SizedBox(height: 10),
+          DropdownButtonFormField<String?>(
+            initialValue: responder,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'Whose app acts',
+              helperText: 'Posts the alerts and times people out. It needs sigcord running.',
+            ),
+            items: [
+              const DropdownMenuItem(value: null, child: Text('The owner’s (default)')),
+              for (final m in members)
+                DropdownMenuItem(value: m['aci'] as String, child: EmojiText(m['name'] as String? ?? '', store: store, maxLines: 1)),
+            ],
+            onChanged: (v) => set(() => responder = v),
+          ),
+        ]),
+      ),
+    ),
+  ));
+  if (ok != true) return;
+  if (allowInput.text.trim().isNotEmpty) addAllowed((f) => f());
+  final list = Pure.automodWords(const [], words.text);
+  await store.run(() async {
+    await store.guild.call('set_automod', {'server': store.serverId, 'words': list, 'exempt_roles': exempt.toList()});
+    await store.guild.call('set_automod_filters', {'server': store.serverId, 'presets': on.toList(), 'allow': allow, 'spam': spam});
+    await store.guild.call('set_automod_actions', {
+      'server': store.serverId,
+      'mention_limit': mentionLimit,
+      'alert_channel': alertChannel,
+      'timeout_secs': timeout,
+      'responder': responder,
+    });
+    final parts = [
+      if (on.isNotEmpty) 'uses ${on.length} ${on.length == 1 ? 'word list' : 'word lists'}',
+      if (list.isNotEmpty) 'blocks ${list.length} ${list.length == 1 ? 'word' : 'words'}',
+      if (spam) 'blocks suspected spam',
+      if (mentionLimit != null) 'allows $mentionLimit ${mentionLimit == 1 ? 'mention' : 'mentions'} a message',
+    ];
+    final said = parts.length < 2 ? parts.join() : '${parts.sublist(0, parts.length - 1).join(', ')} and ${parts.last}';
+    store.showNotice(parts.isEmpty ? 'AutoMod is off.' : 'AutoMod $said.');
+    await store.reload();
+  });
+}
+
+/// The rules new members agree to before posting. None turns screening off.
+Future<void> showRulesEditor(BuildContext context, GuildStore store) async {
+  Json st;
+  try {
+    st = await store.serverSettings();
+  } catch (e) {
+    store.showNotice('$e');
+    return;
+  }
+  if (!context.mounted) return;
+  final rules = [for (final r in ((st['rules'] as List?) ?? []).cast<String>()) TextEditingController(text: r)];
+  if (rules.isEmpty) rules.add(TextEditingController());
+  final ok = await Navigator.of(context).push<bool>(MaterialPageRoute(
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, set) => Scaffold(
+        appBar: AppBar(title: const Text('Rules'), actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+        ]),
+        body: ListView(padding: const EdgeInsets.all(16), children: [
+          Text(
+            'Members agree to these before they can post or react. Changing them asks everyone to agree again. '
+            'Leave none to turn screening off.',
+            style: TextStyle(color: Palette.muted),
+          ),
+          const SizedBox(height: 12),
+          for (var i = 0; i < rules.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: TextField(
+                controller: rules[i],
+                minLines: 1,
+                maxLines: 4,
+                decoration: InputDecoration(
+                  labelText: 'Rule ${i + 1}',
+                  suffixIcon: IconButton(
+                    tooltip: 'Remove rule',
+                    icon: const Icon(Icons.close),
+                    onPressed: () => set(() => rules.removeAt(i).dispose()),
+                  ),
+                ),
+              ),
+            ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: rules.length >= 25 ? null : () => set(() => rules.add(TextEditingController())),
+              icon: const Icon(Icons.add),
+              label: const Text('Add rule'),
+            ),
+          ),
+        ]),
+      ),
+    ),
+  ));
+  if (ok != true) return;
+  await store.run(() async {
+    await store.guild.call('set_rules', {
+      'server': store.serverId,
+      'rules': [
+        for (final r in rules)
+          if (r.text.trim().isNotEmpty) r.text.trim()
+      ]
+    });
+    await store.reload();
+  });
+}
+
+/// The server's rules, and (when we haven't yet) an Agree button.
+Future<void> showRulesSheet(BuildContext context, GuildStore store) async {
+  final rules = ((store.tree?['rules'] as List?) ?? []).cast<String>();
+  final must = store.tree?['must_agree'] == true || screenshotFlags.contains('must-agree');
+  final agreed = await showModalBottomSheet<bool>(
+    context: context,
+    isScrollControlled: true,
+    builder: (ctx) => SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.8),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+            child: EmojiText('${store.tree?['name'] ?? 'Server'} rules',
+                store: store, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
+          ),
+          if (must)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Text('Read and agree to these to post here.', style: TextStyle(color: Palette.muted)),
+            ),
+          Flexible(
+            child: ListView(shrinkWrap: true, padding: const EdgeInsets.symmetric(horizontal: 16), children: [
+              for (var i = 0; i < rules.length; i++)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(color: Palette.rail, borderRadius: BorderRadius.circular(8)),
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('${i + 1}.', style: TextStyle(fontWeight: FontWeight.w800, color: Palette.header)),
+                    const SizedBox(width: 10),
+                    Expanded(child: EmojiText(rules[i], store: store, style: TextStyle(color: Palette.text))),
+                  ]),
+                ),
+            ]),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+            child: must
+                ? FilledButton.icon(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    icon: const Icon(Icons.check_rounded),
+                    label: const Text('I agree to the rules'),
+                  )
+                : OutlinedButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Close')),
+          ),
+        ]),
+      ),
+    ),
+  );
+  if (agreed != true) return;
+  screenshotFlags.remove('must-agree');
+  await store.run(() async {
+    await store.guild.call('agree_to_rules', {'server': store.serverId});
+    await store.reload();
+  });
+}
+
+/// In place of the composer until we agree to the server's rules.
+class AgreeBar extends StatelessWidget {
+  const AgreeBar({super.key, required this.store});
+  final GuildStore store;
+  @override
+  Widget build(BuildContext context) => SafeArea(
+        top: false,
+        child: Container(
+          color: Palette.sidebar,
+          padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+          child: Row(children: [
+            Icon(Icons.rule_rounded, color: Palette.muted),
+            const SizedBox(width: 10),
+            Expanded(
+                child: Text('This server asks you to agree to its rules before you post.', style: TextStyle(color: Palette.text))),
+            FilledButton(onPressed: () => showRulesSheet(context, store), child: const Text('Agree to the rules')),
+          ]),
+        ),
+      );
+}
+
+/// A message AutoMod flagged: covered until tapped.
+class FlaggedCover extends StatefulWidget {
+  const FlaggedCover({super.key, required this.child});
+  final Widget child;
+  @override
+  State<FlaggedCover> createState() => _FlaggedCoverState();
+}
+
+class _FlaggedCoverState extends State<FlaggedCover> {
+  bool shown = false;
+  @override
+  Widget build(BuildContext context) {
+    if (shown) return widget.child;
+    return InkWell(
+      borderRadius: BorderRadius.circular(6),
+      onTap: () => setState(() => shown = true),
+      child: Container(
+        margin: const EdgeInsets.only(top: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(color: Palette.rail, borderRadius: BorderRadius.circular(6), border: Border.all(color: Palette.divider)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.shield_outlined, size: 17, color: Palette.warning),
+          const SizedBox(width: 8),
+          Flexible(child: Text('Flagged by AutoMod, tap to show', style: TextStyle(color: Palette.muted, fontStyle: FontStyle.italic))),
+        ]),
+      ),
+    );
+  }
+}

@@ -1,0 +1,29 @@
+{
+ "about": "Since when, mid-sentence (the unread bar): the time today, yesterday at, else the named month and day.",
+ "core": "guild_core::when::since_label",
+ "pure": "since_label",
+ "dart": null,
+ "cases": [
+  {"in": {"at": {"ms": 1797771900000, "offset": 0}, "now": {"ms": 1797775500000, "offset": 0}, "clock24": false}, "out": "1:05 PM"},
+  {"in": {"at": {"ms": 1797771900000, "offset": 0}, "now": {"ms": 1797775500000, "offset": 0}, "clock24": true}, "out": "13:05"},
+  {"in": {"at": {"ms": 1797689100000, "offset": 0}, "now": {"ms": 1797775500000, "offset": 0}, "clock24": false}, "out": "yesterday at 2:05 PM"},
+  {"in": {"at": {"ms": 1797818700000, "offset": 0}, "now": {"ms": 1797775500000, "offset": 0}, "clock24": true}, "out": "Dec 21 at 02:05"},
+  {"in": {"at": {"ms": 1797343500000, "offset": 0}, "now": {"ms": 1797775500000, "offset": 0}, "clock24": false}, "out": "Dec 15 at 2:05 PM"},
+  {"in": {"at": {"ms": 1766239500000, "offset": 0}, "now": {"ms": 1797775500000, "offset": 0}, "clock24": false}, "out": "Dec 20, 2025 at 2:05 PM"},
+  {"in": {"at": {"ms": 1797725100000, "offset": 0}, "now": {"ms": 1797775500000, "offset": 0}, "clock24": true}, "out": "00:05", "note": "just after midnight on a 24-hour clock"},
+  {"in": {"at": {"ms": 1797725100000, "offset": 0}, "now": {"ms": 1797775500000, "offset": 0}, "clock24": false}, "out": "12:05 AM", "note": "12 AM"},
+  {"in": {"at": {"ms": 1797768300000, "offset": 0}, "now": {"ms": 1797775500000, "offset": 0}, "clock24": false}, "out": "12:05 PM", "note": "12 PM"},
+  {"in": {"at": {"ms": 1783180800000, "offset": -14400}, "now": {"ms": 1797775500000, "offset": -18000}, "clock24": false}, "out": "Jul 4 at 12:00 PM", "note": "a summer message read in winter keeps its summer hour (EDT, -4)"},
+  {"in": {"at": {"ms": 1797827700000, "offset": -18000}, "now": {"ms": 1797775500000, "offset": -18000}, "clock24": false}, "out": "11:35 PM", "note": "late evening in New York is already the next day in UTC"},
+  {"in": {"at": {"ms": 1793511000000, "offset": -14400}, "now": {"ms": 1793548800000, "offset": -18000}, "clock24": false}, "out": "1:30 AM", "note": "the night the clocks go back: 1:30 AM EDT"},
+  {"in": {"at": {"ms": 1793514600000, "offset": -18000}, "now": {"ms": 1793548800000, "offset": -18000}, "clock24": false}, "out": "1:30 AM", "note": "and an hour later, 1:30 AM again, EST"},
+  {"in": {"at": {"ms": 1772953140000, "offset": -18000}, "now": {"ms": 1772971200000, "offset": -14400}, "clock24": false}, "out": "1:59 AM", "note": "the night the clocks go forward: 1:59 AM EST, then 3:00 AM EDT"},
+  {"in": {"at": {"ms": 1772953200000, "offset": -14400}, "now": {"ms": 1772971200000, "offset": -14400}, "clock24": false}, "out": "3:00 AM"},
+  {"in": {"at": {"ms": 1797811500000, "offset": -28800}, "now": {"ms": 1797775500000, "offset": -28800}, "clock24": false}, "out": "4:05 PM", "note": "west of UTC: tomorrow in UTC, still today in Los Angeles"},
+  {"in": {"at": {"ms": 1797710400000, "offset": 32400}, "now": {"ms": 1797775500000, "offset": 32400}, "clock24": false}, "out": "5:00 AM", "note": "east of UTC: yesterday in UTC, today in Tokyo"},
+  {"in": {"at": {"ms": 1797775500000, "offset": 19800}, "now": {"ms": 1797775500000, "offset": 19800}, "clock24": true}, "out": "19:35", "note": "a half-hour offset"},
+  {"in": {"at": {"ms": 1797814800000, "offset": 39600}, "now": {"ms": 1797775500000, "offset": 39600}, "clock24": false}, "out": "12:00 PM", "note": "a half-hour daylight-saving shift (+11 in summer)"},
+  {"in": {"at": {"ms": 1797948300000, "offset": 50400}, "now": {"ms": 1797775500000, "offset": 50400}, "clock24": false}, "out": "Dec 23 at 4:05 AM", "note": "+14"},
+  {"in": {"at": {"ms": 1797602700000, "offset": -39600}, "now": {"ms": 1797775500000, "offset": -39600}, "clock24": true}, "out": "Dec 18 at 03:05", "note": "-11"}
+ ]
+}

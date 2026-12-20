@@ -1,0 +1,13 @@
+{
+ "about": "A call link's name as shown: its own, trimmed, or \"Call link\" when it has none.",
+ "core": "guild_core::calls::words::link_title",
+ "pure": "call_link_title",
+ "dart": null,
+ "cases": [
+  {"in": {"name": "Book club"}, "out": "Book club"},
+  {"in": {"name": "  Book club "}, "out": "Book club"},
+  {"in": {"name": ""}, "out": "Call link"},
+  {"in": {"name": "   "}, "out": "Call link"},
+  {"in": {"name": "🎉 Party"}, "out": "🎉 Party"}
+ ]
+}

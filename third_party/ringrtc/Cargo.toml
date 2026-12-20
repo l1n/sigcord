@@ -1,0 +1,22 @@
+#
+# Copyright 2019-2022 Signal Messenger, LLC
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+
+# sigcord: only the crates the ringrtc crate needs are vendored (see
+# SIGCORD-PATCH.md), so the workspace lists only those. Upstream also has
+# call_sim, webrtc-sys and webrtc-sys/build.
+[workspace]
+resolver = "2"
+members = [
+  "mrp",
+  "protobuf",
+  "src/rust",
+]
+
+[workspace.lints.clippy]
+unnecessary_wraps = "warn"
+
+[workspace.package]
+version = "2.78.1"
+authors = ["Calling Team <callingteam@signal.org>"]

@@ -1,0 +1,14 @@
+{
+ "about": "The line under a chat saying who's typing: up to three names, then \"Several people are typing…\" (Discord's).",
+ "core": "guild_core::views::message::typing_line",
+ "pure": "typing_line",
+ "dart": null,
+ "cases": [
+  {"in": {"names": []}, "out": ""},
+  {"in": {"names": ["Ada"]}, "out": "Ada is typing…"},
+  {"in": {"names": ["Ada", "Bo"]}, "out": "Ada and Bo are typing…"},
+  {"in": {"names": ["Ada", "Bo", "Cy"]}, "out": "Ada, Bo and Cy are typing…"},
+  {"in": {"names": ["Ada", "Bo", "Cy", "Di"]}, "out": "Several people are typing…"},
+  {"in": {"names": ["🦉 Owl"]}, "out": "🦉 Owl is typing…"}
+ ]
+}

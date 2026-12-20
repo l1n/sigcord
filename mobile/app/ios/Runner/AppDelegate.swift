@@ -1,0 +1,525 @@
+import AVFoundation
+import Flutter
+import Photos
+import PhotosUI
+import UIKit
+
+@main
+@objc class AppDelegate: FlutterAppDelegate {
+  private var files: FilesChannel?
+  private var notify: NotifyChannel?
+  private var audio: AudioChannel?
+  private var calls: CallsChannel?
+  private var location: LocationChannel?
+  private var captcha: CaptchaChannel?
+  private var shareIn: ShareInChannel?
+  private var viewOnce: ViewOnceChannel?
+  private var player: PlayerChannel?
+  private var shake: ShakeChannel?
+
+  // A ShakeWindow, for iOS's shake (below). With Main.storyboard, UIKit
+  // takes the delegate's window when it has one.
+  override var window: UIWindow? {
+    get {
+      if super.window == nil { super.window = ShakeWindow(frame: UIScreen.main.bounds) }
+      return super.window
+    }
+    set { super.window = newValue }
+  }
+
+  override func application(
+    _ application: UIApplication,
+    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+  ) -> Bool {
+    // The debug log first, so everything after is in it.
+    DebugLog.start()
+    // Normally Main.storyboard has filled the window by now. Builds made
+    // without storyboards (Xcode without the matching iOS platform component
+    // can't compile them; see mobile/build.sh ios-sim-app) fill it here.
+    if let w = window, w.rootViewController == nil {
+      w.rootViewController = FlutterViewController(project: nil, nibName: nil, bundle: nil)
+      w.makeKeyAndVisible()
+    }
+    GeneratedPluginRegistrant.register(with: self)
+    if let registrar = self.registrar(forPlugin: "SignalGuildsFiles") {
+      files = FilesChannel(messenger: registrar.messenger()) { [weak self] in self?.window?.rootViewController }
+      // A notification's Mark read or Reply can launch us in the background:
+      // loading the Flutter view starts Dart, which opens the account.
+      notify = NotifyChannel(messenger: registrar.messenger()) { [weak self] in
+        self?.window?.rootViewController?.loadViewIfNeeded()
+      }
+      audio = AudioChannel(messenger: registrar.messenger())
+      calls = CallsChannel(messenger: registrar.messenger(), textures: registrar.textures()) { [weak self] in
+        self?.window?.rootViewController
+      }
+      location = LocationChannel(messenger: registrar.messenger())
+      // Signal's spam check, in a web view of our own (Captcha.swift).
+      captcha = CaptchaChannel(messenger: registrar.messenger()) { [weak self] in self?.window?.rootViewController }
+      // View-once media: covered while the screen is captured, and its video player (ViewOnce.swift).
+      viewOnce = ViewOnceChannel(messenger: registrar.messenger()) { [weak self] in self?.window?.rootViewController }
+      // Videos and GIFs in the chat and the viewer (Player.swift).
+      player = PlayerChannel(messenger: registrar.messenger(), textures: registrar.textures())
+      // Shares from the Share extension's inbox (ShareIn.swift).
+      shareIn = ShareInChannel(messenger: registrar.messenger())
+      // Shake to open the debug log (ShakeChannel, below).
+      let shake = ShakeChannel(messenger: registrar.messenger()) { [weak self] in self?.window?.rootViewController }
+      (window as? ShakeWindow)?.shaken = { [weak shake] in shake?.shaken() }
+      self.shake = shake
+      // Screenshot hook (lib/home.dart): Dart sees no environment on iOS,
+      // so hand it SG_OPEN from `SIMCTL_CHILD_SG_OPEN=... simctl launch`.
+      FlutterMethodChannel(name: "signal_guilds/debug", binaryMessenger: registrar.messenger())
+        .setMethodCallHandler { call, result in
+          result(call.method == "sgOpen" ? ProcessInfo.processInfo.environment["SG_OPEN"] : FlutterMethodNotImplemented)
+        }
+    }
+    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+}
+
+/// The app's window, to catch iOS's shake gesture. Motion events go up the
+/// responder chain from the first responder (or the root view controller)
+/// to the window and then the application, which keeps them for shake to
+/// undo: they never reach the app delegate, so the window is the last stop.
+final class ShakeWindow: UIWindow {
+  var shaken: (() -> Void)?
+
+  override func motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
+    if motion == .motionShake { shaken?() }
+    super.motionEnded(motion, with: event)
+  }
+}
+
+/// The "signal_guilds/shake" channel (lib/shake.dart; docs/design/debug-log.md,
+/// Shake to open): iOS's own shake, said to Dart as "shake" while Dart
+/// listens (the setting is on). Not while anything of the system's is over
+/// the app (a share sheet, a picker, Quick Look, Signal's spam check, an
+/// alert): the debug log would open under it.
+final class ShakeChannel {
+  private let channel: FlutterMethodChannel
+  private let root: () -> UIViewController?
+  private var listening = false
+
+  init(messenger: FlutterBinaryMessenger, root: @escaping () -> UIViewController?) {
+    channel = FlutterMethodChannel(name: "signal_guilds/shake", binaryMessenger: messenger)
+    self.root = root
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "listen" else { return result(FlutterMethodNotImplemented) }
+      self?.listening = (call.arguments as? [String: Any])?["on"] as? Bool ?? false
+      // Every iPhone can tell.
+      result(true)
+    }
+  }
+
+  func shaken() {
+    guard listening, UIApplication.shared.applicationState == .active,
+      let root = root(), root.presentedViewController == nil
+    else { return }
+    channel.invokeMethod("shake", arguments: nil)
+  }
+}
+
+/// The "signal_guilds/files" channel (see lib/attachments.dart): pick a photo
+/// or file with the system pickers, and preview or share a file from the
+/// cache. The pickers run out of process, so no photo-library permission.
+final class FilesChannel: NSObject, UIDocumentPickerDelegate, UIDocumentInteractionControllerDelegate {
+  private static let maxBytes: Int64 = 100 * 1024 * 1024
+
+  private let channel: FlutterMethodChannel
+  private let root: () -> UIViewController?
+  private var pending: FlutterResult?
+  private var preview: UIDocumentInteractionController?
+
+  init(messenger: FlutterBinaryMessenger, root: @escaping () -> UIViewController?) {
+    channel = FlutterMethodChannel(name: "signal_guilds/files", binaryMessenger: messenger)
+    self.root = root
+    super.init()
+    channel.setMethodCallHandler { [weak self] call, result in self?.handle(call, result) }
+  }
+
+  /// Where open/share hand files out from (Dart writes downloads here).
+  static var sharedDir: URL {
+    let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("shared", isDirectory: true)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir
+  }
+
+  private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
+    let args = call.arguments as? [String: Any] ?? [:]
+    switch call.method {
+    case "tempDir":
+      result(FilesChannel.sharedDir.path)
+    case "pick":
+      pick(images: args["images"] as? Bool ?? false, media: args["media"] as? Bool ?? false, result)
+    case "open", "share":
+      guard let path = args["path"] as? String, let url = shared(path) else {
+        result(FlutterError(code: "not_shared", message: "Only files in the app's shared cache can be opened", details: nil))
+        return
+      }
+      if call.method == "open" { open(url, result) } else { share(url, result) }
+    case "saveImage":
+      // The image viewer's Save (lib/image_viewer.dart): into Photos.
+      guard let path = args["path"] as? String, let url = shared(path) else {
+        result(false)
+        return
+      }
+      saveImage(url, result)
+    case "shareText":
+      // Text (an invite link) to the share sheet.
+      guard let text = args["text"] as? String, let top = top else {
+        result(nil)
+        return
+      }
+      let sheet = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+      if let pop = sheet.popoverPresentationController {
+        pop.sourceView = top.view
+        pop.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 0, height: 0)
+        pop.permittedArrowDirections = []
+      }
+      top.present(sheet, animated: true)
+      result(nil)
+    case "openUrl":
+      // Web links only (a message's link preview), in the browser.
+      guard let s = args["url"] as? String, let url = URL(string: s), ["http", "https"].contains(url.scheme ?? "") else {
+        result(false)
+        return
+      }
+      UIApplication.shared.open(url, options: [:]) { ok in result(ok) }
+    case "takeShare":
+      // Something shared from another app (the Share extension; ShareIn.swift).
+      ShareInChannel.take(result)
+    case "clipboardHasImage":
+      // Asks without reading it, so no paste prompt yet (lib/paste.dart).
+      result(UIPasteboard.general.hasImages)
+    case "clipboardImage":
+      result(clipboardImage())
+    case "thumbnail":
+      // A video's first frame (a GIF sent as video), from the cache.
+      guard let path = args["path"] as? String, path.hasPrefix(NSTemporaryDirectory()) || path.hasPrefix(FilesChannel.sharedDir.path) else {
+        result(nil)
+        return
+      }
+      DispatchQueue.global(qos: .userInitiated).async {
+        let gen = AVAssetImageGenerator(asset: AVURLAsset(url: URL(fileURLWithPath: path)))
+        gen.appliesPreferredTrackTransform = true
+        let png = (try? gen.copyCGImage(at: .zero, actualTime: nil)).flatMap { UIImage(cgImage: $0).pngData() }
+        DispatchQueue.main.async { result(png.map { FlutterStandardTypedData(bytes: $0) }) }
+      }
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  /// A picture copied in another app, for the composer's Paste image
+  /// (lib/paste.dart; Flutter's clipboard is text only): {mime, data}.
+  /// PNG, JPEG, GIF and WebP keep their bytes; others (HEIC, TIFF) go as PNG.
+  private func clipboardImage() -> [String: Any]? {
+    let pb = UIPasteboard.general
+    let kept = [("public.png", "image/png"), ("public.jpeg", "image/jpeg"), ("com.compuserve.gif", "image/gif"), ("org.webmproject.webp", "image/webp")]
+    // Which type is there doesn't prompt; reading it does, once.
+    if let k = kept.first(where: { pb.contains(pasteboardTypes: [$0.0]) }), let data = pb.data(forPasteboardType: k.0) {
+      return ["mime": k.1, "data": FlutterStandardTypedData(bytes: data)]
+    }
+    guard let png = pb.image?.pngData() else { return nil }
+    return ["mime": "image/png", "data": FlutterStandardTypedData(bytes: png)]
+  }
+
+  private var top: UIViewController? {
+    var vc = root()
+    while let next = vc?.presentedViewController { vc = next }
+    return vc
+  }
+
+  // MARK: picking
+
+  /// `images`: photos only; `media`: photos and videos; else any file.
+  private func pick(images: Bool, media: Bool = false, _ result: @escaping FlutterResult) {
+    guard pending == nil else {
+      result(FlutterError(code: "busy", message: "A picker is already open", details: nil))
+      return
+    }
+    guard let top = top else {
+      result(FlutterError(code: "no_window", message: "Nothing to show the picker on", details: nil))
+      return
+    }
+    pending = result
+    if images || media, #available(iOS 14, *) {
+      var config = PHPickerConfiguration()
+      config.filter = media ? .any(of: [.images, .videos]) : .images
+      config.selectionLimit = 1
+      // HEIC becomes JPEG, which every Signal client can show.
+      config.preferredAssetRepresentationMode = .compatible
+      let picker = PHPickerViewController(configuration: config)
+      picker.delegate = self
+      top.present(picker, animated: true)
+      return
+    }
+    let types = media ? ["public.image", "public.movie"] : [images ? "public.image" : "public.item"]
+    let picker = UIDocumentPickerViewController(documentTypes: types, in: .import)
+    picker.delegate = self
+    picker.allowsMultipleSelection = false
+    top.present(picker, animated: true)
+  }
+
+  private func finish(_ value: Any?) {
+    DispatchQueue.main.async {
+      let result = self.pending
+      self.pending = nil
+      result?(value)
+    }
+  }
+
+  private func fail(_ error: Error) {
+    finish(FlutterError(code: "read_failed", message: error.localizedDescription, details: nil))
+  }
+
+  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    guard let url = urls.first else { return finish(nil) }
+    DispatchQueue.global(qos: .userInitiated).async {
+      let scoped = url.startAccessingSecurityScopedResource()
+      defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+      do { self.finish(try FilesChannel.copyIn(url, name: url.lastPathComponent, mime: "")) } catch { self.fail(error) }
+    }
+  }
+
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+    finish(nil)
+  }
+
+  /// Copy a picked file into tmp/outgoing/<uuid>/: the picker's copy (or
+  /// the photo provider's temporary file) goes away.
+  static func copyIn(_ url: URL, name: String, mime: String) throws -> [String: Any] {
+    let fm = FileManager.default
+    let size = (try fm.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
+    if size > maxBytes {
+      throw NSError(domain: "SignalGuilds", code: 1, userInfo: [NSLocalizedDescriptionKey: "Files over 100 MB can't be sent on Signal"])
+    }
+    let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("outgoing", isDirectory: true)
+      .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    let out = dir.appendingPathComponent(safeName(name))
+    try fm.copyItem(at: url, to: out)
+    return ["path": out.path, "name": out.lastPathComponent, "size": size, "mime": mime]
+  }
+
+  static func safeName(_ name: String) -> String {
+    var n = name.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "\0", with: "_")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    while n.hasPrefix(".") { n.removeFirst() }
+    return n.isEmpty ? "file" : String(n.prefix(120))
+  }
+
+  // MARK: open / share
+
+  /// The file, if it's inside the shared cache directory.
+  private func shared(_ path: String) -> URL? {
+    let base = FilesChannel.sharedDir.resolvingSymlinksInPath().standardizedFileURL.path + "/"
+    let url = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
+    var isDir: ObjCBool = false
+    guard url.path.hasPrefix(base), FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue
+    else { return nil }
+    return url
+  }
+
+  /// Quick Look; false if it can't show this type (the caller shares instead).
+  private func open(_ url: URL, _ result: @escaping FlutterResult) {
+    let dic = UIDocumentInteractionController(url: url)
+    dic.delegate = self
+    preview = dic
+    result(dic.presentPreview(animated: true))
+  }
+
+  func documentInteractionControllerViewControllerForPreview(_ controller: UIDocumentInteractionController) -> UIViewController {
+    return top ?? UIViewController()
+  }
+
+  func documentInteractionControllerDidEndPreview(_ controller: UIDocumentInteractionController) {
+    preview = nil
+  }
+
+  /// A picture into Photos (asking for add-only access the first time).
+  /// False if that's refused: the caller offers the share sheet instead.
+  private func saveImage(_ url: URL, _ result: @escaping FlutterResult) {
+    PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+      guard status == .authorized || status == .limited else {
+        DispatchQueue.main.async { result(false) }
+        return
+      }
+      PHPhotoLibrary.shared().performChanges({
+        // The file as it is, so a GIF keeps moving.
+        PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: url, options: nil)
+      }) { ok, _ in
+        DispatchQueue.main.async { result(ok) }
+      }
+    }
+  }
+
+  private func share(_ url: URL, _ result: @escaping FlutterResult) {
+    guard let top = top else {
+      result(FlutterError(code: "no_window", message: "Nothing to show the share sheet on", details: nil))
+      return
+    }
+    let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    if let pop = sheet.popoverPresentationController {
+      pop.sourceView = top.view
+      pop.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 0, height: 0)
+      pop.permittedArrowDirections = []
+    }
+    top.present(sheet, animated: true)
+    result(nil)
+  }
+}
+
+@available(iOS 14, *)
+extension FilesChannel: PHPickerViewControllerDelegate {
+  func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+    picker.dismiss(animated: true)
+    guard let provider = results.first?.itemProvider else { return finish(nil) }
+    // Formats Flutter (and Signal's other clients) can show, best first.
+    let known: [(type: String, ext: String, mime: String)] = [
+      ("public.png", "png", "image/png"),
+      ("public.jpeg", "jpg", "image/jpeg"),
+      ("com.compuserve.gif", "gif", "image/gif"),
+      ("org.webmproject.webp", "webp", "image/webp"),
+      ("public.mpeg-4", "mp4", "video/mp4"),
+      ("com.apple.quicktime-movie", "mov", "video/quicktime"),
+    ]
+    // A video that's neither of those still comes out as an MP4 (the
+    // compatible representation), and a photo as JPEG.
+    let movie = provider.hasItemConformingToTypeIdentifier("public.movie")
+    let pick = known.first { provider.hasItemConformingToTypeIdentifier($0.type) } ?? (movie ? known[4] : known[1])
+    provider.loadFileRepresentation(forTypeIdentifier: pick.type) { url, error in
+      // The temporary file is deleted once this returns: copy it now.
+      guard let url = url else {
+        return self.fail(error ?? NSError(domain: "SignalGuilds", code: 2,
+                                          userInfo: [NSLocalizedDescriptionKey: "Couldn't read the photo"]))
+      }
+      let stem = (provider.suggestedName ?? "").isEmpty ? "photo" : provider.suggestedName!
+      do { self.finish(try FilesChannel.copyIn(url, name: "\(stem).\(pick.ext)", mime: pick.mime)) } catch { self.fail(error) }
+    }
+  }
+}
+
+/// The "signal_guilds/audio" channel (see lib/voice.dart): record a voice
+/// message as AAC in an .m4a (what Signal's apps send) and play one back.
+/// The microphone is asked for the first time recording starts.
+final class AudioChannel: NSObject {
+  private let channel: FlutterMethodChannel
+  private var recorder: AVAudioRecorder?
+  private var player: AVAudioPlayer?
+  private var playing: String?
+
+  init(messenger: FlutterBinaryMessenger) {
+    channel = FlutterMethodChannel(name: "signal_guilds/audio", binaryMessenger: messenger)
+    super.init()
+    channel.setMethodCallHandler { [weak self] call, result in self?.handle(call, result) }
+  }
+
+  private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
+    let args = call.arguments as? [String: Any] ?? [:]
+    do {
+      switch call.method {
+      case "record": record(result)
+      case "stopRecord": result(stopRecord())
+      case "cancelRecord":
+        if let r = recorder {
+          r.stop()
+          r.deleteRecording()
+          recorder = nil
+        }
+        result(nil)
+      case "play": result(try play(args["path"] as? String ?? ""))
+      case "pause":
+        player?.pause()
+        result(nil)
+      case "seek":
+        player?.currentTime = TimeInterval(args["ms"] as? Int ?? 0) / 1000
+        result(nil)
+      case "status": result(status())
+      case "stop":
+        player?.stop()
+        player = nil
+        playing = nil
+        result(nil)
+      default: result(FlutterMethodNotImplemented)
+      }
+    } catch {
+      result(FlutterError(code: "audio", message: error.localizedDescription, details: nil))
+    }
+  }
+
+  private func record(_ result: @escaping FlutterResult) {
+    let session = AVAudioSession.sharedInstance()
+    switch session.recordPermission {
+    case .granted:
+      do { result(try startRecording()) } catch {
+        result(FlutterError(code: "audio", message: error.localizedDescription, details: nil))
+      }
+    case .denied:
+      result(FlutterError(code: "denied", message: "Microphone access is off for signal-guilds", details: nil))
+    default:
+      // The press that asked is over by now: report, don't record.
+      session.requestRecordPermission { granted in
+        DispatchQueue.main.async {
+          result(granted ? nil : FlutterError(code: "denied", message: "Microphone access is off for signal-guilds", details: nil))
+        }
+      }
+    }
+  }
+
+  private func startRecording() throws -> String {
+    player?.stop()
+    player = nil
+    playing = nil
+    let session = AVAudioSession.sharedInstance()
+    try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+    try session.setActive(true)
+    let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("outgoing/\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let url = dir.appendingPathComponent("voice-message.m4a")
+    let settings: [String: Any] = [
+      AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+      AVSampleRateKey: 44100,
+      AVNumberOfChannelsKey: 1,
+      AVEncoderBitRateKey: 64000,
+    ]
+    let r = try AVAudioRecorder(url: url, settings: settings)
+    guard r.record() else { throw NSError(domain: "audio", code: 1, userInfo: [NSLocalizedDescriptionKey: "Couldn't start recording"]) }
+    recorder = r
+    return url.path
+  }
+
+  private func stopRecord() -> [String: Any]? {
+    guard let r = recorder else { return nil }
+    let ms = Int(r.currentTime * 1000)
+    r.stop()
+    recorder = nil
+    return ["path": r.url.path, "ms": ms]
+  }
+
+  private func play(_ path: String) throws -> [String: Any] {
+    if let p = player, playing == path {
+      p.play()
+      return status()
+    }
+    guard path.hasPrefix(NSTemporaryDirectory()) || path.hasPrefix(FilesChannel.sharedDir.path),
+      FileManager.default.fileExists(atPath: path)
+    else { throw NSError(domain: "audio", code: 2, userInfo: [NSLocalizedDescriptionKey: "not a cached file"]) }
+    try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+    try AVAudioSession.sharedInstance().setActive(true)
+    let p = try AVAudioPlayer(contentsOf: URL(fileURLWithPath: path))
+    p.prepareToPlay()
+    p.play()
+    player = p
+    playing = path
+    return status()
+  }
+
+  private func status() -> [String: Any] {
+    guard let p = player else { return ["playing": false, "position": 0, "duration": 0, "path": ""] }
+    return ["playing": p.isPlaying, "position": Int(p.currentTime * 1000), "duration": Int(p.duration * 1000), "path": playing ?? ""]
+  }
+}
+
+// The "signal_guilds/notify" channel is NotifyChannel, in Notify.swift, and
+// "signal_guilds/calls" is CallsChannel, in Calls.swift.

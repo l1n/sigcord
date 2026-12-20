@@ -1,0 +1,10 @@
+{
+ "about": "Transfer Ownership's question: name becomes the owner of server. Red, as Discord's: we give it up, and only they can give it back.",
+ "core": "guild_core::asks::transfer_ownership_confirm",
+ "pure": "transfer_ownership_confirm",
+ "dart": null,
+ "cases": [
+  {"in": {"name": "Ada", "server": "Night Owls"}, "out": {"title": "Transfer Ownership", "body": "Make Ada the owner of Night Owls? They get full control of it, and only they can give it back. You stay a member, with your roles.", "action": "Transfer Ownership", "danger": true, "reason": null}},
+  {"in": {"name": "🦉 Grace", "server": "Ada's place"}, "out": {"title": "Transfer Ownership", "body": "Make 🦉 Grace the owner of Ada's place? They get full control of it, and only they can give it back. You stay a member, with your roles.", "action": "Transfer Ownership", "danger": true, "reason": null}}
+ ]
+}

@@ -1,0 +1,30 @@
+#
+# Copyright 2019-2022 Signal Messenger, LLC
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+
+[workspace]
+resolver = "2"
+members = [
+  "call_sim",
+  "mrp",
+  "protobuf",
+  "src/rust",
+  "webrtc-sys",
+  "webrtc-sys/build",
+]
+
+# prevents building webrtc-sys changes by default
+default-members = [
+  "call_sim",
+  "mrp",
+  "protobuf",
+  "src/rust",
+]
+
+[workspace.lints.clippy]
+unnecessary_wraps = "warn"
+
+[workspace.package]
+version = "2.78.1"
+authors = ["Calling Team <callingteam@signal.org>"]

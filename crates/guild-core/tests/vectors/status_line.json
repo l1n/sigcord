@@ -1,0 +1,38 @@
+{
+ "about": "A custom status as one line: its emoji, then its text, trimmed; null for none.",
+ "core": "guild_core::presence::status_line",
+ "pure": "status_line",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "text": "on owl watch",
+    "emoji": "🦉"
+   },
+   "out": "🦉 on owl watch"
+  },
+  {
+   "in": {
+    "text": "  on owl watch  "
+   },
+   "out": "on owl watch"
+  },
+  {
+   "in": {
+    "emoji": "🦉"
+   },
+   "out": "🦉"
+  },
+  {
+   "in": {
+    "text": "",
+    "emoji": " "
+   },
+   "out": null
+  },
+  {
+   "in": {},
+   "out": null
+  }
+ ]
+}

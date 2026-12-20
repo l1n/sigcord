@@ -1,0 +1,19 @@
+{
+ "about": "Which of the six avatar colours someone gets when they have no picture or role colour, from a seed that stays theirs (their ACI). The colours are the theme's (AVATAR_COLORS in the desktop's theme.rs, avatarColors in theme.dart, checked alike).",
+ "core": "guild_core::fmt::avatar_index",
+ "pure": "avatar_index",
+ "dart": null,
+ "cases": [
+  {"in": {"seed": ""}, "out": 0},
+  {"in": {"seed": "a"}, "out": 1},
+  {"in": {"seed": "Ada"}, "out": 4},
+  {"in": {"seed": "Bob"}, "out": 5},
+  {"in": {"seed": "night-owls"}, "out": 2},
+  {"in": {"seed": "Zoë"}, "out": 3},
+  {"in": {"seed": "f3a9c2de-1b47-4c8e-9d02-7e5b3a6f1c84"}, "out": 3},
+  {"in": {"seed": "0b8e7d41-5c2a-4f19-a6e3-9d1c0f27b5ea"}, "out": 4},
+  {"in": {"seed": "5d21f0a8-93c4-47be-8a16-c2e94b0d7f35"}, "out": 4},
+  {"in": {"seed": "c9e6a2b1-0d4f-4a73-b8e5-16f3d9c27a40"}, "out": 2},
+  {"in": {"seed": "webhook:ci-bot"}, "out": 3}
+ ]
+}

@@ -1,0 +1,71 @@
+package org.signalguilds.signal_guilds
+
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.Context
+import android.database.Cursor
+import android.database.MatrixCursor
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
+import java.io.File
+import java.io.FileNotFoundException
+
+/**
+ * Hands attachments to other apps (open with, share) as read-only
+ * content:// URIs. Serves only files under cacheDir/shared, and only to apps
+ * the intent grants access to (not exported).
+ */
+class AttachmentProvider : ContentProvider() {
+    companion object {
+        fun authority(ctx: Context) = ctx.packageName + ".files"
+
+        fun sharedDir(ctx: Context): File = File(ctx.cacheDir, "shared").apply { mkdirs() }
+
+        fun uriFor(ctx: Context, file: File): Uri? {
+            val root = sharedDir(ctx).canonicalFile
+            val f = file.canonicalFile
+            if (!f.path.startsWith(root.path + File.separator)) return null
+            val b = Uri.Builder().scheme("content").authority(authority(ctx))
+            f.path.substring(root.path.length + 1).split(File.separatorChar).forEach { b.appendPath(it) }
+            return b.build()
+        }
+
+        fun typeOf(name: String): String {
+            val ext = name.substringAfterLast('.', "").lowercase()
+            return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+        }
+    }
+
+    private fun fileFor(uri: Uri): File? {
+        val ctx = context ?: return null
+        val root = sharedDir(ctx).canonicalFile
+        val f = File(root, uri.pathSegments.joinToString(File.separator)).canonicalFile
+        return if (f.path.startsWith(root.path + File.separator) && f.isFile) f else null
+    }
+
+    override fun onCreate() = true
+
+    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        if (mode != "r") throw SecurityException("read-only")
+        val f = fileFor(uri) ?: throw FileNotFoundException(uri.toString())
+        return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+    }
+
+    override fun getType(uri: Uri): String = typeOf(uri.lastPathSegment ?: "")
+
+    override fun query(uri: Uri, projection: Array<String>?, selection: String?, args: Array<String>?, sort: String?): Cursor? {
+        val f = fileFor(uri) ?: return null
+        val cols = (projection ?: arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE))
+            .filter { it == OpenableColumns.DISPLAY_NAME || it == OpenableColumns.SIZE }
+            .toTypedArray()
+        return MatrixCursor(cols, 1).apply {
+            addRow(cols.map { if (it == OpenableColumns.DISPLAY_NAME) f.name else f.length() })
+        }
+    }
+
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = throw UnsupportedOperationException()
+    override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<String>?): Int = throw UnsupportedOperationException()
+    override fun delete(uri: Uri, selection: String?, args: Array<String>?): Int = throw UnsupportedOperationException()
+}

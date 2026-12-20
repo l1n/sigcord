@@ -1,0 +1,6 @@
+{
+  "about": "Android updates through a Signal group (lib/updates.dart, DESIGN.md: Updates). Empty: off. invite_link: the update group's https://signal.group/#... link. publishers: the ACIs whose posts count. developer: the ACI that Settings > Debug log > Send to developer sends to (docs/design/debug-log.md); empty hides it. Baked into every build.",
+  "invite_link": "",
+  "publishers": [],
+  "developer": ""
+}

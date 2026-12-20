@@ -1,0 +1,281 @@
+plugins {
+    id "com.android.application"
+    // Applies the Kotlin plugin too (android.builtInKotlin=false), as in
+    // Flutter's template: an app applying it itself is deprecated.
+    id "dev.flutter.flutter-gradle-plugin"
+}
+
+def localProperties = new Properties()
+def localPropertiesFile = rootProject.file("local.properties")
+if (localPropertiesFile.exists()) {
+    localPropertiesFile.withReader("UTF-8") { reader ->
+        localProperties.load(reader)
+    }
+}
+
+def flutterVersionCode = localProperties.getProperty("flutter.versionCode")
+if (flutterVersionCode == null) {
+    flutterVersionCode = "1"
+}
+
+def flutterVersionName = localProperties.getProperty("flutter.versionName")
+if (flutterVersionName == null) {
+    flutterVersionName = "1.0"
+}
+
+// Release signing, kept out of the repo (docs/release/google-play.md,
+// "Signing"): ./dev finds each keystore (.dev.local, or its default place)
+// and its password (the macOS Keychain) and hands them to this build in its
+// environment only (scripts/signing.sh). SG_APP_*: the app signing key,
+// which Play signs with too (Play App Signing with our own key), so direct
+// APKs and Play's installs update each other. SG_UPLOAD_*: the upload key,
+// for the AAB sent to Play.
+def releaseKey = { String env ->
+    def path = System.getenv("${env}_KEYSTORE")
+    if (!path) return null
+    def password = System.getenv("${env}_KEYSTORE_PASSWORD")
+    if (!password) throw new GradleException("${env}_KEYSTORE is set but not ${env}_KEYSTORE_PASSWORD (./dev sets both)")
+    return [file: path, alias: System.getenv("${env}_KEY_ALIAS") ?: "sigcord", password: password]
+}
+def appKey = releaseKey("SG_APP")
+def uploadKey = releaseKey("SG_UPLOAD")
+
+// The app signing key's certificate (SHA-256; public): the one key the old
+// package's updater moves to app.sigcord with, "sigcord has moved" (Move.kt,
+// docs/design/updates.md). From app-signing-cert.sha256
+// beside this project, which `./dev keys new` writes; empty, nothing is
+// recognised. SG_APP_SIGNER_SHA256 overrides it (scripts/update-itest.sh).
+def appSigner = System.getenv("SG_APP_SIGNER_SHA256")
+if (appSigner == null) {
+    def f = rootProject.file("app-signing-cert.sha256")
+    appSigner = f.exists() ? (f.readLines().find { it.trim() && !it.trim().startsWith("#") } ?: "") : ""
+}
+appSigner = appSigner.trim().toLowerCase().replace(":", "")
+if (appSigner && !(appSigner ==~ /[0-9a-f]{64}/)) {
+    throw new GradleException("app-signing-cert.sha256 (or SG_APP_SIGNER_SHA256) isn't a SHA-256 in hex: ${appSigner}")
+}
+
+// The Android package: app.sigcord, both flavours, so Google Play's
+// permanent id doesn't carry Signal's name (docs/release/google-play.md,
+// "The package id"). The Kotlin package and namespace keep the old name, as
+// the data folders do (CLAUDE.md). SG_APP_ID=org.signalguilds.signal_guilds
+// builds the old package instead: the bridge (./dev apk bridge), the last
+// build testers' old installs update to, which moves them (Move.kt).
+// Until that move is done (docs/design/updates.md, The move), direct builds
+// default to the old package, so routine updates still reach testers'
+// installs; the move sets SG_APP_ID=app.sigcord, then flips this default.
+// Play builds are always app.sigcord (the play flavour below).
+def appId = System.getenv("SG_APP_ID") ?: "org.signalguilds.signal_guilds"
+if (!(appId in ["app.sigcord", "org.signalguilds.signal_guilds"])) {
+    throw new GradleException("SG_APP_ID is app.sigcord or org.signalguilds.signal_guilds (the bridge), not ${appId}")
+}
+
+android {
+    namespace = "org.signalguilds.signal_guilds"
+    compileSdk = flutter.compileSdkVersion
+    // The NDK that's installed (and that mobile/build.sh builds Rust with).
+    // Flutter's default (23) isn't, and without it Gradle silently skips
+    // stripping native libraries: RingRTC's alone kept 20 MB of debug info.
+    ndkVersion = "27.2.12479018"
+
+    packaging {
+        jniLibs {
+            // Compressed in the APK: about half the download (and under
+            // Signal's 100 MB attachment limit), at the cost of extracting
+            // them once on install.
+            useLegacyPackaging = true
+            // Flutter's debug engine bundles the 250 MB Vulkan validation
+            // layer for arm64; it's only for debugging Impeller itself, and it
+            // makes debug APKs too big to install on a small emulator.
+            excludes += ["**/libVkLayer_khronos_validation.so"]
+            // The Rust core is built for arm64-v8a and x86_64 only (see
+            // mobile/build.sh), so ship no 32-bit ABIs: a 32-bit-only device
+            // then refuses the install instead of crashing at startup.
+            excludes += ["lib/armeabi-v7a/**", "lib/x86/**"]
+        }
+    }
+
+    // Signal's root certificates, which calls trust for Signal's hosts
+    // (SignalTls.kt): their one copy, crates/guild-calls/certs.
+    sourceSets {
+        main {
+            assets.srcDir("../../../../crates/guild-calls/certs/signal")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+        // RingRTC's AAR asks for it (its metadata; AGP 7 didn't check).
+        coreLibraryDesugaringEnabled = true
+    }
+
+    defaultConfig {
+        applicationId = appId
+        // You can update the following values to match your application needs.
+        // For more information, see: https://docs.flutter.dev/deployment/android#reviewing-the-gradle-build-configuration.
+        // libguild_ffi.so is linked against API 24 (see mobile/build.sh).
+        minSdk = 24
+        // Android 16's behaviour, which Google Play requires (API 36 since
+        // August 2026): edge to edge with no opt-out, predictive back, and
+        // Android 15's foreground service limits (docs/design/android-target-sdk.md).
+        targetSdk = 36
+        versionCode = flutterVersionCode.toInteger()
+        versionName = flutterVersionName
+    }
+
+    signingConfigs {
+        if (appKey) {
+            app {
+                storeFile = file(appKey.file)
+                storePassword = appKey.password
+                keyAlias = appKey.alias
+                keyPassword = appKey.password
+            }
+        }
+        if (uploadKey) {
+            upload {
+                storeFile = file(uploadKey.file)
+                storePassword = uploadKey.password
+                keyAlias = uploadKey.alias
+                keyPassword = uploadKey.password
+            }
+        }
+    }
+
+    // Two builds of the one app (docs/release/google-play.md, "Two
+    // builds"): "direct", the APKs testers install and update from the
+    // update group (Updater.kt, in src/direct), and "play", for Google
+    // Play, which mustn't update itself (its Device and Network Abuse
+    // policy): no updater, no REQUEST_INSTALL_PACKAGES. One package, and
+    // once the release key is in use one signature, so either installs
+    // over the other. Every Android build names one: --flavor direct|play
+    // (./dev does).
+    flavorDimensions = ["store"]
+    productFlavors {
+        direct {
+            dimension = "store"
+            manifestPlaceholders.put("sgAppSigner", appSigner)
+            // Release: the app signing key once there is one (else the
+            // debug key, as before). SG_SIGN=debug keeps the debug key, for
+            // the last debug-signed build: the bridge, in the old package,
+            // that knows the new key (./dev apk bridge;
+            // docs/release/google-play.md, "Moving testers").
+            signingConfig = appKey && System.getenv("SG_SIGN") != "debug" ? signingConfigs.app : signingConfigs.debug
+        }
+        play {
+            dimension = "store"
+            // Play's permanent id: never the old package.
+            applicationId = "app.sigcord"
+            // Release: the upload key. Without one, the debug key, which
+            // Play refuses; ./dev aab won't build that.
+            signingConfig = uploadKey ? signingConfigs.upload : signingConfigs.debug
+        }
+    }
+
+    buildTypes {
+        release {
+            // No signingConfig here: a build type's would override the
+            // flavours'. Debug and profile builds keep the debug key.
+        }
+    }
+}
+
+// Google Play's build is arm64 only, like the direct APK: an App Bundle
+// keeps every ABI's native code it's given, and Play would offer x86_64
+// devices a build with our Rust library (an old one left in jniLibs) but
+// no Flutter engine. ./dev aab checks it.
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        if (variant.flavorName == "play") {
+            variant.packaging.jniLibs.excludes.add("lib/x86_64/**")
+            // No update group either: PlayUpdateConfigTask, below.
+            def blank = project.tasks.register("playUpdateConfig${variant.name.capitalize()}", PlayUpdateConfigTask)
+            variant.artifacts.use(blank)
+                .wiredWithDirectories({ it.mergedAssets }, { it.assets })
+                .toTransform(com.android.build.api.artifact.SingleArtifact.ASSETS.INSTANCE)
+        }
+    }
+}
+
+// Google Play's build has no update group (docs/release/google-play.md,
+// "Two builds"), so its assets/update.json mustn't carry the group's invite
+// link, which anyone who unpacks the bundle could read and use to join. It
+// keeps `developer` (Settings > Debug log > Send to developer); invite_link
+// and publishers go blank, which lib/updates.dart reads as off. This
+// rewrites the variant's merged assets after Flutter's own transform (an
+// app's onVariants runs after the Flutter plugin's), which is what adds
+// flutter_assets/. No update.json there fails the build, rather than
+// letting a moved file through unchecked. ./dev aab checks the bundle too.
+abstract class PlayUpdateConfigTask extends DefaultTask {
+    @InputDirectory
+    @PathSensitive(PathSensitivity.RELATIVE)
+    abstract DirectoryProperty getMergedAssets()
+
+    @OutputDirectory
+    abstract DirectoryProperty getAssets()
+
+    @TaskAction
+    void blank() {
+        def from = mergedAssets.get().asFile.toPath()
+        def into = assets.get().asFile
+        into.deleteDir()
+        into.mkdirs()
+        def config = "flutter_assets/assets/update.json"
+        def found = false
+        java.nio.file.Files.walk(from).withCloseable { paths ->
+            for (p in paths.iterator()) {
+                def rel = from.relativize(p).toString().replace(File.separator, "/")
+                def dest = new File(into, rel)
+                if (java.nio.file.Files.isDirectory(p)) {
+                    dest.mkdirs()
+                } else if (rel == config) {
+                    def j = new groovy.json.JsonSlurper().parse(p.toFile())
+                    if (!(j instanceof Map)) throw new GradleException("$config isn't a JSON object")
+                    j.invite_link = ""
+                    j.publishers = []
+                    dest.setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(j)) + "\n", "UTF-8")
+                    found = true
+                } else {
+                    java.nio.file.Files.copy(p, dest.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                }
+            }
+        }
+        if (!found) throw new GradleException("no $config in the play build's assets to blank the update group in: has Flutter's asset step moved?")
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
+flutter {
+    source = "../.."
+}
+
+// Calls: RingRTC built from source (2.78.1-sigcord, the version
+// third_party/ringrtc-android/build.sh publishes, with our Deafen patch), or
+// Signal's own 2.78.0 with sigcord.ringrtc.local=false (see the root
+// build.gradle; it has no Deafen, so RtcEngine.kt won't compile with it).
+def ringrtc = rootProject.ext.sigcordRingrtcLocal
+    ? "org.signal:ringrtc-android:2.78.1-sigcord"
+    : "org.signal:ringrtc-android:2.78.0"
+if (rootProject.ext.sigcordRingrtcLocal
+        && !new File(rootProject.ext.sigcordRingrtcMaven, "org/signal/ringrtc-android/2.78.1-sigcord").isDirectory()) {
+    throw new GradleException("RingRTC for Android isn't built yet: run third_party/ringrtc-android/build.sh " +
+        "(see its BUILDING-SIGCORD.md); the app's Deafen needs it")
+}
+
+dependencies {
+    // The version RingRTC's own build desugars with.
+    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.0.4"
+    // Calls: Signal's RingRTC, as Signal's own app uses it (see Calls.kt).
+    // It's Java; its Kotlin 2.2 stdlib and androidx.annotation dependencies
+    // aren't used by its classes (checked), so they stay out.
+    implementation(ringrtc) {
+        exclude group: "org.jetbrains.kotlin"
+        exclude group: "androidx.annotation"
+    }
+}

@@ -1,0 +1,13 @@
+[package]
+name = "guild-video-reactions"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "Reactions drawn into our own video (1:1 calls): the desktop draws with it, and the iPhone through guild-ffi"
+# Tested in the root workspace (`cargo test -p guild-video-reactions`); the
+# desktop and the mobile FFI use it by path. Only crates already in all
+# three lockfiles.
+
+[dependencies]
+# Twemoji's PNGs (the same image crate, and features, the desktop uses).
+image = { version = "0.25", default-features = false, features = ["png"] }

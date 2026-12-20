@@ -1,0 +1,38 @@
+{
+ "about": "Message search's heading: both apps ask for the newest 50 hits, so a full list says there may be more.",
+ "core": "guild_core::search::count_label",
+ "pure": "search_count",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "hits": 0
+   },
+   "out": "0 Results"
+  },
+  {
+   "in": {
+    "hits": 1
+   },
+   "out": "1 Result"
+  },
+  {
+   "in": {
+    "hits": 12
+   },
+   "out": "12 Results"
+  },
+  {
+   "in": {
+    "hits": 50
+   },
+   "out": "50+ Results"
+  },
+  {
+   "in": {
+    "hits": 100
+   },
+   "out": "50+ Results"
+  }
+ ]
+}

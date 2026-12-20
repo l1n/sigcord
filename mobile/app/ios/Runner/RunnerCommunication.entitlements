@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Runner.entitlements plus Communication Notifications (the sender's photo
+  on a message notification; Notify.swift). Only paid teams can sign it:
+  `./dev ios-adhoc` signs the app with it (SG_IOS_COMM_NOTIFICATIONS=0 leaves
+  it out; docs/release/ios-ad-hoc.md). Device builds without a team have no
+  entitlements; the simulator uses SG_RUNNER_ENTITLEMENTS (Runner.entitlements
+  unless set to this file). Keep the rest in step with Runner.entitlements.
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.developer.usernotifications.communication</key>
+	<true/>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>$(SG_APP_GROUP)</string>
+	</array>
+</dict>
+</plist>

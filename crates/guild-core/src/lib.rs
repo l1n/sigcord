@@ -1,0 +1,89 @@
+//! signal-guilds core: a Discord-style layer (servers, channels, roles,
+//! custom emoji and reactions) on top of plain Signal groups.
+//!
+//! * [`manifest`]: the server document and its permission rules.
+//! * [`control`]: the wire format our clients use in each server's hidden
+//!   control group.
+//! * [`reactions`]: merging Signal reactions with our overlay.
+//! * [`planner`]: turning roles into Signal group membership.
+//! * [`engine`]: the synchronous state machine; [`client`]: the async shell.
+//! * [`backend`]: what a Signal implementation must provide; [`mock`] is an
+//!   in-memory one used by tests and [`demo`].
+
+pub mod backend;
+pub mod activity;
+pub mod admin_view;
+pub mod asks;
+pub mod calls;
+pub mod cdn;
+pub mod challenge;
+pub mod chats;
+pub mod client;
+pub mod control;
+pub mod delta;
+pub mod demo;
+pub mod emoji;
+pub mod emoji_use;
+pub mod engine;
+pub mod fmt;
+pub mod friend_map;
+pub mod ids;
+pub mod invite_code;
+pub mod link_code;
+pub mod manifest;
+pub mod media;
+pub mod mention;
+pub mod mock;
+pub mod my_profile;
+pub mod new_message;
+pub mod notify_fold;
+pub mod outbox;
+pub mod planner;
+pub mod png;
+pub mod reactions;
+pub mod report;
+pub mod audit;
+pub mod automod;
+pub mod backup;
+pub mod bridge;
+pub mod bridge_emoji;
+pub mod history;
+pub mod webhook;
+pub mod presence;
+pub mod template;
+pub mod updates;
+pub mod rich;
+pub mod search;
+pub mod share;
+pub mod soundboard;
+pub mod sticker_art;
+pub mod sticker_maker;
+pub mod modal;
+pub mod mod_reason;
+pub mod options;
+pub mod gifsearch;
+pub mod spam;
+pub mod special;
+pub mod stories;
+pub mod switcher;
+pub mod store;
+pub mod views;
+pub mod when;
+
+pub use backend::*;
+pub use client::{Client, ClientError, ClientOptions};
+pub use control::ReactionEmoji;
+pub use engine::{Change, HOME};
+pub use ids::*;
+pub use manifest::*;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("decode error: {0}")]
+    Decode(String),
+}
+
+/// How a bot's answer for one person starts (sent to them 1:1): our apps
+/// show it in the channel it names, marked as only theirs.
+pub const EPHEMERAL_HEAD: &str = "🔒 Only you can see this · ";
+

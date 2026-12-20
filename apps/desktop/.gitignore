@@ -1,0 +1,4 @@
+target/
+screenshots/
+*.log
+app.pid

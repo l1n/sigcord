@@ -1,0 +1,18 @@
+{
+ "about": "What's left, in its largest unit only, for a label that ticks (a disappearing message's countdown).",
+ "core": "guild_core::fmt::countdown",
+ "pure": "countdown",
+ "dart": null,
+ "cases": [
+  {"in": {"secs": 0}, "out": "now"},
+  {"in": {"secs": 1}, "out": "1s"},
+  {"in": {"secs": 45}, "out": "45s"},
+  {"in": {"secs": 60}, "out": "1m"},
+  {"in": {"secs": 359}, "out": "5m"},
+  {"in": {"secs": 3599}, "out": "59m"},
+  {"in": {"secs": 3600}, "out": "1h"},
+  {"in": {"secs": 90000}, "out": "1d"},
+  {"in": {"secs": 604800}, "out": "1w"},
+  {"in": {"secs": 1209599}, "out": "1w"}
+ ]
+}

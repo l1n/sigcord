@@ -1,0 +1,11 @@
+{
+ "about": "Block's question, wherever someone is blocked (a chat's menu or header, a member's card or menu, a message request's Block): a red button, as Signal and Discord ask first. Unblocking doesn't ask.",
+ "core": "guild_core::asks::block_confirm",
+ "pure": "block_confirm",
+ "dart": null,
+ "cases": [
+  {"in": {"name": "Sam"}, "out": {"title": "Block Sam?", "body": "Sam won't be able to message or call you, and you won't see their messages in any chat, on any of your devices. They aren't told.", "action": "Block", "danger": true, "reason": null}},
+  {"in": {"name": "Ada Lovelace"}, "out": {"title": "Block Ada Lovelace?", "body": "Ada Lovelace won't be able to message or call you, and you won't see their messages in any chat, on any of your devices. They aren't told.", "action": "Block", "danger": true, "reason": null}},
+  {"in": {"name": "🦉 Night Owl"}, "out": {"title": "Block 🦉 Night Owl?", "body": "🦉 Night Owl won't be able to message or call you, and you won't see their messages in any chat, on any of your devices. They aren't told.", "action": "Block", "danger": true, "reason": null}}
+ ]
+}

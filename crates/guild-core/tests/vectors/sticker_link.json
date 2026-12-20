@@ -1,0 +1,21 @@
+{
+ "about": "The sticker pack a pasted link names: Signal's share link (https://signal.art/addstickers/#pack_id=…&pack_key=…) or its app link (sgnl://addstickers/?pack_id=…). A 16-byte id and 32-byte key in hex, kept in lower case; null for anything else.",
+ "core": "guild_core::ids::PackRef::from_link",
+ "pure": "sticker_link",
+ "dart": null,
+ "cases": [
+  {"in": {"text": "https://signal.art/addstickers/#pack_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&pack_key=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}, "out": {"pack_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "pack_key": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},
+  {"in": {"text": "  https://signal.art/addstickers/#pack_key=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&pack_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"}, "out": {"pack_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "pack_key": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},
+  {"in": {"text": "sgnl://addstickers/?pack_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&pack_key=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}, "out": {"pack_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "pack_key": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},
+  {"in": {"text": "sgnl://addstickers?pack_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&pack_key=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}, "out": {"pack_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "pack_key": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},
+  {"in": {"text": "https://signal.art/addstickers/#pack_id=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&pack_key=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"}, "out": {"pack_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "pack_key": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},
+  {"in": {"text": "https://signal.art/addstickers/#pack_id=zz&pack_key=1"}, "out": null},
+  {"in": {"text": "https://signal.art/addstickers/#pack_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&pack_key=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}, "out": null},
+  {"in": {"text": "https://signal.art/addstickers/#pack_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&pack_key=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}, "out": null},
+  {"in": {"text": "https://signal.art/addstickers/#pack_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, "out": null},
+  {"in": {"text": "pack_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&pack_key=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}, "out": null},
+  {"in": {"text": "https://signal.art/addstickers/pack_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&pack_key=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}, "out": null},
+  {"in": {"text": "https://signal.group/#abc"}, "out": null},
+  {"in": {"text": ""}, "out": null}
+ ]
+}

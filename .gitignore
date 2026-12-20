@@ -1,0 +1,37 @@
+target/
+.tools/
+*.log
+fuzz/target/
+fuzz/corpus/
+fuzz/coverage/
+.tools-install.log
+assets/twemoji/
+# Remove background's model: fetched and checked by scripts/cutout-model.sh.
+/assets/cutout/*.onnx
+target-*/
+# RingRTC's WebRTC download, if it's ever built without build.sh's OUTPUT_DIR.
+third_party/ringrtc/out/
+# Patch leftovers from merges.
+*.orig
+*.rej
+# ./dev's outputs (APKs, screenshots, logs, build records).
+/build/
+# Personal settings for ./dev phone (see .dev.local.example).
+/.dev.local
+# The repository is public: keys, signing material and secrets live outside
+# it (~/.config/sigcord, the Keychain), and these catch a stray copy.
+*.jks
+*.keystore
+*.p12
+*.p8
+*.mobileprovision
+key.properties
+update-ed25519*
+.env
+.env.*
+# App builds and backups can hold someone's data or a signature.
+*.apk
+*.aab
+*.ipa
+*.sgbackup
+.DS_Store

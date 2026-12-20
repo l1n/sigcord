@@ -1,0 +1,232 @@
+#!/bin/bash
+
+#
+# Copyright 2019-2021 Signal Messenger, LLC
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+
+# Be sure of the following pre-requisites in your environment (macOS & Xcode):
+#
+# $ xcode-select --install
+# $ rustup target add aarch64-apple-ios x86_64-apple-ios aarch64-apple-ios-sim
+# $ rustup component add rust-src
+# $ . config/tools.properties && cargo install --locked --version "$CBINDGEN_VERSION" cbindgen
+#
+# The goal of this script is to do the following:
+# 1) Build WebRTC using existing (but modified) scripts for iOS,
+#    resulting in WebRTC.xcframework.
+# 2) Build the RingRTC Rust library and regenerate its header file.
+#    This is LibRingRTCFfi.xcframework and ringrtc.h.
+#
+
+set -e
+
+# shellcheck source=bin/env.sh
+. "$(dirname "$0")"/env.sh
+
+usage()
+{
+    echo 'usage: build-ios [-d|-r|-c] [--webrtc-only|--ringrtc-only] [--archive-webrtc] [--archive-ringrtc] [--host-sim-only]
+    where:
+        -d is for debug builds
+        -r is for release builds (default)
+        -c (or --clean) cleans the build artifacts
+
+        --webrtc-only builds WebRTC.xcframework only
+        --ringrtc-only builds LibRingRTCFfi.xcframework only
+
+        --archive-webrtc generates a zipped WebRTC.xcframework for Swift Package Manager
+        --archive-ringrtc generates a zipped LibRingRTCFfi.xcframework for Swift Package Manager
+
+        --host-sim-only builds a simulator slice for the host
+            architecture (and no other slices)
+        
+        If no options are specified, everything is built with
+        release configuration, for all slices.'
+}
+
+clean()
+{
+  # Remove all possible artifact directories.
+  rm -r -f "${OUTPUT_DIR}"/debug
+  rm -r -f "${OUTPUT_DIR}"/release
+  rm -r -f "${OUTPUT_DIR}"/build
+  # Remove obsolete output paths too.
+  rm -r -f "${OUTPUT_DIR}"/WebRTC.xcframework
+  rm -r -f "${OUTPUT_DIR}"/libringrtc
+}
+
+BUILD_WHAT="${BUILD_WHAT:-all}"
+BUILD_TYPE=release
+HOST_SIM_ONLY="${HOST_SIM_ONLY:-""}"
+ARCHIVE_WEBRTC=
+ARCHIVE_RINGRTC=
+
+while [ "$1" != "" ]; do
+    case $1 in
+        -d | --debug )
+            BUILD_TYPE=debug
+            ;;
+        -r | --release )
+            BUILD_TYPE=release
+            ;;
+        --webrtc-only )
+            BUILD_WHAT=webrtc
+            ;;
+        --ringrtc-only )
+            BUILD_WHAT=ringrtc
+            ;;
+        --host-sim-only )
+            HOST_SIM_ONLY=yes
+            ;;
+        --archive-webrtc )
+            ARCHIVE_WEBRTC=yes
+            ;;
+        --archive-ringrtc )
+            ARCHIVE_RINGRTC=yes
+            ;;
+        -c | --clean )
+            clean
+            exit
+            ;;
+        -h | --help )
+            usage
+            exit
+            ;;
+        * )
+            usage
+            exit 1
+    esac
+    shift
+done
+
+webrtc_arch_for_host_sim() {
+  case $(machine) in
+    x86_64* )
+      echo 'simulator:x64'
+      ;;
+    arm64* )
+      echo 'simulator:arm64'
+      ;;
+    * )
+      echo 'error: unrecoginzed host architecture' "$(machine)" >&2
+      exit 1
+      ;;
+  esac
+}
+
+# The Rust compiler expects this to always be in the form "major.minor".
+export IPHONEOS_DEPLOYMENT_TARGET="14.0"
+
+# The WebRTC part of the build resulting in WebRTC.xcframework.
+if [ "${BUILD_WHAT}" = "all" ] || [ "${BUILD_WHAT}" = "webrtc" ]
+then
+  echo "Building WebRTC.xcframework in ${OUTPUT_DIR}/${BUILD_TYPE}..."
+
+  if [[ -n "${HOST_SIM_ONLY}" ]]; then
+    ARCHS=$(webrtc_arch_for_host_sim)
+  else
+    ARCHS=("simulator:x64" "simulator:arm64" "device:arm64")
+  fi
+  EXTRA_GN_ARGS="rtc_build_examples=false rtc_build_tools=false rtc_include_tests=false rtc_enable_protobuf=false rtc_enable_sctp=false rtc_libvpx_build_vp9=true rtc_disable_metrics=true rtc_disable_trace_events=true rtc_opus_support_dred=true rtc_video_psnr=false rtc_use_h265=true"
+
+  WEBRTC_BUILD_DIR="${WEBRTC_SRC_DIR}/out/${BUILD_TYPE}"
+  (cd "${WEBRTC_SRC_DIR}" && ./tools_webrtc/ios/build_ios_libs.py -o "${WEBRTC_BUILD_DIR}" --build_config ${BUILD_TYPE} --arch "${ARCHS[@]}" --deployment-target "${IPHONEOS_DEPLOYMENT_TARGET}" --extra-gn-args "${EXTRA_GN_ARGS}")
+
+  mkdir -p "${OUTPUT_DIR}/${BUILD_TYPE}"
+  cp -Rf "${WEBRTC_BUILD_DIR}/WebRTC.xcframework" "${OUTPUT_DIR}/${BUILD_TYPE}"
+
+  "${BIN_DIR}/print_build_env.py" \
+      --webrtc-version="${WEBRTC_VERSION}" \
+      --ringrtc-version="${PROJECT_VERSION}" > "${OUTPUT_DIR}"/${BUILD_TYPE}/WebRTC.xcframework/build_env.txt
+
+  # Delete dSYMs out of the built XCFramework.
+  # FIXME: In the future, we probably want to keep these,
+  # which is why we aren't changing WebRTC's build script to skip them altogether.
+  rm -r "${OUTPUT_DIR}"/${BUILD_TYPE}/WebRTC.xcframework/*/dSYMs
+  plutil -remove AvailableLibraries.DebugSymbolsPath "${OUTPUT_DIR}"/${BUILD_TYPE}/WebRTC.xcframework/Info.plist
+
+  "${BIN_DIR}"/convert_webrtc_acknowledgments.py -f plist "${OUTPUT_DIR}"/${BUILD_TYPE}/WebRTC.xcframework/LICENSE.md > "${OUTPUT_DIR}"/${BUILD_TYPE}/WebRTC.xcframework/acknowledgments-webrtc-ios.plist
+
+  if [[ -n "${ARCHIVE_WEBRTC}" ]]
+  then
+    rm -f "${OUTPUT_DIR}/webrtc-${WEBRTC_VERSION}-ios-${BUILD_TYPE}.xcframework.zip"
+    ditto -c -k --norsrc --noextattr --noacl --noqtn --keepParent "${OUTPUT_DIR}"/${BUILD_TYPE}/WebRTC.xcframework "${OUTPUT_DIR}/webrtc-${WEBRTC_VERSION}-ios-${BUILD_TYPE}.xcframework.zip"
+  fi
+fi
+
+# The RingRTC part of the build resulting in a library built from Rust.
+if [ "${BUILD_WHAT}" = "all" ] || [ "${BUILD_WHAT}" = "ringrtc" ]
+then
+  if [[ -n "${HOST_SIM_ONLY}" ]]; then
+    case $(machine) in
+      x86_64* | i486* ) # i486 for GitHub Actions images, weirdly
+        TARGETS=x86_64-apple-ios
+        ;;
+      arm64* )
+        TARGETS=aarch64-apple-ios-sim
+        ;;
+      * )
+        echo 'error: unrecoginzed host architecture' "$(machine)" >&2
+        exit 1
+        ;;
+    esac
+  else
+    TARGETS="aarch64-apple-ios x86_64-apple-ios aarch64-apple-ios-sim"
+  fi
+
+  if [[ "${BUILD_TYPE}" == "debug" ]]; then
+    IS_RELEASE=
+  else
+    IS_RELEASE=yes
+  fi
+
+  for TARGET in ${TARGETS}; do
+    (
+      cd "${RINGRTC_SRC_DIR}"/rust
+      CARGO_TARGET_DIR="${OUTPUT_DIR}"/build \
+        cargo rustc --target "${TARGET}" ${IS_RELEASE:+--release} --crate-type staticlib
+      mkdir -p "${OUTPUT_DIR}/${BUILD_TYPE}/libringrtc/${TARGET}"
+      cp "${OUTPUT_DIR}/build/${TARGET}/${BUILD_TYPE}/libringrtc.a" "${OUTPUT_DIR}/${BUILD_TYPE}/libringrtc/${TARGET}/"
+    )
+  done
+
+  echo "Creating LibRingRTCFfi.xcframework in ${OUTPUT_DIR}/${BUILD_TYPE}..."
+  XCFRAMEWORK="${OUTPUT_DIR}/${BUILD_TYPE}/LibRingRTCFfi.xcframework"
+  SIMULATOR_LIBRARY_DIR="${OUTPUT_DIR}/build/xcframework-${BUILD_TYPE}/simulator"
+  LIBRARY_ARGS=()
+  SIMULATOR_LIBRARIES=()
+  for TARGET in ${TARGETS}; do
+    case ${TARGET} in
+      aarch64-apple-ios )
+        LIBRARY_ARGS+=(-library "${OUTPUT_DIR}/${BUILD_TYPE}/libringrtc/${TARGET}/libringrtc.a")
+        ;;
+      * )
+        SIMULATOR_LIBRARIES+=("${OUTPUT_DIR}/${BUILD_TYPE}/libringrtc/${TARGET}/libringrtc.a")
+        ;;
+    esac
+  done
+  rm -rf "${SIMULATOR_LIBRARY_DIR}" "${XCFRAMEWORK}"
+  mkdir -p "${SIMULATOR_LIBRARY_DIR}"
+  lipo -create "${SIMULATOR_LIBRARIES[@]}" -output "${SIMULATOR_LIBRARY_DIR}/libringrtc.a"
+  LIBRARY_ARGS+=(-library "${SIMULATOR_LIBRARY_DIR}/libringrtc.a")
+  xcodebuild -create-xcframework "${LIBRARY_ARGS[@]}" -output "${XCFRAMEWORK}"
+
+  "${BIN_DIR}"/generate-ffi-header
+
+  if [[ -n "${ARCHIVE_RINGRTC}" ]]
+  then
+    if [[ -z "${IS_RELEASE}" ]]
+    then
+      echo 'warning: ignoring --archive-ringrtc for a debug build'
+    elif [[ -n "${HOST_SIM_ONLY}" ]]
+    then
+      echo 'warning: ignoring --archive-ringrtc for --host-sim-only build'
+    else
+      rm -f "${OUTPUT_DIR}/ringrtc-ios-build-v${RINGRTC_VERSION}.xcframework.zip"
+      ditto -c -k --norsrc --noextattr --noacl --noqtn --keepParent "${XCFRAMEWORK}" "${OUTPUT_DIR}/ringrtc-ios-build-v${RINGRTC_VERSION}.xcframework.zip"
+    fi
+  fi
+fi
+
+echo "Done with the iOS build for RingRTC!"

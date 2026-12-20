@@ -1,0 +1,37 @@
+// Calls: RingRTC built from source by third_party/ringrtc-android/build.sh
+// (so we can patch it), or Signal's prebuilt with sigcord.ringrtc.local=false
+// in gradle.properties. See third_party/ringrtc-android/BUILDING-SIGCORD.md.
+ext.sigcordRingrtcLocal = (findProperty("sigcord.ringrtc.local") ?: "true").toBoolean()
+ext.sigcordRingrtcMaven = file("../../../third_party/ringrtc-android/out/maven")
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+        if (rootProject.ext.sigcordRingrtcLocal) {
+            maven {
+                url rootProject.ext.sigcordRingrtcMaven
+                content { includeGroup "org.signal" }
+            }
+        } else {
+            // Signal's RingRTC (calls), which isn't on Maven Central past 2.61.
+            maven {
+                url "https://build-artifacts.signal.org/libraries/maven/"
+                content { includeGroup "org.signal" }
+            }
+        }
+    }
+}
+
+// Builds go to mobile/app/build, where Flutter looks for them.
+rootProject.layout.buildDirectory.value(rootProject.layout.projectDirectory.dir("../build"))
+subprojects {
+    project.layout.buildDirectory.value(rootProject.layout.buildDirectory.dir(project.name))
+}
+subprojects {
+    project.evaluationDependsOn(":app")
+}
+
+tasks.register("clean", Delete) {
+    delete rootProject.layout.buildDirectory
+}

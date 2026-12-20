@@ -1,0 +1,11 @@
+{
+ "about": "Delete Channel's question, from its settings or menu: Discord's words, and what happens to its Signal group. Red.",
+ "core": "guild_core::asks::delete_channel_confirm",
+ "pure": "delete_channel_confirm",
+ "dart": null,
+ "cases": [
+  {"in": {"name": "general"}, "out": {"title": "Delete Channel", "body": "Are you sure you want to delete #general? This can't be undone. Everyone is taken out of its Signal group; messages stay only on devices that already have them.", "action": "Delete Channel", "danger": true, "reason": null}},
+  {"in": {"name": "owl-pics"}, "out": {"title": "Delete Channel", "body": "Are you sure you want to delete #owl-pics? This can't be undone. Everyone is taken out of its Signal group; messages stay only on devices that already have them.", "action": "Delete Channel", "danger": true, "reason": null}},
+  {"in": {"name": "🦉-den"}, "out": {"title": "Delete Channel", "body": "Are you sure you want to delete #🦉-den? This can't be undone. Everyone is taken out of its Signal group; messages stay only on devices that already have them.", "action": "Delete Channel", "danger": true, "reason": null}}
+ ]
+}

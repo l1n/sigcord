@@ -1,0 +1,13 @@
+{
+ "about": "The bar over the first unread message.",
+ "core": "guild_core::when::unread_bar",
+ "pure": "unread_bar",
+ "dart": null,
+ "cases": [
+  {"in": {"count": 4, "more": false, "at": {"ms": 1797771900000, "offset": 0}, "now": {"ms": 1797775500000, "offset": 0}, "clock24": false}, "out": "4 new messages since 1:05 PM"},
+  {"in": {"count": 1, "more": false, "at": {"ms": 1797771900000, "offset": 0}, "now": {"ms": 1797775500000, "offset": 0}, "clock24": true}, "out": "1 new message since 13:05"},
+  {"in": {"count": 50, "more": true, "at": {"ms": 1797689100000, "offset": 0}, "now": {"ms": 1797775500000, "offset": 0}, "clock24": false}, "out": "50+ new messages since yesterday at 2:05 PM"},
+  {"in": {"count": 2, "more": false, "at": {"ms": 1797218100000, "offset": -18000}, "now": {"ms": 1797775500000, "offset": -18000}, "clock24": false}, "out": "2 new messages since Dec 13 at 10:15 PM"},
+  {"in": {"count": 3, "more": false, "at": {"ms": 1767189600000, "offset": 32400}, "now": {"ms": 1797775500000, "offset": 32400}, "clock24": true}, "out": "3 new messages since Dec 31, 2025 at 23:00"}
+ ]
+}

@@ -1,0 +1,374 @@
+name: RingRTC CI
+on:
+  push:
+    branches: [ main, 'staging/*' ]
+  pull_request: # all target branches
+
+jobs:
+  code_formatting:
+    name: Code Formatting
+    runs-on: ubuntu-latest-4-cores
+    steps:
+    - uses: actions/checkout@v6
+    - run: rustup toolchain install nightly --profile minimal --component rustfmt
+    - name: Check rust format
+      run: cargo +nightly fmt -- --check
+    - name: Install for node
+      run: npm ci
+      working-directory: src/node
+    - name: Check typescript format
+      run: npm run check-format
+      working-directory: src/node
+
+  lints:
+    name: Lints
+    runs-on: ubuntu-latest-4-cores
+    steps:
+    - name: Install deps
+      run: sudo apt-get update && sudo apt-get install -y libpulse-dev
+    - name: Install Python tools
+      run: pip3 install flake8 mypy
+    - uses: actions/checkout@v6
+    - uses: ./.github/actions/setup-rust
+      with:
+        components: clippy
+        targets: aarch64-linux-android,aarch64-apple-ios
+        tools: cargo-about,cbindgen
+        cache-workspaces: |
+          .
+          call_sim/docker/signaling_server
+    - run: shellcheck **/*.sh config/tools.properties bin/build-aar bin/build-desktop bin/build-ios bin/build-javadoc bin/build-rustdoc bin/check-ffi-version bin/check-swift-package bin/fetch-artifact bin/generate-ffi-header bin/gsync-webrtc bin/prepare-workspace bin/run-ios-tests bin/update-changelog src/rust/scripts/run-tests
+    # Skip the Python scripts not written with flake8 style. (Try not to add more.)
+    # We ignore 503; it's contradictory with 504!
+    # https://www.flake8rules.com/rules/W503.html, https://www.flake8rules.com/rules/W504.html
+    # E501 is line length >79.
+    - run: cd bin && python3 -m flake8 . --exclude measure-cpu.py --ignore=W503,E501
+    - name: Set up mypy types
+      run: mkdir .mypy_cache/
+    # Only include typed Python scripts here.
+    - run: python3 -m mypy --python-version 3.13 --strict bin/convert_webrtc_acknowledgments.py bin/fetch-artifact.py
+    - name: Check acknowledgments
+      run: ./bin/regenerate_acknowledgments.sh && git diff --name-status --exit-code acknowledgments
+    - name: Check FFI header
+      run: ./bin/generate-ffi-header --verify
+    - name: Check FFI version marker
+      run: ./bin/check-ffi-version
+    - name: Check Swift package
+      run: ./bin/check-swift-package
+    - name: Clippy
+      run: ./bin/clippy.sh
+    - name: Install for node
+      run: npm ci
+      working-directory: src/node
+    - name: Check typescript
+      run: npm run oxlint
+      working-directory: src/node
+    - name: Check package.json for prebuildChecksum
+      run: >-
+        grep -q '"prebuildChecksum": ""' package.json
+      working-directory: src/node
+    - name: Compare package.json and package-lock.json versions
+      run: >
+        PKG_OG=$(jq -r .version package.json);
+        PKG_LOCK=$(jq -r .version package-lock.json);
+        if [ "$PKG_OG" != "$PKG_LOCK" ]; then
+          echo "package.json and package-lock.json versions do not match";
+          exit 1;
+        fi
+      working-directory: src/node
+
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest-4-cores
+    steps:
+    - name: Install deps
+      run: sudo apt-get update && sudo apt-get install -y libpulse-dev
+    - uses: actions/checkout@v6
+    - uses: ./.github/actions/setup-rust
+    - name: Run rust tests
+      run: cd src/rust && ./scripts/run-tests
+
+  electron:
+    name: Electron Tests
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux is pinned to 24.04 because the pipewire-upstream PPA has no 26.04 packages yet.
+        os: [ubuntu-24.04-4-cores, windows-latest-8-cores, macos-latest, ubuntu-24.04-arm64-4-cores]
+    runs-on: ${{ matrix.os }}
+    outputs:
+      macos_size_bytes: ${{ steps.get_size.outputs.darwin_libringrtc-arm64_size }}
+      base_macos_size_bytes: ${{ steps.get_size.outputs.base_darwin_libringrtc-arm64_size }}
+      ubuntu_x64_size_bytes: ${{ steps.get_size.outputs.linux_libringrtc-x64_size }}
+      base_ubuntu_x64_size_bytes: ${{ steps.get_size.outputs.base_linux_libringrtc-x64_size }}
+      ubuntu_arm64_size_bytes: ${{ steps.get_size.outputs.linux_libringrtc-arm64_size }}
+      base_ubuntu_arm64_size_bytes: ${{ steps.get_size.outputs.base_linux_libringrtc-arm64_size }}
+      windows_size_bytes: ${{ steps.get_size.outputs.win32_libringrtc-x64_size }}
+      base_windows_size_bytes: ${{ steps.get_size.outputs.base_win32_libringrtc-x64_size }}
+    defaults:
+      run:
+        shell: bash # as opposed to PowerShell
+    steps:
+    - name: Install dependencies (macOS)
+      if: ${{ runner.os == 'macOS' }}
+      run: brew install coreutils
+    - name: Install dependencies (Windows)
+      if: ${{ runner.os == 'Windows' }}
+      run: choco install zip unzip
+    # Use a hash of apt-get install's download plan as the cache key.
+    - name: Add apt sources and prepare apt cache
+      id: apt
+      if: ${{ runner.os == 'Linux' }}
+      env:
+        PACKAGES: libpulse-dev libpulse0 pipewire
+      run: |
+        sudo add-apt-repository -y ppa:pipewire-debian/pipewire-upstream
+        mkdir -p ~/apt-archives/partial
+        echo "packages=${PACKAGES}" >> "$GITHUB_OUTPUT"
+        echo "downloads=$(apt-get install --print-uris -qq ${PACKAGES} | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+    - name: Cache or restore apt downloads
+      if: ${{ runner.os == 'Linux' }}
+      uses: actions/cache@v5
+      with:
+        path: ~/apt-archives
+        key: apt-${{ matrix.os }}-${{ steps.apt.outputs.downloads }}
+    - name: Install apt packages
+      if: ${{ runner.os == 'Linux' }}
+      run: |
+        sudo apt-get install -y -o Dir::Cache::Archives="$HOME/apt-archives" ${{ steps.apt.outputs.packages }}
+        # chown so actions/cache can save the folder; apt makes parts of it root-only.
+        sudo chown -R "$(id -u):$(id -g)" ~/apt-archives
+        systemctl --user daemon-reload && systemctl --user --now enable pipewire pipewire-pulse
+    - uses: actions/checkout@v6
+    - uses: actions/setup-node@v6
+      with:
+        node-version-file: 'src/node/.nvmrc'
+        cache: npm
+        cache-dependency-path: src/node/package-lock.json
+    - uses: ./.github/actions/setup-rust
+      with:
+        cache-key: ${{ matrix.os }}
+    - run: USE_PREBUILD=1 TYPE=release TEST_RINGRTC_ADM=yes make electron
+      if: ${{ runner.os != 'Windows' }}
+    - run: USE_PREBUILD=1 TYPE=release TEST_RINGRTC_ADM_UTILS=yes make electron
+      if: ${{ runner.os == 'Windows' }}
+
+    - name: Get cached base sizes
+      id: cache-base
+      uses: actions/cache/restore@v6  # Read-only
+      with:
+        path: base_sizes.txt
+        key: ${{ matrix.os }}-sizes-${{ github.event.pull_request.base.sha }}
+      if: ${{ github.event_name == 'pull_request' }}
+
+    - name: Get size
+      id: get_size
+      env:
+        GENERATE_BASE: ${{ case( github.event_name == 'push', 'y', 'n') }}
+        BASE_PATH: 'base_sizes.txt'
+      run: ./bin/github-actions-helpers.sh output_desktop_size
+
+    - name: Save sizes for push
+      uses: actions/cache/save@v6
+      with:
+        path: base_sizes.txt
+        key: ${{ matrix.os }}-sizes-${{ github.event.after }}
+      if: ${{ github.event_name == 'push' }}
+
+    - run: npm ci
+      working-directory: src/node
+    - run: npm run build
+      working-directory: src/node
+    - run: xvfb-run --auto-servernum npm test -- --no-sandbox
+      if: ${{ runner.os == 'Linux' }}
+      working-directory: src/node
+    - run: npm test
+      if: ${{ runner.os != 'Linux' }}
+      working-directory: src/node
+
+  cargo_build_using_prebuilt:
+    name: RingRTC as dependency (using Prebuilt WebRTC)
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest-4-cores, macos-latest, windows-latest-8-cores, ubuntu-24.04-arm64-4-cores]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash # as opposed to PowerShell
+    steps:
+    - name: Install dependencies
+      run: |
+        if [[ "${{ runner.os }}" = "macOS" ]]; then
+          brew install coreutils
+        elif [[ "${{ runner.os }}" == "Linux" ]]; then
+          sudo apt-get update && sudo apt-get install -y libpulse-dev
+        fi
+    - name: Install dependencies (Windows)
+      if: ${{ runner.os == 'Windows' }}
+      run: choco install zip unzip
+    - uses: actions/checkout@v6
+    - uses: actions/setup-node@v6
+      with:
+        node-version-file: 'src/node/.nvmrc'
+    - uses: ./.github/actions/setup-rust
+      with:
+        cache-key: ${{ matrix.os }}
+    - run: cargo build -p ringrtc --features prebuilt_webrtc
+
+  android:
+    name: Android Build
+    runs-on: ubuntu-latest-4-cores
+    outputs:
+      android_arm64_rffi_size_bytes: ${{ steps.get_size.outputs.android_arm64_rffi_size }}
+      base_android_arm64_rffi_size_bytes: ${{ steps.get_size.outputs.base_android_arm64_rffi_size }}
+      android_arm64_ringrtc_size_bytes: ${{ steps.get_size.outputs.android_arm64_ringrtc_size }}
+      base_android_arm64_ringrtc_size_bytes: ${{ steps.get_size.outputs.base_android_arm64_ringrtc_size }}
+    steps:
+    - uses: actions/checkout@v6
+    - uses: ./.github/actions/setup-rust
+      with:
+        targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+    - name: set up JDK 21
+      uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: 21
+        cache: gradle
+    - run: USE_PREBUILD=1 TYPE=release make android
+
+    - name: Get cached base sizes
+      id: cache-base
+      uses: actions/cache/restore@v6  # Read-only
+      with:
+        path: base_sizes.txt
+        key: android-sizes-${{ github.event.pull_request.base.sha }}
+      if: ${{ github.event_name == 'pull_request' }}
+
+    - name: Get size
+      id: get_size
+      env:
+        GENERATE_BASE: ${{ case( github.event_name == 'push', 'y', 'n') }}
+        BASE_PATH: 'base_sizes.txt'
+        RINGRTC_ARCH: 'arm64'
+      run: ./bin/github-actions-helpers.sh output_android_size
+
+    - name: Save sizes for push
+      uses: actions/cache/save@v6
+      with:
+        path: base_sizes.txt
+        key: android-sizes-${{ github.event.after }}
+      if: ${{ github.event_name == 'push' }}
+
+    # For hardware acceleration for android emulator; see https://github.blog/changelog/2024-04-02-github-actions-hardware-accelerated-android-virtualization-now-available/
+    - name: Enable KVM group perms
+      run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+    # From reactivecircus/android-emulator-runner
+    - name: AVD cache
+      uses: actions/cache@v5
+      id: avd-cache
+      with:
+        path: |
+          ~/.android/avd/*
+          ~/.android/adb*
+        key: avd-x86_64-23-linux
+
+    - name: Create AVD and generate snapshot for caching
+      if: steps.avd-cache.outputs.cache-hit != 'true'
+      uses: reactivecircus/android-emulator-runner@e89f39f1abbbd05b1113a29cf4db69e7540cae5a # v2.37.0
+      with:
+        arch: x86_64
+        api-level: 23
+        force-avd-creation: false
+        emulator-options: -no-window -noaudio -no-boot-anim
+        script: echo "Generated AVD snapshot for caching."
+
+    - name: Run tests
+      uses: reactivecircus/android-emulator-runner@e89f39f1abbbd05b1113a29cf4db69e7540cae5a # v2.37.0
+      with:
+        arch: x86_64
+        api-level: 23
+        force-avd-creation: false
+        emulator-options: -no-snapshot-save -no-window -noaudio -no-boot-anim
+        # It is correct that we use *debug*RingrtcLibDir below (specified by connectedCheck),
+        # even though we are using *release* artifacts.
+        script: ./gradlew ringrtc:android:connectedCheck -PdebugRingrtcLibDir=${{ github.workspace }}/out/release/libs -PwebrtcJar=${{ github.workspace }}/out/release/libs/libwebrtc.jar
+
+  ios:
+    name: iOS Tests
+    runs-on: macos-latest-xlarge
+    steps:
+    - uses: actions/checkout@v6
+    - run: brew install coreutils # for grealpath
+    - uses: ./.github/actions/setup-rust
+      with:
+        targets: aarch64-apple-ios-sim
+        tools: cbindgen
+        cache-workspaces: . -> out/build
+    - run: sudo xcodes select $(cat src/ios/SignalRingRTC/.xcode-version)
+    - run: bin/run-ios-tests
+      env:
+        TEST_RUNNER_RINGRTC_MAX_LOG_LEVEL: 2 # warnings only
+
+  test_binaries:
+    name: Build test binaries
+    runs-on: ubuntu-latest-4-cores
+    steps:
+    - name: Install dependencies
+      run: sudo apt-get update && sudo apt-get install -y libpulse-dev libpulse0
+    - uses: actions/checkout@v6
+    - uses: ./.github/actions/setup-rust
+    - name: Build direct
+      run: USE_PREBUILD=1 TYPE=release make direct
+    - name: Build gctc
+      run: USE_PREBUILD=1 TYPE=release make gctc
+    - name: Build call_sim-cli
+      run: USE_PREBUILD=1 TYPE=release make call_sim-cli
+
+  ringrtc_size:
+    name: RingRTC Size comparison
+    runs-on: ubuntu-latest-4-cores
+    needs: [electron, android]
+    if: ${{ github.event_name == 'pull_request' }}
+
+    permissions:
+      contents: read
+      pull-requests: write  # to comment on the PR
+
+    steps:
+      - uses: actions/checkout@v6  # grab the script
+      - name: Generate report
+        id: generate_report
+        env:
+          MACOS_SIZE: ${{ needs.electron.outputs.macos_size_bytes }}
+          BASE_MACOS_SIZE: ${{ needs.electron.outputs.base_macos_size_bytes }}
+          UBUNTU_X64_SIZE: ${{ needs.electron.outputs.ubuntu_x64_size_bytes }}
+          BASE_UBUNTU_X64_SIZE: ${{ needs.electron.outputs.base_ubuntu_x64_size_bytes }}
+          UBUNTU_ARM64_SIZE: ${{ needs.electron.outputs.ubuntu_arm64_size_bytes }}
+          BASE_UBUNTU_ARM64_SIZE: ${{ needs.electron.outputs.base_ubuntu_arm64_size_bytes }}
+          WINDOWS_SIZE: ${{ needs.electron.outputs.windows_size_bytes }}
+          BASE_WINDOWS_SIZE: ${{ needs.electron.outputs.base_windows_size_bytes }}
+          ANDROID_ARM64_RFFI_SIZE: ${{ needs.android.outputs.android_arm64_rffi_size_bytes }}
+          BASE_ANDROID_ARM64_RFFI_SIZE: ${{ needs.android.outputs.base_android_arm64_rffi_size_bytes }}
+          ANDROID_ARM64_RINGRTC_SIZE: ${{ needs.android.outputs.android_arm64_ringrtc_size_bytes }}
+          BASE_ANDROID_ARM64_RINGRTC_SIZE: ${{ needs.android.outputs.base_android_arm64_ringrtc_size_bytes }}
+          BASE_COMMIT: ${{ github.event.pull_request.base.sha }}
+        run: ./bin/github-actions-helpers.sh print_table
+      - name: Find comment
+        uses: peter-evans/find-comment@v4
+        id: find-comment
+        with:
+          issue-number: ${{ github.event.pull_request.number }}
+          body-includes: identifying_ringrtc_size_comment_string
+      - name: Post comment
+        uses: peter-evans/create-or-update-comment@v5
+        with:
+          body: ${{steps.generate_report.outputs.ringrtc_size_delta_report}}
+          edit-mode: replace
+          comment-id: ${{ steps.find-comment.outputs.comment-id }}
+          issue-number: ${{ github.event.pull_request.number }}
+          token: ${{ secrets.GITHUB_TOKEN }}

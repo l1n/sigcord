@@ -1,0 +1,16 @@
+{
+ "about": "Web links in a message's text, as Discord finds them (outside code: the text given here has none). The apps draw core's Span.link; each case's out is the links' text.",
+ "core": "guild_core::rich::find_links",
+ "pure": null,
+ "dart": null,
+ "cases": [
+  {"in": {"text": "see https://a.org/x. And http://b.io!"}, "out": ["https://a.org/x", "http://b.io"]},
+  {"in": {"text": "(https://example.org)"}, "out": ["https://example.org"]},
+  {"in": {"text": "https://a.org]"}, "out": ["https://a.org"]},
+  {"in": {"text": "https://en.wikipedia.org/wiki/Owl_(bird)"}, "out": ["https://en.wikipedia.org/wiki/Owl_(bird)"]},
+  {"in": {"text": "<https://a.org>"}, "out": ["https://a.org"]},
+  {"in": {"text": "foohttps://a.org"}, "out": []},
+  {"in": {"text": "https:// nothing"}, "out": []},
+  {"in": {"text": "HTTPS://A.ORG/Path"}, "out": ["HTTPS://A.ORG/Path"]}
+ ]
+}

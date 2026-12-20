@@ -1,0 +1,715 @@
+#!/usr/bin/env bash
+# Android's in-app update for real, on emulator 1 (sg_pixel) and the demo
+# (./dev itest android update): build A installed, newer builds posted in the
+# demo's update group (mobile/app/lib/update_demo.dart), and Android's own
+# screens driven with adb and uiautomator, as scripts/notify-itest.sh does.
+#
+#   refused before Android is asked, by itself with Install updates
+#     automatically on (the default: checked as soon as it's posted; the
+#     banner says why; no install session, the version unchanged): B signed
+#     with another key (a throwaway key made in build/update-itest/ each run),
+#     another app's APK (same key, newer), and A posted as a newer version
+#     than it is
+#   not offered: posts naming a versionCode at or below the installed one
+#   installed, the setting off: the banner and the notification, Install, the
+#     download and the checks, "Install unknown apps" allowed in Settings,
+#     Cancel on Android's question (and Install again from the notification),
+#     then Update: Android ends the app, B says "sigcord updated to 1.0.1" in
+#     a notification whose tap opens it, with its data (a file in its private
+#     storage, its update settings) and its first install time
+#   installed by itself (docs/design/updates.md, Installing by itself): C
+#     (1.0.2) offered to B, which its own install session installed, with the
+#     setting on and Stay connected on: downloaded and checked at once, then
+#     nothing while the app stays on screen; once it has left the screen, C
+#     installs with no question from Android (no installer window, one install
+#     session), says "sigcord updated to 1.0.2", and stays connected again (a
+#     new process, its service in the foreground), its data kept
+#   not said: an adb install over it (only our own install session's success
+#     says it updated)
+#   asks anyway: B installed by adb with its updates owned by another
+#     installer (--update-ownership; a plain adb install still updates by
+#     itself): Android wants the person, so the session is dropped with
+#     nothing put in front of the home screen; then as before: the
+#     notification and the banner's Install, Android's question, updated
+#   refused too: B signed with the app signing key (a throwaway "new release
+#     key", made in build/update-itest/ and baked into every build as
+#     app-signing-cert.sha256 would be), over A signed with the debug key:
+#     that key only ever comes with the move
+#   the move (docs/design/updates.md, The move): OLD, the old package
+#     (org.signalguilds.signal_guilds, debug key, knowing the new key: the
+#     bridge), refuses app.sigcord signed with a stranger's key or with its
+#     own debug key, and the old package signed with another key, no install
+#     session made for any. Offered app.sigcord signed with the new key, it
+#     shows the move: Create backup (the recovery key shown), Install (one
+#     install session, for app.sigcord, which Android installs beside OLD,
+#     signed with the new key), Open the new sigcord. The new app shows
+#     "Moving in", restores the backup into a demo install linked as OLD's
+#     demo account (the real restore: guild-ffi's move_demo.rs) and opens on
+#     OLD's servers; OLD hears it has restored and stops for good: "sigcord
+#     moved", after a restart too, its account never opened again, with Open
+#     App info (Uninstall) and Open the new sigcord. Then the person's part,
+#     by adb: uninstall OLD; the new app still opens
+#
+# A, B and C are profile builds of the direct flavour with SG_AUTODEMO,
+# versionCodes 2001 (1.0.0), 2002 (1.0.1) and 2003 (1.0.2), signed with the same debug key
+# as every debug and profile build; OLD is A built as the old package
+# (SG_APP_ID). Profile, as for
+# the notification tests: debuggable, so `run-as` can hand the demo its APKs
+# and `sg_open` reaches it; a release build differs in R8 and in not being
+# debuggable. Screenshots: build/out/itest-android-update-*.png. Logs:
+# build/logs/update-android*.log. SG_UPDATE_REUSE=1 skips the builds and takes
+# the last ones (build/update-itest/).
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=env.sh
+source "$root/scripts/env.sh"
+app="$root/mobile/app"
+out="$root/build/out"
+logs="$root/build/logs"
+work="$root/build/update-itest"
+mkdir -p "$out" "$logs" "$work"
+# sigcord's package, and the old one (the bridge's), which moves to it.
+new_pkg=app.sigcord
+old_pkg=org.signalguilds.signal_guilds
+# The app under test: the new package, then the old one for the move.
+pkg=$new_pkg
+serial=emulator-5554
+rm -f "$out"/itest-android-update-*.png
+
+[ "${1:-android}" = android ] || { echo "updates install only on Android: ./dev itest android update" >&2; exit 2; }
+
+# run LABEL LOG CMD...: CMD into LOG, saying how it went.
+run() {
+  local label="$1" log="$2" t0=$SECONDS; shift 2
+  echo "… $label (log: $log)"
+  if "$@" > "$log" 2>&1; then echo "✓ $label ($((SECONDS - t0))s)"; return 0; fi
+  echo "✗ $label ($((SECONDS - t0))s). From $log:"
+  grep -E 'error:|Error:|FAILURE|BUILD FAILED|failed' "$log" | tail -20 || tail -20 "$log"
+  return 1
+}
+
+bt="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)"
+jhome="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}"
+apksigner() { "$jhome/bin/java" -jar "${bt}lib/apksigner.jar" "$@"; }
+# The key every build is signed with (Gradle's debug key: see DESIGN.md, Updates).
+debug_ks=(--ks "$HOME/.android/debug.keystore" --ks-pass pass:android --ks-key-alias androiddebugkey)
+
+# build N NAME FILE [APP_ID]: a profile APK with build number N (versionCode
+# 2000 + N), knowing the throwaway new key as the app signing key, of
+# APP_ID's package (default app.sigcord).
+build() {
+  local id="${4:-$new_pkg}"
+  run "APK $2 ($((2000 + $1)); profile, SG_AUTODEMO, $id)" "$logs/update-android-build-$1-$id.log" \
+    env SG_APP_SIGNER_SHA256="$new_fp" SG_APP_ID="$id" bash -c "cd '$app' && flutter build apk --profile --flavor direct --split-per-abi \
+      --target-platform android-arm64 --build-number $1 --build-name $2 --dart-define=SG_AUTODEMO=true"
+  /bin/cp -c "$app/build/app/outputs/flutter-apk/app-arm64-v8a-direct-profile.apk" "$work/$3"
+}
+
+# An APK's package.
+package_of() { "${bt}aapt" dump badging "$1" 2>/dev/null | sed -n "s/^package: name='\([^']*\)'.*/\1/p"; }
+
+# tiny PKG CODE NAME OUT: an app with no code, only a manifest (stands in for
+# another app, or the old package signed by someone else), unsigned.
+tiny() {
+  mkdir -p "$work/tiny"
+  cat > "$work/tiny/AndroidManifest.xml" <<XML
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="$1"
+    android:versionCode="$2" android:versionName="$3">
+  <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34"/>
+  <application android:label="not sigcord" android:hasCode="false"/>
+</manifest>
+XML
+  local jar; jar="$(ls -d "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -1)"
+  "${bt}aapt2" link -o "$work/tiny/unaligned.apk" -I "$jar" --manifest "$work/tiny/AndroidManifest.xml"
+  "${bt}zipalign" -f 4 "$work/tiny/unaligned.apk" "$4"
+}
+
+# SHA-256 of the first signer of an APK.
+signer() { apksigner verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'; }
+
+apks() {
+  if [ -z "${SG_UPDATE_REUSE:-}" ] || [ ! -f "$work/a.apk" ] || [ ! -f "$work/b.apk" ] || [ ! -f "$work/c.apk" ] || [ ! -f "$work/old.apk" ] || [ ! -f "$work/new-key.jks" ]; then
+    "$root/scripts/mobile.sh" android-lib
+    rm -f "$work"/*.apk "$work/new-key.jks"
+    # The "new release key": throwaway, never committed, made with A and B
+    # (which know it) and kept for SG_UPDATE_REUSE.
+    "$jhome/bin/keytool" -genkeypair -keystore "$work/new-key.jks" -storepass sgitest -keypass sgitest -alias newkey \
+      -keyalg RSA -keysize 2048 -validity 30 -dname "CN=sigcord update itest new key (throwaway)" -noprompt 2>/dev/null
+  fi
+  new_fp="$("$jhome/bin/keytool" -list -v -keystore "$work/new-key.jks" -storepass sgitest -alias newkey 2>/dev/null |
+    sed -n 's/^[[:space:]]*SHA256: //p' | head -1 | tr -d ':' | tr 'A-F' 'a-f')"
+  if [ ! -f "$work/a.apk" ] || [ ! -f "$work/b.apk" ] || [ ! -f "$work/c.apk" ] || [ ! -f "$work/old.apk" ]; then
+    build 1 1.0.0 a.apk
+    build 2 1.0.1 b.apk
+    build 3 1.0.2 c.apk
+    build 1 1.0.0 old.apk "$old_pkg"
+  fi
+  # B with a throwaway key: never committed, made again each run.
+  rm -f "$work/wrong-key.jks"
+  "$jhome/bin/keytool" -genkeypair -keystore "$work/wrong-key.jks" -storepass sgitest -keypass sgitest -alias wrong \
+    -keyalg RSA -keysize 2048 -validity 30 -dname "CN=sigcord update itest (throwaway)" -noprompt 2>/dev/null
+  apksigner sign --ks "$work/wrong-key.jks" --ks-pass pass:sgitest --ks-key-alias wrong --out "$work/b-wrong-key.apk" "$work/b.apk"
+  # B with the new key A knows.
+  apksigner sign --ks "$work/new-key.jks" --ks-pass pass:sgitest --ks-key-alias newkey --out "$work/b-new-key.apk" "$work/b.apk"
+  # Another app: newer and signed with our own key, only its package differs.
+  tiny org.signalguilds.not_sigcord 2003 1.0.2 "$work/tiny/other.apk"
+  apksigner sign "${debug_ks[@]}" --out "$work/other.apk" "$work/tiny/other.apk"
+  # The old package, newer, signed with a stranger's key.
+  tiny "$old_pkg" 2003 1.0.2 "$work/tiny/old-wrong-key.apk"
+  apksigner sign --ks "$work/wrong-key.jks" --ks-pass pass:sgitest --ks-key-alias wrong --out "$work/old-wrong-key.apk" "$work/tiny/old-wrong-key.apk"
+  local a b c w o n d ow f
+  a="$(signer "$work/a.apk")" b="$(signer "$work/b.apk")" c="$(signer "$work/c.apk")" w="$(signer "$work/b-wrong-key.apk")"
+  o="$(signer "$work/other.apk")" n="$(signer "$work/b-new-key.apk")" d="$(signer "$work/old.apk")"
+  ow="$(signer "$work/old-wrong-key.apk")"
+  [ -n "$a" ] && [ "$a" = "$b" ] && [ "$a" = "$c" ] && [ "$a" = "$o" ] && [ "$a" = "$d" ] && [ -n "$w" ] && [ "$w" != "$a" ] && [ "$ow" = "$w" ] &&
+    [ "$n" = "$new_fp" ] && [ "$n" != "$a" ] && [ "$n" != "$w" ] ||
+    { echo "✗ the test APKs' keys aren't as planned: $a $b $o $d $w $ow $n $new_fp" >&2; exit 1; }
+  for f in a.apk:$new_pkg b.apk:$new_pkg c.apk:$new_pkg b-new-key.apk:$new_pkg b-wrong-key.apk:$new_pkg old.apk:$old_pkg old-wrong-key.apk:$old_pkg; do
+    [ "$(package_of "$work/${f%%:*}")" = "${f#*:}" ] || { echo "✗ ${f%%:*} isn't ${f#*:} but $(package_of "$work/${f%%:*}") (a stale build? rerun without SG_UPDATE_REUSE)" >&2; exit 1; }
+  done
+  local baked
+  for f in a.apk old.apk; do
+    baked="$("${bt}aapt2" dump xmltree --file AndroidManifest.xml "$work/$f" | grep -A1 'org.signalguilds.app_signer' | sed -n 's/.*"sha256:\([0-9a-f]*\)".*/\1/p' | head -1)"
+    [ "$baked" = "$new_fp" ] || { echo "✗ $f doesn't know the new key: ${baked:-none} (a stale build? rerun without SG_UPDATE_REUSE)" >&2; exit 1; }
+  done
+  echo "✓ test APKs: a.apk, b.apk, c.apk ($new_pkg), old.apk ($old_pkg) and other.apk signed by ${a:0:16}…; b-wrong-key.apk and old-wrong-key.apk by ${w:0:16}…; b-new-key.apk by ${n:0:16}… (the new key every build knows)"
+}
+
+# Android: adb on emulator 1 only, and uiautomator through scripts/ui.sh.
+adb() { "$SG_ADB" -s "$serial" "$@"; }
+ui() { "$root/scripts/ui.sh" "$serial" "$@"; }
+shot() { adb exec-out screencap -p > "$out/itest-android-update-$1.png"; echo "  shot $out/itest-android-update-$1.png"; }
+# To stderr: a failure inside $(open_with ...) would vanish into the capture.
+fail() { { echo "✗ $*"; shot failed; ui dump | sed 's/^/    /' | head -40; } >&2; exit 1; }
+# The demo's message notifications can push ours below the shade's fold:
+# open the shade and scroll it until a label matching $1 shows.
+in_shade() {
+  local re="$1" first="${2:-30}" i
+  adb shell cmd statusbar expand-notifications
+  ui wait "$re" "$first" >/dev/null 2>&1 && return 0
+  for i in 1 2 3; do
+    adb shell input swipe 540 1500 540 500 300
+    ui wait "$re" 4 >/dev/null 2>&1 && return 0
+  done
+  return 1
+}
+pkginfo() { adb shell dumpsys package "$pkg" | tr -d '\r'; }
+version() { pkginfo | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1; }
+first_install() { pkginfo | sed -n 's/.*firstInstallTime=//p' | head -1; }
+last_update() { pkginfo | sed -n 's/.*lastUpdateTime=//p' | head -1; }
+# Install sessions our app has made, live or done (dumpsys wraps its long
+# lines anywhere, so without spaces or line breaks).
+sessions() { adb shell dumpsys package installs | tr -d ' \r\n' | { grep -o "installInitiatingPackageName=$pkg" || true; } | wc -l | tr -d ' '; }
+# How many of our notifications say we updated (Updater.updated).
+said_updated() { adb shell dumpsys notification --noredact | tr -d '\r' | { grep -c "android.title=String (sigcord updated to" || true; }; }
+# The update settings afresh (shared_prefs/updates.xml, the app stopped):
+# none noted, Install updates automatically on or off ($1: true|false).
+prefs_auto() {
+  adb shell am force-stop "$pkg"
+  printf '<?xml version="1.0" encoding="utf-8" standalone="yes" ?>\n<map>\n    <boolean name="auto_install" value="%s" />\n</map>\n' "$1" > "$work/updates.xml"
+  adb push -q "$work/updates.xml" /data/local/tmp/sg-update-prefs.xml >/dev/null
+  adb shell run-as "$pkg" mkdir -p shared_prefs
+  adb shell run-as "$pkg" cp /data/local/tmp/sg-update-prefs.xml shared_prefs/updates.xml
+  adb shell rm -f /data/local/tmp/sg-update-prefs.xml
+}
+# Android lets one installer update one app silently once per 30 s
+# (AOSP's SilentUpdatePolicy): forget what it counted. It exits 1 when it
+# worked (an error is 255, or says so).
+silent_reset() {
+  local out rc=0
+  out="$(adb shell pm set-silent-updates-policy --reset 2>&1)" || rc=$?
+  [ "$rc" -le 1 ] && [[ "$out" != *rror* && "$out" != *ailure* ]] || fail "couldn't reset Android's silent updates: $rc $out"
+}
+# Stay connected's foreground service is running (Background.kt).
+stay_connected() {
+  local d; d="$(adb shell dumpsys activity services "$pkg/org.signalguilds.signal_guilds.StayConnectedService" | tr -d '\r')"
+  grep -q 'isForeground=true' <<<"$d"
+}
+# Our installer of record.
+installer() { pkginfo | sed -n 's/.*installerPackageName=\([^ ]*\).*/\1/p' | head -1; }
+# What's in front: our window, Settings or Android's installer.
+focus() { adb shell dumpsys window | tr -d '\r' | sed -n 's/.*mCurrentFocus=Window{[^ ]* [^ ]* \([^ }]*\)}.*/\1/p' | head -1; }
+
+# The demo's update group, with these posts ($1, JSON) and APKs (the rest,
+# from build/update-itest/), opened fresh; prints the app's SGUPDATE line.
+# With stay=1, Stay connected is turned on first (lib/update_demo.dart).
+open_with() {
+  local posts="$1" f t0=$SECONDS line=""; shift
+  adb shell am force-stop "$pkg"
+  adb shell cmd statusbar collapse
+  adb shell run-as "$pkg" rm -rf cache/update-demo
+  adb shell run-as "$pkg" mkdir -p cache/update-demo
+  [ -z "${stay:-}" ] || adb shell run-as "$pkg" touch cache/update-demo/stay
+  for f in "$@"; do
+    adb push -q "$work/$f" "/data/local/tmp/sg-update-$f" >/dev/null
+    adb shell run-as "$pkg" cp "/data/local/tmp/sg-update-$f" "cache/update-demo/$f"
+    adb shell rm -f "/data/local/tmp/sg-update-$f"
+  done
+  printf '%s' "$posts" > "$work/posts.json"
+  adb push -q "$work/posts.json" /data/local/tmp/sg-update-posts.json >/dev/null
+  adb shell run-as "$pkg" cp /data/local/tmp/sg-update-posts.json cache/update-demo/posts.json
+  adb shell rm -f /data/local/tmp/sg-update-posts.json
+  adb logcat -c
+  adb shell am start -W -n "$activity" --es sg_open update-demo >/dev/null
+  until line="$(adb logcat -d -s flutter:I | tr -d '\r' | grep -m1 -o 'SGUPDATE .*')"; do
+    (( SECONDS - t0 < 120 )) || fail "the demo's update group didn't open"
+    sleep 2
+  done
+  echo "  $line" >&2
+  echo "$line"
+}
+
+# Tap the update's notification in the shade: its text, or its title once
+# the demo's own notifications have folded it, scrolling the list if they've
+# pushed it down. Whole labels only: the status bar's icons are named
+# "sigcord notification: Update available: …" too.
+tap_update_notification() {
+  local i d hit xy v="${1:-1\\.0\\.1}"
+  for i in 1 2 3 4 5 6; do
+    adb shell cmd statusbar expand-notifications
+    sleep 1
+    d="$(ui dump)"
+    hit="$(grep -E -m1 $'^[0-9]+,[0-9]+\t'"(Tap to install it|Update available: $v)\$" <<<"$d" || true)"
+    # Only in the shade (its notifications' headers), not the app's banner,
+    # should a swipe have closed it.
+    if [ -n "$hit" ] && grep -E -q $'\t(Alerted|Collapse|Expand)$' <<<"$d"; then
+      xy="${hit%%$'\t'*}"
+      adb shell input tap "${xy%,*}" "${xy#*,}"
+      sleep 2
+      # A tap clears it (auto-cancel). Still there: a demo notification
+      # came between the dump and the tap and took it, so again.
+      offered "$v" || return 0
+      continue
+    fi
+    adb shell input swipe 540 1500 540 700 300
+  done
+  return 1
+}
+offered() { local d; d="$(adb shell dumpsys notification --noredact | tr -d '\r')"; grep -E -q "android.title=String \(Update available: $1\)" <<<"$d"; }
+
+# The refusal matching $1, with no tap: installing by itself (on by
+# default) downloads and checks a post at once. Android is never asked: no
+# new install session, no screen of its own, our version.
+refused() {
+  local why="$1" name="$2" before; before="$(sessions)"
+  ui wait "$why" 120 >/dev/null || fail "no refusal saying: $why"
+  shot "$name"
+  [ "$(sessions)" = "$before" ] || fail "an install session was made"
+  [[ "$(focus)" == "$pkg/"* ]] || fail "something else came in front: $(focus)"
+  [ "$(version)" = 2001 ] || fail "the version changed to $(version)"
+  echo "✓ refused before Android was asked: $why"
+}
+
+android() {
+  apks
+  if ! "$SG_ADB" devices | grep -q "^$serial[[:space:]]"; then
+    "$root/scripts/emu.sh" 1 start
+    trap "'$root/scripts/emu.sh' 1 stop" EXIT
+  fi
+  # A clean install of A: notifications allowed, none popping up over the
+  # screen, "Install unknown apps" not yet allowed (a fresh install's).
+  adb uninstall "$pkg" >/dev/null 2>&1 || true
+  adb install "$work/a.apk" | tail -1
+  adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
+  adb shell settings put global heads_up_notifications_enabled 0
+  activity="$(adb shell cmd package resolve-activity --brief "$pkg" | tail -1 | tr -d '\r')"
+  [ "$(version)" = 2001 ] || fail "A isn't installed as 2001"
+  local first line
+  first="$(first_install)"
+
+  echo "… refused: B signed with another key"
+  line="$(open_with '[{"body":"sigcord update 1.0.1 (2002)","apk":"b-wrong-key.apk"}]' b-wrong-key.apk)"
+  [[ "$line" == *"offer=1.0.1 (2002)"* ]] || fail "B (wrong key) wasn't offered: $line"
+  [[ "$line" == *"auto=true"* ]] || fail "Install updates automatically isn't on by default: $line"
+  refused 'signed with a different key' refused-wrong-key
+
+  echo "… refused: another app's APK"
+  line="$(open_with '[{"body":"sigcord update 1.0.2 (2003)","apk":"other.apk"}]' other.apk)"
+  [[ "$line" == *"offer=1.0.2 (2003)"* ]] || fail "the other app wasn't offered: $line"
+  refused 'is another app \(org.signalguilds.not_sigcord\)' refused-other-app
+
+  echo "… refused: A posted as a newer version"
+  line="$(open_with '[{"body":"sigcord update 1.0.1 (2002)","apk":"a.apk"}]' a.apk)"
+  [[ "$line" == *"offer=1.0.1 (2002)"* ]] || fail "the post wasn't offered: $line"
+  refused "isn.t newer than the sigcord installed here" refused-not-newer
+
+  echo "… refused: B signed with the new key over A signed with the debug key"
+  line="$(open_with '[{"body":"sigcord update 1.0.1 (2002)","apk":"b-new-key.apk"}]' b-new-key.apk)"
+  [[ "$line" == *"offer=1.0.1 (2002)"* ]] || fail "B (new key) wasn't offered: $line"
+  refused 'signed with a different key' refused-new-key
+
+  echo "… not offered: versions at or below ours"
+  line="$(open_with '[{"body":"sigcord update 0.9.9 (2000)","apk":"a.apk"},{"body":"sigcord update 1.0.0 (2001)","apk":"a.apk"}]' a.apk)"
+  [[ "$line" == *"installed=2001 offer=none posts=2"* ]] || fail "something was offered: $line"
+  ! ui dump | grep -q 'Update available' || fail "a banner for an older version"
+  shot not-offered
+  adb shell cmd statusbar expand-notifications
+  sleep 2
+  ! ui dump | grep -q 'Update available' || fail "a notification for an older version"
+  adb shell cmd statusbar collapse
+  echo "✓ no banner or notification for 2000 or 2001"
+
+  echo "… installed: B, Install updates automatically off (as before it was there)"
+  # Each version notifies once (Updater.kt): start that afresh, with the
+  # setting off, so the person installs it and Android asks.
+  prefs_auto false
+  local token="kept-$RANDOM$RANDOM"
+  adb shell run-as "$pkg" sh -c "'echo $token > files/sg-update-itest'"
+  ! adb shell appops get "$pkg" REQUEST_INSTALL_PACKAGES | grep -q ': allow' || fail "Install unknown apps is allowed already"
+  local made; made="$(sessions)"
+  line="$(open_with '[{"body":"sigcord update 1.0.1 (2002)\nFaster, kinder.","apk":"b.apk"}]' b.apk)"
+  [[ "$line" == *"offer=1.0.1 (2002)"* ]] || fail "B wasn't offered: $line"
+  [[ "$line" == *"auto=false"* ]] || fail "Install updates automatically isn't off: $line"
+  ui wait 'Update available: 1.0.1' 30 >/dev/null || fail "no banner"
+  shot offered
+  in_shade 'Tap to install it' 30 || fail "no notification"
+  shot notification
+  adb shell cmd statusbar collapse
+  ui tap 'Install$' >/dev/null || fail "no Install on the banner"
+  ui wait 'Allow from this source' 120 >/dev/null || fail "Settings' Install unknown apps didn't open"
+  shot unknown-apps
+  ui tap 'Allow from this source' >/dev/null
+  sleep 1
+  adb shell appops get "$pkg" REQUEST_INSTALL_PACKAGES | grep -q allow || fail "Install unknown apps isn't allowed"
+  shot unknown-apps-allowed
+  adb shell input keyevent KEYCODE_BACK
+  ui wait '(Update|UPDATE)$' 60 >/dev/null || fail "Android didn't ask to update"
+  shot confirm
+  [ "$(sessions)" -gt "$made" ] || fail "no install session counted (so the refusals' count proves nothing)"
+  ui tap '(Cancel|CANCEL)$' >/dev/null || fail "no Cancel on Android's question"
+  ui wait 'Update available: 1.0.1' 30 >/dev/null || fail "no banner after Cancel"
+  shot cancelled
+  [ "$(version)" = 2001 ] || fail "Cancel installed it"
+  echo "✓ Cancel on Android's question: the offer stays"
+  # Again, from the notification this time.
+  tap_update_notification || fail "the notification has gone"
+  ui wait '(Update|UPDATE)$' 60 >/dev/null || fail "Android didn't ask again"
+  shot confirm-again
+  ui tap '(Update|UPDATE)$' >/dev/null
+  local t0=$SECONDS
+  until [ "$(version)" = 2002 ]; do
+    (( SECONDS - t0 < 120 )) || fail "B didn't install"
+    sleep 2
+  done
+  shot updated
+  [ "$(first_install)" = "$first" ] || fail "first install time changed: an uninstall?"
+  # Android ended the app as it replaced it; the new version says so
+  # (Updater.updated), and its notification opens it.
+  in_shade 'sigcord updated to 1\.0\.1' 60 || fail "no notification saying it updated"
+  ui wait 'Tap to open it' 5 >/dev/null || fail "the notification doesn't say what a tap does"
+  [ "$(said_updated)" = 1 ] || fail "not one notification saying it updated: $(said_updated)"
+  shot updated-notification
+  ui tap 'sigcord updated to 1\.0\.1' >/dev/null || fail "couldn't tap it"
+  ui wait 'Night Owls|#general|general' 60 >/dev/null || fail "B didn't open on the demo from the notification"
+  sleep 3
+  shot reopened
+  [ "$(said_updated)" = 0 ] || fail "the notification stayed after its tap"
+  echo "✓ \"sigcord updated to 1.0.1\" after the update; its tap opened it"
+  [ "$(adb shell run-as "$pkg" cat files/sg-update-itest | tr -d '\r')" = "$token" ] || fail "the app's files didn't survive"
+  adb shell run-as "$pkg" cat shared_prefs/updates.xml | grep -q 'notified_code" value="2002"' || fail "the app's update settings didn't survive"
+  echo "✓ updated to 1.0.1 (2002): data kept, installed $first, updated $(last_update)"
+
+  quietly
+
+  echo "… not said: an adb install over it"
+  local before; before="$(last_update)"
+  adb install -r "$work/c.apk" | tail -1
+  [ "$(last_update)" != "$before" ] || fail "adb didn't reinstall it"
+  sleep 10
+  [ "$(said_updated)" = 0 ] || fail "an adb install said it updated"
+  adb shell cmd statusbar expand-notifications
+  sleep 2
+  shot adb-install
+  adb shell cmd statusbar collapse
+  echo "✓ no \"sigcord updated\" after an adb install"
+  asks_anyway
+  adb shell am force-stop "$pkg"
+  adb uninstall "$pkg" >/dev/null 2>&1 || true
+  move
+  silent_reset
+  echo "✓ updates on Android"
+}
+
+# A line of ours in the log since it was last cleared (read whole first:
+# grep -q's early exit would fail the pipe, pipefail).
+logged() { local d; d="$(adb logcat -d | tr -d '\r')"; grep -q "$1" <<<"$d"; }
+
+# Installing by itself (docs/design/updates.md, Installing by itself): B,
+# installed by its own install session above (so it's the installer of
+# record), offered C with the setting on and Stay connected on. Downloaded
+# and checked at once, it waits while the app is on screen; once the app has
+# left the screen it installs with no question from Android, and the new
+# version says so and stays connected again.
+quietly() {
+  echo "… installed by itself: C, once the app has left the screen"
+  [ "$(installer)" = "$pkg" ] || fail "B's installer of record isn't the app: $(installer)"
+  prefs_auto true
+  silent_reset
+  local made line t0 pid token first
+  made="$(sessions)" first="$(first_install)"
+  token="$(adb shell run-as "$pkg" cat files/sg-update-itest | tr -d '\r')"
+  stay=1
+  line="$(open_with '[{"body":"sigcord update 1.0.2 (2003)","apk":"c.apk"}]' c.apk)"
+  stay=
+  [[ "$line" == *"offer=1.0.2 (2003)"* && "$line" == *"auto=true"* ]] || fail "C wasn't offered to install by itself: $line"
+  ui wait 'installs by itself when you.re not using the app' 120 >/dev/null || fail "C wasn't downloaded and checked, waiting for the app to leave the screen"
+  shot quiet-ready
+  # On screen well past the moment it waits after leaving: nothing.
+  sleep 15
+  [ "$(version)" = 2002 ] && [ "$(sessions)" = "$made" ] || fail "C was installed while the app was on screen"
+  stay_connected || fail "not staying connected before the update"
+  pid="$(adb shell pidof "$pkg" | tr -d '\r')"
+  adb logcat -c
+  adb shell input keyevent KEYCODE_HOME
+  t0=$SECONDS
+  until [ "$(version)" = 2003 ]; do
+    [[ "$(focus)" != *packageinstaller* ]] || fail "Android asked: $(focus)"
+    ! logged 'Android asks before installing this update' || fail "Android wanted the person for C"
+    (( SECONDS - t0 < 120 )) || fail "C didn't install by itself"
+    sleep 1
+  done
+  echo "✓ C installed by itself $((SECONDS - t0))s after the app left the screen, Android asking nothing"
+  [ "$(sessions)" = $((made + 1)) ] || fail "not one install session for C: $(sessions), was $made"
+  [ "$(installer)" = "$pkg" ] || fail "C's installer of record isn't the app: $(installer)"
+  in_shade 'sigcord updated to 1\.0\.2' 60 || fail "no notification saying it updated"
+  shot quiet-updated
+  adb shell cmd statusbar collapse
+  t0=$SECONDS
+  until stay_connected; do
+    (( SECONDS - t0 < 60 )) || fail "Stay connected didn't come back after the update"
+    sleep 2
+  done
+  [ "$(adb shell pidof "$pkg" | tr -d '\r')" != "$pid" ] || fail "still the old process"
+  in_shade 'Connected for messages and calls' 10 || fail "no Stay connected notification after the update"
+  shot quiet-stay-connected
+  [ "$(adb shell run-as "$pkg" cat files/sg-update-itest | tr -d '\r')" = "$token" ] || fail "the app's files didn't survive"
+  [ "$(first_install)" = "$first" ] || fail "first install time changed: an uninstall?"
+  echo "✓ after it: \"sigcord updated to 1.0.2\", Stay connected back in a new process, data kept"
+  # Its tap opens it, as after an install the person confirmed.
+  ui tap 'sigcord updated to 1\.0\.2' >/dev/null || fail "couldn't tap it"
+  ui wait 'Night Owls|#general|general' 60 >/dev/null || fail "C didn't open from the notification"
+  sleep 3
+  [ "$(said_updated)" = 0 ] || fail "the notification stayed after its tap"
+}
+
+# ... and where Android still asks: C installed by adb, with its updates
+# owned by another installer (adb install --update-ownership, as a store
+# that takes ownership would). A plain adb install isn't enough: Android
+# lets any app update itself (AOSP's isSelfUpdate). Away from the screen,
+# the install session is dropped rather than put Android's question in
+# front of whoever is using the phone; the offer waits for Install, as
+# before: the notification, Android's question, the update.
+asks_anyway() {
+  echo "… asks anyway: B by adb, its updates owned by another installer"
+  adb uninstall "$pkg" >/dev/null 2>&1 || true
+  adb install --update-ownership "$work/b.apk" | tail -1
+  adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
+  adb shell appops set "$pkg" REQUEST_INSTALL_PACKAGES allow
+  local owner line t0 made
+  owner="$(pkginfo | sed -n 's/.*updateOwnerPackageName=\([^ ]*\).*/\1/p' | head -1)"
+  [ -n "$owner" ] && [ "$owner" != null ] && [ "$owner" != "$pkg" ] || fail "B's updates aren't owned by another installer: ${owner:-none}"
+  silent_reset
+  made="$(sessions)"
+  line="$(open_with '[{"body":"sigcord update 1.0.2 (2003)","apk":"c.apk"}]' c.apk)"
+  [[ "$line" == *"offer=1.0.2 (2003)"* && "$line" == *"auto=true"* ]] || fail "C wasn't offered to install by itself: $line"
+  ui wait 'installs by itself when you.re not using the app' 120 >/dev/null || fail "C wasn't downloaded and checked"
+  adb logcat -c
+  adb shell input keyevent KEYCODE_HOME
+  t0=$SECONDS
+  until logged 'Android asks before installing this update'; do
+    [[ "$(focus)" != *packageinstaller* ]] || fail "Android's question came in front: $(focus)"
+    (( SECONDS - t0 < 120 )) || fail "no install session, or Android didn't ask"
+    sleep 1
+  done
+  sleep 3
+  [[ "$(focus)" != *packageinstaller* ]] || fail "Android's question came in front: $(focus)"
+  [ "$(version)" = 2002 ] || fail "C installed although Android asked"
+  [ "$(sessions)" = $((made + 1)) ] || fail "not one install session: $(sessions), was $made"
+  echo "✓ Android wanted the person: the session dropped, nothing in front of the home screen"
+  in_shade 'Update available: 1\.0\.2' 30 || fail "no notification offering it"
+  shot asks-notification
+  adb shell cmd statusbar collapse
+  # As before: the banner's Install (the notification's tap is above), and
+  # Android asks.
+  adb shell am start -W -n "$activity" >/dev/null
+  ui wait 'Update available: 1\.0\.2' 30 >/dev/null || fail "no banner offering it"
+  ui tap 'Install$' >/dev/null || fail "no Install on the banner"
+  ui wait '(Update anyway|UPDATE ANYWAY|Update|UPDATE)$' 60 >/dev/null || fail "Android didn't ask"
+  shot asks-confirm
+  ui tap '(Update anyway|UPDATE ANYWAY|Update|UPDATE)$' >/dev/null
+  t0=$SECONDS
+  until [ "$(version)" = 2003 ]; do
+    (( SECONDS - t0 < 120 )) || fail "C didn't install"
+    sleep 2
+  done
+  in_shade 'sigcord updated to 1\.0\.2' 60 || fail "no notification saying it updated"
+  shot asks-updated
+  adb shell cmd statusbar collapse
+  owner="$(pkginfo | sed -n 's/.*updateOwnerPackageName=\([^ ]*\).*/\1/p' | head -1)"
+  echo "✓ then as before: the notification and the banner's Install, Android's question, updated (installer of record now $(installer), update owner ${owner:-none})"
+}
+
+# Swipe up until a label matching $1 shows (a long screen).
+scroll_to() {
+  local i
+  for i in 1 2 3 4 5 6; do
+    ui dump | grep -E -q $'\t'".*($1)" && return 0
+    adb shell input swipe 540 1700 540 900 400
+    sleep 1
+  done
+  ui dump | grep -E -q $'\t'".*($1)"
+}
+
+# The move: OLD (the old package, debug key, knowing the new key) offered
+# app.sigcord. Strangers' keys and its own debug key on app.sigcord, and a
+# stranger's key on its own package, are refused before Android is asked;
+# the new key is the move, through to OLD stopping for good.
+installed_new() { adb shell pm list packages "$new_pkg" | tr -d '\r' | grep -qx "package:$new_pkg"; }
+moved_flag() { adb shell run-as "$old_pkg" cat shared_prefs/updates.xml 2>/dev/null | grep -q '"moved" value="true"'; }
+# Install sessions for the new app (whoever made them; B's update above
+# made one, so compare with a count taken first).
+new_sessions() { adb shell dumpsys package installs | tr -d ' \r\n' | { grep -o "appPackageName=$new_pkg" || true; } | wc -l | tr -d ' '; }
+
+move() {
+  echo "… the move: $old_pkg (debug key, knowing the new key) offered $new_pkg"
+  pkg="$old_pkg"
+  adb uninstall "$old_pkg" >/dev/null 2>&1 || true
+  adb uninstall "$new_pkg" >/dev/null 2>&1 || true
+  adb install "$work/old.apk" | tail -1
+  adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
+  adb shell appops set "$pkg" REQUEST_INSTALL_PACKAGES allow
+  activity="$(adb shell cmd package resolve-activity --brief "$pkg" | tail -1 | tr -d '\r')"
+  [ "$(version)" = 2001 ] || fail "OLD isn't installed as 2001"
+  local before line ours new_before f info
+  before="$(sessions)" new_before="$(new_sessions)"
+
+  echo "… refused: $new_pkg signed with a stranger's key"
+  line="$(open_with '[{"body":"sigcord update 1.0.1 (2002)","apk":"b-wrong-key.apk"}]' b-wrong-key.apk)"
+  [[ "$line" == *"offer=1.0.1 (2002)"* ]] || fail "the new app (wrong key) wasn't offered: $line"
+  refused "says it.s the new sigcord \($new_pkg\), but isn.t signed with sigcord.s key" move-refused-wrong-key
+  echo "… refused: $new_pkg signed with OLD's own debug key"
+  line="$(open_with '[{"body":"sigcord update 1.0.1 (2002)","apk":"b.apk"}]' b.apk)"
+  [[ "$line" == *"offer=1.0.1 (2002)"* ]] || fail "the new app (debug key) wasn't offered: $line"
+  refused "says it.s the new sigcord \($new_pkg\), but isn.t signed with sigcord.s key" move-refused-debug-key
+  echo "… refused: $old_pkg signed with a stranger's key"
+  line="$(open_with '[{"body":"sigcord update 1.0.2 (2003)","apk":"old-wrong-key.apk"}]' old-wrong-key.apk)"
+  [[ "$line" == *"offer=1.0.2 (2003)"* ]] || fail "the old package (wrong key) wasn't offered: $line"
+  refused 'signed with a different key' move-refused-old-wrong-key
+  ! installed_new || fail "$new_pkg got installed"
+  [ "$(sessions)" = "$before" ] && [ "$(new_sessions)" = "$new_before" ] || fail "an install session was made"
+  echo "✓ no install session for a stranger's key, OLD's debug key on $new_pkg, or a stranger's $old_pkg"
+
+  echo "… the move: $new_pkg signed with the new key"
+  line="$(open_with '[{"body":"sigcord update 1.0.1 (2002)","apk":"b-new-key.apk"}]' b-new-key.apk)"
+  [[ "$line" == *"offer=1.0.1 (2002)"* ]] || fail "the new app wasn't offered: $line"
+  # Checked at once (installing by itself): the move is shown, nothing installed.
+  ui wait 'is a new app' 120 >/dev/null || fail "no word of the move"
+  shot move-banner
+  [ "$(sessions)" = "$before" ] || fail "an install session was made before the move screen"
+  ! installed_new || fail "$new_pkg got installed before the person asked"
+  [ "$(version)" = 2001 ] || fail "OLD's version changed to $(version)"
+  ui tap 'Show me$' >/dev/null || fail "no Show me on the banner"
+  ui wait 'sigcord has moved' 30 >/dev/null || fail "the move screen didn't open"
+  sleep 1
+  shot move-screen
+  ui tap 'Create backup$' >/dev/null || fail "no Create backup"
+  ui wait 'Create$' 30 >/dev/null || fail "Settings' Create backup didn't ask"
+  ui tap 'Create$' >/dev/null
+  ui wait 'Your recovery key' 120 >/dev/null || fail "no recovery key: the backup wasn't made"
+  shot move-backup
+  ui tap 'saved the key' >/dev/null || fail "no way out of the recovery key"
+  ui wait 'Backed up' 30 >/dev/null || fail "the backup step isn't done"
+  echo "✓ backed up"
+
+  ui tap 'Install$' >/dev/null || fail "no Install on the move screen"
+  # Our own Install would match too: Android's question first.
+  local t0=$SECONDS
+  until f="$(focus)" && [ -n "$f" ] && [[ "$f" != "$pkg/"* ]]; do
+    (( SECONDS - t0 < 60 )) || fail "Android's question didn't come"
+    sleep 1
+  done
+  ui wait '(Install|INSTALL)$' 60 >/dev/null || fail "Android didn't ask to install"
+  shot move-confirm
+  [ "$(sessions)" = $((before + 1)) ] && [ "$(new_sessions)" = $((new_before + 1)) ] ||
+    fail "not one install session, for $new_pkg: $(sessions) from OLD (was $before), $(new_sessions) for $new_pkg (was $new_before)"
+  ui tap '(Install|INSTALL)$' >/dev/null
+  t0=$SECONDS
+  until installed_new; do
+    (( SECONDS - t0 < 120 )) || fail "$new_pkg didn't install"
+    sleep 2
+  done
+  [ "$(adb shell dumpsys package "$new_pkg" | tr -d '\r' | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1)" = 2002 ] || fail "$new_pkg isn't 2002"
+  local path
+  path="$(adb shell pm path "$new_pkg" | tr -d '\r' | sed -n 's/^package://p' | head -1)"
+  adb pull "$path" "$work/installed.apk" >/dev/null
+  [ "$(signer "$work/installed.apk")" = "$new_fp" ] || fail "$new_pkg isn't signed with the new key"
+  # Read whole first: grep -q's early exit would fail the pipe (pipefail).
+  info="$(adb shell dumpsys package "$new_pkg" | tr -d '\r')"
+  grep -q "installerPackageName=$old_pkg" <<<"$info" || fail "$new_pkg wasn't installed by OLD ($(grep -o 'installerPackageName=[^ ]*' <<<"$info" | head -1))"
+  [ "$(version)" = 2001 ] || fail "OLD changed: $(version)"
+  # As for every install here: no notification prompt over the screens.
+  adb shell pm grant "$new_pkg" android.permission.POST_NOTIFICATIONS
+  ui wait 'Installed' 60 >/dev/null || fail "the move screen doesn't say it's installed"
+  shot move-installed
+  echo "✓ $new_pkg 1.0.1 installed beside OLD, by OLD's one install session, signed with the new key"
+
+  scroll_to 'Open the new sigcord' || fail "no Open the new sigcord"
+  ui tap 'Open the new sigcord$' >/dev/null
+  ui wait 'Moving in' 60 >/dev/null || fail "the new app didn't open moving in"
+  [[ "$(focus)" == "$new_pkg/"* ]] || fail "the new app isn't in front: $(focus)"
+  shot move-in
+  adb shell run-as "$new_pkg" ls files/move-in/backup.sgbackup >/dev/null 2>&1 || fail "the new app didn't take the backup in"
+  ui tap 'Restore into the demo$' >/dev/null || fail "no Restore into the demo"
+  ui wait 'Your backup from the old sigcord' 60 >/dev/null || fail "the restore screen doesn't have the old app's backup"
+  shot move-restore
+  ui tap 'Restore and continue$' >/dev/null || fail "no Restore and continue"
+  ui wait 'Night Owls|#general|general' 90 >/dev/null || fail "the new app didn't open on the restored demo"
+  sleep 2
+  shot move-restored
+  ! adb shell run-as "$new_pkg" ls files/move-in >/dev/null 2>&1 || fail "the new app kept the backup and its key"
+  echo "✓ the new app restored OLD's backup and opened on it"
+
+  t0=$SECONDS
+  until moved_flag; do
+    (( SECONDS - t0 < 30 )) || fail "OLD didn't hear it had moved"
+    sleep 1
+  done
+  adb shell am start -W -n "$activity" >/dev/null
+  ui wait 'sigcord moved' 30 >/dev/null || fail "OLD doesn't say it moved"
+  shot moved
+  adb shell am force-stop "$pkg"
+  adb logcat -c
+  adb shell am start -W -n "$activity" >/dev/null
+  ui wait 'sigcord moved' 60 >/dev/null || fail "OLD doesn't say it moved after a restart"
+  sleep 5
+  info="$(adb logcat -d -s flutter:I | tr -d '\r')"
+  grep -q 'sigcord moved: this copy stays stopped' <<<"$info" || fail "OLD's start didn't stop at the move"
+  info="$(ui dump)"
+  ! grep -E -q 'Night Owls|#general' <<<"$info" || fail "OLD opened its account again"
+  info="$(adb shell dumpsys activity services "$pkg")"
+  ! grep -q StayConnectedService <<<"$info" || fail "OLD stays connected"
+  shot moved-restarted
+  echo "✓ OLD stopped for good: \"sigcord moved\", after a restart too, no account opened"
+  ui tap 'Open App info$' >/dev/null || fail "no Open App info"
+  ui wait '(Uninstall|UNINSTALL)$' 30 >/dev/null || fail "App info (with Uninstall) didn't open"
+  [[ "$(focus)" == com.android.settings/* ]] || fail "App info isn't in front: $(focus)"
+  shot moved-app-info
+  adb shell input keyevent KEYCODE_BACK
+  ui tap 'Open the new sigcord$' >/dev/null || fail "no Open the new sigcord"
+  sleep 3
+  [[ "$(focus)" == "$new_pkg/"* ]] || fail "the new app didn't open: $(focus)"
+  echo "✓ OLD's App info and Open the new sigcord"
+  # The person's part: uninstall OLD. What Android does there isn't ours.
+  adb uninstall "$old_pkg" | tail -1
+  adb shell am force-stop "$new_pkg"
+  adb shell am start -W -n "$new_pkg/org.signalguilds.signal_guilds.MainActivity" >/dev/null
+  ui wait 'Night Owls|#general|general|Try the demo server' 90 >/dev/null || fail "the new app didn't open without OLD"
+  shot move-done
+  ours="$(( $(new_sessions) - new_before ))"
+  [ "$ours" = 1 ] || fail "$ours install sessions for $new_pkg, not 1"
+  adb shell am force-stop "$new_pkg"
+  pkg="$new_pkg"
+  echo "✓ the move: OLD uninstalled, $new_pkg runs on its own"
+}
+
+android

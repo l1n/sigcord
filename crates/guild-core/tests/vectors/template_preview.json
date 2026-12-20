@@ -1,0 +1,38 @@
+{
+ "about": "A pasted server template, read before anything is created: its name and what it makes, or why it can't be used.",
+ "core": "guild_core::admin_view::template_preview",
+ "pure": "template_preview",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "text": "{\"template\": 1, \"name\": \"Owls\", \"everyone_permissions\": 3}"
+   },
+   "out": {
+    "name": "Owls",
+    "summary": "1 channel · 0 roles · 0 categories",
+    "error": null
+   }
+  },
+  {
+   "in": {
+    "text": "{\"template\": 1, \"name\": \"Night Owls\", \"everyone_permissions\": 3, \"roles\": [{\"id\": \"r1\", \"name\": \"Mod\", \"color\": 0, \"position\": 2, \"permissions\": 0}, {\"id\": \"r2\", \"name\": \"VIP\", \"color\": 0, \"position\": 1, \"permissions\": 0}], \"categories\": [{\"id\": \"c1\", \"name\": \"Text\", \"position\": 0}], \"channels\": [{\"name\": \"general\"}, {\"name\": \"random\"}], \"automod\": {\"words\": [\"spam\"]}, \"rules\": [\"Be kind\"]}"
+   },
+   "out": {
+    "name": "Night Owls",
+    "summary": "2 channels · 2 roles · 1 category · AutoMod · 1 rule",
+    "error": null
+   }
+  },
+  {
+   "in": {
+    "text": "{\"template\": 2, \"name\": \"Later\", \"everyone_permissions\": 3}"
+   },
+   "out": {
+    "name": null,
+    "summary": null,
+    "error": "template format 2 (this app reads 1)"
+   }
+  }
+ ]
+}

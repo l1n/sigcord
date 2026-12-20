@@ -1,0 +1,661 @@
+// 1:1 chats under Signal: starting one, message requests, blocking,
+// disappearing-message timers, safety numbers and the chat's menus.
+
+import 'dart:typed_data';
+
+// ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
+import 'package:flutter/material.dart';
+
+import 'emoji.dart';
+import 'in_common.dart';
+import 'mod_reason.dart' show confirmAsk;
+import 'notify.dart';
+import 'pure.dart';
+import 'reports.dart';
+import 'store.dart';
+import 'theme.dart';
+
+/// An initial in a coloured circle, for people.
+/// Someone's profile photo, or their initial on a colour; with a presence
+/// dot when they share it.
+class PersonAvatar extends StatelessWidget {
+  const PersonAvatar({
+    super.key,
+    required this.store,
+    required this.name,
+    required this.seed,
+    this.radius = 16,
+    this.color,
+    this.presence,
+    this.ring,
+  });
+  final GuildStore store;
+  final String name;
+
+  /// Their ACI (for the photo and the colour).
+  final String seed;
+  final double radius;
+  final Color? color;
+
+  /// "online", "idle", "dnd", "offline", or ""/null for no dot.
+  final String? presence;
+
+  /// The background around the dot (the message pane's when null).
+  final Color? ring;
+
+  @override
+  Widget build(BuildContext context) {
+    final initial = CircleAvatar(
+      radius: radius,
+      backgroundColor: color ?? avatarColor(seed.isEmpty ? name : seed),
+      child: EmojiText(name.isEmpty ? '?' : name.characters.first.toUpperCase(),
+          store: store, style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: radius * 0.95)),
+    );
+    final face = seed.length < 32
+        ? initial
+        : FutureBuilder<Uint8List?>(
+            future: store.avatarOf(seed),
+            builder: (context, snap) => snap.data == null
+                ? initial
+                : CircleAvatar(radius: radius, backgroundColor: Palette.rail, backgroundImage: MemoryImage(snap.data!)),
+          );
+    final dot = switch (presence) {
+      'online' => Palette.green,
+      'idle' => const Color(0xFFF0B232),
+      'dnd' => Palette.dangerFill,
+      'offline' => const Color(0xFF80848E),
+      _ => null,
+    };
+    if (dot == null) return face;
+    final d = (radius * 0.62).clamp(9.0, 16.0);
+    return Stack(clipBehavior: Clip.none, children: [
+      face,
+      Positioned(
+        right: -1,
+        bottom: -1,
+        child: Container(
+          width: d,
+          height: d,
+          decoration: BoxDecoration(color: dot, shape: BoxShape.circle, border: Border.all(color: ring ?? Palette.chat, width: d * 0.2)),
+        ),
+      ),
+    ]);
+  }
+}
+
+/// Note to Self's avatar: a note on Signal's blue, as Signal draws it. The
+/// chat's `note_to_self` (New Message's `me`), from core, says where.
+class NoteToSelfAvatar extends StatelessWidget {
+  const NoteToSelfAvatar({super.key, this.radius = 16});
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) => CircleAvatar(
+        radius: radius,
+        backgroundColor: const Color(0xFF3A76F0),
+        child: Icon(Icons.note_alt_outlined, size: radius, color: Colors.white),
+      );
+}
+
+/// Pick someone and open the 1:1 chat with them. Whom it lists (Note to
+/// Self, then contacts A to Z, each named) and whom a search finds are
+/// asked of core (new_message_people, Pure.newMessageMatching).
+Future<void> showNewMessage(BuildContext context, GuildStore store, {String? findUsername}) async {
+  final people = ((await store.guild.call('new_message_people')) as List).cast<Json>();
+  if (!context.mounted) return;
+  final q = TextEditingController();
+  // A username (name.42) or a signal.me link: guild-core tells them apart.
+  final username = TextEditingController(text: findUsername);
+  String? lookup; // what the last username lookup found (or didn't)
+  var looking = false;
+  Future<void> find(BuildContext ctx, void Function(void Function()) set) async {
+    final u = username.text.trim();
+    if (u.isEmpty || looking) return;
+    set(() {
+      looking = true;
+      lookup = null;
+    });
+    try {
+      final aci = await store.guild.call('find_by_username', {'username': u}) as String?;
+      if (!ctx.mounted) return;
+      if (aci != null) {
+        Navigator.pop(ctx, aci);
+        return;
+      }
+      set(() => lookup =
+          u.contains('signal.me/') ? 'Nobody has that username link.' : 'Nobody has the username ${u.startsWith('@') ? u : '@$u'}.');
+    } catch (e) {
+      // "a Signal username looks like name.42", or a network error.
+      final m = '$e';
+      set(() => lookup = m.isEmpty ? m : '${m[0].toUpperCase()}${m.substring(1)}.');
+    } finally {
+      if (ctx.mounted) set(() => looking = false);
+    }
+  }
+
+  final picked = await showModalBottomSheet<String>(
+    context: context,
+    isScrollControlled: true,
+    builder: (ctx) => StatefulBuilder(builder: (ctx, set) {
+      final shown = Pure.newMessageMatching(people, q.text);
+      return Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+        child: SafeArea(
+          child: SizedBox(
+            height: MediaQuery.sizeOf(ctx).height * 0.7,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                child: Text('New message', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: TextField(
+                  controller: q,
+                  decoration: const InputDecoration(hintText: 'Search contacts', prefixIcon: Icon(Icons.search), isDense: true),
+                  onChanged: (_) => set(() {}),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: TextField(
+                  controller: username,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  keyboardType: TextInputType.emailAddress,
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    hintText: 'name.42 or a signal.me link',
+                    prefixIcon: const Icon(Icons.alternate_email_rounded),
+                    isDense: true,
+                    suffixIcon: looking
+                        ? const Padding(
+                            padding: EdgeInsets.all(12),
+                            child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                          )
+                        : IconButton(tooltip: 'Find', icon: const Icon(Icons.arrow_forward_rounded), onPressed: () => find(ctx, set)),
+                  ),
+                  onChanged: (_) {
+                    if (lookup != null) set(() => lookup = null);
+                  },
+                  onSubmitted: (_) => find(ctx, set),
+                ),
+              ),
+              if (lookup != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 6, 16, 0),
+                  child: Text(lookup!, style: TextStyle(fontSize: 12.5, color: Palette.muted)),
+                ),
+              const SizedBox(height: 8),
+              Expanded(
+                child: shown.isEmpty
+                    ? Center(child: Text('No contacts match.', style: TextStyle(color: Palette.muted)))
+                    : ListView(children: [
+                        for (final c in shown)
+                          ListTile(
+                            key: ValueKey('new-message-${c['aci']}'),
+                            leading: c['me'] == true
+                                ? const NoteToSelfAvatar(radius: 18)
+                                : PersonAvatar(store: store, name: c['name'] as String, seed: c['aci'] as String, radius: 18),
+                            title: EmojiText(c['name'] as String, store: store),
+                            subtitle: c['number'] != null ? Text(c['number'] as String) : null,
+                            onTap: () => Navigator.pop(ctx, c['aci'] as String),
+                          ),
+                      ]),
+              ),
+            ]),
+          ),
+        ),
+      );
+    }),
+  );
+  if (picked != null) await store.openDm(picked);
+}
+
+/// Above the composer of a chat that's a message request.
+class RequestBar extends StatelessWidget {
+  const RequestBar({super.key, required this.store, required this.ch});
+  final GuildStore store;
+  final Json ch;
+
+  @override
+  Widget build(BuildContext context) {
+    final name = ch['name'] as String? ?? '';
+    // Block, Delete and Block & delete ask first, the question from core
+    // (request_confirm, the computer asks the same), red where it says;
+    // Accept goes straight ahead.
+    Widget btn(String label, String answer) {
+      final ask = Pure.requestConfirm(answer, name);
+      Future<void> go() async {
+        if (ask != null && !await confirmAsk(context, store, ask)) return;
+        await store.answerRequest(answer);
+      }
+
+      return Expanded(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 3),
+          child: ask == null
+              ? FilledButton(
+                  key: ValueKey('request-$answer'),
+                  style: FilledButton.styleFrom(visualDensity: VisualDensity.compact, padding: EdgeInsets.zero),
+                  onPressed: go,
+                  child: Text(label))
+              : OutlinedButton(
+                  key: ValueKey('request-$answer'),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    foregroundColor: ask['danger'] == true ? Palette.danger : Palette.text,
+                    side: BorderSide(color: Palette.divider),
+                  ),
+                  onPressed: go,
+                  child: Text(label, maxLines: 1, overflow: TextOverflow.fade, softWrap: false),
+                ),
+        ),
+      );
+    }
+
+    return SafeArea(
+      top: false,
+      child: Container(
+        color: Palette.sidebar,
+        padding: const EdgeInsets.fromLTRB(13, 12, 13, 10),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+          EmojiText('$name wants to message you',
+              store: store, textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w700, color: Palette.header)),
+          const SizedBox(height: 4),
+          EmojiText(
+            'They won’t know you’ve seen their messages until you accept. Accept to reply.',
+            store: store,
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 12.5, color: Palette.muted),
+          ),
+          const SizedBox(height: 10),
+          Row(children: [
+            btn('Block', 'block'),
+            btn('Delete', 'delete'),
+            btn('Block & delete', 'block_and_delete'),
+          ]),
+          const SizedBox(height: 6),
+          Row(children: [
+            // Where core's can_report_spam says (a request is always one).
+            if (ch['can_report_spam'] == true)
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: OutlinedButton(
+                    key: const ValueKey('request-spam'),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      foregroundColor: Palette.danger,
+                      side: BorderSide(color: Palette.divider),
+                    ),
+                    onPressed: () => showReportSpam(context, store, ch['group'] as String),
+                    child: const Text('Report spam', maxLines: 1, overflow: TextOverflow.fade, softWrap: false),
+                  ),
+                ),
+              ),
+            btn('Accept', 'accept'),
+          ]),
+        ]),
+      ),
+    );
+  }
+}
+
+/// In place of the composer in a chat with someone we blocked.
+class BlockedBar extends StatelessWidget {
+  const BlockedBar({super.key, required this.store, required this.ch});
+  final GuildStore store;
+  final Json ch;
+  @override
+  Widget build(BuildContext context) => SafeArea(
+        top: false,
+        child: Container(
+          color: Palette.sidebar,
+          padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
+          child: Row(children: [
+            Icon(Icons.block_rounded, color: Palette.muted, size: 20),
+            const SizedBox(width: 10),
+            Expanded(child: EmojiText('You blocked ${ch['name']}', store: store, style: TextStyle(color: Palette.text))),
+            TextButton(
+              onPressed: ch['peer'] == null ? null : () => store.setBlocked(ch['peer'] as String, false),
+              child: const Text('Unblock'),
+            ),
+          ]),
+        ),
+      );
+}
+
+/// A 1:1 chat whose safety number changed: they may have a new phone, or
+/// someone may be in the middle.
+class SafetyBanner extends StatelessWidget {
+  const SafetyBanner({super.key, required this.store, required this.ch});
+  final GuildStore store;
+  final Json ch;
+  @override
+  Widget build(BuildContext context) {
+    final peer = ch['peer'] as String?;
+    return Container(
+      color: Palette.warning.withAlpha(0x33),
+      padding: const EdgeInsets.fromLTRB(14, 8, 6, 8),
+      child: Row(children: [
+        Icon(Icons.shield_outlined, color: Palette.warning, size: 20),
+        const SizedBox(width: 10),
+        Expanded(
+          child: EmojiText('Your safety number with ${ch['name']} has changed.',
+              store: store, style: TextStyle(fontSize: 13.5, color: Palette.header)),
+        ),
+        if (peer != null) ...[
+          TextButton(onPressed: () => showSafetyNumber(context, store, peer, ch['name'] as String? ?? ''), child: const Text('View')),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: Palette.muted),
+            onPressed: () => store.run(() async {
+              await store.guild.call('ack_safety', {'member': peer});
+              await store.reload();
+            }),
+            child: const Text('Dismiss'),
+          ),
+        ],
+      ]),
+    );
+  }
+}
+
+/// The safety number with [aci]: 60 digits as 12 groups of 5, to compare
+/// with what their phone shows.
+Future<void> showSafetyNumber(BuildContext context, GuildStore store, String aci, String name) async {
+  String? digits;
+  String? error;
+  try {
+    digits = await store.guild.call('safety_number', {'member': aci}) as String;
+  } catch (e) {
+    error = '$e';
+  }
+  if (!context.mounted) return;
+  final groups = digits == null ? <String>[] : [for (var i = 0; i + 5 <= digits.length; i += 5) digits.substring(i, i + 5)];
+  await Navigator.of(context).push(MaterialPageRoute(
+    builder: (ctx) => Scaffold(
+      appBar: AppBar(title: const Text('Safety number')),
+      body: ListView(padding: const EdgeInsets.all(24), children: [
+        Center(child: PersonAvatar(store: store, name: name, seed: aci, radius: 36)),
+        const SizedBox(height: 12),
+        EmojiText(name,
+            store: store,
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Palette.header)),
+        const SizedBox(height: 24),
+        if (groups.isNotEmpty)
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 12),
+            decoration: BoxDecoration(color: Palette.sidebar, borderRadius: BorderRadius.circular(10)),
+            child: Column(children: [
+              for (var row = 0; row < 3; row++)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+                    for (var col = 0; col < 4; col++)
+                      if (row * 4 + col < groups.length)
+                        Text(groups[row * 4 + col],
+                            style: TextStyle(
+                                fontSize: 20,
+                                letterSpacing: 1.5,
+                                color: Palette.header,
+                                fontFamily: 'monospace',
+                                fontFamilyFallback: const ['Menlo', 'Courier'],
+                                fontFeatures: const [FontFeature.tabularFigures()])),
+                  ]),
+                ),
+            ]),
+          )
+        else
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(color: Palette.sidebar, borderRadius: BorderRadius.circular(10)),
+            child: Text(error ?? 'No safety number yet.', textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
+          ),
+        const SizedBox(height: 20),
+        EmojiText(
+          'To check that your chat with $name is end-to-end encrypted, compare these numbers with the ones on their phone. '
+          'If they match, no one is in between.',
+          store: store,
+          textAlign: TextAlign.center,
+          style: TextStyle(color: Palette.muted),
+        ),
+      ]),
+    ),
+  ));
+}
+
+const dmTimers = <(String, int?)>[
+  ('Off', null),
+  ('30 seconds', 30),
+  ('5 minutes', 300),
+  ('1 hour', 3600),
+  ('8 hours', 8 * 3600),
+  ('1 day', 86400),
+  ('1 week', 7 * 86400),
+  ('4 weeks', 28 * 86400),
+];
+
+Future<void> showDisappearing(BuildContext context, GuildStore store) async {
+  final current = store.channel?['disappearing'] as int?;
+  await showModalBottomSheet<void>(
+    context: context,
+    builder: (ctx) => SafeArea(
+      child: SingleChildScrollView(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+            child: Text('Disappearing messages', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text('New messages in this chat disappear for both of you this long after they’re seen.',
+                style: TextStyle(color: Palette.muted)),
+          ),
+          RadioGroup<int?>(
+            groupValue: current,
+            onChanged: (secs) {
+              Navigator.pop(ctx);
+              store.setDmTimer(secs);
+            },
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+              for (final (label, secs) in dmTimers)
+                RadioListTile<int?>(
+                  dense: true,
+                  value: secs,
+                  title: Text(label),
+                ),
+            ]),
+          ),
+        ]),
+      ),
+    ),
+  );
+}
+
+/// The menu of a chat under Signal (header "⋮", or long-press in the list).
+Future<void> showChatMenu(BuildContext context, GuildStore store, Json ch) async {
+  final peer = ch['peer'] as String?;
+  final dm = ch['kind'] == 'dm';
+  final name = ch['name'] as String? ?? '';
+  final blocked = ch['blocked'] == true;
+  final open = store.group == ch['group'];
+  await showModalBottomSheet<void>(
+    context: context,
+    builder: (ctx) => SafeArea(
+      child: SingleChildScrollView(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: Row(children: [
+              if (ch['note_to_self'] == true)
+                const NoteToSelfAvatar(radius: 18)
+              else if (dm)
+                PersonAvatar(store: store, name: name, seed: peer ?? name, radius: 18)
+              else
+                const Icon(Icons.group_rounded),
+              const SizedBox(width: 12),
+              Expanded(
+                child: EmojiText(name,
+                    store: store, maxLines: 1, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
+              ),
+            ]),
+          ),
+          // Only with something to read (can_mark_read, from core).
+          if (ch['can_mark_read'] == true) markReadTile(context, ctx, store, ch),
+          // Signal's "groups in common", with our servers first.
+          if (dm && peer != null && peer != store.me) inCommonFor(store, peer, sheet: ctx, look: InCommonLook.list),
+          // From core (can_set_timer): a 1:1 chat, not someone blocked or a
+          // request. The sheet sets the open chat's.
+          if (ch['can_set_timer'] == true && open)
+            ListTile(
+              leading: const Icon(Icons.timer_outlined),
+              title: const Text('Disappearing messages'),
+              subtitle: Text(ch['disappearing'] == null
+                  ? 'Off'
+                  : dmTimers.firstWhere((t) => t.$2 == ch['disappearing'], orElse: () => (Pure.shortDuration(ch['disappearing'] as int), 0)).$1),
+              onTap: () {
+                Navigator.pop(ctx);
+                showDisappearing(context, store);
+              },
+            ),
+          // A timer we can't change here: what would let us, from core.
+          if (ch['timer_note'] is String) timerNoteTile(ch),
+          ListTile(
+            leading: Icon(ch['muted'] == true ? Icons.notifications_off_outlined : Icons.notifications_none_rounded),
+            title: Text(ch['muted'] == true ? 'Muted' : 'Mute and notifications'),
+            onTap: () {
+              Navigator.pop(ctx);
+              showNotifyOptions(context, store, target: ch['group'] as String, noun: dm ? 'conversation' : 'group');
+            },
+          ),
+          // From core: a safety number and Block only with someone else,
+          // never in Note to Self.
+          if (ch['has_safety_number'] == true && peer != null)
+            ListTile(
+              leading: const Icon(Icons.verified_user_outlined),
+              title: const Text('Safety number'),
+              onTap: () {
+                Navigator.pop(ctx);
+                showSafetyNumber(context, store, peer, name);
+              },
+            ),
+          if (ch['can_block'] == true && peer != null) blockTile(context, ctx, store, peer, name, blocked),
+          // Core's can_report_spam: a 1:1 chat or plain group, not Note to Self.
+          if (ch['can_report_spam'] == true) reportSpamTile(context, ctx, store, ch),
+          // Core's can_delete_chat: any 1:1 chat, Note to Self too.
+          if (ch['can_delete_chat'] == true)
+            ListTile(
+              key: const ValueKey('chat-delete'),
+              leading: Icon(Icons.delete_outline_rounded, color: Palette.danger),
+              title: Text('Delete chat', style: TextStyle(color: Palette.danger)),
+              subtitle: const Text('Removes it and its history from this device'),
+              onTap: () async {
+                Navigator.pop(ctx);
+                // The question from core (delete_chat_confirm), the computer's too.
+                if (await confirmAsk(context, store, Pure.deleteChatConfirm(name))) await store.deleteChat(ch['group'] as String);
+              },
+            ),
+        ]),
+      ),
+    ),
+  );
+}
+
+/// Block or Unblock [name] ([peer]), in a chat's menu or a member's
+/// sheet ([sheet] closes first). Block asks first, the question asked of
+/// core (block_confirm), and is red where that question is; Unblock asks
+/// on neither app.
+Widget blockTile(BuildContext context, BuildContext sheet, GuildStore store, String peer, String name, bool blocked) {
+  final ask = blocked ? null : Pure.blockConfirm(name);
+  final red = ask?['danger'] == true ? Palette.danger : null;
+  return ListTile(
+    key: const ValueKey('block'),
+    leading: Icon(Icons.block_rounded, color: red),
+    title: EmojiText(blocked ? 'Unblock $name' : 'Block $name', store: store, style: TextStyle(color: red)),
+    subtitle: blocked ? null : const Text('Nothing from them shows, in any chat'),
+    onTap: () async {
+      Navigator.pop(sheet);
+      if (ask != null && !await confirmAsk(context, store, ask)) return;
+      await store.setBlocked(peer, !blocked);
+    },
+  );
+}
+
+/// Mark as read, in a chat's or channel's menu: shown where the chat's
+/// `can_mark_read` says.
+Widget markReadTile(BuildContext context, BuildContext sheet, GuildStore store, Json ch) => ListTile(
+      key: const ValueKey('chat-mark-read'),
+      leading: const Icon(Icons.mark_chat_read_outlined),
+      title: const Text('Mark as read'),
+      onTap: () {
+        Navigator.pop(sheet);
+        store.run(() => store.markReadIn(ch['group'] as String));
+      },
+    );
+
+/// A disappearing timer we can't change here, with the chat's
+/// `timer_note` (how long, and what would let us).
+Widget timerNoteTile(Json ch) => ListTile(
+      key: const ValueKey('chat-timer-note'),
+      leading: const Icon(Icons.timer_outlined),
+      title: const Text('Disappearing messages'),
+      subtitle: Text(ch['timer_note'] as String),
+    );
+
+/// Everyone we've blocked, with Unblock.
+Future<void> showBlocked(BuildContext context, GuildStore store) async {
+  await Navigator.of(context).push(MaterialPageRoute(builder: (_) => _BlockedScreen(store: store)));
+}
+
+class _BlockedScreen extends StatefulWidget {
+  const _BlockedScreen({required this.store});
+  final GuildStore store;
+  @override
+  State<_BlockedScreen> createState() => _BlockedScreenState();
+}
+
+class _BlockedScreenState extends State<_BlockedScreen> {
+  late Future<List<Json>> list = widget.store.blockedList();
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Blocked')),
+        body: FutureBuilder<List<Json>>(
+          future: list,
+          builder: (context, snap) {
+            final l = snap.data;
+            if (l == null) return const Center(child: CircularProgressIndicator());
+            if (l.isEmpty) {
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text('No one is blocked. People you block can’t message or call you, and nothing from them shows.',
+                      textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
+                ),
+              );
+            }
+            return ListView(children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
+                child: Text('Nothing from these people shows, in any chat or server.', style: TextStyle(color: Palette.muted)),
+              ),
+              for (final b in l)
+                ListTile(
+                  leading: PersonAvatar(store: widget.store, name: b['name'] as String? ?? '', seed: b['aci'] as String, radius: 18),
+                  title: EmojiText(b['name'] as String? ?? '', store: widget.store),
+                  trailing: OutlinedButton(
+                    onPressed: () async {
+                      await widget.store.setBlocked(b['aci'] as String, false);
+                      setState(() => list = widget.store.blockedList());
+                    },
+                    child: const Text('Unblock'),
+                  ),
+                ),
+            ]);
+          },
+        ),
+      );
+}

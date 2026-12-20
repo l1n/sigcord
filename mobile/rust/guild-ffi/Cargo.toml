@@ -1,0 +1,42 @@
+[package]
+name = "guild-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "C ABI (JSON in, JSON out) over guild-core for the Flutter app"
+
+[lib]
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+default = []
+# Real Signal through presage. Off until guild-presage builds for the target.
+presage = ["dep:guild-presage", "dep:rustls-platform-verifier"]
+
+[dependencies]
+# `cutout`: Remove background's model, run in core (src/sticker_maker.rs).
+guild-core = { path = "../../../crates/guild-core", features = ["cutout"] }
+# The friend map's tiles, styled into draw lists (sg_map_tile).
+guild-map = { path = "../../../crates/guild-map" }
+# Reactions drawn into our own video, as the desktop draws them (the
+# iPhone's capturer calls sg_video_reactions_*).
+guild-video-reactions = { path = "../../../crates/guild-video-reactions" }
+# The debug log people can share (debug_log.rs; docs/design/debug-log.md).
+guild-log = { path = "../../../crates/guild-log" }
+guild-presage = { path = "../guild-presage", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+base64 = "0.22"
+anyhow = "1"
+tracing = "0.1"
+
+# Android: HTTPS from Rust (presage's link previews) checks certificates
+# with Android's trust store, through Tls.kt and CertificateVerifier.kt.
+[target.'cfg(target_os = "android")'.dependencies]
+# Also DebugLog.kt's way into the debug log (debug_log.rs), in every build.
+jni = "0.22"
+rustls-platform-verifier = { version = "0.7", optional = true }
+
+[dev-dependencies]
+proptest = "1"

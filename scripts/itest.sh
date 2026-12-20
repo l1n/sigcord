@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# On-device tests on the demo (mobile/app/integration_test/), for ./dev:
+#
+#   ./dev itest ios [FILE...]       on the iOS simulator (SG_SIM_DEVICE, SG_SIM_RUNTIME as
+#                                   for ./dev ios-sim), booted for the run and shut down
+#                                   after if this booted it
+#   ./dev itest android [FILE...]   on emulator 1 (sg_pixel), started and stopped the same way
+#
+#   ./dev itest ios|android notify [TEST...]
+#                                   a notification's Mark read and Reply, pressed in the
+#                                   system's UI, the app in the background or killed
+#                                   (scripts/notify-itest.sh)
+#   ./dev itest android update      the in-app update installed for real: the update
+#                                   group's offer, the checks, "Install unknown apps" and
+#                                   Android's question (scripts/update-itest.sh)
+#   ./dev itest ios|android location
+#                                   the phone's location on the friend map: the questions,
+#                                   our pin following it, the background, the service
+#   ./dev itest ios back [TEST...]  iOS's edge swipe as Android's back
+#                                   (scripts/device-itest.sh)
+#
+# FILE: test files in integration_test/ (default: every *_test.dart there).
+# Each runs on its own `flutter test` (a debug build, signed ad hoc on the
+# simulator as ./dev ios-sim's), with SG_AUTODEMO and the SG_OPEN it wants:
+# blocked_test.dart files-blocked, the rest "itest", which opens nothing (and
+# so asks for no notifications). Simulators take no taps from outside; the
+# tests tap through the integration_test binding.
+#
+# A test prints "SGITEST shot NAME" at a moment worth seeing; this takes the
+# screenshot from the host (simctl io, adb screencap) into
+# build/out/itest-<platform>-NAME.png. Logs: build/logs/itest-<platform>-<file>.log.
+# On iOS the app is allowed to add to Photos before each file (simulator
+# only): the viewer's Save would otherwise ask. The app stays installed after
+# (--no-uninstall): flutter test's uninstall would drop that grant.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=env.sh
+source "$root/scripts/env.sh"
+app="$root/mobile/app"
+out="$root/build/out"
+logs="$root/build/logs"
+mkdir -p "$out" "$logs"
+
+plat="${1:-}"; shift || true
+case "$plat" in
+  ios|android) ;;
+  *) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
+# Flutter's tests can't press the system's notifications: XCUITest and adb can.
+if [ "${1:-}" = notify ]; then shift; exec "$root/scripts/notify-itest.sh" "$plat" "$@"; fi
+# Nor Settings' "Install unknown apps" and Android's installer.
+if [ "${1:-}" = update ]; then shift; exec "$root/scripts/update-itest.sh" "$plat" "$@"; fi
+# Nor the location's questions and Settings, or iOS's edge swipe.
+case "${1:-}" in location|back) exec "$root/scripts/device-itest.sh" "$plat" "$@" ;; esac
+files=()
+for f in "$@"; do files+=("$(basename "$f")"); done
+if [ ${#files[@]} -eq 0 ]; then
+  for f in "$app"/integration_test/*_test.dart; do files+=("$(basename "$f")"); done
+fi
+
+if [ "$plat" = ios ]; then
+  "$root/scripts/mobile.sh" ios-libs iphonesimulator
+  device="$("$root/scripts/mobile.sh" sim-udid)"
+  [ -n "$device" ] || { echo "no simulator \"${SG_SIM_DEVICE:-iPhone 17}\" with ${SG_SIM_RUNTIME:-iOS 26.3}" >&2; exit 1; }
+  if ! xcrun simctl list devices | grep -q "($device) (Booted)"; then
+    xcrun simctl boot "$device"
+    trap "xcrun simctl shutdown '$device' 2>/dev/null && echo '✓ shut the simulator down'" EXIT
+  fi
+  xcrun simctl bootstatus "$device" -b >/dev/null
+  # Before each file: an uninstall (another run's) drops the grant.
+  allow() { xcrun simctl privacy "$device" grant photos-add app.sigcord; }
+  take_shot() { xcrun simctl io "$device" screenshot "$1" >/dev/null 2>&1; }
+  flavour=()
+else
+  "$root/scripts/mobile.sh" android-lib
+  device=emulator-5554
+  if ! "$SG_ADB" devices | grep -q "^$device[[:space:]]"; then
+    "$root/scripts/emu.sh" 1 start
+    trap "'$root/scripts/emu.sh' 1 stop" EXIT
+  fi
+  allow() { :; }
+  take_shot() { "$SG_ADB" -s "$device" exec-out screencap -p > "$1"; }
+  # Android builds name a flavour (app/build.gradle); iOS has none.
+  flavour=(--flavor direct)
+fi
+
+failed=()
+for f in "${files[@]}"; do
+  name="${f%.dart}"
+  case "$name" in blocked_test) open=files-blocked ;; *) open=itest ;; esac
+  log="$logs/itest-$plat-$name.log"
+  echo "… $name on $plat ($device; log: $log)"
+  : > "$log"
+  allow
+  # The results as they come (the reporter's lines), and the screenshots.
+  if (cd "$app" && flutter test "integration_test/$f" -d "$device" ${flavour[@]+"${flavour[@]}"} --reporter expanded --no-uninstall \
+        --dart-define=SG_AUTODEMO=true "--dart-define=SG_OPEN=$open" 2>&1) |
+     while IFS= read -r line; do
+       printf '%s\n' "$line" >> "$log"
+       case "$line" in
+         *"SGITEST shot "*)
+           shot="${line##*SGITEST shot }"; shot="${shot//[^A-Za-z0-9_-]/}"
+           png="$out/itest-$plat-$shot.png"
+           take_shot "$png" && echo "  shot $png" ;;
+         [0-9][0-9]:[0-9][0-9]\ +*) echo "  $line" ;;
+       esac
+     done; then
+    echo "✓ $name"
+  else
+    failed+=("$name")
+    echo "✗ $name. From $log:"
+    grep -E 'Expected:|Actual:|Which:|TestFailure|timed out|Exception|Error:|error:' "$log" | head -25 || true
+  fi
+done
+[ ${#failed[@]} -eq 0 ] || { echo "failed on $plat: ${failed[*]}"; exit 1; }
+echo "✓ every test passed on $plat"

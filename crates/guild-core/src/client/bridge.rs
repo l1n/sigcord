@@ -1,0 +1,285 @@
+//! Bridges to Discord, on the sigcord side: what a bridge's own account
+//! (guild-admind `--bridge`) does in the servers it mirrors. See
+//! `crate::bridge` for the posts' format and DESIGN.md "Bridges".
+
+use super::*;
+use crate::history::HistoryItem;
+
+/// A category to mirror: an existing one (`id`) or a new one.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LayoutCategory {
+    pub id: Option<CategoryId>,
+    pub name: String,
+    pub position: i32,
+}
+
+/// A channel to mirror: an existing one (`id`) or a new one.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LayoutChannel {
+    pub id: Option<ChannelId>,
+    pub name: String,
+    pub topic: String,
+    /// Index into the categories given with it.
+    pub category: Option<usize>,
+    pub position: i32,
+    pub kind: ChannelKind,
+    pub forum: bool,
+    /// Only the server's administrators see it (a Discord channel
+    /// @everyone can't read: its members don't map to ours).
+    pub private: bool,
+    pub age_restricted: bool,
+}
+
+/// A thread to start on a bridged post, dated as on Discord so replies
+/// from before now (copied history) count as in it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LayoutThread {
+    pub root: MessageRef,
+    pub name: String,
+    pub created_at: u64,
+}
+
+impl Client {
+    /// Our bridge in this server (made if need be, which needs
+    /// manage_webhooks): its id.
+    pub async fn ensure_bridge(&self, server: &ServerId, name: &str) -> CResult<String> {
+        let me = self.me();
+        if let Some(b) = self.manifest(server).ok_or(ClientError::NoServer)?.bridges.iter().find(|b| b.host == me) {
+            return Ok(b.id.clone());
+        }
+        let id = ChannelId::random().0;
+        let b = Bridge { id: id.clone(), name: name.trim().chars().take(crate::webhook::MAX_NAME).collect(), host: me.clone(), created_by: me };
+        self.edit(server, move |m| {
+            m.bridges.push(b);
+            Ok(())
+        })
+        .await?;
+        Ok(id)
+    }
+
+    /// Mirror categories and channels in one edit: existing ones take the
+    /// given names, topics and places; new ones get Signal groups. Others
+    /// are left alone. Returns the categories' and channels' ids, in the
+    /// order given.
+    pub async fn bridge_layout(&self, server: &ServerId, cats: Vec<LayoutCategory>, chans: Vec<LayoutChannel>) -> CResult<(Vec<CategoryId>, Vec<ChannelId>)> {
+        self.require_admin_backend("mirroring channels needs a backend that can create Signal groups")?;
+        let m = self.manifest(server).ok_or(ClientError::NoServer)?;
+        if !m.permissions_of(&self.me()).contains(Permissions::MANAGE_CHANNELS) {
+            return Err(Rejection::MissingPermission("manage_channels").into());
+        }
+        let cat_ids: Vec<CategoryId> = cats.iter().map(|c| c.id.clone().unwrap_or_else(CategoryId::random)).collect();
+        let mut built = vec![];
+        for spec in &chans {
+            let kind = spec.kind;
+            let name = channel_name(&spec.name, kind);
+            if name.is_empty() {
+                return Err(ClientError::Invalid("channel needs a name".into()));
+            }
+            let mut ch = match spec.id.as_ref().and_then(|id| m.channel(id)) {
+                Some(c) => c.clone(),
+                None => Channel {
+                    id: ChannelId::random(),
+                    group: GroupRef { id: GroupId([0; 32]), master_key: None },
+                    name: String::new(),
+                    topic: String::new(),
+                    category: None,
+                    position: 0,
+                    kind,
+                    visibility: Visibility::Everyone,
+                    opt_in: false,
+                    slowmode: 0,
+                    forum: false,
+                    media: false,
+                    age_restricted: false,
+                    tags: vec![],
+                    overrides: vec![],
+                },
+            };
+            ch.name = name;
+            ch.topic = spec.topic.chars().take(1024).collect();
+            ch.category = spec.category.and_then(|i| cat_ids.get(i).cloned());
+            ch.position = spec.position;
+            ch.kind = kind;
+            ch.forum = spec.forum;
+            ch.age_restricted = spec.age_restricted;
+            ch.visibility = if spec.private { Visibility::Roles(BTreeSet::new()) } else { Visibility::Everyone };
+            if ch.group.id == GroupId([0; 32]) {
+                ch.group = self.inner.backend.create_group(&planner::channel_title(&m, &ch), &planner::channel_description(&m, &ch), &[]).await?;
+                self.refresh_group(&ch.group.id).await;
+            }
+            built.push(ch);
+        }
+        let chan_ids: Vec<ChannelId> = built.iter().map(|c| c.id.clone()).collect();
+        let new_cats: Vec<Category> = cats.iter().zip(&cat_ids).map(|(c, id)| Category { id: id.clone(), name: c.name.trim().chars().take(100).collect(), position: c.position }).collect();
+        self.edit(server, move |m| {
+            for c in new_cats {
+                match m.categories.iter_mut().find(|x| x.id == c.id) {
+                    Some(x) => *x = c,
+                    None => m.categories.push(c),
+                }
+            }
+            for ch in built {
+                match m.channels.iter().position(|x| x.id == ch.id) {
+                    Some(i) => {
+                        m.channels.set(i, ch);
+                    }
+                    None => m.channels.push_back(ch),
+                }
+            }
+            Ok(())
+        })
+        .await?;
+        Ok((cat_ids, chan_ids))
+    }
+
+    /// Start threads on bridged posts in one edit; returns their ids in
+    /// order. A root that already has one keeps it (its id is returned).
+    pub async fn bridge_threads(&self, server: &ServerId, threads: Vec<LayoutThread>) -> CResult<Vec<String>> {
+        let me = self.me();
+        let m = self.manifest(server).ok_or(ClientError::NoServer)?;
+        let mut ids = vec![];
+        let mut new = vec![];
+        for t in threads {
+            let channel = m.channel_by_group(&t.root.group).ok_or_else(|| ClientError::Invalid("not one of this server's channels".into()))?.id.clone();
+            let old = m.threads.values().find(|x| x.channel == channel && x.root_author == t.root.author && x.root_sent_at == t.root.sent_at);
+            if let Some(x) = old {
+                ids.push(x.id.clone());
+                continue;
+            }
+            let name: String = t.name.trim().chars().take(100).collect();
+            let th = Thread {
+                id: ChannelId::random().0,
+                channel,
+                root_author: t.root.author,
+                root_sent_at: t.root.sent_at,
+                name: if name.is_empty() { "thread".into() } else { name },
+                created_by: me.clone(),
+                created_at: t.created_at,
+                archived: false,
+                tags: BTreeSet::new(),
+            };
+            ids.push(th.id.clone());
+            new.push(th);
+        }
+        if !new.is_empty() {
+            self.edit(server, move |m| {
+                for t in new {
+                    m.threads.insert(t.id.clone(), t);
+                }
+                Ok(())
+            })
+            .await?;
+        }
+        Ok(ids)
+    }
+
+    /// Post as `name` (a Discord author): `🪝 name` and the text, with
+    /// files (local paths) and a reply. Needs our bridge in the server.
+    pub async fn bridge_post(&self, group: &GroupId, name: &str, text: &str, attachments: Vec<String>, reply_to: Option<&MessageRef>) -> CResult<u64> {
+        self.bridged_here(group)?;
+        let body = crate::bridge::body(name, text);
+        let quote = reply_to.map(|r| {
+            let e = self.inner.engine.lock().unwrap();
+            let m = e.find_message(r);
+            Quote { author: r.author.clone(), sent_at: r.sent_at, text: m.as_ref().map(|m| m.body.clone()).unwrap_or_default(), ranges: m.map(|m| m.ranges.clone()).unwrap_or_default() }
+        });
+        let msg = self.with_timer(group, OutgoingMessage { body, quote, attachments, ..Default::default() });
+        let sent = self.inner.backend.send_full(group, msg.clone()).await?;
+        let at = sent.sent_at;
+        let ch = self.inner.engine.lock().unwrap().record_sent_with(*group, &msg, sent);
+        self.emit(ch);
+        Ok(at)
+    }
+
+    /// Edit a bridged post (live or copied): `name` heads it again.
+    pub async fn bridge_edit(&self, group: &GroupId, sent_at: u64, name: &str, text: &str) -> CResult<()> {
+        self.bridged_here(group)?;
+        let msg = self.with_timer(group, OutgoingMessage { body: crate::bridge::body(name, text), edit_of: Some(sent_at), ..Default::default() });
+        self.inner.backend.send(group, msg.clone()).await?;
+        let ch = self.inner.engine.lock().unwrap().record_sent(*group, sent_at, &msg);
+        self.emit(ch);
+        Ok(())
+    }
+
+    /// A bridge's copy of a channel's past, kept here and shared as
+    /// history, never sent through Signal (see `Engine::bridge_import`).
+    /// How many were new.
+    pub fn bridge_import(&self, group: &GroupId, items: Vec<HistoryItem>) -> CResult<usize> {
+        self.bridged_here(group)?;
+        let (n, ch) = self.inner.engine.lock().unwrap().bridge_import(*group, items);
+        self.emit(ch);
+        Ok(n)
+    }
+
+    /// Hold copied history from before `at` back from history answers
+    /// while a copy is on its way, or (`None`) let it go.
+    pub fn set_history_hold(&self, group: &GroupId, at: Option<u64>) {
+        self.inner.engine.lock().unwrap().set_history_hold(*group, at);
+    }
+
+    pub fn history_hold(&self, group: &GroupId) -> Option<u64> {
+        self.inner.engine.lock().unwrap().history_hold(group)
+    }
+
+    /// Tell members these channels' history grew (a copy finished), so
+    /// they ask again.
+    pub async fn announce_history(&self, server: &ServerId, groups: Vec<GroupId>) -> CResult<()> {
+        let control = self.manifest(server).ok_or(ClientError::NoServer)?.control_group.id;
+        for chunk in groups.chunks(200) {
+            for body in control::encode(&ControlEvent::HistoryReady { groups: chunk.to_vec() }) {
+                self.inner.backend.send(&control, OutgoingMessage { body, ..Default::default() }).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The picture for our posts as `name` (a PNG, JPEG, GIF or WebP file
+    /// of at most 1 MB), for everyone in the server.
+    pub async fn send_persona(&self, server: &ServerId, name: &str, path: &str) -> CResult<()> {
+        let control = self.manifest(server).ok_or(ClientError::NoServer)?.control_group.id;
+        let bytes = std::fs::read(path).map_err(|e| ClientError::Io(e.to_string()))?;
+        if bytes.len() as u64 > crate::engine::bridge::MAX_PERSONA_BYTES {
+            return Err(ClientError::Invalid("a persona's picture is at most 1 MB".into()));
+        }
+        let name = crate::webhook::display_name("Discord", Some(name));
+        let ev = ControlEvent::Persona { server_id: server.clone(), name, sha256: control::sha256_hex(&bytes) };
+        let body = control::encode(&ev).remove(0);
+        self.inner.backend.send(&control, OutgoingMessage { body, attachments: vec![path.to_string()], ..Default::default() }).await?;
+        Ok(())
+    }
+
+    /// The server's invite link (turned on, for whoever has it, when
+    /// `open`), once reconciliation has made it.
+    pub async fn bridge_invite(&self, server: &ServerId, open: bool) -> CResult<Option<String>> {
+        let m = self.manifest(server).ok_or(ClientError::NoServer)?;
+        if open && m.invites != InviteMode::Open {
+            self.set_invites(server, InviteMode::Open).await?;
+            let _ = self.reconcile(server).await;
+        }
+        Ok(self.group_info(&m.control_group.id).and_then(|i| i.invite_link).map(|l| l.url))
+    }
+
+    /// A message's text as kept (to quote it), if we have it.
+    pub fn message_text(&self, r: &MessageRef) -> Option<String> {
+        self.inner.engine.lock().unwrap().find_message(r).map(|m| m.body.clone())
+    }
+
+    /// Someone's name in the server a channel is in: their nickname there,
+    /// else their profile's.
+    pub fn name_in(&self, group: &GroupId, who: &Aci) -> String {
+        let e = self.inner.engine.lock().unwrap();
+        let m = e.locate(group).map(|(s, _)| s.manifest.clone());
+        e.display_name(who, m.as_ref())
+    }
+
+    /// Our bridge may post here.
+    fn bridged_here(&self, group: &GroupId) -> CResult<()> {
+        let me = self.me();
+        let e = self.inner.engine.lock().unwrap();
+        match e.locate(group) {
+            Some((s, Some(_))) if s.manifest.bridges.iter().any(|b| b.host == me) => Ok(()),
+            Some((_, Some(_))) => Err(ClientError::Invalid("no bridge of ours in this server".into())),
+            _ => Err(ClientError::Invalid("not a server channel".into())),
+        }
+    }
+}

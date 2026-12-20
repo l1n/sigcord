@@ -1,0 +1,9 @@
+{
+ "about": "Ending our own poll early. The results stay, so its button isn't red.",
+ "core": "guild_core::asks::end_poll_confirm",
+ "pure": "end_poll_confirm",
+ "dart": null,
+ "cases": [
+  {"in": {}, "out": {"title": "End Poll", "body": "End this poll now? Nobody can vote once it's closed, and everyone sees the final results.", "action": "End Poll", "danger": false, "reason": null}}
+ ]
+}

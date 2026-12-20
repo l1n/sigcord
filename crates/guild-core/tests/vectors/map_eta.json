@@ -1,0 +1,15 @@
+{
+ "about": "Time left on an On My Way trip.",
+ "core": "guild_core::friend_map::words::eta",
+ "pure": "map_eta",
+ "dart": null,
+ "cases": [
+  {"in": {"secs": 0}, "out": "about a minute"},
+  {"in": {"secs": 89}, "out": "about a minute"},
+  {"in": {"secs": 90}, "out": "about 2 min"},
+  {"in": {"secs": 600}, "out": "about 10 min"},
+  {"in": {"secs": 3599}, "out": "about 59 min"},
+  {"in": {"secs": 3600}, "out": "about 1 h 0 min"},
+  {"in": {"secs": 3900}, "out": "about 1 h 5 min"}
+ ]
+}

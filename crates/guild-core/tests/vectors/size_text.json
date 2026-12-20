@@ -1,0 +1,24 @@
+{
+ "about": "A byte count as people read it (the sending strip, file chips, the viewer, the debug log): counted in thousands, as Finder, the iPhone's Files and Android's count them; a decimal only under 10, and none when it's .0.",
+ "core": "guild_core::fmt::size_text",
+ "pure": "size_text",
+ "dart": null,
+ "cases": [
+  {"in": {"bytes": 0}, "out": "0 B"},
+  {"in": {"bytes": 500}, "out": "500 B"},
+  {"in": {"bytes": 999}, "out": "999 B"},
+  {"in": {"bytes": 1000}, "out": "1 KB"},
+  {"in": {"bytes": 1536}, "out": "1.5 KB"},
+  {"in": {"bytes": 2100}, "out": "2.1 KB"},
+  {"in": {"bytes": 5000}, "out": "5 KB"},
+  {"in": {"bytes": 9949}, "out": "9.9 KB"},
+  {"in": {"bytes": 9950}, "out": "10 KB"},
+  {"in": {"bytes": 15000}, "out": "15 KB"},
+  {"in": {"bytes": 999499}, "out": "999 KB"},
+  {"in": {"bytes": 999500}, "out": "1 MB"},
+  {"in": {"bytes": 1200000}, "out": "1.2 MB"},
+  {"in": {"bytes": 15000000}, "out": "15 MB"},
+  {"in": {"bytes": 2500000000}, "out": "2.5 GB"},
+  {"in": {"bytes": 120000000000}, "out": "120 GB"}
+ ]
+}

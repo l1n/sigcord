@@ -1,0 +1,276 @@
+//! Calls in words, said once for every app (docs/design/shared-logic.md):
+//! why a call ended, how a 1:1 call is going, what a ring's notification
+//! says, and call links.
+
+use super::CallPhase;
+use serde::{Deserialize, Serialize};
+
+/// Calling, joining or answering while another call holds the microphone.
+pub const ALREADY_IN_CALL: &str = "You're already in a call.";
+/// A 1:1 call's Reactions with our camera and screen off: they're drawn
+/// into the video we send, so there's nothing to draw them into.
+pub const VIDEO_REACTION_HINT: &str = "Turn on your camera to send reactions.";
+
+/// Why a 1:1 call ended, as the call card says it for a moment.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct EndWords {
+    pub text: String,
+    /// Bad news (missed, failed, busy): drawn as a warning.
+    pub bad: bool,
+}
+
+/// Why a 1:1 call ended, in a few words; None closes the card quietly
+/// (another of our devices took it, we declined it, or a new call
+/// follows). `incoming`: they called; `answered`: it connected; `name`:
+/// theirs. A reason with a space in it is already words (an app's own,
+/// say why starting the call failed) and shows as it is.
+pub fn end_words(phase: &CallPhase, incoming: bool, answered: bool, name: &str) -> Option<EndWords> {
+    let reason = match phase {
+        // An offer turned away: theirs we missed; ours never got going.
+        CallPhase::Rejected(_) if incoming => return Some(bad("Missed call")),
+        CallPhase::Rejected(_) => return Some(bad("Call failed")),
+        CallPhase::Ended(r) => r.as_str(),
+        _ => return None,
+    };
+    Some(match reason {
+        // Another of our devices took it, turned it down, or was busy.
+        "RemoteHangupAccepted" | "RemoteHangupDeclined" | "RemoteHangupBusy" => return None,
+        // Both called at once, or they called again: a new call follows.
+        "RemoteGlare" | "RemoteReCall" => return None,
+        // We declined it ourselves.
+        "LocalHangup" if incoming && !answered => return None,
+        "RemoteHangup" if incoming && !answered => bad("Missed call"),
+        "Timeout" if incoming => bad("Missed call"),
+        "Timeout" => bad("No answer"),
+        "RemoteBusy" => bad(&format!("{name} is on another call")),
+        "RemoteHangupNeedPermission" => bad(&format!("{name} hasn't accepted your message request")),
+        "ConnectionFailure" => bad("Connection lost"),
+        "InternalFailure" | "SignalingFailure" | "GlareFailure" => bad("Call failed"),
+        r if r.contains(' ') => bad(r),
+        _ => EndWords { text: "Call ended".into(), bad: false },
+    })
+}
+
+/// [`end_words`] for a phase as the FFI's call events name it ("ended",
+/// "rejected", …), with its reason.
+pub fn end_words_named(phase: &str, reason: &str, incoming: bool, answered: bool, name: &str) -> Option<EndWords> {
+    let phase = match phase {
+        "ended" => CallPhase::Ended(reason.into()),
+        "rejected" => CallPhase::Rejected(reason.into()),
+        _ => CallPhase::Concluded,
+    };
+    end_words(&phase, incoming, answered, name)
+}
+
+fn bad(text: &str) -> EndWords {
+    EndWords { text: text.into(), bad: true }
+}
+
+/// What's ringing us, for its notification: a 1:1 call (their name), or
+/// a group's call (who started it, and where: [`place_label`]'s parts).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ring {
+    Direct {
+        name: String,
+        #[serde(default)]
+        video: bool,
+    },
+    Group {
+        from: String,
+        place: String,
+        #[serde(default)]
+        server: Option<String>,
+    },
+}
+
+/// A ring's notification, as Signal's apps word it: who's calling and how
+/// for a 1:1 call; the group, and who's calling, for a group's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RingWords {
+    pub title: String,
+    pub body: String,
+}
+
+pub fn ring_words(ring: &Ring) -> RingWords {
+    let someone = |n: &str| if n.trim().is_empty() { "Someone".to_string() } else { n.trim().to_string() };
+    match ring {
+        Ring::Direct { name, video } => RingWords { title: someone(name), body: if *video { "Incoming video call" } else { "Incoming voice call" }.into() },
+        Ring::Group { from, place, server } => RingWords { title: place_label(place, server.as_deref()), body: format!("{} is calling you", someone(from)) },
+    }
+}
+
+/// A group call's place, as its panel and ring say it: "Lounge / Night
+/// Owls" for a server's channel, a group chat's own name, or "Group call"
+/// when it has none.
+pub fn place_label(channel: &str, server: Option<&str>) -> String {
+    let channel = channel.trim();
+    match (channel, server.map(str::trim).filter(|s| !s.is_empty())) {
+        ("", _) => "Group call".into(),
+        (c, Some(s)) => format!("{c} / {s}"),
+        (c, None) => c.to_string(),
+    }
+}
+
+/// How a 1:1 call is going, under the other person's name: "Calling…",
+/// "Ringing…", "Connected · 0:42". `phase` as the call state names it
+/// (`DirectPhase`'s names); `elapsed` since it connected (ms). Empty when
+/// there's no call.
+pub fn direct_status(phase: &str, video: bool, elapsed: u64) -> String {
+    match phase {
+        // Both apps answer with voice; the caller can turn video on after.
+        "incoming" if video => "Incoming video call · you'll answer with voice".into(),
+        "incoming" => "Incoming voice call".into(),
+        "starting" | "outgoing" => "Calling…".into(),
+        "ringing" => "Ringing…".into(),
+        "connecting" => "Connecting…".into(),
+        "connected" => format!("Connected · {}", crate::fmt::clock(elapsed)),
+        _ => String::new(),
+    }
+}
+
+/// A 1:1 call's Reactions button, which draws the emoji into the video we
+/// send (docs/design/calls.md, Reactions in our video): offered once the
+/// call's connected, where this app can send video; `hint` says why it's
+/// resting when our camera and screen are off. None: no button.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct VideoReact {
+    pub hint: Option<&'static str>,
+}
+
+pub fn video_react(connected: bool, can_video: bool, sending: bool) -> Option<VideoReact> {
+    (connected && can_video).then(|| VideoReact { hint: (!sending).then_some(VIDEO_REACTION_HINT) })
+}
+
+/// Why we're out of a group call, in a few words (None: we left).
+pub fn group_end_words(reason: &str) -> Option<&'static str> {
+    Some(match reason {
+        "DeviceExplicitlyDisconnected" => return None,
+        "HasMaxDevices" => "The call is full",
+        "SfuClientFailedToJoin" | "IceFailedWhileConnecting" | "FailedToCreatePeerConnectionFactory" | "FailedToNegotiatedSrtpKeys" | "FailedToCreatePeerConnection" | "FailedToStartPeerConnection" => {
+            "Couldn't connect to the call"
+        }
+        "IceFailedAfterConnected" => "Lost the connection to the call",
+        "ServerExplicitlyDisconnected" => "The call server disconnected you",
+        "RemovedFromCall" => "You were removed from the call",
+        "DeniedRequestToJoinCall" => "You weren't let into the call",
+        "CallManagerIsBusy" => "You're in another call",
+        "ServerChangedDemuxId" => "The call restarted: join again",
+        "InternalFailure" => "Call failed",
+        _ => "Disconnected from the call",
+    })
+}
+
+/// A Signal call link's key, from text that is one
+/// (`https://signal.link/call/#key=bcdf-ghkm-…`, case aside, the scheme
+/// optional, with whatever else follows the key); None for anything else.
+/// The call engine checks the key itself.
+pub fn parse_call_link(text: &str) -> Option<String> {
+    let t = text.trim();
+    let t = t.get(..8).filter(|s| s.eq_ignore_ascii_case("https://")).map_or(t, |_| &t[8..]);
+    let rest = t.get(..18).filter(|p| p.eq_ignore_ascii_case("signal.link/call/#")).map(|_| &t[18..])?;
+    let key = rest.split('&').find_map(|kv| kv.get(..4).filter(|k| k.eq_ignore_ascii_case("key=")).map(|_| &kv[4..]))?;
+    let key: String = key.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+    (!key.is_empty()).then(|| key.to_ascii_lowercase())
+}
+
+/// A call link's name as shown ("Call link" when it has none).
+pub fn link_title(name: &str) -> String {
+    let n = name.trim();
+    if n.is_empty() {
+        "Call link".into()
+    } else {
+        n.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ended(r: &str, incoming: bool, answered: bool) -> Option<String> {
+        end_words(&CallPhase::Ended(r.into()), incoming, answered, "Ada").map(|w| w.text)
+    }
+
+    #[test]
+    fn why_calls_end() {
+        assert_eq!(ended("Timeout", false, false).as_deref(), Some("No answer"));
+        assert_eq!(ended("Timeout", true, false).as_deref(), Some("Missed call"));
+        assert_eq!(ended("RemoteBusy", false, false).as_deref(), Some("Ada is on another call"));
+        assert_eq!(ended("RemoteHangup", false, true).as_deref(), Some("Call ended"));
+        assert_eq!(ended("LocalHangup", false, true).as_deref(), Some("Call ended"));
+        assert_eq!(ended("RemoteHangupNeedPermission", false, false).as_deref(), Some("Ada hasn't accepted your message request"));
+        assert_eq!(ended("SignalingFailure", false, false).as_deref(), Some("Call failed"));
+        assert_eq!(ended("ConnectionFailure", false, true).as_deref(), Some("Connection lost"));
+        assert_eq!(ended("InternalFailure", true, true).as_deref(), Some("Call failed"));
+        assert_eq!(ended("Couldn't start the call: no microphone", false, false).as_deref(), Some("Couldn't start the call: no microphone"));
+        // Another device took it: the card just goes.
+        assert_eq!(ended("RemoteHangupAccepted", true, false), None);
+        assert_eq!(ended("RemoteHangupDeclined", true, false), None);
+        assert_eq!(ended("RemoteHangupBusy", true, false), None);
+        assert_eq!(ended("RemoteGlare", false, false), None);
+        // We declined; they gave up.
+        assert_eq!(ended("LocalHangup", true, false), None);
+        assert_eq!(ended("RemoteHangup", true, false).as_deref(), Some("Missed call"));
+        assert_eq!(end_words(&CallPhase::Rejected("busy".into()), true, false, "Ada"), Some(EndWords { text: "Missed call".into(), bad: true }));
+        assert_eq!(end_words(&CallPhase::Rejected("NotStarted".into()), false, false, "Ada").map(|w| w.text).as_deref(), Some("Call failed"));
+        assert_eq!(end_words(&CallPhase::Concluded, false, true, "Ada"), None);
+        assert!(!end_words(&CallPhase::Ended("LocalHangup".into()), false, true, "Ada").unwrap().bad);
+    }
+
+    #[test]
+    fn rings_in_words() {
+        let w = ring_words(&Ring::Direct { name: "Ada".into(), video: false });
+        assert_eq!((w.title.as_str(), w.body.as_str()), ("Ada", "Incoming voice call"));
+        assert_eq!(ring_words(&Ring::Direct { name: " ".into(), video: true }).body, "Incoming video call");
+        assert_eq!(ring_words(&Ring::Direct { name: " ".into(), video: true }).title, "Someone");
+        let g = ring_words(&Ring::Group { from: "Ada".into(), place: "Lounge".into(), server: Some("Night Owls".into()) });
+        assert_eq!((g.title.as_str(), g.body.as_str()), ("Lounge / Night Owls", "Ada is calling you"));
+        assert_eq!(ring_words(&Ring::Group { from: "Ada".into(), place: "".into(), server: None }).title, "Group call");
+        assert_eq!(place_label("Family", None), "Family");
+        assert_eq!(place_label("Family", Some(" ")), "Family");
+    }
+
+    #[test]
+    fn a_direct_calls_status() {
+        assert_eq!(direct_status("starting", false, 0), "Calling…");
+        assert_eq!(direct_status("outgoing", false, 0), "Calling…");
+        assert_eq!(direct_status("ringing", false, 0), "Ringing…");
+        assert_eq!(direct_status("connecting", false, 0), "Connecting…");
+        assert_eq!(direct_status("connected", false, 62_000), "Connected · 1:02");
+        assert_eq!(direct_status("incoming", false, 0), "Incoming voice call");
+        assert_eq!(direct_status("incoming", true, 0), "Incoming video call · you'll answer with voice");
+        assert_eq!(direct_status("", false, 0), "");
+    }
+
+    #[test]
+    fn reactions_in_our_video() {
+        assert_eq!(video_react(false, true, true), None, "not before it's connected");
+        assert_eq!(video_react(true, false, true), None, "not where we can't send video");
+        assert_eq!(video_react(true, true, true), Some(VideoReact { hint: None }));
+        assert_eq!(video_react(true, true, false), Some(VideoReact { hint: Some(VIDEO_REACTION_HINT) }));
+    }
+
+    #[test]
+    fn why_group_calls_end() {
+        assert_eq!(group_end_words("DeviceExplicitlyDisconnected"), None);
+        assert_eq!(group_end_words("HasMaxDevices"), Some("The call is full"));
+        assert_eq!(group_end_words("SfuClientFailedToJoin"), Some("Couldn't connect to the call"));
+        assert_eq!(group_end_words("SomethingNew"), Some("Disconnected from the call"));
+    }
+
+    #[test]
+    fn call_links() {
+        assert_eq!(parse_call_link(" https://signal.link/call/#key=bcdf-ghkm "), Some("bcdf-ghkm".into()));
+        assert_eq!(parse_call_link("HTTPS://SIGNAL.LINK/CALL/#key=BCDF-ghkm&epoch=1"), Some("bcdf-ghkm".into()));
+        assert_eq!(parse_call_link("https://signal.link/call/#epoch=2&key=bcdf"), Some("bcdf".into()));
+        assert_eq!(parse_call_link("https://signal.link/call/#key="), None);
+        assert_eq!(parse_call_link("https://example.com/?u=https://signal.link/call/#key=bcdf"), None);
+        assert_eq!(parse_call_link("signal.link/call/#key=bcdf"), Some("bcdf".into()), "typed without its scheme");
+        assert_eq!(parse_call_link("http://signal.link/call/#key=bcdf"), None);
+        assert_eq!(parse_call_link("https://signal.group/#abc"), None);
+        assert_eq!(parse_call_link(""), None);
+        assert_eq!(link_title("  Book club "), "Book club");
+        assert_eq!(link_title(" "), "Call link");
+    }
+}

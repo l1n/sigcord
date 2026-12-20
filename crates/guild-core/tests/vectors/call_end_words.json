@@ -1,0 +1,27 @@
+{
+ "about": "Why a 1:1 call ended, as the call card says it for a moment (null: it closes quietly). phase is the FFI's call phase (ended or rejected), reason the engine's.",
+ "core": "guild_core::calls::words::end_words",
+ "pure": "call_end_words",
+ "dart": null,
+ "cases": [
+  {"in": {"phase": "ended", "reason": "Timeout", "incoming": false, "answered": false, "name": "Ada"}, "out": {"text": "No answer", "bad": true}},
+  {"in": {"phase": "ended", "reason": "Timeout", "incoming": true, "answered": false, "name": "Ada"}, "out": {"text": "Missed call", "bad": true}},
+  {"in": {"phase": "ended", "reason": "RemoteBusy", "incoming": false, "answered": false, "name": "Ada"}, "out": {"text": "Ada is on another call", "bad": true}},
+  {"in": {"phase": "ended", "reason": "RemoteHangup", "incoming": false, "answered": true, "name": "Ada"}, "out": {"text": "Call ended", "bad": false}},
+  {"in": {"phase": "ended", "reason": "LocalHangup", "incoming": false, "answered": true, "name": "Ada"}, "out": {"text": "Call ended", "bad": false}},
+  {"in": {"phase": "ended", "reason": "RemoteHangup", "incoming": true, "answered": false, "name": "Ada"}, "out": {"text": "Missed call", "bad": true}},
+  {"in": {"phase": "ended", "reason": "LocalHangup", "incoming": true, "answered": false, "name": "Ada"}, "out": null},
+  {"in": {"phase": "ended", "reason": "RemoteHangupAccepted", "incoming": true, "answered": false, "name": "Ada"}, "out": null},
+  {"in": {"phase": "ended", "reason": "RemoteHangupDeclined", "incoming": true, "answered": false, "name": "Ada"}, "out": null},
+  {"in": {"phase": "ended", "reason": "RemoteHangupBusy", "incoming": true, "answered": false, "name": "Ada"}, "out": null},
+  {"in": {"phase": "ended", "reason": "RemoteGlare", "incoming": false, "answered": false, "name": "Ada"}, "out": null},
+  {"in": {"phase": "ended", "reason": "RemoteHangupNeedPermission", "incoming": false, "answered": false, "name": "Ada"}, "out": {"text": "Ada hasn't accepted your message request", "bad": true}},
+  {"in": {"phase": "ended", "reason": "ConnectionFailure", "incoming": false, "answered": true, "name": "Ada"}, "out": {"text": "Connection lost", "bad": true}},
+  {"in": {"phase": "ended", "reason": "SignalingFailure", "incoming": false, "answered": false, "name": "Ada"}, "out": {"text": "Call failed", "bad": true}},
+  {"in": {"phase": "ended", "reason": "Couldn't start the call", "incoming": false, "answered": false, "name": "Ada"}, "out": {"text": "Couldn't start the call", "bad": true}},
+  {"in": {"phase": "ended", "reason": "SomethingNew", "incoming": false, "answered": true, "name": "Ada"}, "out": {"text": "Call ended", "bad": false}},
+  {"in": {"phase": "rejected", "reason": "busy", "incoming": true, "answered": false, "name": "Ada"}, "out": {"text": "Missed call", "bad": true}},
+  {"in": {"phase": "rejected", "reason": "NotStarted", "incoming": false, "answered": false, "name": "Ada"}, "out": {"text": "Call failed", "bad": true}},
+  {"in": {"phase": "concluded", "reason": null, "incoming": false, "answered": true, "name": "Ada"}, "out": null}
+ ]
+}

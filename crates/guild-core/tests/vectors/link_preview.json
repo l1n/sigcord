@@ -1,0 +1,11 @@
+{
+ "about": "A link preview card's words: its site (no www., no port) and its title, or the link itself with none.",
+ "core": "guild_core::backend::LinkPreview host, display_title",
+ "pure": null,
+ "dart": null,
+ "cases": [
+  {"in": {"url": "https://www.example.org/x", "title": ""}, "out": {"host": "example.org", "display_title": "https://www.example.org/x"}},
+  {"in": {"url": "http://signal.org", "title": "  Signal  "}, "out": {"host": "signal.org", "display_title": "Signal"}},
+  {"in": {"url": "https://Docs.Example.org:8443/a?b#c", "title": "Docs"}, "out": {"host": "docs.example.org", "display_title": "Docs"}}
+ ]
+}

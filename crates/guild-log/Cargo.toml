@@ -1,0 +1,17 @@
+[package]
+name = "guild-log"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "The debug log people can share: a scrubbed, rolling log file (and logcat on Android), for desktop and mobile"
+# Tested in the root workspace (`cargo test -p guild-log`); the desktop and
+# the mobile FFI use it by path. Only crates already in all three lockfiles
+# (no tracing-appender or android_logger: the file and logcat writers are
+# our own, see docs/design/debug-log.md).
+
+[dependencies]
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+proptest = "1"

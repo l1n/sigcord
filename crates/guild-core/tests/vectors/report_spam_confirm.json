@@ -1,0 +1,11 @@
+{
+ "about": "Report Spam's question, on spam_target's answer (target: who it reports and what Signal gets, its text): Cancel, Report Spam, and Report Spam and Block, red as Block's is.",
+ "core": "guild_core::asks::report_spam_confirm",
+ "pure": "report_spam_confirm",
+ "dart": null,
+ "cases": [
+  {"in": {"target": {"who": "linus", "name": "Linus", "messages": 2, "group": false, "text": "Signal will be told that Linus may be sending spam. Signal gets their account and the IDs Signal gave their last 2 messages, never what was said: Signal can't read your chats."}}, "out": {"title": "Report Linus as spam?", "body": "Signal will be told that Linus may be sending spam. Signal gets their account and the IDs Signal gave their last 2 messages, never what was said: Signal can't read your chats. Report Spam and Block also blocks Linus: they can't message or call you, and aren't told.", "report": "Report Spam", "report_and_block": "Report Spam and Block", "danger": true}},
+  {"in": {"target": {"who": "ada", "name": "🦉 Ada", "messages": 1, "group": true, "text": "Signal will be told that 🦉 Ada, who added you to this group, may be sending spam. Signal gets their account and the ID Signal gave their last message, never what was said: Signal can't read your chats."}}, "out": {"title": "Report 🦉 Ada as spam?", "body": "Signal will be told that 🦉 Ada, who added you to this group, may be sending spam. Signal gets their account and the ID Signal gave their last message, never what was said: Signal can't read your chats. Report Spam and Block also blocks 🦉 Ada: they can't message or call you, and aren't told.", "report": "Report Spam", "report_and_block": "Report Spam and Block", "danger": true}},
+  {"in": {"target": {"who": "sam", "name": "Sam", "messages": 0, "group": false, "text": "Signal will be told that Sam may be sending spam. Signal gets their account (this device kept no message IDs to name), never what was said: Signal can't read your chats."}}, "out": {"title": "Report Sam as spam?", "body": "Signal will be told that Sam may be sending spam. Signal gets their account (this device kept no message IDs to name), never what was said: Signal can't read your chats. Report Spam and Block also blocks Sam: they can't message or call you, and aren't told.", "report": "Report Spam", "report_and_block": "Report Spam and Block", "danger": true}}
+ ]
+}

@@ -1,0 +1,15 @@
+{
+ "about": "A new custom emoji's name, from its file's, and the fallback it starts with (what official Signal shows).",
+ "core": "guild_core::admin_view::emoji_name_for_file, EMOJI_FALLBACK",
+ "pure": "new_emoji",
+ "dart": null,
+ "cases": [
+  {"in": {"file": "Party Parrot!.png"}, "out": {"name": "party_parrot", "fallback": "🙂"}},
+  {"in": {"file": "my--emoji.png"}, "out": {"name": "my_emoji", "fallback": "🙂"}},
+  {"in": {"file": "café.png"}, "out": {"name": "caf", "fallback": "🙂"}},
+  {"in": {"file": "Big_Cat.webp"}, "out": {"name": "big_cat", "fallback": "🙂"}},
+  {"in": {"file": "/photos/2026/owl 2.gif"}, "out": {"name": "owl_2", "fallback": "🙂"}},
+  {"in": {"file": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png"}, "out": {"name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "fallback": "🙂"}},
+  {"in": {"file": "!!!.png"}, "out": {"name": "", "fallback": "🙂"}}
+ ]
+}

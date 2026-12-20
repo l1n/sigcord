@@ -1,0 +1,14 @@
+{
+ "about": "Mute and Deafen as Discord's buttons have them. Each case starts a call (muted: a stage's audience) and presses buttons in turn; out is the state after each, with what the call engine is told (microphone off, deafened; null if unchanged).",
+ "core": "guild_core::calls::MuteState",
+ "pure": null,
+ "dart": "mute_state.dart MuteState",
+ "cases": [
+  {"in": {"muted": false, "ops": ["toggle_deafen", "toggle_deafen"]}, "out": [{"mic_off": true, "muted": false, "deafened": true, "changes": [true, true]}, {"mic_off": false, "muted": false, "deafened": false, "changes": [false, false]}]},
+  {"in": {"muted": false, "ops": ["toggle_mute", "toggle_deafen", "toggle_deafen"]}, "out": [{"mic_off": true, "muted": true, "deafened": false, "changes": [true, null]}, {"mic_off": true, "muted": true, "deafened": true, "changes": [null, true]}, {"mic_off": true, "muted": true, "deafened": false, "changes": [null, false]}]},
+  {"in": {"muted": false, "ops": ["toggle_deafen", "toggle_mute"]}, "out": [{"mic_off": true, "muted": false, "deafened": true, "changes": [true, true]}, {"mic_off": false, "muted": false, "deafened": false, "changes": [false, false]}]},
+  {"in": {"muted": true, "ops": ["unmute", "mute"]}, "out": [{"mic_off": false, "muted": false, "deafened": false, "changes": [false, null]}, {"mic_off": true, "muted": true, "deafened": false, "changes": [true, null]}]},
+  {"in": {"muted": false, "ops": ["deafen", "mute", "undeafen", "deafen", "deafen"]}, "out": [{"mic_off": true, "muted": false, "deafened": true, "changes": [true, true]}, {"mic_off": true, "muted": true, "deafened": true, "changes": [null, null]}, {"mic_off": true, "muted": true, "deafened": false, "changes": [null, false]}, {"mic_off": true, "muted": true, "deafened": true, "changes": [null, true]}, {"mic_off": true, "muted": true, "deafened": true, "changes": [null, null]}]},
+  {"in": {"muted": true, "ops": ["toggle_mute", "toggle_mute"]}, "out": [{"mic_off": false, "muted": false, "deafened": false, "changes": [false, null]}, {"mic_off": true, "muted": true, "deafened": false, "changes": [true, null]}]}
+ ]
+}

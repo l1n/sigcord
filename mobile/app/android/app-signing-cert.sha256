@@ -1,0 +1,4 @@
+# SHA-256 of sigcord's app signing key's certificate (public). Written by
+# ./dev keys new; commit it. Builds bake it in: the old package's updater
+# moves to app.sigcord signed with this key and no other
+# (docs/release/google-play.md, "Moving testers"). None yet.

@@ -1,0 +1,12 @@
+{
+ "about": "Why an animated emoji's file can't go up as it is (Signal's 300 KB sticker limit), or null.",
+ "core": "guild_core::admin_view::animated_emoji_too_big",
+ "pure": "animated_emoji_too_big",
+ "dart": null,
+ "cases": [
+  {"in": {"size": 1000}, "out": null},
+  {"in": {"size": 307200}, "out": null},
+  {"in": {"size": 307201}, "out": "Animated emoji must be under 300 KB (this one is 301 KB)."},
+  {"in": {"size": 1048576}, "out": "Animated emoji must be under 300 KB (this one is 1024 KB)."}
+ ]
+}

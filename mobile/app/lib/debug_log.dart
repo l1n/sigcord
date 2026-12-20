@@ -1,0 +1,375 @@
+// Settings → Debug log (docs/design/debug-log.md). The Rust core keeps the
+// log (crates/guild-log: scrubbed of messages, names and numbers, two files
+// of 5 MB); this shows its size and last lines, and shares, copies and
+// clears it, and sends it to the developer when assets/update.json names
+// one. Dart's own uncaught errors go into it too. Shaking the phone opens
+// it as well (shake.dart).
+
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:io';
+import 'dart:isolate';
+
+import 'package:ffi/ffi.dart';
+import 'package:flutter/foundation.dart';
+// ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'attachments.dart' show NativeFiles;
+import 'pure.dart';
+import 'store.dart' show GuildStore, Json;
+import 'theme.dart';
+
+/// Said before the log leaves the phone.
+const logNote = 'The log has no messages, names or numbers, but shows what the app did. Share it only with people you trust.';
+
+const sendQuestion = 'Send your debug log to the sigcord developer? It has no messages, names or numbers.';
+
+/// The backend before linking, as the log's header says it.
+const notLinked = 'not linked yet';
+
+/// Copy takes the newest this much: enough for a paste, not a whole log.
+const copyBytes = 200 * 1024;
+
+/// What the screen needs of the log: the native library in the app, a fake
+/// in tests (the library isn't loaded under `flutter test`).
+abstract class LogSource {
+  /// {"on": bool, "dir": String?, "bytes": int, "tail": String}
+  Future<Json> info(int lines);
+
+  /// The shareable .txt (header, then the log), written into [dir]; its path.
+  Future<String> export(String dir, String backend);
+
+  /// The header and the newest [maxBytes] of the log.
+  Future<String> report(String backend, int maxBytes);
+
+  Future<void> clear();
+}
+
+typedef _InfoC = Pointer<Utf8> Function(Uint32);
+typedef _InfoD = Pointer<Utf8> Function(int);
+typedef _ReqC = Pointer<Utf8> Function(Pointer<Utf8>);
+typedef _VoidC = Void Function();
+typedef _VoidD = void Function();
+typedef _LogC = Void Function(Int32, Pointer<Utf8>, Pointer<Utf8>);
+typedef _LogD = void Function(int, Pointer<Utf8>, Pointer<Utf8>);
+typedef _FreeC = Void Function(Pointer<Utf8>);
+typedef _FreeD = void Function(Pointer<Utf8>);
+
+/// libguild_ffi's sg_log_* (guild-ffi/src/debug_log.rs).
+class _Lib {
+  _Lib() {
+    final lib = Platform.isAndroid ? DynamicLibrary.open('libguild_ffi.so') : DynamicLibrary.process();
+    info = lib.lookupFunction<_InfoC, _InfoD>('sg_log_info');
+    export = lib.lookupFunction<_ReqC, _ReqC>('sg_log_export');
+    report = lib.lookupFunction<_ReqC, _ReqC>('sg_log_report');
+    clear = lib.lookupFunction<_VoidC, _VoidD>('sg_log_clear');
+    log = lib.lookupFunction<_LogC, _LogD>('sg_log');
+    free = lib.lookupFunction<_FreeC, _FreeD>('sg_free');
+  }
+  late final _InfoD info;
+  late final Pointer<Utf8> Function(Pointer<Utf8>) export;
+  late final Pointer<Utf8> Function(Pointer<Utf8>) report;
+  late final _VoidD clear;
+  late final _LogD log;
+  late final _FreeD free;
+
+  String take(Pointer<Utf8> p) {
+    final s = p.toDartString();
+    free(p);
+    return s;
+  }
+
+  String ask(Pointer<Utf8> Function(Pointer<Utf8>) f, String req) {
+    final p = req.toNativeUtf8();
+    try {
+      return take(f(p));
+    } finally {
+      malloc.free(p);
+    }
+  }
+}
+
+class NativeLog implements LogSource {
+  const NativeLog();
+
+  static _Lib? _loaded;
+  static _Lib get _lib => _loaded ??= _Lib();
+
+  @override
+  Future<Json> info(int lines) async => jsonDecode(_lib.take(_lib.info(lines))) as Json;
+
+  // Copying up to 10 MB: off the UI's isolate.
+  @override
+  Future<String> export(String dir, String backend) async {
+    final req = jsonEncode({'dir': dir, 'backend': backend});
+    final r = jsonDecode(await Isolate.run(() {
+      final l = _Lib();
+      return l.ask(l.export, req);
+    }, debugName: 'debug log export')) as Json;
+    final path = r['path'] as String?;
+    if (path == null) throw Exception(r['err'] ?? 'couldn’t save the log');
+    return path;
+  }
+
+  @override
+  Future<String> report(String backend, int maxBytes) {
+    final req = jsonEncode({'backend': backend, 'max_bytes': maxBytes});
+    return Isolate.run(() {
+      final l = _Lib();
+      return l.ask(l.report, req);
+    }, debugName: 'debug log copy');
+  }
+
+  @override
+  Future<void> clear() async => _lib.clear();
+
+  /// A line from Dart; nothing if the library isn't there (tests).
+  static void log(int level, String tag, String msg) {
+    try {
+      final t = tag.toNativeUtf8(), m = msg.toNativeUtf8();
+      try {
+        _lib.log(level, t, m);
+      } finally {
+        malloc.free(t);
+        malloc.free(m);
+      }
+    } catch (_) {}
+  }
+}
+
+/// Dart's uncaught errors into the log: what was thrown and where, the
+/// first line of its text only (more could quote what someone typed).
+void installDebugLog() {
+  final before = FlutterError.onError;
+  FlutterError.onError = (d) {
+    NativeLog.log(1, 'dart', describeError(d.exception, d.stack));
+    before?.call(d);
+  };
+  final beforeAsync = PlatformDispatcher.instance.onError;
+  PlatformDispatcher.instance.onError = (e, st) {
+    NativeLog.log(1, 'dart', describeError(e, st));
+    return beforeAsync?.call(e, st) ?? false;
+  };
+}
+
+/// "RangeError: Invalid value: …" and the top frames.
+String describeError(Object e, StackTrace? st, {int frames = 6}) {
+  var first = e.toString().split('\n').first;
+  if (first.length > 200) first = '${first.substring(0, 200)}…';
+  final top = (st?.toString() ?? '').split('\n').where((l) => l.trim().isNotEmpty).take(frames);
+  return [first, ...top].join('\n');
+}
+
+/// Who Send to developer sends to: update.json's "developer", an ACI, as
+/// core reads it (guild_core::updates::developer). Empty, missing or not an
+/// ACI: no such button.
+String parseDeveloper(String text) => Pure.updateConfig(text)['developer'] as String? ?? '';
+
+Future<String> loadDeveloper() async {
+  try {
+    return parseDeveloper(await rootBundle.loadString('assets/update.json'));
+  } catch (_) {
+    return '';
+  }
+}
+
+String get platformName => Platform.isAndroid
+    ? 'Android'
+    : Platform.isIOS
+        ? 'iOS'
+        : Platform.operatingSystem;
+
+/// Debug log is open: a shake while it is opens no second one (shake.dart).
+bool debugLogOpen = false;
+
+/// Opens the log, once. [backend]: "demo", "Signal", "not linked yet" (never the
+/// number). [call]: the call into core, for Send to developer; null (the demo, or
+/// before linking) hides it. [shakeOff]: a shake opened it, and this turns
+/// that off.
+Future<void> showDebugLog(BuildContext context, {required String backend, Future<dynamic> Function(String, [Json])? call, VoidCallback? shakeOff}) async {
+  if (debugLogOpen) return;
+  debugLogOpen = true;
+  try {
+    final developer = call == null ? '' : await loadDeveloper();
+    if (!context.mounted) return;
+    await Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => DebugLogScreen(backend: backend, developer: developer, call: call, shakeOff: shakeOff)));
+  } finally {
+    debugLogOpen = false;
+  }
+}
+
+/// Settings → Debug log with an account (or the demo) open. The demo sends
+/// nothing: no Send to developer there.
+Future<void> showAccountDebugLog(BuildContext context, GuildStore store, {VoidCallback? shakeOff}) =>
+    showDebugLog(context, backend: store.demo ? 'demo' : 'Signal', call: store.demo ? null : store.guild.call, shakeOff: shakeOff);
+
+class DebugLogScreen extends StatefulWidget {
+  const DebugLogScreen({super.key, required this.backend, this.developer = '', this.call, this.source = const NativeLog(), this.share, this.shakeOff});
+
+  final String backend;
+  final String developer;
+  final Future<dynamic> Function(String, [Json])? call;
+  final LogSource source;
+
+  /// Opened by a shake: it says so, with this to turn shaking off.
+  final VoidCallback? shakeOff;
+
+  /// The share sheet (tests replace it).
+  final Future<void> Function(String path)? share;
+
+  @override
+  State<DebugLogScreen> createState() => _DebugLogScreenState();
+}
+
+class _DebugLogScreenState extends State<DebugLogScreen> {
+  Json? info;
+  bool busy = false;
+
+  /// Shaking was turned off from here.
+  bool shakeOff = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    Json v;
+    try {
+      v = await widget.source.info(40);
+    } catch (e) {
+      v = {'on': false, 'bytes': 0, 'tail': ''};
+    }
+    if (mounted) setState(() => info = v);
+  }
+
+  void _say(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text), backgroundColor: Palette.input));
+  }
+
+  Future<void> _busy(Future<void> Function() f) async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      await f();
+    } catch (e) {
+      _say('Couldn’t do that: $e');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<bool> _ask(String title, String text, String ok) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(title),
+          content: Text(text),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(ok)),
+          ],
+        ),
+      ) ==
+      true;
+
+  Future<void> _share() async {
+    if (!await _ask('Share debug log', logNote, 'Share')) return;
+    await _busy(() async {
+      final path = await widget.source.export(await NativeFiles.tempDir(), widget.backend);
+      await (widget.share ?? (p) => NativeFiles.share(p, 'text/plain'))(path);
+    });
+  }
+
+  Future<void> _copy() => _busy(() async {
+        await Clipboard.setData(ClipboardData(text: await widget.source.report(widget.backend, copyBytes)));
+        _say('Copied. $logNote');
+      });
+
+  Future<void> _clear() async {
+    if (!await _ask('Clear debug log', 'Start the log afresh? What it has now is deleted.', 'Clear')) return;
+    await _busy(() async {
+      await widget.source.clear();
+      await _load();
+    });
+  }
+
+  Future<void> _send() async {
+    if (!await _ask('Send to developer', sendQuestion, 'Send')) return;
+    await _busy(() async {
+      await widget.call!('debug_log_send', {
+        'developer': widget.developer,
+        'dir': await NativeFiles.tempDir(),
+        'backend': widget.backend,
+        'platform': platformName,
+      });
+      _say('Sent. It’s in your chat with the developer.');
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final v = info;
+    final on = v?['on'] == true;
+    final tail = (v?['tail'] as String? ?? '').trimRight();
+    final canSend = widget.call != null && widget.developer.isNotEmpty;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Debug log')),
+      body: v == null
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(padding: const EdgeInsets.all(16), children: [
+              if (widget.shakeOff != null) ...[
+                // Why it opened, and the way to stop it where it happened
+                // (before linking there's no Settings).
+                Row(children: [
+                  Icon(Icons.vibration_rounded, size: 18, color: Palette.muted),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(shakeOff ? 'Shaking is off. Settings → Shake to open debug log turns it back on.' : 'Opened by shaking the phone.',
+                        style: TextStyle(color: Palette.muted, fontSize: 13)),
+                  ),
+                  if (!shakeOff)
+                    TextButton(
+                      onPressed: () {
+                        widget.shakeOff!();
+                        setState(() => shakeOff = true);
+                      },
+                      child: const Text('Turn off'),
+                    ),
+                ]),
+                const SizedBox(height: 8),
+              ],
+              Text('What the app did, to help find a problem.', style: TextStyle(color: Palette.text)),
+              const SizedBox(height: 4),
+              Text(on ? Pure.sizeText((v['bytes'] as num?)?.toInt() ?? 0) : 'Off: the log couldn’t be opened.', style: TextStyle(color: Palette.muted, fontSize: 13)),
+              const SizedBox(height: 12),
+              Container(
+                key: const Key('debug-log-tail'),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(color: Palette.input, borderRadius: BorderRadius.circular(6)),
+                constraints: const BoxConstraints(maxHeight: 320),
+                child: SingleChildScrollView(
+                  reverse: true,
+                  child: SelectableText(tail.isEmpty ? '(empty)' : tail, style: TextStyle(color: Palette.text, fontFamily: 'monospace', fontSize: 11, height: 1.3)),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(logNote, style: TextStyle(color: Palette.muted, fontSize: 13)),
+              const SizedBox(height: 12),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                FilledButton.icon(onPressed: busy || !on ? null : _share, icon: const Icon(Icons.share_outlined), label: const Text('Share')),
+                if (canSend) FilledButton.tonalIcon(onPressed: busy || !on ? null : _send, icon: const Icon(Icons.send_outlined), label: const Text('Send to developer')),
+                OutlinedButton.icon(onPressed: busy || !on ? null : _copy, icon: const Icon(Icons.copy_rounded), label: const Text('Copy')),
+                OutlinedButton.icon(onPressed: busy || !on ? null : _clear, icon: const Icon(Icons.delete_outline_rounded), label: const Text('Clear')),
+              ]),
+              if (busy) const Padding(padding: EdgeInsets.only(top: 12), child: LinearProgressIndicator()),
+            ]),
+    );
+  }
+}
+

@@ -1,0 +1,29 @@
+{
+ "about": "When something was or will be, where it's read: Today at, Yesterday at, Tomorrow at, else the weekday and named month (the year when it isn't this one). Each moment brings its place's UTC offset then (seconds east), so daylight saving is right on both sides of a change. A message's header, a search hit, a timeout's end, an event, an invite's expiry.",
+ "core": "guild_core::when::when_label",
+ "pure": "when_label",
+ "dart": null,
+ "cases": [
+  {"in": {"at": {"ms": 1797771900000, "offset": 0}, "now": {"ms": 1797775500000, "offset": 0}, "clock24": false}, "out": "Today at 1:05 PM"},
+  {"in": {"at": {"ms": 1797771900000, "offset": 0}, "now": {"ms": 1797775500000, "offset": 0}, "clock24": true}, "out": "Today at 13:05"},
+  {"in": {"at": {"ms": 1797689100000, "offset": 0}, "now": {"ms": 1797775500000, "offset": 0}, "clock24": false}, "out": "Yesterday at 2:05 PM"},
+  {"in": {"at": {"ms": 1797818700000, "offset": 0}, "now": {"ms": 1797775500000, "offset": 0}, "clock24": true}, "out": "Tomorrow at 02:05"},
+  {"in": {"at": {"ms": 1797343500000, "offset": 0}, "now": {"ms": 1797775500000, "offset": 0}, "clock24": false}, "out": "Tue, Dec 15 at 2:05 PM"},
+  {"in": {"at": {"ms": 1766239500000, "offset": 0}, "now": {"ms": 1797775500000, "offset": 0}, "clock24": false}, "out": "Sat, Dec 20, 2025 at 2:05 PM"},
+  {"in": {"at": {"ms": 1797725100000, "offset": 0}, "now": {"ms": 1797775500000, "offset": 0}, "clock24": true}, "out": "Today at 00:05", "note": "just after midnight on a 24-hour clock"},
+  {"in": {"at": {"ms": 1797725100000, "offset": 0}, "now": {"ms": 1797775500000, "offset": 0}, "clock24": false}, "out": "Today at 12:05 AM", "note": "12 AM"},
+  {"in": {"at": {"ms": 1797768300000, "offset": 0}, "now": {"ms": 1797775500000, "offset": 0}, "clock24": false}, "out": "Today at 12:05 PM", "note": "12 PM"},
+  {"in": {"at": {"ms": 1783180800000, "offset": -14400}, "now": {"ms": 1797775500000, "offset": -18000}, "clock24": false}, "out": "Sat, Jul 4 at 12:00 PM", "note": "a summer message read in winter keeps its summer hour (EDT, -4)"},
+  {"in": {"at": {"ms": 1797827700000, "offset": -18000}, "now": {"ms": 1797775500000, "offset": -18000}, "clock24": false}, "out": "Today at 11:35 PM", "note": "late evening in New York is already the next day in UTC"},
+  {"in": {"at": {"ms": 1793511000000, "offset": -14400}, "now": {"ms": 1793548800000, "offset": -18000}, "clock24": false}, "out": "Today at 1:30 AM", "note": "the night the clocks go back: 1:30 AM EDT"},
+  {"in": {"at": {"ms": 1793514600000, "offset": -18000}, "now": {"ms": 1793548800000, "offset": -18000}, "clock24": false}, "out": "Today at 1:30 AM", "note": "and an hour later, 1:30 AM again, EST"},
+  {"in": {"at": {"ms": 1772953140000, "offset": -18000}, "now": {"ms": 1772971200000, "offset": -14400}, "clock24": false}, "out": "Today at 1:59 AM", "note": "the night the clocks go forward: 1:59 AM EST, then 3:00 AM EDT"},
+  {"in": {"at": {"ms": 1772953200000, "offset": -14400}, "now": {"ms": 1772971200000, "offset": -14400}, "clock24": false}, "out": "Today at 3:00 AM"},
+  {"in": {"at": {"ms": 1797811500000, "offset": -28800}, "now": {"ms": 1797775500000, "offset": -28800}, "clock24": false}, "out": "Today at 4:05 PM", "note": "west of UTC: tomorrow in UTC, still today in Los Angeles"},
+  {"in": {"at": {"ms": 1797710400000, "offset": 32400}, "now": {"ms": 1797775500000, "offset": 32400}, "clock24": false}, "out": "Today at 5:00 AM", "note": "east of UTC: yesterday in UTC, today in Tokyo"},
+  {"in": {"at": {"ms": 1797775500000, "offset": 19800}, "now": {"ms": 1797775500000, "offset": 19800}, "clock24": true}, "out": "Today at 19:35", "note": "a half-hour offset"},
+  {"in": {"at": {"ms": 1797814800000, "offset": 39600}, "now": {"ms": 1797775500000, "offset": 39600}, "clock24": false}, "out": "Today at 12:00 PM", "note": "a half-hour daylight-saving shift (+11 in summer)"},
+  {"in": {"at": {"ms": 1797948300000, "offset": 50400}, "now": {"ms": 1797775500000, "offset": 50400}, "clock24": false}, "out": "Wed, Dec 23 at 4:05 AM", "note": "+14"},
+  {"in": {"at": {"ms": 1797602700000, "offset": -39600}, "now": {"ms": 1797775500000, "offset": -39600}, "clock24": true}, "out": "Fri, Dec 18 at 03:05", "note": "-11"}
+ ]
+}

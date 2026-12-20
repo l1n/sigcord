@@ -1,0 +1,44 @@
+[package]
+name = "guild-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+redb = "5"
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+base64.workspace = true
+flate2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+async-trait.workspace = true
+emojis.workspace = true
+tracing.workspace = true
+hex.workspace = true
+anyhow.workspace = true
+verified-garbage = "0.1.1"
+imbl = { version = "7", features = ["serde"] }
+unicode-segmentation = "1"
+# Profile photos: decode what the person picks, crop, scale and re-encode
+# as JPEG (dropping EXIF and other metadata). The same image crate and
+# version the desktop app already builds through GPUI.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+# Sticker packs (sticker_maker): indexed PNG and APNG, and 256 colours when
+# a sticker won't fit Signal's 300 KB. Both come with the image crate above.
+png = "0.18"
+color_quant = "1.1"
+# Remove background (sticker_maker::cutout): an open segmentation model run
+# on the device, the same on every app. Pure Rust, so it builds for iOS and
+# Android with no native library; only the apps turn it on.
+tract-onnx = { version = "=0.23.12", optional = true, default-features = false }
+# Its matrix work spread over a few cores (rayon, which tract brings).
+tract-linalg = { version = "=0.23.12", optional = true, features = ["multithread-mm"] }
+
+[features]
+cutout = ["dep:tract-onnx", "dep:tract-linalg"]
+
+[dev-dependencies]
+emojis.workspace = true
+proptest = "1"

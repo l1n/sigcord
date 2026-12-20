@@ -1,0 +1,12 @@
+{
+ "about": "A file we name (a pasted picture), on the local clock: it sorts, and two in the same second don't share a name.",
+ "core": "guild_core::when::file_stamp",
+ "pure": "file_stamp",
+ "dart": null,
+ "cases": [
+  {"in": {"at": {"ms": 1797775500123, "offset": 0}}, "out": "20261220-140500-123"},
+  {"in": {"at": {"ms": 1797775500007, "offset": -28800}}, "out": "20261220-060500-007"},
+  {"in": {"at": {"ms": 1798747200999, "offset": 19800}}, "out": "20270101-013000-999"},
+  {"in": {"at": {"ms": 1783180800000, "offset": -14400}}, "out": "20260704-120000-000"}
+ ]
+}

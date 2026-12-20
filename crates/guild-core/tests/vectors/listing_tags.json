@@ -1,0 +1,16 @@
+{
+ "about": "Discovery tags typed in (commas or new lines) added to a listing's: lowercase letters, digits and dashes, 20 at most each, five in all, no repeats.",
+ "core": "guild_core::admin_view::listing_tags",
+ "pure": "listing_tags",
+ "dart": null,
+ "cases": [
+  {"in": {"tags": [], "text": "late_night"}, "out": ["late-night"]},
+  {"in": {"tags": [], "text": "-owls-"}, "out": ["owls"]},
+  {"in": {"tags": [], "text": "#Night Owls, chill"}, "out": ["night-owls", "chill"]},
+  {"in": {"tags": [], "text": "a-very-long-tag-name-x"}, "out": ["a-very-long-tag-name"]},
+  {"in": {"tags": ["owls"], "text": "Owls\nlate  night"}, "out": ["owls", "late-night"]},
+  {"in": {"tags": ["a", "b", "c", "d"], "text": "e, f"}, "out": ["a", "b", "c", "d", "e"]},
+  {"in": {"tags": [], "text": ""}, "out": []},
+  {"in": {"tags": [], "text": "!!!, ,"}, "out": []}
+ ]
+}

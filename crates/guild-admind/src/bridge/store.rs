@@ -1,0 +1,428 @@
+//! What the bridge remembers (`bridge.redb` in the data folder): which
+//! sigcord server mirrors which guild, where every bridged message is on
+//! each side, and the sticker packs it made of each guild's emoji. That's
+//! what makes a copy resumable without duplicates (a Discord id is placed
+//! once), what lets edits, deletes, reactions and replies find their
+//! message, and what turns an emoji's markup on one side into the other's.
+
+use guild_core::ids::*;
+use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+/// Discord message id → where it is on sigcord (JSON [`Placed`]).
+const D2S: TableDefinition<u64, &[u8]> = TableDefinition::new("discord_to_signal");
+/// (group, sent_at, author; "" for our own posts) → Discord message id.
+const S2D: TableDefinition<(&[u8], u64, &str), u64> = TableDefinition::new("signal_to_discord");
+/// (Discord message id, side, emoji) → who reacted (JSON list). Side "d":
+/// Discord users, whose reaction the bridge's account makes on sigcord;
+/// "s": sigcord members, whose reaction Fletcher makes on Discord.
+const REACTS: TableDefinition<(u64, &str, &str), &[u8]> = TableDefinition::new("reactions");
+/// Discord message id → sigcord's reactions to it (JSON [`SigReactions`]).
+const SIG_REACTS: TableDefinition<u64, &[u8]> = TableDefinition::new("signal_reactions");
+const META: TableDefinition<&str, &[u8]> = TableDefinition::new("meta");
+
+/// Where a Discord message is on sigcord.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Placed {
+    pub group: GroupId,
+    /// Who wrote it on sigcord; `None`: our own post of a Discord message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<Aci>,
+    pub sent_at: u64,
+    /// The Discord channel (a thread's parent) and thread it's in.
+    pub channel: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<u64>,
+    /// Copied as history rather than posted live.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub copied: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
+}
+
+impl Placed {
+    pub fn target(&self, me: &Aci) -> MessageRef {
+        MessageRef { group: self.group, author: self.author.clone().unwrap_or_else(|| me.clone()), sent_at: self.sent_at }
+    }
+}
+
+/// sigcord members' reactions to a bridged message: both of Signal's
+/// layers (each person's one Signal reaction, and our overlay of custom
+/// emoji and more than one each), merged as our apps merge them, and what
+/// Fletcher was last told, so only changes go to Discord.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SigReactions {
+    pub state: guild_core::reactions::ReactionState,
+    /// Emoji as Discord writes them (`👍`, `<:pog:123>`).
+    pub sent: BTreeSet<String>,
+}
+
+/// What the bridge made of each guild's emoji and stickers (its own key,
+/// apart from [`State`], since a sync runs beside other requests).
+pub type EmojiBook = BTreeMap<u64, GuildEmoji>;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct GuildEmoji {
+    /// What the last sync was given (a hash of its ids, names and
+    /// flags): the same again changes nothing.
+    #[serde(default)]
+    pub hash: String,
+    /// The sticker packs the bridge made, in the manifest's order.
+    #[serde(default)]
+    pub packs: Vec<PackState>,
+    /// Discord emoji id → what it is here, for each one in a pack.
+    #[serde(default)]
+    pub emoji: BTreeMap<u64, EmojiState>,
+    #[serde(default)]
+    pub stickers: BTreeMap<u64, StickerState>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PackState {
+    pub pack: PackRef,
+    /// Discord's stickers rather than its emoji.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stickers: bool,
+    /// Discord ids, a sticker each, in sticker id order.
+    pub items: Vec<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EmojiState {
+    /// Its name on Discord, and ours.
+    pub name: String,
+    pub ours: String,
+    /// Discord's flag (its markup is `<a:…>`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub animated: bool,
+    /// Our sticker moves (false for one too big to, kept still).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moves: bool,
+    pub fallback: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StickerState {
+    pub name: String,
+    pub emoji: String,
+}
+
+impl GuildEmoji {
+    /// Where a Discord id's sticker is: (pack, sticker id).
+    pub fn place(&self, id: u64) -> Option<(&PackRef, u32)> {
+        self.packs.iter().find_map(|p| p.items.iter().position(|x| *x == id).map(|i| (&p.pack, i as u32)))
+    }
+
+    /// The Discord id behind one of our stickers, and whether it's a
+    /// Discord sticker (else an emoji).
+    pub fn item_at(&self, pack_id: &str, sticker_id: u32) -> Option<(u64, bool)> {
+        let p = self.packs.iter().find(|p| p.pack.pack_id == pack_id)?;
+        p.items.get(sticker_id as usize).map(|id| (*id, p.stickers))
+    }
+
+    /// The Discord emoji one of ours is.
+    pub fn discord(&self, ours: &str) -> Option<guild_core::bridge_emoji::DiscordEmoji> {
+        self.emoji.iter().find(|(_, e)| e.ours == ours).map(|(id, e)| guild_core::bridge_emoji::DiscordEmoji { id: *id, name: e.name.clone(), animated: e.animated })
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct State {
+    #[serde(default)]
+    pub guilds: BTreeMap<u64, GuildState>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GuildState {
+    pub server: ServerId,
+    /// What the server was made with and no Discord one has taken yet: the
+    /// first category and text channel mirrored take them over.
+    #[serde(default)]
+    pub spare_category: Option<CategoryId>,
+    #[serde(default)]
+    pub spare_channel: Option<ChannelId>,
+    #[serde(default)]
+    pub categories: BTreeMap<u64, CategoryId>,
+    #[serde(default)]
+    pub channels: BTreeMap<u64, ChannelState>,
+    #[serde(default)]
+    pub threads: BTreeMap<u64, ThreadState>,
+    /// Author name → the picture (Discord's avatar hash) last sent for it.
+    #[serde(default)]
+    pub personas: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChannelState {
+    pub id: ChannelId,
+    pub group: GroupId,
+    /// When it was first mirrored (ms): live posts are from then on, and
+    /// a copy is of what came before.
+    pub since: u64,
+    /// A copy of its past is on its way.
+    #[serde(default)]
+    pub copying: bool,
+    /// Messages copied so far.
+    #[serde(default)]
+    pub copied: u64,
+    /// No longer bridged (kept, to carry on if it's bridged again).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ThreadState {
+    /// Its parent channel (Discord).
+    pub channel: u64,
+    /// The sigcord thread, and its root's time and author (`None`: one of
+    /// our posts).
+    pub id: String,
+    pub root: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_author: Option<Aci>,
+}
+
+impl State {
+    /// The guild and channel (Discord) a sigcord group mirrors.
+    pub fn by_group(&self, g: &GroupId) -> Option<(u64, u64)> {
+        self.guilds.iter().find_map(|(gid, s)| s.channels.iter().find(|(_, c)| &c.group == g && !c.off).map(|(cid, _)| (*gid, *cid)))
+    }
+
+    /// The guild a Discord channel is in, bridged now or before.
+    pub fn guild_of(&self, channel: u64) -> Option<u64> {
+        self.guilds.iter().find(|(_, s)| s.channels.contains_key(&channel)).map(|(gid, _)| *gid)
+    }
+
+    pub fn channel(&self, channel: u64) -> Option<(u64, &GuildState, &ChannelState)> {
+        self.guilds.iter().find_map(|(gid, s)| s.channels.get(&channel).filter(|c| !c.off).map(|c| (*gid, s, c)))
+    }
+
+    /// The Discord thread whose sigcord root is (group, sent_at).
+    pub fn thread_by_root(&self, g: &GroupId, root: u64) -> Option<u64> {
+        self.guilds.values().find_map(|s| {
+            s.threads.iter().find(|(_, t)| t.root == root && s.channels.get(&t.channel).is_some_and(|c| &c.group == g)).map(|(id, _)| *id)
+        })
+    }
+}
+
+pub struct Store {
+    db: Database,
+}
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Store, String> {
+        let db = Database::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let w = db.begin_write().map_err(err)?;
+        {
+            w.open_table(D2S).map_err(err)?;
+            w.open_table(S2D).map_err(err)?;
+            w.open_table(REACTS).map_err(err)?;
+            w.open_table(SIG_REACTS).map_err(err)?;
+            w.open_table(META).map_err(err)?;
+        }
+        w.commit().map_err(err)?;
+        Ok(Store { db })
+    }
+
+    pub fn state(&self) -> Result<State, String> {
+        let r = self.db.begin_read().map_err(err)?;
+        let t = r.open_table(META).map_err(err)?;
+        let v = t.get("state").map_err(err)?;
+        match v {
+            Some(v) => serde_json::from_slice(v.value()).map_err(err),
+            None => Ok(State::default()),
+        }
+    }
+
+    pub fn save_state(&self, s: &State) -> Result<(), String> {
+        let json = serde_json::to_vec(s).map_err(err)?;
+        let w = self.db.begin_write().map_err(err)?;
+        w.open_table(META).map_err(err)?.insert("state", json.as_slice()).map_err(err)?;
+        w.commit().map_err(err)
+    }
+
+    pub fn emoji_book(&self) -> Result<EmojiBook, String> {
+        let r = self.db.begin_read().map_err(err)?;
+        let t = r.open_table(META).map_err(err)?;
+        let v = t.get("emoji").map_err(err)?;
+        match v {
+            Some(v) => serde_json::from_slice(v.value()).map_err(err),
+            None => Ok(EmojiBook::default()),
+        }
+    }
+
+    pub fn save_emoji_book(&self, b: &EmojiBook) -> Result<(), String> {
+        let json = serde_json::to_vec(b).map_err(err)?;
+        let w = self.db.begin_write().map_err(err)?;
+        w.open_table(META).map_err(err)?.insert("emoji", json.as_slice()).map_err(err)?;
+        w.commit().map_err(err)
+    }
+
+    pub fn placed(&self, discord: u64) -> Result<Option<Placed>, String> {
+        let r = self.db.begin_read().map_err(err)?;
+        let t = r.open_table(D2S).map_err(err)?;
+        let v = t.get(discord).map_err(err)?;
+        v.map(|v| serde_json::from_slice(v.value()).map_err(err)).transpose()
+    }
+
+    /// The Discord message a sigcord one is (`author` None: our own post).
+    pub fn discord_of(&self, g: &GroupId, sent_at: u64, author: Option<&Aci>) -> Result<Option<u64>, String> {
+        let r = self.db.begin_read().map_err(err)?;
+        let t = r.open_table(S2D).map_err(err)?;
+        let v = t.get((g.0.as_slice(), sent_at, author.map(|a| a.0.as_str()).unwrap_or(""))).map_err(err)?.map(|v| v.value());
+        Ok(v)
+    }
+
+    /// Place these, in one write.
+    pub fn put(&self, list: &[(u64, Placed)]) -> Result<(), String> {
+        let w = self.db.begin_write().map_err(err)?;
+        {
+            let mut d2s = w.open_table(D2S).map_err(err)?;
+            let mut s2d = w.open_table(S2D).map_err(err)?;
+            for (id, p) in list {
+                d2s.insert(*id, serde_json::to_vec(p).map_err(err)?.as_slice()).map_err(err)?;
+                let who = p.author.as_ref().map(|a| a.0.as_str()).unwrap_or("");
+                s2d.insert((p.group.0.as_slice(), p.sent_at, who), *id).map_err(err)?;
+            }
+        }
+        w.commit().map_err(err)
+    }
+
+    pub fn reactors(&self, discord: u64, side: &str, emoji: &str) -> Result<Vec<String>, String> {
+        let r = self.db.begin_read().map_err(err)?;
+        let t = r.open_table(REACTS).map_err(err)?;
+        let v = t.get((discord, side, emoji)).map_err(err)?;
+        Ok(v.and_then(|v| serde_json::from_slice(v.value()).ok()).unwrap_or_default())
+    }
+
+    pub fn set_reactors(&self, discord: u64, side: &str, emoji: &str, who: &[String]) -> Result<(), String> {
+        let w = self.db.begin_write().map_err(err)?;
+        {
+            let mut t = w.open_table(REACTS).map_err(err)?;
+            if who.is_empty() {
+                t.remove((discord, side, emoji)).map_err(err)?;
+            } else {
+                t.insert((discord, side, emoji), serde_json::to_vec(who).map_err(err)?.as_slice()).map_err(err)?;
+            }
+        }
+        w.commit().map_err(err)
+    }
+
+    /// Each emoji reacted with to a message on one side, and who.
+    pub fn reactions(&self, discord: u64, side: &str) -> Result<Vec<(String, Vec<String>)>, String> {
+        let r = self.db.begin_read().map_err(err)?;
+        let t = r.open_table(REACTS).map_err(err)?;
+        let mut out = vec![];
+        for row in t.range((discord, side, "")..).map_err(err)? {
+            let (k, v) = row.map_err(err)?;
+            let (id, s, emoji) = k.value();
+            if id != discord || s != side {
+                break;
+            }
+            out.push((emoji.to_string(), serde_json::from_slice(v.value()).unwrap_or_default()));
+        }
+        Ok(out)
+    }
+
+    /// sigcord's reactions to a message. Before they were kept merged,
+    /// only Signal's one each was, as side "s" of [`Store::reactions`]:
+    /// that's where a message bridged then starts from.
+    pub fn sig_reactions(&self, discord: u64) -> Result<SigReactions, String> {
+        let r = self.db.begin_read().map_err(err)?;
+        let t = r.open_table(SIG_REACTS).map_err(err)?;
+        if let Some(v) = t.get(discord).map_err(err)? {
+            return serde_json::from_slice(v.value()).map_err(err);
+        }
+        let mut out = SigReactions::default();
+        for (emoji, who) in self.reactions(discord, "s")? {
+            for a in who {
+                out.state.apply_signal(&Aci(a), &emoji, false, 0);
+            }
+            out.sent.insert(emoji);
+        }
+        Ok(out)
+    }
+
+    pub fn set_sig_reactions(&self, discord: u64, r: &SigReactions) -> Result<(), String> {
+        let json = serde_json::to_vec(r).map_err(err)?;
+        let w = self.db.begin_write().map_err(err)?;
+        w.open_table(SIG_REACTS).map_err(err)?.insert(discord, json.as_slice()).map_err(err)?;
+        w.commit().map_err(err)
+    }
+
+    /// How many Discord messages are placed (for status).
+    pub fn count(&self) -> Result<u64, String> {
+        let r = self.db.begin_read().map_err(err)?;
+        let t = r.open_table(D2S).map_err(err)?;
+        let n = redb::ReadableTableMetadata::len(&t).map_err(err)?;
+        Ok(n)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remembers_across_opens() {
+        let dir = std::env::temp_dir().join(format!("sg-bridge-store-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("bridge.redb");
+        let g = GroupId([3; 32]);
+        {
+            let s = Store::open(&path).unwrap();
+            let mut st = State::default();
+            st.guilds.insert(
+                1,
+                GuildState {
+                    server: ServerId("srv".into()),
+                    spare_category: None,
+                    spare_channel: None,
+                    categories: BTreeMap::new(),
+                    channels: [(5, ChannelState { id: ChannelId("c".into()), group: g, since: 9, copying: true, copied: 0, off: false })].into(),
+                    threads: BTreeMap::new(),
+                    personas: BTreeMap::new(),
+                },
+            );
+            s.save_state(&st).unwrap();
+            let ours = Placed { group: g, author: None, sent_at: 100, channel: 5, thread: None, copied: true, deleted: false };
+            let theirs = Placed { author: Some(Aci::new("ada")), sent_at: 100, copied: false, ..ours.clone() };
+            s.put(&[(10, ours), (11, theirs)]).unwrap();
+            s.set_reactors(10, "d", "👍", &["7".into()]).unwrap();
+            s.set_reactors(10, "s", "🎉", &["ada".into()]).unwrap();
+            s.set_reactors(11, "s", "👀", &["ada".into()]).unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.state().unwrap().by_group(&g), Some((1, 5)));
+        assert_eq!(s.placed(10).unwrap().unwrap().sent_at, 100);
+        assert_eq!(s.discord_of(&g, 100, None).unwrap(), Some(10), "ours and Ada's at the same time are told apart");
+        assert_eq!(s.discord_of(&g, 100, Some(&Aci::new("ada"))).unwrap(), Some(11));
+        assert_eq!(s.discord_of(&g, 101, None).unwrap(), None);
+        assert_eq!(s.reactors(10, "d", "👍").unwrap(), ["7"]);
+        assert_eq!(s.reactions(10, "s").unwrap(), [("🎉".to_string(), vec!["ada".to_string()])], "one message and side only");
+        assert!(s.reactions(10, "d").unwrap().iter().all(|(_, who)| !who.contains(&"ada".to_string())));
+        // A message's sigcord reactions from before they were kept merged.
+        let old = s.sig_reactions(10).unwrap();
+        assert_eq!((old.state.signal_of(&Aci::new("ada")), old.sent.iter().map(String::as_str).collect::<Vec<_>>()), (Some("🎉"), vec!["🎉"]));
+        let mut new = old.clone();
+        new.state.apply_overlay(&Aci::new("ada"), guild_core::ReactionEmoji::Custom("owl".into()), true, 5);
+        new.sent.insert("<:owl:1>".into());
+        s.set_sig_reactions(10, &new).unwrap();
+        assert_eq!(s.sig_reactions(10).unwrap().sent.len(), 2, "kept merged from then on");
+        let mut book = EmojiBook::new();
+        book.insert(1, GuildEmoji { hash: "h".into(), ..Default::default() });
+        s.save_emoji_book(&book).unwrap();
+        assert_eq!(s.emoji_book().unwrap(), book);
+        s.set_reactors(10, "d", "👍", &[]).unwrap();
+        assert!(s.reactors(10, "d", "👍").unwrap().is_empty());
+        assert_eq!(s.count().unwrap(), 2);
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

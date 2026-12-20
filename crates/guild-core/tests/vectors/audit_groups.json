@@ -1,0 +1,13 @@
+{
+ "about": "The audit log's filter groups, in order: key (AuditView.group) and label.",
+ "core": "guild_core::admin_view::AUDIT_GROUPS",
+ "pure": "audit_groups",
+ "dart": null,
+ "cases": [
+  {"in": {}, "out": [
+   {"key": "server", "label": "Server"}, {"key": "channels", "label": "Channels"}, {"key": "roles", "label": "Roles"},
+   {"key": "members", "label": "Members"}, {"key": "invites", "label": "Invites"}, {"key": "emoji", "label": "Emoji & Stickers"},
+   {"key": "events", "label": "Events"}, {"key": "threads", "label": "Threads"}, {"key": "integrations", "label": "Integrations"}
+  ]}
+ ]
+}

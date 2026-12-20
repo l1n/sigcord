@@ -1,0 +1,16 @@
+{
+ "about": "A presence state's name, as Discord says it: our own offline is Invisible (we chose to look offline), someone else's Offline.",
+ "core": "guild_core::fmt::presence_label",
+ "pure": "presence_label",
+ "dart": null,
+ "cases": [
+  {"in": {"state": "online", "me": false}, "out": "Online"},
+  {"in": {"state": "idle", "me": false}, "out": "Idle"},
+  {"in": {"state": "dnd", "me": false}, "out": "Do Not Disturb"},
+  {"in": {"state": "offline", "me": false}, "out": "Offline"},
+  {"in": {"state": "offline", "me": true}, "out": "Invisible"},
+  {"in": {"state": "dnd", "me": true}, "out": "Do Not Disturb"},
+  {"in": {"state": "", "me": false}, "out": ""},
+  {"in": {"state": "away", "me": false}, "out": ""}
+ ]
+}

@@ -1,0 +1,19 @@
+{
+ "about": "What an attachment is in the chat, by its type and Signal's flags alone (never its name): voice, gif (Signal's looping video), video, picture (what every app draws) or file.",
+ "core": "guild_core::media::kind",
+ "pure": null,
+ "dart": null,
+ "cases": [
+  {"in": {"content_type": "audio/aac", "voice": true}, "out": "voice"},
+  {"in": {"content_type": "video/mp4", "gif": true}, "out": "gif"},
+  {"in": {"content_type": "video/mp4"}, "out": "video"},
+  {"in": {"content_type": "video/quicktime"}, "out": "video"},
+  {"in": {"content_type": "image/gif", "gif": true}, "out": "picture"},
+  {"in": {"content_type": "image/jpeg"}, "out": "picture"},
+  {"in": {"content_type": "image/webp"}, "out": "picture"},
+  {"in": {"content_type": "image/heic"}, "out": "file"},
+  {"in": {"content_type": "application/octet-stream", "file_name": "clip.mp4"}, "out": "file"},
+  {"in": {"content_type": "application/octet-stream", "file_name": "photo.jpg"}, "out": "file"},
+  {"in": {"content_type": "application/pdf", "file_name": "notes.pdf"}, "out": "file"}
+ ]
+}

@@ -1,0 +1,326 @@
+//! Our own map style: what to draw from OpenFreeMap's OpenMapTiles layers,
+//! in which order and colours, and how wide roads are at each zoom. Warm
+//! paper land, soft greens, bright water and white roads, so friends' pins
+//! stand out.
+
+use crate::draw::{DrawList, Item, Label, EXTENT};
+use crate::mvt::{self, Layer, Tile};
+
+/// Roads get this much wider per zoom level.
+pub const GROWTH: f32 = 1.4;
+/// What the apps paint under everything.
+pub const LAND: u32 = 0xF5F1E8FF;
+
+const WATER: u32 = 0x9DD0EEFF;
+const WATER_TEXT: u32 = 0x2F6F99FF;
+const TEXT: u32 = 0x5B544DFF;
+
+/// The same map for dark themes: each colour of the style above with its
+/// night counterpart (RGB), picked by hand so roads stay lighter than the
+/// land, casings darker, water blue and parks green.
+pub const NIGHT: [(u32, u32); 26] = [
+    (LAND >> 8, 0x1B1D20),
+    (WATER >> 8, 0x1B3349),
+    (WATER_TEXT >> 8, 0x8FBCE0),
+    (TEXT >> 8, 0xC8C2BA),
+    (0xB7DCA0, 0x1E3324),
+    (0xCFE8B9, 0x213027),
+    (0xF3E6C0, 0x2D2A21),
+    (0xF4F9FC, 0x2A3138),
+    (0xF0EBE1, 0x202225),
+    (0xF8E2E0, 0x32252A),
+    (0xF4ECD4, 0x2B2922),
+    (0xD5E6CA, 0x222D26),
+    (0xBFE3A4, 0x21382A),
+    (0xECE6E3, 0x25242A),
+    (0xC3E6A6, 0x1D3724),
+    (0xE4DDD2, 0x2B2E33),
+    (0xD8C9B0, 0x4D473C),
+    (0xBDB4A8, 0x5A554E),
+    (0xE2D9CA, 0x16181B),
+    (0xFFFFFF, 0x3B4048),
+    (0xDCCFBB, 0x15171A),
+    (0xE6C987, 0x4A3C1C),
+    (0xFFE7A3, 0x7A6838),
+    (0xE0A955, 0x5A3D17),
+    (0xFFC970, 0x9C7034),
+    (0x6FB0D8, 0x3E6F91),
+];
+
+/// A style colour (RRGGBBAA) as it is at night; one the table doesn't
+/// know is darkened the same way, inverted and dimmed.
+pub fn night(rgba: u32) -> u32 {
+    let rgb = rgba >> 8;
+    let n = NIGHT.iter().find(|(d, _)| *d == rgb).map(|(_, n)| *n).unwrap_or_else(|| {
+        let ch = |shift: u32| 0x18 + (0xFF - ((rgb >> shift) & 0xFF)) / 4;
+        (ch(16) << 16) | (ch(8) << 8) | ch(0)
+    });
+    (n << 8) | (rgba & 0xFF)
+}
+
+/// One paint pass: a fill or a line of one look. Passes are drawn in this
+/// order; a feature goes into the first that takes it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Pass {
+    Wood,
+    Grass,
+    Sand,
+    Ice,
+    Residential,
+    Hospital,
+    School,
+    Cemetery,
+    Pitch,
+    Industrial,
+    Park,
+    Water,
+    River,
+    Stream,
+    Building,
+    Path,
+    Rail,
+    MinorCase,
+    MinorRoad,
+    MidCase,
+    MidRoad,
+    MajorCase,
+    MajorRoad,
+    MotorwayCase,
+    Motorway,
+    Ferry,
+}
+
+const PASSES: [Pass; 26] = [
+    Pass::Wood,
+    Pass::Grass,
+    Pass::Sand,
+    Pass::Ice,
+    Pass::Residential,
+    Pass::Hospital,
+    Pass::School,
+    Pass::Cemetery,
+    Pass::Pitch,
+    Pass::Industrial,
+    Pass::Park,
+    Pass::Water,
+    Pass::River,
+    Pass::Stream,
+    Pass::Building,
+    Pass::Path,
+    Pass::Rail,
+    Pass::MinorCase,
+    Pass::MinorRoad,
+    Pass::MidCase,
+    Pass::MidRoad,
+    Pass::MajorCase,
+    Pass::MajorRoad,
+    Pass::MotorwayCase,
+    Pass::Motorway,
+    Pass::Ferry,
+];
+
+impl Pass {
+    /// (fill, colour, width at zoom 14 for a 256-pixel tile).
+    fn look(self) -> (bool, u32, f32) {
+        match self {
+            Pass::Wood => (true, 0xB7DCA0FF, 0.0),
+            Pass::Grass => (true, 0xCFE8B9FF, 0.0),
+            Pass::Sand => (true, 0xF3E6C0FF, 0.0),
+            Pass::Ice => (true, 0xF4F9FCFF, 0.0),
+            Pass::Residential => (true, 0xF0EBE1FF, 0.0),
+            Pass::Hospital => (true, 0xF8E2E0FF, 0.0),
+            Pass::School => (true, 0xF4ECD4FF, 0.0),
+            Pass::Cemetery => (true, 0xD5E6CAFF, 0.0),
+            Pass::Pitch => (true, 0xBFE3A4FF, 0.0),
+            Pass::Industrial => (true, 0xECE6E3FF, 0.0),
+            Pass::Park => (true, 0xC3E6A6FF, 0.0),
+            Pass::Water => (true, WATER, 0.0),
+            Pass::River => (false, WATER, 2.4),
+            Pass::Stream => (false, WATER, 0.9),
+            Pass::Building => (true, 0xE4DDD2FF, 0.0),
+            Pass::Path => (false, 0xD8C9B0FF, 0.8),
+            Pass::Rail => (false, 0xBDB4A8FF, 0.9),
+            Pass::MinorCase => (false, 0xE2D9CAFF, 2.6),
+            Pass::MinorRoad => (false, 0xFFFFFFFF, 1.8),
+            Pass::MidCase => (false, 0xDCCFBBFF, 3.8),
+            Pass::MidRoad => (false, 0xFFFFFFFF, 2.8),
+            Pass::MajorCase => (false, 0xE6C987FF, 4.8),
+            Pass::MajorRoad => (false, 0xFFE7A3FF, 3.6),
+            Pass::MotorwayCase => (false, 0xE0A955FF, 5.6),
+            Pass::Motorway => (false, 0xFFC970FF, 4.2),
+            Pass::Ferry => (false, 0x6FB0D8FF, 0.8),
+        }
+    }
+}
+
+fn class<'a>(layer: &'a Layer, f: &mvt::Feature) -> &'a str {
+    layer.tag(f, "class").and_then(|v| v.as_str()).unwrap_or("")
+}
+
+/// The passes a feature is drawn in (a road is drawn twice: its casing,
+/// then itself).
+fn passes(layer: &Layer, f: &mvt::Feature, z: u8) -> &'static [Pass] {
+    let c = class(layer, f);
+    match layer.name.as_str() {
+        "landcover" => match c {
+            "wood" | "forest" => &[Pass::Wood],
+            "grass" | "farmland" | "wetland" => &[Pass::Grass],
+            "sand" => &[Pass::Sand],
+            "ice" | "glacier" => &[Pass::Ice],
+            _ => &[],
+        },
+        "landuse" => match c {
+            "residential" | "suburb" | "neighbourhood" if z >= 12 => &[Pass::Residential],
+            "hospital" => &[Pass::Hospital],
+            "school" | "university" | "college" | "kindergarten" => &[Pass::School],
+            "cemetery" => &[Pass::Cemetery],
+            "pitch" | "stadium" | "playground" | "track" => &[Pass::Pitch],
+            "industrial" | "commercial" | "retail" | "railway" | "garages" => &[Pass::Industrial],
+            _ => &[],
+        },
+        "park" => &[Pass::Park],
+        "water" => &[Pass::Water],
+        "waterway" => match c {
+            "river" | "canal" => &[Pass::River],
+            _ if z >= 13 => &[Pass::Stream],
+            _ => &[],
+        },
+        "building" if z >= 14 => &[Pass::Building],
+        "transportation" => {
+            if layer.tag(f, "brunnel").and_then(|v| v.as_str()) == Some("tunnel") {
+                return &[];
+            }
+            match c {
+                "motorway" => &[Pass::MotorwayCase, Pass::Motorway],
+                "trunk" | "primary" => &[Pass::MajorCase, Pass::MajorRoad],
+                "secondary" | "tertiary" => &[Pass::MidCase, Pass::MidRoad],
+                "minor" | "service" | "raceway" | "busway" if z >= 13 => &[Pass::MinorCase, Pass::MinorRoad],
+                "path" | "track" | "bridleway" if z >= 14 => &[Pass::Path],
+                "rail" | "transit" if z >= 12 => &[Pass::Rail],
+                "ferry" => &[Pass::Ferry],
+                _ => &[],
+            }
+        }
+        _ => &[],
+    }
+}
+
+/// Minor roads shrink more than major ones when zoomed out.
+fn width_at(pass: Pass, base: f32, z: u8) -> f32 {
+    let dz = z as f32 - 14.0;
+    let w = base * GROWTH.powf(dz);
+    let min = match pass {
+        Pass::Motorway | Pass::MotorwayCase | Pass::MajorRoad | Pass::MajorCase => 0.8,
+        _ => 0.4,
+    };
+    w.max(min)
+}
+
+fn clamp16(v: i64) -> i16 {
+    v.clamp(-8192, 12287) as i16
+}
+
+/// A part in our units, with repeated points dropped.
+fn convert(part: &[(i32, i32)], scale: f64) -> Vec<(i16, i16)> {
+    let mut out: Vec<(i16, i16)> = Vec::with_capacity(part.len());
+    for (x, y) in part {
+        let p = (clamp16((*x as f64 * scale).round() as i64), clamp16((*y as f64 * scale).round() as i64));
+        if out.last() != Some(&p) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+fn name(layer: &Layer, f: &mvt::Feature) -> Option<String> {
+    ["name:latin", "name_en", "name:en", "name"].iter().find_map(|k| layer.tag(f, k).and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from))
+}
+
+/// Style a decoded tile.
+pub fn render(z: u8, x: u32, y: u32, tile: &Tile) -> DrawList {
+    let mut buckets: Vec<Vec<Vec<(i16, i16)>>> = vec![vec![]; PASSES.len()];
+    let mut labels: Vec<Label> = vec![];
+    for layer in &tile.layers {
+        let scale = EXTENT as f64 / layer.units() as f64;
+        for f in &layer.features {
+            let kind = f.kind.unwrap_or(0);
+            if kind == mvt::POINT {
+                if let Some(l) = label(layer, f, scale, z) {
+                    labels.push(l);
+                }
+                continue;
+            }
+            let ps = passes(layer, f, z);
+            if ps.is_empty() {
+                continue;
+            }
+            let parts: Vec<Vec<(i16, i16)>> = mvt::geometry(f).iter().map(|p| convert(p, scale)).filter(|p| p.len() >= 2).collect();
+            for pass in ps {
+                let ix = PASSES.iter().position(|q| q == pass).unwrap();
+                let (fill, _, _) = pass.look();
+                if fill != (kind == mvt::POLYGON) {
+                    continue;
+                }
+                buckets[ix].extend(parts.iter().cloned());
+            }
+        }
+    }
+    let items = PASSES
+        .iter()
+        .zip(buckets)
+        .filter(|(_, paths)| !paths.is_empty())
+        .map(|(pass, paths)| {
+            let (fill, color, base) = pass.look();
+            Item { fill, color, width: if fill { 0.0 } else { width_at(*pass, base, z) }, growth: GROWTH, paths }
+        })
+        .collect();
+    labels.sort_by_key(|l| l.rank);
+    labels.truncate(40);
+    DrawList { z, x, y, items, labels }
+}
+
+fn label(layer: &Layer, f: &mvt::Feature, scale: f64, z: u8) -> Option<Label> {
+    let (size, color, base_rank) = match layer.name.as_str() {
+        "place" => match class(layer, f) {
+            "country" | "state" => (16, TEXT, 0),
+            "city" => (15, TEXT, 10),
+            "town" => (13, TEXT, 30),
+            "village" | "suburb" | "island" => (12, TEXT, 50),
+            "quarter" | "neighbourhood" | "hamlet" if z >= 12 => (11, TEXT, 70),
+            _ => return None,
+        },
+        "water_name" => (12, WATER_TEXT, 40),
+        _ => return None,
+    };
+    let text = name(layer, f)?;
+    let (px, py) = *mvt::geometry(f).first()?.first()?;
+    let (lx, ly) = ((px as f64 * scale).round() as i64, (py as f64 * scale).round() as i64);
+    // Only labels inside the tile: neighbours carry their own.
+    if !(0..EXTENT as i64).contains(&lx) || !(0..EXTENT as i64).contains(&ly) {
+        return None;
+    }
+    let rank = layer.tag(f, "rank").and_then(|v| v.as_f64()).unwrap_or(10.0).clamp(0.0, 30.0) as u8;
+    Some(Label { x: lx as i16, y: ly as i16, size, color, rank: base_rank + rank, text })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_colour_has_a_night() {
+        let lum = |rgb: u32| 0.2126 * ((rgb >> 16) & 0xFF) as f32 + 0.7152 * ((rgb >> 8) & 0xFF) as f32 + 0.0722 * (rgb & 0xFF) as f32;
+        for p in PASSES {
+            let (_, c, _) = p.look();
+            assert!(NIGHT.iter().any(|(d, _)| *d == c >> 8), "{p:?} has a night colour");
+            assert!(lum(night(c) >> 8) < 160.0, "{p:?} is dark at night");
+        }
+        assert_eq!(night(LAND), 0x1B1D20FF);
+        assert_eq!(night(0x9DD0EE80) & 0xFF, 0x80, "alpha is kept");
+        // Roads stay lighter than the land, their casings darker.
+        let land = lum(night(LAND) >> 8);
+        assert!(lum(night(0xFFFFFFFF) >> 8) > land && lum(night(0xE2D9CAFF) >> 8) < land);
+        // Unknown colours are darkened too.
+        assert!(lum(night(0xF0F0F0FF) >> 8) < 60.0);
+    }
+}

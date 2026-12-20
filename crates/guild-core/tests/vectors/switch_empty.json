@@ -1,0 +1,32 @@
+{
+ "about": "What the quick switcher says when it lists nothing: with nothing typed, there's nothing recent or unread; else nothing matched.",
+ "core": "guild_core::switcher::empty_words",
+ "pure": "switch_empty",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "query": ""
+   },
+   "out": "Nothing recent or unread yet. Type a name to search."
+  },
+  {
+   "in": {
+    "query": "  "
+   },
+   "out": "Nothing recent or unread yet. Type a name to search."
+  },
+  {
+   "in": {
+    "query": "#"
+   },
+   "out": "Nothing by that name. Try another, or a different prefix."
+  },
+  {
+   "in": {
+    "query": "zzz"
+   },
+   "out": "Nothing by that name. Try another, or a different prefix."
+  }
+ ]
+}

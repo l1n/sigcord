@@ -1,0 +1,24 @@
+{
+ "about": "Whether a file may go view-once (photos and videos, as Signal sends them), and the extension it goes with: its path's, else its name's, else one for its type. A picked file may be a cache path with no extension; the send goes by the path's, so the phone names the file with this first.",
+ "core": "guild_core::outbox::view_once_ext",
+ "pure": "view_once_ext",
+ "dart": null,
+ "cases": [
+  {"in": {"path": "/tmp/a.PNG", "name": "", "mime": ""}, "out": "png"},
+  {"in": {"path": "/tmp/b.jpeg", "name": "", "mime": ""}, "out": "jpeg"},
+  {"in": {"path": "/tmp/c.heic", "name": "", "mime": ""}, "out": "heic"},
+  {"in": {"path": "/tmp/d.mov", "name": "", "mime": ""}, "out": "mov"},
+  {"in": {"path": "/tmp/e.webm", "name": "", "mime": ""}, "out": "webm"},
+  {"in": {"path": "/tmp/f.m4v", "name": "", "mime": ""}, "out": "m4v"},
+  {"in": {"path": "/tmp/a.gif", "name": "", "mime": ""}, "out": null},
+  {"in": {"path": "/tmp/b.pdf", "name": "", "mime": ""}, "out": null},
+  {"in": {"path": "/tmp/c", "name": "", "mime": ""}, "out": null},
+  {"in": {"path": "/tmp/d.m4a", "name": "", "mime": "audio/mp4"}, "out": null},
+  {"in": {"path": "/cache/image_picker_1", "name": "IMG_0001.HEIC", "mime": "image/heic"}, "out": "heic"},
+  {"in": {"path": "/cache/image_picker_1", "name": "", "mime": "image/jpeg"}, "out": "jpg"},
+  {"in": {"path": "/cache/x.bin", "name": "clip", "mime": "video/quicktime"}, "out": "mov"},
+  {"in": {"path": "/cache/x", "name": "x", "mime": "image/gif"}, "out": null},
+  {"in": {"path": "/cache/x", "name": "x.txt", "mime": "VIDEO/MP4"}, "out": "mp4"},
+  {"in": {"path": "/cache/x.jpg", "name": "x.mov", "mime": "video/quicktime"}, "out": "jpg"}
+ ]
+}

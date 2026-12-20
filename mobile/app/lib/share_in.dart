@@ -1,0 +1,142 @@
+// Sharing into the app from another one (the share sheet: Android's
+// ShareActivity.kt, iOS's Share extension and ShareIn.swift; see DESIGN.md,
+// Sharing in from other apps): pick a chat, and it opens with the text in
+// the box and the first file ready to send (the rest follow one by one), as
+// Signal does. Which chats, in what order, and whom the search finds come
+// from core (share_targets, Pure.shareMatching); this draws them.
+
+import 'dart:io';
+
+// ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
+import 'package:flutter/material.dart';
+
+import 'attachments.dart';
+import 'pure.dart';
+import 'store.dart';
+import 'theme.dart';
+
+/// What a chat's composer takes up when it opens: set by the share picker.
+class ShareDraft {
+  ShareDraft({required this.group, required this.text, required this.files});
+  final String group;
+  final String text;
+  final List<PickedFile> files;
+}
+
+/// Ask where [s] goes, then open that chat with it in the composer.
+Future<void> showSharePicker(BuildContext context, GuildStore store, SharedIn s) async {
+  if (s.failed > 0) {
+    store.showNotice(s.failed == 1 ? 'One file couldn’t be read (files over 100 MB can’t be sent).' : '${s.failed} files couldn’t be read or were past the first ten.');
+  }
+  if (s.text.isEmpty && s.files.isEmpty) return;
+  final t = await Navigator.of(context).push<Json>(MaterialPageRoute(builder: (_) => _SharePicker(store: store, share: s)));
+  if (t == null) {
+    // Closed without a chat: the share is gone (iOS's inbox was emptied
+    // when it was taken), so are the copies made for it.
+    for (final f in s.files) {
+      try {
+        await File(f.path).delete();
+      } on FileSystemException {
+        // Already gone.
+      }
+    }
+    return;
+  }
+  final group = t['group'] as String;
+  store.shareDraft = ShareDraft(group: group, text: s.text, files: s.files);
+  // Null: one of Signal's own chats.
+  await store.openGroup(group, server: t['server'] as String?);
+}
+
+class _SharePicker extends StatefulWidget {
+  const _SharePicker({required this.store, required this.share});
+  final GuildStore store;
+  final SharedIn share;
+  @override
+  State<_SharePicker> createState() => _SharePickerState();
+}
+
+class _SharePickerState extends State<_SharePicker> {
+  final search = TextEditingController();
+
+  /// The chats from core (share_targets): Signal's own first, then each
+  /// server's that take a plain message.
+  List<Json>? targets;
+
+  @override
+  void initState() {
+    super.initState();
+    search.addListener(() => setState(() {}));
+    _load();
+  }
+
+  @override
+  void dispose() {
+    search.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    List<Json> out = const [];
+    try {
+      out = ((await widget.store.guild.call('share_targets')) as List).cast<Json>();
+    } catch (_) {}
+    if (mounted) setState(() => targets = out);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.share;
+    final shown = Pure.shareMatching(targets ?? const <Json>[], search.text);
+    final what = [
+      if (s.files.isNotEmpty) s.files.length == 1 ? s.files.first.name : '${s.files.length} files',
+      if (s.text.isNotEmpty) s.text,
+    ].join(' · ');
+    return Scaffold(
+      appBar: AppBar(title: const Text('Share to…')),
+      body: Column(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+          child: Text(what, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.muted)),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+          child: TextField(
+            controller: search,
+            decoration: const InputDecoration(prefixIcon: Icon(Icons.search_rounded), hintText: 'Search chats and channels', isDense: true),
+          ),
+        ),
+        Expanded(
+          child: targets == null
+              ? const Center(child: CircularProgressIndicator())
+              : shown.isEmpty
+                  ? Center(child: Text('No chats match', style: TextStyle(color: Palette.muted)))
+                  : ListView.builder(
+                      itemCount: shown.length,
+                      itemBuilder: (_, i) {
+                        final t = shown[i];
+                        final kind = t['kind'] as String? ?? 'text';
+                        return ListTile(
+                          leading: Icon(
+                              t['note_to_self'] == true
+                                  ? Icons.note_alt_outlined
+                                  : kind == 'dm'
+                                  ? Icons.person_rounded
+                                  : kind == 'group'
+                                      ? Icons.group_rounded
+                                      : kind == 'announcement'
+                                          ? Icons.campaign_rounded
+                                          : Icons.tag_rounded,
+                              color: Palette.muted),
+                          title: Text(t['name'] as String? ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
+                          // A server's channel says which server; Signal's own chats don't.
+                          subtitle: t['server'] == null ? null : Text(t['server_name'] as String? ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
+                          onTap: () => Navigator.of(context).pop(t),
+                        );
+                      },
+                    ),
+        ),
+      ]),
+    );
+  }
+}

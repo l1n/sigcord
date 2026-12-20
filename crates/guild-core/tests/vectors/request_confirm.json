@@ -1,0 +1,16 @@
+{
+ "about": "A message request's answer's question (the request bar's Block, Delete and Block & Delete), its button red; Accept goes straight ahead (null). Block's is block_confirm's.",
+ "core": "guild_core::asks::request_confirm",
+ "pure": "request_confirm",
+ "dart": null,
+ "cases": [
+  {"in": {"answer": "accept", "name": "Sam"}, "out": null},
+  {"in": {"answer": "block", "name": "Sam"}, "out": {"title": "Block Sam?", "body": "Sam won't be able to message or call you, and you won't see their messages in any chat, on any of your devices. They aren't told.", "action": "Block", "danger": true, "reason": null}},
+  {"in": {"answer": "delete", "name": "Sam"}, "out": {"title": "Delete the request from Sam?", "body": "The chat is removed from this device. Sam isn't told.", "action": "Delete", "danger": true, "reason": null}},
+  {"in": {"answer": "block_and_delete", "name": "Sam"}, "out": {"title": "Block and delete Sam?", "body": "Sam won't be able to message or call you, and this chat is removed from this device. They aren't told.", "action": "Block & Delete", "danger": true, "reason": null}},
+  {"in": {"answer": "accept", "name": "Ada Lovelace"}, "out": null},
+  {"in": {"answer": "block", "name": "Ada Lovelace"}, "out": {"title": "Block Ada Lovelace?", "body": "Ada Lovelace won't be able to message or call you, and you won't see their messages in any chat, on any of your devices. They aren't told.", "action": "Block", "danger": true, "reason": null}},
+  {"in": {"answer": "delete", "name": "Ada Lovelace"}, "out": {"title": "Delete the request from Ada Lovelace?", "body": "The chat is removed from this device. Ada Lovelace isn't told.", "action": "Delete", "danger": true, "reason": null}},
+  {"in": {"answer": "block_and_delete", "name": "Ada Lovelace"}, "out": {"title": "Block and delete Ada Lovelace?", "body": "Ada Lovelace won't be able to message or call you, and this chat is removed from this device. They aren't told.", "action": "Block & Delete", "danger": true, "reason": null}}
+ ]
+}

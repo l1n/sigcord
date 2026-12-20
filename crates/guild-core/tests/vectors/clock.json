@@ -1,0 +1,18 @@
+{
+ "about": "A length or a time into it: a video's poster, the player, a voice message, the recording bar, a call's timer. To the nearest second.",
+ "core": "guild_core::fmt::clock",
+ "pure": "clock",
+ "dart": null,
+ "cases": [
+  {"in": {"ms": 0}, "out": "0:00"},
+  {"in": {"ms": 499}, "out": "0:00"},
+  {"in": {"ms": 4600}, "out": "0:05"},
+  {"in": {"ms": 7000}, "out": "0:07"},
+  {"in": {"ms": 59500}, "out": "1:00"},
+  {"in": {"ms": 62000}, "out": "1:02"},
+  {"in": {"ms": 75000}, "out": "1:15"},
+  {"in": {"ms": 600000}, "out": "10:00"},
+  {"in": {"ms": 3700000}, "out": "1:01:40"},
+  {"in": {"ms": 3723000}, "out": "1:02:03"}
+ ]
+}

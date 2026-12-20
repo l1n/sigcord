@@ -1,0 +1,55 @@
+[package]
+name = "guild-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+guild-core = { path = "../crates/guild-core" }
+guild-signalcli = { path = "../crates/guild-signalcli" }
+serde_json = "1"
+
+# Its own workspace: built with nightly + sanitizer flags by cargo-fuzz.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "control_decode"
+path = "fuzz_targets/control_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "segment"
+path = "fuzz_targets/segment.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "manifest_update"
+path = "fuzz_targets/manifest_update.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "signalcli_parse"
+path = "fuzz_targets/signalcli_parse.rs"
+test = false
+doc = false
+bench = false
+
+# Not a fuzz target: writes starting corpora (valid control messages,
+# manifests, envelopes) so the fuzzers begin from realistic inputs.
+[[bin]]
+name = "make_seeds"
+path = "src/bin/make_seeds.rs"
+test = false
+doc = false
+bench = false

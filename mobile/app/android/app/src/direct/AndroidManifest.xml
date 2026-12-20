@@ -1,0 +1,48 @@
+<!-- The direct build's own (the APKs testers install and update from the
+     update group): the updater. Google Play's build has none of it, since
+     Play forbids an app updating itself (docs/release/google-play.md). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Updates (Updater.kt): installing a newer sigcord posted in the
+         update group. Android asks first for "Install unknown apps" for
+         this app, and then each time, unless it installs by itself. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <!-- Installing updates by themselves (AutoUpdate.kt): Android 12+ lets
+         an app that declares this update itself without asking. A normal
+         permission, granted at install. -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"/>
+    <application>
+        <!-- PackageInstaller's answers about an update (Updater.kt). -->
+        <receiver
+            android:name=".UpdateReceiver"
+            android:exported="false" />
+        <!-- After our own update: friend-map sharing comes back
+             (AutoUpdate.kt). Exported only for Android's own broadcast,
+             which no other app may send. -->
+        <receiver
+            android:name=".ReplacedReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+            </intent-filter>
+        </receiver>
+        <!-- The app signing key's certificate (SHA-256): the old package
+             moves to app.sigcord signed with it, and with nothing else
+             (Updater.kt, Move.kt; app/build.gradle). -->
+        <meta-data
+            android:name="org.signalguilds.app_signer"
+            android:value="sha256:${sgAppSigner}" />
+        <!-- The move (Move.kt): the new app tells the old one it has
+             restored, and the old one stops. Exported because the two are
+             signed with different keys; Move.kt checks the caller is
+             app.sigcord signed with that key. It serves no data. -->
+        <provider
+            android:name=".MoveProvider"
+            android:authorities="${applicationId}.move"
+            android:exported="true" />
+    </application>
+    <!-- The move: each side sees the other (Android 11+ hides other apps). -->
+    <queries>
+        <package android:name="app.sigcord"/>
+        <package android:name="org.signalguilds.signal_guilds"/>
+    </queries>
+</manifest>

@@ -1,0 +1,12 @@
+{
+ "about": "Leave Server's question, from the server menu or the phone's server sheet: Discord's words (\"Leave 'Name'\", Leave Server), for a server made of Signal groups, its button red. A server not read yet (no name) is \"this server\".",
+ "core": "guild_core::asks::leave_server_confirm",
+ "pure": "leave_server_confirm",
+ "dart": null,
+ "cases": [
+  {"in": {"name": "Night Owls"}, "out": {"title": "Leave 'Night Owls'", "body": "Are you sure you want to leave Night Owls? You'll leave every one of its Signal groups, and you won't be able to rejoin unless you're invited again.", "action": "Leave Server", "danger": true, "reason": null}},
+  {"in": {"name": "🦉 Owl Club"}, "out": {"title": "Leave '🦉 Owl Club'", "body": "Are you sure you want to leave 🦉 Owl Club? You'll leave every one of its Signal groups, and you won't be able to rejoin unless you're invited again.", "action": "Leave Server", "danger": true, "reason": null}},
+  {"in": {"name": "Ada's place"}, "out": {"title": "Leave 'Ada's place'", "body": "Are you sure you want to leave Ada's place? You'll leave every one of its Signal groups, and you won't be able to rejoin unless you're invited again.", "action": "Leave Server", "danger": true, "reason": null}},
+  {"in": {"name": ""}, "out": {"title": "Leave Server", "body": "Are you sure you want to leave this server? You'll leave every one of its Signal groups, and you won't be able to rejoin unless you're invited again.", "action": "Leave Server", "danger": true, "reason": null}}
+ ]
+}

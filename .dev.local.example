@@ -1,0 +1,57 @@
+# Personal settings for ./dev, read by scripts/phone.sh, bot.sh and signing.sh.
+# Copy this file to .dev.local (git-ignored) and fill it in; never commit
+# the real values.
+
+# ./dev phone: the local port an SSH tunnel forwards to the phone's Termux
+# sshd, and the host key alias it's known by in ~/.ssh/known_hosts.
+SG_PHONE_PORT=<port>
+SG_PHONE_ALIAS=<host-key-alias>
+# Only this app id (default: app.sigcord, or the bridge build's old
+# org.signalguilds.signal_guilds).
+#SG_PHONE_PACKAGE=app.sigcord
+# Seconds before giving up on (and stopping) an install that hangs.
+SG_PHONE_TIMEOUT=900
+
+# ./dev bot and ./dev publish: the bot's linked device lives on the server
+# (scripts/bot-remote.sh). Without SG_BOT_REMOTE they use signal-cli on this
+# Mac. Quote paths with ~: it's the server's home, not this Mac's.
+SG_BOT_REMOTE='<user>@<host>'
+# Holds bin/signal-cli and signal-cli-data/.
+SG_BOT_REMOTE_DIR='~/sigcord'
+# guild-admind and its --data folder, as the bridge runs it (with --devbot).
+#SG_BOT_REMOTE_ADMIND='~/sigcord/bin/guild-admind'
+#SG_BOT_REMOTE_CONFIG='~/sigcord/signal-cli-data'
+#SG_BOT_REMOTE_ADMIND_DATA='~/sigcord/data'
+
+# ./dev ios-adhoc: iOS Ad Hoc builds signed by your Apple Developer team
+# (scripts/ios-adhoc.sh; the whole setup: docs/release/ios-ad-hoc.md).
+# Without SG_IOS_TEAM it stops before building and says what's missing.
+# Your team ID (developer.apple.com > Account > Membership details).
+#SG_IOS_TEAM=<10 letters and digits>
+# automatic (default): xcodebuild registers the ids and capabilities and makes
+# the Ad Hoc profile itself, with the account in Xcode > Settings > Accounts or
+# an App Store Connect API key (all three below). manual: profiles you made.
+#SG_IOS_SIGNING=automatic
+#SG_IOS_ASC_KEY=~/.config/sigcord/AuthKey_<key id>.p8
+#SG_IOS_ASC_KEY_ID=<key id>
+#SG_IOS_ASC_ISSUER=<issuer id>
+# manual only: each target's Ad Hoc profile, by name, and the certificate.
+#SG_IOS_PROFILE_APP='sigcord Ad Hoc'
+#SG_IOS_PROFILE_SHARE='sigcord Share Ad Hoc'
+#SG_IOS_PROFILE_SCREENSHARE='sigcord ScreenShare Ad Hoc'
+#SG_IOS_IDENTITY='Apple Distribution'
+# Only if the portal says the bundle id is taken: your own (the extensions get
+# .Share and .ScreenShare after it; the app group defaults to group.<it>).
+#SG_IOS_BUNDLE_ID=app.sigcord
+#SG_IOS_APP_GROUP=group.app.sigcord
+# Communication notifications (the sender's photo on a message): 1 (default) or 0.
+#SG_IOS_COMM_NOTIFICATIONS=1
+# The https address the install page will be at (no trailing slash needed):
+# ./dev ios-adhoc then writes build/out/ios-ota/ to put there.
+#SG_IOS_OTA_URL='https://<host>/<long random path>'
+# The testers' devices, a file outside the repo: a line each, UDID, a tab, a name.
+#SG_IOS_DEVICES=~/.config/sigcord/ios-devices.txt
+# ./dev keys and the release builds: where the Android release keystores
+# live (default ~/.config/sigcord/android-signing). Keep it outside the repo
+# and back it up offline; the passwords are in the macOS Keychain.
+#SG_ANDROID_KEYS="$HOME/.config/sigcord/android-signing"

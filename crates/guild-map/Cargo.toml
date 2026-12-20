@@ -1,0 +1,14 @@
+[package]
+name = "guild-map"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "Map tiles for signal-guilds' friend map: OpenFreeMap vector tiles, cached, decoded and styled into draw lists both apps paint"
+# Built and tested in the desktop's workspace (`cd apps/desktop && cargo test -p guild-map`);
+# the mobile FFI uses it by path. Only crates already in both lockfiles.
+workspace = "../../apps/desktop"
+
+[dependencies]
+prost = "0.14"
+flate2 = "1"
+serde_json = "1"

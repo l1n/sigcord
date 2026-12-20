@@ -1,0 +1,14 @@
+{
+ "about": "Signal's \"Member of A, B and C\": three names at most, then how many more.",
+ "core": "guild_core::engine::in_common::member_of",
+ "pure": "member_of",
+ "dart": null,
+ "cases": [
+  {"in": {"names": []}, "out": null},
+  {"in": {"names": ["Night Owls"]}, "out": "Member of Night Owls"},
+  {"in": {"names": ["Night Owls", "Family"]}, "out": "Member of Night Owls and Family"},
+  {"in": {"names": ["A", "B", "C"]}, "out": "Member of A, B and C"},
+  {"in": {"names": ["A", "B", "C", "D"]}, "out": "Member of A, B, C and 1 more"},
+  {"in": {"names": ["A", "B", "C", "D", "E"]}, "out": "Member of A, B, C and 2 more"}
+ ]
+}

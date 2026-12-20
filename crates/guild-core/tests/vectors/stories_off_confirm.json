@@ -1,0 +1,9 @@
+{
+ "about": "Turning stories off, Signal's words: the stories we shared lately are deleted, so it's red.",
+ "core": "guild_core::asks::stories_off_confirm",
+ "pure": "stories_off_confirm",
+ "dart": null,
+ "cases": [
+  {"in": {}, "out": {"title": "Turn off stories?", "body": "You will no longer be able to share or view stories. Story updates you have recently shared will also be deleted.", "action": "Turn Off", "danger": true, "reason": null}}
+ ]
+}

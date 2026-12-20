@@ -1,0 +1,18 @@
+[package]
+name = "guild-signalcli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "signal-guilds backend that drives a signal-cli JSON-RPC process (desktop; full group admin)"
+
+[dependencies]
+guild-core = { path = "../guild-core" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+async-trait.workspace = true
+tracing.workspace = true
+anyhow.workspace = true
+base64.workspace = true
+hex.workspace = true
+uuid.workspace = true

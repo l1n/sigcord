@@ -1,0 +1,5 @@
+# sigcord's Mac update key (Ed25519 public key, base64), baked into every
+# build: the app installs only update zips signed by its private half.
+# Empty (comments only) turns Mac updates off. See DESIGN.md, "Mac updates
+# through the same group", and publish-update.sh.
+6Vjkdk1la3BZNP8apXAmk+S2mVr7nrj/H+YO4OCTxtk=

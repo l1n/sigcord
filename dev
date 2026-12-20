@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+# Every build, test, emulator and install step, in one place. Run from anywhere: ./dev <command>
+# Each runs in scripts/env.sh's environment (nix-shell compiler and SDK variables
+# scrubbed; the flake's cmake, protoc and cargo-nextest on PATH). For ad hoc
+# commands in the same environment: source scripts/env.sh
+#
+# Desktop
+#   ui [args]       build and launch the desktop app on the demo network
+#   shots [--only GLOB[,GLOB...]] [--out DIR]
+#                   build, then render UI states to apps/desktop/screenshots/ (all of them,
+#                   ~5 min); --only renders just the matching ones (e.g. '83*', quicker),
+#                   --out puts them elsewhere
+#   signal [args]   build with presage (real Signal, links on first run), install it as
+#                   /Applications/sigcord.app, and run it here (its logs in this terminal)
+#   install         the same build and install, without running it (open it from Spotlight)
+# Tests
+#   test [args]     guild-core + guild-signalcli tests (PROPTEST_CASES=5000 ./dev test for a deep run)
+#   test-all [group...]  core, desktop, mobile Rust and Flutter suites in parallel (nextest),
+#                   a line per group and only the failures (logs in build/logs/)
+#   quick           what `watch` runs on save: core tests, then the desktop build
+#   watch           rerun `quick` whenever a .rs file under crates/ or apps/desktop/src changes
+#   check           type-check the root workspace and build the desktop app
+#   fuzz [secs]     run each cargo-fuzz target for N seconds (default 30)
+#   load [c m n]    scale benchmark: c channels, m members, n messages (default 100000 1000 200000)
+# Mobile (outputs in build/out/)
+#   apk [release|profile] [play]  Android: Rust library if its sources changed, then the
+#                   split arm64 APK -> build/out/sigcord-<mode>.apk; play: Google Play's
+#                   build (no updater) -> sigcord-play-<mode>.apk. Release APKs are signed
+#                   with the release keys once made (./dev keys), else the debug key
+#   apk bridge      the old package's last build (debug key, knows the new key), which
+#                   moves old installs to app.sigcord -> build/out/sigcord-bridge.apk
+#   aab             Google Play's App Bundle (play, release, upload key, checked)
+#                   -> build/out/sigcord-play.aab (docs/release/google-play.md)
+#   keys new|status|pepk|copy-password ...
+#                   the Android release keys, kept outside the repo (scripts/signing.sh)
+#   listing graphics|screenshots [STATE...]
+#                   Google Play's icon, feature graphic and phone screenshots (demo,
+#                   emulator 1) -> docs/release/play-listing/ (scripts/play-listing.sh)
+#   ios-sim [--run] iOS: simulator Rust library if changed, then the simulator build;
+#                   --run: autodemo smoke test on the simulator -> build/out/ios-sim.png
+#   ios-adhoc [check|unsigned|devices|ota [IPA]]
+#                   iOS Ad Hoc for testers' iPhones, signed by your Apple team (SG_IOS_* in
+#                   .dev.local): archive and export -> build/out/sigcord-<version>-<build>.ipa,
+#                   and with SG_IOS_OTA_URL the install page in build/out/ios-ota/. check: what's
+#                   missing; unsigned: the archive without a team (docs/release/ios-ad-hoc.md)
+#   release         Rust for Android, release + profile APKs, Rust for iOS, then `install`
+#                   unless the Mac app is running (SG_SKIP_INSTALL=1: never)
+#   mobile-run [args]  flutter run on an emulator, for hot reload (Dart-only changes)
+#   itest ios|android [FILE...]  on-device tests on the demo (mobile/app/integration_test),
+#                   on the simulator or emulator 1; screenshots -> build/out/itest-*.png
+#   itest ios|android notify     a notification's Mark read and Reply pressed in the system's
+#                   UI, in the background and after a kill (scripts/notify-itest.sh)
+#   itest android update         the in-app update installed for real: offer, checks, refusals,
+#                   "Install unknown apps", Android's question, installing by itself (and
+#                   when Android asks anyway), and the move from the old package to
+#                   app.sigcord (scripts/update-itest.sh)
+#   itest ios|android location   the phone's location on the friend map (emulator 2 on
+#                   Android); itest ios back: iOS's edge swipe (scripts/device-itest.sh)
+#   emu [1|2] start|stop|install [apk]|demo|shot|ui ...
+#                   headless emulators: 1 = sg_pixel (emulator-5554), 2 = sg_pixel2 (5556)
+#   phone [apk]     install on your phone over its SSH tunnel (settings in .dev.local)
+# Developer bot (its linked device: on the server with SG_BOT_REMOTE in .dev.local,
+# else signal-cli here; scripts/bot.sh)
+#   bot pair|status|receive|create-group|approve|announce|test ...
+#                   pair it (you, once), keep testers' debug logs, run the update
+#                   group; ./dev bot help. Nothing is sent without --yes
+#   publish [apk] [--mac [app|zip]] [--yes]
+#                   post builds to the update group (= ./dev bot publish); without
+#                   --yes it shows what it would send
+# Other
+#   twemoji         (re)fetch the Twemoji images into assets/twemoji
+#   worktree ...    parallel work: add <name> [core|desktop|signal|mobile|all], rm <name>, ls
+#                   (git worktrees in ../sg-wt with cloned build caches; see scripts/worktree.sh)
+#   prune [--dry-run]
+#                   delete old build copies cargo keeps forever (main and every worktree;
+#                   scripts/prune.py). Builds run it themselves when space runs low
+#
+# Builds wait for disk space (pruning first) and, for the big ones, for one of
+# SG_BUILD_SLOTS (default 2) machine-wide build slots: scripts/gate.py. They
+# say so on stderr while they wait. SG_NO_GATE=1 skips it.
+#
+# Desktop dev builds always include the `screenshot` feature, so `ui` and
+# `shots` share one binary and one incremental cache. Switching features
+# back and forth was what made rebuilds take 30 s or more.
+set -euo pipefail
+root="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=scripts/env.sh
+source "$root/scripts/env.sh"
+desk="$root/apps/desktop"
+feat=(--features screenshot)
+
+timed() {
+  local label="$1"; shift
+  local t0=$SECONDS
+  if "$@"; then echo "✓ $label ($((SECONDS - t0))s)"; else local rc=$?; echo "✗ $label ($((SECONDS - t0))s)"; return $rc; fi
+}
+
+desk_build() { "$desk/build.sh" build -q "${feat[@]}"; }
+core_test() { (cd "$root" && cargo test -q -p guild-core -p guild-signalcli "$@" 2>&1 | grep -vE '^(running [0-9]+ tests?|test result: ok\.|\s*$|\.+$)' || true; exit "${PIPESTATUS[0]}"); }
+
+# shots [--only GLOB] [--out DIR]
+shots() {
+  local only="" out=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --only) only="${2:?--only needs a glob, e.g. '83*'}"; shift 2 ;;
+      --out) out="${2:?--out needs a folder}"; shift 2 ;;
+      *) echo "usage: ./dev shots [--only GLOB[,GLOB...]] [--out DIR]" >&2; exit 2 ;;
+    esac
+  done
+  timed "desktop build" desk_build
+  if [ -z "$out" ]; then
+    out="$desk/screenshots"
+    # A full run replaces the set; a filtered one only its own pictures.
+    [ -n "$only" ] || rm -rf "$out"
+  fi
+  mkdir -p "$out"
+  out="$(cd "$out" && pwd)"
+  local mark="$root/build/logs/.shots-start"
+  mkdir -p "$root/build/logs" && : > "$mark"
+  render() { SIGNAL_GUILDS_SHOTS_ONLY="$only" "$desk/target/debug/guild-desktop" --demo --screenshot "$out" >"$desk/shots.log" 2>&1; }
+  timed "screenshots${only:+ ($only)}" render || { tail -20 "$desk/shots.log"; exit 1; }
+  find "$out" -name '*.png' -newer "$mark" | LC_ALL=C sort | sed 's|^|  |'
+}
+
+cmd="${1:-help}"; shift || true
+case "$cmd" in
+  help|-h|--help|worktree|emu|phone|bot|publish|prune|keys) ;;
+  *) [ -d "$root/assets/twemoji/72x72" ] || { echo "fetching Twemoji (first run)…"; "$root/scripts/fetch-twemoji.sh"; }
+     # Remove background's model: fetched once into a shared cache (not
+     # git), checked, and put in assets/cutout and the Flutter app's assets.
+     "$root/scripts/cutout-model.sh" sync ;;
+esac
+# The main checkout (this one, or the one this worktree belongs to).
+main="$(env -u DEVELOPER_DIR -u SDKROOT /usr/bin/git -C "$root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || echo "$root/.git")"
+main="$(dirname "$main")"
+gate() { [ "${SG_NO_GATE:-}" = 1 ] || python3 -I "$root/scripts/gate.py" --main "$main" --checkout "$root" --pid $$ --what "$cmd" "$@"; }
+case "$cmd" in
+  test-all|apk|aab|listing|ios-sim|itest|release|mobile-run|signal|install|fuzz|load) gate --min-gb 15 --slots "${SG_BUILD_SLOTS:-2}" ;;
+  test|quick|ui|shots|check) gate --min-gb 8 ;;
+  ios-adhoc) case "${1:-build}" in build|unsigned) gate --min-gb 15 --slots "${SG_BUILD_SLOTS:-2}" ;; esac ;;
+esac
+case "$cmd" in
+  test)    timed "tests" core_test "$@" ;;
+  test-all) exec "$root/scripts/test-all.sh" "$@" ;;
+  quick)   timed "tests" core_test && timed "desktop build" desk_build ;;
+  ui)      timed "desktop build" desk_build && exec "$desk/target/debug/guild-desktop" --demo "$@" ;;
+  signal|install)
+    timed "desktop build (presage)" env PRESAGE=1 "$desk/build.sh" build -q
+    app="$("$desk/bundle.sh" "$desk/target-signal/debug/guild-desktop")"
+    echo "✓ installed $app"
+    [ "$cmd" = signal ] && exec "$app/Contents/MacOS/guild-desktop" --signal "$@"
+    exit 0 ;;
+  shots)   shots "$@" ;;
+  watch)
+    command -v watchexec >/dev/null || { echo "watchexec not found (scripts/env.sh takes it from the flake)"; exit 1; }
+    exec watchexec -w "$root/crates" -w "$desk/src" -e rs --on-busy-update restart --clear -- "$root/dev" quick ;;
+  check)   timed "root check" bash -c "cd '$root' && cargo check -q --workspace --all-targets" && timed "desktop build" desk_build ;;
+  fuzz)    exec "$root/fuzz/run.sh" "$@" ;;
+  apk|aab|ios-sim|release|mobile-run) exec "$root/scripts/mobile.sh" "$cmd" "$@" ;;
+  ios-adhoc) exec "$root/scripts/ios-adhoc.sh" "$@" ;;
+  keys)    exec "$root/scripts/signing.sh" "$@" ;;
+  listing) exec "$root/scripts/play-listing.sh" "$@" ;;
+  emu)     exec "$root/scripts/emu.sh" "$@" ;;
+  itest)   exec "$root/scripts/itest.sh" "$@" ;;
+  phone)   exec "$root/scripts/phone.sh" "$@" ;;
+  bot)     exec "$root/scripts/bot.sh" "$@" ;;
+  publish) exec "$root/scripts/bot.sh" publish "$@" ;;
+  twemoji) exec "$root/scripts/fetch-twemoji.sh" ;;
+  worktree) exec "$root/scripts/worktree.sh" "$@" ;;
+  prune)   shopt -s nullglob; wts=("${SG_WORKTREES:-$(dirname "$main")/sg-wt}"/*/.git); wts=("${wts[@]%/.git}")
+           python3 -I "$root/scripts/prune.py" "$@" --main "$main" "$main" "${wts[@]}"
+           df -h "$main" | awk 'NR==2 { print "free: " $4 }' ;;
+  load)    cd "$root" && exec cargo run --release -q -p guild-core --example load -- "${1:-100000}" "${2:-1000}" "${3:-200000}" ;;
+  help|-h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0" ;;
+  *)       echo "unknown command: $cmd (./dev help)" >&2; exit 2 ;;
+esac

@@ -1,0 +1,706 @@
+//! On-disk message store.
+//!
+//! The engine keeps only a recent window of each channel in memory; the rest
+//! lives here. Writes are batched: the engine collects [`StoreOp`]s and the
+//! client commits them in one transaction (one fsync) per save tick, so a
+//! burst of a thousand reactions to one message costs one row write, not a
+//! thousand.
+
+use crate::engine::StoredMessage;
+use crate::ids::*;
+use crate::reactions::ReactionState;
+use redb::{Database, Durability, ReadableDatabase, ReadableTable, TableDefinition};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+/// (group, sent_at, author) → JSON of a [`StoredMessage`].
+const MESSAGES: TableDefinition<(&[u8], u64, &str), &[u8]> = TableDefinition::new("messages");
+/// (group, sent_at, author) → JSON of a [`ReactionState`].
+const REACTIONS: TableDefinition<(&[u8], u64, &str), &[u8]> = TableDefinition::new("reactions");
+/// group → JSON of an [`Activity`].
+const ACTIVITY: TableDefinition<&[u8], &[u8]> = TableDefinition::new("activity");
+/// Downloaded attachments and sticker images, so they show offline:
+/// key → bytes, and key → (size, last used) for eviction.
+const BLOBS: TableDefinition<&str, &[u8]> = TableDefinition::new("blobs");
+const BLOB_META: TableDefinition<&str, (u64, u64)> = TableDefinition::new("blob_meta");
+/// Disappearing messages whose timer has started: (expires at ms, group,
+/// sent_at, author) → (). Ordered by deadline, so a sweep reads only what
+/// is due.
+const EXPIRY: TableDefinition<(u64, &[u8], u64, &str), ()> = TableDefinition::new("expiry");
+/// Disappearing messages not yet seen (timer not started): (group,
+/// sent_at, author) → (). Marking a channel read starts these.
+const UNSTARTED: TableDefinition<(&[u8], u64, &str), ()> = TableDefinition::new("unstarted");
+/// (sent_at, author) → group: Signal names a message by its author and
+/// timestamp alone (read syncs, receipts), without the chat.
+const BY_KEY: TableDefinition<(u64, &str), &[u8]> = TableDefinition::new("by_key");
+/// One-time migrations done on this store: name → ().
+const DONE: TableDefinition<&str, ()> = TableDefinition::new("done");
+/// Our messages on their way out (outbox.rs): (group, sent_at) → JSON of
+/// an [`crate::outbox::Saved`], so a restart doesn't lose them. Not in
+/// backups: its files are this device's, and a restored backup mustn't
+/// offer to send old messages again.
+const OUTBOX: TableDefinition<(&[u8], u64), &[u8]> = TableDefinition::new("outbox");
+
+/// What the channel list needs about a channel without loading its
+/// messages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Activity {
+    /// Timestamp of the newest message.
+    pub last: u64,
+    /// Messages from others newer than `read_up_to`.
+    pub unread: u32,
+    pub read_up_to: u64,
+    /// Unread messages that mention us.
+    #[serde(default)]
+    pub mentions: u32,
+}
+
+#[derive(Clone, Debug)]
+pub enum StoreOp {
+    Message { group: GroupId, msg: StoredMessage },
+    Reaction { target: MessageRef, state: ReactionState },
+    Activity { group: GroupId, activity: Activity },
+    /// Erase a message for good (a disappearing message whose time is
+    /// up): its row, reactions, timers and cached attachments.
+    Remove { target: MessageRef },
+}
+
+/// An edit or delete.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Patch {
+    Edit(String, Vec<crate::rich::BodyRange>, Vec<crate::backend::LinkPreview>),
+    Delete,
+    /// Start a disappearing message's timer (it has been seen), at this
+    /// time in ms. No effect if it has no timer or already started.
+    StartTimer(u64),
+    /// A vote in an open poll; an older or invalid one changes nothing.
+    Vote { voter: crate::ids::Aci, count: u32, options: Vec<u32> },
+    EndPoll,
+    /// A call's line, updated.
+    Call(crate::backend::CallInfo),
+    /// View-once media was opened (here or on another device) or expired:
+    /// its pointer goes for good (see DESIGN.md, View-once media).
+    OnceViewed,
+    /// Someone viewed or played it (see DESIGN.md, Viewed receipts).
+    Viewed(crate::ids::Aci),
+}
+
+impl Patch {
+    pub fn apply(&self, m: &mut StoredMessage) {
+        match self {
+            // View-once media has no text to edit (see DESIGN.md, View-once media).
+            Patch::Edit(..) if m.view_once => {}
+            Patch::Edit(body, ranges, previews) => {
+                m.body = body.clone();
+                m.ranges = ranges.clone();
+                m.previews = previews.clone();
+                m.edited = true;
+            }
+            Patch::Call(c) => m.call = Some(c.clone()),
+            Patch::Delete => {
+                m.deleted = true;
+                m.body.clear();
+                m.ranges.clear();
+                m.poll = None;
+                m.previews.clear();
+                m.attachments.clear();
+                m.sticker = None;
+                m.special = None;
+                if let Some(o) = &mut m.once {
+                    o.media = None;
+                }
+            }
+            Patch::OnceViewed => {
+                if let Some(o) = &mut m.once {
+                    o.media = None;
+                }
+            }
+            Patch::Viewed(by) => {
+                if let Err(i) = m.viewed_by.binary_search(by) {
+                    m.viewed_by.insert(i, by.clone());
+                }
+            }
+            Patch::Vote { voter, count, options } => {
+                let Some(p) = m.poll.as_mut().filter(|p| !p.ended) else { return };
+                let mut options = options.clone();
+                options.sort_unstable();
+                options.dedup();
+                if options.iter().any(|o| *o as usize >= p.options.len()) || (!p.allow_multiple && options.len() > 1) {
+                    return;
+                }
+                match p.votes.iter_mut().find(|v| &v.voter == voter) {
+                    Some(v) if v.count >= *count => {}
+                    Some(v) => {
+                        v.count = *count;
+                        v.options = options;
+                    }
+                    None => p.votes.push(crate::engine::Vote { voter: voter.clone(), count: *count, options }),
+                }
+            }
+            Patch::EndPoll => {
+                if let Some(p) = &mut m.poll {
+                    p.ended = true;
+                }
+            }
+            Patch::StartTimer(at) => {
+                if m.expires_in.is_some() && m.expire_start.is_none() {
+                    m.expire_start = Some(*at);
+                }
+            }
+        }
+    }
+}
+
+/// Where the engine reads messages it doesn't hold in memory.
+pub trait MessageSource: Send + Sync {
+    /// Up to `limit` messages before `before` (exclusive; `None` = newest),
+    /// oldest first.
+    fn recent(&self, group: &GroupId, before: Option<(u64, &Aci)>, limit: usize) -> Vec<StoredMessage>;
+    fn get(&self, r: &MessageRef) -> Option<StoredMessage>;
+    fn reactions(&self, refs: &[MessageRef]) -> Vec<(MessageRef, ReactionState)>;
+    fn activity(&self) -> Vec<(GroupId, Activity)>;
+    /// Disappearing messages due by `now` (ms).
+    fn expired(&self, _now: u64) -> Vec<MessageRef> {
+        vec![]
+    }
+    /// A group's disappearing messages whose timers haven't started.
+    fn unstarted(&self, _group: &GroupId) -> Vec<MessageRef> {
+        vec![]
+    }
+    /// Which group a message (by author and timestamp) is in.
+    fn group_of(&self, _author: &Aci, _sent_at: u64) -> Option<GroupId> {
+        None
+    }
+    /// A group's messages after `after` (exclusive) not written by `me`.
+    fn others_after(&self, _group: &GroupId, _after: u64, _me: &Aci) -> Vec<MessageRef> {
+        vec![]
+    }
+    /// Walk a group's messages newest first until `f` returns false.
+    fn scan_newest(&self, _group: &GroupId, _f: &mut dyn FnMut(StoredMessage) -> bool) {}
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("message store: {0}")]
+pub struct StoreError(String);
+
+fn err(e: impl std::fmt::Display) -> StoreError {
+    StoreError(e.to_string())
+}
+
+pub struct Store {
+    db: Database,
+    /// Bytes in BLOBS, counted at open.
+    blob_bytes: std::sync::Mutex<u64>,
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Store, StoreError> {
+        // A client shutting down in this process may still be closing it.
+        let mut tries = 0;
+        let db = loop {
+            match Database::create(path) {
+                Ok(db) => break db,
+                Err(redb::DatabaseError::DatabaseAlreadyOpen) if tries < 30 => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                Err(e) => return Err(err(e)),
+            }
+        };
+        Store::init(db)
+    }
+
+    /// Copy everything to a new store at `path`, as of one moment (one read
+    /// transaction), for a backup.
+    pub fn copy_to(&self, path: &Path) -> Result<(), StoreError> {
+        let out = Database::create(path).map_err(err)?;
+        let r = self.db.begin_read().map_err(err)?;
+        let w = out.begin_write().map_err(err)?;
+        macro_rules! copy {
+            ($($t:ident),*) => {$({
+                let src = r.open_table($t).map_err(err)?;
+                let mut dst = w.open_table($t).map_err(err)?;
+                for item in src.iter().map_err(err)? {
+                    let (k, v) = item.map_err(err)?;
+                    dst.insert(k.value(), v.value()).map_err(err)?;
+                }
+            })*};
+        }
+        copy!(MESSAGES, REACTIONS, ACTIVITY, BLOBS, BLOB_META, EXPIRY, UNSTARTED, BY_KEY, DONE);
+        w.commit().map_err(err)?;
+        Ok(())
+    }
+
+    /// A store that lives only in memory (tests, and devices that mustn't
+    /// write message history to disk).
+    pub fn in_memory() -> Result<Store, StoreError> {
+        let db = Database::builder().create_with_backend(redb::backends::InMemoryBackend::new()).map_err(err)?;
+        Store::init(db)
+    }
+
+    fn init(db: Database) -> Result<Store, StoreError> {
+        let w = db.begin_write().map_err(err)?;
+        {
+            w.open_table(MESSAGES).map_err(err)?;
+            w.open_table(REACTIONS).map_err(err)?;
+            w.open_table(ACTIVITY).map_err(err)?;
+            w.open_table(BLOBS).map_err(err)?;
+            w.open_table(BLOB_META).map_err(err)?;
+            w.open_table(EXPIRY).map_err(err)?;
+            w.open_table(UNSTARTED).map_err(err)?;
+            w.open_table(DONE).map_err(err)?;
+            w.open_table(BY_KEY).map_err(err)?;
+            w.open_table(OUTBOX).map_err(err)?;
+        }
+        w.commit().map_err(err)?;
+        let total = {
+            let r = db.begin_read().map_err(err)?;
+            let t = r.open_table(BLOB_META).map_err(err)?;
+            let sum = t.iter().map_err(err)?.filter_map(|e| e.ok()).map(|(_, v)| v.value().0).sum::<u64>();
+            sum
+        };
+        Ok(Store { db, blob_bytes: std::sync::Mutex::new(total) })
+    }
+
+    /// Apply a batch in one transaction. `durable` waits for the disk;
+    /// otherwise the batch becomes durable with the next durable one.
+    pub fn write(&self, ops: &[StoreOp], durable: bool) -> Result<(), StoreError> {
+        if ops.is_empty() && !durable {
+            return Ok(());
+        }
+        let mut w = self.db.begin_write().map_err(err)?;
+        w.set_durability(if durable { Durability::Immediate } else { Durability::None }).map_err(err)?;
+        {
+            let mut msgs = w.open_table(MESSAGES).map_err(err)?;
+            let mut reacts = w.open_table(REACTIONS).map_err(err)?;
+            let mut act = w.open_table(ACTIVITY).map_err(err)?;
+            let mut expiry = w.open_table(EXPIRY).map_err(err)?;
+            let mut unstarted = w.open_table(UNSTARTED).map_err(err)?;
+            let mut blobs = w.open_table(BLOBS).map_err(err)?;
+            let mut blob_meta = w.open_table(BLOB_META).map_err(err)?;
+            let mut by_key = w.open_table(BY_KEY).map_err(err)?;
+            for op in ops {
+                match op {
+                    StoreOp::Message { group, msg } => {
+                        let v = serde_json::to_vec(msg).map_err(err)?;
+                        let k = (&group.0[..], msg.sent_at, msg.author.0.as_str());
+                        msgs.insert(k, &v[..]).map_err(err)?;
+                        by_key.insert((msg.sent_at, msg.author.0.as_str()), &group.0[..]).map_err(err)?;
+                        match (msg.expires_in, msg.expire_at()) {
+                            (Some(_), None) => {
+                                unstarted.insert(k, ()).map_err(err)?;
+                            }
+                            (_, Some(at)) => {
+                                unstarted.remove(k).map_err(err)?;
+                                expiry.insert((at, &group.0[..], msg.sent_at, msg.author.0.as_str()), ()).map_err(err)?;
+                            }
+                            (None, None) => {}
+                        }
+                    }
+                    StoreOp::Remove { target } => {
+                        let k = (&target.group.0[..], target.sent_at, target.author.0.as_str());
+                        let old: Option<StoredMessage> =
+                            msgs.remove(k).map_err(err)?.and_then(|v| serde_json::from_slice(v.value()).ok());
+                        reacts.remove(k).map_err(err)?;
+                        unstarted.remove(k).map_err(err)?;
+                        by_key.remove((target.sent_at, target.author.0.as_str())).map_err(err)?;
+                        if let Some(m) = old {
+                            if let Some(at) = m.expire_at() {
+                                expiry.remove((at, &target.group.0[..], target.sent_at, target.author.0.as_str())).map_err(err)?;
+                            }
+                            for a in m.attachments.iter().chain(m.previews.iter().filter_map(|p| p.image.as_ref())) {
+                                let key = format!("a:{}", a.id);
+                                blobs.remove(key.as_str()).map_err(err)?;
+                                if let Some(g) = blob_meta.remove(key.as_str()).map_err(err)? {
+                                    let mut total = self.blob_bytes.lock().unwrap();
+                                    *total = total.saturating_sub(g.value().0);
+                                }
+                            }
+                        }
+                    }
+                    StoreOp::Reaction { target, state } => {
+                        let k = (&target.group.0[..], target.sent_at, target.author.0.as_str());
+                        if state.is_empty() {
+                            reacts.remove(k).map_err(err)?;
+                        } else {
+                            let v = serde_json::to_vec(state).map_err(err)?;
+                            reacts.insert(k, &v[..]).map_err(err)?;
+                        }
+                    }
+                    StoreOp::Activity { group, activity } => {
+                        let v = serde_json::to_vec(activity).map_err(err)?;
+                        act.insert(&group.0[..], &v[..]).map_err(err)?;
+                    }
+                }
+            }
+        }
+        w.commit().map_err(err)
+    }
+
+    /// A cached download, if we have it.
+    pub fn blob(&self, key: &str) -> Option<Vec<u8>> {
+        let bytes = {
+            let r = self.db.begin_read().ok()?;
+            let t = r.open_table(BLOBS).ok()?;
+            let v = t.get(key).ok()??.value().to_vec();
+            v
+        };
+        // Note the use for eviction, at most once a day per item (a write
+        // per view would cost power).
+        let now = now_secs();
+        let stale = (|| {
+            let r = self.db.begin_read().ok()?;
+            let t = r.open_table(BLOB_META).ok()?;
+            let (_, used) = t.get(key).ok()??.value();
+            Some(now.saturating_sub(used) > 86_400)
+        })()
+        .unwrap_or(false);
+        if stale {
+            let _ = (|| -> Result<(), StoreError> {
+                let mut w = self.db.begin_write().map_err(err)?;
+                w.set_durability(Durability::None).map_err(err)?;
+                {
+                    let mut m = w.open_table(BLOB_META).map_err(err)?;
+                    let size = m.get(key).map_err(err)?.map(|g| g.value().0);
+                    if let Some(size) = size {
+                        m.insert(key, (size, now)).map_err(err)?;
+                    }
+                }
+                w.commit().map_err(err)
+            })();
+        }
+        Some(bytes)
+    }
+
+    /// Cache a download, evicting the least recently used ones beyond
+    /// `budget` bytes.
+    pub fn put_blob(&self, key: &str, bytes: &[u8], budget: u64) -> Result<(), StoreError> {
+        if bytes.len() as u64 > budget {
+            return Ok(()); // bigger than the whole cache: don't keep it
+        }
+        let mut total = self.blob_bytes.lock().unwrap();
+        let mut w = self.db.begin_write().map_err(err)?;
+        w.set_durability(Durability::None).map_err(err)?;
+        {
+            let mut blobs = w.open_table(BLOBS).map_err(err)?;
+            let mut meta = w.open_table(BLOB_META).map_err(err)?;
+            let old = meta.get(key).map_err(err)?.map(|g| g.value().0).unwrap_or(0);
+            blobs.insert(key, bytes).map_err(err)?;
+            meta.insert(key, (bytes.len() as u64, now_secs())).map_err(err)?;
+            *total = *total - old + bytes.len() as u64;
+            if *total > budget {
+                let mut all: Vec<(u64, u64, String)> = meta
+                    .iter()
+                    .map_err(err)?
+                    .filter_map(|e| e.ok())
+                    .map(|(k, v)| (v.value().1, v.value().0, k.value().to_string()))
+                    .filter(|(_, _, k)| k != key)
+                    .collect();
+                all.sort();
+                for (_, size, k) in all {
+                    if *total <= budget * 9 / 10 {
+                        break;
+                    }
+                    blobs.remove(k.as_str()).map_err(err)?;
+                    meta.remove(k.as_str()).map_err(err)?;
+                    *total -= size;
+                }
+            }
+        }
+        w.commit().map_err(err)
+    }
+
+    /// Has the one-time migration `name` run on this store?
+    pub fn done(&self, name: &str) -> bool {
+        let Ok(r) = self.db.begin_read() else { return false };
+        let Ok(t) = r.open_table(DONE) else { return false };
+        let found = t.get(name).ok().flatten().is_some();
+        found
+    }
+
+    pub fn mark_done(&self, name: &str) -> Result<(), StoreError> {
+        let w = self.db.begin_write().map_err(err)?;
+        {
+            let mut t = w.open_table(DONE).map_err(err)?;
+            t.insert(name, ()).map_err(err)?;
+        }
+        w.commit().map_err(err)
+    }
+
+    /// Keep (or update) a message on its way out, at once: a send is the
+    /// user's, and must outlive a crash right after it.
+    pub fn put_send(&self, s: &crate::outbox::Saved) -> Result<(), StoreError> {
+        let v = serde_json::to_vec(s).map_err(err)?;
+        let w = self.db.begin_write().map_err(err)?;
+        {
+            let mut t = w.open_table(OUTBOX).map_err(err)?;
+            t.insert((&s.group.0[..], s.sent_at), &v[..]).map_err(err)?;
+        }
+        w.commit().map_err(err)
+    }
+
+    /// Forget one that was sent or deleted.
+    pub fn remove_send(&self, group: &GroupId, sent_at: u64) -> Result<(), StoreError> {
+        let w = self.db.begin_write().map_err(err)?;
+        {
+            let mut t = w.open_table(OUTBOX).map_err(err)?;
+            t.remove((&group.0[..], sent_at)).map_err(err)?;
+        }
+        w.commit().map_err(err)
+    }
+
+    /// Every message kept on its way out.
+    pub fn sends(&self) -> Vec<crate::outbox::Saved> {
+        let read = || -> Result<Vec<crate::outbox::Saved>, StoreError> {
+            let r = self.db.begin_read().map_err(err)?;
+            let t = r.open_table(OUTBOX).map_err(err)?;
+            let mut out = vec![];
+            for e in t.iter().map_err(err)? {
+                let (_, v) = e.map_err(err)?;
+                match serde_json::from_slice(v.value()) {
+                    Ok(s) => out.push(s),
+                    Err(e) => tracing::warn!("an unsent message couldn't be read back: {e}"),
+                }
+            }
+            Ok(out)
+        };
+        read().unwrap_or_else(|e| {
+            tracing::warn!("{e}");
+            vec![]
+        })
+    }
+
+    /// Every message of a group, oldest first.
+    pub fn all(&self, group: &GroupId) -> Vec<StoredMessage> {
+        self.recent(group, None, usize::MAX)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        let Ok(r) = self.db.begin_read() else { return true };
+        let Ok(t) = r.open_table(MESSAGES) else { return true };
+        let empty = t.first().ok().flatten().is_none();
+        empty
+    }
+
+    fn try_recent(&self, group: &GroupId, before: Option<(u64, &Aci)>, limit: usize) -> Result<Vec<StoredMessage>, StoreError> {
+        let r = self.db.begin_read().map_err(err)?;
+        let t = r.open_table(MESSAGES).map_err(err)?;
+        let g = &group.0[..];
+        let lo = (g, 0u64, "");
+        let mut out = Vec::new();
+        let mut push = |v: &[u8]| -> bool {
+            if let Ok(m) = serde_json::from_slice::<StoredMessage>(v) {
+                out.push(m);
+            }
+            out.len() < limit
+        };
+        match before {
+            Some((at, who)) => {
+                for e in t.range(lo..(g, at, who.0.as_str())).map_err(err)?.rev() {
+                    let (_, v) = e.map_err(err)?;
+                    if !push(v.value()) {
+                        break;
+                    }
+                }
+            }
+            None => {
+                for e in t.range(lo..=group_end(g)).map_err(err)?.rev() {
+                    let (_, v) = e.map_err(err)?;
+                    if !push(v.value()) {
+                        break;
+                    }
+                }
+            }
+        }
+        out.reverse();
+        Ok(out)
+    }
+}
+
+/// The last possible message key of a group (authors are ASCII ACIs).
+fn group_end(g: &[u8]) -> (&[u8], u64, &'static str) {
+    (g, u64::MAX, "\u{10FFFF}")
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+impl MessageSource for Store {
+    fn recent(&self, group: &GroupId, before: Option<(u64, &Aci)>, limit: usize) -> Vec<StoredMessage> {
+        if limit == 0 {
+            return vec![];
+        }
+        self.try_recent(group, before, limit).unwrap_or_else(|e| {
+            tracing::warn!("{e}");
+            vec![]
+        })
+    }
+
+    fn get(&self, r: &MessageRef) -> Option<StoredMessage> {
+        let tx = self.db.begin_read().ok()?;
+        let t = tx.open_table(MESSAGES).ok()?;
+        let v = t.get((&r.group.0[..], r.sent_at, r.author.0.as_str())).ok()??;
+        serde_json::from_slice(v.value()).ok()
+    }
+
+    fn reactions(&self, refs: &[MessageRef]) -> Vec<(MessageRef, ReactionState)> {
+        let Ok(tx) = self.db.begin_read() else { return vec![] };
+        let Ok(t) = tx.open_table(REACTIONS) else { return vec![] };
+        refs.iter()
+            .filter_map(|r| {
+                let v = t.get((&r.group.0[..], r.sent_at, r.author.0.as_str())).ok()??;
+                Some((r.clone(), serde_json::from_slice(v.value()).ok()?))
+            })
+            .collect()
+    }
+
+    fn expired(&self, now: u64) -> Vec<MessageRef> {
+        let Ok(tx) = self.db.begin_read() else { return vec![] };
+        let Ok(t) = tx.open_table(EXPIRY) else { return vec![] };
+        let lo: (u64, &[u8], u64, &str) = (0, &[], 0, "");
+        let hi: (u64, &[u8], u64, &str) = (now.saturating_add(1), &[], 0, "");
+        let Ok(it) = t.range(lo..hi) else { return vec![] };
+        it.filter_map(|e| {
+            let (k, _) = e.ok()?;
+            let (_, g, sent_at, author) = k.value();
+            Some(MessageRef { group: GroupId(g.try_into().ok()?), author: Aci(author.to_string()), sent_at })
+        })
+        .collect()
+    }
+
+    fn scan_newest(&self, group: &GroupId, f: &mut dyn FnMut(StoredMessage) -> bool) {
+        let Ok(tx) = self.db.begin_read() else { return };
+        let Ok(t) = tx.open_table(MESSAGES) else { return };
+        let g = &group.0[..];
+        let Ok(it) = t.range((g, 0u64, "")..=group_end(g)) else { return };
+        for e in it.rev() {
+            let Ok((_, v)) = e else { break };
+            if let Ok(m) = serde_json::from_slice::<StoredMessage>(v.value()) {
+                if !f(m) {
+                    break;
+                }
+            }
+        }
+    }
+
+    fn group_of(&self, author: &Aci, sent_at: u64) -> Option<GroupId> {
+        let tx = self.db.begin_read().ok()?;
+        let t = tx.open_table(BY_KEY).ok()?;
+        let v = t.get((sent_at, author.0.as_str())).ok()??;
+        Some(GroupId(v.value().try_into().ok()?))
+    }
+
+    fn others_after(&self, group: &GroupId, after: u64, me: &Aci) -> Vec<MessageRef> {
+        let Ok(tx) = self.db.begin_read() else { return vec![] };
+        let Ok(t) = tx.open_table(MESSAGES) else { return vec![] };
+        let g = &group.0[..];
+        let Ok(it) = t.range((g, after.saturating_add(1), "")..) else { return vec![] };
+        let mut out = vec![];
+        for e in it {
+            let Ok((k, _)) = e else { break };
+            let (kg, sent_at, author) = k.value();
+            if kg != g {
+                break;
+            }
+            if author != me.0 {
+                out.push(MessageRef { group: *group, author: Aci(author.to_string()), sent_at });
+            }
+        }
+        out
+    }
+
+    fn unstarted(&self, group: &GroupId) -> Vec<MessageRef> {
+        let Ok(tx) = self.db.begin_read() else { return vec![] };
+        let Ok(t) = tx.open_table(UNSTARTED) else { return vec![] };
+        let g = &group.0[..];
+        let Ok(it) = t.range((g, 0u64, "")..) else { return vec![] };
+        let mut out = vec![];
+        for e in it {
+            let Ok((k, _)) = e else { break };
+            let (kg, sent_at, author) = k.value();
+            if kg != g {
+                break;
+            }
+            out.push(MessageRef { group: *group, author: Aci(author.to_string()), sent_at });
+        }
+        out
+    }
+
+    fn activity(&self) -> Vec<(GroupId, Activity)> {
+        let Ok(tx) = self.db.begin_read() else { return vec![] };
+        let Ok(t) = tx.open_table(ACTIVITY) else { return vec![] };
+        let Ok(it) = t.iter() else { return vec![] };
+        it.filter_map(|e| {
+            let (k, v) = e.ok()?;
+            let id: [u8; 32] = k.value().try_into().ok()?;
+            Some((GroupId(id), serde_json::from_slice(v.value()).ok()?))
+        })
+        .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::{OutgoingMessage, Quote};
+    use crate::outbox::Saved;
+
+    /// What the outbox keeps comes back as it went in, and goes when asked.
+    #[test]
+    fn unsent_messages_round_trip() {
+        let s = Store::in_memory().unwrap();
+        let (g, h) = (GroupId([1; 32]), GroupId([2; 32]));
+        let (body, ranges) = crate::rich::compose("hey <@abc> **now**");
+        let text = Saved {
+            group: g,
+            sent_at: 1_765_800_000_123,
+            msg: OutgoingMessage {
+                body,
+                ranges,
+                quote: Some(Quote { author: Aci("abc".into()), sent_at: 1_765_799_999_000, text: "hi".into(), ranges: vec![] }),
+                expire_timer: Some(3600),
+                sent_at: Some(1_765_800_000_123),
+                ..Default::default()
+            },
+            queued_at: 1_765_800_000_100,
+            seen: 1_765_799_999_000,
+            temp: vec![],
+            error: None,
+            place: "Night Owls/general".into(),
+            challenge: None,
+            copying: false,
+            // A new forum post, its thread to come.
+            post: Some(crate::outbox::NewPost { id: "t1".into(), title: "Dark mode".into(), tags: vec!["idea".into()], posted: false }),
+        };
+        let file = Saved {
+            group: h,
+            sent_at: 1_765_800_000_200,
+            msg: OutgoingMessage { body: "the plan".into(), attachments: vec!["/data/outbox/1765800000200-0/plan.pdf".into()], ..Default::default() },
+            queued_at: 1_765_800_000_200,
+            seen: 0,
+            temp: vec!["/data/outbox/1765800000200-0/plan.pdf".into()],
+            error: Some("the upload stopped: connection lost".into()),
+            place: String::new(),
+            challenge: None,
+            // Its file still being copied when it was kept.
+            copying: true,
+            post: None,
+        };
+        s.put_send(&text).unwrap();
+        s.put_send(&file).unwrap();
+        let mut back = s.sends();
+        back.sort_by_key(|x| x.sent_at);
+        assert_eq!(back, vec![text.clone(), file.clone()]);
+
+        // An update replaces it.
+        let failed = Saved { error: Some("connection lost".into()), ..text.clone() };
+        s.put_send(&failed).unwrap();
+        assert_eq!(s.sends().iter().find(|x| x.group == g).unwrap().error.as_deref(), Some("connection lost"));
+
+        s.remove_send(&g, text.sent_at).unwrap();
+        assert_eq!(s.sends(), vec![file.clone()]);
+        s.remove_send(&h, file.sent_at).unwrap();
+        assert!(s.sends().is_empty());
+    }
+}

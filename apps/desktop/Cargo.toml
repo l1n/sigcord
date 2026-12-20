@@ -1,0 +1,116 @@
+[workspace]
+resolver = "2"
+# Calls (RingRTC) build and test here, with the desktop's toolchain setup.
+members = [".", "../../crates/guild-calls", "../../crates/guild-map"]
+
+[package]
+name = "guild-desktop"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "signal-guilds desktop client (GPUI)"
+# src/bin also has sigcord-update-sign, for publish-update.sh.
+default-run = "guild-desktop"
+
+[dependencies]
+# `cutout`: Remove background's model, run in core (app/sticker_maker.rs).
+guild-core = { path = "../../crates/guild-core", features = ["cutout"] }
+guild-signalcli = { path = "../../crates/guild-signalcli" }
+# The friend map's tiles (OpenFreeMap vector tiles into draw lists).
+guild-map = { path = "../../crates/guild-map" }
+guild-video-reactions = { path = "../../crates/guild-video-reactions" }
+# The debug log people can share (src/app/debug_log.rs).
+guild-log = { path = "../../crates/guild-log" }
+# Real Signal, linked in-process (libsignal). Off in the dev loop: it adds
+# minutes of C/C++ to a cold build. `./dev signal` builds with it into its
+# own target dir so the demo build's cache is never invalidated.
+guild-presage = { path = "../../mobile/rust/guild-presage", optional = true }
+# Calls (RingRTC + Signal's prebuilt WebRTC), only with real Signal.
+guild-calls = { path = "../../crates/guild-calls", optional = true }
+qrcode = { version = "0.14", default-features = false }
+gpui-kit = "0.13"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+serde_json = "1"
+# Local times: the time zone's UTC offset at each moment (src/local_time.rs;
+# the same chrono GPUI's dependencies already build).
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# Mac updates (src/updates): Ed25519 signatures on the zip, and reading the
+# zip ourselves (same flate2, crc32fast and base64 as guild-core's).
+ed25519-dalek = "2.2"
+flate2 = "1"
+crc32fast = "1"
+base64 = "0.22"
+# APNG emoji: GPUI plays GIF and animated WebP but shows an APNG's first
+# frame, so its frames are decoded here (the same image crate GPUI uses).
+# TIFF: pasted pictures from macOS become PNG (app/paste.rs). WebP:
+# stickers, decoded at the size they're drawn (app/stickers.rs).
+image = { version = "0.25", default-features = false, features = ["png", "tiff", "webp"] }
+# The screenshots make an animated emoji (APNG) to upload.
+png = { version = "0.18", optional = true }
+# Only for the `screenshot` feature: the off-screen rasteriser lives behind
+# these crates' test-support features (same versions gpui-kit 0.13 pins).
+gpui-pre = { version = "=0.3.16", optional = true }
+gpui-pre-macos = { version = "=0.3.16", optional = true }
+
+# AVFoundation: our video player (src/player.rs), in every build; and
+# camera and screen capture for calls, only with real Signal (capture.rs:
+# the demo makes its frames up and never opens the camera or the screen).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-av-foundation = { version = "0.3", features = ["objc2-core-media"] }
+objc2-core-media = { version = "0.3", features = ["objc2-core-video"] }
+objc2-core-video = "0.3"
+# The player's frames as GPUI's surface() takes them, and its posters
+# (same versions GPUI and objc2-av-foundation use).
+objc2-core-foundation = "0.3"
+objc2-core-graphics = "0.3"
+dispatch2 = { version = "0.3", optional = true }
+block2 = { version = "0.6", optional = true }
+# Chats' notifications: typed Reply and the sender's picture (GPUI's own
+# notifications take neither). Same crate and version GPUI uses.
+objc2-user-notifications = { version = "0.3", optional = true, default-features = false, features = ["std", "block2", "bitflags", "UNNotification", "UNNotificationAction", "UNNotificationAttachment", "UNNotificationCategory", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNUserNotificationCenter"] }
+
+# Tests that drive the app in a headless window (GPUI's test platform, with
+# its own clipboard): the same GPUI, with its test support.
+[dev-dependencies]
+gpui-pre = { version = "=0.3.16", features = ["test-support"] }
+
+[features]
+presage = [
+    "dep:guild-presage",
+    "dep:guild-calls",
+    "gpui-pre-macos/screen-capture",
+    "dep:dispatch2",
+    "dep:block2",
+    "dep:objc2-user-notifications",
+]
+# `--screenshot DIR`: render UI states off-screen to PNGs (uses GPUI's
+# test-support rasteriser, so it works while the window is hidden).
+screenshot = ["dep:png", "gpui-pre/test-support", "gpui-pre-macos/test-support"]
+
+# Debug builds keep only line tables for our code (backtraces still name
+# the file and line) and no debug info for dependencies: full debug info
+# made each build copy several GB of objects on macOS (./dev prune).
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+# Same as mobile/rust: presage-store-sqlite needs whisperfish's libsqlite3-sys.
+[patch.crates-io]
+libsqlite3-sys = { version = "0.36.0", git = "https://github.com/whisperfish/rusqlite", rev = "2a42b3354c9194700d08aa070f70a131a470e7dc" }
+
+# Our RingRTC, vendored with a small patch (Deafen): see
+# third_party/ringrtc/SIGCORD-PATCH.md. Same version as guild-calls asks for.
+[patch."https://github.com/signalapp/ringrtc"]
+ringrtc = { path = "../../third_party/ringrtc/src/rust" }
+
+# Unoptimized ML-KEM can stack-overflow decrypting PQXDH prekey messages.
+[profile.dev.package.libcrux-ml-kem]
+opt-level = 3

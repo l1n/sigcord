@@ -1,0 +1,16 @@
+{
+ "about": "A text story's text colour and the fill behind it, for the composer's text background (none, background, inverse) and the colour picked: dark text on a light colour. Both apps' composers ask core.",
+ "core": "guild_core::stories::text_colors",
+ "pure": "story_text_colors",
+ "dart": null,
+ "cases": [
+  {"in": {"mode": "none", "color": 4294967295}, "out": {"text": 4294967295, "fill": null}},
+  {"in": {"mode": "none", "color": 4294956544}, "out": {"text": 4294956544, "fill": null}},
+  {"in": {"mode": "background", "color": 4281101293}, "out": {"text": 4281101293, "fill": 4294967295}},
+  {"in": {"mode": "background", "color": 4294956544}, "out": {"text": 4278190080, "fill": 4294967295}},
+  {"in": {"mode": "inverse", "color": 4281101293}, "out": {"text": 4294967295, "fill": 4281101293}},
+  {"in": {"mode": "inverse", "color": 4294956544}, "out": {"text": 4278190080, "fill": 4294956544}},
+  {"in": {"mode": "inverse", "color": 4294967295}, "out": {"text": 4278190080, "fill": 4294967295}},
+  {"in": {"mode": "background", "color": 4278190080}, "out": {"text": 4278190080, "fill": 4294967295}}
+ ]
+}

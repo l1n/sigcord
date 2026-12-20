@@ -1,0 +1,10 @@
+{
+ "about": "Removing a server's custom emoji: messages keep :name: as text (emoji::segment leaves names it doesn't know). Red.",
+ "core": "guild_core::asks::remove_emoji_confirm",
+ "pure": "remove_emoji_confirm",
+ "dart": null,
+ "cases": [
+  {"in": {"name": "party"}, "out": {"title": "Remove Emoji", "body": ":party: will stop working in messages and reactions here. Messages that used it show its name instead.", "action": "Remove", "danger": true, "reason": null}},
+  {"in": {"name": "owl_hoot"}, "out": {"title": "Remove Emoji", "body": ":owl_hoot: will stop working in messages and reactions here. Messages that used it show its name instead.", "action": "Remove", "danger": true, "reason": null}}
+ ]
+}

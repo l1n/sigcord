@@ -1,0 +1,23 @@
+{
+ "about": "The letters on an avatar or server icon with no picture: the first letter or digit of each of the first two words that have one; else the emoji a name starts with; else ?.",
+ "core": "guild_core::fmt::initials",
+ "pure": "initials",
+ "dart": null,
+ "cases": [
+  {"in": {"name": "Ada"}, "out": "A"},
+  {"in": {"name": "ada"}, "out": "A"},
+  {"in": {"name": "  Bo  "}, "out": "B"},
+  {"in": {"name": "élan"}, "out": "É"},
+  {"in": {"name": "42"}, "out": "4"},
+  {"in": {"name": "Ada Lovelace"}, "out": "AL"},
+  {"in": {"name": "Ada (on call)"}, "out": "AO"},
+  {"in": {"name": "(Ada)"}, "out": "A"},
+  {"in": {"name": "😀 Party"}, "out": "P"},
+  {"in": {"name": "Ada Byron Lovelace"}, "out": "AB"},
+  {"in": {"name": "🦉"}, "out": "🦉"},
+  {"in": {"name": "🦉 🦉"}, "out": "🦉"},
+  {"in": {"name": "(…)"}, "out": "?"},
+  {"in": {"name": ""}, "out": "?"},
+  {"in": {"name": "Night Owls"}, "out": "NO"}
+ ]
+}

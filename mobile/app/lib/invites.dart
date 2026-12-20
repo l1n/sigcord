@@ -1,0 +1,800 @@
+// Invite links: a server's link (its control group's Signal invite link),
+// who may use it, the people asking to join, and joining by a pasted link.
+
+// ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'admin.dart' show confirm;
+import 'attachments.dart';
+import 'emoji.dart';
+import 'pure.dart';
+import 'store.dart';
+import 'theme.dart';
+
+/// Core's status for a link or an invite (InviteStatus: "3 of 10 uses ·
+/// Expires", "Used up"), with its time as when_label says it.
+String inviteStatusLine(Json? status) {
+  if (status == null) return '';
+  final line = status['line'] as String? ?? '';
+  final at = status['expires_at'] as int?;
+  return at == null ? line : '$line ${Pure.whenLabel(at)}';
+}
+
+/// The settings' Invite link row: core's name for the link's mode, and
+/// why it's stopped if it has.
+String inviteModeLine(Json? tree) {
+  final mode = tree?['invites'] as String? ?? 'off';
+  final modes = (Pure.inviteChoices()['modes'] as List).cast<Map>();
+  final label = (modes.where((m) => m['mode'] == mode).firstOrNull ?? modes.first)['label'] as String;
+  final status = tree?['invite_status'] as Json?;
+  return [label, if (status?['spent'] == true) inviteStatusLine(status)].join(' · ');
+}
+
+/// The invite link section of the "Invite people" sheet.
+class InviteLinkPanel extends StatefulWidget {
+  const InviteLinkPanel({super.key, required this.store, this.onRequests});
+  final GuildStore store;
+  final VoidCallback? onRequests;
+  @override
+  State<InviteLinkPanel> createState() => _InviteLinkPanelState();
+}
+
+class _InviteLinkPanelState extends State<InviteLinkPanel> {
+  GuildStore get store => widget.store;
+  bool busy = false;
+
+  Future<void> _do(Future<void> Function() f) async {
+    setState(() => busy = true);
+    await store.run(() async {
+      await f();
+      // The link changes once Signal's group change lands.
+      for (var i = 0; i < 20; i++) {
+        await store.reload();
+        if (!mounted) return;
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+      }
+    });
+    if (mounted) setState(() => busy = false);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    store.addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    store.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  /// New limits; the one not being changed stays as it is (an expiry that
+  /// has passed is dropped, since a link can't be made to end in the past).
+  /// [secs] 0 and [uses] 0 stand for never and no limit.
+  Future<void> _limits({int? secs, int? uses}) {
+    final tree = store.tree;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    int? exp = tree?['invite_expires_at'] as int?;
+    if (exp != null && exp <= now) exp = null;
+    if (secs != null) exp = secs == 0 ? null : now + secs * 1000;
+    int? max = tree?['invite_max_uses'] as int?;
+    if (uses != null) max = uses == 0 ? null : uses;
+    return _do(() => store.guild.call('set_invite_limits', {'server': store.serverId, 'expires_at': exp, 'max_uses': max}));
+  }
+
+  Widget _limitPickers() {
+    final tree = store.tree;
+    final exp = tree?['invite_expires_at'] as int?;
+    final max = (tree?['invite_max_uses'] as int?) ?? 0;
+    // Core's choices; a max set elsewhere stays one of them.
+    final choices = Pure.inviteChoices(tree?['invite_max_uses'] as int?);
+    // The expiry is a time, not one of the choices: show it as the current
+    // pick (-1) until another is made.
+    final expValue = exp == null ? 0 : -1;
+    final expired = exp != null && DateTime.now().millisecondsSinceEpoch >= exp;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+      child: Row(children: [
+        Expanded(
+          child: DropdownButtonFormField<int>(
+            initialValue: expValue,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Expire after'),
+            items: [
+              if (exp != null)
+                DropdownMenuItem(value: -1, child: Text(expired ? 'Expired' : Pure.whenLabel(exp), overflow: TextOverflow.ellipsis)),
+              for (final e in (choices['expiries'] as List).cast<Map>())
+                DropdownMenuItem(value: (e['secs'] as int?) ?? 0, child: Text(e['label'] as String)),
+            ],
+            onChanged: busy ? null : (v) => v == null || v == -1 ? null : _limits(secs: v),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: DropdownButtonFormField<int>(
+            initialValue: max,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Max uses'),
+            items: [
+              for (final u in (choices['max_uses'] as List).cast<Map>())
+                DropdownMenuItem(value: (u['max'] as int?) ?? 0, child: Text(u['label'] as String)),
+            ],
+            onChanged: busy ? null : (v) => v == null ? null : _limits(uses: v),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mode = store.tree?['invites'] as String? ?? 'off';
+    final link = store.tree?['invite_link'] as String?;
+    final requests = (store.tree?['join_requests'] as int?) ?? 0;
+    // Core's rule: whoever may invite sets the link (invite_members).
+    final canMode = store.cap('invites');
+    final status = store.tree?['invite_status'] as Json?;
+    final dead = status?['spent'] == true ? status!['line'] as String : null;
+    final limits = mode == 'off' || status == null || dead != null ? null : inviteStatusLine(status);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+        child: Text('INVITE LINK', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+      ),
+      if (link != null)
+        Container(
+          margin: const EdgeInsets.symmetric(horizontal: 16),
+          padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+          decoration: BoxDecoration(color: Palette.rail, borderRadius: BorderRadius.circular(8)),
+          child: Row(children: [
+            Expanded(
+              child: SelectableText(link, maxLines: 1, style: TextStyle(fontFamily: 'monospace', fontSize: 13, color: Palette.text)),
+            ),
+            IconButton(
+              tooltip: 'Copy link',
+              icon: const Icon(Icons.copy_rounded, size: 20),
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: link));
+                store.showNotice('Invite link copied.');
+              },
+            ),
+            IconButton(
+              tooltip: 'Share link',
+              icon: const Icon(Icons.share_rounded, size: 20),
+              onPressed: () => NativeFiles.shareText('Join ${store.tree?['name'] ?? 'my server'} on Signal: $link'),
+            ),
+          ]),
+        )
+      else if (dead != null)
+        Container(
+          margin: const EdgeInsets.symmetric(horizontal: 16),
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          decoration: BoxDecoration(color: Palette.rail, borderRadius: BorderRadius.circular(8)),
+          child: Row(children: [
+            Icon(Icons.link_off_rounded, size: 20, color: Palette.danger),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text.rich(TextSpan(children: [
+                TextSpan(text: dead, style: TextStyle(fontWeight: FontWeight.w700, color: Palette.danger)),
+                TextSpan(
+                  text: canMode ? '  Change its limits below to turn it back on.' : '  Ask an admin for a new link.',
+                  style: TextStyle(color: Palette.muted),
+                ),
+              ])),
+            ),
+          ]),
+        )
+      else
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Text(
+            mode == 'off' ? 'The invite link is off.' : 'Making the link…',
+            style: TextStyle(color: Palette.muted),
+          ),
+        ),
+      if (limits != null)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 6, 16, 0),
+          child: Row(children: [
+            Icon(Icons.timer_outlined, size: 15, color: Palette.muted),
+            const SizedBox(width: 6),
+            Expanded(child: Text(limits, style: TextStyle(fontSize: 12.5, color: Palette.muted))),
+          ]),
+        ),
+      if (canMode && mode != 'off') ...[
+        const SizedBox(height: 6),
+        _limitPickers(),
+      ],
+      if (canMode) ...[
+        const SizedBox(height: 10),
+        RadioGroup<String>(
+          groupValue: mode,
+          onChanged: (v) => _do(() => store.guild.call('set_invites', {'server': store.serverId, 'mode': v})),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+            for (final m in (Pure.inviteChoices()['modes'] as List).cast<Map>())
+              RadioListTile<String>(
+                dense: true,
+                enabled: !busy,
+                value: m['mode'] as String,
+                title: Text(m['label'] as String),
+                subtitle: Text(m['meaning'] as String),
+              ),
+          ]),
+        ),
+      ],
+      Row(children: [
+        if (link != null)
+          TextButton.icon(
+            onPressed: busy
+                ? null
+                : () async {
+                    if (await confirm(context, 'Reset the invite link?',
+                        'The old link stops working. Anyone who still needs one gets the new link.', 'Reset',
+                        danger: false)) {
+                      await _do(() => store.guild.call('reset_invite_link', {'server': store.serverId}));
+                    }
+                  },
+            icon: const Icon(Icons.refresh_rounded),
+            label: const Text('Reset link'),
+          ),
+        const Spacer(),
+        if (store.cap('join_requests'))
+          TextButton.icon(
+            onPressed: widget.onRequests ?? () => showJoinRequests(context, store),
+            icon: Badge(isLabelVisible: requests > 0, label: Text('$requests'), child: const Icon(Icons.how_to_reg_rounded)),
+            label: const Text('Join requests'),
+          ),
+        const SizedBox(width: 8),
+      ]),
+      if (store.can('invite')) InviteCodesPanel(store: store),
+      VanityNamePanel(store: store),
+    ]);
+  }
+}
+
+/// Discord's invites: codes riding on the server's link, each with its own
+/// expiry and uses. Someone coming with one in our app is let in by its
+/// maker's app while it's good (if the link asks first). Signal's own apps
+/// see the server's ordinary link.
+class InviteCodesPanel extends StatelessWidget {
+  const InviteCodesPanel({super.key, required this.store});
+  final GuildStore store;
+
+  Future<void> _create(BuildContext context) async {
+    // Core's choices; Discord's defaults: 7 days, no limit.
+    final choices = Pure.inviteChoices();
+    var secs = 7 * 24 * 3600;
+    var uses = 0;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => AlertDialog(
+          title: const Text('New invite'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            DropdownButtonFormField<int>(
+              initialValue: secs,
+              decoration: const InputDecoration(labelText: 'Expire after'),
+              items: [
+                for (final e in (choices['expiries'] as List).cast<Map>())
+                  DropdownMenuItem(value: (e['secs'] as int?) ?? 0, child: Text(e['label'] as String))
+              ],
+              onChanged: (v) => set(() => secs = v ?? secs),
+            ),
+            const SizedBox(height: 8),
+            DropdownButtonFormField<int>(
+              initialValue: uses,
+              decoration: const InputDecoration(labelText: 'Max uses'),
+              items: [
+                for (final u in (choices['max_uses'] as List).cast<Map>())
+                  DropdownMenuItem(value: (u['max'] as int?) ?? 0, child: Text(u['label'] as String))
+              ],
+              onChanged: (v) => set(() => uses = v ?? uses),
+            ),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Create and copy')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await store.run(() async {
+      final url = await store.guild.call('create_invite_code', {
+        'server': store.serverId,
+        'expires_at': secs == 0 ? null : now + secs * 1000,
+        'max_uses': uses == 0 ? null : uses,
+      }) as String;
+      await Clipboard.setData(ClipboardData(text: url));
+      await store.reload();
+      store.showNotice('Invite link copied.');
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final codes = ((store.tree?['invite_codes'] as List?) ?? []).cast<Json>();
+    final on = (store.tree?['invites'] ?? 'off') != 'off';
+    if (!on && codes.isEmpty) return const SizedBox();
+    final manage = store.can('manage_server');
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
+        child: Row(children: [
+          Expanded(child: Text('INVITES', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted))),
+          TextButton.icon(onPressed: on ? () => _create(context) : null, icon: const Icon(Icons.add_link_rounded), label: const Text('New invite')),
+        ]),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+        child: Text(
+          'Each invite is the link with a code: its own expiry and uses, and who made it. People coming with one in this app are let in by its maker’s app while it’s good. Signal’s own apps see the ordinary link.',
+          style: TextStyle(fontSize: 12, color: Palette.muted),
+        ),
+      ),
+      for (final c in codes)
+        ListTile(
+          dense: true,
+          leading: Icon(c['live'] == true ? Icons.link_rounded : Icons.link_off_rounded, color: c['live'] == true ? Palette.muted : Palette.danger),
+          title: Text.rich(TextSpan(children: [
+            TextSpan(text: c['code'] as String, style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w700)),
+            TextSpan(text: '  by ${c['by_name']}', style: TextStyle(color: Palette.muted, fontSize: 12)),
+          ])),
+          subtitle: Text(inviteStatusLine(c['status'] as Json?)),
+          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (c['url'] is String && c['live'] == true)
+              IconButton(
+                tooltip: 'Copy link',
+                icon: const Icon(Icons.copy_rounded, size: 20),
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: c['url'] as String));
+                  store.showNotice('Invite link copied.');
+                },
+              ),
+            if (c['mine'] == true || manage)
+              IconButton(
+                tooltip: 'Delete invite',
+                icon: const Icon(Icons.delete_outline_rounded, size: 20),
+                onPressed: () async {
+                  if (!await confirm(context, 'Delete invite ${c['code']}?', 'Its link stops letting people straight in. The server’s own link still lets them ask.', 'Delete')) return;
+                  await store.run(() async {
+                    await store.guild.call('delete_invite_code', {'server': store.serverId, 'code': c['code']});
+                    await store.reload();
+                  });
+                },
+              ),
+          ]),
+        ),
+    ]);
+  }
+}
+
+/// The server's name to join by (Discord's vanity URL): the Signal
+/// username of a member account that answers "join" with the invite link.
+class VanityNamePanel extends StatefulWidget {
+  const VanityNamePanel({super.key, required this.store});
+  final GuildStore store;
+  @override
+  State<VanityNamePanel> createState() => _VanityNamePanelState();
+}
+
+class _VanityNamePanelState extends State<VanityNamePanel> {
+  GuildStore get store => widget.store;
+  final name = TextEditingController();
+  String? current;
+  String? host;
+  String? error;
+  bool loaded = false;
+  bool busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final st = await store.serverSettings();
+      if (!mounted) return;
+      setState(() {
+        current = st['vanity'] as String?;
+        host = (st['vanity_host'] as Json?)?['name'] as String?;
+        name.text = current ?? '';
+        loaded = true;
+      });
+      // Screenshots: bring the field into view.
+      if (screenshotFlags.remove('vanity')) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) Scrollable.ensureVisible(context, alignment: 0.2, duration: const Duration(milliseconds: 200));
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => loaded = true);
+    }
+  }
+
+  Future<void> _save(String? value) async {
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      await store.guild.call('set_vanity', {'server': store.serverId, 'name': value});
+      await _load();
+      store.showNotice(value == null ? 'The vanity name is off.' : 'People can join with ${current ?? value}.');
+    } catch (e) {
+      if (mounted) setState(() => error = '$e');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!loaded) return const SizedBox.shrink();
+    final can = store.can('manage_server');
+    final v = current;
+    if (!can && v == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+        Text('VANITY NAME', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+        const SizedBox(height: 6),
+        if (!can)
+          Row(children: [
+            Expanded(child: SelectableText(v!, style: TextStyle(fontFamily: 'monospace', fontSize: 14, color: Palette.text))),
+            IconButton(
+              tooltip: 'Copy name',
+              icon: const Icon(Icons.copy_rounded, size: 20),
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: v));
+                store.showNotice('Copied. People can join with it under Join a server.');
+              },
+            ),
+          ])
+        else ...[
+          TextField(
+            controller: name,
+            enabled: !busy,
+            autocorrect: false,
+            keyboardType: TextInputType.visiblePassword,
+            decoration: InputDecoration(
+              hintText: 'nightowls.01',
+              prefixText: '@',
+              errorText: error,
+              errorMaxLines: 3,
+              helperText: v != null && host != null
+                  ? 'Answered by $host’s account. People join with it under Join a server.'
+                  : 'The Signal username of an account in this server that answers “join” with the invite link.',
+              helperMaxLines: 3,
+            ),
+            onSubmitted: (t) => _save(t.trim().isEmpty ? null : t.trim()),
+          ),
+          const SizedBox(height: 6),
+          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+            if (v != null) TextButton(onPressed: busy ? null : () => _save(null), child: const Text('Remove')),
+            const SizedBox(width: 8),
+            FilledButton(
+              onPressed: busy ? null : () => _save(name.text.trim().isEmpty ? null : name.text.trim()),
+              child: busy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Save'),
+            ),
+          ]),
+        ],
+      ]),
+    );
+  }
+}
+
+Future<void> showJoinRequests(BuildContext context, GuildStore store) =>
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => JoinRequestsScreen(store: store)));
+
+class JoinRequestsScreen extends StatefulWidget {
+  const JoinRequestsScreen({super.key, required this.store});
+  final GuildStore store;
+  @override
+  State<JoinRequestsScreen> createState() => _JoinRequestsScreenState();
+}
+
+class _JoinRequestsScreenState extends State<JoinRequestsScreen> {
+  GuildStore get store => widget.store;
+  List<Json>? requests;
+  final busy = <String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = ((await store.guild.call('join_requests', {'server': store.serverId})) as List).cast<Json>();
+      if (mounted) setState(() => requests = r);
+    } catch (e) {
+      store.showNotice('$e');
+      if (mounted) setState(() => requests = []);
+    }
+  }
+
+  Future<void> _answer(Json r, String method, {bool sync = true}) async {
+    setState(() => busy.add(r['aci'] as String));
+    await store.run(() async {
+      await store.guild.call(method, {'server': store.serverId, 'member': r['aci'], if (method == 'approve_join') 'sync': sync});
+      store.showNotice(method == 'deny_join' ? 'Turned down ${r['name']}.' : 'Let ${r['name']} in.');
+      await store.reload();
+    });
+    // Signal's group change takes a moment to clear the request.
+    for (var i = 0; i < 10 && mounted; i++) {
+      await _load();
+      if (!(requests ?? []).any((x) => x['aci'] == r['aci'])) break;
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    if (mounted) setState(() => busy.remove(r['aci']));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final list = requests;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Join requests')),
+      body: list == null
+          ? const Center(child: CircularProgressIndicator())
+          : RefreshIndicator(
+              onRefresh: _load,
+              child: ListView(children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  child: Text(
+                    'People who asked to join with the invite link. Let in (Signal app only) is for someone on the official '
+                    'Signal app: they get the channels, but not the settings sync group.',
+                    style: TextStyle(color: Palette.muted),
+                  ),
+                ),
+                if (list.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(32),
+                    child: Text('No one is waiting.', textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
+                  ),
+                for (final r in list)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Row(children: [
+                        CircleAvatar(
+                          radius: 18,
+                          backgroundColor: avatarColor(r['aci'] as String),
+                          child: EmojiText(initialOf(r['name'] as String?), store: store),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: EmojiText(r['name'] as String? ?? '',
+                              store: store, style: TextStyle(fontWeight: FontWeight.w700, color: Palette.header)),
+                        ),
+                      ]),
+                      const SizedBox(height: 8),
+                      Wrap(spacing: 8, runSpacing: 6, children: [
+                        FilledButton(
+                          onPressed: busy.contains(r['aci']) ? null : () => _answer(r, 'approve_join'),
+                          child: const Text('Let in'),
+                        ),
+                        OutlinedButton(
+                          onPressed: busy.contains(r['aci']) ? null : () => _answer(r, 'approve_join', sync: false),
+                          child: const Text('Let in (Signal app only)'),
+                        ),
+                        TextButton(
+                          style: TextButton.styleFrom(foregroundColor: Palette.danger),
+                          onPressed: busy.contains(r['aci']) ? null : () => _answer(r, 'deny_join'),
+                          child: const Text('Turn down'),
+                        ),
+                      ]),
+                      const Divider(height: 20),
+                    ]),
+                  ),
+              ]),
+            ),
+    );
+  }
+}
+
+Future<void> showJoinServer(BuildContext context, GuildStore store, {String? url}) =>
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => JoinServerScreen(store: store, url: url)));
+
+/// Paste an invite link, see what it's for, then join or ask to.
+class JoinServerScreen extends StatefulWidget {
+  const JoinServerScreen({super.key, required this.store, this.url});
+  final GuildStore store;
+  final String? url;
+  @override
+  State<JoinServerScreen> createState() => _JoinServerScreenState();
+}
+
+class _JoinServerScreenState extends State<JoinServerScreen> {
+  GuildStore get store => widget.store;
+  late final link = TextEditingController(text: widget.url ?? '');
+  Json? preview;
+  String? error;
+  bool busy = false;
+
+  /// What's being asked for while a vanity name resolves.
+  String? resolving;
+
+  /// The link behind the typed vanity name, once it's known.
+  String? resolved;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.url != null) _preview();
+  }
+
+  Future<void> _call(String method) async {
+    final typed = link.text.trim();
+    if (typed.isEmpty) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      // A vanity name (nightowls.01): ask its account for the link first.
+      // Core's rule: anything that isn't a link is a name.
+      var url = typed;
+      final input = Pure.joinInput(typed);
+      if (input['kind'] == 'vanity') {
+        if (resolved == null) {
+          setState(() => resolving = input['value'] as String);
+          resolved = await store.guild.callApart('resolve_vanity', {'name': input['value']}) as String;
+        }
+        url = resolved!;
+      }
+      final p = await store.guild.call(method, {'url': url}) as Json;
+      if (!mounted) return;
+      setState(() => preview = p);
+      if (method == 'join_by_link' && p['joined'] == true) {
+        store.showNotice('Joined ${p['title']}. Its channels show up as Signal adds you to them.');
+        await store.reload();
+      }
+    } catch (e) {
+      if (mounted) setState(() => error = '$e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          busy = false;
+          resolving = null;
+        });
+      }
+    }
+  }
+
+  Future<void> _preview() => _call('preview_invite');
+
+  @override
+  Widget build(BuildContext context) {
+    final p = preview;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Join a server')),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        Text('Paste an invite link someone sent you, or type a server’s name.', style: TextStyle(color: Palette.muted)),
+        const SizedBox(height: 12),
+        TextField(
+          controller: link,
+          keyboardType: TextInputType.url,
+          autocorrect: false,
+          decoration: InputDecoration(
+            labelText: 'Invite link or server name',
+            hintText: 'https://signal.group/#… or nightowls.01',
+            errorText: error,
+            errorMaxLines: 3,
+            suffixIcon: IconButton(
+              tooltip: 'Paste',
+              icon: const Icon(Icons.content_paste_rounded),
+              onPressed: () async {
+                final t = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+                if (t != null) {
+                  link.text = t.trim();
+                  _preview();
+                }
+              },
+            ),
+          ),
+          onSubmitted: (_) => _preview(),
+          onChanged: (_) => setState(() {
+            preview = null;
+            resolved = null;
+          }),
+        ),
+        const SizedBox(height: 12),
+        if (resolving != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Row(children: [
+              const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text('Asking $resolving for its invite link… (up to 20 seconds)', style: TextStyle(color: Palette.muted)),
+              ),
+            ]),
+          ),
+        if (p == null)
+          FilledButton(onPressed: busy ? null : _preview, child: const Text('Preview'))
+        else
+          Card(
+            color: Palette.sidebar,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Row(children: [
+                  CircleAvatar(
+                    radius: 26,
+                    backgroundColor: Palette.blurple,
+                    child: Text(initialOf(p['title'] as String?),
+                        style: TextStyle(fontWeight: FontWeight.w800, color: Palette.onAccent)),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      EmojiText(p['title'] as String? ?? '',
+                          store: store, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
+                      const SizedBox(height: 2),
+                      Text(
+                        [
+                          '${p['member_count']} ${p['member_count'] == 1 ? 'member' : 'members'}',
+                          if (p['server'] != true) 'Signal group',
+                          if (p['approval'] == true) 'Asks to join',
+                        ].join(' · '),
+                        style: TextStyle(color: Palette.muted),
+                      ),
+                    ]),
+                  ),
+                ]),
+                if ((p['description'] as String? ?? '').isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  EmojiText(p['description'] as String, store: store, style: TextStyle(color: Palette.text)),
+                ],
+                const SizedBox(height: 16),
+                if (p['joined'] == true)
+                  _Status(icon: Icons.check_circle_rounded, color: Palette.green, text: 'You’re in this server.')
+                else if (p['requested'] == true)
+                  _Status(
+                    icon: Icons.hourglass_top_rounded,
+                    color: Palette.warning,
+                    text: 'Asked to join. You’ll be in once someone lets you in.',
+                  )
+                else
+                  FilledButton(
+                    onPressed: busy ? null : () => _call('join_by_link'),
+                    child: Text(p['approval'] == true ? 'Ask to join' : 'Join'),
+                  ),
+              ]),
+            ),
+          ),
+      ]),
+    );
+  }
+}
+
+class _Status extends StatelessWidget {
+  const _Status({required this.icon, required this.color, required this.text});
+  final IconData icon;
+  final Color color;
+  final String text;
+  @override
+  Widget build(BuildContext context) => Row(children: [
+        Icon(icon, color: color),
+        const SizedBox(width: 10),
+        Expanded(child: Text(text, style: TextStyle(color: Palette.text, fontWeight: FontWeight.w600))),
+      ]);
+}

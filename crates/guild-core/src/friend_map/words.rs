@@ -1,0 +1,236 @@
+//! The friend map in words, said once for every app
+//! (docs/design/shared-logic.md): distances, times, a friend's card facts,
+//! and the moments worth a notification.
+
+use super::{FriendView, MapEvent};
+use serde::Serialize;
+
+/// "just now", "5 min ago", "3 h ago", "2 d ago".
+pub fn ago(ms: u64, now: u64) -> String {
+    let s = now.saturating_sub(ms) / 1000;
+    match s {
+        0..=44 => "just now".into(),
+        45..=3599 => format!("{} min ago", ((s + 30) / 60).min(59)),
+        3600..=86_399 => format!("{} h ago", s / 3600),
+        _ => format!("{} d ago", s / 86_400),
+    }
+}
+
+/// "40 m", "1.3 km", "12 km": to the nearest 10 m, then a tenth of a km,
+/// then a km, halves rounded up.
+pub fn distance(m: f64) -> String {
+    let m = m.max(0.0);
+    let tens = (m / 10.0).round() * 10.0;
+    if tens < 1000.0 {
+        return format!("{} m", tens as u64);
+    }
+    let tenths = (m / 100.0).round() / 10.0;
+    if tenths < 10.0 {
+        return format!("{tenths:.1} km");
+    }
+    format!("{} km", (m / 1000.0).round() as u64)
+}
+
+/// "about a minute", "about 10 min", "about 1 h 5 min".
+pub fn eta(s: u32) -> String {
+    if s < 90 {
+        "about a minute".into()
+    } else if s < 3600 {
+        format!("about {} min", ((s + 30) / 60).min(59))
+    } else {
+        format!("about {} h {} min", s / 3600, (s % 3600) / 60)
+    }
+}
+
+/// "13°C", "0°C" (never "-0°C"), halves rounded away from zero.
+pub fn temperature(c: f32) -> String {
+    format!("{}°C", c.round() as i32)
+}
+
+/// A sharing mode's name: "Precise", "Approximate", "Frozen", "Ghost", or
+/// "Off".
+pub fn mode_name(mode: &str) -> &'static str {
+    match mode {
+        "precise" => "Precise",
+        "approximate" => "Approximate",
+        "frozen" => "Frozen",
+        "ghost" => "Ghost",
+        _ => "Off",
+    }
+}
+
+/// How long a share lasts: "always", "for 30 more min", "for 5 more h".
+pub fn until(until: Option<u64>, now: u64) -> String {
+    match until {
+        None => "always".into(),
+        Some(u) => {
+            let left = u.saturating_sub(now) / 60_000;
+            if left < 60 {
+                format!("for {left} more min")
+            } else {
+                format!("for {} more h", left / 60)
+            }
+        }
+    }
+}
+
+/// What we share with someone, in a line: "Precise · for 30 more min", or
+/// "Not sharing".
+pub fn share_label(mode: &str, until_ms: Option<u64>, now: u64) -> String {
+    if mode == "off" {
+        return "Not sharing".into();
+    }
+    format!("{} · {}", mode_name(mode), until(until_ms, now))
+}
+
+/// A moment worth a notification, in words; None for the rest. `name`
+/// gives a friend's name.
+pub fn moment(e: &MapEvent, name: impl Fn(&crate::Aci) -> String) -> Option<(String, String)> {
+    Some(match e {
+        MapEvent::Buzz { from } => (format!("{} buzzed you", name(from)), "On the friend map".into()),
+        MapEvent::Bump { with, count } => (format!("You're with {}", name(with)), if *count == 1 { "The first time on the map".into() } else { format!("{count} times now") }),
+        MapEvent::Arrived { name } => ("You've arrived".into(), format!("Your On My Way to {name} has ended")),
+        // A trip to a place names it; one to us has no name.
+        MapEvent::FriendArrived { who, name: place } => (format!("{} has arrived", name(who)), if place.is_empty() { "They're with you".into() } else { place.clone() }),
+        MapEvent::Watching { .. } | MapEvent::Changed => return None,
+    })
+}
+
+/// A line on a friend's card: what it says, and which icon goes with it
+/// (each app draws its own): "place", "approximate", "frozen", "ghost",
+/// "distance", "updated", "battery", "charging", "speed", "weather",
+/// "trip", "together".
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Fact {
+    pub icon: &'static str,
+    pub text: String,
+}
+
+/// A friend's card, top to bottom.
+pub fn facts(f: &FriendView, now: u64) -> Vec<Fact> {
+    let mut out = vec![];
+    let mut fact = |icon: &'static str, text: String| out.push(Fact { icon, text });
+    if let Some(p) = &f.place {
+        fact("place", p.clone());
+    }
+    match f.mode.as_str() {
+        "approximate" => fact("approximate", format!("Roughly here (within {})", distance(f.acc.into()))),
+        "frozen" => fact("frozen", "Frozen in place".into()),
+        "ghost" => fact("ghost", "On the map, location hidden".into()),
+        _ => {}
+    }
+    if let Some(d) = f.distance_m {
+        fact("distance", format!("{} away", distance(d)));
+    }
+    if f.lat.is_some() {
+        fact("updated", if f.live { "Live now".into() } else { format!("Updated {}", ago(f.at, now)) });
+    }
+    if let Some(b) = f.battery {
+        fact(if f.charging { "charging" } else { "battery" }, format!("{b}%{}", if f.charging { ", charging" } else { "" }));
+    }
+    if let Some(s) = f.speed.filter(|s| *s > 0.5) {
+        fact("speed", format!("{} km/h", (s * 3.6).round() as u32));
+    }
+    if let Some(wx) = f.weather {
+        fact("weather", format!("{}, {}", temperature(wx.t), wx.sky().to_lowercase()));
+    }
+    if let Some(tr) = &f.trip {
+        let mut line = if tr.you { "On the way to you".to_string() } else { format!("On the way to {}", tr.n) };
+        if let Some(dm) = tr.dm {
+            line += &format!(", {} as the crow flies", distance(dm.into()));
+        }
+        if let Some(e) = tr.eta {
+            line += &format!(" ({})", eta(e));
+        }
+        fact("trip", line);
+    }
+    if f.bumps > 0 {
+        let times = if f.bumps == 1 { "once".to_string() } else { format!("{} times", f.bumps) };
+        fact("together", if f.together { format!("With you now · together {times}") } else { format!("Together {times}") });
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::friend_map::wire::{TripWire, Weather};
+    use crate::Aci;
+
+    #[test]
+    fn words() {
+        let now = 1_797_775_500_000;
+        assert_eq!(ago(now, now), "just now");
+        assert_eq!(ago(now - 5 * 60_000, now), "5 min ago");
+        assert_eq!(ago(now - 3599_000, now), "59 min ago");
+        assert_eq!(ago(now - 3 * 3_600_000, now), "3 h ago");
+        assert_eq!(ago(now + 5000, now), "just now", "a clock a little ahead");
+        assert_eq!(distance(42.0), "40 m");
+        assert_eq!(distance(995.0), "1.0 km");
+        assert_eq!(distance(1234.0), "1.2 km");
+        assert_eq!(distance(1250.0), "1.3 km", "halves up, as the phone did");
+        assert_eq!(distance(9960.0), "10 km");
+        assert_eq!(eta(600), "about 10 min");
+        assert_eq!(eta(3900), "about 1 h 5 min");
+        assert_eq!(temperature(12.5), "13°C");
+        assert_eq!(temperature(-0.4), "0°C");
+        assert_eq!(temperature(-2.5), "-3°C");
+        assert_eq!(share_label("off", None, now), "Not sharing");
+        assert_eq!(share_label("precise", None, now), "Precise · always");
+        assert_eq!(share_label("approximate", Some(now + 30 * 60_000), now), "Approximate · for 30 more min");
+        assert_eq!(share_label("ghost", Some(now + 5 * 3_600_000), now), "Ghost · for 5 more h");
+    }
+
+    #[test]
+    fn moments() {
+        let ada = Aci("ada".into());
+        let name = |_: &Aci| "Ada".to_string();
+        assert_eq!(moment(&MapEvent::Bump { with: ada.clone(), count: 3 }, name), Some(("You're with Ada".into(), "3 times now".into())));
+        assert_eq!(moment(&MapEvent::FriendArrived { who: ada.clone(), name: "Palace of Fine Arts".into() }, name).unwrap().1, "Palace of Fine Arts");
+        assert_eq!(moment(&MapEvent::FriendArrived { who: ada.clone(), name: String::new() }, name).unwrap().1, "They're with you");
+        assert_eq!(moment(&MapEvent::Watching { by: ada }, name), None);
+    }
+
+    #[test]
+    fn a_card_reads_top_to_bottom() {
+        let now = 1_797_775_500_000;
+        let f = FriendView {
+            aci: Aci("ada".into()),
+            name: "Ada".into(),
+            mode: "approximate".into(),
+            lat: Some(37.0),
+            lon: Some(-122.0),
+            acc: 2500,
+            at: now - 10 * 60_000,
+            received: now,
+            battery: Some(80),
+            charging: true,
+            speed: Some(10.0),
+            heading: None,
+            weather: Some(Weather { t: 12.5, c: 3 }),
+            place: Some("Home".into()),
+            live: false,
+            trip: Some(TripWire { id: 1, n: String::new(), d: None, you: true, dm: Some(1250), eta: Some(600), end: false, arr: false }),
+            bumps: 2,
+            together: true,
+            watching: false,
+            watching_you: false,
+            distance_m: Some(1234.0),
+            stale: false,
+            facts: vec![],
+        };
+        let said: Vec<(&str, String)> = facts(&f, now).into_iter().map(|f| (f.icon, f.text)).collect();
+        let want = [
+            ("place", "Home"),
+            ("approximate", "Roughly here (within 2.5 km)"),
+            ("distance", "1.2 km away"),
+            ("updated", "Updated 10 min ago"),
+            ("charging", "80%, charging"),
+            ("speed", "36 km/h"),
+            ("weather", "13°C, cloudy"),
+            ("trip", "On the way to you, 1.3 km as the crow flies (about 10 min)"),
+            ("together", "With you now · together 2 times"),
+        ];
+        assert_eq!(said, want.map(|(i, t)| (i, t.to_string())));
+    }
+}

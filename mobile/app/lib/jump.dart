@@ -1,0 +1,827 @@
+// Discord's ways through a chat's history, as on the desktop (its
+// app/unread.rs): the red "NEW" line above the first message that was
+// unread when the chat was opened, which the chat opens at; the bar over
+// the messages ("4 new messages since 22:15", Mark as read); Jump to
+// present when scrolled up or when newer messages come in below; and a
+// reply's quote taking you to its original, flashed.
+//
+// guild-core finds the first unread message (`unread_marker`) and how far
+// back a message is (`message_depth`). Lists build their rows lazily, so a
+// message far away has no widget to scroll to yet: [ChatJumps] steps
+// toward it by about what lies between, then lines it up exactly.
+
+import 'dart:async';
+import 'dart:math' as math;
+
+// ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
+
+import 'pure.dart';
+import 'store.dart' show Json;
+import 'theme.dart';
+
+/// A message's key: who sent it, and when.
+String messageKey(Json m) => '${m['author']}:${m['sent_at']}';
+
+/// Where a chat was read to: the message whose row was at the top of the
+/// view, and how far below the top of the view its bottom edge was.
+typedef ChatSpot = ({String key, double below});
+
+/// Where each chat was left, for as long as the app runs, so going back
+/// to one opens where you were (as on the desktop). A chat left at its
+/// newest message isn't kept: it opens there anyway.
+class ScrollSpots {
+  final _at = <String, ChatSpot>{};
+
+  /// [chat] was left at [spot] (null: at the newest message).
+  void leave(String? chat, ChatSpot? spot) {
+    if (chat == null) return;
+    if (spot == null) {
+      _at.remove(chat);
+    } else {
+      _at[chat] = spot;
+    }
+  }
+
+  ChatSpot? of(String? chat) => chat == null ? null : _at[chat];
+}
+
+/// We acted in the chat since its [marker] was taken (sent, reacted, voted
+/// or edited, here or on another device): it's read, so the NEW line and
+/// the bar go, as Discord's do. [acted] is `acted_in` from guild-core, which
+/// the marker's `acted` was as it was taken (engine/acted.rs in core).
+bool actedSince(Json? marker, Object? acted) => marker != null && acted is int && acted > ((marker['acted'] as int?) ?? 0);
+
+/// Where a list is and where it can go: rows it has built, the message
+/// flashing after a jump, a jump's note, and what came in below while
+/// scrolled up. One per chat screen; [JumpList] draws with it.
+///
+/// It also keeps your place. In a list that grows up, scroll offsets count
+/// from the bottom, so anything that changes below what you're reading
+/// pushes it up: a new message, an image or link preview loading,
+/// reactions, the typing line taking room under the list. Worse, Flutter's
+/// lists keep rows where their index was, and the newest message is
+/// index 0. So more than [keepPlaceFrom] from the newest, the list's
+/// scroll position ([_Keeper]) holds on every layout to the row edge
+/// nearest the top of the view, whatever moved, before the frame is
+/// painted. A drag or fling moves freely: the edge is taken again after
+/// each layout. At the newest end, new messages show at the bottom as
+/// before.
+class ChatJumps extends ChangeNotifier {
+  ChatJumps({this.reverse = true}) {
+    controller.addListener(_scrolled);
+  }
+
+  /// Newest at the bottom with the list growing up (a channel), or oldest
+  /// first from the top (a thread).
+  final bool reverse;
+  late final ScrollController controller = _KeepingController(this);
+
+  /// How long a jumped-to message stays highlighted, and a note shows.
+  static const flashFor = Duration(milliseconds: 2500);
+  static const noteFor = Duration(seconds: 3);
+
+  /// Within this of the newest message counts as there.
+  static const nearNewest = 40.0;
+
+  /// Further than this from the newest, the view stays put as messages
+  /// come in; nearer, they show at the bottom.
+  static const keepPlaceFrom = 48.0;
+
+  final _rows = <String, _RowState>{};
+  List<Json> _messages = const [];
+  String? _flashing;
+  String? _note;
+  Timer? _flashTimer;
+  Timer? _noteTimer;
+  int _newBelow = 0;
+  bool _far = false;
+  bool _disposed = false;
+
+  String? get flashing => _flashing;
+  String? get note => _note;
+
+  /// Where the reader is as of the last layout (the row edge [_Keeper]
+  /// holds to); null at the newest end. Kept in [ScrollSpots] when the
+  /// chat is left.
+  ChatSpot? get spot => _spot;
+  ChatSpot? _spot;
+
+  /// Messages from others that came in below while scrolled up.
+  int get newBelow => _newBelow;
+
+  /// What Jump to present says, or null when it isn't shown: scrolled up
+  /// more than a screen, or newer messages came in below.
+  String? get presentLabel {
+    if (!controller.hasClients || _fromNewest < nearNewest) return null;
+    if (_newBelow > 0) return _newBelow == 1 ? '1 new message' : '$_newBelow new messages';
+    return _far ? 'You’re viewing older messages' : null;
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _flashTimer?.cancel();
+    _noteTimer?.cancel();
+    controller.dispose();
+    super.dispose();
+  }
+
+  void _changed() {
+    if (!_disposed) notifyListeners();
+  }
+
+  double get _fromNewest {
+    final p = controller.position;
+    return reverse ? p.pixels - p.minScrollExtent : p.maxScrollExtent - p.pixels;
+  }
+
+  void _scrolled() {
+    if (!controller.hasClients) return;
+    final p = controller.position;
+    final far = _fromNewest > p.viewportDimension;
+    var changed = far != _far;
+    _far = far;
+    if (_fromNewest < nearNewest && _newBelow > 0) {
+      _newBelow = 0;
+      changed = true;
+    }
+    if (changed) _changed();
+  }
+
+  /// The list was drawn with [messages] (oldest first).
+  void _drew(List<Json> messages) => _messages = messages;
+
+  /// The messages changed (oldest first). Ours, new at the bottom, take
+  /// us down to them. Away from the newest the view stays put, and what
+  /// came in from others is counted for Jump to present.
+  void _listChanged(List<Json> before, List<Json> now) {
+    if (before.isEmpty || now.isEmpty || !controller.hasClients) return;
+    final last = messageKey(before.last);
+    final newer = messageKey(now.last) != last;
+    if (newer && now.last['is_me'] == true) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_disposed) toNewest();
+      });
+      return;
+    }
+    if (!newer || _fromNewest < nearNewest) return;
+    var n = 0;
+    for (final m in now.reversed) {
+      if (messageKey(m) == last) break;
+      if (m['is_me'] != true) n++;
+    }
+    if (n > 0) {
+      _newBelow += n;
+      _changed();
+    }
+  }
+
+  /// The edges the list holds to while away from the newest: rows' bottom
+  /// edges as scroll offsets, the one nearest below the top of the view
+  /// first (so what's above it stays, and what's below grows down). The
+  /// others stand in when a burst of messages moves that row out of what
+  /// the list lays out. They're read from the rows' slots, not measured, so
+  /// this works during layout.
+  List<({String key, double edge})> _edgesNearTop(ScrollPosition p) {
+    final top = p.pixels + p.viewportDimension;
+    final edges = [
+      for (final MapEntry(:key, value: row) in _rows.entries)
+        if (_edgeOf(row) case final edge?) (key: key, edge: edge)
+    ];
+    // At or below the top edge first, nearest first; then those above it.
+    double score(double edge) => top - edge >= 0 ? top - edge : 1e9 + edge - top;
+    edges.sort((a, b) => score(a.edge).compareTo(score(b.edge)));
+    return edges;
+  }
+
+  /// A row's bottom edge as a scroll offset, if the list laid it out.
+  static double? _edgeOf(_RowState? row) {
+    final slot = row?._slot;
+    final data = slot?.parentData;
+    final sliver = slot?.parent;
+    if (data is! SliverMultiBoxAdaptorParentData || data.keptAlive || sliver is! RenderSliver) return null;
+    final at = data.layoutOffset;
+    return at == null ? null : sliver.constraints.precedingScrollExtent + at;
+  }
+
+  Future<void> _animateTo(double to) =>
+      controller.animateTo(to, duration: const Duration(milliseconds: 300), curve: Curves.easeOutCubic);
+
+  /// The list index of a message, or null if the list doesn't have it.
+  int? _indexOf(String key) {
+    final i = _messages.indexWhere((m) => messageKey(m) == key);
+    if (i < 0) return null;
+    return reverse ? _messages.length - 1 - i : i;
+  }
+
+  /// Highlight [key] for a moment.
+  void flash(String key) {
+    _flashing = key;
+    _flashTimer?.cancel();
+    _flashTimer = Timer(flashFor, () {
+      _flashing = null;
+      _changed();
+    });
+    _changed();
+  }
+
+  /// A small note over the messages ("Original message was deleted").
+  void showNote(String text) {
+    _note = text;
+    _noteTimer?.cancel();
+    _noteTimer = Timer(noteFor, () {
+      _note = null;
+      _changed();
+    });
+    _changed();
+  }
+
+  /// To the newest message.
+  Future<void> toNewest({bool animate = true}) async {
+    _newBelow = 0;
+    _changed();
+    if (!controller.hasClients) return;
+    final p = controller.position;
+    final to = reverse ? p.minScrollExtent : p.maxScrollExtent;
+    if (animate && (p.pixels - to).abs() < p.viewportDimension * 4) {
+      await _animateTo(to);
+      // Messages that came in on the way: on down to them, unless the
+      // reader stopped us.
+      if (_disposed || !controller.hasClients) return;
+      final q = controller.position;
+      final end = reverse ? q.minScrollExtent : q.maxScrollExtent;
+      if (q.pixels == to && to != end && !q.isScrollingNotifier.value) controller.jumpTo(end);
+    } else {
+      controller.jumpTo(to);
+    }
+  }
+
+  /// Scroll [key]'s row into view: its top a little under the top of the
+  /// list ([top]), or the middle. False if the list doesn't have it.
+  Future<bool> reveal(String key, {bool top = false, bool animate = true}) async {
+    for (var step = 0; step < 60 && !_disposed; step++) {
+      if (!controller.hasClients) return false;
+      final p = controller.position;
+      final to = _revealAt(key, top);
+      if (to != null) {
+        if (animate && (to - p.pixels).abs() < p.viewportDimension * 3) {
+          await _animateTo(to);
+          // Messages that came in on the way moved it: put it right, unless
+          // the reader stopped us.
+          final again = _disposed || !controller.hasClients ? null : _revealAt(key, top);
+          final q = _disposed || !controller.hasClients ? null : controller.position;
+          if (again != null && q != null && q.pixels == to && (again - to).abs() > 0.5 && !q.isScrollingNotifier.value) {
+            controller.jumpTo(again);
+          }
+        } else {
+          controller.jumpTo(to);
+        }
+        return true;
+      }
+      // Not built yet: go about as far as the rows between us and it.
+      final index = _indexOf(key);
+      final built = [for (final r in _rows.values) r.widget.index];
+      if (index == null || built.isEmpty) return false;
+      final lo = built.reduce(math.min), hi = built.reduce(math.max);
+      final further = index > hi;
+      final rows = further ? index - hi : lo - index;
+      final by = math.max(p.viewportDimension * 0.5, rows * _rowHeight());
+      final next = (p.pixels + (further ? by : -by)).clamp(p.minScrollExtent, p.maxScrollExtent);
+      if (next == p.pixels) return false;
+      controller.jumpTo(next);
+      await _frame();
+    }
+    return false;
+  }
+
+  /// Where the list goes to show [key]'s row: its top a little under the
+  /// top of the list ([top]), or the middle. Null while it isn't built.
+  double? _revealAt(String key, bool top) {
+    final row = _rows[key];
+    final box = row?.context.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return null;
+    final p = controller.position;
+    final viewport = RenderAbstractViewport.of(box);
+    // In a list that grows up, 1.0 is the top; in one that grows down, 0.
+    final align = top ? (reverse ? 1.0 : 0.0) : 0.5;
+    var to = viewport.getOffsetToReveal(box, align).offset;
+    // A little of what's above it shows too.
+    if (top) to += reverse ? 8 : -8;
+    return to.clamp(p.minScrollExtent, p.maxScrollExtent);
+  }
+
+  /// The built rows' average height, to guess how far unbuilt ones are.
+  double _rowHeight() {
+    var sum = 0.0, n = 0;
+    for (final r in _rows.values) {
+      final b = r.context.findRenderObject();
+      if (b is RenderBox && b.hasSize) {
+        sum += b.size.height;
+        n++;
+      }
+    }
+    return n == 0 ? 60 : sum / n;
+  }
+
+  /// A reply's quote was tapped: go to its original and flash it.
+  /// [reachBack] shows more of the chat when it's further back than what's
+  /// shown (true once it is); without it everything is already here, as
+  /// in a thread.
+  Future<void> toOriginal(Json quote, {Future<bool> Function(String author, int sentAt)? reachBack}) async {
+    final author = quote['author'] as String?;
+    final at = quote['sent_at'] as int?;
+    if (author == null || at == null) return;
+    final key = '$author:$at';
+    Json? find() => _messages.where((m) => messageKey(m) == key).firstOrNull;
+    var m = find();
+    if (m == null && reachBack != null && await reachBack(author, at)) {
+      // The list draws the longer history on its next frames.
+      for (var i = 0; i < 20 && find() == null && !_disposed; i++) {
+        await _frame();
+      }
+      m = find();
+    }
+    if (_disposed) return;
+    if (m == null || m['deleted'] == true) {
+      showNote('Original message was deleted');
+      return;
+    }
+    if (await reveal(key)) flash(key);
+  }
+
+  /// The row of the NEW line went out of view above: jump back to it.
+  Future<void> toNewLine(String key) => reveal(key, top: true);
+
+  /// Back to where a chat was left ([ScrollSpots]): the same row at the
+  /// top, its bottom edge as far below the top of the view as it was.
+  /// [reachBack] shows more of the chat when that row is further back than
+  /// what's shown now. False if it isn't there any more.
+  Future<bool> restore(ChatSpot spot, {Future<bool> Function(String author, int sentAt)? reachBack}) async {
+    bool here() => _messages.any((m) => messageKey(m) == spot.key);
+    final colon = spot.key.lastIndexOf(':');
+    final sentAt = int.tryParse(spot.key.substring(colon + 1));
+    if (!here() && reachBack != null && colon > 0 && sentAt != null && await reachBack(spot.key.substring(0, colon), sentAt)) {
+      // The list draws the longer history on its next frames.
+      for (var i = 0; i < 20 && !here() && !_disposed; i++) {
+        await _frame();
+      }
+    }
+    if (_disposed || !here() || !await reveal(spot.key, top: true, animate: false)) return false;
+    // Built and laid out now: line its edge up exactly.
+    await _frame();
+    final edge = _disposed || !controller.hasClients ? null : _edgeOf(_rows[spot.key]);
+    if (edge == null) return true;
+    final p = controller.position;
+    controller.jumpTo((edge + spot.below - p.viewportDimension).clamp(p.minScrollExtent, p.maxScrollExtent));
+    return true;
+  }
+
+  static Future<void> _frame() {
+    SchedulerBinding.instance.scheduleFrame();
+    return SchedulerBinding.instance.endOfFrame;
+  }
+}
+
+/// Makes the list's scroll position a [_Keeper].
+class _KeepingController extends ScrollController {
+  _KeepingController(this.jumps);
+  final ChatJumps jumps;
+
+  @override
+  ScrollPosition createScrollPosition(ScrollPhysics physics, ScrollContext context, ScrollPosition? oldPosition) => _Keeper(
+        jumps,
+        physics: physics,
+        context: context,
+        initialPixels: initialScrollOffset,
+        keepScrollOffset: keepScrollOffset,
+        oldPosition: oldPosition,
+        debugLabel: debugLabel,
+      );
+}
+
+/// A list's scroll position that keeps the reader's place (see
+/// [ChatJumps]). After each layout it notes the row edge nearest the top
+/// of the view and the view's height. On the next layout, if that edge
+/// moved or the view changed height, it moves pixels by as much, on top of
+/// whatever scrolling happened meanwhile, so a drag or fling still goes
+/// where it's taken.
+class _Keeper extends ScrollPositionWithSingleContext {
+  _Keeper(
+    this.jumps, {
+    required super.physics,
+    required super.context,
+    super.initialPixels,
+    super.keepScrollOffset,
+    super.oldPosition,
+    super.debugLabel,
+  });
+
+  final ChatJumps jumps;
+
+  /// The edges held to (the first that's still laid out counts), and the
+  /// view's height then. Null at the newest end, where nothing is held.
+  ({List<({String key, double edge})> edges, double view})? _place;
+
+  @override
+  void correctBy(double correction) {
+    super.correctBy(correction);
+    // The list moved its rows and pixels together (as when it finds the
+    // newest row isn't where it guessed): the edges moved with them.
+    final p = _place;
+    if (p != null) {
+      _place = (edges: [for (final e in p.edges) (key: e.key, edge: e.edge + correction)], view: p.view);
+    }
+  }
+
+  @override
+  bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
+    final p = _place;
+    // Our own jumps animate to where they're going; they line up again
+    // when they end.
+    if (p != null && activity is! DrivenScrollActivity) {
+      for (final was in p.edges) {
+        final edge = ChatJumps._edgeOf(jumps._rows[was.key]);
+        if (edge == null) continue;
+        // The edge's distance from the top of the view is
+        // pixels + view - edge: keep it.
+        final by = (edge - was.edge) - (viewportDimension - p.view);
+        final to = (pixels + by).clamp(minScrollExtent, maxScrollExtent);
+        if ((to - pixels).abs() > 0.01) {
+          // Taken again once this settles. Through correctBy, so the next
+          // pass also restarts a fling from here.
+          _place = null;
+          correctBy(to - pixels);
+          return false;
+        }
+        break;
+      }
+    }
+    if (!super.applyContentDimensions(minScrollExtent, maxScrollExtent)) return false;
+    final away = jumps.reverse && pixels - minScrollExtent > ChatJumps.keepPlaceFrom;
+    final edges = away ? jumps._edgesNearTop(this) : const <({String key, double edge})>[];
+    _place = edges.isEmpty ? null : (edges: edges, view: viewportDimension);
+    // The same edge is where the chat was read to, if it's left now.
+    jumps._spot = edges.isEmpty ? null : (key: edges.first.key, below: pixels + viewportDimension - edges.first.edge);
+    return true;
+  }
+}
+
+/// A chat's messages with the NEW line, the unread bar, Jump to present,
+/// jumps to a message and their flash. [row] builds a message's row (its
+/// tile); the list adds the rest.
+class JumpList extends StatefulWidget {
+  const JumpList({
+    super.key,
+    required this.jumps,
+    required this.messages,
+    required this.row,
+    this.end,
+    this.newKey,
+    this.visit,
+    this.jumpTo,
+    this.unread,
+    this.onMarkRead,
+    this.present = true,
+    this.padding = EdgeInsets.zero,
+    this.place,
+    this.spots,
+    this.reachBack,
+  });
+
+  final ChatJumps jumps;
+
+  /// Oldest first.
+  final List<Json> messages;
+  final Widget Function(BuildContext context, int index) row;
+
+  /// Past the last message in list order: a channel's intro at the top of
+  /// a list that grows up, or a thread's "no replies yet" under it.
+  final Widget? end;
+
+  /// The NEW line goes above this message.
+  final String? newKey;
+
+  /// Changes each time a chat is opened: it opens at the NEW line, or else
+  /// at the newest message.
+  final Object? visit;
+
+  /// A message to open at instead, flashed (a mention picked in the
+  /// inbox). Read with [visit]; when the list doesn't have it, the chat
+  /// opens as it would without.
+  final String? jumpTo;
+
+  /// The bar's marker ({count, more, sent_at}); null: no bar.
+  final Json? unread;
+  final VoidCallback? onMarkRead;
+
+  /// Offer Jump to present.
+  final bool present;
+  final EdgeInsets padding;
+
+  /// Which chat this is, and where chats were left: leaving it keeps its
+  /// place in [spots], and it opens there again unless something else
+  /// says where (a message jumped to, the NEW line).
+  final String? place;
+  final ScrollSpots? spots;
+
+  /// Shows more of the chat, for a place further back than what's shown.
+  final Future<bool> Function(String author, int sentAt)? reachBack;
+
+  @override
+  State<JumpList> createState() => _JumpListState();
+}
+
+class _JumpListState extends State<JumpList> {
+  ChatJumps get jumps => widget.jumps;
+
+  /// This chat's next open may go back to where it was left (not a jump
+  /// within the chat already open, whose visit changes too).
+  bool _arrived = true;
+
+  @override
+  void initState() {
+    super.initState();
+    jumps.addListener(_redraw);
+    _open();
+  }
+
+  @override
+  void didUpdateWidget(JumpList old) {
+    super.didUpdateWidget(old);
+    if (old.jumps != widget.jumps) {
+      old.jumps.removeListener(_redraw);
+      widget.jumps.addListener(_redraw);
+    }
+    // Another chat in the same list: keep where this one was read to (the
+    // last layout's, so it's the chat being left).
+    if (old.place != widget.place) {
+      old.spots?.leave(old.place, old.jumps.spot);
+      _arrived = true;
+    }
+    if (old.visit != widget.visit) {
+      _open();
+    } else if (!identical(old.messages, widget.messages)) {
+      jumps._listChanged(old.messages, widget.messages);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.spots?.leave(widget.place, jumps.spot);
+    jumps.removeListener(_redraw);
+    super.dispose();
+  }
+
+  void _redraw() {
+    if (mounted) setState(() {});
+  }
+
+  /// A chat was opened: to the message jumped to, its NEW line, where it
+  /// was left, or else the newest message.
+  void _open() {
+    if (widget.visit == null) return;
+    final key = widget.newKey;
+    final target = widget.jumpTo;
+    final spot = _arrived ? widget.spots?.of(widget.place) : null;
+    _arrived = false;
+    final reachBack = widget.reachBack;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      jumps._newBelow = 0;
+      if (target != null && await jumps.reveal(target, animate: false)) {
+        jumps.flash(target);
+        return;
+      }
+      if (!mounted) return;
+      if (key != null && await jumps.reveal(key, top: true, animate: false)) return;
+      if (!mounted) return;
+      if (spot != null && await jumps.restore(spot, reachBack: reachBack)) return;
+      if (mounted) await jumps.toNewest(animate: false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final msgs = widget.messages;
+    jumps._drew(msgs);
+    final n = msgs.length;
+    final unread = widget.unread;
+    final newKey = widget.newKey;
+    final label = widget.present ? jumps.presentLabel : null;
+    final note = jumps.note;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (unread != null)
+        UnreadBar(
+          text: Pure.unreadBar(unread['count'] as int? ?? 0, unread['more'] == true, unread['sent_at'] as int? ?? 0),
+          onTap: newKey == null ? null : () => jumps.toNewLine(newKey),
+          onMarkRead: widget.onMarkRead,
+        ),
+      Expanded(
+        child: Stack(children: [
+          ListView.builder(
+            controller: jumps.controller,
+            reverse: jumps.reverse,
+            padding: widget.padding,
+            itemCount: n + (widget.end == null ? 0 : 1),
+            itemBuilder: (context, i) {
+              if (i == n) return widget.end!;
+              final idx = jumps.reverse ? n - 1 - i : i;
+              final key = messageKey(msgs[idx]);
+              return _Row(
+                jumps: jumps,
+                id: key,
+                index: i,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  if (key == newKey) const NewDivider(),
+                  // Always the same box, so a row's state survives its flash.
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 400),
+                    color: jumps.flashing == key ? Palette.accent.withAlpha(0x33) : Palette.accent.withAlpha(0),
+                    child: widget.row(context, idx),
+                  ),
+                ]),
+              );
+            },
+          ),
+          if (note != null) Positioned(top: 8, left: 0, right: 0, child: Center(child: JumpNote(text: note))),
+          if (label != null)
+            Positioned(left: 12, right: 12, bottom: 8, child: JumpToPresentBar(label: label, onTap: () => jumps.toNewest())),
+        ]),
+      ),
+    ]);
+  }
+}
+
+/// Tells [ChatJumps] where a message's row is while it's built.
+class _Row extends StatefulWidget {
+  const _Row({required this.jumps, required this.id, required this.index, required this.child});
+  final ChatJumps jumps;
+  final String id;
+  final int index;
+  final Widget child;
+  @override
+  State<_Row> createState() => _RowState();
+}
+
+class _RowState extends State<_Row> {
+  /// The row's slot in the list: the render object the list lays out.
+  RenderObject? get _slot {
+    RenderObject? ro = context.findRenderObject();
+    while (ro != null && ro.parent is! RenderSliverMultiBoxAdaptor) {
+      ro = ro.parent;
+    }
+    return ro != null && ro.attached ? ro : null;
+  }
+
+  // Listed while active, so the list (even mid-layout) only meets rows
+  // that are in it.
+  void _list() => widget.jumps._rows[widget.id] = this;
+  void _unlist(_Row w) {
+    if (w.jumps._rows[w.id] == this) w.jumps._rows.remove(w.id);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _list();
+  }
+
+  @override
+  void didUpdateWidget(_Row old) {
+    super.didUpdateWidget(old);
+    // Rows are reused by position: this one may show another message now.
+    _unlist(old);
+    _list();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _list();
+  }
+
+  @override
+  void deactivate() {
+    _unlist(widget);
+    super.deactivate();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// Discord's red line over the first unread message, "NEW" at its end.
+class NewDivider extends StatelessWidget {
+  const NewDivider({super.key});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 12, 2),
+        child: Row(children: [
+          // The red that reads as text: the fill red is too faint on Ash's
+          // chat for a hairline.
+          Expanded(child: Container(height: 1, color: Palette.danger)),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+            decoration: BoxDecoration(color: Palette.dangerFill, borderRadius: BorderRadius.circular(4)),
+            child: const Text('NEW', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w800)),
+          ),
+        ]),
+      );
+}
+
+/// The bar over the messages: "4 new messages since 22:15", Mark as read.
+/// A tap on it goes back to the NEW line.
+class UnreadBar extends StatelessWidget {
+  const UnreadBar({super.key, required this.text, this.onTap, this.onMarkRead});
+  final String text;
+  final VoidCallback? onTap;
+  final VoidCallback? onMarkRead;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
+        child: Material(
+          color: Palette.accent,
+          borderRadius: BorderRadius.circular(8),
+          child: InkWell(
+            key: const ValueKey('unread-bar'),
+            borderRadius: BorderRadius.circular(8),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.only(left: 12),
+              child: Row(children: [
+                Expanded(
+                  child: Text(text,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: Palette.onAccent, fontWeight: FontWeight.w700, fontSize: 13.5)),
+                ),
+                TextButton.icon(
+                  key: const ValueKey('unread-mark-read'),
+                  onPressed: onMarkRead,
+                  style: TextButton.styleFrom(foregroundColor: Palette.onAccent, visualDensity: VisualDensity.compact),
+                  icon: const Icon(Icons.done_all_rounded, size: 18),
+                  label: const Text('Mark as read', style: TextStyle(fontWeight: FontWeight.w700)),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      );
+}
+
+/// Discord's bar above the composer while scrolled up: "You're viewing
+/// older messages" or "3 new messages", and Jump to present.
+class JumpToPresentBar extends StatelessWidget {
+  const JumpToPresentBar({super.key, required this.label, required this.onTap});
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Material(
+        color: Palette.accent,
+        elevation: 3,
+        borderRadius: BorderRadius.circular(8),
+        child: InkWell(
+          key: const ValueKey('jump-to-present'),
+          borderRadius: BorderRadius.circular(8),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 9, 10, 9),
+            child: Row(children: [
+              Expanded(
+                child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.onAccent, fontSize: 13.5)),
+              ),
+              Text('Jump to present', style: TextStyle(color: Palette.onAccent, fontWeight: FontWeight.w700, fontSize: 13.5)),
+              const SizedBox(width: 4),
+              Icon(Icons.arrow_downward_rounded, size: 18, color: Palette.onAccent),
+            ]),
+          ),
+        ),
+      );
+}
+
+/// A jump's note, floating over the messages for a moment.
+class JumpNote extends StatelessWidget {
+  const JumpNote({super.key, required this.text});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: Palette.sidebar,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: Palette.divider),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.speaker_notes_off_outlined, size: 15, color: Palette.muted),
+          const SizedBox(width: 6),
+          Text(text, style: TextStyle(color: Palette.text, fontSize: 13)),
+        ]),
+      );
+}

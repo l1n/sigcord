@@ -1,0 +1,36 @@
+[workspace]
+resolver = "2"
+members = ["crates/guild-core", "crates/guild-signalcli", "crates/guild-admind", "crates/guild-video-reactions", "crates/guild-log"]
+# apps/desktop and mobile/rust are separate workspaces (GPUI and presage
+# bring their own dependency pins and [patch] sections). third_party/ringrtc
+# is RingRTC's own workspace (its crates inherit their version from it).
+exclude = ["apps", "mobile", "fuzz", "crates/guild-calls", "third_party"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+base64 = "0.22"
+flate2 = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "io-util", "net", "signal"] }
+async-trait = "0.1"
+emojis = "0.6"
+tracing = "0.1"
+hex = "0.4"
+anyhow = "1"
+
+# Debug builds keep only line tables for our code (backtraces still name
+# the file and line) and no debug info for dependencies: full debug info
+# made each build copy several GB of objects on macOS (./dev prune).
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 1
+debug = false

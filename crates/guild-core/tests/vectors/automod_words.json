@@ -1,0 +1,13 @@
+{
+ "about": "AutoMod words typed in (commas or new lines) added to a list: trimmed, lowercased (AutoMod ignores case), no repeats, no bare *.",
+ "core": "guild_core::admin_view::automod_words",
+ "pure": "automod_words",
+ "dart": null,
+ "cases": [
+  {"in": {"words": [], "text": "spam, scam"}, "out": ["spam", "scam"]},
+  {"in": {"words": [], "text": "Heck\nheck"}, "out": ["heck"]},
+  {"in": {"words": [], "text": " *darn* "}, "out": ["*darn*"]},
+  {"in": {"words": [], "text": "*\n**\n"}, "out": []},
+  {"in": {"words": ["spam"], "text": "SPAM, eggs"}, "out": ["spam", "eggs"]}
+ ]
+}

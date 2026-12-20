@@ -1,0 +1,149 @@
+//! Runs guild-core's Client on the signal-cli backend against a fake
+//! signal-cli process that speaks the same JSON-RPC.
+
+use guild_core::client::{ChannelEdit, Client, ClientOptions, NewEmoji};
+use guild_core::*;
+use guild_signalcli::{list_accounts, SignalCliBackend, SignalCliOptions};
+use std::sync::Arc;
+use std::time::Duration;
+
+#[path = "../../guild-core/tests/support/mod.rs"]
+mod support;
+use support::WAIT;
+
+fn opts() -> SignalCliOptions {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_signal_cli.py");
+    SignalCliOptions {
+        binary: "python3".into(),
+        prefix_args: vec!["-I".into(), script.into()],
+        // A request waits as long as a test would (the fake is a Python
+        // process, slow to start on a busy machine).
+        timeout: WAIT,
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn full_client_over_fake_signal_cli() {
+    // The fake ignores signal-cli's own flags, so strip them by wrapping.
+    assert_eq!(list_accounts(&opts()).await.unwrap(), vec!["+15550000001".to_string()]);
+    let backend = SignalCliBackend::start(opts()).await.unwrap();
+    assert_eq!(backend.me().0, "00000000-0000-4000-8000-000000000001");
+    let client = Client::start(Arc::new(backend), ClientOptions { data_dir: None, admin_reconcile_delay: Duration::ZERO, ..Default::default() }).await;
+
+    // Stage 2: a server is a control group plus channel groups.
+    let sid = client.create_server("Fake Owls", Some("🦉")).await.unwrap();
+    let m = client.manifest(&sid).unwrap();
+    let general = m.channels[0].group.id;
+    let info = client.group_info(&general).unwrap();
+    assert_eq!(info.title, "🦉 Fake Owls · #general");
+
+    // Stage 4: inviting Bob makes the reconciler add him through updateGroup.
+    let bob = Aci("00000000-0000-4000-8000-00000000000b".into());
+    client.invite(&sid, &bob, false).await.unwrap();
+    let start = std::time::Instant::now();
+    while !client.group_info(&general).map(|g| g.members.contains(&bob)).unwrap_or(false) {
+        assert!(start.elapsed() < WAIT, "bob never added");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let control = client.group_info(&m.control_group.id).unwrap();
+    assert!(!control.members.contains(&bob), "sync=false members stay out of the control group");
+
+    // Stage 1: send, and receive Bob's quoted reply and reaction.
+    let t = client.send_text(&general, "echo:hello from bob", None).await.unwrap();
+    let start = std::time::Instant::now();
+    loop {
+        let msgs = client.messages(&general, 10, None);
+        let mine = msgs.iter().find(|x| x.sent_at == t);
+        if msgs.iter().any(|x| x.body == "hello from bob" && x.quote.is_some())
+            && mine.map(|x| x.reactions.iter().any(|r| r.label == "🔥")).unwrap_or(false)
+        {
+            break;
+        }
+        assert!(start.elapsed() < WAIT, "no reply: {msgs:#?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // Stage 3: emoji upload goes through uploadStickerPack; images come back.
+    let pack = client
+        .upload_emoji(&sid, vec![NewEmoji { name: "owl".into(), image: guild_core::png::draw_emoji(32, 0x8E6E53, guild_core::png::Face::Eyes), fallback: "🦉".into() }])
+        .await
+        .unwrap();
+    let img = client.sticker_image(&pack, 0).await.unwrap();
+    assert_eq!(&img[1..4], b"PNG");
+
+    // Invite links: the planner turns the control group's link on; Carol
+    // asks; approving her goes through updateGroup's members.
+    let carol = Aci("00000000-0000-4000-8000-00000000000c".into());
+    let link = |c: &Client| c.channels(sid.as_str()).invite_link;
+    client.set_invites(&sid, guild_core::manifest::InviteMode::Approval).await.unwrap();
+    let start = std::time::Instant::now();
+    while !(link(&client).is_some() && client.join_requests(sid.as_str()).iter().any(|r| r.aci == carol.0)) {
+        assert!(start.elapsed() < WAIT, "no link or no request from Carol");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let first = link(&client).unwrap();
+    client.approve_join(&sid, &carol, true).await.unwrap();
+    let start = std::time::Instant::now();
+    while !client.group_info(&m.control_group.id).map(|g| g.members.contains(&carol) && g.requesting.is_empty()).unwrap_or(false) {
+        assert!(start.elapsed() < WAIT, "Carol never let in");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    client.reset_invite_link(&sid).await.unwrap();
+    client.set_invites(&sid, guild_core::manifest::InviteMode::Off).await.unwrap();
+    let start = std::time::Instant::now();
+    while client.group_info(&m.control_group.id).map(|g| g.invite_link.is_some()).unwrap_or(true) {
+        assert!(start.elapsed() < WAIT, "link never turned off");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(link(&client).is_none() && !first.is_empty());
+
+    // Announcement channel sets signal-cli's send permission.
+    let ch = client.create_channel(&sid, "news", None, ChannelKind::Announcement, Visibility::Everyone).await.unwrap();
+    let g = client.manifest(&sid).unwrap().channel(&ch).unwrap().group.id;
+    let start = std::time::Instant::now();
+    while !client.group_info(&g).map(|x| x.announcement_only).unwrap_or(false) {
+        assert!(start.elapsed() < WAIT, "announcement flag never set");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// signal-cli stamps each message itself (its `send` takes no timestamp),
+/// so a new post there couldn't be retried as the same message:
+/// `start_post` waits for it to go, as `create_post` does, and its thread
+/// names the timestamp signal-cli gave (see DESIGN.md, Sending files).
+#[tokio::test]
+async fn a_new_post_waits_for_signal_cli() {
+    let backend = SignalCliBackend::start(opts()).await.unwrap();
+    assert!(!backend.keeps_sent_at());
+    let client = Client::start(Arc::new(backend), ClientOptions { data_dir: None, admin_reconcile_delay: Duration::ZERO, ..Default::default() }).await;
+    let sid = client.create_server("Fake Owls", None).await.unwrap();
+    let ch = client.manifest(&sid).unwrap().channels[0].clone();
+    client.edit_channel(&sid, &ch.id, ChannelEdit { forum: Some(true), ..Default::default() }).await.unwrap();
+    let id = client.start_post(&ch.group.id, "Dark mode", "please?", &[]).await.unwrap();
+    // Back once it has gone: its thread made, nothing on its way.
+    let t = client.threads(&ch.group.id).into_iter().find(|t| t.id == id).expect("its thread");
+    assert!(t.sending.is_none());
+    assert!(client.sending(&ch.group.id).is_empty());
+    let root = client.thread_messages(&sid, &id);
+    assert_eq!(root.first().map(|m| m.sent_at), Some(t.root_sent_at));
+    assert!(root[0].body.contains("please?"));
+}
+
+/// The same for a media post: `start_media_post` waits on signal-cli.
+#[tokio::test]
+async fn a_new_media_post_waits_for_signal_cli() {
+    let backend = SignalCliBackend::start(opts()).await.unwrap();
+    let client = Client::start(Arc::new(backend), ClientOptions { data_dir: None, admin_reconcile_delay: Duration::ZERO, ..Default::default() }).await;
+    let sid = client.create_server("Fake Owls", None).await.unwrap();
+    let ch = client.manifest(&sid).unwrap().channels[0].clone();
+    client.edit_channel(&sid, &ch.id, ChannelEdit { media: Some(true), ..Default::default() }).await.unwrap();
+    let png = std::env::temp_dir().join(format!("sg-fake-cli-owl-{}.png", std::process::id()));
+    std::fs::write(&png, guild_core::png::draw_emoji(32, 0x3D5AFE, guild_core::png::Face::Star)).unwrap();
+    let id = client.start_media_post(&ch.group.id, "Owl", "", &[], png.to_str().unwrap()).await.unwrap();
+    let t = client.threads(&ch.group.id).into_iter().find(|t| t.id == id).expect("its thread");
+    assert!(t.sending.is_none());
+    assert!(client.sending(&ch.group.id).is_empty());
+    assert_eq!(client.thread_messages(&sid, &id).first().map(|m| m.sent_at), Some(t.root_sent_at));
+    let _ = std::fs::remove_file(&png);
+}

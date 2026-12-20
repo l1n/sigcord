@@ -1,0 +1,6 @@
+// The Share extension's settings: only Flutter's generated ones
+// (FLUTTER_BUILD_NAME and _NUMBER, so its version is the app's), as
+// ScreenShare.xcconfig. Not Flutter/Debug.xcconfig: that links the Rust
+// core, which the extension doesn't use (a share extension gets about
+// 120 MB of memory, and does no Signal work).
+#include "../Flutter/Generated.xcconfig"

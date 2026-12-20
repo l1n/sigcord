@@ -1,0 +1,254 @@
+//! What friend-map payloads look like inside a Signal NullMessage's padding.
+//!
+//! ```text
+//! "sgloc1" | length (u16, big-endian) | JSON | zero bytes up to a bucket
+//! ```
+//!
+//! Every payload to a friend is padded to 512 bytes (1024 for a rare long
+//! one), so its size doesn't say whether it's a location, a buzz or a
+//! "watching". A handover between our own devices can be bigger.
+
+use serde::{Deserialize, Serialize};
+
+pub const MAGIC: &[u8; 6] = b"sgloc1";
+pub const BUCKETS: [usize; 5] = [512, 1024, 4096, 16384, 61440];
+/// The most a friend's payload may be (the rest are for our own devices).
+pub const FRIEND_MAX: usize = 1024;
+/// Longest place or destination name sent.
+pub const MAX_NAME: usize = 40;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "t")]
+pub enum Payload {
+    /// Where we are, as the mode we share with this friend allows.
+    #[serde(rename = "l")]
+    Loc(Loc),
+    /// We're sharing, as a ghost: no location.
+    #[serde(rename = "g")]
+    Ghost {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bt: Option<u8>,
+    },
+    /// We stopped sharing with you (or it expired): forget our location.
+    #[serde(rename = "s")]
+    Stop,
+    /// We're looking at your pin (or stopped). Lapses unrenewed.
+    #[serde(rename = "w")]
+    Watch { on: bool },
+    /// Make the friend's phone buzz.
+    #[serde(rename = "b")]
+    Buzz,
+    /// To our own other devices: this one sends our location from now on
+    /// (the newest claim wins).
+    #[serde(rename = "c")]
+    Claim { at: u64 },
+    /// To our own other devices, answering a claim: what the old source
+    /// shared, so the new one carries on.
+    #[serde(rename = "h")]
+    Handoff {
+        at: u64,
+        #[serde(default)]
+        shares: std::collections::BTreeMap<crate::ids::Aci, super::Share>,
+        #[serde(default)]
+        trip: Option<super::trip::Trip>,
+    },
+}
+
+impl Payload {
+    /// Only our own devices send these.
+    pub fn is_own(&self) -> bool {
+        matches!(self, Payload::Claim { .. } | Payload::Handoff { .. })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WireMode {
+    #[serde(rename = "p")]
+    Precise,
+    #[serde(rename = "a")]
+    Approximate,
+    #[serde(rename = "f")]
+    Frozen,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Loc {
+    pub m: WireMode,
+    pub la: f64,
+    pub lo: f64,
+    /// Accuracy (metres).
+    #[serde(default)]
+    pub ac: u32,
+    /// When the fix was taken (ms).
+    pub at: u64,
+    /// Battery (percent) and charging.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bt: Option<u8>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ch: bool,
+    /// Speed (m/s) and heading (degrees), precise only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sp: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hd: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wx: Option<Weather>,
+    /// The name of a place of ours we're at (only if we named it and share
+    /// place names with this friend).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pl: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tr: Option<TripWire>,
+    /// Sent because the friend is watching (every few seconds).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lv: bool,
+}
+
+/// Current weather where the sharer is (coarsely).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Weather {
+    /// °C.
+    pub t: f32,
+    /// WMO weather code (as Open-Meteo gives it).
+    pub c: u16,
+}
+
+impl Weather {
+    /// The WMO code in words.
+    pub fn sky(&self) -> &'static str {
+        match self.c {
+            0 => "Clear",
+            1 => "Mostly clear",
+            2 => "Partly cloudy",
+            3 => "Cloudy",
+            45 | 48 => "Fog",
+            51..=57 => "Drizzle",
+            61..=67 => "Rain",
+            71..=77 => "Snow",
+            80..=82 => "Showers",
+            85 | 86 => "Snow showers",
+            95..=99 => "Thunderstorms",
+            _ => "",
+        }
+    }
+}
+
+/// "On my way": a trip the sharer is on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TripWire {
+    pub id: u32,
+    /// Where to.
+    pub n: String,
+    /// Its coordinates (a place), if not the friend themselves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub d: Option<(f64, f64)>,
+    /// On the way to you.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub you: bool,
+    /// Straight-line distance (m) and time (s) left, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dm: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eta: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub end: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub arr: bool,
+}
+
+/// Cut a name to what's sent.
+pub fn clip(s: &str) -> String {
+    s.chars().take(MAX_NAME).collect()
+}
+
+pub fn encode(p: &Payload) -> Result<Vec<u8>, String> {
+    let json = serde_json::to_vec(p).map_err(|e| e.to_string())?;
+    let need = MAGIC.len() + 2 + json.len();
+    let size = BUCKETS.iter().copied().find(|b| *b >= need).ok_or("payload too big")?;
+    let mut out = Vec::with_capacity(size);
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&(json.len() as u16).to_be_bytes());
+    out.extend_from_slice(&json);
+    out.resize(size, 0);
+    Ok(out)
+}
+
+/// A payload of ours, or None for anything else (an ordinary NullMessage's
+/// random padding, garbage, a newer version).
+pub fn decode(bytes: &[u8]) -> Option<Payload> {
+    let rest = bytes.strip_prefix(MAGIC.as_slice())?;
+    if rest.len() < 2 || bytes.len() > *BUCKETS.last().unwrap() {
+        return None;
+    }
+    let len = u16::from_be_bytes([rest[0], rest[1]]) as usize;
+    let json = rest.get(2..2 + len)?;
+    let p: Payload = serde_json::from_slice(json).ok()?;
+    match &p {
+        Payload::Loc(l) if !super::geo::valid(l.la, l.lo) => None,
+        _ => Some(p),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn loc() -> Loc {
+        Loc {
+            m: WireMode::Precise,
+            la: 37.76712,
+            lo: -122.45123,
+            ac: 12,
+            at: 1_765_000_000_000,
+            bt: Some(81),
+            ch: true,
+            sp: Some(1.4),
+            hd: Some(270),
+            wx: Some(Weather { t: 14.5, c: 3 }),
+            pl: Some(clip("The very long name of somewhere we go a lot, longer than forty")),
+            tr: Some(TripWire { id: 7, n: clip("Bea's flat with the green door and the cat"), d: Some((37.77, -122.44)), you: false, dm: Some(1234), eta: Some(900), end: false, arr: false }),
+            lv: true,
+        }
+    }
+
+    #[test]
+    fn round_trips_and_sizes_hide_the_kind() {
+        let all = [Payload::Loc(loc()), Payload::Ghost { bt: Some(50) }, Payload::Stop, Payload::Watch { on: true }, Payload::Buzz];
+        for p in &all {
+            let b = encode(p).unwrap();
+            assert_eq!(b.len(), 512, "{p:?} fits the common bucket");
+            assert_eq!(decode(&b).as_ref(), Some(p));
+            assert!(!p.is_own());
+        }
+    }
+
+    #[test]
+    fn a_handover_of_many_shares_fits() {
+        let shares = (0..300)
+            .map(|i| (crate::ids::Aci::new(&format!("00000000-0000-4000-8000-{i:012}")), super::super::Share { mode: Some(super::super::ShareMode::Precise), ..Default::default() }))
+            .collect();
+        let p = Payload::Handoff { at: 5, shares, trip: None };
+        let b = encode(&p).unwrap();
+        assert!(b.len() > FRIEND_MAX && BUCKETS.contains(&b.len()), "{}", b.len());
+        assert_eq!(decode(&b), Some(p.clone()));
+        assert!(p.is_own());
+    }
+
+    #[test]
+    fn ignores_what_isnt_ours() {
+        assert_eq!(decode(&[]), None);
+        assert_eq!(decode(b"sgloc1"), None);
+        assert_eq!(decode(b"random padding from an ordinary null message"), None);
+        let mut b = encode(&Payload::Buzz).unwrap();
+        b[3] = b'X';
+        assert_eq!(decode(&b), None);
+        let mut b = encode(&Payload::Buzz).unwrap();
+        b[6] = 0xFF; // length past the end
+        assert_eq!(decode(&b), None);
+        let mut bad = loc();
+        bad.la = 123.0;
+        assert_eq!(decode(&encode(&Payload::Loc(bad)).unwrap()), None, "impossible places are dropped");
+        assert_eq!(decode(&vec![b's'; 5000]), None);
+        assert_eq!(decode(&vec![b's'; 70000]), None);
+    }
+}
