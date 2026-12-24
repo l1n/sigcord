@@ -68,7 +68,7 @@ fn main() {
     let mut ops = 0;
     let mut strangers = vec![];
     for target in ix.targets() {
-        let info = GroupInfo { group: GroupRef { id: target.group, master_key: None }, title: target.title.clone(), description: target.description.clone(), members: (*target.want).clone(), admins: [owner.clone()].into(), announcement_only: target.announce, pending: BTreeSet::new(), requesting: BTreeSet::new(), invite_link: None, disappearing_timer: None };
+        let info = GroupInfo { group: GroupRef { id: target.group, master_key: None }, title: target.title.clone(), description: target.description.clone(), members: (*target.want).clone(), admins: [owner.clone()].into(), announcement_only: target.announce, pending: BTreeSet::new(), requesting: BTreeSet::new(), invite_link: None, disappearing_timer: None, access: Default::default(), avatar: String::new() };
         if let planner::Outcome::Change(_) = planner::plan_group(&ix, &target, Some(&info), &owner, &mut strangers) {
             ops += 1;
         }
@@ -85,7 +85,7 @@ fn main() {
     // Engine: accept the server, then a delta.
     let mut e = Engine::new(Aci::new("00000001-0000-4000-8000-000000000000"));
     let control = m.control_group.id;
-    let _ = e.handle(BackendEvent::GroupUpdated { info: GroupInfo { group: m.control_group.clone(), title: String::new(), description: "[signal-guilds control]".into(), members: everyone.clone(), admins: [owner.clone()].into(), announcement_only: false, pending: BTreeSet::new(), requesting: BTreeSet::new(), invite_link: None, disappearing_timer: None } });
+    let _ = e.handle(BackendEvent::GroupUpdated { info: GroupInfo { group: m.control_group.clone(), title: String::new(), description: "[signal-guilds control]".into(), members: everyone.clone(), admins: [owner.clone()].into(), announcement_only: false, pending: BTreeSet::new(), requesting: BTreeSet::new(), invite_link: None, disappearing_timer: None, access: Default::default(), avatar: String::new() } });
     let feed = |e: &mut Engine, mf: &Manifest| {
         for body in control::encode(&ControlEvent::Manifest { manifest: mf.clone() }) {
             let _ = e.handle(BackendEvent::Message { group: control, author: owner.clone(), sent_at: 1, body, quote: None, sticker: None, attachments: vec![], edit_of: None, meta: Default::default() });

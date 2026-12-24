@@ -1,5 +1,6 @@
 //! What follows from a chat's own fields, worked out once for every app:
 //! whether Mark As Read does anything, for a chat and for a whole server,
+//! whether Mark Unread is offered instead,
 //! and what a disappearing timer says where it can't be changed here (see
 //! docs/design/shared-logic.md, the batches, Polish).
 
@@ -10,6 +11,13 @@ use crate::fmt::long_duration;
 /// unread, so reading it does something (as Signal's menu has it).
 pub fn can_mark_read(c: &ChannelView) -> bool {
     c.unread > 0 || c.mentions > 0 || c.marked_unread
+}
+
+/// Mark Unread is in its menu: a chat we're in with nothing to read, so
+/// one or the other is offered, as in Signal's menu (see DESIGN.md,
+/// Navigation: Mark Unread).
+pub fn can_mark_unread(c: &ChannelView) -> bool {
+    c.joined && !c.age_gate && !can_mark_read(c)
 }
 
 /// The channels a whole server's Mark As Read reads: those we're in with
@@ -54,6 +62,16 @@ mod tests {
         assert!(can_mark_read(&ChannelView { unread: 2, ..chat("text") }));
         assert!(can_mark_read(&ChannelView { mentions: 1, ..chat("text") }));
         assert!(can_mark_read(&ChannelView { marked_unread: true, ..chat("dm") }), "marked unread in Signal");
+    }
+
+    #[test]
+    fn mark_unread_where_mark_read_isnt() {
+        let joined = |c: ChannelView| ChannelView { joined: true, ..c };
+        assert!(can_mark_unread(&joined(chat("dm"))), "nothing to read");
+        assert!(!can_mark_unread(&joined(ChannelView { unread: 2, ..chat("text") })), "Mark As Read instead");
+        assert!(!can_mark_unread(&joined(ChannelView { marked_unread: true, ..chat("dm") })), "marked already");
+        assert!(!can_mark_unread(&chat("text")), "not in its group");
+        assert!(!can_mark_unread(&joined(ChannelView { age_gate: true, ..chat("text") })), "its messages aren't shown");
     }
 
     #[test]

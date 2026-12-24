@@ -16,6 +16,10 @@ use crate::ids::Aci;
 /// longer for bad news (missed, no answer, busy, failed), so it's read.
 pub const ENDED_FOR_MS: u64 = 2_000;
 pub const BAD_ENDED_FOR_MS: u64 = 5_000;
+/// How long a 1:1 call rings us at most. RingRTC lets an unanswered call
+/// go after a minute and says so; this is in case its word never comes
+/// (a phone once lost it, and the call rang on for hours).
+pub const DIRECT_RING_FOR_MS: u64 = 65_000;
 
 /// Where a 1:1 call is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,6 +106,9 @@ pub struct DirectLive {
     /// It rang out loud (not on Do Not Disturb), so the ringtone's going.
     #[serde(default)]
     pub loud: bool,
+    /// When it began (ms): it rang us, or we placed it.
+    #[serde(default)]
+    pub since: u64,
 }
 
 impl DirectLive {
@@ -170,7 +177,7 @@ impl DirectCall {
     }
 
     /// Call `peer`. Not while another call has us (`busy`).
-    pub(super) fn place(&mut self, peer: Aci, busy: bool, out: &mut Vec<CallAction>) {
+    pub(super) fn place(&mut self, peer: Aci, busy: bool, now: u64, out: &mut Vec<CallAction>) {
         if self.live.is_some() || busy {
             out.push(CallAction::Note { text: ALREADY_IN_CALL.into() });
             return;
@@ -189,6 +196,7 @@ impl DirectCall {
             remote_video: false,
             remote_screen: false,
             loud: false,
+            since: now,
         });
         out.push(CallAction::Place { peer });
     }
@@ -215,13 +223,18 @@ impl DirectCall {
     }
 
     /// Hang up, or decline a call ringing us. One still starting is let go
-    /// at once (the engine never had it; if it comes, it's hung up).
-    pub(super) fn hangup(&mut self, out: &mut Vec<CallAction>) {
+    /// at once (the engine never had it; if it comes, it's hung up), and so
+    /// is one declined: its ring stops now, whether or not the engine's
+    /// word that it ended ever comes.
+    pub(super) fn hangup(&mut self, now: u64, out: &mut Vec<CallAction>) {
         let Some(l) = &self.live else { return };
         if l.phase == DirectPhase::Starting {
             self.live = None;
         }
         out.push(CallAction::Hangup);
+        if let Some(l) = self.live.take_if(|l| l.ringing_us()) {
+            self.end(l, CallPhase::Ended("LocalHangup".into()), now, out);
+        }
     }
 
     /// Mute or Deafen, on a call that's ours (placed or answered).
@@ -238,11 +251,22 @@ impl DirectCall {
         }
     }
 
-    /// Each second: why it ended goes, after a while.
-    pub(super) fn tick(&mut self, now: u64) {
+    /// Each second: why it ended goes, after a while; a call that has
+    /// rung us too long with no word from the engine is missed.
+    pub(super) fn tick(&mut self, now: u64, out: &mut Vec<CallAction>) {
         if self.ended.as_ref().is_some_and(|e| now.saturating_sub(e.at) >= if e.bad { BAD_ENDED_FOR_MS } else { ENDED_FOR_MS }) {
             self.ended = None;
         }
+        // RingRTC has let it go by now: nothing to tell it (a hangup could
+        // end some other call of the engine's).
+        if let Some(l) = self.live.take_if(|l| l.ringing_us() && now.saturating_sub(l.since) >= DIRECT_RING_FOR_MS) {
+            self.end(l, CallPhase::Ended("Timeout".into()), now, out);
+        }
+    }
+
+    /// The call ringing us, until when it rings at the most (ms).
+    pub fn ringing_until(&self) -> Option<u64> {
+        self.live.as_ref().filter(|l| l.ringing_us()).map(|l| l.since.saturating_add(DIRECT_RING_FOR_MS))
     }
 
     /// The engine's word on a 1:1 call. `busy`: a group call has us;
@@ -307,6 +331,7 @@ impl DirectCall {
                     remote_screen: false,
                     // Do Not Disturb: the card, silently.
                     loud: !dnd,
+                    since: now,
                 });
                 if !dnd {
                     out.push(CallAction::IncomingCall { peer: peer.clone(), video: *video });
@@ -325,6 +350,13 @@ impl DirectCall {
                 None => out.push(CallAction::Hangup),
                 _ => {}
             },
+            // An offer turned away (too old, busy, both calling at once)
+            // never began, so it never ends the call we have, even one
+            // naming it: an old copy of that call's own offer, turned away
+            // as expired, leaves the call ringing in the engine. Only a call
+            // the engine couldn't place ends so, and it has no id yet (see
+            // docs/design/calls.md, Offers turned away).
+            CallPhase::Rejected(_) if call != 0 => {}
             _ if !ours => {}
             // For a call to us, "ringing" is our own phone ringing: still
             // incoming.
@@ -496,11 +528,13 @@ mod tests {
     fn declined_or_missed() {
         let mut s = GroupCallState::new(aci("me"));
         phase(&mut s, "ada", 5, CallPhase::Incoming { video: false }, 100);
-        assert_eq!(s.on_input(CallInput::Hangup, &none(), 200), vec![CallAction::Hangup]);
-        // Declined: the card just goes, and so does the ringtone.
-        let out = phase(&mut s, "ada", 5, CallPhase::Ended("LocalHangup".into()), 210);
-        assert_eq!(out, vec![CallAction::DirectOver { peer: aci("ada") }, CallAction::StopRinging]);
-        assert!(s.direct.idle() && !s.alerting);
+        // Declined: the card just goes, and so does the ringtone, at once
+        // (not when the engine says: its word may never come).
+        let out = s.on_input(CallInput::Hangup, &none(), 200);
+        assert_eq!(out, vec![CallAction::Hangup, CallAction::DirectOver { peer: aci("ada") }, CallAction::StopRinging]);
+        assert!(s.direct.idle() && !s.alerting && s.notice().is_none());
+        // The engine's word, when it comes, changes nothing.
+        assert!(phase(&mut s, "ada", 5, CallPhase::Ended("LocalHangup".into()), 210).is_empty());
         // They gave up: missed.
         phase(&mut s, "bo", 6, CallPhase::Incoming { video: false }, 300);
         phase(&mut s, "bo", 6, CallPhase::Ended("RemoteHangup".into()), 400);
@@ -509,6 +543,73 @@ mod tests {
         phase(&mut s, "cy", 7, CallPhase::Incoming { video: false }, 500);
         phase(&mut s, "cy", 7, CallPhase::Ended("RemoteHangupAccepted".into()), 600);
         assert!(s.direct.idle());
+    }
+
+    /// The engine's word that a call ended never came (the phone once
+    /// dropped it): the ring runs out on its own, as missed, and asks the
+    /// engine for nothing (a hangup could end another call of its).
+    #[test]
+    fn a_ring_the_engine_never_ends_runs_out() {
+        let mut s = GroupCallState::new(aci("me"));
+        phase(&mut s, "ada", 5, CallPhase::Incoming { video: false }, 100);
+        assert!(s.wants_tick(), "the clock runs while it rings");
+        assert!(s.on_input(CallInput::Tick, &none(), 100 + DIRECT_RING_FOR_MS - 1).is_empty());
+        assert_eq!(s.direct.ringing_until(), Some(100 + DIRECT_RING_FOR_MS));
+        let out = s.on_input(CallInput::Tick, &none(), 100 + DIRECT_RING_FOR_MS);
+        assert_eq!(out, vec![CallAction::DirectOver { peer: aci("ada") }, CallAction::StopRinging]);
+        assert!(s.direct.live.is_none() && s.card().is_none() && s.notice().is_none() && !s.alerting);
+        assert_eq!(s.direct.ended.as_ref().unwrap().words("Ada").text, "Missed call");
+        // A call we answered, or placed, isn't limited.
+        let mut t = GroupCallState::new(aci("me"));
+        phase(&mut t, "ada", 6, CallPhase::Incoming { video: false }, 0);
+        t.on_input(CallInput::Accept, &none(), 1);
+        assert!(t.on_input(CallInput::Tick, &none(), 10 * DIRECT_RING_FOR_MS).is_empty());
+        assert_eq!(live(&t).call, 6);
+    }
+
+    /// A ring rings once: the same call said again, while it rings or
+    /// once it's over (declined, missed, run out), never rings again.
+    #[test]
+    fn a_call_that_rang_never_rings_again() {
+        let mut s = GroupCallState::new(aci("me"));
+        let incoming = CallPhase::Incoming { video: false };
+        assert_eq!(phase(&mut s, "ada", 5, incoming.clone(), 0), vec![CallAction::IncomingCall { peer: aci("ada"), video: false }]);
+        assert!(phase(&mut s, "ada", 5, incoming.clone(), 10).is_empty(), "said twice while ringing");
+        s.on_input(CallInput::Hangup, &none(), 20);
+        assert!(phase(&mut s, "ada", 5, incoming.clone(), 30).is_empty(), "declined");
+        assert!(s.direct.live.is_none() && s.card().is_none());
+        phase(&mut s, "ada", 6, incoming.clone(), 40);
+        phase(&mut s, "ada", 6, CallPhase::Ended("RemoteHangup".into()), 50);
+        assert!(phase(&mut s, "ada", 6, incoming.clone(), 60).is_empty(), "missed");
+        phase(&mut s, "ada", 7, incoming.clone(), 100);
+        s.on_input(CallInput::Tick, &none(), 100 + DIRECT_RING_FOR_MS);
+        assert!(phase(&mut s, "ada", 7, incoming.clone(), 100 + DIRECT_RING_FOR_MS + 1).is_empty(), "run out");
+        assert!(s.card().is_none());
+        // Another call is another ring.
+        assert_eq!(phase(&mut s, "ada", 8, incoming, 200_000), vec![CallAction::IncomingCall { peer: aci("ada"), video: false }]);
+    }
+
+    /// An offer turned away never ends the call we have: not another of
+    /// theirs (an expired re-send, by its own id), nor an old copy of this
+    /// call's own offer (by this call's id), ringing or connected. The
+    /// engine's refusal to place one (no id yet) does.
+    #[test]
+    fn an_offer_turned_away_leaves_the_call() {
+        let mut s = GroupCallState::new(aci("me"));
+        phase(&mut s, "ada", 5, CallPhase::Incoming { video: false }, 100);
+        for (call, why) in [(4, "ReceivedOfferExpired"), (5, "ReceivedOfferExpired"), (9, "ReceivedOfferWithGlare")] {
+            assert!(phase(&mut s, "ada", call, CallPhase::Rejected(why.into()), 200).is_empty(), "{call} {why}");
+            assert!(live(&s).ringing_us() && s.alerting && s.ring_notice().is_some(), "{call} {why}: still ringing");
+        }
+        s.on_input(CallInput::Accept, &none(), 300);
+        phase(&mut s, "ada", 5, CallPhase::Connected, 400);
+        assert!(phase(&mut s, "ada", 5, CallPhase::Rejected("ReceivedOfferExpired".into()), 500).is_empty());
+        assert_eq!(live(&s).phase, DirectPhase::Connected);
+        // Placing: the engine turned it down before it had an id.
+        let mut t = GroupCallState::new(aci("me"));
+        t.on_input(CallInput::Place { peer: aci("bo") }, &none(), 0);
+        assert_eq!(phase(&mut t, "bo", 0, CallPhase::Rejected("NotStarted".into()), 10), vec![CallAction::DirectOver { peer: aci("bo") }]);
+        assert_eq!(t.direct.ended.as_ref().unwrap().words("Bo").text, "Call failed");
     }
 
     #[test]
@@ -583,8 +684,8 @@ mod tests {
         let mut s = GroupCallState::new(aci("me"));
         phase(&mut s, "ada", 5, CallPhase::Incoming { video: false }, 0);
         let out = s.on_input(CallInput::Join { group, stage: None, ring: false }, &none(), 10);
-        assert_eq!(out, vec![CallAction::Hangup, CallAction::Join { group, muted: false }]);
-        assert_eq!(phase(&mut s, "ada", 5, CallPhase::Ended("LocalHangup".into()), 20), vec![CallAction::DirectOver { peer: aci("ada") }, CallAction::StopRinging]);
+        assert_eq!(out, vec![CallAction::Hangup, CallAction::DirectOver { peer: aci("ada") }, CallAction::StopRinging, CallAction::Join { group, muted: false }]);
+        assert!(phase(&mut s, "ada", 5, CallPhase::Ended("LocalHangup".into()), 20).is_empty());
         // With no 1:1 call, Hang up leaves the group call.
         assert_eq!(s.on_input(CallInput::Hangup, &none(), 30), vec![CallAction::Leave]);
     }

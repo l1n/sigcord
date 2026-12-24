@@ -1,0 +1,88 @@
+// Join a server draws core's words (guild_core::invite_words, through
+// sg_pure), as the computer does: a link's preview line, and what Join
+// says once asked or in. The phone wrote its own ("Asks to join",
+// "You're in this server." for a plain group too). Against fakes.
+// ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:signal_guilds/invites.dart' show JoinServerScreen;
+import 'package:signal_guilds/native.dart' show Guild;
+import 'package:signal_guilds/store.dart' show GuildStore, Json;
+
+class _Guild extends Fake implements Guild {
+  final calls = <(String, Map<String, dynamic>)>[];
+  final answers = <String, dynamic Function(Map<String, dynamic>)>{};
+
+  @override
+  Future<dynamic> call(String method, [Map<String, dynamic> params = const {}]) async {
+    calls.add((method, params));
+    return answers[method]?.call(params);
+  }
+
+  @override
+  Future<dynamic> callApart(String method, [Map<String, dynamic> params = const {}]) => call(method, params);
+
+  Map<String, dynamic> sent(String method) => calls.lastWhere((c) => c.$1 == method).$2;
+}
+
+class _Store extends Fake implements GuildStore {
+  _Store(this.guild);
+  @override
+  final _Guild guild;
+  @override
+  Json? tree = {'categories': const []};
+  @override
+  Json? members = {'roles': const []};
+  @override
+  String? serverId = 's';
+  @override
+  Json? channel;
+  @override
+  List<Json> allChannels = [];
+  final notices = <String>[];
+  @override
+  void showNotice(String text) => notices.add(text);
+  @override
+  Future<void> run(Future<dynamic> Function() f) async {
+    await f();
+  }
+
+  @override
+  Future<void> reload() async {}
+  @override
+  List<Json>? segmentsOf(String text) => [
+        {'t': 'text', 'text': text}
+      ];
+  @override
+  List<Json> get memberList => const [];
+  @override
+  void addListener(VoidCallback listener) {}
+  @override
+  void removeListener(VoidCallback listener) {}
+}
+
+Widget _app(Widget home) => MaterialApp(debugShowCheckedModeBanner: false, home: home);
+
+
+void main() {
+  testWidgets('Join a server: core\'s preview line, then its words once asked or in', (tester) async {
+    final guild = _Guild();
+    final store = _Store(guild);
+    Json preview({bool requested = false, bool joined = false, bool server = false}) =>
+        {'title': 'Book club', 'member_count': 3, 'server': server, 'approval': true, 'requested': requested, 'joined': joined};
+    guild.answers['preview_invite'] = (_) => preview();
+    guild.answers['join_by_link'] = (_) => preview(requested: true);
+    await tester.pumpWidget(_app(JoinServerScreen(store: store, url: 'https://signal.group/#abc')));
+    await tester.pumpAndSettle();
+    expect(find.text('3 members · Signal group · An admin approves new members'), findsOneWidget);
+    await tester.tap(find.text('Ask to join'));
+    await tester.pumpAndSettle();
+    expect(find.text("Asked to join. You'll be in once an admin lets you in."), findsOneWidget);
+
+    // In: where it shows, a plain group with the chats.
+    guild.answers['preview_invite'] = (_) => preview(joined: true);
+    await tester.pumpWidget(_app(JoinServerScreen(key: const ValueKey(2), store: store, url: 'https://signal.group/#abc')));
+    await tester.pumpAndSettle();
+    expect(find.text("You're in. It shows with your chats."), findsOneWidget);
+  });
+}

@@ -113,8 +113,6 @@ pub fn open_from_menu(cx: &mut App) {
     }
 }
 
-pub const SEND_QUESTION: &str = "Send your debug log to the sigcord developer? It has no messages, names or numbers.";
-
 pub struct DebugLogSettings {
     app: Entity<GuildApp>,
     size: u64,
@@ -156,16 +154,9 @@ impl DebugLogSettings {
     /// Ask, then send (the shots call this to show the question).
     pub fn ask_to_send(&mut self, developer: Aci, window: &mut Window, cx: &mut Context<Self>) {
         let me = cx.entity();
-        window.open_dialog(cx, move |d, _, _| {
-            let (me, developer) = (me.clone(), developer.clone());
-            d.title("Send to Developer").w(px(440.)).child(div().text_color(t::text()).child(SEND_QUESTION)).footer(
-                div().flex().justify_end().gap_2().pt_3().child(Button::new("cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx))).child(
-                    Button::new("debug-log-send").primary().label("Send").on_click(move |_, w, cx| {
-                        me.update(cx, |v, cx| v.send(developer.clone(), cx));
-                        w.close_dialog(cx);
-                    }),
-                ),
-            )
+        // Core's question, the phone's too.
+        crate::forms::confirm_asked(window, cx, guild_core::debug_log_words::send_confirm(), None, move |_, cx| {
+            me.update(cx, |v, cx| v.send(developer.clone(), cx));
         });
     }
 
@@ -189,9 +180,9 @@ impl DebugLogSettings {
             let _ = this.update(cx, |v, cx| {
                 v.sending = false;
                 v.status = Some(match r {
-                    Ok(Ok(_)) => ("Sent. It's in your chat with the developer.".into(), false),
-                    Ok(Err(e)) => (format!("Couldn't send it: {e}"), true),
-                    Err(e) => (format!("Couldn't send it: {e}"), true),
+                    Ok(Ok(_)) => (guild_core::debug_log_words::SENT.into(), false),
+                    Ok(Err(e)) => (guild_core::debug_log_words::not_sent(&e), true),
+                    Err(e) => (guild_core::debug_log_words::not_sent(&e.to_string()), true),
                 });
                 cx.notify();
             });
@@ -221,23 +212,30 @@ impl Render for DebugLogSettings {
                 }
             }))
             .child(Button::new("debug-log-copy").label(if self.copied { "Copied" } else { "Copy Log" }).on_click(cx.listener(|v, _, _, cx| {
-                // The newest 1 MB: more won't paste anywhere. The whole log
-                // is in the folder.
-                cx.write_to_clipboard(ClipboardItem::new_string(guild_log::report(v.backend(cx), Some(1 << 20))));
+                // The newest of it (core's size, the phone's too). The whole
+                // log is in the folder.
+                let log = guild_log::report(v.backend(cx), Some(guild_core::debug_log_words::COPY_BYTES));
+                crate::copied::copy(log, crate::copied::What::Text, cx);
                 v.copied = true;
                 cx.notify();
             })))
-            .child(Button::new("debug-log-clear").label("Clear").on_click(cx.listener(|v, _, _, cx| {
-                let _ = guild_log::clear();
-                v.copied = false;
-                v.refresh(true);
-                cx.notify();
+            .child(Button::new("debug-log-clear").label("Clear").on_click(cx.listener(|_, _, w, cx| {
+                // Core's question first, as the phone asks: it deletes.
+                let me = cx.entity();
+                crate::forms::confirm_asked(w, cx, guild_core::debug_log_words::clear_confirm(), None, move |_, cx| {
+                    let _ = guild_log::clear();
+                    me.update(cx, |v, cx| {
+                        v.copied = false;
+                        v.refresh(true);
+                        cx.notify();
+                    });
+                });
             })));
         if let Some(dev) = developer {
             buttons = buttons.child(
                 Button::new("debug-log-to-dev")
                     .primary()
-                    .label(if self.sending { "Sending…" } else { "Send to Developer" })
+                    .label(if self.sending { "Sending…".to_string() } else { guild_core::debug_log_words::send_confirm().title })
                     .disabled(self.sending)
                     .on_click(cx.listener(move |v, _, w, cx| v.ask_to_send(dev.clone(), w, cx))),
             );
@@ -258,7 +256,7 @@ impl Render for DebugLogSettings {
                     .p_2()
                     .rounded(px(6.))
                     .bg(t::input_bg())
-                    .font_family("Menlo")
+                    .font_family(crate::theme::MONO)
                     .text_xs()
                     .text_color(t::text())
                     .max_h(px(120.))

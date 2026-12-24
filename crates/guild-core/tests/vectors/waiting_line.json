@@ -1,0 +1,79 @@
+{
+ "about": "The line under files waiting above a composer: one file's size and a view-once's terms or that a caption may go with it; several files' count, total and how they go (a message each, the caption with the first). The phone's words; the computer said nothing of captions, and of a view-once \"They can open it once, on their phone\".",
+ "core": "guild_core::chat_words::waiting_line",
+ "pure": "waiting_line",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "sizes": [],
+    "view_once": false,
+    "caption": true
+   },
+   "out": ""
+  },
+  {
+   "in": {
+    "sizes": [
+     2100
+    ],
+    "view_once": false,
+    "caption": true
+   },
+   "out": "2.1 KB · add a caption below, or just send"
+  },
+  {
+   "in": {
+    "sizes": [
+     2100
+    ],
+    "view_once": true,
+    "caption": true
+   },
+   "out": "2.1 KB · view once: no caption, and no copy kept here"
+  },
+  {
+   "in": {
+    "sizes": [
+     2100
+    ],
+    "view_once": false,
+    "caption": false
+   },
+   "out": "2.1 KB"
+  },
+  {
+   "in": {
+    "sizes": [
+     0
+    ],
+    "view_once": false,
+    "caption": true
+   },
+   "out": "add a caption below, or just send"
+  },
+  {
+   "in": {
+    "sizes": [
+     1000,
+     2000
+    ],
+    "view_once": false,
+    "caption": true
+   },
+   "out": "2 files · 3 KB · a message each, the caption with the first"
+  },
+  {
+   "in": {
+    "sizes": [
+     0,
+     0,
+     0
+    ],
+    "view_once": false,
+    "caption": false
+   },
+   "out": "3 files"
+  }
+ ]
+}

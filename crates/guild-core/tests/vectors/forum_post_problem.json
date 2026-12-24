@@ -1,0 +1,48 @@
+{
+ "about": "What stops New Post: no title, a title past 100 characters, a media post with no file.",
+ "core": "guild_core::forum_words::post_problem",
+ "pure": "forum_post_problem",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "has_file": false,
+    "media": false,
+    "title": "  "
+   },
+   "out": "Give the post a title."
+  },
+  {
+   "in": {
+    "has_file": false,
+    "media": false,
+    "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   "out": "Keep the title to 100 characters."
+  },
+  {
+   "in": {
+    "has_file": false,
+    "media": true,
+    "title": "Sunset"
+   },
+   "out": "Choose a picture or video to post."
+  },
+  {
+   "in": {
+    "has_file": true,
+    "media": true,
+    "title": "Sunset"
+   },
+   "out": null
+  },
+  {
+   "in": {
+    "has_file": false,
+    "media": false,
+    "title": "Plans"
+   },
+   "out": null
+  }
+ ]
+}

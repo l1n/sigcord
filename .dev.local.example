@@ -32,7 +32,7 @@ SG_BOT_REMOTE_DIR='~/sigcord'
 # the Ad Hoc profile itself, with the account in Xcode > Settings > Accounts or
 # an App Store Connect API key (all three below). manual: profiles you made.
 #SG_IOS_SIGNING=automatic
-#SG_IOS_ASC_KEY=~/.config/sigcord/AuthKey_<key id>.p8
+#SG_IOS_ASC_KEY=~/.config/sigcord/asc/AuthKey_<key id>.p8
 #SG_IOS_ASC_KEY_ID=<key id>
 #SG_IOS_ASC_ISSUER=<issuer id>
 # manual only: each target's Ad Hoc profile, by name, and the certificate.
@@ -51,6 +51,13 @@ SG_BOT_REMOTE_DIR='~/sigcord'
 #SG_IOS_OTA_URL='https://<host>/<long random path>'
 # The testers' devices, a file outside the repo: a line each, UDID, a tab, a name.
 #SG_IOS_DEVICES=~/.config/sigcord/ios-devices.txt
+# iPhone sign-ups (./dev ios-adhoc sync; docs/release/ios-signup.md): the folder
+# on the bot's server (SG_BOT_REMOTE) that nginx serves SG_IOS_OTA_URL from, and
+# the Mac's own limits on registering at Apple (with the team key above).
+#SG_IOS_OTA_REMOTE='<folder on the server>'
+#SG_IOS_DEVICE_STOP=95
+#SG_IOS_DAILY_CAP=5
+#SG_IOS_SYNC_MINUTES=5
 # ./dev keys and the release builds: where the Android release keystores
 # live (default ~/.config/sigcord/android-signing). Keep it outside the repo
 # and back it up offline; the passwords are in the macOS Keychain.

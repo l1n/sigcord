@@ -230,6 +230,8 @@ pub async fn start(data_dir: Option<PathBuf>, live: bool) -> anyhow::Result<Demo
 
     // A plain Signal group outside any server, as it shows under "Signal".
     let family = linus_b.create_group("Family", "", &[you.me()]).await?;
+    // We're one of its admins, so its group settings have everything in.
+    linus_b.update_group(&family.id, GroupChange { make_admin: vec![you.me()], ..Default::default() }).await?;
     linus_b.send(&family.id, OutgoingMessage { body: "dinner on sunday?".into(), ..Default::default() }).await?;
 
     // Calls, shown as Signal Desktop shows them: one Grace's call we
@@ -254,7 +256,7 @@ pub async fn start(data_dir: Option<PathBuf>, live: bool) -> anyhow::Result<Demo
             net.signal_only(&grace_b, &dm, now + 10, "that view 😍 where is this?", Special::StoryReply { author: story.clone(), sent_at });
             net.signal_only(&grace_b, &dm, now + 11, "", Special::StoryReaction { author: story, emoji: "🔥".into(), sent_at });
             net.signal_only(&grace_b, &dm, now + 12, "", Special::GiftBadge);
-            net.signal_only(&grace_b, &dm, now + 13, "", Special::Payment { what: PaymentKind::Payment, note: "for the pizza 🍕".into() });
+            net.signal_only(&grace_b, &dm, now + 13, "", Special::Payment { what: PaymentKind::Payment, amount: String::new(), note: "for the pizza 🍕".into() });
         }
         let card = ContactCard {
             name: "Ada Lovelace".into(),

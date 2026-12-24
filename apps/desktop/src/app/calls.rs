@@ -29,12 +29,13 @@ impl GuildApp {
     pub(super) fn render_call_line(&mut self, ix: usize, m: &MessageView, c: &CallView, cx: &mut Context<Self>) -> AnyElement {
         // A group call under way: join it here (any channel's group can
         // have one; a text channel's shows at the top of the channel). A
-        // build that can't call (signal-cli) leaves it to the phone.
+        // build that can't call (Windows, signal-cli) leaves it, and one
+        // ringing us, to the phone (core's words).
         let joinable = self.call.engine.is_some();
-        let join: Option<AnyElement> = (c.state == "started").then(|| match (joinable, group_id(&m.group)) {
-            (true, Ok(g)) => {
+        let join: Option<AnyElement> = match (c.state.as_str(), joinable, group_id(&m.group)) {
+            ("started", true, Ok(g)) => {
                 let here = self.call.state.live.as_ref().is_some_and(|l| l.group == g);
-                div()
+                let join = div()
                     .id(("call-join", ix))
                     .flex_none()
                     .px_2()
@@ -50,11 +51,12 @@ impl GuildApp {
                             .hover(|s| s.bg(rgb(0x1a6334)))
                             .child("Join")
                             .on_click(cx.listener(move |this, _, _, cx| this.join_group_call(g.clone(), cx)))
-                    })
-                    .into_any_element()
+                    });
+                Some(join.into_any_element())
             }
-            _ => div().flex_none().text_xs().text_color(t::faint()).child("· Join on your phone").into_any_element(),
-        });
+            (_, true, _) => None,
+            (state, false, _) => guild_core::calls::words::on_your_phone(state).map(|w| div().debug_selector(|| "call-elsewhere".into()).flex_none().text_xs().text_color(t::faint()).child(format!("· {w}")).into_any_element()),
+        };
         let (color, ring_bg) = match c.state.as_str() {
             "missed" => (t::danger_text(), t::danger_tint()),
             "ringing" => (t::text_strong(), t::accent()),
@@ -107,6 +109,9 @@ impl GuildApp {
         self.messages.iter().any(|m| m.call.as_ref().is_some_and(|c| c.state == "ringing"))
     }
 }
+
+#[cfg(test)]
+mod no_engine_tests;
 
 #[cfg(test)]
 mod tests {

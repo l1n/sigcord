@@ -6,22 +6,26 @@
 //! sigcord update 1.2.3 (2045)                  Android: an .apk, its versionCode
 //! sigcord update mac 0.1.1 (20261216.0900)     the Mac: a zip of sigcord.app,
 //! sig=<base64 Ed25519 signature of the zip>    and its signature on a line
+//! sigcord update linux 0.1.1 (20261216.0900)   Linux and Windows: a zip of the
+//! sigcord update windows 0.1.1 (20261216.0900) app's folder, signed as the Mac's
 //! sigcord update ios 1.2.3 (612193923)         iOS: no file, but on a line
 //! https://example.org/sigcord/                 of its own, the install page
 //! ```
 //!
 //! Here: reading `update.json` (the group's link and who may publish),
-//! reading posts, and which offer wins; and the watcher ([`Watcher`]),
-//! which joins the group, keeps it quiet and out of every list, looks for
-//! offers and downloads them. What stays in each app is checking what was
-//! downloaded (the Mac's signature and bundle, Android's APK signer and
-//! package) and installing it.
+//! reading posts, and which offer wins; the watcher ([`Watcher`]), which
+//! joins the group, keeps it quiet and out of every list, looks for offers
+//! and downloads them; and when a desktop update may install itself
+//! ([`desktop`]). What stays in each app is checking what was downloaded
+//! (the desktop's signature and app, Android's APK signer and package) and
+//! installing it.
 //!
 //! Old builds read the same posts, so nothing here may change what a post
 //! means: each platform's line is read exactly as that platform's own
 //! parser read it before it moved here (the Mac's in Rust, Android's and
 //! iOS's in Dart), and `tests/vectors/update_post.json` pins them.
 
+pub mod desktop;
 mod watcher;
 
 pub use watcher::{clean, off, quiet, Phase, Timing, UpdateView, Watch, Watcher};
@@ -41,6 +45,30 @@ pub enum Platform {
     Android,
     Mac,
     Ios,
+    Linux,
+    Windows,
+}
+
+impl Platform {
+    /// The desktop build's own platform: each reads only its own posts.
+    pub const fn desktop(os: crate::desktop_os::DesktopOs) -> Platform {
+        match os {
+            crate::desktop_os::DesktopOs::Mac => Platform::Mac,
+            crate::desktop_os::DesktopOs::Linux => Platform::Linux,
+            crate::desktop_os::DesktopOs::Windows => Platform::Windows,
+        }
+    }
+
+    /// The word after `sigcord update` in a desktop post (none for Android,
+    /// whose line has none, nor iOS, whose line has a page, not a file).
+    pub const fn desktop_word(self) -> Option<&'static str> {
+        match self {
+            Platform::Mac => Some("mac"),
+            Platform::Linux => Some("linux"),
+            Platform::Windows => Some("windows"),
+            Platform::Android | Platform::Ios => None,
+        }
+    }
 }
 
 // ------------------------------------------------------------------ config
@@ -325,10 +353,24 @@ pub fn decode_sig(text: &str) -> Option<[u8; 64]> {
 /// `sig=` with the zip's signature on another (either first): the first of
 /// each that reads. Android's line isn't one, even with a signature.
 pub fn mac_line(body: &str) -> Option<Line> {
+    signed_line(body, "mac")
+}
+
+/// Linux's and Windows' lines: the Mac's, with their own word
+/// (`sigcord update linux …`, `sigcord update windows …`), read the same
+/// way, so each desktop reads only its own.
+pub fn desktop_line(platform: Platform, body: &str) -> Option<Line> {
+    signed_line(body, platform.desktop_word()?)
+}
+
+/// `sigcord update WORD NAME (BUILD)` and its `sig=` line, as the Mac's
+/// parser read them.
+fn signed_line(body: &str, word: &str) -> Option<Line> {
     let trim = |l: &'_ str| -> String { l.trim_start_matches([' ', '\t']).trim_end_matches([' ', '\t', '\r']).to_string() };
+    let head = format!("sigcord update {word} ");
     let (name, build, build_text) = body.lines().find_map(|l| {
         let l = trim(l);
-        let rest = l.strip_prefix("sigcord update mac ")?;
+        let rest = l.strip_prefix(head.as_str())?;
         let (name, rest) = rest.split_once(' ')?;
         let text = rest.strip_prefix('(')?.strip_suffix(')')?;
         let build = Build::parse(text)?;
@@ -348,6 +390,7 @@ pub fn line(platform: Platform, body: &str) -> Option<Line> {
         Platform::Android => android_line(body),
         Platform::Mac => mac_line(body),
         Platform::Ios => ios_line(body),
+        Platform::Linux | Platform::Windows => desktop_line(platform, body),
     }
 }
 
@@ -389,7 +432,7 @@ impl<'a> From<&'a MessageView> for Post<'a> {
 pub struct Offer {
     pub platform: Platform,
     pub line: Line,
-    /// What to download: Android's .apk, the Mac's zip; iOS has none.
+    /// What to download: Android's .apk, a desktop's zip; iOS has none.
     pub file: Option<Attachment>,
     /// The publisher, lower case.
     pub author: String,
@@ -408,12 +451,14 @@ impl Offer {
         match self.platform {
             Platform::Android => format!("signal-guilds-{}-{}.apk", self.line.build, self.sent_at),
             Platform::Mac => format!("sigcord-mac-{}-{}.zip", self.line.build, self.sent_at),
+            Platform::Linux => format!("sigcord-linux-{}-{}.zip", self.line.build, self.sent_at),
+            Platform::Windows => format!("sigcord-windows-{}-{}.zip", self.line.build, self.sent_at),
             // Never downloaded: iOS opens the page.
             Platform::Ios => format!("sigcord-ios-{}-{}", self.line.build, self.sent_at),
         }
     }
 
-    /// The Mac's signature, decoded.
+    /// A desktop's signature, decoded.
     pub fn sig(&self) -> Option<[u8; 64]> {
         decode_sig(self.line.sig.as_deref()?)
     }
@@ -426,7 +471,7 @@ impl Offer {
             build: self.line.build,
             build_text: self.line.build_text.clone(),
             code: match self.platform {
-                Platform::Mac => None,
+                Platform::Mac | Platform::Linux | Platform::Windows => None,
                 Platform::Android | Platform::Ios => Some(self.line.build.0[0]),
             },
             file: self.file.clone(),
@@ -459,7 +504,7 @@ pub struct OfferView {
 }
 
 /// `p` as an offer for `platform`: from a publisher, with that platform's
-/// line, and its file (an .apk, a zip; iOS's page is in the line).
+/// line, and its file (an .apk, a desktop's zip; iOS's page is in the line).
 pub fn offer_of(p: &Post, cfg: &Config, platform: Platform) -> Option<Offer> {
     if p.gone {
         return None;
@@ -471,7 +516,7 @@ pub fn offer_of(p: &Post, cfg: &Config, platform: Platform) -> Option<Offer> {
     let line = line(platform, p.body)?;
     let file = match platform {
         Platform::Android => Some(p.attachments.iter().find(|a| is_apk(a))?.clone()),
-        Platform::Mac => Some(p.attachments.iter().find(|a| is_zip(a))?.clone()),
+        Platform::Mac | Platform::Linux | Platform::Windows => Some(p.attachments.iter().find(|a| is_zip(a))?.clone()),
         Platform::Ios => None,
     };
     Some(Offer { platform, line, file, author, sent_at: p.sent_at })

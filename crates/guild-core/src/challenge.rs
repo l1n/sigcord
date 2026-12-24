@@ -43,6 +43,31 @@ impl Challenge {
     }
 }
 
+/// Verify's explanation, before the check, on both apps.
+pub const VERIFY_TEXT: &str =
+    "Signal wants to check that a person is sending from this device before it takes more messages. Answer its captcha, and the messages it held up go again.";
+
+/// Verify pressed when Signal has no check waiting.
+pub const NOT_ASKING: &str = "Signal isn't asking for a check now. Retry the message.";
+
+/// What a check Signal took says, `sent` being how many held-up messages
+/// went again ([`crate::Client::answer_challenge`]'s answer). Each app
+/// once said it its own way ("Done." here, "Thanks:" on the phone).
+pub fn answered(sent: usize) -> String {
+    match sent {
+        0 => "Done. Signal will take your messages again.".into(),
+        1 => "Done. Your message is going again.".into(),
+        n => format!("Done. Your {n} messages are going again."),
+    }
+}
+
+/// A check that didn't go through, and why (the error's words, ended with
+/// one full stop). The computer showed only the reason in its dialog; the
+/// phone said what failed too, which reads the same in either place.
+pub fn not_verified(why: &str) -> String {
+    format!("Couldn't verify: {}.", why.trim().trim_end_matches('.'))
+}
+
 /// The token stays out of debug output (logs, panics).
 impl std::fmt::Debug for Challenge {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -131,6 +156,15 @@ mod tests {
         let push_only = Challenge { token: "t".into(), options: vec!["pushChallenge".into()] };
         assert!(!push_only.captcha());
         assert!(push_only.text().contains("limiting"));
+    }
+
+    #[test]
+    fn what_a_check_says_after() {
+        assert_eq!(answered(0), "Done. Signal will take your messages again.");
+        assert_eq!(answered(1), "Done. Your message is going again.");
+        assert_eq!(answered(3), "Done. Your 3 messages are going again.");
+        assert_eq!(not_verified("Signal didn't take the answer"), "Couldn't verify: Signal didn't take the answer.");
+        assert_eq!(not_verified(" connection lost. "), "Couldn't verify: connection lost.", "one full stop");
     }
 
     #[test]

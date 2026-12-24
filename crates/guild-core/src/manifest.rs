@@ -85,26 +85,30 @@ impl Permissions {
         ];
 
     /// Every permission, its name and its words, in the role editor's
-    /// order (Discord's: the everyday ones first, the dangerous ones last).
-    /// Both apps show these words; see `admin_view::role_editor`.
+    /// order (Discord's: the everyday ones first, the dangerous ones last),
+    /// cased as Discord's. Both apps show these words, in the role editor
+    /// (`admin_view::role_editor`), a channel's overrides
+    /// (`channel_editor::override_choices`) and the audit log; the role
+    /// editor's were "Send messages" while the overrides' were "Send
+    /// Messages".
     pub const LABELS: [(Permissions, &'static str, &'static str); 14] = [
-        (Permissions::SEND_MESSAGES, "send_messages", "Send messages"),
-        (Permissions::ADD_REACTIONS, "add_reactions", "Add reactions"),
-        (Permissions::INVITE_MEMBERS, "invite_members", "Invite members"),
-        (Permissions::MANAGE_CHANNELS, "manage_channels", "Manage channels"),
-        (Permissions::MANAGE_ROLES, "manage_roles", "Manage roles"),
-        (Permissions::MANAGE_EMOJI, "manage_emoji", "Manage emoji"),
-        (Permissions::KICK_MEMBERS, "kick_members", "Kick members"),
-        (Permissions::BAN_MEMBERS, "ban_members", "Ban members"),
-        (Permissions::MODERATE_MEMBERS, "moderate_members", "Time out members"),
-        (Permissions::MANAGE_EVENTS, "manage_events", "Manage events"),
-        (Permissions::MANAGE_WEBHOOKS, "manage_webhooks", "Manage webhooks"),
-        (Permissions::MENTION_EVERYONE, "mention_everyone", "Mention @everyone, @here and all roles"),
-        (Permissions::MANAGE_SERVER, "manage_server", "Manage server"),
+        (Permissions::SEND_MESSAGES, "send_messages", "Send Messages"),
+        (Permissions::ADD_REACTIONS, "add_reactions", "Add Reactions"),
+        (Permissions::INVITE_MEMBERS, "invite_members", "Invite Members"),
+        (Permissions::MANAGE_CHANNELS, "manage_channels", "Manage Channels"),
+        (Permissions::MANAGE_ROLES, "manage_roles", "Manage Roles"),
+        (Permissions::MANAGE_EMOJI, "manage_emoji", "Manage Emoji"),
+        (Permissions::KICK_MEMBERS, "kick_members", "Kick Members"),
+        (Permissions::BAN_MEMBERS, "ban_members", "Ban Members"),
+        (Permissions::MODERATE_MEMBERS, "moderate_members", "Time Out Members"),
+        (Permissions::MANAGE_EVENTS, "manage_events", "Manage Events"),
+        (Permissions::MANAGE_WEBHOOKS, "manage_webhooks", "Manage Webhooks"),
+        (Permissions::MENTION_EVERYONE, "mention_everyone", "Mention @everyone, @here and All Roles"),
+        (Permissions::MANAGE_SERVER, "manage_server", "Manage Server"),
         (Permissions::ADMINISTRATOR, "administrator", "Administrator"),
     ];
 
-    /// A permission's words, by its name ("kick_members" → "Kick members").
+    /// A permission's words, by its name ("kick_members" → "Kick Members").
     pub fn label(name: &str) -> Option<&'static str> {
         Self::LABELS.iter().find(|(_, n, _)| *n == name).map(|(_, _, l)| *l)
     }
@@ -495,6 +499,11 @@ pub struct Manifest {
     /// Who's on each stage channel's stage now (never an empty set).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub stages: BTreeMap<ChannelId, BTreeSet<Aci>>,
+    /// The owner deleted the server (see DESIGN.md, Deleting a server):
+    /// final. Nothing builds on a deleted snapshot, and it outranks every
+    /// other, so every client ends there whatever it saw first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
     /// Why the change that made this snapshot was made (a moderator's
     /// reason), from the delta that carried it. Not part of the snapshot:
     /// never serialised, never compared (see `mod_reason.rs`).
@@ -929,6 +938,7 @@ impl Manifest {
             listing: None,
             directories: BTreeSet::new(),
             stages: BTreeMap::new(),
+            deleted: false,
             reason: Default::default(),
         }
     }
@@ -1088,6 +1098,15 @@ impl Manifest {
     /// Whether the member should be in this channel's Signal group.
     pub fn in_channel(&self, who: &Aci, ch: &Channel) -> bool {
         self.can_view(who, ch) && (!ch.opt_in || self.members.get(who).map(|m| m.follows.contains(&ch.id)).unwrap_or(false))
+    }
+
+    /// Follow is offered: an opt-in channel they can see and don't follow
+    /// yet. Following never grants access, so it goes by `can_view`, not
+    /// by whether the channel is role-gated: someone with its role follows
+    /// it, and a channel manager who sees it without the role can't
+    /// (`Client::follow_channel` refuses).
+    pub fn can_follow(&self, who: &Aci, ch: &Channel) -> bool {
+        ch.opt_in && self.can_view(who, ch) && !self.members.get(who).is_some_and(|m| m.follows.contains(&ch.id))
     }
 
     /// @everyone, @here and @Role in a message (`body` and its `ranges`),
@@ -1309,6 +1328,24 @@ impl Manifest {
         }
         if !self.is_member(sender) {
             return Err(Rejection::NotMember);
+        }
+        // Deleting is the owner's alone, changes nothing else, and is the
+        // last change a server has (see DESIGN.md, Deleting a server).
+        if self.deleted {
+            return Err(Rejection::Invalid("the server was deleted".into()));
+        }
+        if next.deleted {
+            if sender != &self.owner {
+                return Err(Rejection::Invalid("only the owner can delete the server".into()));
+            }
+            let mut bare = next.clone();
+            bare.deleted = false;
+            (bare.version, bare.updated_by, bare.updated_at, bare.parent, bare.id, bare.reason) =
+                (self.version, self.updated_by.clone(), self.updated_at, self.parent.clone(), self.id.clone(), self.reason.clone());
+            if &bare != self {
+                return Err(Rejection::Invalid("deleting the server changes nothing else".into()));
+            }
+            return Ok(());
         }
         next.check_well_formed()?;
         let p = self.permissions_of(sender);
@@ -1738,6 +1775,12 @@ impl Manifest {
     /// same one.
     pub fn supersedes(&self, next: &Manifest) -> bool {
         use std::cmp::Ordering::*;
+        // A deletion outranks every other snapshot: one that came first, or
+        // a later version built on another branch, doesn't keep a deleted
+        // server alive on some clients (see DESIGN.md, Deleting a server).
+        if next.deleted != self.deleted {
+            return next.deleted;
+        }
         match next.version.cmp(&self.version) {
             Greater => true,
             Less => false,
@@ -1921,6 +1964,48 @@ mod tests {
         m.roles.iter_mut().find(|r| r.id == r_vip).unwrap().permissions = Permissions::KICK_MEMBERS;
         assert!(answer(&m, "vip", &[&r_vip]).is_err());
         assert!(m.check_onboarding().is_err());
+    }
+
+    /// Follow is offered where following would get them in: opt-in, seen,
+    /// not followed yet. A role-gated channel is followed by its role's
+    /// members; a channel manager without the role isn't offered it.
+    #[test]
+    fn follow_goes_by_what_they_can_see() {
+        let (mut m, owner, mod_, user, r_mod, r_vip) = setup();
+        let chan = |id: &str, visibility, opt_in| Channel {
+            id: ChannelId(id.into()),
+            group: GroupRef { id: GroupId([id.len() as u8; 32]), master_key: None },
+            name: id.into(),
+            topic: String::new(),
+            category: None,
+            position: 0,
+            kind: ChannelKind::Text,
+            visibility,
+            opt_in,
+            slowmode: 0,
+            forum: false,
+            media: false,
+            age_restricted: false,
+            tags: vec![],
+            overrides: vec![],
+        };
+        let open = chan("lfg", Visibility::Everyone, true);
+        let vips = chan("vip-lounge", Visibility::Roles([r_vip.clone()].into()), true);
+        let plain = chan("general", Visibility::Everyone, false);
+        assert!(m.can_follow(&user, &open));
+        assert!(!m.can_follow(&user, &plain), "everyone's in it already");
+        assert!(!m.can_follow(&user, &vips), "can't see it");
+        m.members.get_mut(&user).unwrap().roles.insert(r_vip.clone());
+        assert!(m.can_follow(&user, &vips), "role-gated, and they have the role");
+        m.members.get_mut(&user).unwrap().follows.insert(vips.id.clone());
+        assert!(!m.can_follow(&user, &vips), "followed already");
+        assert!(m.in_channel(&user, &vips));
+
+        // Managing channels lists it, but doesn't let them in.
+        m.roles.iter_mut().find(|r| r.id == r_mod).unwrap().permissions = Permissions::MANAGE_CHANNELS;
+        assert!(!m.can_view(&mod_, &vips) && !m.can_follow(&mod_, &vips));
+        // The owner sees everything.
+        assert!(m.can_follow(&owner, &vips));
     }
 
     #[test]

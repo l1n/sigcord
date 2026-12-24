@@ -10,8 +10,8 @@ use guild_core::modal::ModalField;
 use guild_core::views::ModalView;
 use std::collections::BTreeMap;
 
-/// A box's longest answer when the bot sets none.
-const MAX_VALUE: u32 = 4000;
+/// A box's longest answer when the bot sets none: core's, which it checks.
+const MAX_VALUE: u32 = guild_core::modal::MAX_VALUE as u32;
 
 enum Field {
     Line(Entity<InputState>),

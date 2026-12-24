@@ -21,6 +21,8 @@ import 'package:signal_guilds/store.dart';
 import 'package:signal_guilds/switcher.dart' show QuickSwitcher;
 import 'package:signal_guilds/theme.dart' show Palette;
 
+import 'person_rows.dart';
+
 class _Guild extends Fake implements Guild {
   final calls = <(String, Map<String, dynamic>)>[];
   Json actions = const {};
@@ -33,7 +35,7 @@ class _Guild extends Fake implements Guild {
     calls.add((method, params));
     switch (method) {
       case 'member_actions':
-        return actions;
+        return withRows(actions);
       case 'groups_in_common':
         return {'servers': [], 'groups': [], 'summary': 'No servers or groups in common'};
       case 'profile':
@@ -87,12 +89,12 @@ void main() {
     expect(find.byType(NoteToSelfAvatar), findsNothing);
     // Something to read: there, and it reads that chat.
     await menu({'kind': 'dm', 'peer': 'ada', 'name': 'Ada', 'group': 'g-ada', 'unread': 2, 'can_mark_read': true});
-    await tester.tap(find.text('Mark as read'));
+    await tester.tap(find.text('Mark As Read'));
     await tester.pumpAndSettle();
     expect(g.calls.where((c) => c.$1 == 'mark_read').map((c) => c.$2), [
       {'group': 'g-ada'}
     ]);
-    expect(find.text('Mark as read'), findsNothing, reason: 'the menu closed');
+    expect(find.text('Mark As Read'), findsNothing, reason: 'the menu closed');
     // Someone blocked, with a timer: core's words say why it can't change.
     await menu({'kind': 'dm', 'peer': 'bo', 'name': 'Bo', 'group': 'g-bo', 'blocked': true, 'can_block': true, 'disappearing': 3600, 'timer_note': blockedNote});
     expect(find.text(blockedNote), findsOneWidget);
@@ -124,12 +126,12 @@ void main() {
     }
 
     await sheet({'id': 'c1', 'kind': 'text', 'name': 'general', 'group': 'g-general', 'joined': true});
-    expect(find.text('Mark as read'), findsNothing);
+    expect(find.text('Mark As Read'), findsNothing);
     expect(find.byKey(const ValueKey('chat-timer-note')), findsNothing);
     const note = "Disappearing messages are on: each message disappears 1 day after it's seen. Change it in the Signal app.";
     await sheet({'id': 'c1', 'kind': 'text', 'name': 'general', 'group': 'g-general', 'joined': true, 'unread': 3, 'can_mark_read': true, 'disappearing': 86400, 'timer_note': note});
     expect(find.text(note), findsOneWidget);
-    await tester.tap(find.text('Mark as read'));
+    await tester.tap(find.text('Mark As Read'));
     await tester.pumpAndSettle();
     expect(g.calls.where((c) => c.$1 == 'mark_read').map((c) => c.$2), [
       {'group': 'g-general'}
@@ -149,6 +151,7 @@ void main() {
         'roles': const [],
         'kick_confirm': {'title': 'Kick Linus from Night Owls?', 'body': '', 'action': 'Kick', 'danger': danger},
         'ban_confirm': {'title': 'Ban Linus from Night Owls?', 'body': '', 'action': 'Ban', 'danger': danger},
+        'labels': {'kick': 'Kick Linus', 'ban': 'Ban Linus'},
       };
       await tester.pumpWidget(const SizedBox());
       await tester.pumpWidget(host((ctx) => showMemberSheet(ctx, store, {'aci': 'linus', 'name': 'Linus', 'roles': <dynamic>[]})));

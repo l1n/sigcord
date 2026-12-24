@@ -1,0 +1,156 @@
+{
+ "about": "AutoMod's time-out lengths, as Discord's AutoMod names them, after Off (null). A length set elsewhere stays a choice in its place.",
+ "core": "guild_core::choices::automod_timeout_choices",
+ "pure": "automod_timeout_choices",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "current": null
+   },
+   "out": [
+    {
+     "secs": null,
+     "label": "Off"
+    },
+    {
+     "secs": 60,
+     "label": "60 secs"
+    },
+    {
+     "secs": 300,
+     "label": "5 mins"
+    },
+    {
+     "secs": 600,
+     "label": "10 mins"
+    },
+    {
+     "secs": 3600,
+     "label": "1 hour"
+    },
+    {
+     "secs": 86400,
+     "label": "1 day"
+    },
+    {
+     "secs": 604800,
+     "label": "1 week"
+    }
+   ]
+  },
+  {
+   "in": {
+    "current": 600
+   },
+   "out": [
+    {
+     "secs": null,
+     "label": "Off"
+    },
+    {
+     "secs": 60,
+     "label": "60 secs"
+    },
+    {
+     "secs": 300,
+     "label": "5 mins"
+    },
+    {
+     "secs": 600,
+     "label": "10 mins"
+    },
+    {
+     "secs": 3600,
+     "label": "1 hour"
+    },
+    {
+     "secs": 86400,
+     "label": "1 day"
+    },
+    {
+     "secs": 604800,
+     "label": "1 week"
+    }
+   ]
+  },
+  {
+   "in": {
+    "current": 7200
+   },
+   "out": [
+    {
+     "secs": null,
+     "label": "Off"
+    },
+    {
+     "secs": 60,
+     "label": "60 secs"
+    },
+    {
+     "secs": 300,
+     "label": "5 mins"
+    },
+    {
+     "secs": 600,
+     "label": "10 mins"
+    },
+    {
+     "secs": 3600,
+     "label": "1 hour"
+    },
+    {
+     "secs": 7200,
+     "label": "2 hours"
+    },
+    {
+     "secs": 86400,
+     "label": "1 day"
+    },
+    {
+     "secs": 604800,
+     "label": "1 week"
+    }
+   ]
+  },
+  {
+   "in": {
+    "current": 2419200
+   },
+   "out": [
+    {
+     "secs": null,
+     "label": "Off"
+    },
+    {
+     "secs": 60,
+     "label": "60 secs"
+    },
+    {
+     "secs": 300,
+     "label": "5 mins"
+    },
+    {
+     "secs": 600,
+     "label": "10 mins"
+    },
+    {
+     "secs": 3600,
+     "label": "1 hour"
+    },
+    {
+     "secs": 86400,
+     "label": "1 day"
+    },
+    {
+     "secs": 604800,
+     "label": "1 week"
+    },
+    {
+     "secs": 2419200,
+     "label": "4 weeks"
+    }
+   ]
+  }
+ ]
+}

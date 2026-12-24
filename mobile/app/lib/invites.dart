@@ -5,9 +5,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'admin.dart' show confirm;
 import 'attachments.dart';
+import 'copied.dart';
 import 'emoji.dart';
+import 'mod_reason.dart' show confirmAsk;
 import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -159,10 +160,7 @@ class _InviteLinkPanelState extends State<InviteLinkPanel> {
             IconButton(
               tooltip: 'Copy link',
               icon: const Icon(Icons.copy_rounded, size: 20),
-              onPressed: () {
-                Clipboard.setData(ClipboardData(text: link));
-                store.showNotice('Invite link copied.');
-              },
+              onPressed: () => copyText(link, 'Invite link copied.', store.showNotice, what: Copying.link),
             ),
             IconButton(
               tooltip: 'Share link',
@@ -182,10 +180,8 @@ class _InviteLinkPanelState extends State<InviteLinkPanel> {
             Expanded(
               child: Text.rich(TextSpan(children: [
                 TextSpan(text: dead, style: TextStyle(fontWeight: FontWeight.w700, color: Palette.danger)),
-                TextSpan(
-                  text: canMode ? '  Change its limits below to turn it back on.' : '  Ask an admin for a new link.',
-                  style: TextStyle(color: Palette.muted),
-                ),
+                // Core's advice, the computer's too.
+                TextSpan(text: '  ${Pure.inviteSpentAdvice(canMode)}', style: TextStyle(color: Palette.muted)),
               ])),
             ),
           ]),
@@ -194,7 +190,7 @@ class _InviteLinkPanelState extends State<InviteLinkPanel> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Text(
-            mode == 'off' ? 'The invite link is off.' : 'Making the link…',
+            Pure.inviteWords[mode == 'off' ? 'link_off' : 'link_coming'] as String,
             style: TextStyle(color: Palette.muted),
           ),
         ),
@@ -234,9 +230,8 @@ class _InviteLinkPanelState extends State<InviteLinkPanel> {
             onPressed: busy
                 ? null
                 : () async {
-                    if (await confirm(context, 'Reset the invite link?',
-                        'The old link stops working. Anyone who still needs one gets the new link.', 'Reset',
-                        danger: false)) {
+                    // Core's question, the desktop's too.
+                    if (await confirmAsk(context, store, Pure.resetInviteLinkConfirm())) {
                       await _do(() => store.guild.call('reset_invite_link', {'server': store.serverId}));
                     }
                   },
@@ -248,7 +243,7 @@ class _InviteLinkPanelState extends State<InviteLinkPanel> {
           TextButton.icon(
             onPressed: widget.onRequests ?? () => showJoinRequests(context, store),
             icon: Badge(isLabelVisible: requests > 0, label: Text('$requests'), child: const Icon(Icons.how_to_reg_rounded)),
-            label: const Text('Join requests'),
+            label: Text(Pure.page('join_requests')),
           ),
         const SizedBox(width: 8),
       ]),
@@ -312,9 +307,10 @@ class InviteCodesPanel extends StatelessWidget {
         'expires_at': secs == 0 ? null : now + secs * 1000,
         'max_uses': uses == 0 ? null : uses,
       }) as String;
-      await Clipboard.setData(ClipboardData(text: url));
+      await copyOnly(url, Copying.link);
       await store.reload();
-      store.showNotice('Invite link copied.');
+      // Said where the system doesn't say it (copied.dart).
+      if (appConfirmsCopy()) store.showNotice('Invite link copied.');
     });
   }
 
@@ -353,17 +349,14 @@ class InviteCodesPanel extends StatelessWidget {
               IconButton(
                 tooltip: 'Copy link',
                 icon: const Icon(Icons.copy_rounded, size: 20),
-                onPressed: () {
-                  Clipboard.setData(ClipboardData(text: c['url'] as String));
-                  store.showNotice('Invite link copied.');
-                },
+                onPressed: () => copyText(c['url'] as String, 'Invite link copied.', store.showNotice, what: Copying.link),
               ),
             if (c['mine'] == true || manage)
               IconButton(
                 tooltip: 'Delete invite',
                 icon: const Icon(Icons.delete_outline_rounded, size: 20),
                 onPressed: () async {
-                  if (!await confirm(context, 'Delete invite ${c['code']}?', 'Its link stops letting people straight in. The server’s own link still lets them ask.', 'Delete')) return;
+                  if (!await confirmAsk(context, store, Pure.deleteInviteConfirm(c['code'] as String? ?? ''))) return;
                   await store.run(() async {
                     await store.guild.call('delete_invite_code', {'server': store.serverId, 'code': c['code']});
                     await store.reload();
@@ -454,19 +447,19 @@ class _VanityNamePanelState extends State<VanityNamePanel> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
         Text('VANITY NAME', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
         const SizedBox(height: 6),
-        if (!can)
+        if (!can) ...[
           Row(children: [
             Expanded(child: SelectableText(v!, style: TextStyle(fontFamily: 'monospace', fontSize: 14, color: Palette.text))),
             IconButton(
               tooltip: 'Copy name',
               icon: const Icon(Icons.copy_rounded, size: 20),
-              onPressed: () {
-                Clipboard.setData(ClipboardData(text: v));
-                store.showNotice('Copied. People can join with it under Join a server.');
-              },
+              onPressed: () => copyText(v, 'Name copied.', store.showNotice, what: Copying.text),
             ),
-          ])
-        else ...[
+          ]),
+          // What it's for, here rather than in the copy's notice, which
+          // Android 13 and later leaves to its own (copied.dart).
+          Text('People join with it under Join a server.', style: TextStyle(fontSize: 12, color: Palette.muted)),
+        ] else ...[
           TextField(
             controller: name,
             enabled: !busy,
@@ -550,7 +543,7 @@ class _JoinRequestsScreenState extends State<JoinRequestsScreen> {
   Widget build(BuildContext context) {
     final list = requests;
     return Scaffold(
-      appBar: AppBar(title: const Text('Join requests')),
+      appBar: AppBar(title: Text(Pure.page('join_requests'))),
       body: list == null
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(
@@ -724,7 +717,7 @@ class _JoinServerScreenState extends State<JoinServerScreen> {
               const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
               const SizedBox(width: 12),
               Expanded(
-                child: Text('Asking $resolving for its invite link… (up to 20 seconds)', style: TextStyle(color: Palette.muted)),
+                child: Text(Pure.inviteResolving(resolving!), style: TextStyle(color: Palette.muted)),
               ),
             ]),
           ),
@@ -749,12 +742,9 @@ class _JoinServerScreenState extends State<JoinServerScreen> {
                       EmojiText(p['title'] as String? ?? '',
                           store: store, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
                       const SizedBox(height: 2),
+                      // Core's line, the computer's too.
                       Text(
-                        [
-                          '${p['member_count']} ${p['member_count'] == 1 ? 'member' : 'members'}',
-                          if (p['server'] != true) 'Signal group',
-                          if (p['approval'] == true) 'Asks to join',
-                        ].join(' · '),
+                        Pure.inviteFacts((p['member_count'] as int?) ?? 0, server: p['server'] == true, approval: p['approval'] == true),
                         style: TextStyle(color: Palette.muted),
                       ),
                     ]),
@@ -766,17 +756,18 @@ class _JoinServerScreenState extends State<JoinServerScreen> {
                 ],
                 const SizedBox(height: 16),
                 if (p['joined'] == true)
-                  _Status(icon: Icons.check_circle_rounded, color: Palette.green, text: 'You’re in this server.')
+                  _Status(icon: Icons.check_circle_rounded, color: Palette.green, text: Pure.inviteJoined(p['server'] == true))
                 else if (p['requested'] == true)
                   _Status(
                     icon: Icons.hourglass_top_rounded,
                     color: Palette.warning,
-                    text: 'Asked to join. You’ll be in once someone lets you in.',
+                    text: Pure.inviteWords['asked'] as String,
                   )
                 else
                   FilledButton(
                     onPressed: busy ? null : () => _call('join_by_link'),
-                    child: Text(p['approval'] == true ? 'Ask to join' : 'Join'),
+                    // Core's word while it works, the computer's too.
+                    child: Text(busy ? Pure.inviteWords['joining'] as String : (p['approval'] == true ? 'Ask to join' : 'Join')),
                   ),
               ]),
             ),

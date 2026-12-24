@@ -21,7 +21,11 @@
 * **signal-cli** (`crates/guild-signalcli`): a JSON-RPC child process.
   Mature group and sticker code; it's the fallback and what `guild-admind`
   uses. Tested against a protocol-compatible fake, and against real
-  signal-cli 0.14.2 for `listAccounts` and `startLink`.
+  signal-cli 0.14.2 for `listAccounts` and `startLink`. Our own ACI comes
+  from `listContacts` on our own number, which reads signal-cli's store.
+  Not `getUserStatus`: that asks contact discovery, which names a number's
+  ACI only to someone holding its access key, so for our own number it
+  answers our PNI, and with that we found ourselves in no group.
 * **mock** (`guild-core/src/mock.rs`): an in-memory Signal network. It models
   group admin rules, announcement groups, per-device delivery (including your
   own other devices), immutable sticker packs and invalid-reaction dropping.

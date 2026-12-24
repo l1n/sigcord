@@ -13,16 +13,23 @@
 
 pub mod admin;
 mod app_payload;
-pub mod call_links;
+pub mod at_rest;
+pub mod call_link_sync;
+mod call_links;
 mod cdn;
 mod challenge;
 mod chats;
 mod claim;
+mod conflict;
+mod download;
 mod group_send;
 pub mod mapping;
+mod names;
+mod new_group;
 mod pack_list;
 mod profile;
 mod profile_misses;
+mod reconnect;
 mod report_spam;
 mod restore;
 mod retry;
@@ -30,6 +37,7 @@ pub mod stickers;
 mod send_log;
 mod session_lock;
 mod spam_token;
+mod stored_group;
 mod stories;
 mod tap;
 pub mod transfer;
@@ -39,12 +47,17 @@ mod view_once;
 mod viewed;
 
 #[cfg(test)]
+mod live_map;
+#[cfg(test)]
+mod offline;
+#[cfg(test)]
 mod props;
 #[cfg(test)]
 mod sim;
 
 use async_trait::async_trait;
 use futures::StreamExt;
+use guild_core::at_rest::Vault;
 use guild_core::backend::*;
 use guild_core::ids::{now_ms, Aci, GroupId, GroupRef, MessageRef, PackRef};
 use presage::libsignal_service::configuration::SignalServers;
@@ -83,7 +96,9 @@ fn redirect_ok(to: &reqwest::Url) -> bool {
 }
 
 /// A plain web GET of at most `max` bytes, following redirects only to
-/// GIPHY's or OpenFreeMap's own hosts over https.
+/// GIPHY's or OpenFreeMap's own hosts over https. Asks for gzip, which
+/// halves a map tile. (By hand: reqwest's own feature would turn it on for
+/// every client in the app, those talking to Signal included.)
 pub(crate) async fn http_get(url: &str, max: usize) -> BResult<Vec<u8>> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
@@ -94,13 +109,14 @@ pub(crate) async fn http_get(url: &str, max: usize) -> BResult<Vec<u8>> {
         .map_err(other)?;
     // reqwest's errors quote the URL, and with it a search, a place or a
     // link someone sent: not for the debug log (docs/design/debug-log.md).
-    let mut resp = client.get(url).send().await.map_err(|e| other(e.without_url()))?;
+    let mut resp = client.get(url).header(reqwest::header::ACCEPT_ENCODING, "gzip").send().await.map_err(|e| other(e.without_url()))?;
     if !resp.status().is_success() {
         return Err(BackendError::Other(format!("HTTP {}", resp.status())));
     }
     if resp.content_length().is_some_and(|n| n as usize > max) {
         return Err(BackendError::Other("too big".into()));
     }
+    let gzipped = resp.headers().get(reqwest::header::CONTENT_ENCODING).is_some_and(|e| e.as_bytes().eq_ignore_ascii_case(b"gzip"));
     let mut body = Vec::new();
     while let Some(chunk) = resp.chunk().await.map_err(|e| other(e.without_url()))? {
         body.extend_from_slice(&chunk);
@@ -108,7 +124,15 @@ pub(crate) async fn http_get(url: &str, max: usize) -> BResult<Vec<u8>> {
             return Err(BackendError::Other("too big".into()));
         }
     }
-    Ok(body)
+    if !gzipped {
+        return Ok(body);
+    }
+    let mut out = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(flate2::read::GzDecoder::new(&body[..]), max as u64 + 1), &mut out).map_err(other)?;
+    if out.len() > max {
+        return Err(BackendError::Other("too big".into()));
+    }
+    Ok(out)
 }
 
 pub(crate) fn other(e: impl std::fmt::Display) -> BackendError {
@@ -116,6 +140,8 @@ pub(crate) fn other(e: impl std::fmt::Display) -> BackendError {
 }
 
 enum Cmd {
+    HistorySettled,
+    LinkAgain(Reply<()>),
     Groups(Reply<Vec<GroupInfo>>),
     Contacts(Reply<Vec<Contact>>),
     Send(GroupId, OutgoingMessage, guild_core::outbox::SendProgress, Reply<Sent>),
@@ -128,17 +154,21 @@ enum Cmd {
     InstallPack(PackRef, bool, Reply<()>),
     Attachment(String, Reply<Vec<u8>>),
     CreateGroup(String, String, Vec<Aci>, Reply<GroupRef>),
+    CreatePlainGroup(NewPlainGroup, Reply<GroupRef>),
     UpdateGroup(GroupId, GroupChange, Reply<()>),
     LeaveGroup(GroupId, Reply<()>),
+    GroupRevision(GroupId, Reply<u32>),
     UploadStickers(StickerUpload, Reply<PackRef>),
     SetLabel(GroupId, Option<String>, String, Reply<()>),
     MarkRead(Vec<MessageRef>, bool, Reply<()>),
     ViewOnceOpened(MessageRef, Reply<()>),
+    CallLinkUpdated(guild_core::backend::SyncedLink, Reply<()>),
     MarkViewed(Vec<MessageRef>, bool, Reply<()>),
     /// Answer a message request, or block (Block) or unblock (Accept).
     Answer(Aci, RequestAnswer, Reply<()>),
     SafetyNumber(Aci, Reply<String>),
     InvitePreview(String, Reply<InvitePreview>),
+    GroupAvatar(GroupId, Reply<Option<Vec<u8>>>),
     Profile(Aci, Reply<Profile>),
     Avatar(Aci, Reply<Option<Vec<u8>>>),
     SetProfile(Box<ProfileUpdate>, Reply<()>),
@@ -173,18 +203,40 @@ pub struct PresageBackend {
     events: tokio::sync::Mutex<mpsc::UnboundedReceiver<BackendEvent>>,
 }
 
-async fn open_store(path: &Path) -> anyhow::Result<SqliteStore> {
+async fn open_store(path: &Path, vault: &Vault) -> anyhow::Result<SqliteStore> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let url = format!("sqlite://{}", path.display());
-    Ok(SqliteStore::open(&url, OnNewIdentity::Trust).await?)
+    // A plain one opens as it is, whatever the vault (at_rest moves it).
+    let key = vault.signal_db_key(path)?;
+    Ok(SqliteStore::open_with_passphrase(&url, key.as_deref(), OnNewIdentity::Trust).await?)
 }
 
 /// The store at `path`, if this thread has it to itself (claim.rs).
-async fn open_claimed(claimed: anyhow::Result<()>, path: &Path) -> anyhow::Result<SqliteStore> {
+async fn open_claimed(claimed: anyhow::Result<()>, path: &Path, vault: &Vault) -> anyhow::Result<SqliteStore> {
     claimed?;
-    open_store(path).await
+    let store = open_store(path, vault).await?;
+    OPENED.set(Some(store.clone()));
+    Ok(store)
+}
+
+thread_local! {
+    /// The store this presage thread opened, to close when it stops.
+    static OPENED: std::cell::RefCell<Option<SqliteStore>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Closes what this thread opened. Only dropped, a pool's connections close
+/// on threads of their own, perhaps after the claim is let go, and whoever
+/// has the database next (at_rest.rs, which moves it) finds it still open.
+/// One that sqlx was still opening isn't waited for: it has written nothing.
+async fn close_opened() {
+    let Some(store) = OPENED.take() else { return };
+    match tokio::time::timeout(Duration::from_secs(5), presage::store::Store::close(&store)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => tracing::warn!("closing the Signal database: {e}"),
+        Err(_) => tracing::warn!("the Signal database is taking long to close; letting it go"),
+    }
 }
 
 /// Run `f` on a dedicated thread with a current-thread runtime and LocalSet,
@@ -219,6 +271,7 @@ where
             local.block_on(&rt, f(claimed));
             // All it ran is gone before the database is let go.
             drop(local);
+            rt.block_on(close_opened());
             drop(rt);
             drop(claim);
         })
@@ -232,23 +285,33 @@ fn me_of(m: &Mgr) -> Aci {
 impl PresageBackend {
     /// Open an already-linked store. `Ok(None)` if the store has no registration.
     pub async fn open(db_path: &Path) -> anyhow::Result<Option<PresageBackend>> {
+        Self::open_in(db_path, &Vault::plain()).await
+    }
+
+    /// [`PresageBackend::open`], its database and files written as `vault`
+    /// says (guild_core::at_rest).
+    pub async fn open_in(db_path: &Path, vault: &Vault) -> anyhow::Result<Option<PresageBackend>> {
+        let vault = vault.clone();
         let path: PathBuf = db_path.to_owned();
         let (ready_tx, ready_rx) = oneshot::channel::<anyhow::Result<Option<Aci>>>();
         let (tx, rx) = mpsc::unbounded_channel();
         let (ev_tx, ev_rx) = mpsc::unbounded_channel();
         spawn_presage_thread(path.clone(), move |claimed| async move {
-            let store = match open_claimed(claimed, &path).await {
+            let store = match open_claimed(claimed, &path, &vault).await {
                 Ok(s) => s,
                 Err(e) => {
                     let _ = ready_tx.send(Err(e));
                     return;
                 }
             };
+            if transfer::run::Files::new(&path, &vault).linking_again() {
+                let _ = ready_tx.send(Ok(None));
+                return;
+            }
             match Manager::load_registered(store).await {
                 Ok(m) => {
                     let _ = ready_tx.send(Ok(Some(me_of(&m))));
-                    transfer::resume(&m, &path, &ev_tx);
-                    run_actor(m, rx, ev_tx, false, &path).await;
+                    run_actor(m, rx, ev_tx, &path, &vault).await;
                 }
                 Err(presage::Error::NotYetRegisteredError) => {
                     let _ = ready_tx.send(Ok(None));
@@ -268,6 +331,21 @@ impl PresageBackend {
         device_name: &str,
         on_url: impl FnOnce(String) + Send + 'static,
     ) -> anyhow::Result<PresageBackend> {
+        Self::link_in(db_path, &Vault::plain(), device_name, &Default::default(), on_url).await
+    }
+
+    /// [`PresageBackend::link`], written as `vault` says. Dropping it gives
+    /// up on the code, until `registered` is set: from then on the link is
+    /// kept, whoever still waits for it, and the next `open` uses it.
+    pub async fn link_in(
+        db_path: &Path,
+        vault: &Vault,
+        device_name: &str,
+        registered: &guild_core::linking::Registered,
+        on_url: impl FnOnce(String) + Send + 'static,
+    ) -> anyhow::Result<PresageBackend> {
+        let vault = vault.clone();
+        let registered = registered.clone();
         let path: PathBuf = db_path.to_owned();
         let name = device_name.to_string();
         let (ready_tx, ready_rx) = oneshot::channel::<anyhow::Result<Aci>>();
@@ -278,16 +356,24 @@ impl PresageBackend {
         // its socket: nobody can link with a code no one is waiting on.
         let (_alive, gave_up) = oneshot::channel::<()>();
         spawn_presage_thread(path.clone(), move |claimed| async move {
-            let store = match open_claimed(claimed, &path).await {
+            let store = match open_claimed(claimed, &path, &vault).await {
                 Ok(s) => s,
                 Err(e) => {
                     let _ = ready_tx.send(Err(e));
                     return;
                 }
             };
+            // Linked before, perhaps as someone else.
+            let before = {
+                use presage::store::StateStore as _;
+                store.load_registration_data().await.ok().flatten().map(|r| r.service_ids.aci)
+            };
             let (url_tx, url_rx) = futures::channel::oneshot::channel();
             let linking = futures::future::join(
-                Manager::link_secondary_device(store, SignalServers::Production, name, url_tx),
+                link_device(&path, store, name, url_tx, |reg| {
+                    registered.set();
+                    transfer::run::registered(&transfer::run::Files::new(&path, &vault), reg);
+                }),
                 async move {
                     if let Ok(mut url) = url_rx.await {
                         // So the phone offers to send our message history.
@@ -298,6 +384,10 @@ impl PresageBackend {
             );
             let (linked, _) = match futures::future::select(Box::pin(linking), gave_up).await {
                 futures::future::Either::Left((done, _)) => done,
+                futures::future::Either::Right((_, linking)) if registered.get() => {
+                    // Signal has this device already: finish saving it.
+                    linking.await
+                }
                 futures::future::Either::Right(_) => {
                     tracing::info!("linking cancelled");
                     return;
@@ -305,9 +395,18 @@ impl PresageBackend {
             };
             match linked {
                 Ok(m) => {
-                    let _ = ready_tx.send(Ok(me_of(&m)));
-                    transfer::after_link(&m, &path, &ev_tx);
-                    run_actor(m, rx, ev_tx, true, &path).await;
+                    if before.is_some_and(|b| b != m.registration_data().service_ids.aci) {
+                        tracing::info!("another account than before: dropping its contacts and groups");
+                        let mut s = m.store().clone();
+                        if let Err(e) = s.clear_contents().await {
+                            tracing::warn!("could not drop the last account's contacts and groups: {e}");
+                        }
+                    }
+                    if ready_tx.send(Ok(me_of(&m))).is_err() {
+                        tracing::info!("linked, though nobody waited for it any more; it's used when the account is next opened");
+                        return;
+                    }
+                    run_actor(m, rx, ev_tx, &path, &vault).await;
                 }
                 Err(e) => {
                     let _ = ready_tx.send(Err(anyhow::anyhow!("linking failed: {e}")));
@@ -345,6 +444,18 @@ impl Backend for PresageBackend {
 
     async fn next_event(&self) -> Option<BackendEvent> {
         self.events.lock().await.recv().await
+    }
+
+    fn may_change_account(&self) -> bool {
+        true
+    }
+
+    async fn link_again(&self) -> BResult<()> {
+        self.call(Cmd::LinkAgain).await
+    }
+
+    async fn history_settled(&self) {
+        let _ = self.tx.send(Cmd::HistorySettled);
     }
 
     async fn groups(&self) -> BResult<Vec<GroupInfo>> {
@@ -456,6 +567,11 @@ impl Backend for PresageBackend {
         self.call(move |r| Cmd::ViewOnceOpened(t, r)).await
     }
 
+    async fn call_link_updated(&self, root_key: &[u8], passkey: &[u8]) -> BResult<()> {
+        let link = guild_core::backend::SyncedLink { root_key: root_key.to_vec(), passkey: passkey.to_vec(), deleted_at: 0 };
+        self.call(move |r| Cmd::CallLinkUpdated(link, r)).await
+    }
+
     async fn mark_viewed(&self, viewed: &[MessageRef], receipts: bool) -> BResult<()> {
         let viewed = viewed.to_vec();
         self.call(move |r| Cmd::MarkViewed(viewed, receipts, r)).await
@@ -551,6 +667,11 @@ impl Backend for PresageBackend {
     }
 
 
+    async fn group_avatar(&self, group: &GroupId) -> BResult<Option<Vec<u8>>> {
+        let g = *group;
+        self.call(move |r| Cmd::GroupAvatar(g, r)).await
+    }
+
     async fn invite_preview(&self, url: &str) -> BResult<InvitePreview> {
         let url = url.to_string();
         self.call(move |r| Cmd::InvitePreview(url, r)).await
@@ -581,6 +702,10 @@ impl Backend for PresageBackend {
         self.call(move |r| Cmd::CreateGroup(t, d, m, r)).await
     }
 
+    async fn create_plain_group(&self, new: NewPlainGroup) -> BResult<GroupRef> {
+        self.call(move |r| Cmd::CreatePlainGroup(new, r)).await
+    }
+
     async fn update_group(&self, group: &GroupId, change: GroupChange) -> BResult<()> {
         let g = *group;
         self.call(move |r| Cmd::UpdateGroup(g, change, r)).await
@@ -589,6 +714,11 @@ impl Backend for PresageBackend {
     async fn leave_group(&self, group: &GroupId) -> BResult<()> {
         let g = *group;
         self.call(move |r| Cmd::LeaveGroup(g, r)).await
+    }
+
+    async fn group_revision(&self, group: &GroupId) -> Option<u32> {
+        let g = *group;
+        self.call(move |r| Cmd::GroupRevision(g, r)).await.ok()
     }
 
     async fn upload_sticker_pack(&self, upload: StickerUpload) -> BResult<PackRef> {
@@ -660,13 +790,11 @@ pub(crate) struct State {
     asked_packs: std::cell::Cell<bool>,
     /// Group id -> master key, for every group in the store.
     keys: RefCell<HashMap<GroupId, [u8; 32]>>,
-    /// Last group revision we told the client about (None = left).
-    emitted: RefCell<HashMap<[u8; 32], Option<u32>>>,
-    /// Members whose profile name we've already looked up.
-    named: RefCell<HashSet<Uuid>>,
-    /// Announcement-only flag per group, with the revision it was read at
-    /// (presage's stored group drops it).
-    announce: RefCell<HashMap<[u8; 32], (u32, bool)>>,
+    /// Last group revision and announcement-only flag we told the client
+    /// about (None = left).
+    emitted: RefCell<HashMap<[u8; 32], Option<(u32, Option<bool>)>>>,
+    /// Whose names we've looked up (names.rs).
+    names: names::Names,
     /// Lazily built group administration context.
     pub(crate) admin: tokio::sync::Mutex<Option<admin::Admin>>,
     /// Identity keys we've reported, so each is told once (and again only
@@ -680,35 +808,77 @@ pub(crate) struct State {
     packs: pack_list::Packs,
     /// Profiles recently found missing (profile_misses.rs).
     misses: profile_misses::Misses,
+    /// Groups stored without announcement-only, fetched once (stored_group.rs).
+    filled: stored_group::Tried,
 }
 
-impl State {
-    pub(crate) fn set_announce(&self, mk: [u8; 32], revision: u32, on: bool) {
-        self.announce.borrow_mut().insert(mk, (revision, on));
+/// presage's linking, but for the tests' accounts (offline.rs).
+async fn link_device(
+    _db: &Path,
+    store: SqliteStore,
+    name: String,
+    url: futures::channel::oneshot::Sender<url::Url>,
+    on_registered: impl FnOnce(&presage::manager::RegistrationData),
+) -> Result<Mgr, presage::Error<<SqliteStore as presage::store::Store>::Error>> {
+    #[cfg(test)]
+    if let Some(o) = offline::at(_db) {
+        return offline::link(o, store, name, url, on_registered).await;
     }
+    Manager::link_secondary_device(store, SignalServers::Production, name, url, on_registered).await
+}
 
-    fn info(&self, mk: &[u8; 32], g: &presage::model::groups::Group) -> GroupInfo {
-        let mut info = mapping::group_info(mk, g);
-        info.announcement_only = self.announce.borrow().get(mk).is_some_and(|(_, on)| *on);
-        info
+/// Take this device off the account, before linking again. If it can't be
+/// done (offline, or unlinked already), the phone's list keeps an entry the
+/// person can remove there.
+async fn unlink(m: &Mgr) {
+    match tokio::time::timeout(Duration::from_secs(10), m.unlink_self()).await {
+        Ok(Ok(())) => tracing::info!("unlinked from Signal, to link again"),
+        Ok(Err(e)) => tracing::warn!("couldn't unlink from Signal: {}", group_send::plain(&e.to_string())),
+        Err(_) => tracing::warn!("couldn't unlink from Signal in time"),
     }
 }
 
-async fn run_actor(m: Mgr, mut rx: mpsc::UnboundedReceiver<Cmd>, ev: mpsc::UnboundedSender<BackendEvent>, just_linked: bool, db: &Path) {
+async fn run_actor(m: Mgr, mut rx: mpsc::UnboundedReceiver<Cmd>, ev: mpsc::UnboundedSender<BackendEvent>, db: &Path, vault: &Vault) {
+    let files = transfer::run::Files::new(db, vault);
+    transfer::run::carry_on(&m, &files, &ev);
     let st = Rc::new(State::default());
-    st.packs.keep_beside(db);
-    send_log::keep_beside(db);
-    spam_token::keep_beside(db);
+    st.packs.keep_beside(db, vault);
+    send_log::keep_beside(db, vault);
+    spam_token::keep_beside(db, vault);
     let me = me_of(&m);
     timers::forget_unknown(&m).await;
     emit_store(&m, &ev, &st).await;
-    if just_linked {
+    let online = {
+        #[cfg(test)]
+        let on = offline::at(db).is_none();
+        #[cfg(not(test))]
+        let on = true;
+        on
+    };
+    if online && files.setting_up() {
         // Contacts, groups, pins and folders from storage (restore.rs).
-        tokio::task::spawn_local(restore::after_link(m.clone(), ev.clone(), st.clone()));
+        tokio::task::spawn_local(restore::after_link(m.clone(), ev.clone(), st.clone(), files.clone()));
     }
-    tokio::task::spawn_local(receive_loop(m.clone(), ev.clone(), st.clone(), me));
+    // The receive loop may start the connection over with new state
+    // (reconnect.rs); commands from then on use it.
+    let cur = Rc::new(RefCell::new(m));
+    if online {
+        tokio::task::spawn_local(receive_loop(cur.clone(), ev.clone(), st.clone(), me));
+    }
     while let Some(cmd) = rx.recv().await {
-        let (m, ev, st) = (m.clone(), ev.clone(), st.clone());
+        if let Cmd::HistorySettled = cmd {
+            transfer::run::settled(&files);
+            continue;
+        }
+        if let Cmd::LinkAgain(r) = cmd {
+            let m = cur.borrow().clone();
+            if online {
+                unlink(&m).await;
+            }
+            let _ = r.send(files.link_again().map_err(other));
+            continue;
+        }
+        let (m, ev, st) = (cur.borrow().clone(), ev.clone(), st.clone());
         tokio::task::spawn_local(async move { handle(m, cmd, ev, st).await });
     }
     tracing::info!("presage backend dropped; stopping");
@@ -737,13 +907,24 @@ fn report_outage(down_for: Duration, refused: bool, what: &str) {
     }
 }
 
-async fn receive_loop(mut m: Mgr, ev: mpsc::UnboundedSender<BackendEvent>, st: Rc<State>, me: Aci) {
-    let mut backoff = Duration::from_secs(1);
+async fn receive_loop(cur: Rc<RefCell<Mgr>>, ev: mpsc::UnboundedSender<BackendEvent>, st: Rc<State>, me: Aci) {
+    let mut m = cur.borrow().clone();
+    let (saved, contacts) = mpsc::unbounded_channel();
+    tokio::task::spawn_local(names::listen(cur.clone(), ev.clone(), st.clone(), contacts));
+    // Waits, and when to start over from scratch (reconnect.rs).
+    let mut retry = reconnect::Retry::default();
+    let mut watch = reconnect::Watch::new();
     // When the current outage began, if we are in one.
     let mut down_since: Option<Instant> = None;
+    // Times in a row Signal said this device isn't one of the account's.
+    let mut refusals = 0;
     loop {
+        let mut through = false;
+        // Each time: `m` may be new, started over from scratch.
+        m.contact_saved().tell(saved.clone());
         match m.receive_messages().await {
             Ok(stream) => {
+                refusals = 0;
                 // Taking turns with sends (session_lock.rs).
                 let stream = session_lock::serialized(stream);
                 futures::pin_mut!(stream);
@@ -758,7 +939,8 @@ async fn receive_loop(mut m: Mgr, ev: mpsc::UnboundedSender<BackendEvent>, st: R
                     };
                     match item {
                         Received::QueueEmpty => {
-                            backoff = Duration::from_secs(1);
+                            retry.through();
+                            through = true;
                             purge_presage_messages(&m).await;
                             if let Some(t) = down_since.take() {
                                 tracing::info!(down_for_s = t.elapsed().as_secs(), "reconnected to Signal");
@@ -766,8 +948,8 @@ async fn receive_loop(mut m: Mgr, ev: mpsc::UnboundedSender<BackendEvent>, st: R
                             if ev.send(BackendEvent::Connection { connected: true }).is_err() {
                                 return;
                             }
+                            st.names.connected();
                             emit_store(&m, &ev, &st).await;
-                            resolve_names(&mut m, &ev, &st).await;
                         }
                         Received::DecryptionError(sender) => {
                             // They couldn't decrypt ours and asked again (a
@@ -810,6 +992,15 @@ async fn receive_loop(mut m: Mgr, ev: mpsc::UnboundedSender<BackendEvent>, st: R
                                     }
                                 }
                             }
+                            // presage has already stored any group change:
+                            // pass it on first, so the message is taken by
+                            // the group as it now is (an announcement-only
+                            // group's rule; see DESIGN.md, Announcement-only
+                            // groups).
+                            if let Some(mk) = mapping::data_message_of(&c.body).and_then(mapping::master_key_of) {
+                                emit_group(&m, &ev, &st, mk).await;
+                                names::spoke(&m, &ev, &st, mk, sender_uuid).await;
+                            }
                             for mut e in mapping::map_content(&me, sender, ts, &c.body) {
                                 report_spam::stamp(&mut e, &me, c.metadata.server_guid);
                                 match &e {
@@ -822,10 +1013,6 @@ async fn receive_loop(mut m: Mgr, ev: mpsc::UnboundedSender<BackendEvent>, st: R
                                 if ev.send(e).is_err() {
                                     return;
                                 }
-                            }
-                            // presage has already stored any group change; pass it on.
-                            if let Some(mk) = mapping::data_message_of(&c.body).and_then(mapping::master_key_of) {
-                                emit_group(&m, &ev, &st, mk).await;
                             }
                             if let ContentBody::SynchronizeMessage(s) = &c.body {
                                 if !matches!(s.content, Some(SyncContent::Sent(_))) {
@@ -849,6 +1036,9 @@ async fn receive_loop(mut m: Mgr, ev: mpsc::UnboundedSender<BackendEvent>, st: R
                 }
                 let since = *down_since.get_or_insert_with(Instant::now);
                 report_outage(since.elapsed(), false, "message stream ended");
+                if !through {
+                    retry.failed();
+                }
             }
             Err(e) => {
                 let since = *down_since.get_or_insert_with(Instant::now);
@@ -856,14 +1046,36 @@ async fn receive_loop(mut m: Mgr, ev: mpsc::UnboundedSender<BackendEvent>, st: R
                 // from the phone, or deregistered). Retrying won't fix that.
                 let text = e.to_string();
                 let refused = ["401", "403", "Unauthorized", "Forbidden"].iter().any(|k| text.contains(k));
-                report_outage(since.elapsed(), refused, &text);
+                report_outage(since.elapsed(), refused, &reconnect::chain(&e));
+                refusals = if refused { refusals + 1 } else { 0 };
+                // Twice, before telling the person it's over.
+                if refusals == 2 && ev.send(BackendEvent::Unlinked).is_err() {
+                    return;
+                }
+                retry.failed();
             }
         }
+        st.names.disconnected();
         if ev.send(BackendEvent::Connection { connected: false }).is_err() {
             return;
         }
-        tokio::time::sleep(backoff).await;
-        backoff = (backoff * 2).min(Duration::from_secs(60));
+        let change = retry.pause(&mut watch).await;
+        if let Some(c) = change {
+            tracing::info!("{c}: reconnecting to Signal now");
+        }
+        if change.is_some() || retry.from_scratch() {
+            if let Some(fresh) = reconnect::from_scratch(&m).await {
+                tracing::debug!("starting the connection to Signal over, as a new process would");
+                m = fresh;
+                *cur.borrow_mut() = m.clone();
+                download::forget_client();
+                // Group admin keeps a socket and a client of its own; one in
+                // use is let be (it starts over by itself on a socket error).
+                if let Ok(mut admin) = st.admin.try_lock() {
+                    *admin = None;
+                }
+            }
+        }
     }
 }
 
@@ -890,22 +1102,26 @@ async fn purge_presage_messages(m: &Mgr) {
 
 /// Emit contacts and any group whose revision changed since last time.
 async fn emit_store(m: &Mgr, ev: &mpsc::UnboundedSender<BackendEvent>, st: &Rc<State>) {
+    let mut people = vec![];
     match m.store().contacts().await {
         Ok(it) => {
             for c in it.flatten() {
                 let _ = ev.send(BackendEvent::Contact { contact: mapping::contact_of(&c) });
+                people.extend(names::nameless(&c));
             }
         }
         Err(e) => tracing::warn!("reading contacts: {e}"),
     }
     match m.store().groups().await {
         Ok(it) => {
-            for (mk, _) in it.flatten() {
+            for (mk, g) in it.flatten() {
                 emit_group(m, ev, st, mk).await;
+                people.extend(names::people_of(&g));
             }
         }
         Err(e) => tracing::warn!("reading groups: {e}"),
     }
+    names::resolve(m, ev, st, people);
     // Including any change from the phone's storage (where blocks live).
     let _ = ev.send(BackendEvent::BlockedList { acis: blocked_people(m).await });
 }
@@ -920,7 +1136,7 @@ pub(crate) async fn emit_group(m: &Mgr, ev: &mpsc::UnboundedSender<BackendEvent>
     };
     let me = m.registration_data().service_ids.aci();
     let present = !left && (group.is_member(&me) || group.pending_members.iter().any(|p| p.uuid == Uuid::from(me)));
-    let now = present.then_some(group.revision);
+    let now = present.then_some((group.revision, group.announcements_only));
     let before = st.emitted.borrow_mut().insert(mk, now);
     if before == Some(now) {
         return;
@@ -931,51 +1147,11 @@ pub(crate) async fn emit_group(m: &Mgr, ev: &mpsc::UnboundedSender<BackendEvent>
         }
         return;
     }
-    let info = st.info(&mk, &group);
-    let _ = ev.send(BackendEvent::GroupUpdated { info: info.clone() });
-    // presage's store drops announcement-only; read it from the group server
-    // in the background and re-announce the group if it differs.
-    let known_at = st.announce.borrow().get(&mk).map(|(rev, _)| *rev);
-    if known_at != Some(group.revision) {
-        let (m, ev, st) = (m.clone(), ev.clone(), st.clone());
-        tokio::task::spawn_local(async move {
-            if let Some(on) = admin::refresh_announce(&m, &st, mk).await {
-                if on != info.announcement_only {
-                    let _ = ev.send(BackendEvent::GroupUpdated { info: GroupInfo { announcement_only: on, ..info } });
-                }
-            }
-        });
-    }
-}
-
-/// Look up profile names for group members we only know by ACI.
-async fn resolve_names(m: &mut Mgr, ev: &mpsc::UnboundedSender<BackendEvent>, st: &State) {
-    let Ok(groups) = m.store().groups().await else { return };
-    let mut todo = vec![];
-    for (_, g) in groups.flatten() {
-        for member in g.members {
-            let uuid: Uuid = member.aci.into();
-            if st.named.borrow_mut().insert(uuid) {
-                todo.push((member.aci, member.profile_key));
-            }
-        }
-    }
-    for (aci, key) in todo {
-        let sid: ServiceId = aci.into();
-        let has_name = matches!(m.store().contact_by_id(&sid).await, Ok(Some(ref c)) if !c.name.is_empty());
-        if has_name {
-            continue;
-        }
-        match m.retrieve_profile_by_uuid(aci, key).await {
-            Ok(p) => {
-                if let Some(name) = p.name.map(|n| n.to_string()).filter(|n| !n.trim().is_empty()) {
-                    let _ = ev.send(BackendEvent::Contact {
-                        contact: Contact { aci: mapping::aci_of(aci.into()), name, number: None },
-                    });
-                }
-            }
-            Err(e) => tracing::debug!("profile lookup failed: {e}"),
-        }
+    let _ = ev.send(BackendEvent::GroupUpdated { info: mapping::group_info(&mk, &group) });
+    names::resolve(m, ev, st, names::people_of(&group));
+    // Stored before our presage kept announcement-only: learn it once.
+    if stored_group::lacks_flag(&group, &me) {
+        stored_group::fill(m, ev, st, mk);
     }
 }
 
@@ -989,9 +1165,13 @@ async fn profile_target(m: &Mgr, who: &Aci) -> BResult<(presage::libsignal_servi
 }
 
 /// Someone's profile: presage keeps a copy for a while.
-async fn profile(m: &mut Mgr, who: &Aci) -> BResult<Profile> {
+async fn profile(m: &mut Mgr, ev: &mpsc::UnboundedSender<BackendEvent>, who: &Aci) -> BResult<Profile> {
     let (aci, key) = profile_target(m, who).await?;
+    let before = names::stored(m.store(), (aci, key)).await;
     let p = m.retrieve_profile_by_uuid(aci, key).await.map_err(other)?;
+    if aci != m.registration_data().service_ids.aci() {
+        names::renamed(m.store(), ev, aci, before, p.name.as_ref().map(|n| n.to_string())).await;
+    }
     let clean = |s: Option<String>| s.map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
     let (given_name, family_name) = match &p.name {
         Some(n) => (clean(Some(n.given_name.clone())), clean(n.family_name.clone())),
@@ -1030,6 +1210,8 @@ async fn revision(m: &Mgr, mk: [u8; 32]) -> u32 {
 
 async fn handle(m: Mgr, cmd: Cmd, ev: mpsc::UnboundedSender<BackendEvent>, st: Rc<State>) {
     match cmd {
+        // `run_actor`'s.
+        Cmd::HistorySettled | Cmd::LinkAgain(_) => {}
         Cmd::Groups(r) => {
             let _ = r.send(list_groups(&m, &st).await);
         }
@@ -1141,7 +1323,8 @@ async fn handle(m: Mgr, cmd: Cmd, ev: mpsc::UnboundedSender<BackendEvent>, st: R
                     return file.map_err(other);
                 }
                 let p = mapping::pointer_from_id(&id).map_err(other)?;
-                m.get_attachment(&p).await.map_err(other)
+                // Not presage's get_attachment: it holds the thread (download.rs).
+                download::attachment(&m, &p).await.map_err(other)
             })
             .await;
             let _ = r.send(res);
@@ -1150,9 +1333,19 @@ async fn handle(m: Mgr, cmd: Cmd, ev: mpsc::UnboundedSender<BackendEvent>, st: R
             let res = admin::create_group(m, &st, &ev, &title, &desc, &members).await;
             let _ = r.send(res);
         }
+        Cmd::CreatePlainGroup(new, r) => {
+            let res = new_group::create(m, &st, &ev, new).await;
+            let _ = r.send(res);
+        }
         Cmd::UpdateGroup(g, change, r) => {
             let res = admin::update_group(m, &st, &ev, g, change).await;
             let _ = r.send(res);
+        }
+        Cmd::GroupRevision(g, r) => {
+            let _ = r.send(match master_key(&m, &st, &g).await {
+                Ok(mk) => Ok(revision(&m, mk).await),
+                Err(e) => Err(e),
+            });
         }
         Cmd::LeaveGroup(g, r) => {
             let res = admin::leave_group(m, &st, &ev, g).await;
@@ -1172,6 +1365,9 @@ async fn handle(m: Mgr, cmd: Cmd, ev: mpsc::UnboundedSender<BackendEvent>, st: R
         Cmd::ViewOnceOpened(target, r) => {
             let _ = r.send(view_once::send_opened(m, target).await);
         }
+        Cmd::CallLinkUpdated(link, r) => {
+            let _ = r.send(call_link_sync::send(m, link).await);
+        }
         Cmd::MarkViewed(viewed, receipts, r) => {
             let _ = r.send(viewed::send(m, viewed, receipts).await);
         }
@@ -1189,7 +1385,7 @@ async fn handle(m: Mgr, cmd: Cmd, ev: mpsc::UnboundedSender<BackendEvent>, st: R
                 return;
             }
             let mut m = m;
-            let res = profile(&mut m, &who).await;
+            let res = profile(&mut m, &ev, &who).await;
             st.misses.note(&who, &res);
             let _ = r.send(res);
         }
@@ -1265,6 +1461,9 @@ async fn handle(m: Mgr, cmd: Cmd, ev: mpsc::UnboundedSender<BackendEvent>, st: R
         }
         Cmd::InvitePreview(url, r) => {
             let _ = r.send(admin::invite_preview(&m, &st, &url).await);
+        }
+        Cmd::GroupAvatar(g, r) => {
+            let _ = r.send(admin::group_avatar(&m, &st, g).await);
         }
         Cmd::JoinByLink(url, r) => {
             let _ = r.send(admin::join_by_link(m, &st, &ev, &url).await);
@@ -1471,7 +1670,7 @@ async fn list_groups(m: &Mgr, st: &State) -> BResult<Vec<GroupInfo>> {
             continue;
         }
         if g.is_member(&me) || g.pending_members.iter().any(|p| p.uuid == Uuid::from(me)) {
-            out.push(st.info(&mk, &g));
+            out.push(mapping::group_info(&mk, &g));
         }
     }
     Ok(out)
@@ -1647,7 +1846,7 @@ async fn lookup_username_link(m: &Mgr, link: &str) -> BResult<Option<Aci>> {
 mod http_tests {
     use std::io::{Read, Write};
 
-    /// A one-file web server on a thread: /ok, /big, /away (a redirect off
+    /// A one-file web server on a thread: /ok, /big, /gz, /away (a redirect off
     /// GIPHY), else 404.
     fn serve() -> String {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1668,6 +1867,10 @@ mod http_tests {
                     reply("200 OK", "", b"hello")
                 } else if req.starts_with("GET /big ") {
                     reply("200 OK", "", &[7u8; 100])
+                } else if req.starts_with("GET /gz ") {
+                    let mut z = flate2::write::GzEncoder::new(Vec::new(), Default::default());
+                    z.write_all(&[7u8; 5000]).unwrap();
+                    reply("200 OK", "Content-Encoding: gzip\r\n", &z.finish().unwrap())
                 } else if req.starts_with("GET /away ") {
                     reply("302 Found", &format!("Location: {me}/ok\r\n"), b"")
                 } else {
@@ -1684,6 +1887,8 @@ mod http_tests {
         let base = serve();
         assert_eq!(super::http_get(&format!("{base}/ok"), 100).await.unwrap(), b"hello");
         assert!(super::http_get(&format!("{base}/big"), 10).await.unwrap_err().to_string().contains("too big"));
+        assert_eq!(super::http_get(&format!("{base}/gz"), 5000).await.unwrap(), [7u8; 5000], "unzipped");
+        assert!(super::http_get(&format!("{base}/gz"), 4999).await.unwrap_err().to_string().contains("too big"), "however small it came");
         assert!(super::http_get(&format!("{base}/nothing"), 100).await.unwrap_err().to_string().contains("404"));
         // Redirects go only to GIPHY or OpenFreeMap over https.
         assert!(super::http_get(&format!("{base}/away"), 100).await.unwrap_err().to_string().contains("302"));

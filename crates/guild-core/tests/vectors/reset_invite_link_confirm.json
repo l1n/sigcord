@@ -1,0 +1,9 @@
+{
+ "about": "A server's Reset link: the current link stops working, as a plain group's. Once only the phone asked.",
+ "core": "guild_core::asks::reset_invite_link_confirm",
+ "pure": "reset_invite_link_confirm",
+ "dart": null,
+ "cases": [
+  {"in": {}, "out": {"title": "Reset the invite link?", "body": "Anyone who has the current link won't be able to join with it. The server gets a new link to share.", "action": "Reset link", "danger": true, "reason": null}}
+ ]
+}

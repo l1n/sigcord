@@ -39,7 +39,13 @@ class PickedFile {
   final String mime;
 
   bool get isImage => isImageType(mime);
+
+  /// The form Pure.stageFiles takes.
+  Map<String, dynamic> toJson() => {'path': path, 'name': name, 'size': size, 'mime': mime};
 }
+
+/// [files] in the form Pure.stageFiles takes.
+List<Map<String, dynamic>> filesJson(List<PickedFile> files) => [for (final f in files) f.toJson()];
 
 class NativeFiles {
   static const _ch = MethodChannel('signal_guilds/files');
@@ -49,6 +55,18 @@ class NativeFiles {
   static Future<PickedFile?> pick({bool images = false, bool media = false}) async {
     final r = await _ch.invokeMapMethod<String, dynamic>('pick', {'images': images, 'media': media});
     return r == null ? null : _picked(r);
+  }
+
+  /// [pick], choosing several: up to [max] where the picker takes a limit
+  /// (the photo pickers), and how many it couldn't read (over 100 MB, say).
+  /// Null if cancelled.
+  static Future<({List<PickedFile> files, int failed})?> pickMany({bool images = false, bool media = false, int max = 10}) async {
+    final r = await _ch.invokeMapMethod<String, dynamic>('pick', {'images': images, 'media': media, 'multiple': true, 'max': max});
+    if (r == null) return null;
+    return (
+      files: [for (final f in (r['files'] as List? ?? const [])) _picked(f as Map)],
+      failed: (r['failed'] as num?)?.toInt() ?? 0,
+    );
   }
 
   static PickedFile _picked(Map r) {
@@ -165,31 +183,6 @@ bool isImageType(String? mime) {
   return const ['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp', 'image/bmp'].contains(m);
 }
 
-const _mimeByExt = {
-  'png': 'image/png',
-  'jpg': 'image/jpeg',
-  'jpeg': 'image/jpeg',
-  'gif': 'image/gif',
-  'webp': 'image/webp',
-  'bmp': 'image/bmp',
-  'heic': 'image/heic',
-  'heif': 'image/heif',
-  'pdf': 'application/pdf',
-  'txt': 'text/plain',
-  'log': 'text/plain',
-  'md': 'text/markdown',
-  'json': 'application/json',
-  'zip': 'application/zip',
-  'mp4': 'video/mp4',
-  'mov': 'video/quicktime',
-  'webm': 'video/webm',
-  'm4v': 'video/x-m4v',
-  'mp3': 'audio/mpeg',
-  'm4a': 'audio/mp4',
-  'ogg': 'audio/ogg',
-  'aac': 'audio/aac',
-};
-
 String _extOf(String s) {
   final base = s.split('/').last;
   return base.contains('.') ? base.split('.').last.toLowerCase() : '';
@@ -206,15 +199,13 @@ Future<String> pathWithExtension(PickedFile f, String ext) async {
   return (await File(f.path).rename('${f.path}.$ext')).path;
 }
 
-/// A file extension for a MIME type (the first that maps to it), or null.
-String? mimeExtension(String mime) => _mimeByExt.entries.where((e) => e.value == mime.toLowerCase()).map((e) => e.key).firstOrNull;
+/// A file extension for a MIME type, or null, asked of core
+/// (guild_core::file_types: the table it sends files by).
+String? mimeExtension(String mime) => Pure.extOfType(mime);
 
-/// A MIME type from a file name, for files that arrive without one.
-String mimeOf(String name) {
-  final dot = name.lastIndexOf('.');
-  if (dot < 0) return 'application/octet-stream';
-  return _mimeByExt[name.substring(dot + 1).toLowerCase()] ?? 'application/octet-stream';
-}
+/// A MIME type from a file name, for files that arrive without one, as
+/// core sends a file with that name (an .m4v is video/mp4).
+String mimeOf(String name) => Pure.typeOfName(name);
 
 IconData fileIcon(String mime) {
   if (mime.startsWith('image/')) return Icons.image_outlined;
@@ -293,8 +284,8 @@ String attachmentMime(Json a) {
 String attachmentName(Json a) {
   final n = (a['file_name'] as String? ?? '').trim();
   if (n.isNotEmpty) return n;
-  final ext = _mimeByExt.entries.where((e) => e.value == a['content_type']).map((e) => '.${e.key}').firstOrNull ?? '';
-  return 'attachment$ext';
+  final ext = Pure.extOfType(a['content_type'] as String? ?? '');
+  return ext == null ? 'attachment' : 'attachment.$ext';
 }
 
 class _InlineImage extends StatelessWidget {
@@ -445,11 +436,75 @@ class _FileTile extends StatelessWidget {
   }
 }
 
+/// A composer's +, the channel's or a thread's: photos or any files,
+/// picked to wait above it, as many as may wait after [waiting] (asked of
+/// core: Pure.stageFiles' room); empty if none were, and [failed] says why
+/// the picker couldn't, or how many it couldn't read. Or a poll, offered
+/// only with [poll], which starts it.
+Future<List<PickedFile>> pickAttachments(BuildContext context,
+    {required List<PickedFile> waiting, Future<void> Function()? poll, required void Function(String) failed}) async {
+  FocusManager.instance.primaryFocus?.unfocus();
+  final images = await showModalBottomSheet<Object>(
+    context: context,
+    builder: (ctx) => SafeArea(
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Text('Attach', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
+        ),
+        ListTile(
+          leading: const Icon(Icons.photo_library_outlined),
+          title: const Text('Photo'),
+          subtitle: const Text('From your photos, one or several'),
+          onTap: () => Navigator.pop(ctx, true),
+        ),
+        // Core's rows and numbers (Signal's 100 MB, a poll's answers), the
+        // computer's menu's too.
+        ListTile(
+          leading: const Icon(Icons.attach_file_rounded),
+          title: Text(Pure.chatWords['upload_file'] as String),
+          subtitle: Text(Pure.chatWords['upload_note'] as String),
+          onTap: () => Navigator.pop(ctx, false),
+        ),
+        if (poll != null)
+          ListTile(
+            leading: const Icon(Icons.poll_outlined),
+            title: Text(Pure.chatWords['create_poll'] as String),
+            subtitle: Text(Pure.chatWords['poll_note'] as String),
+            onTap: () => Navigator.pop(ctx, 'poll'),
+          ),
+      ]),
+    ),
+  );
+  if (images == 'poll') {
+    await poll?.call();
+    return const [];
+  }
+  if (images is! bool) return const [];
+  try {
+    // At least one: with none left, core says why the pick can't wait.
+    final room = Pure.stageFiles(filesJson(waiting), const []).room;
+    final r = await NativeFiles.pickMany(images: images, max: room < 1 ? 1 : room);
+    if (r == null) return const [];
+    final unread = Pure.filesUnread(r.failed);
+    if (unread != null) failed(unread);
+    return r.files;
+  } catch (e) {
+    failed('$e');
+    return const [];
+  }
+}
+
 /// What's about to be sent, above the composer.
 class PendingAttachment extends StatelessWidget {
-  const PendingAttachment({super.key, required this.file, required this.onRemove, this.viewOnce = false, this.onViewOnce});
+  const PendingAttachment(
+      {super.key, required this.file, required this.onRemove, this.viewOnce = false, this.onViewOnce, this.captionHint = true});
   final PickedFile file;
   final VoidCallback onRemove;
+
+  /// Says a caption can be typed below: not while the box below holds an
+  /// edit, which this waits for.
+  final bool captionHint;
 
   /// Signal's "1": send it to be opened once, without a caption. Null
   /// when [file] isn't a photo or video.
@@ -473,10 +528,8 @@ class PendingAttachment extends StatelessWidget {
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(file.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
-            Text(
-                [if (file.size > 0) Pure.sizeText(file.size), viewOnce ? 'view once · no caption, and no copy kept here' : 'add a caption below, or just send']
-                    .where((s) => s.isNotEmpty)
-                    .join(' · '),
+            // Core's line, the computer's too.
+            Text(Pure.waitingLine([file.size], viewOnce: viewOnce, caption: captionHint),
                 style: TextStyle(fontSize: 12, color: viewOnce ? Palette.blurple : Palette.muted)),
           ]),
         ),
@@ -501,7 +554,7 @@ class PendingAttachment extends StatelessWidget {
               ),
             ),
           ),
-        IconButton(tooltip: 'Remove attachment', icon: const Icon(Icons.close, size: 18), onPressed: onRemove),
+        IconButton(tooltip: Pure.chatWords['remove_attachment'] as String, icon: const Icon(Icons.close, size: 18), onPressed: onRemove),
       ]),
     );
   }

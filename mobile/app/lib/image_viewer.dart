@@ -699,7 +699,9 @@ Future<void> openViewer(BuildContext context, GuildStore store, List<ViewerItem>
       },
       onGoTo: (m) {
         nav.pop();
-        store.jumpToMessage(m['group'] as String, m['author'] as String, (m['sent_at'] as num).toInt());
+        // In the chat shown, so in the server shown: no server means Home.
+        store.jumpToMessage(m['group'] as String, m['author'] as String, (m['sent_at'] as num).toInt(),
+            server: store.isHome ? null : store.serverId);
       },
       onOpenLink: (url) => openLink(store, url),
       onShareFile: (it) => store.openAttachment(it.file!, share: true),

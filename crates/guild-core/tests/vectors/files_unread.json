@@ -1,0 +1,11 @@
+{
+ "about": "What to say of files a share from another app couldn't bring in (unreadable, over 100 MB, or past the first ten), or null for none.",
+ "core": "guild_core::staging::unread_notice",
+ "pure": "files_unread",
+ "dart": null,
+ "cases": [
+  {"in": {"failed": 0}, "out": null},
+  {"in": {"failed": 1}, "out": "One file couldn't be read (files over 100 MB can't be sent)."},
+  {"in": {"failed": 4}, "out": "4 files couldn't be read or were past the first 10."}
+ ]
+}

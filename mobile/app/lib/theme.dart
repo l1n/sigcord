@@ -442,6 +442,10 @@ ThemeData buildTheme([SigPalette? palette]) {
       foregroundColor: p.header,
       elevation: 0,
       scrolledUnderElevation: 0,
+      // Titles start on the left on both phones, as the desktop's headers
+      // and Discord's chat headers do. Flutter's default centres them on
+      // iOS when a bar has one action or none, so the same screen differed.
+      centerTitle: false,
     ),
     drawerTheme: DrawerThemeData(backgroundColor: p.outline == null ? p.sidebar : p.rail),
     bottomSheetTheme: BottomSheetThemeData(

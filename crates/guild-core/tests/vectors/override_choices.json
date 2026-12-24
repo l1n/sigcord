@@ -1,0 +1,23 @@
+{
+ "about": "What a channel's Permissions page can allow or deny, named as the role editor names them (Permissions::LABELS, Discord's casing). The phone wrote \"Send messages\" and its own help; the role editor said \"Send messages\" too.",
+ "core": "guild_core::channel_editor::override_choices",
+ "pure": "override_choices",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": [
+    {
+     "key": "send_messages",
+     "label": "Send Messages",
+     "help": "Post in the channel (and reply in its threads)."
+    },
+    {
+     "key": "add_reactions",
+     "label": "Add Reactions",
+     "help": "Add new reactions. Anyone can still take theirs back."
+    }
+   ]
+  }
+ ]
+}

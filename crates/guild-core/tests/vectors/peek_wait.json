@@ -1,0 +1,14 @@
+{
+ "about": "How long to wait (ms) before looking into a group's call again, after that many looks in a row failed: 30 s while they answer, twice as long after each failure, at most 10 minutes.",
+ "core": "guild_core::calls::peek_wait_ms",
+ "pure": "peek_wait",
+ "dart": null,
+ "cases": [
+  {"in": {"failures": 0}, "out": 30000},
+  {"in": {"failures": 1}, "out": 60000},
+  {"in": {"failures": 2}, "out": 120000},
+  {"in": {"failures": 4}, "out": 480000},
+  {"in": {"failures": 5}, "out": 600000},
+  {"in": {"failures": 68}, "out": 600000}
+ ]
+}

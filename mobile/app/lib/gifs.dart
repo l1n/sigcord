@@ -5,38 +5,37 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
+import 'native.dart' show Guild;
+import 'message_view.dart' show messageActions;
+import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
 
-/// The index of [msg]'s first GIF attachment, or null: a GIF file, or an
-/// MP4/WebP that Signal marks to loop.
-int? gifAttachmentIndex(Json msg) {
-  final list = ((msg['attachments'] as List?) ?? const []).cast<Json>();
-  for (var i = 0; i < list.length; i++) {
-    final a = list[i];
-    final type = a['content_type'] as String? ?? '';
-    if (type == 'image/gif' || (a['gif'] == true && (type == 'video/mp4' || type == 'image/webp'))) return i;
-  }
-  return null;
-}
+/// The place of [msg]'s first GIF that may be saved, or null: read from
+/// the view's `save_gifs` (a GIF file, or an MP4/WebP that Signal marks
+/// to loop), which core fills.
+int? gifAttachmentIndex(Json msg) => messageActions(msg).saveGifs.firstOrNull;
 
-/// Save [msg]'s GIF to the favourites.
-Future<void> saveGif(GuildStore store, Json msg) async {
-  final i = gifAttachmentIndex(msg);
+/// Save [msg]'s GIF (its [index]th attachment; the first that may be,
+/// without) to the favourites.
+Future<void> saveGif(GuildStore store, Json msg, {int? index}) async {
+  final i = index ?? gifAttachmentIndex(msg);
   if (i == null) return;
   await store.run(() async {
     await store.guild.call('save_gif', {'group': msg['group'], 'author': msg['author'], 'sent_at': msg['sent_at'], 'index': i});
-    store.showNotice('Saved to your favourite GIFs.');
+    store.showNotice(Pure.gifWords['saved_notice'] as String);
   });
 }
 
 /// The composer's GIF sheet: Favourites (tap to send, long-press to
 /// remove) and Search (GIPHY; tap to send, long-press to save).
-Future<void> showGifPicker(BuildContext context, GuildStore store, {bool search = false}) => showModalBottomSheet<void>(
+Future<void> showGifPicker(BuildContext context, GuildStore store, {bool search = false, String query = ''}) => showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -49,20 +48,20 @@ Future<void> showGifPicker(BuildContext context, GuildStore store, {bool search 
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             TabBar(
               dividerColor: Palette.divider,
-              tabs: const [
+              tabs: [
                 Tab(
                     height: 48,
                     child: Row(
                         mainAxisSize: MainAxisSize.min,
-                        children: [Icon(Icons.star_rounded, size: 18), SizedBox(width: 6), Text('Favourites')])),
-                Tab(
+                        children: [const Icon(Icons.star_rounded, size: 18), const SizedBox(width: 6), Text(Pure.gifWords['favourites'] as String)])),
+                const Tab(
                     height: 48,
                     child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [Icon(Icons.search_rounded, size: 18), SizedBox(width: 6), Text('Search')])),
               ],
             ),
-            Expanded(child: TabBarView(children: [GifPicker(store: store), GifSearch(store: store)])),
+            Expanded(child: TabBarView(children: [GifPicker(store: store), GifSearch(store: store, query: query)])),
           ]),
         ),
       ),
@@ -110,7 +109,7 @@ class _GifPickerState extends State<GifPicker> {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           ListTile(
             leading: Icon(Icons.star_outline_rounded, color: Palette.danger),
-            title: Text('Remove from favourites', style: TextStyle(color: Palette.danger)),
+            title: Text(Pure.gifWords['remove'] as String, style: TextStyle(color: Palette.danger)),
             onTap: () => Navigator.pop(ctx, true),
           ),
         ]),
@@ -150,15 +149,38 @@ class _GifPickerState extends State<GifPicker> {
                             maxCrossAxisExtent: 160, mainAxisSpacing: 8, crossAxisSpacing: 8),
                         itemCount: list.length,
                         itemBuilder: (context, i) =>
-                            _GifTile(gif: list[i], onTap: () => _send(list[i]), onLongPress: () => _remove(list[i])),
+                            _GifTile(guild: store.guild, gif: list[i], onTap: () => _send(list[i]), onLongPress: () => _remove(list[i])),
                       ),
       ),
     ]);
   }
 }
 
+/// A saved GIF whose file is encrypted: core has its bytes.
+@immutable
+class _SealedGif extends ImageProvider<_SealedGif> {
+  const _SealedGif(this.guild, this.id);
+  final Guild guild;
+  final String id;
+
+  @override
+  Future<_SealedGif> obtainKey(ImageConfiguration configuration) => SynchronousFuture(this);
+
+  @override
+  ImageStreamCompleter loadImage(_SealedGif key, ImageDecoderCallback decode) => MultiFrameImageStreamCompleter(
+        codec: guild.call('gif_file', {'id': id}).then((b) => ui.ImmutableBuffer.fromUint8List(base64Decode(b as String))).then(decode),
+        scale: 1,
+      );
+
+  @override
+  bool operator ==(Object other) => other is _SealedGif && other.id == id;
+  @override
+  int get hashCode => id.hashCode;
+}
+
 class _GifTile extends StatelessWidget {
-  const _GifTile({required this.gif, required this.onTap, required this.onLongPress});
+  const _GifTile({required this.guild, required this.gif, required this.onTap, required this.onLongPress});
+  final Guild guild;
   final Json gif;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
@@ -182,7 +204,8 @@ class _GifTile extends StatelessWidget {
             if (video)
               Center(child: Icon(Icons.movie_outlined, size: 40, color: Palette.muted))
             else
-              Image.file(File(path),
+              Image(
+                  image: gif['sealed'] == true ? _SealedGif(guild, gif['id'] as String) : FileImage(File(path)),
                   fit: BoxFit.cover,
                   // Small GIFs are often pixel art: keep them crisp.
                   filterQuality: (gif['width'] as int? ?? 0) < 128 ? FilterQuality.none : FilterQuality.medium,
@@ -213,10 +236,11 @@ class _Empty extends StatelessWidget {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Icon(Icons.gif_box_outlined, size: 48, color: Palette.muted),
             const SizedBox(height: 10),
-            Text('No favourite GIFs yet', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Palette.header)),
+            // Core's words, the computer's too (its own way to save).
+            Text(Pure.gifWords['none_yet'] as String, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Palette.header)),
             const SizedBox(height: 6),
             Text(
-              'Find one under Search and long-press it, or long-press a GIF someone sent, and choose Save to favourites.',
+              Pure.gifsNoneYetNote(),
               textAlign: TextAlign.center,
               style: TextStyle(color: Palette.muted),
             ),
@@ -246,8 +270,11 @@ Future<Uint8List?> gifPreviewBytes(GuildStore store, String url) {
 /// The Search tab: GIPHY with the user's own key (trending when the box is
 /// empty), 24 at a time as the grid scrolls.
 class GifSearch extends StatefulWidget {
-  const GifSearch({super.key, required this.store});
+  const GifSearch({super.key, required this.store, this.query = ''});
   final GuildStore store;
+
+  /// What to search for at once (/giphy's words).
+  final String query;
   @override
   State<GifSearch> createState() => _GifSearchState();
 }
@@ -273,6 +300,7 @@ class _GifSearchState extends State<GifSearch> with AutomaticKeepAliveClientMixi
   @override
   void initState() {
     super.initState();
+    query.text = widget.query;
     scroll.addListener(() {
       if (scroll.position.extentAfter < 400) _more();
     });
@@ -326,7 +354,8 @@ class _GifSearchState extends State<GifSearch> with AutomaticKeepAliveClientMixi
       setState(() {
         final seen = {for (final g in found) g['id']};
         found.addAll(page.where((g) => !seen.contains(g['id'])));
-        done = page.length < 24;
+        // A page shorter than core asks for is the last.
+        done = page.length < (Pure.limits['gif_page'] as int);
         loading = false;
       });
     } catch (e) {
@@ -355,7 +384,7 @@ class _GifSearchState extends State<GifSearch> with AutomaticKeepAliveClientMixi
             ),
           ListTile(
             leading: const Icon(Icons.star_outline_rounded),
-            title: const Text('Save to favourites'),
+            title: Text(Pure.gifWords['save'] as String),
             onTap: () => Navigator.pop(ctx, 'save'),
           ),
           ListTile(
@@ -370,7 +399,7 @@ class _GifSearchState extends State<GifSearch> with AutomaticKeepAliveClientMixi
     if (pick != 'save') return;
     try {
       await store.guild.callApart('save_found_gif', {'gif': g});
-      store.showNotice('Saved to your favourite GIFs.');
+      store.showNotice(Pure.gifWords['saved_notice'] as String);
     } catch (e) {
       store.showNotice('$e');
     }
@@ -392,15 +421,17 @@ class _GifSearchState extends State<GifSearch> with AutomaticKeepAliveClientMixi
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Icon(Icons.manage_search_rounded, size: 48, color: Palette.muted),
             const SizedBox(height: 10),
-            Text('GIF search is off', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Palette.header)),
+            // Core's words, the computer's too.
+            Text(Pure.gifWords['search_off'] as String, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Palette.header)),
             const SizedBox(height: 6),
             Text(
-              'GIF search uses your own free GIPHY API key. Make one at developers.giphy.com, then add it in settings.',
+              Pure.gifWords['search_off_note'] as String,
               textAlign: TextAlign.center,
               style: TextStyle(color: Palette.muted),
             ),
             const SizedBox(height: 14),
-            FilledButton.icon(onPressed: _openSettings, icon: const Icon(Icons.settings_rounded), label: const Text('GIF search settings')),
+            FilledButton.icon(
+                onPressed: _openSettings, icon: const Icon(Icons.settings_rounded), label: Text(Pure.gifWords['open_settings'] as String)),
           ]),
         ),
       );

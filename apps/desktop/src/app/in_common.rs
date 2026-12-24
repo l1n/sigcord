@@ -12,15 +12,10 @@ use std::rc::Rc;
 /// no server; a server whose channels we don't share opens on its own.
 pub type Open = Rc<dyn Fn(Option<String>, Option<String>, &mut Window, &mut App)>;
 
-fn kind_icon(kind: &str) -> &'static str {
-    match kind {
-        "announcement" => "megaphone",
-        "forum" => "message-square-text",
-        "media" => "image",
-        "voice" => "volume-2",
-        "stage" => "radio-tower",
-        _ => "hash",
-    }
+/// A channel kind's icon (a channel editor key): core's, as the channel
+/// list draws it.
+pub(crate) fn kind_icon(kind: &str) -> &'static str {
+    super::channel_icons::of(kind, false)
 }
 
 /// Where a server's own entry goes: its first channel we share, else the
@@ -124,11 +119,12 @@ pub fn list(ic: &InCommon, open: Open) -> Div {
 /// Signal's line at the top of a 1:1 chat ("Member of Night Owls and Book
 /// Club", or none in common), with each place as a chip to open it.
 fn intro(ic: &InCommon, request: bool, open: Open) -> Div {
-    let line = match &ic.member_of {
-        Some(m) => m.clone(),
-        // Signal warns about a stranger's request the same way.
-        None if request => format!("{}. Review requests carefully.", ic.summary),
-        None => ic.summary.clone(),
+    // Signal's caution under a stranger's request: core's (InCommon::caution).
+    let caution = ic.caution(request);
+    let line = match (&ic.member_of, caution) {
+        (Some(m), _) => m.clone(),
+        (None, Some(c)) => format!("{}. {c}", ic.summary),
+        (None, None) => ic.summary.clone(),
     };
     let mut chips = div().flex().flex_wrap().gap_1();
     let chip = |id: ElementId, lead: AnyElement, name: &str, server: Option<String>, group: Option<String>, open: Open| {
@@ -157,7 +153,7 @@ fn intro(ic: &InCommon, request: bool, open: Open) -> Div {
         let lead = tw::icon("users", px(12.)).text_color(t::muted()).into_any_element();
         chips = chips.child(chip(("in-common-intro-group", i).into(), lead, &g.name, None, Some(g.group.clone()), open.clone()));
     }
-    let warn = request && ic.count() == 0;
+    let warn = caution.is_some();
     let color = if warn { t::warning() } else { t::muted() };
     div()
         .pt_1()

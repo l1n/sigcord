@@ -2,9 +2,9 @@
 // Spam checks): the failed line offers Verify, then Retry; Verify says
 // why, shows the check (here a fake page in place of the native web view),
 // and sends the signalcaptcha:// link it opened to the core, saying how it
-// went. The demo's challenge comes with a page of its own, never a URL. The
-// native library isn't loaded under `flutter test`, so the store and the
-// core are fakes.
+// went, in core's words (guild_core::challenge, through sg_pure: the
+// desktop's too). The demo's challenge comes with a page of its own, never
+// a URL. The store and the session's core are fakes.
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -146,7 +146,7 @@ void main() {
       {'url': null, 'html': '<a href="signalcaptcha://demo">I’m human</a>'}
     ], reason: 'the demo never opens Signal’s page');
     expect(guild().calls, ['challenge', 'answer_challenge the-token signalcaptcha://signal-hcaptcha.site.challenge.answer']);
-    expect(store.notices, ['Thanks: your message is going again.']);
+    expect(store.notices, ['Done. Your message is going again.']);
   });
 
   testWidgets('on real Signal it shows Signal’s page', (tester) async {
@@ -163,14 +163,14 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('verify-continue')));
     await tester.pumpAndSettle();
     expect(pages.single['url'], 'https://signalcaptchas.org/challenge/generate.html');
-    expect(store.notices, ['Thanks: your 3 messages are going again.']);
+    expect(store.notices, ['Done. Your 3 messages are going again.']);
   });
 
   testWidgets('an answer Signal turns down says so, to verify again', (tester) async {
     guild().answer = NativeError('Signal didn\'t accept the check (it may have expired). Try it again.');
     await show(tester, _failed());
     await verify(tester);
-    expect(store.notices.single, 'Couldn’t verify: Signal didn\'t accept the check (it may have expired). Try it again.');
+    expect(store.notices.single, "Couldn't verify: Signal didn't accept the check (it may have expired). Try it again.");
   });
 
   testWidgets('closing the page, or Not now, sends nothing', (tester) async {

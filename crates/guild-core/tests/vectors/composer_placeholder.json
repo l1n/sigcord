@@ -1,0 +1,88 @@
+{
+ "about": "The composer's placeholder, Discord's words: \"Message #general\" in a server's text channels, \"Message @Ada\" in a 1:1 chat, the name alone in a thread, a voice channel's or stage's chat and a plain Signal group; Note to Self with no \"@\". The computer said \"Message\" (and \"Message the thread\" until a thread loaded), the phone \"Message #general\".",
+ "core": "guild_core::app_words::placeholder",
+ "pure": "composer_placeholder",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "kind": "text",
+    "name": "general",
+    "note_to_self": false
+   },
+   "out": "Message #general"
+  },
+  {
+   "in": {
+    "kind": "announcement",
+    "name": "news",
+    "note_to_self": false
+   },
+   "out": "Message #news"
+  },
+  {
+   "in": {
+    "kind": "forum",
+    "name": "help",
+    "note_to_self": false
+   },
+   "out": "Message #help"
+  },
+  {
+   "in": {
+    "kind": "media",
+    "name": "art",
+    "note_to_self": false
+   },
+   "out": "Message #art"
+  },
+  {
+   "in": {
+    "kind": "dm",
+    "name": "Ada",
+    "note_to_self": false
+   },
+   "out": "Message @Ada"
+  },
+  {
+   "in": {
+    "kind": "dm",
+    "name": "Note to Self",
+    "note_to_self": true
+   },
+   "out": "Message Note to Self"
+  },
+  {
+   "in": {
+    "kind": "voice",
+    "name": "Lounge",
+    "note_to_self": false
+   },
+   "out": "Message Lounge"
+  },
+  {
+   "in": {
+    "kind": "stage",
+    "name": "Town Hall",
+    "note_to_self": false
+   },
+   "out": "Message Town Hall"
+  },
+  {
+   "in": {
+    "kind": "group",
+    "name": "Family",
+    "note_to_self": false
+   },
+   "out": "Message Family"
+  },
+  {
+   "in": {
+    "kind": "thread",
+    "name": "Movie night",
+    "note_to_self": false
+   },
+   "out": "Message Movie night"
+  }
+ ]
+}

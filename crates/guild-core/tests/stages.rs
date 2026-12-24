@@ -591,7 +591,7 @@ async fn stage4_opt_in_channels_hold_only_followers() {
     w.owner.edit_channel(&w.sid, &ch, ChannelEdit { opt_in: Some(true), ..Default::default() }).await.unwrap();
     until("only the owner left", || members_of(&w.net, &g) == [w.owner.me()].into()).await;
     until("ada sees an opt-in channel she doesn't follow", || {
-        w.ada.channels(w.sid.as_str()).categories.iter().flat_map(|c| &c.channels).any(|c| c.id == ch.0 && c.opt_in && !c.following && !c.joined)
+        w.ada.channels(w.sid.as_str()).categories.iter().flat_map(|c| &c.channels).any(|c| c.id == ch.0 && c.opt_in && !c.following && !c.joined && !c.follow_waiting)
     })
     .await;
 
@@ -600,7 +600,7 @@ async fn stage4_opt_in_channels_hold_only_followers() {
     until("ada added", || members_of(&w.net, &g).contains(&w.ada.me())).await;
     assert!(!members_of(&w.net, &g).contains(&w.mobile.me()));
     until("ada's view says following and joined", || {
-        w.ada.channels(w.sid.as_str()).categories.iter().flat_map(|c| &c.channels).any(|c| c.id == ch.0 && c.following && c.joined && c.can_send)
+        w.ada.channels(w.sid.as_str()).categories.iter().flat_map(|c| &c.channels).any(|c| c.id == ch.0 && c.following && c.joined && c.can_send && !c.follow_waiting)
     })
     .await;
     w.ada.send_text(&g, "drinking from the firehose", None).await.unwrap();
@@ -627,6 +627,38 @@ async fn stage4_opt_in_channels_hold_only_followers() {
     let v = w.owner.manifest(&w.sid).unwrap().version;
     until("ada synced", || w.ada.manifest(&w.sid).map(|m| m.version >= v).unwrap_or(false)).await;
     assert!(w.ada.follow_channel(&w.sid, &secret, true).await.is_err());
+}
+
+/// Follow is offered (`ChannelView::can_follow`, both apps' rule) where
+/// core takes it: an opt-in channel we can see and don't follow yet. A
+/// role-gated one is followed by its role's members (the computer hid
+/// Follow on any role-gated channel); a channel manager who lists it
+/// without the role isn't offered it (the phone's sheet offered it, and
+/// core refused).
+#[tokio::test]
+async fn stage4_follow_is_offered_where_core_takes_it() {
+    let w = world().await;
+    let view = |c: &Client, id: &ChannelId| c.channels(w.sid.as_str()).categories.into_iter().flat_map(|c| c.channels).find(|c| c.id == id.0);
+    let crew = w.owner.create_role(&w.sid, "Crew", 0, Permissions::NONE, false).await.unwrap();
+    let chiefs = w.owner.create_role(&w.sid, "Chiefs", 0, Permissions::MANAGE_CHANNELS, false).await.unwrap();
+    let backstage = w.owner.create_channel_opt_in(&w.sid, "backstage", None, ChannelKind::Text, Visibility::Roles([crew.clone()].into()), true).await.unwrap();
+    let g = w.owner.manifest(&w.sid).unwrap().channel(&backstage).unwrap().group.id;
+    w.owner.set_role(&w.sid, &w.ada.me(), &crew, true).await.unwrap();
+    w.owner.set_role(&w.sid, &w.mobile.me(), &chiefs, true).await.unwrap();
+    until("ada sees it, role-gated, Follow offered", || view(&w.ada, &backstage).is_some_and(|c| c.locked && c.opt_in && !c.following && c.can_follow)).await;
+    until("mobile lists it, without Follow", || view(&w.mobile, &backstage).is_some_and(|c| c.locked && c.opt_in && !c.can_follow)).await;
+    // Core's words for each, both apps' tip (join_words).
+    let note = |c: &Client| view(c, &backstage).and_then(|c| c.join_note);
+    assert_eq!(note(&w.ada).as_deref(), Some("Opt-in channel: follow it to be added to its Signal group."));
+    assert_eq!(note(&w.mobile).as_deref(), Some("You're not in this channel's Signal group yet; an admin's device adds you."));
+    assert!(w.mobile.follow_channel(&w.sid, &backstage, true).await.is_err(), "core refuses what isn't offered");
+
+    w.ada.follow_channel(&w.sid, &backstage, true).await.unwrap();
+    until("ada added", || members_of(&w.net, &g).contains(&w.ada.me())).await;
+    until("followed: not offered again", || view(&w.ada, &backstage).is_some_and(|c| c.following && c.joined && !c.can_follow && c.join_note.is_none())).await;
+    // A channel everyone's in isn't followed at all.
+    let general_id = w.owner.manifest(&w.sid).unwrap().channels[0].id.clone();
+    assert!(view(&w.ada, &general_id).is_some_and(|c| !c.opt_in && !c.can_follow));
 }
 
 #[tokio::test]
@@ -671,7 +703,13 @@ async fn stage4_announcement_channels_only_admins_post() {
         w.mobile.channels(w.sid.as_str()).categories.iter().flat_map(|c| c.channels.iter()).any(|c| c.name == "news" && !c.can_send)
     })
     .await;
-    assert!(w.mobile.send_text(&g, "hi", None).await.is_err());
+    // The composer's place says why, in the words a send is refused with.
+    let news = w.mobile.channels(w.sid.as_str()).categories.into_iter().flat_map(|c| c.channels).find(|c| c.name == "news").unwrap();
+    let refused = w.mobile.send_text(&g, "hi", None).await.unwrap_err();
+    assert_eq!(news.send_refusal.as_deref(), Some("Only admins can post in this announcement channel."));
+    assert_eq!(news.send_refusal, Some(refused.user_text(0)));
+    let general = w.owner.channels(w.sid.as_str()).categories.into_iter().flat_map(|c| c.channels).find(|c| c.can_send).unwrap();
+    assert_eq!(general.send_refusal, None, "nothing to say where we may post");
     let mut notes = w.mobile.notifications();
     w.owner.send_text(&g, "news!", None).await.unwrap();
     until("mobile gets the news", || w.mobile.messages(&g, 10, None).iter().any(|m| m.body == "news!")).await;
@@ -722,6 +760,444 @@ async fn stage4_another_admin_reconciles_when_owner_is_offline() {
     // With the owner gone, Ada kicks Mo; Ada's client does the group work.
     w.ada.kick(&w.sid, &w.mobile.me()).await.unwrap();
     until("mobile removed by ada's client", || !members_of(&w.net, &gen).contains(&w.mobile.me())).await;
+}
+
+/// Notices a client has shown so far.
+fn notices(seen: &mut tokio::sync::broadcast::Receiver<guild_core::Change>) -> Vec<String> {
+    let mut out = vec![];
+    while let Ok(c) = seen.try_recv() {
+        if let guild_core::Change::Notice { text } = c {
+            out.push(text);
+        }
+    }
+    out
+}
+
+/// The owner on two devices (a Mac and a phone) reconcile the same
+/// manifest change at once: the owner's devices don't wait. Both fetch the
+/// control group at the same revision and build on it; Signal takes one
+/// device's change and refuses the other's (409: the group moved on). The
+/// refused one fetches again, finds its work done, and says nothing.
+#[tokio::test]
+async fn owner_devices_reconciling_at_once_agree_without_a_notice() {
+    let net = MockNetwork::new();
+    let mac_b = net.account("Owner");
+    let mac = client(&mac_b).await;
+    let sid = mac.create_server("Night Owls", Some("🦉")).await.unwrap();
+    let phone_b = net.link_device(&mac_b);
+    let phone = client(&phone_b).await;
+    let v = mac.manifest(&sid).unwrap().version;
+    until("the phone has the server", || phone.manifest(&sid).is_some_and(|m| m.version == v)).await;
+    let (mut mac_saw, mut phone_saw) = (mac.subscribe(), phone.subscribe());
+    let control = mac.manifest(&sid).unwrap().control_group.id;
+    let before = net.group_change_log().len();
+
+    // The next two group writes, one per device, are held after their
+    // fetch until both have fetched.
+    net.race_group_changes(2);
+    let zed = net.account("Zed");
+    mac.invite(&sid, &zed.me(), true).await.unwrap();
+    let m = mac.manifest(&sid).unwrap();
+    let groups: Vec<GroupId> = std::iter::once(control).chain(m.channels.iter().map(|c| c.group.id)).collect();
+    until("Zed is in every group", || groups.iter().all(|g| members_of(&net, g).contains(&zed.me()))).await;
+    // Each device's change to the control group, as it ended.
+    let ended = || -> Vec<(usize, Result<(), String>)> {
+        net.group_change_log()[before..].iter().filter(|(_, _, g, _)| *g == control).map(|(_, d, _, r)| (*d, r.clone())).collect()
+    };
+    until("both devices' changes ended", || {
+        let e = ended();
+        e.iter().any(|(d, _)| *d == 0) && e.iter().any(|(d, _)| *d == 1)
+    })
+    .await;
+    assert!(net.group_conflicts() >= 1, "the devices collided, as on Signal");
+    assert!(ended().iter().all(|(_, r)| r.is_ok()), "{:?}", ended());
+    assert!(net.group_change_log()[before..].iter().all(|(_, _, _, r)| r.is_ok()), "{:?}", net.group_change_log());
+    until("both devices find nothing left to do", || {
+        [&mac, &phone].iter().all(|c| c.pending_plan(&sid).is_some_and(|p| p.ops.is_empty()))
+    })
+    .await;
+    assert_eq!(notices(&mut mac_saw), Vec::<String>::new());
+    assert_eq!(notices(&mut phone_saw), Vec::<String>::new());
+}
+
+/// A change someone else makes between our fetch of a group and our write
+/// (the owner's other device adding the same person, say) isn't an error:
+/// Signal refuses our write, we fetch again and send only what's left.
+#[tokio::test]
+async fn a_change_landing_between_fetch_and_write_is_tried_again() {
+    let net = MockNetwork::new();
+    let mac = net.account("Owner");
+    let (zed, kim) = (net.account("Zed"), net.account("Kim"));
+    let g = mac.create_group("Night Owls · #general", "", &[]).await.unwrap().id;
+    let rev = net.group_revision(&g);
+
+    // The phone adds Zed first; the Mac's add of Zed and Kim meets it.
+    net.interpose(&g, &mac.me(), GroupChange { add_members: vec![zed.me()], ..Default::default() });
+    let change = GroupChange { add_members: vec![zed.me(), kim.me()], make_admin: vec![kim.me()], ..Default::default() };
+    mac.update_group(&g, change.clone()).await.unwrap();
+    assert_eq!(net.group_conflicts(), 1);
+    let info = net.group(&g).unwrap();
+    assert!(info.members.contains(&zed.me()) && info.members.contains(&kim.me()) && info.admins.contains(&kim.me()), "{info:?}");
+    assert_eq!(net.group_revision(&g), rev + 2, "the phone's change, then what was left of ours");
+
+    // All of it there already: nothing to write, which is success.
+    net.interpose(&g, &mac.me(), GroupChange { title: Some("renamed".into()), ..Default::default() });
+    mac.update_group(&g, change).await.unwrap();
+    assert_eq!((net.group_revision(&g), net.group_conflicts()), (rev + 2, 1), "no fetch-and-write, so the queued change waits");
+
+    // Leaving meets a change too, and still leaves.
+    zed.leave_group(&g).await.unwrap();
+    assert_eq!(net.group_conflicts(), 2);
+    let info = net.group(&g).unwrap();
+    assert!(!info.members.contains(&zed.me()) && info.title == "renamed", "{info:?}");
+}
+
+// ------------------------------------------------- plain Signal groups
+
+/// A plain group (outside any server) with You as its admin, Ada and Bo in
+/// it on sigcord, and Cy on Signal's own app: the raw events Cy gets.
+struct Plain {
+    net: MockNetwork,
+    you: Client,
+    ada: Client,
+    ada_b: MockBackend,
+    bo: Client,
+    cy: MockBackend,
+    g: GroupId,
+}
+
+async fn plain_group() -> Plain {
+    let net = MockNetwork::new();
+    let (you_b, ada_b, bo_b, cy) = (net.account("You"), net.account("Ada"), net.account("Bo"), net.account("Cy"));
+    let (you, ada, bo) = (client(&you_b).await, client(&ada_b).await, client(&bo_b).await);
+    let g = you_b.create_group("Family", "", &[ada.me(), bo.me()]).await.unwrap().id;
+    until("everyone has the group", || [&you, &ada, &bo].iter().all(|c| c.is_plain_group(&g))).await;
+    Plain { net, you, ada, ada_b, bo, cy, g }
+}
+
+/// Signal's own apps' group settings, on a plain group: add people, the
+/// link with approval, a request approved, the link reset, someone
+/// removed, admins, details, photo and permissions.
+#[tokio::test]
+async fn a_plain_groups_admin_manages_it_as_signal_does() {
+    let p = plain_group().await;
+    let (net, you, g) = (&p.net, &p.you, &p.g);
+    let v = you.plain_group(g).unwrap();
+    assert!(v.powers.admin && v.members[0].me && v.members[0].admin, "{v:?}");
+    assert_eq!((v.member_line.as_str(), v.link.on), ("3 members", false));
+    // 1:1 chats and server channels have no group settings.
+    assert!(you.plain_group(&dm_group(&p.ada.me()).unwrap()).is_err());
+
+    // Add someone, picked from contacts.
+    let found = you.plain_group_candidates(g, "c").await.unwrap();
+    assert_eq!(found.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["Cy"], "contacts not in it, matching");
+    assert_eq!(you.add_to_group(g, &[p.cy.me()]).await.unwrap(), "Added Cy to Family.");
+    assert!(members_of(net, g).contains(&p.cy.me()));
+    assert!(you.add_to_group(g, &[p.cy.me()]).await.unwrap_err().to_string().contains("already"));
+
+    // The link: on (anyone joins, Signal's default), then with approval.
+    you.set_group_link(g, true).await.unwrap();
+    let link = net.group(g).unwrap().invite_link.unwrap();
+    assert!(!link.approval);
+    you.set_group_link_approval(g, true).await.unwrap();
+    assert!(net.group(g).unwrap().invite_link.unwrap().approval);
+    until("the view says so", || you.plain_group(g).is_ok_and(|v| v.link.approval && v.link.url == link.url)).await;
+    assert_eq!(you.group_link(g).unwrap(), link.url);
+
+    // Someone asks through it; the admin lets them in.
+    let dee = net.account("Dee");
+    let asked = dee.join_by_link(&link.url).await.unwrap();
+    assert!(asked.requested && !asked.joined);
+    until("the request shows", || you.plain_group(g).is_ok_and(|v| v.requesting.iter().any(|r| r.aci == dee.me().0))).await;
+    you.answer_group_request(g, &dee.me(), true).await.unwrap();
+    assert!(members_of(net, g).contains(&dee.me()));
+    // Another asks and is turned down.
+    let eve = net.account("Eve");
+    eve.join_by_link(&link.url).await.unwrap();
+    until("Eve's request shows", || you.plain_group(g).is_ok_and(|v| v.requesting.len() == 1)).await;
+    you.answer_group_request(g, &eve.me(), false).await.unwrap();
+    let info = net.group(g).unwrap();
+    assert!(!info.members.contains(&eve.me()) && info.requesting.is_empty());
+
+    // Reset: the old link stops working.
+    you.reset_group_link(g).await.unwrap();
+    let new = net.group(g).unwrap().invite_link.unwrap();
+    assert_ne!(new.url, link.url);
+    assert!(net.account("Fay").join_by_link(&link.url).await.is_err(), "the old link is dead");
+
+    // Remove someone; make and unmake an admin.
+    you.remove_from_group(g, &p.bo.me()).await.unwrap();
+    assert!(!members_of(net, g).contains(&p.bo.me()));
+    you.set_group_admin(g, &p.ada.me(), true).await.unwrap();
+    assert!(net.group(g).unwrap().admins.contains(&p.ada.me()));
+    you.set_group_admin(g, &p.ada.me(), false).await.unwrap();
+    assert!(!net.group(g).unwrap().admins.contains(&p.ada.me()));
+
+    // Name, description and photo.
+    you.edit_group_details(g, Some("Family 🏡"), Some("Sunday dinners")).await.unwrap();
+    let info = net.group(g).unwrap();
+    assert_eq!((info.title.as_str(), info.description.as_str()), ("Family 🏡", "Sunday dinners"));
+    assert!(you.edit_group_details(g, Some("  "), None).await.unwrap_err().to_string().contains("needs a name"));
+    let pic = std::env::temp_dir().join(format!("sg-group-photo-{}.png", uuid::Uuid::new_v4()));
+    std::fs::write(&pic, draw_emoji(96, 0x44AA88, Face::Smile)).unwrap();
+    you.set_group_photo(g, Some(&pic.to_string_lossy())).await.unwrap();
+    let _ = std::fs::remove_file(&pic);
+    assert!(!net.group(g).unwrap().avatar.is_empty());
+    until_async("the photo comes, as a JPEG", || async { you.group_photo(g).await.is_some_and(|b| b.starts_with(&[0xFF, 0xD8])) }).await;
+    you.set_group_photo(g, None).await.unwrap();
+    assert!(net.group(g).unwrap().avatar.is_empty());
+
+    // Who may do what.
+    use guild_core::plain_group::Permission;
+    you.set_group_permission(g, Permission::AddMembers, WhoMay::Members).await.unwrap();
+    you.set_group_permission(g, Permission::SendMessages, WhoMay::Admins).await.unwrap();
+    let info = net.group(g).unwrap();
+    assert_eq!((info.access.members, info.access.details, info.announcement_only), (WhoMay::Members, WhoMay::Admins, true));
+    until("the view follows", || you.plain_group(g).is_ok_and(|v| v.permissions.iter().map(|p| p.label.as_str()).collect::<Vec<_>>() == ["All members", "Only admins", "Only admins"])).await;
+}
+
+/// A member who isn't an admin is refused what only admins may do, in
+/// plain words, before anything is sent; Signal's server (the mock) would
+/// refuse it too. What the admins open to everyone, they may do.
+#[tokio::test]
+async fn a_plain_groups_member_is_refused_admin_things() {
+    let p = plain_group().await;
+    let (net, ada, g) = (&p.net, &p.ada, &p.g);
+    let err = |r: Result<(), guild_core::ClientError>| r.unwrap_err().to_string();
+    assert_eq!(ada.add_to_group(g, &[p.cy.me()]).await.unwrap_err().to_string(), "Only admins can add people to this group.");
+    assert_eq!(err(ada.remove_from_group(g, &p.bo.me()).await), "Only admins can remove people from this group.");
+    assert_eq!(err(ada.set_group_admin(g, &p.bo.me(), true).await), "Only admins can make or remove admins.");
+    assert_eq!(err(ada.set_group_link(g, true).await), "Only admins can change the group link.");
+    assert_eq!(err(ada.edit_group_details(g, Some("Fam"), None).await), "Only admins can change this group's name, description or photo.");
+    let v = ada.plain_group(g).unwrap();
+    assert!(!v.powers.admin && !v.powers.add && v.members.iter().all(|m| !m.can_remove && m.remove.is_none()));
+    // Signal's server refuses it too, if an app asked anyway.
+    let r = p.ada_b.update_group(g, GroupChange { remove_members: vec![p.bo.me()], ..Default::default() }).await;
+    assert!(matches!(r, Err(BackendError::Forbidden(_))), "{r:?}");
+    assert!(members_of(net, g).contains(&p.bo.me()));
+
+    // All members may add people and edit details once the admin says so.
+    use guild_core::plain_group::Permission;
+    p.you.set_group_permission(g, Permission::AddMembers, WhoMay::Members).await.unwrap();
+    p.you.set_group_permission(g, Permission::EditDetails, WhoMay::Members).await.unwrap();
+    until("Ada may add people", || ada.plain_group(g).is_ok_and(|v| v.powers.add && v.powers.edit_details)).await;
+    ada.add_to_group(g, &[p.cy.me()]).await.unwrap();
+    ada.edit_group_details(g, Some("Fam"), None).await.unwrap();
+    assert_eq!(net.group(g).unwrap().title, "Fam");
+    // Approving a request is still an admin's.
+    p.you.set_group_link(g, true).await.unwrap();
+    p.you.set_group_link_approval(g, true).await.unwrap();
+    let dee = net.account("Dee");
+    dee.join_by_link(&net.group(g).unwrap().invite_link.unwrap().url).await.unwrap();
+    until("Ada knows of Dee's request", || ada.group_info(g).is_some_and(|i| i.requesting.contains(&dee.me()))).await;
+    assert_eq!(err(ada.answer_group_request(g, &dee.me(), true).await), "Only admins can approve or deny requests to join.");
+
+    // The only admin makes someone else one before leaving, as in Signal.
+    assert!(err(p.you.leave_plain_group(g).await).contains("only admin"));
+    p.you.set_group_admin(g, &ada.me(), true).await.unwrap();
+    until("You know Ada is an admin", || p.you.plain_group(g).is_ok_and(|v| v.leave_first.is_empty())).await;
+    p.you.leave_plain_group(g).await.unwrap();
+    assert!(!members_of(net, g).contains(&p.you.me()));
+}
+
+/// Two admins changing a plain group at once: Signal refuses one (409),
+/// which fetches the group again and sends what's left.
+#[tokio::test]
+async fn plain_group_changes_meeting_others_are_tried_again() {
+    let p = plain_group().await;
+    let (net, g) = (&p.net, &p.g);
+    p.you.set_group_admin(g, &p.ada.me(), true).await.unwrap();
+    until("Ada knows she's an admin", || p.ada.plain_group(g).is_ok_and(|v| v.powers.admin)).await;
+    // Ada's change lands between our fetch and our write.
+    let dee = net.account("Dee");
+    net.interpose(g, &p.ada.me(), GroupChange { add_members: vec![dee.me()], ..Default::default() });
+    let before = net.group_conflicts();
+    p.you.add_to_group(g, &[p.cy.me()]).await.unwrap();
+    assert_eq!(net.group_conflicts(), before + 1);
+    let info = net.group(g).unwrap();
+    assert!(info.members.contains(&dee.me()) && info.members.contains(&p.cy.me()));
+    // Both at the same moment, each on the same revision.
+    net.race_group_changes(2);
+    let (a, b) = tokio::join!(p.you.set_group_link(g, true), p.ada.edit_group_details(g, None, Some("Sundays at 6")));
+    a.unwrap();
+    b.unwrap();
+    assert!(net.group_conflicts() >= before + 2, "they collided, as on Signal");
+    let info = net.group(g).unwrap();
+    assert!(info.invite_link.is_some() && info.description == "Sundays at 6", "{info:?}");
+}
+
+/// Discord's built-in slash commands, where sigcord can do them: offered
+/// in the popup beside bots' (labelled built-in, with their options), run
+/// by core with the menus' checks and questions, and anything else sent
+/// as typed.
+#[tokio::test]
+async fn built_in_slash_commands_in_a_plain_group() {
+    let p = plain_group().await;
+    let (net, you, ada, g) = (&p.net, &p.you, &p.ada, &p.g);
+    let grace = net.account("Grace Hopper");
+    let names = |c: &Client, g: &GroupId| c.commands_in(g, "").into_iter().filter(|c| c.builtin).map(|c| c.name).collect::<Vec<_>>();
+    assert_eq!(names(you, g), ["giphy", "invite", "kick", "leave", "me", "msg", "shrug", "spoiler", "tableflip", "topic", "unflip"]);
+    assert_eq!(names(ada, g), ["giphy", "leave", "me", "msg", "shrug", "spoiler", "tableflip", "unflip"], "not an admin: no invite, kick or topic");
+    let dm = dm_group(&ada.me()).unwrap();
+    you.open_dm(&ada.me()).unwrap();
+    assert!(!names(you, &dm).iter().any(|n| ["invite", "kick", "leave", "topic", "nick"].contains(&n.as_str())), "a 1:1 chat has none of a group's");
+    let shrug = you.commands_in(g, "shr").remove(0);
+    assert_eq!((shrug.builtin, shrug.bot_name.as_str(), shrug.usage.as_str()), (true, "Built-in", "[message]"));
+
+    // What a message command sends, as Cy's Signal app gets it.
+    you.add_to_group(g, &[p.cy.me()]).await.unwrap();
+    p.cy.drain();
+    let sent = |out| matches!(out, guild_core::client::SlashOutcome::Sent { .. });
+    assert!(sent(you.run_command(g, "/shrug so it goes", None, false).await.unwrap()));
+    assert!(sent(you.run_command(g, "/me waves", None, false).await.unwrap()));
+    assert!(sent(you.run_command(g, "/spoiler the ending", None, false).await.unwrap()));
+    assert!(sent(you.run_command(g, "/tableflip", None, false).await.unwrap()));
+    assert!(sent(you.run_command(g, "/weather tonight", None, false).await.unwrap()), "not a command here: sent as typed");
+    let mut got = vec![];
+    until_blocking_events(&p.cy, &mut got, 5).await;
+    let bodies: Vec<(String, Vec<String>)> = got
+        .iter()
+        .filter_map(|e| match e {
+            BackendEvent::Message { body, meta, .. } => Some((body.clone(), meta.ranges.iter().map(|r| format!("{:?}@{}+{}", r.kind, r.start, r.length)).collect())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        bodies,
+        [
+            ("so it goes ¯\\_(ツ)_/¯".to_string(), vec![]),
+            ("waves".to_string(), vec!["Italic@0+5".to_string()]),
+            ("the ending".to_string(), vec!["Spoiler@0+10".to_string()]),
+            ("(╯°□°)╯︵ ┻━┻".to_string(), vec![]),
+            ("/weather tonight".to_string(), vec![]),
+        ]
+    );
+    assert!(you.run_command(g, "/me", None, false).await.unwrap_err().to_string().contains("message is needed"));
+
+    // /invite: a name with a space; /topic; /kick asks first.
+    use guild_core::client::{SlashOpen, SlashOutcome};
+    let hint = you.command_hint(g, "/invite Gr").unwrap();
+    assert!(hint.builtin && hint.hint.choices.contains(&"Grace Hopper".to_string()), "{hint:?}");
+    assert_eq!(you.run_command(g, "/invite Grace Hopper", None, false).await.unwrap(), SlashOutcome::Done { notice: "Added Grace Hopper to Family.".into() });
+    assert!(members_of(net, g).contains(&grace.me()));
+    assert_eq!(you.run_command(g, "/invite", None, false).await.unwrap(), SlashOutcome::Open { open: SlashOpen::Invite });
+    you.run_command(g, "/topic Sunday dinners", None, false).await.unwrap();
+    assert_eq!(net.group(g).unwrap().description, "Sunday dinners");
+    let SlashOutcome::Confirm { confirm } = you.run_command(g, "/kick Bo", None, false).await.unwrap() else { panic!("asks first") };
+    assert_eq!((confirm.title.as_str(), confirm.danger), ("Remove Bo?", true));
+    assert!(members_of(net, g).contains(&p.bo.me()), "not until it's answered");
+    you.run_command(g, "/kick Bo", None, true).await.unwrap();
+    assert!(!members_of(net, g).contains(&p.bo.me()));
+    assert!(you.run_command(g, "/kick Nobody", None, false).await.unwrap_err().to_string().contains("who:"));
+
+    // /msg opens the 1:1 chat and sends there.
+    let SlashOutcome::Open { open: SlashOpen::Chat { group } } = you.run_command(g, "/msg Ada see you sunday", None, false).await.unwrap() else { panic!() };
+    assert_eq!(group, dm.to_base64());
+    until("Ada gets it", || ada.messages(&dm_group(&you.me()).unwrap(), 5, None).iter().any(|m| m.body == "see you sunday")).await;
+    // /giphy needs GIF search on.
+    assert!(you.run_command(g, "/giphy owls", None, false).await.unwrap_err().to_string().contains("GIF search is off"));
+
+    // /leave asks, then leaves.
+    let SlashOutcome::Confirm { confirm } = ada.run_command(g, "/leave", None, false).await.unwrap() else { panic!("asks first") };
+    assert_eq!(confirm.title, "Leave group?");
+    ada.run_command(g, "/leave", None, true).await.unwrap();
+    assert!(!members_of(net, g).contains(&ada.me()));
+}
+
+/// Bots' and apps' commands offered here, without the built-in ones.
+fn bots_in(c: &Client, g: &GroupId, prefix: &str) -> Vec<guild_core::views::CommandView> {
+    c.commands_in(g, prefix).into_iter().filter(|c| !c.builtin).collect()
+}
+
+/// Drain an official-app account's events until `n` messages came.
+async fn until_blocking_events(who: &MockBackend, got: &mut Vec<BackendEvent>, n: usize) {
+    let start = std::time::Instant::now();
+    loop {
+        got.extend(who.drain());
+        if got.iter().filter(|e| matches!(e, BackendEvent::Message { .. })).count() >= n {
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "timed out waiting for {n} messages: {got:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// In a server: /nick, /topic, /thread, and the moderators' /kick, /ban
+/// and /timeout with the member menu's checks and questions; a bot's
+/// command of the same name wins over a built-in one.
+#[tokio::test]
+async fn built_in_slash_commands_in_a_server() {
+    use guild_core::client::{SlashOpen, SlashOutcome};
+    let w = world().await;
+    let gen = general(&w);
+    let names = |c: &Client| c.commands_in(&gen, "").into_iter().filter(|c| c.builtin).map(|c| c.name).collect::<Vec<_>>();
+    assert_eq!(names(&w.owner).len(), 14, "all but /leave, which the owner can't: {:?}", names(&w.owner));
+    assert!(!names(&w.owner).contains(&"leave".to_string()));
+    let ada = names(&w.ada);
+    assert!(ada.contains(&"nick".to_string()) && ada.contains(&"leave".to_string()) && !ada.contains(&"kick".to_string()) && !ada.contains(&"ban".to_string()), "{ada:?}");
+
+    assert_eq!(w.ada.run_command(&gen, "/nick Night Ada", None, false).await.unwrap(), SlashOutcome::Done { notice: "Your nickname here is now Night Ada.".into() });
+    until("the nickname lands", || w.owner.manifest(&w.sid).is_some_and(|m| m.members[&w.ada.me()].nickname.as_deref() == Some("Night Ada"))).await;
+    w.owner.run_command(&gen, "/topic owls only", None, false).await.unwrap();
+    assert_eq!(w.owner.manifest(&w.sid).unwrap().channels[0].topic, "owls only");
+    let SlashOutcome::Open { open: SlashOpen::Thread { server, id } } = w.owner.run_command(&gen, "/thread snack logistics", None, false).await.unwrap() else { panic!() };
+    assert_eq!(server, w.sid.0);
+    assert_eq!(w.owner.manifest(&w.sid).unwrap().threads[&id].name, "snack logistics");
+
+    // Kick: the member menu's question, without its reason field (the
+    // reason came with the command).
+    let SlashOutcome::Confirm { confirm } = w.owner.run_command(&gen, "/kick Mo too loud", None, false).await.unwrap() else { panic!("asks first") };
+    assert_eq!((confirm.title.as_str(), confirm.reason.is_none()), ("Kick Mo from Night Owls?", true));
+    w.owner.run_command(&gen, "/kick Mo too loud", None, true).await.unwrap();
+    assert!(!w.owner.manifest(&w.sid).unwrap().members.contains_key(&w.mobile.me()));
+    let SlashOutcome::Done { notice } = w.owner.run_command(&gen, "/timeout Night Ada 10m", None, false).await.unwrap() else { panic!() };
+    assert_eq!(notice, "Timed out Night Ada for 10 minutes.", "her nickname, with a space");
+    assert!(w.owner.manifest(&w.sid).unwrap().members[&w.ada.me()].timeout_until.is_some());
+    assert!(w.owner.run_command(&gen, "/timeout Night Ada forever", None, false).await.unwrap_err().to_string().contains("duration is one of"));
+    // Not a moderator: not offered, and sent as typed if typed anyway.
+    assert!(matches!(w.ada.run_command(&gen, "/ban Linus", None, false).await, Err(_) | Ok(SlashOutcome::Sent { .. })));
+
+    // A bot's /shrug wins: no built-in one, and the use goes as typed.
+    w.owner.register_commands(&w.sid, &w.ada.me(), vec![("shrug".into(), "Ada's shrug".into(), String::new())]).await.unwrap();
+    until("the bot's /shrug", || w.owner.commands_in(&gen, "shrug").iter().any(|c| !c.builtin)).await;
+    let shrugs = w.owner.commands_in(&gen, "shrug");
+    assert_eq!((shrugs.len(), shrugs[0].builtin), (1, false));
+    assert!(matches!(w.owner.run_command(&gen, "/shrug", None, false).await.unwrap(), SlashOutcome::Sent { .. }));
+    until("sent as typed", || w.owner.messages(&gen, 5, None).iter().any(|m| m.body == "/shrug")).await;
+}
+
+/// A change that keeps meeting others' gives up after a few tries and
+/// says so once, in core's plain words; the reconcile those others'
+/// changes set off still gets there.
+#[tokio::test]
+async fn a_group_change_that_keeps_meeting_others_says_so_plainly() {
+    let w = world().await;
+    let gen = general(&w);
+    let mut seen = w.owner.subscribe();
+    let topic = w.net.group(&gen).unwrap().description;
+    for i in 0..guild_core::group_retry::ATTEMPTS {
+        w.net.interpose(&gen, &w.ada.me(), GroupChange { description: Some(format!("busy {i}")), ..Default::default() });
+    }
+    let zed = w.net.account("Zed");
+    w.owner.invite(&w.sid, &zed.me(), false).await.unwrap();
+    let said = within("a notice", async {
+        loop {
+            match seen.recv().await {
+                Ok(guild_core::Change::Notice { text }) => break text,
+                Ok(_) => {}
+                Err(e) => panic!("{e}"),
+            }
+        }
+    })
+    .await;
+    assert_eq!(
+        said,
+        "Couldn't update the Signal group for #general: it was being changed from somewhere else at the same moment. sigcord will try again."
+    );
+    assert_eq!(w.net.group_conflicts(), guild_core::group_retry::ATTEMPTS);
+    until("Zed added, the topic put back", || w.net.group(&gen).is_some_and(|i| i.members.contains(&zed.me()) && i.description == topic)).await;
+    until("nothing left to do", || w.owner.pending_plan(&w.sid).is_some_and(|p| p.ops.is_empty())).await;
+    assert_eq!(notices(&mut seen), Vec::<String>::new(), "said once");
 }
 
 #[tokio::test]
@@ -1053,6 +1529,185 @@ async fn our_message_from_another_device_reads_the_chat_here() {
     assert!(!marked(), "acting here hides it, as opening does");
 }
 
+/// A notification's Mark As Read on a phone started for the press, which
+/// iOS suspends once the press is done and may end there without a word:
+/// when `mark_read_reported` returns, our other devices and the sender have
+/// been told and the read is on disk, with no save tick in between.
+#[test]
+fn a_notifications_read_is_told_and_saved_before_the_press_is_done() {
+    let dir = std::env::temp_dir().join(format!("sg-press-read-{}", uuid_like()));
+    let net = MockNetwork::new();
+    let (you_b, ada_b) = (net.account("You"), net.account("Ada"));
+    // No save tick within the test: only what the press saved is left.
+    let opts = || ClientOptions { data_dir: Some(dir.clone()), save_interval: Duration::from_secs(3600), ..opts() };
+    let rt = || tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+    let first = rt();
+    let g = first.block_on(you_b.create_group("Friends", "", &[ada_b.me()])).unwrap().id;
+    let t = first.block_on(async {
+        let you = Client::start(Arc::new(you_b.clone()), opts()).await;
+        let t = ada_b.send(&g, OutgoingMessage { body: "still up?".into(), ..Default::default() }).await.unwrap();
+        until("it's unread", || you.unread_marker(&g).is_some()).await;
+        you.mark_read_reported(&g).await;
+        let log = net.read_log();
+        assert!(log.iter().any(|(who, at, times, receipts)| *who == you.me() && *at == g && times == &[t] && *receipts), "told before it returned: {log:?}");
+        // Suspended, then ended: no shutdown, no last save.
+        drop(you);
+        t
+    });
+    first.shutdown_timeout(Duration::from_secs(5));
+
+    let second = rt();
+    second.block_on(async {
+        let you = Client::start(Arc::new(you_b.clone()), opts()).await;
+        assert!(you.messages(&g, 10, None).iter().any(|m| m.sent_at == t), "the message was saved with it");
+        assert!(you.unread_marker(&g).is_none(), "still read at the next start");
+        you.shutdown();
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Mark Unread (DESIGN.md, Navigation: Mark Unread): from a message, it
+/// and what follows are unread again, mentions too, with the NEW line
+/// there; the open chat's reading leaves it until the chat is opened
+/// again; and nothing goes to Signal for it. Opened again, only what
+/// Signal hadn't heard read is reported. A chat's menu marks it Signal's
+/// way. A read on another device after the mark wins.
+#[tokio::test]
+async fn mark_unread_holds_while_open_and_tells_signal_nothing() {
+    let w = world().await;
+    let g = general(&w);
+    let phone = w.net.link_device(&w.ada_b);
+    let heard = std::sync::Mutex::new(vec![]);
+    let ada_reads = || w.net.read_log().into_iter().filter(|(who, at, _, _)| *who == w.ada.me() && *at == g).map(|(_, _, t, _)| t).collect::<Vec<_>>();
+
+    let t1 = w.owner.send_text(&g, &format!("<@{}> have a look", w.ada.me().0), None).await.unwrap();
+    let t2 = w.owner.send_text(&g, "two", None).await.unwrap();
+    let t3 = w.owner.send_text(&g, "three", None).await.unwrap();
+    until("ada has 3 unread, a mention", || general_unread(&w, &w.ada) == (3, 1)).await;
+    // Opened and read, as the apps do.
+    assert_eq!(w.ada.open_chat(&g).map(|m| m.sent_at), Some(t1));
+    w.ada.read_open(&g);
+    assert_eq!(general_unread(&w, &w.ada), (0, 0));
+    until("ada's phone hears it read", || read_syncs(&phone, &heard) == [t1, t2, t3]).await;
+    let reads = ada_reads();
+
+    // Mark Unread on the mention: everything from it counts again.
+    let first = MessageRef { group: g, author: w.owner.me(), sent_at: t1 };
+    w.ada.mark_unread(&first).unwrap();
+    assert_eq!(general_unread(&w, &w.ada), (3, 1));
+    let chan = |c: &Client| c.channels(w.sid.as_str()).categories[0].channels.iter().find(|c| c.name == "general").cloned().unwrap();
+    assert_eq!(chan(&w.ada).badge.map(|b| (b.kind, b.text)), Some(("mention".into(), "1".into())));
+    let night_owls = w.ada.servers().into_iter().find(|s| s.name == "Night Owls").unwrap();
+    assert!(night_owls.unread >= 3 && night_owls.mentions == 1, "{night_owls:?}");
+    let m = w.ada.unread_marker(&g).expect("the NEW line");
+    assert_eq!((m.sent_at, m.count, m.more), (t1, 3, false), "\"3 new messages since …\" from the one marked");
+    assert!(w.ada.inbox(10).await.iter().any(|i| i.message.sent_at == t1 && i.unread), "the inbox's mention is unread again");
+    // Ours can't be marked: they never count as unread.
+    let mine = w.ada.send_text(&g, "looking", None).await.unwrap();
+    assert!(w.ada.mark_unread(&MessageRef { group: g, author: w.ada.me(), sent_at: mine }).is_err());
+    // Sending read it, as acting does; mark it again.
+    assert_eq!(general_unread(&w, &w.ada), (0, 0));
+    w.ada.mark_unread(&first).unwrap();
+    assert_eq!(general_unread(&w, &w.ada), (3, 1));
+    let reads = { let now = ada_reads(); assert_eq!(now.len(), reads.len(), "sending reported nothing new: {now:?}"); now };
+
+    // It stays unread while it's open, whatever comes in.
+    for _ in 0..3 {
+        w.ada.read_open(&g);
+    }
+    let t4 = w.owner.send_text(&g, "four", None).await.unwrap();
+    until("the new one is unread too", || general_unread(&w, &w.ada) == (4, 1)).await;
+    w.ada.read_open(&g);
+    assert_eq!(general_unread(&w, &w.ada), (4, 1));
+    assert!(w.ada.holds_unread(&g));
+
+    // Nothing went to Signal for it: no read sync, no receipt.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(ada_reads(), reads);
+    assert_eq!(read_syncs(&phone, &heard), [t1, t2, t3]);
+
+    // Left and come back: the NEW line where it was marked, then read,
+    // telling Signal only of what it hadn't heard read.
+    assert_eq!(w.ada.open_chat(&g).map(|m| m.sent_at), Some(t1));
+    w.ada.read_open(&g);
+    assert_eq!(general_unread(&w, &w.ada), (0, 0));
+    until("ada's phone hears the new one", || read_syncs(&phone, &heard) == [t1, t2, t3, t4]).await;
+    assert_eq!(ada_reads().last().cloned(), Some(vec![t4]));
+
+    // The chat's menu: Signal's mark, no read position moved.
+    assert!(chan(&w.ada).can_mark_unread && !chan(&w.ada).can_mark_read);
+    w.ada.mark_chat_unread(&g).unwrap();
+    let c = chan(&w.ada);
+    assert!(c.marked_unread && c.can_mark_read && !c.can_mark_unread && c.unread == 0);
+    assert!(w.ada.unread_marker(&g).is_none(), "nothing new, no NEW line");
+    w.ada.read_open(&g);
+    assert!(chan(&w.ada).marked_unread, "held while it's open");
+    w.ada.open_chat(&g);
+    w.ada.read_open(&g);
+    assert!(!chan(&w.ada).marked_unread, "opened again: read");
+
+    // A read on another device after the mark wins.
+    w.ada.mark_unread(&first).unwrap();
+    let t5 = w.owner.send_text(&g, "five", None).await.unwrap();
+    until("five is here", || general_unread(&w, &w.ada) == (5, 1)).await;
+    let before = ada_reads();
+    phone.mark_read(&g, &[MessageRef { group: g, author: w.owner.me(), sent_at: t5 }], true).await.unwrap();
+    until("read here too", || general_unread(&w, &w.ada) == (0, 0)).await;
+    assert!(!w.ada.holds_unread(&g));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(ada_reads(), [before, vec![vec![t5]]].concat(), "only the phone's own read: nothing from here");
+}
+
+/// Mark Unread lasts across a restart, as the read position does; and a
+/// chat Signal marked unread that we read here stays read here (we never
+/// clear Signal's mark) until Signal drops it.
+#[tokio::test]
+async fn mark_unread_lasts_across_a_restart() {
+    use guild_core::chats::*;
+    let dir = std::env::temp_dir().join(format!("sg-test-{}", uuid_like()));
+    let net = MockNetwork::new();
+    let a_b = net.account("A");
+    let b_b = net.account("B");
+    let b = client(&b_b).await;
+    let talk = a_b.create_group("Talk", "", &[b.me()]).await.unwrap();
+    let quiet = a_b.create_group("Quiet", "", &[b.me()]).await.unwrap();
+    let flagged = a_b.create_group("Flagged", "", &[b.me()]).await.unwrap();
+    let start = |be: MockBackend| Client::start(Arc::new(be), ClientOptions { data_dir: Some(dir.clone()), ..opts() });
+    let home = |a: &Client, name: &str| a.channels(guild_core::HOME).categories[0].channels.iter().find(|c| c.name == name).cloned().unwrap();
+    let t1;
+    {
+        let a = start(a_b.clone()).await;
+        until("A has the groups", || a.channels(guild_core::HOME).categories[0].channels.len() == 3).await;
+        t1 = b.send_text(&talk.id, "one", None).await.unwrap();
+        b.send_text(&talk.id, "two", None).await.unwrap();
+        until("A has both", || home(&a, "Talk").unread == 2).await;
+        a.open_chat(&talk.id);
+        a.read_open(&talk.id);
+        a.mark_unread(&MessageRef { group: talk.id, author: b.me(), sent_at: t1 }).unwrap();
+        a.mark_chat_unread(&quiet.id).unwrap();
+        // Signal's own mark, read here.
+        net.set_chat_organisation(&a_b, ChatOrganisation { chats: [(flagged.id, ChatMarks { marked_unread: true, ..Default::default() })].into(), ..Default::default() });
+        a.refresh_chat_organisation().await.unwrap();
+        assert!(home(&a, "Flagged").marked_unread);
+        a.open_chat(&flagged.id);
+        a.read_open(&flagged.id);
+        assert!(!home(&a, "Flagged").marked_unread);
+        assert_eq!((home(&a, "Talk").unread, home(&a, "Quiet").marked_unread), (2, true));
+        a.save_now();
+        a.shutdown();
+    }
+    let a = start(net.link_device(&a_b)).await;
+    assert_eq!(home(&a, "Talk").unread, 2, "the read position lasts");
+    assert_eq!(a.unread_marker(&talk.id).map(|m| m.sent_at), Some(t1));
+    assert!(home(&a, "Quiet").marked_unread, "the chat's mark lasts");
+    assert!(!a.holds_unread(&talk.id), "a restart is a new visit");
+    a.read_open(&quiet.id);
+    assert!(!home(&a, "Quiet").marked_unread);
+    a.refresh_chat_organisation().await.unwrap();
+    assert!(!home(&a, "Flagged").marked_unread, "read here, while Signal still marks it");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A device with no network: every call to Signal fails.
 struct Offline(Aci);
 
@@ -1236,6 +1891,97 @@ async fn disappearing_messages_and_read_sync_across_devices() {
     let _ = t;
 }
 
+/// A disappearing message that ran out here stays gone whatever brings a
+/// copy back, before a restart and after: Ada's Retry under the same
+/// timestamp (as the outbox retries, so whoever got it the first time drops
+/// it), and a member's shared history (engine/erased.rs).
+#[tokio::test]
+async fn an_expired_message_stays_gone_when_it_comes_again() {
+    use guild_core::history::{ChannelHistory, HistoryItem};
+    let dir = std::env::temp_dir().join(format!("sg-erased-{}", uuid_like()));
+    let w = world().await;
+    let ch = w.owner.create_channel(&w.sid, "fleeting", None, ChannelKind::Text, Visibility::Everyone).await.unwrap();
+    let g = w.owner.manifest(&w.sid).unwrap().channel(&ch).unwrap().group.id;
+    w.net.set_disappearing_timer(&g, Some(1));
+    until("Ada sees the timer", || w.ada.group_info(&g).is_some_and(|i| i.disappearing_timer == Some(1))).await;
+    // Mo's computer, which keeps its data across restarts.
+    let start = || Client::start(Arc::new(w.net.link_device(&w.mobile_b)), ClientOptions { data_dir: Some(dir.clone()), ..opts() });
+    let mo = start().await;
+    until("Mo's computer has the channel", || mo.group_info(&g).is_some_and(|i| i.disappearing_timer == Some(1))).await;
+
+    let text = "for your eyes only";
+    let t = w.ada.send_text(&g, text, None).await.unwrap();
+    let has = |c: &Client, at: u64| c.messages(&g, 10, None).iter().any(|m| m.sent_at == at);
+    until("Mo's computer gets it, not counting down", || {
+        mo.messages(&g, 10, None).iter().any(|m| m.sent_at == t && m.expires_in == Some(1) && m.expires_at.is_none())
+    })
+    .await;
+    mo.mark_read(&g);
+    until("read, it runs out", || !has(&mo, t)).await;
+
+    let unread = |c: &Client| c.channels(w.sid.as_str()).categories.iter().flat_map(|k| k.channels.clone()).find(|v| v.id == ch.0).map(|v| v.unread);
+    // Ada's Retry: the same message under the same timestamp. Her next
+    // message, after it, says when Mo's computer has taken both.
+    let retry = || w.ada_b.send(&g, OutgoingMessage { body: text.into(), sent_at: Some(t), expire_timer: Some(1), ..Default::default() });
+    retry().await.unwrap();
+    let after = w.ada.send_text(&g, "still there?", None).await.unwrap();
+    until("Mo's computer gets the next one", || has(&mo, after)).await;
+    assert!(!has(&mo, t), "Ada's Retry doesn't bring it back");
+    assert_eq!(unread(&mo), Some(1), "nor makes it unread");
+
+    mo.save_now();
+    mo.shutdown();
+    let mo = start().await;
+    assert!(has(&mo, after) && !has(&mo, t));
+    retry().await.unwrap();
+    let again = w.ada.send_text(&g, "hello?", None).await.unwrap();
+    until("after a restart, Mo's computer gets the next one", || has(&mo, again)).await;
+    assert!(!has(&mo, t), "nor after a restart");
+    assert_eq!(unread(&mo), Some(2));
+
+    // A member's app changed to share disappearing messages (ours never
+    // do): the owner's other device answers Mo's ask for older history
+    // with a copy, beside an older message that's taken.
+    let spy = w.net.link_device(&w.owner_b);
+    let control_g = w.owner.manifest(&w.sid).unwrap().control_group.id;
+    assert!(mo.load_older_history(&g, after).await.unwrap());
+    let re = std::cell::RefCell::new(control::Reassembler::default());
+    let asked = std::cell::RefCell::new(None);
+    until("the owner's device sees the ask", || {
+        for ev in spy.drain() {
+            if let BackendEvent::Message { author, body, .. } = ev {
+                if let Ok(Some(ControlEvent::HistoryRequest { groups, id, key, before })) = re.borrow_mut().push(&author, &body, 0) {
+                    if author == mo.me() && groups == [g] && before == after {
+                        *asked.borrow_mut() = Some((id, key));
+                    }
+                }
+            }
+        }
+        asked.borrow().is_some()
+    })
+    .await;
+    let (id, key) = asked.into_inner().unwrap();
+    let items = vec![ChannelHistory {
+        group: g,
+        items: vec![
+            HistoryItem { author: w.owner.me(), sent_at: 1, body: "from long ago".into(), ..Default::default() },
+            HistoryItem { author: w.ada.me(), sent_at: t, body: text.into(), ..Default::default() },
+        ],
+    }];
+    let (theirs, data) = guild_core::history::seal(&key, &id, &items).unwrap();
+    let file = std::env::temp_dir().join(format!("sg-erased-answer-{}.bin", uuid_like()));
+    std::fs::write(&file, &data).unwrap();
+    let head = ControlEvent::HistoryRef { groups: vec![g], id, key: theirs, count: 2, sha256: control::sha256_hex(&data) };
+    let body = control::encode(&head).remove(0);
+    spy.send(&control_g, OutgoingMessage { body, attachments: vec![file.to_string_lossy().into_owned()], ..Default::default() }).await.unwrap();
+    until("Mo's computer takes the rest of the share", || mo.messages(&g, 10, None).iter().any(|m| m.body == "from long ago" && m.imported)).await;
+    assert!(!has(&mo, t), "a shared copy doesn't bring it back");
+
+    mo.shutdown();
+    let _ = std::fs::remove_file(&file);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// What other people get doesn't depend on which call made it
 /// (client/prepare_text.rs): an edit and a file's caption go out with their
 /// :shortcodes: expanded, as a text does, and a file sent in reply quotes
@@ -1341,9 +2087,9 @@ async fn message_actions_differ_by_who_looks() {
     let acts = |c: &Client| row(c, &ada_ref).unwrap().actions;
 
     let ada = acts(&w.ada);
-    assert!(ada.can_edit && ada.can_delete && ada.can_pin && ada.can_react && ada.can_thread && !ada.can_report, "the author's: {ada:?}");
+    assert!(ada.can_reply && ada.can_edit && ada.can_delete && ada.can_pin && ada.can_react && ada.can_thread && !ada.can_report, "the author's: {ada:?}");
     let mo = acts(&w.mobile);
-    assert!(!mo.can_edit && !mo.can_delete && mo.can_pin && mo.can_react && mo.can_thread && mo.can_report, "a member's: {mo:?}");
+    assert!(mo.can_reply && !mo.can_edit && !mo.can_delete && mo.can_pin && mo.can_react && mo.can_thread && mo.can_report, "a member's: {mo:?}");
     let owner = acts(&w.owner);
     assert!(!owner.can_edit && owner.can_delete && owner.can_report, "the owner runs the group: {owner:?}");
     assert_eq!(w.mobile.can_delete(&ada_ref), mo.can_delete);
@@ -1371,9 +2117,10 @@ async fn message_actions_differ_by_who_looks() {
     w.owner.timeout_member(&w.sid, &w.mobile.me(), Some(guild_core::ids::now_ms() + 60_000)).await.unwrap();
     until("Mo is held", || !acts(&w.mobile).can_react).await;
     let held = acts(&w.mobile);
-    assert!(!held.can_react && !held.can_thread && !held.can_pin && held.can_report, "{held:?}");
-    // One rule (Engine::channel_rights) for the channel list and the menu.
-    assert_eq!((held.can_react, held.can_thread), (chan(&w.mobile).can_react, chan(&w.mobile).can_send), "as the channel's view says");
+    assert!(!held.can_reply && !held.can_react && !held.can_thread && !held.can_pin && held.can_report, "{held:?}");
+    // One rule (Engine::channel_rights) for the channel list and the menu:
+    // no Reply where the composer it goes in is closed.
+    assert_eq!((held.can_react, held.can_thread, held.can_reply), (chan(&w.mobile).can_react, chan(&w.mobile).can_send, chan(&w.mobile).can_send), "as the channel's view says");
     assert!(w.mobile.pin(&ada_ref, true).await.is_err(), "pins are held, as reactions are");
     // Taking ours back is held too, so the apps' chips do nothing.
     assert!(row(&w.mobile, &ada_ref).unwrap().reactions.iter().any(|r| r.me));
@@ -1400,6 +2147,31 @@ async fn message_actions_differ_by_who_looks() {
     assert!(t[1].quote.is_none() && t[2].quote.is_none(), "a reply to the root says so by being here");
     assert_eq!(t.iter().map(|m| m.grouped).collect::<Vec<_>>(), [false, false, true], "the first reply starts afresh under the root");
     assert!(t[2].actions.can_edit, "edits in a thread too");
+    assert!(t.iter().all(|m| m.actions.can_reply && m.actions.can_react), "{t:?}");
+
+    // Archived, the thread is read-only until it's unarchived: no Reply
+    // (its composer is closed), reaction or edit in it, on either side.
+    // Taking a message back stays, and its root is still the channel's.
+    w.owner.edit_thread(&w.sid, &id, None, Some(true)).await.unwrap();
+    let in_thread = |c: &Client| c.thread_messages(&w.sid, &id);
+    until("both see it archived", || [&w.ada, &w.mobile].iter().all(|c| in_thread(c).iter().all(|m| !m.actions.can_reply))).await;
+    for c in [&w.ada, &w.mobile] {
+        let t = in_thread(c);
+        assert_eq!(t.len(), 3);
+        assert!(t.iter().all(|m| !m.actions.can_reply && !m.actions.can_react && !m.actions.can_edit && !m.actions.can_thread), "{t:?}");
+    }
+    let t = in_thread(&w.ada);
+    assert!(t[2].actions.can_delete && t[2].actions.can_pin, "Ada may still take hers back: {:?}", t[2].actions);
+    assert!(acts(&w.mobile).can_react, "the root in the channel is the channel's");
+    // But a reply to it would land in the archived thread (a reply to a
+    // root is in its thread), so the channel offers none either, and core
+    // refuses one (client/send_rules.rs).
+    assert!(!acts(&w.mobile).can_reply, "a reply to the root goes in the thread");
+    let j = serde_json::to_value(&t[2]).unwrap();
+    assert_eq!(j["actions"]["can_reply"].as_bool(), Some(false), "the phone reads the same");
+    w.owner.edit_thread(&w.sid, &id, None, Some(false)).await.unwrap();
+    until("open again", || in_thread(&w.mobile).iter().all(|m| m.actions.can_reply && m.actions.can_react)).await;
+    assert!(in_thread(&w.ada)[2].actions.can_edit);
 
     // In the channel: Ada's two in a row group; Mo's before them breaks it.
     let here = w.mobile.send_text(&g, "here", None).await.unwrap();
@@ -1513,6 +2285,9 @@ async fn polls_pins_and_admin_delete() {
 
     // A poll.
     assert!(b.send_poll(&g.id, "Lunch?", &["Tacos".into()], false).await.is_err(), "needs two options");
+    // Signal's lengths (poll_words): 100 characters each.
+    assert!(b.send_poll(&g.id, &"q".repeat(101), &["a".into(), "b".into()], false).await.is_err(), "question too long");
+    assert!(b.send_poll(&g.id, "Lunch?", &["a".into(), "b".repeat(101)], false).await.is_err(), "answer too long");
     let t = b.send_poll(&g.id, "Lunch?", &["Tacos".into(), "Ramen".into(), " ".into(), "Pho".into()], false).await.unwrap();
     let poll = MessageRef { group: g.id, author: b.me(), sent_at: t };
     until("everyone sees it", || [&a, &c].iter().all(|x| x.messages(&g.id, 10, None).first().and_then(|m| m.poll.clone()).is_some())).await;
@@ -1533,6 +2308,11 @@ async fn polls_pins_and_admin_delete() {
     assert_eq!(p.options[1].voters.len(), 2);
     assert_eq!(p.options.iter().map(|o| o.percent).collect::<Vec<_>>(), [0, 100, 0]);
     assert!(a.messages(&g.id, 10, None)[0].poll.as_ref().unwrap().options[1].me);
+    // The card's words and buttons are core's (poll_words), the phone's too.
+    let mine = a.messages(&g.id, 10, None)[0].poll.clone().unwrap();
+    assert_eq!((mine.words.hint.as_str(), mine.words.tally.as_str()), ("Select one answer", "2 votes"));
+    assert_eq!(mine.options.iter().map(|o| o.vote.clone()).collect::<Vec<_>>(), [vec![0], vec![], vec![2]], "her choice again withdraws it");
+    assert_eq!(mine.options[0].tip, "No votes yet");
 
     b.end_poll(&g.id, t).await.unwrap();
     until("closed everywhere", || a.messages(&g.id, 10, None)[0].poll.as_ref().unwrap().ended).await;
@@ -1619,13 +2399,7 @@ async fn notifications_and_mute() {
     let g = general(&w);
     let key = g.to_base64();
     let mut notes = w.ada.notifications();
-    let mut drain = || {
-        let mut v = vec![];
-        while let Ok(n) = notes.try_recv() {
-            v.push(n);
-        }
-        v
-    };
+    let mut drain = || drain_notes(&mut notes);
     let say = |text: String| {
         let owner = w.owner.clone();
         async move { owner.send_text(&g, &text, None).await.unwrap() }
@@ -1675,6 +2449,67 @@ async fn notifications_and_mute() {
     until("ada gets it", seen(7)).await;
     assert_eq!(drain().len(), 1, "the channel's own level wins");
     assert_eq!(w.ada.notify_setting(&w.sid.0).level, NotifyLevel::Mentions);
+}
+
+/// A category's mute and level, as Discord's: muting it mutes the channels
+/// in it (greyed, out of the server's unread count, mentions still let
+/// through), its level is what its channels' Default follows before the
+/// server's, and a channel's own level still wins.
+#[tokio::test]
+async fn a_categorys_mute_and_level_cover_its_channels() {
+    use guild_core::notify_menu::category_target;
+    use guild_core::views::{NotifyLevel, NotifySetting};
+    let w = world().await;
+    let g = general(&w);
+    let tree = w.ada.channels(&w.sid.0);
+    let cat = tree.categories.iter().find(|c| c.channels.iter().any(|ch| ch.name == "general")).and_then(|c| c.id.clone()).expect("general is in a category");
+    let key = category_target(&w.sid.0, &cat);
+    let mut notes = w.ada.notifications();
+    let mut drain = || {
+        let mut v = vec![];
+        while let Ok(n) = notes.try_recv() {
+            v.push(n);
+        }
+        v
+    };
+    let say = |text: String| {
+        let owner = w.owner.clone();
+        async move { owner.send_text(&g, &text, None).await.unwrap() }
+    };
+    let seen = |n: usize| {
+        let ada = w.ada.clone();
+        move || ada.messages(&g, 50, None).len() >= n
+    };
+    let general_muted = || w.ada.channels(&w.sid.0).categories.iter().flat_map(|c| &c.channels).any(|c| c.name == "general" && c.muted);
+
+    w.ada.set_notify(&key, NotifySetting { muted_until: Some(u64::MAX), ..Default::default() });
+    assert_eq!(w.ada.notify_setting(&key).muted_until, Some(u64::MAX), "kept under its own key");
+    assert!(general_muted(), "its channels show muted");
+    say("chatter".into()).await;
+    say(format!("hey <@{}>", w.ada.me().0)).await;
+    until("ada gets both", seen(2)).await;
+    let n = drain();
+    assert_eq!(n.len(), 1, "only the mention: {n:?}");
+    assert!(n[0].mention);
+    let server = w.ada.servers().into_iter().find(|s| s.id == w.sid.0).unwrap();
+    assert_eq!((server.unread, server.mentions), (0, 1), "muted: only the mention counts");
+
+    // Its level: Nothing quiets the mention too, until the channel's own
+    // level says otherwise.
+    w.ada.set_notify(&key, NotifySetting { level: NotifyLevel::Nothing, muted_until: None });
+    assert!(!general_muted());
+    say(format!("<@{}> again", w.ada.me().0)).await;
+    until("ada gets it", seen(3)).await;
+    assert!(drain().is_empty(), "the category says Nothing");
+    w.ada.set_notify(&g.to_base64(), NotifySetting { level: NotifyLevel::All, muted_until: None });
+    say("now this one".into()).await;
+    until("ada gets it", seen(4)).await;
+    assert_eq!(drain().len(), 1, "the channel's own level wins");
+
+    // Forgotten with the server, when it's deleted.
+    assert!(w.owner.delete_server(&w.sid).await.unwrap());
+    until("the server is gone", || w.ada.manifest(&w.sid).is_none()).await;
+    assert_eq!(w.ada.notify_setting(&key), NotifySetting::default());
 }
 
 /// Do Not Disturb, as core applies it where it emits notifications, so
@@ -1932,13 +2767,15 @@ async fn message_requests_and_blocking() {
     assert!(b.messages(&guild_core::ids::dm_group(&c.me()).unwrap(), 5, None).is_empty());
 }
 
-/// Voice messages arrive marked as voice, on both sides.
+/// Voice messages arrive marked as voice, on both sides, and their
+/// notification says so, as Signal's do, rather than naming the file.
 #[tokio::test]
 async fn voice_messages() {
     let net = MockNetwork::new();
     let (a_b, b_b) = (net.account("Ada"), net.account("Bo"));
     let (a, b) = (client(&a_b).await, client(&b_b).await);
     let g = a_b.create_group("Voice", "", &[b.me()]).await.unwrap();
+    let mut notes = b.notifications();
     let path = std::env::temp_dir().join(format!("sg-voice-{}.m4a", uuid_like()));
     std::fs::write(&path, b"not really audio").unwrap();
     a.send_voice(&g.id, path.to_str().unwrap()).await.unwrap();
@@ -1946,9 +2783,13 @@ async fn voice_messages() {
     assert!(mine.len() == 1 && mine[0].voice);
     until("Bo gets a voice message", || b.messages(&g.id, 5, None).first().is_some_and(|m| m.attachments.first().is_some_and(|x| x.voice))).await;
     assert_eq!(b.attachment(&b.messages(&g.id, 5, None)[0].attachments[0].id).await.unwrap(), b"not really audio");
-    // An ordinary file isn't.
+    assert_eq!(notes.try_recv().expect("a notification").body, "🎤 Voice message");
+    // An ordinary file isn't, and its notification names it.
     a.send_attachment(&g.id, path.to_str().unwrap(), "").await.unwrap();
     assert!(!a.messages(&g.id, 5, None)[1].attachments[0].voice);
+    until("Bo gets the file", || b.messages(&g.id, 5, None).len() == 2).await;
+    let name = path.file_name().unwrap().to_str().unwrap();
+    assert_eq!(notes.try_recv().expect("a notification").body, format!("📎 {name}"));
     let _ = std::fs::remove_file(&path);
 }
 
@@ -1990,6 +2831,8 @@ async fn timeouts_and_slowmode() {
     w.owner.send_text(&g, "one", None).await.unwrap();
     w.owner.send_text(&g, "two", None).await.unwrap();
     assert_eq!(view(&w.owner).slowmode_wait, 0);
+    // The view says who it doesn't hold, so the apps needn't work it out.
+    assert!(view(&w.owner).slowmode_exempt && !view(&w.ada).slowmode_exempt);
 }
 
 /// Scheduled events: created by people who manage events, seen by all,
@@ -2007,6 +2850,8 @@ async fn scheduled_events() {
     let e = &w.ada.events(w.sid.as_str())[0];
     assert_eq!((e.status.as_str(), e.channel_name.as_deref(), e.location.as_deref(), e.can_manage), ("scheduled", Some(ch.name.as_str()), None, false));
     assert_eq!(e.creator_name, "Owner");
+    // Its channel's kind, for the card's icon (no "#" for a voice channel).
+    assert_eq!(e.channel_kind.as_deref(), Some("text"));
 
     w.ada.set_interested(&w.sid, &id, true).await.unwrap();
     until("the owner sees Ada's interest", || w.owner.events(w.sid.as_str())[0].interested == 1).await;
@@ -2070,7 +2915,7 @@ async fn event_reminders() {
     w.owner.set_share_presence(true).await;
     w.owner.set_presence(guild_core::presence::PresenceState::Dnd).await;
     let soon = guild_core::ids::now_ms() + 700;
-    let id = w.owner.create_event(&w.sid, EventSpec { name: "Standup".into(), start: soon, ..Default::default() }).await.unwrap();
+    let id = w.owner.create_event(&w.sid, EventSpec { name: "Standup".into(), start: soon, location: Some("The kitchen".into()), ..Default::default() }).await.unwrap();
     until("Ada has the event", || !w.ada.events(w.sid.as_str()).is_empty()).await;
     w.ada.set_interested(&w.sid, &id, true).await.unwrap();
     w.mobile.set_notify(w.sid.as_str(), NotifySetting { level: NotifyLevel::Nothing, muted_until: None });
@@ -2421,6 +3266,7 @@ async fn channel_permission_overrides() {
     let view = |c: &Client| c.channels(w.sid.as_str()).categories.iter().flat_map(|k| k.channels.clone()).find(|v| v.id == ch.0);
     until("Ada sees a channel she can't post or react in", || view(&w.ada).is_some_and(|v| v.joined && !v.can_send && !v.can_react)).await;
     assert!(matches!(w.ada.send_text(&g, "hi", None).await, Err(ClientError::NoSend)));
+    assert_eq!(view(&w.ada).unwrap().send_refusal.as_deref(), Some("You don't have permission to send messages in this channel."));
     let t = w.owner.send_text(&g, "Be kind.", None).await.unwrap();
     let r = MessageRef { group: g, author: w.owner.me(), sent_at: t };
     until("Ada gets the rule", || w.ada.messages(&g, 5, None).iter().any(|m| m.sent_at == t)).await;
@@ -2433,6 +3279,7 @@ async fn channel_permission_overrides() {
     // A Mod may post there.
     w.owner.set_role(&w.sid, &w.ada.me(), &mods, true).await.unwrap();
     until("Ada can post now", || view(&w.ada).is_some_and(|v| v.can_send && !v.can_react)).await;
+    assert_eq!(view(&w.ada).unwrap().send_refusal, None);
     w.ada.send_text(&g, "Mods here.", None).await.unwrap();
     // Removing her override lets her react.
     w.owner.set_channel_override(&w.sid, &ch, OverrideTarget::Member(w.ada.me()), Permissions::NONE, Permissions::NONE).await.unwrap();
@@ -2781,6 +3628,10 @@ async fn media_and_age_restricted_channels() {
     w.owner.edit_channel(&w.sid, &late, ChannelEdit { age_restricted: Some(true), ..Default::default() }).await.unwrap();
     let lg = w.owner.manifest(&w.sid).unwrap().channel(&late).unwrap().group.id;
     until("Ada is in it, behind the gate", || view(&w.ada, &late).is_some_and(|v| v.joined && v.age_restricted && v.age_gate)).await;
+    // The owner is behind it too until they say they're old enough: the
+    // gate shows instead of the composer, and core refuses as it does.
+    assert!(matches!(w.owner.send_text(&lg, "too soon", None).await, Err(guild_core::client::ClientError::AgeGate)));
+    w.owner.confirm_age();
     w.owner.send_text(&lg, "grown-up talk", None).await.unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(w.ada.messages(&lg, 10, None).is_empty(), "nothing shows before she confirms");
@@ -2887,6 +3738,8 @@ async fn follow_announcements_into_another_server() {
     let targets = |g: &GroupId| w.ada.follow_targets(g).iter().map(|t| t.2.clone()).collect::<Vec<_>>();
     until("Ada can follow #news into her place", || targets(&ng) == ["Ada's Place #general"]).await;
     assert!(w.ada.follow_targets(&g).is_empty(), "only announcement channels");
+    // Core decides where Follow shows; the apps only ask (no check of their own).
+    assert!(w.ada.follow_targets(&GroupId([7; 32])).is_empty(), "nor a chat outside our servers (Home's)");
     assert!(w.ada.follow_into(&g, &place, &pc).await.is_err());
     w.owner.send_text(&ng, "Before the follow", None).await.unwrap();
     until("Ada has it", || w.ada.messages(&ng, 10, None).iter().any(|m| m.body == "Before the follow")).await;
@@ -3059,6 +3912,9 @@ async fn incoming_webhooks() {
     assert!(w.mobile.create_webhook(&w.sid, &gc, "CI", &w.ada.me()).await.is_err(), "needs manage_webhooks");
     let (id, token) = w.owner.create_webhook(&w.sid, &gc, "Builds", &w.ada.me()).await.unwrap();
     until("Ada has it", || w.ada.webhooks(&w.sid).iter().any(|x| x.id == id && x.base_url.as_deref() == Some("https://hooks.example.org"))).await;
+    // Its line, the same on both apps.
+    let v = w.ada.webhooks(&w.sid).into_iter().find(|x| x.id == id).unwrap();
+    assert_eq!((v.line.as_str(), v.made_by.as_str()), ("Posts in #general · Hosted by Ada", "Made by Owner"));
 
     let post = |content: &str, user: Option<&str>| WebhookPayload { content: Some(content.into()), username: user.map(Into::into), ..Default::default() };
     assert!(w.ada.webhook_post(&id, "wrong", &post("x", None)).await.is_err());
@@ -3117,10 +3973,10 @@ async fn encrypted_backups() {
 
     let other = net.account("Eve");
     let (wrong, _) = guild_core::backup::new_key().unwrap();
-    assert!(Client::restore_backup(&file, &wrong, &b, &me_b.me()).is_err(), "wrong key");
-    assert!(Client::restore_backup(&file, &key, &b, &other.me()).is_err(), "another account");
-    assert!(Client::restore_backup(&file, &key, &a, &me_b.me()).is_err(), "not over existing data");
-    Client::restore_backup(&file, &key.to_uppercase(), &b, &me_b.me()).unwrap();
+    assert!(Client::restore_backup(&file, &wrong, &b, &me_b.me(), &Default::default()).is_err(), "wrong key");
+    assert!(Client::restore_backup(&file, &key, &b, &other.me(), &Default::default()).is_err(), "another account");
+    assert!(Client::restore_backup(&file, &key, &a, &me_b.me(), &Default::default()).is_err(), "not over existing data");
+    Client::restore_backup(&file, &key.to_uppercase(), &b, &me_b.me(), &Default::default()).unwrap();
     let again = Client::start(Arc::new(net.link_device(&me_b)), with_dir(&b)).await;
     assert!(again.manifest(&sid).is_some(), "the server is back");
     let bodies: Vec<String> = again.messages(&g, 10, None).into_iter().map(|m| m.body).collect();
@@ -3162,6 +4018,7 @@ async fn automod_mention_spam_alerts_and_timeouts() {
     let lg = w.owner.manifest(&w.sid).unwrap().channel(&log).unwrap().group.id;
     w.owner.set_automod(&w.sid, vec!["darn".into()], Default::default()).await.unwrap();
     assert!(w.owner.set_automod_actions(&w.sid, Some(0), None, None, None).await.is_err());
+    assert!(w.owner.set_automod_actions(&w.sid, Some(51), None, None, None).await.is_err(), "Discord's most is 50");
     w.owner.set_automod_actions(&w.sid, Some(2), Some(log.clone()), Some(600), None).await.unwrap();
     until("Ada has the limits", || w.ada.manifest(&w.sid).unwrap().automod.mention_limit == Some(2)).await;
     let three = format!("hey <@{}> <@{}> <@{}>", w.owner.me().0, w.mobile.me().0, w.linus.me().0);
@@ -3782,7 +4639,7 @@ async fn user_installed_apps() {
 
     // Mo's 1:1 with the owner: Ada isn't there, so /weather goes to her.
     let dm = w.mobile.open_dm(&w.owner.me()).unwrap();
-    let cmds = w.mobile.commands_in(&dm, "we");
+    let cmds = bots_in(&w.mobile, &dm, "we");
     assert_eq!((cmds.len(), cmds[0].app.as_str(), cmds[0].description.as_str()), (1, "Ada", ""), "{cmds:?}");
     assert_eq!(w.mobile.command_hint(&dm, "/weather Par").map(|h| h.app), Some("Ada".into()));
     w.mobile.send_text(&dm, "/weather Paris", None).await.unwrap();
@@ -3803,14 +4660,14 @@ async fn user_installed_apps() {
     assert!(!w.owner.messages(&owner_side, 10, None).iter().any(|m| m.body.contains("moon")));
 
     // In Night Owls, where Ada is a member, it isn't Mo's app's command.
-    assert!(w.mobile.commands_in(&g, "we").is_empty());
+    assert!(bots_in(&w.mobile, &g, "we").is_empty());
     assert!(w.mobile.app_use_target(&g, "/weather x").is_none());
     // In the 1:1 with Ada herself, the use goes as is.
     assert!(w.mobile.app_use_target(&mo_ada, "/weather x").is_none());
-    assert_eq!(w.mobile.commands_in(&mo_ada, "").len(), 1);
+    assert_eq!(bots_in(&w.mobile, &mo_ada, "").len(), 1);
 
     w.mobile.uninstall_app(&w.ada.me()).unwrap();
-    assert!(w.mobile.commands_in(&dm, "").is_empty());
+    assert!(bots_in(&w.mobile, &dm, "").is_empty());
     w.mobile.send_text(&dm, "/weather Oslo", None).await.unwrap();
     until("now it's plain text", || w.owner.messages(&owner_side, 10, None).iter().any(|m| m.body == "/weather Oslo")).await;
 }
@@ -3887,15 +4744,15 @@ async fn commands_limited_to_roles_and_channels() {
     let limited = |c: &Client| c.commands(&w.sid, "").first().is_some_and(|c| !c.roles.is_empty());
     until("everyone's apps know", || limited(&w.ada) && limited(&w.mobile)).await;
     let mut asked = w.ada.interactions();
-    assert!(w.mobile.commands_in(&g, "").is_empty(), "not offered to Mo");
-    assert_eq!(w.owner.commands_in(&g, "").len(), 1, "the owner manages commands");
+    assert!(bots_in(&w.mobile, &g, "").is_empty(), "not offered to Mo");
+    assert_eq!(bots_in(&w.owner, &g, "").len(), 1, "the owner manages commands");
     w.mobile.send_text(&g, "/secret please", None).await.unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(asked.try_recv().is_err(), "Ada's app ignores Mo");
 
     // Mo gets the role.
     w.owner.set_role(&w.sid, &w.mobile.me(), &staff, true).await.unwrap();
-    until("Mo is offered /secret", || w.mobile.commands_in(&g, "").len() == 1).await;
+    until("Mo is offered /secret", || bots_in(&w.mobile, &g, "").len() == 1).await;
     until("Ada's app knows Mo is staff", || w.ada.manifest(&w.sid).unwrap().members.get(&w.mobile.me()).is_some_and(|m| m.roles.contains(&staff))).await;
     w.mobile.send_text(&g, "/secret now", None).await.unwrap();
     let i = tokio::time::timeout(WAIT, asked.recv()).await.unwrap().unwrap();
@@ -3906,13 +4763,13 @@ async fn commands_limited_to_roles_and_channels() {
     w.owner.register_commands(&w.sid, &w.ada.me(), vec![("secret".into(), "Staff only, in #bots".into(), String::new())]).await.unwrap();
     let c = &w.owner.commands(&w.sid, "")[0];
     assert_eq!((c.description.as_str(), c.access.as_str()), ("Staff only, in #bots", "Staff · #bots"));
-    until("Mo isn't offered it in #general", || w.mobile.commands_in(&g, "").is_empty()).await;
+    until("Mo isn't offered it in #general", || bots_in(&w.mobile, &g, "").is_empty()).await;
     until("Ada's app knows", || w.ada.commands(&w.sid, "").first().is_some_and(|c| !c.channels.is_empty())).await;
     w.mobile.send_text(&g, "/secret here?", None).await.unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(asked.try_recv().is_err(), "not in #general");
     let bots = w.owner.manifest(&w.sid).unwrap().channel(&other).unwrap().group.id;
-    until("Mo is offered it in #bots", || w.mobile.commands_in(&bots, "").len() == 1).await;
+    until("Mo is offered it in #bots", || bots_in(&w.mobile, &bots, "").len() == 1).await;
     assert_ne!(general_id, other);
 }
 
@@ -4433,7 +5290,7 @@ async fn demo_call_links() {
     assert_eq!(made.name, "Book club");
     assert!(made.expires_at > guild_core::ids::now_ms());
     assert_eq!(calls.read_call_link(&made.link).await.unwrap(), made);
-    assert!(calls.read_call_link("https://example.com").await.unwrap_err().contains("isn't"));
+    assert!(calls.read_call_link("https://example.com").await.unwrap_err().to_string().contains("isn't"));
     let mut ev = calls.events();
     assert_eq!(calls.join_call_link(&made.link).await.unwrap(), made.room);
     assert!(calls.join_call_link(&made.link).await.is_err(), "one call at a time");
@@ -4778,8 +5635,9 @@ fn names(v: &[guild_core::views::ChannelView]) -> Vec<String> {
     v.iter().map(|c| c.name.clone()).collect()
 }
 
+/// The messages notified of so far; not the chats read (read_elsewhere.rs).
 fn drain_notes(rx: &mut tokio::sync::broadcast::Receiver<guild_core::views::Notification>) -> Vec<guild_core::views::Notification> {
-    std::iter::from_fn(|| rx.try_recv().ok()).collect()
+    std::iter::from_fn(|| rx.try_recv().ok()).filter(|n| n.read.is_none()).collect()
 }
 
 /// Signal's own organisation of plain chats, as the phone keeps it in
@@ -5482,9 +6340,14 @@ async fn files_blocked_on_a_messaging_only_network() {
     assert!(!zed.files_paused());
 
     // A server too big to send inline goes as a file: Yan, joining in the
-    // air, gets it once files work again, here without a reconnect.
-    let rules: Vec<String> = (0..80).map(|_| (0..25).map(|_| uuid::Uuid::new_v4().simple().to_string()).collect()).collect();
+    // air, gets it once files work again, here without a reconnect. Its
+    // rules as long as Discord allows (25 of 300 characters, limits.rs)
+    // and many AutoMod words make it so.
+    let id = || uuid::Uuid::new_v4().simple().to_string();
+    let rules: Vec<String> = (0..25).map(|_| (0..10).map(|_| id()).collect::<String>()[..guild_core::limits::MAX_RULE_CHARS].to_string()).collect();
     w.owner.set_rules(&w.sid, rules.clone()).await.unwrap();
+    let words: Vec<String> = (0..800).map(|_| id() + &id()).collect();
+    w.owner.set_automod(&w.sid, words.clone(), Default::default()).await.unwrap();
     let yan_b = w.net.account("Yan");
     on_plane(&w.net, &yan_b);
     let yan = Client::start(Arc::new(yan_b.clone()), opts()).await;
@@ -5495,7 +6358,7 @@ async fn files_blocked_on_a_messaging_only_network() {
     yan.send_text(&dm, "still here", None).await.unwrap();
     w.net.block_files(&yan.me(), FilesMode::Open);
     yan.retry_files();
-    until("Yan gets the server, rules and all", || yan.manifest(&w.sid).is_some_and(|m| m.rules == rules)).await;
+    until("Yan gets the server, rules and all", || yan.manifest(&w.sid).is_some_and(|m| m.rules == rules && m.automod.words == words)).await;
     until("and its history", || imported(&yan) == 3).await;
     let _ = std::fs::remove_file(&png);
 }
@@ -5856,4 +6719,695 @@ async fn a_call_turned_away_busy_is_missed_at_once() {
         ended |= matches!(e, CallEvent::Phase { call, phase: CallPhase::Ended(ref r), .. } if call == id && r == "AppDroppedCall");
     }
     assert!(ended, "the demo drops it, as RingRTC does");
+}
+
+// -------------------------------------------------------- deleting a server
+
+/// A server's Signal groups, its control group first.
+fn server_groups(c: &Client, sid: &ServerId) -> Vec<GroupId> {
+    let m = c.manifest(sid).unwrap();
+    std::iter::once(m.control_group.id).chain(m.channels.iter().map(|c| c.group.id)).collect()
+}
+
+/// Nobody left in any of them, invited or asking, and no link.
+fn emptied(net: &MockNetwork, groups: &[GroupId]) -> bool {
+    groups.iter().all(|g| net.group(g).is_some_and(|i| i.members.is_empty() && i.pending.is_empty() && i.requesting.is_empty() && i.invite_link.is_none()))
+}
+
+/// Delete Server (see DESIGN.md, Deleting a server). The deletion
+/// reaches members' sigcord, which drops the server and its messages and
+/// says who deleted it (the owner's other device too); then everyone is
+/// taken out of every group (members, the invited, those asking through
+/// the link), the link goes off and the owner leaves. Linus, on the
+/// official app, only sees himself removed.
+#[tokio::test]
+async fn the_owner_deletes_a_server() {
+    let w = world().await;
+    let groups = server_groups(&w.owner, &w.sid);
+    let gen = general(&w);
+    let owner_phone = client(&w.net.link_device(&w.owner_b)).await;
+    until("the owner's phone has the server", || owner_phone.manifest(&w.sid).is_some()).await;
+    w.owner.send_text(&gen, "last orders", None).await.unwrap();
+    until("everyone has it", || [&w.ada, &w.mobile, &owner_phone].iter().all(|c| c.messages(&gen, 10, None).len() == 1)).await;
+    // Someone invited who hasn't accepted, and someone asking to join.
+    let zed = w.net.account("Zed");
+    w.net.invite_pending(&gen, &zed.me());
+    w.owner.set_invites(&w.sid, InviteMode::Approval).await.unwrap();
+    until("the owner has a link", || w.owner.channels(w.sid.as_str()).invite_link.is_some()).await;
+    let url = w.owner.channels(w.sid.as_str()).invite_link.unwrap();
+    let rae = client(&w.net.account("Rae")).await;
+    assert!(rae.join_by_link(&url).await.unwrap().requested);
+    until("the owner sees Rae asking", || !w.owner.join_requests(w.sid.as_str()).is_empty()).await;
+    assert!(w.net.group(&gen).unwrap().pending.contains(&zed.me()));
+    let mut saw: Vec<_> = [&w.owner, &w.ada, &w.mobile, &owner_phone].iter().map(|c| c.subscribe()).collect();
+    w.linus.drain();
+
+    assert!(w.owner.delete_server(&w.sid).await.unwrap(), "finished");
+    assert!(w.owner.manifest(&w.sid).is_none() && w.owner.servers().iter().all(|s| s.id != w.sid.0));
+    assert!(emptied(&w.net, &groups), "{:?}", groups.iter().map(|g| w.net.group(g)).collect::<Vec<_>>());
+    assert!(w.owner.deleted_server(&w.sid).is_some_and(|d| d.name == "Night Owls" && d.finishing.is_none()));
+    assert_eq!(notices(&mut saw[0]), Vec::<String>::new(), "the owner just did it");
+    for (i, (c, by)) in [(&w.ada, "Owner"), (&w.mobile, "Owner"), (&owner_phone, "You")].into_iter().enumerate() {
+        until("the server is gone", || c.manifest(&w.sid).is_none() && c.servers().iter().all(|s| s.id != w.sid.0)).await;
+        assert!(c.messages(&gen, 10, None).is_empty(), "nothing of it kept, as in Discord");
+        assert_eq!(notices(&mut saw[i + 1]), vec![format!("{by} deleted Night Owls.")]);
+        let home: Vec<String> = c.channels(guild_core::HOME).categories.iter().flat_map(|k| k.channels.iter().map(|x| x.group.clone())).collect();
+        assert!(groups.iter().all(|g| !home.contains(&g.to_base64())), "none of its groups in Home");
+    }
+    let his = w.linus.drain();
+    assert!(his.iter().any(|e| matches!(e, BackendEvent::GroupLeft { group } if *group == gen)), "Linus was removed");
+    assert!(!his.iter().any(|e| matches!(e, BackendEvent::Message { body, .. } if control::is_control_body(body))));
+    assert!(rae.manifest(&w.sid).is_none(), "Rae was turned down");
+}
+
+/// Deleting meets others' changes. One landing between the owner's fetch
+/// of #general and its write (Signal's 409) is tried again; it let Zed
+/// in, and Zed is taken out too. A change that keeps meeting others
+/// says so in core's words, and the deletion carries on when asked again.
+#[tokio::test]
+async fn deleting_a_server_meets_others_changes() {
+    let w = world().await;
+    let groups = server_groups(&w.owner, &w.sid);
+    let gen = general(&w);
+    let zed = w.net.account("Zed");
+    w.net.interpose(&gen, &w.ada.me(), GroupChange { add_members: vec![zed.me()], ..Default::default() });
+    let mut seen = w.owner.subscribe();
+    assert!(w.owner.delete_server(&w.sid).await.unwrap());
+    assert_eq!(w.net.group_conflicts(), 1);
+    assert!(emptied(&w.net, &groups), "{:?}", w.net.group(&gen));
+    assert_eq!(notices(&mut seen), Vec::<String>::new());
+
+    let w = world().await;
+    let groups = server_groups(&w.owner, &w.sid);
+    let gen = general(&w);
+    // Every try in every round meets another change.
+    for i in 0..guild_core::group_retry::ATTEMPTS * 5 {
+        w.net.interpose(&gen, &w.ada.me(), GroupChange { description: Some(format!("busy {i}")), ..Default::default() });
+    }
+    let mut seen = w.owner.subscribe();
+    assert!(!w.owner.delete_server(&w.sid).await.unwrap(), "not finished");
+    assert_eq!(
+        notices(&mut seen),
+        vec!["Couldn't take everyone out of the Signal groups of Night Owls: it was being changed from somewhere else at the same moment. sigcord will try again."]
+    );
+    assert!(w.owner.manifest(&w.sid).is_none(), "deleted all the same");
+    until("Ada was told", || w.ada.manifest(&w.sid).is_none()).await;
+    // Asked again (or by itself, when the group next changes), it finishes.
+    let _ = w.owner.delete_server(&w.sid).await.unwrap();
+    until("finished", || emptied(&w.net, &groups) && w.owner.deleted_server(&w.sid).is_some_and(|d| d.finishing.is_none())).await;
+}
+
+/// The app dies after the deletion went out, before anyone was taken
+/// out: the next start carries on and finishes.
+#[tokio::test]
+async fn deleting_a_server_finishes_after_a_crash() {
+    let dir = std::env::temp_dir().join(format!("sg-test-{}", uuid_like()));
+    let net = MockNetwork::new();
+    let owner_b = net.account("Owner");
+    let with_dir = || ClientOptions { data_dir: Some(dir.clone()), ..opts() };
+    let owner = Client::start(Arc::new(owner_b.clone()), with_dir()).await;
+    let ada = client(&net.account("Ada")).await;
+    let linus = net.account("Linus");
+    let sid = owner.create_server("Night Owls", None).await.unwrap();
+    owner.invite(&sid, &ada.me(), true).await.unwrap();
+    owner.invite(&sid, &linus.me(), false).await.unwrap();
+    until("Ada has the server", || ada.manifest(&sid).is_some_and(|m| m.channels.len() == 1)).await;
+    let groups = server_groups(&owner, &sid);
+
+    // Its first group change is held (it waits for a second that never
+    // comes) while it dies.
+    net.race_group_changes(2);
+    let deleting = {
+        let (owner, sid) = (owner.clone(), sid.clone());
+        tokio::spawn(async move { owner.delete_server(&sid).await })
+    };
+    until("Ada has the deletion", || ada.manifest(&sid).is_none()).await;
+    deleting.abort();
+    let _ = deleting.await;
+    net.race_group_changes(0);
+    assert!(groups.iter().all(|g| members_of(&net, g).contains(&linus.me()) || members_of(&net, g).contains(&ada.me())), "nobody taken out yet");
+    owner.shutdown();
+
+    let again = Client::start(Arc::new(net.link_device(&owner_b)), with_dir()).await;
+    assert!(again.manifest(&sid).is_none(), "still deleted after the restart");
+    until("finished", || emptied(&net, &groups) && again.deleted_server(&sid).is_some_and(|d| d.finishing.is_none())).await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Only the owner deletes a server. A member's client refuses, and a
+/// deletion a member sends anyway is turned down by everyone; an owner
+/// who handed the server over can't either, and the new owner can.
+#[tokio::test]
+async fn only_the_owner_deletes_a_server() {
+    let w = world().await;
+    let err = w.ada.delete_server(&w.sid).await.unwrap_err();
+    assert_eq!(err.to_string(), "only the owner can delete the server");
+    assert!(w.mobile.delete_server(&w.sid).await.is_err(), "nor a member without admin powers");
+    // Sent anyway, straight into the control group.
+    let m = w.ada.manifest(&w.sid).unwrap();
+    let mut forged = m.next_version(&w.ada.me());
+    forged.deleted = true;
+    let delta = guild_core::delta::diff(&m, &forged);
+    for body in control::encode(&ControlEvent::Delta { delta }) {
+        w.ada.backend().send(&m.control_group.id, OutgoingMessage { body, ..Default::default() }).await.unwrap();
+    }
+    until("the owner and Mo turned it down", || !w.owner.rejected(&w.sid).is_empty() && !w.mobile.rejected(&w.sid).is_empty()).await;
+    assert!([&w.owner, &w.ada, &w.mobile].iter().all(|c| c.manifest(&w.sid).is_some()));
+
+    w.owner.transfer_ownership(&w.sid, &w.ada.me()).await.unwrap();
+    until("Ada owns it", || w.ada.manifest(&w.sid).is_some_and(|m| m.owner == w.ada.me())).await;
+    assert!(w.owner.delete_server(&w.sid).await.is_err(), "not the owner any more");
+    let mut seen = w.owner.subscribe();
+    let groups = server_groups(&w.ada, &w.sid);
+    until("Ada is a Signal admin of every group", || groups.iter().all(|g| w.net.group(g).is_some_and(|i| i.admins.contains(&w.ada.me())))).await;
+    assert!(w.ada.delete_server(&w.sid).await.unwrap());
+    until("the old owner's is gone", || w.owner.manifest(&w.sid).is_none()).await;
+    assert_eq!(notices(&mut seen), vec!["Ada deleted Night Owls."]);
+    assert!(emptied(&w.net, &groups));
+}
+
+// --------------------------------------------- sends core refuses up front
+
+/// A picture to send, in a folder of its own: (folder, path).
+fn send_refusal_png() -> (std::path::PathBuf, String) {
+    let dir = std::env::temp_dir().join(format!("sg-refuse-{}", uuid_like()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let png = dir.join("owl.png");
+    std::fs::write(&png, draw_emoji(32, 0x3D5AFE, Face::Star)).unwrap();
+    (dir, png.to_string_lossy().into_owned())
+}
+
+/// Every way the apps put a message in a chat (the composer's text,
+/// files, voice notes, view-once media, GIFs, stickers, polls, slash
+/// commands, a notification's Reply), and the waiting forms bots and the
+/// phone's older calls use: (which, what core said).
+async fn every_post(c: &Client, g: &GroupId, file: &str) -> Vec<(&'static str, Result<(), guild_core::client::ClientError>)> {
+    let sticker = || Sticker { pack: PackRef { pack_id: "00".repeat(16), pack_key: "00".repeat(32) }, sticker_id: 0, emoji: "🦉".into() };
+    let gif = guild_core::gifsearch::FoundGif { id: "owl".into(), url: "https://media.giphy.com/media/owl/200w.gif".into(), ..Default::default() };
+    let options = vec!["yes".to_string(), "no".to_string()];
+    vec![
+        ("start_text", c.start_text(g, "hi", None).await.map(drop)),
+        ("send_text", c.send_text(g, "hi", None).await.map(drop)),
+        ("start_attachment", c.start_attachment(g, file, "look").await.map(drop)),
+        ("send_attachment", c.send_attachment(g, file, "look").await.map(drop)),
+        ("start_voice", c.start_voice(g, file).await.map(drop)),
+        ("send_voice", c.send_voice(g, file).await.map(drop)),
+        ("start_view_once", c.start_view_once(g, file).await.map(drop)),
+        ("send_view_once", c.send_view_once(g, file).await.map(drop)),
+        ("start_gif", c.start_gif(g, "owl").await.map(drop)),
+        ("send_gif", c.send_gif(g, "owl").await.map(drop)),
+        ("start_found_gif", c.start_found_gif(g, &gif).await.map(drop)),
+        ("send_found_gif", c.send_found_gif(g, &gif).await.map(drop)),
+        ("start_sticker", c.start_sticker(g, sticker()).await.map(drop)),
+        ("send_sticker", c.send_sticker(g, sticker()).await.map(drop)),
+        ("send_poll", c.send_poll(g, "pizza?", &options, false).await.map(drop)),
+        ("/shrug", c.run_command(g, "/shrug", None, false).await.map(drop)),
+        ("/me", c.run_command(g, "/me waves", None, false).await.map(drop)),
+        ("typed text", c.run_command(g, "plain words", None, false).await.map(drop)),
+    ]
+}
+
+/// Each refused with `want`'s words, and nothing queued or sent.
+fn all_refused(said: Vec<(&'static str, Result<(), guild_core::client::ClientError>)>, want: fn(&guild_core::client::ClientError) -> bool, words: &str) {
+    for (what, r) in said {
+        let e = r.err().unwrap_or_else(|| panic!("{what} went"));
+        assert!(want(&e), "{what}: {e:?}");
+        assert_eq!(e.user_text(0), words, "{what}");
+        assert!(e.code().is_some(), "{what}: the phone gets the words too");
+    }
+}
+
+/// An announcement channel we don't run: every way of posting is refused
+/// up front, in core's words, with nothing sent (it used to reach the
+/// backend, whose "not allowed: only admins can send to this group" a
+/// notification's Reply showed). Reactions stay, as on Signal.
+#[tokio::test]
+async fn an_announcement_channel_refuses_every_post_up_front() {
+    use guild_core::client::ClientError;
+    let w = world().await;
+    let ch = w.owner.create_channel(&w.sid, "news", None, ChannelKind::Announcement, Visibility::Everyone).await.unwrap();
+    let g = w.owner.manifest(&w.sid).unwrap().channel(&ch).unwrap().group.id;
+    let view = |c: &Client| c.channels(w.sid.as_str()).categories.iter().flat_map(|k| k.channels.clone()).find(|v| v.id == ch.0);
+    until("Mo is in it and can't post", || view(&w.mobile).is_some_and(|v| v.joined && !v.can_send && v.can_react)).await;
+    until("announcement-only on Signal", || w.net.group(&g).is_some_and(|i| i.announcement_only)).await;
+    let news = w.owner.send_text(&g, "news!", None).await.unwrap();
+    let root = MessageRef { group: g, author: w.owner.me(), sent_at: news };
+    let thread = w.owner.create_thread(&root, "About the news").await.unwrap();
+    until("Mo has it and its thread", || w.mobile.messages(&g, 10, None).iter().any(|m| m.sent_at == news && m.thread.is_some())).await;
+    let row = w.mobile.messages(&g, 10, None).into_iter().find(|m| m.sent_at == news).unwrap();
+    assert!(!row.actions.can_reply && !row.actions.can_thread && row.actions.can_react, "{:?}", row.actions);
+
+    let (dir, png) = send_refusal_png();
+    let words = "Only admins can post in this announcement channel.";
+    let admins_only = |e: &ClientError| matches!(e, ClientError::AdminsOnly { server: true });
+    all_refused(every_post(&w.mobile, &g, &png).await, admins_only, words);
+    let mut more = vec![
+        ("reply", w.mobile.start_text(&g, "me too", Some(&root)).await.map(drop)),
+        ("file reply", w.mobile.start_attachment_reply(&g, &png, "", Some(&root)).await.map(drop)),
+        ("/shrug reply", w.mobile.run_command(&g, "/shrug", Some(&root), false).await.map(drop)),
+        ("start_in_thread", w.mobile.start_in_thread(&w.sid, &thread, "me too", None).await.map(drop)),
+        ("send_in_thread", w.mobile.send_in_thread(&w.sid, &thread, "me too", None).await.map(drop)),
+        ("start_attachment_in_thread", w.mobile.start_attachment_in_thread(&w.sid, &thread, &png, "", None).await.map(drop)),
+        ("create_thread", w.mobile.create_thread(&root, "Mine").await.map(drop)),
+    ];
+    // A notification's Reply, as the desktop's sends it: refused outright.
+    more.push(("notification reply", w.mobile.start_text(&g, "on my way", None).await.map(drop)));
+    all_refused(more, admins_only, words);
+    assert!(w.net.chat_attempts(&w.mobile.me(), &g).is_empty(), "nothing reached Signal: {:?}", w.net.chat_attempts(&w.mobile.me(), &g));
+    assert!(w.mobile.sending(&g).is_empty(), "nothing queued");
+    // The share picker doesn't offer it either.
+    assert!(!w.mobile.share_targets().iter().any(|t| t.group == g.to_base64()));
+    assert!(w.mobile.share_targets().iter().any(|t| t.group == general(&w).to_base64()));
+
+    // Reacting is everyone's, as in Signal's announcement-only groups.
+    w.mobile.react(&root, ReactionEmoji::Unicode("👍".into()), true).await.unwrap();
+    assert_eq!(w.net.chat_attempts(&w.mobile.me(), &g), ["reaction"]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A plain Signal group set to "Only admins" may send: the same, in the
+/// group's words; and one we're no longer in refuses every post, pin,
+/// vote, reaction and delete.
+#[tokio::test]
+async fn announcement_only_and_left_plain_groups_refuse_up_front() {
+    use guild_core::client::ClientError;
+    let net = MockNetwork::new();
+    let (a_b, b_b) = (net.account("A"), net.account("B"));
+    let (a, b) = (client(&a_b).await, client(&b_b).await);
+    let g = a_b.create_group("Notices", "", &[b.me()]).await.unwrap().id;
+    let chat = |c: &Client| c.channels(guild_core::HOME).categories.iter().flat_map(|k| k.channels.clone()).find(|v| v.group == g.to_base64());
+    until("B sees it", || chat(&b).is_some_and(|v| v.can_send)).await;
+    let hi = b.send_text(&g, "hi", None).await.unwrap();
+    let mine = MessageRef { group: g, author: b.me(), sent_at: hi };
+    let poll = a.send_poll(&g, "pizza?", &["yes".into(), "no".into()], false).await.unwrap();
+    let poll = MessageRef { group: g, author: a.me(), sent_at: poll };
+    until("B has the poll", || b.messages(&g, 10, None).iter().any(|m| m.sent_at == poll.sent_at)).await;
+
+    a_b.update_group(&g, GroupChange { announcement_only: Some(true), ..Default::default() }).await.unwrap();
+    until("B sees it's admins only", || chat(&b).is_some_and(|v| !v.can_send && v.can_react)).await;
+    let before = net.chat_attempts(&b.me(), &g).len();
+    let (dir, png) = send_refusal_png();
+    all_refused(every_post(&b, &g, &png).await, |e| matches!(e, ClientError::AdminsOnly { server: false }), "Only admins can send messages in this group.");
+    assert_eq!(net.chat_attempts(&b.me(), &g).len(), before, "nothing reached Signal");
+    // Votes, reactions, pins and taking our own back aren't posts.
+    b.vote(&poll, &[0], ).await.unwrap();
+    b.react(&poll, ReactionEmoji::Unicode("👍".into()), true).await.unwrap();
+
+    a.remove_from_group(&g, &b.me()).await.unwrap();
+    until("B knows it's out", || b.group_info(&g).is_some_and(|i| !i.members.contains(&b.me()))).await;
+    let before = net.chat_attempts(&b.me(), &g).len();
+    all_refused(every_post(&b, &g, &png).await, |e| matches!(e, ClientError::NotJoined { server: false }), "You're not a member of this group.");
+    let out = |e: &ClientError| matches!(e, ClientError::NotJoined { server: false });
+    for (what, r) in [
+        ("vote", b.vote(&poll, &[1]).await),
+        ("react", b.react(&poll, ReactionEmoji::Unicode("❤️".into()), true).await),
+        ("pin", b.pin(&poll, true).await),
+        ("delete", b.delete_message(&g, hi).await),
+        ("edit", b.edit_message(&g, hi, "edited").await),
+        ("delete for everyone", b.delete_for_everyone(&mine).await),
+    ] {
+        assert!(r.as_ref().is_err_and(out), "{what}: {r:?}");
+    }
+    assert_eq!(net.chat_attempts(&b.me(), &g).len(), before, "nothing reached Signal");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Signal refuses a send core didn't see coming (our copy of the group
+/// lacked "Only admins"): the failed row, Retry and a notification's
+/// Reply say so in core's words, never the backend's. Once we hear,
+/// Retry is refused up front.
+#[tokio::test]
+async fn a_send_signal_refuses_says_so_in_cores_words() {
+    use guild_core::client::ClientError;
+    let net = MockNetwork::new();
+    let (a_b, b_b) = (net.account("A"), net.account("B"));
+    let b = client(&b_b).await;
+    let g = a_b.create_group("Notices", "", &[b.me()]).await.unwrap().id;
+    until("B can post", || b.group_info(&g).is_some_and(|i| i.members.contains(&b.me()))).await;
+    net.set_announcement_only_unheard(&g, true);
+    let at = b.start_text(&g, "on my way", None).await.unwrap();
+    let e = within("the outcome", b.send_outcome(&g, at)).await.unwrap_err();
+    assert_eq!(e.to_string(), "Couldn't send: Signal didn't allow it.");
+    let row = b.sending(&g);
+    assert_eq!(row.len(), 1);
+    assert!(row[0].1.failed() && row[0].1.error.as_deref() == Some("Couldn't send: Signal didn't allow it."), "{row:?}");
+    assert!(!row[0].1.error.as_deref().unwrap().contains("not allowed"), "not the backend's words");
+    // The waiting form, as bots use it.
+    let e = b.send_text(&g, "again", None).await.unwrap_err();
+    assert!(matches!(e, ClientError::SendRefused { .. }) && e.code() == Some("send_refused"), "{e:?}");
+    assert_eq!(e.user_text(0), "Couldn't send: Signal didn't allow it.");
+
+    // Signal tells us (any change sends the group again): Retry is
+    // refused before anything goes, and the row stays to delete.
+    net.set_disappearing_timer(&g, Some(3600));
+    until("B hears it's admins only", || b.group_info(&g).is_some_and(|i| i.announcement_only)).await;
+    let tries = net.chat_attempts(&b.me(), &g).len();
+    assert!(matches!(b.retry_send(&g, at), Err(ClientError::AdminsOnly { server: false })));
+    assert_eq!(net.chat_attempts(&b.me(), &g).len(), tries);
+    b.discard_send(&g, at).unwrap();
+}
+
+/// Signal refuses a delete for everyone core thought it could make (it
+/// hadn't heard its admin was taken away): the refusal names the delete,
+/// not a send, in core's words on both apps (it said "Couldn't send").
+#[tokio::test]
+async fn a_refused_delete_says_delete_not_send() {
+    use guild_core::client::ClientError;
+    let net = MockNetwork::new();
+    let (a_b, b_b) = (net.account("A"), net.account("B"));
+    let (a, b) = (client(&a_b).await, client(&b_b).await);
+    let g = a_b.create_group("Notices", "", &[b.me()]).await.unwrap().id;
+    a_b.update_group(&g, GroupChange { make_admin: vec![b.me()], ..Default::default() }).await.unwrap();
+    until("B hears it's an admin", || b.group_info(&g).is_some_and(|i| i.admins.contains(&b.me()))).await;
+    let hi = a.send_text(&g, "hello", None).await.unwrap();
+    until("B has it", || b.messages(&g, 10, None).iter().any(|m| m.sent_at == hi)).await;
+    net.revoke_admin_unheard(&g, &b.me());
+    let e = b.delete_for_everyone(&MessageRef { group: g, author: a.me(), sent_at: hi }).await.unwrap_err();
+    assert!(matches!(e, ClientError::SendRefused { .. }) && e.code() == Some("send_refused"), "{e:?}");
+    assert_eq!(e.user_text(0), "Couldn't delete it: Signal didn't allow it.");
+}
+
+/// Signal's servers can't refuse a non-admin's post in an "Only admins"
+/// group (sealed sender), so a client that doesn't hold to the rule gets it
+/// through. Signal's apps drop it on arrival, and so does core, so sigcord
+/// shows what official Signal shows: nothing of the post or their typing,
+/// for the admin and the other members alike. Their reaction still comes,
+/// and once the group is open again, their posts do.
+#[tokio::test]
+async fn a_non_admins_post_in_an_announcement_only_group_is_dropped() {
+    let net = MockNetwork::new();
+    let (a_b, b_b, c_b) = (net.account("A"), net.account("B"), net.account("C"));
+    let (a, b, c) = (client(&a_b).await, client(&b_b).await, client(&c_b).await);
+    let g = a_b.create_group("Notices", "", &[b.me(), c.me()]).await.unwrap().id;
+    a_b.update_group(&g, GroupChange { announcement_only: Some(true), ..Default::default() }).await.unwrap();
+    for (who, x) in [("A", &a), ("C", &c)] {
+        until(&format!("{who} hears it's admins only"), || x.group_info(&g).is_some_and(|i| i.announcement_only)).await;
+    }
+    let hi = a.send_text(&g, "Welcome", None).await.unwrap();
+    until("C has A's post", || c.messages(&g, 10, None).iter().any(|m| m.sent_at == hi)).await;
+
+    let post = |sent_at: u64, body: &str| BackendEvent::Message {
+        group: g,
+        author: b.me(),
+        sent_at,
+        body: body.into(),
+        quote: None,
+        sticker: None,
+        attachments: vec![],
+        edit_of: None,
+        meta: Default::default(),
+    };
+    let at = now_ms();
+    net.unchecked(&b_b, &g, post(at, "me too"));
+    net.unchecked(&b_b, &g, BackendEvent::Typing { group: g, author: b.me(), started: true });
+    let target = MessageRef { group: g, author: a.me(), sent_at: hi };
+    net.unchecked(&b_b, &g, BackendEvent::Reaction { group: g, author: b.me(), target, emoji: "👍".into(), remove: false, at: at + 1 });
+    for (who, x) in [("A", &a), ("C", &c)] {
+        let reacted = || x.messages(&g, 10, None).iter().any(|m| m.sent_at == hi && !m.reactions.is_empty());
+        until(&format!("{who} has B's reaction, which came last"), reacted).await;
+        let msgs = x.messages(&g, 10, None);
+        assert!(msgs.iter().all(|m| m.author != b.me().0), "{who} dropped B's post: {msgs:?}");
+        assert!(x.typing(&g).is_empty(), "{who} dropped B's typing");
+    }
+
+    a_b.update_group(&g, GroupChange { announcement_only: Some(false), ..Default::default() }).await.unwrap();
+    until("C hears it's open", || c.group_info(&g).is_some_and(|i| !i.announcement_only)).await;
+    net.unchecked(&b_b, &g, post(at + 2, "now?"));
+    until("C has B's post", || c.messages(&g, 10, None).iter().any(|m| m.author == b.me().0 && m.sent_at == at + 2)).await;
+}
+
+/// Timed out: every way of posting, threads, reactions and pins are
+/// refused alike (slowmode and the rest were before; files, voice notes,
+/// GIFs, polls and slash commands now say the same).
+#[tokio::test]
+async fn a_timeout_refuses_every_path_alike() {
+    use guild_core::client::ClientError;
+    let w = world().await;
+    let g = general(&w);
+    let view = |c: &Client| c.channels(w.sid.as_str()).categories.iter().flat_map(|k| k.channels.clone()).find(|v| v.group == g.to_base64()).unwrap();
+    until("Ada can post", || view(&w.ada).can_send).await;
+    let hi = w.owner.send_text(&g, "hi", None).await.unwrap();
+    let hi = MessageRef { group: g, author: w.owner.me(), sent_at: hi };
+    let thread = w.owner.create_thread(&hi, "Chat").await.unwrap();
+    until("Ada has it", || w.ada.messages(&g, 10, None).iter().any(|m| m.sent_at == hi.sent_at && m.thread.is_some())).await;
+    let until_t = guild_core::ids::now_ms() + 3_600_000;
+    w.owner.timeout_member(&w.sid, &w.ada.me(), Some(until_t)).await.unwrap();
+    until("Ada sees it", || !view(&w.ada).can_send && !view(&w.ada).can_react).await;
+    let before = w.net.chat_attempts(&w.ada.me(), &g).len();
+    let (dir, png) = send_refusal_png();
+    let timed_out = |e: &ClientError| matches!(e, ClientError::TimedOut { until } if *until == until_t);
+    let mut said = every_post(&w.ada, &g, &png).await;
+    said.extend([
+        ("start_in_thread", w.ada.start_in_thread(&w.sid, &thread, "hm", None).await.map(drop)),
+        ("start_attachment_in_thread", w.ada.start_attachment_in_thread(&w.sid, &thread, &png, "", None).await.map(drop)),
+        ("create_thread", w.ada.create_thread(&hi, "Mine").await.map(drop)),
+        ("react", w.ada.react(&hi, ReactionEmoji::Unicode("👍".into()), true).await),
+        ("super_react", w.ada.super_react(&hi, ReactionEmoji::Unicode("👍".into()), true).await),
+        ("pin", w.ada.pin(&hi, true).await),
+    ]);
+    for (what, r) in said {
+        let e = r.err().unwrap_or_else(|| panic!("{what} went"));
+        assert!(timed_out(&e), "{what}: {e:?}");
+        assert!(e.user_text(until_t - 3_600_000).starts_with("You're timed out for another"), "{what}");
+    }
+    assert_eq!(w.net.chat_attempts(&w.ada.me(), &g).len(), before, "nothing reached Signal");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Behind an age gate, a forum's chat, an archived thread, a channel we
+/// haven't joined: refused up front in the words the composer uses for a
+/// file (`upload_refusal`), with nothing sent.
+#[tokio::test]
+async fn age_gates_forums_archived_threads_and_unjoined_channels_refuse_up_front() {
+    use guild_core::client::ClientError;
+    let w = world().await;
+    let view = |c: &Client, id: &ChannelId| c.channels(w.sid.as_str()).categories.iter().flat_map(|k| k.channels.clone()).find(|v| v.id == id.0);
+    let (dir, png) = send_refusal_png();
+
+    // Age-restricted: the gate shows instead of the composer.
+    let late = w.owner.create_channel(&w.sid, "late-night", None, ChannelKind::Text, Visibility::Everyone).await.unwrap();
+    w.owner.edit_channel(&w.sid, &late, ChannelEdit { age_restricted: Some(true), ..Default::default() }).await.unwrap();
+    let lg = w.owner.manifest(&w.sid).unwrap().channel(&late).unwrap().group.id;
+    until("Ada is in it, behind the gate", || view(&w.ada, &late).is_some_and(|v| v.joined && v.can_send && v.age_gate)).await;
+    w.owner.confirm_age();
+    let grown = w.owner.send_text(&lg, "grown-up talk", None).await.unwrap();
+    let grown = MessageRef { group: lg, author: w.owner.me(), sent_at: grown };
+    let gated = guild_core::paste::upload_refusal(view(&w.ada, &late).as_ref().map(guild_core::paste::Chat::from).as_ref(), guild_core::paste::Composer::Chat).unwrap();
+    all_refused(every_post(&w.ada, &lg, &png).await, |e| matches!(e, ClientError::AgeGate), gated);
+    let r = w.ada.react(&grown, ReactionEmoji::Unicode("👍".into()), true).await;
+    assert!(matches!(r, Err(ClientError::AgeGate)), "{r:?}");
+    assert!(w.net.chat_attempts(&w.ada.me(), &lg).is_empty());
+    w.ada.confirm_age();
+    w.ada.start_text(&lg, "old enough", None).await.unwrap();
+
+    // A forum's chat takes posts, not loose messages or files.
+    let ideas = w.owner.create_channel(&w.sid, "ideas", None, ChannelKind::Text, Visibility::Everyone).await.unwrap();
+    w.owner.edit_channel(&w.sid, &ideas, ChannelEdit { forum: Some(true), ..Default::default() }).await.unwrap();
+    let fg = w.owner.manifest(&w.sid).unwrap().channel(&ideas).unwrap().group.id;
+    until("Ada sees the forum", || view(&w.ada, &ideas).is_some_and(|v| v.kind == "forum" && v.can_send)).await;
+    let files_in_posts = guild_core::paste::upload_refusal(view(&w.ada, &ideas).as_ref().map(guild_core::paste::Chat::from).as_ref(), guild_core::paste::Composer::Chat).unwrap();
+    for (what, r) in every_post(&w.ada, &fg, &png).await {
+        let e = r.err().unwrap_or_else(|| panic!("{what} went"));
+        let ClientError::PostsOnly { files } = e else { panic!("{what}: {e:?}") };
+        let words = if files { files_in_posts } else { "Messages go in a post here: start one with New Post." };
+        assert_eq!(e.user_text(0), words, "{what}");
+        assert_eq!(files, what.contains("attachment") || what.contains("voice") || what.contains("view_once") || what.contains("gif"), "{what}");
+    }
+    assert!(w.net.chat_attempts(&w.ada.me(), &fg).is_empty());
+    w.ada.start_post(&fg, "An idea", "owls at noon", &[]).await.unwrap();
+
+    // An archived thread is read-only: no reply in it (from its composer
+    // or the channel's, to its root too), reaction or edit there.
+    let g = general(&w);
+    let root = w.owner.send_text(&g, "thread here", None).await.unwrap();
+    let root = MessageRef { group: g, author: w.owner.me(), sent_at: root };
+    let id = w.owner.create_thread(&root, "Owls").await.unwrap();
+    until("Ada sees the thread", || w.ada.threads(&g).iter().any(|t| t.id == id)).await;
+    let inside = w.ada.send_in_thread(&w.sid, &id, "in here", None).await.unwrap();
+    let inside = MessageRef { group: g, author: w.ada.me(), sent_at: inside };
+    w.owner.edit_thread(&w.sid, &id, None, Some(true)).await.unwrap();
+    until("Ada sees it archived", || w.ada.threads(&g).iter().any(|t| t.id == id && t.archived)).await;
+    let before = w.net.chat_attempts(&w.ada.me(), &g).len();
+    all_refused(
+        vec![
+            ("start_in_thread", w.ada.start_in_thread(&w.sid, &id, "more", None).await.map(drop)),
+            ("send_in_thread", w.ada.send_in_thread(&w.sid, &id, "more", None).await.map(drop)),
+            ("start_attachment_in_thread", w.ada.start_attachment_in_thread(&w.sid, &id, &png, "", None).await.map(drop)),
+            ("reply to the root", w.ada.start_text(&g, "more", Some(&root)).await.map(drop)),
+            ("reply in it", w.ada.start_text(&g, "more", Some(&inside)).await.map(drop)),
+            ("file reply to the root", w.ada.start_attachment_reply(&g, &png, "", Some(&root)).await.map(drop)),
+            ("/shrug reply", w.ada.run_command(&g, "/shrug", Some(&inside), false).await.map(drop)),
+            ("react in it", w.ada.react(&inside, ReactionEmoji::Unicode("👍".into()), true).await),
+            ("edit in it", w.ada.edit_message(&g, inside.sent_at, "edited").await),
+        ],
+        |e| matches!(e, ClientError::ThreadArchived),
+        "This thread is archived.",
+    );
+    assert_eq!(w.net.chat_attempts(&w.ada.me(), &g).len(), before, "nothing reached Signal");
+    // Its root is the channel's: reacting to it, and posting beside it.
+    w.ada.react(&root, ReactionEmoji::Unicode("👍".into()), true).await.unwrap();
+    w.ada.start_text(&g, "beside it", None).await.unwrap();
+
+    // An opt-in channel we don't follow: not in its Signal group.
+    let quiet = w.owner.create_channel_opt_in(&w.sid, "quiet", None, ChannelKind::Text, Visibility::Everyone, true).await.unwrap();
+    let qg = w.owner.manifest(&w.sid).unwrap().channel(&quiet).unwrap().group.id;
+    until("Ada sees it, unjoined", || view(&w.ada, &quiet).is_some_and(|v| !v.joined && !v.can_send)).await;
+    all_refused(every_post(&w.ada, &qg, &png).await, |e| matches!(e, ClientError::NotJoined { server: true }), "You're not in this channel yet.");
+    assert!(w.net.chat_attempts(&w.ada.me(), &qg).is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Slowmode counts a text still on its way for a poll and a sticker too,
+/// as the channel list's countdown does.
+#[tokio::test]
+async fn slowmode_holds_polls_and_stickers_behind_a_queued_text() {
+    use guild_core::client::ClientError;
+    let w = world().await;
+    let ch = w.owner.manifest(&w.sid).unwrap().channels[0].clone();
+    let g = ch.group.id;
+    let view = |c: &Client| c.channels(w.sid.as_str()).categories.iter().flat_map(|k| k.channels.clone()).find(|v| v.id == ch.id.0).unwrap();
+    until("Ada can post", || view(&w.ada).can_send).await;
+    w.owner.edit_channel(&w.sid, &ch.id, ChannelEdit { slowmode: Some(30), ..Default::default() }).await.unwrap();
+    until("Ada sees slowmode", || view(&w.ada).slowmode == 30).await;
+    w.net.trouble_sends(&w.ada.me(), &[(Duration::from_millis(500), false)]);
+    let first = w.ada.start_text(&g, "first", None).await.unwrap();
+    assert!(view(&w.ada).slowmode_wait > 0, "the countdown starts at send");
+    let sticker = Sticker { pack: PackRef { pack_id: "00".repeat(16), pack_key: "00".repeat(32) }, sticker_id: 0, emoji: "🦉".into() };
+    for (what, r) in [
+        ("send_poll", w.ada.send_poll(&g, "pizza?", &["yes".into(), "no".into()], false).await.map(drop)),
+        ("start_sticker", w.ada.start_sticker(&g, sticker.clone()).await.map(drop)),
+        ("send_sticker", w.ada.send_sticker(&g, sticker).await.map(drop)),
+        ("/shrug", w.ada.run_command(&g, "/shrug", None, false).await.map(drop)),
+    ] {
+        assert!(matches!(r, Err(ClientError::Slowmode { wait }) if wait > 0 && wait <= 30), "{what}: {r:?}");
+    }
+    assert_eq!(w.ada.sending(&g).len(), 1, "only the first");
+    within("the first goes", w.ada.send_outcome(&g, first)).await.unwrap();
+}
+
+/// A server's rules, a nickname and a custom status keep core's limits on
+/// every app: the phone's boxes had them and the computer's didn't, so
+/// core refuses past them (limits.rs) and a status is cut.
+#[tokio::test]
+async fn rules_nicknames_and_statuses_keep_cores_limits() {
+    use guild_core::client::ClientError;
+    use guild_core::limits::{MAX_CUSTOM_STATUS, MAX_NICKNAME, MAX_RULES, MAX_RULE_CHARS};
+    let w = world().await;
+    let many: Vec<String> = (0..=MAX_RULES).map(|i| format!("Rule {i}")).collect();
+    let r = w.owner.set_rules(&w.sid, many.clone()).await;
+    assert!(matches!(r, Err(ClientError::Invalid(_))), "{r:?}");
+    assert!(w.owner.manifest(&w.sid).unwrap().rules.is_empty(), "nothing saved");
+    w.owner.set_rules(&w.sid, many[..MAX_RULES].to_vec()).await.unwrap();
+    assert_eq!(w.owner.manifest(&w.sid).unwrap().rules.len(), MAX_RULES);
+
+    // Each rule at most Discord's 300 characters (not bytes), as we set them.
+    let r = w.owner.set_rules(&w.sid, vec!["Be kind.".into(), "r".repeat(MAX_RULE_CHARS + 1)]).await;
+    assert!(matches!(&r, Err(ClientError::Invalid(why)) if why.contains("300")), "{r:?}");
+    assert_eq!(w.owner.manifest(&w.sid).unwrap().rules.len(), MAX_RULES, "nothing saved");
+    let full = "é".repeat(MAX_RULE_CHARS);
+    w.owner.set_rules(&w.sid, vec![format!("  {full}  ")]).await.unwrap();
+    assert_eq!(w.owner.manifest(&w.sid).unwrap().rules, [full.clone()], "trimmed, then counted");
+    // A longer rule that comes to us (an older app's, a bot's) still shows:
+    // only our own sending is refused.
+    let long = "x".repeat(MAX_RULE_CHARS * 2);
+    w.owner
+        .edit(&w.sid, |m| {
+            m.rules = vec![long.clone()];
+            m.rules_rev += 1;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    until("Ada sees the long rule", || w.ada.manifest(&w.sid).is_some_and(|m| m.rules == [long.clone()])).await;
+
+    let long = "n".repeat(MAX_NICKNAME + 1);
+    let r = w.owner.set_nickname(&w.sid, Some(long)).await;
+    assert!(matches!(r, Err(ClientError::Invalid(_))), "{r:?}");
+    let just = "é".repeat(MAX_NICKNAME);
+    w.owner.set_nickname(&w.sid, Some(just.clone())).await.unwrap();
+    let me = w.owner.me();
+    assert_eq!(w.owner.manifest(&w.sid).unwrap().members[&me].nickname.as_deref(), Some(just.as_str()), "characters, not bytes");
+
+    w.owner.set_custom_status(Some("s".repeat(MAX_CUSTOM_STATUS + 40)), None, None).await;
+    let mine = w.owner.my_presence();
+    assert_eq!(mine.text.map(|t| t.chars().count()), Some(MAX_CUSTOM_STATUS));
+}
+
+/// An event is saved only as its form allows (guild_core::event_rules),
+/// whichever app asks: a name, an end after its start, a channel or a
+/// place, Discord's caps. The phone let one end at its start.
+#[tokio::test]
+async fn events_are_saved_only_as_their_form_allows() {
+    use guild_core::client::EventSpec;
+    let w = world().await;
+    let gen_ch = w.owner.manifest(&w.sid).unwrap().channels[0].id.clone();
+    let spec = |name: &str, end: Option<u64>, channel: Option<ChannelId>, location: Option<&str>| EventSpec {
+        name: name.into(),
+        start: 4_000_000_000_000,
+        end,
+        channel,
+        location: location.map(Into::into),
+        ..Default::default()
+    };
+    for (s, why) in [
+        (spec("Quiz", Some(4_000_000_000_000), Some(gen_ch.clone()), None), "end after it starts"),
+        (spec(" ", None, Some(gen_ch.clone()), None), "Give the event a name"),
+        (spec("Quiz", None, None, None), "Say where it is"),
+        (spec(&"q".repeat(101), None, Some(gen_ch.clone()), None), "100 characters"),
+    ] {
+        let e = w.owner.create_event(&w.sid, s).await.unwrap_err().to_string();
+        assert!(e.contains(why), "{e}");
+    }
+    w.owner.create_event(&w.sid, spec("Quiz", None, None, Some("The pub"))).await.unwrap();
+}
+
+/// A directory only in a text or announcement chat, and a webhook only
+/// into a channel with a chat (guild_core::channel_editor), whichever app
+/// asks. The phone offered both on forums, and Directory on voice channels.
+#[tokio::test]
+async fn directories_and_webhooks_go_by_the_channels_kind() {
+    let w = world().await;
+    let lounge = w.owner.create_channel(&w.sid, "Lounge", None, ChannelKind::Voice, Visibility::Everyone).await.unwrap();
+    let ideas = w.owner.create_channel(&w.sid, "ideas", None, ChannelKind::Text, Visibility::Everyone).await.unwrap();
+    w.owner.edit_channel(&w.sid, &ideas, ChannelEdit { forum: Some(true), ..Default::default() }).await.unwrap();
+    for ch in [&lounge, &ideas] {
+        let e = w.owner.set_directory(&w.sid, ch, true).await.unwrap_err().to_string();
+        assert!(e.contains("text or announcement"), "{e}");
+    }
+    let gen_ch = w.owner.manifest(&w.sid).unwrap().channels[0].id.clone();
+    w.owner.set_directory(&w.sid, &gen_ch, true).await.unwrap();
+
+    // A directory whose kind changes to one that can't be one stops being
+    // one in core, whichever app (or bot) saves the kind: an announcement
+    // channel stays one, a forum or a voice channel doesn't.
+    let dirs = |w: &World| w.owner.manifest(&w.sid).unwrap().directories;
+    let news = w.owner.create_channel(&w.sid, "news", None, ChannelKind::Text, Visibility::Everyone).await.unwrap();
+    w.owner.set_directory(&w.sid, &news, true).await.unwrap();
+    w.owner.edit_channel(&w.sid, &news, ChannelEdit { kind: Some(ChannelKind::Announcement), ..Default::default() }).await.unwrap();
+    assert!(dirs(&w).contains(&news), "an announcement channel may be one");
+    w.owner.edit_channel(&w.sid, &news, ChannelEdit { forum: Some(true), ..Default::default() }).await.unwrap();
+    assert!(!dirs(&w).contains(&news), "a forum may not");
+    w.owner.edit_channel(&w.sid, &news, ChannelEdit { forum: Some(false), ..Default::default() }).await.unwrap();
+    assert!(!dirs(&w).contains(&news), "and it doesn't come back by itself");
+    w.owner.edit_channel(&w.sid, &gen_ch, ChannelEdit { kind: Some(ChannelKind::Voice), ..Default::default() }).await.unwrap();
+    assert!(!dirs(&w).contains(&gen_ch), "nor a voice channel");
+    until("Ada's copy agrees", || w.ada.manifest(&w.sid).is_some_and(|m| m.directories.is_empty())).await;
+
+    w.ada.host_webhooks("https://hooks.example.org/").await.unwrap();
+    until("the owner knows Ada hosts webhooks", || w.owner.webhook_hosts(&w.sid).iter().any(|h| h.aci == w.ada.me().0)).await;
+    let e = w.owner.create_webhook(&w.sid, &ideas, "CI", &w.ada.me()).await.unwrap_err().to_string();
+    assert!(e.contains("not a forum"), "{e}");
+    w.owner.create_webhook(&w.sid, &lounge, "CI", &w.ada.me()).await.unwrap();
+    // No "#" before a voice channel in its line.
+    assert!(w.owner.webhooks(&w.sid).iter().any(|x| x.line.starts_with("Posts in Lounge · Hosted by Ada")), "{:?}", w.owner.webhooks(&w.sid));
+}
+
+/// Leave is offered for a server we don't own: the tree's can_leave, both
+/// apps' (they each worked it out from is_owner).
+#[tokio::test]
+async fn leave_is_for_a_server_we_dont_own() {
+    let w = world().await;
+    assert!(!w.owner.channels(w.sid.as_str()).can_leave, "the owner hands it on first");
+    until("Ada may leave", || w.ada.channels(w.sid.as_str()).can_leave).await;
+    assert!(!w.ada.channels("").can_leave, "not Home");
 }

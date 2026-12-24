@@ -5,7 +5,7 @@
 //! Signal's apps keep the same "message send log". An entry is the Content
 //! exactly as it went out, its timestamp, who it went to with their
 //! devices, and whether it went as a story. The file sits beside presage's
-//! database (as readable as that is), holds a day at most, and nothing from
+//! database (written as that is), holds a day at most, and nothing from
 //! it is ever logged. NullMessages aren't kept: they're only ever a
 //! session's first message, and ours may carry a friend-map location
 //! (app_payload.rs).
@@ -18,6 +18,7 @@
 
 use crate::Mgr;
 use base64::Engine as _;
+use guild_core::at_rest::Vault;
 use guild_core::ids::now_ms;
 use presage::libsignal_service::content::{Content, ContentBody};
 use presage::libsignal_service::prelude::{ProtobufMessage, SessionStoreExt, Uuid};
@@ -27,7 +28,6 @@ use presage::proto::SyncMessage;
 use presage::store::{ContentsStore, Store};
 use serde_json::{json, Value};
 use std::cell::RefCell;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 /// How long an entry is kept (Signal's apps keep a day too).
@@ -60,6 +60,7 @@ pub(crate) struct Entry {
 pub(crate) struct Log {
     entries: Vec<Entry>,
     file: Option<PathBuf>,
+    vault: Vault,
     /// Lines appended since the file was last written whole.
     appended: usize,
 }
@@ -96,30 +97,14 @@ fn from_json(v: &Value) -> Option<Entry> {
     })
 }
 
-/// Create (or open) the file readable by us alone.
-pub(crate) fn open_private(file: &Path, append: bool) -> std::io::Result<std::fs::File> {
-    let mut o = std::fs::OpenOptions::new();
-    o.create(true);
-    if append {
-        o.append(true);
-    } else {
-        o.write(true).truncate(true);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        o.mode(0o600);
-    }
-    o.open(file)
-}
-
 impl Log {
     /// The log kept in `file`, without what's too old.
-    pub fn open(file: PathBuf, now: u64) -> Self {
-        let entries = std::fs::read_to_string(&file)
-            .map(|s| s.lines().filter_map(|l| serde_json::from_str(l).ok()).filter_map(|v| from_json(&v)).collect())
+    pub fn open(file: PathBuf, now: u64, vault: Vault) -> Self {
+        let entries = vault
+            .log_read(&file)
+            .map(|l| l.iter().filter_map(|l| serde_json::from_slice(l).ok()).filter_map(|v| from_json(&v)).collect())
             .unwrap_or_default();
-        let mut log = Log { entries, file: Some(file), appended: 0 };
+        let mut log = Log { entries, file: Some(file), vault, appended: 0 };
         log.prune(now);
         log.rewrite();
         log
@@ -130,8 +115,7 @@ impl Log {
             return;
         }
         if let Some(file) = &self.file {
-            let line = to_json(&e).to_string() + "\n";
-            if let Err(err) = open_private(file, true).and_then(|mut f| f.write_all(line.as_bytes())) {
+            if let Err(err) = self.vault.log_add(file, &[to_json(&e).to_string().into_bytes()], false) {
                 tracing::debug!("send log: could not write: {err}");
             }
         }
@@ -163,14 +147,8 @@ impl Log {
     fn rewrite(&mut self) {
         self.appended = 0;
         let Some(file) = &self.file else { return };
-        let tmp = file.with_extension("jsonl.new");
-        let mut out = String::new();
-        for e in &self.entries {
-            out.push_str(&to_json(e).to_string());
-            out.push('\n');
-        }
-        let written = open_private(&tmp, false).and_then(|mut f| f.write_all(out.as_bytes())).and_then(|_| std::fs::rename(&tmp, file));
-        if let Err(err) = written {
+        let lines: Vec<Vec<u8>> = self.entries.iter().map(|e| to_json(e).to_string().into_bytes()).collect();
+        if let Err(err) = self.vault.log_add(file, &lines, true) {
             tracing::debug!("send log: could not rewrite: {err}");
         }
     }
@@ -182,8 +160,8 @@ thread_local! {
 }
 
 /// Keep the log in a file beside presage's database.
-pub(crate) fn keep_beside(db: &Path) {
-    let log = Log::open(db.with_file_name("send-log.jsonl"), now_ms());
+pub(crate) fn keep_beside(db: &Path, vault: &Vault) {
+    let log = Log::open(db.with_file_name("send-log.jsonl"), now_ms(), vault.clone());
     LOG.with(|l| *l.borrow_mut() = log);
 }
 
@@ -397,7 +375,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("sg-send-log-{}", rand::random::<u64>()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("send-log.jsonl");
-        let mut log = Log::open(file.clone(), 1000);
+        let mut log = Log::open(file.clone(), 1000, Vault::plain());
         log.add(entry(1000, 1, A, vec![1, 3]), 1000);
         log.add(entry(5000, 2, B, vec![1]), 5000);
         drop(log);
@@ -406,7 +384,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt as _;
             assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
         }
-        let log = Log::open(file.clone(), 1000 + KEEP_MS);
+        let log = Log::open(file.clone(), 1000 + KEEP_MS, Vault::plain());
         assert!(log.find(1, A, Some(3)).is_none(), "pruned on opening");
         assert_eq!(log.find(2, B, Some(1)).map(|e| e.content.clone()), Some(vec![1, 2, 3]));
         assert_eq!(std::fs::read_to_string(&file).unwrap().lines().count(), 1, "the file was rewritten without it");
@@ -511,13 +489,13 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("sg-send-log-{}", rand::random::<u64>()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("send-log.jsonl");
-        let mut log = Log::open(file.clone(), 1000);
+        let mut log = Log::open(file.clone(), 1000, Vault::plain());
         log.add(Entry { story: true, ..entry(1000, 1, A, vec![1]) }, 1000);
         log.add(entry(1000, 2, A, vec![1]), 1000);
         drop(log);
         let lines = std::fs::read_to_string(&file).unwrap();
         assert_eq!(lines.lines().filter(|l| l.contains("\"s\"")).count(), 1, "only the story says so");
-        let log = Log::open(file, 2000);
+        let log = Log::open(file, 2000, Vault::plain());
         assert!(log.find(1, A, Some(1)).unwrap().story);
         assert!(!log.find(2, A, Some(1)).unwrap().story, "older lines have no mark: not stories");
         std::fs::remove_dir_all(&dir).unwrap();

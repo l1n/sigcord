@@ -1,0 +1,49 @@
+{
+ "about": "A reply typed in a chat's notification that didn't go: its own notification (tag reply-failed:<group>, so the chat's next message doesn't replace it), saying why. A tap opens the chat; no Reply.",
+ "core": "guild_core::notify_fold::reply_failed",
+ "pure": "reply_failed",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "group": "g1+/=",
+    "server": "s1",
+    "why": "Slowmode is on: you can send another message in 30s."
+   },
+   "out": {
+    "tag": "reply-failed:g1+/=",
+    "title": "Couldn’t send your reply",
+    "body": "Slowmode is on: you can send another message in 30s.",
+    "group": "g1+/=",
+    "server": "s1",
+    "event": null,
+    "chat": "",
+    "mention": false,
+    "request": false,
+    "direct": false,
+    "reply": false,
+    "messages": []
+   }
+  },
+  {
+   "in": {
+    "group": "dm",
+    "why": "Couldn't send: Signal didn't allow it."
+   },
+   "out": {
+    "tag": "reply-failed:dm",
+    "title": "Couldn’t send your reply",
+    "body": "Couldn't send: Signal didn't allow it.",
+    "group": "dm",
+    "server": null,
+    "event": null,
+    "chat": "",
+    "mention": false,
+    "request": false,
+    "direct": false,
+    "reply": false,
+    "messages": []
+   }
+  }
+ ]
+}

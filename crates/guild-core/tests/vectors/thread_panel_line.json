@@ -1,0 +1,26 @@
+{
+ "about": "Under a thread's first message, over its replies: how many, or an invitation while there are none. The computer said \"No replies yet\" there; the phone said \"No replies yet. Start the conversation.\" at the foot.",
+ "core": "guild_core::thread_words::panel_line",
+ "pure": "thread_panel_line",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "count": 0
+   },
+   "out": "No replies yet. Start the conversation."
+  },
+  {
+   "in": {
+    "count": 1
+   },
+   "out": "1 message"
+  },
+  {
+   "in": {
+    "count": 12
+   },
+   "out": "12 messages"
+  }
+ ]
+}

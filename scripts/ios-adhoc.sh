@@ -19,6 +19,18 @@
 #   ios-adhoc ota [IPA]  (re)write build/out/ios-ota/ for IPA (default: the newest
 #                        in build/out), e.g. after SG_IOS_OTA_URL changes
 #   ios-adhoc inspect [IPA]  an IPA's profiles (devices, expiry) and entitlements
+#   ios-adhoc sync [--dry-run] [--force]  iPhone sign-ups from the bot's server:
+#                        register them at Apple (SG_IOS_ASC_KEY), build if one
+#                        isn't in the last build, upload its install page
+#                        (SG_IOS_OTA_REMOTE) and have the bot tell the testers
+#                        (docs/release/ios-signup.md). It runs its own copy of
+#                        guild-admind (build/ios-sync), renewed from target/ when
+#                        a build there (./dev test-all) left a newer one
+#   ios-adhoc sync rebuild  that copy built now from HEAD's Rust, in a folder of
+#                        its own (also what sync does when there's no copy at all)
+#   ios-adhoc sync check the App Store Connect key, read-only (counts only)
+#   ios-adhoc sync agent install|remove|status|print  run sync every
+#                        SG_IOS_SYNC_MINUTES (5) while this Mac is awake (launchd)
 #
 # Settings (SG_IOS_*) come from .dev.local, or the file SG_IOS_CONF names; see
 # .dev.local.example. Without SG_IOS_TEAM, a device build signs with no
@@ -249,7 +261,9 @@ flutter_config() {
 # archive XCCONFIG SIGN: Runner.xcarchive in build/ios-adhoc/. Its own
 # DerivedData, so it never mixes with ios-sim's or another checkout's.
 # SIGN 0: no team, signed locally ("-"), which needs no account and still
-# signs in the entitlements (with signing off, Xcode skips them).
+# signs in the entitlements (with signing off, Xcode skips them). The export
+# signs it all again, so with an API key that's also how a build for the
+# testers is archived (cloud_signed).
 archive() {
   local xcc="$1" sign="$2" extra=()
   rm -rf "$work/Runner.xcarchive"
@@ -263,6 +277,13 @@ archive() {
     -destination 'generic/platform=iOS' -archivePath "$work/Runner.xcarchive" \
     -derivedDataPath "$work/DerivedData" -xcconfig "$xcc" ${extra[@]+"${extra[@]}"}
 }
+
+# With an App Store Connect key, Xcode's export has Apple sign with the
+# team's cloud-managed certificate, whose private key never comes here. So
+# nothing asks for the login keychain's password: a development certificate
+# there made codesign ask, and a sync with nobody at the Mac waited on that
+# window for half an hour (2026-12-22).
+cloud_signed() { [ "$signing" = automatic ] && [ -n "$asc_key" ]; }
 
 # The entitlements signed into the archive's app and extensions.
 show_entitlements() {
@@ -546,7 +567,11 @@ build_cmd() {
   step "Flutter's release config (build $build)" ios-adhoc-flutter flutter_config "$build"
   if [ "$sign" = 1 ]; then
     xcc="$(write_xcconfig "$team")"
-    step "archive, signed by team $team ($signing)" ios-adhoc-archive archive "$xcc" 1
+    if cloud_signed; then
+      step "archive (signed locally; the export signs it as team $team, at Apple)" ios-adhoc-archive archive "$xcc" 0
+    else
+      step "archive, signed by team $team ($signing)" ios-adhoc-archive archive "$xcc" 1
+    fi
   else
     local t="$team"; [ -n "$t" ] || t=$PLACEHOLDER_TEAM
     xcc="$(write_xcconfig "$t")"
@@ -577,12 +602,128 @@ build_cmd() {
   fi
 }
 
+# --- sync -------------------------------------------------------------------------
+# guild-admind ios-sync does the work (crates/guild-admind/src/iossync/); this
+# hands it the settings and keeps launchd's agent.
+AGENT=app.sigcord.ios-sync
+agent_plist="$HOME/Library/LaunchAgents/$AGENT.plist"
+
+# agent_print: the agent's plist, for this checkout, with this shell's PATH
+# (launchd's own has no Homebrew, nix or Flutter).
+agent_print() {
+  local mins="${SG_IOS_SYNC_MINUTES:-5}"
+  [[ "$mins" =~ ^[0-9]+$ ]] && [ "$mins" -ge 2 ] || die "✗ SG_IOS_SYNC_MINUTES: 2 or more"
+  python3 -I - "$root/deploy/ios-signup/$AGENT.plist" "$root" "$PATH" "$HOME" "$((mins * 60))" <<'PY'
+import plistlib, sys
+template, root, path, home, secs = sys.argv[1:]
+with open(template, "rb") as f:
+    p = plistlib.load(f)
+p["ProgramArguments"] = [f"{root}/dev", "ios-adhoc", "sync"]
+p["WorkingDirectory"] = root
+p["EnvironmentVariables"] = {"PATH": path, "HOME": home}
+p["StartInterval"] = int(secs)
+p["StandardOutPath"] = p["StandardErrorPath"] = f"{root}/build/logs/ios-sync.log"
+sys.stdout.buffer.write(plistlib.dumps(p))
+PY
+}
+
+agent_cmd() {
+  local dom="gui/$(id -u)"
+  case "${1:-status}" in
+    print) agent_print ;;
+    install)
+      mkdir -p "$(dirname "$agent_plist")" "$logs"
+      agent_print > "$agent_plist.tmp"
+      plutil -lint -s "$agent_plist.tmp" >/dev/null || die "✗ the agent's plist didn't come out right"
+      launchctl bootout "$dom/$AGENT" 2>/dev/null || true
+      mv "$agent_plist.tmp" "$agent_plist"
+      launchctl bootstrap "$dom" "$agent_plist"
+      echo "✓ $AGENT: ./dev ios-adhoc sync every ${SG_IOS_SYNC_MINUTES:-5} min while this Mac is awake."
+      echo "  Log: $(tilde "$logs/ios-sync.log"). Off again: ./dev ios-adhoc sync agent remove" ;;
+    remove)
+      launchctl bootout "$dom/$AGENT" 2>/dev/null || true
+      rm -f "$agent_plist"
+      echo "✓ $AGENT removed" ;;
+    status)
+      if launchctl print "$dom/$AGENT" >/dev/null 2>&1; then
+        echo "$AGENT: loaded ($(tilde "$agent_plist"))"
+        launchctl print "$dom/$AGENT" | grep -E '^\s*(state|runs|last exit code|run interval) =' || true
+      else
+        echo "$AGENT: not loaded (./dev ios-adhoc sync agent install)"
+      fi
+      [ ! -f "$logs/ios-sync.log" ] || { echo "Last of $(tilde "$logs/ios-sync.log"):"; tail -15 "$logs/ios-sync.log"; } ;;
+    *) die "usage: ./dev ios-adhoc sync agent install|remove|status|print" ;;
+  esac
+}
+
+# The sync runs a guild-admind of its own and never builds in target/: that
+# held cargo's lock there for many minutes while ./dev test-all waited (see
+# docs/design/ios-signup.md, The Mac's guild-admind).
+admind="$root/build/ios-sync/guild-admind"
+
+# admind_take FILE: FILE becomes the sync's guild-admind, keeping its date. A
+# copy renamed in, so a sync already running keeps the one it started with.
+admind_take() {
+  mkdir -p "$(dirname "$admind")"
+  rm -f "$admind.new"
+  { /bin/cp -c -p "$1" "$admind.new" 2>/dev/null || /bin/cp -p "$1" "$admind.new"; } && mv -f "$admind.new" "$admind"
+}
+
+# admind_build: guild-admind from HEAD's committed Rust (never a tree in the
+# middle of a merge), in a target folder of its own at low priority. The
+# folder is deleted once it has built; after a failure it stays for the next try.
+admind_build() {
+  local b="$root/build/ios-sync/build" rev main t0=$SECONDS
+  rev="$(git -C "$root" rev-parse HEAD)" || return 1
+  main="$(dirname "$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)")" || return 1
+  # It waits for disk space as ./dev's builds do, but takes no build slot.
+  [ "${SG_NO_GATE:-}" = 1 ] || python3 -I "$root/scripts/gate.py" --main "$main" --checkout "$root" --pid $$ --min-gb 8 || return 1
+  rm -rf "$b/src" && mkdir -p "$b/src" || return 1
+  # -m dates the files now, so cargo rebuilds our crates over an earlier try's.
+  git -C "$root" archive "$rev" Cargo.toml Cargo.lock rust-toolchain.toml crates | tar -x -m -C "$b/src" || return 1
+  echo "building the sync's guild-admind from ${rev:0:9} (build/ios-sync, low priority)..."
+  (cd "$b/src" && CARGO_TARGET_DIR="$b/target" CARGO_INCREMENTAL=0 nice -n 19 cargo build -q --locked -p guild-admind --bin guild-admind) || return 1
+  admind_take "$b/target/debug/guild-admind" || return 1
+  rm -rf "$b"
+  echo "✓ the sync's guild-admind, from ${rev:0:9} ($((SECONDS - t0))s)"
+}
+
+# admind_date: when the sync's guild-admind was built (seconds).
+admind_date() { /usr/bin/stat -f %m "$admind"; }
+
+sync_cmd() {
+  if [ "${1:-}" = agent ]; then shift; agent_cmd "$@"; return; fi
+  if [ "${1:-}" = rebuild ]; then admind_build || die "✗ couldn't build the sync's guild-admind"; return; fi
+  [ -z "${SG_IOS_TEAM:-}" ] && [ "${1:-}" != check ] && die "✗ SG_IOS_TEAM isn't set (.dev.local): sync builds for your team"
+  echo "== ios-sync $(date -u +%FT%TZ)"
+  # .dev.local's settings, for guild-admind (it reads them from the environment).
+  export SG_ROOT="$root" SG_IOS_OTA_URL="$ota_url" SG_IOS_ASC_KEY="$asc_key"
+  export SG_IOS_ASC_KEY_ID SG_IOS_ASC_ISSUER SG_IOS_ASC_API SG_IOS_OTA_REMOTE SG_IOS_DEVICE_STOP \
+    SG_IOS_DAILY_CAP SG_IOS_SYNC_HOME SG_BOT_HOME SG_BOT_REMOTE SG_BOT_REMOTE_DIR \
+    SG_BOT_REMOTE_ADMIND SG_BOT_REMOTE_ADMIND_DATA SG_BOT_SSH SG_BOT_SCP
+  # target/'s guild-admind when it's newer (the root tests build it, so
+  # ./dev test-all renews it), else the last one; built only if there's none.
+  local built="${CARGO_TARGET_DIR:-$root/target}/debug/guild-admind" t
+  if [ -x "$built" ] && { [ ! -x "$admind" ] || [ "$built" -nt "$admind" ]; }; then
+    if admind_take "$built"; then
+      echo "guild-admind: target/'s, built $(/bin/date -r "$(admind_date)" '+%F %R')"
+    else
+      echo "! couldn't copy $(tilde "$built"); running the last guild-admind"
+    fi
+  fi
+  [ -x "$admind" ] || admind_build || die "✗ no guild-admind to run, and couldn't build one"
+  t="$(git -C "$root" log -1 --first-parent --format=%ct HEAD -- Cargo.lock crates/guild-core crates/guild-signalcli crates/guild-admind 2>/dev/null || true)"
+  [ "${t:-0}" -le "$(admind_date)" ] || echo "guild-admind predates HEAD's last change to its Rust: ./dev test-all renews it, or ./dev ios-adhoc sync rebuild"
+  exec "$admind" ios-sync "$@"
+}
+
 cmd="${1:-build}"; shift || true
 case "$cmd" in
   build)    build_cmd 1 ;;
   unsigned) build_cmd 0 ;;
   check)    check_cmd ;;
   devices)  devices_cmd ;;
+  sync)     sync_cmd "$@" ;;
   ota|inspect)
     require unsigned
     ipa="${1:-$(ls -t "$out"/sigcord-*.ipa 2>/dev/null | head -1)}"

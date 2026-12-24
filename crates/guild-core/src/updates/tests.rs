@@ -204,14 +204,52 @@ fn reads_ios_line_and_page() {
 }
 
 #[test]
+fn reads_linux_and_windows_lines_as_the_macs() {
+    let s = sig_line(7);
+    let sig = B64.encode([7u8; 64]);
+    for (p, word) in [(Platform::Linux, "linux"), (Platform::Windows, "windows")] {
+        let want = |name: &str, build: &str| Some(Line { name: name.into(), build: b(build), build_text: build.into(), sig: Some(sig.clone()), link: None });
+        let l = |body: String| line(p, &body);
+        assert_eq!(l(format!("sigcord update {word} 1.2.3 (45)\n{s}")), want("1.2.3", "45"));
+        assert_eq!(l(format!("New build!\n  sigcord update {word} 0.1.0 (20261215.1432)  \r\n{s}\r\nFixes calls.")), want("0.1.0", "20261215.1432"));
+        assert_eq!(l(format!("{s}\nsigcord update {word} 2.0-beta+4 (7)")), want("2.0-beta+4", "7"), "the signature may come first");
+        assert_eq!(l(format!("sigcord update {word} 1.2.3 (45)\nsig=nope\n{s}")), want("1.2.3", "45"));
+        for body in [
+            format!("sigcord update {word} 1.2.3 (45)"),
+            format!("sigcord update {word} 1.2.3 (45)\nsig={}", B64.encode([1u8; 63])),
+            format!("sigcord update {word} 1.2.3\n{s}"),
+            format!("sigcord update {word} 1.2.3 (1.2.3.4)\n{s}"),
+            format!("Sigcord Update {} 1.2.3 (45)\n{s}", word.to_uppercase()),
+            format!("try sigcord update {word} 1.2.3 (45) later\n{s}"),
+            format!("sigcord update {word}  1.2.3 (45)\n{s}"),
+            // The others' lines, signed or not.
+            format!("sigcord update 1.2.3 (2045)\n{s}"),
+            format!("sigcord update mac 1.2.3 (45)\n{s}"),
+            format!("sigcord update ios 1.2.3 (45)\nhttps://example.org/\n{s}"),
+        ] {
+            assert_eq!(l(body.clone()), None, "{p:?}: {body}");
+        }
+    }
+    assert_eq!(desktop_line(Platform::Android, "sigcord update 1.2.3 (2045)"), None, "Android's line has no word");
+}
+
+#[test]
 fn each_platform_reads_only_its_own() {
     let android = "sigcord update 1.2.3 (2045)";
     let mac = format!("sigcord update mac 0.1.1 (20261216.0900)\n{}", sig_line(2));
     let ios = "sigcord update ios 1.2.3 (612193923)\nhttps://example.org/";
-    let read = |body: &str| [Platform::Android, Platform::Mac, Platform::Ios].map(|p| line(p, body).is_some());
-    assert_eq!(read(android), [true, false, false]);
-    assert_eq!(read(&mac), [false, true, false]);
-    assert_eq!(read(ios), [false, false, true]);
+    let linux = format!("sigcord update linux 0.1.1 (20261216.0900)\n{}", sig_line(2));
+    let windows = format!("sigcord update windows 0.1.1 (20261216.0900)\n{}", sig_line(2));
+    let read = |body: &str| [Platform::Android, Platform::Mac, Platform::Ios, Platform::Linux, Platform::Windows].map(|p| line(p, body).is_some());
+    assert_eq!(read(android), [true, false, false, false, false]);
+    assert_eq!(read(&mac), [false, true, false, false, false]);
+    assert_eq!(read(ios), [false, false, true, false, false]);
+    assert_eq!(read(&linux), [false, false, false, true, false]);
+    assert_eq!(read(&windows), [false, false, false, false, true]);
+    // Each desktop build reads its own platform's.
+    use crate::desktop_os::DesktopOs;
+    assert_eq!([DesktopOs::Mac, DesktopOs::Linux, DesktopOs::Windows].map(Platform::desktop), [Platform::Mac, Platform::Linux, Platform::Windows]);
+    assert_eq!(serde_json::to_value([Platform::Linux, Platform::Windows]).unwrap(), serde_json::json!(["linux", "windows"]));
 }
 
 #[test]
@@ -343,6 +381,36 @@ fn the_mac_chooses_the_highest_newer_build() {
 }
 
 #[test]
+fn linux_and_windows_choose_as_the_mac_does() {
+    let s = sig_line(4);
+    let z = [att("z", "application/zip", "sigcord-linux.zip")];
+    for (p, word) in [(Platform::Linux, "linux"), (Platform::Windows, "windows")] {
+        let (l1, l2) = (format!("sigcord update {word} 0.1.0 (10)\n{s}"), format!("sigcord update {word} 0.1.2 (12)\n{s}"));
+        let o = offers([post(&l1, PUB, 1, &z), post(&l2, PUB, 2, &z)], &cfg(), p, b("5"));
+        assert_eq!(o.iter().map(|o| o.line.build).collect::<Vec<_>>(), vec![b("12"), b("10")], "{p:?}: best first");
+        assert_eq!(o[0].file_name(), format!("sigcord-{word}-12-2.zip"));
+        assert_eq!((o[0].sig(), o[0].view().code), (Some([4u8; 64]), None));
+        let none = |post: Post, why: &str| assert!(offers([post], &cfg(), p, b("5")).is_empty(), "{p:?}: {why}");
+        none(post(&l2, OTHER, 1, &z), "not a publisher");
+        none(post(&l2, PUB, 1, &[]), "no file");
+        none(post(&l2, PUB, 1, &[apk("a")]), "an .apk, not a zip");
+        assert!(offers([post(&l2, PUB, 1, &z)], &cfg(), p, b("12")).is_empty(), "{p:?}: what we have");
+        // The Mac's post, with its zip, isn't this platform's; nor this
+        // platform's the Mac's or Android's.
+        let mac = format!("sigcord update mac 0.1.3 (13)\n{s}");
+        none(post(&mac, PUB, 1, &[zip("m")]), "the Mac's post");
+        assert!(offers([post(&l2, PUB, 1, &z)], &cfg(), Platform::Mac, b("5")).is_empty(), "the Mac ignores {p:?}'s post");
+        assert!(offers([post(&l2, PUB, 1, &[apk("a")])], &cfg(), Platform::Android, Build::code(1)).is_empty(), "Android ignores {p:?}'s post");
+        assert!(offers([post(&l2, PUB, 1, &z)], &cfg(), Platform::Ios, Build::code(1)).is_empty(), "iOS ignores {p:?}'s post");
+    }
+    // Linux and Windows ignore each other's.
+    let lin = format!("sigcord update linux 0.1.2 (12)\n{s}");
+    assert!(offers([post(&lin, PUB, 1, &z)], &cfg(), Platform::Windows, b("5")).is_empty());
+    let win = format!("sigcord update windows 0.1.2 (12)\n{s}");
+    assert!(offers([post(&win, PUB, 1, &z)], &cfg(), Platform::Linux, b("5")).is_empty());
+}
+
+#[test]
 fn ios_offers_a_page_not_a_file() {
     let (p1, p2) = ("sigcord update ios 1.2.3 (100)\nhttps://example.org/a/", "sigcord update ios 1.2.4 (101)\nhttps://example.org/b/");
     let o = offers([post(p1, PUB, 1, &[]), post(p2, PUB, 2, &[]), post(p1, PUB, 3, &[])], &cfg(), Platform::Ios, Build::code(99));
@@ -377,5 +445,17 @@ fn downloads_of_builds_we_have_are_cleared() {
     }
     clean(&mac, Platform::Mac, b("2"));
     assert_eq!(ls(&mac), ["sigcord-mac-3-9.zip", "staged-2-7", "swap.json"], "the Mac's own files stay");
+    // Linux's and Windows' folders as the Mac's, each clearing only its own.
+    for (p, word, other) in [(Platform::Linux, "linux", "windows"), (Platform::Windows, "windows", "linux")] {
+        let dir = d.join(word);
+        std::fs::create_dir_all(dir.join("staged-2-7/sigcord")).unwrap();
+        for f in [format!("sigcord-{word}-1-5.zip"), format!("sigcord-{word}-3-9.zip"), format!("sigcord-{word}-3-9.part"), format!("sigcord-{other}-1-5.zip"), "swap.json".into()] {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        clean(&dir, p, b("2"));
+        let mut want = vec![format!("sigcord-{other}-1-5.zip"), format!("sigcord-{word}-3-9.zip"), "staged-2-7".into(), "swap.json".into()];
+        want.sort();
+        assert_eq!(ls(&dir), want, "{p:?}");
+    }
     std::fs::remove_dir_all(&d).unwrap();
 }

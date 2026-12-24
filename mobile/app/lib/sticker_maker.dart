@@ -9,11 +9,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter/services.dart' show Clipboard, ClipboardData, rootBundle;
+import 'package:flutter/services.dart' show rootBundle;
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
 import 'attachments.dart' show NativeFiles;
+import 'copied.dart';
 import 'emoji.dart' show showEmojiPicker;
 import 'mod_reason.dart' show confirmAsk;
 import 'my_profile.dart' show CoreCall, PhotoCropScreen;
@@ -481,10 +482,10 @@ class _StickerPackScreenState extends State<StickerPackScreen> {
                 key: const ValueKey('maker copy'),
                 icon: const Icon(Icons.copy_rounded, size: 18),
                 label: Text(l['copy_link'] as String),
-                onPressed: () async {
-                  await Clipboard.setData(ClipboardData(text: published['link'] as String));
-                  if (mounted) setState(() => said = (l['copied'] as String, false));
-                },
+                // Said where the system doesn't say it (copied.dart).
+                onPressed: () => copyText(published['link'] as String, l['copied'] as String, (words) {
+                  if (mounted) setState(() => said = (words, false));
+                }, what: Copying.link),
               ),
             ),
           ),

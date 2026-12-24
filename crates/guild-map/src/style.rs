@@ -18,7 +18,7 @@ const TEXT: u32 = 0x5B544DFF;
 /// The same map for dark themes: each colour of the style above with its
 /// night counterpart (RGB), picked by hand so roads stay lighter than the
 /// land, casings darker, water blue and parks green.
-pub const NIGHT: [(u32, u32); 26] = [
+pub const NIGHT: [(u32, u32); 27] = [
     (LAND >> 8, 0x1B1D20),
     (WATER >> 8, 0x1B3349),
     (WATER_TEXT >> 8, 0x8FBCE0),
@@ -45,6 +45,7 @@ pub const NIGHT: [(u32, u32); 26] = [
     (0xE0A955, 0x5A3D17),
     (0xFFC970, 0x9C7034),
     (0x6FB0D8, 0x3E6F91),
+    (0xA99C92, 0x6E6A70),
 ];
 
 /// A style colour (RRGGBBAA) as it is at night; one the table doesn't
@@ -77,6 +78,7 @@ enum Pass {
     River,
     Stream,
     Building,
+    Border,
     Path,
     Rail,
     MinorCase,
@@ -90,7 +92,7 @@ enum Pass {
     Ferry,
 }
 
-const PASSES: [Pass; 26] = [
+const PASSES: [Pass; 27] = [
     Pass::Wood,
     Pass::Grass,
     Pass::Sand,
@@ -106,6 +108,7 @@ const PASSES: [Pass; 26] = [
     Pass::River,
     Pass::Stream,
     Pass::Building,
+    Pass::Border,
     Pass::Path,
     Pass::Rail,
     Pass::MinorCase,
@@ -138,6 +141,7 @@ impl Pass {
             Pass::River => (false, WATER, 2.4),
             Pass::Stream => (false, WATER, 0.9),
             Pass::Building => (true, 0xE4DDD2FF, 0.0),
+            Pass::Border => (false, 0xA99C92FF, 1.2),
             Pass::Path => (false, 0xD8C9B0FF, 0.8),
             Pass::Rail => (false, 0xBDB4A8FF, 0.9),
             Pass::MinorCase => (false, 0xE2D9CAFF, 2.6),
@@ -186,6 +190,15 @@ fn passes(layer: &Layer, f: &mvt::Feature, z: u8) -> &'static [Pass] {
             _ => &[],
         },
         "building" if z >= 14 => &[Pass::Building],
+        // Countries' borders on land, thin at every zoom.
+        "boundary" => {
+            let n = |k: &str| layer.tag(f, k).and_then(|v| v.as_f64()).unwrap_or(0.0) as i64;
+            if n("admin_level") == 2 && n("maritime") == 0 {
+                &[Pass::Border]
+            } else {
+                &[]
+            }
+        }
         "transportation" => {
             if layer.tag(f, "brunnel").and_then(|v| v.as_str()) == Some("tunnel") {
                 return &[];
@@ -197,7 +210,8 @@ fn passes(layer: &Layer, f: &mvt::Feature, z: u8) -> &'static [Pass] {
                 "minor" | "service" | "raceway" | "busway" if z >= 13 => &[Pass::MinorCase, Pass::MinorRoad],
                 "path" | "track" | "bridleway" if z >= 14 => &[Pass::Path],
                 "rail" | "transit" if z >= 12 => &[Pass::Rail],
-                "ferry" => &[Pass::Ferry],
+                // Further out they'd hatch whole seas.
+                "ferry" if z >= 7 => &[Pass::Ferry],
                 _ => &[],
             }
         }
@@ -211,6 +225,7 @@ fn width_at(pass: Pass, base: f32, z: u8) -> f32 {
     let w = base * GROWTH.powf(dz);
     let min = match pass {
         Pass::Motorway | Pass::MotorwayCase | Pass::MajorRoad | Pass::MajorCase => 0.8,
+        Pass::Border => base,
         _ => 0.4,
     };
     w.max(min)
@@ -282,7 +297,10 @@ pub fn render(z: u8, x: u32, y: u32, tile: &Tile) -> DrawList {
 fn label(layer: &Layer, f: &mvt::Feature, scale: f64, z: u8) -> Option<Label> {
     let (size, color, base_rank) = match layer.name.as_str() {
         "place" => match class(layer, f) {
-            "country" | "state" => (16, TEXT, 0),
+            "country" => (16, TEXT, 0),
+            // After cities, and only once countries have room for them:
+            // on a world map they crowded the countries out.
+            "state" if z >= 5 => (13, TEXT, 25),
             "city" => (15, TEXT, 10),
             "town" => (13, TEXT, 30),
             "village" | "suburb" | "island" => (12, TEXT, 50),

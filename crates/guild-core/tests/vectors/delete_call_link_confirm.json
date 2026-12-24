@@ -1,0 +1,32 @@
+{
+ "about": "Deleting a call link we made, for good and for everyone.",
+ "core": "guild_core::calls::links::delete_confirm",
+ "pure": "delete_call_link_confirm",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "name": "Book club"
+   },
+   "out": {
+    "title": "Delete call link?",
+    "body": "The link to Book club will no longer work for anyone who has it. This can't be undone.",
+    "action": "Delete",
+    "danger": true,
+    "reason": null
+   }
+  },
+  {
+   "in": {
+    "name": " "
+   },
+   "out": {
+    "title": "Delete call link?",
+    "body": "This link will no longer work for anyone who has it. This can't be undone.",
+    "action": "Delete",
+    "danger": true,
+    "reason": null
+   }
+  }
+ ]
+}

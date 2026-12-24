@@ -66,7 +66,7 @@ impl Client {
 
     async fn send_story_answer(&self, chat: GroupId, msg: OutgoingMessage) -> CResult<u64> {
         let seen = self.acting(&chat);
-        let sent = self.inner.backend.send_full(&chat, msg.clone()).await?;
+        let sent = self.inner.backend.send_full(&chat, msg.clone()).await.map_err(|e| self.send_refusal(&chat, e))?;
         let at = sent.sent_at;
         let ch = self.inner.engine.lock().unwrap().record_sent_with(chat, &msg, sent);
         let mut ch = ch;

@@ -6,7 +6,7 @@
 use guild_core::backend::{BackendEvent, GroupInfo, MessageMeta};
 use guild_core::engine::{Engine, EngineSnapshot, Limits};
 use guild_core::ids::*;
-use guild_core::store::Store;
+use guild_core::store::{Store, StoreOp};
 use proptest::prelude::*;
 use std::sync::Arc;
 
@@ -20,6 +20,10 @@ enum Op {
     View { g: u8, limit: u8 },
     Read { g: u8 },
     Flush,
+    /// A save starts: what it writes is taken, and lands on disk at the
+    /// next save, flush or restart. Meanwhile the engine goes on (the
+    /// client writes outside the engine's lock).
+    Save,
     Restart,
     /// Every started timer runs out.
     ExpireAll,
@@ -35,6 +39,7 @@ fn arb_op() -> impl Strategy<Value = Op> {
         2 => (0..3u8, 1..8u8).prop_map(|(g, limit)| Op::View { g, limit }),
         1 => (0..3u8).prop_map(|g| Op::Read { g }),
         3 => Just(Op::Flush),
+        2 => Just(Op::Save),
         1 => Just(Op::Restart),
         1 => Just(Op::ExpireAll),
     ]
@@ -91,6 +96,15 @@ fn flush(e: &mut Engine, store: &Store) {
     e.trim();
 }
 
+/// A save started by [`Op::Save`] reaches the disk.
+fn land(e: &mut Engine, store: &Store, saving: &mut Option<Vec<StoreOp>>) {
+    if let Some(ops) = saving.take() {
+        store.write(&ops, false).unwrap();
+        e.written(&ops);
+        e.trim();
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 512, ..ProptestConfig::default() })]
 
@@ -117,11 +131,14 @@ proptest! {
                 requesting: Default::default(),
                 invite_link: None,
                 disappearing_timer: None,
+                access: Default::default(),
+                avatar: String::new(),
             };
             e.handle(BackendEvent::GroupUpdated { info: info.clone() });
             model.handle(BackendEvent::GroupUpdated { info });
         }
         let mut edits = 0;
+        let mut saving = None;
         for op in &ops {
             let evs: Vec<BackendEvent> = match op.clone() {
                 Op::Msg { g, who, at, timer } => vec![BackendEvent::Message {
@@ -154,7 +171,13 @@ proptest! {
                     vec![]
                 }
                 Op::Flush => {
+                    land(&mut e, &store, &mut saving);
                     flush(&mut e, &store);
+                    vec![]
+                }
+                Op::Save => {
+                    land(&mut e, &store, &mut saving);
+                    saving = Some(e.outbox());
                     vec![]
                 }
                 Op::ExpireAll => {
@@ -163,6 +186,7 @@ proptest! {
                     vec![]
                 }
                 Op::Restart => {
+                    land(&mut e, &store, &mut saving);
                     flush(&mut e, &store);
                     let snap: EngineSnapshot = serde_json::from_slice(&serde_json::to_vec(&e.snapshot()).unwrap()).unwrap();
                     e.detach_store();
@@ -178,6 +202,7 @@ proptest! {
                 model.handle(ev);
             }
         }
+        land(&mut e, &store, &mut saving);
         flush(&mut e, &store);
         for g in 0..3 {
             prop_assert_eq!(history(&mut e, gid(g)), history(&mut model, gid(g)), "history of group {}", g);

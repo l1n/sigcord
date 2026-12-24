@@ -11,6 +11,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use guild_core::at_rest::Vault;
 use guild_core::{Aci, Client};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -31,11 +32,11 @@ pub fn needs_restore(dir: &Path) -> bool {
 
 /// Restore `file` into `dir` (before the client starts there), saying
 /// what went wrong in words.
-pub fn restore(file: &Path, key: &str, dir: &Path, me: &Aci) -> Result<(), String> {
+pub fn restore(file: &Path, key: &str, dir: &Path, me: &Aci, vault: &Vault) -> Result<(), String> {
     if guild_core::backup::parse_key(key).is_none() {
         return Err("That isn't a recovery key: it's 13 groups of 4 letters and digits.".into());
     }
-    Client::restore_backup(file, key, dir, me).map_err(|e| match e {
+    Client::restore_backup(file, key, dir, me, vault).map_err(|e| match e {
         guild_core::ClientError::Invalid(m) => format!("Couldn't restore: {m}."),
         guild_core::ClientError::Io(m) => format!("Couldn't read the backup: {m}."),
         e => format!("Couldn't restore: {e}."),
@@ -100,7 +101,7 @@ pub fn start(app: Entity<GuildApp>, path: PathBuf, window: &mut Window, cx: &mut
 
 /// The key as Signal shows its own: groups of four, in rows.
 fn key_grid(key: &str) -> Div {
-    let mut grid = div().flex().flex_wrap().gap_x_3().gap_y_1p5().p_3().rounded(px(6.)).bg(t::input_bg()).font_family("Menlo").text_color(t::text_strong());
+    let mut grid = div().flex().flex_wrap().gap_x_3().gap_y_1p5().p_3().rounded(px(6.)).bg(t::input_bg()).font_family(crate::theme::MONO).text_color(t::text_strong());
     for g in key.split_whitespace() {
         grid = grid.child(div().w(px(52.)).child(SharedString::from(g.to_string())));
     }
@@ -148,7 +149,7 @@ impl Render for BackupView {
                             )),
                     )
                     .child(div().flex().child(Button::new("backup-copy").label(if copied { "Copied" } else { "Copy Key" }).on_click(cx.listener(move |v, _, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(k.clone()));
+                        crate::copied::copy(k.clone(), crate::copied::What::RecoveryKey, cx);
                         if let Step::Key { copied, .. } = &mut v.step {
                             *copied = true;
                         }
@@ -196,6 +197,7 @@ pub fn settings_section(app: Entity<GuildApp>) -> Div {
 pub struct RestoreForm {
     me: Aci,
     dir: PathBuf,
+    vault: Vault,
     file: Option<PathBuf>,
     key: Entity<InputState>,
     error: Option<String>,
@@ -205,7 +207,7 @@ pub struct RestoreForm {
 }
 
 impl RestoreForm {
-    pub fn new(me: Aci, dir: PathBuf, on_done: Rc<dyn Fn(&mut App)>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(me: Aci, dir: PathBuf, vault: Vault, on_done: Rc<dyn Fn(&mut App)>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let key = cx.new(|cx| InputState::new(window, cx).placeholder("Recovery key (13 groups of 4)"));
         let sub = cx.subscribe_in(&key, window, |f: &mut Self, _, ev: &InputEvent, window, cx| match ev {
             InputEvent::PressEnter { .. } => f.restore(window, cx),
@@ -215,7 +217,7 @@ impl RestoreForm {
             }
             _ => {}
         });
-        RestoreForm { me, dir, file: None, key, error: None, busy: false, on_done, _sub: sub }
+        RestoreForm { me, dir, vault, file: None, key, error: None, busy: false, on_done, _sub: sub }
     }
 
     fn pick(&mut self, cx: &mut Context<Self>) {
@@ -252,11 +254,11 @@ impl RestoreForm {
             return;
         }
         let key = self.key.read(cx).value().to_string();
-        let (dir, me) = (self.dir.clone(), self.me.clone());
+        let (dir, me, vault) = (self.dir.clone(), self.me.clone(), self.vault.clone());
         self.busy = true;
         self.error = None;
         cx.notify();
-        let task = cx.background_spawn(async move { restore(&file, &key, &dir, &me) });
+        let task = cx.background_spawn(async move { restore(&file, &key, &dir, &me, &vault) });
         cx.spawn(async move |this, cx| {
             let r = task.await;
             let _ = this.update(cx, |f, cx| {
@@ -311,7 +313,7 @@ impl Render for RestoreForm {
                     )
                     .child(Button::new("restore-pick").label("Choose File…").on_click(cx.listener(|f, _, _, cx| f.pick(cx)))),
             )
-            .child(div().rounded(px(4.)).bg(t::input_bg()).px_2().py_1().font_family("Menlo").child(Input::new(&self.key).appearance(false)))
+            .child(div().rounded(px(4.)).bg(t::input_bg()).px_2().py_1().font_family(crate::theme::MONO).child(Input::new(&self.key).appearance(false)))
             .children(self.error.clone().map(|e| div().text_sm().text_color(t::danger()).child(SharedString::from(e))))
             .child(
                 div()
@@ -357,9 +359,9 @@ mod tests {
         assert_eq!(key.split_whitespace().count(), 13);
         assert!(!needs_restore(&a) && needs_restore(&b));
         let me_aci = guild_core::Backend::me(&me);
-        assert!(restore(&file, "not a key", &b, &me_aci).unwrap_err().contains("13 groups"));
-        assert!(restore(&file, &key, &a, &me_aci).is_err(), "not over existing data");
-        restore(&file, &key, &b, &me_aci).unwrap();
+        assert!(restore(&file, "not a key", &b, &me_aci, &Vault::plain()).unwrap_err().contains("13 groups"));
+        assert!(restore(&file, &key, &a, &me_aci, &Vault::plain()).is_err(), "not over existing data");
+        restore(&file, &key, &b, &me_aci, &Vault::plain()).unwrap();
         assert!(!needs_restore(&b));
         rt.block_on(async {
             let c = Client::start(Arc::new(net.link_device(&me)), opts(&b)).await;

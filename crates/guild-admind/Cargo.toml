@@ -22,3 +22,6 @@ async-trait.workspace = true
 base64.workspace = true
 # Webhook posts' avatar_url pictures, fetched warily (src/avatar.rs).
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+# `ios-sync` on the Mac: the App Store Connect token (ES256) and file
+# checksums (src/iossync/). Already in the lockfile, through rustls.
+ring = "0.17"

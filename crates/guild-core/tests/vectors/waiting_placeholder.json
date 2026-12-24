@@ -1,0 +1,20 @@
+{
+ "about": "The composer's placeholder while files wait above it to go as a new message: a view-once goes alone, so no caption. Only the phone said so; the computer kept \"Message #general\".",
+ "core": "guild_core::chat_words::waiting_placeholder",
+ "pure": "waiting_placeholder",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "view_once": false
+   },
+   "out": "Add a caption"
+  },
+  {
+   "in": {
+    "view_once": true
+   },
+   "out": "View-once media has no caption"
+  }
+ ]
+}

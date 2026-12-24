@@ -7,10 +7,12 @@ import 'dart:async';
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
+import 'copy_ids.dart' show CopyTiles;
 import 'dms.dart';
 import 'emoji.dart';
 import 'image_viewer.dart' show viewAvatar;
 import 'in_common.dart';
+import 'person_menu.dart' show personActions, personTiles;
 import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -67,6 +69,7 @@ Future<void> showProfile(BuildContext context, GuildStore store, String aci, {Js
     store.showNotice('$e');
     return;
   }
+  final can = await personActions(store, aci);
   if (!context.mounted) return;
   final self = aci == store.me;
   final m = member ?? store.memberList.where((x) => x['aci'] == aci).firstOrNull;
@@ -74,7 +77,7 @@ Future<void> showProfile(BuildContext context, GuildStore store, String aci, {Js
     context: context,
     isScrollControlled: true,
     builder: (ctx) => SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(16, 20, 16, 12),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           ProfileHeader(store: store, aci: aci, profile: p!, member: m),
@@ -100,10 +103,14 @@ Future<void> showProfile(BuildContext context, GuildStore store, String aci, {Js
                     showSafetyNumber(context, store, aci, p!['name'] as String? ?? '');
                   },
                   icon: const Icon(Icons.verified_user_outlined, size: 18),
-                  label: const Text('Safety number'),
+                  label: Text(Pure.dmWords['view_safety_number'] as String),
                 ),
               ),
             ]),
+          // Core's rows for them, as the member sheet's (person_menu.dart).
+          ...personTiles(context, ctx, store, can, {'aci': aci, 'name': p['name'] ?? m?['name'] ?? ''}),
+          // Developer Mode's ids (copy_ids.dart).
+          CopyTiles(store: store, target: {'kind': 'user', 'aci': aci}),
         ]),
       ),
     ),
@@ -272,7 +279,7 @@ Future<void> showCustomStatus(BuildContext context, GuildStore store) async {
                   child: TextField(
                     controller: text,
                     autofocus: true,
-                    maxLength: 128,
+                    maxLength: Pure.limits['custom_status'] as int,
                     decoration: const InputDecoration(labelText: 'What’s up?', counterText: ''),
                   ),
                 ),

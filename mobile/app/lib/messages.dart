@@ -11,6 +11,11 @@ import 'attachments.dart';
 import 'call_ui.dart';
 import 'calls.dart' show isCallChannel;
 import 'commands.dart';
+import 'composer_held.dart';
+import 'composer_lists.dart';
+import 'composer_notice.dart';
+import 'copy_ids.dart' show copyItems, copyTile;
+import 'core_icons.dart' show chatIcon;
 import 'pure.dart';
 import 'sticker_panel.dart' show ChatSticker;
 import 'automod.dart';
@@ -24,6 +29,7 @@ import 'jump.dart';
 import 'mention_field.dart';
 import 'message_view.dart';
 import 'mod_reason.dart' show confirmAsk;
+import 'notice_lift.dart';
 import 'onboarding.dart';
 import 'paste.dart';
 import 'polls.dart';
@@ -32,7 +38,9 @@ import 'quick_react.dart';
 import 'reports.dart';
 import 'rich.dart';
 import 'sending.dart';
+import 'slash_builtin.dart' show newestSeen, runSlash;
 import 'special.dart';
+import 'staging.dart';
 import 'store.dart';
 import 'swipe_reply.dart';
 import 'theme.dart';
@@ -52,10 +60,16 @@ class ChannelView extends StatefulWidget {
 class _ChannelViewState extends State<ChannelView> {
   final text = MentionController();
   final focus = FocusNode();
-  PickedFile? pending;
 
-  /// Send [pending] as view-once (no caption); the caption typed before
-  /// turning it on, to give back if it's turned off.
+  /// Files waiting above the box (staging.dart), in order: the first takes
+  /// the caption.
+  List<PickedFile> pending = [];
+
+  /// The composer's own notices, on a line in it (composer_notice.dart).
+  final _notice = ComposerNotice();
+
+  /// Send [pending]'s one photo or video as view-once (no caption); the
+  /// caption typed before turning it on, to give back if it's turned off.
   bool _viewOnce = false;
   (String, List<PickedMention>)? _captionStash;
 
@@ -73,67 +87,58 @@ class _ChannelViewState extends State<ChannelView> {
     });
   }
 
-  /// The rest of a share's files, staged one after another as each is sent.
-  List<PickedFile> _shareQueue = [];
-
-  /// A share for this chat (share_in.dart): its text in the box, its first
-  /// file staged.
+  /// A share for this chat (share_in.dart): its text in the box, and its
+  /// files waiting above it, all at once (they waited one by one).
   void _takeShareDraft() {
     final d = store.shareDraft;
     if (d == null || d.group != store.group) return;
     store.shareDraft = null;
-    setState(() {
-      if (d.text.isNotEmpty) {
+    if (d.text.isNotEmpty) {
+      setState(() {
         text.text = d.text;
         text.selection = TextSelection.collapsed(offset: text.text.length);
-      }
-      _shareQueue = [...d.files];
-      if (_shareQueue.isNotEmpty) pending = _shareQueue.removeAt(0);
-    });
-    if (d.files.length > 1) store.showNotice('${d.files.length} files: each is ready to send after the last.');
+      });
+    }
+    _stageAll(d.files);
   }
 
   void _clearPending() {
-    pending = null;
+    pending = [];
     _viewOnce = false;
     _captionStash = null;
   }
 
-  /// A pasted picture (paste.dart) waits like an attached file.
-  void _stagePasted(PickedFile f) {
-    if (!mounted || store.editing != null) return;
-    if (f.size > 100 * 1024 * 1024) {
-      store.showNotice('Files over 100 MB can’t be sent on Signal.');
-      return;
-    }
-    setState(() {
-      _clearPending();
-      pending = f;
-    });
+  /// A picked or pasted file (paste.dart) waits above the box.
+  void _stage(PickedFile f) => _stageAll([f]);
+
+  /// Picked, pasted or shared files wait above the box, after those there,
+  /// as many as core lets (paste.dart's takeFiles), as on the computer;
+  /// they replaced the one there. Pasted into an edit, which carries text
+  /// only, they wait all the same, to go as new messages once the edit's
+  /// done, and the edit stays as it was. takeFiles says so, or why they
+  /// can't wait here, on the composer's own line.
+  void _stageAll(List<PickedFile> files) {
+    if (!mounted) return;
+    final take = takeFiles(files, waiting: pending, chat: store.channel, editing: store.editing != null, say: _notice.show);
+    if (take.isEmpty) return;
+    setState(() => pending = [...pending, ...take]);
+    // View-once is one photo or video alone (core's): a second file turns
+    // it off, and the caption comes back (not over an edit's text).
+    if (_viewOnce && store.editing == null && !Pure.viewOnceOk(filesJson(pending))) _setViewOnce(false);
   }
+
+  /// Why a picture pasted here can't wait, asked before it's read
+  /// (paste.dart's PasteRefusal); takeFile says the same after.
+  String? _pasteRefused() => Pure.pasteRefusal(store.channel, editing: store.editing != null);
 
   GuildStore get store => widget.store;
 
-  /// The @query being typed, where its "@" is, and whom core offers for
-  /// it (mention_field.dart), newest lookup wins.
-  String? _mentionQuery;
-  int _mentionStart = 0;
-  List<Json> _candidates = const [];
-  String? _candidatesFor;
-  int _mentionAsk = 0;
+  /// The @, : and / lists above the box (composer_lists.dart).
+  late final _lists = ComposerLists(store: widget.store, text: text, focus: focus, editing: () => store.editing != null);
 
   /// While core writes out the mentions, before the box clears, so a
   /// second tap on Send doesn't send it twice.
   bool _sending = false;
-
-  /// "/we": the slash commands it could start, newest lookup wins.
-  String? _commandQuery;
-  List<Json> _commands = const [];
-  int _commandAsk = 0;
-
-  /// What the command being typed takes (its options), newest lookup wins.
-  Json? _hint;
-  int _hintAsk = 0;
 
   /// While holding the mic: time recorded, and whether letting go cancels.
   Duration? _recording;
@@ -150,6 +155,7 @@ class _ChannelViewState extends State<ChannelView> {
     super.initState();
     _group = store.group;
     text.addListener(_onText);
+    _lists.addListener(_onText);
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
       final s = store.slowUntil;
       if (mounted && s != null) {
@@ -163,126 +169,7 @@ class _ChannelViewState extends State<ChannelView> {
     });
   }
 
-  void _onText() {
-    // "@ada" before the cursor opens member autocomplete: the query is
-    // core's (mention_query_at), as is whom it offers (_lookUpMentions).
-    final sel = text.selection;
-    final at = sel.isValid && sel.isCollapsed ? sel.baseOffset : -1;
-    final found = Pure.mentionQueryAt(text.text, at, [for (final m in text.mentions) m.toJson()]);
-    if (found != null) _mentionStart = found.at;
-    setState(() => _mentionQuery = found?.query);
-    _lookUpMentions();
-    _lookUpCommands();
-    _lookUpHint();
-  }
-
-  /// Whom @[_mentionQuery] could mean here, asked of core
-  /// (mention_candidates in guild_core::mention).
-  void _lookUpMentions() {
-    final q = _mentionQuery;
-    final group = store.group;
-    final key = q == null || group == null ? null : '$group\n$q';
-    if (key == _candidatesFor) return;
-    _candidatesFor = key;
-    final ask = ++_mentionAsk;
-    if (key == null) {
-      if (_candidates.isNotEmpty) setState(() => _candidates = const []);
-      return;
-    }
-    store.guild.call('mention_candidates', {'group': group, 'query': q, 'limit': 9}).then((r) {
-      if (mounted && ask == _mentionAsk) setState(() => _candidates = (r as List).cast<Json>());
-    }).catchError((_) {});
-  }
-
-  /// "/weather Paris …": what the command takes, for the hint above the box.
-  void _lookUpHint() {
-    final group = store.group;
-    final ask = ++_hintAsk;
-    if (group == null || store.editing != null || !RegExp(r'^/[^\s]+\s').hasMatch(text.text)) {
-      if (_hint != null) setState(() => _hint = null);
-      return;
-    }
-    _encoded().then((t) => store.guild.call('command_hint', {'group': group, 'text': t})).then((r) {
-      if (mounted && ask == _hintAsk) setState(() => _hint = r as Json?);
-    }).catchError((_) {});
-  }
-
-  /// Put [add] at the end of the box, first taking away the last [drop]
-  /// characters (what was typed of a choice).
-  void _appendToDraft(String add, {int drop = 0}) {
-    var t = text.text;
-    if (drop > 0 && drop <= t.length) {
-      t = t.substring(0, t.length - drop);
-    } else if (t.isNotEmpty && !t.endsWith(' ')) {
-      t = '$t ';
-    }
-    t = '$t$add';
-    text.value = TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length));
-    focus.requestFocus();
-  }
-
-  /// A draft that's "/" and a name (no space yet) offers the server's
-  /// slash commands, and our installed apps' (in any chat, Home's too).
-  void _lookUpCommands() {
-    final t = text.text;
-    final server = store.serverId ?? '';
-    final q = store.group != null && store.editing == null && RegExp(r'^/[^\s]{0,32}$').hasMatch(t) ? t : null;
-    if (q == _commandQuery) return;
-    _commandQuery = q;
-    final ask = ++_commandAsk;
-    if (q == null) {
-      if (_commands.isNotEmpty) setState(() => _commands = const []);
-      return;
-    }
-    // Only those we may use here (a command's roles and channels).
-    store.guild.call('commands', {'server': server, 'prefix': q, 'group': store.group}).then((r) {
-      // Message and user commands live in Apps menus, as in Discord.
-      final typed = (r as List).cast<Json>().where((c) => (c['kind'] ?? 'chat') == 'chat');
-      if (mounted && ask == _commandAsk) setState(() => _commands = typed.take(25).toList());
-    }).catchError((_) {});
-  }
-
-  void _pickCommand(Json c) {
-    final t = '/${c['name']} ';
-    text.value = TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length));
-    focus.requestFocus();
-  }
-
-  void _insertMention(Json m) {
-    final end = _mentionStart + 1 + (_mentionQuery ?? '').length;
-    if (m['kind'] == 'person') {
-      text.insertMention(_mentionStart, end, m['name'] as String? ?? '', m['aci'] as String);
-      return;
-    }
-    // @everyone, @here and roles go as text; core finds them there.
-    final t = '@${m['name']} ';
-    text.value = TextEditingValue(text: text.text.replaceRange(_mentionStart, end, t), selection: TextSelection.collapsed(offset: _mentionStart + t.length));
-  }
-
-  /// The box's text with its picked mentions as <@aci>: core encodes the
-  /// picked ranges (mention_encode), so both apps send the same bytes.
-  Future<String> _encoded() async {
-    final t = text.text;
-    final picked = text.mentions;
-    if (picked.isEmpty) return t;
-    return await store.guild.call('mention_encode', {'text': t, 'mentions': [for (final m in picked) m.toJson()]}) as String;
-  }
-
-  /// A message's markdown source for the box: its <@aci> back to "@Name",
-  /// picked.
-  (String, List<PickedMention>) _decoded(Json msg) {
-    final src = msg['source'] as String? ?? '';
-    if (src.isEmpty) return (msg['body'] as String? ?? '', const []);
-    final names = <String, String>{
-      for (final sp in ((msg['spans'] as List?) ?? []).cast<Json>())
-        if (sp['mention'] != null) sp['mention'] as String: ((sp['segment'] as Json?)?['text'] as String?) ?? '',
-    };
-    return decodeMentions(src, (aci) {
-      final name = names[aci] ?? '';
-      if (name.isNotEmpty) return name;
-      return '@${store.memberList.where((x) => x['aci'] == aci).firstOrNull?['name'] ?? aci}';
-    });
-  }
+  void _onText() => setState(() {});
 
   String? _group;
 
@@ -294,7 +181,7 @@ class _ChannelViewState extends State<ChannelView> {
     if (store.group != _group) {
       _group = store.group;
       _clearPending();
-      _shareQueue = [];
+      _notice.clear();
       text.forgetMentions();
     }
     _takeShareDraft();
@@ -312,7 +199,7 @@ class _ChannelViewState extends State<ChannelView> {
       text.clear();
       return;
     }
-    final (body, picked) = _decoded(e);
+    final (body, picked) = sourceForBox(store, e);
     text.setWithMentions(body, picked);
     focus.requestFocus();
   }
@@ -321,7 +208,9 @@ class _ChannelViewState extends State<ChannelView> {
   void dispose() {
     _jumps.dispose();
     _tick?.cancel();
+    _notice.dispose();
     text.removeListener(_onText);
+    _lists.dispose();
     text.dispose();
     focus.dispose();
     super.dispose();
@@ -341,10 +230,11 @@ class _ChannelViewState extends State<ChannelView> {
 
   Future<void> _send() async {
     if (_sending) return;
+    final seen = newestSeen(store.messages);
     _sending = true;
     final String t;
     try {
-      t = await _encoded();
+      t = await encodeMentions(store, text);
     } catch (e) {
       store.showNotice('$e');
       return;
@@ -357,78 +247,63 @@ class _ChannelViewState extends State<ChannelView> {
       _syncEditing();
       return;
     }
-    final file = pending;
-    if (file != null) {
+    final files = pending;
+    if (files.isNotEmpty) {
       final once = _viewOnce;
+      final (typed, picked) = (text.text, text.mentions);
       setState(_clearPending);
+      _notice.clear();
       text.clear();
-      once ? await store.sendViewOnce(file) : await store.sendAttachment(file, t);
-      if (mounted && _shareQueue.isNotEmpty) setState(() => pending = _shareQueue.removeAt(0));
+      // A message each, the text with the first (core's start_attachments).
+      final taken = once ? await store.sendViewOnce(files.first) : await store.sendAttachments(files, t);
+      // Refused: the files and what was typed come back (core queued none),
+      // unless something else took their place meanwhile (as the
+      // desktop's composer does).
+      if (!taken) {
+        if (mounted && pending.isEmpty) {
+          setState(() {
+            pending = files;
+            _viewOnce = once;
+          });
+        }
+        if (mounted && text.text.isEmpty) text.setWithMentions(typed, picked);
+      }
       return;
     }
     if (t.trim().isEmpty) return;
-    // A command missing what it takes stays in the box, as on Discord.
     final group = store.group;
-    if (t.startsWith('/') && group != null && !store.isHome) {
-      try {
-        final h = await store.guild.call('command_hint', {'group': group, 'text': t}) as Json?;
-        if (h != null && (h['problem'] as String? ?? '').isNotEmpty) {
-          store.showNotice('/${h['name']}: ${h['problem']}');
-          return;
-        }
-      } catch (_) {}
+    if (group != null && await commandUnfinished(store, group, t)) return;
+    final (typed, picked) = (text.text, text.mentions);
+    void back() {
+      if (mounted && text.text.isEmpty) text.setWithMentions(typed, picked);
     }
-    text.clear();
-    await store.send(t);
-  }
 
-  Future<void> _attach(BuildContext context) async {
-    FocusManager.instance.primaryFocus?.unfocus();
-    final images = await showModalBottomSheet<Object>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text('Attach', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
-          ),
-          ListTile(
-            leading: const Icon(Icons.photo_library_outlined),
-            title: const Text('Photo'),
-            subtitle: const Text('From your photos'),
-            onTap: () => Navigator.pop(ctx, true),
-          ),
-          ListTile(
-            leading: const Icon(Icons.attach_file_rounded),
-            title: const Text('File'),
-            subtitle: const Text('Any file up to 100 MB'),
-            onTap: () => Navigator.pop(ctx, false),
-          ),
-          ListTile(
-            leading: const Icon(Icons.poll_outlined),
-            title: const Text('Poll'),
-            subtitle: const Text('Ask a question with 2 to 10 answers'),
-            onTap: () => Navigator.pop(ctx, 'poll'),
-          ),
-        ]),
-      ),
-    );
-    if (images == 'poll') {
-      if (context.mounted) await showCreatePoll(context, store);
+    text.clear();
+    // A built-in command or a typed shortcut runs in core; the rest goes as
+    // typed (slash_builtin.dart).
+    if (group != null && Pure.typedRuns(t, reply: store.replyTo != null)) {
+      if (!mounted) return;
+      if (!await runSlash(context, store, group, t, seen: seen)) back();
       return;
     }
-    if (images is! bool) return;
-    try {
-      final f = await NativeFiles.pick(images: images);
-      if (f == null || !mounted) return;
-      if (f.size > 100 * 1024 * 1024) {
-        store.showNotice('Files over 100 MB can’t be sent on Signal.');
-        return;
-      }
-      setState(() => pending = f);
-    } catch (e) {
-      store.showNotice('$e');
-    }
+    // Refused (AutoMod, a timeout): back in the box, as on the computer
+    // and in a thread; it was lost. The notice gives core's words.
+    if (!await store.send(t)) back();
+  }
+
+  /// The +: photos or files wait above the box (_stageAll), or a poll is
+  /// started, offered only while we [poll] (slowmode holds a poll, which
+  /// goes at once, but not a file, which waits for Send).
+  Future<void> _attach(BuildContext context, {required bool poll}) async {
+    final files = await pickAttachments(context,
+        waiting: pending,
+        poll: poll
+            ? () async {
+                if (context.mounted) await showCreatePoll(context, store);
+              }
+            : null,
+        failed: _notice.show);
+    _stageAll(files);
   }
 
   @override
@@ -443,14 +318,20 @@ class _ChannelViewState extends State<ChannelView> {
     final slowLeft = slow == null ? 0 : (slow.difference(DateTime.now()).inMilliseconds / 1000).ceil();
     final canSend = ch['can_send'] == true && timedOut == null && !request && !blocked && slowLeft <= 0;
     final editing = store.editing;
-    final ready = text.text.trim().isNotEmpty || (pending != null && editing == null);
-    final candidates = _mentionQuery == null ? const <Json>[] : _candidates;
+    final ready = text.text.trim().isNotEmpty || (pending.isNotEmpty && editing == null);
+    // Files may wait above the box wherever core lets them (paste.dart's
+    // takeFiles asks the same): in slowmode too, which holds only the send.
+    final staging = Pure.uploadRefusal(ch) == null;
+    // The box is open for a message; for an edit even where we can't post
+    // now; and during slowmode, for text and files to wait for Send. It
+    // takes pasted pictures each way (_stage).
+    final boxOpen = canSend || editing != null || staging;
     final offer = store.attachOffer;
     if (offer != null) {
       store.attachOffer = null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        setState(() => pending = offer.$1);
+        setState(() => pending = [offer.$1]);
         if (offer.$2) _setViewOnce(true);
       });
     }
@@ -466,23 +347,20 @@ class _ChannelViewState extends State<ChannelView> {
     final slowmode = (ch['slowmode'] as int?) ?? 0;
     final marker = store.unreadMarker;
     final newKey = marker == null ? null : messageKey(marker);
-    final dm = ch['kind'] == 'dm';
-    final where = dm ? '@${ch['name']}' : (store.isHome || isCallChannel(ch['kind'] as String?) ? '${ch['name']}' : '#${ch['name']}');
+    // Core's slowmode note (the desktop's under its box), drawn over ours.
+    final slowNote = Pure.slowmodeNote(slowmode, slowLeft, ch['slowmode_exempt'] == true);
     String hint;
-    if (slowLeft > 0) {
-      hint = 'Slowmode: wait ${Pure.shortDuration(slowLeft)}';
+    if (slowNote?['hint'] != null) {
+      hint = slowNote!['hint'] as String;
     } else if (ch['can_send'] != true) {
-      hint = ch['joined'] != true
-          ? 'You are not in this channel yet'
-          : ch['kind'] == 'announcement'
-              ? 'Only admins can post in this channel'
-              : 'You don’t have permission to post here';
-    } else if (pending != null && _viewOnce) {
-      hint = 'View-once media has no caption';
-    } else if (pending != null) {
-      hint = 'Add a caption';
+      // Core's words for why (ChannelView.send_refusal), the desktop's too.
+      hint = (ch['send_refusal'] as String?) ?? 'You don\'t have permission to send messages in this channel.';
+    } else if (pending.isNotEmpty && editing == null) {
+      // Core's words, the computer's too.
+      hint = Pure.waitingPlaceholder(_viewOnce);
     } else {
-      hint = 'Message $where${slowmode > 0 ? ' · slowmode ${Pure.shortDuration(slowmode)}' : ''}';
+      // Core's words, the computer's too: "Message #general", "Message @Ada".
+      hint = Pure.composerPlaceholder(ch['kind'] as String?, ch['name'] as String?, noteToSelf: ch['note_to_self'] == true);
     }
     return Column(children: [
       if (ch['safety_changed'] == true) SafetyBanner(store: store, ch: ch),
@@ -544,6 +422,9 @@ class _ChannelViewState extends State<ChannelView> {
           ),
         ),
       ),
+      // Where the messages end: notices rest above what's under them
+      // (notice_lift.dart), as the desktop's toasts do.
+      const NoticeClear.composerTop(),
       if (store.typing.isNotEmpty)
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
@@ -568,11 +449,32 @@ class _ChannelViewState extends State<ChannelView> {
       else if (!store.isHome && store.tree?['must_onboard'] == true)
         OnboardBar(store: store)
       else if (timedOut != null)
-        _HoldBar(
-          icon: Icons.timer_off_outlined,
-          text: 'You’re timed out until ${Pure.whenLabel(timedOut.millisecondsSinceEpoch)}. You can read, but not post or react.',
-        )
+        TimeoutGate(until: timedOut, server: store.tree?['name'] as String? ?? '')
       else ...[
+        // Over what it's about, never over the box (composer_notice.dart).
+        ComposerNoticeLine(notice: _notice),
+        if (slowNote != null) SlowmodeNoteLine(note: slowNote),
+        // While editing too, above the edit: a picture pasted into an edit
+        // waits here to go as a new message (_stageAll).
+        if (pending.isNotEmpty)
+          WaitingFiles(
+            files: pending,
+            onRemove: (i) {
+              _notice.clear();
+              setState(() {
+                if (pending.length == 1) {
+                  _clearPending();
+                } else {
+                  pending = [...pending]..removeAt(i);
+                }
+              });
+            },
+            viewOnce: _viewOnce,
+            // One photo or video alone (core's). View-once takes the box's
+            // text away: not while it's an edit's.
+            onViewOnce: editing == null && Pure.viewOnceOk(filesJson(pending)) ? _setViewOnce : null,
+            captionHint: editing == null,
+          ),
         if (editing != null)
           Container(
             color: Palette.sidebar,
@@ -583,13 +485,6 @@ class _ChannelViewState extends State<ChannelView> {
               Expanded(child: Text('Editing message', style: TextStyle(color: Palette.muted))),
               IconButton(tooltip: 'Cancel edit', icon: const Icon(Icons.close, size: 18), onPressed: _cancelEdit),
             ]),
-          ),
-        if (pending != null && editing == null)
-          PendingAttachment(
-            file: pending!,
-            onRemove: () => setState(_clearPending),
-            viewOnce: _viewOnce,
-            onViewOnce: viewOnceExtOf(pending!) != null ? _setViewOnce : null,
           ),
         if (store.replyTo != null)
           Container(
@@ -608,49 +503,7 @@ class _ChannelViewState extends State<ChannelView> {
               IconButton(icon: const Icon(Icons.close, size: 18), onPressed: () => store.setReply(null)),
             ]),
           ),
-        if (_commands.isNotEmpty && _commandQuery != null && candidates.isEmpty)
-          CommandSuggestions(store: store, typed: _commandQuery!, commands: _commands, onPick: _pickCommand),
-        if (_hint != null && _commandQuery == null && candidates.isEmpty)
-          CommandOptionsHint(
-            hint: _hint!,
-            onAdd: (name) => _appendToDraft('$name: '),
-            onChoice: (c) => _appendToDraft('$c ', drop: (_hint!['typed'] as String? ?? '').length),
-          ),
-        if (candidates.isNotEmpty)
-          Container(
-            constraints: const BoxConstraints(maxHeight: 240),
-            decoration: BoxDecoration(color: Palette.sidebar, border: Border(top: BorderSide(color: Palette.rail))),
-            // The tiles' ink paints on this, above the box's colour.
-            child: Material(
-              type: MaterialType.transparency,
-              child: ListView(shrinkWrap: true, padding: const EdgeInsets.symmetric(vertical: 4), children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
-                  child: Text('MEMBERS MATCHING @${_mentionQuery!.toUpperCase()}',
-                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Palette.muted)),
-                ),
-                for (final m in candidates)
-                  ListTile(
-                    dense: true,
-                    visualDensity: VisualDensity.compact,
-                    leading: m['kind'] != 'person'
-                        ? CircleAvatar(
-                            radius: 14,
-                            backgroundColor: Palette.rail,
-                            child: Icon(m['kind'] == 'role' ? Icons.shield_rounded : Icons.alternate_email_rounded,
-                                size: 16, color: roleColor(m['color']) ?? Palette.blurple),
-                          )
-                        : PersonAvatar(store: store, name: m['name'] as String? ?? '', seed: m['aci'] as String, radius: 14),
-                    title: EmojiText(m['kind'] != 'person' ? '@${m['name']}' : m['name'] as String? ?? '',
-                        store: store, style: TextStyle(fontWeight: FontWeight.w600, color: roleColor(m['color']) ?? Palette.header)),
-                    trailing: (m['detail'] as String? ?? '').isNotEmpty
-                        ? EmojiText(m['detail'] as String, store: store, style: TextStyle(fontSize: 12, color: Palette.muted))
-                        : null,
-                    onTap: () => _insertMention(m),
-                  ),
-              ]),
-            ),
-          ),
+        ComposerListsView(lists: _lists),
         SafeArea(
           top: false,
           child: Padding(
@@ -658,8 +511,8 @@ class _ChannelViewState extends State<ChannelView> {
             child: Row(children: [
               if (editing == null && _recording == null)
                 IconButton(
-                  tooltip: 'Attach a file or start a poll',
-                  onPressed: canSend ? () => _attach(context) : null,
+                  tooltip: canSend ? 'Attach a file or start a poll' : 'Attach a file',
+                  onPressed: staging ? () => _attach(context, poll: canSend) : null,
                   icon: Icon(Icons.add_circle_rounded, color: Palette.muted),
                 ),
               if (_recording == null)
@@ -668,7 +521,7 @@ class _ChannelViewState extends State<ChannelView> {
                   onPressed: canSend ? () => _pickEmoji(context) : null,
                   icon: Icon(Icons.emoji_emotions_outlined, color: Palette.muted),
                 ),
-              if (editing == null && _recording == null && pending == null)
+              if (editing == null && _recording == null && pending.isEmpty)
                 IconButton(
                   tooltip: 'GIFs',
                   visualDensity: VisualDensity.compact,
@@ -680,30 +533,37 @@ class _ChannelViewState extends State<ChannelView> {
                     ? _RecordingBar(elapsed: _recording!, cancelling: _cancelling)
                     : Actions(
                         // Pictures pasted or from the keyboard wait above it like
-                        // an attached file (paste.dart).
-                        actions: {if (canSend && editing == null) PasteTextIntent: PastePictureAction(_stagePasted)},
+                        // an attached file (paste.dart); into an edit too, where
+                        // core says what becomes of them (_stage).
+                        actions: {
+                          if (boxOpen) PasteTextIntent: PastePictureAction(_stage, refused: _pasteRefused, failed: _notice.show)
+                        },
                         child: TextField(
                           controller: text,
                           focusNode: focus,
-                          enabled: canSend || editing != null,
+                          enabled: boxOpen,
                           contentInsertionConfiguration:
-                              canSend && editing == null ? keyboardPictures(_stagePasted, failed: store.showNotice) : null,
-                          contextMenuBuilder: (context, state) =>
-                              pasteMenu(context, state, onPicture: canSend && editing == null ? _stagePasted : null, failed: store.showNotice),
+                              boxOpen ? keyboardPictures(_stage, failed: _notice.show, refused: _pasteRefused) : null,
+                          contextMenuBuilder: (context, state) => pasteMenu(context, state,
+                              onPicture: boxOpen ? _stage : null, failed: _notice.show, refused: _pasteRefused),
                           // View-once media goes without a caption.
-                          readOnly: pending != null && _viewOnce && editing == null,
+                          readOnly: pending.isNotEmpty && _viewOnce && editing == null,
                           minLines: 1,
                           maxLines: 5,
                           textInputAction: TextInputAction.send,
-                          onSubmitted: (_) => _send(),
+                          // As the Send button: slowmode's wait holds it.
+                          onSubmitted: (_) {
+                            if (canSend || editing != null) _send();
+                          },
                           onChanged: (_) => store.typed(),
                           decoration: InputDecoration(
                             isDense: true,
                             fillColor: Palette.input,
                             contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                             hintText: hint,
-                            prefixIcon: slowLeft > 0 ? Icon(Icons.hourglass_top_rounded, size: 18, color: Palette.muted) : null,
-                            hintStyle: TextStyle(color: Palette.muted),
+                            // One line beside the buttons, however narrow the phone.
+                            hintMaxLines: 1,
+                            hintStyle: TextStyle(color: Palette.muted, overflow: TextOverflow.ellipsis),
                             border: fieldBorder(22),
                             enabledBorder: fieldBorder(22),
                             focusedBorder: fieldBorder(22),
@@ -753,7 +613,9 @@ class _ChannelIntro extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final locked = channel['locked'] == true;
-    final voice = isCallChannel(channel['kind'] as String?);
+    // Core's words, the computer's too.
+    final welcome = Pure.chatWelcome(channel['kind'] as String?, channel['name'] as String?,
+        noteToSelf: channel['note_to_self'] == true, locked: locked);
     if (channel['kind'] == 'dm' || channel['kind'] == 'group') {
       final dm = channel['kind'] == 'dm';
       final name = channel['name'] as String? ?? '';
@@ -767,15 +629,9 @@ class _ChannelIntro extends StatelessWidget {
               : CircleAvatar(
                   radius: 30, backgroundColor: Palette.input, child: Icon(Icons.group_rounded, size: 34, color: Palette.header)),
           const SizedBox(height: 12),
-          EmojiText(name, store: store, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: Palette.header)),
+          EmojiText(welcome['title'] as String, store: store, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: Palette.header)),
           const SizedBox(height: 4),
-          EmojiText(
-            dm
-                ? 'This is the beginning of your direct messages with $name, end-to-end encrypted by Signal.'
-                : 'A Signal group outside any server.',
-            store: store,
-            style: TextStyle(color: Palette.muted),
-          ),
+          EmojiText(welcome['body'] as String, store: store, style: TextStyle(color: Palette.muted)),
           // Signal's "Member of …" (or none in common).
           if (dm && channel['peer'] is String && channel['peer'] != store.me) ...[
             const SizedBox(height: 6),
@@ -786,6 +642,7 @@ class _ChannelIntro extends StatelessWidget {
                 me: store.me,
                 look: InCommonLook.memberOf,
                 request: channel['request'] == true,
+                store: store,
                 onOpen: (group, server) => openInCommon(store, group, server)),
           ],
         ]),
@@ -797,21 +654,13 @@ class _ChannelIntro extends StatelessWidget {
         CircleAvatar(
           radius: 30,
           backgroundColor: Palette.input,
-          child: Icon(voice ? Icons.volume_up_rounded : (locked ? Icons.lock_rounded : Icons.tag), size: 34, color: Palette.header),
+          // The icon core names for its kind, the channel list's.
+          child: Icon(chatIcon(channel['kind'] as String?, locked: locked), size: 34, color: Palette.header),
         ),
         const SizedBox(height: 12),
-        EmojiText('Welcome to ${voice ? '' : '#'}${channel['name']}!',
-            store: store, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: Palette.header)),
+        EmojiText(welcome['title'] as String, store: store, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: Palette.header)),
         const SizedBox(height: 4),
-        Text(
-          voice
-              ? 'This is the start of ${channel['name']}’s chat. It is an ordinary Signal group underneath; '
-                  'desktop users can also join its call.'
-              : locked
-                  ? 'This channel is role-gated: its Signal group only contains people with access.'
-                  : 'This is the start of the #${channel['name']} channel. It is an ordinary Signal group underneath.',
-          style: TextStyle(color: Palette.muted),
-        ),
+        EmojiText(welcome['body'] as String, store: store, style: TextStyle(color: Palette.muted)),
       ]),
     );
   }
@@ -1252,8 +1101,11 @@ class MessageTile extends StatelessWidget {
                         borderRadius: const BorderRadius.only(topLeft: Radius.circular(6)),
                       ),
                     ),
-                    EmojiText('@${quote['author_name']} ',
-                        store: store, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Palette.muted)),
+                    GestureDetector(
+                      onLongPress: quote['webhook'] == true || quote['author'] is! String ? null : () => openProfile(quote['author'] as String),
+                      child: EmojiText('@${quote['author_name']} ',
+                          store: store, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Palette.muted)),
+                    ),
                     Expanded(
                       child: EmojiText(quote['text'] as String? ?? '',
                           store: store,
@@ -1281,7 +1133,9 @@ class MessageTile extends StatelessWidget {
                             child: WebhookAvatar(store: store, name: name, picture: msg['webhook_avatar'] as Json?, radius: 20),
                           )
                         : GestureDetector(
+                            key: const ValueKey('author-face'),
                             onTap: () => openProfile(msg['author'] as String),
+                            onLongPress: () => openProfile(msg['author'] as String),
                             // Their own avatar, coloured by account (core's avatar_index), as
                             // Discord's; the role colour is the name's.
                             child: PersonAvatar(store: store, name: name, seed: msg['author'] as String, radius: 20),
@@ -1299,6 +1153,9 @@ class MessageTile extends StatelessWidget {
                             onTap: webhook != null
                                 ? () => showWebhookCard(context, store, msg, onViewHost: openProfile)
                                 : () => openProfile(msg['author'] as String),
+                            // A webhook's name isn't a person's: the
+                            // message's own sheet there.
+                            onLongPress: webhook != null ? null : () => openProfile(msg['author'] as String),
                             child: EmojiText(name,
                                 store: store,
                                 maxLines: 1,
@@ -1329,8 +1186,14 @@ class MessageTile extends StatelessWidget {
     final actions = messageActions(msg);
     final canDelete = actions.canDelete;
     final pinned = msg['pinned'] == true;
+    // Its rows in core's words (chat_words), the computer's too.
+    final words = Pure.chatWords;
     // Overrides (or a timeout) can take reacting away here.
     final canReact = actions.canReact;
+    // Copy Text where there's text to copy and, with Developer Mode on, its
+    // ids below the rest: core's (copy_ids.dart).
+    final copies = await copyItems(store, {'kind': 'message', 'group': msg['group'], 'author': msg['author'], 'sent_at': msg['sent_at']});
+    final ids = [for (final c in copies) if (c['id'] == true) c];
     if (!context.mounted) return;
     // Super reactions (Discord's burst) are for server channels.
     final canBurst = canReact && !store.isHome;
@@ -1340,7 +1203,9 @@ class MessageTile extends StatelessWidget {
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) => SafeArea(
-          child: Padding(
+          // With Developer Mode's ids, more than a short phone holds.
+          child: SingleChildScrollView(
+              child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               if (canBurst)
@@ -1423,14 +1288,17 @@ class MessageTile extends StatelessWidget {
               ],
               const SizedBox(height: 12),
               const Divider(),
-              ListTile(
-                leading: const Icon(Icons.reply_rounded),
-                title: const Text('Reply'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  onReply != null ? onReply!(msg) : store.setReply(msg);
-                },
-              ),
+              // Where the composer it goes in is open: core's (not in an
+              // archived thread, say).
+              if (actions.canReply)
+                ListTile(
+                  leading: const Icon(Icons.reply_rounded),
+                  title: Text(words['reply'] as String),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    onReply != null ? onReply!(msg) : store.setReply(msg);
+                  },
+                ),
               if (!store.isHome && msg['deleted'] != true && store.channel?['can_send'] == true)
                 AppsTiles(store: store, kind: 'message', onUse: (name) {
                   Navigator.pop(ctx);
@@ -1439,45 +1307,42 @@ class MessageTile extends StatelessWidget {
               if (actions.canThread && !inThread)
                 ListTile(
                   leading: const Icon(Icons.forum_outlined),
-                  title: const Text('Create thread'),
+                  title: Text(words['create_thread'] as String),
                   onTap: () {
                     Navigator.pop(ctx);
                     startThread(context, store, msg);
                   },
                 ),
-              if (gifAttachmentIndex(msg) != null && msg['view_once'] != true && msg['deleted'] != true)
+              // Each GIF core says may be saved, as the computer stars each.
+              for (final (n, i) in actions.saveGifs.indexed)
                 ListTile(
+                  key: ValueKey('save-gif-$i'),
                   leading: const Icon(Icons.star_outline_rounded),
-                  title: const Text('Save to favourites'),
-                  subtitle: const Text('Send it again from the GIF button'),
+                  title: Text(Pure.gifSaveLabel(n + 1, actions.saveGifs.length)),
+                  subtitle: n == 0 ? Text(Pure.gifWords['save_note'] as String) : null,
                   onTap: () {
                     Navigator.pop(ctx);
-                    saveGif(store, msg);
+                    saveGif(store, msg, index: i);
                   },
                 ),
-              if (msg['view_once'] != true && msg['poll'] == null && msg['sticker'] == null)
-                ListTile(
-                  leading: const Icon(Icons.copy_rounded),
-                  title: const Text('Copy text'),
-                  onTap: () {
-                    Clipboard.setData(ClipboardData(text: msg['body'] as String? ?? ''));
-                    Navigator.pop(ctx);
-                  },
-                ),
+              for (final c in copies)
+                if (c['id'] != true) copyTile(ctx, c),
               if (actions.canPin)
                 ListTile(
                   leading: Icon(pinned ? Icons.push_pin_outlined : Icons.push_pin_rounded),
-                  title: Text(pinned ? 'Unpin message' : 'Pin message'),
-                  subtitle: pinned ? null : const Text('For everyone in this chat'),
+                  title: Text((pinned ? words['unpin_message'] : words['pin_message']) as String),
+                  subtitle: pinned ? null : Text(words['pin_note'] as String),
                   onTap: () {
                     Navigator.pop(ctx);
                     store.pin(msg, !pinned);
                   },
                 ),
+              // Core's can_mark_unread (mark_unread.dart).
+              if (actions.canMarkUnread) markUnreadMessageTile(ctx, store, msg),
               if (actions.canEdit && onEdit != null)
                 ListTile(
                   leading: const Icon(Icons.edit_rounded),
-                  title: const Text('Edit message'),
+                  title: Text(words['edit_message'] as String),
                   onTap: () {
                     Navigator.pop(ctx);
                     onEdit!(msg);
@@ -1496,8 +1361,8 @@ class MessageTile extends StatelessWidget {
               if (canDelete)
                 ListTile(
                   leading: Icon(Icons.delete_outline_rounded, color: Palette.danger),
-                  title: Text('Delete for everyone', style: TextStyle(color: Palette.danger)),
-                  subtitle: msg['is_me'] == true ? null : const Text('As an admin of this Signal group'),
+                  title: Text(words['delete_message'] as String, style: TextStyle(color: Palette.danger)),
+                  subtitle: msg['is_me'] == true ? null : Text(words['delete_admin_note'] as String),
                   onTap: () async {
                     Navigator.pop(ctx);
                     // Ours or, as an admin, someone else's: asked of core
@@ -1507,8 +1372,9 @@ class MessageTile extends StatelessWidget {
                     store.deleteMessage(msg);
                   },
                 ),
+              if (ids.isNotEmpty) ...[const Divider(), for (final c in ids) copyTile(ctx, c)],
             ]),
-          ),
+          )),
         ),
       ),
     );
@@ -1565,15 +1431,11 @@ class _ReactionChipState extends State<ReactionChip> with SingleTickerProviderSt
     final r = widget.r;
     final me = r['me'] == true || r['me_burst'] == true;
     final custom = r['custom'] as Map<String, dynamic>?;
-    final users = ((r['users'] as List?) ?? []).cast<String>();
-    final burstUsers = ((r['burst_users'] as List?) ?? []).cast<String>();
     final glow = bursts > 0;
     final still = MediaQuery.disableAnimationsOf(context);
-    final everyone = {...burstUsers, ...users};
     return Tooltip(
-      message: '${everyone.join(', ')} reacted with ${r['label']}'
-          '${glow ? '\n${burstUsers.join(', ')} super-reacted' : ''}'
-          '${custom != null ? '\n(official Signal shows ${r['fallback']})' : ''}',
+      // Core's words, the computer's too.
+      message: Pure.reactionTip(r),
       child: InkWell(
         borderRadius: BorderRadius.circular(8),
         // Tapping takes ours back (a super one if that's all we gave), or
@@ -1952,26 +1814,6 @@ class _RecordingBar extends StatelessWidget {
   }
 }
 
-/// In place of the composer when we can't post (timed out).
-class _HoldBar extends StatelessWidget {
-  const _HoldBar({required this.icon, required this.text});
-  final IconData icon;
-  final String text;
-  @override
-  Widget build(BuildContext context) => SafeArea(
-        top: false,
-        child: Container(
-          color: Palette.sidebar,
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-          child: Row(children: [
-            Icon(icon, color: Palette.danger, size: 20),
-            const SizedBox(width: 10),
-            Expanded(child: Text(text, style: TextStyle(color: Palette.text))),
-          ]),
-        ),
-      );
-}
-
 /// The open chat's pinned messages.
 Future<void> showPinned(BuildContext context, GuildStore store) async {
   final pins = await store.pinned();
@@ -1988,7 +1830,7 @@ Future<void> showPinned(BuildContext context, GuildStore store) async {
             child: Row(children: [
               Icon(Icons.push_pin_rounded, color: Palette.muted),
               const SizedBox(width: 8),
-              Text('Pinned messages', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
+              Text(Pure.appWords['pinned_messages'] as String, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
             ]),
           ),
           const Divider(height: 1),
@@ -2009,17 +1851,32 @@ Future<void> showPinned(BuildContext context, GuildStore store) async {
                       padding: const EdgeInsets.only(bottom: 10),
                       child: Stack(children: [
                         MessageTile(store: store, msg: pins[i], grouped: false, compact: true),
+                        // Jump and Unpin, as the computer's pins have them:
+                        // Unpin only where core's can_pin says (a timeout,
+                        // or a chat we can't post in, holds pins).
                         Positioned(
                           right: 4,
                           top: 4,
-                          child: IconButton(
-                            tooltip: 'Unpin',
-                            icon: Icon(Icons.close, size: 18, color: Palette.muted),
-                            onPressed: () {
-                              Navigator.pop(ctx);
-                              store.pin(pins[i], false);
-                            },
-                          ),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            TextButton(
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                final m = pins[i];
+                                store.jumpToMessage(m['group'] as String? ?? store.group!, m['author'] as String, (m['sent_at'] as num).toInt(),
+                                    server: store.isHome ? null : store.serverId);
+                              },
+                              child: const Text('Jump'),
+                            ),
+                            if (messageActions(pins[i]).canPin)
+                              IconButton(
+                                tooltip: 'Unpin',
+                                icon: Icon(Icons.close, size: 18, color: Palette.muted),
+                                onPressed: () {
+                                  Navigator.pop(ctx);
+                                  store.pin(pins[i], false);
+                                },
+                              ),
+                          ]),
                         ),
                       ]),
                     ),

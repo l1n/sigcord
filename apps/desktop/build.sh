@@ -31,6 +31,9 @@ if [ "${PRESAGE:-0}" = 1 ]; then
   # `test-calls`: guild-calls' tests (RingRTC needs this same setup).
   if [ "$cmd" = test-calls ]; then extra_args=(test -p guild-calls); else extra_args=("$cmd" --features presage); fi
   set -- "$@"
+else
+  # The demo build's own settings, never the app people get (dev-loop.toml).
+  extra_args=(--config dev-loop.toml)
 fi
 exec env -i HOME="$HOME" USER="$USER" TERM="${TERM:-xterm}" \
   PATH="/usr/bin:/bin:/usr/sbin:/sbin:$HOME/.cargo/bin$extra_path" \

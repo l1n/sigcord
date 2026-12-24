@@ -79,6 +79,11 @@ impl Bridge {
         let _one = self.emoji_lock.lock().await;
         let server = self.state().guilds.get(&s.guild).ok_or("that guild isn't bridged")?.server.clone();
         let m = self.client.manifest(&server).ok_or("the guild's server is missing")?;
+        // A server the bridge was let into takes Discord's emoji only if its
+        // admins gave it Manage emoji; said before uploading anything.
+        if !m.permissions_of(&self.client.me()).contains(guild_core::manifest::Permissions::MANAGE_EMOJI) {
+            return Err(format!("the bridge's account can't add emoji to {} (it needs Manage emoji); Discord's show as their :names:", m.name));
+        }
         let ge = self.emoji.lock().unwrap().get(&s.guild).cloned().unwrap_or_default();
         let mut failed: Vec<Value> = vec![];
         // Not failures: what Signal can't show at all, every time.

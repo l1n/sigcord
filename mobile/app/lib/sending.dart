@@ -279,7 +279,9 @@ Future<String?> replyThrough(Guild guild, String group, String text,
   try {
     await guild.callApart('send_outcome', {'group': group, 'sent_at': at, 'wait_ms': wait.inMilliseconds});
   } on NativeError catch (e) {
-    return e.message;
+    // Core's words here too (a refusal Signal made on the way), not its
+    // English.
+    return e.text ?? e.message;
   } catch (e) {
     return e.toString();
   }

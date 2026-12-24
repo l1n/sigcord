@@ -5,6 +5,7 @@
 //! asks any listener who talks to mute.
 
 use super::*;
+use guild_core::stage_words as sw;
 use guild_core::calls::CallInput;
 use guild_core::{ChannelId, ChannelKind, Visibility};
 
@@ -65,10 +66,19 @@ impl GuildApp {
         self.run(cx, move |c| async move { c.set_speaker(&sid, &ch, &who, on).await });
     }
 
-    fn end_stage(&mut self, cx: &mut Context<Self>) {
+    /// End Stage asks first (core's question, the phone's too), then ends
+    /// it and leaves the call, as Discord's disconnects everyone (we can
+    /// only take ourselves out); the phone hung up and the desktop stayed.
+    fn end_stage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((info, _)) = self.our_stage() else { return };
-        let (sid, ch) = (info.server, info.channel);
-        self.run(cx, move |c| async move { c.end_stage(&sid, &ch).await });
+        let (sid, ch, app) = (info.server, info.channel, cx.entity());
+        crate::forms::confirm_asked(window, cx, guild_core::asks::end_stage_confirm(), None, move |_, cx| {
+            let (sid, ch) = (sid.clone(), ch.clone());
+            app.update(cx, |a, cx| {
+                a.run(cx, move |c| async move { c.end_stage(&sid, &ch).await });
+                a.leave_group_call(cx);
+            });
+        });
     }
 
     /// A stage's buttons: listeners raise a hand and can't unmute.
@@ -87,7 +97,7 @@ impl GuildApp {
             div().id(id).size(px(48.)).flex_none().rounded_full().bg(bg).flex().items_center().justify_center().cursor_pointer().hover(move |s| s.bg(hover)).child(tw::icon(icon, px(22.)).text_color(fg))
         };
         let hand = (!speaking).then(|| {
-            round("stage-hand", "hand", up, false).tooltip_text(if up { "Lower Hand" } else { "Raise Hand to Speak" }).on_click(cx.listener(|this, _, _, cx| this.toggle_hand(cx))).into_any_element()
+            round("stage-hand", "hand", up, false).tooltip_text(if up { sw::LOWER_HAND } else { sw::RAISE_HAND }).on_click(cx.listener(|this, _, _, cx| this.toggle_hand(cx))).into_any_element()
         });
         let mute = if speaking {
             round("call-mic", if muted { "mic-off" } else { "mic" }, false, muted).tooltip_text(if muted { "Unmute" } else { "Mute" }).on_click(cx.listener(|this, _, _, cx| this.toggle_group_mute(cx))).into_any_element()
@@ -102,7 +112,7 @@ impl GuildApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .tooltip_text("Only speakers can talk. Raise your hand to ask.")
+                .tooltip_text(sw::AUDIENCE_NOTE)
                 .child(tw::icon("mic-off", px(22.)).text_color(rgb(0xf2f3f5)))
                 .into_any_element()
         };
@@ -117,7 +127,7 @@ impl GuildApp {
             .justify_center()
             .cursor_pointer()
             .hover(|s| s.bg(rgb(0xa12828)))
-            .tooltip_text("Leave Quietly")
+            .tooltip_text(sw::LEAVE)
             .child(tw::icon("phone-off", px(22.)).text_color(rgb(0xffffff)))
             .on_click(cx.listener(|this, _, _, cx| this.leave_group_call(cx)))
             .into_any_element();
@@ -150,8 +160,8 @@ impl GuildApp {
                 .flex()
                 .items_center()
                 .gap_2()
-                .when(speaking, |d| d.child(pill("stage-step-down", "Move to Audience", false).on_click(cx.listener(move |this, _, _, cx| this.set_speaker(me.clone(), false, cx)))))
-                .when(info.moderator, |d| d.child(pill("stage-end", "End Stage", true).on_click(cx.listener(|this, _, _, cx| this.end_stage(cx)))))
+                .when(speaking, |d| d.child(pill("stage-step-down", sw::MOVE_TO_AUDIENCE, false).on_click(cx.listener(move |this, _, _, cx| this.set_speaker(me.clone(), false, cx)))))
+                .when(info.moderator, |d| d.child(pill("stage-end", sw::END_STAGE, true).on_click(cx.listener(|this, _, w, cx| this.end_stage(w, cx)))))
                 .into_any_element(),
         )
     }
@@ -176,9 +186,11 @@ impl GuildApp {
         // Speakers: the call's tiles, only theirs.
         let top_h = (h * 0.58).max(120.);
         let mut stage = div().w(px(w)).flex().flex_col().items_center().gap(px(8.));
-        stage = stage.child(heading(format!("SPEAKERS — {}", speakers.len())));
+        // Core's headings and empty stage, the phone's too.
+        let lines = sw::lines(speakers.len(), audience.len(), audience.iter().filter(|a| a.2).count(), info.moderator);
+        stage = stage.child(heading(lines.speakers));
         if speakers.is_empty() {
-            stage = stage.child(div().h(px(top_h - 24.)).flex().items_center().text_sm().text_color(t::muted()).child(if info.moderator { "Nobody's on stage. Invite someone up from the audience." } else { "Nobody's on stage yet." }));
+            stage = stage.child(div().h(px(top_h - 24.)).flex().items_center().text_sm().text_color(t::muted()).child(lines.empty));
         } else {
             let (cols, tw, th) = call_view::fit_tiles(speakers.len(), w, top_h - 24., 8.);
             let local = self.call.local.as_ref().map(|l| l.screen);
@@ -204,7 +216,7 @@ impl GuildApp {
             let name = self.client.display_name(who);
             let face = self.face(&who.0, &name, 48., cx);
             let invite = (info.moderator && *hand).then(|| {
-                let label = if *who == me { "Move to Stage" } else { "Invite to Speak" };
+                let label = sw::move_label(false, *who == me);
                 let who = who.clone();
                 div()
                     .id(("stage-invite", i))
@@ -234,8 +246,7 @@ impl GuildApp {
                     .children(invite),
             );
         }
-        let raised = audience.iter().filter(|a| a.2).count();
-        let listeners = if raised > 0 { format!("AUDIENCE — {} · {raised} ✋", audience.len()) } else { format!("AUDIENCE — {}", audience.len()) };
+        let listeners = lines.audience;
         div()
             .w(px(w))
             .h(px(h))
@@ -276,7 +287,7 @@ impl GuildApp {
                 .text_color(rgb(0xffffff))
                 .cursor_pointer()
                 .hover(|s| s.bg(rgba(0x000000e0)))
-                .child("Move to Audience")
+                .child(sw::MOVE_TO_AUDIENCE)
                 .on_click(cx.listener(move |this, _, _, cx| this.set_speaker(who.clone(), false, cx)))
         });
         let label = div()

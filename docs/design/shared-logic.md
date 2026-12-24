@@ -47,6 +47,13 @@ desktop asks chrono for the offset at each moment; the phone asks Dart
 (`DateTime.timeZoneOffset`). A 12- or 24-hour clock follows the device
 (macOS's region and 24-hour switch; Android's and iOS's setting).
 
+A choice that ends at local midnight ("Until tomorrow", a status's
+"Today") can't take the offset at "now": on a night the clocks change,
+midnight's is another. Core names the moments it needs
+(`when::midnight_probes`), the app returns each with its offset there,
+and core picks the real midnight (`when::next_midnight`), one that a
+change skips included.
+
 ### Adding a helper
 
 Four steps, none in `lib.rs` or `store.dart`:
@@ -153,8 +160,127 @@ The audit's plan, which skip notes and the lint's reasons name:
   role editor carries its `confirm`), removing an emoji, Transfer
   Ownership, ending a poll, and the stories' turn off, hide and delete.
   The phone draws each through `confirmAsk`, titles and bodies in
-  Twemoji. Questions only one app asks (the phone's Unban, Unfollow,
-  Stop following, Reset link, Delete invite, Delete webhook, Remove
-  commands, End stage; the computer's Delete Thread, Cancel and Delete
-  Event) are still worded there: making the other ask too is a choice
-  per question, not a move.
+  Twemoji. The questions one app used to ask alone (the phone's Unban,
+  Unfollow, Stop following, Reset link, Delete invite, Delete webhook,
+  Remove commands and End Stage; the computer's Delete Thread, Cancel
+  and Delete Event) are core's too now, and both apps ask them: a
+  question on one app only is a difference like any other. End Stage
+  leaves the call after, on both (the computer used to stay in it).
+  Only the phone's onboarding editor's Discard changes is its own; the
+  computer's editor shows Discord's unsaved-changes bar instead.
+- Pickers and limits (done): the lists both apps offered and the words
+  the phone still wrote. `choices.rs` has a timeout's lengths, a mute's,
+  slowmode's, a disappearing timer's, AutoMod's timeout and the
+  notification levels, in Discord's words, each keeping a value set
+  elsewhere in its place (a bot's 45 s slowmode, a 2-day timer) so
+  saving another change can't wipe it; `limits.rs` has the numbers core
+  checks that the apps' boxes and buttons draw (a profile's 26 and 140,
+  a listing's 300 and 5, a poll's 2 to 10). Signal's refusal of a pin,
+  delete, edit, vote or reaction says which (`Attempt`), not "Couldn't
+  send"; a notification's failed Reply, Verify's words and a closed
+  composer's reason (`ChannelView::send_refusal`) are core's, and the
+  desktop's slowmode exemption is `ChannelView::slowmode_exempt`.
+- Rules each app kept (done): what each app still decided alone, now
+  once in core. The composer's held words (`composer_note`: a timeout's
+  gate naming the server, in place of a channel's or a thread's box, and
+  slowmode's note saying whether it holds us, with the box's short "Wait
+  9s"); one file-type table (`file_types`: an .m4v goes as video/mp4, and
+  a media post's picture-or-video rule); the limits only the phone kept
+  (a server's 25 rules, a nickname's 32, a custom status's 128, which
+  core now refuses past) and the numbers each app wrote twice (the
+  older-messages page, 200, the most members share in one, and its 6 s
+  wait; a video's 25 MB download; a group call's ring, 2 to 16); a mute
+  menu's words, cased as Discord's (now `notify_menu::entries`); the
+  disappearing timers longest first, as Signal's own apps list them;
+  a view-once's failure (`view_once::open_failed`). Invites' words
+  (`invite_words`: a link's preview line, Join's progress, a spent or
+  off link's advice); events' rules (`event_rules`: Discord's caps and an
+  end after the start, which core refuses past, the next whole local
+  hour, a card's line, the events row); the channel editor's kinds
+  (`channel_editor`: Discord's six, one at a time, Directory only for
+  text and announcement channels, no webhook into a forum or media
+  channel, both refused by core) and its overrides' names; a plain
+  group's "who may" answers; Leave (`ChannelTree::can_leave`) and the
+  role form's start and swatches from core's views. A poll's words, vote
+  toggle and form (`poll_words`, Signal's 100 characters); search's
+  filters and help; the debug log's questions, 200 KB copy and Clear's
+  question; a thread's suggested name, Discord's 100-character name, its
+  count and list line (`thread_words`); the inbox's place, why and
+  preview (`InboxItem`); AutoMod's mention limit, Discord's 1 to 50
+  (`automod_mentions`); the story composer's choices and words
+  (`story_compose`); Jump to Present (`present`); the friend map's share
+  editor (`friend_map::share_editor`); and where Follow shows and when
+  it's waiting (`ChannelView::follow_waiting`).
+- Core rules 3 (done): the composer's placeholder (`app_words::placeholder`:
+  "Message #general", "Message @Ada", a thread's name; the computer said
+  "Message") and the menu words the phone wrote in sentence case (Mark As
+  Read, Mark Unread, Jump To Present, Pinned Messages, the server menus'
+  rows), Discord's casing in `app_words`; one permission table in
+  Discord's Title Case for the role editor and a channel's overrides; a
+  channel pick's name (`ChannelPick::label`: no "#" before a voice
+  channel or stage) and an event's channel kind for its icon; a webhook's
+  line (`WebhookView::line`); Discord's 300-character rule, refused only
+  when setting rules; the server menu's Settings row for any settings
+  page (`ServerCaps::settings`), the phone's dialog without the overview
+  for who has only other pages; a Directory dropped when its channel
+  becomes a kind that can't have one; and midnight across a change of
+  the clocks (Times, above).
+- Core rules 4 (done): a chat notification's buttons
+  (`notify_buttons`: Mark As Read, the menus' word, where Android and iOS
+  said "Mark read" and the Mac's own center "Mark as Read"; Reply, Send
+  and the reply box's Message), which the phones' native code asks of
+  core itself, before Dart runs: Swift through `sg_pure` (Runner/Pure.h),
+  Kotlin through a JNI door to it (Pure.kt). A 1:1 chat's words
+  (`dm_words`: a message request's and a blocked chat's bar, Signal's
+  sentence for a request; Block and Unblock without a name, on the
+  member menus and blocked lists too; Delete Chat; View safety number
+  and the number's words, Signal's); New Message's words and its
+  username search's answer (`new_message::words`, `Client::find_person`,
+  which says why no one was found instead of each app reading the
+  error); a plain group's rows in Signal's words (`plain_group::words`);
+  and which icon a chat gets (`channel_icon`), which each app maps to its
+  glyph once (desktop `channel_icons.rs`, phone `core_icons.dart`), where
+  six maps disagreed.
+
+  **A chat's words** (`chat_words`, `gif_words`, `search`,
+  `inbox_words`): a message's actions in Discord's menu words (Create
+  Thread, Pin Message, Edit Message, Delete Message, Report Message; the
+  phone said "Edit message" and "Delete for everyone", the computer
+  "Edit" and "Delete"); a reaction's tooltip, Discord's "Ada and Bo
+  reacted with", super reactions first; the mention popup's header;
+  search's box, where it looks, nothing found and a hit's preview
+  (`SearchHit::preview`, the inbox's too: the phone said only
+  "Attachment"); the empty inbox and the GIF favourites; a chat's
+  welcome (a voice channel without "#", a plain group as Discord's group
+  chats); "Add a caption" and the line under waiting files, now on the
+  computer too; and the attach menu's rows with Signal's 100 MB and a
+  poll's 2 to 10 answers.
+
+  **Threads, forums, events, rules, stages and calls** (`thread_words`,
+  `forum_words`, `event_rules`, `rules_words`, `stage_words`,
+  `automod_notice`, `ChannelView::join_note`): each app wrote these and
+  they differed in words and casing. A thread's composer gives way to
+  core's gate on both: on the phone, rules not agreed to now say so with
+  Read Rules, where core used to refuse the reply after it was typed.
+  The forum filter takes several tags on both, a picked file titles a
+  new media post, the call button's "open" goes back to the call's view,
+  AutoMod's save says what it now does, a channel we're not in yet has
+  core's note, and a listener's hand on a stage says Request to Speak.
+
+  **Menus, member rows and the server's pages.** The words of a
+  channel's, a category's and a member's menus, the member list's crown
+  and timeout marker, the report form, the server's settings pages and
+  the audit log are core's (`menu_words`, `report_words`,
+  `server_pages`). Each app had its own: casing differed ("Edit channel"
+  against "Edit Channel"), so did which rows named the member, and the
+  app someone uses was "the official Signal app" on one and "the regular
+  Signal app" on the other. Discord's words and casing win. Rules moved
+  with them: Leave Server goes by the tree's `can_leave` (the menus used
+  `!owner`), a member's Apps by `apps_shown`, and "Timed out until …" by
+  `timed_out_line`, which also says when a timeout is over. Rows that
+  name a member, and the nickname form, ride on `member_actions`
+  (`labels`, `nickname_form`). The form holds the nickname alone with
+  the Signal name as its placeholder, so saving it unchanged no longer
+  turns the shown name into a nickname. The member list's view carries
+  `client_line`, which the computer's profile card draws as the phone's
+  sheet does, and the report audience its `title`.

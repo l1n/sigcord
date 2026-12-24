@@ -11,6 +11,10 @@ pub struct LayoutCategory {
     pub id: Option<CategoryId>,
     pub name: String,
     pub position: i32,
+    /// An existing category new channels go in, left as it is: in a server
+    /// the bridge was let into rather than made, its categories are its
+    /// admins' (name and position are then ignored).
+    pub keep: bool,
 }
 
 /// A channel to mirror: an existing one (`id`) or a new one.
@@ -67,6 +71,9 @@ impl Client {
         if !m.permissions_of(&self.me()).contains(Permissions::MANAGE_CHANNELS) {
             return Err(Rejection::MissingPermission("manage_channels").into());
         }
+        if let Some(c) = cats.iter().find(|c| c.keep && !c.id.as_ref().is_some_and(|id| m.categories.iter().any(|x| &x.id == id))) {
+            return Err(ClientError::Invalid(format!("no category {:?} to keep", c.name)));
+        }
         let cat_ids: Vec<CategoryId> = cats.iter().map(|c| c.id.clone().unwrap_or_else(CategoryId::random)).collect();
         let mut built = vec![];
         for spec in &chans {
@@ -110,7 +117,8 @@ impl Client {
             built.push(ch);
         }
         let chan_ids: Vec<ChannelId> = built.iter().map(|c| c.id.clone()).collect();
-        let new_cats: Vec<Category> = cats.iter().zip(&cat_ids).map(|(c, id)| Category { id: id.clone(), name: c.name.trim().chars().take(100).collect(), position: c.position }).collect();
+        let new_cats: Vec<Category> =
+            cats.iter().zip(&cat_ids).filter(|(c, _)| !c.keep).map(|(c, id)| Category { id: id.clone(), name: c.name.trim().chars().take(100).collect(), position: c.position }).collect();
         self.edit(server, move |m| {
             for c in new_cats {
                 match m.categories.iter_mut().find(|x| x.id == c.id) {

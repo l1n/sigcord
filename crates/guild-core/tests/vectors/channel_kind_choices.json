@@ -1,0 +1,87 @@
+{
+ "about": "The channel editor's kinds, Discord's six one at a time; a kind from a newer app stays a choice. The phone offered four, with Forum and Media as switches on top.",
+ "core": "guild_core::channel_editor::kind_choices",
+ "pure": "channel_kind_choices",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "current": "text"
+   },
+   "out": [
+    {
+     "key": "text",
+     "label": "Text",
+     "help": "Messages, pictures and files."
+    },
+    {
+     "key": "voice",
+     "label": "Voice",
+     "help": "A room to talk in: join its call from the channel list, and leave whenever. It has a chat too."
+    },
+    {
+     "key": "forum",
+     "label": "Forum",
+     "help": "Posts have a title and tags, and each gets its own thread. Plain messages aren't posted here."
+    },
+    {
+     "key": "announcement",
+     "label": "Announcement",
+     "help": "Only admins post. Other servers can follow it."
+    },
+    {
+     "key": "stage",
+     "label": "Stage",
+     "help": "For talks and events: only people on the stage speak. Everyone else listens and can raise a hand; moderators invite them up."
+    },
+    {
+     "key": "media",
+     "label": "Media",
+     "help": "Each post is a picture or video with a title and tags, shown as a grid, and gets its own thread."
+    }
+   ]
+  },
+  {
+   "in": {
+    "current": "thread_board"
+   },
+   "out": [
+    {
+     "key": "text",
+     "label": "Text",
+     "help": "Messages, pictures and files."
+    },
+    {
+     "key": "voice",
+     "label": "Voice",
+     "help": "A room to talk in: join its call from the channel list, and leave whenever. It has a chat too."
+    },
+    {
+     "key": "forum",
+     "label": "Forum",
+     "help": "Posts have a title and tags, and each gets its own thread. Plain messages aren't posted here."
+    },
+    {
+     "key": "announcement",
+     "label": "Announcement",
+     "help": "Only admins post. Other servers can follow it."
+    },
+    {
+     "key": "stage",
+     "label": "Stage",
+     "help": "For talks and events: only people on the stage speak. Everyone else listens and can raise a hand; moderators invite them up."
+    },
+    {
+     "key": "media",
+     "label": "Media",
+     "help": "Each post is a picture or video with a title and tags, shown as a grid, and gets its own thread."
+    },
+    {
+     "key": "thread_board",
+     "label": "thread_board",
+     "help": ""
+    }
+   ]
+  }
+ ]
+}

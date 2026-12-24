@@ -1,37 +1,31 @@
 #!/usr/bin/env bash
-# Signal's prebuilt RingRTC for iOS, for the app's SignalRingRTC package
-# (app/ios/SignalRingRTC/Package.swift): downloads the two xcframeworks from
-# Signal's build artifacts, checks them against the pinned SHA-256s, and
-# unpacks them into app/ios/SignalRingRTC/Frameworks (git-ignored). Does
-# nothing when they're already there at this version.
+# Signal's prebuilt WebRTC for iOS, for the app's SignalRingRTC package
+# (app/ios/SignalRingRTC/Package.swift): downloads the xcframework from
+# Signal's build artifacts, checks it against the pinned SHA-256, and
+# unpacks it into app/ios/SignalRingRTC/Frameworks (git-ignored). Does
+# nothing when it's already there at this version. RingRTC itself is built
+# from our patched copy (third_party/ringrtc-ios/build.sh).
 #
 #   mobile/fetch-ringrtc-ios.sh          (mobile/build.sh ios runs it)
 #   FORCE=1 mobile/fetch-ringrtc-ios.sh  download again
 #
-# The pins: WebRTC's checksum is the one RingRTC v2.78.0 publishes
-# (Package.swift, config/webrtc_artifact_checksums.json "ios-xcframework").
-# RingRTC publishes none for its FFI library, so that pin is the SHA-256 of
-# the file as first downloaded (2026-12-14); its link-time version check
-# (_ringrtcVersion_2_78_0, see FFIVersion.swift) catches a mismatched build.
-# Bumping RingRTC: change the versions and pins here, and replace
-# app/ios/SignalRingRTC/Sources with that tag's src/ios/SignalRingRTC/
-# {SignalRingRTC,RingRTCFfi}.
+# The pin is the checksum RingRTC v2.78.1 publishes (Package.swift,
+# config/webrtc_artifact_checksums.json "ios-xcframework"); 2.78.0 had the
+# same WebRTC. Bumping RingRTC: third_party/ringrtc/SIGCORD-PATCH.md.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="$HERE/app/ios/SignalRingRTC/Frameworks"
 
-RINGRTC_VERSION=2.78.0
 WEBRTC_VERSION=8127b
 WEBRTC_URL="https://build-artifacts.signal.org/libraries/webrtc-${WEBRTC_VERSION}-ios-release.xcframework.zip"
 WEBRTC_SHA256=c5a951b2a48c417e80b8ae61a787b09cb00c428a09437ce63cfc4e49fa664258
-RINGRTC_URL="https://build-artifacts.signal.org/libraries/ringrtc-ios-build-v${RINGRTC_VERSION}.xcframework.zip"
-RINGRTC_SHA256=dbc30aa4d07e7409cc9f13aae86629e1e4450ff0dba818d8d1ab270ad78601be
 
 STAMP="$OUT/.version"
-WANT="ringrtc $RINGRTC_VERSION $RINGRTC_SHA256 webrtc $WEBRTC_VERSION $WEBRTC_SHA256"
-if [[ -z "${FORCE:-}" && -f "$STAMP" && "$(cat "$STAMP")" == "$WANT" &&
-      -d "$OUT/WebRTC.xcframework" && -d "$OUT/LibRingRTCFfi.xcframework" ]]; then
+WANT="webrtc $WEBRTC_VERSION $WEBRTC_SHA256"
+# (Before RingRTC was built here, the stamp named its download first.)
+if [[ -z "${FORCE:-}" && -f "$STAMP" && "$(cat "$STAMP")" == *"$WANT" &&
+      -d "$OUT/WebRTC.xcframework" ]]; then
   exit 0
 fi
 
@@ -62,6 +56,5 @@ fetch() {
 }
 
 fetch "$WEBRTC_URL" "$WEBRTC_SHA256" WebRTC
-fetch "$RINGRTC_URL" "$RINGRTC_SHA256" LibRingRTCFfi
 echo "$WANT" > "$STAMP"
-echo "RingRTC $RINGRTC_VERSION (WebRTC $WEBRTC_VERSION) in $OUT"
+echo "WebRTC $WEBRTC_VERSION in $OUT"

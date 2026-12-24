@@ -12,10 +12,16 @@ use crate::rich::Span;
 use serde::{Deserialize, Serialize, Serializer};
 
 /// What we may do to a message where it is, as core allows it: the apps
-/// offer these and nothing else. Reply, Copy and the like aren't here:
-/// they're always there.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// offer these and nothing else. Copy and the like aren't here: they're
+/// always there.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MessageActions {
+    /// Reply: where we may post (the chat's `can_send`), as the composer
+    /// the reply goes in is open only there; not in an archived thread
+    /// ([`read_only`]). Both apps offered it everywhere, and a reply
+    /// started where the composer was closed had nowhere to go.
+    #[serde(default)]
+    pub can_reply: bool,
     /// Ours, and only text: an edit replaces the text alone, so a message
     /// with files, a sticker, a poll or view-once media stays as sent
     /// ([`crate::client::Client::edit_message`] refuses the rest).
@@ -36,6 +42,15 @@ pub struct MessageActions {
     /// Add a reaction: where reacting is allowed and we're not timed out.
     #[serde(default)]
     pub can_react: bool,
+    /// Mark Unread from here (Discord's, Alt+click on the computer):
+    /// someone else's message, shown in its chat, not a thread's.
+    #[serde(default)]
+    pub can_mark_unread: bool,
+    /// The attachments (their places) we may save to our favourite GIFs
+    /// ([`crate::media::saveable_gif`]): every one, not view-once media.
+    /// The computer starred each GIF; the phone offered the first alone.
+    #[serde(default)]
+    pub save_gifs: Vec<usize>,
 }
 
 /// How long after the one before a message still goes on under it.
@@ -88,6 +103,21 @@ pub fn finish_thread(list: &mut [MessageView], root_author: &str, root_sent_at: 
         }
     }
     mark_grouped(replies);
+}
+
+/// An archived thread's messages (its root too, as shown there): it's
+/// read-only until someone who manages it unarchives it, so nothing in
+/// it takes a reply, a reaction or an edit (Discord's, for an archived
+/// thread). Its composer is closed on both apps, yet their menus still
+/// offered Reply, with nowhere for it to go. Delete, Pin and Report stay:
+/// taking back or moderating a message doesn't wait for an unarchive.
+pub fn read_only(list: &mut [MessageView]) {
+    for m in list {
+        m.actions.can_reply = false;
+        m.actions.can_react = false;
+        m.actions.can_edit = false;
+        m.actions.can_thread = false;
+    }
 }
 
 /// Whether text is nothing but a few emoji (Discord's jumbo emoji): up to

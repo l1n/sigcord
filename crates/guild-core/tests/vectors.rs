@@ -26,6 +26,20 @@ fn dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/vectors")
 }
 
+/// A paste case's chat and composer: the chat's, or the thread's when the
+/// case has one (as the phone's thread screen sends it).
+fn paste_place(i: &Value) -> (Option<guild_core::paste::Chat>, guild_core::paste::Composer) {
+    let chat = serde_json::from_value(i["chat"].clone()).unwrap();
+    let thread: Option<guild_core::paste::Thread> = serde_json::from_value(i.get("thread").cloned().unwrap_or(Value::Null)).unwrap();
+    (chat, thread.map_or(guild_core::paste::Composer::Chat, |t| guild_core::paste::Composer::Thread(Some(t))))
+}
+
+/// A case's `probes` (`when::midnight_probes`' moments with their
+/// offsets), or none.
+fn probes(i: &Value) -> Vec<when::Local> {
+    serde_json::from_value(i.get("probes").cloned().unwrap_or(json!([]))).unwrap()
+}
+
 /// Core's answer for a case of `name`, or None for a file whose function
 /// isn't in core yet.
 fn run(name: &str, i: &Value) -> Option<Value> {
@@ -41,6 +55,7 @@ fn run(name: &str, i: &Value) -> Option<Value> {
         "countdown" => json!(fmt::countdown(u("secs"))),
         "call_end_words" => json!(guild_core::calls::words::end_words_named(s("phase"), i["reason"].as_str().unwrap_or(""), b("incoming"), b("answered"), s("name"))),
         "group_end_words" => json!(guild_core::calls::words::group_end_words(s("reason"))),
+        "peek_wait" => json!(guild_core::calls::peek_wait_ms(u("failures") as u32)),
         "call_link_title" => json!(guild_core::calls::words::link_title(s("name"))),
         "parse_call_link" => json!(guild_core::calls::words::parse_call_link(s("text"))),
         "map_distance" => json!(guild_core::friend_map::words::distance(i["m"].as_f64().unwrap())),
@@ -99,6 +114,75 @@ fn run(name: &str, i: &Value) -> Option<Value> {
             json!({"percent": v.percent(), "label": v.label(), "bytes_label": v.bytes_label()})
         }
         "typing_line" => json!(guild_core::views::message::typing_line(&serde_json::from_value::<Vec<String>>(i["names"].clone()).unwrap())),
+        "poll_form" => json!(guild_core::poll_words::form(u("answers") as usize, s("kind"), s("name"))),
+        "search_options" => json!({"options": guild_core::search::options(), "filters": guild_core::search::FILTERS}),
+        "debug_log_not_sent" => json!(guild_core::debug_log_words::not_sent(s("why"))),
+        "thread_create_form" => json!(guild_core::thread_words::create_form(s("body"))),
+        "thread_rename_form" => json!(guild_core::thread_words::rename_form(s("name"))),
+        "thread_count" => json!(guild_core::thread_words::count_label(u("count") as u32)),
+        "thread_line" => {
+            let last: Option<when::Local> = serde_json::from_value(i["at"].clone()).unwrap();
+            json!(guild_core::thread_words::list_line(u("count") as u32, last, at("now"), b("clock24"), s("by")))
+        }
+        "thread_words" => json!(guild_core::thread_words::words()),
+        "thread_panel_line" => json!(guild_core::thread_words::panel_line(u("count") as u32)),
+        "thread_sections" => json!(guild_core::thread_words::sections(&serde_json::from_value::<Vec<bool>>(i["archived"].clone()).unwrap())),
+        "thread_gate" => json!(guild_core::thread_words::gate(b("archived"), i["sending"].as_bool(), b("must_agree"), b("can_manage"))),
+        // A forum's, the rules gate's, a stage's and a chat's call button's
+        // words, and AutoMod's saved notice.
+        "forum_words" => json!(guild_core::forum_words::words()),
+        "forum_post_words" => {
+            let last: Option<when::Local> = serde_json::from_value(i["at"].clone()).unwrap();
+            json!(guild_core::forum_words::post_words(u("count") as u32, s("by"), last, at("now"), b("clock24")))
+        }
+        "forum_shown" => {
+            let posts: Vec<Vec<String>> = serde_json::from_value(i["posts"].clone()).unwrap();
+            json!(guild_core::forum_words::shown(&posts, &strings(&i["forum_tags"]), &strings(&i["picked"])))
+        }
+        "forum_empty" => json!(guild_core::forum_words::empty(b("any"), b("media"))),
+        "forum_post_form" => json!(guild_core::forum_words::post_form(s("channel"), b("media"))),
+        "forum_post_problem" => json!(guild_core::forum_words::post_problem(s("title"), b("media"), b("has_file"))),
+        "forum_title_from_file" => json!(guild_core::forum_words::title_from_file(s("name"))),
+        "rules_words" => json!(guild_core::rules_words::for_server(s("server"))),
+        "stage_words" => json!(guild_core::stage_words::words()),
+        "stage_lines" => json!(guild_core::stage_words::lines(u("speakers") as usize, u("audience") as usize, u("hands") as usize, b("moderator"))),
+        "stage_person" => json!(guild_core::stage_words::person(b("speaking"), b("hand"), b("me"))),
+        "call_button" => json!(guild_core::stage_words::call_button(s("kind"), s("name"), b("here"), u("people") as usize, b("busy"))),
+        "automod_saved" => json!(guild_core::automod_notice::saved(u("lists") as usize, u("words") as usize, b("spam"), i["mention_limit"].as_u64().map(|n| n as u32))),
+        "automod_mention_limit" => json!(guild_core::automod_mentions::mention_limit(i["limit"].as_u64().map(|n| n as u32))),
+        "automod_mention_clamp" => json!(guild_core::automod_mentions::clamp(i["n"].as_i64().unwrap())),
+        "story_compose_words" => json!(guild_core::story_compose::words()),
+        "story_video" => json!({"length": guild_core::story_compose::video_length(u("ms")), "too_long": guild_core::story_compose::too_long(u("ms"))}),
+        "story_text_count" => json!(guild_core::story_compose::text_count(u("chars") as usize)),
+        "story_file_label" => json!(guild_core::story_compose::file_label(b("video"), i["ms"].as_u64())),
+        "present_label" => json!(guild_core::present::present_label(i["from_newest"].as_f64().unwrap() as f32, i["view"].as_f64().unwrap() as f32, u("unseen") as usize)),
+        "jump_limit" => json!(guild_core::present::limit_for(u("depth") as usize, u("limit") as usize)),
+        "app_confirms_copy" => json!(guild_core::copied::app_confirms(serde_json::from_value(i.clone()).unwrap())),
+        "copy_handling" => json!(guild_core::copied::handling(serde_json::from_value(i["what"].clone()).unwrap())),
+        "notice_bottom" => json!(guild_core::present::notice_bottom(i["rest"].as_f64().unwrap() as f32, i["composer_top"].as_f64().map(|t| t as f32), i["bar_top"].as_f64().map(|t| t as f32))),
+        "map_share_editor" => json!(guild_core::friend_map::share_editor::editor(s("mode"), i["until"].as_u64(), at("now"), b("located"), &probes(i))),
+        "midnight_probes" => json!(when::midnight_probes(at("now"))),
+        "composer_placeholder" => json!(guild_core::app_words::placeholder(s("kind"), s("name"), b("note_to_self"))),
+        "app_words" => json!(guild_core::app_words::words()),
+        "chat_words" => json!(guild_core::chat_words::words()),
+        "mention_header" => json!(guild_core::chat_words::mention_header(s("query"))),
+        "chat_welcome" => json!(guild_core::chat_words::welcome(s("kind"), s("name"), b("note_to_self"), b("locked"))),
+        "reaction_tip" => {
+            let names = |k: &str| -> Vec<String> { serde_json::from_value(i[k].clone()).unwrap() };
+            json!(guild_core::chat_words::reaction_tip(&names("users"), &names("burst_users"), s("label"), i["fallback"].as_str()))
+        }
+        "waiting_placeholder" => json!(guild_core::chat_words::waiting_placeholder(b("view_once"))),
+        "waiting_line" => json!(guild_core::chat_words::waiting_line(&serde_json::from_value::<Vec<u64>>(i["sizes"].clone()).unwrap(), b("view_once"), b("caption"))),
+        "search_placeholder" => json!(guild_core::search::placeholder(i["server"].as_str())),
+        "search_scope_note" => json!(guild_core::search::scope_note(i["server"].as_str())),
+        "gif_save_label" => json!(guild_core::gif_words::save_label(u("n") as usize, u("of") as usize)),
+        "gifs_none_yet_note" => json!(guild_core::gif_words::none_yet_note(b("touch"))),
+        "menu_words" => json!(guild_core::menu_words::words()),
+        "timed_out_line" => json!(guild_core::menu_words::timed_out_line(at("until"), at("now"), b("clock24"))),
+        "member_apps" => json!(guild_core::menu_words::apps_shown(b("in_server"), b("can_send"))),
+        "report_words" => json!(guild_core::report_words::words()),
+        "server_pages" => json!(guild_core::server_pages::pages()),
+        "audit_log_words" => json!(guild_core::server_pages::audit_words()),
         "find_links" => {
             let t = i["text"].as_str().unwrap();
             json!(guild_core::rich::find_links(t).into_iter().map(|r| &t[r]).collect::<Vec<_>>())
@@ -129,13 +213,80 @@ fn run(name: &str, i: &Value) -> Option<Value> {
             json!(admin_view::default_category(&cats, admin_view::channel_kind(i["kind"].as_str().unwrap())))
         }
         "invite_choices" => json!(admin_view::invite_choices(i["max_uses"].as_u64().map(|n| n as u32))),
+        // Invites', events' and the channel editor's (invite_words, event_rules, channel_editor).
+        "invite_words" => json!(guild_core::invite_words::WORDS),
+        "invite_facts" => json!(guild_core::invite_words::preview_facts(u("member_count") as u32, b("server"), b("approval"))),
+        "invite_resolving" => json!(guild_core::invite_words::resolving(s("name"))),
+        "invite_joined" => json!(guild_core::invite_words::joined(b("server"))),
+        "invite_spent_advice" => json!(guild_core::invite_words::spent_advice(b("can_set"))),
+        "event_limits" => {
+            use guild_core::event_rules as e;
+            json!({"name": e::NAME_MAX, "description": e::DESCRIPTION_MAX, "location": e::LOCATION_MAX})
+        }
+        "event_problem" => json!(guild_core::event_rules::problem(s("name"), s("description"), u("start"), i["end"].as_u64(), i["channel"].as_str(), s("location"))),
+        "event_default_start" => json!(guild_core::event_rules::default_start(at("now"))),
+        "event_status_line" => {
+            let end: Option<when::Local> = serde_json::from_value(i["end"].clone()).unwrap();
+            json!(guild_core::event_rules::status_line(s("status"), at("start"), end, at("now"), b("clock24")))
+        }
+        "events_summary" => json!(guild_core::event_rules::summary(&i["statuses"].as_array().unwrap().iter().map(|s| s.as_str().unwrap()).collect::<Vec<_>>())),
+        "event_channels" => json!(guild_core::event_rules::channels(&serde_json::from_value::<Vec<_>>(i["channels"].clone()).unwrap())),
+        "event_words" => json!(guild_core::event_rules::words()),
+        "event_list_lines" => json!(guild_core::event_rules::list_lines(u("upcoming") as usize, b("can_create"))),
+        "event_card_lines" => {
+            let end: Option<when::Local> = serde_json::from_value(i["end"].clone()).unwrap();
+            json!(guild_core::event_rules::card_lines(u("interested") as u32, s("creator"), s("place"), end, b("over"), at("now"), b("clock24")))
+        }
+        "channel_kind_choices" => json!(guild_core::channel_editor::kind_choices(s("current"))),
+        "channel_kind_key" => json!(guild_core::channel_editor::kind_key(s("kind"), b("forum"), b("media"))),
+        "channel_kind_parts" => json!(guild_core::channel_editor::kind_parts(s("key"))),
+        "directory_ok" => json!(guild_core::channel_editor::directory_ok(s("key"))),
+        "override_choices" => json!(guild_core::channel_editor::override_choices()),
+        "webhook_channels" => json!(guild_core::channel_editor::webhook_channels(&serde_json::from_value::<Vec<_>>(i["channels"].clone()).unwrap())),
+        "webhook_origin" => json!(guild_core::webhook::origin_line(s("host"), i["bridged_from"].as_str())),
+        "timeout_choices" => json!(guild_core::choices::timeout_choices()),
+        "automod_timeout_choices" => json!(guild_core::choices::automod_timeout_choices(i["current"].as_u64())),
+        "mute_choices" => json!(guild_core::choices::mute_choices()),
+        "slowmode_choices" => json!(guild_core::choices::slowmode_choices(u("current"))),
+        "disappearing_choices" => json!(guild_core::choices::disappearing_choices(i["current"].as_u64())),
+        "limits" => json!(guild_core::limits::limits()),
+        "timeout_gate" => json!(guild_core::composer_note::timeout_gate(at("until"), at("now"), b("clock24"), s("server"))),
+        "slowmode_note" => json!(guild_core::composer_note::slowmode_note(u("slowmode") as u32, u("left") as u32, b("exempt"))),
+        "notify_menu" => {
+            let until: Option<when::Local> = serde_json::from_value(i["until"].clone()).unwrap();
+            let place: guild_core::notify_menu::Place = serde_json::from_value(i["place"].clone()).unwrap();
+            let level = serde_json::from_value(i["level"].clone()).unwrap();
+            json!(guild_core::notify_menu::entries(&place, level, b("muted"), until, at("now"), b("clock24")))
+        }
+        "category_target" => json!(guild_core::notify_menu::category_target(s("server"), s("category"))),
+        "type_of_name" => json!(guild_core::file_types::type_of_name(s("name"))),
+        "ext_of_type" => json!(guild_core::file_types::ext_of_type(s("mime"))),
+        "media_post_ext" => json!(guild_core::file_types::media_post_ext(s("path"), s("mime"))),
+        "view_once_failed" => json!(guild_core::engine::view_once::open_failed(i["code"].as_str(), s("why"))),
+        "rings_members" => json!(guild_core::calls::rings_members(u("members") as usize)),
+        "verify_words" => json!({"text": guild_core::challenge::VERIFY_TEXT, "not_asking": guild_core::challenge::NOT_ASKING}),
+        "verify_answered" => json!(guild_core::challenge::answered(u("sent") as usize)),
+        "verify_failed" => json!(guild_core::challenge::not_verified(s("why"))),
+        "reply_failed" => json!(guild_core::notify_fold::reply_failed(s("group"), i["server"].as_str().map(String::from), s("why").to_string())),
+        "notify_buttons" => json!(guild_core::notify_buttons::buttons()),
+        "dm_words" => json!(guild_core::dm_words::words()),
+        "request_gate" => json!(guild_core::dm_words::request_gate(s("name"))),
+        "blocked_gate" => json!(guild_core::dm_words::blocked_gate(s("name"))),
+        "safety_compare" => json!(guild_core::dm_words::safety_compare(s("name"))),
+        "safety_changed" => json!(guild_core::dm_words::safety_changed(s("name"))),
+        "new_message_words" => json!(guild_core::new_message::words()),
+        "username_lookup" => json!(guild_core::new_message::lookup_notice(s("query"), &serde_json::from_value(i["outcome"].clone()).unwrap())),
+        "plain_group_words" => json!(guild_core::plain_group::words()),
+        "new_group_words" => json!(guild_core::new_group::words()),
+        "introduce_title" => json!(guild_core::new_group::introduce_title(s("name"), None)),
+        "channel_icon" => json!(guild_core::channel_icon::icon(s("kind"), b("locked"))),
         "audit_groups" => json!(admin_view::AUDIT_GROUPS.iter().map(|(key, label)| json!({"key": key, "label": label})).collect::<Vec<_>>()),
         "update_post" => json!(updates::line(serde_json::from_value(i["platform"].clone()).unwrap(), s("body"))),
         "update_config" => json!(updates::config_view(s("text"))),
         "notify_fold" => {
             let mut state: guild_core::notify_fold::FoldState = serde_json::from_value(i.get("state").cloned().unwrap_or(json!({}))).unwrap();
             let f = guild_core::notify_fold::fold(&mut state, serde_json::from_value(i["batch"].clone()).unwrap(), i["open"].as_str(), u("now"));
-            json!({"shown": f.shown, "wake_at": f.wake_at, "state": state})
+            json!({"gone": f.gone, "shown": f.shown, "wake_at": f.wake_at, "state": state})
         }
         "presence_line" => {
             let p: guild_core::presence::MyPresence = serde_json::from_value(i["presence"].clone()).unwrap();
@@ -143,11 +294,12 @@ fn run(name: &str, i: &Value) -> Option<Value> {
             json!({"line": v.line, "line_kind": v.line_kind, "dot": v.dot, "status_line": v.status_line, "dnd": v.dnd})
         }
         "status_line" => json!(guild_core::presence::status_line(i["text"].as_str(), i["emoji"].as_str())),
-        "status_clear_at" => json!(guild_core::presence::clear_at(u("choice") as usize, at("now"))),
+        "status_clear_at" => json!(guild_core::presence::clear_at(u("choice") as usize, at("now"), &probes(i))),
         "search_count" => json!(guild_core::search::count_label(u("hits") as usize)),
         "switch_empty" => json!(guild_core::switcher::empty_words(s("query"))),
         "call_state" => guild_core::calls::door::step_json(i).unwrap_or_else(|e| panic!("call_state: {e}")),
         "call_log_track" => guild_core::calls::door::log_json(i).unwrap_or_else(|e| panic!("call_log_track: {e}")),
+        "call_screen" => guild_core::calls::door::screen_json(i).unwrap_or_else(|e| panic!("call_screen: {e}")),
         "ring_words" => json!(guild_core::calls::words::ring_words(&serde_json::from_value(i["ring"].clone()).unwrap_or_else(|e| panic!("ring_words: {e}")))),
         "call_place_label" => json!(guild_core::calls::words::place_label(s("channel"), i["server"].as_str())),
         "call_status" => json!(guild_core::calls::words::direct_status(s("phase"), b("video"), i["elapsed"].as_u64().unwrap_or(0))),
@@ -155,7 +307,35 @@ fn run(name: &str, i: &Value) -> Option<Value> {
         "hidden_line" => json!(guild_core::chats::hidden_line(u("count") as u32)),
         "story_text_colors" => json!(guild_core::stories::text_colors(serde_json::from_value(i["mode"].clone()).unwrap(), u("color") as u32)),
         "view_once_ext" => json!(guild_core::outbox::view_once_ext(s("path"), i["name"].as_str().unwrap_or(""), i["mime"].as_str().unwrap_or(""))),
+        "stage_files" => {
+            let files = |k: &str| -> Vec<guild_core::staging::File> { serde_json::from_value(i[k].clone()).unwrap_or_default() };
+            json!(guild_core::staging::stage(&files("waiting"), &files("adding")))
+        }
+        "view_once_ok" => {
+            let waiting: Vec<guild_core::staging::File> = serde_json::from_value(i["waiting"].clone()).unwrap();
+            let at = if i["thread"].as_bool().unwrap_or(false) { guild_core::paste::Composer::Thread(None) } else { guild_core::paste::Composer::Chat };
+            json!(guild_core::staging::view_once_ok(&waiting, at))
+        }
+        "files_unread" => json!(guild_core::staging::unread_notice(u("failed") as usize)),
+        "edit_paste" => {
+            let (chat, at) = paste_place(i);
+            json!(guild_core::paste::edit_paste(serde_json::from_value(i["pasted"].clone()).unwrap(), chat.as_ref(), at))
+        }
+        "upload_refusal" => {
+            let (chat, at) = paste_place(i);
+            json!(guild_core::paste::upload_refusal(chat.as_ref(), at))
+        }
+        "paste_refusal" => {
+            let (chat, at) = paste_place(i);
+            json!(guild_core::paste::refusal(chat.as_ref(), at, i["editing"].as_bool().unwrap_or(false)))
+        }
         "sticker_link" => json!(guild_core::ids::PackRef::from_link(s("text"))),
+        "emoji_query_at" => {
+            use guild_core::emoji::complete::{header, query_at_utf16};
+            let picked: Vec<(usize, usize)> = i["picked"].as_array().unwrap().iter().map(|p| (p["start"].as_u64().unwrap() as usize, p["len"].as_u64().unwrap() as usize)).collect();
+            json!(query_at_utf16(s("text"), u("cursor") as usize, &picked).map(|(at, query)| json!({"at": at, "query": query, "header": header(&query)})))
+        }
+        "typed_runs" => json!(guild_core::typed_shortcut::runs(s("text"), b("reply"))),
         "mention_query_at" => {
             let picked: Vec<(usize, usize)> = i["picked"].as_array().unwrap().iter().map(|p| (p["start"].as_u64().unwrap() as usize, p["len"].as_u64().unwrap() as usize)).collect();
             json!(guild_core::mention::query_at_utf16(s("text"), u("cursor") as usize, &picked).map(|(at, query)| json!({"at": at, "query": query})))
@@ -179,10 +359,27 @@ fn run(name: &str, i: &Value) -> Option<Value> {
         }
         "remove_emoji_confirm" => json!(guild_core::asks::remove_emoji_confirm(s("name"))),
         "transfer_ownership_confirm" => json!(guild_core::asks::transfer_ownership_confirm(s("name"), s("server"))),
+        "delete_server_confirm" => json!(guild_core::asks::delete_server_confirm(s("name"))),
+        "typed_matches" => json!(guild_core::asks::typed_matches(s("expect"), s("typed"))),
         "end_poll_confirm" => json!(guild_core::asks::end_poll_confirm()),
         "stories_off_confirm" => json!(guild_core::asks::stories_off_confirm()),
         "hide_story_confirm" => json!(guild_core::asks::hide_story_confirm(s("name"))),
         "delete_story_confirm" => json!(guild_core::asks::delete_story_confirm()),
+        "unban_confirm" => json!(guild_core::asks::unban_confirm(s("name"))),
+        "delete_thread_confirm" => json!(guild_core::asks::delete_thread_confirm(s("name"))),
+        "cancel_event_confirm" => json!(guild_core::asks::cancel_event_confirm(s("name"))),
+        "delete_event_confirm" => json!(guild_core::asks::delete_event_confirm(s("name"))),
+        "delete_call_link_confirm" => json!(guild_core::calls::links::delete_confirm(s("name"))),
+        "call_link_words" => json!(guild_core::calls::links::WORDS),
+        "remove_from_call_ask" => json!(guild_core::calls::links::remove_ask(s("name"))),
+        "join_requests_line" => json!(guild_core::calls::links::requests_line(&serde_json::from_value::<Vec<String>>(i["names"].clone()).unwrap())),
+        "end_stage_confirm" => json!(guild_core::asks::end_stage_confirm()),
+        "reset_invite_link_confirm" => json!(guild_core::asks::reset_invite_link_confirm()),
+        "delete_invite_confirm" => json!(guild_core::asks::delete_invite_confirm(s("code"))),
+        "delete_webhook_confirm" => json!(guild_core::asks::delete_webhook_confirm(s("name"))),
+        "remove_commands_confirm" => json!(guild_core::asks::remove_commands_confirm(s("name"), u("commands") as usize)),
+        "stop_following_confirm" => json!(guild_core::asks::stop_following_confirm(s("source"), s("target"))),
+        "unfollow_channel_confirm" => json!(guild_core::asks::unfollow_channel_confirm(s("name"))),
         "share_matching" => {
             let targets: Vec<guild_core::share::ShareTarget> = serde_json::from_value(i["targets"].clone()).unwrap();
             json!(guild_core::share::matching(&targets, s("query")))
@@ -203,6 +400,28 @@ fn refusal(e: &Value) -> ClientError {
         "rules_first" => ClientError::RulesFirst,
         "onboard_first" => ClientError::OnboardFirst,
         "no_send" => ClientError::NoSend,
+        "not_joined" => ClientError::NotJoined { server: e["server"].as_bool().unwrap() },
+        "admins_only" => ClientError::AdminsOnly { server: e["server"].as_bool().unwrap() },
+        "age_gate" => ClientError::AgeGate,
+        "thread_archived" => ClientError::ThreadArchived,
+        "posts_only" => ClientError::PostsOnly { files: e["files"].as_bool().unwrap() },
+        "no_react" => ClientError::NoReact,
+        "send_refused" => {
+            use guild_core::client::Attempt;
+            // What was refused: a message unless the case names another.
+            let what = match e["what"].as_str().unwrap_or("send") {
+                "send" => Attempt::Send,
+                "edit" => Attempt::Edit,
+                "delete" => Attempt::Delete,
+                "pin" => Attempt::Pin,
+                "unpin" => Attempt::Unpin,
+                "vote" => Attempt::Vote,
+                "end_poll" => Attempt::EndPoll,
+                "react" => Attempt::React,
+                other => panic!("user_text.json: no such attempt {other}"),
+            };
+            ClientError::SendRefused { what, cause: guild_core::backend::BackendError::Forbidden("whatever the backend said".into()) }
+        }
         other => panic!("user_text.json: no such code {other}"),
     }
 }

@@ -1,0 +1,68 @@
+{
+ "about": "Slowmode's note beside the composer: the wait while it lasts, else that it's on and whether it holds us (exempt: we manage channels), what it is on hover or a long press, and the box's short hint while we wait. Only the computer drew the exempt note; the phone's hint \"Slowmode: wait 9s\" wrapped onto two lines.",
+ "core": "guild_core::composer_note::slowmode_note",
+ "pure": "slowmode_note",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "slowmode": 0,
+    "left": 0,
+    "exempt": false
+   },
+   "out": null
+  },
+  {
+   "in": {
+    "slowmode": 30,
+    "left": 9,
+    "exempt": false
+   },
+   "out": {
+    "text": "9s",
+    "tip": "Members can send one message every 30 seconds.",
+    "waiting": true,
+    "hint": "Wait 9s"
+   }
+  },
+  {
+   "in": {
+    "slowmode": 30,
+    "left": 0,
+    "exempt": false
+   },
+   "out": {
+    "text": "Slowmode is enabled",
+    "tip": "Members can send one message every 30 seconds.",
+    "waiting": false,
+    "hint": null
+   }
+  },
+  {
+   "in": {
+    "slowmode": 120,
+    "left": 90,
+    "exempt": true
+   },
+   "out": {
+    "text": "Slowmode is enabled, but you're exempt",
+    "tip": "Members can send one message every 2 minutes. You manage channels, so it doesn't hold you.",
+    "waiting": false,
+    "hint": null
+   }
+  },
+  {
+   "in": {
+    "slowmode": 600,
+    "left": 90,
+    "exempt": false
+   },
+   "out": {
+    "text": "1m 30s",
+    "tip": "Members can send one message every 10 minutes.",
+    "waiting": true,
+    "hint": "Wait 1m 30s"
+   }
+  }
+ ]
+}

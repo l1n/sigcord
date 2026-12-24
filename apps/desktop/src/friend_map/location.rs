@@ -4,7 +4,8 @@
 //! nothing while the map is off.
 //!
 //! No CoreLocation bindings crate: objc2's `msg_send!` and a small delegate
-//! class, as capture.rs does for the camera.
+//! class, as webcam/avfoundation.rs does for the
+//! camera.
 
 use guild_core::friend_map::{Capture, Fix};
 use objc2::rc::Retained;
@@ -183,10 +184,12 @@ impl Locator {
                     let _: () = msg_send![m, startMonitoringSignificantLocationChanges];
                 }
                 Capture::Foreground | Capture::Live => {
-                    // Best for live; a hundred metres is plenty otherwise.
-                    let accuracy: f64 = if want == Capture::Live { -1.0 } else { 100.0 };
+                    // Best (kCLLocationAccuracyBest) for live; a hundred
+                    // metres is plenty otherwise.
+                    let Some(ask) = want.ask() else { return };
+                    let accuracy: f64 = if ask.best { -1.0 } else { ask.accuracy_m };
                     let _: () = msg_send![m, setDesiredAccuracy: accuracy];
-                    let _: () = msg_send![m, setDistanceFilter: if want == Capture::Live { 5.0f64 } else { 50.0f64 }];
+                    let _: () = msg_send![m, setDistanceFilter: ask.moved_m];
                     let _: () = msg_send![m, stopMonitoringSignificantLocationChanges];
                     let _: () = msg_send![m, startUpdatingLocation];
                 }

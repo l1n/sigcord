@@ -23,6 +23,10 @@ pub enum Special {
     /// MobileCoin: the phone's alone. We only say it happened.
     Payment {
         what: PaymentKind,
+        /// In MOB, when it's known: only from our phone's history (a live
+        /// message carries a receipt for the phone, not the amount).
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        amount: String,
         /// The sender's note, if any.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         note: String,
@@ -238,20 +242,21 @@ impl Special {
                     })
                     .collect();
             }
-            Special::Payment { what, note } => {
+            Special::Payment { what, amount, note } => {
                 v.icon = "💳".into();
+                let of = if amount.is_empty() { String::new() } else { format!(" of {amount} MOB") };
                 let (title, text, detail, summary) = match (what, n.mine) {
                     (PaymentKind::Payment, false) => (
                         "Payment received",
-                        format!("{} sent you a payment", n.author_name),
+                        format!("{} sent you a payment{of}", n.author_name),
                         "Payments need Signal on your phone: check it there for this payment's status.".to_string(),
                         "💳 Payment received".to_string(),
                     ),
                     (PaymentKind::Payment, true) => (
                         "Payment sent",
                         match &peer {
-                            Some(p) => format!("You sent {p} a payment"),
-                            None => "You sent a payment".into(),
+                            Some(p) => format!("You sent {p} a payment{of}"),
+                            None => format!("You sent a payment{of}"),
                         },
                         "Payments need Signal on your phone: check it there for this payment's status.".to_string(),
                         "💳 Payment sent".to_string(),
@@ -395,11 +400,13 @@ mod tests {
         let nameless = Special::Contact { cards: vec![ContactCard::default()] }.view(&theirs);
         assert_eq!((nameless.summary.as_str(), nameless.contacts[0].name.as_str(), nameless.contacts[0].aci.as_deref()), ("👤 Contact", UNKNOWN_CONTACT, None));
 
-        let paid = Special::Payment { what: PaymentKind::Payment, note: "pizza".into() };
+        let paid = Special::Payment { what: PaymentKind::Payment, amount: String::new(), note: "pizza".into() };
         assert_eq!(paid.view(&theirs).title, "Payment received");
         assert_eq!(paid.view(&theirs).summary, "💳 Payment received: pizza");
         assert_eq!((paid.view(&ours).text.as_str(), paid.view(&ours).note.as_str()), ("You sent Grace a payment", "pizza"));
-        assert!(Special::Payment { what: PaymentKind::ActivationRequest, note: String::new() }.view(&theirs).text.starts_with("Grace wants you to activate Payments"));
+        let known = Special::Payment { what: PaymentKind::Payment, amount: "1.5".into(), note: String::new() };
+        assert_eq!(known.view(&theirs).text, "Grace sent you a payment of 1.5 MOB");
+        assert!(Special::Payment { what: PaymentKind::ActivationRequest, amount: String::new(), note: String::new() }.view(&theirs).text.starts_with("Grace wants you to activate Payments"));
 
         let gift = Special::GiftBadge.view(&theirs);
         assert_eq!((gift.text.as_str(), gift.detail.as_str(), gift.summary.as_str()), ("Grace sent you a gift badge", "Open Signal on your phone to redeem it.", "🎁 Gift badge"));

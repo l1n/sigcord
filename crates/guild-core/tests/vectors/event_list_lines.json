@@ -1,0 +1,38 @@
+{
+ "about": "The events list's line over its cards, and what it says empty, to someone who may schedule one or not.",
+ "core": "guild_core::event_rules::list_lines",
+ "pure": "event_list_lines",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "can_create": true,
+    "upcoming": 0
+   },
+   "out": {
+    "empty": "Schedule one for a watch party, a meeting or a game night.",
+    "line": "Nothing coming up"
+   }
+  },
+  {
+   "in": {
+    "can_create": false,
+    "upcoming": 1
+   },
+   "out": {
+    "empty": "When someone schedules one, it shows up here.",
+    "line": "1 upcoming event"
+   }
+  },
+  {
+   "in": {
+    "can_create": false,
+    "upcoming": 3
+   },
+   "out": {
+    "empty": "When someone schedules one, it shows up here.",
+    "line": "3 upcoming events"
+   }
+  }
+ ]
+}

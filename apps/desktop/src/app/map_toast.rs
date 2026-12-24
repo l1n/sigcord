@@ -8,14 +8,11 @@ impl GuildApp {
         if self.do_not_disturb() {
             return;
         }
+        let toast = notify::Toast { tag: String::new(), title: title.clone(), body: body.clone(), group: None, server: None, mention: false, request: false, event: None, reply: false, sender: None, quiet: false };
         if self.system_notify {
-            cx.show_system_notification(SystemNotification { tag: "friend-map".into(), title: title.into(), body: body.into(), actions: vec![] });
+            notify::show_system(SystemNotification { tag: "friend-map".into(), title: title.into(), body: body.into(), actions: vec![] }, false, Some(toast), cx);
         } else {
-            self.toasts.push((notify::Toast { title, body, group: None, server: None, mention: false, request: false, event: None, reply: false, sender: None }, Instant::now()));
-            if self.toasts.len() > 3 {
-                let extra = self.toasts.len() - 3;
-                self.toasts.drain(..extra);
-            }
+            self.push_toast(toast);
         }
         cx.notify();
     }

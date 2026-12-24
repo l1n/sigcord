@@ -6,9 +6,9 @@ import 'dart:io';
 
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import 'attachments.dart';
+import 'copied.dart';
 import 'main.dart' show appDataDir;
 import 'native.dart';
 import 'store.dart';
@@ -103,17 +103,16 @@ class RecoveryKeyDialog extends StatelessWidget {
               width: double.infinity,
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(color: Palette.rail, borderRadius: BorderRadius.circular(8)),
-              child: SelectableText(recoveryKey,
+              // Not selectable: Copy key copies it as a secret (copied.dart),
+              // as the computer's does; the selection menu's Copy wouldn't.
+              child: Text(recoveryKey,
                   style: TextStyle(fontFamily: 'monospace', fontSize: 15, letterSpacing: 0.5, color: Palette.header)),
             ),
             const SizedBox(height: 8),
             Align(
               alignment: Alignment.centerRight,
               child: TextButton.icon(
-                onPressed: () {
-                  Clipboard.setData(ClipboardData(text: recoveryKey));
-                  store.showNotice('Recovery key copied.');
-                },
+                onPressed: () => copyText(recoveryKey, 'Recovery key copied.', store.showNotice, what: Copying.recoveryKey),
                 icon: const Icon(Icons.copy_rounded, size: 18),
                 label: const Text('Copy key'),
               ),

@@ -1,0 +1,55 @@
+{
+ "about": "The threads list's parts, ACTIVE then ARCHIVED, each with how many and the places of its threads in the list; none empty. Only the phone split the list.",
+ "core": "guild_core::thread_words::sections",
+ "pure": "thread_sections",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "archived": []
+   },
+   "out": []
+  },
+  {
+   "in": {
+    "archived": [
+     false,
+     true,
+     false
+    ]
+   },
+   "out": [
+    {
+     "rows": [
+      0,
+      2
+     ],
+     "title": "ACTIVE — 2"
+    },
+    {
+     "rows": [
+      1
+     ],
+     "title": "ARCHIVED — 1"
+    }
+   ]
+  },
+  {
+   "in": {
+    "archived": [
+     true,
+     true
+    ]
+   },
+   "out": [
+    {
+     "rows": [
+      0,
+      1
+     ],
+     "title": "ARCHIVED — 2"
+    }
+   ]
+  }
+ ]
+}

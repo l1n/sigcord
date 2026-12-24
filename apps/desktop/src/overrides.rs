@@ -11,12 +11,6 @@ use gpui_kit::*;
 use guild_core::views::OverrideView;
 use guild_core::{Aci, ChannelId, OverrideTarget, Permissions, RoleId, ServerId};
 
-/// What a channel override can change, and what we call it.
-const SCOPED: [(&str, &str, &str); 2] = [
-    ("send_messages", "Send Messages", "Post in the channel (and reply in its threads)."),
-    ("add_reactions", "Add Reactions", "Add new reactions. Anyone can still take theirs back."),
-];
-
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Tri {
     Deny,
@@ -167,15 +161,16 @@ impl Render for ChannelPerms {
                             )
                         }),
                 );
-            for (pi, (perm, label, about)) in SCOPED.iter().enumerate() {
-                let o3 = o.clone();
+            // What an override can change, in core's words (the phone's too).
+            for (pi, c) in guild_core::channel_editor::override_choices().into_iter().enumerate() {
+                let (o3, perm) = (o.clone(), c.key.clone());
                 card = card.child(
                     div()
                         .flex()
                         .items_center()
                         .gap_3()
-                        .child(div().flex_1().min_w(px(0.)).flex().flex_col().child(div().text_sm().text_color(t::text_strong()).child(*label)).child(div().text_xs().text_color(t::faint()).child(*about)))
-                        .child(switch(("ovr", i * 2 + pi), state(o, perm), cx, move |f, to, cx| f.set(&o3, perm, to, cx))),
+                        .child(div().flex_1().min_w(px(0.)).flex().flex_col().child(div().text_sm().text_color(t::text_strong()).child(c.label)).child(div().text_xs().text_color(t::faint()).child(c.help)))
+                        .child(switch(("ovr", i * 2 + pi), state(o, &c.key), cx, move |f, to, cx| f.set(&o3, &perm, to, cx))),
                 );
             }
             cards = cards.child(card);

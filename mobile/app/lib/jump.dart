@@ -18,6 +18,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 
+import 'notice_lift.dart';
 import 'pure.dart';
 import 'store.dart' show Json;
 import 'theme.dart';
@@ -83,8 +84,8 @@ class ChatJumps extends ChangeNotifier {
   static const flashFor = Duration(milliseconds: 2500);
   static const noteFor = Duration(seconds: 3);
 
-  /// Within this of the newest message counts as there.
-  static const nearNewest = 40.0;
+  /// Within this of the newest message counts as there (Pure.presentAtNewest).
+  static double get nearNewest => Pure.presentAtNewest;
 
   /// Further than this from the newest, the view stays put as messages
   /// come in; nearer, they show at the bottom.
@@ -115,9 +116,9 @@ class ChatJumps extends ChangeNotifier {
   /// What Jump to present says, or null when it isn't shown: scrolled up
   /// more than a screen, or newer messages came in below.
   String? get presentLabel {
-    if (!controller.hasClients || _fromNewest < nearNewest) return null;
-    if (_newBelow > 0) return _newBelow == 1 ? '1 new message' : '$_newBelow new messages';
-    return _far ? 'You’re viewing older messages' : null;
+    if (!controller.hasClients) return null;
+    // Core's rule and words, the desktop's too.
+    return Pure.presentLabel(_fromNewest, controller.position.viewportDimension, _newBelow);
   }
 
   @override
@@ -648,7 +649,8 @@ class _JumpListState extends State<JumpList> {
           ),
           if (note != null) Positioned(top: 8, left: 0, right: 0, child: Center(child: JumpNote(text: note))),
           if (label != null)
-            Positioned(left: 12, right: 12, bottom: 8, child: JumpToPresentBar(label: label, onTap: () => jumps.toNewest())),
+            // Notices keep above it (notice_lift.dart).
+            Positioned(left: 12, right: 12, bottom: 8, child: NoticeClear(child: JumpToPresentBar(label: label, onTap: () => jumps.toNewest()))),
         ]),
       ),
     ]);
@@ -765,7 +767,7 @@ class UnreadBar extends StatelessWidget {
                   onPressed: onMarkRead,
                   style: TextButton.styleFrom(foregroundColor: Palette.onAccent, visualDensity: VisualDensity.compact),
                   icon: const Icon(Icons.done_all_rounded, size: 18),
-                  label: const Text('Mark as read', style: TextStyle(fontWeight: FontWeight.w700)),
+                  label: Text(Pure.appWords['mark_read'] as String, style: const TextStyle(fontWeight: FontWeight.w700)),
                 ),
               ]),
             ),
@@ -796,7 +798,7 @@ class JumpToPresentBar extends StatelessWidget {
               Expanded(
                 child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.onAccent, fontSize: 13.5)),
               ),
-              Text('Jump to present', style: TextStyle(color: Palette.onAccent, fontWeight: FontWeight.w700, fontSize: 13.5)),
+              Text(Pure.appWords['jump_to_present'] as String, style: TextStyle(color: Palette.onAccent, fontWeight: FontWeight.w700, fontSize: 13.5)),
               const SizedBox(width: 4),
               Icon(Icons.arrow_downward_rounded, size: 18, color: Palette.onAccent),
             ]),

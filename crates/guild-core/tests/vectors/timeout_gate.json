@@ -1,0 +1,62 @@
+{
+ "about": "What shows in place of the composer while we're timed out: when it ends (as Discord says it, \"until 4:00 PM\" today) and who did it, naming the server. Only the computer named the server; the phone said \"post\".",
+ "core": "guild_core::composer_note::timeout_gate",
+ "pure": "timeout_gate",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "until": {
+     "ms": 1765814400000,
+     "offset": 0
+    },
+    "now": {
+     "ms": 1765810800000,
+     "offset": 0
+    },
+    "clock24": false,
+    "server": "Night Owls"
+   },
+   "out": {
+    "title": "You're timed out until 4:00 PM",
+    "body": "A moderator of Night Owls timed you out. You can read, but not send messages or react."
+   }
+  },
+  {
+   "in": {
+    "until": {
+     "ms": 1765854000000,
+     "offset": 0
+    },
+    "now": {
+     "ms": 1765810800000,
+     "offset": 0
+    },
+    "clock24": true,
+    "server": ""
+   },
+   "out": {
+    "title": "You're timed out until Tomorrow at 03:00",
+    "body": "A moderator of this server timed you out. You can read, but not send messages or react."
+   }
+  },
+  {
+   "in": {
+    "until": {
+     "ms": 1765814400000,
+     "offset": -28800
+    },
+    "now": {
+     "ms": 1765810800000,
+     "offset": -28800
+    },
+    "clock24": false,
+    "server": "Lounge 🦉"
+   },
+   "out": {
+    "title": "You're timed out until 8:00 AM",
+    "body": "A moderator of Lounge 🦉 timed you out. You can read, but not send messages or react."
+   }
+  }
+ ]
+}

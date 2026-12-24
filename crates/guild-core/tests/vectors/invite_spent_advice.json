@@ -1,0 +1,20 @@
+{
+ "about": "What to do about a spent invite link (expired, used up), after its status: for someone who may set its limits, and for someone who may not.",
+ "core": "guild_core::invite_words::spent_advice",
+ "pure": "invite_spent_advice",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "can_set": true
+   },
+   "out": "Pick new limits to turn the link back on."
+  },
+  {
+   "in": {
+    "can_set": false
+   },
+   "out": "Ask an admin for a new link."
+  }
+ ]
+}

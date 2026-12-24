@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# A chat notification's Mark read and Reply, pressed in the system's own UI
+# A chat notification's Mark As Read and Reply, pressed in the system's own UI
 # on the demo, with the app in the background and after the system killed
-# it (./dev itest ios notify, ./dev itest android notify):
+# it; and one that goes by itself as its chat is read on another device
+# (./dev itest ios notify, ./dev itest android notify):
 #
 #   ios [TEST...]      on a simulator of its own ("sigcord notify", made on the first
 #                      run from SG_SIM_DEVICE's type and SG_SIM_RUNTIME, and erased
@@ -9,14 +10,17 @@
 #                      empty), by the XCUITest bundle in mobile/app/ios/NotifyUITests,
 #                      which drives SpringBoard. TEST: its test names, e.g.
 #                      testReplyAfterTerminated (default: all of them)
-#   android            on emulator 1 (sg_pixel), started and stopped as ./dev itest
+#   android [TEST...]  on emulator 1 (sg_pixel; SG_EMU=2: 2), started and stopped as ./dev itest
 #                      does, through adb and uiautomator: the app is killed as Android
-#                      kills a background app (am kill), then Reply or Mark read is
-#                      pressed in the notification shade
+#                      kills a background app (am kill), then Reply or Mark As Read is
+#                      pressed in the notification shade. TEST: away, wait or killed
+#                      (default: all)
 #
 # The app is a debug (iOS) or profile (Android) build with SG_AUTODEMO, opened
-# with SG_OPEN=notify-actions (#announcements open, so #general notifies) or
-# notify-fail (the next text fails). Screenshots: build/out/itest-<platform>-notify-*.png.
+# with SG_OPEN=notify-actions (#announcements open, so #general notifies),
+# notify-fail (the next text fails) or notify-away (the demo's phone reads
+# Family, again and again: lib/notify_away_demo.dart) or notify-wait (it reads
+# some messages within the seconds they wait). Screenshots: build/out/itest-<platform>-notify-*.png.
 # Logs: build/logs/notify-<platform>*.log. SG_NOTIFY_REUSE=1 skips the build and
 # takes the last one (build/out/sigcord-notify.apk, the simulator's Runner.app).
 set -euo pipefail
@@ -62,20 +66,32 @@ ios() {
   xcrun simctl boot "$udid"
   trap "xcrun simctl shutdown '$udid' 2>/dev/null && echo '✓ shut the simulator down'" EXIT
   xcrun simctl bootstatus "$udid" -b >/dev/null
+  # A simulator just erased works for minutes after it has "booted". An app
+  # in the background gets no time at all then, misses the end of the
+  # background task Flutter's debug engine holds, and is ended by iOS.
+  local t0=$SECONDS
+  until [ "$(sysctl -n vm.loadavg | awk '{ print int($2) }')" -lt $(( $(sysctl -n hw.ncpu) * 5 )) ]; do
+    (( SECONDS - t0 < 1200 )) || { echo "✗ the Mac is still too busy for this after 20 min (load $(sysctl -n vm.loadavg)): run it again later"; exit 1; }
+    sleep 5
+  done
+  echo "  settled after $((SECONDS - t0))s"
   xcrun simctl install "$udid" "$app/build/ios/iphonesimulator/Runner.app"
   local only=()
   for t in "$@"; do only+=("-only-testing:NotifyUITests/NotifyUITests/$t"); done
   local log="$logs/notify-ios.log" rc=0
   echo "… XCUITest on \"$name\" ($udid; log: $log)"
-  (cd "$app/ios/NotifyUITests" && TEST_RUNNER_SG_SHOTS="$out" xcodebuild -project NotifyUITests.xcodeproj -scheme NotifyUITests \
+  # Quiet: the app asks for notifications without sound (SG_NOTIFY_QUIET),
+  # so the simulator doesn't beep through the Mac's speakers.
+  (cd "$app/ios/NotifyUITests" && TEST_RUNNER_SG_SHOTS="$out" TEST_RUNNER_SG_NOTIFY_QUIET=1 xcodebuild -project NotifyUITests.xcodeproj -scheme NotifyUITests \
      -destination "id=$udid" -derivedDataPath "$root/build/notify-uitests" test ${only[@]+"${only[@]}"}) > "$log" 2>&1 || rc=$?
   grep -E "^Test Case .*(passed|failed)|error: -\[|SGNOTIFY|SGITEST shot" "$log" | sed -e 's/^SGITEST shot /  shot /' -e 's/^/  /' || true
   [ $rc -eq 0 ] || { echo "✗ notifications on iOS (see $log)"; exit 1; }
   echo "✓ notifications on iOS"
 }
 
-# Android: adb on emulator 1 only, and uiautomator through scripts/ui.sh.
-serial=emulator-5554
+# Android: adb on that emulator only, and uiautomator through scripts/ui.sh.
+# Emulator 1 is the integrator's: agents run with SG_EMU=2.
+case "${SG_EMU:-1}" in 1) emu=1 serial=emulator-5554 ;; 2) emu=2 serial=emulator-5556 ;; *) echo "SG_EMU is 1 or 2" >&2; exit 2 ;; esac
 adb() { "$SG_ADB" -s "$serial" "$@"; }
 ui() { "$root/scripts/ui.sh" "$serial" "$@"; }
 alive() { [ -n "$(adb shell pidof "$pkg" | tr -d '\r')" ]; }
@@ -129,6 +145,19 @@ kill_app() {
   echo "  killed (am kill): no process"
 }
 
+# Wait at most $1 s for the press to be done: the app's own word (PressHold.kt)
+# that Dart answered it, so the read is saved and told or the reply has gone.
+# Logcat is cleared just before the press, so only that one counts.
+press_done() {
+  local t0=$SECONDS line
+  until line="$(adb logcat -d | grep -oE 'SGNotify: press [0-9]+ (done|let go.*)' | tail -1)"; [ -n "$line" ]; do
+    (( SECONDS - t0 < $1 )) || fail "the press wasn't done in $1 s"
+    sleep 1
+  done
+  [[ "$line" =~ press\ [0-9]+\ done ]] || fail "${line#SGNotify: }"
+  echo "  $(adb logcat -d | grep -oE 'press [0-9]+ held by .*' | tail -1); done in $((SECONDS - t0))s"
+}
+
 # Back in the app: the channel list's unread count for channel $1 (0: none shown).
 unread_in_list() {
   adb shell am start -W -n "$activity" >/dev/null
@@ -142,7 +171,85 @@ unread_in_list() {
   echo "$n"
 }
 
+# Our notifications, from Android's own list, not the app's word, a line
+# each: "ID loudly|quietly N TEXT". N: how many messages it lists (0: not a
+# conversation); TEXT: the newest; quietly: posted to alert only if new
+# (FLAG_ONLY_ALERT_ONCE).
+posted() {
+  adb shell dumpsys notification --noredact | tr -d '\r' | awk -v pkg="$pkg" '
+    function tell() { if (ours && !seen[id]++) print id, how, n, text }
+    /^ *NotificationRecord\(/ { tell(); ours = index($0, "pkg=" pkg " "); n = 0; text = ""; id = $0; sub(/.* id=/, "", id); sub(/ .*/, "", id) }
+    ours && /^ *flags=0x/ { how = /[89a-f]$/ ? "quietly" : "loudly" }
+    ours && /^ *android\.messages=/ { n = $0; sub(/.*\(/, "", n); sub(/\).*/, "", n) }
+    ours && /^ *android\.text=/ { text = $0; sub(/^[^(]*\(/, "", text); sub(/\)$/, "", text) }
+    END { tell() }'
+}
+
+# Wait at most $1 s until a line of posted matches $2 (up) or none does
+# (gone), and print it. The demo's other chats always have some up, so an
+# empty list is one that couldn't be read, not one that's gone.
+till() {
+  local t0=$SECONDS all at
+  while true; do
+    all="$(posted)"
+    at="$(grep -E -m1 "$2" <<< "$all" || true)"
+    case "$3" in up) [ -z "$at" ] || { echo "$at"; return 0; } ;; gone) [ -z "$all" ] || [ -n "$at" ] || return 0 ;; esac
+    (( SECONDS - t0 < $1 )) || return 1
+    sleep 1
+  done
+}
+
+# A chat read on another device, the app in the background: its notification
+# says what's left, then goes; so does one the app's last run would have left
+# up. The rounds repeat, so a step missed on a slow machine comes again.
+away() {
+  echo "… a chat read on another device"
+  open_app notify-away
+  local whole part
+  whole="$(till 120 'ly 2 or lunch' up)" || fail "Family's notification never came"
+  till 120 'left from before' up >/dev/null || fail "the last run's isn't up"
+  echo "  up: $whole"
+  adb shell cmd statusbar expand-notifications; sleep 1; shot away-up; adb shell cmd statusbar collapse
+  part="$(till 120 'ly 1 or lunch' up)" || fail "it never said what's left"
+  echo "  read in part: $part"
+  [ "${part%% *}" = "${whole%% *}" ] || fail "another notification, not the same one"
+  [[ "$whole" = *" loudly "* && "$part" = *" quietly "* ]] || fail "what's left alerted again"
+  till 120 'or lunch' gone || fail "still up, its chat read"
+  till 30 'left from before' gone || fail "the last run's is still up, its chat read"
+  adb shell cmd statusbar expand-notifications; sleep 1; shot away-gone; adb shell cmd statusbar collapse
+  echo "✓ gone once read elsewhere; still up: $(posted | wc -l | tr -d ' ')"
+  adb shell am force-stop "$pkg"
+}
+
+# With another device in use a message waits: read there meanwhile, Android
+# is never even asked to post it (its event log says every time it is);
+# not read, it comes, after five seconds. The phone is kept awake for it.
+waits() {
+  echo "… messages waiting for another device"
+  adb logcat -b all -c
+  open_app notify-wait
+  local t0=$SECONDS log awake=""
+  until log="$(adb logcat -b main -b events -d | tr -d '\r' | grep -E 'SGWAIT|notification_enqueue' || true)"; grep -qE 'slow 3 up|FAILED' <<< "$log"; do
+    (( SECONDS - t0 < 240 )) || fail "three rounds didn't end in time"
+    [ -n "$awake" ] || awake="$(adb shell dumpsys power | grep -m1 'PARTIAL_WAKE_LOCK.*sigcord:notification' || true)"
+    sleep 1
+  done
+  grep -E 'SGWAIT' <<< "$log" | sed 's/.*SGWAIT/  /'
+  ! grep -q FAILED <<< "$log" || fail "a message came when it shouldn't"
+  awk '
+    /SGWAIT quick .* sent/ { id = $0; sub(/.*\(/, "", id); sub(/\).*/, "", id); on = 1; n = 0 }
+    /notification_enqueue/ && on && index($0, "," id ",") { n++ }
+    /SGWAIT quick .* over$/ { rounds++; if (n) bad = 1; on = 0 }
+    /SGWAIT slow .* sent/ { on = 1; n = 0 }
+    /SGWAIT slow .* up/ { if (n != 1) { print "slow posted " n " times"; bad = 1 } on = 0 }
+    END { print "  read in time, never posted: " rounds+0; exit bad || !rounds }' <<< "$log" || fail "Android's event log says otherwise"
+  [ -n "$awake" ] || fail "no wake lock was held while one waited"
+  adb shell am force-stop "$pkg"
+  echo "✓ read elsewhere in time: never posted; not read: up after its wait"
+}
+
 android() {
+  local tests="${*:-away wait killed}"
   local apk="$out/sigcord-notify.apk"
   if [ -z "${SG_NOTIFY_REUSE:-}" ]; then
     "$root/scripts/mobile.sh" android-lib
@@ -151,8 +258,8 @@ android() {
     /bin/cp -c "$app/build/app/outputs/flutter-apk/app-arm64-v8a-direct-profile.apk" "$apk"
   fi
   if ! "$SG_ADB" devices | grep -q "^$serial[[:space:]]"; then
-    "$root/scripts/emu.sh" 1 start
-    trap "'$root/scripts/emu.sh' 1 stop" EXIT
+    "$root/scripts/emu.sh" "$emu" start
+    trap "'$root/scripts/emu.sh' $emu stop" EXIT
   fi
   # A clean install: notifications allowed, no heads-up over the screen.
   adb uninstall "$pkg" >/dev/null 2>&1 || true
@@ -160,6 +267,10 @@ android() {
   adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
   adb shell settings put global heads_up_notifications_enabled 0
   activity="$(adb shell cmd package resolve-activity --brief "$pkg" | tail -1 | tr -d '\r')"
+
+  case " $tests " in *" away "*) away ;; esac
+  case " $tests " in *" wait "*) waits ;; esac
+  case " $tests " in *" killed "*) ;; *) return 0 ;; esac
 
   echo "… Reply after Android killed the app"
   open_app notify-actions
@@ -173,11 +284,12 @@ android() {
   sleep 1
   adb shell input text "$text"
   shot killed-reply-typed
+  adb logcat -c
   ui tap 'Send$' >/dev/null || fail "no Send in the reply field"
   local t0=$SECONDS
   until alive; do (( SECONDS - t0 < 10 )) || fail "Android didn't start the app for the press"; sleep 1; done
   echo "  started for the press"
-  sleep 12
+  press_done 90
   shot killed-reply-after
   ! ui dump | grep -q 'send your reply' || fail "the reply failed"
   adb shell cmd statusbar collapse
@@ -185,27 +297,28 @@ android() {
   # (GuildStore.inFront): it opens at its NEW line, the reply further down.
   adb shell am start -W -n "$activity" >/dev/null
   ui wait 'Anything goes' 30 >/dev/null || fail "#general didn't open"
-  ui tap 'Jump to present' >/dev/null 2>&1 || true
+  ui tap 'Jump To Present' >/dev/null 2>&1 || true
   ui wait "$text" 30 >/dev/null || fail "the reply isn't in #general"
   shot killed-reply-in-chat
   echo "✓ the reply went, after a kill"
 
-  echo "… Mark read after Android killed the app"
+  echo "… Mark As Read after Android killed the app"
   open_app notify-actions
   shade '#memes'
   adb shell cmd statusbar collapse
   kill_app
   shade '#memes'
   shot killed-shade-memes
-  tap_in '#memes · Night Owls$' '^Mark read$'
+  adb logcat -c
+  tap_in '#memes · Night Owls$' '^Mark As Read$'
   t0=$SECONDS
   until alive; do (( SECONDS - t0 < 10 )) || fail "Android didn't start the app for the press"; sleep 1; done
-  sleep 10
+  press_done 90
   adb shell cmd statusbar collapse
   local n; n="$(unread_in_list memes)"
   shot killed-read-list
   [ "$n" -le 1 ] || fail "#memes still has $n unread"
-  echo "✓ Mark read read the chat, after a kill"
+  echo "✓ Mark As Read read the chat, after a kill"
   adb shell am force-stop "$pkg"
   echo "✓ notifications on Android"
 }

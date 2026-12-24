@@ -191,12 +191,15 @@ mod tests {
         // SAFETY: valid NUL-terminated strings, here and below.
         assert!(unsafe { sg_log_init(cfg.as_ptr()) });
         unsafe { sg_log(2, c("SGBackground").as_ptr(), c("can't stay connected: bob@example.com").as_ptr()) };
-        let info: Value = serde_json::from_str(&take(sg_log_info(5))).unwrap();
+        // The log is the process's: the other tests here, running beside
+        // this one, write to it too once it's open, so our line needn't be
+        // the last. The whole of it (a fresh folder), not its last 5.
+        let info: Value = serde_json::from_str(&take(sg_log_info(500))).unwrap();
         assert_eq!(info["on"], true);
         assert!(info["bytes"].as_u64().unwrap() > 0);
         let tail = info["tail"].as_str().unwrap();
         assert!(tail.contains("sigcord 1.0.0 (1001) started on"), "{tail}");
-        assert!(tail.ends_with("WARN native: SGBackground: can't stay connected: [email]"), "{tail}");
+        assert!(tail.lines().any(|l| l.ends_with("WARN native: SGBackground: can't stay connected: [email]")), "{tail}");
 
         let out = root.join("shared");
         let req = c(&json!({"dir": out, "backend": "demo"}).to_string());

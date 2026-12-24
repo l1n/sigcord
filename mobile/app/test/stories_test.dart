@@ -10,9 +10,12 @@ import 'dart:typed_data';
 
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:signal_guilds/emoji_use.dart' show setQuickReactionsFor;
 import 'package:signal_guilds/native.dart' show Guild;
+import 'package:signal_guilds/player.dart' show NativePlayer, Videos;
+import 'package:signal_guilds/pure.dart';
 import 'package:signal_guilds/special.dart';
 import 'package:signal_guilds/stories/stories_screen.dart';
 import 'package:signal_guilds/stories/story_composer.dart';
@@ -308,6 +311,48 @@ void main() {
     expect(d['text_background'], 0xFFFFFFFF);
     expect(d['color'], 0xFF000000);
     expect(p['to'], ['00000000-0000-0000-0000-000000000000', 'family']);
+  });
+
+  testWidgets('the composer draws core’s styles, hint and count', (t) async {
+    await t.pumpWidget(_app(StoryComposer(store: store)));
+    await t.pumpAndSettle();
+    final w = Pure.storyComposeWords;
+    final styles = (w['styles'] as List).cast<Map>();
+    expect(find.text('Aa · ${styles[0]['label']}'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('story-style')));
+    await t.pump();
+    expect(find.text('Aa · ${styles[1]['label']}'), findsOneWidget);
+    expect(find.text(w['text_hint'] as String), findsOneWidget);
+    // No count until the text nears Signal's end; then core's.
+    await t.enterText(find.byKey(const ValueKey('story-compose-text')), 'x' * 650);
+    await t.pump();
+    expect(find.text(Pure.storyTextCount(650)!), findsOneWidget);
+  });
+
+  // Android's photo picker hands over a copy named by its media id
+  // ("1000000078.mp4"): the composer names a video by its kind and length,
+  // core's words, as iOS and the computer do, never by that name.
+  testWidgets('a picked video goes by its kind and length, never the picker’s name for it', (t) async {
+    final messenger = t.binding.defaultBinaryMessenger;
+    const files = MethodChannel('signal_guilds/files');
+    messenger.setMockMethodCallHandler(files, (call) async => call.method == 'pick'
+        ? {'path': '/tmp/sg-test/1000000078.mp4', 'name': '1000000078.mp4', 'size': 2048, 'mime': 'video/mp4'}
+        : null);
+    messenger.setMockMethodCallHandler(NativePlayer.channel, (call) async => call.method == 'probe' ? {'duration_ms': 4000, 'width': 360, 'height': 640} : null);
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(files, null);
+      messenger.setMockMethodCallHandler(NativePlayer.channel, null);
+      Videos.forget();
+    });
+    await t.pumpWidget(_app(StoryComposer(store: store)));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('story-pick-file')));
+    await t.pumpAndSettle();
+    final label = t.widget<Text>(find.byKey(const ValueKey('story-file-label'))).data;
+    expect(label, Pure.storyFileLabel(video: true, length: const Duration(seconds: 4)));
+    expect(label, 'Video · 0:04');
+    expect(find.textContaining('1000000078'), findsNothing, reason: 'the picker’s name for it');
+    expect(find.byKey(const ValueKey('story-caption')), findsNothing, reason: 'a video goes without a caption');
   });
 
   testWidgets("a story reply's line links to the story", (t) async {

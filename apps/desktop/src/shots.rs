@@ -3,17 +3,17 @@
 //! renderer, so it works even when the window is hidden behind others.
 //!
 //! `SIGNAL_GUILDS_SHOTS_ONLY=GLOB[,GLOB...]` (`./dev shots --only`) saves
-//! only the states whose names match (`*`, `?`) and quits after the last of
-//! them. The states before still play out (each builds on the one before),
-//! except the friend map's, which start straight away when they're all
-//! that's asked for.
+//! only the states whose names match (`*`, `?`) and quits once it has them
+//! all. The states before still play out (each builds on the one before),
+//! except the parts kept apart (83 to 94, `APART`): each starts from the
+//! demo as it opens, in a run of its own.
 
 use crate::app::GuildApp;
 use gpui_kit::*;
 use guild_core::Client;
 use std::path::PathBuf;
-use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
 
 static BOTS: OnceLock<Vec<Client>> = OnceLock::new();
 static NET: OnceLock<guild_core::mock::MockNetwork> = OnceLock::new();
@@ -110,33 +110,20 @@ fn picture(w: u32, h: u32, top: u32, bottom: u32, orb: u32, stars: bool) -> Vec<
     guild_core::png::encode_rgba(w, h, &px)
 }
 
-/// A short voice note: 16 kHz mono WAV, a hummed tune.
-fn wav(secs: f32) -> Vec<u8> {
-    let rate = 16_000u32;
-    let n = (secs * rate as f32) as u32;
-    let mut out = Vec::with_capacity(44 + n as usize * 2);
-    let mut put = |b: &[u8]| out.extend_from_slice(b);
-    put(b"RIFF");
-    put(&(36 + n * 2).to_le_bytes());
-    put(b"WAVEfmt ");
-    put(&16u32.to_le_bytes());
-    put(&1u16.to_le_bytes());
-    put(&1u16.to_le_bytes());
-    put(&rate.to_le_bytes());
-    put(&(rate * 2).to_le_bytes());
-    put(&2u16.to_le_bytes());
-    put(&16u16.to_le_bytes());
-    put(b"data");
-    put(&(n * 2).to_le_bytes());
+/// A voice message as phones send one, AAC in MPEG-4 (core's encoder, as
+/// Linux and Windows record), `secs` of a hummed tune.
+fn voice_note(path: &std::path::Path, secs: f32) {
+    let rate = guild_core::voice_note::SAMPLE_RATE as f32;
     let notes = [220.0f32, 247.0, 262.0, 294.0, 262.0, 247.0];
-    for i in 0..n {
-        let t = i as f32 / rate as f32;
+    let tune = |t: f32| {
         let f = notes[((t * 1.5) as usize) % notes.len()];
         let env = (t * 8.).min(1.) * ((secs - t) * 8.).min(1.);
-        let v = (t * f * std::f32::consts::TAU).sin() * 0.3 * env;
-        out.extend_from_slice(&((v * i16::MAX as f32) as i16).to_le_bytes());
+        (t * f * std::f32::consts::TAU).sin() * 0.3 * env
+    };
+    let n = (secs * rate) as usize;
+    if let Err(e) = guild_core::voice_m4a::write(path, n, |from, out| out.iter_mut().enumerate().for_each(|(i, s)| *s = tune((from + i) as f32 / rate))) {
+        tracing::warn!("voice note: {e}");
     }
-    out
 }
 
 /// The `SIGNAL_GUILDS_SHOTS_ONLY` filter: its globs, and the states that
@@ -179,12 +166,38 @@ fn all_names() -> Vec<&'static str> {
             && b[1].is_ascii_digit()
             && s[2..].trim_start_matches(|c: char| c.is_ascii_lowercase()).starts_with('-')
             && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-');
-        if shaped && !names.contains(&s) {
+        // The real clipboard's paste (93) and secret copy (95) aren't
+        // tried on a Mac: its pasteboard is the person's own.
+        // The camera and the screen (97) are stand-ins; X11's is Linux's,
+        // and Windows shares Wine's screen instead. A Mac has no windows
+        // in our picker, only in macOS's.
+        let here = !(cfg!(target_os = "macos") && (s.starts_with("93") || s.starts_with("95") || s.contains("x11") || s.starts_with("97h")))
+            && !(cfg!(windows) && ["97c", "97d", "97e"].iter().any(|n| s.starts_with(n)))
+            && !(!cfg!(windows) && s.starts_with("97f"));
+        if shaped && here && !names.contains(&s) {
             names.push(s);
         }
     }
     names
 }
+
+/// The parts kept apart, by their states' numbers, in the order a full run
+/// takes them. Each starts from the demo as it opens, so each runs in a
+/// copy of this program of its own (`run_apart`), whatever else is asked
+/// for. They used to follow the main run, in what it had left: Night Owls
+/// renamed and left, so the reports found no server and drew nothing
+/// (87*), and groups in common looked for it by its old name (86*).
+const APART: [&str; 17] = ["84", "85", "83", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95", "96", "97", "98", "99"];
+
+fn apart(name: &str) -> bool {
+    APART.iter().any(|p| name.starts_with(p))
+}
+
+/// The states this run has saved, and when it started: it quits once it
+/// has every one asked for, in whatever order the run reaches them, and
+/// names any it didn't draw (`finish`).
+static SAVED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static STARTED: OnceLock<SystemTime> = OnceLock::new();
 
 /// `*` matches any run of characters, `?` any one.
 fn glob(pat: &str, name: &str) -> bool {
@@ -217,8 +230,13 @@ fn capture(handle: AnyWindowHandle, path: PathBuf, cx: &mut AsyncApp) -> anyhow:
         }
     }
     let saved = save(handle, &path, cx);
-    if only().is_some_and(|o| o.hits.last() == Some(&name.as_str())) {
-        let _ = cx.update(|cx| cx.quit());
+    if let Some(only) = only() {
+        let mut done = SAVED.lock().unwrap_or_else(|e| e.into_inner());
+        done.push(name);
+        if only.hits.iter().all(|h| done.iter().any(|d| d == h)) {
+            tracing::info!("SGSHOT rendered all {} state(s)", only.hits.len());
+            let _ = cx.update(|cx| cx.quit());
+        }
     }
     saved
 }
@@ -227,13 +245,47 @@ fn save(handle: AnyWindowHandle, path: &std::path::Path, cx: &mut AsyncApp) -> a
     let img = cx.update_window(handle, |_, window, cx| {
         window.refresh();
         let arena = window.draw(cx);
-        let img = window.render_to_image();
+        let img = rendered(window);
         arena.clear(cx);
         img
     })??;
     img.save(path)?;
     tracing::info!("saved {}", path.display());
     Ok(())
+}
+
+/// The frame just drawn, as pixels: GPUI's test-support rasteriser draws
+/// it off screen on a Mac and on Windows (Direct3D; `./dev windows shots`
+/// runs it under Wine).
+#[cfg(not(target_os = "linux"))]
+fn rendered(window: &mut Window) -> anyhow::Result<image::RgbaImage> {
+    window.render_to_image()
+}
+
+/// Linux: GPUI's X11 windows can't draw off screen, so the window is read
+/// back from the X server (Xvfb under `./dev linux shots`, where nothing
+/// covers it). That's the frame last presented: the flows draw a few
+/// frames (`frames`) before each picture, and GPUI presents them as they
+/// wait.
+#[cfg(target_os = "linux")]
+fn rendered(window: &mut Window) -> anyhow::Result<image::RgbaImage> {
+    use anyhow::Context as _;
+    use x11rb::connection::Connection as _;
+    use x11rb::protocol::xproto::{ConnectionExt as _, ImageFormat};
+    let (b, scale) = (window.bounds(), window.scale_factor());
+    let dev = |p: Pixels| (f32::from(p) * scale).round();
+    let (x, y, w, h) = (dev(b.origin.x) as i16, dev(b.origin.y) as i16, dev(b.size.width) as u16, dev(b.size.height) as u16);
+    let (conn, screen) = x11rb::connect(None).context("no X display to read the window from")?;
+    let root = conn.setup().roots[screen].root;
+    let got = conn.get_image(ImageFormat::Z_PIXMAP, root, x, y, w, h, !0)?.reply()?;
+    anyhow::ensure!(got.depth == 24 || got.depth == 32, "a {}-bit screen", got.depth);
+    // 32 bits a pixel, BGRX in memory.
+    let mut px = got.data;
+    for p in px.chunks_exact_mut(4) {
+        p.swap(0, 2);
+        p[3] = 255;
+    }
+    image::RgbaImage::from_raw(u32::from(w), u32::from(h), px).context("short image from the X server")
 }
 
 async fn settle(cx: &mut AsyncApp, ms: u64) {
@@ -346,6 +398,7 @@ async fn until_images_settle(handle: AnyWindowHandle, app: &Entity<GuildApp>, cx
 }
 
 pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mut App) {
+    STARTED.get_or_init(SystemTime::now);
     let _ = std::fs::create_dir_all(&dir);
     // Show the super reaction burst even on a Mac with Reduce Motion on
     // (the app honours it otherwise; burst::reduced_motion).
@@ -365,37 +418,93 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
         frames(handle, cx).await;
         if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("83"))) {
             friend_map(handle, &app, &shot, cx).await;
-            let _ = cx.update(|cx| cx.quit());
+            finish(&dir, cx);
             return;
         }
         if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("84"))) {
             signal_only(handle, &app, &shot, cx).await;
-            let _ = cx.update(|cx| cx.quit());
+            finish(&dir, cx);
             return;
         }
         if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("85"))) {
             stories(handle, &app, &shot, cx).await;
-            let _ = cx.update(|cx| cx.quit());
+            finish(&dir, cx);
             return;
         }
         if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("86"))) {
             in_common(handle, &app, &shot, cx).await;
-            let _ = cx.update(|cx| cx.quit());
+            finish(&dir, cx);
             return;
         }
         if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("87"))) {
             reports(handle, &app, &shot, cx).await;
-            let _ = cx.update(|cx| cx.quit());
+            finish(&dir, cx);
             return;
         }
         if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("88"))) {
             update_cards(handle, &app, &shot, cx).await;
-            let _ = cx.update(|cx| cx.quit());
+            finish(&dir, cx);
             return;
         }
         if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("89"))) {
             sticker_maker(handle, &app, &shot, cx).await;
-            let _ = cx.update(|cx| cx.quit());
+            finish(&dir, cx);
+            return;
+        }
+        if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("90"))) {
+            plain_groups(handle, &app, &shot, cx).await;
+            finish(&dir, cx);
+            return;
+        }
+        if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("91"))) {
+            keys_tried(handle, &app, &shot, cx).await;
+            finish(&dir, cx);
+            return;
+        }
+        if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("92"))) {
+            unread_tried(handle, &app, &shot, cx).await;
+            finish(&dir, cx);
+            return;
+        }
+        if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("93"))) {
+            paste_tried(handle, &app, &shot, cx).await;
+            finish(&dir, cx);
+            return;
+        }
+        if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("94"))) {
+            sound_tried(handle, &app, &shot, cx).await;
+            finish(&dir, cx);
+            return;
+        }
+        if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("95"))) {
+            secret_copy_tried(handle, &app, &shot, cx).await;
+            finish(&dir, cx);
+            return;
+        }
+        if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("96"))) {
+            video_tried(handle, &app, &shot, cx).await;
+            finish(&dir, cx);
+            return;
+        }
+        if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("97"))) {
+            capture_tried(handle, &app, &shot, &dir, cx).await;
+            finish(&dir, cx);
+            return;
+        }
+        if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("98"))) {
+            history_card_shown(handle, &app, &shot, cx).await;
+            finish(&dir, cx);
+            return;
+        }
+        if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("99"))) {
+            emoji_lists(handle, &app, &shot, cx).await;
+            finish(&dir, cx);
+            return;
+        }
+        // Only parts kept apart, more than one: no main run.
+        if only().is_some_and(|o| o.hits.iter().all(|n| apart(n))) {
+            run_apart(handle, &dir, cx).await;
+            finish(&dir, cx);
             return;
         }
         let _ = capture(handle, shot("01-general"), cx);
@@ -550,6 +659,43 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
         });
         frames(handle, cx).await;
         let _ = capture(handle, shot("04a-quote-jump"), cx);
+        // Mark Unread (DESIGN.md, Navigation: Mark Unread): a message's
+        // right-click has it first; marked from Grace's question, the NEW
+        // line and bar start there and #general counts again, while open.
+        let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_message_menu_of("2am build", point(px(640.), px(420.)), cx)));
+        frames(handle, cx).await;
+        let _ = capture(handle, shot("04b-message-menu-mark-unread"), cx);
+        let _ = cx.update_window(handle, |_, _, cx| {
+            app.update(cx, |a, cx| {
+                a.debug_close_menus(cx);
+                a.debug_mark_unread("2am build", cx);
+            })
+        });
+        settle(cx, 300).await;
+        frames(handle, cx).await;
+        let _ = capture(handle, shot("04c-marked-unread"), cx);
+        // A channel's menu where there's nothing to read: Mark Unread, the
+        // channel bold while nothing in it counts.
+        let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_chan_menu("announcements", point(px(200.), px(150.)), cx)));
+        frames(handle, cx).await;
+        let _ = capture(handle, shot("04d-channel-menu-mark-unread"), cx);
+        let _ = cx.update_window(handle, |_, _, cx| {
+            app.update(cx, |a, cx| {
+                a.debug_close_menus(cx);
+                a.debug_mark_chat_unread("announcements", cx);
+            })
+        });
+        settle(cx, 300).await;
+        frames(handle, cx).await;
+        let _ = capture(handle, shot("04e-channel-marked-unread"), cx);
+        // Each read again by a visit, as the shots after expect.
+        let _ = cx.update_window(handle, |_, _, cx| {
+            app.update(cx, |a, cx| {
+                a.debug_select_channel("announcements", cx);
+                a.debug_select_channel("general", cx);
+            })
+        });
+        settle(cx, 300).await;
         let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_select_channel("memes", cx)));
 
         // ------------------------------------------- voice channels
@@ -557,7 +703,7 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
         if let Some(calls) = CALLS.get().cloned() {
             let lounge = cx.update_window(handle, |_, _, cx| app.read(cx).debug_group_of("Lounge")).ok().flatten();
             let ada = BOTS.get().and_then(|b| b.first()).map(|c| c.me());
-            let linus = VANILLA.get().map(guild_core::Backend::me);
+            let linus = VANILLA.get().map(guild_core::backend::Backend::me);
             if let (Some(lounge), Some(ada), Some(linus)) = (lounge, ada, linus) {
                 calls.seat(&lounge, &ada);
                 calls.seat(&lounge, &linus);
@@ -617,7 +763,7 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 settle(cx, 200).await;
                 frames(handle, cx).await;
                 let _ = capture(handle, shot("80g-voice-soundboard"), cx);
-                // Share Screen: which one (the demo's two are made up).
+                // Share Screen: which one (the demo's are made up).
                 let _ = cx.update_window(handle, |_, _, cx| {
                     app.update(cx, |a, cx| {
                         a.debug_tray(false, cx);
@@ -663,7 +809,7 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             settle(cx, 1200).await;
             let ada = BOTS.get().and_then(|b| b.first()).map(|c| c.me());
             let grace = BOTS.get().and_then(|b| b.get(1)).map(|g| g.me());
-            let linus = VANILLA.get().map(guild_core::Backend::me);
+            let linus = VANILLA.get().map(guild_core::backend::Backend::me);
             let me = cx.update_window(handle, |_, _, cx| app.read(cx).client.me()).ok();
             if let (Some(ada), Some(grace), Some(linus), Some(me)) = (ada, grace, linus, me) {
                 let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_join_voice("Town Hall", cx)));
@@ -768,6 +914,17 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
         let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_edit_last_own(window, cx)));
         frames(handle, cx).await;
         let _ = capture(handle, shot("08-edit-message"), cx);
+        // A picture pasted into the edit: an edit carries text only, so it
+        // waits in the composer below as a new message, core's notice says
+        // so, and the edit stays open as it was.
+        let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_paste_into_edit(&pasted_picture(), cx)));
+        frames(handle, cx).await;
+        frames(handle, cx).await;
+        let _ = capture(handle, shot("08b-edit-pasted-picture"), cx);
+        let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| {
+            a.debug_unstage(false, cx);
+            a.debug_clear_notice(cx);
+        }));
         let last = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| {
             a.debug_cancel_edit(cx);
             a.debug_last_own()
@@ -865,17 +1022,7 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             // clone a file). Cancelled after; the copy takes its half away.
             let spare = std::env::temp_dir().join(format!("sg-shots-files-{}", std::process::id()));
             let _ = std::fs::create_dir_all(&spare);
-            let pipe = spare.join("field-notes.pdf");
-            if std::process::Command::new("mkfifo").arg(&pipe).status().is_ok_and(|s| s.success()) {
-                let p = pipe.clone();
-                // Some of it at once, the rest held until ✕ (then the end).
-                let (done, wait) = std::sync::mpsc::channel::<()>();
-                std::thread::spawn(move || {
-                    if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open(&p) {
-                        let _ = std::io::Write::write_all(&mut f, &[b'%'; 4096]);
-                        let _ = wait.recv();
-                    }
-                });
+            if let Some((pipe, done)) = slow_file(&spare, "field-notes.pdf") {
                 let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_stage_file(pipe.clone(), cx)));
                 let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_send(window, cx)));
                 settle(cx, 400).await;
@@ -1185,6 +1332,26 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             use gpui_kit::component::WindowExt as _;
             window.close_all_dialogs(cx);
         });
+        // A server's right-click on the rail: the phone's long-press sheet
+        // (app/rail_menu.rs), then its Mute Server and Notification
+        // Settings pages (core's rows: app/notify_menu.rs).
+        use guild_core::notify_menu::EntryKind;
+        for (name, page) in [("13b-server-icon-menu", None), ("13c-server-icon-mute", Some(EntryKind::Mute)), ("13e-server-icon-notification-settings", Some(EntryKind::Levels))] {
+            let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_rail_menu(point(px(52.), px(100.)), page, cx)));
+            frames(handle, cx).await;
+            let _ = capture(handle, shot(name), cx);
+        }
+        // A channel's right-click, for who manages channels: Edit Channel,
+        // Permissions and Delete Channel (app/chan_manage.rs).
+        let _ = cx.update_window(handle, |_, _, cx| {
+            app.update(cx, |a, cx| {
+                a.debug_close_menus(cx);
+                a.debug_chan_menu("general", point(px(200.), px(120.)), cx);
+            })
+        });
+        frames(handle, cx).await;
+        let _ = capture(handle, shot("13d-channel-menu-manage"), cx);
+        let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_close_menus(cx)));
         {
             let (you, sid, linus) = (you.clone(), sid.clone(), linus.clone());
             let _ = rt.spawn(async move { you.ban_with_reason(&sid, &linus, "spamming invite links").await }).await;
@@ -1206,6 +1373,26 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             frames(handle, cx).await;
             frames(handle, cx).await;
             let _ = capture(handle, shot(name), cx);
+        }
+        // Delete Server's question (the owner's, from the settings' last
+        // item): empty, then pressed with the wrong name. Nothing goes.
+        let typed = cx
+            .update_window(handle, |_, window, cx| {
+                use gpui_kit::component::WindowExt as _;
+                window.close_all_dialogs(cx);
+                app.update(cx, |a, cx| a.confirm_delete_server(window, cx))
+            })
+            .ok()
+            .flatten();
+        frames(handle, cx).await;
+        let _ = capture(handle, shot("17a-delete-server-confirm"), cx);
+        if let Some(ask) = typed {
+            let _ = cx.update_window(handle, |_, window, cx| {
+                ask.input.update(cx, |i, cx| i.set_value("night owls", window, cx));
+                (ask.press)(window, cx);
+            });
+            frames(handle, cx).await;
+            let _ = capture(handle, shot("17b-delete-server-wrong-name"), cx);
         }
 
         // Confirmations for roles and channels, and channel settings.
@@ -1289,6 +1476,37 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
         });
         frames(handle, cx).await;
         let _ = capture(handle, shot("21c-transfer-ownership-confirm"), cx);
+        // Kicked while Signal can't be reached: on top of the member list
+        // until they're out, in the light theme too.
+        if let Some(net) = NET.get() {
+            let _ = cx.update_window(handle, |_, window, cx| {
+                use gpui_kit::component::WindowExt as _;
+                window.close_all_dialogs(cx);
+                app.update(cx, |a, cx| a.clear_member_selection_notify(cx));
+            });
+            let theo = guild_core::backend::Backend::me(&net.account("Theo"));
+            let (you2, sid2, theo2) = (you.clone(), sid.clone(), theo.clone());
+            let asked = rt.spawn(async move { you2.invite(&sid2, &theo2, true).await }).await;
+            tracing::info!("shots: invite Theo: {:?}", asked.map(|r| r.is_ok()));
+            settle(cx, 600).await;
+            // Everyone's, or Ada's client, a manager's, does it for us.
+            let all: Vec<_> = std::iter::once(&you).chain(BOTS.get().into_iter().flatten()).map(|c| c.me()).collect();
+            all.iter().for_each(|a| net.trouble_groups(a, Some(guild_core::mock::GroupTrouble::Down)));
+            let (you2, sid2) = (you.clone(), sid.clone());
+            let kicked = rt.spawn(async move { you2.kick(&sid2, &theo).await }).await;
+            tracing::info!("shots: kick Theo: {:?}", kicked.map(|r| r.is_ok()));
+            settle(cx, 600).await;
+            frames(handle, cx).await;
+            let _ = capture(handle, shot("21d-still-being-removed"), cx);
+            let _ = cx.update(|cx| crate::appearance::choose(crate::appearance::Choice::Theme(crate::theme::ThemeId::Light), cx));
+            frames(handle, cx).await;
+            let _ = capture(handle, shot("21e-still-being-removed-light"), cx);
+            let _ = cx.update(|cx| crate::appearance::choose(crate::appearance::Choice::Theme(crate::theme::DEFAULT), cx));
+            all.iter().for_each(|a| net.trouble_groups(a, None));
+            you.retry_removals(&sid);
+            settle(cx, 600).await;
+            let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_clear_toasts(cx)));
+        }
         let _ = cx.update_window(handle, |_, window, cx| {
             use gpui_kit::component::WindowExt as _;
             window.close_all_dialogs(cx);
@@ -1669,6 +1887,48 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_chan_menu("memes", point(px(200.), px(230.)), cx)));
             frames(handle, cx).await;
             let _ = capture(handle, shot("37-channel-menu"), cx);
+            // Its rows' pages, core's (app/notify_menu.rs): Mute Channel's
+            // lengths, and Notification Settings' levels, the first
+            // following the channel's category.
+            for (name, page) in [("37f-channel-mute-lengths", guild_core::notify_menu::EntryKind::Mute), ("37g-channel-notification-settings", guild_core::notify_menu::EntryKind::Levels)] {
+                let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_menu_page(Some(page), cx)));
+                frames(handle, cx).await;
+                let _ = capture(handle, shot(name), cx);
+            }
+            let _ = cx.update_window(handle, |_, _, cx| {
+                app.update(cx, |a, cx| {
+                    a.debug_close_menus(cx);
+                    a.debug_chan_menu("memes", point(px(200.), px(230.)), cx);
+                })
+            });
+            frames(handle, cx).await;
+            // Developer Mode: the same menu with its ids, and a message's
+            // right-click with its text and ids (app/copy_ids.rs).
+            let _ = cx.update_window(handle, |_, _, cx| {
+                app.update(cx, |a, cx| {
+                    a.debug_close_menus(cx);
+                    a.debug_developer_mode(true, cx);
+                    a.debug_chan_menu("memes", point(px(200.), px(230.)), cx);
+                })
+            });
+            frames(handle, cx).await;
+            let _ = capture(handle, shot("37d-channel-menu-ids"), cx);
+            let _ = cx.update_window(handle, |_, _, cx| {
+                app.update(cx, |a, cx| {
+                    a.debug_close_menus(cx);
+                    a.debug_message_menu(point(px(640.), px(420.)), cx);
+                })
+            });
+            frames(handle, cx).await;
+            let _ = capture(handle, shot("37e-message-menu-ids"), cx);
+            let _ = cx.update_window(handle, |_, _, cx| {
+                app.update(cx, |a, cx| {
+                    a.debug_close_menus(cx);
+                    a.debug_developer_mode(false, cx);
+                    a.debug_chan_menu("memes", point(px(200.), px(230.)), cx);
+                })
+            });
+            frames(handle, cx).await;
             let memes_b64 = cx.update_window(handle, |_, _, cx| app.read(cx).debug_group_b64("memes")).ok().flatten();
             if let Some(g) = memes_b64.clone() {
                 let until = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0) + 3_600_000;
@@ -1692,6 +1952,12 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             });
             frames(handle, cx).await;
             let _ = capture(handle, shot("37a-category-menu"), cx);
+            // Mute Category's lengths (a category's mute covers its channels).
+            let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_menu_page(Some(guild_core::notify_menu::EntryKind::Mute), cx)));
+            frames(handle, cx).await;
+            let _ = capture(handle, shot("37h-category-mute-lengths"), cx);
+            let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_menu_page(None, cx)));
+            frames(handle, cx).await;
             let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_delete_category(window, cx)));
             frames(handle, cx).await;
             let _ = capture(handle, shot("37c-delete-category-confirm"), cx);
@@ -1801,7 +2067,7 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             let sam_b = NET.get().map(|net| net.account("Sam"));
             if let (Some(net), Some(b)) = (NET.get(), sam_b.as_ref()) {
                 net.set_profile(b, Some("Rooftop meetups, film cameras and bad puns."), Some("📷"), Some(picture(160, 160, 0xff9a8b, 0xff6a88, 0xfff1c1, false)));
-                sam_aci = Some(guild_core::Backend::me(b).0.clone());
+                sam_aci = Some(guild_core::backend::Backend::me(b).0.clone());
             }
             let sam_c = match sam_b.clone() {
                 Some(b) => rt
@@ -1963,8 +2229,8 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_clear_toasts(cx)));
 
             // ------------------------------------------- voice and GIF
-            let voice = files.join("voice-note.wav");
-            let _ = std::fs::write(&voice, wav(4.2));
+            let voice = files.join(guild_core::voice_note::FILE_NAME);
+            voice_note(&voice, 4.2);
             {
                 let (ada_c, you, grace, voice) = (ada_c.clone(), you.clone(), grace.clone(), voice.to_string_lossy().into_owned());
                 let r = rt
@@ -2001,6 +2267,15 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             frames(handle, cx).await;
             frames(handle, cx).await;
             let _ = capture(handle, shot("42-voice-and-gif"), cx);
+            // Ada's playing, held paused 1.6 s in: its clock and line (on
+            // Linux and Windows from core's WAV of it, made off the UI thread).
+            let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_play_voice(1_600, cx)));
+            settle(cx, 600).await;
+            let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_voice_hold(1_600, cx)));
+            frames(handle, cx).await;
+            frames(handle, cx).await;
+            let _ = capture(handle, shot("42e-voice-playing"), cx);
+            let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_stop_voice_message(cx)));
 
             // Ours, played and viewed: "Played by …", "Viewed by …" (DESIGN.md,
             // Viewed receipts).
@@ -2031,6 +2306,33 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             frames(handle, cx).await;
             frames(handle, cx).await;
             let _ = capture(handle, shot("42a-played-and-viewed"), cx);
+
+            // Recording one here (app/voice_rec.rs), with the demo's made-up
+            // recorder, never the microphone: the bar with its timer and
+            // meter, the review, then the message as it went.
+            let _ = cx.update_window(handle, |_, _, cx| {
+                app.update(cx, |a, cx| {
+                    a.debug_clear_toasts(cx);
+                    a.debug_voice_record(false, cx);
+                    a.debug_voice_skip(7_300, cx);
+                })
+            });
+            frames(handle, cx).await;
+            let _ = capture(handle, shot("42b-voice-recording"), cx);
+            let _ = cx.update_window(handle, |_, _, cx| {
+                app.update(cx, |a, cx| {
+                    a.debug_clear_toasts(cx);
+                    a.debug_voice_stop(false, cx);
+                })
+            });
+            frames(handle, cx).await;
+            let _ = capture(handle, shot("42c-voice-review"), cx);
+            let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_voice_send(false, cx)));
+            settle(cx, 800).await;
+            let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_clear_toasts(cx)));
+            frames(handle, cx).await;
+            frames(handle, cx).await;
+            let _ = capture(handle, shot("42d-voice-sent"), cx);
 
             // ----------------------------------------------------- timeouts
             let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_member_menu("Grace", cx)));
@@ -4034,7 +4336,7 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             let me = you.me();
             let opened = cx.update(|cx| {
                 gpui_kit::open_window(crate::window_options("Link sigcord", size(px(560.), px(720.)), cx), cx, move |window, cx| {
-                    let form = cx.new(|cx| crate::backup::RestoreForm::new(me, fresh, std::rc::Rc::new(|_| {}), window, cx));
+                    let form = cx.new(|cx| crate::backup::RestoreForm::new(me, fresh, Default::default(), std::rc::Rc::new(|_| {}), window, cx));
                     cx.new(|_| {
                         let mut v = crate::link::LinkView::new("Link signal-guilds to Signal");
                         v.state = crate::link::LinkState::Restore(form);
@@ -4066,6 +4368,26 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                     let _ = cx.update_window(h2, |_, w, _| w.remove_window());
                 }
             }
+            // Before the app, while the account's files are being encrypted,
+            // or can't be opened (at_rest.rs).
+            {
+                use crate::at_rest::{OpeningView, Show};
+                use guild_core::at_rest::{words, Stopped, Trouble};
+                let os = words::Os::here();
+                let (act, _keep) = tokio::sync::mpsc::unbounded_channel();
+                let busy = Show::Busy(words::moving(62, 100, os));
+                let opened = cx.update(|cx| gpui_kit::open_window(crate::window_options("sigcord", size(px(560.), px(420.)), cx), cx, move |_, cx| cx.new(|_| OpeningView::new(busy, act))));
+                if let Ok((h2, view)) = opened.await {
+                    frames(h2, cx).await;
+                    let _ = capture(h2, shot("66d-encrypting"), cx);
+                    for (name, trouble, fresh) in [("66e-key-missing", Trouble::Missing, false), ("66f-no-keyring", Trouble::NoKeyStore, true)] {
+                        let _ = cx.update_window(h2, |_, _, cx| view.update(cx, |v, cx| v.show(Show::Stopped(words::stopped(&Stopped { trouble, fresh }, os)), cx)));
+                        frames(h2, cx).await;
+                        let _ = capture(h2, shot(name), cx);
+                    }
+                    let _ = cx.update_window(h2, |_, w, _| w.remove_window());
+                }
+            }
             let _ = std::fs::remove_dir_all(&tmp);
         }
 
@@ -4092,7 +4414,7 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
         // Linus video-calls us: the line rings (answer on the phone). A
         // message request can't ring, so accept his first.
         if let (Some(net), Some(v), Some(dm)) = (NET.get(), VANILLA.get(), guild_core::dm_group(&you.me())) {
-            if let Some(theirs) = guild_core::dm_group(&guild_core::Backend::me(v)) {
+            if let Some(theirs) = guild_core::dm_group(&guild_core::backend::Backend::me(v)) {
                 let you2 = you.clone();
                 let r = rt.spawn(async move { you2.answer_request(&theirs, guild_core::backend::RequestAnswer::Accept).await }).await;
                 if !matches!(r, Ok(Ok(_))) {
@@ -4165,7 +4487,8 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
 
         // ------------------------------------------------ call links
         // Make one (Book club), paste it to see its name, join: its call
-        // view is titled with the link's name.
+        // view is titled with the link's name. Then ours in their states, a
+        // rename, Delete's question, and a call people ask to join.
         if let Some(calls) = CALLS.get().cloned() {
             let links = cx
                 .update_window(handle, |_, window, cx| {
@@ -4199,6 +4522,38 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                     let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_leave_voice(cx)));
                     settle(cx, 300).await;
                 }
+            }
+            let mut board = None;
+            for (name, title, renaming) in [("81c-call-link-list", "Board meeting", false), ("81d-call-link-rename", "Open house", true), ("81e-call-link-lost", "Reading group", false)] {
+                let links = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_call_links(window, cx))).ok().flatten();
+                let Some(links) = links else { break };
+                settle(cx, 400).await;
+                let link = cx.update_window(handle, |_, window, cx| links.update(cx, |l, cx| l.debug_show(title, renaming, window, cx))).ok().flatten();
+                board = board.or(link);
+                settle(cx, 200).await;
+                frames(handle, cx).await;
+                let _ = capture(handle, shot(name), cx);
+                if renaming {
+                    let _ = cx.update_window(handle, |_, window, cx| links.update(cx, |l, cx| l.debug_delete(title, window, cx)));
+                    settle(cx, 400).await;
+                    frames(handle, cx).await;
+                    let _ = capture(handle, shot("81f-call-link-delete"), cx);
+                }
+                let _ = cx.update_window(handle, |_, window, cx| {
+                    use gpui_kit::component::WindowExt as _;
+                    window.close_all_dialogs(cx);
+                });
+                settle(cx, 300).await;
+            }
+            // Ours: two ask to join. Someone else's: we wait.
+            for (name, link, wait) in [("81g-call-link-asking", board, 2600), ("81h-call-link-waiting", Some(guild_core::calls::their_demo_link()), 400)] {
+                let Some(link) = link else { continue };
+                let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_join_link(link, cx)));
+                settle(cx, wait).await;
+                frames(handle, cx).await;
+                let _ = capture(handle, shot(name), cx);
+                let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_leave_voice(cx)));
+                settle(cx, 400).await;
             }
             let _ = cx.update_window(handle, |_, window, cx| {
                 use gpui_kit::component::WindowExt as _;
@@ -4258,30 +4613,160 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             }
         }
 
-        // ------------------------------------- what only Signal sends
-        signal_only(handle, &app, &shot, cx).await;
-
-        // --------------------------------------------------------- stories
-        stories(handle, &app, &shot, cx).await;
-
-        // ------------------------------------------------------ friend map
-        friend_map(handle, &app, &shot, cx).await;
-
-        // ------------------------------------------------ groups in common
-        in_common(handle, &app, &shot, cx).await;
-
-        // ------------------------------------------------------- reporting
-        reports(handle, &app, &shot, cx).await;
-
-        // ----------------------------------------------------- Mac updates
-        update_cards(handle, &app, &shot, cx).await;
-
-        // -------------------------------------------- Create sticker pack
-        sticker_maker(handle, &app, &shot, cx).await;
-
-        let _ = cx.update(|cx| cx.quit());
+        // What only Signal sends, stories, the friend map, groups in
+        // common, reporting, Mac updates, Create sticker pack and plain
+        // groups: each from the demo as it opens.
+        run_apart(handle, &dir, cx).await;
+        finish(&dir, cx);
     })
     .detach();
+}
+
+/// The parts kept apart (`APART`) this run wants, one after another, each
+/// by a copy of this program on a demo of its own, asked for only that
+/// part's states (so it takes that part's own start, above). This window
+/// is minimised meanwhile: on Linux the pictures are read back from the
+/// screen, where it could cover theirs. Not on Windows, where they're drawn
+/// off screen: there the window is minimised while this holds the app (Wine
+/// does it at once for the window's own thread), so GPUI can't take its
+/// move and logs "RefCell already borrowed".
+async fn run_apart(handle: AnyWindowHandle, dir: &std::path::Path, cx: &mut AsyncApp) {
+    // A copy never starts copies.
+    if std::env::var_os("SIGNAL_GUILDS_SHOTS_APART").is_some() {
+        return;
+    }
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(e) => return tracing::error!("shots kept apart: no program to run: {e}"),
+    };
+    let mut minimised = false;
+    for part in APART {
+        let names = match only() {
+            Some(o) => o.hits.iter().filter(|n| n.starts_with(part)).copied().collect::<Vec<_>>().join(","),
+            // A part with no states here (93 and 95 on a Mac) isn't started.
+            None if all_names().iter().any(|n| n.starts_with(part)) => format!("{part}*"),
+            None => String::new(),
+        };
+        if names.is_empty() {
+            continue;
+        }
+        if !minimised && cfg!(not(windows)) {
+            let _ = cx.update_window(handle, |_, window, _| window.minimize_window());
+            minimised = true;
+        }
+        tracing::info!("shots {part}*: on a demo of their own");
+        let (exe, dir) = (exe.clone(), dir.to_path_buf());
+        let ran = cx
+            .background_executor()
+            .spawn(async move {
+                std::process::Command::new(exe)
+                    .args(["--demo", "--screenshot"])
+                    .arg(dir)
+                    .env("SIGNAL_GUILDS_SHOTS_ONLY", names)
+                    .env("SIGNAL_GUILDS_SHOTS_APART", "1")
+                    .status()
+            })
+            .await;
+        if !ran.as_ref().is_ok_and(|s| s.success()) {
+            tracing::error!("shots {part}*: {ran:?}");
+        }
+    }
+}
+
+/// Quit, naming any state asked for (all of them, unfiltered) that no
+/// picture was saved for since this run started, here or by a copy.
+fn finish(dir: &std::path::Path, cx: &mut AsyncApp) {
+    if std::env::var_os("SIGNAL_GUILDS_SHOTS_APART").is_none() {
+        let since = *STARTED.get_or_init(SystemTime::now);
+        let wanted = only().map_or_else(all_names, |o| o.hits.clone());
+        let fresh = |n: &str| std::fs::metadata(dir.join(format!("{n}.png"))).and_then(|m| m.modified()).is_ok_and(|t| t >= since);
+        let missing: Vec<&str> = wanted.iter().copied().filter(|n| !fresh(n)).collect();
+        if missing.is_empty() {
+            tracing::info!("SGSHOT rendered all {} state(s)", wanted.len());
+        } else {
+            tracing::error!("SGSHOT not rendered ({} of {}): {}", missing.len(), wanted.len(), missing.join(" "));
+        }
+    }
+    let _ = cx.update(|cx| cx.quit());
+}
+
+/// A file named `name` that gives 4096 bytes at once and the rest (its
+/// end) only once the returned value is dropped: a pipe, standing in for a
+/// slow disk (10da). Unix: a FIFO in `dir`.
+#[cfg(unix)]
+fn slow_file(dir: &std::path::Path, name: &str) -> Option<(PathBuf, Box<dyn std::any::Any>)> {
+    let pipe = dir.join(name);
+    // One left by an earlier run with this process id would refuse mkfifo.
+    let _ = std::fs::remove_file(&pipe);
+    if !std::process::Command::new("mkfifo").arg(&pipe).status().is_ok_and(|s| s.success()) {
+        return None;
+    }
+    let p = pipe.clone();
+    let (done, wait) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open(&p) {
+            let _ = std::io::Write::write_all(&mut f, &[b'%'; 4096]);
+            let _ = wait.recv();
+        }
+    });
+    Some((pipe, Box::new(done)))
+}
+
+/// Windows has no FIFO (`mkfifo` isn't there, so 10da went undrawn): a
+/// named pipe, `\\.\pipe\{name}`. Each opening is a connection of its
+/// own, and the composer's size opens it too (std's metadata does, on
+/// Windows) before the copy opens it to read, so a few wait at once; each
+/// gets the 4096 bytes as it comes.
+#[cfg(windows)]
+fn slow_file(_dir: &std::path::Path, name: &str) -> Option<(PathBuf, Box<dyn std::any::Any>)> {
+    use std::ffi::c_void;
+    use std::os::windows::ffi::OsStrExt as _;
+    use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _};
+    use std::sync::Arc;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateNamedPipeW(name: *const u16, open_mode: u32, pipe_mode: u32, instances: u32, out_size: u32, in_size: u32, timeout: u32, security: *mut c_void) -> *mut c_void;
+        fn ConnectNamedPipe(pipe: *mut c_void, overlapped: *mut c_void) -> i32;
+    }
+    const PIPE_ACCESS_OUTBOUND: u32 = 2;
+    const PIPE_UNLIMITED_INSTANCES: u32 = 255;
+    const ERROR_PIPE_CONNECTED: i32 = 535;
+    /// The connections made; dropped, each ends (the copy reads its end).
+    struct Held(Arc<Mutex<Vec<std::fs::File>>>);
+    impl Drop for Held {
+        fn drop(&mut self) {
+            self.0.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
+    }
+    let pipe = PathBuf::from(format!(r"\\.\pipe\{name}"));
+    let wide: Vec<u16> = pipe.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let held = Arc::new(Mutex::new(vec![]));
+    for i in 0..4 {
+        // SAFETY: a NUL-terminated name and no security attributes; the
+        // handle is checked, then owned by the File.
+        let h = unsafe { CreateNamedPipeW(wide.as_ptr(), PIPE_ACCESS_OUTBOUND, 0, PIPE_UNLIMITED_INSTANCES, 1 << 16, 0, 0, std::ptr::null_mut()) };
+        if h as isize == -1 {
+            tracing::warn!("shots: no named pipe for {name}: {}", std::io::Error::last_os_error());
+            if i == 0 {
+                return None;
+            }
+            break;
+        }
+        // SAFETY: a valid handle of ours, given to the File to own.
+        let mut end = unsafe { std::fs::File::from_raw_handle(h) };
+        let held = held.clone();
+        // One that's never opened waits on for as long as the run lasts.
+        std::thread::spawn(move || {
+            // SAFETY: the pipe's own handle, still open (the File has it).
+            let joined = unsafe { ConnectNamedPipe(end.as_raw_handle(), std::ptr::null_mut()) } != 0
+                || std::io::Error::last_os_error().raw_os_error() == Some(ERROR_PIPE_CONNECTED);
+            if joined {
+                let _ = std::io::Write::write_all(&mut end, &[b'%'; 4096]);
+                held.lock().unwrap_or_else(|e| e.into_inner()).push(end);
+            }
+        });
+    }
+    Some((pipe, Box::new(Held(held))))
 }
 
 /// Create sticker pack (app/sticker_maker.rs): a pack of three (the test
@@ -4430,6 +4915,16 @@ async fn friend_map(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl
             frames(handle, cx).await;
             let _ = capture(handle, shot(name), cx);
         }
+        // Linux and Windows: this computer sends our location, but its
+        // system gives none.
+        if cfg!(not(target_os = "macos")) {
+            let why = guild_core::friend_map::no_location::NoLocation::SwitchedOff;
+            let _ = cx.update_window(handle, |_, _, cx| map.update(cx, |m, cx| m.debug_no_location(Some(why), cx)));
+            settle(cx, 400).await;
+            frames(handle, cx).await;
+            let _ = capture(handle, shot("83h-friend-map-no-location"), cx);
+            let _ = cx.update_window(handle, |_, _, cx| map.update(cx, |m, cx| m.debug_no_location(None, cx)));
+        }
     }
     let _ = cx.update_window(handle, |_, window, cx| {
         use gpui_kit::component::WindowExt as _;
@@ -4527,8 +5022,8 @@ async fn in_common(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl 
 /// report form for Linus's message (and what it says for a report about
 /// a child), Report in a member's menu, the server menu's Reports and the
 /// moderators' list, and Signal's Report Spam on Linus's Family group.
-/// Nothing is sent: the forms are shown, not submitted. Runs last, as it
-/// may hand Night Owls back to us after the ownership shots.
+/// Nothing is sent: the forms are shown, not submitted. Runs apart
+/// (`APART`), from the demo as it opens.
 async fn reports(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl Fn(&str) -> PathBuf, cx: &mut AsyncApp) {
     let (client, rt) = cx.update(|cx| (app.read(cx).client.clone(), app.read(cx).rt.clone()));
     // Not "Night Owls (Berlin)", the copy made from its template, which
@@ -4659,4 +5154,1570 @@ async fn update_cards(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &im
         window.close_all_dialogs(cx);
     });
     let _ = cx.update(|cx| show(app, Show::Off, cx));
+}
+
+/// A plain Signal group (app/plain_group.rs, app/builtin_cmds.rs): Home's
+/// Family, which we're an admin of: its right-click menu, Group settings,
+/// Add people, and the slash popup with the built-in commands, then
+/// /kick's hint offering its people.
+async fn plain_groups(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl Fn(&str) -> PathBuf, cx: &mut AsyncApp) {
+    let close = |cx: &mut AsyncApp| {
+        let _ = cx.update_window(handle, |_, window, cx| {
+            use gpui_kit::component::WindowExt as _;
+            window.close_all_dialogs(cx);
+        });
+    };
+    let _ = cx.update_window(handle, |_, _, cx| {
+        app.update(cx, |a, cx| {
+            a.debug_close_menus(cx);
+            a.select_server(guild_core::HOME.into(), cx);
+            a.debug_select_channel("Family", cx);
+        })
+    });
+    settle(cx, 400).await;
+    draw_awhile(handle, cx).await;
+    let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_chan_menu("Family", point(px(210.), px(140.)), cx)));
+    draw_awhile(handle, cx).await;
+    let _ = capture(handle, shot("90-plain-group-menu"), cx);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        app.update(cx, |a, cx| {
+            a.debug_close_menus(cx);
+            a.debug_group_settings("Family", window, cx);
+        })
+    });
+    settle(cx, 300).await;
+    draw_awhile(handle, cx).await;
+    let _ = capture(handle, shot("90a-plain-group-settings"), cx);
+    close(cx);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        app.update(cx, |a, cx| {
+            a.debug_add_people("Family", window, cx);
+        })
+    });
+    settle(cx, 300).await;
+    draw_awhile(handle, cx).await;
+    let _ = capture(handle, shot("90b-plain-group-add-people"), cx);
+    close(cx);
+    let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_type("/", window, cx)));
+    draw_awhile(handle, cx).await;
+    let _ = capture(handle, shot("90c-plain-group-slash"), cx);
+    let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_type("/kick ", window, cx)));
+    draw_awhile(handle, cx).await;
+    let _ = capture(handle, shot("90d-plain-group-kick-hint"), cx);
+    let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_type("", window, cx)));
+    // New Group, then Introduce: picking, and what's confirmed; each in
+    // light too.
+    let both = async |name: &str, light: &str, cx: &mut AsyncApp| {
+        settle(cx, 300).await;
+        draw_awhile(handle, cx).await;
+        let _ = capture(handle, shot(name), cx);
+        let _ = cx.update(|cx| crate::appearance::choose(crate::appearance::Choice::Theme(crate::theme::ThemeId::Light), cx));
+        draw_awhile(handle, cx).await;
+        let _ = capture(handle, shot(light), cx);
+        let _ = cx.update(|cx| crate::appearance::choose(crate::appearance::Choice::Theme(crate::theme::DEFAULT), cx));
+    };
+    let Ok(form) = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_new_group(window, cx))) else { return };
+    settle(cx, 300).await;
+    let _ = cx.update_window(handle, |_, window, cx| {
+        form.update(cx, |f, cx| {
+            for p in f.debug_people().iter().take(2).cloned().collect::<Vec<_>>() {
+                f.toggle(p, window, cx);
+            }
+            f.debug_fill(Some("Moth night"), None, window, cx);
+        })
+    });
+    both("90e-new-group", "90e-new-group-light", cx).await;
+    let someone = cx.read_entity(&form, |f, _| f.debug_people().first().map(|p| guild_core::ids::Aci(p.aci.clone())));
+    close(cx);
+    let Some(someone) = someone else { return };
+    let Ok(form) = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_introduce(someone, window, cx))) else { return };
+    both("90f-introduce-pick", "90f-introduce-pick-light", cx).await;
+    let _ = cx.update_window(handle, |_, window, cx| {
+        form.update(cx, |f, cx| {
+            if let Some(p) = f.debug_people().first().cloned() {
+                f.toggle(p, window, cx);
+            }
+        })
+    });
+    both("90g-introduce", "90g-introduce-light", cx).await;
+    close(cx);
+    // Someone in a message, right-clicked: their menu, and the servers they
+    // could be invited to.
+    let (you, rt) = cx.read_entity(app, |a, _| (a.client.clone(), a.rt.clone()));
+    let made = rt.spawn(async move {
+        you.create_server("Rustaceans", Some("🦀")).await?;
+        you.create_server("Moth Society", None).await
+    });
+    if !matches!(made.await, Ok(Ok(_))) {
+        eprintln!("90i: no servers to invite to");
+    }
+    for (inviting, dark, light) in [(false, "90h-person-menu", "90h-person-menu-light"), (true, "90i-invite-to-server", "90i-invite-to-server-light")] {
+        let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_person_menu(inviting, point(px(400.), px(330.)), cx)));
+        both(dark, light, cx).await;
+    }
+    let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_close_menus(cx)));
+    // What it answers.
+    let said = guild_core::person_menu::invited_notice("Linus", "Rustaceans", guild_core::person_menu::Invited::Asked);
+    let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.notify_done(said, cx)));
+    both("90j-invited", "90j-invited-light", cx).await;
+}
+
+// ------------------------------------------ real keys, clicks and pastes
+// The tries (91 to 94): keys and mouse buttons sent as the OS sends a
+// person's (real_input.rs), each checked by what the window shows after it
+// (app/nav_probe.rs). `grep SGTRY shots.log`: each try, then a count per
+// part. Setting up (who posts what, which chat is open first) goes through
+// the app's own calls, as elsewhere here; what's tried is pressed.
+
+use crate::app::nav_probe::Probe;
+use crate::player;
+use crate::real_input::{self, Button};
+
+struct Tries {
+    part: &'static str,
+    handle: AnyWindowHandle,
+    app: Entity<GuildApp>,
+    target: Option<real_input::Target>,
+    scale: f32,
+    ok: u32,
+    failed: Vec<String>,
+}
+
+impl Tries {
+    fn start(part: &'static str, handle: AnyWindowHandle, app: &Entity<GuildApp>, cx: &mut AsyncApp) -> Tries {
+        let (target, scale) = cx.update_window(handle, |_, w, _| (real_input::Target::of(w), w.scale_factor())).unwrap_or((None, 1.));
+        tracing::info!("SGTRY {part}: input by {}{}", real_input::path(), if target.is_none() { " (no window handle!)" } else { "" });
+        Tries { part, handle, app: app.clone(), target, scale, ok: 0, failed: vec![] }
+    }
+
+    fn judge(&mut self, what: &str, ok: bool, why: &str) -> bool {
+        if ok {
+            self.ok += 1;
+            tracing::info!("SGTRY ok   {}: {what}", self.part);
+        } else {
+            self.failed.push(what.to_string());
+            tracing::error!("SGTRY FAIL {}: {what}: {why}", self.part);
+        }
+        ok
+    }
+
+    /// The count, then the window as the tries left it: the part's last
+    /// picture, so a run asked for it plays every try first.
+    async fn end(&self, name: &str, shot: &impl Fn(&str) -> PathBuf, cx: &mut AsyncApp) {
+        self.done();
+        frames(self.handle, cx).await;
+        let _ = capture(self.handle, shot(name), cx);
+    }
+
+    fn done(&self) {
+        let n = self.ok as usize + self.failed.len();
+        if self.failed.is_empty() {
+            tracing::info!("SGTRY {}: all {n} passed ({})", self.part, real_input::path());
+        } else {
+            tracing::error!("SGTRY {}: {} of {n} passed ({}); failed: {}", self.part, self.ok, real_input::path(), self.failed.join("; "));
+        }
+    }
+
+    async fn probe(&self, cx: &mut AsyncApp) -> Probe {
+        let app = self.app.clone();
+        cx.update_window(self.handle, |_, w, cx| {
+            use gpui_kit::component::WindowExt as _;
+            let dialog = w.has_active_dialog(cx) || w.has_active_sheet(cx);
+            Probe { dialog, ..app.read(cx).debug_probe(w, cx) }
+        })
+        .unwrap_or_default()
+    }
+
+    async fn draw(&self, cx: &mut AsyncApp) {
+        let _ = cx.update_window(self.handle, |_, w, cx| w.draw(cx).clear(cx));
+        settle(cx, 50).await;
+    }
+
+    /// The app, for setting up and for where to click.
+    fn with<R>(&self, cx: &mut AsyncApp, f: impl FnOnce(&mut GuildApp, &mut Window, &mut Context<GuildApp>) -> R) -> Option<R> {
+        let app = self.app.clone();
+        cx.update_window(self.handle, |_, w, cx| app.update(cx, |a, cx| f(a, w, cx))).ok()
+    }
+
+    /// Until `want` holds, drawing as the platform would, for at most 3 s.
+    async fn until(&mut self, cx: &mut AsyncApp, what: &str, want: impl Fn(&Probe) -> bool) -> bool {
+        let start = Instant::now();
+        loop {
+            self.draw(cx).await;
+            let p = self.probe(cx).await;
+            if want(&p) {
+                return self.judge(what, true, "");
+            }
+            if start.elapsed() > Duration::from_secs(3) {
+                return self.judge(what, false, &brief(&p));
+            }
+        }
+    }
+
+    /// A moment's drawing, then `want` still holds: keys that must do
+    /// nothing.
+    async fn stays(&mut self, cx: &mut AsyncApp, what: &str, want: impl Fn(&Probe) -> bool) -> bool {
+        for _ in 0..6 {
+            self.draw(cx).await;
+            settle(cx, 60).await;
+        }
+        let p = self.probe(cx).await;
+        self.judge(what, want(&p), &brief(&p))
+    }
+
+    /// Press `chord`: true if it went.
+    fn send(&mut self, chord: &str) -> bool {
+        let Some(target) = self.target else { return self.judge(chord, false, "no window handle") };
+        match real_input::key(target, chord) {
+            Ok(()) => true,
+            Err(e) => self.judge(chord, false, &format!("couldn't press it: {e:#}")),
+        }
+    }
+
+    /// Press `chord`, then `want` should come to hold.
+    async fn press(&mut self, cx: &mut AsyncApp, chord: &str, what: &str, want: impl Fn(&Probe) -> bool) -> bool {
+        self.send(chord) && self.until(cx, &format!("{chord} ({what})"), want).await
+    }
+
+    /// Press `chord`, which should change nothing `want` checks.
+    async fn press_nothing(&mut self, cx: &mut AsyncApp, chord: &str, what: &str, want: impl Fn(&Probe) -> bool) -> bool {
+        self.send(chord) && self.stays(cx, &format!("{chord} ({what})"), want).await
+    }
+
+    /// Type each of the space-separated keys.
+    async fn type_keys(&mut self, cx: &mut AsyncApp, keys: &str) {
+        for k in keys.split(' ').filter(|k| !k.is_empty()) {
+            if !self.send(k) {
+                return;
+            }
+            self.draw(cx).await;
+        }
+    }
+
+    /// Click `button` at `at`, then `want` should come to hold.
+    async fn click(&mut self, cx: &mut AsyncApp, at: Option<Point<Pixels>>, button: Button, what: &str, want: impl Fn(&Probe) -> bool) -> bool {
+        let what = format!("{button:?} click ({what})");
+        let (Some(target), Some(at)) = (self.target, at) else { return self.judge(&what, false, "nowhere to click") };
+        if let Err(e) = real_input::click(target, at, self.scale, button) {
+            return self.judge(&what, false, &format!("couldn't click: {e:#}"));
+        }
+        self.until(cx, &what, want).await
+    }
+
+    /// Click without waiting for anything.
+    fn send_click(&mut self, at: Option<Point<Pixels>>, button: Button) -> bool {
+        let (Some(target), Some(at)) = (self.target, at) else { return self.judge(&format!("{button:?} click"), false, "nowhere to click") };
+        match real_input::click(target, at, self.scale, button) {
+            Ok(()) => true,
+            Err(e) => self.judge(&format!("{button:?} click"), false, &format!("couldn't click: {e:#}")),
+        }
+    }
+
+    /// Nothing has the keyboard (as just after a chat opens, or a click on
+    /// nothing).
+    fn blur(&self, cx: &mut AsyncApp) {
+        let _ = cx.update_window(self.handle, |_, w, cx| w.blur(cx));
+    }
+}
+
+/// A probe in a line, for a failure.
+fn brief(p: &Probe) -> String {
+    format!(
+        "now {} #{} thread={} focus={} composer={:?} switcher={} inbox={} pins={} members_hidden={} picker={:?} editing={} reply={} dialog={} bar={} new_line={} from_bottom={:.0} staged={} flash={:?} note={:?} playing={} out_loud={}",
+        p.server,
+        p.chat.as_deref().unwrap_or("-"),
+        p.thread,
+        p.focus,
+        p.composer,
+        p.switcher,
+        p.inbox,
+        p.pins,
+        p.members_hidden,
+        p.picker,
+        p.editing,
+        p.reply,
+        p.dialog,
+        p.bar,
+        p.new_line,
+        p.from_bottom,
+        p.staged,
+        p.flash,
+        p.note,
+        p.playing,
+        p.playing_out_loud
+    )
+}
+
+fn chat_is(p: &Probe, server: &str, chat: &str) -> bool {
+    p.server == server && p.chat.as_deref() == Some(chat)
+}
+
+/// Where Alt+Shift+↓ (or ↑) should go: the next chat down (up) the
+/// sidebar from the open one with something unread, round the ends; the
+/// open one if there's none. As a person reads the bold names.
+fn next_unread(p: &Probe, down: bool) -> Option<String> {
+    let mut names: Vec<&(String, u32)> = p.unread.iter().collect();
+    if !down {
+        names.reverse();
+    }
+    let at = names.iter().position(|(n, _)| Some(n) == p.chat.as_ref())?;
+    names.iter().cycle().skip(at + 1).take(names.len() - 1).find(|(_, u)| *u > 0).map(|(n, _)| n.clone()).or_else(|| p.chat.clone())
+}
+
+fn unread_of(p: &Probe, chat: &str) -> u32 {
+    p.unread.iter().find(|(n, _)| n == chat).map_or(0, |(_, u)| *u)
+}
+
+/// The demo's client and runtime, and the Night Owls server's id.
+fn demo_parts(t: &Tries, cx: &mut AsyncApp) -> Option<(Client, crate::bridge::Rt, String)> {
+    let (you, rt) = t.with(cx, |a, _, _| (a.client.clone(), a.rt.clone()))?;
+    let owls = you.servers().into_iter().find(|s| s.name == "Night Owls")?.id;
+    Some((you, rt, owls))
+}
+
+/// Discord's keyboard navigation and back and forward (keys.rs,
+/// history.rs), pressed: channels, unread ones, ones that mention us,
+/// servers, back and forward with the keys and the mouse's side buttons,
+/// the quick switcher, the inbox, pins, the member list, the pickers,
+/// search, typing from nowhere, ↑ to edit, Esc's several jobs, Shift+Esc,
+/// the shortcut list and the debug log. Not the call keys: no call here.
+async fn keys_tried(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl Fn(&str) -> PathBuf, cx: &mut AsyncApp) {
+    let mut t = Tries::start("91", handle, app, cx);
+    let (Some((you, rt, owls)), Some(ada), Some(grace)) = (demo_parts(&t, cx), BOTS.get().and_then(|b| b.first()).cloned(), BOTS.get().and_then(|b| b.get(1)).cloned()) else {
+        t.judge("setup", false, "the demo's pieces are missing");
+        return t.done();
+    };
+    let group = |t: &Tries, cx: &mut AsyncApp, name: &'static str| t.with(cx, |a, _, _| a.debug_group_of(name)).flatten();
+    t.with(cx, |a, _, cx| {
+        a.debug_close_menus(cx);
+        a.select_server(owls.clone(), cx);
+        a.debug_select_channel("general", cx);
+    });
+    let (Some(modchat), Some(memes), Some(night)) = (group(&t, cx, "mod-chat"), group(&t, cx, "memes"), group(&t, cx, "night-shift")) else {
+        t.judge("setup", false, "Night Owls' channels are missing");
+        return t.done();
+    };
+    // A second server to go to, and Ada's mention of us in #mod-chat.
+    {
+        let (you, ada, me) = (you.clone(), ada.clone(), you.me().0);
+        let _ = rt
+            .spawn(async move {
+                you.create_server("Daylight", Some("☀️")).await?;
+                ada.send_text(&modchat, &format!("<@{me}> the ban list, when you're back?"), None).await?;
+                Ok::<_, guild_core::ClientError>(())
+            })
+            .await;
+    }
+    t.until(cx, "setup: the mention in #mod-chat arrived", |p| unread_of(p, "mod-chat") >= 2).await;
+    t.blur(cx);
+
+    // Channels: Alt+↓ and ↑; with Shift, unread ones; with Ctrl/⌘ too,
+    // ones that mention us. Each visit counts for back and forward.
+    t.press(cx, "alt-down", "next channel", |p| chat_is(p, "Night Owls", "memes")).await;
+    t.press(cx, "alt-up", "previous channel", |p| chat_is(p, "Night Owls", "general")).await;
+    t.press(cx, "mod-alt-shift-down", "next channel that mentions us", |p| chat_is(p, "Night Owls", "mod-chat")).await;
+    let after = next_unread(&t.probe(cx).await, true).unwrap_or_default();
+    tracing::info!("SGTRY 91: the next unread down from #mod-chat, as the sidebar shows: #{after}");
+    let to = after.clone();
+    t.press(cx, "alt-shift-down", "next unread channel, round past the end", move |p| chat_is(p, "Night Owls", &to)).await;
+
+    // Back and forward: the keys, then the mouse's side buttons.
+    t.press(cx, "mod-[", "back", |p| chat_is(p, "Night Owls", "mod-chat")).await;
+    t.press(cx, "mod-[", "back again", |p| chat_is(p, "Night Owls", "general")).await;
+    t.press(cx, "mod-]", "forward", |p| chat_is(p, "Night Owls", "mod-chat")).await;
+    let middle = t.with(cx, |a, _, _| a.debug_messages_middle());
+    t.click(cx, middle, Button::Back, "the mouse's back button", |p| chat_is(p, "Night Owls", "general")).await;
+    t.click(cx, middle, Button::Forward, "the mouse's forward button", |p| chat_is(p, "Night Owls", "mod-chat")).await;
+    let to = after.clone();
+    t.click(cx, middle, Button::Forward, "forward to the newest", move |p| chat_is(p, "Night Owls", &to)).await;
+    let to = after.clone();
+    t.send_click(middle, Button::Forward);
+    t.stays(cx, "Forward click (nothing further forward: stays)", move |p| chat_is(p, "Night Owls", &to)).await;
+
+    // Servers: Ctrl/⌘+Alt+↑ and ↓ (Daylight, then Night Owls, by name),
+    // and back across them.
+    t.press(cx, "mod-alt-up", "previous server", |p| p.server == "Daylight").await;
+    t.press(cx, "mod-alt-down", "next server, round past the end", |p| p.server == "Night Owls").await;
+    t.press(cx, "mod-[", "back into the other server", |p| p.server == "Daylight").await;
+    t.press(cx, "mod-]", "forward out of it", |p| p.server == "Night Owls").await;
+
+    // The quick switcher, typed into, to Home's Family; back and forward
+    // between Home and a server.
+    t.press(cx, "mod-k", "quick switcher", |p| p.switcher && p.focus == "switcher").await;
+    t.type_keys(cx, "f a m i l y").await;
+    frames(handle, cx).await;
+    let _ = capture(handle, shot("91-keys-switcher"), cx);
+    t.press(cx, "enter", "go to the switcher's pick", |p| !p.switcher && chat_is(p, "Home", "Family")).await;
+    t.press(cx, "mod-[", "back from Home", |p| p.server == "Night Owls").await;
+    let middle = t.with(cx, |a, _, _| a.debug_messages_middle());
+    t.click(cx, middle, Button::Forward, "forward to Home with the mouse", |p| chat_is(p, "Home", "Family")).await;
+    t.click(cx, middle, Button::Back, "back from Home with the mouse", |p| p.server == "Night Owls").await;
+    t.press(cx, "mod-k", "quick switcher again", |p| p.switcher).await;
+    t.press(cx, "escape", "Esc closes it", |p| !p.switcher).await;
+
+    // The inbox: Ctrl/⌘+I, and Esc closes it before anything else.
+    t.with(cx, |a, _, cx| {
+        a.select_server(owls.clone(), cx);
+        a.debug_select_channel("general", cx);
+    });
+    t.blur(cx);
+    t.press(cx, "mod-i", "inbox", |p| p.inbox).await;
+    frames(handle, cx).await;
+    let _ = capture(handle, shot("91a-keys-inbox"), cx);
+    t.press(cx, "escape", "Esc closes the inbox", |p| !p.inbox && chat_is(p, "Night Owls", "general")).await;
+
+    // Pins, the member list, the composer's pickers: each opens, then shuts.
+    t.press(cx, "mod-p", "pins", |p| p.pins).await;
+    t.press(cx, "mod-p", "pins shut", |p| !p.pins).await;
+    t.press(cx, "mod-u", "member list hidden", |p| p.members_hidden).await;
+    t.press(cx, "mod-u", "member list back", |p| !p.members_hidden).await;
+    // Each opens its picker, whose search box may take the keyboard; from
+    // there its own key shuts it and another's switches, and Esc shuts it.
+    t.press(cx, "mod-e", "emoji picker", |p| p.picker == Some("emoji")).await;
+    t.press(cx, "mod-e", "emoji picker shut", |p| p.picker.is_none()).await;
+    t.press(cx, "mod-g", "GIF picker", |p| p.picker == Some("gifs")).await;
+    t.press(cx, "mod-s", "over to stickers", |p| p.picker == Some("stickers")).await;
+    t.press(cx, "mod-e", "over to emoji", |p| p.picker == Some("emoji")).await;
+    t.press(cx, "mod-s", "over to stickers again", |p| p.picker == Some("stickers")).await;
+    t.press(cx, "mod-s", "sticker picker shut", |p| p.picker.is_none()).await;
+    t.press(cx, "mod-e", "emoji picker again", |p| p.picker == Some("emoji")).await;
+    t.press(cx, "escape", "Esc shuts it", |p| p.picker.is_none()).await;
+
+    // Search takes the keyboard; Esc there is the box's, not mark-read's.
+    t.press(cx, "mod-f", "into search", |p| p.focus == "search").await;
+    t.press_nothing(cx, "escape", "Esc in search stays in the chat", |p| chat_is(p, "Night Owls", "general")).await;
+
+    // Typing with nothing focused goes into the composer; so does Tab.
+    t.blur(cx);
+    t.press(cx, "h", "typing from nowhere", |p| p.focus == "composer" && p.composer == "h").await;
+    t.press(cx, "backspace", "and it's the composer's", |p| p.composer.is_empty()).await;
+    t.blur(cx);
+    t.press(cx, "tab", "Tab into the composer", |p| p.focus == "composer").await;
+
+    // ↑ in the empty composer edits our last message; Esc cancels the edit
+    // (the field's Esc), then drops a reply, each before marking read.
+    t.press(cx, "up", "edit our last message", |p| p.editing && p.focus == "edit").await;
+    frames(handle, cx).await;
+    let _ = capture(handle, shot("91b-keys-edit-last"), cx);
+    t.press(cx, "escape", "Esc cancels the edit", |p| !p.editing && chat_is(p, "Night Owls", "general")).await;
+    t.with(cx, |a, w, cx| {
+        a.debug_reply_to_last_own(cx);
+        a.debug_focus_composer(w, cx);
+    });
+    t.press(cx, "escape", "Esc drops the reply", |p| !p.reply && p.focus == "composer").await;
+
+    // Esc marks the channel read: the unread bar goes, the NEW line stays.
+    {
+        let grace = grace.clone();
+        let _ = rt
+            .spawn(async move {
+                for line in ["anyone seen my owl mug?", "it says 2AM on it", "never mind, found it"] {
+                    grace.send_text(&memes, line, None).await?;
+                }
+                Ok::<_, guild_core::ClientError>(())
+            })
+            .await;
+    }
+    t.until(cx, "setup: three new in #memes", |p| unread_of(p, "memes") >= 3).await;
+    t.blur(cx);
+    t.press(cx, "alt-down", "into #memes, unread", |p| chat_is(p, "Night Owls", "memes") && p.bar && p.new_line).await;
+    frames(handle, cx).await;
+    let _ = capture(handle, shot("91c-keys-unread-bar"), cx);
+    t.press(cx, "escape", "Esc marks it read: the bar goes, the line stays", |p| !p.bar && p.new_line).await;
+    frames(handle, cx).await;
+    let _ = capture(handle, shot("91d-keys-escape-keeps-line"), cx);
+
+    // Shift+Esc marks the whole server read.
+    {
+        let (ada, grace) = (ada.clone(), grace.clone());
+        let _ = rt
+            .spawn(async move {
+                grace.send_text(&night, "moon's up", None).await?;
+                ada.send_text(&modchat, "and the logs too", None).await?;
+                Ok::<_, guild_core::ClientError>(())
+            })
+            .await;
+    }
+    t.until(cx, "setup: new in #night-shift and #mod-chat", |p| unread_of(p, "night-shift") > 0 && unread_of(p, "mod-chat") > 0).await;
+    t.press(cx, "shift-escape", "Shift+Esc marks the server read", |p| p.unread.iter().all(|(_, u)| *u == 0)).await;
+
+    // The shortcut list: a dialog, which keeps every key; Esc closes it.
+    t.press(cx, "mod-/", "the shortcut list", |p| p.dialog).await;
+    frames(handle, cx).await;
+    let _ = capture(handle, shot("91e-keys-shortcuts"), cx);
+    t.press_nothing(cx, "alt-down", "a dialog keeps the keys", |p| p.dialog && chat_is(p, "Night Owls", "memes")).await;
+    t.press(cx, "escape", "Esc closes the dialog", |p| !p.dialog).await;
+    t.press(cx, "mod-shift-l", "the debug log", |p| p.dialog).await;
+    t.press(cx, "escape", "and closed", |p| !p.dialog).await;
+    t.end("91z-keys-tried", shot, cx).await;
+}
+
+/// The NEW line and the unread bar (unread.rs), Page Up and Down, Shift+Page
+/// Up, Jump to Present, and a reply's quote taking you to its original,
+/// pressed and clicked: a long unread stretch in #general, below a reply
+/// whose original is further back than the chat first shows, and one
+/// whose original was deleted.
+async fn unread_tried(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl Fn(&str) -> PathBuf, cx: &mut AsyncApp) {
+    const PLAN: &str = "the plan: lanterns on the roof at 2am";
+    const BACK: &str = "back to the original plan";
+    const ABOUT: &str = "about that slip";
+    let mut t = Tries::start("92", handle, app, cx);
+    let (Some((you, rt, owls)), Some(ada), Some(grace)) = (demo_parts(&t, cx), BOTS.get().and_then(|b| b.first()).cloned(), BOTS.get().and_then(|b| b.get(1)).cloned()) else {
+        t.judge("setup", false, "the demo's pieces are missing");
+        return t.done();
+    };
+    t.with(cx, |a, _, cx| {
+        a.debug_close_menus(cx);
+        a.select_server(owls.clone(), cx);
+        a.debug_select_channel("memes", cx);
+    });
+    let Some(Some(general)) = t.with(cx, |a, _, _| a.debug_group_of("general")) else {
+        t.judge("setup", false, "no #general");
+        return t.done();
+    };
+    let seen = |you: &Client, text: &str| you.messages(&general, 400, None).iter().any(|m| m.body == text);
+    // Grace's plan and 30 more, read; then, from #memes, 230 more unread,
+    // Grace's slip (deleted for everyone), Ada's reply to it, and Grace's
+    // reply to the plan, 260 messages after it.
+    {
+        let (ada, grace) = (ada.clone(), grace.clone());
+        let _ = rt
+            .spawn(async move {
+                grace.send_text(&general, PLAN, None).await?;
+                for i in 1..=30 {
+                    ada.send_text(&general, &format!("warm-up {i}"), None).await?;
+                }
+                Ok::<_, guild_core::ClientError>(())
+            })
+            .await;
+    }
+    for _ in 0..100 {
+        if seen(&you, "warm-up 30") {
+            break;
+        }
+        settle(cx, 50).await;
+    }
+    // Read (the shots' window is never in front, so opening it wouldn't).
+    you.mark_read(&general);
+    {
+        let (ada, grace, plan_at) = (ada.clone(), grace.clone(), you.messages(&general, 400, None).iter().find(|m| m.body == PLAN).map(|m| m.sent_at));
+        let _ = rt
+            .spawn(async move {
+                for i in 1..=230 {
+                    ada.send_text(&general, &format!("night log {i}: all quiet"), None).await?;
+                }
+                let slip = grace.send_text(&general, "oops, wrong channel", None).await?;
+                let slip = guild_core::MessageRef { group: general, author: grace.me(), sent_at: slip };
+                ada.send_text(&general, ABOUT, Some(&slip)).await?;
+                grace.delete_for_everyone(&slip).await?;
+                if let Some(sent_at) = plan_at {
+                    let plan = guild_core::MessageRef { group: general, author: grace.me(), sent_at };
+                    grace.send_text(&general, BACK, Some(&plan)).await?;
+                }
+                Ok::<_, guild_core::ClientError>(())
+            })
+            .await;
+    }
+    for _ in 0..200 {
+        if seen(&you, BACK) {
+            break;
+        }
+        settle(cx, 50).await;
+    }
+    t.until(cx, "setup: 230 and more new in #general", |p| unread_of(p, "general") >= 232).await;
+    t.blur(cx);
+
+    // Opened (Alt+↑ from #memes): at the NEW line, read ones above it, the bar.
+    t.press(cx, "alt-up", "into #general: at the NEW line, with the bar", |p| {
+        chat_is(p, "Night Owls", "general") && p.bar && p.first_new.as_deref() == Some("night log 1: all quiet") && p.from_bottom > 2000.
+    })
+    .await;
+    frames(handle, cx).await;
+    let _ = capture(handle, shot("92-new-line-and-bar"), cx);
+    let at_line = t.probe(cx).await.from_bottom;
+    t.press(cx, "pagedown", "a screen down", move |p| p.from_bottom < at_line - 100.).await;
+    let below = t.probe(cx).await.from_bottom;
+    t.press(cx, "pageup", "a screen up", move |p| p.from_bottom > below + 100.).await;
+
+    // Jump to Present, the bar still there; the bar takes you back to the line.
+    let present = t.with(cx, |a, _, _| a.debug_present_bar_point());
+    t.click(cx, present, Button::Left, "Jump to Present", |p| p.from_bottom < 4. && p.bar).await;
+    frames(handle, cx).await;
+    let _ = capture(handle, shot("92a-present-keeps-unread-bar"), cx);
+    let bar = t.with(cx, |a, _, _| a.debug_unread_bar_points().0);
+    t.click(cx, bar, Button::Left, "the bar goes back to the NEW line", move |p| (p.from_bottom - at_line).abs() < 200.).await;
+    frames(handle, cx).await;
+    let _ = capture(handle, shot("92b-bar-back-to-line"), cx);
+    let present = t.with(cx, |a, _, _| a.debug_present_bar_point());
+    t.click(cx, present, Button::Left, "Jump to Present again", |p| p.from_bottom < 4.).await;
+    t.press(cx, "shift-pageup", "Shift+Page Up to the oldest unread", move |p| (p.from_bottom - at_line).abs() < 200.).await;
+    let present = t.with(cx, |a, _, _| a.debug_present_bar_point());
+    t.click(cx, present, Button::Left, "and back down", |p| p.from_bottom < 4.).await;
+
+    // A reply's quote: the original, older than what the chat first showed.
+    let quote = t.with(cx, |a, _, _| a.debug_quote_point(BACK)).flatten();
+    t.click(cx, quote, Button::Left, "a quote goes to its original, further back", |p| p.flash.as_deref() == Some(PLAN) && p.note.is_none() && p.from_bottom > 2000.).await;
+    frames(handle, cx).await;
+    let _ = capture(handle, shot("92c-reply-original-far-back"), cx);
+    let present = t.with(cx, |a, _, _| a.debug_present_bar_point());
+    t.click(cx, present, Button::Left, "down again", |p| p.from_bottom < 4.).await;
+    let quote = t.with(cx, |a, _, _| a.debug_quote_point(ABOUT)).flatten();
+    t.click(cx, quote, Button::Left, "a deleted original says so", |p| p.note.as_deref() == Some("Original message was deleted")).await;
+    frames(handle, cx).await;
+    let _ = capture(handle, shot("92d-reply-original-deleted"), cx);
+
+    // Esc: read; the bar goes, the line stays until we leave.
+    t.press(cx, "shift-pageup", "to the line", move |p| (p.from_bottom - at_line).abs() < 400.).await;
+    t.press(cx, "escape", "Esc: the bar goes, the line stays", |p| !p.bar && p.new_line).await;
+    frames(handle, cx).await;
+    let _ = capture(handle, shot("92e-escape-bar-gone-line-stays"), cx);
+
+    // The bar's Mark As Read, clicked.
+    t.with(cx, |a, _, cx| a.debug_select_channel("memes", cx));
+    {
+        let ada = ada.clone();
+        let _ = rt
+            .spawn(async move {
+                ada.send_text(&general, "one more thing", None).await?;
+                ada.send_text(&general, "and another", None).await.map(|_| ())
+            })
+            .await;
+    }
+    t.until(cx, "setup: two more in #general", |p| unread_of(p, "general") >= 2).await;
+    t.with(cx, |a, _, cx| a.debug_select_channel("general", cx));
+    t.until(cx, "the bar is back", |p| p.bar).await;
+    let mark = t.with(cx, |a, _, _| a.debug_unread_bar_points().1);
+    t.click(cx, mark, Button::Left, "Mark As Read on the bar", |p| !p.bar && p.new_line).await;
+    t.end("92z-unread-tried", shot, cx).await;
+}
+
+/// A paste from the system's clipboard (app/paste.rs), as other programs
+/// fill it: a browser's Copy Image, a bitmap-only copy, a file manager's
+/// Copy of two files, and text; Ctrl+V from nowhere and in the composer.
+/// Linux and Windows only: a Mac's pasteboard is the person's own.
+async fn paste_tried(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl Fn(&str) -> PathBuf, cx: &mut AsyncApp) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (handle, app, shot, cx);
+        tracing::info!("SGTRY 93: not on a Mac (its pasteboard is the person's own)");
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        use crate::real_input::Copied;
+        let mut t = Tries::start("93", handle, app, cx);
+        let Some((_, _, owls)) = demo_parts(&t, cx) else {
+            t.judge("setup", false, "the demo's pieces are missing");
+            return t.done();
+        };
+        t.with(cx, |a, _, cx| {
+            a.debug_close_menus(cx);
+            a.select_server(owls.clone(), cx);
+            a.debug_select_channel("general", cx);
+        });
+        let unstage = |t: &Tries, cx: &mut AsyncApp| {
+            t.with(cx, |a, w, cx| {
+                a.debug_unstage(false, cx);
+                a.debug_clear_composer(w, cx);
+            })
+        };
+        let dir = std::env::temp_dir().join(format!("signal-guilds-paste-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let (photo, notes) = (dir.join("roof at 2am.png"), dir.join("build notes.txt"));
+        let _ = std::fs::write(&photo, picture(320, 200, 0x141a46, 0x5a3a86, 0xf5e6a8, true));
+        let _ = std::fs::write(&notes, "02:00 build started\n02:07 all tests passed\n");
+        let tries: Vec<(&str, Copied, bool, &str)> = vec![
+            ("a browser's Copy Image, Ctrl+V from nowhere", Copied::Picture(picture(480, 320, 0x6a8caf, 0xc9d6df, 0xfff3c4, false)), true, "93-paste-picture-system-clipboard"),
+            ("a bitmap only (Paint, a screenshot tool)", {
+                let px: Vec<u8> = (0..64 * 48).flat_map(|i| [(i % 64 * 4) as u8, (i / 64 * 5) as u8, 160, 255]).collect();
+                Copied::Bitmap { rgba: px, width: 64, height: 48 }
+            }, false, ""),
+            ("a file manager's Copy of two files", Copied::Files(vec![photo.clone(), notes.clone()]), false, "93a-paste-files-system-clipboard"),
+        ];
+        for (what, copied, from_nowhere, name) in tries {
+            let n = if let Copied::Files(f) = &copied { f.len() } else { 1 };
+            let clip = match real_input::copy(copied) {
+                Ok(c) => c,
+                Err(e) => {
+                    t.judge(what, false, &format!("couldn't copy: {e:#}"));
+                    continue;
+                }
+            };
+            if from_nowhere {
+                t.blur(cx);
+            } else {
+                t.with(cx, |a, w, cx| a.debug_focus_composer(w, cx));
+            }
+            t.press(cx, "mod-v", what, move |p| p.staged == n && p.composer.is_empty()).await;
+            if !name.is_empty() {
+                frames(handle, cx).await;
+                let _ = capture(handle, shot(name), cx);
+            }
+            unstage(&t, cx);
+            drop(clip);
+        }
+        // Text still pastes as text.
+        if let Ok(_clip) = real_input::copy(Copied::Text("pasted from another app".into())) {
+            t.with(cx, |a, w, cx| a.debug_focus_composer(w, cx));
+            t.press(cx, "mod-v", "text pastes as text", |p| p.composer == "pasted from another app" && p.staged == 0).await;
+        }
+        unstage(&t, cx);
+        let _ = std::fs::remove_dir_all(&dir);
+        t.end("93z-paste-tried", shot, cx).await;
+    }
+}
+
+/// Sounds out loud (sound.rs): a voice message's Play, clicked, to its end,
+/// then a group call's ring. Linux and Windows only play them; the
+/// harness records what reaches the sound server (`./dev linux|windows
+/// shots`, scripts/desktop-port.sh). On a Mac the clock runs, silent.
+async fn sound_tried(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl Fn(&str) -> PathBuf, cx: &mut AsyncApp) {
+    let out_loud = !cfg!(target_os = "macos");
+    let mut t = Tries::start("94", handle, app, cx);
+    let (Some((you, rt, owls)), Some(ada)) = (demo_parts(&t, cx), BOTS.get().and_then(|b| b.first()).cloned()) else {
+        t.judge("setup", false, "the demo's pieces are missing");
+        return t.done();
+    };
+    t.with(cx, |a, _, cx| {
+        a.debug_close_menus(cx);
+        a.debug_sounds(out_loud);
+        a.select_server(owls.clone(), cx);
+        a.debug_select_channel("general", cx);
+    });
+    let Some(Some(general)) = t.with(cx, |a, _, _| a.debug_group_of("general")) else {
+        t.judge("setup", false, "no #general");
+        return t.done();
+    };
+    let voice = std::env::temp_dir().join(format!("signal-guilds-voice-{}.m4a", std::process::id()));
+    voice_note(&voice, 6.0);
+    {
+        let (ada, path) = (ada.clone(), voice.to_string_lossy().into_owned());
+        let _ = rt.spawn(async move { ada.send_voice(&general, &path).await }).await;
+    }
+    let _ = std::fs::remove_file(&voice);
+    // Its file comes down, and its length shows.
+    for _ in 0..30 {
+        frames(handle, cx).await;
+        if you.messages(&general, 5, None).iter().any(|m| !m.attachments.is_empty()) {
+            break;
+        }
+    }
+    draw_awhile(handle, cx).await;
+    let play = t.with(cx, |a, _, _| a.debug_voice_play_point()).flatten();
+    tracing::info!("SGSOUND voice message: Play at {} ms", guild_core::now_ms());
+    t.click(cx, play, Button::Left, "Play a voice message", move |p| p.playing && p.playing_out_loud == out_loud).await;
+    settle(cx, 1500).await;
+    frames(handle, cx).await;
+    let _ = capture(handle, shot("94-voice-playing"), cx);
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(12) && t.probe(cx).await.playing {
+        frames(handle, cx).await;
+    }
+    let p = t.probe(cx).await;
+    t.judge("the voice message played to its end", !p.playing, &brief(&p));
+    tracing::info!("SGSOUND voice message: ended at {} ms, after {} ms", guild_core::now_ms(), start.elapsed().as_millis() + 1500);
+
+    // A group call rings: its ring sounds (a sound effect, played as one),
+    // a second after the voice message so a recording tells them apart.
+    if let (Some(calls), true) = (CALLS.get().cloned(), out_loud) {
+        settle(cx, 1000).await;
+        let family = t.with(cx, |a, _, cx| {
+            a.select_server(guild_core::HOME.into(), cx);
+            a.debug_group_of("Family")
+        });
+        if let Some(Some(family)) = family {
+            t.with(cx, |a, _, cx| a.debug_select_channel("Linus", cx));
+            tracing::info!("SGSOUND ring: from {} ms", guild_core::now_ms());
+            calls.ring_from(&family, &ada.me());
+            settle(cx, 2500).await;
+            frames(handle, cx).await;
+            t.with(cx, |a, _, cx| a.debug_decline_ring(cx));
+            tracing::info!("SGSOUND ring: declined at {} ms", guild_core::now_ms());
+        }
+    }
+    t.with(cx, |a, _, _| a.debug_sounds(false));
+    t.end("94z-sound-tried", shot, cx).await;
+}
+
+/// The test video (guild_core's assets/test/make-colours.sh): red, green,
+/// blue and white, a second each, a tone in the green and the white.
+const COLOURS: &[u8] = include_bytes!("../../../crates/guild-core/assets/test/colours.mp4");
+
+/// Which second of [`COLOURS`] a pixel is from.
+fn second_of(px: [u8; 3]) -> Option<usize> {
+    let on = |v: u8| if v > 190 { Some(true) } else if v < 70 { Some(false) } else { None };
+    match (on(px[0])?, on(px[1])?, on(px[2])?) {
+        (true, false, false) => Some(0),
+        (false, true, false) => Some(1),
+        (false, false, true) => Some(2),
+        (true, true, true) => Some(3),
+        _ => None,
+    }
+}
+
+/// Videos played by our player (playback.rs, player.rs), told by what's on
+/// the screen: a video whose every second has its own colour, as a GIF
+/// looping in the chat and in the viewer, with real clicks and keys. Its
+/// sound goes out loud on Linux and Windows, for the harness to record
+/// (`SGSOUND` lines); a Mac plays the same video without a sound track, so
+/// nothing reaches its speakers.
+async fn video_tried(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl Fn(&str) -> PathBuf, cx: &mut AsyncApp) {
+    let mac = cfg!(target_os = "macos");
+    let mut t = Tries::start("96", handle, app, cx);
+    let (Some((you, rt, owls)), Some(ada)) = (demo_parts(&t, cx), BOTS.get().and_then(|b| b.first()).cloned()) else {
+        t.judge("setup", false, "the demo's pieces are missing");
+        return t.done();
+    };
+    t.with(cx, |a, _, cx| {
+        a.debug_close_menus(cx);
+        a.debug_reduce_motion(Some(false), cx);
+        a.select_server(owls.clone(), cx);
+        a.debug_select_channel("general", cx);
+    });
+    let Some(Some(general)) = t.with(cx, |a, _, _| a.debug_group_of("general")) else {
+        t.judge("setup", false, "no #general");
+        return t.done();
+    };
+    // The box after the video's track is the sound's: renamed, it's no
+    // track. And one that says it's VP9, which no build here plays.
+    let mut clip = COLOURS.to_vec();
+    let nth = |f: &[u8], what: &[u8], n: usize| f.windows(what.len()).enumerate().filter(|(_, w)| *w == what).nth(n).map_or(0, |(i, _)| i);
+    if mac {
+        let sound = nth(&clip, b"trak", 1);
+        clip[sound..sound + 4].copy_from_slice(b"free");
+    }
+    let mut vp9 = clip.clone();
+    let entry = nth(&vp9, b"avc1", 1);
+    vp9[entry..entry + 4].copy_from_slice(b"vp09");
+    let dir = std::env::temp_dir().join(format!("signal-guilds-video-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let send = |name: &'static str, bytes: Vec<u8>, gif: bool| {
+        let (ada, path, general) = (ada.clone(), dir.join(name), general.clone());
+        let _ = std::fs::write(&path, bytes);
+        rt.spawn(async move {
+            let path = path.to_string_lossy();
+            if gif {
+                ada.send_gif_file(&general, &path).await
+            } else {
+                ada.send_attachment(&general, &path, "").await
+            }
+        })
+    };
+
+    // One pixel of the window, `at` a point, with where the player was
+    // just before and just after it was drawn.
+    let look = |at: &dyn Fn(&GuildApp, &Window) -> Option<Point<Pixels>>, position: &dyn Fn(&GuildApp) -> Option<f64>, cx: &mut AsyncApp| -> Option<([u8; 3], f64, f64)> {
+        let app = app.clone();
+        cx.update_window(handle, |_, window, cx| {
+            let from = position(app.read(cx));
+            window.refresh();
+            let arena = window.draw(cx);
+            let img = rendered(window);
+            arena.clear(cx);
+            let (img, p) = (img.ok()?, at(app.read(cx), window)?);
+            let to = position(app.read(cx))?;
+            let s = window.scale_factor();
+            let px = img.get_pixel_checked((f32::from(p.x) * s) as u32, (f32::from(p.y) * s) as u32)?.0;
+            Some(([px[0], px[1], px[2]], from.unwrap_or(to), to))
+        })
+        .ok()
+        .flatten()
+    };
+
+    // ---- a GIF in the chat: every colour at its time, round and round
+    let _ = send("colours.mp4", clip.clone(), true).await;
+    let gif_at = |a: &GuildApp, _: &Window| a.debug_video_point(true);
+    let start = Instant::now();
+    let (mut right, mut wrong, mut order, mut taken) = (0, vec![], vec![], false);
+    while start.elapsed() < Duration::from_secs(14) {
+        settle(cx, 40).await;
+        let Some((px, from, to)) = look(&gif_at, &|a| a.debug_gif_position(), cx) else { continue };
+        let ok = |at: f64| second_of(px) == Some((at.rem_euclid(4.)) as usize % 4);
+        // The frame drawn is at most a few old where the machine is slow.
+        if ok(from) || ok(to) || ok(from - 0.3) {
+            right += 1;
+        } else {
+            wrong.push(format!("{px:?} at {from:.2}-{to:.2}"));
+        }
+        if let Some(s) = second_of(px).filter(|s| order.last() != Some(s)) {
+            order.push(s);
+        }
+        if to > 2.2 && !std::mem::replace(&mut taken, true) {
+            let _ = capture(handle, shot("96a-video-gif-playing"), cx);
+        }
+    }
+    t.judge("a GIF in the chat shows each second's colour at its time", right > 30 && wrong.len() * 20 <= right, &format!("{right} right, wrong: {wrong:?}"));
+    t.judge("it loops, in order", order.len() >= 7 && order.windows(2).all(|w| (w[0] + 1) % 4 == w[1]), &format!("{order:?}"));
+
+    // ---- a video in the chat: its first frame, held
+    let _ = send("colours-again.mp4", clip, false).await;
+    let video_at = |a: &GuildApp, _: &Window| a.debug_video_point(false);
+    let mut poster = None;
+    for _ in 0..60 {
+        settle(cx, 50).await;
+        poster = look(&video_at, &|_| Some(0.), cx).map(|l| l.0);
+        if poster.and_then(second_of) == Some(0) {
+            break;
+        }
+    }
+    t.judge("a video in the chat shows its first frame", poster.and_then(second_of) == Some(0), &format!("{poster:?}"));
+    let at = t.with(cx, |a, w, _| video_at(a, w)).flatten();
+
+    // ---- in the viewer, by a click: it plays at once
+    t.send_click(at, Button::Left);
+    let status = |t: &Tries, cx: &mut AsyncApp| t.with(cx, |a, _, _| a.debug_viewer_status()).flatten();
+    // The video is centred, small as it is, clear of the ▶ on it.
+    let stage = |_: &GuildApp, w: &Window| Some(point(w.viewport_size().width / 2. + px(110.), w.viewport_size().height / 2. - px(40.)));
+    let position = |a: &GuildApp| a.debug_viewer_status().map(|s| s.position);
+    let start = Instant::now();
+    let (mut right, mut wrong, mut order, mut marks) = (0, vec![], vec![], vec![]);
+    while start.elapsed() < Duration::from_secs(12) {
+        settle(cx, 30).await;
+        let Some((px, from, to)) = look(&stage, &position, cx) else { continue };
+        let (now, st) = (guild_core::now_ms(), status(&t, cx).unwrap_or_default());
+        for second in [1u64, 2, 3] {
+            if to >= second as f64 && !marks.contains(&second) {
+                marks.push(second);
+                tracing::info!("SGSOUND video: {second} s in at {} ms (tone from 1 to 2 and from 3)", now - ((to - second as f64) * 1000.) as u64);
+            }
+        }
+        if st.ended && !st.playing {
+            break;
+        }
+        let ok = |at: f64| second_of(px) == Some((at.max(0.) as usize).min(3));
+        if ok(from) || ok(to) || ok(from - 0.3) {
+            right += 1;
+        } else {
+            wrong.push(format!("{px:?} at {from:.2}-{to:.2}"));
+        }
+        if let Some(s) = second_of(px).filter(|s| order.last() != Some(s)) {
+            order.push(s);
+            if s == 1 {
+                let _ = capture(handle, shot("96b-video-viewer-playing"), cx);
+            }
+        }
+    }
+    t.judge("in the viewer each second is its colour", right > 10 && wrong.len() * 20 <= right, &format!("{right} right, wrong: {wrong:?}"));
+    t.judge("red, green, blue, white", order == [0, 1, 2, 3], &format!("{order:?}"));
+    let st = status(&t, cx).unwrap_or_default();
+    t.judge("it stops at its end, on its last frame", st.ended && !st.playing && Some(st.position) == st.duration, &format!("{st:?} after {:?}", start.elapsed()));
+    let silent = t.with(cx, |a, _, _| a.debug_viewer_silent()).flatten();
+    t.judge("its sound had an output", silent.is_none(), &format!("{silent:?}"));
+
+    // ---- keys and the seek bar
+    let wait = async |t: &mut Tries, what: &str, want: &dyn Fn(player::Status, Option<usize>) -> bool, cx: &mut AsyncApp| {
+        let start = Instant::now();
+        loop {
+            settle(cx, 40).await;
+            let px = look(&stage, &position, cx).map(|l| l.0);
+            let st = t.with(cx, |a, _, _| a.debug_viewer_status()).flatten().unwrap_or_default();
+            if want(st, px.and_then(second_of)) {
+                return t.judge(what, true, "");
+            }
+            if start.elapsed() > Duration::from_secs(6) {
+                return t.judge(what, false, &format!("{st:?}, drawn {px:?}"));
+            }
+        }
+    };
+    if t.send("space") {
+        wait(&mut t, "Space at the end plays from the start", &|s, c| s.playing && s.position < 1. && c == Some(0), cx).await;
+    }
+    if t.send("m") {
+        wait(&mut t, "M mutes", &|s, _| s.muted, cx).await;
+    }
+    if t.send("space") {
+        wait(&mut t, "Space pauses", &|s, _| !s.playing && !s.ended, cx).await;
+        let held = status(&t, cx).unwrap_or_default().position;
+        settle(cx, 700).await;
+        let after = status(&t, cx).unwrap_or_default();
+        t.judge("paused, it holds", after.position == held && !after.playing, &format!("{held} then {after:?}"));
+    }
+    for (along, colour, name) in [(0.62, 2, "blue"), (0.3, 1, "green"), (0.9, 3, "white")] {
+        let at = t.with(cx, |a, _, _| a.debug_viewer_seek_point(along)).flatten();
+        if t.send_click(at, Button::Left) {
+            wait(&mut t, &format!("a click on the bar goes to the {name}, paused"), &|s, c| !s.playing && (s.position / s.duration.unwrap_or(4.) - along as f64).abs() < 0.03 && c == Some(colour), cx).await;
+        }
+        if colour == 2 {
+            let _ = capture(handle, shot("96c-video-viewer-paused"), cx);
+        }
+    }
+    if t.send("m") {
+        wait(&mut t, "M unmutes", &|s, _| !s.muted, cx).await;
+    }
+    if t.send("escape") {
+        settle(cx, 300).await;
+        let left = status(&t, cx);
+        t.judge("Esc closes it, and its player goes", left.is_none(), &format!("{left:?}"));
+    }
+
+    // ---- one it can't play: why, and the way to open it elsewhere
+    let _ = send("colours-vp9.mp4", vp9, false).await;
+    settle(cx, 1500).await;
+    frames(handle, cx).await;
+    let _ = capture(handle, shot("96d-video-cant-play"), cx);
+    t.with(cx, |a, w, cx| a.debug_view_last_video(w, cx));
+    settle(cx, 500).await;
+    frames(handle, cx).await;
+    let _ = capture(handle, shot("96e-video-cant-play-viewer"), cx);
+    t.with(cx, |a, _, cx| a.debug_close_viewer(cx));
+    let _ = (&you, std::fs::remove_dir_all(&dir));
+    t.end("96z-video-tried", shot, cx).await;
+}
+
+/// Where the stand-in camera's or screen's picture is drawn, by its
+/// colours (red, green, blue and white corners), and whether it's
+/// mirrored: red's middle and white's, in the window's pixels.
+fn corners_drawn(img: &image::RgbaImage) -> Option<((u32, u32), (u32, u32), bool)> {
+    let mut sums = [(0u64, 0u64, 0u64); 3];
+    for (x, y, p) in img.enumerate_pixels() {
+        let near = |c: [u8; 3]| p.0.iter().zip(c).all(|(a, b)| a.abs_diff(b) <= 25);
+        for (i, c) in [[255, 0, 0], [0, 255, 0], [0, 0, 255]].into_iter().enumerate() {
+            if near(c) {
+                sums[i] = (sums[i].0 + u64::from(x), sums[i].1 + u64::from(y), sums[i].2 + 1);
+            }
+        }
+    }
+    // Each a good part of a small picture at least, and much the same size.
+    let (least, most) = (sums.iter().map(|s| s.2).min()?, sums.iter().map(|s| s.2).max()?);
+    if least < 600 || least * 2 < most {
+        return None;
+    }
+    let [red, green, blue] = sums.map(|(x, y, n)| ((x / n) as u32, (y / n) as u32));
+    let white = ((green.0 + blue.0).checked_sub(red.0)?, (green.1 + blue.1).checked_sub(red.1)?);
+    let is_white = img.get_pixel_checked(white.0, white.1).is_some_and(|p| p.0.iter().all(|v| *v >= 230));
+    let level = red.1.abs_diff(green.1) < 12 && red.0.abs_diff(blue.0) < 12 && blue.1 > red.1 + 20;
+    (is_white && level).then_some((red, white, red.0 > green.0))
+}
+
+/// Our camera and our screen, as the app takes them from the system
+/// (own_video.rs), from cameras and a desktop that aren't
+/// there: told by what's drawn. The demo itself opens neither.
+async fn capture_tried(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl Fn(&str) -> PathBuf, dir: &std::path::Path, cx: &mut AsyncApp) {
+    // Linux's stand-in cameras are loaded as a program starts: a copy of
+    // this one has them.
+    #[cfg(target_os = "linux")]
+    let Some(cams) = crate::webcam::stand_in::Cameras::here() else {
+        let tmp = std::env::temp_dir().join(format!("signal-guilds-cameras-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&tmp);
+        let mut copy = std::process::Command::new(std::env::current_exe().unwrap_or_default());
+        copy.args(["--demo", "--screenshot"]).arg(dir);
+        match crate::webcam::stand_in::Cameras::load_into(&mut copy, &tmp) {
+            Ok(_) => {
+                let ran = cx.background_executor().spawn(async move { copy.status() }).await;
+                if !ran.as_ref().is_ok_and(|s| s.success()) {
+                    tracing::error!("SGTRY FAIL 97: its copy: {ran:?}");
+                }
+            }
+            Err(e) => tracing::error!("SGTRY FAIL 97: no stand-in cameras: {e}"),
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
+        return;
+    };
+    let mut t = Tries::start("97", handle, app, cx);
+    #[cfg(target_os = "linux")]
+    let webcams = {
+        cams.set(0, crate::webcam::stand_in::WEBCAM);
+        cams.set(1, "card=USB_Camera MJPG:64x48@30");
+        None
+    };
+    #[cfg(windows)]
+    let (webcams, plan) = {
+        let (w, plan) = crate::webcam::stand_in_windows();
+        (Some(w), plan)
+    };
+    // A Mac's are stand-ins for the system itself: nothing asks macOS.
+    #[cfg(target_os = "macos")]
+    let (webcams, cams) = {
+        use crate::webcam::made_up::{Does, MadeUp};
+        let cams = MadeUp::new(&["FaceTime HD Camera", "USB Camera"]);
+        cams.does(Does::Picture(crate::screen_share::mac::stand_in::corners(1280, 720)));
+        (Some(crate::webcam::Webcams::on(std::sync::Arc::new(cams.clone()))), cams)
+    };
+    let _ = dir;
+    // The picture, drawn within `wait`; or gone.
+    let look = async |t: &Tries, there: bool, cx: &mut AsyncApp| {
+        let start = Instant::now();
+        loop {
+            t.draw(cx).await;
+            settle(cx, 60).await;
+            let img = cx.update_window(handle, |_, w, cx| {
+                w.refresh();
+                let arena = w.draw(cx);
+                let img = rendered(w);
+                arena.clear(cx);
+                img.ok()
+            });
+            let found = img.ok().flatten().and_then(|i| corners_drawn(&i));
+            if found.is_some() == there || start.elapsed() > Duration::from_secs(12) {
+                return found;
+            }
+        }
+    };
+
+    // ---- the check in Settings
+    t.with(cx, |a, window, cx| {
+        a.debug_real_capture(webcams);
+        a.debug_own_check(true, window, cx)
+    });
+    let got = look(&t, true, cx).await;
+    t.judge("the check in Settings shows the camera, mirrored", got.is_some_and(|g| g.2), &format!("{got:?} {:?}", t.with(cx, |a, _, _| a.debug_own_video())));
+    let _ = capture(handle, shot("97-camera-check"), cx);
+    #[cfg(target_os = "linux")]
+    cams.unplug(0);
+    #[cfg(target_os = "macos")]
+    cams.does(crate::webcam::made_up::Does::Fails(guild_core::capture::CameraTrouble::Unplugged));
+    #[cfg(windows)]
+    {
+        *plan.fails.lock().unwrap() = Some(windows::Win32::Media::MediaFoundation::MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED);
+    }
+    let got = look(&t, false, cx).await;
+    let state = t.with(cx, |a, _, _| a.debug_own_video());
+    let unplugged = guild_core::capture::CameraTrouble::Unplugged.words(guild_core::desktop_os::DesktopOs::current());
+    t.judge("unplugged, it's off and says so", got.is_none() && state == Some((false, false, Some(unplugged))), &format!("{got:?} {state:?}"));
+    frames(handle, cx).await;
+    let _ = capture(handle, shot("97a-camera-check-unplugged"), cx);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        use gpui_kit::component::WindowExt as _;
+        window.close_all_dialogs(cx);
+    });
+
+    // ---- in a call
+    if let (Some(calls), Some(ada)) = (CALLS.get().cloned(), BOTS.get().and_then(|b| b.first()).map(|c| c.me())) {
+        #[cfg(target_os = "linux")]
+        cams.set(0, crate::webcam::stand_in::WEBCAM);
+        #[cfg(target_os = "macos")]
+        cams.does(crate::webcam::made_up::Does::Picture(crate::screen_share::mac::stand_in::corners(1280, 720)));
+        #[cfg(windows)]
+        {
+            *plan.fails.lock().unwrap() = None;
+        }
+        t.with(cx, |a, _, cx| a.debug_join_voice("Lounge", cx));
+        settle(cx, 500).await;
+        calls.group_join_by(&ada, false);
+        t.with(cx, |a, _, cx| {
+            a.debug_open_call_view(cx);
+            a.debug_own_toggle(false, cx)
+        });
+        let got = look(&t, true, cx).await;
+        t.judge("our tile in a call shows the camera, mirrored", got.is_some_and(|g| g.2), &format!("{got:?}"));
+        let _ = capture(handle, shot("97b-call-camera"), cx);
+        t.with(cx, |a, _, cx| a.debug_own_toggle(false, cx));
+        let got = look(&t, false, cx).await;
+        t.judge("and nothing once it's off", got.is_none(), &format!("{got:?}"));
+        #[cfg(not(windows))]
+        {
+            let mut log = vec![];
+            for _ in 0..40 {
+                log.extend(cams.log());
+                if log.last().is_some_and(|l| l.contains("closed")) {
+                    break;
+                }
+                settle(cx, 50).await;
+            }
+            t.judge("the device is closed", log.last().is_some_and(|l| l.contains("closed")), &format!("{log:?}"));
+            share_tried(&mut t, &look, shot, cx).await;
+        }
+        #[cfg(windows)]
+        windows_share_tried(&mut t, shot, cx).await;
+        t.with(cx, |a, _, cx| a.debug_leave_voice(cx));
+        settle(cx, 300).await;
+    }
+    t.end("97z-camera-check-tried", shot, cx).await;
+}
+
+/// Our own picker, up within a few seconds, saved, and its names; None if
+/// it isn't.
+async fn our_picker(t: &Tries, shot: &impl Fn(&str) -> PathBuf, cx: &mut AsyncApp) -> Option<Vec<guild_core::capture::ShareChoice>> {
+    t.with(cx, |a, _, cx| a.debug_own_toggle(true, cx));
+    for _ in 0..100 {
+        if let Some(list) = t.with(cx, |a, _, _| a.debug_own_picker()).flatten() {
+            settle(cx, 200).await;
+            frames(t.handle, cx).await;
+            let _ = capture(t.handle, shot("97g-call-screen-picker"), cx);
+            return Some(list);
+        }
+        settle(cx, 50).await;
+    }
+    None
+}
+
+/// Sharing the screen in the Lounge's call, which we're in: through a
+/// desktop's portal and PipeWire that aren't this computer's
+/// (screen_share/stand_in.rs), on the shots' own session bus; then, with
+/// no portal, the X server's one screen, which is the shots'; then another
+/// program's window on it, picked in our own picker.
+#[cfg(target_os = "linux")]
+async fn share_tried(t: &mut Tries, look: &impl AsyncFn(&Tries, bool, &mut AsyncApp) -> Option<((u32, u32), (u32, u32), bool)>, shot: &impl Fn(&str) -> PathBuf, cx: &mut AsyncApp) {
+    use crate::screen_share::stand_in::{self, Answer, Desktop};
+    let tmp = std::env::temp_dir().join(format!("signal-guilds-desktop-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&tmp);
+    let Some(rt) = t.with(cx, |a, _, _| a.rt.clone()) else { return };
+    let desktop = match Desktop::start(&tmp, 1280, 800) {
+        Ok(d) => d,
+        Err(e) => {
+            t.judge("the stand-in desktop", false, &e.to_string());
+            return;
+        }
+    };
+    let world = desktop.world.clone();
+    let w = world.clone();
+    let conn = rt
+        .spawn(async move {
+            let conn = zbus::Connection::session().await?;
+            stand_in::portal(&conn, w).await?;
+            zbus::Result::Ok(conn)
+        })
+        .await;
+    let conn = match conn {
+        Ok(Ok(c)) => c,
+        e => {
+            t.judge("the stand-in portal", false, &format!("{e:?}"));
+            return;
+        }
+    };
+    let on = |t: &Tries, cx: &mut AsyncApp| t.with(cx, |a, _, _| a.debug_own_video().0).unwrap_or_default();
+    let seen = async |what: &str, cx: &mut AsyncApp| {
+        for _ in 0..100 {
+            if world.seen(what) {
+                return true;
+            }
+            settle(cx, 50).await;
+        }
+        false
+    };
+
+    // The camera's on, and goes on while the desktop asks.
+    t.with(cx, |a, _, cx| a.debug_own_toggle(false, cx));
+    look(t, true, cx).await;
+    world.answers(Answer::Thinking);
+    t.with(cx, |a, _, cx| a.debug_own_toggle(true, cx));
+    let asked = seen("Start over \"x11:", cx).await;
+    let got = look(t, true, cx).await;
+    // Reading it empties it, so once.
+    let log = world.log();
+    t.judge("while the desktop asks, over our window, the camera goes on", asked && got.is_some_and(|g| g.2), &format!("{got:?} {log:?}"));
+    world.answers(Answer::Yes);
+    let start = Instant::now();
+    let mut got = None;
+    while start.elapsed() < Duration::from_secs(10) && got.is_none_or(|g: ((u32, u32), (u32, u32), bool)| g.2) {
+        got = look(t, true, cx).await;
+    }
+    // Big, and as it is: not mirrored.
+    let wide = got.map_or(0, |(red, white, _)| white.0.saturating_sub(red.0));
+    t.judge("then the screen takes its place, big and not mirrored", got.is_some_and(|g| !g.2) && wide > 200, &format!("{got:?}"));
+    let _ = capture(t.handle, shot("97c-call-screen-share"), cx);
+    let session = log.iter().find_map(|l| l.strip_prefix("session ").map(String::from)).unwrap_or_default();
+    let c = conn.clone();
+    let _ = rt.spawn(async move { stand_in::stop_from_the_desktop(&c, &session).await }).await;
+    let got = look(t, false, cx).await;
+    let off = !on(t, cx);
+    t.judge("the desktop's own Stop ends it", got.is_none() && off, &format!("{got:?} still on: {}", !off));
+    frames(t.handle, cx).await;
+    let _ = capture(t.handle, shot("97d-call-screen-stopped"), cx);
+
+    // No portal: X11's own, one screen, so at once.
+    let _ = rt.spawn(async move { conn.release_name("org.freedesktop.portal.Desktop").await }).await;
+    t.with(cx, |a, _, cx| a.debug_own_toggle(true, cx));
+    for _ in 0..100 {
+        if on(t, cx) {
+            break;
+        }
+        settle(cx, 50).await;
+    }
+    settle(cx, 600).await;
+    frames(t.handle, cx).await;
+    let shared = on(t, cx);
+    t.judge("with no portal, X11's screen is shared", shared, "nothing's shared");
+    let _ = capture(t.handle, shot("97e-call-x11-share"), cx);
+    t.with(cx, |a, _, cx| a.debug_own_toggle(true, cx));
+    let off = !on(t, cx);
+    t.judge("and stopped by our button", off, "still on");
+
+    // Another program's window there, behind ours.
+    match stand_in::OthersWindow::show("Quarterly report", "Writer", 640, 400) {
+        Ok(theirs) => {
+            let list = our_picker(t, shot, cx).await.unwrap_or_default();
+            // Ours isn't in it.
+            let names: Vec<_> = list.iter().map(|c| (c.is_window(), c.name.as_str())).collect();
+            t.judge("our picker has the screen and the window", names.len() == 2 && !names[0].0 && names[1] == (true, "Quarterly report"), &format!("{names:?}"));
+            t.with(cx, |a, _, cx| a.debug_own_pick(1, cx));
+            let got = look(t, true, cx).await;
+            t.judge("the window behind ours is shared, by itself", got.is_some_and(|g| !g.2), &format!("{got:?}"));
+            let _ = capture(t.handle, shot("97h-call-window-share"), cx);
+            drop(theirs);
+            let got = look(t, false, cx).await;
+            let off = !on(t, cx);
+            t.judge("its closing ends the share", got.is_none() && off, &format!("{got:?} still on: {}", !off));
+        }
+        Err(e) => {
+            t.judge("another program's window", false, &e.to_string());
+        }
+    }
+    drop(desktop);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// Sharing in the Lounge's call on a Mac: macOS's own picker, a window
+/// picked in it, and its closing, from a stand-in for ScreenCaptureKit
+/// (screen_share/mac/stand_in.rs). Nothing of this Mac's screen is read.
+#[cfg(target_os = "macos")]
+async fn share_tried(t: &mut Tries, look: &impl AsyncFn(&Tries, bool, &mut AsyncApp) -> Option<((u32, u32), (u32, u32), bool)>, shot: &impl Fn(&str) -> PathBuf, cx: &mut AsyncApp) {
+    use crate::screen_share::mac::stand_in::{Answer, Mac};
+    let mac = Mac::new();
+    let sharing = crate::screen_share::Sharing::on(std::sync::Arc::new(mac.clone()));
+    // The camera's on, and goes on while macOS asks.
+    t.with(cx, |a, _, cx| {
+        a.debug_sharing(sharing);
+        a.debug_own_toggle(false, cx)
+    });
+    look(t, true, cx).await;
+    t.with(cx, |a, _, cx| a.debug_own_toggle(true, cx));
+    for _ in 0..100 {
+        if mac.asking() {
+            break;
+        }
+        settle(cx, 50).await;
+    }
+    let (asked, got) = (mac.asking(), look(t, true, cx).await);
+    t.judge("while macOS asks, the camera goes on", asked && got.is_some_and(|g| g.2), &format!("{asked} {got:?}"));
+    mac.answers(Answer::Picks(1280, 800));
+    let start = Instant::now();
+    let mut got = None;
+    while start.elapsed() < Duration::from_secs(10) && got.is_none_or(|g: ((u32, u32), (u32, u32), bool)| g.2) {
+        got = look(t, true, cx).await;
+    }
+    let wide = got.map_or(0, |(red, white, _)| white.0.saturating_sub(red.0));
+    t.judge("then what's picked takes its place, big and not mirrored", got.is_some_and(|g| !g.2) && wide > 200, &format!("{got:?}"));
+    let _ = capture(t.handle, shot("97c-call-screen-share"), cx);
+    mac.ends(guild_core::capture::ScreenTrouble::Ended);
+    let got = look(t, false, cx).await;
+    let off = !t.with(cx, |a, _, _| a.debug_own_video().0).unwrap_or_default();
+    t.judge("macOS's own Stop ends it", got.is_none() && off, &format!("{got:?} still on: {}", !off));
+    frames(t.handle, cx).await;
+    let _ = capture(t.handle, shot("97d-call-screen-stopped"), cx);
+
+    // Before macOS 14: our own picker, of whole screens.
+    let old = Mac::old(&[("Built-in Retina Display", 1512, 982), ("Studio Display", 1280, 720)]);
+    let sharing = crate::screen_share::Sharing::on(std::sync::Arc::new(old.clone()));
+    t.with(cx, |a, _, _| a.debug_sharing(sharing));
+    let list = our_picker(t, shot, cx).await.unwrap_or_default();
+    t.judge("before macOS 14 our picker has the screens", list.len() == 2 && !list.iter().any(|c| c.is_window()), &format!("{list:?}"));
+    t.with(cx, |a, _, cx| a.debug_own_pick(1, cx));
+    let got = look(t, true, cx).await;
+    let log = old.log();
+    t.judge("and shares the one picked", got.is_some_and(|g| !g.2) && log.contains(&"opens Studio Display".into()), &format!("{got:?} {log:?}"));
+    t.with(cx, |a, _, cx| a.debug_own_toggle(true, cx));
+}
+
+/// Sharing Wine's screen in the Lounge's call, which we're in: one screen,
+/// so at once. Then another program's window (Notepad's), picked in our
+/// own picker. What their pictures hold is windows_screens' own tests'.
+#[cfg(windows)]
+async fn windows_share_tried(t: &mut Tries, shot: &impl Fn(&str) -> PathBuf, cx: &mut AsyncApp) {
+    if !crate::wine_exit::under_wine() {
+        return; // a real desktop is the person's
+    }
+    let on = |t: &Tries, cx: &mut AsyncApp| t.with(cx, |a, _, _| a.debug_own_video().0).unwrap_or_default();
+    t.with(cx, |a, _, cx| a.debug_own_toggle(true, cx));
+    for _ in 0..200 {
+        if on(t, cx) {
+            break;
+        }
+        settle(cx, 50).await;
+    }
+    settle(cx, 600).await;
+    frames(t.handle, cx).await;
+    let state = t.with(cx, |a, _, _| a.debug_own_video());
+    t.judge("the screen is shared", on(t, cx), &format!("{state:?}"));
+    let _ = capture(t.handle, shot("97f-call-windows-share"), cx);
+    t.with(cx, |a, _, cx| a.debug_own_toggle(true, cx));
+    let off = !on(t, cx);
+    t.judge("and stopped by our button", off, "still on");
+
+    let mut theirs = match std::process::Command::new("notepad.exe").spawn() {
+        Ok(n) => n,
+        Err(e) => {
+            t.judge("another program's window", false, &e.to_string());
+            return;
+        }
+    };
+    // Its window takes a while to come up.
+    for _ in 0..100 {
+        if crate::screen_share::debug_windows() > 0 {
+            break;
+        }
+        settle(cx, 100).await;
+    }
+    let list = our_picker(t, shot, cx).await.unwrap_or_default();
+    // Ours isn't in it.
+    let names: Vec<_> = list.iter().map(|c| (c.is_window(), c.name.as_str())).collect();
+    t.judge("our picker has the screen and the window", names.len() == 2 && !names[0].0 && names[1].0 && names[1].1.contains("Notepad"), &format!("{names:?}"));
+    t.with(cx, |a, _, cx| a.debug_own_pick(1, cx));
+    for _ in 0..200 {
+        if on(t, cx) {
+            break;
+        }
+        settle(cx, 50).await;
+    }
+    settle(cx, 600).await;
+    frames(t.handle, cx).await;
+    t.judge("the window is shared", on(t, cx), "nothing's shared");
+    let _ = capture(t.handle, shot("97h-call-window-share"), cx);
+    let _ = (theirs.kill(), theirs.wait());
+    for _ in 0..100 {
+        if !on(t, cx) {
+            break;
+        }
+        settle(cx, 50).await;
+    }
+    let off = !on(t, cx);
+    t.judge("its closing ends the share", off, "still on");
+}
+
+/// A secret copied (copied.rs) as other programs see the clipboard: the
+/// recovery key goes on with the marks this system's clipboard history and
+/// managers read (Windows' history and cloud-clipboard formats, X11's
+/// password hint), a link without; the key comes off after its wait while
+/// it's still ours, and what another program copied since stays. Linux and
+/// Windows only: a Mac's pasteboard is the person's own (its marks are
+/// tried on a private one, copied/mac.rs's tests).
+async fn secret_copy_tried(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl Fn(&str) -> PathBuf, cx: &mut AsyncApp) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (handle, app, shot, cx);
+        tracing::info!("SGTRY 95: not on a Mac (its pasteboard is the person's own)");
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        use crate::copied::{self, What};
+        use crate::real_input::Copied;
+        // Made up, and gone from the clipboard by the end.
+        const KEY: &str = "TEST KEY0 NOT1 REAL 2345";
+        const LINK: &str = "https://signal.group/#not-a-real-group";
+        let (marks, want): (&[&str], &[(&str, &[u8])]) = if cfg!(windows) {
+            (
+                &["ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"],
+                &[("ExcludeClipboardContentFromMonitorProcessing", b""), ("CanIncludeInClipboardHistory", &[0, 0, 0, 0]), ("CanUploadToCloudClipboard", &[0, 0, 0, 0])],
+            )
+        } else {
+            (&["x-kde-passwordManagerHint"], &[("x-kde-passwordManagerHint", b"secret")])
+        };
+        let mut t = Tries::start("95", handle, app, cx);
+        let read = |t: &mut Tries, what: &str| match real_input::clipboard_now(marks) {
+            Ok(b) => Some(b),
+            Err(e) => {
+                t.judge(what, false, &format!("couldn't read the clipboard: {e:#}"));
+                None
+            }
+        };
+        // Each mark there, its data starting as Windows (a DWORD, maybe
+        // padded) or X11 says.
+        let marked = |b: &real_input::Board| want.iter().all(|(name, data)| b.marks.iter().any(|(n, d)| n == name && d.starts_with(data)));
+
+        let _ = cx.update(|cx| copied::copy(KEY.into(), What::RecoveryKey, cx));
+        if let Some(b) = read(&mut t, "the recovery key, marked") {
+            t.judge("the recovery key, marked", b.text.as_deref() == Some(KEY) && marked(&b), &format!("{b:?}"));
+        }
+        let _ = cx.update(|cx| copied::copy(LINK.into(), What::Link, cx));
+        if let Some(b) = read(&mut t, "a link, plainly") {
+            t.judge("a link, plainly", b.text.as_deref() == Some(LINK) && b.marks.is_empty(), &format!("{b:?}"));
+        }
+        // Its wait: a second here, core's minute in use.
+        let _ = cx.update(|cx| copied::copy_with(KEY.into(), true, Some(Duration::from_secs(1)), cx));
+        settle(cx, 1800).await;
+        if let Some(b) = read(&mut t, "the key off after its wait") {
+            t.judge("the key off after its wait", b.text.as_deref().unwrap_or_default().is_empty() && b.marks.is_empty(), &format!("{b:?}"));
+        }
+        let _ = cx.update(|cx| copied::copy_with(KEY.into(), true, Some(Duration::from_secs(1)), cx));
+        match real_input::copy(Copied::Text("another app's copy".into())) {
+            Ok(clip) => {
+                settle(cx, 1800).await;
+                if let Some(b) = read(&mut t, "another program's copy since stays") {
+                    t.judge("another program's copy since stays", b.text.as_deref() == Some("another app's copy"), &format!("{b:?}"));
+                }
+                drop(clip);
+            }
+            Err(e) => {
+                t.judge("another program's copy since stays", false, &format!("couldn't copy: {e:#}"));
+            }
+        }
+        t.end("95z-secret-copy-tried", shot, cx).await;
+    }
+}
+
+/// The emoji a composer offers as you type (app/emoji_suggest.rs): the
+/// channel's and a thread's, standard ones, the server's own and one that
+/// moves, in the dark theme and the light.
+async fn emoji_lists(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl Fn(&str) -> PathBuf, cx: &mut AsyncApp) {
+    let _ = cx.update_window(handle, |_, _, cx| {
+        app.update(cx, |a, cx| {
+            a.debug_select_channel("general", cx);
+            let Some((sid, root)) = a.server_id().zip(a.debug_ref_containing("evening owls")) else { return };
+            a.run(cx, move |c| async move {
+                let moving = guild_core::png::bouncing_emoji(128, 0xB57EDC, guild_core::png::Face::Heart, 6);
+                c.upload_emoji(&sid, vec![guild_core::client::NewEmoji { name: "owl_dance".into(), image: moving, fallback: "🦉".into() }]).await?;
+                c.create_thread(&root, "Owl watch").await
+            })
+        })
+    });
+    settle(cx, 1500).await;
+    for thread in [false, true] {
+        if thread {
+            let _ = cx.update_window(handle, |_, window, cx| {
+                app.update(cx, |a, cx| {
+                    a.debug_type("", window, cx);
+                    let id = a.debug_ref_containing("evening owls").and_then(|r| a.client.threads(&r.group).into_iter().find(|t| t.name == "Owl watch")).map(|t| t.id);
+                    if let Some(id) = id {
+                        a.debug_open_thread(&id, window, cx);
+                    }
+                })
+            });
+        }
+        let names = if thread { ["99d-emoji-list-thread-fi", "99e-emoji-list-thread-fi-light", "99f-emoji-list-thread-owl", "99g-emoji-list-thread-owl-light"] } else { ["99-emoji-list-fi", "99a-emoji-list-fi-light", "99b-emoji-list-owl", "99c-emoji-list-owl-light"] };
+        for (typed, names) in [(":fi", &names[..2]), ("+:owl", &names[2..])] {
+            let _ = cx.update_window(handle, |_, window, cx| {
+                app.update(cx, |a, cx| if thread { a.debug_type_in_thread(typed, window, cx) } else { a.debug_type(typed, window, cx) })
+            });
+            for (theme, name) in [(crate::theme::DEFAULT, names[0]), (crate::theme::ThemeId::Light, names[1])] {
+                let _ = cx.update(|cx| crate::appearance::choose(crate::appearance::Choice::Theme(theme), cx));
+                frames(handle, cx).await;
+                frames(handle, cx).await;
+                let _ = capture(handle, shot(name), cx);
+            }
+            let _ = cx.update(|cx| crate::appearance::choose(crate::appearance::Choice::Theme(crate::theme::DEFAULT), cx));
+        }
+    }
+}
+
+/// The card for older messages coming in (app/history_card.rs), its stages
+/// made up, in the dark theme and the light.
+async fn history_card_shown(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl Fn(&str) -> PathBuf, cx: &mut AsyncApp) {
+    use guild_core::backend::TransferStatus as T;
+    use guild_core::history_progress::Progress;
+    let Ok(you) = cx.update_window(handle, |_, _, cx| app.read(cx).client.clone()) else { return };
+    let at = |s: T| Progress::made_up(Some((&s).into()), false, false);
+    let states = [
+        ("98-history-setting-up", None, Progress::made_up(None, true, false)),
+        ("98a-history-waiting", None, at(T::Waiting { since: guild_core::now_ms() - 185_000 })),
+        ("98b-history-downloading", Some("98c-history-downloading-light"), at(T::Downloading { done: 41_900_000, total: Some(100_000_000) })),
+        ("98d-history-downloading-unsized", None, at(T::Downloading { done: 41_900_000, total: None })),
+        ("98e-history-adding", None, at(T::Adding { done: 72, total: 100 })),
+        ("98f-history-done", None, at(T::Done { messages: 12_345 })),
+        ("98g-history-failed", Some("98h-history-failed-light"), at(T::Relink)),
+        ("98i-history-unlinked", None, Progress::made_up(None, false, true)),
+    ];
+    for (dark, light, p) in states {
+        you.debug_history_card(p);
+        settle(cx, 300).await;
+        frames(handle, cx).await;
+        let _ = capture(handle, shot(dark), cx);
+        if let Some(name) = light {
+            let _ = cx.update(|cx| crate::appearance::choose(crate::appearance::Choice::Theme(crate::theme::ThemeId::Light), cx));
+            frames(handle, cx).await;
+            let _ = capture(handle, shot(name), cx);
+            let _ = cx.update(|cx| crate::appearance::choose(crate::appearance::Choice::Theme(crate::theme::DEFAULT), cx));
+        }
+    }
+    let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.link_again(window, cx)));
+    frames(handle, cx).await;
+    let _ = capture(handle, shot("98j-history-link-again"), cx);
 }

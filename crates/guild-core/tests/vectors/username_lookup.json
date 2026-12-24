@@ -1,0 +1,63 @@
+{
+ "about": "What New Message says after a username search that found no one, or couldn't look: the computer's words. The phone said \"Nobody has the username @x.\" and Signal's raw refusal; it now asks core (find_person) for the notice.",
+ "core": "guild_core::new_message::lookup_notice",
+ "pure": null,
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "query": "ada.42",
+    "outcome": {
+     "outcome": "found"
+    }
+   },
+   "out": null
+  },
+  {
+   "in": {
+    "query": " @nobody.11 ",
+    "outcome": {
+     "outcome": "not_found"
+    }
+   },
+   "out": "No one on Signal has the username nobody.11."
+  },
+  {
+   "in": {
+    "query": "signal.me/#eu/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "outcome": {
+     "outcome": "not_found"
+    }
+   },
+   "out": "No one on Signal has that username link. They may have reset it."
+  },
+  {
+   "in": {
+    "query": "signal.me/#eu/short",
+    "outcome": {
+     "outcome": "invalid"
+    }
+   },
+   "out": "That isn't a whole username link (signal.me/#eu/…). Copy it again from Signal."
+  },
+  {
+   "in": {
+    "query": "linus",
+    "outcome": {
+     "outcome": "invalid"
+    }
+   },
+   "out": "That isn't a Signal username: a name, a dot and at least two digits, like name.42."
+  },
+  {
+   "in": {
+    "query": "ada.42",
+    "outcome": {
+     "outcome": "failed",
+     "error": "offline"
+    }
+   },
+   "out": "Couldn't look that up: offline"
+  }
+ ]
+}

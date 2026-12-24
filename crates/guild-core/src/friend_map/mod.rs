@@ -30,9 +30,12 @@
 pub mod demo;
 pub mod footprint;
 pub mod geo;
+pub mod no_location;
 pub mod places;
 pub mod rate;
+pub mod share_editor;
 pub mod trip;
+pub mod weather;
 pub mod wire;
 pub mod words;
 
@@ -278,6 +281,43 @@ pub enum Capture {
     Background,
     /// Someone is watching or we're on a trip: every few seconds.
     Live,
+}
+
+/// What a computer's location service is asked for (the phones ask in
+/// their own code): how good a fix, how far a move is worth one, and how
+/// often. What's sent, how often and how coarsely is ours to decide,
+/// whatever comes back.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ask {
+    /// As good as it gets; else `accuracy_m` is plenty.
+    pub best: bool,
+    pub accuracy_m: f64,
+    pub moved_m: f64,
+    /// Not more often than this (ms).
+    pub every_ms: u64,
+}
+
+impl Ask {
+    /// Whether `fix` says more than `last`, the one before it, for a
+    /// service that can't be told how far or how often (GeoClue can, but
+    /// drops a good position that comes soon after a rough one).
+    pub fn worth(&self, last: Option<&Fix>, fix: &Fix) -> bool {
+        last.is_none_or(|l| fix.acc < l.acc || fix.at >= l.at.saturating_add(self.every_ms) || geo::distance_m((l.lat, l.lon), (fix.lat, fix.lon)) >= self.moved_m)
+    }
+}
+
+impl Capture {
+    /// None: don't look at all, and don't ask to.
+    pub fn ask(self) -> Option<Ask> {
+        let t = Timings::default();
+        let ask = |best, moved_m, every_ms| Some(Ask { best, accuracy_m: 100.0, moved_m, every_ms });
+        match self {
+            Capture::Off => None,
+            Capture::Foreground => ask(false, 50.0, t.live_ms),
+            Capture::Background => ask(false, t.move_m, t.move_min_ms),
+            Capture::Live => ask(true, 5.0, t.live_ms),
+        }
+    }
 }
 
 /// The last location payload sent to a friend.

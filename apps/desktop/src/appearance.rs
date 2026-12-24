@@ -203,7 +203,7 @@ pub fn settings_section(cx: &App) -> Div {
             .gap_1()
             .cursor_pointer()
             .tooltip_text(match c {
-                Choice::System => "Sync with the system: Light or Dark, as your Mac is",
+                Choice::System => if cfg!(target_os = "macos") { "Sync with the system: Light or Dark, as your Mac is" } else { "Sync with the system: Light or Dark, as your computer is" },
                 Choice::Theme(id) => id.label(),
             })
             .child(

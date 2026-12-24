@@ -1,0 +1,9 @@
+{
+ "about": "Deleting a webhook: its URL stops working. Once only the phone asked.",
+ "core": "guild_core::asks::delete_webhook_confirm",
+ "pure": "delete_webhook_confirm",
+ "dart": null,
+ "cases": [
+  {"in": {"name": "Deploys"}, "out": {"title": "Delete Deploys?", "body": "Its URL stops working. Anything still posting to it gets an error.", "action": "Delete", "danger": true, "reason": null}}
+ ]
+}

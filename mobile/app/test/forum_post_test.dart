@@ -159,7 +159,7 @@ void main() {
     await forum(tester);
     expect(find.text('Sending…'), findsOneWidget);
     expect(faded(tester, 'Owl cam for the roof?'), 0.5);
-    expect(find.text('3'), findsOneWidget, reason: 'a sent post keeps its count');
+    expect(find.text('3 replies'), findsOneWidget, reason: 'a sent post keeps its count, in core\'s words');
 
     // The core's change for the post's message moves its card alone.
     Uploads.apply({'type': 'upload', 'group': 'f', 'sent_at': _at, 'sending': _state('failed', error: 'no network')});
@@ -171,6 +171,29 @@ void main() {
     await tester.pump();
     expect(store.guild.calls, ['retry_send f $_at', 'discard_send f $_at'], reason: 'for its first message, as the outbox keeps it');
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('tags filter as core does: any picked; none match, core’s words', (tester) async {
+    store.channel = {...store.channel!, 'tags': const ['Idea', 'Question', 'Meta']};
+    Json post(String id, String name, List<String> tags) => {..._sent, 'id': id, 'name': name, 'tags': tags};
+    store.guild.posts = [post('a', 'Owl boxes', ['Idea']), post('b', 'Which lens?', ['Question']), post('c', 'Untagged', [])];
+    await forum(tester);
+    expect(find.text('New Post'), findsOneWidget);
+    Future<void> chip(String t) async {
+      await tester.tap(find.widgetWithText(FilterChip, t));
+      await tester.pump();
+    }
+
+    bool shows(String name) => find.text(name, findRichText: true).evaluate().isNotEmpty;
+    await chip('Idea');
+    expect([shows('Owl boxes'), shows('Which lens?'), shows('Untagged')], [true, false, false]);
+    await chip('Question');
+    expect([shows('Owl boxes'), shows('Which lens?'), shows('Untagged')], [true, true, false], reason: 'either tag');
+    await chip('Idea');
+    await chip('Question');
+    await chip('Meta');
+    expect(find.text('No posts with those tags'), findsOneWidget);
+    expect(find.text('Pick other tags, or none to see every post.'), findsOneWidget);
   });
 
   testWidgets('opened before it has gone, replies wait; deleted, its thread closes', (tester) async {
@@ -199,9 +222,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
     }
     expect(find.byType(ThreadScreen), findsOneWidget);
-    final field = tester.widget<TextField>(find.descendant(of: find.byType(ThreadScreen), matching: find.byType(TextField)));
-    expect(field.enabled, isFalse);
-    expect(find.text('Replies open once the post is sent'), findsOneWidget);
+    // Core's gate in the box's place, as on the computer.
+    expect(find.descendant(of: find.byType(ThreadScreen), matching: find.byType(TextField)), findsNothing);
+    expect(find.text('Replies open once the post has been sent.'), findsOneWidget);
     expect(find.descendant(of: find.byType(ThreadScreen), matching: find.text('Retry')), findsOneWidget);
 
     // Deleted: the core has neither the message nor its thread now.

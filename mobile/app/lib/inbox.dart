@@ -11,11 +11,11 @@ import 'dart:async';
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
+import 'core_icons.dart';
 import 'dms.dart' show PersonAvatar;
 import 'emoji.dart' show EmojiText;
 import 'pure.dart';
 import 'rich.dart' show MessageText, spansOf;
-import 'special.dart' show specialSummary;
 import 'store.dart';
 import 'theme.dart';
 import 'threads.dart' show ThreadScreen;
@@ -27,25 +27,6 @@ typedef InboxCall = Future<dynamic> Function(String method, [Map<String, dynamic
 /// Unread mentions everywhere, as the rail's servers badge them: the "@"
 /// button's count.
 int inboxBadge(List<Json> servers) => servers.fold(0, (n, s) => n + ((s['mentions'] as int?) ?? 0));
-
-/// Where a mention is: "#general · Night Owls", with its thread
-/// ("#general › Plans · Night Owls"), or a Signal chat's name.
-String inboxWhere(Json item) {
-  final chat = item['chat'] as String? ?? '';
-  final hash = const {'text', 'announcement', 'forum', 'media'}.contains(item['chat_kind']);
-  final thread = item['thread_name'] as String? ?? '';
-  final place = '${hash ? '#' : ''}$chat${thread.isEmpty ? '' : ' › $thread'}';
-  final server = item['server_name'] as String? ?? '';
-  return server.isEmpty ? place : '$place · $server';
-}
-
-/// Why it's here, when it isn't an @ of us by name.
-String? mentionWhy(Json item) => switch (item['kind']) {
-      'reply' => 'replied to you',
-      'role' => 'your role',
-      'everyone' => 'everyone',
-      _ => null,
-    };
 
 /// Open the inbox; [onJumped] runs once a Jump has gone somewhere.
 Future<void> showInbox(BuildContext context, GuildStore store, {VoidCallback? onJumped}) {
@@ -134,9 +115,6 @@ class InboxScreen extends StatefulWidget {
   /// badge changing (a new mention, one read elsewhere) reloads the list.
   final GuildStore? store;
 
-  /// Mentions shown, newest first.
-  static const limit = 100;
-
   @override
   State<InboxScreen> createState() => _InboxScreenState();
 }
@@ -176,7 +154,8 @@ class _InboxScreenState extends State<InboxScreen> {
     if (mounted && !busy) setState(() => busy = true);
     List<Json> found;
     try {
-      found = ((await widget.call('inbox', {'limit': InboxScreen.limit})) as List).cast<Json>();
+      // As many as core shows (inbox_words::SHOWN), the desktop's too.
+      found = ((await widget.call('inbox')) as List).cast<Json>();
     } catch (_) {
       found = const [];
     }
@@ -245,10 +224,10 @@ class _Empty extends StatelessWidget {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Icon(Icons.alternate_email_rounded, size: 48, color: Palette.faint),
             const SizedBox(height: 12),
-            Text('No recent mentions', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Palette.header)),
+            // Core's words, the computer's too.
+            Text(Pure.chatWords['inbox_empty'] as String, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Palette.header)),
             const SizedBox(height: 6),
-            Text('When someone mentions you, a role you have or everyone, or replies to one of your messages, it shows up here.',
-                textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
+            Text(Pure.chatWords['inbox_empty_note'] as String, textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
           ]),
         ),
       );
@@ -271,7 +250,8 @@ class InboxRow extends StatelessWidget {
     final color = roleColor(m['author_color']);
     // A webhook or bridged author shows as in the chat, not as their host.
     final webhook = m['webhook'] as String?;
-    final why = mentionWhy(item);
+    // Core's words for it (InboxItem: place, why, preview), the desktop's too.
+    final why = item['why'] as String?;
     Widget text(String s, TextStyle st) => store == null
         ? Text(s, maxLines: 1, overflow: TextOverflow.ellipsis, style: st)
         : EmojiText(s, store: store, maxLines: 1, overflow: TextOverflow.ellipsis, style: st);
@@ -291,7 +271,7 @@ class InboxRow extends StatelessWidget {
               Icon(_placeIcon(item), size: 14, color: Palette.muted),
               const SizedBox(width: 4),
               Expanded(
-                child: text(inboxWhere(item),
+                child: text(item['place'] as String? ?? '',
                     TextStyle(fontSize: 12.5, color: unread ? Palette.header : Palette.muted, fontWeight: unread ? FontWeight.w700 : FontWeight.w500)),
               ),
               if (why != null) Padding(padding: const EdgeInsets.only(left: 6), child: Text(why, style: TextStyle(fontSize: 11.5, color: Palette.muted))),
@@ -325,7 +305,7 @@ class InboxRow extends StatelessWidget {
                     const SizedBox(width: 8),
                     Text(Pure.whenLabel(m['sent_at'] as int? ?? 0), style: TextStyle(fontSize: 11.5, color: Palette.muted)),
                   ]),
-                  _body(m, store),
+                  _body(item, store),
                 ]),
               ),
               TextButton(
@@ -341,40 +321,29 @@ class InboxRow extends StatelessWidget {
     );
   }
 
-  static Widget _body(Json m, GuildStore? store) {
-    if (m['deleted'] == true) return Text('This message was deleted.', style: TextStyle(color: Palette.muted, fontStyle: FontStyle.italic));
-    final poll = m['poll'] as Json?;
-    if (poll != null) {
-      return Row(children: [
-        Icon(Icons.poll_outlined, size: 18, color: Palette.muted),
-        const SizedBox(width: 6),
-        Expanded(child: Text('${poll['question']}', maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.text))),
-      ]);
+  /// Draws the message's text, then the item's preview line (what else it
+  /// has, or that it was deleted).
+  static Widget _body(Json item, GuildStore? store) {
+    final m = item['message'] as Json;
+    final preview = item['preview'] as String?;
+    final Widget? extra = preview == null
+        ? null
+        : Text(preview, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.muted, fontStyle: FontStyle.italic));
+    Widget? text;
+    if (m['deleted'] != true && m['poll'] == null) {
+      final spans = spansOf(m);
+      final body = m['body'] as String? ?? '';
+      if (store != null && spans.isNotEmpty) {
+        text = MessageText(store: store, spans: spans, size: 18, maxLines: 4, groupMentions: ((m['group_mentions'] as List?) ?? const []).cast<Json>());
+      } else if (body.trim().isNotEmpty) {
+        text = Text(body, maxLines: 4, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.text));
+      }
     }
-    final spans = spansOf(m);
-    if (store != null && spans.isNotEmpty) return MessageText(store: store, spans: spans, size: 18, maxLines: 4, groupMentions: ((m['group_mentions'] as List?) ?? const []).cast<Json>());
-    final body = m['body'] as String? ?? '';
-    if (body.trim().isNotEmpty) return Text(body, maxLines: 4, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.text));
-    final special = specialSummary(m);
-    if (special != null) return Text(special, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.muted, fontStyle: FontStyle.italic));
-    if (m['sticker'] != null) return Text('Sticker', style: TextStyle(color: Palette.muted, fontStyle: FontStyle.italic));
-    if (((m['attachments'] as List?) ?? const []).isNotEmpty) {
-      return Text('Attachment', style: TextStyle(color: Palette.muted, fontStyle: FontStyle.italic));
-    }
-    return const SizedBox();
+    if (text == null) return extra ?? const SizedBox();
+    if (extra == null) return text;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [text, const SizedBox(height: 2), extra]);
   }
 
-  static IconData _placeIcon(Json item) {
-    if (item['thread'] != null) return Icons.forum_outlined;
-    return switch (item['chat_kind']) {
-      'dm' => Icons.person_rounded,
-      'group' => Icons.group_rounded,
-      'announcement' => Icons.campaign_rounded,
-      'forum' => Icons.forum_rounded,
-      'media' => Icons.perm_media_rounded,
-      'voice' => Icons.volume_up_rounded,
-      'stage' => Icons.podcasts_rounded,
-      _ => Icons.tag,
-    };
-  }
+  /// The icon core names for where it is (core_icons.dart).
+  static IconData _placeIcon(Json item) => chatIcon(item['thread'] != null ? 'thread' : item['chat_kind'] as String?);
 }

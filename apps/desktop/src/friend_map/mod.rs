@@ -1,11 +1,23 @@
 //! The friend map: friends who chose to share where they are, on an
 //! OpenFreeMap map painted with GPUI paths. Off until turned on; nothing is
 //! fetched or sent before. Core (guild_core::friend_map) decides what goes
-//! to whom; this draws it and feeds it the Mac's location.
+//! to whom; this draws it and feeds it this computer's location: the Mac's
+//! from CoreLocation, Linux's from GeoClue, Windows' from its location
+//! service, each only a position or the reason there's none.
 
+#[cfg(any(target_os = "linux", windows))]
+mod battery;
 mod camera;
 #[cfg(all(target_os = "macos", feature = "presage"))]
 mod location;
+#[cfg(target_os = "linux")]
+mod location_linux;
+#[cfg(target_os = "linux")]
+use location_linux as location;
+#[cfg(windows)]
+mod location_windows;
+#[cfg(windows)]
+use location_windows as location;
 mod paint;
 
 use crate::app::GuildApp;
@@ -18,6 +30,7 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use guild_core::friend_map::no_location::NoLocation;
 use guild_core::friend_map::places::PlaceKind;
 use guild_core::friend_map::trip::TripDest;
 use guild_core::friend_map::words::{self, distance, eta};
@@ -48,10 +61,14 @@ const DEMO_HOME: (f64, f64) = (37.8020, -122.4460);
 fn tiles() -> Arc<Tiles> {
     TILES
         .get_or_init(|| {
-            let dir = (!DEMO.load(Ordering::SeqCst)).then(|| std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Library/Caches/signal-guilds/map-tiles"));
+            let dir = (!DEMO.load(Ordering::SeqCst)).then(|| crate::places::cache_root().join("map-tiles"));
             Arc::new(Tiles::new(dir, TILE_CACHE))
         })
         .clone()
+}
+
+fn tiles_trouble() -> Option<guild_map::Trouble> {
+    tiles().trouble()
 }
 
 /// A real account's Mac: a phone sends our location unless this Mac is
@@ -61,9 +78,13 @@ pub fn not_the_source_by_default(client: &Client) {
     client.map_set_default_source(false);
 }
 
+/// Why this computer gives no location, while we'd send it: said where the
+/// map says it's sent (Linux and Windows; the Mac's says nothing).
+static WHY: std::sync::Mutex<Option<NoLocation>> = std::sync::Mutex::new(None);
+
 /// Start with the main window: map moments as toasts (or notifications)
-/// whether or not the map is open, and, with a real account, the Mac's
-/// location as the map asks for it.
+/// whether or not the map is open, and, with a real account, this
+/// computer's location as the map asks for it.
 pub fn start(app: Entity<GuildApp>, client: Client, rt: Rt, real: bool, cx: &mut App) {
     DEMO.store(!real, Ordering::SeqCst);
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<MapEvent>();
@@ -92,11 +113,11 @@ pub fn start(app: Entity<GuildApp>, client: Client, rt: Rt, real: bool, cx: &mut
         }
     })
     .detach();
-    #[cfg(all(target_os = "macos", feature = "presage"))]
+    #[cfg(any(all(target_os = "macos", feature = "presage"), target_os = "linux", windows))]
     if real {
         follow(client, rt, cx);
     }
-    #[cfg(not(all(target_os = "macos", feature = "presage")))]
+    #[cfg(not(any(all(target_os = "macos", feature = "presage"), target_os = "linux", windows)))]
     let _ = (client, rt, real);
 }
 
@@ -106,26 +127,37 @@ fn moment(c: &Client, e: &MapEvent) -> Option<(String, String)> {
     words::moment(e, name)
 }
 
-/// Feed CoreLocation's fixes to the map, capturing as much as it asks for.
-#[cfg(all(target_os = "macos", feature = "presage"))]
+/// Feed the system's fixes to the map, capturing as much as it asks for.
+#[cfg(any(all(target_os = "macos", feature = "presage"), target_os = "linux", windows))]
 fn follow(client: Client, rt: Rt, cx: &mut App) {
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let c = client.clone();
-    rt.spawn(async move {
-        while let Some(fix) = rx.recv().await {
-            c.map_fix(fix).await;
-        }
-    });
-    let Some(mut locator) = location::Locator::new(tx) else {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    // GeoClue is followed on the runtime.
+    let _in_rt = rt.handle().enter();
+    let Some(locator) = location::Locator::new(tx) else {
         tracing::info!("friend map: no CoreLocation on this Mac");
         return;
     };
+    follow_with(client, &rt, locator, rx, cx);
+}
+
+#[cfg(any(all(target_os = "macos", feature = "presage"), target_os = "linux", windows))]
+fn follow_with(client: Client, rt: &Rt, mut locator: location::Locator, mut fixes: tokio::sync::mpsc::UnboundedReceiver<guild_core::friend_map::Fix>, cx: &mut App) {
+    let c = client.clone();
+    rt.spawn(async move {
+        while let Some(fix) = fixes.recv().await {
+            c.map_fix(fix).await;
+        }
+    });
     cx.spawn(async move |cx| loop {
         let mut want = client.map_capture();
         if want == guild_core::friend_map::Capture::Foreground && !OPEN.load(Ordering::SeqCst) {
             want = guild_core::friend_map::Capture::Off;
         }
         locator.set(want);
+        #[cfg(not(target_os = "macos"))]
+        {
+            *WHY.lock().unwrap_or_else(|e| e.into_inner()) = locator.why();
+        }
         cx.background_executor().timer(Duration::from_secs(2)).await;
     })
     .detach();
@@ -441,7 +473,8 @@ impl MapScreen {
             }
             match self.slots.get(&(p.z, p.x, p.y)) {
                 None => self.request(p.z, p.x, p.y, cx),
-                Some(Slot::Failed(at)) if at.elapsed() > Duration::from_secs(60) => self.request(p.z, p.x, p.y, cx),
+                // `Tiles` says when it's really asked for again.
+                Some(Slot::Failed(at)) if at.elapsed() > Duration::from_secs(5) => self.request(p.z, p.x, p.y, cx),
                 _ => {}
             }
             let ancestor = (1..=p.z.min(4)).find_map(|k| {
@@ -600,6 +633,15 @@ impl MapScreen {
         cx.notify();
     }
 
+    /// As if this computer's location service said `why`.
+    #[allow(dead_code)]
+    pub fn debug_no_location(&mut self, why: Option<NoLocation>, cx: &mut Context<Self>) {
+        *WHY.lock().unwrap_or_else(|e| e.into_inner()) = why;
+        (self.tab, self.onboarding, self.editing) = (Tab::Friends, false, None);
+        self.select(None, cx);
+        cx.notify();
+    }
+
     pub fn debug_select(&mut self, name: &str, cx: &mut Context<Self>) {
         let who = self.view.friends.iter().find(|f| f.name == name).map(|f| (f.aci.clone(), f.lat, f.lon));
         if let Some((aci, Some(lat), Some(lon))) = who {
@@ -655,12 +697,6 @@ fn ago(ms: u64) -> String {
     words::ago(ms, guild_core::ids::now_ms())
 }
 
-/// Local midnight tonight, in ms.
-fn tomorrow() -> u64 {
-    use crate::local_time::{local, utc_of_local};
-    utc_of_local((local(guild_core::ids::now_ms()).day() + 1) * 86_400).unwrap_or(0)
-}
-
 /// A card line's icon, for core's name for it (friend_map::words::Fact).
 fn fact_icon(icon: &str) -> &'static str {
     match icon {
@@ -703,6 +739,11 @@ fn alpha(c: Rgba, a: f32) -> Rgba {
 
 fn section(text: &'static str) -> Div {
     div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(text)
+}
+
+/// Whose data we show, linked to them, as their licences ask.
+fn credit(text: &'static str, url: &'static str) -> Stateful<Div> {
+    div().id(text).text_color(t::muted()).cursor_pointer().hover(|s| s.underline()).child(text).on_click(move |_, _, cx| cx.open_url(url))
 }
 
 fn note(text: impl Into<SharedString>) -> Div {
@@ -893,6 +934,13 @@ impl MapScreen {
         // Only one of our devices sends our location: a phone, unless this
         // Mac is chosen.
         if !self.view.source {
+            // A build that can't look up where it is says so in core's
+            // words, instead of a button that would send nothing. The demo
+            // makes its location up, so it keeps the button everywhere.
+            let os = guild_core::desktop_os::DesktopOs::current();
+            let gap = if DEMO.load(Ordering::SeqCst) { None } else { os.missing(guild_core::desktop_os::Feature::Location) };
+            let this = os.this_one();
+            let this_cap = format!("{}{}", this[..1].to_uppercase(), &this[1..]);
             return col
                 .child(
                     div()
@@ -903,20 +951,32 @@ impl MapScreen {
                         .flex_col()
                         .gap_2()
                         .child(div().flex().items_center().gap_2().child(tw::icon("smartphone", px(16.)).text_color(t::muted())).child(div().text_color(t::text_strong()).child("Shared from another of your devices")))
-                        .child(note("Your phone sends your location, and who sees it is chosen there. This Mac sends nothing and doesn't look up where it is."))
-                        .child(Button::new("map-source-here").small().primary().label("Share My Location from This Mac").on_click(cx.listener(|s, _, _, cx| s.set_source(true, cx))))
-                        .child(note("Your phone then stops, and this Mac carries on with the same friends.")),
+                        .child(note(format!("Your phone sends your location, and who sees it is chosen there. {this_cap} sends nothing and doesn't look up where it is.")))
+                        .when_some(gap.clone(), |d, gap| d.child(note(gap)))
+                        .when(gap.is_none(), |d| {
+                            let label = if cfg!(target_os = "macos") { "Share My Location from This Mac" } else { "Share My Location from This Computer" };
+                            d.child(Button::new("map-source-here").small().primary().label(label).on_click(cx.listener(|s, _, _, cx| s.set_source(true, cx))))
+                                .child(note(format!("Your phone then stops, and {this} carries on with the same friends.")))
+                        }),
                 )
                 .child(div().pt_4().child(Button::new("map-turn-off").ghost().small().label("Turn Off the Friend Map").on_click(cx.listener(|s, _, _, cx| s.enable(false, cx)))));
         }
-        if !DEMO.load(Ordering::SeqCst) {
+        // Why nothing's sent, if so: our phone has stopped, so it must be
+        // said. (The demo's location is made up; only its shot has one.)
+        let why = *WHY.lock().unwrap_or_else(|e| e.into_inner());
+        if !DEMO.load(Ordering::SeqCst) || why.is_some() {
+            let os = guild_core::desktop_os::DesktopOs::current();
+            let says = match why {
+                None => note(format!("Sent from {} (your phone doesn't send it).", os.this_one())),
+                Some(w) => note(w.words(os)).flex_1().min_w_0().text_color(t::text()).debug_selector(move || format!("map-no-location-{w:?}")),
+            };
             col = col.child(
                 div()
                     .pb_1()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(note("Sent from this Mac (your phone doesn't send it)."))
+                    .child(says)
                     .child(Button::new("map-source-off").small().ghost().label("Stop").on_click(cx.listener(|s, _, _, cx| s.set_source(false, cx)))),
             );
         }
@@ -965,18 +1025,29 @@ impl MapScreen {
     fn render_share_editor(&mut self, p: &Person, cx: &mut Context<Self>) -> Div {
         let share = self.share_of(&p.aci);
         let mode = share.mode;
-        let mut modes = div().flex().flex_wrap().gap_1();
         let me = self.view.me.as_ref().map(|m| (m.lat, m.lon));
-        for (i, (m, label)) in [(None, "Off"), (Some(ShareMode::Precise), "Precise"), (Some(ShareMode::Approximate), "Approximate"), (Some(ShareMode::Frozen), "Frozen"), (Some(ShareMode::Ghost), "Ghost")].into_iter().enumerate() {
+        // Core's editor: the modes, what each shows, how long, the extras
+        // each allows (the phone's too).
+        let now = crate::local_time::local(guild_core::ids::now_ms());
+        let probes = guild_core::when::midnight_probes(now).map(crate::local_time::local);
+        let e = guild_core::friend_map::share_editor::editor(mode.map_or("off", |m| m.as_str()), share.until, now, me.is_some(), &probes);
+        let mut modes = div().flex().flex_wrap().gap_1();
+        for (i, choice) in e.modes.iter().enumerate() {
             let (aci, base) = (p.aci.clone(), share.clone());
-            let chosen = mode == m;
+            let m = match choice.mode.as_str() {
+                "precise" => Some(ShareMode::Precise),
+                "approximate" => Some(ShareMode::Approximate),
+                "frozen" => Some(ShareMode::Frozen),
+                "ghost" => Some(ShareMode::Ghost),
+                _ => None,
+            };
             modes = modes.child(
                 Button::new(("map-mode", i))
                     .small()
-                    .label(label)
-                    .when(chosen, |b| b.primary())
-                    .when(!chosen, |b| b.outline())
-                    .disabled(m == Some(ShareMode::Frozen) && me.is_none())
+                    .label(SharedString::from(choice.label.clone()))
+                    .when(choice.chosen, |b| b.primary())
+                    .when(!choice.chosen, |b| b.outline())
+                    .disabled(!choice.enabled)
                     .on_click(cx.listener(move |s, _, _, cx| {
                         // Frozen: where we are now, until changed.
                         let next = Share { mode: m, frozen: if m == Some(ShareMode::Frozen) { me } else { None }, ..base.clone() };
@@ -984,37 +1055,31 @@ impl MapScreen {
                     })),
             );
         }
-        let explain = match mode {
-            None => "They see nothing.",
-            Some(ShareMode::Precise) => "Where you are, as exactly as your device knows.",
-            Some(ShareMode::Approximate) => "A spot on a grid about 3 km across: never closer, and never the moment you cross into a new square.",
-            Some(ShareMode::Frozen) => "Where you were when you chose this, until you change it.",
-            Some(ShareMode::Ghost) => "That you're on the map, but not where.",
-        };
-        let mut col = div().ml_8().mb_2().p_2().rounded(px(6.)).bg(t::sidebar()).flex().flex_col().gap_2().child(modes).child(note(explain));
-        if mode.is_some() {
+        let mut col = div().ml_8().mb_2().p_2().rounded(px(6.)).bg(t::sidebar()).flex().flex_col().gap_2().child(modes).child(note(e.explain.clone()));
+        if !e.how_long.is_empty() {
             let mut how_long = div().flex().gap_1();
-            for (i, (label, until)) in [("1 hour", Some(guild_core::ids::now_ms() + 3_600_000)), ("Until tomorrow", Some(tomorrow())), ("Always", None)].into_iter().enumerate() {
-                let (aci, base) = (p.aci.clone(), share.clone());
-                let chosen = match (share.until, until) {
-                    (None, None) => true,
-                    (Some(u), Some(_)) => (i == 0) == (u.saturating_sub(guild_core::ids::now_ms()) <= 3_600_000) && (i == 0 || u >= tomorrow() - 1000),
-                    _ => false,
-                };
-                how_long = how_long.child(Button::new(("map-until", i)).small().label(label).when(chosen, |b| b.primary()).when(!chosen, |b| b.ghost()).on_click(cx.listener(move |s, _, _, cx| {
-                    s.set_share(aci.clone(), Share { until, ..base.clone() }, cx);
-                })));
+            for (i, h) in e.how_long.iter().enumerate() {
+                let (aci, base, until) = (p.aci.clone(), share.clone(), h.until);
+                how_long = how_long.child(
+                    Button::new(("map-until", i))
+                        .small()
+                        .label(SharedString::from(h.label.clone()))
+                        .when(h.chosen, |b| b.primary())
+                        .when(!h.chosen, |b| b.ghost())
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.set_share(aci.clone(), Share { until, ..base.clone() }, cx);
+                        })),
+                );
             }
             col = col.child(how_long);
-            let precise_ish = matches!(mode, Some(ShareMode::Precise));
             let (a1, a2) = (p.aci.clone(), p.aci.clone());
             let (s1, s2) = (share.clone(), share.clone());
             col = col
                 .child(
                     gpui_kit::component::checkbox::Checkbox::new("map-place-names")
-                        .label("Show my place names (Home, Work…)")
+                        .label(SharedString::from(e.place_names.label.clone()))
                         .checked(share.place_names)
-                        .disabled(!precise_ish)
+                        .disabled(!e.place_names.enabled)
                         .on_click(cx.listener(move |s, v: &bool, _, cx| {
                             let mut n = s1.clone();
                             n.place_names = *v;
@@ -1023,9 +1088,9 @@ impl MapScreen {
                 )
                 .child(
                     gpui_kit::component::checkbox::Checkbox::new("map-weather")
-                        .label("Include my weather (from Open-Meteo)")
+                        .label(SharedString::from(e.weather.label.clone()))
                         .checked(share.weather)
-                        .disabled(matches!(mode, Some(ShareMode::Frozen) | Some(ShareMode::Ghost)))
+                        .disabled(!e.weather.enabled)
                         .on_click(cx.listener(move |s, v: &bool, _, cx| {
                             let mut n = s2.clone();
                             n.weather = *v;
@@ -1206,34 +1271,41 @@ impl MapScreen {
         // Labels, laid out over the paths, the more important first.
         let mut labels: Vec<AnyElement> = vec![];
         let mut taken: Vec<(f64, f64, f64, f64)> = vec![];
-        for (p, list, part) in &tiles {
-            if part.is_some() || p.z + 1 < cam.zoom.round() as u8 {
+        let mut wanted: Vec<_> = tiles
+            .iter()
+            .filter(|(p, _, part)| part.is_none() && p.z + 1 >= cam.zoom.round() as u8)
+            .flat_map(|(p, list, _)| list.labels.iter().map(move |l| (p, l)))
+            .collect();
+        wanted.sort_by_key(|(_, l)| l.rank);
+        let font = Font { weight: FontWeight::MEDIUM, ..window.text_style().font() };
+        for (p, l) in wanted {
+            let x = p.left + l.x as f64 / guild_map::draw::EXTENT as f64 * p.size;
+            let y = p.top + l.y as f64 / guild_map::draw::EXTENT as f64 * p.size;
+            if x < 0.0 || y < 0.0 || x > w || y > h {
                 continue;
             }
-            for l in &list.labels {
-                let x = p.left + l.x as f64 / guild_map::draw::EXTENT as f64 * p.size;
-                let y = p.top + l.y as f64 / guild_map::draw::EXTENT as f64 * p.size;
-                let tw = l.text.chars().count() as f64 * l.size as f64 * 0.55;
-                let r = (x - tw / 2.0, y - l.size as f64 / 2.0, x + tw / 2.0, y + l.size as f64 / 2.0);
-                if r.0 < 0.0 || r.1 < 0.0 || r.2 > w || r.3 > h || taken.iter().any(|q| r.0 < q.2 + 8.0 && q.0 < r.2 + 8.0 && r.1 < q.3 + 4.0 && q.1 < r.3 + 4.0) || labels.len() >= 50 {
-                    continue;
-                }
-                taken.push(r);
-                labels.push(
-                    div()
-                        .absolute()
-                        .left(px(r.0 as f32))
-                        .top(px(r.1 as f32))
-                        .w(px(tw as f32))
-                        .text_center()
-                        .text_size(px(l.size as f32))
-                        .line_height(px(l.size as f32))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(paint::map_color(l.color, night))
-                        .child(SharedString::from(l.text.clone()))
-                        .into_any_element(),
-                );
+            let text = SharedString::from(l.text.clone());
+            let run = TextRun { len: text.len(), font: font.clone(), color: t::text().into(), background_color: None, underline: None, strikethrough: None };
+            let tw = f64::from(window.text_system().shape_line(text.clone(), px(l.size as f32), &[run], None).width).ceil();
+            let r = (x - tw / 2.0, y - l.size as f64 / 2.0, x + tw / 2.0, y + l.size as f64 / 2.0);
+            if r.0 < 0.0 || r.1 < 0.0 || r.2 > w || r.3 > h || taken.iter().any(|q| r.0 < q.2 + 8.0 && q.0 < r.2 + 8.0 && r.1 < q.3 + 4.0 && q.1 < r.3 + 4.0) || labels.len() >= 50 {
+                continue;
             }
+            taken.push(r);
+            labels.push(
+                div()
+                    .absolute()
+                    .left(px(r.0 as f32))
+                    .top(px(r.1 as f32))
+                    .w(px(tw as f32))
+                    .whitespace_nowrap()
+                    .text_size(px(l.size as f32))
+                    .line_height(px(l.size as f32))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(paint::map_color(l.color, night))
+                    .child(text)
+                    .into_any_element(),
+            );
         }
         let scene = paint::Scene { camera: cam, tiles, fog, circles, route, night, fog_color: alpha(t::rail(), 0.7), route_color: t::accent() };
         let bounds = self.bounds.clone();
@@ -1273,7 +1345,24 @@ impl MapScreen {
                 s.fog = !s.fog;
                 cx.notify();
             })));
-        let attribution = div().absolute().bottom_0().right_0().px_1p5().py_0p5().rounded_tl(px(4.)).bg(alpha(t::chat(), 0.8)).text_size(px(10.)).text_color(t::muted()).child(guild_map::ATTRIBUTION);
+        let attribution = div()
+            .absolute()
+            .bottom_0()
+            .right_0()
+            .px_1p5()
+            .py_0p5()
+            .rounded_tl(px(4.))
+            .bg(alpha(t::chat(), 0.8))
+            .text_size(px(10.))
+            .flex()
+            .gap_1p5()
+            .occlude()
+            .children(guild_map::CREDITS.map(|(text, url)| credit(text, url)));
+        let trouble = tiles_trouble().map(|t| {
+            div().absolute().bottom_6().left_0().right_0().flex().justify_center().child(
+                div().max_w(px(420.)).mx_3().px_3().py_1p5().rounded(px(8.)).bg(alpha(t::menu(), 0.95)).text_xs().text_center().text_color(t::text()).child(t.words()),
+            )
+        });
         let capture_note = match self.view.capture {
             guild_core::friend_map::Capture::Live => Some("Live: sharing every few seconds"),
             _ => None,
@@ -1300,6 +1389,7 @@ impl MapScreen {
             .children(pins)
             .children(banner)
             .child(controls)
+            .children(trouble)
             .children(card)
             .children(picked)
             .children(capture_note)
@@ -1371,10 +1461,12 @@ impl MapScreen {
         let f = self.view.friends.iter().find(|f| f.aci == who)?.clone();
         let face = self.face(&f.aci, &f.name, 40.0, cx);
         // Core's lines for the card; the icons are ours.
-        let facts: Vec<(&'static str, String)> = f.facts.iter().map(|x| (fact_icon(x.icon), x.text.clone())).collect();
         let mut list = div().flex().flex_col().gap_1();
-        for (icon, text) in facts {
-            list = list.child(div().flex().items_center().gap_2().child(tw::icon(icon, px(14.)).text_color(t::muted())).child(div().text_sm().child(SharedString::from(text))));
+        for x in &f.facts {
+            list = list.child(div().flex().items_center().gap_2().child(tw::icon(fact_icon(x.icon), px(14.)).text_color(t::muted())).child(div().text_sm().child(SharedString::from(x.text.clone()))));
+            if let Some((text, url)) = x.credit {
+                list = list.child(credit(text, url).pl(px(22.)).text_xs());
+            }
         }
         let common = self.render_in_common(&f.aci, cx);
         let (a1, a2, name) = (f.aci.clone(), f.aci.clone(), f.name.clone());
@@ -1486,13 +1578,11 @@ impl MapScreen {
 
 #[cfg(test)]
 mod tests {
-    use super::{fact_icon, tomorrow};
+    use super::fact_icon;
     use core::prelude::v1::test;
 
     #[test]
     fn words() {
-        let now = guild_core::ids::now_ms();
-        assert!(tomorrow() > now && tomorrow() - now <= 86_400_000 + 3_600_000);
         // Every line core gives a card has an icon here.
         for icon in ["place", "approximate", "frozen", "ghost", "distance", "updated", "charging", "battery", "speed", "weather", "trip", "together"] {
             assert_ne!(fact_icon(icon), "info", "{icon}");

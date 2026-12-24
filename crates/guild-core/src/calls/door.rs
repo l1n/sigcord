@@ -8,6 +8,7 @@
 use serde_json::{json, Value};
 
 use super::call_log::CallLog;
+use super::screen::Names;
 use super::session::{people_of, Around, CallInput, GroupCallState};
 use super::{CallEvent, CallPerson, CallPhase, GroupCallPhase, RingUpdate};
 use crate::ids::{Aci, GroupId};
@@ -57,6 +58,7 @@ pub fn event_of_json(v: &Value, me: &Aci) -> Option<CallEvent> {
             let phase = match s("phase") {
                 "connecting" => GroupCallPhase::Connecting,
                 "joining" => GroupCallPhase::Joining,
+                "waiting" => GroupCallPhase::Waiting,
                 "joined" => GroupCallPhase::Joined,
                 "reconnecting" => GroupCallPhase::Reconnecting,
                 "left" => GroupCallPhase::Left,
@@ -86,6 +88,7 @@ pub fn event_of_json(v: &Value, me: &Aci) -> Option<CallEvent> {
         "raised_hands" => CallEvent::RaisedHands { group: group_of(v)?, hands: acis(&v["hands"]) },
         // `by` may be missing while the asker isn't known yet.
         "muted_by" => CallEvent::MutedBy { group: group_of(v)?, by: Aci(s("by").into()) },
+        "join_requests" => CallEvent::JoinRequests { group: group_of(v)?, who: acis(&v["who"]) },
         "speaking" => CallEvent::Speaking { group: group_of(v)?, who: acis(&v["who"]) },
         "group_ring" => {
             let update = match s("update") {
@@ -110,12 +113,13 @@ pub fn view_json(s: &GroupCallState, now: u64) -> Value {
     let phase = s.live.as_ref().map(|l| match &l.phase {
         GroupCallPhase::Connecting => "connecting",
         GroupCallPhase::Joining => "joining",
+        GroupCallPhase::Waiting => "waiting",
         GroupCallPhase::Joined => "joined",
         GroupCallPhase::Reconnecting => "reconnecting",
         GroupCallPhase::Left => "left",
         GroupCallPhase::Ended(_) => "ended",
     });
-    json!({
+    let mut v = json!({
         "group": s.live.as_ref().map(|l| l.group),
         "phase": phase.unwrap_or(""),
         "listener": s.listener(),
@@ -147,9 +151,18 @@ pub fn view_json(s: &GroupCallState, now: u64) -> Value {
         "ended": s.direct.ended.as_ref().map(|e| json!({"peer": e.peer, "phase": e.phase, "reason": e.reason, "incoming": e.incoming, "answered": e.answered, "bad": e.bad})),
         "card": s.card(),
         "notice": s.notice(),
+        "ring_notice": s.ring_notice(),
         "busy": s.busy(),
         "tick": s.wants_tick(),
-    })
+    });
+    // Only on a call link: ours, and one whose admin has yet to let us in.
+    if let Some(asking) = &s.requests {
+        v["requests"] = json!(asking);
+    }
+    if let Some(l) = s.live.as_ref().filter(|l| l.phase == GroupCallPhase::Waiting) {
+        v["status"] = json!(super::screen::group_status(&l.phase));
+    }
+    v
 }
 
 /// `{state, me, input | event, around, now}` → `{state, actions, view}`.
@@ -176,6 +189,22 @@ pub fn step_json(req: &Value) -> Result<Value, String> {
         vec![]
     };
     Ok(json!({"state": state, "actions": actions, "view": view_json(&state, now)}))
+}
+
+/// `{state, names?, speaker?, now}` → the call screen over the lock screen
+/// ([`GroupCallState::call_screen`]), or null. `names`: `{people: {aci:
+/// name}, places: {group: {place, server?}}}`, as the app knows them.
+pub fn screen_json(req: &Value) -> Result<Value, String> {
+    let state: GroupCallState = match &req["state"] {
+        Value::Null => return Ok(Value::Null),
+        v => serde_json::from_value(v.clone()).map_err(|e| format!("call_screen: state: {e}"))?,
+    };
+    let names: Names = match &req["names"] {
+        Value::Null => Names::default(),
+        v => serde_json::from_value(v.clone()).map_err(|e| format!("call_screen: names: {e}"))?,
+    };
+    let now = req["now"].as_u64().ok_or("call_screen: now")?;
+    Ok(json!(state.call_screen(&names, req["speaker"].as_bool().unwrap_or(false), now)))
 }
 
 /// `{log, event, now}` → `{log, line}`: a 1:1 call's phase (as the bridge
@@ -224,6 +253,36 @@ mod tests {
         let e = event_of_json(&json!({"event": "group_people", "group": g, "people": [{"aci": "me", "demux": 1}, {"aci": "ada", "muted": true, "demux": 2}, {"aci": "ada", "muted": true, "demux": 3, "video": true}]}), &Aci("me".into()));
         let Some(CallEvent::GroupPeople { people, .. }) = e else { panic!("{e:?}") };
         assert_eq!(people, vec![CallPerson { who: Aci("ada".into()), muted: true, demux: 3, video: true, presenting: false }]);
+    }
+
+    /// JSON as Dart's `jsonDecode` reads it: a whole number past i64's
+    /// range comes back a double (and `jsonEncode` then writes it as one).
+    fn as_dart(v: Value) -> Value {
+        match v {
+            Value::Number(n) if n.as_u64().is_some_and(|u| u > i64::MAX as u64) => json!(n.as_f64().unwrap()),
+            Value::Array(a) => Value::Array(a.into_iter().map(as_dart).collect()),
+            Value::Object(o) => Value::Object(o.into_iter().map(|(k, v)| (k, as_dart(v))).collect()),
+            v => v,
+        }
+    }
+
+    /// Half of Signal's call ids are past 2^63. The phone keeps the log and
+    /// the state as JSON in Dart between steps: once a log with such an id
+    /// came back a double, the next step failed, the call's end never
+    /// reached the call state, and the call rang on for hours.
+    #[test]
+    fn big_call_ids_survive_the_phones_json() {
+        let id = "17008902187523795001";
+        let r = log_json(&json!({"event": {"event": "phase", "peer": "ada", "call": id, "phase": "incoming"}, "now": 10})).unwrap();
+        assert_eq!(r["log"]["calls"][0]["call"], json!(id), "as text");
+        let r = log_json(&json!({"log": as_dart(r["log"].clone()), "event": {"event": "phase", "peer": "ada", "call": id, "phase": "ended", "reason": "RemoteHangup"}, "now": 20})).unwrap();
+        assert_eq!(r["line"]["call"], json!(id));
+        // The call state's too, ringing and then over.
+        let ev = |phase: &str| json!({"event": "phase", "peer": "ada", "call": id, "phase": phase, "reason": "RemoteHangup"});
+        let r = step_json(&json!({"me": "me", "event": ev("incoming"), "now": 10})).unwrap();
+        assert_eq!(r["view"]["ring_notice"]["key"], json!(format!("call-{id}")));
+        let r = step_json(&json!({"state": as_dart(r["state"].clone()), "event": ev("ended"), "now": 20})).unwrap();
+        assert_eq!((&r["view"]["card"], &r["view"]["ring_notice"]), (&Value::Null, &Value::Null));
     }
 
     #[test]

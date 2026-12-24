@@ -1,7 +1,8 @@
-//! A category's right-click menu (people with manage_channels): Edit
-//! Category (its name), Create Channel in it, Delete Category. As in
-//! Discord, deleting a category keeps its channels; they join the
-//! uncategorised ones at the top.
+//! A category's right-click menu: core's mute and notification rows for
+//! everyone (Mute Category, Notification Settings: notify_menu.rs), then,
+//! for people with manage_channels, Edit Category (its name), Create
+//! Channel in it, Delete Category. As in Discord, deleting a category
+//! keeps its channels; they join the uncategorised ones at the top.
 
 use super::*;
 use crate::forms;
@@ -15,13 +16,15 @@ pub(super) struct CatMenu {
     pub name: String,
     pub channels: usize,
     pub at: Point<Pixels>,
+    /// A mute or notification row's page, shown instead.
+    pub page: Option<guild_core::notify_menu::EntryKind>,
 }
 
 impl GuildApp {
     pub(super) fn open_cat_menu(&mut self, cat: &CategoryView, at: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(id) = cat.id.clone() else { return };
         self.chan_menu = None;
-        self.cat_menu = Some(CatMenu { id, name: cat.name.clone(), channels: cat.channels.len(), at });
+        self.cat_menu = Some(CatMenu { id, name: cat.name.clone(), channels: cat.channels.len(), at, page: None });
         cx.notify();
     }
 
@@ -37,6 +40,7 @@ impl GuildApp {
         let item = |id: &'static str, text: &'static str, danger: bool| {
             div()
                 .id(id)
+                .debug_selector(move || format!("menu-item-{text}"))
                 .h(px(32.))
                 .px_2()
                 .flex()
@@ -48,6 +52,24 @@ impl GuildApp {
                 .child(text)
         };
         let (m1, m2, m3) = (menu.clone(), menu.clone(), menu.clone());
+        let server = self.selected_server.clone();
+        // Core's rows, or the page one opened (notify_menu.rs).
+        let target = guild_core::notify_menu::category_target(&server, &menu.id);
+        let place = notify_menu::category_place();
+        let notify = match menu.page {
+            Some(page) => self.notify_page("cat-menu", &target, &place, page, |this| {
+                if let Some(m) = this.cat_menu.as_mut() {
+                    m.page = None;
+                }
+            }, cx),
+            None => self.notify_rows("cat-menu", &target, &place, |this, page| {
+                if let Some(m) = this.cat_menu.as_mut() {
+                    m.page = Some(page);
+                }
+            }, cx),
+        };
+        let manage = self.tree.can.manage_channels && menu.page.is_none();
+        let copy_ids = if menu.page.is_some() { vec![] } else { self.copy_rows("cat-menu-copy", &guild_core::engine::copy_ids::CopyTarget::Category { server, category: menu.id.clone() }, cx) };
         let panel = div()
             .id("cat-menu")
             .occlude()
@@ -67,23 +89,28 @@ impl GuildApp {
                 this.cat_menu = None;
                 cx.notify();
             }))
-            .child(div().px_2().pt_1().pb_1().text_xs().text_color(t::faint()).child(tw::line(&menu.name.to_uppercase(), px(14.))))
-            .child(item("cat-menu-edit", "Edit Category", false).on_click(cx.listener(move |this, _, w, cx| {
-                this.cat_menu = None;
-                this.open_rename_category(&m1, w, cx);
-            })))
-            .child(item("cat-menu-channel", "Create Channel", false).on_click(cx.listener(move |this, _, w, cx| {
-                this.cat_menu = None;
-                if let Some(f) = forms::open_create_channel(cx.entity(), this, w, cx) {
-                    let id = m2.id.clone();
-                    f.update(cx, |f, _| f.category = Some(id));
-                }
-            })))
-            .child(div().h(px(1.)).mx_1().my_0p5().bg(t::hover_strong()))
-            .child(item("cat-menu-delete", "Delete Category", true).on_click(cx.listener(move |this, _, w, cx| {
-                this.cat_menu = None;
-                this.confirm_delete_category(&m3, w, cx);
-            })));
+            .when(menu.page.is_none(), |d| d.child(div().px_2().pt_1().pb_1().text_xs().text_color(t::faint()).child(tw::line(&menu.name.to_uppercase(), px(14.)))))
+            .children(notify)
+            .when(manage, |d| {
+                d.child(div().h(px(1.)).mx_1().my_0p5().bg(t::hover_strong()))
+                    .child(item("cat-menu-edit", guild_core::menu_words::EDIT_CATEGORY, false).on_click(cx.listener(move |this, _, w, cx| {
+                        this.cat_menu = None;
+                        this.open_rename_category(&m1, w, cx);
+                    })))
+                    .child(item("cat-menu-channel", guild_core::menu_words::CREATE_CHANNEL, false).on_click(cx.listener(move |this, _, w, cx| {
+                        this.cat_menu = None;
+                        if let Some(f) = forms::open_create_channel(cx.entity(), this, w, cx) {
+                            let id = m2.id.clone();
+                            f.update(cx, |f, _| f.category = Some(id));
+                        }
+                    })))
+                    .child(div().h(px(1.)).mx_1().my_0p5().bg(t::hover_strong()))
+                    .child(item("cat-menu-delete", guild_core::menu_words::DELETE_CATEGORY, true).on_click(cx.listener(move |this, _, w, cx| {
+                        this.cat_menu = None;
+                        this.confirm_delete_category(&m3, w, cx);
+                    })))
+            })
+            .children(copy_ids);
         Some(deferred(anchored().position(menu.at).snap_to_window_with_margin(px(8.)).child(panel)).with_priority(2).into_any_element())
     }
 
@@ -93,7 +120,7 @@ impl GuildApp {
         let (app, id) = (cx.entity(), CategoryId(menu.id.clone()));
         window.open_dialog(cx, move |d, _, _| {
             let (name2, app2, sid2, id2) = (name.clone(), app.clone(), sid.clone(), id.clone());
-            d.title("Edit Category").w(px(400.)).child(forms::label("CATEGORY NAME")).child(Input::new(&name)).footer(forms::footer("Save", move |_, cx| {
+            d.title(guild_core::menu_words::EDIT_CATEGORY).w(px(400.)).child(forms::label(guild_core::menu_words::CATEGORY_NAME.to_uppercase())).child(Input::new(&name)).footer(forms::footer("Save", move |_, cx| {
                 let n = forms::value(&name2, cx);
                 let (sid, id) = (sid2.clone(), id2.clone());
                 app2.update(cx, |a, cx| a.run(cx, move |c| async move { c.rename_category(&sid, &id, &n).await }));

@@ -99,6 +99,8 @@ fn kind(e: &BackendError) -> &'static str {
         BackendError::Unsupported(_) => "not supported",
         BackendError::Cancelled => "cancelled",
         BackendError::Challenge(_) => "spam check",
+        BackendError::RateLimited { .. } => "rate limited",
+        BackendError::Conflict => "conflict",
     }
 }
 

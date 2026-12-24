@@ -11,6 +11,12 @@
   commits them in one transaction (one fsync) per save tick
   (`save_interval`, 1.5 s). Changes are coalesced: 100k reactions to one
   message are 67 row writes. Background apps can raise the interval.
+  The write happens outside the engine's lock, so until it lands the
+  engine keeps what it carries for closed channels, and erasures, where
+  loading a channel looks (`Engine::outbox`, then `written`). Dropped at
+  the start of the write, a channel opened meanwhile came up without them
+  and stayed so: a bot answered history requests without the messages it
+  had just stored.
 * **Events are batched.** The client handles every event that's already
   waiting (up to 1024) under one lock and notifies the UI once, so a
   burst is one redraw.
@@ -133,7 +139,9 @@
   our own code (`notify/mac.rs`, presage build) under our own categories,
   with a text-input Reply and the sender's picture attached, and a thin
   delegate of ours goes in front of GPUI's right after GPUI sets it. Ours
-  keeps the typed text and passes every call on to GPUI's unchanged, so
+  keeps the typed text and passes every call on to GPUI's unchanged (all
+  but showing one of ours that says less than before, which GPUI would put
+  up as a banner again: notifications.md, Read somewhere else), so
   GPUI still delivers each response and the app picks the text up from
   there: one delegate on the center, adding to GPUI's rather than fighting
   it. If ours ever stopped being the center's delegate, posts fall back to
@@ -154,6 +162,15 @@
   in a control group without its manifest asked once, when they joined. If
   nobody answered (or the answer didn't hold up), the save loop asks again:
   at once after a start, then 1, 2, 4… minutes apart, at most hourly.
+* **Saying hello we never said** (`Engine::greet_servers`). A server that
+  names us, whose control group Signal lists us in, but that never had our
+  Hello (noted in `ServerState::clients`, which is saved) gets it once,
+  with a sync request and a history ask, at start or on the save loop.
+  Joining does this as it happens, but a saved state can have missed it:
+  the bridge ran for a while taking its PNI for its ACI, so it never saw
+  itself join, and once it knew itself the groups it had kept were no news.
+  A start's read of groups that fails is logged and tried again every 30 s,
+  as nothing else would bring a group we were added to while away.
 * **Installed sticker packs** (`Backend::installed_sticker_packs`). presage
   keeps the packs the phone syncs (StickerPackOperation); a device linked
   earlier has none, so it sends a configuration request, which makes the
@@ -196,20 +213,22 @@
   varint-delimited frames. We read only the fields we use from Signal's
   backup.proto. Messages reach core in batches of 500 as
   `BackendEvent::History`. `Engine::transferred` adds them as Signal's own
-  history (not "imported"), already read. A 1:1 we wrote in, or whose
+  history (not "imported"), read as far as the phone had read them. A 1:1 we wrote in, or whose
   contact we'd shared our profile with (and not blocked), counts as
   accepted. We keep every message the phone shows that we can show the
   way the live path does: text, quotes, stickers, polls with their votes,
-  call lines, and view-once and deleted-for-everyone messages as their
-  placeholders. An edited message keeps its first version's time, which
+  call lines, contact cards, payments (with the amount, which a live
+  message doesn't tell us), gift badges, story replies and reactions
+  (without which story it was: the archive doesn't say), a newer Signal's
+  placeholder, and view-once and deleted-for-everyone messages as theirs.
+  A pinned message is pinned here, in the order the phone pinned them, and
+  our voice messages keep who played them (`engine/from_phone.rs`). An edited message keeps its first version's time, which
   live edits, quotes and reactions name. Disappearing messages keep their
   timers (`HistoryItem::expires_in`/`expire_start`, from the frame's
   `expiresInMs`/`expireStartDate`), so they go when they would have on
   the phone. One already gone is left out, both in the importer and in
   `add_old`. One unread on the phone starts when first seen here, and
-  ours started when sent, Signal's rules. What we can't show (contact
-  cards, payments, gift badges) becomes a short italic line saying what
-  it was, rather than nothing. Attachments: on the transit tier with the
+  ours started when sent, Signal's rules. Attachments: on the transit tier with the
   sender's digest, a pointer presage fetches; on the transit tier with
   the plaintext hash instead (the phone had downloaded it, the usual
   case), a `transfer-file:` id that `transfer::attachment_file` fetches,
@@ -219,20 +238,58 @@
   phone knows only by number are left out: our 1:1 chats are keyed by the
   peer's ACI, and such a chat is SMS or messages to someone who never
   answered, which can't be carried on in Signal anyway. Chat updates
-  other than calls are left out, as live. So is what the live path acts
+  other than calls and payment requests are left out, as live. So is what the live path acts
   on and never keeps: server control messages, invite-code claims, and
   an app's answers for you alone. Live messages keep coming while the
-  phone packs its archive, so a live delete or edit can come before the
-  phone's copy of its message: the engine keeps it (in memory,
-  `early_patches`) and applies it when the copy lands. What was left
+  phone packs its archive, so a live delete, edit, unpin or viewed receipt
+  can come before the phone's copy of its message: the engine keeps it
+  (`early_patches` and the like, saved while a transfer is under way) and
+  applies it when the copy lands. A transfer may also land long after it
+  was packed (resumed, or by linking again over what's here), so
+  `engine/late_history.rs` has one rule for any source of these frames: it
+  adds what's missing and undoes nothing done since. A block, a deleted
+  chat, an unread mark, a message we hold (even one whose file is missing)
+  all stay. What was left
   out, and why, is logged as counts (`transfer::Skipped`). The
   transfer-only fields of `HistoryItem` are refused in someone's shared
   history (`Engine::history_arrived`), as we never share those; all but
   a timer, which only hides more.
-  `CONTINUE_WITHOUT_UPLOAD` means the phone chose not to send it. For `RELINK_REQUESTED` we tell you how to link again, rather than
-  unlinking ourselves. A marker file with the link time lets a restart
-  carry on. The archive and the marker are deleted when it's over, one way
-  or another. Progress shows as notices (`TransferStatus`). Tests:
+  `CONTINUE_WITHOUT_UPLOAD` means the phone chose not to send it. For `RELINK_REQUESTED` we offer Link Again, rather than
+  unlinking unasked.
+  **Carrying on** (`transfer/run.rs`): the key exists only in the
+  provisioning message, so what the transfer needs (the key, when we
+  linked, whose account and which device, where the archive is) is written
+  to `history-transfer` beside `store.db` the moment Signal registers us,
+  before anything slow. Leaving the link screen, a restart, a kill and a
+  cut-off download (HTTP ranges) all carry on from it, within the hour.
+  The key opens the whole history, so the file goes through the `Vault`,
+  only this account can read it, and it's never logged. A failure deletes
+  the key and archive at once and leaves only how it ended; success
+  deletes all of it once core has flushed (`Backend::history_settled`),
+  since events queued to a client that dies are lost. A new link deletes
+  an old one's; one for another account or device is dropped.
+  **Leaving the link screen** (`guild_core::linking`): going back stops a
+  code, but once Signal has registered this device it's on the phone's
+  list, so the link is kept and used at the next start.
+  **What you see** (`guild_core::history_progress`): a card over the chat
+  from linking until it's over: setting up, waiting for the phone (how
+  long so far; the phone gives no amount), downloading (a bar, if the
+  server says the size), adding, then how it ended. A notice would be gone
+  before anyone looked, or sent before a window was there, so the card is
+  state in the engine: an app asks for it on opening and again on
+  `Change::HistoryCard`, a few times a second at most. An ending is saved
+  until dismissed. Its stages say nothing about a phone except in the
+  words a source gives, so another importer can use it.
+  **Link Again** (its button after a failure, or when Signal has unlinked
+  us): `Client::link_again` unlinks, then leaves a `link-again` marker, which
+  makes the next start show a code. Dying between the two leaves an
+  unlinked account, which gets this same card. Contents and
+  settings stay, and the old messages come in among what's here. Linking
+  another account instead moves the last one's files to
+  `other-account-<time>`: mixed together they'd be a leak, and deleting
+  them can't be undone. Only for a backend that links by a code
+  (`Backend::may_change_account`): a bot's folder stays its own when `me`
+  goes from its PNI to its ACI. Tests:
   libsignal's own encrypted test backup decrypts to its four frames.
   `tests/res/transfer-frames.txtpb`, encoded by protoc against
   backup.proto, covers every kind of message, what's kept and what's
@@ -241,7 +298,24 @@
   (`Member::follows`, which each member edits for themselves) in the
   channel's Signal group; managers already in it stay to run it. Following
   never grants access: you must still be able to see the channel. This is
-  what lets a 100k-channel server work: nobody is in every group.
+  what lets a 100k-channel server work: nobody is in every group. So
+  Follow is offered where we can see the channel and don't follow it yet
+  (`Manifest::can_follow`, which both apps read as
+  `ChannelView::can_follow`), not by whether it's role-gated: the
+  computer hid it on every role-gated channel, those whose role we have
+  too, and the phone's channel sheet offered it to a channel manager who
+  lists one without its role, which core then refused.
+* **Disappearing messages stay gone** (`engine/erased.rs`). Signal names a
+  message by its author and timestamp, and a copy can come again: Retry
+  sends under the same timestamp so whoever got it drops the copy, Signal
+  delivers again what it wasn't told we got, and a changed app could put
+  one in shared history. We dropped a copy only by matching a message we
+  still had, so one that had disappeared came back, notified again and
+  not counting down. Now erasing one keeps its key (the store's `erased`
+  table, which backups carry; with no store, the state file), and a copy
+  is refused live, in shared history and in the phone's transfer. Keys
+  are kept for good.
 * `tests/store_props.rs` runs random histories through a 3-message window
   and checks the result matches an engine that keeps everything in
-  memory, across flushes, evictions, scrollback and restarts.
+  memory, across flushes, evictions, scrollback and restarts, and with
+  saves still on their way while it goes on.

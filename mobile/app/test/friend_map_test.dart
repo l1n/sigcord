@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:signal_guilds/friend_map.dart';
 import 'package:signal_guilds/map_draw.dart';
@@ -65,6 +66,7 @@ class FakeSource implements MapSource {
   FakeSource(this.view, {this.people = const []});
   Map<String, dynamic> view;
   List<Map<String, dynamic>> people;
+  String? trouble;
   final calls = <(String, Map<String, dynamic>)>[];
   final controller = StreamController<Map<String, dynamic>>.broadcast();
 
@@ -73,7 +75,9 @@ class FakeSource implements MapSource {
     calls.add((method, params));
     switch (method) {
       case 'map_view':
-        return {'view': view, 'people': people, 'attribution': '© OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors'};
+        return {'view': view, 'people': people, 'credits': [
+            ['© OpenStreetMap contributors', 'https://www.openstreetmap.org/copyright']
+          ], 'trouble': trouble};
       case 'map_enable':
         view = {...view, 'enabled': params['on']};
         return null;
@@ -142,7 +146,11 @@ Map<String, dynamic> enabledView() => {
             {'icon': 'updated', 'text': 'Updated just now'},
             {'icon': 'battery', 'text': '81%'},
             {'icon': 'speed', 'text': '4 km/h'},
-            {'icon': 'weather', 'text': '13°C, cloudy'},
+            {
+              'icon': 'weather',
+              'text': '13°C, cloudy',
+              'credit': ['Weather data by Open-Meteo.com', 'https://open-meteo.com/']
+            },
             {'icon': 'together', 'text': 'With you now · together once'},
           ],
         }
@@ -225,7 +233,25 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: FriendMapScreen(source: src)));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.textContaining('OpenStreetMap'), findsOneWidget);
+    // Whose map it is, each a link; and why it isn't loading, if so.
+    final opened = <Object?>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('signal_guilds/files'), (c) async {
+      opened.add(c.arguments);
+      return true;
+    });
+    await tester.tap(find.text('© OpenStreetMap contributors'));
+    expect(opened, [
+      {'url': 'https://www.openstreetmap.org/copyright'}
+    ]);
+    expect(find.textContaining('the map service'), findsNothing);
+    src.trouble = 'Can’t reach the map service.';
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(find.text('Can’t reach the map service.'), findsOneWidget);
+    src.trouble = null;
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(find.text('Can’t reach the map service.'), findsNothing);
     expect(find.text('81%'), findsOneWidget);
     expect(src.calls.any((c) => c.$1 == 'map_view'), isTrue);
     // The pin: tap it, and Ada goes live while we look.
@@ -233,6 +259,7 @@ void main() {
     await tester.pump();
     expect(src.calls.any((c) => c.$1 == 'map_watch' && c.$2['aci'] == 'ada' && c.$2['on'] == true), isTrue);
     expect(find.text('13°C, cloudy'), findsOneWidget);
+    expect(find.text('Weather data by Open-Meteo.com'), findsOneWidget);
     expect(find.text('With you now · together once'), findsOneWidget);
     await tester.tap(find.text('Buzz'));
     await tester.pump();
@@ -244,6 +271,34 @@ void main() {
     expect(find.text("You're with Ada · 2 times now"), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     expect(src.calls.any((c) => c.$1 == 'map_watch' && c.$2['on'] == false), isTrue, reason: 'stops watching on leaving');
+    await tester.pump(const Duration(seconds: 7));
+  });
+
+  testWidgets('the share editor draws core’s modes, how long and extras', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2200);
+    tester.view.devicePixelRatio = 2.5;
+    addTearDown(tester.view.reset);
+    final src = FakeSource({...enabledView(), 'source': true}, people: [
+      {'aci': 'ada', 'name': 'Ada'}
+    ]);
+    await tester.pumpWidget(MaterialApp(home: FriendMapScreen(source: src)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.text('Sharing'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: find.byType(BottomSheet), matching: find.text('Ada')));
+    await tester.pumpAndSettle();
+    // Ada's share: precise, always, place names on.
+    final e = Pure.mapShareEditor('precise', null, located: false);
+    for (final m in (e['modes'] as List).cast<Map>()) {
+      final chip = tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, m['label'] as String));
+      expect(chip.selected, m['chosen'], reason: '$m');
+    }
+    expect(find.text(e['explain'] as String), findsOneWidget);
+    expect(tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Always')).selected, isTrue);
+    expect(find.text((e['place_names'] as Map)['label'] as String), findsOneWidget);
+    expect(find.text((e['weather'] as Map)['label'] as String), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 7));
   });
 

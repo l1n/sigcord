@@ -109,6 +109,17 @@ pub fn header(name: &str) -> String {
     format!("🪝 {name}")
 }
 
+/// Where a webhook's or a bridged author's post came from, for their
+/// card: whose app hosts the webhook, or what it was bridged from and by
+/// whose account (`host` is the message's author, `bridged_from` its
+/// view's). Both apps built it from the message's fields.
+pub fn origin_line(host: &str, bridged_from: Option<&str>) -> String {
+    match bridged_from {
+        Some(from) => format!("From {from}, bridged by {host}'s account."),
+        None => format!("Posted through a webhook that {host}'s app hosts."),
+    }
+}
+
 /// Constant-time comparison of two hex digests.
 pub fn same_digest(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
@@ -117,6 +128,12 @@ pub fn same_digest(a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn where_a_post_came_from() {
+        assert_eq!(origin_line("Ada", None), "Posted through a webhook that Ada's app hosts.");
+        assert_eq!(origin_line("Ada", Some("Discord")), "From Discord, bridged by Ada's account.");
+    }
 
     #[test]
     fn discord_payloads() {

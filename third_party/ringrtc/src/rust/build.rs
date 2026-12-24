@@ -77,7 +77,9 @@ fn main() {
         println!("cargo:rustc-link-search=native={}", webrtc_dir);
         println!("cargo:rustc-link-lib=webrtc");
 
-        if cfg!(target_os = "macos") {
+        // sigcord: the target's libraries, not the host's: our Windows build is
+        // cross-compiled on Linux (SIGCORD-PATCH.md).
+        if target_os == "macos" {
             println!("cargo:rustc-link-lib=dylib=c++");
             println!("cargo:rustc-link-lib=framework=Foundation");
             println!("cargo:rustc-link-lib=framework=CoreAudio");
@@ -90,7 +92,7 @@ fn main() {
             } else {
                 panic!("No valid macos search path found!")
             }
-        } else if cfg!(target_os = "windows") {
+        } else if target_os == "windows" {
             println!("cargo:rustc-link-lib=winmm");
             println!("cargo:rustc-link-lib=dmoguids");
             println!("cargo:rustc-link-lib=msdmo");
@@ -98,7 +100,9 @@ fn main() {
             println!("cargo:rustc-link-lib=secur32");
             println!("cargo:rustc-link-lib=iphlpapi");
             // Include the appropriate static C/C++ Standard Libraries.
-            if debug {
+            // sigcord: Signal's prebuilt WebRTC is a release build whatever
+            // ours is, and a program has one C runtime.
+            if debug && !cfg!(feature = "prebuilt_webrtc") {
                 println!("cargo:rustc-link-lib=libcmtd");
                 println!("cargo:rustc-link-lib=libcpmtd");
             } else {

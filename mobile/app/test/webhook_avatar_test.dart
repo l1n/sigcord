@@ -18,6 +18,8 @@ import 'package:signal_guilds/store.dart' show GuildStore, Json;
 import 'package:signal_guilds/theme.dart';
 import 'package:signal_guilds/webhook_avatar.dart';
 
+import 'pump_until.dart';
+
 /// A 1×1 PNG.
 final png = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
 
@@ -109,11 +111,9 @@ void main() {
 
     await tester.pumpWidget(app(WebhookAvatar(store: store, name: 'Jo', picture: pic('junk'))));
     await tester.pump();
-    // Decoding runs outside the test's fake clock.
-    for (var i = 0; i < 20 && find.text('J').evaluate().isEmpty; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
-      await tester.pump();
-    }
+    // Decoding runs outside the test's fake clock: wait for it, not for a
+    // fixed time a busy machine can outlast (pump_until.dart).
+    await pumpUntil(tester, () => find.text('J').evaluate().isNotEmpty, "the initial for bytes that won't decode");
     expect(find.text('J'), findsOneWidget, reason: "bytes that won't decode show the initial");
   });
 

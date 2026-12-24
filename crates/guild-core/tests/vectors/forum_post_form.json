@@ -1,0 +1,48 @@
+{
+ "about": "New Post's form: its title naming the channel, a media post's file, the title (Discord's 100), the message and its hint, the tags, the note and Post.",
+ "core": "guild_core::forum_words::post_form",
+ "pure": "forum_post_form",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "channel": "ideas",
+    "media": false
+   },
+   "out": {
+    "action": "Post",
+    "body": "Message",
+    "body_hint": "What's it about?",
+    "change": "Change…",
+    "choose": "Choose Picture or Video…",
+    "file": "Picture or Video",
+    "max": 100,
+    "name": "Post Title",
+    "no_file": "No file chosen",
+    "note": "The post goes to the channel's Signal group, headed by its title; replies gather in its thread.",
+    "tags": "Tags",
+    "title": "New Post in #ideas"
+   }
+  },
+  {
+   "in": {
+    "channel": "gallery",
+    "media": true
+   },
+   "out": {
+    "action": "Post",
+    "body": "Message",
+    "body_hint": "Say something about it (optional)",
+    "change": "Change…",
+    "choose": "Choose Picture or Video…",
+    "file": "Picture or Video",
+    "max": 100,
+    "name": "Post Title",
+    "no_file": "No file chosen",
+    "note": "The post goes to the channel's Signal group, headed by its title; replies gather in its thread.",
+    "tags": "Tags",
+    "title": "New Post in #gallery"
+   }
+  }
+ ]
+}

@@ -41,6 +41,7 @@ object Native {
         DebugLog.init(app)
         // Before Dart (and the Signal connection) starts.
         Tls.init(app)
+        Keys.init()
         val e = FlutterEngine(app)
         val messenger = e.dartExecutor.binaryMessenger
         notify = Notify(app, MethodChannel(messenger, "signal_guilds/notify"))
@@ -76,6 +77,8 @@ object Native {
         if (foreground == on) return
         foreground = on
         background?.onForeground()
+        // The app's own call screen takes over from the one over the lock screen.
+        if (on) CallScreen.appInFront()
     }
 
     /** Ask for a runtime permission through the window (no window: no). */

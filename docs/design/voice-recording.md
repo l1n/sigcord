@@ -1,0 +1,111 @@
+# Recording voice messages (`voice_note.rs`, `start_recorded_voice`, `app/voice_rec.rs`)
+
+The phone records voice messages and the desktop only played them. Signal
+Desktop and Discord both record on a computer, so the desktop does too,
+and what it sends is the phone's message: official Signal shows either as
+a voice message, not a file.
+
+## What goes on the wire
+
+As the phone and Signal's iPhone app send them: AAC in an MPEG-4 file
+(`voice-message.m4a`), 44.1 kHz mono at 64 kbit/s, content type
+`audio/aac` (what presage's `mime_of` gives `.m4a`, and what Signal-Android
+sends), and the attachment's `VOICE_MESSAGE` flag (`AttachmentSpec`'s
+`voice_note`). Signal's attachments carry no duration or waveform: each
+app reads them from the file. Signal Desktop itself sends MP3; every Signal
+app plays both.
+
+These numbers are in core (`guild_core::voice_note`) once, so the desktop's
+recorder and the demo's use the same, and a change to the phone's is a
+change here.
+
+Where the system has no encoder that makes that file, core makes it
+(`guild_core::voice_m4a`): Linux and Windows record into it, and so does
+the demo's made-up voice there. AAC-LC comes from ruaac (pure Rust, MIT,
+no dependencies; fdk-aac's licence doesn't suit ours); the MPEG-4 file is
+written by core: its index first, as Apple's recorders write it, and the
+encoder's 1024 samples of priming trimmed twice over, by an edit list
+(ExoPlayer, Chromium, AVFoundation) and by iTunes' `iTunSMPB` tag (Apple's
+AudioFile, which takes no edit list and otherwise assumes its own encoder's
+2112), so every player hears what was recorded and no more. A microphone at
+another rate or with two channels is mixed and resampled in core first (a
+windowed sinc, so nothing above 22 kHz folds back). Windows has an AAC
+encoder of its own, Media Foundation's, but it makes only 96 to 192 kbit/s;
+this one makes the phone's 64, the same on both.
+
+## Core decides, the app draws
+
+`voice_note.rs` holds what isn't drawing:
+
+- **Where.** A voice message is a file, so it goes where files may wait
+  (`paste::upload_refusal`: permission, a forum's own composer, a
+  timeout). It goes alone, as in Signal Desktop: not while files wait
+  above the composer (`ALONE`). Slowmode holds the send, not the
+  recording, as it holds files.
+- **How long.** Under 0.6 s is a slip, not a message (`TOO_SHORT`). An hour
+  is the most, as in Signal Desktop: the recording stops there and waits
+  in review (`AT_LIMIT`).
+- **The draft.** Recording, then review; its length; the clock ("0:07",
+  "0:03 / 0:08" while it plays back); the meter (the last 64 levels from
+  decibels, -50 dB silent to 0 dB full).
+- **Its file.** Each recording gets its own folder, named for the
+  attachment (`voice-message.m4a`), so two never share a name and the file
+  name sent is the phone's. Queued, it's the outbox's (`queue_send`'s
+  temporary files: moved into the data folder, removed once sent); refused,
+  it's still the app's, to keep in review.
+- **The words**, including the microphone's: where each system turns it
+  back on (System Settings on a Mac; Settings › Privacy & security ›
+  Microphone on Windows; the sound settings on Linux), and what to say
+  when there's none or it's busy (on Linux, which ALSA plugin to install).
+
+`start_recorded_voice` (and `_in_thread`) is `start_voice` for a file core
+takes over, with the reply. The phone can move to it too.
+
+## The desktop
+
+The composer's row has a microphone button after the emoji button, in a
+channel's composer (DMs and groups included) and a thread's. Pressed:
+
+1. **Recording.** The bar takes the row's place: Cancel, a red dot, the
+   timer, the level meter, Stop, Send. Esc cancels, as in Signal Desktop.
+   Send stops and sends in one press.
+2. **Review.** Delete, Play (as voice messages received play), a
+   progress line, its length, Send. A refused send (a timeout, no
+   permission) puts it back here with its reply; slowmode keeps it here.
+
+One recording at a time. It belongs to its chat or thread: leaving stops
+it, and its review waits there for when they're back, as text typed there
+waits (Signal Desktop stops a recording when its window loses focus, and
+keeps it as a draft).
+
+**The recorder** is behind a trait (`voice_rec/mic.rs`). On a Mac it's
+AVFoundation's `AVAudioRecorder` with core's settings, the recorder Signal's
+iPhone app uses: it encodes AAC as it records, and its meter is the level
+the bar draws. guild-calls has the microphone too, but through RingRTC's
+WebRTC audio device, which is only in the presage build and is a call's,
+not a file's. The microphone's permission is AVCaptureDevice's: asked the
+first time (the bundle's `NSMicrophoneUsageDescription` says why), and once
+refused, core's words say where to turn it on; it never asks again.
+
+On Linux and Windows it's cpal (`voice_rec/device.rs`): ALSA's default
+device on Linux, which PipeWire and PulseAudio serve through their ALSA
+plugins, and WASAPI's default device on Windows. The audio thread only
+hands the samples over; a thread of the recorder's own encodes them with
+core's encoder, and the meter is their level each tick. Windows asks
+nobody for a desktop app's microphone: its switches in Settings › Privacy
+& security › Microphone are either on or off, so the recorder reads them
+(the registry's `ConsentStore\microphone` values) and, off, says core's
+words where to turn them on, as it does if WASAPI answers "access denied".
+Linux has no such switch for an app outside a sandbox; there the words are
+for no microphone, and for one the sound server holds (no ALSA plugin).
+Reviewing plays as received voice messages do (see Playing voice
+messages): on Linux and Windows, whose players read no AAC, core decodes
+the recording to a WAV first (an hour takes about a second).
+
+**The demo, screenshots and tests never open the microphone.** Their
+recorder makes up a voice (a hum with syllables and breaths, so the meter
+moves as for speech) and encodes it as the microphone's would be: with the
+Mac's own AAC encoder there (`AVAudioFile`, the same settings), with core's
+elsewhere, so what the demo sends is the real format everywhere.
+`CallSetup::default()` is that recorder; only a real account's build, or
+`SIGNAL_GUILDS_DEMO_MIC=1` on the demo, records the microphone.

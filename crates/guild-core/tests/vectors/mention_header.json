@@ -1,0 +1,32 @@
+{
+ "about": "The mention popup's header for what's typed after @: members, roles and @everyone are all in it. The phone said \"MEMBERS MATCHING @AD\", the computer \"MATCHING @AD\" (and \"MEMBERS AND ROLES\" before anything's typed). Upper case in core, so the phone's and the computer's agree for every script.",
+ "core": "guild_core::chat_words::mention_header",
+ "pure": "mention_header",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "query": ""
+   },
+   "out": "MEMBERS AND ROLES"
+  },
+  {
+   "in": {
+    "query": "ad"
+   },
+   "out": "MATCHING @AD"
+  },
+  {
+   "in": {
+    "query": "Night Owl"
+   },
+   "out": "MATCHING @NIGHT OWL"
+  },
+  {
+   "in": {
+    "query": "straße"
+   },
+   "out": "MATCHING @STRASSE"
+  }
+ ]
+}

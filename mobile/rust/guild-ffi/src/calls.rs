@@ -10,6 +10,19 @@
 //! public_params} (all b64) are what RingRTC asks for; `call_log`
 //! writes the chat's call line when a call ends.
 //!
+//! Core keeps the admin passkeys of links we made: `call_link_keep {room_id,
+//! admin}` before the link is made, `call_link_admin {room_id}` → admin or
+//! null to join it, and `call_links_move_in {keys: {room_id: admin}}` →
+//! [room_id] for those an earlier build kept in the phone's preferences: the
+//! rooms core has read back, which may go from there (call_link_keys.dart).
+//!
+//! The links we made are `call_links {ask}` (core's `client::LinkAsk`: list,
+//! to_read, read, made, start, done, remove). Core never asks the call
+//! server itself on a phone: between `start` and `done` (and `to_read` and
+//! `read`) the phone's RingRTC does, answering `{info}`, `{deleted: true}`
+//! or `{fail: {status} | "offline" | {other: words}}`. In the demo that's
+//! `call_link_ask {link, admin?, change?}`.
+//!
 //! In the demo, core's `DemoCalls` acts calls out (`call_place`, `call_accept`,
 //! `call_busy {peer, call}` (turned away: core's call state says), …; `demo_call_video_by {who, video, presenting}` and `demo_call_remote_video
 //! {on, screen}` turn make-believe cameras and screens on, whose pictures the
@@ -18,12 +31,13 @@
 //! ```text
 //! {"type":"call","event":"phase","peer":aci,"call":"<id>","phase":"incoming"|"outgoing"|
 //!   "ringing"|"connecting"|"connected"|"ended"|"rejected"|"concluded","video":bool,"reason":str}
-//! {"type":"call","event":"group","group":b64,"phase":"connecting"|"joining"|"joined"|
+//! {"type":"call","event":"group","group":b64,"phase":"connecting"|"joining"|"waiting"|"joined"|
 //!   "reconnecting"|"left"|"ended","reason":str}
 //! {"type":"call","event":"group_people","group":b64,"people":[{"aci":aci,"muted":bool,"demux":u32,"video":bool,"presenting":bool}]}
 //! {"type":"call","event":"reactions","group":b64,"reactions":[{"aci":aci,"value":"🎉"}]}
 //! {"type":"call","event":"remote_audio"|"remote_video"|"remote_sharing_screen","peer":aci,"on":bool}
 //! {"type":"call","event":"raised_hands","group":b64,"hands":[aci]}
+//! {"type":"call","event":"join_requests","group":b64,"who":[aci]}   (only to the link's admin)
 //! {"type":"call","event":"muted_by","group":b64,"by":aci}
 //! {"type":"call","event":"speaking","group":b64,"who":[aci]}   (who's talking now; sent on change)
 //! {"type":"call","event":"group_ring","group":b64,"ring":"<id>","from":aci,
@@ -135,6 +149,7 @@ fn group_phase_json(p: &GroupCallPhase) -> (&'static str, Option<&str>) {
     match p {
         GroupCallPhase::Connecting => ("connecting", None),
         GroupCallPhase::Joining => ("joining", None),
+        GroupCallPhase::Waiting => ("waiting", None),
         GroupCallPhase::Joined => ("joined", None),
         GroupCallPhase::Reconnecting => ("reconnecting", None),
         GroupCallPhase::Left => ("left", None),
@@ -189,6 +204,11 @@ pub(crate) fn event_json(e: &CallEvent) -> Value {
             "from": from.0,
             "update": format!("{update:?}").to_lowercase(),
         }),
+        CallEvent::JoinRequests { group, who } => json!({
+            "event": "join_requests",
+            "group": group.to_base64(),
+            "who": who.iter().map(|a| a.0.clone()).collect::<Vec<_>>(),
+        }),
         CallEvent::Speaking { group, who } => json!({
             "event": "speaking",
             "group": group.to_base64(),
@@ -231,6 +251,7 @@ fn demo_calls(s: &Arc<Session>, c: &Client) -> anyhow::Result<Arc<DemoCalls>> {
     };
     // Voice channels in use, as the demo's people would have them.
     d.seat_regulars();
+    d.seed_links();
     let tx = s.tx.clone();
     let mut ev = d.events();
     s.rt.spawn(async move {
@@ -300,6 +321,26 @@ pub(crate) fn handle(s: &Arc<Session>, c: &Client, req: Req) -> anyhow::Result<V
             let a = rt.block_on(c.call_link_create_auth(&B64.decode(root_key)?, &B64.decode(room_id)?))?;
             json!({"presentation": B64.encode(&a.presentation), "public_params": B64.encode(&a.public_params)})
         }
+        Req::CallLinkKeep { room_id, admin } => {
+            c.keep_link_passkey(&group_id(&room_id)?, &B64.decode(admin)?).map_err(|e| {
+                tracing::warn!("a new call link's passkey: {e}");
+                anyhow::anyhow!(guild_core::calls::words::LINK_NOT_KEPT)
+            })?;
+            Value::Null
+        }
+        Req::CallLinkAdmin { room_id } => json!(c.link_passkey(&group_id(&room_id)?)?.map(|p| B64.encode(p))),
+        Req::CallLinksMoveIn { keys } => {
+            // One that can't be read isn't answered, so it stays where it is.
+            let (rooms, found): (Vec<_>, Vec<_>) = keys
+                .into_iter()
+                .filter_map(|(room, admin)| {
+                    let key = (group_id(&room).ok()?, B64.decode(admin).ok().filter(|p| !p.is_empty())?);
+                    Some((room, key))
+                })
+                .unzip();
+            let kept = c.keep_link_passkeys(&found)?;
+            json!(rooms.iter().zip(kept).filter(|(_, k)| *k).map(|(r, _)| r).collect::<Vec<_>>())
+        }
         Req::CallLog { peer, call, at, outgoing, accepted, reason } => {
             rt.block_on(guild_core::calls::log_call(c, &Aci(peer), call_id(&call)?, at, outgoing, accepted, &reason));
             Value::Null
@@ -354,7 +395,36 @@ pub(crate) fn handle(s: &Arc<Session>, c: &Client, req: Req) -> anyhow::Result<V
         Req::CallLinkCreate { name } => {
             link_json(&rt.block_on(demo_calls(s, c)?.create_call_link(&name)).map_err(anyhow::Error::msg)?)
         }
-        Req::CallLinkRead { link } => link_json(&rt.block_on(demo_calls(s, c)?.read_call_link(&link)).map_err(anyhow::Error::msg)?),
+        // The demo's call server: look a link up, or change it. As the
+        // phones' engines answer (`client::LinkAnswer`).
+        Req::CallLinkAsk { link, admin, change } => {
+            let d = demo_calls(s, c)?;
+            let answer = match change {
+                Some(change) => rt.block_on(d.change_call_link(&link, &B64.decode(admin.unwrap_or_default())?, &change)),
+                None => rt.block_on(d.read_call_link(&link)).map(Some),
+            };
+            match answer {
+                Ok(Some(info)) => json!({"info": link_json(&info)}),
+                Ok(None) => json!({"deleted": true}),
+                Err(fail) => json!({"fail": fail}),
+            }
+        }
+        Req::CallLinks { ask } => {
+            // The demo's links are there from the first look.
+            if s.demo.lock().unwrap().is_some() {
+                demo_calls(s, c)?;
+            }
+            let _rt = rt.enter();
+            c.link_ask(ask).map_err(anyhow::Error::msg)?
+        }
+        Req::CallAnswerRequest { aci, let_in } => {
+            demo_calls(s, c)?.answer_request(&Aci(aci), let_in);
+            Value::Null
+        }
+        Req::CallRemove { aci, block } => {
+            demo_calls(s, c)?.remove_from_call(&Aci(aci), block);
+            Value::Null
+        }
         Req::CallLinkJoin { link } => {
             json!(rt.block_on(demo_calls(s, c)?.join_call_link(&link)).map_err(anyhow::Error::msg)?.to_base64())
         }

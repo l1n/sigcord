@@ -1,5 +1,5 @@
 {
- "about": "What the apps show for core's notifications: one per chat, its newest message and how many more since the chat was read; a chat alerts at most every 5 s (sooner ones are held, and wake_at says when to fold again); more than 4 chats at once become one; the open chat is skipped; an event reminder stands alone.",
+ "about": "What the apps show for core's notifications: one per chat, its newest message and how many more since the chat was read; a chat alerts at most every 5 s (sooner ones are held, and wake_at says when to fold again); more than 4 chats at once become one; the open chat is skipped; an event reminder stands alone; a chat read, here or on another device (read: how many are still unread), takes its notification down (gone, by tag), and one read in part is said again with what's left, quiet; with another of the account's devices in use (wait), a message is held 5 s, to be read there first.",
  "core": "guild_core::notify_fold::fold",
  "pure": "notify_fold",
  "dart": null,
@@ -21,6 +21,7 @@
     "now": 1797822000000
    },
    "out": {
+    "gone": [],
     "shown": [
      {
       "body": "Ada: hi",
@@ -67,6 +68,8 @@
         }
        ],
        "request": false,
+       "said": 1,
+       "says": 1,
        "server": null,
        "shown_at": 1797822000000,
        "title": "#general · Night Owls",
@@ -105,6 +108,7 @@
     "open": "g1"
    },
    "out": {
+    "gone": [],
     "shown": [
      {
       "body": "Grace: lol",
@@ -151,6 +155,8 @@
         }
        ],
        "request": false,
+       "said": 1,
+       "says": 1,
        "server": null,
        "shown_at": 1797822000000,
        "title": "#memes · Night Owls",
@@ -196,6 +202,8 @@
         }
        ],
        "request": false,
+       "said": 1,
+       "says": 1,
        "server": null,
        "shown_at": 1797822000000,
        "title": "#general · Night Owls",
@@ -205,10 +213,14 @@
     }
    },
    "out": {
+    "gone": [],
     "shown": [],
     "state": {
      "chats": {
       "g1": {
+       "came": [
+        0
+       ],
        "can_send": true,
        "direct": false,
        "held": 1,
@@ -235,6 +247,8 @@
         }
        ],
        "request": false,
+       "said": 1,
+       "says": 1,
        "server": null,
        "shown_at": 1797822000000,
        "title": "#general · Night Owls",
@@ -252,6 +266,9 @@
     "state": {
      "chats": {
       "g1": {
+       "came": [
+        0
+       ],
        "can_send": true,
        "direct": false,
        "held": 1,
@@ -278,6 +295,8 @@
         }
        ],
        "request": false,
+       "said": 1,
+       "says": 1,
        "server": null,
        "shown_at": 1797822000000,
        "title": "#general · Night Owls",
@@ -287,6 +306,7 @@
     }
    },
    "out": {
+    "gone": [],
     "shown": [
      {
       "body": "Grace: again (+1 more)",
@@ -351,6 +371,8 @@
         }
        ],
        "request": false,
+       "said": 2,
+       "says": 2,
        "server": null,
        "shown_at": 1797822005000,
        "title": "#general · Night Owls",
@@ -406,6 +428,8 @@
         }
        ],
        "request": false,
+       "said": 2,
+       "says": 2,
        "server": null,
        "shown_at": 1797822005000,
        "title": "#general · Night Owls",
@@ -415,6 +439,7 @@
     }
    },
    "out": {
+    "gone": [],
     "shown": [
      {
       "body": "Ada: three",
@@ -461,6 +486,8 @@
         }
        ],
        "request": false,
+       "said": 1,
+       "says": 1,
        "server": null,
        "shown_at": 1797822020500,
        "title": "#general · Night Owls",
@@ -528,6 +555,7 @@
     "now": 1797822000000
    },
    "out": {
+    "gone": [],
     "shown": [
      {
       "body": "In #c0, #c1 and 3 more",
@@ -564,6 +592,8 @@
         }
        ],
        "request": false,
+       "said": 0,
+       "says": 0,
        "server": null,
        "shown_at": 1797822000000,
        "title": "#c0",
@@ -587,6 +617,8 @@
         }
        ],
        "request": false,
+       "said": 0,
+       "says": 0,
        "server": null,
        "shown_at": 1797822000000,
        "title": "#c1",
@@ -610,6 +642,8 @@
         }
        ],
        "request": false,
+       "said": 0,
+       "says": 0,
        "server": null,
        "shown_at": 1797822000000,
        "title": "#c2",
@@ -633,6 +667,8 @@
         }
        ],
        "request": false,
+       "said": 0,
+       "says": 0,
        "server": null,
        "shown_at": 1797822000000,
        "title": "#c3",
@@ -656,11 +692,20 @@
         }
        ],
        "request": false,
+       "said": 0,
+       "says": 0,
        "server": null,
        "shown_at": 1797822000000,
        "title": "#c4",
        "unseen": 1
       }
+     },
+     "summary": {
+      "g0": 1797821999000,
+      "g1": 1797821999001,
+      "g2": 1797821999002,
+      "g3": 1797821999003,
+      "g4": 1797821999004
      }
     },
     "wake_at": null
@@ -719,6 +764,7 @@
     "open": "g9"
    },
    "out": {
+    "gone": [],
     "shown": [
      {
       "body": "Movie night is starting now",
@@ -827,6 +873,8 @@
         }
        ],
        "request": true,
+       "said": 1,
+       "says": 1,
        "server": null,
        "shown_at": 1797822000000,
        "title": "Sam",
@@ -850,6 +898,8 @@
         }
        ],
        "request": false,
+       "said": 1,
+       "says": 1,
        "server": null,
        "shown_at": 1797822000000,
        "title": "#general · Night Owls",
@@ -873,10 +923,998 @@
         }
        ],
        "request": false,
+       "said": 1,
+       "says": 1,
        "server": null,
        "shown_at": 1797822000000,
        "title": "#news · Night Owls",
        "unseen": 1
+      }
+     }
+    },
+    "wake_at": null
+   }
+  },
+  {
+   "in": {
+    "batch": [
+     {
+      "group": "g2",
+      "read": 0,
+      "read_up_to": 1797821999200
+     },
+     {
+      "author": "aci-ada",
+      "author_name": "Ada",
+      "body": "news",
+      "can_send": true,
+      "group": "g3",
+      "mention": false,
+      "sent_at": 1797822000500,
+      "title": "#news · Night Owls"
+     },
+     {
+      "group": "g3",
+      "read": 0,
+      "read_up_to": 1797822000500
+     }
+    ],
+    "now": 1797822001000,
+    "open": "g1",
+    "state": {
+     "chats": {
+      "g2": {
+       "can_send": true,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999200,
+         "author": "aci-grace",
+         "name": "Grace",
+         "seed": "aci-grace",
+         "sender": "aci-grace",
+         "text": "lol",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "said": 1,
+       "says": 1,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#memes · Night Owls",
+       "unseen": 1
+      }
+     }
+    }
+   },
+   "out": {
+    "gone": [
+     "g2",
+     "g3"
+    ],
+    "shown": [],
+    "state": {
+     "chats": {
+      "g2": {
+       "can_send": true,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 1797821999200,
+       "recent": [],
+       "request": false,
+       "said": 0,
+       "says": 0,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#memes · Night Owls",
+       "unseen": 0
+      }
+     }
+    },
+    "wake_at": null
+   }
+  },
+  {
+   "in": {
+    "batch": [
+     {
+      "author": "aci-ada",
+      "author_name": "Ada",
+      "body": "one",
+      "can_send": true,
+      "group": "g1",
+      "mention": false,
+      "sent_at": 1797821999700,
+      "title": "#general · Night Owls"
+     },
+     {
+      "author": "aci-grace",
+      "author_name": "Grace",
+      "body": "two",
+      "can_send": true,
+      "group": "g1",
+      "mention": false,
+      "sent_at": 1797821999800,
+      "title": "#general · Night Owls"
+     },
+     {
+      "author": "aci-ada",
+      "author_name": "Ada",
+      "body": "three",
+      "can_send": true,
+      "group": "g1",
+      "mention": false,
+      "sent_at": 1797821999900,
+      "title": "#general · Night Owls"
+     }
+    ],
+    "now": 1797822000000
+   },
+   "out": {
+    "gone": [],
+    "shown": [
+     {
+      "body": "Ada: three (+2 more)",
+      "chat": "#general · Night Owls",
+      "direct": false,
+      "event": null,
+      "group": "g1",
+      "mention": false,
+      "messages": [
+       {
+        "at": 1797821999700,
+        "author": "aci-ada",
+        "name": "Ada",
+        "seed": "aci-ada",
+        "sender": "aci-ada",
+        "text": "one",
+        "webhook": false
+       },
+       {
+        "at": 1797821999800,
+        "author": "aci-grace",
+        "name": "Grace",
+        "seed": "aci-grace",
+        "sender": "aci-grace",
+        "text": "two",
+        "webhook": false
+       },
+       {
+        "at": 1797821999900,
+        "author": "aci-ada",
+        "name": "Ada",
+        "seed": "aci-ada",
+        "sender": "aci-ada",
+        "text": "three",
+        "webhook": false
+       }
+      ],
+      "reply": true,
+      "request": false,
+      "server": null,
+      "tag": "g1",
+      "title": "#general · Night Owls"
+     }
+    ],
+    "state": {
+     "chats": {
+      "g1": {
+       "can_send": true,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999700,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "one",
+         "webhook": false
+        },
+        {
+         "at": 1797821999800,
+         "author": "aci-grace",
+         "name": "Grace",
+         "seed": "aci-grace",
+         "sender": "aci-grace",
+         "text": "two",
+         "webhook": false
+        },
+        {
+         "at": 1797821999900,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "three",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "said": 3,
+       "says": 3,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#general · Night Owls",
+       "unseen": 3
+      }
+     }
+    },
+    "wake_at": null
+   }
+  },
+  {
+   "in": {
+    "batch": [
+     {
+      "group": "g1",
+      "read": 2,
+      "read_up_to": 1797821999700
+     }
+    ],
+    "now": 1797822001000,
+    "state": {
+     "chats": {
+      "g1": {
+       "can_send": true,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999700,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "one",
+         "webhook": false
+        },
+        {
+         "at": 1797821999800,
+         "author": "aci-grace",
+         "name": "Grace",
+         "seed": "aci-grace",
+         "sender": "aci-grace",
+         "text": "two",
+         "webhook": false
+        },
+        {
+         "at": 1797821999900,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "three",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "said": 3,
+       "says": 3,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#general · Night Owls",
+       "unseen": 3
+      }
+     }
+    }
+   },
+   "out": {
+    "gone": [],
+    "shown": [
+     {
+      "body": "Ada: three (+1 more)",
+      "chat": "#general · Night Owls",
+      "direct": false,
+      "event": null,
+      "group": "g1",
+      "mention": false,
+      "messages": [
+       {
+        "at": 1797821999800,
+        "author": "aci-grace",
+        "name": "Grace",
+        "seed": "aci-grace",
+        "sender": "aci-grace",
+        "text": "two",
+        "webhook": false
+       },
+       {
+        "at": 1797821999900,
+        "author": "aci-ada",
+        "name": "Ada",
+        "seed": "aci-ada",
+        "sender": "aci-ada",
+        "text": "three",
+        "webhook": false
+       }
+      ],
+      "quiet": true,
+      "reply": true,
+      "request": false,
+      "server": null,
+      "tag": "g1",
+      "title": "#general · Night Owls"
+     }
+    ],
+    "state": {
+     "chats": {
+      "g1": {
+       "can_send": true,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 1797821999700,
+       "recent": [
+        {
+         "at": 1797821999800,
+         "author": "aci-grace",
+         "name": "Grace",
+         "seed": "aci-grace",
+         "sender": "aci-grace",
+         "text": "two",
+         "webhook": false
+        },
+        {
+         "at": 1797821999900,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "three",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "said": 2,
+       "says": 2,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#general · Night Owls",
+       "unseen": 2
+      }
+     }
+    },
+    "wake_at": null
+   }
+  },
+  {
+   "in": {
+    "batch": [
+     {
+      "author": "aci-grace",
+      "author_name": "Grace",
+      "body": "four",
+      "can_send": true,
+      "group": "g1",
+      "mention": false,
+      "sent_at": 1797822001500,
+      "title": "#general · Night Owls"
+     },
+     {
+      "group": "g1",
+      "read": 1,
+      "read_up_to": 1797821999900
+     }
+    ],
+    "now": 1797822002000,
+    "state": {
+     "chats": {
+      "g1": {
+       "can_send": true,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 1797821999700,
+       "recent": [
+        {
+         "at": 1797821999800,
+         "author": "aci-grace",
+         "name": "Grace",
+         "seed": "aci-grace",
+         "sender": "aci-grace",
+         "text": "two",
+         "webhook": false
+        },
+        {
+         "at": 1797821999900,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "three",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "said": 2,
+       "says": 2,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#general · Night Owls",
+       "unseen": 2
+      }
+     }
+    }
+   },
+   "out": {
+    "gone": [
+     "g1"
+    ],
+    "shown": [],
+    "state": {
+     "chats": {
+      "g1": {
+       "came": [
+        0
+       ],
+       "can_send": true,
+       "direct": false,
+       "held": 1,
+       "mention": false,
+       "read_up_to": 1797821999900,
+       "recent": [
+        {
+         "at": 1797822001500,
+         "author": "aci-grace",
+         "name": "Grace",
+         "seed": "aci-grace",
+         "sender": "aci-grace",
+         "text": "four",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "said": 0,
+       "says": 0,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#general · Night Owls",
+       "unseen": 1
+      }
+     }
+    },
+    "wake_at": 1797822005000
+   }
+  },
+  {
+   "in": {
+    "batch": [
+     {
+      "group": "g0",
+      "read": 0,
+      "read_up_to": 3595644000000
+     },
+     {
+      "group": "g1",
+      "read": 0,
+      "read_up_to": 3595644000000
+     },
+     {
+      "group": "g2",
+      "read": 0,
+      "read_up_to": 3595644000000
+     },
+     {
+      "group": "g3",
+      "read": 0,
+      "read_up_to": 3595644000000
+     },
+     {
+      "group": "g4",
+      "read": 0,
+      "read_up_to": 3595644000000
+     }
+    ],
+    "now": 1797822009000,
+    "state": {
+     "chats": {
+      "g0": {
+       "can_send": true,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999000,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "x",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "said": 0,
+       "says": 0,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#c0",
+       "unseen": 1
+      },
+      "g1": {
+       "can_send": true,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999001,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "x",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "said": 0,
+       "says": 0,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#c1",
+       "unseen": 1
+      },
+      "g2": {
+       "can_send": true,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999002,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "x",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "said": 0,
+       "says": 0,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#c2",
+       "unseen": 1
+      },
+      "g3": {
+       "can_send": true,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999003,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "x",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "said": 0,
+       "says": 0,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#c3",
+       "unseen": 1
+      },
+      "g4": {
+       "can_send": true,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999004,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "x",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "said": 0,
+       "says": 0,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#c4",
+       "unseen": 1
+      }
+     },
+     "summary": {
+      "g0": 1797821999000,
+      "g1": 1797821999001,
+      "g2": 1797821999002,
+      "g3": 1797821999003,
+      "g4": 1797821999004
+     }
+    }
+   },
+   "out": {
+    "gone": [
+     "g0",
+     "g1",
+     "g2",
+     "g3",
+     "summary",
+     "g4"
+    ],
+    "shown": [],
+    "state": {
+     "chats": {}
+    },
+    "wake_at": null
+   }
+  },
+  {
+   "in": {
+    "batch": [
+     {
+      "author": "aci-ada",
+      "author_name": "Ada",
+      "body": "one",
+      "can_send": true,
+      "group": "g1",
+      "mention": false,
+      "sent_at": 1797821999900,
+      "title": "#general · Night Owls",
+      "wait": true
+     },
+     {
+      "author": "aci-ada",
+      "author_name": "Ada",
+      "body": "two",
+      "can_send": true,
+      "group": "g2",
+      "mention": false,
+      "sent_at": 1797821999910,
+      "title": "#general · Night Owls",
+      "wait": true
+     }
+    ],
+    "now": 1797822000000
+   },
+   "out": {
+    "gone": [],
+    "shown": [],
+    "state": {
+     "chats": {
+      "g1": {
+       "came": [
+        1797822000000
+       ],
+       "can_send": true,
+       "direct": false,
+       "held": 1,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999900,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "one",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "said": 0,
+       "says": 0,
+       "server": null,
+       "shown_at": 0,
+       "title": "#general · Night Owls",
+       "unseen": 1
+      },
+      "g2": {
+       "came": [
+        1797822000000
+       ],
+       "can_send": true,
+       "direct": false,
+       "held": 1,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999910,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "two",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "said": 0,
+       "says": 0,
+       "server": null,
+       "shown_at": 0,
+       "title": "#general · Night Owls",
+       "unseen": 1
+      }
+     }
+    },
+    "wake_at": 1797822005000
+   }
+  },
+  {
+   "in": {
+    "batch": [
+     {
+      "group": "g1",
+      "read": 0,
+      "read_up_to": 1797821999900
+     },
+     {
+      "author": "aci-ada",
+      "author_name": "Ada",
+      "body": "three",
+      "can_send": true,
+      "group": "g2",
+      "mention": false,
+      "sent_at": 1797822002900,
+      "title": "#general · Night Owls",
+      "wait": true
+     }
+    ],
+    "now": 1797822003000,
+    "state": {
+     "chats": {
+      "g1": {
+       "came": [
+        1797822000000
+       ],
+       "can_send": true,
+       "direct": false,
+       "held": 1,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999900,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "one",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "said": 0,
+       "says": 0,
+       "server": null,
+       "shown_at": 0,
+       "title": "#general · Night Owls",
+       "unseen": 1
+      },
+      "g2": {
+       "came": [
+        1797822000000
+       ],
+       "can_send": true,
+       "direct": false,
+       "held": 1,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999910,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "two",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "said": 0,
+       "says": 0,
+       "server": null,
+       "shown_at": 0,
+       "title": "#general · Night Owls",
+       "unseen": 1
+      }
+     }
+    }
+   },
+   "out": {
+    "gone": [
+     "g1"
+    ],
+    "shown": [],
+    "state": {
+     "chats": {
+      "g2": {
+       "came": [
+        1797822000000,
+        1797822003000
+       ],
+       "can_send": true,
+       "direct": false,
+       "held": 2,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999910,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "two",
+         "webhook": false
+        },
+        {
+         "at": 1797822002900,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "three",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "said": 0,
+       "says": 0,
+       "server": null,
+       "shown_at": 0,
+       "title": "#general · Night Owls",
+       "unseen": 2
+      }
+     }
+    },
+    "wake_at": 1797822005000
+   }
+  },
+  {
+   "in": {
+    "batch": [],
+    "now": 1797822005000,
+    "state": {
+     "chats": {
+      "g2": {
+       "came": [
+        1797822000000,
+        1797822003000
+       ],
+       "can_send": true,
+       "direct": false,
+       "held": 2,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999910,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "two",
+         "webhook": false
+        },
+        {
+         "at": 1797822002900,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "three",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "said": 0,
+       "says": 0,
+       "server": null,
+       "shown_at": 0,
+       "title": "#general · Night Owls",
+       "unseen": 2
+      }
+     }
+    }
+   },
+   "out": {
+    "gone": [],
+    "shown": [
+     {
+      "body": "Ada: three (+1 more)",
+      "chat": "#general · Night Owls",
+      "direct": false,
+      "event": null,
+      "group": "g2",
+      "mention": false,
+      "messages": [
+       {
+        "at": 1797821999910,
+        "author": "aci-ada",
+        "name": "Ada",
+        "seed": "aci-ada",
+        "sender": "aci-ada",
+        "text": "two",
+        "webhook": false
+       },
+       {
+        "at": 1797822002900,
+        "author": "aci-ada",
+        "name": "Ada",
+        "seed": "aci-ada",
+        "sender": "aci-ada",
+        "text": "three",
+        "webhook": false
+       }
+      ],
+      "reply": true,
+      "request": false,
+      "server": null,
+      "tag": "g2",
+      "title": "#general · Night Owls"
+     }
+    ],
+    "state": {
+     "chats": {
+      "g2": {
+       "can_send": true,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999910,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "two",
+         "webhook": false
+        },
+        {
+         "at": 1797822002900,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "three",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "said": 2,
+       "says": 2,
+       "server": null,
+       "shown_at": 1797822005000,
+       "title": "#general · Night Owls",
+       "unseen": 2
       }
      }
     },

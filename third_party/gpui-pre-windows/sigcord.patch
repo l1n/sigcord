@@ -1,0 +1,316 @@
+diff -ruN a/src/clipboard.rs b/src/clipboard.rs
+--- a/src/clipboard.rs
++++ b/src/clipboard.rs
+@@ -37,6 +37,20 @@
+ static CLIPBOARD_JPG_FORMAT: LazyLock<u32> =
+     LazyLock::new(|| register_clipboard_format(windows::core::w!("JFIF")));
+ 
++// sigcord: a secret (the app's copied.rs: a backup's recovery key, a
++// webhook's address) is written with this metadata, and goes with the
++// formats Windows reads as "keep this out of the clipboard history and off
++// the cloud clipboard" (Microsoft's Clipboard Formats, "Cloud Clipboard and
++// Clipboard History Formats"), in place of GPUI's own metadata.
++const SECRET_METADATA: &str = "sigcord:secret";
++static EXCLUDE_FROM_MONITOR_FORMAT: LazyLock<u32> = LazyLock::new(|| {
++    register_clipboard_format(windows::core::w!("ExcludeClipboardContentFromMonitorProcessing"))
++});
++static CAN_INCLUDE_IN_HISTORY_FORMAT: LazyLock<u32> =
++    LazyLock::new(|| register_clipboard_format(windows::core::w!("CanIncludeInClipboardHistory")));
++static CAN_UPLOAD_TO_CLOUD_FORMAT: LazyLock<u32> =
++    LazyLock::new(|| register_clipboard_format(windows::core::w!("CanUploadToCloudClipboard")));
++
+ static IMAGE_FORMATS_MAP: LazyLock<FxHashMap<u32, ImageFormat>> = LazyLock::new(|| {
+     let mut map = FxHashMap::default();
+     map.insert(*CLIPBOARD_PNG_FORMAT, ImageFormat::Png);
+@@ -187,6 +201,17 @@
+         .chain(Some(0))
+         .collect_vec();
+     set_clipboard_bytes(&wide, CF_UNICODETEXT.0 as u32)?;
++
++    // sigcord: a secret's marks, in the same opening of the clipboard, so
++    // the history never sees it without them. "Any data" for the first; a
++    // DWORD of zero for the other two.
++    if item.metadata.as_deref() == Some(SECRET_METADATA) {
++        let zero = [0u32];
++        set_clipboard_bytes(&zero, *EXCLUDE_FROM_MONITOR_FORMAT)?;
++        set_clipboard_bytes(&zero, *CAN_INCLUDE_IN_HISTORY_FORMAT)?;
++        set_clipboard_bytes(&zero, *CAN_UPLOAD_TO_CLOUD_FORMAT)?;
++        return Ok(());
++    }
+ 
+     if let Some(metadata) = item.metadata.as_ref() {
+         let hash_bytes = ClipboardString::text_hash(&text).to_ne_bytes();
+diff -ruN a/src/direct_write.rs b/src/direct_write.rs
+--- a/src/direct_write.rs
++++ b/src/direct_write.rs
+@@ -77,6 +77,72 @@
+     font_collection: IDWriteFontCollection1,
+ }
+ 
++// sigcord: Wine (11.23 and before) doesn't implement looking fonts up by
++// family in a font set (`IDWriteFontSet::GetMatchingFonts` with a family
++// name returns E_NOTIMPL, dlls/dwrite/font.c), so every font failed and
++// GPUI panicked on its first line of text. Where that call isn't
++// implemented, the fonts come from the collection's own family list
++// instead (`FindFamilyName`, then the family's `GetMatchingFonts`), which
++// DirectWrite has had since Windows 7 and Wine implements. Where it is
++// implemented, as on Windows, nothing changes.
++enum MatchingFonts {
++    Set(IDWriteFontSet),
++    List(IDWriteFontList),
++    None,
++}
++
++impl MatchingFonts {
++    /// `family`'s fonts in `collection`, the closest to `weight` and
++    /// `style` first.
++    unsafe fn find(
++        collection: &IDWriteFontCollection1,
++        family: &HSTRING,
++        weight: DWRITE_FONT_WEIGHT,
++        style: DWRITE_FONT_STYLE,
++    ) -> Result<Self> {
++        unsafe {
++            let set = collection.GetFontSet()?;
++            match set.GetMatchingFonts(family, weight, DWRITE_FONT_STRETCH_NORMAL, style) {
++                Ok(fonts) => Ok(Self::Set(fonts)),
++                Err(error) if error.code() == E_NOTIMPL => {
++                    let (mut index, mut exists) = (0, BOOL(0));
++                    collection.FindFamilyName(family, &mut index, &mut exists)?;
++                    if !exists.as_bool() {
++                        return Ok(Self::None);
++                    }
++                    let family = collection.GetFontFamily(index)?;
++                    Ok(Self::List(family.GetMatchingFonts(
++                        weight,
++                        DWRITE_FONT_STRETCH_NORMAL,
++                        style,
++                    )?))
++                }
++                Err(error) => Err(error.into()),
++            }
++        }
++    }
++
++    fn count(&self) -> u32 {
++        unsafe {
++            match self {
++                Self::Set(fonts) => fonts.GetFontCount(),
++                Self::List(fonts) => fonts.GetFontCount(),
++                Self::None => 0,
++            }
++        }
++    }
++
++    unsafe fn font_face(&self, index: u32) -> Result<IDWriteFontFace3> {
++        unsafe {
++            match self {
++                Self::Set(fonts) => Ok(fonts.GetFontFaceReference(index)?.CreateFontFace()?),
++                Self::List(fonts) => Ok(fonts.GetFont(index)?.CreateFontFace()?.cast()?),
++                Self::None => anyhow::bail!("no font of that family"),
++            }
++        }
++    }
++}
++
+ pub(crate) struct DirectWriteTextSystem {
+     components: DirectWriteComponents,
+     state: RwLock<DirectWriteState>,
+@@ -346,25 +412,23 @@
+         }
+         unsafe {
+             let builder = factory.CreateFontFallbackBuilder()?;
+-            let font_set = &system_font_collection.GetFontSet()?;
+             let mut unicode_ranges = Vec::new();
+             for family_name in fallback_list {
+                 let family_name = HSTRING::from(family_name);
+-                let Some(fonts) = font_set
+-                    .GetMatchingFonts(
+-                        &family_name,
+-                        DWRITE_FONT_WEIGHT_NORMAL,
+-                        DWRITE_FONT_STRETCH_NORMAL,
+-                        DWRITE_FONT_STYLE_NORMAL,
+-                    )
+-                    .log_err()
+-                else {
++                // sigcord: through MatchingFonts, for Wine.
++                let Some(fonts) = MatchingFonts::find(
++                    system_font_collection,
++                    &family_name,
++                    DWRITE_FONT_WEIGHT_NORMAL,
++                    DWRITE_FONT_STYLE_NORMAL,
++                )
++                .log_err() else {
+                     continue;
+                 };
+-                let Ok(font_face) = fonts.GetFontFaceReference(0) else {
++                if fonts.count() == 0 {
+                     continue;
+-                };
+-                let font = font_face.CreateFontFace()?;
++                }
++                let font = fonts.font_face(0)?;
+                 let mut count = 0;
+                 font.GetUnicodeRanges(None, &mut count).ok();
+                 if count == 0 {
+@@ -421,23 +485,21 @@
+         } else {
+             gpui::font_name_with_fallbacks_shared(&family, &system_ui_font_name)
+         };
+-        let fontset = unsafe { collection.GetFontSet().log_err()? };
+         let font_family_h = HSTRING::from(family.as_str());
++        // sigcord: through MatchingFonts, for Wine.
+         let font = unsafe {
+-            fontset
+-                .GetMatchingFonts(
+-                    &font_family_h,
+-                    font_weight_to_dwrite(weight),
+-                    DWRITE_FONT_STRETCH_NORMAL,
+-                    font_style_to_dwrite(style),
+-                )
+-                .log_err()?
++            MatchingFonts::find(
++                collection,
++                &font_family_h,
++                font_weight_to_dwrite(weight),
++                font_style_to_dwrite(style),
++            )
++            .log_err()?
+         };
+-        let total_number = unsafe { font.GetFontCount() };
++        let total_number = font.count();
+         for index in 0..total_number {
+             let res = maybe!({
+-                let font_face_ref = unsafe { font.GetFontFaceReference(index).log_err()? };
+-                let font_face = unsafe { font_face_ref.CreateFontFace().log_err()? };
++                let font_face = unsafe { font.font_face(index).log_err()? };
+                 let direct_write_features =
+                     unsafe { Self::generate_font_features(factory, features).log_err()? };
+                 let fallbacks = fallbacks.as_ref().and_then(|fallbacks| {
+@@ -671,7 +733,17 @@
+                 0.0,
+                 0.0,
+             )?;
+-            let width = px(renderer_context.width);
++            // sigcord: Wine's text layout leaves a line's trailing spaces out
++            // of the runs it draws (dlls/dwrite/layout.c, `layout_add_line`),
++            // so their width went missing there: "word " measured as "word",
++            // and text laid out a word at a time ran together. The layout's
++            // metrics still count them. On Windows the two agree (the tests
++            // below check the width against the same metric).
++            let mut metrics = DWRITE_TEXT_METRICS::default();
++            text_layout.GetMetrics(&mut metrics)?;
++            let width = px(renderer_context
++                .width
++                .max(metrics.widthIncludingTrailingWhitespace));
+             let runs = renderer_context.finish_runs();
+ 
+             Ok(LineLayout {
+diff -ruN a/src/events.rs b/src/events.rs
+--- a/src/events.rs
++++ b/src/events.rs
+@@ -887,9 +887,10 @@
+         self.state.scale_factor.set(new_scale_factor);
+         self.state.border_offset.update(handle).log_err();
+ 
+-        self.state
+-            .direct_manipulation
+-            .set_scale_factor(new_scale_factor);
++        // sigcord: Direct Manipulation may be missing (window.rs).
++        if let Some(direct_manipulation) = &self.state.direct_manipulation {
++            direct_manipulation.set_scale_factor(new_scale_factor);
++        }
+ 
+         if is_maximized {
+             // Get the monitor and its work area at the new DPI
+@@ -1366,7 +1367,9 @@
+     }
+ 
+     fn handle_dm_pointer_hit_test(&self, wparam: WPARAM) -> Option<isize> {
+-        self.state.direct_manipulation.on_pointer_hit_test(wparam);
++        if let Some(direct_manipulation) = &self.state.direct_manipulation {
++            direct_manipulation.on_pointer_hit_test(wparam);
++        }
+         None
+     }
+ 
+@@ -1388,9 +1391,13 @@
+         };
+         let mut request_frame = self.state.callbacks.request_frame.take()?;
+ 
+-        self.state.direct_manipulation.update();
+-
+-        let events = self.state.direct_manipulation.drain_events();
++        let events = match &self.state.direct_manipulation {
++            Some(direct_manipulation) => {
++                direct_manipulation.update();
++                direct_manipulation.drain_events()
++            }
++            None => Vec::new(),
++        };
+         if !events.is_empty() {
+             if let Some(mut func) = self.state.callbacks.input.take() {
+                 for event in events {
+diff -ruN a/src/platform.rs b/src/platform.rs
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -252,8 +252,10 @@
+             .context("CreateWindowExW did not run correctly")?;
+         let handle = result?;
+ 
++        // sigcord: or under Wine (`running_under_wine`).
+         let disable_direct_composition = std::env::var("GPUI_DISABLE_DIRECT_COMPOSITION")
+-            .is_ok_and(|value| value == "true" || value == "1");
++            .is_ok_and(|value| value == "true" || value == "1")
++            || running_under_wine();
+         let background_executor = BackgroundExecutor::new(dispatcher.clone());
+         let foreground_executor = ForegroundExecutor::new(dispatcher);
+         let system_notifications = SystemNotificationState::new(&foreground_executor);
+@@ -1802,6 +1804,20 @@
+         )
+     };
+     result.is_ok() && flags.dwFlags & WSF_VISIBLE as u32 != 0
++}
++
++// sigcord: Wine (11.23 and before) has no DirectComposition: dcomp's
++// `DCompositionCreateDevice` returns E_NOTIMPL and DXGI's
++// `CreateSwapChainForComposition` is a stub, so no window could open there.
++// Under Wine, windows draw through a swap chain on the window itself, as
++// GPUI_DISABLE_DIRECT_COMPOSITION asks. Wine's ntdll alone exports
++// `wine_get_version`.
++fn running_under_wine() -> bool {
++    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
++    unsafe {
++        GetModuleHandleW(w!("ntdll.dll"))
++            .is_ok_and(|ntdll| GetProcAddress(ntdll, s!("wine_get_version")).is_some())
++    }
+ }
+ 
+ const PLATFORM_WINDOW_CLASS_NAME: PCWSTR = w!("Zed::PlatformWindow");
+diff -ruN a/src/window.rs b/src/window.rs
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -65,7 +65,8 @@
+     pub last_reported_capslock: Cell<Option<Capslock>>,
+     pub hovered: Cell<bool>,
+     pub last_visibility: Cell<Option<WindowVisibility>>,
+-    pub direct_manipulation: DirectManipulationHandler,
++    // sigcord: None where Direct Manipulation can't start (Wine).
++    pub direct_manipulation: Option<DirectManipulationHandler>,
+ 
+     pub(crate) renderer: RefCell<GraphicsRenderer>,
+     /// Set when the next `draw_window` call must be treated as a forced
+@@ -159,8 +160,12 @@
+         let fullscreen = None;
+         let initial_placement = None;
+ 
++        // sigcord: Direct Manipulation only turns touchpad gestures into
++        // smooth scrolling and pinches, so a window opens without it (Wine
++        // has none that works); touchpads then scroll by wheel messages.
+         let direct_manipulation = DirectManipulationHandler::new(hwnd, scale_factor)
+-            .context("initializing Direct Manipulation")?;
++            .context("initializing Direct Manipulation")
++            .log_err();
+ 
+         Ok(Self {
+             origin: Cell::new(origin),

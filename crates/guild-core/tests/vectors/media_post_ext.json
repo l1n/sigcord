@@ -1,0 +1,57 @@
+{
+ "about": "The extension a picked file goes up as a media post with: its path's if it's a picture or video, else one for its type, or null: a media post is a picture or a video. Core refuses other files (Client::start_media_post).",
+ "core": "guild_core::file_types::media_post_ext",
+ "pure": "media_post_ext",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "path": "/cache/picker123",
+    "mime": "image/jpeg"
+   },
+   "out": "jpg"
+  },
+  {
+   "in": {
+    "path": "/cache/sky.PNG",
+    "mime": ""
+   },
+   "out": "png"
+  },
+  {
+   "in": {
+    "path": "/cache/clip.mov",
+    "mime": "application/octet-stream"
+   },
+   "out": "mov"
+  },
+  {
+   "in": {
+    "path": "/cache/picker9",
+    "mime": "video/x-m4v"
+   },
+   "out": "m4v"
+  },
+  {
+   "in": {
+    "path": "/cache/doc",
+    "mime": "application/pdf"
+   },
+   "out": null
+  },
+  {
+   "in": {
+    "path": "/cache/doc.pdf",
+    "mime": "image/png"
+   },
+   "out": "png"
+  },
+  {
+   "in": {
+    "path": "/cache/x",
+    "mime": ""
+   },
+   "out": null
+  }
+ ]
+}

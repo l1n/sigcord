@@ -41,10 +41,13 @@ import org.json.JSONObject
  * Disturb: nothing rings), micPermission → bool,
  * playSound {path}, loopback → json.
  * Call links: linkKeys {link} → {root_key, room_id}; newLink → {link,
- * root_key, room_id, admin}; readLink {sfu, link, presentation} → state;
- * createLink {sfu, link, admin, name, create, auth} → state; joinLink {sfu,
- * link, auth, muted} (a state: {link, name, approval, revoked, expires_at,
- * room}). Links we made keep their admin passkey on this device.
+ * root_key, room_id, admin}; askLink {sfu, link, presentation, admin?,
+ * change?} → {info: state}, {deleted} or {fail: {status}}; createLink {sfu,
+ * link, admin, name, create, auth} → the same; joinLink {sfu,
+ * link, auth, admin?, muted} (a state: {link, name, approval, revoked,
+ * expires_at, room}). Core keeps our links' admin passkeys; oldLinkKeys →
+ * {room: admin} and dropOldLinkKeys {keys} move an earlier build's there
+ * (call_link_keys.dart).
  *
  * Events (JSON strings): the bridge's `call` events, and RingRTC's sends
  * (`send`, `send_group`, `need_auth`; see RtcEngine).
@@ -176,12 +179,21 @@ class Calls(private val app: Context, channel: MethodChannel, events: EventChann
             }
             "linkKeys" -> result.success(engine().linkKeys(str("link")).toString())
             "newLink" -> result.success(engine().newLink().toString())
-            "readLink" -> engine().readLink(str("sfu"), str("link"), str("presentation")) { state, err -> reply(result, state, err) }
+            "askLink" -> {
+                val change = call.argument<String>("change")?.let(::JSONObject)
+                engine().askLink(str("sfu"), str("link"), str("presentation"), call.argument<String>("admin"), change) { answer, err -> reply(result, answer, err) }
+            }
+            "answerRequest" -> {
+                engine?.answerRequest(str("aci"), call.argument<Boolean>("let_in") == true)
+                result.success(null)
+            }
+            "removeFromCall" -> {
+                engine?.removeFromCall(str("aci"), call.argument<Boolean>("block") == true)
+                result.success(null)
+            }
             "createLink" -> {
                 val link = str("link")
-                val admin = str("admin")
-                engine().createLink(str("sfu"), link, admin, call.argument<String>("name") ?: "", json("create"), str("auth")) { state, err ->
-                    if (state != null) admins().edit().putString(state.getString("room"), admin).apply()
+                engine().createLink(str("sfu"), link, str("admin"), call.argument<String>("name") ?: "", json("create"), str("auth")) { state, err ->
                     reply(result, state, err)
                 }
             }
@@ -189,8 +201,18 @@ class Calls(private val app: Context, channel: MethodChannel, events: EventChann
                 title = call.argument<String>("title") ?: "Call link"
                 val link = str("link")
                 val room = engine().linkKeys(link).getString("room_id")
-                engine().joinLink(str("sfu"), link, json("auth"), admins().getString(room, null), call.argument<Boolean>("muted") == true)
+                engine().joinLink(str("sfu"), link, json("auth"), call.argument<String>("admin"), call.argument<Boolean>("muted") == true)
                 result.success(room)
+            }
+            "oldLinkKeys" -> result.success(JSONObject(oldLinkKeys().all.filterValues { it is String }).toString())
+            "dropOldLinkKeys" -> {
+                // Those that still say what core has.
+                val keys = json("keys")
+                val old = oldLinkKeys()
+                val edit = old.edit()
+                keys.keys().forEach { if (old.getString(it, null) == keys.getString(it)) edit.remove(it) }
+                edit.apply()
+                result.success(null)
             }
             "playSound" -> {
                 audio.play(str("path"))
@@ -240,7 +262,10 @@ class Calls(private val app: Context, channel: MethodChannel, events: EventChann
             }
             // The glue's self-test: two CallManagers in this process call
             // each other (no network). See Loopback.kt.
-            "loopback" -> Loopback.run(app) { r -> main.post { result.success(r.toString()) } }
+            "loopback" -> {
+                val done = { r: JSONObject -> main.post { result.success(r.toString()) }; Unit }
+                if (call.argument<Boolean>("group") == true) GroupLoopback.run(app, done) else Loopback.run(app, done)
+            }
             else -> result.notImplemented()
         }
     }
@@ -249,8 +274,9 @@ class Calls(private val app: Context, channel: MethodChannel, events: EventChann
         if (state != null) result.success(state.toString()) else result.error("calls", err ?: "the call server didn't answer", null)
     }
 
-    /** The admin passkeys of the call links we made (by room id). */
-    private fun admins() = app.getSharedPreferences("call_links", Context.MODE_PRIVATE)
+    /** Where builds before December 2026 kept the admin passkeys of the call
+     * links we made (by room id). Core keeps them now. */
+    private fun oldLinkKeys() = app.getSharedPreferences("call_links", Context.MODE_PRIVATE)
 
     // RtcEngine.Out: everything goes to Dart; the phone's side of the call
     // follows the events.
@@ -266,7 +292,9 @@ class Calls(private val app: Context, channel: MethodChannel, events: EventChann
                         audio.alert(false)
                         begin(direct = true)
                     }
-                    "ended", "rejected" -> {
+                    // Not "rejected": an offer turned away never began, and
+                    // the call we have (ringing or on) goes on.
+                    "ended" -> {
                         audio.alert(false)
                         if (inDirect) end(direct = true)
                     }

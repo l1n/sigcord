@@ -83,17 +83,19 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
   @override
   Widget build(BuildContext context) {
     final store = widget.store;
+    // Core's words, the computer's log's too.
+    final words = Pure.auditLogWords;
     return Scaffold(
-      appBar: AppBar(title: const Text('Audit log')),
+      appBar: AppBar(title: Text(words['title'] as String)),
       body: FutureBuilder<List<Json>>(
         future: log,
         builder: (context, snap) {
           if (snap.hasError) return Center(child: Text('${snap.error}', style: TextStyle(color: Palette.muted)));
           final all = snap.data;
           if (all == null) return const Center(child: CircularProgressIndicator());
-          // Core's groups, in its order: those with entries.
-          final present = {for (final e in all) e['group'] as String? ?? 'server'};
-          final groups = [for (final g in Pure.auditGroups()) if (present.contains(g['key'])) g];
+          // Core's groups, in its order, every one (as Discord lists every
+          // action, and the computer's log).
+          final groups = Pure.auditGroups();
           final shown = filter.isEmpty ? all : all.where((e) => (e['group'] as String? ?? 'server') == filter).toList();
           return RefreshIndicator(
             onRefresh: () async {
@@ -105,7 +107,7 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
               SizedBox(
                 height: 48,
                 child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.fromLTRB(12, 8, 12, 4), children: [
-                  for (final (key, label) in [('', 'All'), for (final g in groups) (g['key'] as String, g['label'] as String)])
+                  for (final (key, label) in [('', words['all'] as String), for (final g in groups) (g['key'] as String, g['label'] as String)])
                     Padding(
                       padding: const EdgeInsets.only(right: 6),
                       child: ChoiceChip(
@@ -119,7 +121,8 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
               if (shown.isEmpty)
                 Padding(
                   padding: const EdgeInsets.all(32),
-                  child: Text('Nothing here yet.', textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
+                  child: Text((all.isEmpty ? words['empty'] : words['empty_filtered']) as String,
+                      textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
                 ),
               for (final e in shown) _row(store, e),
             ]),

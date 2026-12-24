@@ -1,0 +1,26 @@
+//! The pure doors of their own (pure_route.rs), one per area, tried in
+//! turn before pure.rs's own methods.
+
+/// One of the areas' methods, answered; None for every other method.
+pub(crate) fn route(request: &str) -> Option<String> {
+    let doors: [fn(&str) -> Option<String>; 17] = [
+        crate::poll_words::route,
+        crate::search_words::route,
+        crate::debug_log_words::route,
+        crate::thread_words::route,
+        crate::automod_mentions::route,
+        crate::story_compose::route,
+        crate::present::route,
+        crate::copied::route,
+        crate::map_share_editor::route,
+        crate::app_words::route,
+        crate::notify_buttons::route,
+        crate::notify_menu::route,
+        crate::dm_words::route,
+        crate::channel_icon::route,
+        crate::chat_words::route,
+        crate::screen_words::route,
+        crate::admin_words::route,
+    ];
+    doors.iter().find_map(|d| d(request))
+}

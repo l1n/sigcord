@@ -2,7 +2,7 @@
 // statically into the app. Dart finds the sg_* symbols with
 // DynamicLibrary.process(), so they must be kept (-u) and stay exported
 // (no stripping of global symbols).
-SG_RUST_SYMBOLS = -Wl,-u,_sg_start -Wl,-u,_sg_call -Wl,-u,_sg_next_change -Wl,-u,_sg_free -Wl,-u,_sg_stop -Wl,-u,_sg_last_error -Wl,-u,_sg_map_tile -Wl,-u,_sg_free_bytes -Wl,-u,_sg_log_init -Wl,-u,_sg_log -Wl,-u,_sg_log_info -Wl,-u,_sg_log_export -Wl,-u,_sg_log_report -Wl,-u,_sg_log_clear
+SG_RUST_SYMBOLS = -Wl,-u,_sg_start -Wl,-u,_sg_call -Wl,-u,_sg_next_change -Wl,-u,_sg_free -Wl,-u,_sg_stop -Wl,-u,_sg_last_error -Wl,-u,_sg_map_tile -Wl,-u,_sg_free_bytes -Wl,-u,_sg_log_init -Wl,-u,_sg_log -Wl,-u,_sg_log_info -Wl,-u,_sg_log_export -Wl,-u,_sg_log_report -Wl,-u,_sg_log_clear -Wl,-u,_sg_at_rest_selftest
 OTHER_LDFLAGS[sdk=iphonesimulator*] = $(inherited) -force_load $(PROJECT_DIR)/rust/iphonesimulator/libguild_ffi.a -framework Security $(SG_RUST_SYMBOLS)
 OTHER_LDFLAGS[sdk=iphoneos*] = $(inherited) -force_load $(PROJECT_DIR)/rust/iphoneos/libguild_ffi.a -framework Security $(SG_RUST_SYMBOLS)
 // The Rust simulator lib is arm64 only (Apple Silicon).

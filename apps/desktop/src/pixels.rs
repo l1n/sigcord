@@ -2,13 +2,14 @@
 //! BGRA, and the BGRA order GPUI draws in.
 
 /// The biggest frame we send of a screen (bigger ones are shrunk).
-#[cfg_attr(not(all(feature = "presage", target_os = "macos")), allow(dead_code))]
+#[cfg_attr(all(target_os = "macos", not(feature = "presage")), allow(dead_code))]
 pub const MAX_W: usize = 1920;
-#[cfg_attr(not(all(feature = "presage", target_os = "macos")), allow(dead_code))]
+#[cfg_attr(all(target_os = "macos", not(feature = "presage")), allow(dead_code))]
 pub const MAX_H: usize = 1080;
 
 /// A captured frame, tightly packed.
-#[cfg_attr(not(all(feature = "presage", target_os = "macos")), allow(dead_code))]
+#[cfg_attr(all(target_os = "macos", not(feature = "presage")), allow(dead_code))]
+#[derive(Clone, PartialEq)]
 pub enum Pixels {
     /// 4 bytes a pixel: B, G, R, A.
     Bgra { w: u32, h: u32, px: Vec<u8> },
@@ -19,7 +20,7 @@ pub enum Pixels {
 
 /// 4-byte pixels shrunk (nearest pixel, whole steps) to fit `max_w`×`max_h`,
 /// tightly packed; even sizes, as encoders like.
-#[cfg_attr(not(all(feature = "presage", target_os = "macos")), allow(dead_code))]
+#[cfg_attr(all(target_os = "macos", not(feature = "presage")), allow(dead_code))]
 pub fn shrink4(src: &[u8], w: usize, h: usize, stride: usize, max_w: usize, max_h: usize) -> (usize, usize, Vec<u8>) {
     let step = w.div_ceil(max_w.max(1)).max(h.div_ceil(max_h.max(1))).max(1);
     let (w2, h2) = (((w / step) & !1).max(2).min(w), ((h / step) & !1).max(2).min(h));
@@ -39,7 +40,7 @@ pub fn shrink4(src: &[u8], w: usize, h: usize, stride: usize, max_w: usize, max_
 }
 
 /// NV12 planes (with their row strides) as tightly packed NV12.
-#[cfg_attr(not(all(feature = "presage", target_os = "macos")), allow(dead_code))]
+#[cfg_attr(all(target_os = "macos", not(feature = "presage")), allow(dead_code))]
 pub fn tight_nv12(y: &[u8], y_stride: usize, uv: &[u8], uv_stride: usize, w: usize, h: usize) -> Vec<u8> {
     let cw = w.div_ceil(2) * 2;
     let ch = h.div_ceil(2);
@@ -77,6 +78,15 @@ pub fn nv12_to_bgra(px: &[u8], w: usize, h: usize, step: usize, full: bool) -> (
         }
     }
     (w2, h2, out)
+}
+
+/// 4-byte pixels, solid: cameras and screens leave their spare byte 0,
+/// which would show as see-through.
+#[cfg_attr(all(target_os = "macos", not(feature = "presage")), allow(dead_code))]
+pub fn opaque(px: &mut [u8]) {
+    for p in px.chunks_exact_mut(4) {
+        p[3] = 255;
+    }
 }
 
 /// RGBA to BGRA (or back): red and blue change places.

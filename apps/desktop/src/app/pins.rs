@@ -137,21 +137,26 @@ impl GuildApp {
                                     .child("Jump")
                                     .on_click(cx.listener(move |this, _, _, cx| this.jump_to(&jump, cx))),
                             )
-                            .child(
-                                div()
-                                    .id(("pin-unpin", pi))
-                                    .size(px(22.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(4.))
-                                    .bg(t::hover_strong())
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(t::danger()))
-                                    .tooltip_text("Unpin")
-                                    .child(tw::icon("x", px(14.)).text_color(t::text()))
-                                    .on_click(cx.listener(move |this, _, _, cx| this.set_pinned(unpin.clone(), false, cx))),
-                            ),
+                            // Only where core's can_pin says, as the
+                            // phone's pins have it: a timeout, or a chat
+                            // we can't post in, holds pins.
+                            .when(m.actions.can_pin, |d| {
+                                d.child(
+                                    div()
+                                        .id(("pin-unpin", pi))
+                                        .size(px(22.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(4.))
+                                        .bg(t::hover_strong())
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(t::danger()))
+                                        .tooltip_text("Unpin")
+                                        .child(tw::icon("x", px(14.)).text_color(t::text()))
+                                        .on_click(cx.listener(move |this, _, _, cx| this.set_pinned(unpin.clone(), false, cx))),
+                                )
+                            }),
                     ),
             );
         }
@@ -180,7 +185,7 @@ impl GuildApp {
                         .bg(t::rail())
                         .rounded_t(px(8.))
                         .child(tw::icon("pin", px(20.)).text_color(t::muted()))
-                        .child(div().flex_1().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child("Pinned Messages"))
+                        .child(div().flex_1().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(guild_core::app_words::PINNED_MESSAGES))
                         .child(div().text_xs().text_color(t::muted()).child(SharedString::from(match pinned.len() {
                             0 => String::new(),
                             1 => "1 pinned".into(),

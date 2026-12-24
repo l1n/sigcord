@@ -1,0 +1,283 @@
+diff -ruN a/src/gpui_linux.rs b/src/gpui_linux.rs
+--- a/src/gpui_linux.rs
++++ b/src/gpui_linux.rs
+@@ -2,3 +2,5 @@
+ mod linux;
+ 
+ pub use linux::{current_platform, linux_platform};
++// sigcord: see linux.rs.
++pub use linux::set_activation_token;
+diff -ruN a/src/linux/platform.rs b/src/linux/platform.rs
+--- a/src/linux/platform.rs
++++ b/src/linux/platform.rs
+@@ -1764,10 +1764,69 @@
+     }
+ }
+ 
++/// sigcord: a secret copied (the app's copied.rs: a backup's recovery key,
++/// a webhook's address) comes with this metadata, and goes on the clipboard
++/// with [`PASSWORD_HINT_MIME`] beside its text, saying [`PASSWORD_HINT_SECRET`]:
++/// the hint password managers give, which KDE's Klipper (and other
++/// clipboard managers) read as "keep this out of the history" (Klipper's
++/// historymodel.cpp: `data->data("x-kde-passwordManagerHint") == "secret"`).
++pub(super) const SECRET_METADATA: &str = "sigcord:secret";
++pub(super) const PASSWORD_HINT_MIME: &str = "x-kde-passwordManagerHint";
++pub(super) const PASSWORD_HINT_SECRET: &[u8] = b"secret";
++
++/// sigcord: whether `item` is a secret (see SECRET_METADATA).
++pub(super) fn is_secret(item: &gpui::ClipboardItem) -> bool {
++    item.metadata().is_some_and(|m| m == SECRET_METADATA)
++}
++
++/// sigcord: what a file manager put on the clipboard (text/uri-list, as
++/// RFC 2483: one URI a line, `#` comments), as the files themselves and
++/// then their paths as text, the way GPUI's macOS reader gives Finder's;
++/// None unless at least one line is a file:// address.
++#[cfg(any(feature = "wayland", feature = "x11"))]
++pub(crate) fn file_list_item(list: &[u8]) -> Option<ClipboardItem> {
++    let list = std::str::from_utf8(list).ok()?;
++    let paths: Vec<PathBuf> = list
++        .lines()
++        .map(str::trim)
++        .filter(|l| !l.is_empty() && !l.starts_with('#'))
++        .filter_map(|l| url::Url::parse(l).ok())
++        .filter(|u| u.scheme() == "file")
++        .filter_map(|u| u.to_file_path().ok())
++        .collect();
++    if paths.is_empty() {
++        return None;
++    }
++    let text = paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n");
++    Some(ClipboardItem {
++        entries: vec![
++            gpui::ClipboardEntry::ExternalPaths(gpui::ExternalPaths(paths.into())),
++            gpui::ClipboardEntry::String(gpui::ClipboardString::new(text)),
++        ],
++    })
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+     use gpui::{Point, px};
++
++    // sigcord: see file_list_item.
++    #[cfg(any(feature = "wayland", feature = "x11"))]
++    #[test]
++    fn a_file_managers_uri_list_reads_as_its_files_then_their_paths() {
++        let item = file_list_item(b"# copied\r\nfile:///home/owl/roof%20at%202am.png\r\nfile:///tmp/notes.txt\r\n").expect("files");
++        match &item.entries[..] {
++            [gpui::ClipboardEntry::ExternalPaths(p), gpui::ClipboardEntry::String(s)] => {
++                assert_eq!(p.paths(), [PathBuf::from("/home/owl/roof at 2am.png"), PathBuf::from("/tmp/notes.txt")]);
++                assert_eq!(s.text(), "/home/owl/roof at 2am.png\n/tmp/notes.txt");
++            }
++            other => panic!("{other:?}"),
++        }
++        assert!(file_list_item(b"https://example.org/hills.png\r\n").is_none(), "a link isn't a file");
++        assert!(file_list_item(b"").is_none());
++        assert!(file_list_item(&[0xff, 0xfe]).is_none());
++    }
+ 
+     #[test]
+     fn power_mode_callbacks_can_reenter_and_replace_themselves() -> anyhow::Result<()> {
+diff -ruN a/src/linux/wayland/client.rs b/src/linux/wayland/client.rs
+--- a/src/linux/wayland/client.rs
++++ b/src/linux/wayland/client.rs
+@@ -1499,6 +1499,11 @@
+             for mime_type in TEXT_MIME_TYPES {
+                 data_source.offer(mime_type.to_string());
+             }
++            // sigcord: a secret also offers the password hint (platform.rs);
++            // the clipboard's send answers it.
++            if state.clipboard.holds_secret() {
++                data_source.offer(crate::linux::platform::PASSWORD_HINT_MIME.to_string());
++            }
+             data_source.offer(state.clipboard.self_mime());
+             data_device.set_selection(Some(&data_source), serial.as_raw());
+         }
+diff -ruN a/src/linux/wayland/clipboard.rs b/src/linux/wayland/clipboard.rs
+--- a/src/linux/wayland/clipboard.rs
++++ b/src/linux/wayland/clipboard.rs
+@@ -117,6 +117,15 @@
+         Some(ClipboardItem::new_string(result))
+     }
+ 
++    /// sigcord: copied files (text/uri-list), as paths.
++    fn read_files(&self, connection: &Connection) -> Option<ClipboardItem> {
++        if !self.has_mime_type(FILE_LIST_MIME_TYPE) {
++            return None;
++        }
++        let bytes = self.read_bytes(connection, FILE_LIST_MIME_TYPE)?;
++        crate::linux::platform::file_list_item(&bytes)
++    }
++
+     fn read_image(&self, connection: &Connection) -> Option<ClipboardItem> {
+         for format in ImageFormat::iter() {
+             let mime_type = format.mime_type();
+@@ -174,7 +183,17 @@
+         self.self_mime.clone()
+     }
+ 
+-    pub fn send(&self, _mime_type: String, fd: OwnedFd) {
++    /// sigcord: whether what we hold is a secret (platform.rs).
++    pub fn holds_secret(&self) -> bool {
++        self.contents.as_ref().is_some_and(crate::linux::platform::is_secret)
++    }
++
++    pub fn send(&self, mime_type: String, fd: OwnedFd) {
++        // sigcord: a secret's password hint says "secret", not the text.
++        if mime_type == crate::linux::platform::PASSWORD_HINT_MIME && self.holds_secret() {
++            self.send_bytes(fd, crate::linux::platform::PASSWORD_HINT_SECRET.to_vec());
++            return;
++        }
+         if let Some(text) = self.contents.as_ref().and_then(|contents| contents.text()) {
+             self.send_bytes(fd, text.as_bytes().to_owned());
+         }
+@@ -200,8 +219,11 @@
+             return self.contents.clone();
+         }
+ 
++        // sigcord: a file manager's copied files are files (see the X11
++        // reader's note).
+         let item = offer
+-            .read_text(&self.connection)
++            .read_files(&self.connection)
++            .or_else(|| offer.read_text(&self.connection))
+             .or_else(|| offer.read_image(&self.connection))?;
+ 
+         self.cached_read = Some(item.clone());
+diff -ruN a/src/linux/wayland/window.rs b/src/linux/wayland/window.rs
+--- a/src/linux/wayland/window.rs
++++ b/src/linux/wayland/window.rs
+@@ -1892,6 +1892,13 @@
+ 
+     fn activate(&self) {
+         let state = self.borrow();
++        // sigcord: a press on a notification brings its own token (linux.rs).
++        if let Some(activation) = &state.globals.activation {
++            if let Some(token) = crate::linux::take_activation_token() {
++                activation.activate(token, &state.surface);
++                return;
++            }
++        }
+         if let (Some(activation), Some(app_id)) = (&state.globals.activation, state.app_id.clone())
+         {
+             let token = activation.get_activation_token(
+diff -ruN a/src/linux/x11/client.rs b/src/linux/x11/client.rs
+--- a/src/linux/x11/client.rs
++++ b/src/linux/x11/client.rs
+@@ -1848,13 +1848,22 @@
+ 
+     pub(crate) fn write_to_clipboard(&self, item: gpui::ClipboardItem) {
+         let mut state = self.0.borrow_mut();
+-        state
+-            .clipboard
+-            .set_text(
+-                std::borrow::Cow::Owned(item.text().unwrap_or_default()),
++        let text = std::borrow::Cow::Owned(item.text().unwrap_or_default());
++        // sigcord: a secret also offers the password hint (platform.rs).
++        let written = if crate::linux::platform::is_secret(&item) {
++            state.clipboard.set_secret_text(
++                text,
+                 clipboard::ClipboardKind::Clipboard,
+                 clipboard::WaitConfig::None,
+             )
++        } else {
++            state.clipboard.set_text(
++                text,
++                clipboard::ClipboardKind::Clipboard,
++                clipboard::WaitConfig::None,
++            )
++        };
++        written
+             .context("X11: Failed to write to clipboard (clipboard)")
+             .log_with_level(log::Level::Debug);
+         state.clipboard_item.replace(item);
+diff -ruN a/src/linux/x11/clipboard.rs b/src/linux/x11/clipboard.rs
+--- a/src/linux/x11/clipboard.rs
++++ b/src/linux/x11/clipboard.rs
+@@ -79,7 +79,11 @@
+         TEXT_MIME_UNKNOWN: b"text/plain",
+ 
+         // HTML: b"text/html",
+-        // URI_LIST: b"text/uri-list",
++        // sigcord: a file manager's copied files (GNOME Files, Dolphin,
++        // Thunar and others all offer it).
++        URI_LIST: b"text/uri-list",
++        // sigcord: a secret's hint (platform.rs, PASSWORD_HINT_MIME).
++        PASSWORD_HINT: b"x-kde-passwordManagerHint",
+ 
+         PNG__MIME: ImageFormat::mime_type(ImageFormat::Png ).as_bytes(),
+         JPEG_MIME: ImageFormat::mime_type(ImageFormat::Jpeg).as_bytes(),
+@@ -995,6 +999,28 @@
+         self.inner.write(data, selection, wait)
+     }
+ 
++    /// sigcord: `message` as a secret: its text, and the password hint
++    /// beside it (platform.rs, SECRET_METADATA), written together so a
++    /// clipboard manager asking for the targets sees both.
++    pub(crate) fn set_secret_text(
++        &self,
++        message: Cow<'_, str>,
++        selection: ClipboardKind,
++        wait: WaitConfig,
++    ) -> Result<()> {
++        let data = vec![
++            ClipboardData {
++                bytes: message.into_owned().into_bytes(),
++                format: self.inner.atoms.UTF8_STRING,
++            },
++            ClipboardData {
++                bytes: crate::linux::platform::PASSWORD_HINT_SECRET.to_vec(),
++                format: self.inner.atoms.PASSWORD_HINT,
++            },
++        ];
++        self.inner.write(data, selection, wait)
++    }
++
+     fn image_format_atom(&self, format: ImageFormat) -> Atom {
+         match format {
+             ImageFormat::Png => self.inner.atoms.PNG__MIME,
+@@ -1025,6 +1051,16 @@
+     }
+ 
+     pub(crate) fn get_any(&self, selection: ClipboardKind) -> Result<ClipboardItem> {
++        // sigcord: files copied in a file manager are files, as Finder's
++        // (macOS) and Explorer's (CF_HDROP, Windows) are: their paths, and
++        // the paths as text after. Only file:// addresses count, so a
++        // browser's link (also a URI list) still reads as before.
++        if let Ok(list) = self.inner.read(&[self.inner.atoms.URI_LIST], selection) {
++            if let Some(item) = crate::linux::platform::file_list_item(&list.bytes) {
++                return Ok(item);
++            }
++        }
++
+         let image_entries = ImageFormat::iter()
+             .map(|format| (self.image_format_atom(format), format))
+             .collect::<Vec<_>>();
+diff -ruN a/src/linux.rs b/src/linux.rs
+--- a/src/linux.rs
++++ b/src/linux.rs
+@@ -32,6 +32,22 @@
+ 
+ use gpui::WindowingModes;
+ 
++/// sigcord: the token the notification server gives with a press on a
++/// notification (`ActivationToken`). Under Wayland only it lets a window
++/// come forward for that press: the press was on the desktop, not on us.
++static ACTIVATION_TOKEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
++
++/// sigcord: the next window to be activated uses `token`; None to forget
++/// one that wasn't needed.
++pub fn set_activation_token(token: Option<String>) {
++    *ACTIVATION_TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = token;
++}
++
++#[cfg(feature = "wayland")]
++pub(crate) fn take_activation_token() -> Option<String> {
++    ACTIVATION_TOKEN.lock().unwrap_or_else(|e| e.into_inner()).take()
++}
++
+ /// Returns the default platform implementation for the current OS.
+ ///
+ /// A windowed platform connects to the display server the process environment names, or starts

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'attachments.dart';
+import 'copied.dart';
 import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -27,10 +28,7 @@ Future<void> showTemplate(BuildContext context, GuildStore store) async {
         IconButton(
           tooltip: 'Copy',
           icon: const Icon(Icons.copy_rounded),
-          onPressed: () {
-            Clipboard.setData(ClipboardData(text: json));
-            store.showNotice('Template copied.');
-          },
+          onPressed: () => copyText(json, 'Template copied.', store.showNotice, what: Copying.text),
         ),
         IconButton(tooltip: 'Share', icon: const Icon(Icons.share_rounded), onPressed: () => NativeFiles.shareText(json)),
       ]),

@@ -1,0 +1,26 @@
+{
+ "about": "How many messages a thread has, as its chip under the message says it.",
+ "core": "guild_core::thread_words::count_label",
+ "pure": "thread_count",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "count": 0
+   },
+   "out": "No messages yet"
+  },
+  {
+   "in": {
+    "count": 1
+   },
+   "out": "1 message"
+  },
+  {
+   "in": {
+    "count": 12
+   },
+   "out": "12 messages"
+  }
+ ]
+}

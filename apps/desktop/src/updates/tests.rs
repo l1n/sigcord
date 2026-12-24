@@ -72,6 +72,7 @@ fn offer_for(zip: &[u8], name: &str, build: &str) -> OfferView {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "a macOS app: codesign, ditto, open, CoreGraphics")]
 fn an_update_is_checked_before_its_offered() {
     let d = tmp("prepare");
     let me = installed(&d);
@@ -127,6 +128,8 @@ fn an_update_is_checked_before_its_offered() {
 }
 
 #[test]
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), ignore = "a macOS app: codesign, ditto, open, CoreGraphics")]
 fn an_unwritable_folder_is_known_up_front() {
     use std::os::unix::fs::PermissionsExt;
     let d = tmp("blocked");
@@ -142,15 +145,18 @@ fn an_unwritable_folder_is_known_up_front() {
 
 #[test]
 fn old_downloads_are_cleared() {
+    // This system's downloads (`sigcord-mac-…`, `sigcord-linux-…`, …).
+    let w = super::platform().desktop_word().unwrap();
     let d = tmp("clean");
     std::fs::create_dir_all(d.join("staged-2-7/sigcord.app")).unwrap();
-    for f in ["sigcord-mac-1-5.zip", "sigcord-mac-2-7.zip", "sigcord-mac-3-9.zip", "sigcord-mac-3-9.part", "notified"] {
-        std::fs::write(d.join(f), b"x").unwrap();
+    for f in ["1-5.zip", "2-7.zip", "3-9.zip", "3-9.part"] {
+        std::fs::write(d.join(format!("sigcord-{w}-{f}")), b"x").unwrap();
     }
+    std::fs::write(d.join("notified"), b"x").unwrap();
     clean_cache(&d, b("2"));
     let mut left: Vec<String> = std::fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     left.sort();
-    assert_eq!(left, vec!["notified", "sigcord-mac-3-9.zip"]);
+    assert_eq!(left, vec!["notified".to_string(), format!("sigcord-{w}-3-9.zip")]);
     std::fs::remove_dir_all(&d).unwrap();
 }
 
@@ -162,6 +168,7 @@ use crate::test_wait::{until, WAIT};
 /// what it mustn't install, gets the right one ready, and installs it over
 /// a fake running app in a temp folder.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[cfg_attr(not(target_os = "macos"), ignore = "a macOS app: codesign, ditto, open, CoreGraphics")]
 async fn joins_finds_checks_and_installs_on_the_mock_network() {
     use guild_core::mock::MockNetwork;
     use guild_core::views::{NotifyLevel, NotifySetting};
@@ -269,7 +276,8 @@ fn a_real_published_zip() {
 
 // ------------------------------------------------- installing by itself
 
-use super::auto::{may_install, may_restart_now, Activity, Hold, AWAY_AFTER};
+use guild_core::updates::desktop::AWAY_AFTER;
+use super::auto::{may_install, may_restart_now, Activity, Hold};
 use super::guard::{at_start, open_flags, quit_cleanly, ran_a_minute, Frame, FrameState, How, Outcome, Resume, Shown};
 
 fn ready_at(staged: PathBuf, build: &str) -> Ready {
@@ -313,6 +321,7 @@ fn restarts_only_when_nobody_needs_it() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "a macOS app: codesign, ditto, open, CoreGraphics")]
 fn the_macs_idle_time_reads() {
     // What the decision uses for "away": seconds since the last input.
     let idle = auto::system_idle().expect("CGEventSourceSecondsSinceLastEventType");
@@ -357,6 +366,7 @@ fn running(bundle: &Path) -> Installed {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "a macOS app: codesign, ditto, open, CoreGraphics")]
 fn a_new_build_keeps_the_old_one_for_a_minute() {
     let (d, me, r, cache) = swap_setup("first-minute");
     let resume = Resume {
@@ -390,6 +400,7 @@ fn a_new_build_keeps_the_old_one_for_a_minute() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "a macOS app: codesign, ditto, open, CoreGraphics")]
 fn a_crashed_first_start_puts_the_old_app_back() {
     let (d, me, r, cache) = swap_setup("crash");
     // Installed as the app quit: no window to put back.
@@ -414,6 +425,7 @@ fn a_crashed_first_start_puts_the_old_app_back() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "a macOS app: codesign, ditto, open, CoreGraphics")]
 fn with_no_backup_a_crashed_build_carries_on() {
     let (d, me, r, cache) = swap_setup("no-backup");
     guard::swap(&r, &me.bundle, &cache, me.info.build, How::Restart, None).unwrap();
@@ -426,6 +438,7 @@ fn with_no_backup_a_crashed_build_carries_on() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "a macOS app: codesign, ditto, open, CoreGraphics")]
 fn the_minute_never_takes_a_backup_just_made() {
     let (d, me, r, cache) = swap_setup("fresh-backup");
     // Build 1 swaps itself for 2 (say a few seconds after it started);
@@ -438,6 +451,7 @@ fn the_minute_never_takes_a_backup_just_made() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "a macOS app: codesign, ditto, open, CoreGraphics")]
 fn other_copies_records_are_dropped() {
     let (d, me, r, cache) = swap_setup("stale");
     guard::swap(&r, &me.bundle, &cache, me.info.build, How::Quit, None).unwrap();
@@ -464,10 +478,11 @@ fn a_translocated_copy_doesnt_update_itself() {
 /// A stand-in for `open` that logs each call and acts out `script` (its
 /// shell lines, with $N the call's number), for the relaunch's tests.
 fn fake_open(dir: &Path, script: &str) -> (PathBuf, PathBuf) {
-    use std::os::unix::fs::PermissionsExt;
     let (exe, log) = (dir.join("fake-open"), dir.join("open.log"));
     std::fs::write(&exe, format!("#!/bin/sh\necho \"$*\" >> '{}'\nN=$(wc -l < '{}' | tr -d ' ')\n{script}\n", log.display(), log.display())).unwrap();
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Its tests run on a Mac only (a shell script can't run on Windows).
+    #[cfg(unix)]
+    std::fs::set_permissions(&exe, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     (exe, log)
 }
 
@@ -484,6 +499,7 @@ fn gone_pid() -> u32 {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "a macOS app: codesign, ditto, open, CoreGraphics")]
 fn if_macos_wont_open_the_new_build_the_old_one_opens() {
     let (d, me, r, cache) = swap_setup("refused");
     guard::swap(&r, &me.bundle, &cache, me.info.build, How::Auto, None).unwrap();
@@ -500,6 +516,7 @@ fn if_macos_wont_open_the_new_build_the_old_one_opens() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "a macOS app: codesign, ditto, open, CoreGraphics")]
 fn a_new_build_that_dies_in_its_first_minute_is_opened_once_more() {
     let (d, me, r, cache) = swap_setup("dies");
     guard::swap(&r, &me.bundle, &cache, me.info.build, How::Auto, None).unwrap();
@@ -517,6 +534,7 @@ fn a_new_build_that_dies_in_its_first_minute_is_opened_once_more() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "a macOS app: codesign, ditto, open, CoreGraphics")]
 fn a_healthy_or_cleanly_quit_new_build_is_left_alone() {
     // Healthy: still running when its minute ends the record.
     let (d, me, r, cache) = swap_setup("healthy");
@@ -525,6 +543,8 @@ fn a_healthy_or_cleanly_quit_new_build_is_left_alone() {
     let (open, log) = fake_open(&d, &format!("sleep 30 & echo $! > '{}'; exit 0", pidf.display()));
     let mut w = bundle::watch_after_exit(gone_pid(), &me.bundle, &cache, &[open.as_os_str()], 100).unwrap();
     std::thread::sleep(Duration::from_millis(500));
+    // Under load the fake app may not have written its pid yet.
+    crate::test_wait::until_blocking("the new build's pid file", || pidf.exists());
     let app_pid: i32 = std::fs::read_to_string(&pidf).unwrap().trim().parse().unwrap();
     std::fs::remove_file(cache.join(guard::SWAP)).unwrap();
     assert!(w.wait().unwrap().success());

@@ -48,7 +48,7 @@ pub fn list(app: &Entity<GuildApp>, sid: &ServerId, hooks: &[WebhookView], cx: &
     let _ = cx;
     let mut list = div().flex().flex_col().gap_1();
     for (i, w) in hooks.iter().enumerate() {
-        let (app, sid, id) = (app.clone(), sid.clone(), w.id.clone());
+        let (app, sid, id, name) = (app.clone(), sid.clone(), w.id.clone(), w.name.clone());
         list = list.child(
             div()
                 .flex()
@@ -66,17 +66,16 @@ pub fn list(app: &Entity<GuildApp>, sid: &ServerId, hooks: &[WebhookView], cx: &
                         .flex()
                         .flex_col()
                         .child(div().flex().items_center().gap_1p5().text_color(t::text_strong()).font_weight(FontWeight::MEDIUM).child(tw::line(&w.name, px(16.))).child(app_tag()))
-                        .child(div().text_xs().text_color(t::muted()).child(SharedString::from(format!(
-                            "Posts in #{} · Hosted by {}{} · Made by {}",
-                            w.channel_name,
-                            w.host_name,
-                            if w.base_url.is_none() { " (offline)" } else { "" },
-                            w.created_by_name
-                        )))),
+                        // Core's words, the phone's too.
+                        .child(div().text_xs().text_color(t::muted()).child(SharedString::from(format!("{} · {}", w.line, w.made_by)))),
                 )
-                .child(Button::new(("webhook-delete", i)).small().danger().label("Delete").on_click(move |_, _, cx| {
-                    let (sid, id) = (sid.clone(), id.clone());
-                    app.update(cx, |a, cx| a.run(cx, move |c| async move { c.delete_webhook(&sid, &id).await }));
+                .child(Button::new(("webhook-delete", i)).small().danger().label("Delete").on_click(move |_, w, cx| {
+                    // Core's question, the phone's too.
+                    let (app, sid, id) = (app.clone(), sid.clone(), id.clone());
+                    crate::forms::confirm_asked(w, cx, guild_core::asks::delete_webhook_confirm(&name), None, move |_, cx| {
+                        let (sid, id) = (sid.clone(), id.clone());
+                        app.update(cx, |a, cx| a.run(cx, move |c| async move { c.delete_webhook(&sid, &id).await }));
+                    });
                 })),
         );
     }
@@ -233,9 +232,9 @@ impl Render for NewWebhook {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().flex_1().min_w(px(0.)).rounded(px(4.)).bg(t::input_bg()).px_2().py_1p5().font_family("Menlo").text_xs().text_color(t::text_strong()).child(SharedString::from(u.clone())))
+                        .child(div().flex_1().min_w(px(0.)).rounded(px(4.)).bg(t::input_bg()).px_2().py_1p5().font_family(crate::theme::MONO).text_xs().text_color(t::text_strong()).child(SharedString::from(u.clone())))
                         .child(Button::new("webhook-copy").primary().label(if copied { "Copied" } else { "Copy" }).on_click(cx.listener(move |f, _, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(u.clone()));
+                            crate::copied::copy(u.clone(), crate::copied::What::WebhookUrl, cx);
                             if let Step::Made { copied, .. } = &mut f.step {
                                 *copied = true;
                             }
@@ -254,7 +253,8 @@ impl Render for NewWebhook {
                 )
                 .into_any_element();
         }
-        let channels = self.channels.iter().map(|(_, n)| format!("#{n}")).collect();
+        // Core's names: "#general", "Lounge" (webhook_channels).
+        let channels = self.channels.iter().map(|(_, n)| n.clone()).collect();
         let hosts: Vec<String> = self.hosts.iter().map(|h| h.name.clone()).collect();
         let host_url = self.hosts.get(self.host).map(|h| h.base_url.clone());
         let mut body = div()

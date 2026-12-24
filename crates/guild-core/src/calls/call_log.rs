@@ -12,6 +12,10 @@ use crate::ids::Aci;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tracked {
     pub peer: Aci,
+    /// As text in JSON, as `direct::id_text` writes ids: half of all call
+    /// ids are past 2^63, and Dart's JSON turns those into doubles, which
+    /// don't read back (the phone keeps this log as JSON between phases).
+    #[serde(with = "super::direct::id_text")]
     pub call: u64,
     /// When it began (ms).
     pub at: u64,
@@ -60,10 +64,9 @@ impl CallLog {
             }
             // Turned away before it began: nothing here. One turned away
             // busy got its line as the busy went out (`calls::log_busy`).
-            CallPhase::Rejected(_) => {
-                self.calls.retain(|c| c.call != call);
-                None
-            }
+            // One naming a call under way is an old copy of its offer: the
+            // call goes on, and its line comes when it ends.
+            CallPhase::Rejected(_) => None,
             _ => None,
         }
     }
@@ -101,6 +104,18 @@ mod tests {
         assert_eq!(log.on_phase(&aci("cy"), 3, &CallPhase::Rejected("Busy".into()), 230), None);
         let ada = log.on_phase(&aci("ada"), 1, &CallPhase::Ended("RemoteHangup".into()), 300).unwrap();
         assert!(ada.call.accepted && ada.call.at == 100);
+    }
+
+    /// An expired copy of a ringing call's offer, turned away, said with
+    /// that call's id: the call's line still comes when it ends.
+    #[test]
+    fn an_offer_turned_away_keeps_the_calls_line() {
+        let mut log = CallLog::default();
+        log.on_phase(&aci("ada"), 9, &CallPhase::Incoming { video: false }, 100);
+        assert_eq!(log.on_phase(&aci("ada"), 9, &CallPhase::Rejected("ReceivedOfferExpired".into()), 150), None);
+        assert_eq!(log.on_phase(&aci("ada"), 8, &CallPhase::Rejected("ReceivedOfferExpired".into()), 160), None);
+        let line = log.on_phase(&aci("ada"), 9, &CallPhase::Ended("RemoteHangup".into()), 200).unwrap();
+        assert_eq!((line.call.call, line.call.at), (9, 100));
     }
 
     #[test]

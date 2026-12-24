@@ -133,6 +133,7 @@ impl Client {
     /// [`Client::start_attachment`] in reply to a message: the file carries
     /// the quote, as a picture sent in reply from Signal's apps does.
     pub async fn start_attachment_reply(&self, group: &GroupId, path: &str, caption: &str, reply_to: Option<&MessageRef>) -> CResult<u64> {
+        self.may_post_files(group, reply_to.is_some())?;
         let quote = reply_to.map(|r| self.quote_of(r)).transpose()?;
         let msg = self.file_message(group, path, caption, OutgoingMessage { quote, ..Default::default() })?;
         Ok(self.queue_send(group, msg, vec![]).0)
@@ -148,18 +149,40 @@ impl Client {
 
     /// [`Client::start_attachment`] for a voice message.
     pub async fn start_voice(&self, group: &GroupId, path: &str) -> CResult<u64> {
+        self.may_post_files(group, false)?;
         let msg = self.file_message(group, path, "", OutgoingMessage { voice: true, ..Default::default() })?;
         Ok(self.queue_send(group, msg, vec![]).0)
     }
 
+    /// A voice message the app has just recorded ([`crate::voice_note`]),
+    /// in reply to a message if one is given, as a picture sent in reply
+    /// does. Once it's queued the file is the message's own, as a fetched
+    /// GIF is: moved into the outbox and removed once it's sent or
+    /// deleted. If it's refused (a timeout, no permission) it's still the
+    /// caller's, to offer again.
+    pub async fn start_recorded_voice(&self, group: &GroupId, path: &str, reply_to: Option<&MessageRef>) -> CResult<u64> {
+        let quote = reply_to.map(|r| self.quote_of(r)).transpose()?;
+        let msg = self.file_message(group, path, "", OutgoingMessage { voice: true, quote, ..Default::default() })?;
+        Ok(self.queue_send(group, msg, vec![PathBuf::from(path)]).0)
+    }
+
+    /// [`Client::start_recorded_voice`] from a thread's composer: in the
+    /// thread, as a reply to one of its messages or (by default) its root.
+    pub async fn start_recorded_voice_in_thread(&self, server: &ServerId, id: &str, path: &str, reply_to: Option<&MessageRef>) -> CResult<u64> {
+        let (g, target) = self.thread_target(server, id, reply_to)?;
+        self.start_recorded_voice(&g, path, Some(&target)).await
+    }
+
     /// [`Client::start_attachment`] for view-once media.
     pub async fn start_view_once(&self, group: &GroupId, path: &str) -> CResult<u64> {
+        self.may_post_files(group, false)?;
         let msg = self.view_once_message(group, path)?;
         Ok(self.queue_send(group, msg, vec![]).0)
     }
 
     /// [`Client::start_attachment`] for a saved GIF.
     pub async fn start_gif(&self, group: &GroupId, id: &str) -> CResult<u64> {
+        self.may_post_files(group, false)?;
         let path = self.saved_gif_path(id)?;
         let msg = self.file_message(group, &path, "", OutgoingMessage { gif: true, ..Default::default() })?;
         Ok(self.queue_send(group, msg, vec![]).0)
@@ -167,6 +190,7 @@ impl Client {
 
     /// [`Client::start_attachment`] for a GIF found by search (fetched first).
     pub async fn start_found_gif(&self, group: &GroupId, gif: &crate::gifsearch::FoundGif) -> CResult<u64> {
+        self.may_post_files(group, false)?;
         let (msg, path) = self.found_gif_message(group, gif).await?;
         Ok(self.queue_send(group, msg, vec![path]).0)
     }
@@ -176,6 +200,7 @@ impl Client {
     /// stays to retry or delete. It goes to the front of Recents.
     pub async fn start_sticker(&self, group: &GroupId, sticker: Sticker) -> CResult<u64> {
         self.may_post(group)?;
+        self.posts_only(group, false, false)?;
         self.slowmode_queued(group)?;
         self.note_sticker_sent(&sticker);
         let msg = self.with_timer(group, OutgoingMessage { sticker: Some(sticker), ..Default::default() });
@@ -203,6 +228,10 @@ impl Client {
         // itself); making the thread checks what it needs.
         if !posted {
             self.may_post(group)?;
+            let quote = self.inner.outbox.lock().unwrap().get(group, sent_at).and_then(|p| p.msg.quote.clone());
+            if let Some(q) = quote {
+                self.reply_open(&MessageRef { group: *group, author: q.author, sent_at: q.sent_at })?;
+            }
         }
         // Pressing Retry is acting in the chat too (before the outbox's
         // lock: the engine's comes first).
@@ -319,9 +348,11 @@ impl Client {
     }
 
     /// The quote a reply to `r` carries: its author, time and text as we
-    /// have them. Refused if it's ours and hasn't gone yet.
+    /// have them. Refused if it's ours and hasn't gone yet, or if the reply
+    /// would land in an archived thread.
     pub(super) fn quote_of(&self, r: &MessageRef) -> CResult<Quote> {
         self.not_yet_sent(r)?;
+        self.reply_open(r)?;
         let e = self.inner.engine.lock().unwrap();
         let m = e.find_message(r);
         Ok(Quote { author: r.author.clone(), sent_at: r.sent_at, text: m.as_ref().map(|m| m.body.clone()).unwrap_or_default(), ranges: m.map(|m| m.ranges.clone()).unwrap_or_default() })
@@ -330,7 +361,7 @@ impl Client {
     /// Slowmode, counting ours still going here as posted, so a quick
     /// second message is refused at once rather than slipping in before
     /// the first is recorded.
-    fn slowmode_queued(&self, group: &GroupId) -> CResult<()> {
+    pub(super) fn slowmode_queued(&self, group: &GroupId) -> CResult<()> {
         // The outbox's lock, then the engine's: never both at once.
         let Some(at) = self.inner.outbox.lock().unwrap().newest_going(group) else { return Ok(()) };
         match self.inner.engine.lock().unwrap().slowmode_after(group, at) {
@@ -371,7 +402,7 @@ impl Client {
         std::fs::create_dir_all(&dir).map_err(|e| ClientError::Io(e.to_string()))?;
         let name: String = gif.id.chars().filter(|c| c.is_ascii_alphanumeric()).take(40).collect();
         let path = dir.join(format!("giphy-{}-{}.gif", if name.is_empty() { "gif" } else { &name }, crate::now_ms()));
-        std::fs::write(&path, &bytes).map_err(|e| ClientError::Io(e.to_string()))?;
+        self.vault().write(&path, &bytes).map_err(|e| ClientError::Io(e.to_string()))?;
         match self.file_message(group, &path.to_string_lossy(), "", OutgoingMessage { gif: true, ..Default::default() }) {
             Ok(msg) => Ok((msg, path)),
             Err(e) => {
@@ -389,7 +420,7 @@ impl Client {
 
     /// Show the message as sending, keep it in the store, and start it
     /// going.
-    fn queue_send(&self, group: &GroupId, msg: OutgoingMessage, temp: Vec<PathBuf>) -> (u64, tokio::task::JoinHandle<CResult<u64>>) {
+    pub(super) fn queue_send(&self, group: &GroupId, msg: OutgoingMessage, temp: Vec<PathBuf>) -> (u64, tokio::task::JoinHandle<CResult<u64>>) {
         self.queue_with(group, msg, temp, None)
     }
 
@@ -506,7 +537,7 @@ impl Client {
                                 (a.width, a.height) = (w, h);
                             }
                         }
-                        if let Ok(bytes) = std::fs::read(path) {
+                        if let Ok(bytes) = self.vault().read(path) {
                             self.keep_blob(&format!("a:{}", a.id), &bytes);
                         }
                     }
@@ -586,14 +617,21 @@ impl Client {
 
     /// It didn't go: it stays, marked, to retry or delete (or, its file
     /// gone, only to delete).
+    /// Its reason is core's words when Signal refused it
+    /// ([`Client::send_refusal`]), as its row, a notification's "Couldn't
+    /// send your reply" and Retry's refusal then say.
     fn failed(&self, group: &GroupId, sent_at: u64, e: BackendError, file_gone: bool) -> CResult<u64> {
         tracing::warn!("sending a message failed: {e}");
+        // Before the outbox's lock: this takes the engine's. Anything but
+        // a refusal (a spam check too) stays as the backend gave it.
+        let err = self.send_refusal(group, e);
+        let why = err.user_text(crate::now_ms());
         let view = {
             let mut ob = self.inner.outbox.lock().unwrap();
-            let verify = super::challenge::held_up(&mut ob, &e);
+            let verify = matches!(&err, ClientError::Backend(e) if super::challenge::held_up(&mut ob, e));
             ob.get_mut(group, sent_at).map(|p| {
                 p.progress = None;
-                p.view = SendingView { stage: SendStage::Failed, total: p.view.total, error: Some(e.to_string()), verify, file_gone, ..Default::default() };
+                p.view = SendingView { stage: SendStage::Failed, total: p.view.total, error: Some(why), verify, file_gone, ..Default::default() };
                 p.view.clone()
             })
         };
@@ -601,7 +639,7 @@ impl Client {
         if let Some(sending) = view {
             self.emit(vec![Change::Upload { group: *group, sent_at, sending }, Change::Messages { group: *group }]);
         }
-        Err(e.into())
+        Err(err)
     }
 
     /// Copy a queued message's files into the data folder
@@ -621,7 +659,8 @@ impl Client {
                 }
             }
         };
-        let mut job = tokio::task::spawn_blocking(move || crate::outbox::take_files(&dir, sent_at, &paths, &ours, &halt));
+        let vault = self.vault().clone();
+        let mut job = tokio::task::spawn_blocking(move || crate::outbox::take_files(&dir, sent_at, &paths, &ours, &halt, &vault));
         let done = tokio::select! {
             biased;
             _ = progress.cancelled() => None,
@@ -918,7 +957,7 @@ impl Client {
             // Small, and the demo's own: copied here and now. One whose file
             // is gone stays as it is, to delete.
             if let Some(dir) = self.outbox_dir() {
-                if let Ok(taken) = crate::outbox::take_files(&dir, s.sent_at, &s.msg.attachments, &s.temp, &|| None) {
+                if let Ok(taken) = crate::outbox::take_files(&dir, s.sent_at, &s.msg.attachments, &s.temp, &|| None, self.vault()) {
                     (s.msg.attachments, s.temp) = taken;
                     s.copying = false;
                 }
@@ -969,7 +1008,7 @@ impl Client {
     /// The bytes behind a sending message's local file id.
     pub(super) fn sending_file(&self, id: &str) -> Option<CResult<Vec<u8>>> {
         let path = self.inner.outbox.lock().unwrap().local_path(id)?;
-        Some(std::fs::read(path).map_err(|e| ClientError::Io(e.to_string())))
+        Some(self.vault().read(path).map_err(|e| ClientError::Io(e.to_string())))
     }
 }
 

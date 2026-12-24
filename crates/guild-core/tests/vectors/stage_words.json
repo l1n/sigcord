@@ -1,0 +1,19 @@
+{
+ "about": "A stage's words that take nothing: End Stage, Raise and Lower Hand, the listener's note, Leave Quietly and Stage Options. The phone wrote them in sentence case.",
+ "core": "guild_core::stage_words::words",
+ "pure": "stage_words",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": {
+    "audience_note": "Only speakers can talk. Raise your hand to ask.",
+    "end_stage": "End Stage",
+    "leave": "Leave Quietly",
+    "lower_hand": "Lower Hand",
+    "options": "Stage Options",
+    "raise_hand": "Request to Speak"
+   }
+  }
+ ]
+}

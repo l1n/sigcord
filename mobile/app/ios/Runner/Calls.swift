@@ -21,8 +21,10 @@ import WebRTC
 /// Call links: linkKeys {link} → {root_key, room_id}; newLink → {link,
 /// root_key, room_id, admin}; readLink {sfu, link, presentation} → state;
 /// createLink {sfu, link, admin, name, create, auth} → state; joinLink {sfu,
-/// link, auth, muted} (a state: {link, name, approval, revoked, expires_at,
-/// room}). Links we made keep their admin passkey on this device.
+/// link, auth, admin?, muted} (a state: {link, name, approval, revoked,
+/// expires_at, room}). Core keeps our links' admin passkeys; oldLinkKeys →
+/// {room: admin} and dropOldLinkKeys {keys} move an earlier build's there
+/// (call_link_keys.dart).
 /// Video (Video.swift): videoTexture {source, pattern?} → texture id;
 /// releaseTexture {id}; video {on, screen, fake} → bool; flipCamera →
 /// front?; cameraPermission → bool; requestVideo {requests,
@@ -134,7 +136,6 @@ final class CallsChannel: NSObject, FlutterStreamHandler {
       result(true)
     case "deafen":
       engine?.deafen(flag("on"))
-      audio.deafen(flag("on"))
       result(nil)
     case "speaker":
       result(audio.speaker(flag("on")))
@@ -163,25 +164,37 @@ final class CallsChannel: NSObject, FlutterStreamHandler {
       result(J.string(try engineOrThrow().linkKeys(str("link"))))
     case "newLink":
       result(J.string(try engineOrThrow().newLink()))
-    case "readLink":
-      try engineOrThrow().readLink(sfu: str("sfu"), link: str("link"), presentation: str("presentation")) { state, err in
-        CallsChannel.reply(result, state, err)
+    case "askLink":
+      let change = try (args["change"] as? String).map(J.parse)
+      try engineOrThrow().askLink(
+        sfu: str("sfu"), link: str("link"), presentation: str("presentation"), admin: args["admin"] as? String, change: change
+      ) { answer, err in
+        CallsChannel.reply(result, answer, err)
       }
+    case "answerRequest":
+      engine?.answerRequest(try str("aci"), letIn: flag("let_in"))
+      result(nil)
+    case "removeFromCall":
+      engine?.removeFromCall(try str("aci"), block: flag("block"))
+      result(nil)
     case "createLink":
-      let admin = try str("admin")
       try engineOrThrow().createLink(
-        sfu: str("sfu"), link: str("link"), admin: admin, name: args["name"] as? String ?? "", create: json("create"),
+        sfu: str("sfu"), link: str("link"), admin: str("admin"), name: args["name"] as? String ?? "", create: json("create"),
         auth: str("auth")
       ) { state, err in
-        if let room = state?["room"] as? String { CallsChannel.admins.set(admin, forKey: room) }
         CallsChannel.reply(result, state, err)
       }
     case "joinLink":
       let e = try engineOrThrow()
       let link = try str("link")
       guard let room = try e.linkKeys(link)["room_id"] as? String else { throw CallsError("not a call link") }
-      e.joinLink(sfu: try str("sfu"), link: link, auth: try json("auth"), admin: CallsChannel.admins.string(forKey: room), startMuted: flag("muted"))
+      e.joinLink(sfu: try str("sfu"), link: link, auth: try json("auth"), admin: args["admin"] as? String, startMuted: flag("muted"))
       result(room)
+    case "oldLinkKeys":
+      result(J.string(OldLinkKeys.all()))
+    case "dropOldLinkKeys":
+      OldLinkKeys.drop(try json("keys"))
+      result(nil)
     case "playSound":
       audio.play(try str("path"))
       result(nil)
@@ -254,7 +267,7 @@ final class CallsChannel: NSObject, FlutterStreamHandler {
     case "loopback":
       // The glue's self-test: two CallManagers in this process call each
       // other (no network beyond this device). See Loopback.swift.
-      Loopback.run { r in result(J.string(r)) }
+      if flag("group") { GroupLoopback.run { r in result(J.string(r)) } } else { Loopback.run { r in result(J.string(r)) } }
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -267,9 +280,6 @@ final class CallsChannel: NSObject, FlutterStreamHandler {
       result(FlutterError(code: "calls", message: err ?? "the call server didn't answer", details: nil))
     }
   }
-
-  /// The admin passkeys of the call links we made (by room id).
-  private static let admins = UserDefaults(suiteName: "call_links") ?? .standard
 
   /// RtcEngine's events: on to Dart; the phone's side of the call follows.
   @MainActor
@@ -286,7 +296,9 @@ final class CallsChannel: NSObject, FlutterStreamHandler {
         audio.alert(false)
         begin(direct: true)
         audio.connected()
-      case "ended", "rejected":
+      // Not "rejected": an offer turned away never began, and the call we
+      // have (ringing or on) goes on.
+      case "ended":
         audio.alert(false)
         if inDirect { end(direct: true) }
       default:
@@ -313,12 +325,30 @@ final class CallsChannel: NSObject, FlutterStreamHandler {
 
   @MainActor
   private func end(direct: Bool) {
-    // Our screen share ends with the call (the extension is told); not on
-    // a "rejected" for someone else's offer while the call goes on.
+    // Our screen share ends with the call (the extension is told).
     if engine?.canShareScreen != true { broadcast.stop(.ended) }
     if direct { inDirect = false } else { inGroup = false }
     if inDirect || inGroup { return }
     audio.end()
+  }
+}
+
+/// Where builds before December 2026 kept the admin passkeys of the call
+/// links we made (by room id): in Library/Preferences, which goes into
+/// iCloud's and Finder's backups. Core keeps them now.
+enum OldLinkKeys {
+  private static let suite = "call_links"
+
+  // The suite's own, without the system's settings a UserDefaults adds.
+  static func all() -> [String: String] {
+    (UserDefaults.standard.persistentDomain(forName: suite) ?? [:]).compactMapValues { $0 as? String }
+  }
+
+  /// Forget `keys`, those that still say what core has.
+  static func drop(_ keys: [String: Any]) {
+    let old = all()
+    let d = UserDefaults(suiteName: suite)
+    for (room, admin) in keys where old[room] != nil && old[room] == admin as? String { d?.removeObject(forKey: room) }
   }
 }
 
@@ -332,13 +362,6 @@ final class CallAudio {
   /// Do Not Disturb: nothing rings.
   var quiet = false
   private var players: [AVAudioPlayer] = []
-
-  /// Connected (WebRTC's audio on, unless deafened), and deafened: WebRTC's
-  /// audio off, so nothing of the call plays (the microphone stops too, but
-  /// it's muted already). As CallKit's hold does it; RingRTC has no way to
-  /// stop only what plays.
-  private var connectedNow = false
-  private var deafened = false
 
   /// In a call: play-and-record for voice chat, through the earpiece.
   /// WebRTC's audio stays off until `connected` (Signal-iOS does the same).
@@ -360,19 +383,10 @@ final class CallAudio {
   /// The call is connected: WebRTC may open the microphone and speaker.
   func connected() {
     if !active { begin() }
-    connectedNow = true
-    RTCAudioSession.sharedInstance().isAudioEnabled = !deafened
-  }
-
-  /// Hear nothing of the call (on), or hear it again.
-  func deafen(_ on: Bool) {
-    deafened = on
-    if connectedNow { RTCAudioSession.sharedInstance().isAudioEnabled = !on }
+    RTCAudioSession.sharedInstance().isAudioEnabled = true
   }
 
   func end() {
-    connectedNow = false
-    deafened = false
     if !active { return }
     active = false
     let rtc = RTCAudioSession.sharedInstance()

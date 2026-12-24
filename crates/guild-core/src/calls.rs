@@ -13,8 +13,12 @@ use crate::ids::{self, Aci, GroupId};
 
 pub mod call_log;
 pub mod direct;
+mod demo_links;
+pub use demo_links::their_demo_link;
 pub mod door;
+pub mod links;
 mod mute;
+pub mod screen;
 pub mod session;
 pub mod words;
 pub use call_log::CallLog;
@@ -25,6 +29,50 @@ pub use session::{people_of, Around, CallAction, CallInput, Card, GroupCallState
 /// Where a call is.
 /// Signal's call server (SFU), where group calls happen.
 pub const SIGNAL_SFU: &str = "https://sfu.voip.signal.org";
+
+/// How often a group's call is looked into while the call server answers
+/// (each look is a request to it).
+pub const PEEK_EVERY_MS: u64 = 30_000;
+/// The longest wait between looks at a group's call that keep failing.
+pub const PEEK_WAIT_MAX_MS: u64 = 600_000;
+
+/// How long to wait before looking into a group's call again, after
+/// `failures` looks in a row failed: twice as long after each, so a call
+/// server that turns us away isn't asked every 30 s for ever.
+pub fn peek_wait_ms(failures: u32) -> u64 {
+    PEEK_EVERY_MS.saturating_mul(1 << failures.min(10)).min(PEEK_WAIT_MAX_MS)
+}
+
+/// Signal rings a group chat's members when its call starts, for groups
+/// this big or smaller (us included); never a server's channel.
+pub const RING_MAX_MEMBERS: usize = 16;
+
+/// Whether starting a group chat's call with `members` (us included)
+/// rings them: 2 to [`RING_MAX_MEMBERS`], as Signal's apps ring.
+pub fn rings_members(members: usize) -> bool {
+    (2..=RING_MAX_MEMBERS).contains(&members)
+}
+
+/// RingRTC's reason when the call server didn't let us join.
+pub const JOIN_FAILED: &str = "SfuClientFailedToJoin";
+
+/// The reason for a join the call server answered with `status` (an HTTP
+/// error): RingRTC's own reason doesn't carry it, so the engine adds the
+/// status it saw ("SfuClientFailedToJoin/400").
+pub fn refused_reason(status: u16) -> String {
+    format!("{JOIN_FAILED}/{status}")
+}
+
+/// The call server's status in such a reason.
+pub fn refused_status(reason: &str) -> Option<u16> {
+    reason.strip_prefix(JOIN_FAILED)?.strip_prefix('/')?.parse().ok()
+}
+
+/// A join the call server turned down (or never answered), with or
+/// without its status: joining again waits (see `GroupCallState`).
+pub fn join_refused(reason: &str) -> bool {
+    reason == JOIN_FAILED || refused_status(reason).is_some()
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CallPhase {
@@ -60,6 +108,8 @@ impl CallPhase {
 pub enum GroupCallPhase {
     Connecting,
     Joining,
+    /// A call link's admin has yet to let us in.
+    Waiting,
     /// In the call.
     Joined,
     /// The connection dropped; trying again.
@@ -152,6 +202,10 @@ pub enum CallEvent {
     /// Someone in the group call asked us to mute (a stage moderator's
     /// app, or anyone from Signal's), and we did.
     MutedBy { group: GroupId, by: Aci },
+    /// Who's asking to join the call on our own call link, in the order
+    /// they asked. Sent only when we joined as the link's admin, once in
+    /// the call (nobody: empty) and as it changes.
+    JoinRequests { group: GroupId, who: Vec<Aci> },
     /// Who's talking in the group call now (us too), sent when that
     /// changes. Someone stays talking for [`SPEAKING_LINGER`] after their
     /// last sound, so the ring doesn't flicker between words.
@@ -254,9 +308,20 @@ pub trait CallControl: Send + Sync {
     /// Ask someone in the group call we're in to mute (all their devices).
     fn remote_mute(&self, _who: &Aci) {}
     /// A call link's name and state, from Signal's call server.
-    async fn read_call_link(&self, _link: &str) -> Result<CallLinkInfo, String> {
-        Err("Call links aren't supported here.".into())
+    async fn read_call_link(&self, _link: &str) -> Result<CallLinkInfo, links::LinkFail> {
+        Err(links::LinkFail::Other("Call links aren't supported here.".into()))
     }
+    /// Ask the call server to change a link, as its admin: how it is now,
+    /// or None once it's deleted. `Client::change_call_link` is what the
+    /// apps press.
+    async fn change_call_link(&self, _link: &str, _passkey: &[u8], _change: &links::LinkChange) -> Result<Option<CallLinkInfo>, links::LinkFail> {
+        Err(links::LinkFail::Other("Call links aren't supported here.".into()))
+    }
+    /// Let someone who asked into the call on our link, or refuse them.
+    fn answer_request(&self, _who: &Aci, _let_in: bool) {}
+    /// Put someone out of the call on our link (all their devices);
+    /// `block`: they can't come back to it.
+    fn remove_from_call(&self, _who: &Aci, _block: bool) {}
     /// Make a call link (we're its admin, on this device).
     async fn create_call_link(&self, _name: &str) -> Result<CallLinkInfo, String> {
         Err("Call links aren't supported here.".into())
@@ -303,8 +368,8 @@ pub struct DemoCalls {
     sink: Arc<Mutex<Option<VideoSink>>>,
     /// Whose made-up video is playing.
     playing: Arc<Mutex<std::collections::HashSet<VideoFrom>>>,
-    /// Call links made (or seen) in this run, by room.
-    links: Arc<Mutex<std::collections::HashMap<GroupId, CallLinkInfo>>>,
+    /// The made-up call server's call links (demo_links.rs).
+    links: Arc<Mutex<demo_links::DemoLinks>>,
     /// Hands up in the group call we're in, in order.
     hands: Arc<Mutex<Vec<Aci>>>,
     /// Who's talking there.
@@ -543,6 +608,29 @@ impl DemoCalls {
         });
     }
 
+    /// Into `group`'s call, or (`waiting`) to its door.
+    fn enter(&self, group: &GroupId, muted: bool, waiting: bool) {
+        self.mic.store(!muted, std::sync::atomic::Ordering::Relaxed);
+        // Whoever's sitting in it (see `seat`) is there when we arrive.
+        let me = self.client.me();
+        let people: Vec<CallPerson> = self.seats.lock().unwrap().get(group).into_iter().flatten()
+            .filter(|a| **a != me)
+            .map(|a| CallPerson { who: a.clone(), demux: demo_demux(a), ..Default::default() })
+            .collect();
+        *self.group.lock().unwrap() = Some((group.clone(), people.clone()));
+        let send = |phase| {
+            let _ = self.events.send(CallEvent::Group { group: group.clone(), phase });
+        };
+        send(GroupCallPhase::Connecting);
+        send(GroupCallPhase::Joining);
+        if waiting {
+            send(GroupCallPhase::Waiting);
+            return;
+        }
+        send(GroupCallPhase::Joined);
+        let _ = self.events.send(CallEvent::GroupPeople { group: group.clone(), people });
+    }
+
     /// Whether we're deafened (the app said so last).
     pub fn deafened(&self) -> bool {
         self.deafened.load(std::sync::atomic::Ordering::Relaxed)
@@ -645,21 +733,7 @@ impl CallControl for DemoCalls {
         if self.now.lock().unwrap().is_some() || self.group.lock().unwrap().is_some() {
             return Err(words::ALREADY_IN_CALL.into());
         }
-        self.mic.store(!muted, std::sync::atomic::Ordering::Relaxed);
-        // Whoever's sitting in it (see `seat`) is there when we arrive.
-        let me = self.client.me();
-        let people: Vec<CallPerson> = self.seats.lock().unwrap().get(group).into_iter().flatten()
-            .filter(|a| **a != me)
-            .map(|a| CallPerson { who: a.clone(), demux: demo_demux(a), ..Default::default() })
-            .collect();
-        *self.group.lock().unwrap() = Some((group.clone(), people.clone()));
-        let send = |phase| {
-            let _ = self.events.send(CallEvent::Group { group: group.clone(), phase });
-        };
-        send(GroupCallPhase::Connecting);
-        send(GroupCallPhase::Joining);
-        send(GroupCallPhase::Joined);
-        let _ = self.events.send(CallEvent::GroupPeople { group: group.clone(), people });
+        self.enter(group, muted, false);
         Ok(())
     }
 
@@ -670,6 +744,7 @@ impl CallControl for DemoCalls {
             self.playing.lock().unwrap().retain(|f| !matches!(f, VideoFrom::Device(_)));
             self.hands.lock().unwrap().clear();
             self.speaking.lock().unwrap().clear();
+            self.links.lock().unwrap().asking.clear();
             let _ = self.events.send(CallEvent::Group { group, phase: GroupCallPhase::Left });
         }
     }
@@ -711,30 +786,29 @@ impl CallControl for DemoCalls {
     }
 
     async fn create_call_link(&self, name: &str) -> Result<CallLinkInfo, String> {
-        let key = demo_link_key(uuid::Uuid::new_v4().as_bytes());
-        let info = CallLinkInfo {
-            link: format!("{DEMO_LINK_PREFIX}{key}"),
-            name: name.trim().to_string(),
-            approval: true,
-            revoked: false,
-            expires_at: ids::now_ms() + 90 * 24 * 60 * 60 * 1000,
-            room: demo_room(&key),
-        };
-        self.links.lock().unwrap().insert(info.room.clone(), info.clone());
-        Ok(info)
+        self.make_link(name)
     }
 
-    async fn read_call_link(&self, link: &str) -> Result<CallLinkInfo, String> {
-        let room = demo_room(demo_key_of(link)?);
-        self.links.lock().unwrap().get(&room).cloned().ok_or_else(|| "That call link doesn't exist, or was deleted.".to_string())
+    async fn read_call_link(&self, link: &str) -> Result<CallLinkInfo, links::LinkFail> {
+        self.read_link(link)
+    }
+
+    async fn change_call_link(&self, link: &str, passkey: &[u8], change: &links::LinkChange) -> Result<Option<CallLinkInfo>, links::LinkFail> {
+        self.change_link(link, passkey, change)
     }
 
     /// Any well-formed link joins (one made in this run keeps its name);
     /// its call is a group call under the link's room.
     async fn join_call_link(&self, link: &str) -> Result<GroupId, String> {
-        let room = demo_room(demo_key_of(link)?);
-        self.join_group(&room, false).await?;
-        Ok(room)
+        self.join_link(link)
+    }
+
+    fn answer_request(&self, who: &Aci, let_in: bool) {
+        self.answer_asking(who, let_in);
+    }
+
+    fn remove_from_call(&self, who: &Aci, _block: bool) {
+        self.put_out(who);
     }
 
     async fn peek_group(&self, group: &GroupId) -> Result<Vec<Aci>, String> {
@@ -748,33 +822,6 @@ impl CallControl for DemoCalls {
         people.retain(|a| seen.insert(a.clone()));
         Ok(people)
     }
-}
-
-const DEMO_LINK_PREFIX: &str = "https://signal.link/call/#key=";
-
-/// A key written as Signal's are: consonants, in groups of four.
-fn demo_link_key(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8] = b"bcdfghkmnpqrstxz";
-    let chars: Vec<char> = bytes.iter().flat_map(|b| [ALPHABET[(b >> 4) as usize], ALPHABET[(b & 15) as usize]]).map(char::from).collect();
-    chars.chunks(4).map(|c| c.iter().collect::<String>()).collect::<Vec<_>>().join("-")
-}
-
-fn demo_key_of(link: &str) -> Result<&str, String> {
-    let key = link.split_once("key=").map(|(_, k)| k).unwrap_or(link).trim();
-    let ok = key.len() == 39 && key.split('-').all(|g| g.len() == 4 && g.bytes().all(|b| b"bcdfghkmnpqrstxz".contains(&b)));
-    if ok { Ok(key) } else { Err("That isn't a Signal call link.".into()) }
-}
-
-/// The room a demo link's call goes by.
-fn demo_room(key: &str) -> GroupId {
-    use std::hash::{Hash, Hasher};
-    let mut out = [0u8; 32];
-    for (i, chunk) in out.chunks_mut(8).enumerate() {
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        (i, key).hash(&mut h);
-        chunk.copy_from_slice(&h.finish().to_le_bytes());
-    }
-    GroupId(out)
 }
 
 /// A made-up device id for someone in a demo call.
@@ -817,4 +864,26 @@ fn demo_frame(from: &VideoFrom, screen: bool, tick: u32) -> VideoFrame {
         }
     }
     VideoFrame { width: w, height: h, rgba: Arc::new(rgba) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn looks_back_off_while_they_fail() {
+        let waits: Vec<u64> = (0..7).map(peek_wait_ms).collect();
+        assert_eq!(waits, [30_000, 60_000, 120_000, 240_000, 480_000, 600_000, 600_000]);
+        assert_eq!(peek_wait_ms(u32::MAX), PEEK_WAIT_MAX_MS);
+    }
+
+    #[test]
+    fn a_refusal_carries_the_servers_status() {
+        assert_eq!(refused_reason(400), "SfuClientFailedToJoin/400");
+        assert_eq!(refused_status("SfuClientFailedToJoin/403"), Some(403));
+        assert_eq!(refused_status("SfuClientFailedToJoin"), None);
+        assert_eq!(refused_status("SfuClientFailedToJoinX/400"), None);
+        assert!(join_refused("SfuClientFailedToJoin") && join_refused("SfuClientFailedToJoin/400"));
+        assert!(!join_refused("IceFailedWhileConnecting") && !join_refused("SfuClientFailedToJoin/"));
+    }
 }

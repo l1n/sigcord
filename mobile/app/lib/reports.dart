@@ -20,19 +20,20 @@ import 'theme.dart';
 Widget reportMessageTile(BuildContext context, BuildContext sheet, GuildStore store, Json msg) => ListTile(
       key: const ValueKey('report-message'),
       leading: Icon(Icons.flag_outlined, color: Palette.danger),
-      title: Text('Report message', style: TextStyle(color: Palette.danger)),
-      subtitle: const Text('To this server’s moderators'),
+      // Core's words (chat_words), the computer's too.
+      title: Text(Pure.chatWords['report_message'] as String, style: TextStyle(color: Palette.danger)),
+      subtitle: Text(Pure.chatWords['report_note'] as String),
       onTap: () {
         Navigator.pop(sheet);
         showReportMessage(context, store, msg);
       },
     );
 
-/// The member sheet's tile.
-Widget reportMemberTile(BuildContext context, BuildContext sheet, GuildStore store, String aci, String name) => ListTile(
+/// The member sheet's tile, Report (report_words), as Block: the form names them.
+Widget reportMemberTile(BuildContext context, BuildContext sheet, GuildStore store, String aci) => ListTile(
       key: const ValueKey('report-member'),
       leading: Icon(Icons.flag_outlined, color: Palette.danger),
-      title: Text('Report $name', style: TextStyle(color: Palette.danger)),
+      title: Text(Pure.reportWords['report'] as String, style: TextStyle(color: Palette.danger)),
       subtitle: const Text('To this server’s moderators'),
       onTap: () {
         Navigator.pop(sheet);
@@ -48,27 +49,27 @@ typedef ReportChoice = ({String reason, String note});
 
 Future<void> showReportMessage(BuildContext context, GuildStore store, Json msg) async {
   final about = {'group': msg['group'], 'author': msg['author'], 'sent_at': msg['sent_at']};
-  await _report(context, store, 'Report message', 'report_message_audience', about, 'report_message', about);
+  await _report(context, store, 'report_message_audience', about, 'report_message', about);
 }
 
 Future<void> showReportMember(BuildContext context, GuildStore store, String aci) async {
   final about = {'server': store.serverId, 'member': aci};
-  await _report(context, store, 'Report member', 'report_member_audience', about, 'report_member', about);
+  await _report(context, store, 'report_member_audience', about, 'report_member', about);
 }
 
-Future<void> _report(BuildContext context, GuildStore store, String title, String ask, Json askParams, String send, Json sendParams) async {
+Future<void> _report(BuildContext context, GuildStore store, String ask, Json askParams, String send, Json sendParams) async {
   final Json audience;
   try {
     audience = await store.guild.call(ask, askParams) as Json;
   } on NativeError catch (e) {
-    store.showNotice(e.message);
+    store.showNotice('$e');
     return;
   }
   if (!context.mounted) return;
   final choice = await showModalBottomSheet<ReportChoice>(
     context: context,
     isScrollControlled: true,
-    builder: (ctx) => ReportForm(store: store, title: title, audience: audience),
+    builder: (ctx) => ReportForm(store: store, audience: audience),
   );
   if (choice == null) return;
   await store.run(() async {
@@ -77,11 +78,11 @@ Future<void> _report(BuildContext context, GuildStore store, String title, Strin
   });
 }
 
-/// The form: why, an optional note, and who will see it.
+/// The form: why, an optional note, and who will see it. Its title comes
+/// on the audience ("Report Message", "Report Ada").
 class ReportForm extends StatefulWidget {
-  const ReportForm({super.key, required this.store, required this.title, required this.audience, this.reason});
+  const ReportForm({super.key, required this.store, required this.audience, this.reason});
   final GuildStore store;
-  final String title;
   final Json audience;
 
   /// Picked already (the screenshots).
@@ -114,6 +115,7 @@ class _ReportFormState extends State<ReportForm> {
   @override
   Widget build(BuildContext context) {
     final a = widget.audience;
+    final words = Pure.reportWords;
     final quote = a['quote'] as String? ?? '';
     final canSend = a['can_send'] == true;
     final help = switch (reason) {
@@ -129,7 +131,8 @@ class _ReportFormState extends State<ReportForm> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-              Text(widget.title, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
+              // It may hold their name: EmojiText, as names are drawn.
+              EmojiText(a['title'] as String? ?? '', store: widget.store, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
               if (quote.isNotEmpty) ...[
                 const SizedBox(height: 10),
                 Container(
@@ -141,12 +144,9 @@ class _ReportFormState extends State<ReportForm> {
                     EmojiText(quote, store: widget.store, maxLines: 4),
                   ]),
                 ),
-              ] else if (a['member_name'] is String) ...[
-                const SizedBox(height: 4),
-                EmojiText('About ${a['member_name']}', store: widget.store, style: TextStyle(color: Palette.muted)),
               ],
               const SizedBox(height: 12),
-              Text('WHY ARE YOU REPORTING THIS?', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+              Text((words['why'] as String).toUpperCase(), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
               for (final r in ((a['reasons'] as List?) ?? []).cast<Json>())
                 ListTile(
                   key: ValueKey('reason-${r['id']}'),
@@ -173,10 +173,10 @@ class _ReportFormState extends State<ReportForm> {
               TextField(
                 key: const ValueKey('report-note'),
                 controller: note,
-                maxLength: 500,
+                maxLength: Pure.limits['report_note'] as int,
                 minLines: 1,
                 maxLines: 4,
-                decoration: const InputDecoration(labelText: 'Anything else? (optional)', hintText: 'What happened? Moderators see this.'),
+                decoration: InputDecoration(labelText: words['note_label'] as String, hintText: words['note_hint'] as String),
               ),
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Icon(Icons.shield_outlined, size: 16, color: canSend ? Palette.muted : Palette.danger),
@@ -194,7 +194,7 @@ class _ReportFormState extends State<ReportForm> {
                   key: const ValueKey('report-send'),
                   style: FilledButton.styleFrom(backgroundColor: Palette.dangerFill),
                   onPressed: reason != null && canSend ? () => Navigator.pop(context, (reason: reason!, note: note.text.trim())) : null,
-                  child: const Text('Send report'),
+                  child: Text(words['send'] as String),
                 ),
               ]),
             ]),
@@ -424,7 +424,7 @@ Future<void> showReportSpam(BuildContext context, GuildStore store, String group
   try {
     t = await store.guild.call('spam_target', {'group': group}) as Json?;
   } on NativeError catch (e) {
-    store.showNotice(e.message);
+    store.showNotice('$e');
     return;
   }
   if (t == null) {

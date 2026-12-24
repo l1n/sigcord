@@ -88,6 +88,9 @@ impl Render for LinkSection {
         let meaning = choices.modes.iter().find(|m| m.mode == mode).unwrap_or(&choices.modes[0]).meaning.clone();
         let now = crate::app::now_ms_pub();
         let (status, spent) = status.as_ref().map(status_line).unwrap_or_default();
+        // Core's words for a spent link, and for none to share yet.
+        let can_set = self.app.read(cx).tree().caps.invites;
+        let words = guild_core::invite_words::WORDS;
         // Discord's two pickers: when it expires, and how many may use it.
         let mut expire_row = div().flex().flex_wrap().gap_1();
         for (i, c) in choices.expiries.iter().enumerate() {
@@ -125,13 +128,13 @@ impl Render for LinkSection {
                         .text_xs()
                         .text_color(if spent { t::danger_text() } else { t::muted() })
                         .child(tw::icon(if spent { "circle-alert" } else { "clock" }, px(12.)).text_color(if spent { t::danger_text() } else { t::muted() }))
-                        .child(SharedString::from(if spent { format!("{status}. Pick new limits to turn the link back on.") } else { status })),
+                        .child(SharedString::from(if spent { format!("{status}. {}", guild_core::invite_words::spent_advice(can_set)) } else { status })),
                 )
         });
         let link_row: AnyElement = match (&link, mode.as_str()) {
-            (_, "off") => div().into_any_element(),
+            (_, "off") => div().pt_2().text_sm().text_color(t::muted()).child(words.link_off).into_any_element(),
             (None, _) if spent => div().into_any_element(),
-            (None, _) => div().pt_2().flex().items_center().gap_2().text_sm().text_color(t::muted()).child(tw::icon("loader", px(14.)).text_color(t::muted())).child("Signal is turning the link on…").into_any_element(),
+            (None, _) => div().pt_2().flex().items_center().gap_2().text_sm().text_color(t::muted()).child(tw::icon("loader", px(14.)).text_color(t::muted())).child(words.link_coming).into_any_element(),
             (Some(url), _) => {
                 let (url2, app, sid) = (url.clone(), self.app.clone(), self.sid.clone());
                 div()
@@ -154,7 +157,7 @@ impl Render for LinkSection {
                             .child(div().truncate().child(SharedString::from(url.clone()))),
                     )
                     .child(Button::new("copy-link").primary().label(if self.copied { "Copied" } else { "Copy" }).on_click(cx.listener(move |f, _, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(url2.clone()));
+                        crate::copied::copy(url2.clone(), crate::copied::What::Link, cx);
                         f.copied = true;
                         cx.notify()
                     })))
@@ -170,11 +173,17 @@ impl Render for LinkSection {
                             .hover(|s| s.bg(t::hover_strong()))
                             .tooltip_text("Reset link: the old one stops working")
                             .child(tw::icon("refresh-cw", px(16.)).text_color(t::muted()))
-                            .on_click(cx.listener(move |f, _, _, cx| {
-                                let sid = sid.clone();
-                                app.update(cx, |a, cx| a.run(cx, move |c| async move { c.reset_invite_link(&sid).await }));
-                                f.copied = false;
-                                cx.notify()
+                            .on_click(cx.listener(move |_, _, w, cx| {
+                                // Core's question, the phone's too: the old link stops working.
+                                let (app, sid, this) = (app.clone(), sid.clone(), cx.entity());
+                                crate::forms::confirm_asked(w, cx, guild_core::asks::reset_invite_link_confirm(), None, move |_, cx| {
+                                    let sid = sid.clone();
+                                    app.update(cx, |a, cx| a.run(cx, move |c| async move { c.reset_invite_link(&sid).await }));
+                                    this.update(cx, |f, cx| {
+                                        f.copied = false;
+                                        cx.notify()
+                                    });
+                                });
                             })),
                     )
                     .into_any_element()
@@ -241,7 +250,7 @@ impl CodesSection {
                 match r {
                     Ok(Ok(url)) => {
                         f.making = false;
-                        cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+                        crate::copied::copy(url.clone(), crate::copied::What::Link, cx);
                         f.copied = guild_core::invite_code::split(&url).1.map(|c| c.code);
                     }
                     Ok(Err(e)) => f.error = Some(sentence(&e.to_string())),
@@ -348,7 +357,7 @@ impl Render for CodesSection {
                     .when_some(url.filter(|_| !spent), |d, url| {
                         let code = c.code.clone();
                         d.child(Button::new(("code-copy", i)).small().label(if copied { "Copied" } else { "Copy" }).on_click(cx.listener(move |f, _, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+                            crate::copied::copy(url.clone(), crate::copied::What::Link, cx);
                             f.copied = Some(code.clone());
                             cx.notify()
                         })))
@@ -366,9 +375,13 @@ impl Render for CodesSection {
                                 .hover(|s| s.bg(t::hover_strong()))
                                 .tooltip_text("Delete invite")
                                 .child(tw::icon("trash", px(14.)).text_color(t::muted()))
-                                .on_click(cx.listener(move |_, _, _, cx| {
-                                    let (sid, code) = (sid.clone(), code.clone());
-                                    app.update(cx, |a, cx| a.run(cx, move |c| async move { c.delete_invite_code(&sid, &code).await }));
+                                .on_click(cx.listener(move |_, _, w, cx| {
+                                    // Core's question, the phone's too.
+                                    let (app, sid, code) = (app.clone(), sid.clone(), code.clone());
+                                    crate::forms::confirm_asked(w, cx, guild_core::asks::delete_invite_confirm(&code), None, move |_, cx| {
+                                        let (sid, code) = (sid.clone(), code.clone());
+                                        app.update(cx, |a, cx| a.run(cx, move |c| async move { c.delete_invite_code(&sid, &code).await }));
+                                    });
                                 })),
                         )
                     }),
@@ -528,10 +541,8 @@ fn not_found(e: &str) -> String {
 }
 
 fn card(p: &InvitePreview, status: Option<(&'static str, &'static str, Rgba)>) -> Div {
-    let members = match p.member_count {
-        1 => "1 member".to_string(),
-        n => format!("{n} members"),
-    };
+    // Core's line, the phone's too: members, a plain group, who lets you in.
+    let facts = guild_core::invite_words::preview_facts(p.member_count, p.server, p.approval);
     div()
         .mt_3()
         .p_4()
@@ -558,9 +569,7 @@ fn card(p: &InvitePreview, status: Option<(&'static str, &'static str, Rgba)>) -
                         .gap_3()
                         .text_xs()
                         .text_color(t::muted())
-                        .child(div().flex().items_center().gap_1().child(div().size(px(8.)).rounded_full().bg(t::faint())).child(SharedString::from(members)))
-                        .when(!p.server, |d| d.child(div().flex().items_center().gap_1().child(tw::icon("users", px(12.)).text_color(t::muted())).child("A Signal group, not a server")))
-                        .when(p.approval, |d| d.child(div().flex().items_center().gap_1().child(tw::icon("shield-check", px(12.)).text_color(t::muted())).child("Someone lets you in"))),
+                        .child(div().flex().items_center().gap_1().child(div().size(px(8.)).rounded_full().bg(t::faint())).child(SharedString::from(facts))),
                 )
                 .when_some(status, |d, (icon, text, color)| d.child(div().pt_1().flex().items_center().gap_1p5().text_sm().text_color(color).child(tw::icon(icon, px(14.)).text_color(color)).child(text))),
         )
@@ -570,7 +579,7 @@ impl Render for JoinForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let result: AnyElement = match &self.look {
             Look::Idle => div().into_any_element(),
-            Look::Looking => div().mt_3().text_sm().text_color(t::muted()).child("Looking up the link…").into_any_element(),
+            Look::Looking => div().mt_3().text_sm().text_color(t::muted()).child(guild_core::invite_words::WORDS.looking_up).into_any_element(),
             Look::Resolving(name) => div()
                 .mt_3()
                 .flex()
@@ -579,13 +588,14 @@ impl Render for JoinForm {
                 .text_sm()
                 .text_color(t::muted())
                 .child(spinner())
-                .child(SharedString::from(format!("Asking {name} for its invite link… This can take a few seconds.")))
+                .child(SharedString::from(guild_core::invite_words::resolving(name)))
                 .into_any_element(),
             Look::Failed(e) => div().mt_3().text_sm().text_color(t::danger_text()).child(SharedString::from(e.clone())).into_any_element(),
             Look::Found(p) => card(p, None).into_any_element(),
-            Look::Joining(p) => card(p, Some(("loader", "Joining…", t::muted()))).into_any_element(),
-            Look::Asked(p) => card(p, Some(("clock", "Asked to join; someone will let you in.", t::warning()))).into_any_element(),
-            Look::Joined(p) => card(p, Some(("circle-check", if p.server { "You're in. It shows in your server list." } else { "You're in. It shows with your chats." }, t::green()))).into_any_element(),
+            // Core's words, the phone's too.
+            Look::Joining(p) => card(p, Some(("loader", guild_core::invite_words::WORDS.joining, t::muted()))).into_any_element(),
+            Look::Asked(p) => card(p, Some(("clock", guild_core::invite_words::WORDS.asked, t::warning()))).into_any_element(),
+            Look::Joined(p) => card(p, Some(("circle-check", guild_core::invite_words::joined(p.server), t::green()))).into_any_element(),
         };
         div()
             .flex()

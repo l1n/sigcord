@@ -49,13 +49,6 @@ impl HomeChats {
     }
 }
 
-/// What the Dock badge counts: every unread message under Signal (core
-/// leaves out muted and hidden chats) and mentions in servers, as the rail
-/// badges them.
-pub fn dock_count(servers: &[ServerView]) -> u32 {
-    servers.iter().map(|s| if s.id == HOME { s.unread } else { s.mentions }).sum()
-}
-
 fn archive_label(count: usize) -> String {
     format!("Archived chats ({count})")
 }
@@ -242,7 +235,8 @@ pub fn settings_section(app: Entity<GuildApp>, cx: &App) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{archive_label, dock_count, HomeChats, HOME};
+    use super::{archive_label, HomeChats, HOME};
+    use guild_core::engine::app_badge::count as dock_count;
     use std::time::{Duration, Instant};
 
     #[test]
@@ -250,8 +244,9 @@ mod tests {
         assert_eq!(archive_label(2), "Archived chats (2)");
     }
 
-    /// The Dock badge leaves hidden plain chats out (core zeroes Home's
-    /// count), and keeps servers' mentions.
+    /// The Dock badge (core's app badge, the phone's too) leaves hidden
+    /// plain chats out (core zeroes Home's count), and keeps servers'
+    /// mentions.
     #[test]
     fn dock_badge_without_plain_chats() {
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();

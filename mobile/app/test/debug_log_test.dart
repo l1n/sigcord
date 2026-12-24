@@ -121,17 +121,17 @@ void main() {
     expect(find.textContaining('started'), findsOneWidget);
   });
 
-  testWidgets('Send to developer: hidden without a developer or in the demo', (tester) async {
+  testWidgets('Send to Developer: hidden without a developer or in the demo', (tester) async {
     Future<dynamic> core(String m, [Json p = const {}]) async => fail('nothing is sent');
     // No developer in update.json.
     await open(tester, DebugLogScreen(backend: 'Signal', source: FakeLog(), call: core));
-    expect(find.text('Send to developer'), findsNothing);
+    expect(find.text('Send to Developer'), findsNothing);
     // The demo (or before linking) has no call to send with.
     await open(tester, DebugLogScreen(backend: 'demo', developer: dev, source: FakeLog()));
-    expect(find.text('Send to developer'), findsNothing);
+    expect(find.text('Send to Developer'), findsNothing);
   });
 
-  testWidgets('Send to developer asks first, then sends the log to that ACI', (tester) async {
+  testWidgets('Send to Developer asks first, then sends the log to that ACI', (tester) async {
     final calls = <(String, Json)>[];
     Future<dynamic> core(String m, [Json p = const {}]) async {
       calls.add((m, p));
@@ -139,14 +139,14 @@ void main() {
     }
 
     await open(tester, DebugLogScreen(backend: 'Signal', developer: dev, source: FakeLog(), call: core));
-    await tester.tap(find.text('Send to developer'));
+    await tester.tap(find.text('Send to Developer'));
     await tester.pumpAndSettle();
-    expect(find.text(sendQuestion), findsOneWidget);
+    expect(find.text((Pure.debugLogWords['send'] as Map)['body'] as String), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(calls, isEmpty);
 
-    await tester.tap(find.text('Send to developer'));
+    await tester.tap(find.text('Send to Developer'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Send'));
     await tester.pumpAndSettle();

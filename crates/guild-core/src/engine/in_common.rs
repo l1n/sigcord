@@ -62,10 +62,21 @@ pub struct CommonGroup {
     pub name: String,
 }
 
+/// Signal's caution under a stranger's request: see [`InCommon::caution`].
+pub const REVIEW_REQUESTS: &str = "Review requests carefully.";
+
 impl InCommon {
     /// Servers and groups together.
     pub fn count(&self) -> usize {
         self.servers.len() + self.groups.len()
+    }
+
+    /// What Signal adds when the chat is a message request (`request`)
+    /// from someone we share nothing with; none otherwise. Both apps showed
+    /// it at the top of the chat only, and the phone's chat details never
+    /// did, as it wasn't told the chat was a request.
+    pub fn caution(&self, request: bool) -> Option<&'static str> {
+        (request && self.count() == 0).then_some(REVIEW_REQUESTS)
     }
 
     fn new(servers: Vec<CommonServer>, groups: Vec<CommonGroup>) -> InCommon {
@@ -178,5 +189,17 @@ mod tests {
         assert_eq!(member_of(&["A", "B"]).unwrap(), "Member of A and B");
         assert_eq!(member_of(&["A", "B", "C"]).unwrap(), "Member of A, B and C");
         assert_eq!(member_of(&["A", "B", "C", "D", "E"]).unwrap(), "Member of A, B, C and 2 more");
+    }
+
+    /// Signal's caution: a request, and nothing in common. Not for a chat
+    /// we've accepted, nor for a request from someone we share a group with.
+    #[test]
+    fn a_strangers_request_gets_the_caution() {
+        use super::{CommonGroup, InCommon};
+        let none = InCommon::new(vec![], vec![]);
+        assert_eq!(none.caution(true), Some("Review requests carefully."));
+        assert_eq!(none.caution(false), None);
+        let shared = InCommon::new(vec![], vec![CommonGroup { group: "g".into(), name: "Book Club".into() }]);
+        assert_eq!(shared.caution(true), None);
     }
 }

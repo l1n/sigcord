@@ -150,8 +150,7 @@ pub fn card_size(w: f32, h: f32) -> (f32, f32) {
 
 // ------------------------------------------------------------ colours
 
-/// White as Signal's composers send it, and black.
-pub const WHITE: u32 = 0xFFFF_FFFF;
+/// Black as Signal's composers send it.
 pub const BLACK: u32 = 0xFF00_0000;
 
 /// An ARGB colour as GPUI's `rgba` takes it (RGBA).

@@ -73,6 +73,48 @@ pub struct GroupInfo {
     /// Disappearing messages: seconds each message lives once seen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disappearing_timer: Option<u32>,
+    /// Who may edit the group's details and add people (Signal's access
+    /// control). Not known yet: admins only, so nothing is offered that
+    /// Signal would refuse.
+    #[serde(default)]
+    pub access: GroupAccess,
+    /// The group's photo, as the backend names it ("" for none): it
+    /// changes when the photo does. [`Backend::group_avatar`] gets it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub avatar: String,
+}
+
+/// Who may do something in a Signal group: Signal's "Only admins" or "All
+/// members".
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhoMay {
+    #[default]
+    Admins,
+    Members,
+}
+
+/// Signal's group permissions beyond "Send messages" (`announcement_only`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct GroupAccess {
+    /// "Edit group info": name, description, photo and timer.
+    #[serde(default)]
+    pub details: WhoMay,
+    /// "Add members".
+    #[serde(default)]
+    pub members: WhoMay,
+}
+
+/// A plain Signal group to make ([`Backend::create_plain_group`]).
+#[derive(Clone, Debug)]
+pub struct NewPlainGroup {
+    /// The new group's master key, kept across tries: it is the group.
+    pub key: MasterKey,
+    pub title: String,
+    /// Besides us.
+    pub members: Vec<Aci>,
+    /// JPEG or PNG, ready to upload.
+    pub photo: Option<Vec<u8>>,
 }
 
 /// Details of a message beyond its text and media. Grouped so a new one
@@ -312,6 +354,9 @@ pub enum BackendEvent {
     /// Another of our devices opened this view-once message (Signal's
     /// `ViewOnceOpen` sync): it's viewed here too.
     ViewOnceOpened { author: Aci, sent_at: u64 },
+    /// Another of our devices made or changed a call link (Signal's
+    /// `SyncMessage.callLinkUpdate`).
+    CallLinkSynced { link: SyncedLink },
     /// `by` viewed or played these messages of ours (Signal's VIEWED
     /// receipt, which names them by their times alone; see DESIGN.md,
     /// Viewed receipts).
@@ -364,6 +409,9 @@ pub enum BackendEvent {
     DmTimer { group: GroupId, author: Aci, timer: Option<u32> },
     /// We answered a message request on another device.
     RequestAnswered { peer: Aci, answer: RequestAnswer },
+    /// A phone's history says it had accepted this person, as of when it
+    /// was written: it answers nothing we've heard about since.
+    AcceptedBefore { peer: Aci },
     /// Our blocked list, from another device: everyone blocked.
     BlockedList { acis: Vec<Aci> },
     /// Someone's identity key as we now have it (any encoding, compared
@@ -374,8 +422,13 @@ pub enum BackendEvent {
     /// account's history, already read. An empty batch for a 1:1 chat
     /// still lists the chat, as the phone does.
     History { group: GroupId, items: Vec<crate::history::HistoryItem> },
-    /// How that transfer is going.
+    /// How that transfer is going (`history_progress` has the words).
     HistoryTransfer { status: TransferStatus },
+    /// Just linked, and still getting what Signal keeps for the account
+    /// (contacts, groups); then that it's over.
+    SettingUp { on: bool },
+    /// Signal no longer takes this device: it was unlinked.
+    Unlinked,
     /// Our phone changed what Signal keeps in its storage service (it says
     /// so to linked devices), or we just linked: read
     /// [`Backend::chat_organisation`] again.
@@ -405,10 +458,13 @@ pub fn is_app_payload(bytes: &[u8]) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "status")]
 pub enum TransferStatus {
-    /// Our phone is packing it up (it may take a few minutes).
-    Waiting,
-    Downloading,
-    Adding,
+    /// Our phone is packing it up (it may take a few minutes), since then
+    /// (ms).
+    Waiting { since: u64 },
+    /// Bytes had, of how many (if the server said).
+    Downloading { done: u64, total: Option<u64> },
+    /// Bytes read of the archive; its messages so far came before this.
+    Adding { done: u64, total: u64 },
     Done { messages: u64 },
     /// The phone chose not to send it.
     Declined,
@@ -418,18 +474,9 @@ pub enum TransferStatus {
 }
 
 impl TransferStatus {
-    /// What to tell the person.
-    pub fn text(&self) -> String {
-        match self {
-            TransferStatus::Waiting => "Waiting for your phone to send your message history…".into(),
-            TransferStatus::Downloading => "Downloading your message history…".into(),
-            TransferStatus::Adding => "Adding your message history…".into(),
-            TransferStatus::Done { messages: 1 } => "Your message history is here: 1 message.".into(),
-            TransferStatus::Done { messages } => format!("Your message history is here: {messages} messages."),
-            TransferStatus::Declined => "Your phone didn't send your message history. New messages still arrive here.".into(),
-            TransferStatus::Relink => "To get your message history, your phone asks you to link this device again: unlink it in Signal on your phone (Settings → Linked devices), then link again.".into(),
-            TransferStatus::Failed { reason } => format!("Couldn't get your message history: {reason}"),
-        }
+    /// Nothing more comes of it.
+    pub fn ended(&self) -> bool {
+        !matches!(self, TransferStatus::Waiting { .. } | TransferStatus::Downloading { .. } | TransferStatus::Adding { .. })
     }
 }
 
@@ -528,6 +575,21 @@ pub struct GroupChange {
     /// A new link password: links given out so far stop working.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reset_invite_link: bool,
+    /// With the link on (or turned on): whether joining waits for an admin
+    /// (Signal's "Approve new members"). None keeps it; a link turned on
+    /// without it asks, as servers' do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_approval: Option<bool>,
+    /// Who may edit the group's details ("Edit group info").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details_access: Option<WhoMay>,
+    /// Who may add people ("Add members").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub members_access: Option<WhoMay>,
+    /// A new group photo (a square JPEG from
+    /// [`crate::my_profile::prepare_photo`]); empty removes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<Vec<u8>>,
 }
 
 impl GroupChange {
@@ -570,6 +632,16 @@ pub enum BackendError {
     /// lets messages through but blocks them (see DESIGN.md, Slow networks).
     #[error("can't reach Signal's file servers on this network")]
     Unreachable,
+    /// Signal wants fewer requests from this account for a while (its
+    /// 429), for this long if it said.
+    #[error("Signal is limiting how fast this device sends")]
+    RateLimited { retry_after: Option<std::time::Duration> },
+    /// A group change named a revision someone else's change took first
+    /// (Signal's 409): fetch the group again and rebuild the change (see
+    /// DESIGN.md, Reconciliation, and `group_retry.rs`). Backends only
+    /// give it once their own retries are spent.
+    #[error("someone else changed the Signal group at the same moment")]
+    Conflict,
 }
 
 pub type BResult<T> = Result<T, BackendError>;
@@ -578,6 +650,12 @@ pub type BResult<T> = Result<T, BackendError>;
 pub trait Backend: Send + Sync + 'static {
     fn me(&self) -> Aci;
     fn capabilities(&self) -> Capabilities;
+    /// Our own PNI, if the backend can say and it isn't [`Backend::me`]:
+    /// the id on anything made while a backend took our PNI for us (see
+    /// DESIGN.md, Deleting a server, Made under our PNI).
+    async fn own_pni(&self) -> Option<Aci> {
+        None
+    }
 
     /// Wait for the next event. `None` means the backend has shut down.
     async fn next_event(&self) -> Option<BackendEvent>;
@@ -615,8 +693,22 @@ pub trait Backend: Send + Sync + 'static {
     }
 
     async fn create_group(&self, title: &str, description: &str, members: &[Aci]) -> BResult<GroupRef>;
+    /// Make a plain group, for people: with the settings Signal's own apps
+    /// give a new group (all members add people and edit its details, no
+    /// link), where [`Backend::create_group`]'s, for servers, leave those
+    /// to admins. Whoever can't be added directly is invited (pending).
+    /// Asked again with the same key, it answers with the group already
+    /// made.
+    async fn create_plain_group(&self, _new: NewPlainGroup) -> BResult<GroupRef> {
+        Err(BackendError::Unsupported("making plain groups"))
+    }
     async fn update_group(&self, group: &GroupId, change: GroupChange) -> BResult<()>;
     async fn leave_group(&self, group: &GroupId) -> BResult<()>;
+    /// The revision of the group as last fetched, if the backend can say
+    /// (for the log).
+    async fn group_revision(&self, _group: &GroupId) -> Option<u32> {
+        None
+    }
 
     async fn upload_sticker_pack(&self, upload: StickerUpload) -> BResult<PackRef>;
     /// A sticker pack's title, author and stickers (without images).
@@ -652,6 +744,12 @@ pub trait Backend: Send + Sync + 'static {
     /// (Signal's `ViewOnceOpen` sync), so they show it viewed and drop it.
     async fn view_once_opened(&self, _target: &MessageRef) -> BResult<()> {
         Err(BackendError::Unsupported("view-once syncs"))
+    }
+
+    /// We made or changed a call link here: tell our other devices
+    /// (Signal's `callLinkUpdate` sync), which list it and look it up.
+    async fn call_link_updated(&self, _root_key: &[u8], _passkey: &[u8]) -> BResult<()> {
+        Err(BackendError::Unsupported("call link syncs"))
     }
 
     /// We viewed or played these here (view-once media, a voice message,
@@ -757,6 +855,12 @@ pub trait Backend: Send + Sync + 'static {
         Err(BackendError::Unsupported("editing your profile"))
     }
 
+    /// A group's photo, decrypted (JPEG or PNG), if it has one
+    /// ([`GroupInfo::avatar`]).
+    async fn group_avatar(&self, _group: &GroupId) -> BResult<Option<Vec<u8>>> {
+        Err(BackendError::Unsupported("group photos"))
+    }
+
     /// What a group invite link leads to.
     async fn invite_preview(&self, _url: &str) -> BResult<InvitePreview> {
         Err(BackendError::Unsupported("invite links"))
@@ -826,6 +930,21 @@ pub trait Backend: Send + Sync + 'static {
     /// this backend can't tell (the client keeps what it had).
     async fn chat_organisation(&self) -> BResult<Option<crate::chats::ChatOrganisation>> {
         Ok(None)
+    }
+    /// How a history transfer ended ([`TransferStatus::ended`]), and all it
+    /// brought, is on core's disk: the backend may let go of what it kept
+    /// to do it over.
+    async fn history_settled(&self) {}
+    /// Whether the same data folder may come to hold another account, by
+    /// linking again: that account then starts empty. A bot's folder is its
+    /// account's, though `me` may change: once its PNI, now its ACI.
+    fn may_change_account(&self) -> bool {
+        false
+    }
+    /// Get ready to link anew: unlink from Signal if it can be done now,
+    /// and have the next start show a code, everything else kept.
+    async fn link_again(&self) -> BResult<()> {
+        Err(BackendError::Other("this app can't link again".into()))
     }
     /// Answer a [`BackendError::Challenge`] with its token and a solved
     /// captcha (the part after `signalcaptcha://`). Ok once Signal took it:
@@ -963,6 +1082,24 @@ pub struct CallRelay {
     /// The same with IP addresses, checked against `hostname`.
     pub urls_with_ips: Vec<String>,
     pub hostname: Option<String>,
+}
+
+/// A call link as another of our devices tells of it: in a sync message,
+/// or Signal's storage service (`CallLinkRecord`).
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncedLink {
+    pub root_key: Vec<u8>,
+    /// Empty: that device isn't its admin.
+    pub passkey: Vec<u8>,
+    /// When that device deleted it (ms); 0: it didn't.
+    pub deleted_at: u64,
+}
+
+/// Both keys open the link: neither is for a log.
+impl std::fmt::Debug for SyncedLink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SyncedLink(admin: {}, deleted: {})", !self.passkey.is_empty(), self.deleted_at != 0)
+    }
 }
 
 /// What a group call needs: Signal's token showing we're in the group (its

@@ -140,6 +140,10 @@ class Pure {
   /// Why we're out of a group call; null when we left.
   static String? groupEndWords(String reason) => call('group_end_words', {'reason': reason}) as String?;
 
+  /// How long (ms) before looking into a group's call again, after
+  /// [failures] looks in a row failed.
+  static int peekWait(int failures) => call('peek_wait', {'failures': failures}) as int;
+
   /// A call link's name as shown ("Call link" when it has none).
   static String callLinkTitle(String name) => call('call_link_title', {'name': name}) as String;
 
@@ -204,6 +208,128 @@ class Pure {
   /// "Ada and Bo are typing…", or "" for no one.
   static String typingLine(List<String> names) => call('typing_line', {'names': names}) as String;
 
+  /// Create Poll's words and Signal's lengths, with [answers] boxes, in the
+  /// chat [ch] (a channel view: its kind and name): {title, note,
+  /// question_hint, answer_hint, add (null: no room), count, multiple,
+  /// send, question_max, option_max, min_options, max_options}.
+  static Map<String, dynamic> pollForm(int answers, {Map<String, dynamic>? ch}) =>
+      (call('poll_form', {'answers': answers, 'kind': ch?['kind'] ?? '', 'name': ch?['name'] ?? ''}) as Map).cast<String, dynamic>();
+
+  /// Search's options while the box is empty ({key, example}, Discord's,
+  /// as the desktop's popup lists them) and the filters a chip puts in.
+  static ({List<Map<String, dynamic>> options, List<String> filters}) searchOptions() {
+    final o = call('search_options') as Map;
+    return (options: [for (final x in o['options'] as List) (x as Map).cast<String, dynamic>()], filters: (o['filters'] as List).cast<String>());
+  }
+
+  /// The debug log screen's words: {note, copy_bytes, not_linked, send,
+  /// share, clear (each a Confirm), copied, sent}. Asked once.
+  static Map<String, dynamic> get debugLogWords => _debugLog ??= (call('debug_log_words') as Map).cast<String, dynamic>();
+  static Map<String, dynamic>? _debugLog;
+
+  /// Send to Developer that didn't go, and [why].
+  static String debugLogNotSent(String why) => call('debug_log_not_sent', {'why': why}) as String;
+
+  // A thread's words (guild_core::thread_words), the desktop's too.
+
+  /// Create Thread's dialog on a message saying [body]: {title, note,
+  /// hint, name (the suggested one), max, action}.
+  static Map<String, dynamic> threadCreateForm(String body) => (call('thread_create_form', {'body': body}) as Map).cast<String, dynamic>();
+
+  /// Rename Thread's dialog for the thread named [name].
+  static Map<String, dynamic> threadRenameForm(String name) => (call('thread_rename_form', {'name': name}) as Map).cast<String, dynamic>();
+
+  /// "No messages yet", "1 message", "3 messages".
+  static String threadCount(int count) => call('thread_count', {'count': count}) as String;
+
+  /// A thread's line in the list: "3 messages · Today at 2:05 PM · started by Ada".
+  static String threadLine(int count, int? lastAt, String by, {DateTime? now}) {
+    final n = (now ?? DateTime.now()).millisecondsSinceEpoch;
+    return call('thread_line', {
+      'count': count,
+      'at': lastAt == null || lastAt <= 0 ? null : _at(lastAt),
+      'now': _at(n),
+      'clock24': PlatformDispatcher.instance.alwaysUse24HourFormat,
+      'by': by,
+    }) as String;
+  }
+
+  /// AutoMod's mention limit row (guild_core::automod_mentions): {title,
+  /// summary, min, max, value} for the limit [limit] (null: off).
+  static Map<String, dynamic> automodMentionLimit(int? limit) => (call('automod_mention_limit', {'limit': limit}) as Map).cast<String, dynamic>();
+
+  /// The limit slid to [n], kept in range.
+  static int automodMentionClamp(int n) => call('automod_mention_clamp', {'n': n}) as int;
+
+  /// The story composer's choices and words (guild_core::story_compose):
+  /// {styles: [{style, label}], colors, text_bgs: [{mode, label}],
+  /// max_text, text_hint, caption_hint, too_long, video_note}.
+  static Map<String, dynamic> get storyComposeWords => _storyCompose ??= (call('story_compose_words') as Map).cast<String, dynamic>();
+  static Map<String, dynamic>? _storyCompose;
+
+  /// A picked story video's length ("0:12") and whether it's too long.
+  static ({String length, bool tooLong}) storyVideo(Duration d) {
+    final r = call('story_video', {'ms': d.inMilliseconds}) as Map;
+    return (length: r['length'] as String, tooLong: r['too_long'] as bool);
+  }
+
+  /// The story text's count as it nears the end ("650 / 700"), or null.
+  static String? storyTextCount(int chars) => call('story_text_count', {'chars': chars}) as String?;
+
+  /// What the story composer calls the picked file, on every app
+  /// (guild_core::story_compose::file_label): "Video · 0:04", "Video"
+  /// before its [length] is read, "Photo"; never its name, which
+  /// Android's photo picker keeps from us.
+  static String storyFileLabel({required bool video, Duration? length}) =>
+      call('story_file_label', {'video': video, 'ms': length?.inMilliseconds}) as String;
+
+  /// What Jump to present says, or null when it isn't shown
+  /// (guild_core::present): [fromNewest] logical pixels from the newest
+  /// message, in a view [view] high, with [unseen] from others below.
+  static String? presentLabel(double fromNewest, double view, int unseen) =>
+      call('present_label', {'from_newest': fromNewest, 'view': view, 'unseen': unseen}) as String?;
+
+  /// Messages to read so the one [depth] back shows with read ones above
+  /// it, given [limit] read now.
+  static int jumpLimit(int depth, int limit) => call('jump_limit', {'depth': depth, 'limit': limit}) as int;
+
+  /// Logical pixels from the newest message that count as there.
+  static double get presentAtNewest => _atNewest ??= (call('present_at_newest') as num).toDouble();
+  static double? _atNewest;
+
+  /// Where a notice floating over the chat's bottom goes
+  /// (guild_core::present::notice_bottom): its bottom edge [rest] up from
+  /// the bottom at the lowest, just above the composer ([composerTop]: how
+  /// far up it reaches, measured the same way), and just above Jump to
+  /// present's bar while it shows ([barTop]).
+  static double noticeBottom(double rest, double? composerTop, double? barTop) =>
+      (call('notice_bottom', {'rest': rest, 'composer_top': composerTop, 'bar_top': barTop}) as num).toDouble();
+
+  /// Whether the app says itself that something was copied
+  /// (guild_core::copied::app_confirms): not on Android 13 and later
+  /// ([api] 33 up), whose system shows its own. [os]: android, ios, mac,
+  /// linux or windows.
+  static bool appConfirmsCopy(String os, {int api = 0}) => call('app_confirms_copy', {'os': os, 'api': api}) as bool;
+
+  /// How a copy of [what] goes onto the clipboard (guild_core::copied::handling):
+  /// {secret, clear_after_secs}. [what]: recovery_key, webhook_url, link or text.
+  static Map<String, dynamic> copyHandling(String what) => (call('copy_handling', {'what': what}) as Map).cast<String, dynamic>();
+
+  /// The friend map's editor for what we share with one friend
+  /// (guild_core::friend_map::share_editor): {modes: [{mode, label,
+  /// chosen, enabled}], explain, how_long: [{label, until, chosen}],
+  /// place_names: {label, enabled}, weather: {label, enabled}}.
+  static Map<String, dynamic> mapShareEditor(String mode, int? until, {required bool located, DateTime? now}) {
+    final n = (now ?? DateTime.now()).millisecondsSinceEpoch;
+    return (call('map_share_editor', {'mode': mode, 'until': until, 'now': _at(n), 'located': located, 'probes': _midnightProbes(n)}) as Map)
+        .cast<String, dynamic>();
+  }
+
+  /// Core's moments around tonight's midnight, each with this phone's
+  /// offset there, so "Until tomorrow" and "Today" end at the real
+  /// midnight on a night the clocks change (guild_core::when::next_midnight).
+  static List<Map<String, int>> _midnightProbes(int now) => [for (final ms in call('midnight_probes', {'now': _at(now)}) as List) _at(ms as int)];
+
   /// AutoMod's preset word lists: {id, label, words (how many)}.
   static List<Map<String, dynamic>> automodPresets() => [for (final p in call('automod_presets') as List) (p as Map).cast<String, dynamic>()];
 
@@ -236,6 +362,115 @@ class Pure {
   /// The invite pickers' choices: {modes, expiries, max_uses}; [maxUses], set elsewhere, stays one.
   static Map<String, dynamic> inviteChoices([int? maxUses]) => (call('invite_choices', {'max_uses': maxUses}) as Map).cast<String, dynamic>();
 
+  // An invite link's words (guild_core::invite_words).
+
+  /// {looking_up, lookup_failed, unnamed, joining, asked, link_off, link_coming}.
+  static Map<String, dynamic> get inviteWords => _inviteWords ??= (call('invite_words') as Map).cast<String, dynamic>();
+  static Map<String, dynamic>? _inviteWords;
+
+  /// A link's preview line: "3 members · Signal group · …".
+  static String inviteFacts(int members, {required bool server, required bool approval}) =>
+      call('invite_facts', {'member_count': members, 'server': server, 'approval': approval}) as String;
+
+  /// While Join asks [name]'s account for its link.
+  static String inviteResolving(String name) => call('invite_resolving', {'name': name}) as String;
+
+  /// In, and where it shows ([server]: the server list, else the chats).
+  static String inviteJoined(bool server) => call('invite_joined', {'server': server}) as String;
+
+  /// What to do about a spent link, after its status.
+  static String inviteSpentAdvice(bool canSet) => call('invite_spent_advice', {'can_set': canSet}) as String;
+
+  // A server event's form and words (guild_core::event_rules).
+
+  /// Discord's caps: {name, description, location}.
+  static Map<String, dynamic> get eventLimits => _eventLimits ??= (call('event_limits') as Map).cast<String, dynamic>();
+  static Map<String, dynamic>? _eventLimits;
+
+  /// Why the event form can't be saved, or null. [channel]: the one
+  /// picked, if it's in one; [location]: the place typed, if not.
+  static String? eventProblem(
+          {required String name, String description = '', required int start, int? end, String? channel, String location = ''}) =>
+      call('event_problem', {'name': name, 'description': description, 'start': start, 'end': end, 'channel': channel, 'location': location})
+          as String?;
+
+  /// When a new event starts: the next whole hour here.
+  static int eventDefaultStart({DateTime? now}) => call('event_default_start', {'now': _at((now ?? DateTime.now()).millisecondsSinceEpoch)}) as int;
+
+  /// An event's line on its card ([status] its view's).
+  static String eventStatusLine(String status, int start, {int? end, DateTime? now}) => call('event_status_line', {
+        'status': status,
+        'start': _at(start),
+        'end': end == null ? null : _at(end),
+        'now': _at((now ?? DateTime.now()).millisecondsSinceEpoch),
+        'clock24': PlatformDispatcher.instance.alwaysUse24HourFormat,
+      }) as String;
+
+  /// The events row's {upcoming, live, label}, from the events' statuses.
+  static Map<String, dynamic> eventsSummary(List<String> statuses) =>
+      (call('events_summary', {'statuses': statuses}) as Map).cast<String, dynamic>();
+
+  /// Which of [channels] (channel views) an event may be in.
+  static List<Map<String, dynamic>> eventChannels(List<Map<String, dynamic>> channels) =>
+      _channelPicks('event_channels', channels);
+
+  /// Which of [channels] (channel views) a webhook may post into.
+  static List<Map<String, dynamic>> webhookChannels(List<Map<String, dynamic>> channels) =>
+      _channelPicks('webhook_channels', channels);
+
+  static List<Map<String, dynamic>> _channelPicks(String method, List<Map<String, dynamic>> channels) => [
+        for (final c in call(method, {
+          'channels': [
+            for (final c in channels) {'id': c['id'], 'name': c['name'] ?? '', 'kind': c['kind'] ?? '', 'locked': c['locked'] == true}
+          ]
+        }) as List)
+          (c as Map).cast<String, dynamic>()
+      ];
+
+  // The channel editor (guild_core::channel_editor).
+
+  /// Discord's channel kinds: {key, label, help}; [current] kept if newer.
+  static List<Map<String, dynamic>> channelKindChoices(String current) =>
+      [for (final k in call('channel_kind_choices', {'current': current}) as List) (k as Map).cast<String, dynamic>()];
+
+  /// A channel's kind among those, from its settings.
+  static String channelKindKey(String kind, {bool forum = false, bool media = false}) =>
+      call('channel_kind_key', {'kind': kind, 'forum': forum, 'media': media}) as String;
+
+  /// What a picked kind saves: {kind, forum, media}.
+  static Map<String, dynamic> channelKindParts(String key) => (call('channel_kind_parts', {'key': key}) as Map).cast<String, dynamic>();
+
+  /// Whether a channel of kind [key] may be a directory.
+  static bool directoryOk(String key) => call('directory_ok', {'key': key}) as bool;
+
+  /// What a channel's Permissions page changes: {key, label, help}.
+  static List<Map<String, dynamic>> overrideChoices() => [for (final o in call('override_choices') as List) (o as Map).cast<String, dynamic>()];
+
+  /// Where a webhook's or bridged author's post came from.
+  static String webhookOrigin(String host, String? bridgedFrom) =>
+      call('webhook_origin', {'host': host, 'bridged_from': bridgedFrom}) as String;
+
+  // The pickers' lengths (guild_core::choices): each {secs, label}; a
+  // [current] set elsewhere stays one.
+
+  /// Time Out's lengths on a member.
+  static List<Map<String, dynamic>> timeoutChoices() => _choices('timeout_choices');
+
+  /// AutoMod's time-out lengths; secs null first: Off.
+  static List<Map<String, dynamic>> automodTimeoutChoices(int? current) => _choices('automod_timeout_choices', {'current': current});
+
+  /// Mute's lengths; secs null last: until turned back on.
+  static List<Map<String, dynamic>> muteChoices() => _choices('mute_choices');
+
+  /// Slowmode's lengths; secs 0 first: Off.
+  static List<Map<String, dynamic>> slowmodeChoices(int current) => _choices('slowmode_choices', {'current': current});
+
+  /// A 1:1 chat's disappearing timers; secs null first: Off.
+  static List<Map<String, dynamic>> disappearingChoices(int? current) => _choices('disappearing_choices', {'current': current});
+
+  static List<Map<String, dynamic>> _choices(String method, [Map<String, dynamic> args = const {}]) =>
+      [for (final c in call(method, args) as List) (c as Map).cast<String, dynamic>()];
+
   /// The audit log's filter groups: {key, label}.
   static List<Map<String, dynamic>> auditGroups() => [for (final g in call('audit_groups') as List) (g as Map).cast<String, dynamic>()];
 
@@ -243,19 +478,103 @@ class Pure {
   static Map<String, dynamic> updateConfig(String text) => (call('update_config', {'text': text}) as Map).cast<String, dynamic>();
 
   /// What to show for core's [batch] of notifications (guild_core::notify_fold):
-  /// {shown, wake_at, state}; pass the last fold's state back each time.
+  /// {gone, shown, wake_at, state}: take down gone's tags, then show; pass
+  /// the last fold's state back each time.
   /// [open]: the chat in front of the user, if the app is.
   static Map<String, dynamic> notifyFold(List<Map<String, dynamic>> batch, Map<String, dynamic> state, {String? open, DateTime? now}) =>
       (call('notify_fold', {'batch': batch, 'state': state, 'open': open, 'now': (now ?? DateTime.now()).millisecondsSinceEpoch}) as Map)
           .cast<String, dynamic>();
+
+  /// The notification for a notification's Reply that didn't go: {tag,
+  /// title, body, group, server} (notify_fold::reply_failed).
+  static Map<String, dynamic> replyFailed(String group, String? server, String why) =>
+      (call('reply_failed', {'group': group, 'server': server, 'why': why}) as Map).cast<String, dynamic>();
+
+  /// Core's limits for boxes, counters and buttons (guild_core::limits):
+  /// {profile_name, profile_about, report_note, gif_page, listing_chars,
+  /// listing_tags, form_value, webhook_name, poll_min_options,
+  /// poll_max_options, forum_tags, onboarding_questions,
+  /// onboarding_options, rules, rule_chars, nickname, custom_status, message_page,
+  /// history_wait_secs, auto_fetch, ring_members, quick_reactions}. Asked
+  /// once: they don't change.
+  static Map<String, dynamic> get limits => _limits ??= (call('limits') as Map).cast<String, dynamic>();
+  static Map<String, dynamic>? _limits;
+
+  // Rules the apps each decided (guild-ffi's held.rs).
+
+  /// What shows instead of the composer while we're timed out in [server]
+  /// until [untilMs]: {title, body}.
+  static Map<String, dynamic> timeoutGate(int untilMs, String server, {DateTime? now}) {
+    final t = _times(untilMs, now);
+    return (call('timeout_gate', {'until': t['at'], 'now': t['now'], 'clock24': t['clock24'], 'server': server}) as Map).cast<String, dynamic>();
+  }
+
+  /// Slowmode's note beside the composer ({text, tip, waiting, hint}), or
+  /// null when it's off: [slowmode] seconds between messages, [left] till
+  /// we may send, [exempt] when it doesn't hold us.
+  static Map<String, dynamic>? slowmodeNote(int slowmode, int left, bool exempt) =>
+      (call('slowmode_note', {'slowmode': slowmode, 'left': left < 0 ? 0 : left, 'exempt': exempt}) as Map?)?.cast<String, dynamic>();
+
+  /// A menu's mute and notification rows for [place] ({kind, name?,
+  /// note_to_self?, in_category?}; kind "server", "category", "dm",
+  /// "group" or a channel's), from its setting ([level], [muted] and
+  /// [untilMs], null: until turned back on): [{kind, label, note, lengths,
+  /// levels, footnote}], kind "mute" (its page: lengths), "unmute" or
+  /// "levels" (its page: levels).
+  static List<Map<String, dynamic>> notifyMenu(Map<String, dynamic> place, {required String level, required bool muted, int? untilMs, DateTime? now}) {
+    final n = (now ?? DateTime.now()).millisecondsSinceEpoch;
+    return [
+      for (final e in call('notify_menu', {
+        'place': place,
+        'level': level,
+        'muted': muted,
+        'until': untilMs == null ? null : _at(untilMs),
+        'now': _at(n),
+        'clock24': PlatformDispatcher.instance.alwaysUse24HourFormat,
+      }) as List)
+        (e as Map).cast<String, dynamic>()
+    ];
+  }
+
+  /// A category's key for its notification settings.
+  static String categoryTarget(String server, String category) => call('category_target', {'server': server, 'category': category}) as String;
+
+  /// The type a file named [name] is sent as ("video/mp4").
+  static String typeOfName(String name) => call('type_of_name', {'name': name}) as String;
+
+  /// The extension a file of type [mime] is named with, or null.
+  static String? extOfType(String mime) => call('ext_of_type', {'mime': mime}) as String?;
+
+  /// The extension a picked file goes up as a media post with, or null:
+  /// it's neither a picture nor a video.
+  static String? mediaPostExt(String path, String mime) => call('media_post_ext', {'path': path, 'mime': mime}) as String?;
+
+  /// What to say when view-once media couldn't be opened ([code]: the
+  /// refusal's, as NativeError has it).
+  static String viewOnceFailed(String? code, String why) => call('view_once_failed', {'code': code, 'why': why}) as String;
+
+  /// Whether starting a group chat's call with [members] (us included)
+  /// rings them.
+  static bool ringsMembers(int members) => call('rings_members', {'members': members}) as bool;
+
+  /// Verify's words (guild_core::challenge): {text, not_asking}.
+  static Map<String, dynamic> verifyWords() => (call('verify_words') as Map).cast<String, dynamic>();
+
+  /// What a check Signal took says, [sent] messages having gone again.
+  static String verifyAnswered(int sent) => call('verify_answered', {'sent': sent}) as String;
+
+  /// A check that didn't go through, and [why].
+  static String verifyFailed(String why) => call('verify_failed', {'why': why}) as String;
 
   /// A custom status as one line ("🦉 on owl watch"), or null.
   static String? statusLine(String? text, String? emoji) => call('status_line', {'text': text, 'emoji': emoji}) as String?;
 
   /// When a new custom status clears: [choice] indexes my_presence's
   /// clear_after; null never.
-  static int? statusClearAt(int choice, {DateTime? now}) =>
-      call('status_clear_at', {'choice': choice, 'now': _at((now ?? DateTime.now()).millisecondsSinceEpoch)}) as int?;
+  static int? statusClearAt(int choice, {DateTime? now}) {
+    final n = (now ?? DateTime.now()).millisecondsSinceEpoch;
+    return call('status_clear_at', {'choice': choice, 'now': _at(n), 'probes': _midnightProbes(n)}) as int?;
+  }
 
   /// Message search's heading: "1 Result", "50+ Results".
   static String searchCount(int hits) => call('search_count', {'hits': hits}) as String;
@@ -267,6 +586,53 @@ class Pure {
   /// name's, or its type's), or null: only photos and videos go view-once.
   static String? viewOnceExt(String path, String name, String mime) =>
       call('view_once_ext', {'path': path, 'name': name, 'mime': mime}) as String?;
+
+  /// A picture pasted into an edit of a message in [chat] (its channel
+  /// view), or in [thread] (its thread view) when the edit is in a thread:
+  /// an edit carries text only, so whether it waits in that composer to go
+  /// as a new message ([stage]), and what to tell the person.
+  /// With [files], that many files (picked or shared) rather than a picture.
+  static ({bool stage, String notice}) editPaste(Map<String, dynamic>? chat, {Map<String, dynamic>? thread, int? files}) {
+    final r = call('edit_paste', {
+      'pasted': files == null ? 'picture' : {'files': files},
+      'chat': chat,
+      if (thread != null) 'thread': thread,
+    }) as Map;
+    return (stage: r['stage'] as bool, notice: r['notice'] as String);
+  }
+
+  /// Which of the files [adding] wait above a composer after [waiting]
+  /// (each {path, name, size, mime}): their places in [adding], in order;
+  /// why the rest don't (one already waiting, one over Signal's limit, more
+  /// than ten); and how many more may wait after ([room]). Both apps stage
+  /// by it (guild_core::staging).
+  static ({List<int> take, String? notice, int room}) stageFiles(List<Map<String, dynamic>> waiting, List<Map<String, dynamic>> adding) {
+    final r = call('stage_files', {'waiting': waiting, 'adding': adding}) as Map;
+    return (take: [for (final i in r['take'] as List) (i as num).toInt()], notice: r['notice'] as String?, room: (r['room'] as num).toInt());
+  }
+
+  /// Whether what waits may go view-once: one photo or video, above a
+  /// chat's composer ([thread]: a thread's, which sends none).
+  static bool viewOnceOk(List<Map<String, dynamic>> waiting, {bool thread = false}) =>
+      call('view_once_ok', {'waiting': waiting, 'thread': thread}) as bool;
+
+  /// What to say of [failed] files a share or a picker couldn't bring in,
+  /// or null for none.
+  static String? filesUnread(int failed) => call('files_unread', {'failed': failed}) as String?;
+
+  /// Why a picked or pasted file can't wait above the composer of [chat]
+  /// (its channel view), or of [thread] (its thread view) when given; null
+  /// if it can. Slowmode isn't a reason: it holds the send, not the files.
+  static String? uploadRefusal(Map<String, dynamic>? chat, {Map<String, dynamic>? thread}) =>
+      call('upload_refusal', {'chat': chat, if (thread != null) 'thread': thread}) as String?;
+
+  /// Why a paste into the composer of [chat] (or of [thread], when given;
+  /// into an edit over it, with [editing]) can't wait there, in the words
+  /// a refused paste gets; null if it can. It never depends on what was
+  /// pasted, so it's asked before the clipboard's picture is read: Android
+  /// says "pasted from your clipboard" on every read.
+  static String? pasteRefusal(Map<String, dynamic>? chat, {Map<String, dynamic>? thread, bool editing = false}) =>
+      call('paste_refusal', {'chat': chat, if (thread != null) 'thread': thread, 'editing': editing}) as String?;
 
   /// The pack a signal.art (or sgnl://) sticker pack link names, or null.
   static ({String packId, String packKey})? stickerLink(String text) {
@@ -290,6 +656,18 @@ class Pure {
     final r = call('mention_query_at', {'text': text, 'cursor': cursor, 'picked': picked}) as Map?;
     return r == null ? null : (at: r['at'] as int, query: r['query'] as String);
   }
+
+  /// The :query the composer's cursor is just after ([mentionQueryAt]'s
+  /// offsets), with its suggestions' heading, or null.
+  static ({int at, String query, String header})? emojiQueryAt(String text, int cursor, List<Map<String, dynamic>> picked) {
+    if (cursor < 0) return null;
+    final r = call('emoji_query_at', {'text': text, 'cursor': cursor, 'picked': picked}) as Map?;
+    return r == null ? null : (at: r['at'] as int, query: r['query'] as String, header: r['header'] as String);
+  }
+
+  /// Whether [text] goes to run_command (a "/" command, +:emoji: or
+  /// s/old/new) rather than out as a message: in a [reply], shortcuts don't.
+  static bool typedRuns(String text, {required bool reply}) => call('typed_runs', {'text': text, 'reply': reply}) as bool;
 
   /// Whom New Message's search for [query] finds among [people]
   /// (new_message_people's), in their order.
@@ -332,6 +710,14 @@ class Pure {
   static Map<String, dynamic> transferOwnershipConfirm(String name, String server) =>
       _ask('transfer_ownership_confirm', {'name': name, 'server': server});
 
+  /// Delete Server's question for the server named [name]: title, body,
+  /// label (above the box), expect (what's to be typed), wrong (under the
+  /// box when it isn't), action, danger.
+  static Map<String, dynamic> deleteServerConfirm(String name) => _ask('delete_server_confirm', {'name': name});
+
+  /// Whether [typed] is what a type-to-confirm question [expect]s.
+  static bool typedMatches(String expect, String typed) => call('typed_matches', {'expect': expect, 'typed': typed}) as bool;
+
   static Map<String, dynamic> endPollConfirm() => _ask('end_poll_confirm');
 
   static Map<String, dynamic> storiesOffConfirm() => _ask('stories_off_confirm');
@@ -339,6 +725,45 @@ class Pure {
   static Map<String, dynamic> hideStoryConfirm(String name) => _ask('hide_story_confirm', {'name': name});
 
   static Map<String, dynamic> deleteStoryConfirm() => _ask('delete_story_confirm');
+
+  // Questions each app once asked alone, now both (guild_core::asks).
+  static Map<String, dynamic> unbanConfirm(String name) => _ask('unban_confirm', {'name': name});
+
+  static Map<String, dynamic> deleteThreadConfirm(String name) => _ask('delete_thread_confirm', {'name': name});
+
+  static Map<String, dynamic> cancelEventConfirm(String name) => _ask('cancel_event_confirm', {'name': name});
+
+  static Map<String, dynamic> deleteEventConfirm(String name) => _ask('delete_event_confirm', {'name': name});
+
+  /// Call links' words that take nothing: {title, about, rename, delete, …}. Asked once.
+  static Map<String, dynamic> get callLinkWords => _wordsMemo['call_link_words'] ??= _words('call_link_words');
+
+  static Map<String, dynamic> deleteCallLinkConfirm(String name) => _ask('delete_call_link_confirm', {'name': name});
+
+  /// Removing [name] from a call on our link: {title, body, remove, block}.
+  static Map<String, dynamic> removeFromCallAsk(String name) => _ask('remove_from_call_ask', {'name': name});
+
+  /// Those asking to join, in a line: "Ada would like to join".
+  static String joinRequestsLine(List<String> names) => call('join_requests_line', {'names': names}) as String;
+
+  static Map<String, dynamic> endStageConfirm() => _ask('end_stage_confirm');
+
+  static Map<String, dynamic> resetInviteLinkConfirm() => _ask('reset_invite_link_confirm');
+
+  static Map<String, dynamic> deleteInviteConfirm(String code) => _ask('delete_invite_confirm', {'code': code});
+
+  static Map<String, dynamic> deleteWebhookConfirm(String name) => _ask('delete_webhook_confirm', {'name': name});
+
+  /// A bot's ([name]'s) [commands] slash commands, removed from the server.
+  static Map<String, dynamic> removeCommandsConfirm(String name, int commands) =>
+      _ask('remove_commands_confirm', {'name': name, 'commands': commands});
+
+  /// Stopping the follow of [source] into #[target].
+  static Map<String, dynamic> stopFollowingConfirm(String source, String target) =>
+      _ask('stop_following_confirm', {'source': source, 'target': target});
+
+  /// Unfollowing the opt-in channel #[name].
+  static Map<String, dynamic> unfollowChannelConfirm(String name) => _ask('unfollow_channel_confirm', {'name': name});
 
   /// Which of [targets] (share_targets') the share picker's search for
   /// [query] finds, in their order.
@@ -365,6 +790,259 @@ class Pure {
   /// {log, line}, line what to write once the call's over.
   static Map<String, dynamic> callLogTrack(Map<String, dynamic>? log, Map<String, dynamic> event, {DateTime? now}) =>
       call('call_log_track', {'log': log, 'event': event, 'now': (now ?? DateTime.now()).millisecondsSinceEpoch}) as Map<String, dynamic>;
+
+  /// The call over the lock screen, from the call [state] (callState's),
+  /// with the [people] (by ACI) and [places] (by group: {place, server})
+  /// the app knows them by: {key, title, status, bad, ringing, buttons:
+  /// [{id, label, on}], tick}, or null when there's no call to show.
+  static Map<String, dynamic>? callScreen(Map<String, dynamic>? state,
+          {Map<String, String> people = const {}, Map<String, Map<String, dynamic>> places = const {}, bool speaker = false, DateTime? now}) =>
+      (call('call_screen', {
+        'state': state,
+        'names': {'people': people, 'places': places},
+        'speaker': speaker,
+        'now': (now ?? DateTime.now()).millisecondsSinceEpoch,
+      }) as Map?)
+          ?.cast<String, dynamic>();
+
+  // Words both apps draw (guild_core::app_words).
+
+  /// The composer's placeholder: "Message #general", "Message @Ada", a
+  /// thread's or a voice channel's name alone. [kind]: a channel view's,
+  /// or 'thread'.
+  static String composerPlaceholder(String? kind, String? name, {bool noteToSelf = false}) =>
+      call('composer_placeholder', {'kind': kind ?? '', 'name': name ?? '', 'note_to_self': noteToSelf}) as String;
+
+  /// {mark_read, mark_unread}, Discord's casing. Asked once.
+  static Map<String, dynamic> get appWords => _appWords ??= (call('app_words') as Map).cast<String, dynamic>();
+  static Map<String, dynamic>? _appWords;
+
+  // A 1:1 chat's, New Message's and a plain group's words
+  // (guild_core::dm_words, new_message, plain_group).
+
+  /// {block, unblock, delete_chat, view_safety_number, safety_number}.
+  /// Asked once.
+  static Map<String, dynamic> get dmWords => _dmWords ??= (call('dm_words') as Map).cast<String, dynamic>();
+  static Map<String, dynamic>? _dmWords;
+
+  /// What stands in for the composer in a message request from [name],
+  /// or a chat with [name] [blocked]: {title, body, buttons: [{id, label}]}.
+  static Map<String, dynamic> chatGate(String name, {required bool blocked}) =>
+      (call(blocked ? 'blocked_gate' : 'request_gate', {'name': name}) as Map).cast<String, dynamic>();
+
+  /// Under the safety number with [name]: how to check it.
+  static String safetyCompare(String name) => call('safety_compare', {'name': name}) as String;
+
+  /// Over a chat whose safety number with [name] changed.
+  static String safetyChanged(String name) => call('safety_changed', {'name': name}) as String;
+
+  /// New Message's words: {open, title, intro, search, empty,
+  /// not_in_contacts, username, hint, find, finding}. Asked once.
+  static Map<String, dynamic> get newMessageWords => _newMessageWords ??= (call('new_message_words') as Map).cast<String, dynamic>();
+  static Map<String, dynamic>? _newMessageWords;
+
+  /// A plain group's rows: {invite_people, copy_group_link, group_settings}.
+  /// Asked once.
+  static Map<String, dynamic> get plainGroupWords => _plainGroupWords ??= (call('plain_group_words') as Map).cast<String, dynamic>();
+  static Map<String, dynamic>? _plainGroupWords;
+
+  /// New Group's and Introduce's words: {new_group, intro, search, empty,
+  /// name, photo, change_photo, remove_photo, create, creating,
+  /// open_existing, introduce_to, message, introduce, introducing, back}.
+  /// Asked once.
+  static Map<String, dynamic> get newGroupWords => _newGroupWords ??= (call('new_group_words') as Map).cast<String, dynamic>();
+  static Map<String, dynamic>? _newGroupWords;
+
+  /// Introduce's title while whom to introduce [name] to is picked.
+  static String introduceTitle(String name) => call('introduce_title', {'name': name}) as String;
+
+  /// Core's icon for a chat of [kind] (a channel view's, or 'thread'),
+  /// [locked] for a text channel only some may see: "text", "locked",
+  /// "announcement", "forum", "media", "voice", "stage", "group", "dm",
+  /// "thread" (lib/core_icons.dart draws it).
+  static String channelIcon(String? kind, {bool locked = false}) =>
+      _icons['$kind|$locked'] ??= call('channel_icon', {'kind': kind ?? '', 'locked': locked}) as String;
+  static final _icons = <String, String>{};
+
+  // A chat's words (guild_core::chat_words, gif_words, search).
+
+  /// {add_reaction, reply, …, gifs: {save, remove, …}}: words that take
+  /// nothing. Asked once.
+  static Map<String, dynamic> get chatWords => _chatWords ??= (call('chat_words') as Map).cast<String, dynamic>();
+  static Map<String, dynamic>? _chatWords;
+
+  /// The GIF favourites' words, from [chatWords].
+  static Map<String, dynamic> get gifWords => (chatWords['gifs'] as Map).cast<String, dynamic>();
+
+  /// "MEMBERS AND ROLES", or "MATCHING @AD" for what's typed after "@".
+  static String mentionHeader(String query) => call('mention_header', {'query': query}) as String;
+
+  /// The top of a chat: {title, body}.
+  static Map<String, dynamic> chatWelcome(String? kind, String? name, {bool noteToSelf = false, bool locked = false}) =>
+      (call('chat_welcome', {'kind': kind ?? '', 'name': name ?? '', 'note_to_self': noteToSelf, 'locked': locked}) as Map).cast<String, dynamic>();
+
+  /// A reaction chip's tooltip, from the reaction's view: who, the super
+  /// ones apart, and what official Signal shows for a custom emoji.
+  static String reactionTip(Map<String, dynamic> r) => call('reaction_tip', {
+        'users': r['users'] ?? const [],
+        'burst_users': r['burst_users'] ?? const [],
+        'label': r['label'] ?? '',
+        'fallback': r['custom'] != null ? r['fallback'] : null,
+      }) as String;
+
+  /// The composer's placeholder while files wait above it for a new message.
+  static String waitingPlaceholder(bool viewOnce) => call('waiting_placeholder', {'view_once': viewOnce}) as String;
+
+  /// The line under waiting files ([sizes] in bytes, 0 if unknown); [caption]:
+  /// the box is for a new message, not an edit.
+  static String waitingLine(List<int> sizes, {bool viewOnce = false, bool caption = true}) =>
+      call('waiting_line', {'sizes': sizes, 'view_once': viewOnce, 'caption': caption}) as String;
+
+  /// "Search Night Owls", or "Search Signal" with no [server].
+  static String searchPlaceholder(String? server) => call('search_placeholder', {'server': server}) as String;
+
+  /// "Searches Night Owls.", where a search looks.
+  static String searchScopeNote(String? server) => call('search_scope_note', {'server': server}) as String;
+
+  /// A message's Save row for its [n]th GIF (from 1) of [of].
+  static String gifSaveLabel(int n, int of) => call('gif_save_label', {'n': n, 'of': of}) as String;
+
+  /// How to fill an empty favourites tab, on a phone.
+  static String gifsNoneYetNote() => call('gifs_none_yet_note', {'touch': true}) as String;
+
+  // Threads', forums', events', the rules gate's and a stage's words, a
+  // chat's call button and AutoMod's notice (thread_words, forum_words,
+  // event_rules, rules_words, stage_words, automod_notice).
+
+  static Map<String, dynamic> _words(String method) => (call(method) as Map).cast<String, dynamic>();
+  static final _wordsMemo = <String, Map<String, dynamic>>{};
+
+  /// The thread menus' words and the empty threads list's. Asked once.
+  static Map<String, dynamic> get threadWords => _wordsMemo['thread_words'] ??= _words('thread_words');
+
+  /// Over a thread's replies: "No replies yet. Start the conversation.", "3 messages".
+  static String threadPanelLine(int count) => call('thread_panel_line', {'count': count}) as String;
+
+  /// The threads list's parts: [{title, rows}], rows the places in [archived]'s list.
+  static List<Map<String, dynamic>> threadSections(List<bool> archived) =>
+      [for (final s in call('thread_sections', {'archived': archived}) as List) (s as Map).cast<String, dynamic>()];
+
+  /// What closes a thread's composer: {text, action?: {id, label}}, or
+  /// null. [sending]: a post of ours not yet a thread, whether it has gone.
+  static Map<String, dynamic>? threadGate({bool archived = false, bool? sending, bool mustAgree = false, bool canManage = false}) =>
+      (call('thread_gate', {'archived': archived, 'sending': sending, 'must_agree': mustAgree, 'can_manage': canManage}) as Map?)
+          ?.cast<String, dynamic>();
+
+  /// {new_post, archived, not_media}. Asked once.
+  static Map<String, dynamic> get forumWords => _wordsMemo['forum_words'] ??= _words('forum_words');
+
+  /// A post's {replies, line}: "3 replies", "Ada · Today at 2:05 PM".
+  static Map<String, dynamic> forumPostWords(int count, String by, int? lastAt, {DateTime? now}) => (call('forum_post_words', {
+        'count': count,
+        'by': by,
+        'at': lastAt == null || lastAt <= 0 ? null : _at(lastAt),
+        'now': _at((now ?? DateTime.now()).millisecondsSinceEpoch),
+        'clock24': PlatformDispatcher.instance.alwaysUse24HourFormat,
+      }) as Map)
+          .cast<String, dynamic>();
+
+  /// The places in [posts] (each post's tags) a filter on [picked] shows.
+  static List<int> forumShown(List<List<String>> posts, List<String> forumTags, Iterable<String> picked) =>
+      (call('forum_shown', {'posts': posts, 'forum_tags': forumTags, 'picked': picked.toList()}) as List).cast<int>();
+
+  /// An empty forum's {title, body}: [any], a filter hid its posts.
+  static Map<String, dynamic> forumEmpty({required bool any, bool media = false}) =>
+      (call('forum_empty', {'any': any, 'media': media}) as Map).cast<String, dynamic>();
+
+  /// New Post's form in [channel].
+  static Map<String, dynamic> forumPostForm(String channel, {bool media = false}) =>
+      (call('forum_post_form', {'channel': channel, 'media': media}) as Map).cast<String, dynamic>();
+
+  /// Why New Post can't go, or null.
+  static String? forumPostProblem(String title, {bool media = false, bool hasFile = false}) =>
+      call('forum_post_problem', {'title': title, 'media': media, 'has_file': hasFile}) as String?;
+
+  /// A media post's title from its file's [name].
+  static String forumTitleFromFile(String name) => call('forum_title_from_file', {'name': name}) as String;
+
+  /// The rules gate's words for [server]: {read_rules, bar_title, bar_text,
+  /// sheet_title, must, agreed, empty, agree, not_now, close}.
+  static Map<String, dynamic> rulesWords(String server) => (call('rules_words', {'server': server}) as Map).cast<String, dynamic>();
+
+  /// {end_stage, raise_hand, lower_hand, audience_note, leave, options}. Asked once.
+  static Map<String, dynamic> get stageWords => _wordsMemo['stage_words'] ??= _words('stage_words');
+
+  /// A stage's {speakers, audience, empty}.
+  static Map<String, dynamic> stageLines(int speakers, int audience, {int hands = 0, bool moderator = false}) =>
+      (call('stage_lines', {'speakers': speakers, 'audience': audience, 'hands': hands, 'moderator': moderator}) as Map).cast<String, dynamic>();
+
+  /// Someone on a stage: {line, move}.
+  static Map<String, dynamic> stagePerson({required bool speaking, bool hand = false, bool me = false}) =>
+      (call('stage_person', {'speaking': speaking, 'hand': hand, 'me': me}) as Map).cast<String, dynamic>();
+
+  /// A chat's call button: {label, tip, green, action} (start, join, open, none).
+  static Map<String, dynamic> callButton(String kind, String name, {bool here = false, int people = 0, bool busy = false}) =>
+      (call('call_button', {'kind': kind, 'name': name, 'here': here, 'people': people, 'busy': busy}) as Map).cast<String, dynamic>();
+
+  /// AutoMod's notice once saved: "AutoMod blocks 3 words."
+  static String automodSaved({int lists = 0, int words = 0, bool spam = false, int? mentionLimit}) =>
+      call('automod_saved', {'lists': lists, 'words': words, 'spam': spam, 'mention_limit': mentionLimit}) as String;
+
+  /// The events list's, cards' and form's words. Asked once.
+  static Map<String, dynamic> get eventWords => _wordsMemo['event_words'] ??= _words('event_words');
+
+  /// The events list's {line, empty}.
+  static Map<String, dynamic> eventListLines(int upcoming, {bool canCreate = false}) =>
+      (call('event_list_lines', {'upcoming': upcoming, 'can_create': canCreate}) as Map).cast<String, dynamic>();
+
+  /// An event card's {interested (or null), created_by, place}.
+  static Map<String, dynamic> eventCardLines(
+          {int interested = 0, required String creator, String place = '', int? end, bool over = false, DateTime? now}) =>
+      (call('event_card_lines', {
+        'interested': interested,
+        'creator': creator,
+        'place': place,
+        'end': end == null ? null : _at(end),
+        'over': over,
+        'now': _at((now ?? DateTime.now()).millisecondsSinceEpoch),
+        'clock24': PlatformDispatcher.instance.alwaysUse24HourFormat,
+      }) as Map)
+          .cast<String, dynamic>();
+
+  // The menus', the report form's and the settings pages' words
+  // (guild-ffi's admin_words.rs).
+
+  /// A channel's, category's and member's menus and the member list's
+  /// crown: {edit_channel, delete_channel, edit_category, create_channel,
+  /// server_owner, …}, Discord's casing. Asked once.
+  static Map<String, dynamic> get menuWords => _menuWords ??= (call('menu_words') as Map).cast<String, dynamic>();
+  static Map<String, dynamic>? _menuWords;
+
+  /// "Timed out until Today at 2:05 PM", or null once [untilMs] is past.
+  static String? timedOutLine(int untilMs, {DateTime? now}) {
+    final t = _times(untilMs, now);
+    return call('timed_out_line', {'until': t['at'], 'now': t['now'], 'clock24': t['clock24']}) as String?;
+  }
+
+  /// Whether a member's menu lists the bots' user commands.
+  static bool memberApps({required bool inServer, required bool canSend}) =>
+      call('member_apps', {'in_server': inServer, 'can_send': canSend}) as bool;
+
+  /// The report form's words: {report_message, report, why, note_label,
+  /// note_hint, send}. Asked once.
+  static Map<String, dynamic> get reportWords => _reportWords ??= (call('report_words') as Map).cast<String, dynamic>();
+  static Map<String, dynamic>? _reportWords;
+
+  /// A server settings page's name by its key ("rules": "Rules Screening").
+  static String page(String key) => (_pages ??= {
+        for (final p in call('server_pages') as List) (p as Map)['key'] as String: p['label'] as String,
+      })[key] ??
+      '';
+  static Map<String, String>? _pages;
+
+  /// The audit log's {title, all, empty, empty_filtered}. Asked once.
+  static Map<String, dynamic> get auditLogWords => _auditLogWords ??= (call('audit_log_words') as Map).cast<String, dynamic>();
+  static Map<String, dynamic>? _auditLogWords;
 }
 
 /// Answers kept for a list's rebuilds (an avatar's colour and letters

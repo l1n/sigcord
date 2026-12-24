@@ -16,6 +16,7 @@ import 'dart:ui' as ui;
 
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -38,6 +39,7 @@ GuildStore? _store;
 /// (main(), SG_AUTODEMO); later ones get the same demo back on a fresh home
 /// screen (the test binding takes the widgets down after each test).
 Future<GuildStore> openDemo(WidgetTester tester) async {
+  addTearDown(() => _stillAfter(tester));
   final s = _store;
   if (s != null) {
     await tester.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: buildTheme(), home: HomeScreen(store: s)));
@@ -51,6 +53,19 @@ Future<GuildStore> openDemo(WidgetTester tester) async {
   FlutterError.onError = onError;
   await pumpUntil(tester, () => find.byType(HomeScreen).evaluate().isNotEmpty, 'the demo to open', timeout: const Duration(seconds: 90));
   return _store = tester.widget<HomeScreen>(find.byType(HomeScreen)).store;
+}
+
+/// After a test, its widgets gone: an animated picture (a sticker, a custom
+/// emoji) that was decoding its next frame as they went asks for that frame
+/// anyway (Flutter's MultiFrameImageStreamCompleter), and the test fails
+/// with "An animation is still running even after the widget tree was
+/// disposed". Letting go of the image cache's pictures ends their decoding;
+/// then any frame already asked for runs.
+Future<void> _stillAfter(WidgetTester tester) async {
+  // A test that failed keeps its widgets, and isn't checked for this.
+  if (find.byType(HomeScreen, skipOffstage: false).evaluate().isNotEmpty) return;
+  imageCache.clear();
+  await pumpUntil(tester, () => SchedulerBinding.instance.transientCallbackCount == 0, 'no frames asked for after the test');
 }
 
 /// Draw frames for [d] (the live binding draws only what's pumped).
@@ -80,13 +95,40 @@ Future<void> showsUp(WidgetTester tester, Finder f, {Duration timeout = const Du
 Future<void> goesAway(WidgetTester tester, Finder f, {Duration timeout = const Duration(seconds: 20)}) =>
     pumpUntil(tester, () => f.evaluate().isEmpty, 'no more ${f.describeMatch(Plurality.many)}', timeout: timeout);
 
+/// Tap [f] once it's there and has stopped moving: a sheet or a dialog
+/// slides in after its widgets exist, and a tap mid-slide lands elsewhere.
+Future<void> tapStill(WidgetTester tester, Finder f, {Duration timeout = const Duration(seconds: 20)}) async {
+  await showsUp(tester, f, timeout: timeout);
+  Rect? was;
+  await pumpUntil(tester, () {
+    final now = tester.getRect(f.first);
+    final still = now == was;
+    was = now;
+    return still;
+  }, '${f.describeMatch(Plurality.one)} to stop moving', timeout: timeout);
+  await tester.tap(f.first);
+}
+
 /// A screenshot from the host: once page transitions have finished,
-/// ./dev itest takes it when it reads this line, so hold still a moment.
+/// ./dev itest takes it when it reads this line, so hold still until it
+/// says it has (a file in our temp folder): reading the log can fall
+/// seconds behind on a busy machine.
 Future<void> shot(WidgetTester tester, String name) async {
   await pumpFor(tester, const Duration(milliseconds: 700));
+  final taken = File('${Directory.systemTemp.path}/sg-itest-shot');
+  if (taken.existsSync()) taken.deleteSync();
   // ignore: avoid_print (the line ./dev itest reads)
   print('SGITEST shot $name');
-  await pumpFor(tester, const Duration(milliseconds: 2000));
+  if (const bool.fromEnvironment('SG_SHOT_TAKEN')) {
+    // Not pumpUntil: its timeout takes a shot.
+    final end = DateTime.now().add(const Duration(seconds: 60));
+    while (!taken.existsSync()) {
+      if (DateTime.now().isAfter(end)) throw TestFailure('the screenshot $name wasn’t taken in 60 s');
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  } else {
+    await pumpFor(tester, const Duration(milliseconds: 2000));
+  }
 }
 
 String platform() => Platform.isIOS ? 'ios' : 'android';
@@ -108,8 +150,12 @@ Future<void> openChannel(WidgetTester tester, GuildStore store, String name, {bo
   await pumpFor(tester, const Duration(milliseconds: 500));
 }
 
-/// Scroll the chat until [f] is built, then onto the screen: back through
-/// older messages first (the list grows up), then forward again.
+/// Scroll the chat until [f] is built, then to the middle of the list: back
+/// through older messages first (the list grows up), then forward again.
+/// The middle, not just onto the screen: `tester.ensureVisible` lines a row
+/// up with the start of its list, and a chat's list starts at the bottom,
+/// where Jump to present floats while the chat is scrolled up (jump.dart)
+/// and the typing line takes room when someone types.
 Future<void> reveal(WidgetTester tester, Finder f) async {
   final list = find.descendant(of: find.byType(JumpList), matching: find.byType(Scrollable)).first;
   for (final step in [400.0, -400.0]) {
@@ -119,9 +165,13 @@ Future<void> reveal(WidgetTester tester, Finder f) async {
     }
   }
   expect(f, findsWidgets);
-  await tester.ensureVisible(f.first);
+  await Scrollable.ensureVisible(tester.element(f.first), alignment: 0.5);
   await pumpFor(tester, const Duration(milliseconds: 400));
 }
+
+/// [f]'s picture, once it's in: a sticker or custom emoji (PackImage) is
+/// blank until then, and a tap on it reaches nothing.
+Finder pictureIn(Finder f) => find.descendant(of: f, matching: find.byType(RawImage));
 
 /// A 480 px square picture (a Twemoji on a gradient, as the demo's), as a
 /// file the app can send.

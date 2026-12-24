@@ -20,7 +20,12 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.drawable.Icon
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
 
 /**
  * The "signal_guilds/notify" channel (see lib/notify.dart): local
@@ -30,18 +35,44 @@ import io.flutter.plugin.common.MethodChannel
  *
  * A chat's notification is a conversation, as Signal's are (Android 9+):
  * its recent messages with each sender's photo (or a coloured initial), the
- * chat's name for groups, and Mark read and Reply. On Android 11+ a
+ * chat's name for groups, and Mark As Read and Reply. On Android 11+ a
  * conversation shortcut puts it among Android's conversations, with the
  * photo large and our icon as a badge. The buttons reach Dart as "action"
- * (NotifyActionReceiver; queued if Dart isn't running yet).
+ * (NotifyActionReceiver; queued if Dart isn't running yet), and the process
+ * is held until Dart says a press is done, as on iOS (PressHold).
  */
 class Notify(private val app: Context, private val channel: MethodChannel) {
     private val manager = app.getSystemService(NotificationManager::class.java)
+
+    /** Notifications are drawn, posted and taken down here, in order: on the
+     * main thread, decoding each sender's photo and pushing the chat's
+     * shortcut held up everything else there, touches included. */
+    private val posting = Executors.newSingleThreadExecutor { Thread(it, "sg-notify") }
+
+    /** For the few seconds a notification is held back: with the screen off
+     * the phone may otherwise sleep right after the message, Dart's timer
+     * with it, until something else wakes it. */
+    private val awake = app.getSystemService(PowerManager::class.java)
+        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sigcord:notification").apply { setReferenceCounted(false) }
+    @Volatile private var holds = 0
+
+    /** [block] on [posting]. What throws is logged: there it would end the
+     * app, where the channel used to hand it to Dart. */
+    private fun post(block: () -> Unit) = posting.execute {
+        try {
+            block()
+        } catch (e: Exception) {
+            DebugLog.w(TAG, "notification: $e")
+        }
+    }
 
     init {
         if (Build.VERSION.SDK_INT >= 26) {
             val ch = NotificationChannel(CHANNEL, "Messages", NotificationManager.IMPORTANCE_HIGH)
             ch.description = "New messages and mentions"
+            // The launcher's badge (the default, said here as it's relied
+            // on: lib/app_badge.dart).
+            ch.setShowBadge(true)
             manager.createNotificationChannel(ch)
         }
         channel.setMethodCallHandler { call, result ->
@@ -66,28 +97,71 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
                             },
                         )
                     }
-                    show(
-                        call.argument<Int>("id") ?: 0,
-                        call.argument<String>("title") ?: "",
-                        call.argument<String>("body") ?: "",
-                        call.argument<String>("group"),
-                        call.argument<String>("server"),
-                        call.argument<String>("event"),
-                        chat,
-                    )
+                    val id = call.argument<Int>("id") ?: 0
+                    val title = call.argument<String>("title") ?: ""
+                    val body = call.argument<String>("body") ?: ""
+                    val group = call.argument<String>("group")
+                    val server = call.argument<String>("server")
+                    val event = call.argument<String>("event")
+                    val number = call.argument<Int>("number") ?: 0
+                    val quiet = call.argument<Boolean>("quiet") ?: false
+                    post {
+                        // Less of the one that's up, in its place; nothing
+                        // where none is (the user swept it away).
+                        if (!quiet || manager.activeNotifications.any { it.id == id }) show(id, title, body, group, server, event, chat, number, quiet)
+                    }
                     result.success(null)
                 }
+                // Android has no number for the icon itself: launchers that
+                // show one add up the notifications' (show's `number`), as
+                // Signal's app has it, without ShortcutBadger.
+                "setBadge" -> result.success(null)
                 "cancel" -> {
                     val id = call.argument<Int>("id") ?: 0
-                    shown.remove(id)
-                    manager.cancel(id)
+                    post {
+                        shown.remove(id)
+                        manager.cancel(id)
+                    }
                     result.success(null)
+                }
+                // One is held back for so long, or (0) none is any more:
+                // let go once it's up, unless another is held by then. With
+                // an end of its own, should Dart never say.
+                "hold" -> {
+                    val ms = call.argument<Int>("ms") ?: 0
+                    if (ms > 0) {
+                        holds++
+                        awake.acquire(ms + 10_000L)
+                    } else {
+                        val n = holds
+                        post { Handler(Looper.getMainLooper()).post { if (n == holds && awake.isHeld) awake.release() } }
+                    }
+                    result.success(null)
+                }
+                // What the system has up of ours, for the on-device tests: a
+                // chat's messages, a line each.
+                "up" -> post {
+                    val up = manager.activeNotifications.map {
+                        val extras = it.notification.extras
+                        @Suppress("DEPRECATION")
+                        val said = extras.getParcelableArray(Notification.EXTRA_MESSAGES)?.map { m -> (m as Bundle).getCharSequence("text") }
+                        mapOf("id" to it.id, "body" to (said ?: listOf(extras.getCharSequence(Notification.EXTRA_TEXT))).joinToString("\n"))
+                    }
+                    Handler(Looper.getMainLooper()).post { result.success(up) }
                 }
                 // Mark read and Reply presses from before Dart was listening.
                 "takeActions" -> {
                     dartReady = true
-                    result.success(pending.toList())
+                    result.success(pending.map { it.second })
+                    taken += pending.map { it.first }
                     pending.clear()
+                }
+                // Dart has done what "takeActions" gave it: let them go (PressHold).
+                "actionsDone" -> {
+                    val done = taken.toList()
+                    taken.clear()
+                    PressHold.done(done)
+                    result.success(null)
                 }
                 "launchTarget" -> {
                     val i = Native.host?.intent
@@ -123,10 +197,18 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
     /** Dart has its "action" handler (it asked for [pending]). */
     private var dartReady = false
 
-    /** What each notification last showed, so a reply can be added to it. */
+    /** Presses waiting for Dart (it was starting, or not running), by
+     * press number (PressHold). */
+    private val pending = ArrayList<Pair<Int, Map<String, Any?>>>()
+
+    /** Presses Dart has taken but not yet said are done. */
+    private val taken = ArrayList<Int>()
+
+    /** What each notification last showed, so a reply can be added to it
+     * (on [posting] only). */
     private val shown = HashMap<Int, Triple<Array<String?>, String, Chat>>()
 
-    private fun show(id: Int, title: String, body: String, group: String?, server: String?, event: String?, chat: Chat?) {
+    private fun show(id: Int, title: String, body: String, group: String?, server: String?, event: String?, chat: Chat?, number: Int = 0, quiet: Boolean = false) {
         if (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission(PERMISSION) != PackageManager.PERMISSION_GRANTED) return
         val open = Intent(app, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -146,6 +228,11 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
             // One group per chat: Android's automatic bundle of ungrouped
             // notifications would open the app without its target.
             .setGroup("sg-" + (group ?: event ?: id.toString()))
+        // The chat's share of the app's badge (core's), which launchers
+        // that show a number add up.
+        if (number > 0) b.setNumber(number)
+        // Nothing new in it: no sound, no heads-up.
+        if (quiet) b.setOnlyAlertOnce(true)
         if (chat != null && group != null && chat.messages.isNotEmpty() && Build.VERSION.SDK_INT >= 28) {
             shown[id] = Triple(arrayOf(title, body, group, server), group, chat)
             conversation(b, id, group, open, chat)
@@ -191,11 +278,13 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
                 DebugLog.w(TAG, "conversation shortcut: $e")
             }
         }
-        b.addAction(Notification.Action.Builder(null as Icon?, "Mark read", action(id, group, ACTION_READ, mutable = false)).build())
+        // Core's words, as every app's notifications say them (Pure.kt).
+        val words = Pure.notifyButtons
+        b.addAction(Notification.Action.Builder(null as Icon?, words.optString("mark_read"), action(id, group, ACTION_READ, mutable = false)).build())
         if (chat.canReply) {
-            val input = RemoteInput.Builder(KEY_REPLY).setLabel("Reply").build()
+            val input = RemoteInput.Builder(KEY_REPLY).setLabel(words.optString("reply_placeholder")).build()
             b.addAction(
-                Notification.Action.Builder(null as Icon?, "Reply", action(id, group, ACTION_REPLY, mutable = true))
+                Notification.Action.Builder(null as Icon?, words.optString("reply"), action(id, group, ACTION_REPLY, mutable = true))
                     .addRemoteInput(input)
                     .setAllowGeneratedReplies(true)
                     .build()
@@ -231,14 +320,26 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
         return out
     }
 
-    /** A Mark read or Reply press, for Dart. */
-    fun deliver(a: Map<String, Any?>) {
-        if (a["kind"] == "reply") replied(a["id"] as Int, a["text"] as String)
-        else {
-            shown.remove(a["id"] as Int)
-            manager.cancel(a["id"] as Int)
+    /** A Mark read or Reply press, for Dart: press [n] is held until Dart
+     * answers "action", or says "actionsDone" for those it took. */
+    fun deliver(a: Map<String, Any?>, n: Int) {
+        val id = a["id"] as Int
+        post {
+            if (a["kind"] == "reply") replied(id, a["text"] as String)
+            else {
+                shown.remove(id)
+                manager.cancel(id)
+            }
         }
-        if (dartReady) channel.invokeMethod("action", a) else pending.add(a)
+        if (!dartReady) {
+            pending.add(n to a)
+            return
+        }
+        channel.invokeMethod("action", a, object : MethodChannel.Result {
+            override fun success(result: Any?) = PressHold.done(listOf(n))
+            override fun error(code: String, message: String?, details: Any?) = PressHold.done(listOf(n))
+            override fun notImplemented() = PressHold.done(listOf(n))
+        })
     }
 
     /** Show our reply in the notification at once (Android waits for that). */
@@ -279,17 +380,14 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
         const val ACTION_REPLY = "org.signalguilds.notify.REPLY"
         const val KEY_REPLY = "reply"
 
-        /** Presses waiting for Dart (it was starting, or not running). */
-        val pending = ArrayList<Map<String, Any?>>()
-
-        /** From NotifyActionReceiver, on the main thread. */
-        fun press(context: Context, a: Map<String, Any?>) {
+        /** From NotifyActionReceiver, on the main thread: press [n] (PressHold). */
+        fun press(context: Context, a: Map<String, Any?>, n: Int) {
             // The process may have been started for this press: start Dart
             // (it opens the account by itself; it takes the press from
             // [pending] when ready). Either way the notification answers at
             // once: a Reply left unanswered spins in it until it's replaced.
             if (Native.notify == null) Native.engine(context)
-            Native.notify?.deliver(a)
+            Native.notify?.deliver(a, n) ?: PressHold.done(listOf(n))
         }
     }
 }
@@ -299,17 +397,18 @@ class NotifyActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val group = intent.getStringExtra(Notify.EXTRA_GROUP) ?: return
         val id = intent.getIntExtra(Notify.EXTRA_ID, 0)
-        // Dart does the work (maybe starting first): keep the process in
-        // the foreground for a while, as a receiver may, so it isn't
-        // dropped before the reply goes out.
-        val busy = goAsync()
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ busy.finish() }, 9_000)
-        when (intent.action) {
-            Notify.ACTION_READ -> Notify.press(context, mapOf("kind" to "read", "group" to group, "id" to id))
+        val a = when (intent.action) {
+            Notify.ACTION_READ -> mapOf("kind" to "read", "group" to group, "id" to id)
             Notify.ACTION_REPLY -> {
                 val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(Notify.KEY_REPLY)?.toString()?.trim()
-                if (!text.isNullOrEmpty()) Notify.press(context, mapOf("kind" to "reply", "group" to group, "id" to id, "text" to text))
+                if (text.isNullOrEmpty()) return
+                mapOf("kind" to "reply", "group" to group, "id" to id, "text" to text)
             }
+            else -> return
         }
+        // Dart does the work (maybe starting first) and says when it's done;
+        // the process is held till then, so it isn't dropped before the read
+        // is told or the reply goes out (PressHold).
+        Notify.press(context, a, PressHold.begin(context) { goAsync() })
     }
 }

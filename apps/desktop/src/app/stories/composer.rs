@@ -5,17 +5,12 @@
 //! longer than 30 seconds), sent to My Story or a group, or several.
 
 use super::*;
-use guild_core::stories::{backgrounds, Destination, Draft, TextStory, TextStyle, MY_STORY};
+use guild_core::stories::{backgrounds, Destination, Draft, TextStory, MY_STORY};
 use std::collections::BTreeSet;
 
-/// Signal's styles, as its composers offer them.
-const STYLES: [(TextStyle, &str); 5] = [(TextStyle::Regular, "Regular"), (TextStyle::Bold, "Bold"), (TextStyle::Serif, "Serif"), (TextStyle::Script, "Script"), (TextStyle::Condensed, "Condensed")];
-
-/// The text colours offered (ARGB): white and black, and six more.
-const COLORS: [u32; 8] = [logic::WHITE, logic::BLACK, 0xFFFF_5D5D, 0xFFFF_C65D, 0xFF5D_E08C, 0xFF5D_C8FF, 0xFF8C_6DFF, 0xFFFF_6DC8];
-
-/// Android stops a text story at 700 characters.
-const MAX_TEXT: usize = 700;
+// Signal's styles, the text colours and the longest text are core's
+// (guild_core::story_compose), the phone's too.
+use guild_core::story_compose::{self as compose, COLORS, MAX_TEXT, STYLES};
 
 /// A photo or a video picked to post.
 struct Picked {
@@ -43,7 +38,7 @@ impl Compose {
         let colors = logic::text_colors(self.text_bg, COLORS[self.color % COLORS.len()]);
         TextStory {
             text: text.chars().take(MAX_TEXT).collect(),
-            style: STYLES[self.style % STYLES.len()].0,
+            style: STYLES[self.style % STYLES.len()],
             color: Some(colors.text),
             text_background: colors.fill,
             background: backgrounds().get(self.bg).cloned().unwrap_or_default(),
@@ -52,7 +47,7 @@ impl Compose {
     }
 
     fn too_long(&self) -> bool {
-        self.file.as_ref().is_some_and(|f| f.video && f.length.is_some_and(|l| l * 1000. > guild_core::stories::MAX_VIDEO_MS as f64 + 1000.))
+        self.file.as_ref().is_some_and(|f| f.video && f.length.is_some_and(|l| compose::too_long((l * 1000.) as u64)))
     }
 }
 
@@ -166,7 +161,6 @@ impl GuildApp {
         let Page::Compose(c) = &s.page else { return div().into_any_element() };
         let story = c.text_story(&text);
         let (has_file, video, style, bg, color, text_bg, sending, too_long) = (c.file.is_some(), c.file.as_ref().is_some_and(|f| f.video), c.style, c.bg, c.color, c.text_bg, c.sending, c.too_long());
-        let file_name = c.file.as_ref().and_then(|f| f.path.file_name()).map(|n| n.to_string_lossy().into_owned());
         let image = c.file.as_ref().and_then(|f| f.image.clone());
         let length = c.file.as_ref().and_then(|f| f.length);
         let error = c.error.clone();
@@ -223,6 +217,7 @@ impl GuildApp {
             })))
             .child(tab("story-kind-file", "image", "Photo or Video", has_file).on_click(cx.listener(|this, _, _, cx| this.pick_story_file(cx))));
 
+        let words = compose::words();
         let mut form = div().flex().flex_col();
         if has_file {
             form = form
@@ -233,12 +228,14 @@ impl GuildApp {
                         .items_center()
                         .gap_2()
                         .child(tw::icon(if video { "film" } else { "image" }, px(18.)).text_color(t::muted()))
-                        .child(div().flex_1().min_w(px(0.)).truncate().text_color(t::text_strong()).child(SharedString::from(file_name.unwrap_or_default())))
-                        .children(length.map(|l| div().text_xs().text_color(t::muted()).child(SharedString::from(playback::time_line(l, None))))),
+                        // Its kind and length ("Video · 0:04"), never its name:
+                        // Android's photo picker keeps that from the phone, so
+                        // core names it the same everywhere.
+                        .child(div().flex_1().min_w(px(0.)).truncate().text_color(t::text_strong()).child(SharedString::from(compose::file_label(video, length.map(|l| (l * 1000.) as u64))))),
                 )
-                .when(too_long, |d| d.child(div().pt_1().text_sm().text_color(t::danger_text()).child("Videos on stories can be 30 seconds at most.")));
+                .when(too_long, |d| d.child(div().pt_1().text_sm().text_color(t::danger_text()).child(SharedString::from(words.too_long.clone()))));
             if video {
-                form = form.child(div().pt_2().text_sm().text_color(t::muted()).child("Videos are shared without a caption, as in Signal."));
+                form = form.child(div().pt_2().text_sm().text_color(t::muted()).child(SharedString::from(words.video_note.clone())));
             } else {
                 form = form.child(label("CAPTION")).child(div().rounded(px(4.)).bg(t::input_bg()).px_2().py_1().child(Input::new(&caption_e).appearance(false)));
             }
@@ -247,10 +244,11 @@ impl GuildApp {
             form = form
                 .child(label("TEXT"))
                 .child(div().rounded(px(4.)).bg(t::input_bg()).px_2().py_1().child(TextBox::new(&text_e).appearance(false)))
-                .when(count > MAX_TEXT - 100, |d| d.child(div().text_xs().text_color(if count > MAX_TEXT { t::danger_text() } else { t::muted() }).child(SharedString::from(format!("{count} / {MAX_TEXT}")))))
+                .children(compose::text_count(count).map(|n| div().text_xs().text_color(if count > MAX_TEXT { t::danger_text() } else { t::muted() }).child(SharedString::from(n))))
                 .child(label("STYLE"))
-                .child(div().flex().flex_wrap().gap_1().children(STYLES.iter().enumerate().map(|(i, (st, name))| {
-                    let probe = TextStory { style: *st, ..Default::default() };
+                .child(div().flex().flex_wrap().gap_1().children(words.styles.iter().enumerate().map(|(i, choice)| {
+                    let (st, name) = (choice.style, SharedString::from(choice.label.clone()));
+                    let probe = TextStory { style: st, ..Default::default() };
                     let l = guild_core::stories::text_layout(&probe);
                     div()
                         .id(("story-style", i))
@@ -263,7 +261,7 @@ impl GuildApp {
                         .font_family(family(&l.family))
                         .when(l.bold, |d| d.font_weight(FontWeight::BOLD))
                         .text_color(t::text_strong())
-                        .child(*name)
+                        .child(name)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(c) = this.compose() {
                                 c.style = i;

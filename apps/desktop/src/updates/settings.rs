@@ -1,7 +1,7 @@
 //! Privacy & Safety → Updates: "Install updates automatically", on by
 //! default. Off, an update is only offered, with Restart to update. The
-//! choice belongs to this Mac, like the theme: `updates.json` beside the
-//! app's data.
+//! choice belongs to this computer, like the theme: `updates.json` beside
+//! the app's data.
 
 use crate::app::GuildApp;
 use crate::theme as t;
@@ -55,16 +55,22 @@ pub fn set_auto_install(on: bool, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// Only for a copy that updates itself (sigcord.app, a linked account, an
-/// update config): elsewhere it would promise nothing.
+/// Only for a copy that updates itself (sigcord.app or Linux's or Windows'
+/// packaged folder, a linked account, an update config): elsewhere it
+/// would promise nothing. A build that can't update itself says so, in
+/// core's words (none does now).
 pub fn section(app: &Entity<GuildApp>, cx: &App) -> Option<Div> {
-    app.read(cx).updates.as_ref()?;
+    let head = || div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("UPDATES");
+    if app.read(cx).updates.is_none() {
+        let gap = guild_core::desktop_os::DesktopOs::current().missing(guild_core::desktop_os::Feature::SelfUpdate)?;
+        return Some(div().flex().flex_col().child(head()).child(div().pt_1().pb_4().text_sm().text_color(t::muted()).child(gap)));
+    }
     let on = auto_install(cx);
     Some(
         div()
             .flex()
             .flex_col()
-            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("UPDATES"))
+            .child(head())
             .child(
                 div()
                     .pt_1()

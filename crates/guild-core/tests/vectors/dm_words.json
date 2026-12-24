@@ -1,0 +1,18 @@
+{
+ "about": "A 1:1 chat's menu rows and the safety number's names, on both apps: Block and Unblock with no name (the phone said \"Block Ada\"), Delete Chat in the questions' casing (the phone's \"Delete chat\"), View safety number (Signal's; the phone's row said \"Safety number\") and the number's page, Safety number (the computer's dialog said \"Safety Number\").",
+ "core": "guild_core::dm_words::words",
+ "pure": "dm_words",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": {
+    "block": "Block",
+    "unblock": "Unblock",
+    "delete_chat": "Delete Chat",
+    "view_safety_number": "View safety number",
+    "safety_number": "Safety number"
+   }
+  }
+ ]
+}

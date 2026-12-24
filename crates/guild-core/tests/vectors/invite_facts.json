@@ -1,0 +1,40 @@
+{
+ "about": "A link's preview line under its title, on Join a Server and Discover. The computer said \"a Signal group · someone lets you in\", the phone \"Signal group · Asks to join\".",
+ "core": "guild_core::invite_words::preview_facts",
+ "pure": "invite_facts",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "member_count": 1,
+    "server": true,
+    "approval": false
+   },
+   "out": "1 member"
+  },
+  {
+   "in": {
+    "member_count": 12,
+    "server": false,
+    "approval": false
+   },
+   "out": "12 members · Signal group"
+  },
+  {
+   "in": {
+    "member_count": 3,
+    "server": false,
+    "approval": true
+   },
+   "out": "3 members · Signal group · An admin approves new members"
+  },
+  {
+   "in": {
+    "member_count": 40,
+    "server": true,
+    "approval": true
+   },
+   "out": "40 members · An admin approves new members"
+  }
+ ]
+}

@@ -86,11 +86,28 @@ pub struct ServerCaps {
     pub bans: bool,
     pub template: bool,
     pub audit: bool,
+    /// Delete Server, at the bottom of the settings in red: the owner's
+    /// alone, as in Discord (`Client::delete_server`).
+    #[serde(default)]
+    pub delete: bool,
+    /// Server Settings is offered (the server menu's, the rail's): some
+    /// page of it is ours. The phone asked for the overview page alone and
+    /// the computer for any page, so the same member saw it on one only.
+    #[serde(default)]
+    pub settings: bool,
+}
+
+impl ServerCaps {
+    /// Some settings page is ours: what [`ServerCaps::settings`] says.
+    fn any_page(&self) -> bool {
+        let ServerCaps { overview, roles, emoji, automod, rules, onboarding, invites, join_requests, discovery, webhooks, commands, follows, channels, bans, template, audit, delete, settings: _ } = *self;
+        overview || roles || emoji || automod || rules || onboarding || invites || join_requests || discovery || webhooks || commands || follows || channels || bans || template || audit || delete
+    }
 }
 
 pub fn server_caps(m: &Manifest, me: &Aci, join_requests: usize) -> ServerCaps {
     let c = Can::of(m, me);
-    ServerCaps {
+    let mut caps = ServerCaps {
         overview: c.manage_server,
         roles: c.manage_roles,
         emoji: c.manage_emoji,
@@ -107,7 +124,11 @@ pub fn server_caps(m: &Manifest, me: &Aci, join_requests: usize) -> ServerCaps {
         bans: c.ban,
         template: c.manage_server,
         audit: c.manage_server,
-    }
+        delete: &m.owner == me,
+        settings: false,
+    };
+    caps.settings = caps.any_page();
+    caps
 }
 
 // ---------------------------------------------------------------- members
@@ -130,6 +151,19 @@ pub struct MemberActions {
     pub untimeout: bool,
     /// Hand them the server (the owner, to someone else).
     pub transfer: bool,
+    /// Introduce to…: set by the client (`Client::can_introduce`), in a
+    /// server or not.
+    #[serde(default)]
+    pub introduce: bool,
+    /// The servers they could be invited to: ones we may invite to, that
+    /// they're neither in nor banned from. The client's, as are the rest
+    /// of a person's menu: whether they're blocked, and its rows.
+    #[serde(default)]
+    pub invite_to: Vec<crate::person_menu::InviteServer>,
+    #[serde(default)]
+    pub blocked: bool,
+    #[serde(default)]
+    pub rows: Vec<crate::person_menu::PersonRow>,
     /// The roles their card shows: theirs, and any we could give them.
     pub roles: Vec<RoleToggle>,
     /// Kick and Ban ask first (as Discord): the question, when we may,
@@ -144,6 +178,13 @@ pub struct MemberActions {
     /// out.
     #[serde(default)]
     pub timeout_reason: Option<crate::mod_reason::ReasonField>,
+    /// Their rows' words, naming them where Discord's do ("Kick Ada").
+    #[serde(default)]
+    pub labels: crate::menu_words::MemberLabels,
+    /// The nickname form, when we may change theirs (`nickname`): set by
+    /// the client, which knows their Signal name.
+    #[serde(default)]
+    pub nickname_form: Option<crate::menu_words::NicknameForm>,
 }
 
 /// A question before something hard to undo: its title, what it does, and
@@ -217,10 +258,16 @@ pub fn member_actions(m: &Manifest, me: &Aci, who: &Aci, name: &str, now: u64) -
         timeout,
         untimeout: over && c.timeout && timed_out,
         transfer: other && &m.owner == me,
+        introduce: false,
+        invite_to: vec![],
+        blocked: false,
+        rows: vec![],
         roles,
         kick_confirm: kick.then(|| kick_confirm(name, &m.name)),
         ban_confirm: ban.then(|| ban_confirm(name, &m.name)),
         timeout_reason: timeout.then(crate::mod_reason::field),
+        labels: crate::menu_words::member_labels(name, me_too, timed_out),
+        nickname_form: None,
     }
 }
 
@@ -277,11 +324,12 @@ pub(crate) fn by_presence(sections: Vec<crate::views::MemberSection>) -> Vec<cra
 }
 
 /// A channel view with what follows from its own fields: its count
-/// (views.rs, `Badge`), whether Mark As Read does anything, and its
-/// timer's words (views/chat_flags.rs).
+/// (views.rs, `Badge`), whether Mark As Read does anything (or Mark
+/// Unread is offered), and its timer's words (views/chat_flags.rs).
 pub(crate) fn with_badge(mut c: crate::views::ChannelView) -> crate::views::ChannelView {
     c.badge = crate::views::Badge::for_channel(&c);
     c.can_mark_read = crate::views::chat_flags::can_mark_read(&c);
+    c.can_mark_unread = crate::views::chat_flags::can_mark_unread(&c);
     c.timer_note = crate::views::chat_flags::timer_note(&c);
     c
 }
@@ -298,7 +346,31 @@ pub struct RoleEditor {
     /// For a role that exists: what deleting it does.
     #[serde(default)]
     pub delete: Option<RoleDelete>,
+    /// What the form starts with: the role's own, or a new role's
+    /// defaults. Both apps wrote the defaults themselves.
+    #[serde(default)]
+    pub start: RoleStart,
+    /// The colours to pick from, the role's own first if it isn't one.
+    #[serde(default)]
+    pub colors: Vec<u32>,
 }
+
+/// A role's name, colour, badge and switches, as its form starts.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoleStart {
+    pub name: String,
+    pub color: u32,
+    pub emoji: String,
+    /// Shown apart in the member list.
+    pub hoist: bool,
+    pub mentionable: bool,
+}
+
+/// The role colours the editor offers; a new role takes the first.
+pub const ROLE_COLORS: [u32; 9] = [0x5865F2, 0x2ECC71, 0x9B59B6, 0xE91E63, 0xF1C40F, 0xE67E22, 0xE74C3C, 0x1ABC9C, 0x95A5A6];
+
+/// A role with no colour (0) shows Discord's grey.
+pub const NO_ROLE_COLOR: u32 = 0x99AAB5;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PermissionChoice {
@@ -362,7 +434,16 @@ pub fn role_editor(m: &Manifest, me: &Aci, role: Option<&RoleId>) -> RoleEditor 
         let confirm = crate::asks::delete_role_confirm(&r.name, holders, &orphaned);
         RoleDelete { holders, orphaned, confirm }
     });
-    RoleEditor { editable, permissions, delete }
+    // A new role: the first colour, shown apart, not mentionable.
+    let start = r.map_or(RoleStart { color: ROLE_COLORS[0], hoist: true, ..Default::default() }, |r| RoleStart {
+        name: r.name.clone(),
+        color: r.color,
+        emoji: r.emoji.clone().unwrap_or_default(),
+        hoist: r.hoist,
+        mentionable: r.mentionable,
+    });
+    let colors = std::iter::once(start.color).filter(|c| !ROLE_COLORS.contains(c)).chain(ROLE_COLORS).collect();
+    RoleEditor { editable, permissions, delete, start, colors }
 }
 
 // ---------------------------------------------------------------- invites
@@ -782,7 +863,7 @@ pub fn audit_words(kind: &str, target: &str, detail: &str, channel: &dyn Fn(&str
 
 /// A role change's detail with permission names in words: "name: A → B,
 /// permissions +kick_members -ban_members" → "name: A → B, permissions:
-/// +Kick members −Ban members".
+/// +Kick Members −Ban Members".
 fn permission_words(detail: &str) -> String {
     detail
         .split(", ")
@@ -908,7 +989,15 @@ mod tests {
         assert!(!a.kick && !a.ban && !a.timeout && !a.nickname);
         // A plain member: nickname of their own only.
         let a = member_actions(&s.m, &s.user, &s.mod_, "them", 0);
-        assert_eq!(a, MemberActions { aci: "mod".into(), roles: vec![RoleToggle { id: "mod".into(), name: "Mod".into(), emoji: Some("🛡".into()), has: true, ..Default::default() }], ..Default::default() });
+        assert_eq!(
+            a,
+            MemberActions {
+                aci: "mod".into(),
+                roles: vec![RoleToggle { id: "mod".into(), name: "Mod".into(), emoji: Some("🛡".into()), has: true, ..Default::default() }],
+                labels: crate::menu_words::member_labels("them", false, false),
+                ..Default::default()
+            }
+        );
     }
 
     /// The actions agree with what validate_update lets through.
@@ -981,6 +1070,33 @@ mod tests {
         assert!(can.manage_channels && !can.invite);
     }
 
+    /// Server Settings shows wherever some page of it is ours, on both apps
+    /// (the phone asked for the overview page alone): a channel manager's
+    /// Integrations, a member's Invites; nobody's with no page.
+    #[test]
+    fn server_settings_shows_with_any_page() {
+        let s = setup();
+        assert!(server_caps(&s.m, &s.owner, 0).settings);
+        let c = server_caps(&s.m, &s.user, 0);
+        assert!(!c.overview && c.invites && c.settings, "everyone may invite here: {c:?}");
+        let mut m = setup().m;
+        m.everyone_permissions = Permissions::SEND_MESSAGES;
+        let u = Aci::new("user");
+        let c = server_caps(&m, &u, 0);
+        assert!(!c.settings, "no page: {c:?}");
+        m.roles.push(Role { id: RoleId("ch".into()), name: "Ch".into(), color: 0, emoji: None, position: 1, permissions: Permissions::MANAGE_CHANNELS, hoist: false, mentionable: false });
+        m.members.get_mut(&u).unwrap().roles.insert(RoleId("ch".into()));
+        let c = server_caps(&m, &u, 0);
+        assert!(!c.overview && c.follows && c.settings, "{c:?}");
+        // Each page alone is enough.
+        for i in 0..17 {
+            let mut v = serde_json::to_value(ServerCaps::default()).unwrap();
+            let key = v.as_object().unwrap().keys().filter(|k| *k != "settings").nth(i).unwrap().clone();
+            v[&key] = true.into();
+            assert!(serde_json::from_value::<ServerCaps>(v).unwrap().any_page(), "{key}");
+        }
+    }
+
     #[test]
     fn the_role_editor_offers_what_we_may_grant() {
         let s = setup();
@@ -992,7 +1108,7 @@ mod tests {
         let changeable: Vec<&str> = e.permissions.iter().filter(|p| p.can_change).map(|p| p.key.as_str()).collect();
         assert_eq!(changeable, ["send_messages", "add_reactions", "invite_members", "manage_roles", "kick_members", "ban_members", "moderate_members"]);
         assert_eq!(e.permissions.len(), 14);
-        assert_eq!(e.permissions[8].label, "Time out members");
+        assert_eq!(e.permissions[8].label, "Time Out Members");
         // A role at or above ours: nothing to change.
         let e = role_editor(&s.m, &s.mod_, Some(&s.r_mod));
         assert!(!e.editable && e.permissions.iter().all(|p| !p.can_change));
@@ -1003,6 +1119,20 @@ mod tests {
         let e = role_editor(&s.m, &s.mod_, Some(&RoleId("helper".into())));
         let emoji = e.permissions.iter().find(|p| p.key == "manage_emoji").unwrap();
         assert!(e.editable && emoji.on && emoji.can_change);
+    }
+
+    #[test]
+    fn the_role_form_starts_with_the_role_or_the_defaults() {
+        let mut s = setup();
+        let new = role_editor(&s.m, &s.mod_, None);
+        assert_eq!(new.start, RoleStart { name: String::new(), color: ROLE_COLORS[0], emoji: String::new(), hoist: true, mentionable: false });
+        assert_eq!(new.colors, ROLE_COLORS, "a new role's colour is one of them");
+        let helper = RoleId("helper".into());
+        let r = s.m.roles.iter_mut().find(|r| r.id == helper).unwrap();
+        (r.color, r.emoji, r.hoist, r.mentionable) = (0x123456, Some("🛡️".into()), false, true);
+        let e = role_editor(&s.m, &s.mod_, Some(&helper));
+        assert_eq!((e.start.color, e.start.emoji.as_str(), e.start.hoist, e.start.mentionable), (0x123456, "🛡️", false, true));
+        assert_eq!((e.colors[0], e.colors.len()), (0x123456, ROLE_COLORS.len() + 1), "its own colour first");
     }
 
     #[test]
@@ -1167,7 +1297,7 @@ mod tests {
         assert_eq!(audit_words("member_leave", "Ada", "", &ch).target, "");
         let t = audit_words("member_timeout", "Bo", "until 1797174000000", &ch);
         assert_eq!((t.detail.as_str(), t.detail_time), ("Until", Some(1_797_174_000_000)));
-        assert_eq!(audit_words("role_update", "Mod", "name: A → B, permissions +kick_members -ban_members", &ch).detail, "name: A → B, permissions: +Kick members −Ban members");
+        assert_eq!(audit_words("role_update", "Mod", "name: A → B, permissions +kick_members -ban_members", &ch).detail, "name: A → B, permissions: +Kick Members −Ban Members");
         assert_eq!(audit_words("role_update", "Mod", "permissions ", &ch).detail, "permissions: ", "no panic on an empty list");
         assert_eq!(audit_words("role_update", "Mod", "permissions +é", &ch).detail, "permissions: +é");
         assert_eq!(audit_words("some_new_kind", "x", "y", &ch).verb, "some new kind");

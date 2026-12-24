@@ -1,0 +1,15 @@
+{
+ "about": "Verify's explanation before the check, and what Verify says with no check waiting (Signal's spam check).",
+ "core": "guild_core::challenge::VERIFY_TEXT",
+ "pure": "verify_words",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": {
+    "text": "Signal wants to check that a person is sending from this device before it takes more messages. Answer its captcha, and the messages it held up go again.",
+    "not_asking": "Signal isn't asking for a check now. Retry the message."
+   }
+  }
+ ]
+}

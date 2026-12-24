@@ -3,9 +3,12 @@
 //!
 //! ```text
 //! member_actions {server, member}       → {aci, me, nickname, kick, ban, timeout, untimeout, transfer,
-//!                                          roles: [{id, name, color, emoji, has, toggle}]}
+//!                                          roles: [{id, name, color, emoji, has, toggle}],
+//!                                          introduce, blocked, invite_to: [{id, name, icon_emoji}],
+//!                                          rows: [{key, label, danger, first}]}
 //!   (what we may do to them; their card shows `roles`: theirs, and any we
-//!   could give them)
+//!   could give them; `rows`: their menu, in a server or outside one with
+//!   server "home": guild_core::person_menu)
 //! role_editor {server, role?}           → {editable, permissions: [{key, label, on, can_change}],
 //!                                          delete: {holders, orphaned, warning} | null}
 //!   (a new role without `role`: its defaults ticked)
@@ -118,11 +121,17 @@ mod tests {
             assert_eq!(theirs["kick"], false);
         }
         assert!(theirs["roles"].is_array());
+        // Their menu's rows, in a server and outside one.
+        let keys = |a: &Value| a["rows"].as_array().unwrap().iter().map(|r| r["key"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert!(keys(&theirs).starts_with(&["profile".into(), "message".into(), "introduce".into()]), "{theirs}");
+        assert!(keys(&theirs).ends_with(&["report".into(), "block".into()]), "{theirs}");
+        let home = ok(h, json!({"method": "member_actions", "server": "home", "member": other["aci"]}));
+        assert!(!keys(&home).iter().any(|k| ["apps", "report", "kick", "timeout"].contains(&k.as_str())), "{home}");
         // The role editor: every permission, in core's words.
         let editor = ok(h, json!({"method": "role_editor", "server": sid}));
         let perms = editor["permissions"].as_array().unwrap();
         assert_eq!(perms.len(), 14);
-        assert_eq!(perms.iter().find(|p| p["key"] == "moderate_members").unwrap()["label"], "Time out members");
+        assert_eq!(perms.iter().find(|p| p["key"] == "moderate_members").unwrap()["label"], "Time Out Members");
         assert!(editor["delete"].is_null());
         // A role that's there: Delete's question comes with it, red.
         let role = members["roles"].as_array().unwrap().iter().find(|r| r["name"] != "@everyone").expect("a demo role")["id"].clone();

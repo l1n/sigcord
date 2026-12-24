@@ -28,14 +28,27 @@ import io.flutter.plugin.common.MethodChannel
  * by itself once an account is linked, off in the demo.
  *
  * Rings: when a call rings us and the app isn't in front, an incoming-call
- * notification (full screen when the phone's locked) with Answer and
- * Decline. Answer opens the app, which answers; Decline declines without
- * opening it. Dart says what's ringing (`ring`); we hear back `callAction`.
+ * notification with Answer and Decline. When the phone's locked its
+ * full-screen intent shows the call over the lock screen (CallScreen.kt),
+ * never the app; unlocked, Answer opens the app, which answers. Decline
+ * declines without opening anything. Dart says what's ringing (`ring`,
+ * with core's key for the ring) and what the call screen shows
+ * (`callScreen`); we hear back `callAction`. Each ring alerts once: taken
+ * down while the app's in front, it comes back quietly (a full-screen
+ * intent each time once opened the app under the lock screen, which paused
+ * it at once and put the ring back, twice a second, for hours).
  */
 class Background(private val app: Context, private val channel: MethodChannel) {
     private val manager = app.getSystemService(NotificationManager::class.java)
     private val prefs = prefs(app)
-    private var ring: Pair<String, String>? = null
+    private var ring: Ring? = null
+
+    /** The ring that has alerted (heads-up, full screen): only once. */
+    private var alerted: String? = null
+
+    /** The ring up now, and whether it went up loud: changed in place, it
+     * keeps its look (Android takes a heads-up down that turns quiet). */
+    private var shown: Pair<String, Boolean>? = null
 
     /** An account is open in this process (the demo's never counts). */
     private var accountOpen = false
@@ -87,8 +100,18 @@ class Background(private val app: Context, private val channel: MethodChannel) {
                 }
                 "ring" -> {
                     val title = call.argument<String>("title")
-                    ring = if (title == null) null else title to (call.argument<String>("body") ?: "")
+                    ring = if (title == null) null else Ring(
+                        call.argument<String>("key") ?: title,
+                        title,
+                        call.argument<String>("body") ?: "",
+                        call.argument<Number>("until")?.toLong() ?: (System.currentTimeMillis() + RING_MS),
+                    )
                     update()
+                    result.success(null)
+                }
+                // The call over the lock screen: core's, as Dart sends it (null: none).
+                "callScreen" -> {
+                    CallScreen.update(call.argument<String>("screen"))
                     result.success(null)
                 }
                 "askBatteryExempt" -> result.success(askBatteryExempt())
@@ -122,30 +145,52 @@ class Background(private val app: Context, private val channel: MethodChannel) {
     /** Answer or decline the ring, from the notification. */
     fun callAction(action: String) {
         manager.cancel(RING_ID)
+        shown = null
         channel.invokeMethod("callAction", action)
+    }
+
+    /** A button on the call screen (its id, core's): the ring's own take
+     * its notification down, as the notification's do. */
+    fun screenPress(id: String) {
+        if (id == "decline" || id == "accept" || id == "join") {
+            manager.cancel(RING_ID)
+            shown = null
+        }
+        channel.invokeMethod("callAction", id)
     }
 
     private fun update() {
         val r = ring
-        if (r == null || Native.foreground) {
+        val left = (r?.until ?: 0) - System.currentTimeMillis()
+        if (r == null || Native.foreground || left <= 0) {
+            // Seen in the app: it has rung.
+            if (r != null && Native.foreground) alerted = r.key
             manager.cancel(RING_ID)
+            shown = null
             return
         }
+        val loud = shown?.takeIf { it.first == r.key }?.second ?: (alerted != r.key)
+        alerted = r.key
         try {
-            manager.notify(RING_ID, ringNotice(r.first, r.second))
+            manager.notify(RING_ID, ringNotice(r, loud, left))
+            shown = r.key to loud
         } catch (e: Exception) {
             DebugLog.w("SGBackground", "ring notice: $e")
         }
     }
 
-    private fun ringNotice(title: String, body: String): Notification {
+    /** [loud]: its first showing, heads-up and full screen (changed in
+     * place, it doesn't alert again); put back after it was taken down,
+     * it's quiet. It goes by itself at the ring's end ([left] ms). */
+    private fun ringNotice(r: Ring, loud: Boolean, left: Long): Notification {
+        val title = r.title
+        val body = r.body
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        val open = PendingIntent.getActivity(app, 0x5301, Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), flags)
-        val answer = PendingIntent.getActivity(
-            app, 0x5302,
-            Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(EXTRA_CALL_ACTION, "answer"),
-            flags,
-        )
+        // Through the call screen, which goes on to the app unless the
+        // phone's locked; the full-screen intent always shows the call.
+        val open = PendingIntent.getActivity(app, 0x5301, CallScreenActivity.intent(app), flags)
+        val full = PendingIntent.getActivity(app, 0x5308, CallScreenActivity.intent(app, full = true), flags)
+        val answer = PendingIntent.getActivity(app, 0x5302, CallScreenActivity.intent(app, action = "answer"), flags)
         val decline = PendingIntent.getBroadcast(app, 0x5303, Intent(app, CallActionReceiver::class.java).setAction(ACTION_DECLINE), flags)
         @Suppress("DEPRECATION")
         val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(app, RINGS) else Notification.Builder(app).setPriority(Notification.PRIORITY_MAX)
@@ -157,9 +202,15 @@ class Background(private val app: Context, private val channel: MethodChannel) {
             // Its own group: Android bundles ungrouped notifications together.
             .setGroup("sg-ring")
             .setContentIntent(open)
-            .setFullScreenIntent(open, true)
-        if (Build.VERSION.SDK_INT >= 26) b.setTimeoutAfter(RING_MS)
-        if (Build.VERSION.SDK_INT >= 31) {
+            .setOnlyAlertOnce(true)
+        if (loud) b.setFullScreenIntent(full, true)
+        // A child of its group that alerts only through a summary (it has
+        // none): no heads-up, no sound, as NotificationCompat's setSilent.
+        else if (Build.VERSION.SDK_INT >= 26) b.setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+        if (Build.VERSION.SDK_INT >= 26) b.setTimeoutAfter(left)
+        // Android takes a call's style only with a full-screen intent (or
+        // from a foreground service): put back quietly, it's plain.
+        if (Build.VERSION.SDK_INT >= 31 && loud) {
             val who = Person.Builder().setName(title).setImportant(true).build()
             b.setStyle(Notification.CallStyle.forIncomingCall(who, decline, answer))
         } else {
@@ -194,6 +245,10 @@ class Background(private val app: Context, private val channel: MethodChannel) {
             false
         }
     }
+
+    /** What rings: core's [key] for the ring, its words, and when it's over
+     * at the latest (ms). */
+    private data class Ring(val key: String, val title: String, val body: String, val until: Long)
 
     companion object {
         const val EXTRA_CALL_ACTION = "sg_call_action"

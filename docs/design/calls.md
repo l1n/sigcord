@@ -64,8 +64,37 @@ its own), Android has them as assets (`SignalTls.kt`, an `SSLContext` for
 those hosts), iOS as resources (`SignalTls.swift`, the session's server
 trust check with them as the only anchors). Hostnames are still checked.
 
-**Video and screen share.** The app captures (a camera, or GPUI's screen
-capture on macOS) and hands frames to `push_frame` (BGRA is swapped to
+**Signal's call server.** It answers 400 to any request without a
+User-Agent, before it looks at the token (401 once there is one, for a
+made-up token: checked against it, unauthenticated, in December 2026). Every
+Signal app sends one (Signal-Desktop names itself; Android's and iOS's HTTP
+send their platform's), and so do our phones' engines; reqwest sends none
+unless told, so every desktop peek and join got 400. The desktop's clients
+say `sigcord-desktop/<version>` (`tls::USER_AGENT`), ours rather than a
+Signal app's. When the server turns a join away, RingRTC's reason
+(`SfuClientFailedToJoin`) doesn't say how, so the desktop's engine adds the
+status it saw (`SfuClientFailedToJoin/400`, `calls::refused_reason`) and
+logs the server's answer (status, path, the start of its body; never the
+request, which has the token). A refusal ends the try with its words
+("Couldn't join: Signal's call server refused the request (400)"), and
+core's `GroupCallState` holds Join for that group 5 s, doubling to 2 min
+while refusals go on: pressing it sooner says why and how long, with no new
+RingRTC client and no requests (one implementation, so the phones wait too).
+Before, each press made a new client at once, and the old one's token and
+members, still on their way from Signal's group server, reached RingRTC
+after it had ended ("Group Client not found", three a try); now nothing
+reaches a client once it's ended (`Glue::with_client`), and the join's own
+token, minutes old, answers RingRTC's asks as it connects. Looks into a
+group's call that keep failing back off the same way, from every 30 s to
+every 10 minutes (`calls::peek_wait_ms`; the desktop, and the phones'
+`PeekPacer`), where before a refused look was asked again every 30 s for
+hours. Tests run peeks and joins against a fake call server
+(`guild-calls/tests/sfu.rs`: the request as Signal's apps send it, the
+refusal's one end, nothing after it) and the token from a libsignal-made
+group (guild-presage, `call_auth_from`).
+
+**Video and screen share.** The app captures (a camera or a
+screen: desktop-capture.md) and hands frames to `push_frame` (BGRA is swapped to
 RGBA); `set_video(on, screen)` turns the track on, marks a screen share
 (content hint, `presenting` in group calls, `sharing_screen` in 1:1) and
 tells the other side. Remote video comes back through RingRTC's `VideoSink`,
@@ -89,8 +118,59 @@ takes a one-time create credential for its room (`POST
 (from Signal-Desktop's production config, as the endorsement key is from its
 server params). The proofs are tested offline against params made in the
 test; the call server's side against a fake one (the request carries the
-credential as RingRTC sends it, for the right room). A link made here keeps
-its admin passkey for this run only.
+credential as RingRTC sends it, for the right room).
+
+A link we made has an admin passkey: without it nobody can ever rename,
+delete or run the link, and Signal hands none out again. Core keeps them,
+by room, in messages.redb (`client/link_passkeys.rs`), so every app has
+them after a restart, they're written as the rest of our data is, and our
+own backups carry them to a new device. One is saved before its link is
+made: if it can't be, the link isn't. One goes only with its link (below).
+Before December
+2026 Android kept them in SharedPreferences, iOS in UserDefaults and the
+desktop for one run only. The phones move theirs over at each start
+(`call_link_keys.dart`): core saves them and reads them back, and only
+those that came back the same are dropped from the preferences.
+
+*Those we made.* The list, each link's state, what may be done with it and
+every word are core's (`calls/links.rs`, `client/call_links.rs`); the
+desktop asks through `CallControl`, the phones through `call_links` with
+their own RingRTC in between (`link_start`, the call server, `link_done`).
+Beside each passkey core keeps how the link was when last seen, and an open
+list asks again about once a minute. Nothing shows as changed before the
+call server has said so: a rename turned down leaves the old name, and a
+deleted link's passkey goes only with the server's yes, or its word that
+there's no such link. A delete refused because someone is in the call (409)
+says that. A link can be live, not looked up yet, turned off (Signal's
+server can say so, though no app does it), expired, or gone; one that's gone
+stays in the list until it's removed, so nobody wonders where it went.
+Without its passkey a link says so and offers nothing that can't work. Links
+made before core kept the list have a passkey but not their key, which the
+room can't give back: they join the list when looked up again.
+
+*Our other devices.* Signal's apps tell each other of a link they made or
+changed with a `CallLinkUpdate` sync (root key and passkey, no name), and
+keep a `CallLinkRecord` in the storage service, the only place a deletion is
+told. guild-presage reads both (`call_link_sync.rs`), so links made on the
+phone are in our list, and sends the sync for ours, as Signal Desktop does.
+We never write the storage service, so a delete here isn't told: the other
+devices find it gone when they next look (Signal's apps treat 404 as
+deleted). Another device's word that it deleted a link only makes us look
+again: Signal Desktop writes that before the server has agreed. Told of a
+link, Signal's phone app puts it in its Calls tab and writes it to the
+storage service, where only deleting the link takes it out: so there's one
+switch for telling them, `TELL_OTHER_DEVICES`.
+
+*Who gets in.* On a link that needs approval we're `Waiting` until its admin
+lets us in (it used to look like joining). As its admin (we joined with the
+passkey) the call state has `requests`, who's asking, and lets us answer
+them, or remove someone or block them from the call: only then, so the apps
+draw nothing for anyone else. These go to the call server inside the call,
+not over HTTP. A link's call has no Signal group, so RingRTC hands our media
+key to `send_call_message_to_adhoc_group`, with everyone it's for; until
+December 2026 every app dropped that, and nobody in a link's call could hear
+us. We send it one by one, as RingRTC does for anyone it has no endorsement
+for; Signal's apps use the endorsements for one sealed send.
 
 **Stage channels.** `ChannelKind::Stage` is a voice channel where only
 the speakers talk. `Manifest::stages` maps each stage to who's on it,
@@ -106,7 +186,9 @@ unmute or send video, and a speaker taken down is muted at once. A
 moderator's app asks each unmuted listener (`stage_to_mute`) to mute
 through RingRTC's remote mute request, which Signal's apps obey, again
 every 5 s while they talk. We obey it too, and say who asked
-(`CallEvent::MutedBy`).
+(`CallEvent::MutedBy`). End Stage asks first (`asks::end_stage_confirm`)
+and then leaves the call, on both apps: Discord's disconnects everyone,
+and we can only take ourselves out.
 
 **One call state.** The calls we're in are `calls::GroupCallState`, for
 both apps: the group call, its stage, the rings coming in, and a 1:1
@@ -154,6 +236,52 @@ core's (`calls::words`): the status ("Calling…", "Ringing…",
 call: who, "Incoming voice call"; a group's: where, "Ada is calling
 you"). The phones' native code plays the ringtone only when core's
 state says (`IncomingCall`, `Ringing`), and stops it as a call ends.
+A ring rings once: core keeps the last few that rang (`rung`), so the
+same 1:1 call or group ring said again, while it rings or after, neither
+rings nor shows. Decline lets a 1:1 call go at once, and one ringing us
+runs out after 65 s, missed, should the engine's word never come. The
+ring's notification is core's `ring_notice`: one for each ring, by its
+key, changed in place. Android takes it down while the app's in front
+and puts it back quietly: only its first showing is full screen. A
+full-screen intent each time once opened the app under the lock screen,
+which paused it at once and put the ring back, twice a second. Call ids
+are 64-bit and half are past 2^63, so the JSON the phone keeps between
+steps carries them as text: Dart reads bigger numbers as doubles, and a
+call log that then failed to read once dropped a call's end, so it rang
+on for hours.
+
+**Offers turned away.** An offer RingRTC turns away (too old, while
+busy, both calling at once) never began, so it never ends the call we
+have. The phones' engines report it with the offer's own id (RingRTC's
+Android and iOS events name only the remote, so the offer's id rides on
+it), their native code no longer treats it as the call's end, and core
+ignores a turned-away offer that has an id. Android's engine once
+reported it with the live call's id, so an old copy of the ringing call's
+offer, or a second one from the same person, ended a real ring. Only a
+call the engine couldn't place ends as `Rejected`, and it has no id yet.
+
+**A ring's notification.** Its tag is the ring's own key, never its
+chat's: on the desktop it once shared the chat's tag, so a message could
+take its place, and it stayed up after the ring was over. The desktop
+posts one for each ring (`ring_note.rs`) and takes each down exactly when
+core no longer lists its ring (`GroupCallState::ringing_keys`): answered
+or declined here, cancelled, taken on another of our devices, or let go,
+as Signal Desktop does. A click opens the call's chat.
+
+**The call over the lock screen.** On Android, as in Signal's own app, a
+ring's full-screen intent opens a screen of its own over the keyguard
+(`CallScreenActivity`: shown when locked, turning the screen on, in its
+own task and out of Recents), never the app: chats, servers and settings
+stay behind the lock. It draws core's `calls::screen`
+(`GroupCallState::call_screen`, the `call_screen` pure method): who's
+calling with Decline and Accept (Join for a group's ring), then the
+call's status with Mute, Speaker and End (Leave for a group), then why
+it ended. Dart (`lock_call.dart`) sends it on as it changes, each second
+while the timer runs, and does what its buttons say as the app's own
+do. "Open sigcord" asks to unlock first (`requestDismissKeyguard`).
+Unlocked, a tap on the ring or the call's notification opens the app as
+before, and the app in front closes the lock-screen one. iOS wakes only
+Signal's own app for calls, so ours rings only while it's open.
 
 **Soundboard.** Signal has no soundboard, so a sound is a group-call
 reaction whose value is the sound's emoji. Our apps play the sound;
@@ -215,25 +343,25 @@ and only we see the crossed headphones. We don't add a field of our own.
 `CallControl::can_deafen` hides the button where the engine can't stop
 playout. Upstream RingRTC's Rust build keeps playout private to each
 connection, and group calls turn it back on themselves as people join, so
-the desktop and Android build RingRTC from `third_party/ringrtc`: v2.78.1
+every app builds RingRTC from `third_party/ringrtc`: v2.78.1
 with a small patch, marked `sigcord:` and kept as `sigcord.patch`, applied
 to the desktop workspace through `[patch]` and taken by
-`third_party/ringrtc-android/build.sh` for Android (`SIGCORD-PATCH.md` says
-how to carry it to a new version). A 1:1 call keeps its Deafen (`Call::set_deafened`),
+`third_party/ringrtc-android/build.sh` and `third_party/ringrtc-ios/build.sh`
+for the phones (`SIGCORD-PATCH.md` says how to carry it to a new version). A 1:1 call keeps its Deafen (`Call::set_deafened`),
 so answering doesn't turn playout on; a group call's client keeps its own
 (`set_deafened`), so people joining don't, and leaving clears it. Playout
 is WebRTC's whole audio output, so nothing of the call plays; audio still
-arrives and is decoded, so others' talking levels should still show. Only
+arrives and is decoded, so others' talking levels still show. Only
 RingRTC's Rust is patched: the WebRTC under it is still Signal's prebuilt
 one, from the same cache. guild-calls holds the app's Deafen until RingRTC
-has made the call or client. On Android, the patch adds
+has made the call or client. On the phones, the patch adds
 `CallManager.setDeafened` (the active 1:1 call) and `GroupCall.setDeafened`
-(group and call link calls) to RingRTC's Java API, each through JNI to the
-same Rust calls, and `RtcEngine.kt` holds the flag the same way. Each call
+(group and call link calls) to RingRTC's Java and Swift APIs, each through
+to the same Rust calls, and `RtcEngine` holds the flag the same way. Each call
 starts heard: the phone's Dart undeafens before it asks for a call, so a
-Deafen pressed while it fetches keys or credentials still counts. iOS
-switches WebRTC's audio off, as CallKit's hold does, and leaves out others'
-levels meanwhile, since they come from what plays.
+Deafen pressed while it fetches keys or credentials still counts. iOS once
+switched WebRTC's audio off instead, as CallKit's hold does, and then nobody
+showed as talking.
 
 **Calls on phones.** The phone runs Signal's own RingRTC, and the
 Rust side only carries signaling. Android uses `ringrtc-android`
@@ -243,15 +371,22 @@ Signal's prebuilt WebRTC, arm64 only, by
 the desktop. Its Java API is Signal's 2.78.0 AAR's plus Deafen's two
 methods; `sigcord.ringrtc.local=false` in the app's `gradle.properties`
 brings Signal's AAR back, but the app no longer compiles against it.
-iOS uses SignalRingRTC 2.78.0 as a local Swift package
-(`RtcEngine.swift`, `Calls.swift`), whose binaries
+iOS uses the same version and patch as a local Swift package
+(`RtcEngine.swift`, `Calls.swift`): RingRTC's Rust built by
+`third_party/ringrtc-ios/build.sh`, over Signal's prebuilt WebRTC, which
 `mobile/fetch-ringrtc-ios.sh` downloads and checks. Both speak the
 same `signal_guilds/calls` channel, with JSON both ways, so Dart has
 one `RingRtcCallService`. The bridge's demo calls emit events in the
 same shapes, so the UI can't tell the two apart. Each platform has a
-self-test: two CallManagers in one process call each other. On
-Android it connects. In the iOS simulator it runs signaling only, so
-it doesn't trigger macOS's local-network prompt. Audio switches on
+self-test: two CallManagers in one process call each other, on the
+device's own address (`./dev itest android|ios call_loopback_test.dart`).
+Each microphone gives a made-up tone of its own, so the test hears who
+hears whom: through connecting, Deafen and mute. Android swaps the samples
+under WebRTC's own microphone and speaker code (debug builds only), so
+those open as in any call; iOS puts a whole sound device in their place.
+A second test joins a group call whose call server is a few lines in the
+app: joining, who's there, the media keys and Deafen are real, but media
+goes through Signal's server, so no sound or picture crosses. Audio switches on
 only once a call connects: RingRTC makes a 1:1 call's microphone
 track switched off, and the app turns it on (`setAudioEnable`,
 `setLocalAudioEnabled`) when it hears the call connected, unless
@@ -270,13 +405,16 @@ sheet. The extension passes frames to the app over a Unix socket in
 the app group they share. It sends at most 15 fps, each fitted to
 1920×1080, with the rotation as metadata and never any audio. The
 app feeds them into the call's video source in place of the camera.
-SignalRingRTC's iOS API has no way to mark us presenting or sharing
-the screen, so others see the share as our camera's video. In 1:1
+Every app says a share is one: `sharing_screen` in 1:1 calls, that and
+`presenting` in group calls. Upstream's iOS API can't, so our patch adds
+it. On Android, 1:1 calls need `setOutgoingVideoIsScreenShare` too:
+`setVideoEnable`'s flag only tells the encoder. In 1:1
 calls a gate keeps RingRTC from opening the camera while the screen
 goes instead. The socket, wire format and scaling are tested on the
 Mac (`swift test` in `ios/ScreenShare`). The share is built but
 untested on a device. The self-tests send a four-colour test pattern across the
-loopback call and check its size and corners. The demo, tests and
+loopback call (on iOS as a share: a simulator has no camera) and check its
+size and corners, and that a share is said to be one. The demo, tests and
 screenshots never open a real camera.
 
 We never answer a call message on the phone's behalf. As in Signal, someone

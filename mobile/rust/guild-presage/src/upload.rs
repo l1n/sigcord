@@ -45,7 +45,7 @@ pub(crate) async fn files(m: &Mgr, msg: &OutgoingMessage, progress: &SendProgres
     }
     let mut uploads = vec![];
     for path in &msg.attachments {
-        let bytes = std::fs::read(path).map_err(other)?;
+        let bytes = guild_core::at_rest::read(path).map_err(other)?;
         uploads.push((spec_for(path, bytes.len(), msg.voice), bytes));
     }
     let total: u64 = uploads.iter().map(|(_, b)| b.len() as u64).sum();

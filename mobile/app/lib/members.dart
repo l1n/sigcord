@@ -6,6 +6,7 @@ import 'dms.dart';
 import 'emoji.dart';
 import 'profiles.dart';
 import 'pure.dart';
+import 'removing.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -41,6 +42,7 @@ class MemberPanel extends StatelessWidget {
           ),
           Expanded(
             child: ListView(padding: const EdgeInsets.only(bottom: 16), children: [
+              if (m['removing'] case final Map<String, dynamic> removing) RemovingCard(store: store, view: removing),
               for (final s in sections) ...[
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 18, 16, 6),
@@ -70,6 +72,9 @@ class _MemberRow extends StatelessWidget {
     // Core's: the badge of the highest role that has one (Discord's role
     // icons), and the line under the name.
     final badge = m['badge_emoji'] as String?;
+    // Core's words and check: null once it's over.
+    final until = m['timed_out_until'] as int?;
+    final timedOut = until == null ? null : Pure.timedOutLine(until);
     return InkWell(
       onTap: () => showMemberSheet(context, store, m),
       child: Padding(
@@ -100,12 +105,12 @@ class _MemberRow extends StatelessWidget {
                 ],
                 if (m['is_owner'] == true) ...[
                   const SizedBox(width: 4),
-                  Tooltip(message: 'Server owner', child: EmojiGlyph('👑', store: store, size: 15)),
+                  Tooltip(message: Pure.menuWords['server_owner'] as String, child: EmojiGlyph('👑', store: store, size: 15)),
                 ],
-                if ((m['timed_out_until'] as int? ?? 0) > DateTime.now().millisecondsSinceEpoch) ...[
+                if (timedOut != null) ...[
                   const SizedBox(width: 4),
                   Tooltip(
-                    message: 'Timed out until ${Pure.whenLabel(m['timed_out_until'] as int)}',
+                    message: timedOut,
                     child: Icon(Icons.timer_off_outlined, size: 15, color: Palette.danger),
                   ),
                 ],

@@ -32,8 +32,9 @@ const IDLE_AFTER: Duration = Duration::from_secs(2);
 /// Redraws while something plays (frames are pulled as the chat draws).
 const TICK: Duration = Duration::from_millis(33);
 /// Videos fetched for their poster without asking, up to this size (as
-/// Signal's auto-download of media); bigger ones wait for a click.
-pub(super) const AUTO_FETCH: u64 = 25 * 1024 * 1024;
+/// Signal's auto-download of media); bigger ones wait for a click. Core's,
+/// the phone's too.
+pub(super) const AUTO_FETCH: u64 = guild_core::media::AUTO_FETCH_BYTES;
 /// Posters are made at most this big (a 2× screen's thumbnail).
 const POSTER_PX: (u32, u32) = (800, 600);
 /// A GIF file's frames are decoded at most this big (its longer side).
@@ -50,7 +51,8 @@ pub(super) enum File {
 pub(super) enum Info {
     Loading,
     Ready(Arc<VideoInfo>),
-    Failed,
+    /// Why, for the person where our player says (core's words).
+    Failed(String),
 }
 
 /// What a video file is, once read: its upright size, length and poster.
@@ -140,6 +142,17 @@ pub(super) fn time_line(position: f64, duration: Option<f64>) -> String {
     }
 }
 
+/// Why a video isn't playing, `elsewhere` if a button beside it opens it in
+/// the system's player: core's words where the player is core's (Linux,
+/// Windows). AVFoundation's reasons aren't for people.
+fn cant_play(why: Option<&str>, elsewhere: bool) -> String {
+    match why.filter(|_| !cfg!(target_os = "macos")) {
+        Some(why) if elsewhere => format!("{why} {}", guild_core::video_play::ELSEWHERE),
+        Some(why) => why.into(),
+        None => "Couldn't play this video".into(),
+    }
+}
+
 /// Where along the seek bar a point is, 0 to 1.
 pub(super) fn bar_fraction(x: f32, left: f32, width: f32) -> f32 {
     if width <= 0. {
@@ -153,10 +166,7 @@ fn frame_el(f: player::Frame) -> AnyElement {
     #[cfg(target_os = "macos")]
     return surface(f).size_full().into_any_element();
     #[cfg(not(target_os = "macos"))]
-    {
-        let _ = f;
-        div().into_any_element()
-    }
+    return img(f).size_full().into_any_element();
 }
 
 fn badge(text: &'static str) -> Div {
@@ -219,7 +229,7 @@ impl GuildApp {
         match self.playback.infos.get(key) {
             Some(Info::Ready(i)) => return Ok(Some(i.clone())),
             Some(Info::Loading) => return Ok(None),
-            Some(Info::Failed) => return Err(()),
+            Some(Info::Failed(_)) => return Err(()),
             None => {}
         }
         self.playback.infos.insert(key.to_string(), Info::Loading);
@@ -236,7 +246,7 @@ impl GuildApp {
                     Ok(p) => Info::Ready(Arc::new(info_of(p))),
                     Err(e) => {
                         tracing::warn!("video can't be read here: {e}");
-                        Info::Failed
+                        Info::Failed(e)
                     }
                 };
                 app.playback.infos.insert(key, state);
@@ -253,6 +263,44 @@ impl GuildApp {
         let Some(path) = self.play_file_of(a, cx)? else { return Ok((None, None)) };
         let info = self.video_info(&a.id, &path, cx)?;
         Ok((Some(path), info))
+    }
+
+    /// Why the video at `key` can't play, once it has been read; None
+    /// where that isn't known (it couldn't be fetched).
+    fn why_not(&self, key: &str) -> Option<&str> {
+        match self.playback.infos.get(key) {
+            Some(Info::Failed(why)) => Some(why),
+            _ => None,
+        }
+    }
+
+    /// A video shown as a file: why, and a button for the system's player
+    /// (an ordinary video's only), where the player is core's.
+    pub(super) fn unplayable(&self, id: usize, a: &Attachment, cx: &mut Context<Self>) -> Option<(SharedString, Option<AnyElement>)> {
+        let kind = play_kind(a)?;
+        let why = self.why_not(&a.id).filter(|_| !cfg!(target_os = "macos"))?;
+        let a = a.clone();
+        let open = (kind == Play::Video).then(|| {
+            div()
+                .id(("video-elsewhere", id))
+                .debug_selector(|| "video-elsewhere".into())
+                .size(px(32.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.))
+                .cursor_pointer()
+                .hover(|s| s.bg(t::hover_strong()))
+                .tooltip_text("Open in your video player")
+                .child(tw::icon("square-arrow-out-up-right", px(20.)).text_color(t::text()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.open_video_elsewhere(a.clone(), cx)
+                }))
+                .into_any_element()
+        });
+        Some((why.to_string().into(), open))
     }
 
     // ------------------------------------------------------------ inline GIFs
@@ -546,18 +594,24 @@ impl GuildApp {
                 }
                 Err(e) => {
                     tracing::warn!("GIF won't play: {e}");
-                    self.playback.infos.insert(k, Info::Failed);
+                    self.playback.infos.insert(k, Info::Failed(e));
                 }
             }
         }
+        let mut broke = vec![];
         for (k, l) in self.playback.gifs.iter_mut() {
             if let Some(t) = seen.get(k) {
                 l.seen = *t;
             }
             if let Some(p) = &l.player {
                 p.tick();
+                broke.extend(p.why().map(|why| (k.clone(), why)));
             }
             redraw = true;
+        }
+        for (k, why) in broke {
+            self.playback.gifs.remove(&k);
+            self.playback.infos.insert(k, Info::Failed(why));
         }
         self.trim_gif_art(cx);
         if let Some(s) = &self.playback.showing {
@@ -568,7 +622,7 @@ impl GuildApp {
                 self.close_viewer(cx);
                 return false;
             }
-            redraw |= st.playing || !st.ready || s.scrubbing;
+            redraw |= st.playing || !st.ready || s.scrubbing || s.player.waiting();
         }
         if redraw {
             cx.notify();
@@ -583,19 +637,22 @@ impl GuildApp {
     /// the item isn't a video.
     pub(super) fn viewer_video(&mut self, pic: &viewer::Pic, area: (f32, f32, f32, f32), window: &mut Window, cx: &mut Context<Self>) -> Option<(AnyElement, Option<(u32, u32)>)> {
         let (ax, ay, aw, ah) = area;
+        // The viewer's bar has a button for the system's player for these;
+        // a story's doesn't.
+        let elsewhere = self.viewing.open.is_some() && matches!(pic, viewer::Pic::Video(AttSrc::Remote(a)) if play_kind(a) == Some(Play::Video));
         let (key, path, info, once, gif) = match pic {
             viewer::Pic::Video(AttSrc::Remote(a)) => {
                 let gif = play_kind(a) == Some(Play::Gif);
                 match self.video_state(a, cx) {
                     Ok((p, i)) => (a.id.clone(), p, i, false, gif),
-                    Err(()) => return Some((centred_note("Couldn't play this video", "image-off", area), None)),
+                    Err(()) => return Some((centred_note(cant_play(self.why_not(&a.id), elsewhere), "image-off", area), None)),
                 }
             }
             viewer::Pic::OnceVideo(p) => {
                 let key = format!("once:{}", p.display());
                 match self.video_info(&key, p, cx) {
                     Ok(i) => (key, Some(p.clone()), i, true, false),
-                    Err(()) => return Some((centred_note("Couldn't play this video", "image-off", area), None)),
+                    Err(()) => return Some((centred_note(cant_play(self.why_not(&key), elsewhere), "image-off", area), None)),
                 }
             }
             _ => return None,
@@ -623,12 +680,15 @@ impl GuildApp {
                 }
                 Err(e) => {
                     tracing::warn!("video won't play: {e}");
-                    return Some((centred_note("Couldn't play this video", "image-off", area), None));
+                    return Some((centred_note(cant_play(Some(&e), elsewhere), "image-off", area), None));
                 }
             }
             self.ensure_ticker(cx);
         }
         let s = self.playback.showing.as_ref()?;
+        if let Some(why) = s.player.why() {
+            return Some((centred_note(cant_play(Some(&why), elsewhere), "image-off", area), None));
+        }
         let st = s.player.status();
         let picture: AnyElement = match s.player.frame() {
             Some(f) => frame_el(f),
@@ -669,7 +729,7 @@ impl GuildApp {
         let Some(s) = self.playback.showing.as_ref() else { return div().into_any_element() };
         let bar = s.bar.clone();
         let frac = st.duration.filter(|d| *d > 0.).map(|d| (st.position / d).clamp(0., 1.) as f32).unwrap_or(0.);
-        let btn = |id: &'static str, icon: &'static str, tip: &'static str| {
+        let btn = |id: &'static str, icon: &'static str, tip: SharedString| {
             div()
                 .id(id)
                 .size(px(36.))
@@ -683,8 +743,9 @@ impl GuildApp {
                 .tooltip_text(tip)
                 .child(tw::icon(icon, px(20.)).text_color(rgb(0xffffff)))
         };
-        let (icon, tip) = if st.playing { ("pause", "Pause (Space)") } else { ("play", "Play (Space)") };
-        let (mute_icon, mute_tip) = if st.muted { ("volume-x", "Unmute (M)") } else { ("volume-2", "Mute (M)") };
+        let (icon, tip) = if st.playing { ("pause", "Pause (Space)".into()) } else { ("play", "Play (Space)".into()) };
+        let silent: Option<SharedString> = s.player.silent().map(Into::into);
+        let (mute_icon, mute_tip) = if st.muted { ("volume-x", "Unmute (M)".into()) } else { ("volume-2", "Mute (M)".into()) };
         let watcher = {
             let bar = bar.clone();
             canvas(move |bounds, _, _| *bar.borrow_mut() = Some(bounds), |_, _, _, _| {}).absolute().top_0().left_0().size_full()
@@ -758,10 +819,14 @@ impl GuildApp {
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, _| this.scrub_end()))
                     .on_click(|_, _, cx| cx.stop_propagation()),
             )
-            .child(btn("viewer-mute", mute_icon, mute_tip).on_click(cx.listener(|this, _, _, cx| {
-                cx.stop_propagation();
-                this.viewer_video_mute(cx)
-            })))
+            .child(match silent {
+                // Its sound can't play: that's why, not a button.
+                Some(why) => btn("viewer-silent", "volume-x", why).cursor_default().opacity(0.6),
+                None => btn("viewer-mute", mute_icon, mute_tip).on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.viewer_video_mute(cx)
+                })),
+            })
             .into_any_element()
     }
 
@@ -824,7 +889,8 @@ impl GuildApp {
             return;
         }
         cx.observe_window_activation(window, |this, window, cx| {
-            if window.is_window_active() {
+            // The screenshots' window doesn't move, whatever the OS does.
+            if window.is_window_active() || ALWAYS_BEHIND.load(std::sync::atomic::Ordering::Relaxed) {
                 return;
             }
             match this.playback.showing.as_ref() {
@@ -876,6 +942,44 @@ impl GuildApp {
         Some((s.player.frame().is_some(), s.player.status().position))
     }
 
+    /// The viewer's video: where it is, and playing or not.
+    #[allow(dead_code)]
+    pub fn debug_viewer_status(&self) -> Option<player::Status> {
+        self.viewer_video_status()
+    }
+
+    /// Why the viewer's video plays without its sound, if it does.
+    #[allow(dead_code)]
+    pub fn debug_viewer_silent(&self) -> Option<String> {
+        self.playback.showing.as_ref()?.player.silent()
+    }
+
+    /// Where to click the viewer's seek bar for `along` (0 to 1) of it.
+    #[allow(dead_code)]
+    pub fn debug_viewer_seek_point(&self, along: f32) -> Option<Point<Pixels>> {
+        let b = (*self.playback.showing.as_ref()?.bar.borrow())?;
+        Some(point(b.left() + b.size.width * along, b.center().y))
+    }
+
+    /// Where the newest video in the chat is drawn, clear of its ▶, its
+    /// badge and its button; or the newest GIF.
+    #[allow(dead_code)]
+    pub fn debug_video_point(&self, gif: bool) -> Option<Point<Pixels>> {
+        let want = if gif { Play::Gif } else { Play::Video };
+        let ix = self.messages.iter().rposition(|m| m.attachments.iter().any(|a| play_kind(a) == Some(want)))?;
+        let b = self.scroll.bounds_for_item(self.item_of(ix))?;
+        // After the avatar's column; in the picture with an author's line
+        // above it or without. (The row's foot may be under the composer.)
+        Some(point(b.left() + px(56. + 8. + 90.), b.top() + self.scroll.offset().y + px(75.)))
+    }
+
+    /// Where the one inline GIF playing is, in seconds.
+    #[allow(dead_code)]
+    pub fn debug_gif_position(&self) -> Option<f64> {
+        let mut players = self.playback.gifs.values().filter_map(|l| l.player.as_ref());
+        players.next().map(|p| p.status().position)
+    }
+
     /// Inline GIFs playing now.
     #[allow(dead_code)]
     pub fn debug_gifs_playing(&self) -> usize {
@@ -906,7 +1010,8 @@ fn info_of(p: Probe) -> VideoInfo {
     VideoInfo { dims: (p.width.max(1), p.height.max(1)), duration: p.duration, turned: p.turned, poster }
 }
 
-fn centred_note(text: &'static str, icon: &'static str, (ax, ay, aw, ah): (f32, f32, f32, f32)) -> AnyElement {
+fn centred_note(text: impl Into<SharedString>, icon: &'static str, (ax, ay, aw, ah): (f32, f32, f32, f32)) -> AnyElement {
+    let text: SharedString = text.into();
     div()
         .absolute()
         .left(px(ax))
@@ -923,6 +1028,10 @@ fn centred_note(text: &'static str, icon: &'static str, (ax, ay, aw, ah): (f32, 
         .child(text)
         .into_any_element()
 }
+
+// The Mac's player needs the window server: its shots try it.
+#[cfg(all(test, not(target_os = "macos")))]
+mod ui_tests;
 
 #[cfg(test)]
 mod tests {

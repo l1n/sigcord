@@ -1,0 +1,42 @@
+{
+ "about": "Core's limits for the apps' boxes, counters and buttons: a profile's name and about, a report's note, a GIF page, a listing, a bot form's box, a webhook's name, a poll's options, a forum's tags, onboarding, a server's rules and each rule's length (Discord's 300), a nickname, a custom status, older messages' page and wait, a video's auto-download, a group call's ring, and the quick reactions until an account has its own.",
+ "core": "guild_core::limits::limits",
+ "pure": "limits",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": {
+    "profile_name": 26,
+    "profile_about": 140,
+    "report_note": 500,
+    "gif_page": 24,
+    "listing_chars": 300,
+    "listing_tags": 5,
+    "form_value": 4000,
+    "webhook_name": 80,
+    "poll_min_options": 2,
+    "poll_max_options": 10,
+    "forum_tags": 20,
+    "onboarding_questions": 15,
+    "onboarding_options": 50,
+    "rules": 25,
+    "rule_chars": 300,
+    "nickname": 32,
+    "custom_status": 128,
+    "message_page": 200,
+    "history_wait_secs": 6,
+    "auto_fetch": 26214400,
+    "ring_members": 16,
+    "quick_reactions": [
+     "❤️",
+     "👍",
+     "👎",
+     "😂",
+     "😮",
+     "😢"
+    ]
+   }
+  }
+ ]
+}

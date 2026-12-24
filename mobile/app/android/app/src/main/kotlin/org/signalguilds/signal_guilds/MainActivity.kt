@@ -35,6 +35,9 @@ import java.util.concurrent.Executors
  */
 class MainActivity : FlutterActivity() {
     private var pending: MethodChannel.Result? = null
+
+    /** The open picker chooses several (the composers' +): its answer is a list. */
+    private var pickMany = false
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private val asks = mutableMapOf<Int, (Boolean) -> Unit>()
@@ -58,6 +61,13 @@ class MainActivity : FlutterActivity() {
         Native.attach(this)
         Native.setForeground(true)
         shake?.resumed(true)
+    }
+
+    // Only the app in front may look at the clipboard: a secret's clearing
+    // waits for it (SecretCopy.kt).
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        SecretCopy.focused(this, hasFocus)
     }
 
     override fun onPause() {
@@ -85,7 +95,12 @@ class MainActivity : FlutterActivity() {
         // `am start --es sg_open <screen>` (iOS reads SG_OPEN instead).
         if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
             MethodChannel(messenger, "signal_guilds/debug").setMethodCallHandler { call, result ->
-                if (call.method == "sgOpen") result.success(intent?.getStringExtra("sg_open") ?: "") else result.notImplemented()
+                when (call.method) {
+                    "sgOpen" -> result.success(intent?.getStringExtra("sg_open") ?: "")
+                    // What the clipboard holds, marks included (SecretCopy.kt), for the on-device tests.
+                    "clipboard" -> result.success(SecretCopy.describe(this))
+                    else -> result.notImplemented()
+                }
             }
             // `--es sg_check sfu-tls`: calls' TLS to Signal's SFU (SignalTls.kt).
             if (intent?.getStringExtra("sg_check") == "sfu-tls") SignalTls.selfCheck(this)
@@ -101,7 +116,13 @@ class MainActivity : FlutterActivity() {
         filesChannel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "tempDir" -> result.success(AttachmentProvider.sharedDir(this).path)
-                "pick" -> pick(call.argument<Boolean>("images") == true, call.argument<Boolean>("media") == true, result)
+                "pick" -> pick(
+                    call.argument<Boolean>("images") == true,
+                    call.argument<Boolean>("media") == true,
+                    call.argument<Boolean>("multiple") == true,
+                    call.argument<Int>("max") ?: 1,
+                    result,
+                )
                 "openUrl" -> result.success(openUrl(call.argument<String>("url") ?: ""))
                 // Text (an invite link) to the share sheet.
                 "shareText" -> {
@@ -134,6 +155,14 @@ class MainActivity : FlutterActivity() {
                 "takeShare" -> {
                     result.success(shared)
                     shared = null
+                }
+                // Android's API level: from 13 on, the system confirms a copy
+                // itself, and we don't (core's copied.rs, lib/copied.dart).
+                "sdkInt" -> result.success(Build.VERSION.SDK_INT)
+                // A secret, marked sensitive and cleared after a while (SecretCopy.kt).
+                "copySecret" -> {
+                    SecretCopy.copy(this, call.argument<String>("text") ?: "", call.argument<Int>("clearAfterSecs"))
+                    result.success(null)
                 }
                 // A picture copied in another app (ClipboardPictures.kt).
                 "clipboardHasImage" -> result.success(ClipboardPictures.has(this))
@@ -261,21 +290,34 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    /** [images]: photos only; [media]: photos and videos; else any file. */
-    private fun pick(images: Boolean, media: Boolean, result: MethodChannel.Result) {
+    /**
+     * [images]: photos only; [media]: photos and videos; else any file.
+     * [multiple]: several, up to [max] where the picker takes a limit (the
+     * photo picker; core says how many may still wait), answered as
+     * {files, failed}.
+     */
+    private fun pick(images: Boolean, media: Boolean, multiple: Boolean, max: Int, result: MethodChannel.Result) {
         if (pending != null) {
             result.error("busy", "A picker is already open", null)
             return
         }
+        val photoPicker = (images || media) && Build.VERSION.SDK_INT >= 33
         val intent = if ((images || media) && Build.VERSION.SDK_INT >= 33) {
             // The photo picker offers videos too unless told otherwise.
-            Intent(MediaStore.ACTION_PICK_IMAGES).apply { if (!media) type = "image/*" }
+            Intent(MediaStore.ACTION_PICK_IMAGES).apply {
+                if (!media) type = "image/*"
+                // It takes a limit above one, up to its own.
+                if (multiple && max > 1) putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, minOf(max, MediaStore.getPickImagesMaxLimit()))
+            }
         } else if (media) {
             Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
                 .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
         } else {
             Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(if (images) "image/*" else "*/*")
         }
+        // The documents picker has no limit: past what may wait, core says so.
+        if (multiple && !photoPicker) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        pickMany = multiple
         pending = result
         try {
             startActivityForResult(intent, PICK)
@@ -292,6 +334,32 @@ class MainActivity : FlutterActivity() {
         if (requestCode != PICK) return
         val result = pending ?: return
         pending = null
+        val many = pickMany
+        pickMany = false
+        if (many) {
+            // Several come as clip data, one alone as the data.
+            val uris = ArrayList<Uri>()
+            data?.clipData?.let { c -> for (i in 0 until c.itemCount) uris.add(c.getItemAt(i).uri) }
+            if (uris.isEmpty()) data?.data?.let { uris.add(it) }
+            if (resultCode != Activity.RESULT_OK || uris.isEmpty()) {
+                result.success(null)
+                return
+            }
+            io.execute {
+                val files = ArrayList<Map<String, Any>>()
+                var failed = 0
+                // One that can't be read (or is over 100 MB) doesn't stop the rest.
+                for (u in uris.distinct()) {
+                    try {
+                        files.add(copyIn(u))
+                    } catch (e: Exception) {
+                        failed++
+                    }
+                }
+                main.post { result.success(mapOf("files" to files, "failed" to failed)) }
+            }
+            return
+        }
         val uri = data?.data
         if (resultCode != Activity.RESULT_OK || uri == null) {
             result.success(null)
@@ -332,12 +400,29 @@ class MainActivity : FlutterActivity() {
             out.use { o -> file.inputStream().use { it.copyTo(o) } }
             values.clear()
             values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-            contentResolver.update(uri, values, null, null)
+            // Out of pending, the picture takes its name. MediaStore numbers
+            // a name that's there already, "name (1)" up to "name (31)", then
+            // refuses it: every picture sent without a name is
+            // "attachment.jpg" (attachments.dart), so the 33rd Save of one
+            // would open the share sheet. Then the name with the time in it.
+            try {
+                contentResolver.update(uri, values, null, null)
+            } catch (e: IllegalStateException) {
+                values.put(MediaStore.MediaColumns.DISPLAY_NAME, timed(name))
+                contentResolver.update(uri, values, null, null)
+            }
             true
         } catch (e: Exception) {
             contentResolver.delete(uri, null, null)
             false
         }
+    }
+
+    /** "attachment.jpg" saved at 02:05:09 on 21 Dec 2026: "attachment-20261221-020509.jpg". */
+    private fun timed(name: String): String {
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
+        val dot = name.lastIndexOf('.')
+        return if (dot > 0) "${name.substring(0, dot)}-$stamp${name.substring(dot)}" else "$name-$stamp"
     }
 
     private fun hand(file: File, mime: String?, share: Boolean, result: MethodChannel.Result) {

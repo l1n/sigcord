@@ -1,0 +1,28 @@
+{
+ "about": "The thread menus' words (Rename, Archive, Unarchive and Delete Thread, Edit and Add Tags, Post Tags) and the empty threads list, in Discord's casing. The phone wrote its menu in sentence case and said its empty list its own way.",
+ "core": "guild_core::thread_words::words",
+ "pure": "thread_words",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": {
+    "add_tags": "Add Tags",
+    "archive": "Archive Thread",
+    "archive_note": "Hidden from the active list; it can still be read.",
+    "delete": "Delete Thread",
+    "delete_note": "Its messages stay in Signal as replies.",
+    "edit_tags": "Edit Tags",
+    "empty_body": "Open a message's menu and pick Create Thread to keep a side conversation out of the channel.",
+    "empty_title": "There are no threads.",
+    "options": "Thread Options",
+    "post_tags": "Post Tags",
+    "rename": "Rename Thread",
+    "tags_none": "This forum has no tags. Add some in its channel settings.",
+    "tags_pick": "Pick the tags that fit this post.",
+    "threads": "Threads",
+    "unarchive": "Unarchive Thread"
+   }
+  }
+ ]
+}

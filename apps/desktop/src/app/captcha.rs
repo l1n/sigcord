@@ -10,7 +10,7 @@
 use super::*;
 use gpui_kit::component::button::*;
 use gpui_kit::component::{Disableable as _, WindowExt as _};
-use guild_core::challenge::{parse_captcha, Challenge, CAPTCHA_URL, DEMO_ANSWER};
+use guild_core::challenge::{answered, not_verified, parse_captcha, Challenge, CAPTCHA_URL, DEMO_ANSWER, NOT_ASKING, VERIFY_TEXT};
 
 pub struct VerifyView {
     client: Client,
@@ -48,7 +48,7 @@ impl VerifyView {
             return;
         }
         let Some(ch) = self.challenge.clone().or_else(|| self.client.challenge()) else {
-            self.status = Some(("Signal isn't asking for a check now. Retry the message.".into(), true));
+            self.status = Some((NOT_ASKING.into(), true));
             cx.notify();
             return;
         };
@@ -69,11 +69,10 @@ impl VerifyView {
                 if r.is_ok() {
                     v.challenge = None;
                 }
+                // Core's words, the phone's too.
                 v.status = Some(match r {
-                    Ok(0) => ("Done. Signal will take your messages again.".into(), false),
-                    Ok(1) => ("Done. Your message is going again.".into(), false),
-                    Ok(n) => (format!("Done. Your {n} messages are going again."), false),
-                    Err(e) => (format!("{}.", e.trim_end_matches('.')), true),
+                    Ok(n) => (answered(n), false),
+                    Err(e) => (not_verified(&e), true),
                 });
                 cx.notify();
             });
@@ -96,9 +95,7 @@ impl Render for VerifyView {
         if self.done() {
             return body.children(status).into_any_element();
         }
-        body = body.child(para(
-            "Signal wants to check that a person is sending from this device before it takes more messages. Answer its captcha, and the messages it held up go again.",
-        ));
+        body = body.child(para(VERIFY_TEXT));
         if self.demo {
             // A made-up check: on real Signal, Signal's captcha opens in the browser.
             let check = div()

@@ -5,9 +5,11 @@
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
-import 'admin.dart' show confirm;
 import 'dms.dart' show PersonAvatar;
 import 'emoji.dart';
+import 'mod_reason.dart' show confirmAsk;
+import 'pure.dart';
+import 'slash_builtin.dart' show BuiltinAvatar, BuiltinBadge;
 import 'store.dart';
 import 'theme.dart';
 
@@ -37,7 +39,9 @@ class CommandSuggestions extends StatelessWidget {
               ListTile(
                 dense: true,
                 visualDensity: VisualDensity.compact,
-                leading: PersonAvatar(store: store, name: c['bot_name'] as String? ?? '', seed: c['bot'] as String? ?? '', radius: 14),
+                leading: c['builtin'] == true
+                    ? const BuiltinAvatar()
+                    : PersonAvatar(store: store, name: c['bot_name'] as String? ?? '', seed: c['bot'] as String? ?? '', radius: 14),
                 title: Text.rich(TextSpan(children: [
                   TextSpan(text: '/${c['name']}', style: TextStyle(fontWeight: FontWeight.w700, color: Palette.header)),
                   if ((c['usage'] as String? ?? '').isNotEmpty)
@@ -47,8 +51,10 @@ class CommandSuggestions extends StatelessWidget {
                     ? null
                     : Text(c['description'] as String,
                         maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.text)),
-                trailing: (c['app'] as String? ?? '').isNotEmpty
-                    ? const AppBadge()
+                trailing: c['builtin'] == true
+                    ? const BuiltinBadge()
+                    : (c['app'] as String? ?? '').isNotEmpty
+                        ? const AppBadge()
                     : ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 96),
                         child: EmojiText(c['bot_name'] as String? ?? '',
@@ -160,10 +166,8 @@ class _SlashCommandsScreenState extends State<SlashCommandsScreen> {
   }
 
   Future<void> _remove(String bot, String name, int n) async {
-    if (!await confirm(context, 'Remove $name’s commands?',
-        '${n == 1 ? 'Its command' : 'Its $n commands'} won’t be offered any more, and $name’s app stops answering them here.', 'Remove')) {
-      return;
-    }
+    // Core's question, the desktop's too.
+    if (!await confirmAsk(context, store, Pure.removeCommandsConfirm(name, n))) return;
     await store.run(() async {
       await store.guild.call('register_commands', {'server': widget.server, 'bot': bot, 'commands': []});
       store.showNotice('Removed $name’s commands.');

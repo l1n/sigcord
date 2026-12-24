@@ -8,10 +8,10 @@
 //! agrees, and the mention badges count what's unread here.
 
 use super::*;
-use guild_core::engine::inbox::{InboxItem, MentionKind};
+use guild_core::engine::inbox::InboxItem;
 
-/// Mentions listed (as on the phone).
-const LIMIT: usize = 100;
+/// Mentions listed (core's, the phone's too).
+const LIMIT: usize = guild_core::inbox_words::SHOWN;
 
 #[derive(Default)]
 pub struct Inbox {
@@ -24,37 +24,6 @@ pub struct Inbox {
 /// button's count.
 pub(super) fn badge(servers: &[ServerView]) -> u32 {
     servers.iter().map(|s| s.mentions).sum()
-}
-
-/// Where a mention was: "#general · Night Owls", "#general › Plans · Night
-/// Owls", or a Home chat's name.
-pub(super) fn place_line(it: &InboxItem) -> String {
-    place(&it.chat, &it.chat_kind, it.thread_name.as_deref(), it.server_name.as_deref())
-}
-
-fn place(chat: &str, kind: &str, thread: Option<&str>, server: Option<&str>) -> String {
-    let chat = match kind {
-        "text" | "announcement" | "forum" | "media" => format!("#{chat}"),
-        _ => chat.to_string(),
-    };
-    let chat = match thread {
-        Some(t) => format!("{chat} › {t}"),
-        None => chat,
-    };
-    match server {
-        Some(s) => format!("{chat} · {s}"),
-        None => chat,
-    }
-}
-
-/// Said beside the place for mentions that aren't of us by name.
-pub(super) fn kind_note(k: MentionKind) -> Option<&'static str> {
-    match k {
-        MentionKind::Me => None,
-        MentionKind::Role => Some("your role"),
-        MentionKind::Everyone => Some("@everyone"),
-        MentionKind::Reply => Some("replied to you"),
-    }
 }
 
 impl GuildApp {
@@ -201,30 +170,20 @@ impl GuildApp {
                     .items_center()
                     .gap_3()
                     .child(div().size(px(64.)).rounded_full().bg(t::chat()).flex().items_center().justify_center().child(tw::icon("at-sign", px(32.)).text_color(t::faint())))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child("You're all caught up"))
-                    .child(div().text_center().text_sm().text_color(t::muted()).child("Mentions of you, your roles and @everyone, and replies to you, show up here.")),
+                    // Core's words, the phone's too.
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(guild_core::inbox_words::EMPTY))
+                    .child(div().text_center().text_sm().text_color(t::muted()).child(guild_core::inbox_words::EMPTY_NOTE)),
             );
         }
         for (i, it) in items.into_iter().enumerate() {
             let m = it.message.clone();
             let row_group: SharedString = format!("mention-{i}").into();
-            let text = if m.poll.is_none() { self.render_text(&m, cx) } else { vec![] };
-            let extra = if let Some(p) = &m.poll {
-                Some(format!("Poll: {}", p.question))
-            } else if let Some((_, line)) = special::summary(&m) {
-                Some(line)
-            } else if m.sticker.is_some() {
-                Some("Sticker".to_string())
-            } else if !m.attachments.is_empty() {
-                Some(match m.attachments.len() {
-                    1 => m.attachments[0].file_name.clone().unwrap_or_else(|| "1 attachment".into()),
-                    n => format!("{n} attachments"),
-                })
-            } else {
-                None
-            };
-            let place = place_line(&it);
-            let note = kind_note(it.kind);
+            // A poll's or a deleted message's line is core's preview, below.
+            let text = if m.poll.is_none() && !m.deleted { self.render_text(&m, cx) } else { vec![] };
+            // Core's words for it (InboxItem), the phone's too.
+            let extra = it.preview.clone();
+            let place = it.place.clone();
+            let note = it.why.clone();
             let fresh = it.unread;
             list = list.child(
                 div()
@@ -253,7 +212,7 @@ impl GuildApp {
                             .text_color(t::muted())
                             .when(fresh, |d| d.child(div().size(px(8.)).flex_none().rounded_full().bg(t::danger())))
                             .child(div().min_w(px(0.)).font_weight(FontWeight::BOLD).child(tw::line(&place, px(14.))))
-                            .children(note.map(|n| div().flex_none().text_color(t::mention_text()).child(n))),
+                            .children(note.map(|n| div().flex_none().text_color(t::mention_text()).child(SharedString::from(n)))),
                     )
                     .child(
                         div()
@@ -366,17 +325,6 @@ mod tests {
     use super::*;
     // gpui's glob exports its own `test`; we want Rust's.
     use core::prelude::v1::test;
-
-    #[test]
-    fn where_a_mention_was() {
-        assert_eq!(place("general", "text", None, Some("Night Owls")), "#general · Night Owls");
-        assert_eq!(place("general", "text", Some("Plans"), Some("Night Owls")), "#general › Plans · Night Owls");
-        assert_eq!(place("Book club", "group", None, None), "Book club");
-        assert_eq!(place("Ada", "dm", None, None), "Ada");
-        assert_eq!(place("Lounge", "voice", None, Some("Night Owls")), "Lounge · Night Owls");
-        assert_eq!(kind_note(MentionKind::Me), None);
-        assert_eq!(kind_note(MentionKind::Reply), Some("replied to you"));
-    }
 
     #[test]
     fn the_button_counts_mentions_everywhere() {

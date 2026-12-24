@@ -1,0 +1,689 @@
+diff -ruN a/presage/src/manager/linking.rs b/presage/src/manager/linking.rs
+--- a/presage/src/manager/linking.rs
++++ b/presage/src/manager/linking.rs
+@@ -12,7 +12,7 @@
+     distr::{Alphanumeric, SampleString},
+     rng, RngCore,
+ };
+-use tracing::{debug, info, warn};
++use tracing::{debug, info};
+ use url::Url;
+ 
+ use crate::manager::registered::RegistrationData;
+@@ -28,7 +28,7 @@
+ impl<S: Store> Manager<S, Linking> {
+     /// Links this client as a secondary device from the device used to register the account (usually a phone).
+     /// The URL to present to the user will be sent in the channel given as the argument.
+-    /// Once linked, the groups listed in the account's Storage Service are saved in the store.
++    /// sigcord: the account's Storage Service isn't read here (see `finish_linking`).
+     ///
+     /// ```no_run
+     /// use futures::{channel::oneshot, future, StreamExt};
+@@ -48,6 +48,7 @@
+     ///             SignalServers::Production,
+     ///             "my-linked-client".into(),
+     ///             tx,
++    ///             |_registration| {},
+     ///         ),
+     ///         async move {
+     ///             match rx.await {
+@@ -66,6 +67,9 @@
+         signal_servers: SignalServers,
+         device_name: String,
+         provisioning_link_channel: oneshot::Sender<Url>,
++        // sigcord: called once Signal has registered this device, before
++        // anything of it is saved (see SIGCORD-PATCH.md).
++        on_registered: impl FnOnce(&RegistrationData),
+     ) -> Result<Manager<S, Registered>, Error<S::Error>> {
+         // clear the database: the moment we start the process, old API credentials are invalidated
+         // and you won't be able to use this client anyways
+@@ -116,85 +120,16 @@
+         wait_for_qrcode_scan?;
+ 
+         match registration_data {
+-            Ok(NewDeviceRegistration {
+-                phone_number,
+-                device_id,
+-                registration_id,
+-                pni_registration_id,
+-                service_ids,
+-                aci_private_key,
+-                aci_public_key,
+-                pni_private_key,
+-                pni_public_key,
+-                profile_key,
+-                account_entropy_pool,
+-                ephemeral_backup_key,
+-                read_receipts,
+-            }) => {
+-                let registration_data = RegistrationData {
++            Ok(data) => {
++                Self::finish_linking(
++                    store,
+                     signal_servers,
+-                    device_name: Some(device_name),
+-                    phone_number: phonenumber_from_signal(&phone_number),
+-                    service_ids,
++                    device_name,
+                     password,
+-                    device_id: Some(device_id.into()),
+-                    registration_id,
+-                    pni_registration_id: Some(pni_registration_id),
+-                    profile_key,
+-                    ephemeral_backup_key,
+-                };
+-
+-                store
+-                    .set_aci_identity_key_pair(IdentityKeyPair::new(
+-                        aci_public_key,
+-                        aci_private_key,
+-                    ))
+-                    .await?;
+-                store
+-                    .set_pni_identity_key_pair(IdentityKeyPair::new(
+-                        pni_public_key,
+-                        pni_private_key,
+-                    ))
+-                    .await?;
+-                store
+-                    .store_master_key(
+-                        account_entropy_pool
+-                            .as_ref()
+-                            .and_then(|aep| {
+-                                MasterKey::from_slice(aep.derive_svr_key().as_slice()).ok()
+-                            })
+-                            .as_ref(),
+-                    )
+-                    .await?;
+-                store
+-                    .store_account_entropy_pool(account_entropy_pool.as_ref())
+-                    .await?;
+-
+-                store.save_registration_data(&registration_data).await?;
+-                info!(
+-                    "successfully registered device {}",
+-                    &registration_data.service_ids
+-                );
+-
+-                let settings = Settings {
+-                    read_receipts: read_receipts.unwrap_or(Settings::default().read_receipts),
+-                    ..Default::default()
+-                };
+-                store.save_settings(&settings).await?;
+-
+-                let registered = Registered::with_data(registration_data);
+-                *registered.settings.write().expect("settings lock poisoned") = settings;
+-
+-                let manager = Manager {
+-                    store: store.clone(),
+-                    state: registered,
+-                };
+-
+-                if let Err(error) = Box::pin(manager.sync_from_storage_service()).await {
+-                    warn!(%error, "failed to sync from the storage service");
+-                }
+-
+-                Ok(manager)
++                    data,
++                    on_registered,
++                )
++                .await
+             }
+             Err(e) => {
+                 store.clear_registration().await?;
+@@ -202,4 +137,86 @@
+             }
+         }
+     }
++
++    /// sigcord: what linking does once Signal has registered this device,
++    /// on its own so a test can start here with a made-up registration.
++    /// The Storage Service isn't read here: that took over a minute on a
++    /// phone, all of it looking like a link that hadn't worked. The caller
++    /// reads it ([`Manager::sync_from_storage_service`]).
++    #[doc(hidden)]
++    pub async fn finish_linking(
++        mut store: S,
++        signal_servers: SignalServers,
++        device_name: String,
++        password: String,
++        registration: NewDeviceRegistration,
++        on_registered: impl FnOnce(&RegistrationData),
++    ) -> Result<Manager<S, Registered>, Error<S::Error>> {
++        let NewDeviceRegistration {
++            phone_number,
++            device_id,
++            registration_id,
++            pni_registration_id,
++            service_ids,
++            aci_private_key,
++            aci_public_key,
++            pni_private_key,
++            pni_public_key,
++            profile_key,
++            account_entropy_pool,
++            ephemeral_backup_key,
++            read_receipts,
++        } = registration;
++        let registration_data = RegistrationData {
++            signal_servers,
++            device_name: Some(device_name),
++            phone_number: phonenumber_from_signal(&phone_number),
++            service_ids,
++            password,
++            device_id: Some(device_id.into()),
++            registration_id,
++            pni_registration_id: Some(pni_registration_id),
++            profile_key,
++            ephemeral_backup_key,
++        };
++        on_registered(&registration_data);
++
++        store
++            .set_aci_identity_key_pair(IdentityKeyPair::new(aci_public_key, aci_private_key))
++            .await?;
++        store
++            .set_pni_identity_key_pair(IdentityKeyPair::new(pni_public_key, pni_private_key))
++            .await?;
++        store
++            .store_master_key(
++                account_entropy_pool
++                    .as_ref()
++                    .and_then(|aep| MasterKey::from_slice(aep.derive_svr_key().as_slice()).ok())
++                    .as_ref(),
++            )
++            .await?;
++        store
++            .store_account_entropy_pool(account_entropy_pool.as_ref())
++            .await?;
++
++        store.save_registration_data(&registration_data).await?;
++        info!(
++            "successfully registered device {}",
++            &registration_data.service_ids
++        );
++
++        let settings = Settings {
++            read_receipts: read_receipts.unwrap_or(Settings::default().read_receipts),
++            ..Default::default()
++        };
++        store.save_settings(&settings).await?;
++
++        let registered = Registered::with_data(registration_data);
++        *registered.settings.write().expect("settings lock poisoned") = settings;
++
++        Ok(Manager {
++            store,
++            state: registered,
++        })
++    }
+ }
+diff -ruN a/presage/src/model/groups.rs b/presage/src/model/groups.rs
+--- a/presage/src/model/groups.rs
++++ b/presage/src/model/groups.rs
+@@ -34,6 +34,10 @@
+     pub requesting_members: Vec<RequestingMember>,
+     pub invite_link_password: Vec<u8>,
+     pub description: Option<String>,
++    /// sigcord: Signal's "only admins can send messages". `None` for a group
++    /// stored before presage kept it: fetch the group to learn it.
++    #[serde(default)]
++    pub announcements_only: Option<bool>,
+ }
+ 
+ impl Group {
+@@ -96,6 +100,8 @@
+                 .collect(),
+             invite_link_password: val.invite_link_password,
+             description: val.description_text,
++            // sigcord: kept, where upstream drops it.
++            announcements_only: Some(val.announcements_only),
+         }
+     }
+ }
+diff -ruN a/presage-store-sqlite/Cargo.toml b/presage-store-sqlite/Cargo.toml
+--- a/presage-store-sqlite/Cargo.toml
++++ b/presage-store-sqlite/Cargo.toml
+@@ -17,6 +17,8 @@
+ bytes = "1.9.0"
+ chrono = "0.4.38"
+ prost = "0.14.4"
++# sigcord: SqlAccessControl (src/data.rs).
++serde = { version = "1.0", features = ["derive"] }
+ serde_json = "1.0.135"
+ sqlx = { version = "0.9.0", features = [
+     "json",
+diff -ruN a/presage-store-sqlite/src/content.rs b/presage-store-sqlite/src/content.rs
+--- a/presage-store-sqlite/src/content.rs
++++ b/presage-store-sqlite/src/content.rs
+@@ -1087,6 +1087,7 @@
+             requesting_members: vec![],
+             invite_link_password: vec![],
+             description: None,
++            announcements_only: None,
+         };
+         store.save_group(master_key, group).await?;
+         assert!(!store.is_group_left(master_key).await?);
+diff -ruN a/presage-store-sqlite/src/data.rs b/presage-store-sqlite/src/data.rs
+--- a/presage-store-sqlite/src/data.rs
++++ b/presage-store-sqlite/src/data.rs
+@@ -20,6 +20,7 @@
+     proto::{self, Verified, verified},
+     store::{StickerPack, StickerPackManifest},
+ };
++use serde::{Deserialize, Serialize};
+ use sqlx::types::Json;
+ use uuid::Uuid;
+ 
+@@ -120,7 +121,7 @@
+     pub(crate) title: String,
+     pub(crate) revision: u32,
+     pub(crate) invite_link_password: Option<Vec<u8>>,
+-    pub(crate) access_control: Option<Json<AccessControl>>,
++    pub(crate) access_control: Option<Json<SqlAccessControl>>,
+     pub(crate) avatar: String,
+     pub(crate) description: Option<String>,
+     pub(crate) members: Json<Vec<Member>>,
+@@ -129,6 +130,19 @@
+     pub(crate) disappearing_messages_timer: Option<i64>,
+ }
+ 
++/// sigcord: the `access_control` column's JSON, which also keeps whether the
++/// group is announcement-only. Kept there rather than in a new column, so
++/// no migration: a build without this patch reads the same database (its
++/// `AccessControl` ignores the extra field, and sqlx would refuse a
++/// database with a migration it doesn't know).
++#[derive(Debug, Serialize, Deserialize)]
++pub(crate) struct SqlAccessControl {
++    #[serde(flatten)]
++    pub(crate) access: AccessControl,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub(crate) announcements_only: Option<bool>,
++}
++
+ impl SqlGroup<'_> {
+     #[tracing::instrument(level = "trace")]
+     pub fn from_group(master_key: &GroupMasterKeyBytes, group: Group) -> SqlGroup<'_> {
+@@ -137,7 +151,14 @@
+             title: group.title,
+             revision: group.revision,
+             invite_link_password: Some(group.invite_link_password),
+-            access_control: group.access_control.map(Json),
++            // sigcord: a group without access control (Signal's always
++            // have it) can't keep the flag, so it reads back as unknown.
++            access_control: group.access_control.map(|access| {
++                Json(SqlAccessControl {
++                    access,
++                    announcements_only: group.announcements_only,
++                })
++            }),
+             avatar: group.avatar,
+             description: group.description,
+             members: Json(group.members),
+@@ -168,7 +189,10 @@
+             .as_ref()
+             .try_into()
+             .map_err(|_| SqliteStoreError::InvalidFormat)?;
+-        let access_control = access_control.map(|Json(x)| x);
++        let (access_control, announcements_only) = match access_control {
++            Some(Json(a)) => (Some(a.access), a.announcements_only),
++            None => (None, None),
++        };
+         let group = Group {
+             title,
+             avatar,
+@@ -181,6 +205,7 @@
+             requesting_members,
+             invite_link_password: invite_link_password.unwrap_or_default(),
+             description,
++            announcements_only,
+         };
+         Ok((master_key, group))
+     }
+diff -ruN a/presage/src/manager/contact_seen.rs b/presage/src/manager/contact_seen.rs
+--- a/presage/src/manager/contact_seen.rs
++++ b/presage/src/manager/contact_seen.rs
+@@ -0,0 +1,114 @@
++//! sigcord: a file of ours (see SIGCORD-PATCH.md). The contact a message's
++//! profile key gives us, moved here from `registered.rs` so it can say when
++//! it's saved, and be tested without a connection.
++
++use std::future::Future;
++use std::sync::{Arc, RwLock};
++
++use chrono::Utc;
++use libsignal_service::prelude::{phonenumber::Mode, Uuid};
++use libsignal_service::protocol::{Aci, ServiceId};
++use libsignal_service::zkgroup::profiles::ProfileKey;
++use libsignal_service::{Profile, ServiceIdExt};
++use tokio::sync::mpsc::UnboundedSender;
++use tracing::{debug, info};
++
++use crate::model::contacts::Contact;
++use crate::store::ContentsStore;
++
++/// Whom to tell of contacts saved in the background, some time after the
++/// message that brought their profile key was handed out.
++#[derive(Clone, Default)]
++pub struct ContactSaved(Arc<RwLock<Option<UnboundedSender<Uuid>>>>);
++
++impl ContactSaved {
++    /// From now on, to `tx` (and no longer to whoever was told before).
++    pub fn tell(&self, tx: UnboundedSender<Uuid>) {
++        *self.0.write().expect("poisoned") = Some(tx);
++    }
++
++    fn saved(&self, who: Uuid) {
++        if let Some(tx) = &*self.0.read().expect("poisoned") {
++            let _ = tx.send(who);
++        }
++    }
++}
++
++/// Save `sender` as a contact, by the profile `fetch` gets, if they're new
++/// or their profile key is, and tell `saved`. `timer`: the 1:1 chat's
++/// (seconds, version), if the message was in it. A contact we had keeps
++/// what it had: only the key is new, and the name if it was the profile's.
++pub async fn contact_seen<S, F, Fut, E>(
++    mut store: S,
++    saved: &ContactSaved,
++    sender: ServiceId,
++    profile_key: ProfileKey,
++    timer: Option<(u32, u32)>,
++    fetch: F,
++) -> Result<(), E>
++where
++    S: ContentsStore,
++    F: FnOnce(Aci) -> Fut,
++    Fut: Future<Output = Result<Profile, E>>,
++    E: From<S::ContentsStoreError>,
++{
++    let old_key = store.profile_key(&sender).await?;
++    if store.contact_by_id(&sender).await?.is_some()
++        && old_key.is_some_and(|p| p.bytes == profile_key.bytes)
++    {
++        return Ok(());
++    }
++    let Some(aci) = sender.aci() else {
++        debug!("not storing profile for PNI contact");
++        return Ok(());
++    };
++    let profile = fetch(aci).await?;
++    let uuid: Uuid = aci.into();
++    let name = |p: &Profile| p.name.as_ref().map(|n| n.to_string()).unwrap_or_default();
++    let new_name = name(&profile);
++    // Read again: the fetch takes seconds, and a sync may have saved them.
++    let contact = match store.contact_by_id(&sender).await? {
++        Some(mut contact) => {
++            let old_profile = match old_key {
++                Some(key) => store.profile(uuid, key).await?,
++                None => None,
++            };
++            // The name was their own, or a stand-in for one: not the
++            // address book's, nor a nickname.
++            let was_theirs = contact.name.trim().is_empty()
++                || old_profile.is_some_and(|p| name(&p) == contact.name)
++                || contact
++                    .phone_number
++                    .as_ref()
++                    .is_some_and(|n| n.format().mode(Mode::E164).to_string() == contact.name);
++            if was_theirs && !new_name.trim().is_empty() {
++                contact.name = new_name;
++            }
++            contact.profile_key = profile_key.bytes.to_vec();
++            contact
++        }
++        None => {
++            // Version 0: whatever timer the chat turns out to have wins.
++            let (expire_timer, expire_timer_version) = timer.unwrap_or_default();
++            Contact {
++                uuid,
++                phone_number: None,
++                name: new_name,
++                profile_key: profile_key.bytes.to_vec(),
++                expire_timer,
++                expire_timer_version,
++                inbox_position: 0,
++                avatar: None,
++                verified: Default::default(),
++            }
++        }
++    };
++    store.save_contact(&contact).await?;
++    // With the key, which has to be there before anyone hears of it.
++    store
++        .save_profile(uuid, profile_key, profile, Utc::now())
++        .await?;
++    info!("saved a contact by their profile key");
++    saved.saved(uuid);
++    Ok(())
++}
+diff -ruN a/presage/src/manager/mod.rs b/presage/src/manager/mod.rs
+--- a/presage/src/manager/mod.rs
++++ b/presage/src/manager/mod.rs
+@@ -1,6 +1,8 @@
+ //! Signal manager and its states
+ 
+ mod confirmation;
++// sigcord: ours.
++mod contact_seen;
+ mod linking;
+ mod registered;
+ mod registration;
+@@ -9,6 +11,8 @@
+ use std::fmt;
+ 
+ pub use self::confirmation::Confirmation;
++// sigcord: ours.
++pub use self::contact_seen::{contact_seen, ContactSaved};
+ pub use self::linking::Linking;
+ pub use self::registered::{
+     Registered, RegistrationData, RegistrationType, LONG_TEXT_CONTENT_TYPE,
+diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.rs
+--- a/presage/src/manager/registered.rs
++++ b/presage/src/manager/registered.rs
+@@ -28,7 +28,7 @@
+             self, sticker_pack_operation, Content as SyncContent, StickerPackOperation,
+         },
+         AttachmentPointer, CallMessage, ContactRecord, DataMessage, EditMessage, GroupContextV2,
+-        NullMessage, ReceiptMessage, StoryMessage, SyncMessage, Verified,
++        NullMessage, ReceiptMessage, StoryMessage, SyncMessage,
+     },
+     protocol::{
+         Aci, DeviceId, IdentityKey, IdentityKeyStore, SenderCertificate, ServiceId, ServiceIdKind,
+@@ -63,6 +63,7 @@
+ use tracing::{debug, error, info, trace, warn};
+ use url::Url;
+ 
++use super::contact_seen::{contact_seen, ContactSaved};
+ use crate::model::contacts::Contact;
+ use crate::model::previews;
+ use crate::model::settings::Settings;
+@@ -98,6 +99,8 @@
+     pub(crate) unidentified_sender_certificate: Arc<Mutex<Option<SenderCertificate>>>,
+     pub(crate) link_preview_client: OnceLock<reqwest::Client>,
+     pub(crate) settings: Arc<RwLock<Settings>>,
++    // sigcord: told of contacts saved in the background (contact_seen.rs).
++    pub(crate) contact_saved: ContactSaved,
+ 
+     pub(crate) data: Arc<RegistrationData>,
+ }
+@@ -118,6 +121,7 @@
+             unidentified_sender_certificate: Default::default(),
+             link_preview_client: Default::default(),
+             settings: Default::default(),
++            contact_saved: Default::default(),
+             data: Arc::new(data),
+         }
+     }
+@@ -236,6 +240,11 @@
+         &self.state.data
+     }
+ 
++    /// sigcord: whom to tell of contacts saved in the background.
++    pub fn contact_saved(&self) -> &ContactSaved {
++        &self.state.contact_saved
++    }
++
+     /// Returns a clone of a cached push service (with credentials).
+     ///
+     /// If no service is yet cached, it will create and cache one.
+@@ -1149,6 +1158,7 @@
+                                                 save_message(
+                                                     &mut state.manager.store,
+                                                     &mut websocket,
++                                                    &state.manager.state.contact_saved,
+                                                     content.clone(),
+                                                     None,
+                                                 )
+@@ -1347,6 +1357,7 @@
+         save_message(
+             &mut self.store,
+             &mut identified_websocket,
++            &self.state.contact_saved,
+             content.clone(),
+             Some(thread),
+         )
+@@ -1557,6 +1568,7 @@
+         save_message(
+             &mut self.store,
+             &mut identified_websocket,
++            &self.state.contact_saved,
+             content.clone(),
+             Some(thread),
+         )
+@@ -1952,6 +1964,7 @@
+         save_message(
+             &mut self.store,
+             &mut identified_websocket,
++            &self.state.contact_saved,
+             content.clone(),
+             None,
+         )
+@@ -2623,6 +2636,7 @@
+ async fn save_message<S: Store>(
+     store: &mut S,
+     identified_websocket: &mut websocket::SignalWebSocket<websocket::Identified>,
++    contact_saved: &ContactSaved,
+     message: Content,
+     override_thread: Option<Thread>,
+ ) -> Result<(), Error<S::Error>> {
+@@ -2667,17 +2681,28 @@
+                 // TODO: mark this contact as "created by us" maybe to know whether we should update it or not
+                 // NOTE: this needs to happen in the background!
+                 let store_inner = store.clone();
+-                let websocket_inner = identified_websocket.clone();
+-                let data_message_inner = data_message.clone();
+-                tokio::spawn(async move {
+-                    if let Err(error) = upsert_contact_from_profile(
+-                        store_inner,
+-                        websocket_inner,
+-                        &data_message_inner,
+-                        sender,
+-                        profile_key,
++                let mut websocket_inner = identified_websocket.clone();
++                // sigcord: contact_seen.rs has the rest. A group message's
++                // timer is the group's, not our 1:1 chat's.
++                let saved_inner = contact_saved.clone();
++                let timer = data_message.group_v2.is_none().then(|| {
++                    (
++                        data_message.expire_timer.unwrap_or_default(),
++                        data_message.expire_timer_version.unwrap_or(1),
+                     )
+-                    .await
++                });
++                tokio::spawn(async move {
++                    let fetch = |aci| async move {
++                        let encrypted_profile = websocket_inner
++                            .retrieve_profile_by_id(aci, Some(profile_key))
++                            .await?;
++                        Ok::<_, Error<S::Error>>(
++                            ProfileCipher::new(profile_key).decrypt(encrypted_profile)?,
++                        )
++                    };
++                    if let Err(error) =
++                        contact_seen(store_inner, &saved_inner, sender, profile_key, timer, fetch)
++                            .await
+                     {
+                         error!(%error, "failed to upsert newly seen contact!");
+                     }
+@@ -2910,59 +2935,6 @@
+     Ok(())
+ }
+ 
+-async fn upsert_contact_from_profile<S: Store>(
+-    mut store: S,
+-    mut identified_websocket: SignalWebSocket<websocket::Identified>,
+-    data_message: &DataMessage,
+-    sender: ServiceId,
+-    profile_key: ProfileKey,
+-) -> Result<(), Error<<S as Store>::Error>> {
+-    if store.contact_by_id(&sender).await?.is_none()
+-        || store
+-            .profile_key(&sender)
+-            .await?
+-            .is_none_or(|p| p.bytes != profile_key.bytes)
+-    {
+-        if let Some(aci) = sender.aci() {
+-            let sender_uuid: Uuid = aci.into();
+-            let encrypted_profile = identified_websocket
+-                .retrieve_profile_by_id(aci, Some(profile_key))
+-                .await?;
+-            let profile_cipher = ProfileCipher::new(profile_key);
+-            let decrypted_profile = profile_cipher.decrypt(encrypted_profile)?;
+-
+-            let contact = Contact {
+-                uuid: sender_uuid,
+-                phone_number: None,
+-                name: decrypted_profile
+-                    .name
+-                    // FIXME: this assumes [firstname] [lastname]
+-                    .map(|pn| {
+-                        if let Some(family_name) = pn.family_name {
+-                            format!("{} {}", pn.given_name, family_name)
+-                        } else {
+-                            pn.given_name
+-                        }
+-                    })
+-                    .unwrap_or_default(),
+-                profile_key: profile_key.bytes.to_vec(),
+-                expire_timer: data_message.expire_timer.unwrap_or_default(),
+-                expire_timer_version: data_message.expire_timer_version.unwrap_or(1),
+-                inbox_position: 0,
+-                avatar: None,
+-                verified: Verified::default(),
+-            };
+-
+-            info!(%sender_uuid, "saved contact on first sight");
+-            store.save_contact(&contact).await?;
+-            store.upsert_profile_key(&sender_uuid, profile_key).await?;
+-        } else {
+-            debug!("not storing profile for PNI contact");
+-        }
+-    }
+-    Ok(())
+-}
+-
+ async fn set_account_attributes<S: Store>(
+     account_manager: &mut AccountManager,
+     store: &S,
+diff -ruN a/presage/src/store/mod.rs b/presage/src/store/mod.rs
+--- a/presage/src/store/mod.rs
++++ b/presage/src/store/mod.rs
+@@ -392,14 +392,14 @@
+         key: ProfileKey,
+         profile: Profile,
+         fetched_at: DateTime<Utc>,
+-    ) -> impl Future<Output = Result<(), Self::ContentsStoreError>>;
++    ) -> impl Future<Output = Result<(), Self::ContentsStoreError>> + Send;
+ 
+     /// Retrieve a profile by [Uuid] and [ProfileKey].
+     fn profile(
+         &self,
+         uuid: Uuid,
+         key: ProfileKey,
+-    ) -> impl Future<Output = Result<Option<Profile>, Self::ContentsStoreError>>;
++    ) -> impl Future<Output = Result<Option<Profile>, Self::ContentsStoreError>> + Send;
+ 
+     /// When the profile by [Uuid] and [ProfileKey] was fetched.
+     fn profile_fetched_at(

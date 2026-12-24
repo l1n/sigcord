@@ -1,0 +1,19 @@
+{
+  "_comment": "iPhone sign-ups on the dev bot. Copy to <bridge data dir>/ios-signup.json on the server (mode 600), fill in, restart the bridge. Unknown keys are refused; keys starting with _ are comments. docs/release/ios-signup.md",
+
+  "_public_url": "Where nginx passes requests to `listen`: the location's https address, no trailing slash. The open sign-up page is <public_url>/; each sign-up's own page is <public_url>/s/<token>.",
+  "public_url": "https://<host>/<long random path>",
+
+  "_update_group": "The update group's id (base64), as ~/.config/sigcord/devbot/update-group.json has it on the Mac. Build notices are posted there, and its members who message the bot \"iphone\" get the open link.",
+  "update_group": "<group id, base64>",
+
+  "_developer": "Optional. Who gets a short note at each step (an iPhone signs up, it's registered, a build is out, a cap turns one away). Left out: the bot's own account (Note to Self), which is the `developer` update.json names. Else +number, an ACI, or u:username.",
+
+  "_listen": "Optional, loopback only. Default 127.0.0.1:8795.",
+  "listen": "127.0.0.1:8795",
+
+  "_limits": "Optional. daily_cap: new iPhones taken a UTC day, so a link that got out can't spend the year's places in a night. floor: places kept unused, of the year's 100: no new iPhone is taken that would leave fewer (year_stop, its old name, still reads: floor = 100 - year_stop). products: model prefixes taken. An iPhone signed up before is never held back by these: it costs nothing.",
+  "daily_cap": 5,
+  "floor": 10,
+  "products": ["iPhone"]
+}

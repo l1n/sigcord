@@ -1,0 +1,56 @@
+{
+ "about": "What Jump to Present says, if it shows: more than a screen from the newest, or messages from others waiting below; nothing within 40 px of the newest.",
+ "core": "guild_core::present::present_label",
+ "pure": "present_label",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "from_newest": 0,
+    "view": 600,
+    "unseen": 0
+   },
+   "out": null
+  },
+  {
+   "in": {
+    "from_newest": 30,
+    "view": 600,
+    "unseen": 3
+   },
+   "out": null
+  },
+  {
+   "in": {
+    "from_newest": 300,
+    "view": 600,
+    "unseen": 0
+   },
+   "out": null
+  },
+  {
+   "in": {
+    "from_newest": 900,
+    "view": 600,
+    "unseen": 0
+   },
+   "out": "You're viewing older messages"
+  },
+  {
+   "in": {
+    "from_newest": 300,
+    "view": 600,
+    "unseen": 1
+   },
+   "out": "1 new message"
+  },
+  {
+   "in": {
+    "from_newest": 900,
+    "view": 600,
+    "unseen": 4
+   },
+   "out": "4 new messages"
+  }
+ ]
+}

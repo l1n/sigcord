@@ -8,6 +8,7 @@ use super::*;
 use crate::pixels::{self, Pixels};
 use crate::video_reactions::{self as reactions, Overlay};
 use guild_core::calls::{CallControl, PixelFormat, VideoFrame, VideoFrom, VideoSink};
+use guild_core::capture::ShareChoice;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
@@ -15,9 +16,6 @@ use std::sync::Mutex;
 const FRAME_GAP: Duration = Duration::from_millis(33);
 /// The demo's made-up video: 15 frames a second.
 const MADE_UP_GAP: Duration = Duration::from_millis(66);
-/// A shared screen: 15 frames a second.
-#[cfg(all(feature = "presage", target_os = "macos"))]
-const SCREEN_GAP: Duration = Duration::from_millis(66);
 
 /// Where our own video comes from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -27,9 +25,16 @@ pub enum Capture {
     None,
     /// The demo: made-up pictures; the camera and screen are never touched.
     MadeUp,
-    /// Real Signal: the camera and the screen.
-    #[cfg_attr(not(all(feature = "presage", target_os = "macos")), allow(dead_code))]
+    /// Real Signal: the camera and the screen (own_video.rs). Where this build can't share a screen yet, its button says
+    /// so in core's words.
+    #[cfg_attr(not(feature = "presage"), allow(dead_code))]
     Real,
+}
+
+/// What this build says instead of opening `f` (a screen, a call), in
+/// core's words; None where it can (docs/design/desktop-platforms.md).
+pub(super) fn capture_gap(f: guild_core::desktop_os::Feature) -> Option<String> {
+    guild_core::desktop_os::DesktopOs::current().missing(f)
 }
 
 /// What the app's calls run on.
@@ -39,6 +44,9 @@ pub struct CallSetup {
     pub capture: Capture,
     /// The soundboard plays out loud (off for the screenshots and tests).
     pub sounds: bool,
+    /// What records voice messages: made up unless a real account says
+    /// otherwise, so tests never open the microphone (voice_rec.rs).
+    pub mic: super::voice_rec::MicKind,
 }
 
 /// Whose video a picture is.
@@ -135,14 +143,13 @@ pub(super) struct Local {
 /// What makes our frames; dropping it stops them (so it's only held).
 #[allow(dead_code)]
 pub(super) enum Source {
-    /// Waiting for the camera's permission, or a screen's stream.
+    /// Waiting for the camera's permission (macOS).
     Starting,
     /// The demo's, made up here.
     MadeUp(Stop),
-    #[cfg(all(feature = "presage", target_os = "macos"))]
-    Camera(crate::capture::Camera),
-    #[cfg(all(feature = "presage", target_os = "macos"))]
-    Screen(Box<dyn ScreenCaptureStream>),
+    /// And which opening it is (own_video.rs).
+    Camera(crate::webcam::Camera, u64),
+    Screen(crate::screen_share::Share, u64),
 }
 
 /// Stops a made-up feed when dropped.
@@ -154,18 +161,9 @@ impl Drop for Stop {
     }
 }
 
-/// A screen to share, as the picker lists it.
-#[derive(Clone, Debug)]
-pub(super) struct ScreenChoice {
-    pub label: String,
-    pub detail: String,
-    pub main: bool,
-}
-
 /// Where our frames go: the engine (when given) and the feed we show, our
 /// reactions drawn in first (so both have them).
-#[cfg_attr(not(all(feature = "presage", target_os = "macos")), allow(dead_code))]
-fn our_frames(store: Arc<VideoStore>, engine: Option<Arc<dyn CallControl>>, feed: Feed, mirror: bool) -> impl Fn(Pixels) + Send + Sync + 'static {
+pub(super) fn our_frames(store: Arc<VideoStore>, engine: Option<Arc<dyn CallControl>>, feed: Feed, mirror: bool) -> impl Fn(Pixels) + Send + Sync + 'static {
     let ours = feed == Feed::Mine;
     move |p| match p {
         Pixels::Bgra { w, h, mut px } => {
@@ -366,15 +364,12 @@ impl GuildApp {
                 let stop = made_up(self.call.video.clone(), self.call.engine.clone(), Feed::Mine, false);
                 self.set_local(false, Source::MadeUp(stop), cx);
             }
-            Capture::Real => {
-                #[cfg(all(feature = "presage", target_os = "macos"))]
-                self.open_camera(Feed::Mine, cx);
-            }
+            Capture::Real => self.open_camera(Feed::Mine, cx),
         }
     }
 
-    /// Share a screen, or stop: one screen goes straight out; more, and a
-    /// picker asks which.
+    /// Share a screen or window, or stop: a lone screen goes straight out;
+    /// more, and a picker asks which.
     pub(super) fn toggle_screen(&mut self, cx: &mut Context<Self>) {
         if self.call.local.as_ref().is_some_and(|l| l.screen) {
             return self.stop_video(cx);
@@ -387,16 +382,21 @@ impl GuildApp {
         }
         match self.call.capture {
             Capture::None => {}
-            // Two made-up screens, to pick from as on a Mac with two.
+            // Made up: two screens, and two windows, as X11's and Windows'
+            // picker has them.
             Capture::MadeUp => {
                 self.call.picker = Some(vec![
-                    ScreenChoice { label: "Built-in Retina Display".into(), detail: "3024 × 1964".into(), main: true },
-                    ScreenChoice { label: "Studio Display".into(), detail: "5120 × 2880".into(), main: false },
+                    ShareChoice::screen("Built-in Retina Display", 3024, 1964, true),
+                    ShareChoice::screen("Studio Display", 5120, 2880, false),
+                    ShareChoice::window("Trip plan 🏔️", "Writer", 1440, 900),
+                    ShareChoice::window("Photos from the lake, the long way round, all four hundred and twelve of them", "Pictures", 1280, 800),
                 ]);
                 cx.notify();
             }
             Capture::Real => {
-                #[cfg(all(feature = "presage", target_os = "macos"))]
+                if let Some(no) = capture_gap(guild_core::desktop_os::Feature::ScreenShare) {
+                    return self.show_call_note(no, cx);
+                }
                 self.list_screens(cx);
             }
         }
@@ -416,13 +416,7 @@ impl GuildApp {
                 self.set_local(true, Source::MadeUp(stop), cx);
             }
             Capture::Real => {
-                #[cfg(all(feature = "presage", target_os = "macos"))]
-                {
-                    let screens = std::mem::take(&mut self.call.screens);
-                    if let Some(src) = screens.get(ix).cloned() {
-                        self.stream_screen(src, cx);
-                    }
-                }
+                self.share_listed(ix, cx);
             }
         }
         let _ = ix;
@@ -431,13 +425,12 @@ impl GuildApp {
 
     pub(super) fn close_screen_picker(&mut self, cx: &mut Context<Self>) {
         self.call.picker = None;
-        #[cfg(all(feature = "presage", target_os = "macos"))]
-        self.call.screens.clear();
+        self.stop_asking();
         cx.notify();
     }
 
     /// One video at a time: a screen takes the camera's place and back.
-    fn set_local(&mut self, screen: bool, source: Source, cx: &mut Context<Self>) {
+    pub(super) fn set_local(&mut self, screen: bool, source: Source, cx: &mut Context<Self>) {
         self.call.local = Some(Local { screen, source });
         self.engine_do(|e| e.set_video(true, screen));
         cx.notify();
@@ -449,6 +442,7 @@ impl GuildApp {
             self.engine_do(|e| e.set_video(false, false));
         }
         self.call.picker = None;
+        self.stop_asking();
         self.call.video.forget(|f| *f == Feed::Mine);
         self.call.video.reactions.clear();
         cx.notify();
@@ -484,162 +478,8 @@ impl GuildApp {
                 self.call.test = Some(Source::MadeUp(made_up(self.call.video.clone(), None, Feed::Test, false)));
                 cx.notify();
             }
-            Capture::Real => {
-                #[cfg(all(feature = "presage", target_os = "macos"))]
-                self.open_camera(Feed::Test, cx);
-            }
+            Capture::Real => self.open_camera(Feed::Test, cx),
         }
-    }
-
-    /// The camera, for the call (`Mine`) or the check (`Test`), asking
-    /// macOS first if it hasn't been.
-    #[cfg(all(feature = "presage", target_os = "macos"))]
-    fn open_camera(&mut self, feed: Feed, cx: &mut Context<Self>) {
-        use crate::capture::{self, Access};
-        const OFF: &str = "Camera access is off. Turn it on in System Settings → Privacy & Security → Camera.";
-        let waiting = |app: &GuildApp, feed: &Feed| match feed {
-            Feed::Mine => app.call.local.as_ref().is_some_and(|l| !l.screen && matches!(l.source, Source::Starting)),
-            _ => matches!(app.call.test, Some(Source::Starting)),
-        };
-        match capture::camera_access() {
-            Access::Granted => {}
-            Access::Denied => {
-                self.notify_error(OFF, cx);
-                return;
-            }
-            Access::Ask => {
-                if waiting(self, &feed) {
-                    return;
-                }
-                match feed {
-                    Feed::Mine => self.call.local = Some(Local { screen: false, source: Source::Starting }),
-                    _ => self.call.test = Some(Source::Starting),
-                }
-                let (tx, rx) = tokio::sync::oneshot::channel();
-                capture::ask_camera(move |ok| {
-                    let _ = tx.send(ok);
-                });
-                cx.spawn(async move |this, cx| {
-                    let ok = rx.await.unwrap_or(false);
-                    let _ = this.update(cx, |app, cx| {
-                        // Turned off while macOS asked: leave it off.
-                        if !waiting(app, &feed) {
-                            return;
-                        }
-                        match feed {
-                            Feed::Mine => app.call.local = None,
-                            _ => app.call.test = None,
-                        }
-                        if ok {
-                            app.open_camera(feed, cx);
-                        } else {
-                            app.notify_error(OFF, cx);
-                        }
-                        cx.notify();
-                    });
-                })
-                .detach();
-                cx.notify();
-                return;
-            }
-        }
-        let engine = if feed == Feed::Mine { self.call.engine.clone() } else { None };
-        match capture::Camera::open(our_frames(self.call.video.clone(), engine, feed.clone(), true)) {
-            Ok(cam) => match feed {
-                Feed::Mine => self.set_local(false, Source::Camera(cam), cx),
-                _ => {
-                    self.call.test = Some(Source::Camera(cam));
-                    cx.notify();
-                }
-            },
-            Err(e) => self.notify_error(format!("Couldn't open the camera: {e}"), cx),
-        }
-    }
-
-    /// The screens there are (macOS asks for Screen Recording the first
-    /// time): one is shared at once, more go to the picker.
-    #[cfg(all(feature = "presage", target_os = "macos"))]
-    fn list_screens(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.screen_capture_sources();
-        cx.spawn(async move |this, cx| {
-            let r = rx.await;
-            let _ = this.update(cx, |app, cx| match r {
-                Ok(Ok(sources)) if !sources.is_empty() => {
-                    if sources.len() == 1 {
-                        return app.stream_screen(sources[0].clone(), cx);
-                    }
-                    let choices = sources
-                        .iter()
-                        .enumerate()
-                        .map(|(i, s)| {
-                            let m = s.metadata().ok();
-                            ScreenChoice {
-                                label: m.as_ref().and_then(|m| m.label.clone()).map(|l| l.to_string()).unwrap_or_else(|| format!("Screen {}", i + 1)),
-                                detail: m.as_ref().map(|m| format!("{} × {}", m.resolution.width.0, m.resolution.height.0)).unwrap_or_default(),
-                                main: m.and_then(|m| m.is_main).unwrap_or(false),
-                            }
-                        })
-                        .collect();
-                    app.call.screens = sources;
-                    app.call.picker = Some(choices);
-                    cx.notify();
-                }
-                Ok(Ok(_)) => app.notify_error("There's no screen to share.", cx),
-                Ok(Err(e)) => app.notify_error(format!("Couldn't share your screen: {e}"), cx),
-                Err(_) => {}
-            });
-        })
-        .detach();
-    }
-
-    /// Share `source`: its frames, 15 a second at most and no bigger than
-    /// 1920×1080, go to the call and our preview.
-    #[cfg(all(feature = "presage", target_os = "macos"))]
-    fn stream_screen(&mut self, source: std::rc::Rc<dyn ScreenCaptureSource>, cx: &mut Context<Self>) {
-        let out = our_frames(self.call.video.clone(), self.call.engine.clone(), Feed::Mine, false);
-        let last = Mutex::new(None::<Instant>);
-        let rx = source.stream(
-            cx.foreground_executor(),
-            Box::new(move |frame: ScreenCaptureFrame| {
-                {
-                    let mut l = last.lock().unwrap();
-                    if l.is_some_and(|t| t.elapsed() < SCREEN_GAP) {
-                        return;
-                    }
-                    *l = Some(Instant::now());
-                }
-                if let Some(p) = crate::capture::copy_buffer(&frame.0) {
-                    out(p)
-                }
-            }),
-        );
-        self.set_local(true, Source::Starting, cx);
-        cx.spawn(async move |this, cx| {
-            let r = rx.await;
-            let _ = this.update(cx, |app, cx| {
-                let waiting = app.call.local.as_ref().is_some_and(|l| l.screen && matches!(l.source, Source::Starting));
-                match r {
-                    // Stopped while it started: dropping it ends it.
-                    Ok(Ok(stream)) => {
-                        if let Some(l) = app.call.local.as_mut().filter(|_| waiting) {
-                            l.source = Source::Screen(stream);
-                        }
-                    }
-                    Ok(Err(e)) => {
-                        if waiting {
-                            app.stop_video(cx);
-                        }
-                        app.notify_error(format!("Couldn't share your screen: {e}"), cx);
-                    }
-                    Err(_) => {
-                        if waiting {
-                            app.stop_video(cx);
-                        }
-                    }
-                }
-            });
-        })
-        .detach();
     }
 
     /// Our camera on (the shots do; the demo makes the picture up).

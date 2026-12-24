@@ -1,0 +1,36 @@
+{
+ "about": "What the story composer calls the picked file, the same on every app: its kind, and a video's length once read. Never its name: Android's photo picker hands over a copy named by its media id (\"1000000078.mp4\").",
+ "core": "guild_core::story_compose::file_label",
+ "pure": "story_file_label",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "video": true,
+    "ms": 4000
+   },
+   "out": "Video · 0:04"
+  },
+  {
+   "in": {
+    "video": true,
+    "ms": 75400
+   },
+   "out": "Video · 1:15"
+  },
+  {
+   "in": {
+    "video": true,
+    "ms": null
+   },
+   "out": "Video"
+  },
+  {
+   "in": {
+    "video": false,
+    "ms": null
+   },
+   "out": "Photo"
+  }
+ ]
+}

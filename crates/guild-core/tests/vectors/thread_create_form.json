@@ -1,0 +1,60 @@
+{
+ "about": "Create Thread's dialog on a message: the name it suggests (the message's first 40 characters, on one line) and Discord's longest name.",
+ "core": "guild_core::thread_words::create_form",
+ "pure": "thread_create_form",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "body": "Picnic on Saturday?"
+   },
+   "out": {
+    "title": "Create Thread",
+    "note": "Give the thread a name. Replies in it stay out of the channel, like Discord.",
+    "hint": "Thread name",
+    "name": "Picnic on Saturday?",
+    "max": 100,
+    "action": "Create Thread"
+   }
+  },
+  {
+   "in": {
+    "body": "  Line one\nline two\n"
+   },
+   "out": {
+    "title": "Create Thread",
+    "note": "Give the thread a name. Replies in it stay out of the channel, like Discord.",
+    "hint": "Thread name",
+    "name": "Line one line two",
+    "max": 100,
+    "action": "Create Thread"
+   }
+  },
+  {
+   "in": {
+    "body": "Who's bringing what to the picnic on Saturday afternoon?"
+   },
+   "out": {
+    "title": "Create Thread",
+    "note": "Give the thread a name. Replies in it stay out of the channel, like Discord.",
+    "hint": "Thread name",
+    "name": "Who's bringing what to the picnic on Sat",
+    "max": 100,
+    "action": "Create Thread"
+   }
+  },
+  {
+   "in": {
+    "body": ""
+   },
+   "out": {
+    "title": "Create Thread",
+    "note": "Give the thread a name. Replies in it stay out of the channel, like Discord.",
+    "hint": "Thread name",
+    "name": "",
+    "max": 100,
+    "action": "Create Thread"
+   }
+  }
+ ]
+}

@@ -4,6 +4,7 @@
 use crate::manifest::{CustomEmoji, Manifest};
 use serde::{Deserialize, Serialize};
 
+pub mod complete;
 mod search;
 pub use search::{search, Found, SEARCH_LIMIT};
 
@@ -29,6 +30,11 @@ pub fn is_signal_reaction_emoji(s: &str) -> bool {
 pub fn is_valid_emoji_name(name: &str) -> bool {
     (2..=32).contains(&name.len())
         && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// What may stand between the colons of a `:shortcode:`.
+pub fn is_shortcode(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 40 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'+' || b == b'-')
 }
 
 /// Look up a shortcode like `thumbsup` in the Unicode emoji set.
@@ -243,7 +249,7 @@ pub fn expand_shortcodes(text: &str, manifest: Option<&Manifest>) -> String {
                 // must not follow a letter or digit.
                 let prev = rest[..start].chars().last().or_else(|| out.chars().last());
                 let glued = prev.map(|c| c.is_alphanumeric()).unwrap_or(false);
-                let valid = !glued && !name.is_empty() && name.len() <= 40 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'+' || b == b'-');
+                let valid = !glued && is_shortcode(name);
                 match (custom, valid.then(|| unicode_shortcode(name)).flatten()) {
                     (false, Some(e)) => {
                         out.push_str(&rest[..start]);

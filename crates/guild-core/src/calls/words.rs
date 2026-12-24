@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 
 /// Calling, joining or answering while another call holds the microphone.
 pub const ALREADY_IN_CALL: &str = "You're already in a call.";
+/// Making a call link whose admin passkey couldn't be saved.
+pub const LINK_NOT_KEPT: &str = "Couldn't save the new call link's key on this device, so the link wasn't made.";
 /// A 1:1 call's Reactions with our camera and screen off: they're drawn
 /// into the video we send, so there's nothing to draw them into.
 pub const VIDEO_REACTION_HINT: &str = "Turn on your camera to send reactions.";
@@ -64,6 +66,17 @@ pub fn end_words_named(phase: &str, reason: &str, incoming: bool, answered: bool
 
 fn bad(text: &str) -> EndWords {
     EndWords { text: text.into(), bad: true }
+}
+
+/// Beside a call's line in an app that can't take calls itself (the
+/// Windows desktop, signal-cli): what to do about one that's on. `state`
+/// as the line names it (`CallView`); None once there's nothing to do.
+pub fn on_your_phone(state: &str) -> Option<&'static str> {
+    match state {
+        "ringing" => Some("Answer on your phone"),
+        "started" => Some("Join on your phone"),
+        _ => None,
+    }
 }
 
 /// What's ringing us, for its notification: a 1:1 call (their name), or
@@ -142,8 +155,13 @@ pub fn video_react(connected: bool, can_video: bool, sending: bool) -> Option<Vi
     (connected && can_video).then(|| VideoReact { hint: (!sending).then_some(VIDEO_REACTION_HINT) })
 }
 
-/// Why we're out of a group call, in a few words (None: we left).
-pub fn group_end_words(reason: &str) -> Option<&'static str> {
+/// Why we're out of a group call, in a few words (None: we left). A join
+/// Signal's call server turned down says what it answered
+/// ("SfuClientFailedToJoin/400", see `calls::refused_reason`).
+pub fn group_end_words(reason: &str) -> Option<String> {
+    if let Some(status) = super::refused_status(reason) {
+        return Some(refused_words(status));
+    }
     Some(match reason {
         "DeviceExplicitlyDisconnected" => return None,
         "HasMaxDevices" => "The call is full",
@@ -158,7 +176,26 @@ pub fn group_end_words(reason: &str) -> Option<&'static str> {
         "ServerChangedDemuxId" => "The call restarted: join again",
         "InternalFailure" => "Call failed",
         _ => "Disconnected from the call",
-    })
+    }
+    .to_string())
+}
+
+/// A join Signal's call server answered with an HTTP error, in words, its
+/// status kept for anyone asking for help.
+fn refused_words(status: u16) -> String {
+    match status {
+        400 => "Couldn't join: Signal's call server refused the request (400)".into(),
+        401 | 403 => format!("Couldn't join: Signal's call server didn't let you in ({status})"),
+        429 => "Couldn't join: Signal's call server is busy, try again later (429)".into(),
+        500..=599 => format!("Couldn't join: Signal's call server had a problem ({status})"),
+        _ => format!("Couldn't join: Signal's call server said {status}"),
+    }
+}
+
+/// Join pressed again before a refused join's wait is over: why it was
+/// refused, and how long is left ("… Try again in 8s").
+pub fn join_wait_words(why: &str, wait_ms: u64) -> String {
+    format!("{why}. Try again in {}", crate::fmt::countdown(wait_ms.div_ceil(1000)))
 }
 
 /// A Signal call link's key, from text that is one
@@ -219,6 +256,15 @@ mod tests {
     }
 
     #[test]
+    fn where_no_calls_are_the_phone_takes_them() {
+        assert_eq!(on_your_phone("ringing"), Some("Answer on your phone"));
+        assert_eq!(on_your_phone("started"), Some("Join on your phone"));
+        for over in ["missed", "answered", "unanswered", ""] {
+            assert_eq!(on_your_phone(over), None, "{over}");
+        }
+    }
+
+    #[test]
     fn rings_in_words() {
         let w = ring_words(&Ring::Direct { name: "Ada".into(), video: false });
         assert_eq!((w.title.as_str(), w.body.as_str()), ("Ada", "Incoming voice call"));
@@ -254,9 +300,17 @@ mod tests {
     #[test]
     fn why_group_calls_end() {
         assert_eq!(group_end_words("DeviceExplicitlyDisconnected"), None);
-        assert_eq!(group_end_words("HasMaxDevices"), Some("The call is full"));
-        assert_eq!(group_end_words("SfuClientFailedToJoin"), Some("Couldn't connect to the call"));
-        assert_eq!(group_end_words("SomethingNew"), Some("Disconnected from the call"));
+        assert_eq!(group_end_words("HasMaxDevices").as_deref(), Some("The call is full"));
+        assert_eq!(group_end_words("SfuClientFailedToJoin").as_deref(), Some("Couldn't connect to the call"));
+        assert_eq!(group_end_words("SomethingNew").as_deref(), Some("Disconnected from the call"));
+        // The call server's answer, when the engine saw it.
+        assert_eq!(group_end_words("SfuClientFailedToJoin/400").as_deref(), Some("Couldn't join: Signal's call server refused the request (400)"));
+        assert_eq!(group_end_words("SfuClientFailedToJoin/403").as_deref(), Some("Couldn't join: Signal's call server didn't let you in (403)"));
+        assert_eq!(group_end_words("SfuClientFailedToJoin/502").as_deref(), Some("Couldn't join: Signal's call server had a problem (502)"));
+        assert_eq!(group_end_words("SfuClientFailedToJoin/418").as_deref(), Some("Couldn't join: Signal's call server said 418"));
+        assert_eq!(group_end_words("SfuClientFailedToJoin/x").as_deref(), Some("Disconnected from the call"));
+        assert_eq!(join_wait_words("Couldn't join", 7_200), "Couldn't join. Try again in 8s");
+        assert_eq!(join_wait_words("Couldn't join", 90_000), "Couldn't join. Try again in 1m");
     }
 
     #[test]

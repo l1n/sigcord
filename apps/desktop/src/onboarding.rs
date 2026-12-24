@@ -16,8 +16,9 @@ use guild_core::{ChannelId, OnboardingOption, OnboardingQuestion, RoleId, Server
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-pub const MAX_QUESTIONS: usize = 15;
-pub const MAX_OPTIONS: usize = 50;
+/// Core's limits, which it checks when the onboarding is saved.
+pub const MAX_QUESTIONS: usize = guild_core::manifest::ONBOARDING_MAX_QUESTIONS;
+pub const MAX_OPTIONS: usize = guild_core::manifest::ONBOARDING_MAX_OPTIONS;
 
 fn label(s: &'static str) -> Div {
     div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(s)

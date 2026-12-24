@@ -1,0 +1,78 @@
+{
+ "about": "\"Timed out until …\" by a member's name in the list, on their card and in their menu, or nothing once it's over. Each app checked the time and wrote the words itself.",
+ "core": "guild_core::menu_words::timed_out_line",
+ "pure": "timed_out_line",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "until": {
+     "ms": 1765814400000,
+     "offset": 0
+    },
+    "now": {
+     "ms": 1765810800000,
+     "offset": 0
+    },
+    "clock24": false
+   },
+   "out": "Timed out until Today at 4:00 PM"
+  },
+  {
+   "in": {
+    "until": {
+     "ms": 1765814400000,
+     "offset": 3600
+    },
+    "now": {
+     "ms": 1765810800000,
+     "offset": 3600
+    },
+    "clock24": false
+   },
+   "out": "Timed out until Today at 5:00 PM"
+  },
+  {
+   "in": {
+    "until": {
+     "ms": 1765854000000,
+     "offset": 0
+    },
+    "now": {
+     "ms": 1765810800000,
+     "offset": 0
+    },
+    "clock24": true
+   },
+   "out": "Timed out until Tomorrow at 03:00"
+  },
+  {
+   "in": {
+    "until": {
+     "ms": 1765810800000,
+     "offset": 0
+    },
+    "now": {
+     "ms": 1765810800000,
+     "offset": 0
+    },
+    "clock24": false
+   },
+   "out": null
+  },
+  {
+   "in": {
+    "until": {
+     "ms": 1765810799000,
+     "offset": 0
+    },
+    "now": {
+     "ms": 1765810800000,
+     "offset": 0
+    },
+    "clock24": false
+   },
+   "out": null
+  }
+ ]
+}

@@ -1,0 +1,11 @@
+{
+ "about": "Delete Server's question, from Server Settings, the owner's alone: Discord's words (\"Delete 'Name'\", \"This action cannot be undone\", Enter server name, Delete Server), then what deleting does to a server made of Signal groups. The red button works only once the name is typed (typed_matches).",
+ "core": "guild_core::asks::delete_server_confirm",
+ "pure": "delete_server_confirm",
+ "dart": null,
+ "cases": [
+  {"in": {"name": "Night Owls"}, "out": {"title": "Delete 'Night Owls'", "body": "Are you sure you want to delete Night Owls? This action cannot be undone. Everyone is taken out of its Signal groups and its invite link stops working. sigcord removes it and its messages from members' devices; people on the regular Signal app keep the messages they have.", "label": "Enter server name", "expect": "Night Owls", "wrong": "You didn't enter the server name correctly", "action": "Delete Server", "danger": true}},
+  {"in": {"name": "🦉 Owl Club"}, "out": {"title": "Delete '🦉 Owl Club'", "body": "Are you sure you want to delete 🦉 Owl Club? This action cannot be undone. Everyone is taken out of its Signal groups and its invite link stops working. sigcord removes it and its messages from members' devices; people on the regular Signal app keep the messages they have.", "label": "Enter server name", "expect": "🦉 Owl Club", "wrong": "You didn't enter the server name correctly", "action": "Delete Server", "danger": true}},
+  {"in": {"name": "Ada's place"}, "out": {"title": "Delete 'Ada's place'", "body": "Are you sure you want to delete Ada's place? This action cannot be undone. Everyone is taken out of its Signal groups and its invite link stops working. sigcord removes it and its messages from members' devices; people on the regular Signal app keep the messages they have.", "label": "Enter server name", "expect": "Ada's place", "wrong": "You didn't enter the server name correctly", "action": "Delete Server", "danger": true}}
+ ]
+}

@@ -1,0 +1,39 @@
+{
+ "about": "Call links' words that take nothing: the list, one link, and people asking to join.",
+ "core": "guild_core::calls::links::WORDS",
+ "pure": "call_link_words",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": {
+    "title": "Call links",
+    "about": "A link anyone can join a call with, Signal's apps too. You let each person in, unless you say otherwise.",
+    "yours": "Your call links",
+    "none": "Links you make show up here.",
+    "name": "Call name (optional)",
+    "create": "Create a call link",
+    "join_with": "Join with a link",
+    "open": "Open the link",
+    "not_a_link": "That isn't a Signal call link.",
+    "looking": "Looking the link up…",
+    "rename": "Rename",
+    "rename_label": "Call name",
+    "save": "Save",
+    "approval": "Require admin approval",
+    "approval_about": "You let each person in when they ask to join.",
+    "delete": "Delete link",
+    "remove": "Remove from the list",
+    "copy": "Copy link",
+    "copied": "Call link copied",
+    "join": "Join call",
+    "deleted": "Call link deleted",
+    "let_in": "Let in",
+    "refuse": "Refuse",
+    "let_all_in": "Let all in",
+    "refuse_all": "Refuse all",
+    "remove_person": "Remove from call"
+   }
+  }
+ ]
+}

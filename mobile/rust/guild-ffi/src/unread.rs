@@ -77,6 +77,31 @@ mod tests {
         stop(h);
     }
 
+    /// A notification's Mark As Read reads the chat as mark_read does; it
+    /// answers only once that's saved and told (core's mark_read_reported).
+    #[test]
+    fn a_notifications_mark_as_read_reads_the_chat() {
+        let h = start_session(r#"{"mode":"demo","live":false}"#).unwrap();
+        let start = std::time::Instant::now();
+        while start.elapsed() < crate::test_wait::WAIT {
+            if next_change(h, Duration::from_millis(100)).is_some_and(|s| s.contains(r#""type":"ready""#)) {
+                break;
+            }
+        }
+        let servers = ok(h, json!({"method": "servers"}));
+        let sid = servers.as_array().unwrap().iter().find(|s| s["name"] == "Night Owls").unwrap()["id"].clone();
+        let memes = |h| {
+            let tree = ok(h, json!({"method": "channels", "server": sid}));
+            tree["categories"].as_array().unwrap().iter().flat_map(|c| c["channels"].as_array().unwrap().clone()).find(|c| c["name"] == "memes").unwrap()
+        };
+        let g = memes(h)["group"].clone();
+        assert!(memes(h)["unread"].as_u64().unwrap() > 0);
+        ok(h, json!({"method": "mark_read_reported", "group": g}));
+        assert_eq!(memes(h)["unread"], 0);
+        assert!(ok(h, json!({"method": "unread_marker", "group": g})).is_null());
+        stop(h);
+    }
+
     /// Sending in #memes reads it, and says so: the marker taken as it
     /// opened is behind `acted_in` now, so the app puts its line away.
     #[test]

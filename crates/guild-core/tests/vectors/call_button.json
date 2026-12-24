@@ -1,0 +1,83 @@
+{
+ "about": "A chat's call button: its words, tip, colour and what it does. The computer said \"Start call\" and \"In call\", the phone \"Join call · 3\" and \"Open call\", each with its own tip.",
+ "core": "guild_core::stage_words::call_button",
+ "pure": "call_button",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "busy": false,
+    "here": false,
+    "kind": "group",
+    "name": "Family",
+    "people": 0
+   },
+   "out": {
+    "action": "start",
+    "green": false,
+    "label": "Start Call",
+    "tip": "Start a call in Family"
+   }
+  },
+  {
+   "in": {
+    "busy": false,
+    "here": false,
+    "kind": "group",
+    "name": "Family",
+    "people": 3
+   },
+   "out": {
+    "action": "join",
+    "green": true,
+    "label": "Join Call · 3",
+    "tip": "Join the call in Family"
+   }
+  },
+  {
+   "in": {
+    "busy": true,
+    "here": true,
+    "kind": "group",
+    "name": "Family",
+    "people": 3
+   },
+   "out": {
+    "action": "open",
+    "green": false,
+    "label": "Open Call",
+    "tip": "You're in this call"
+   }
+  },
+  {
+   "in": {
+    "busy": true,
+    "here": false,
+    "kind": "voice",
+    "name": "Lounge",
+    "people": 0
+   },
+   "out": {
+    "action": "none",
+    "green": true,
+    "label": "Join Voice",
+    "tip": "You're in a call"
+   }
+  },
+  {
+   "in": {
+    "busy": false,
+    "here": false,
+    "kind": "stage",
+    "name": "Town Hall",
+    "people": 1
+   },
+   "out": {
+    "action": "join",
+    "green": true,
+    "label": "Join Stage",
+    "tip": "Join the call in Town Hall"
+   }
+  }
+ ]
+}

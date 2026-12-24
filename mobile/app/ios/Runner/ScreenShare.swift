@@ -22,11 +22,7 @@ import WebRTC
 /// listening, a broadcast started from Control Center comes in too; with no
 /// call waiting for one, the extension ends at once saying so.
 ///
-/// Not as Android: SignalRingRTC 2.78.0's iOS API has no call to mark us
-/// presenting (group calls) or sharing the screen (1:1), nor the screen
-/// content hint (Android has `setPresenting` and
-/// `setOutgoingVideoIsScreenShare`; iOS's libringrtc exports neither), so
-/// the others see our screen as our camera's video.
+/// The others are told it's a screen, as Android does (`RtcEngine.setScreen`).
 @MainActor
 final class ScreenBroadcast {
   private let emit: ([String: Any]) -> Void

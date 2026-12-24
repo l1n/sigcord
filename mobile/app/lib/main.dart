@@ -5,17 +5,20 @@ import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter/services.dart' show appFlavor;
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 
 import 'appearance.dart';
+import 'at_rest.dart';
 import 'attachments.dart';
 import 'background.dart';
 import 'backups.dart';
+import 'call_link_keys.dart' show linkKeysSelftest;
 import 'calls.dart';
+import 'copied.dart' show learnAndroidApi;
 import 'debug_log.dart';
 import 'emoji.dart';
 import 'friend_map.dart' show FriendMapHub;
 import 'home.dart';
+import 'link_screen.dart';
 import 'move.dart';
 import 'native.dart';
 import 'shake.dart';
@@ -35,6 +38,8 @@ Future<void> main() async {
   Twemoji.registerLicense();
   await Twemoji.load();
   NativeFiles.listen();
+  // Whether Android confirms a copy itself (copied.dart).
+  unawaited(learnAndroidApi());
   edgeToEdge();
   runApp(const SignalGuildsApp());
 }
@@ -94,7 +99,10 @@ String androidPackage() {
 }
 
 class StartScreen extends StatefulWidget {
-  const StartScreen({super.key, this.release = kReleaseMode, this.flavor = appFlavor});
+  const StartScreen({super.key, this.release = kReleaseMode, this.flavor = appFlavor, this.linkNow = false});
+
+  /// Straight to a code: the person chose Link Again (link_again.dart).
+  final bool linkNow;
 
   /// The build's mode and Android flavour (tests set them).
   final bool release;
@@ -144,8 +152,33 @@ class _StartScreenState extends State<StartScreen> {
     if (const bool.fromEnvironment('SG_TLS_SELFTEST')) {
       tlsSelftest().then((r) => debugPrint('tls selftest: $r'), onError: (Object e) => debugPrint('tls selftest failed: $e'));
     }
+    // `--dart-define=SG_AT_REST_SELFTEST=true`: this phone's key store, and a
+    // made-up account encrypted with it, in a folder of its own that goes
+    // after. Logs "at-rest selftest: PASS …".
+    if (const bool.fromEnvironment('SG_AT_REST_SELFTEST')) {
+      atRestSelftest(appDataDir()).then((r) => debugPrint('at-rest selftest: $r'), onError: (Object e) => debugPrint('at-rest selftest failed: $e'));
+    }
+    // `--dart-define=SG_LINKKEYS_SELFTEST=true`: moves the passkeys put in
+    // this phone's preferences by hand into a made-up account's core. Logs
+    // "link keys selftest: PASS …". Never on a linked phone.
+    if (const bool.fromEnvironment('SG_LINKKEYS_SELFTEST')) {
+      linkKeysSelftest(appDataDir()).then((r) => debugPrint('link keys selftest: $r'), onError: (Object e) => debugPrint('link keys selftest failed: $e'));
+    }
     unawaited(_begin());
   }
+
+  /// The account's files aren't open yet: what core says (at_rest.dart).
+  Json? opening;
+  Guild? _openingGuild;
+
+  Future<void> _filesOpen(Guild g) => filesOpen(
+        call: (m, [args = const {}]) => g.call(m, args),
+        changes: g.changes,
+        show: (o) {
+          _openingGuild = g;
+          if (mounted) setState(() => opening = o);
+        },
+      );
 
   /// sigcord's move (move.dart) first: the old app, once moved, opens
   /// nothing; the new one, handed a backup, links and restores it.
@@ -167,10 +200,12 @@ class _StartScreenState extends State<StartScreen> {
     }
 
     // `--dart-define=SG_AUTODEMO=true` opens the demo straight away (used for
-    // screenshots and smoke tests).
+    // screenshots and smoke tests). Not after a frame, as a linked account
+    // isn't: a start for a notification's press may draw none (Android's
+    // doesn't), and the press waited for the app to be opened.
     if (const bool.fromEnvironment('SG_AUTODEMO')) {
-      afterFrame(_demo);
-    } else if (const bool.fromEnvironment('SG_AUTOLINK')) {
+      unawaited(_demo());
+    } else if (widget.linkNow || const bool.fromEnvironment('SG_AUTOLINK')) {
       // `--dart-define=SG_AUTOLINK=true` goes straight to linking (presage
       // builds; for simulators without input injection).
       afterFrame(_link);
@@ -268,6 +303,7 @@ class _StartScreenState extends State<StartScreen> {
     setState(() => busy = true);
     try {
       final g = await Guild.start({'mode': 'presage', 'db_path': db, 'device_name': 'sigcord'});
+      await _filesOpen(g);
       final status = await g.call('status') as Map<String, dynamic>;
       if (status['ready'] == true) {
         await _open(GuildStore(g));
@@ -326,13 +362,14 @@ class _StartScreenState extends State<StartScreen> {
       final dir = Directory('${appDataDir()}/signal');
       await dir.create(recursive: true);
       final g = await Guild.start({'mode': 'presage', 'db_path': '${dir.path}/presage.db', 'device_name': 'sigcord'});
+      await _filesOpen(g);
       final status = await g.call('status') as Map<String, dynamic>;
       if (status['ready'] == true) {
         await _open(GuildStore(g));
         return;
       }
       if (!mounted) return;
-      final linked = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => LinkScreen(guild: g)));
+      final linked = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => LinkScreen(call: g.call, changes: g.changes)));
       if (linked == true) {
         // A fresh install: offer to restore a backup before it starts (the
         // old app's, when it handed one over).
@@ -405,7 +442,9 @@ class _StartScreenState extends State<StartScreen> {
                       style: TextStyle(color: Palette.muted, height: 1.4),
                     ),
                     const SizedBox(height: 36),
-                    if (moveIn != null)
+                    if (opening != null)
+                      OpeningCard(opening: opening!, onDo: (what) => _openingGuild?.call('at_rest_do', {'do': what}).ignore())
+                    else if (moveIn != null)
                       MoveInCard(
                         busy: busy,
                         onLink: _link,
@@ -453,7 +492,7 @@ class _StartScreenState extends State<StartScreen> {
                       ],
                     ],
                     const SizedBox(height: 20),
-                    if (busy) const Center(child: CircularProgressIndicator()),
+                    if (busy && opening == null) const Center(child: CircularProgressIndicator()),
                     if (error != null) Text(error!, textAlign: TextAlign.center, style: TextStyle(color: Palette.danger)),
                     // Side by side: a small phone has no room for another line.
                     Wrap(alignment: WrapAlignment.center, children: [
@@ -472,123 +511,6 @@ class _StartScreenState extends State<StartScreen> {
               ),
             ),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Shows the sgnl://linkdevice URL as a QR code to scan from the phone's
-/// Signal app (Settings → Linked devices).
-class LinkScreen extends StatefulWidget {
-  const LinkScreen({super.key, required this.guild});
-  final Guild guild;
-  @override
-  State<LinkScreen> createState() => _LinkScreenState();
-}
-
-class _LinkScreenState extends State<LinkScreen> {
-  String? url;
-  String? error;
-  bool linked = false;
-  /// Share the next code (a fresh one, so it has its whole minute and a half).
-  bool shareNext = false;
-  late final StreamSubscription<Map<String, dynamic>> sub;
-
-  @override
-  void initState() {
-    super.initState();
-    sub = widget.guild.changes.listen((c) {
-      switch (c['type']) {
-        // A new code each time the last one expires unscanned.
-        case 'link_url':
-          setState(() {
-            url = c['url'] as String;
-            error = null;
-          });
-          if (shareNext) {
-            shareNext = false;
-            NativeFiles.shareToSignal(url!);
-          }
-        case 'linked':
-          linked = true;
-          if (mounted) Navigator.of(context).pop(true);
-        case 'error':
-          setState(() {
-            url = null;
-            error = c['text'] as String?;
-          });
-      }
-    });
-    NativeBackground.linking(true);
-    _link();
-  }
-
-  void _link() {
-    setState(() => error = null);
-    widget.guild.call('link', {'device_name': 'sigcord (${Platform.operatingSystem})'}).catchError((e) {
-      if (mounted) setState(() => error = '$e');
-      return null;
-    });
-  }
-
-  @override
-  void dispose() {
-    sub.cancel();
-    if (!linked) widget.guild.call('link_cancel').catchError((_) => null);
-    NativeBackground.linking(false);
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Link Signal')),
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Text('On your phone, open Signal → Settings → Linked devices → Link new device, and scan:', textAlign: TextAlign.center),
-            const SizedBox(height: 24),
-            if (url != null)
-              Container(
-                color: Colors.white,
-                padding: const EdgeInsets.all(12),
-                child: QrImageView(data: url!, size: 260),
-              )
-            else if (error == null)
-              const CircularProgressIndicator(),
-            if (url != null) ...[
-              const SizedBox(height: 16),
-              Text('When your phone asks, choose Transfer to bring your message history here too.',
-                  textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: Palette.muted)),
-              const SizedBox(height: 8),
-              Text('A new code appears every minute or so until one is scanned.',
-                  textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: Palette.muted)),
-              const SizedBox(height: 20),
-              // A phone can't scan its own screen: send the code to Note to
-              // Self, where sigcord on a computer draws it to scan.
-              OutlinedButton.icon(
-                icon: const Icon(Icons.computer_rounded),
-                label: const Text('Show on my computer'),
-                onPressed: shareNext
-                    ? null
-                    : () {
-                        setState(() => shareNext = true);
-                        _link();
-                      },
-              ),
-              const SizedBox(height: 6),
-              Text('Opens Signal: pick Note to Self (search for it). sigcord on your computer shows it there as a code to scan.',
-                  textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Palette.muted)),
-            ],
-            if (error != null) ...[
-              const SizedBox(height: 16),
-              Text(error!, textAlign: TextAlign.center, style: TextStyle(color: Palette.danger)),
-              const SizedBox(height: 12),
-              FilledButton(onPressed: _link, child: const Text('Try again')),
-            ],
-          ]),
         ),
       ),
     );

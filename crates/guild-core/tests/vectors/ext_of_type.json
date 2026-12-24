@@ -1,0 +1,68 @@
+{
+ "about": "The extension a file of a type is named with (a picked file that came without one, a received file with no name), or null for a type the table doesn't know. Apple's video/x-m4v and other aliases are read too.",
+ "core": "guild_core::file_types::ext_of_type",
+ "pure": "ext_of_type",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "mime": "image/jpeg"
+   },
+   "out": "jpg"
+  },
+  {
+   "in": {
+    "mime": "image/jpg"
+   },
+   "out": "jpg"
+  },
+  {
+   "in": {
+    "mime": "video/mp4"
+   },
+   "out": "mp4"
+  },
+  {
+   "in": {
+    "mime": "video/x-m4v"
+   },
+   "out": "m4v"
+  },
+  {
+   "in": {
+    "mime": "video/quicktime"
+   },
+   "out": "mov"
+  },
+  {
+   "in": {
+    "mime": "audio/ogg; codecs=opus"
+   },
+   "out": "ogg"
+  },
+  {
+   "in": {
+    "mime": "Image/PNG"
+   },
+   "out": "png"
+  },
+  {
+   "in": {
+    "mime": "application/pdf"
+   },
+   "out": "pdf"
+  },
+  {
+   "in": {
+    "mime": "application/x-thing"
+   },
+   "out": null
+  },
+  {
+   "in": {
+    "mime": ""
+   },
+   "out": null
+  }
+ ]
+}

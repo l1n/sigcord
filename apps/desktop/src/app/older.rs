@@ -4,10 +4,11 @@
 
 use super::*;
 
-/// How many messages a page is, here and in what members share.
-pub(super) const PAGE: usize = 200;
-/// How long to wait for a page before saying that's all.
-const WAIT: Duration = Duration::from_secs(6);
+/// How many messages a page is, here and in what members share (core's,
+/// the phone's too).
+pub(super) const PAGE: usize = guild_core::limits::MESSAGE_PAGE;
+/// How long to wait for a page before saying that's all (core's).
+const WAIT: Duration = Duration::from_secs(guild_core::limits::HISTORY_WAIT_SECS);
 /// How long "That's everything shared so far" stays.
 const SHOW_DONE: Duration = Duration::from_secs(6);
 
@@ -99,7 +100,7 @@ impl GuildApp {
         Some(
             div()
                 .absolute()
-                .top(px(10.))
+                .top(self.notes_top())
                 .left_0()
                 .right_0()
                 .flex()

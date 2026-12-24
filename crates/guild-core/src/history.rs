@@ -85,6 +85,25 @@ pub struct HistoryItem {
     /// keeps them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reactions: Vec<HistoryReaction>,
+    /// A contact card, a payment, a gift badge, a story reply…, as live.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub special: Option<crate::special::Special>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<HistoryPin>,
+    /// Who viewed or played it, when it's ours.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub viewed_by: Vec<Aci>,
+    /// The phone had it unread.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unread: bool,
+}
+
+/// The pin on a message from our phone's history.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryPin {
+    /// When it was pinned (ms), and when it unpins itself, if it does.
+    pub at: u64,
+    pub until: Option<u64>,
 }
 
 /// Someone's Signal reaction on a message from our phone's history.

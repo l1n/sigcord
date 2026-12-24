@@ -52,6 +52,11 @@ server's `MessageController`. The core decides everything; the apps draw.
   group story to each member the same way. Videos go without a caption
   and must be 30 s or less (Desktop's `isVideoGoodForStories`); Android
   stops text at 700 characters.
+* **A picked file goes by its kind.** The composer shows "Photo" or
+  "Video · 0:04" (`story_compose::file_label`), never the file's name:
+  Android's photo picker hands over a copy named by its media id
+  ("1000000078.mp4", MediaProvider's `PickerDbFacade`), and nothing on the
+  phone can learn the real one. Signal's apps show the length too.
 * **Ours.** Views come from viewed receipts, counted only from people who
   were sent it; with story view receipts off they're dropped, and we say
   "Views off" ("Enable view receipts to see who's viewed your stories.").

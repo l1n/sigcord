@@ -1,0 +1,64 @@
+{
+ "about": "The story composer's choices and words: Signal's styles with their names, the text colours, the text backgrounds in their button's order, the longest text.",
+ "core": "guild_core::story_compose::words",
+ "pure": "story_compose_words",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": {
+    "styles": [
+     {
+      "style": "regular",
+      "label": "Regular"
+     },
+     {
+      "style": "bold",
+      "label": "Bold"
+     },
+     {
+      "style": "serif",
+      "label": "Serif"
+     },
+     {
+      "style": "script",
+      "label": "Script"
+     },
+     {
+      "style": "condensed",
+      "label": "Condensed"
+     }
+    ],
+    "colors": [
+     4294967295,
+     4278190080,
+     4294925661,
+     4294952541,
+     4284342412,
+     4284336383,
+     4287393279,
+     4294929864
+    ],
+    "text_bgs": [
+     {
+      "mode": "none",
+      "label": "None"
+     },
+     {
+      "mode": "background",
+      "label": "Background"
+     },
+     {
+      "mode": "inverse",
+      "label": "Inverse"
+     }
+    ],
+    "max_text": 700,
+    "text_hint": "Add text",
+    "caption_hint": "Add a caption",
+    "too_long": "Videos on stories can be 30 seconds at most.",
+    "video_note": "Videos are shared without a caption, as in Signal."
+   }
+  }
+ ]
+}

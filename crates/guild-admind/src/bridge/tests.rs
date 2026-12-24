@@ -531,3 +531,323 @@ async fn emoji_follow_discord_in_few_uploads() {
     s.stop().await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A guild bridged into a server that was there already (Lantern Hall,
+/// Owen's), once Owen has let the bridge's account in with the rights it
+/// needs and agreed by sending it a code: Discord's channels go to Lantern's
+/// own of the same name (or the one named for them), the missing ones are
+/// made, and nothing Lantern had is renamed, moved or re-permissioned. Nobody
+/// else can agree for Lantern, one Lantern takes one guild, and unbridging
+/// detaches it without deleting anything.
+#[tokio::test]
+async fn attaches_to_a_server_its_admins_let_it_into() {
+    use guild_core::manifest::{ChannelKind, InviteMode, Permissions, Visibility};
+    let dir = tmp();
+    let net = MockNetwork::new();
+    let s = start(net.account("Bridge"), &dir).await;
+    let me = s.bridge.client.me();
+    let owen = Client::start(Arc::new(net.account("Owen")), opts()).await;
+    let ada = Client::start(Arc::new(net.account("Ada")), opts()).await;
+    let hall = owen.create_server("Lantern Hall", None).await.unwrap();
+    let chat = owen.create_category(&hall, "Chat").await.unwrap();
+    let town = owen.create_channel(&hall, "town-square", Some(chat.clone()), ChannelKind::Text, Visibility::Everyone).await.unwrap();
+    let mods_role = owen.create_role(&hall, "Mods", 0, Permissions::KICK_MEMBERS, false).await.unwrap();
+    owen.create_channel(&hall, "mods", Some(chat), ChannelKind::Text, Visibility::Roles([mods_role].into())).await.unwrap();
+    owen.invite(&hall, &ada.me(), true).await.unwrap();
+    let hall_before = owen.manifest(&hall).unwrap();
+    let general = hall_before.channels.iter().find(|c| c.name == "general").unwrap().group.id;
+    let town_group = hall_before.channel(&town).unwrap().group.id;
+
+    let guild = |id: u64, name: &str| {
+        json!({
+            "guild": {"id": id, "name": name, "description": "Not Lantern's"},
+            "categories": [{"id": 10, "name": "Text Channels"}, {"id": 11, "name": "Info", "position": 1}],
+            "channels": [
+                {"id": 20, "name": "general", "category": 10},
+                {"id": 21, "name": "announcements", "kind": "news", "category": 11},
+                {"id": 22, "name": "Lobby", "category": 10, "target": "Town-Square"},
+                {"id": 23, "name": "staff", "category": 10, "private": true},
+                {"id": 24, "name": "Voice", "kind": "voice"},
+                {"id": 25, "name": "mods", "category": 10},
+            ],
+            "invite": true,
+        })
+    };
+    let attach = |id: u64, name: &str, to: &str| {
+        let mut g = guild(id, name);
+        g["attach"] = json!(to);
+        g
+    };
+    let err = |r: Result<Value, String>| r.unwrap_err();
+
+    // Not in it yet; then in it, without the rights it needs.
+    assert!(err(s.bridge.handle("mirror", attach(1, "Discord Guild", "Lantern Hall")).await).contains("isn't in a sigcord server called"));
+    owen.invite(&hall, &me, true).await.unwrap();
+    until("the bridge has Lantern", || s.bridge.client.manifest(&hall).is_some_and(|m| m.is_member(&me))).await;
+    assert!(err(s.bridge.handle("mirror", attach(1, "Discord Guild", "Lantern Hall")).await).contains("Manage webhooks"));
+    let role = owen.create_role(&hall, "Bridge", 0, Permissions(Permissions::MANAGE_WEBHOOKS.0 | Permissions::MANAGE_CHANNELS.0), false).await.unwrap();
+    owen.set_role(&hall, &me, &role, true).await.unwrap();
+    until("the bridge may make channels there, and is in them as a Signal admin", || {
+        s.bridge.client.manifest(&hall).is_some_and(|m| m.permissions_of(&me).contains(Permissions::MANAGE_CHANNELS))
+            && [general, town_group].iter().all(|g| net.group(g).is_some_and(|g| g.admins.contains(&me)))
+    })
+    .await;
+    let hall_before = owen.manifest(&hall).unwrap();
+
+    // Lantern's admins have to agree: a code, for someone who manages Lantern.
+    let p = s.call("mirror", attach(1, "Discord Guild", "lantern hall")).await;
+    let code = p["pending"]["code"].as_str().unwrap().to_string();
+    assert_eq!((p["pending"]["server"].as_str(), p["pending"]["name"].as_str(), p["missing"].clone()), (Some(hall.0.as_str()), Some("Lantern Hall"), json!(["manage_emoji"])));
+    assert!(p.get("channels").is_none(), "nothing bridged yet");
+    let other = s.call("mirror", attach(2, "Another Guild", "Lantern Hall")).await["pending"]["code"].as_str().unwrap().to_string();
+    let dm = |c: &Client| guild_core::ids::dm_group(&me).map(|g| c.messages(&g, 20, None)).unwrap_or_default();
+    let said_to = |c: &Client, what: &str| dm(c).iter().any(|m| !m.is_me && m.body.contains(what));
+    ada.send_text(&guild_core::ids::dm_group(&me).unwrap(), &format!("sigcord attach {code}"), None).await.unwrap();
+    until("Ada, who doesn't manage Lantern, is told so", || said_to(&ada, "Only someone who can manage Lantern Hall")).await;
+    assert!(s.call("mirror", guild(1, "Discord Guild")).await["server"] != json!(hall.0), "still not attached: without attach, a server of its own");
+    let own = s.bridge.state().guilds[&1].server.clone();
+    s.call("unmirror", json!({"guild": 1})).await;
+    owen.send_text(&guild_core::ids::dm_group(&me).unwrap(), &code.to_lowercase(), None).await.unwrap();
+    until("Owen's agreement is taken", || said_to(&owen, "may bridge into Lantern Hall now")).await;
+    // Agreed, but only a request to attach goes there.
+    assert_eq!(s.call("mirror", guild(1, "Discord Guild")).await["server"], json!(own.0));
+    s.call("unmirror", json!({"guild": 1})).await;
+
+    // Attached: Lantern's channels by name, or as named; the rest made.
+    let r = s.call("mirror", attach(1, "Discord Guild", "Lantern Hall")).await;
+    assert_eq!((r["server"].as_str(), r["attached"].as_bool(), r["invite"].clone()), (Some(hall.0.as_str()), Some(true), Value::Null), "{r}");
+    let ch = |k: &str| r["channels"][k].clone();
+    assert_eq!((ch("20")["group"].as_str(), ch("20")["made"].as_bool()), (Some(general.to_base64().as_str()), Some(false)), "Lantern's #general");
+    assert_eq!((ch("22")["channel"].as_str(), ch("22")["made"].as_bool()), (Some(town.0.as_str()), Some(false)), "#town-square, as named");
+    assert_eq!(ch("21")["made"].as_bool(), Some(true), "#announcements is new");
+    assert!(ch("23").is_null() && ch("24").is_null() && ch("25").is_null());
+    let skipped: Vec<(String, String)> = r["skipped"].as_array().unwrap().iter().map(|x| (x["id"].as_str().unwrap().into(), x["why"].as_str().unwrap().into())).collect();
+    assert!(skipped.iter().any(|(id, why)| id == "23" && why.contains("private")), "{skipped:?}");
+    assert!(skipped.iter().any(|(id, why)| id == "25" && why.contains("can't post")), "{skipped:?}");
+    until("Owen has the bridge's changes", || owen.manifest(&hall).is_some_and(|m| m.channels.iter().any(|c| c.name == "announcements") && m.bridges.iter().any(|b| b.host == me))).await;
+    let after = owen.manifest(&hall).unwrap();
+    for c in hall_before.channels.iter() {
+        assert_eq!(after.channel(&c.id), Some(c), "#{} is as Lantern left it", c.name);
+    }
+    for c in &hall_before.categories {
+        assert!(after.categories.contains(c), "category {} is as Lantern left it", c.name);
+    }
+    assert_eq!((after.name.as_str(), after.description.as_str(), after.invites), ("Lantern Hall", "", InviteMode::Off), "never renamed, link left alone");
+    let news = after.channels.iter().find(|c| c.name == "announcements").unwrap();
+    assert_eq!((news.kind, after.categories.iter().find(|k| Some(&k.id) == news.category.as_ref()).map(|k| k.name.as_str())), (ChannelKind::Announcement, Some("Info")));
+    assert!(after.bridges.iter().any(|b| b.host == me));
+    let gs = s.bridge.state().guilds[&1].clone();
+    assert!(gs.attached && gs.channels[&20].attached && !gs.channels[&21].attached && gs.made_categories.contains(&11) && !gs.made_categories.contains(&10));
+    let st = s.call("status", json!({})).await["guilds"].as_array().unwrap().iter().find(|g| g["guild"] == "1").cloned().unwrap();
+    assert_eq!((st["attached"].as_bool(), st["invite"].clone()), (Some(true), Value::Null), "Lantern's link is Lantern's: off here");
+
+    // Without Manage emoji, Lantern's emoji stay Lantern's alone.
+    let e = err(s.bridge.handle("emoji_sync", json!({"guild": 1, "emoji": []})).await);
+    assert!(e.contains("Manage emoji"), "{e}");
+
+    // It bridges both ways there.
+    until("Ada is in #general", || net.group(&general).is_some_and(|g| g.members.contains(&ada.me()))).await;
+    let at = s.call("post", json!({"channel": 20, "id": 100, "author": {"name": "Dee"}, "content": "hi Lantern"})).await["sent_at"].as_u64().unwrap();
+    until("Ada sees it as Dee", || ada.messages(&general, 50, None).iter().any(|m| m.sent_at == at && m.webhook.as_deref() == Some("Dee"))).await;
+    let hers = ada.send_text(&general, "hi Discord", None).await.unwrap();
+    until("hers goes to Discord", || s.said("message").iter().any(|m| m["content"] == "hi Discord" && m["channel"] == "20")).await;
+    // A Discord moderator doesn't take a Lantern member's message down.
+    until("its Discord id is kept", || s.bridge.store.discord_of(&general, hers, Some(&ada.me())).unwrap().is_some()).await;
+    let id = s.bridge.store.discord_of(&general, hers, Some(&ada.me())).unwrap().unwrap();
+    assert!(s.call("delete", json!({"id": id})).await["skipped"].is_string());
+    // Mirrored again (the guild renamed): still nothing of Lantern's changed.
+    s.call("mirror", guild(1, "Renamed Guild")).await;
+    assert_eq!(owen.manifest(&hall).unwrap().name, "Lantern Hall");
+
+    // One guild per server; an attached guild stays where it is.
+    owen.send_text(&guild_core::ids::dm_group(&me).unwrap(), &other, None).await.unwrap();
+    until("the second guild is turned away", || said_to(&owen, "bridged to another Discord server already")).await;
+    assert!(err(s.bridge.handle("mirror", attach(1, "Discord Guild", &own.0)).await).contains("already"));
+
+    // Unbridged: detached, nothing deleted; what the bridge made is named.
+    let u = s.call("unmirror", json!({"guild": 1})).await;
+    assert_eq!((u["detached"].as_bool(), u["made"].clone()), (Some(true), json!(["announcements"])));
+    assert!(!s.bridge.state().guilds.contains_key(&1));
+    let left = owen.manifest(&hall).unwrap();
+    assert!(left.channels.iter().any(|c| c.name == "announcements") && left.channel(&town).is_some() && net.group(&general).is_some());
+    until("each channel is told", || ada.messages(&general, 50, None).iter().any(|m| m.body.contains("no longer bridged"))).await;
+    // Attaching again asks Lantern again.
+    assert!(s.call("mirror", attach(1, "Discord Guild", "Lantern Hall")).await.get("pending").is_some());
+    s.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The bridge's own servers (`own.rs`): listed with what deleting each
+/// would say, and deleted only once the bridge made it, nothing bridges
+/// into it and nobody else is in it (or `force`). Its records go with it,
+/// so the guild mirrored again makes a new server.
+#[tokio::test]
+async fn deletes_only_its_own_servers_it_is_done_with() {
+    let dir = tmp();
+    let net = MockNetwork::new();
+    let s = start(net.account("Bridge"), &dir).await;
+    let me = s.bridge.client.me();
+    let ada = Client::start(Arc::new(net.account("Ada")), opts()).await;
+    let owen = Client::start(Arc::new(net.account("Owen")), opts()).await;
+    let guild = |id: u64, name: &str| json!({"guild": {"id": id, "name": name}, "channels": [{"id": id * 10, "name": "general"}], "invite": true});
+    let one = ServerId(s.call("mirror", guild(1, "Guild")).await["server"].as_str().unwrap().into());
+    let two = ServerId(s.call("mirror", guild(2, "Quiet Guild")).await["server"].as_str().unwrap().into());
+    s.bridge.client.invite(&one, &ada.me(), true).await.unwrap();
+    until("Ada is in Guild", || ada.manifest(&one).is_some()).await;
+    // Owen's server, handed to the bridge: owned, never made.
+    let hall = owen.create_server("Lantern Hall", None).await.unwrap();
+    owen.invite(&hall, &me, true).await.unwrap();
+    until("the bridge is in Lantern", || s.bridge.client.manifest(&hall).is_some_and(|m| m.is_member(&me))).await;
+    owen.transfer_ownership(&hall, &me).await.unwrap();
+    until("the bridge owns Lantern", || s.bridge.client.manifest(&hall).is_some_and(|m| m.owner == me)).await;
+    // Ada's, which the bridge is only in.
+    let ada_s = ada.create_server("Ada's", None).await.unwrap();
+    ada.invite(&ada_s, &me, true).await.unwrap();
+    until("the bridge is in Ada's", || s.bridge.client.manifest(&ada_s).is_some()).await;
+
+    let listed = s.bridge.own_servers().await.unwrap();
+    let entry = |sid: &ServerId| listed["servers"].as_array().unwrap().iter().find(|e| e["server"] == sid.0.as_str()).cloned();
+    assert!(entry(&ada_s).is_none(), "not the bridge's: {listed}");
+    let e1 = entry(&one).unwrap();
+    assert_eq!((e1["name"].as_str(), e1["members"].as_u64(), e1["channels"].as_u64()), (Some("Guild"), Some(1), Some(1)), "{e1}");
+    assert_eq!((e1["guilds"].clone(), e1["made"].as_bool(), e1["live"].as_u64(), e1["pni"].as_bool()), (json!(["1"]), Some(true), Some(1), Some(false)));
+    assert!(e1["refusal"].as_str().unwrap().contains("still bridges 1 channel into Guild"), "{e1}");
+    let e2 = entry(&two).unwrap();
+    assert_eq!((e2["members"].as_u64(), e2["guilds"].clone()), (Some(0), json!(["2"])));
+    let eh = entry(&hall).unwrap();
+    assert_eq!((eh["made"].as_bool(), eh["guilds"].clone()), (Some(false), json!([])));
+    assert!(eh["refusal"].as_str().unwrap().contains("no record of making Lantern Hall"), "{eh}");
+
+    let refused = |r: Result<Value, String>| r.unwrap_err();
+    assert!(refused(s.bridge.delete_own_server(&ada_s.0, true).await).contains("doesn't own Ada's"));
+    assert!(refused(s.bridge.delete_own_server("no-such-server", true).await).contains("isn't in a server with that id"));
+    assert!(refused(s.bridge.delete_own_server(&hall.0, true).await).contains("no record"));
+    assert!(refused(s.bridge.delete_own_server(&one.0, true).await).contains("stop bridging it first"), "force doesn't skip that");
+    // A guild attached to a server the bridge came to own: still not its.
+    let mut st = s.bridge.state();
+    let mut rec = st.guilds[&2].clone();
+    rec.server = hall.clone();
+    rec.attached = true;
+    rec.channels.values_mut().for_each(|c| c.off = true);
+    st.guilds.insert(3, rec);
+    s.bridge.save(st).unwrap();
+    assert!(refused(s.bridge.delete_own_server(&hall.0, true).await).contains("was there before the bridge"));
+    assert!(s.bridge.client.manifest(&hall).is_some() && net.group(&s.bridge.client.manifest(&hall).unwrap().control_group.id).is_some_and(|g| g.members.contains(&owen.me())));
+
+    // Unbridged, but Ada's still there: only with force.
+    s.call("unmirror", json!({"guild": 1})).await;
+    let e = refused(s.bridge.delete_own_server(&one.0, false).await);
+    assert!(e.contains("Guild has 1 other member") && e.contains("force"), "{e}");
+    let mut saw = ada.subscribe();
+    let d = s.bridge.delete_own_server(&one.0, true).await.unwrap();
+    assert_eq!(d, json!({"deleted": one.0, "name": "Guild", "finished": true, "forgot": ["1"]}));
+    assert!(s.bridge.client.manifest(&one).is_none() && !s.bridge.state().guilds.contains_key(&1));
+    until("Ada sees it go", || ada.manifest(&one).is_none()).await;
+    let mut told = vec![];
+    while let Ok(c) = saw.try_recv() {
+        if let guild_core::Change::Notice { text } = c {
+            told.push(text);
+        }
+    }
+    assert!(told.iter().any(|t| t.ends_with(" deleted Guild.")), "{told:?}");
+    assert!(refused(s.bridge.delete_own_server(&one.0, true).await).contains("deleted already"));
+
+    // Alone in it, unbridged: no force needed. Its attach agreement goes too.
+    s.call("unmirror", json!({"guild": 2})).await;
+    s.bridge.attach_ok.lock().unwrap().insert(9, two.clone());
+    assert_eq!(s.bridge.delete_own_server(&two.0, false).await.unwrap()["forgot"], json!(["2"]));
+    assert!(s.bridge.attach_ok.lock().unwrap().is_empty() && s.bridge.store.attach_ok().unwrap().is_empty());
+    let left = s.bridge.own_servers().await.unwrap();
+    assert_eq!(left["servers"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect::<Vec<_>>(), vec!["Lantern Hall"]);
+
+    // Mirrored again: a new server, not an error about the old one.
+    let again = s.call("mirror", guild(1, "Guild")).await;
+    assert!(again["server"] != json!(one.0) && s.bridge.client.manifest(&ServerId(again["server"].as_str().unwrap().into())).is_some());
+    s.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The server the bridge made while it took its PNI for itself (see
+/// DESIGN.md, Deleting a server, Made under our PNI), played by an
+/// account standing for that PNI: it mirrors a guild, then puts the
+/// bridge's ACI in the server's groups as their only member and admin,
+/// as Signal had them, and goes. The bridge, itself again and knowing
+/// its PNI, lists the server as its own, and deletes it once nothing
+/// bridges into it and nobody else is in it: no deletion sent (nobody
+/// is there), its groups left and its records forgotten. Its own
+/// servers are as before.
+#[tokio::test]
+async fn deletes_a_server_it_made_under_its_pni() {
+    let dir = tmp();
+    let net = MockNetwork::new();
+    let as_pni = net.account("Bridge");
+    let pni = as_pni.me();
+    let account = net.account("Bridge").with_pni(pni.clone());
+    let me = account.me();
+    let old = start(as_pni.clone(), &dir).await;
+    let channels = json!([{"id": 70, "name": "general"}, {"id": 71, "name": "lore"}]);
+    let made = old.call("mirror", json!({"guild": {"id": 7, "name": "The Spire"}, "channels": channels, "invite": true})).await;
+    let spire = ServerId(made["server"].as_str().unwrap().into());
+    let lore = group_of(&made, "71");
+    let m = old.bridge.client.manifest(&spire).unwrap();
+    assert_eq!((m.owner.clone(), m.members.keys().cloned().collect::<Vec<_>>()), (pni.clone(), vec![pni.clone()]));
+    let control = m.control_group.id;
+    let groups: Vec<GroupId> = std::iter::once(control).chain(m.channels.iter().map(|c| c.group.id)).collect();
+    assert_eq!(groups.len(), 3);
+    old.stop().await;
+    for g in &groups {
+        let change = guild_core::backend::GroupChange { add_members: vec![me.clone()], make_admin: vec![me.clone()], ..Default::default() };
+        as_pni.update_group(g, change).await.unwrap();
+        as_pni.leave_group(g).await.unwrap();
+    }
+    assert!(net.group(&control).is_some_and(|g| g.invite_link.is_some()), "its link is on");
+
+    let s = start(account.clone(), &dir).await;
+    let alone = |s: &Side| groups.iter().all(|g| s.bridge.client.group_info(g).is_some_and(|i| i.members == [me.clone()].into()));
+    until("the bridge finds itself alone in The Spire's groups", || alone(&s)).await;
+    let ours = ServerId(s.call("mirror", json!({"guild": {"id": 8, "name": "Guild"}, "channels": [{"id": 80, "name": "general"}]})).await["server"].as_str().unwrap().into());
+    let listed = s.bridge.own_servers().await.unwrap();
+    let entry = |listed: &Value, sid: &ServerId| listed["servers"].as_array().unwrap().iter().find(|e| e["server"] == sid.0.as_str()).cloned().unwrap();
+    let e = entry(&listed, &spire);
+    assert_eq!((e["name"].as_str(), e["pni"].as_bool(), e["members"].as_u64(), e["channels"].as_u64()), (Some("The Spire"), Some(true), Some(0), Some(2)), "{e}");
+    assert_eq!((e["guilds"].clone(), e["made"].as_bool(), e["live"].as_u64()), (json!(["7"]), Some(true), Some(2)));
+    assert!(e["refusal"].as_str().unwrap().contains("still bridges 2 channels into The Spire"), "{e}");
+    let o = entry(&listed, &ours);
+    assert_eq!((o["pni"].as_bool(), o["members"].as_u64()), (Some(false), Some(0)), "{o}");
+    assert!(o["refusal"].as_str().unwrap().contains("still bridges 1 channel into Guild"), "{o}");
+    let refused = |r: Result<Value, String>| r.unwrap_err();
+    assert!(refused(s.bridge.delete_own_server(&spire.0, true).await).contains("stop bridging it first"));
+
+    // Unbridged, but Ada's invited to #lore: not even with force.
+    s.call("unmirror", json!({"guild": 7})).await;
+    let ada = net.account("Ada");
+    net.invite_pending(&lore, &ada.me());
+    until("the bridge sees Ada invited", || s.bridge.client.group_info(&lore).is_some_and(|i| i.pending.contains(&ada.me()))).await;
+    let why = "The Spire: the Signal group of #lore has 1 other in it (members, invited or asking to join).";
+    assert_eq!(entry(&s.bridge.own_servers().await.unwrap(), &spire)["refusal"], why);
+    for force in [false, true] {
+        assert_eq!(refused(s.bridge.delete_own_server(&spire.0, force).await), why);
+    }
+    assert!(s.bridge.client.manifest(&spire).is_some() && net.group(&lore).is_some_and(|g| g.members.contains(&me)));
+
+    // Nobody else: deleted.
+    account.update_group(&lore, guild_core::backend::GroupChange { remove_members: vec![ada.me()], ..Default::default() }).await.unwrap();
+    until("the bridge sees her gone", || s.bridge.client.group_info(&lore).is_some_and(|i| i.pending.is_empty())).await;
+    let d = s.bridge.delete_own_server(&spire.0, false).await.unwrap();
+    assert_eq!(d, json!({"deleted": spire.0, "name": "The Spire", "finished": true, "forgot": ["7"]}));
+    for g in &groups {
+        let g = net.group(g).unwrap();
+        assert!(g.members.is_empty() && g.pending.is_empty() && g.invite_link.is_none(), "left, its link off: {g:?}");
+    }
+    let mut r = control::Reassembler::default();
+    let said: Vec<control::ControlEvent> =
+        net.log().into_iter().filter(|(g, a, _)| g == &control && a == &me).filter_map(|(_, a, body)| r.push(&a, &body, now_ms()).ok().flatten()).collect();
+    assert!(!said.iter().any(|e| matches!(e, control::ControlEvent::Delta { .. } | control::ControlEvent::Manifest { .. })), "no deletion went out: {said:?}");
+    assert!(s.bridge.client.manifest(&spire).is_none() && !s.bridge.state().guilds.contains_key(&7));
+    assert_eq!(s.bridge.client.deleted_server(&spire).map(|d| (d.owner, d.finishing.is_none())), Some((pni.clone(), true)));
+    let left = s.bridge.own_servers().await.unwrap();
+    assert_eq!(left["servers"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect::<Vec<_>>(), vec!["Guild"]);
+    assert!(refused(s.bridge.delete_own_server(&spire.0, false).await).contains("deleted already"));
+    s.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

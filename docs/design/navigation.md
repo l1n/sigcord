@@ -82,6 +82,64 @@
 * **Following.** If someone else posts while you're scrolled up, both apps
   stay where you are and count the message on Jump to present. At the
   bottom, or when you post, they follow.
+* **Notices keep clear of Jump to present.** A notice floating over the
+  bottom of the chat sits just above the bar while it shows, never over
+  its words or its button, and otherwise just above the composer, never
+  over what you're typing (`present::notice_bottom`, 8 px above whichever
+  reaches higher). The desktop's toasts rested 88 px up from the window's
+  bottom, right where the bar's "Jump To Present" is; the phone's sat at
+  the very bottom, over the composer, where the desktop's never did.
+  * Desktop: the toasts are placed after the chat is drawn, from where its
+    list ends (`Jumps::present_up`, `notify.rs`), and from where the
+    composer starts (the list's bottom, `composer_top`). 88 px still
+    clears a composer of one line; a reply or files above it lift them.
+  * Phone (`lib/notice_lift.dart`): the bar and the composer's top
+    (`NoticeClear.composerTop`) say after each frame how far up they
+    reach, since the composer or the keyboard move them without building
+    them again. The chat's Scaffold, a channel's, a DM's or a thread's,
+    then floats its SnackBars just above. Screens with no composer leave
+    them at the bottom, as Flutter puts them.
+* **One "copied".** Android 13 and later shows its own confirmation,
+  with a preview, whenever an app copies, and asks apps not to add theirs
+  (Android's Copy and paste, "Avoid duplicate notifications"): ours
+  stacked under it. So we say "Group link copied." (and every other
+  copy's words) only where nothing else would, older Android, iOS and the
+  computers (`copied::app_confirms`; the phone's `lib/copied.dart` asks
+  Android's level once, as it starts). A notice that said more than
+  "copied" moves what it adds onto the screen: a vanity name's "People
+  join with it under Join a server." sits under it.
+* **Secrets on the clipboard.** Every Copy names what it copies
+  (`copied::What`), and core says how it goes (`copied::handling`). The
+  backup's recovery key and a webhook's address are secrets: shown once,
+  and whoever has them gets in. Links, ids, names and text aren't. A
+  secret goes on with each system's marks and comes off after a minute,
+  as Signal's own apps do for a recovery key (Signal-Android's
+  `copyToClipboardSensitive`, 60 s; Signal-iOS's recovery key screens,
+  local only and expiring after a minute; Signal-Desktop's backup key,
+  45 s and at quit).
+  * The marks: Android's `IS_SENSITIVE` extra (no preview in Android 13's
+    confirmation, no keyboard suggestion; `SecretCopy.kt`, since
+    Flutter's `Clipboard.setData` can't set it); iOS's `localOnly` (no
+    Universal Clipboard) and `expirationDate`; the Mac's
+    `org.nspasteboard.ConcealedType` and `TransientType`, on a pasteboard
+    prepared for this computer only (`copied/mac.rs`, beside GPUI's
+    writer); Windows' `ExcludeClipboardContentFromMonitorProcessing`,
+    `CanIncludeInClipboardHistory` and `CanUploadToCloudClipboard` (0);
+    X11's and Wayland's `x-kde-passwordManagerHint` = `secret`. GPUI's
+    `ClipboardItem` carries only text and metadata, so the desktop marks
+    a secret with the metadata `sigcord:secret`, which our vendored
+    Windows and Linux platforms turn into theirs (their SIGCORD-PATCH.md).
+  * Off only if it's still ours: something copied since stays, unlike
+    Signal's, which clear whatever is there. iOS's expiry takes our item
+    alone; the Mac compares the pasteboard's change count; Windows and
+    Linux, the clipboard's text; Android, an extra of ours on the clip.
+    Android lets only the app in front look at the clipboard, so a minute
+    that ends with us behind another app waits until we're in front
+    again. The computers also take it off as the app quits, if it's
+    still ours.
+  * The phone shows the key and the address as plain text, not
+    selectable, as the computer does: the selection menu's Copy would put
+    them on unmarked.
 * **Keeping your place.** Staying where you are takes work in both apps.
   * Phone: a list that grows up counts scroll offsets from the bottom, and
     Flutter keeps rows where their index was, with the newest message at
@@ -156,3 +214,88 @@
   and, let go a third of the way across or flicked, returns to the chat you
   were in. Without a jump, or once used, the same swipe opens the list.
   Android keeps those edges for its own back gesture.
+
+### Mark Unread (`mark_unread.rs`, `engine/mark_unread.rs`, `client/mark_unread.rs`, guild-ffi `mark_unread.rs`, `app/mark_unread.rs`, `lib/mark_unread.dart`)
+
+* **From a message, Discord's.** Its menu (the computer's right-click,
+  the phone's long press) and the computer's Alt+click (⌥-click) put the
+  chat's read position just before the message: it and everything after
+  count as unread again, mentions too (the badge, the inbox), and the NEW
+  line and its bar ("3 new messages since …") start there at once. Only on
+  someone else's message: ours never count as unread, so marking from one
+  would mark nothing that Mark Unread on the next one doesn't. Not in a
+  thread's view: the read position is the channel's, and a thread's
+  messages don't show there. On a later message than the NEW line it moves
+  the line down, as Discord's does.
+* **From a chat's menu, Signal's.** Discord has no Mark Unread on a
+  channel, so Signal's is the one to follow: a mark on the chat, its read
+  position left where it was. It shows as Signal's own mark does here
+  (`marked_unread`: a bold name, unread-only folders and their tab counts,
+  Mark As Read offered) and adds to no count, as there's nothing new to
+  count. Moving the read position back instead would bring back some run
+  of old messages and mentions nobody picked. The menu offers Mark Unread
+  where it doesn't offer Mark As Read (`can_mark_unread`), as Signal's does.
+* **It stays unread while you look at it.** Both apps read the open chat
+  each time they show its messages; that now goes through core's
+  `read_open`, which leaves a chat marked unread during this visit
+  (`MarkedUnread::held`), whatever comes in meanwhile. A visit starts when
+  a chat is opened (`open_chat`, which also takes the NEW line, before the
+  read): from another chat, from the list, the open chat tapped again, or
+  at start. Each visit's line is the one `open_chat` gives then, so the
+  open chat tapped again once it's read has none: both apps drop the old
+  line (the phone kept it) and stay where they were. So, as in Discord, it's read when you leave and come back, or
+  at once by Mark As Read (the menu, the bar, Esc, a notification's), by
+  acting in it (engine/acted.rs), or by a read on another of our devices.
+  `mark_read` reads whatever the mark; only the open chat's own reading
+  holds back. Neither app reads the open chat while it's out of sight
+  (the phone's app in the background, the computer's window behind
+  another): what comes then stays unread, sends no read receipts and
+  notifies, and is read when it's in front again. The computer read it
+  regardless, so a message there while you were away was never unread.
+* **Nothing is sent.** Signal's read sync only moves forward and we never
+  write its storage service (Signal's chat organisation), so a mark stays
+  on this device: no read receipt, no sync message. Reading the chat again
+  later reports only what Signal hadn't heard read before the mark
+  (`Mark::told`), so nobody gets a receipt or a sync twice. Moving the line
+  down past messages that came in meanwhile reads those here without
+  telling anyone, which nothing else here does; it's rare, and telling
+  would break the rule above.
+* **The newer read wins.** A read on another device after the mark (a
+  read sync past it, or a message of ours from there) reads the chat here
+  too and the mark goes: that device saw the chat. A sync for messages
+  before the mark changes nothing. Our other devices never hear of the
+  mark, so they show the chat read: the cost of not writing to Signal.
+* **It lasts.** The read position is saved in the store, as any is; the
+  mark (`ChatsState::marked`) with the engine's state. Whether it holds is
+  in memory: a restart is a new visit, so a chat the app reopens at start
+  is read then.
+* **Signal's own mark.** A chat the phone marked unread in Signal is
+  hidden here once read here (`ChatsState::unmarked`), saved, until
+  Signal drops the mark (see Signal's chat organisation: Marked unread);
+  we can't clear it in Signal, so it didn't show forever.
+
+### A server's and a channel's menus (`app/rail_menu.rs`, `app/chan_manage.rs`, `lib/server_sheet.dart`, `lib/admin.dart`)
+
+* **A server's, from the rail.** The computer's right-click on a server's
+  icon is the phone's long-press sheet: Mark As Read (resting when there's
+  nothing to read), Mute Server with its lengths and levels (or Unmute
+  Server, at once), Server Settings, Copy Invite Link, and Leave Server
+  after core's question, in the sheet's order, then Developer Mode's ids.
+  Each goes by the flags the sheet reads from that server's tree, for any
+  server, open or not: `can_mark_read`, the invite link where `can.invite`,
+  not `is_owner`. It had only the ids. The words and lines are Discord's;
+  Discord's other items there (Invite People, Hide Muted Channels, Create
+  Channel) aren't in the sheet, so neither app has them here: the server
+  menu has what it has.
+* **Server Settings differs on purpose.** The sheet asks `caps.overview`,
+  since the phone's Server settings is the overview page and each other
+  page is an item of its own in the server menu. The computer's is one
+  dialog of every page, so its item shows when any page is ours
+  (`settings::available_in`, from the same `caps`), as the server menu's
+  does. Both open the server first.
+* **A channel's.** For who manages channels, after the notification
+  items: Edit Channel, Permissions (with Manage Roles too: overrides are
+  manage_roles in core) and Delete Channel (core's question first), as
+  the phone's channel sheet has them, by the tree's `can`. They open the
+  forms the channel's gear opens. Follow is core's `can_follow` on both
+  (Scale and storage, Opt-in channels).

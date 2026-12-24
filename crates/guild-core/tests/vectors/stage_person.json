@@ -1,0 +1,41 @@
+{
+ "about": "Someone on a stage: where they are, and a moderator's choice for them (Move to Audience, Invite to Speak, or Move to Stage for oneself; the phone said \"Become a speaker\").",
+ "core": "guild_core::stage_words::person",
+ "pure": "stage_person",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "hand": false,
+    "me": false,
+    "speaking": true
+   },
+   "out": {
+    "line": "Speaker",
+    "move": "Move to Audience"
+   }
+  },
+  {
+   "in": {
+    "hand": true,
+    "me": false,
+    "speaking": false
+   },
+   "out": {
+    "line": "Hand raised",
+    "move": "Invite to Speak"
+   }
+  },
+  {
+   "in": {
+    "hand": false,
+    "me": true,
+    "speaking": false
+   },
+   "out": {
+    "line": "In the audience",
+    "move": "Move to Stage"
+   }
+  }
+ ]
+}

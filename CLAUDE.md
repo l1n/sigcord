@@ -21,7 +21,16 @@ Android and iOS. Next read `DESIGN.md` (an index of the design notes) and
   `guild-ffi`, the C ABI (JSON in, JSON out) that Flutter calls.
 - `third_party/ringrtc`: Signal's RingRTC, vendored with our patch. Read its
   `SIGCORD-PATCH.md` before changing anything there.
-  `third_party/ringrtc-android` builds Android's RingRTC from that copy.
+  `third_party/ringrtc-android` and `third_party/ringrtc-ios` build the
+  phones' RingRTC from that copy.
+- `third_party/presage`: presage (and its SQLite store), vendored with our
+  patch. Read its `SIGCORD-PATCH.md` before changing anything there.
+- `third_party/libsqlite3-sys`: SQLCipher for presage's store, vendored with
+  our patch: it frees nothing at exit, which crashed databases still
+  closing.
+- `third_party/gpui-pre-windows`: GPUI's Windows platform, vendored with our
+  patch so the Windows build draws under Wine. Read its `SIGCORD-PATCH.md`
+  before changing anything there.
 - Each Cargo workspace has its own `Cargo.lock`: the root (core, signalcli,
   admind, video-reactions), `apps/desktop` (desktop, calls, map),
   `mobile/rust` (presage, ffi) and `fuzz`.
@@ -38,7 +47,7 @@ are `app.sigcord`, and the old Android package moves people there
 
 - One task, one worktree: `./dev worktree add <name> [core|desktop|signal|mobile|all]`
   makes `../sg-wt/<name>` on branch `wt/<name>`, with cloned build caches for
-  the sets you name. Work and build only there.
+  the sets you name (name only those you'll build). Work and build only there.
 - Commit on `wt/<name>` with `env -u DEVELOPER_DIR -u SDKROOT git`. Never
   push, merge, or touch `main`: the integrator merges, runs the full suite
   and removes the worktree.
@@ -48,8 +57,8 @@ are `app.sigcord`, and the old Android package moves people there
   `apps/desktop/src/app.rs` and the Flutter store and home.
 - Shared files (`Cargo.toml`s, lockfiles, `pubspec.yaml`, Gradle files,
   `dev`, `scripts/`): re-read them just before editing, change only the lines
-  you need, and list them in your report. Add a dependency only if it's
-  already in that workspace's lockfile; otherwise ask, and say why.
+  you need, and list them in your report. New dependencies are fine:
+  name them in your report and say why.
 - Don't edit `docs/feature-matrix.md`: only the integrator does. Put the row
   text you propose in your report.
 
@@ -77,36 +86,47 @@ xcrun stubs (Metal shaders, Apple linking, Flutter's tooling), and its
 `LD`/`CC` and `NIX_*` flags break Xcode builds.
 
 - Don't grep recursively into `target*` or `build` folders; it hangs.
-- Builds are large and other agents build at once. `./dev` handles it: a
-  build that finds the disk low deletes old build copies (`./dev prune`),
-  then waits for space, and at most two big builds (test-all, apk, ios-sim,
-  release) run at once; the rest wait their turn (scripts/gate.py). So
-  build through `./dev`, let it wait, and don't loop on rebuilds. Stop and
-  report only if `./dev` itself gives up.
+- Builds are large and other agents build at once. `./dev` handles it
+  (docs/design/build-disk.md): every build waits until the disk has room
+  for what that command grew before, on top of what running builds may
+  still grow and 10 GB kept free, and at most two big builds (test-all,
+  apk, ios-sim, itest, release) run at once. A build that has to wait
+  first deletes old build copies (`./dev prune`); each build sweeps its own
+  checkout after, and worktrees idle for a day lose their caches (never
+  their sources). A build that waits with nothing else running or ahead
+  of it sweeps harder (copies superseded an hour ago, worktrees idle an
+  hour), and gives up at once if that's still not enough. So build
+  through `./dev`, let it wait, and don't loop on rebuilds or delete
+  caches by hand. Stop and report only if `./dev` itself gives up.
+- `./dev disk` shows what holds the space. Don't go by `du`: it counts the
+  blocks a worktree's caches share with main's once per copy, several
+  times what they take.
 
-## Hard rules
+## Before you act
 
-People use this on real Signal accounts, so mistakes reach real people. These
-are limits, not preferences: if a task seems to need one, stop and say so.
+The user's own Signal account is linked on this Mac, and testers use the
+apps on theirs. These limits come from that, or from how agents share this
+machine; they're not taste.
 
-- Never use a real Signal account: don't register, link a device, show or
-  scan a QR code, or send real messages. Make no live requests (Signal's
-  servers, GIPHY): use the demo and the mock network.
-- Never start real calls or open a microphone, camera, screen capture or
-  speaker, in tests or otherwise. The mock and demo make up their media.
-- Never install on a real phone; only the integrator does, with
-  `./dev phone`. Point adb at nothing but the emulator.
-- Never launch, kill or reinstall the installed Mac app or a running
-  `guild-desktop`; only the integrator does, with `./dev install` and a
-  graceful quit and reopen after each merge that changes the desktop app.
-- Don't read the app's or Signal's data and logs (under `~/Library`), and
-  never print message or contact contents.
-- Never modify `~/.cargo` (its presage and libsignal checkouts are
-  read-only: work around them in our code), the Android SDK, AVDs, Flutter
-  or Xcode, and never accept a licence.
-- Don't delete anything outside your worktree.
-- Keep personal details out of the repo and your commits: no names, emails,
-  phone numbers, hostnames or server addresses.
+- Anything other people see or receive waits for the integrator, who asks
+  the user: sending real messages, ringing real calls, creating or changing
+  real groups or profiles, deploying the Fletcher bridge, pushing to GitHub.
+  Use the demo and the mock network; they're faster anyway.
+- The integrator alone installs on the user's phone (`./dev phone`),
+  installs or restarts the Mac app (`./dev install`), links an account
+  (`./dev signal`, link QR codes) and uses emulator 1. Agents use
+  emulator 2. Two of us doing these at once collide.
+- Contacting Signal's servers to diagnose something is fine, and so is
+  reading the Mac app's log (`~/Library/Logs/sigcord`). Keep message and
+  contact contents out of what you write down.
+- Updating toolchains (Flutter, Android SDK, Rust, Xcode's tools) is fine,
+  including the licences an update needs. Do it when no other build is
+  using them, and say so in your report.
+- `~/.cargo`'s git checkouts (presage, libsignal) are rewritten by cargo, so
+  edits there vanish: patch through a vendored copy, as `third_party/` does.
+- Don't delete anything outside your worktree: other agents' work is there.
+- Keep personal details out of the repo (names, numbers, addresses, the
+  update group's link): it's pushed to GitHub.
 
 ## Testing
 

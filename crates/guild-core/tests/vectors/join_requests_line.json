@@ -1,0 +1,31 @@
+{
+ "about": "Who's asking to join a call on our link, in a line.",
+ "core": "guild_core::calls::links::requests_line",
+ "pure": "join_requests_line",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "names": []
+   },
+   "out": ""
+  },
+  {
+   "in": {
+    "names": [
+     "Ada"
+    ]
+   },
+   "out": "Ada would like to join"
+  },
+  {
+   "in": {
+    "names": [
+     "Ada",
+     "Bo"
+    ]
+   },
+   "out": "2 people would like to join"
+  }
+ ]
+}

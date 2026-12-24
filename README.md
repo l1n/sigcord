@@ -139,8 +139,12 @@ cd ../sg-wt/my-fix && ./dev test-all
 
 The sets after the name (`core`, `desktop`, `signal`, `mobile`, `all`) pick
 which build caches come along. They're APFS clones (`cp -c`), which take no
-space until a file changes, so a worktree rebuilds only our own crates, not
-the registry and git dependencies. The git-ignored inputs a build needs come
+space until a file changes, and files that match the checkout the caches
+came from keep its timestamps, so a worktree rebuilds only what differs; a
+cache main lacks comes from the
+worktree that built it last. `./dev disk` shows what they really take (`du`
+counts shared blocks once per copy), and builds keep the disk in budget
+themselves: docs/design/build-disk.md. The git-ignored inputs a build needs come
 along always: Twemoji, the mobile Rust libraries and the records of what they
 were built from, RingRTC's Android build, the iOS frameworks, the flake tools
 in `.tools/`. Every `./dev` command works the same inside a worktree and

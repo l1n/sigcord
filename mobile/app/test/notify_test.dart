@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' show AppLifecycleState;
 
+import 'package:flutter/foundation.dart' show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:signal_guilds/native.dart' show Guild;
@@ -9,11 +10,22 @@ import 'package:signal_guilds/pure.dart';
 import 'package:signal_guilds/store.dart' show GuildStore, Json;
 import 'package:signal_guilds/theme.dart' show avatarColor;
 
-/// The demo's chats by the last world's ids (FFI demo_chat).
+/// The demo's chats by the last world's ids (FFI demo_chat), and the
+/// app's badge (FFI app_badge: the count, and each chat's share).
 class _Guild extends Fake implements Guild {
   final chats = <String, String>{};
+  int badge = 0;
+  final shares = <String, int>{};
+
+  /// Chats with nothing unread as the app starts (FFI notes_at_start).
+  List<Json> read = [];
   @override
   Future<dynamic> call(String method, [Map<String, dynamic> params = const {}]) async {
+    if (method == 'app_badge') {
+      final g = params['group'] as String?;
+      return {'count': badge, if (g != null) 'chat': shares[g] ?? 0};
+    }
+    if (method == 'notes_at_start') return read;
     expect(method, 'demo_chat');
     return chats[params['group']];
   }
@@ -35,21 +47,40 @@ class _Store extends Fake implements GuildStore {
   /// Holds replies until completed (a slow send).
   Completer<void>? slow;
 
+  /// Holds reads until completed (slow to save and tell).
+  Completer<void>? slowRead;
+
   final notes = StreamController<Json>.broadcast();
   @override
   Stream<Json> get notifications => notes.stream;
   @override
   final String? group;
+
+  /// Holds the photos until completed (a slow network).
+  Completer<void>? slowPhotos;
   @override
-  Future<Uint8List?> avatarOf(String aci) async => null;
+  Future<Uint8List?> avatarOf(String aci) async {
+    await slowPhotos?.future;
+    return null;
+  }
   @override
-  void addListener(VoidCallback listener) {}
+  List<Json> servers = [];
+  final listeners = <VoidCallback>[];
   @override
-  void removeListener(VoidCallback listener) {}
+  void addListener(VoidCallback listener) => listeners.add(listener);
   @override
-  Future<void> markReadIn(String group) async {
+  void removeListener(VoidCallback listener) => listeners.remove(listener);
+  void changed() {
+    for (final l in [...listeners]) {
+      l();
+    }
+  }
+  @override
+  Future<void> markReadIn(String group, {bool reported = false}) async {
     if (group == 'gone') throw StateError('no such chat');
-    log.add('read $group');
+    await slowRead?.future;
+    // A press is answered once its read is saved and told.
+    log.add(reported ? 'read $group' : 'read $group, not waited for');
   }
 
   @override
@@ -144,8 +175,8 @@ void main() {
       final n = Notifier(store);
       await n.start();
       expect(store.log, ['read g1', 'reply g2: on my way'], reason: 'one that fails doesn’t stop the rest');
-      expect(calls.map((c) => c.method), ['launchTarget', 'takeActions', 'actionsDone'],
-          reason: 'iOS ends its background time once they are all done');
+      expect(calls.map((c) => c.method).where((m) => m != 'setBadge'), ['launchTarget', 'takeActions', 'actionsDone'],
+          reason: 'the phone lets go of the process once they are all done');
       n.stop();
     });
 
@@ -195,10 +226,281 @@ void main() {
       n.stop();
     });
 
+    /// Core's word that [group] was read up to [upTo], [left] still unread:
+    /// here or on another device, all the same.
+    Map<String, dynamic> read(String group, int upTo, [int left = 0]) => {'group': group, 'read_up_to': upTo, 'read': left};
+
+    /// What reached the phone's side, in order: 'show <id> <body>' (and
+    /// 'quietly'), 'cancel <id>'.
+    List<String> done() => [
+          for (final c in calls)
+            if (c.method == 'show')
+              '${(c.arguments as Map)['quiet'] == true ? 'quietly ' : ''}show ${(c.arguments as Map)['id']} ${(c.arguments as Map)['body']}'
+            else if (c.method == 'cancel')
+              'cancel ${(c.arguments as Map)['id']}'
+        ];
+    Future<void> gathered() => Future<void>.delayed(Notifier.gather + const Duration(milliseconds: 200));
+    final g = Notifier.idFor('g');
+
+    test('a chat read on another device takes its notification down, and only its own', () async {
+      final store = _Store();
+      final n = Notifier(store);
+      await n.start();
+      store.notes
+        ..add(note('a1', 'Ada', 'one'))
+        ..add({...note('b2', 'Bo', 'lol'), 'group': 'h'});
+      await gathered();
+      store.notes.add(read('g', 1000));
+      await gathered();
+      expect(done(), ['show $g Ada: one', 'show ${Notifier.idFor('h')} Bo: lol', 'cancel $g']);
+      n.stop();
+    });
+
+    test('read in part, it says what’s left without a sound', () async {
+      final store = _Store();
+      final n = Notifier(store);
+      await n.start();
+      store.notes
+        ..add(note('a1', 'Ada', 'one'))
+        ..add({...note('a1', 'Ada', 'two'), 'sent_at': 2000});
+      await gathered();
+      store.notes.add(read('g', 1000, 1));
+      await gathered();
+      expect(done(), ['show $g Ada: two (+1 more)', 'quietly show $g Ada: two']);
+      n.stop();
+    });
+
+    test('with another device in use a message waits, the phone kept running for it, and never shows once read there', () async {
+      final store = _Store();
+      final n = Notifier(store);
+      await n.start();
+      List<int> holds() => [for (final c in calls) if (c.method == 'hold') (c.arguments as Map)['ms'] as int];
+      store.notes.add({...note('a1', 'Ada', 'one'), 'wait': true});
+      await gathered();
+      expect(done(), isEmpty);
+      expect(holds().single, inInclusiveRange(4000, 5000));
+      store.notes.add(read('g', 1000));
+      await gathered();
+      expect(done(), ['cancel $g']);
+      expect(holds().last, 0, reason: 'nothing left to stay up for');
+      n.stop();
+    });
+
+    test('one not read there comes when its wait is over, or at once if iOS is about to suspend us', () async {
+      final store = _Store();
+      final n = Notifier(store);
+      await n.start();
+      store.notes.add({...note('a1', 'Ada', 'one'), 'wait': true});
+      await gathered();
+      await messenger.handlePlatformMessage(NativeNotify.ch.name, NativeNotify.ch.codec.encodeMethodCall(const MethodCall('showHeld')), null);
+      await Future<void>.delayed(Duration.zero);
+      expect(done(), ['show $g Ada: one']);
+      expect(calls.last.method, 'hold', reason: 'let go only after it was posted');
+      expect((calls.last.arguments as Map)['ms'], 0);
+      calls.clear();
+      final t = Stopwatch()..start();
+      store.notes.add({...note('a1', 'Ada', 'two'), 'sent_at': 2000, 'wait': true});
+      while (done().isEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(done(), ['show $g Ada: two (+1 more)']);
+      expect(t.elapsedMilliseconds, greaterThanOrEqualTo(5000));
+      n.stop();
+    });
+
+    test('one read before it was up never is: still gathered, or its photos still loading', () async {
+      final store = _Store();
+      final n = Notifier(store);
+      await n.start();
+      // Gathered with the read that covers it.
+      store.notes
+        ..add(note('a1', 'Ada', 'one'))
+        ..add(read('g', 1000));
+      await gathered();
+      expect(done(), ['cancel $g']);
+      calls.clear();
+      // Its photos are slow, and the chat's read first.
+      store.slowPhotos = Completer();
+      store.notes.add({...note('a1', 'Ada', 'two'), 'sent_at': 2000});
+      await gathered();
+      store.notes.add(read('g', 2000));
+      await gathered();
+      store.slowPhotos!.complete();
+      await Future<void>.delayed(Duration.zero);
+      expect(done(), ['cancel $g']);
+      n.stop();
+    });
+
+    test('read in part while its photos load: what’s left alerts, as nothing has yet', () async {
+      final store = _Store()..slowPhotos = Completer();
+      final n = Notifier(store);
+      await n.start();
+      store.notes
+        ..add(note('a1', 'Ada', 'one'))
+        ..add({...note('a1', 'Ada', 'two'), 'sent_at': 2000});
+      await gathered();
+      store.notes.add(read('g', 1000, 1));
+      await gathered();
+      store.slowPhotos!.complete();
+      await Future<void>.delayed(Duration.zero);
+      expect(done(), ['show $g Ada: two'], reason: 'once, and not quietly');
+      n.stop();
+    });
+
+    test('one from before a restart goes if its chat has nothing unread, by the same id', () async {
+      expect(Notifier.idFor('g1+/='), 0x39df8517, reason: 'the same in every run and build (FNV-1a)');
+      final store = _Store();
+      store.guild.read = [read('g', 5000)];
+      final n = Notifier(store);
+      await n.start();
+      await gathered();
+      expect(done(), ['cancel $g']);
+      // And later, read on the phone's own time: only its tag is known.
+      store.notes.add(read('h', 5000));
+      store.notes.add(read('i', 5000, 2));
+      await gathered();
+      expect(done(), ['cancel $g', 'cancel ${Notifier.idFor('h')}'], reason: 'i has two unread: its may say one of them');
+      n.stop();
+    });
+
+    test('one replied in stays up with the reply, though replying reads the chat', () async {
+      final store = _Store();
+      final n = Notifier(store);
+      await n.start();
+      store.notes.add(note('a1', 'Ada', 'one'));
+      await gathered();
+      await messenger.handlePlatformMessage(NativeNotify.ch.name,
+          NativeNotify.ch.codec.encodeMethodCall(const MethodCall('action', {'kind': 'reply', 'group': 'g', 'id': 5, 'text': 'hi'})), null);
+      store.notes.add(read('g', 1000));
+      await gathered();
+      expect(done(), ['show $g Ada: one'], reason: 'as Signal’s app leaves it (Android)');
+      // The next message takes its place; read, that one goes.
+      store.notes.add({...note('a1', 'Ada', 'two'), 'sent_at': 2000, 'read_up_to': 1000});
+      // Held until five seconds after the last.
+      while (done().length < 2) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      store.notes.add(read('g', 2000));
+      await gathered();
+      expect(done(), ['show $g Ada: one', 'show $g Ada: two', 'cancel $g']);
+      n.stop();
+    });
+
+    test('the icon’s number is core’s, asked again when the counts change; a chat’s notification carries its share, not the count', () async {
+      final store = _Store()..guild.badge = 3;
+      final n = Notifier(store);
+      await n.start();
+      await Future<void>.delayed(Duration.zero);
+      List<Object?> badges() => calls.where((c) => c.method == 'setBadge').map((c) => (c.arguments as Map)['count']).toList();
+      expect(badges(), [3], reason: 'as it starts');
+      // New counts (the store's servers again): asked again, set if changed.
+      store.guild.badge = 5;
+      store.servers = [
+        {'id': 'home', 'unread': 5}
+      ];
+      store.changed();
+      await Future<void>.delayed(Duration.zero);
+      expect(badges(), [3, 5]);
+      store.changed();
+      store.servers = [...store.servers];
+      store.changed();
+      await Future<void>.delayed(Duration.zero);
+      expect(badges(), [3, 5], reason: 'unchanged: not set again');
+      // A chat's notification: its share for Android's launchers, and not
+      // the count, which iOS would put on the icon later, over a newer one
+      // (the icon stayed at 10 after a read made it 7: PhoneUITests).
+      store.guild.shares['g'] = 2;
+      store.notes.add(note('a1', 'Ada', 'one'));
+      await Future<void>.delayed(Notifier.gather + const Duration(milliseconds: 200));
+      final shown = calls.where((c) => c.method == 'show').single.arguments as Map;
+      expect(shown['number'], 2);
+      expect(shown.containsKey('badge'), isFalse, reason: 'the icon’s number goes by setBadge alone');
+      // Signed out: no number on the icon.
+      n.stop();
+      await Future<void>.delayed(Duration.zero);
+      expect(badges().last, 0);
+    });
+
+    test('a live Mark read is answered only once the read is saved and told', () async {
+      final store = _Store()..slowRead = Completer();
+      final n = Notifier(store);
+      await n.start();
+      var answered = false;
+      final press = messenger
+          .handlePlatformMessage(NativeNotify.ch.name,
+              NativeNotify.ch.codec.encodeMethodCall(const MethodCall('action', {'kind': 'read', 'group': 'g1', 'id': 3})), null)
+          .then((_) => answered = true);
+      await Future<void>.delayed(Duration.zero);
+      expect(answered, false, reason: 'iOS may suspend the app once it has the answer');
+      store.slowRead!.complete();
+      await press;
+      expect(store.log, ['read g1']);
+      n.stop();
+    });
+
+    /// A live press, as the phone sends it: its answer (null: none).
+    Future<ByteData?> press(Map<String, Object> a) =>
+        messenger.handlePlatformMessage(NativeNotify.ch.name, NativeNotify.ch.codec.encodeMethodCall(MethodCall('action', a)), null);
+
+    test('presses from before Dart listened are said done only once each read is saved and told', () async {
+      final store = _Store()..slowRead = Completer();
+      queued = [
+        {'kind': 'read', 'group': 'g1', 'id': 3},
+      ];
+      final n = Notifier(store);
+      final started = n.start();
+      while (!calls.any((c) => c.method == 'takeActions')) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      for (var i = 0; i < 10; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(calls.map((c) => c.method), isNot(contains('actionsDone')),
+          reason: 'both phones let go of the process at actionsDone, and may end it there');
+      store.slowRead!.complete();
+      await started;
+      expect(store.log, ['read g1']);
+      expect(calls.last.method, 'actionsDone');
+      n.stop();
+    });
+
+    test('a live press that fails is still answered, so the phone lets go of it', () async {
+      final n = Notifier(_Store());
+      await n.start();
+      final answer = await press({'kind': 'read', 'group': 'gone', 'id': 4});
+      expect(answer, isNotNull, reason: 'no answer would hold the process until its time ran out');
+      expect(() => NativeNotify.ch.codec.decodeEnvelope(answer!), throwsA(isA<PlatformException>()),
+          reason: 'an error is an answer too (Notify.kt and Notify.swift let go on any)');
+      n.stop();
+    });
+
+    test('both phones take the one path: the same calls, answered the same way', () async {
+      final seen = <TargetPlatform, List<String>>{};
+      for (final p in [TargetPlatform.android, TargetPlatform.iOS]) {
+        debugDefaultTargetPlatformOverride = p;
+        try {
+          calls.clear();
+          queued = [
+            {'kind': 'read', 'group': 'g1', 'id': 3},
+          ];
+          final store = _Store();
+          final n = Notifier(store);
+          await n.start();
+          final answer = await press({'kind': 'reply', 'group': 'g2', 'id': 5, 'text': 'hi'});
+          seen[p] = [...calls.map((c) => c.method).where((m) => m != 'setBadge'), if (answer != null) 'answered', ...store.log];
+          n.stop();
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
+      }
+      expect(seen[TargetPlatform.iOS], ['launchTarget', 'takeActions', 'actionsDone', 'answered', 'read g1', 'reply g2: hi']);
+      expect(seen[TargetPlatform.android], seen[TargetPlatform.iOS]);
+    });
+
     test('nothing queued: no actionsDone', () async {
       final n = Notifier(_Store());
       await n.start();
-      expect(calls.map((c) => c.method), ['launchTarget', 'takeActions']);
+      expect(calls.map((c) => c.method).where((m) => m != 'setBadge'), ['launchTarget', 'takeActions']);
       n.stop();
     });
 

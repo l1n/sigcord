@@ -1,5 +1,6 @@
 //! Server settings: overview (name, description, icon), roles, emoji and
-//! sticker packs, AutoMod, rules screening, bans, the audit log. Each tab only shows to people whose permissions
+//! sticker packs, AutoMod, rules screening, bans, the audit log, and the
+//! owner's Delete Server. Each tab only shows to people whose permissions
 //! let them use it; the core checks again when the edit is published.
 
 use crate::app::GuildApp;
@@ -52,7 +53,10 @@ const TABS: [Tab; 13] = [
 /// let us change on it (Join Requests: a link that asks, or someone still
 /// waiting, since everyone may invite by default).
 fn shown(app: &GuildApp, tab: Tab) -> bool {
-    let c = &app.tree().caps;
+    shown_in(&app.tree().caps, tab)
+}
+
+fn shown_in(c: &guild_core::admin_view::ServerCaps, tab: Tab) -> bool {
     match tab {
         Tab::Overview => c.overview,
         Tab::Roles => c.roles,
@@ -72,22 +76,27 @@ fn shown(app: &GuildApp, tab: Tab) -> bool {
 }
 
 impl Tab {
-    fn label(self) -> &'static str {
+    /// Its page's key in core (`server_pages`, `ServerCaps`).
+    fn key(self) -> &'static str {
         match self {
-            Tab::Overview => "Overview",
-            Tab::Roles => "Roles",
-            Tab::Emoji => "Emoji & Stickers",
-            Tab::AutoMod => "AutoMod",
-            Tab::Rules => "Rules Screening",
-            Tab::Requests => "Join Requests",
-            Tab::Template => "Server Template",
-            Tab::Onboarding => "Onboarding",
-            Tab::Invites => "Invites",
-            Tab::Discovery => "Discovery",
-            Tab::Integrations => "Integrations",
-            Tab::Bans => "Bans",
-            Tab::Audit => "Audit Log",
+            Tab::Overview => "overview",
+            Tab::Roles => "roles",
+            Tab::Emoji => "emoji",
+            Tab::AutoMod => "automod",
+            Tab::Rules => "rules",
+            Tab::Requests => "join_requests",
+            Tab::Template => "template",
+            Tab::Onboarding => "onboarding",
+            Tab::Invites => "invites",
+            Tab::Discovery => "discovery",
+            Tab::Integrations => "integrations",
+            Tab::Bans => "bans",
+            Tab::Audit => "audit",
         }
+    }
+    /// Core's name for it, Discord's (the phone's rows too).
+    fn label(self) -> &'static str {
+        page(self.key())
     }
     fn icon(self) -> &'static str {
         match self {
@@ -165,8 +174,13 @@ fn heading(text: impl Into<SharedString>) -> Div {
     div().text_base().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(text.into())
 }
 
-fn section(text: &'static str) -> Div {
-    div().pt_4().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(text)
+fn section(text: impl Into<SharedString>) -> Div {
+    div().pt_4().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(text.into())
+}
+
+/// A page's (or a part's) name, from core.
+fn page(key: &str) -> &'static str {
+    guild_core::server_pages::label(key)
 }
 
 fn note(text: impl Into<SharedString>) -> Div {
@@ -260,18 +274,21 @@ impl AmActions {
     }
 }
 
-/// Discord's AutoMod timeout lengths.
-const AM_TIMEOUTS: [(&str, Option<u32>); 7] =
-    [("Off", None), ("60 secs", Some(60)), ("5 mins", Some(300)), ("10 mins", Some(600)), ("1 hour", Some(3_600)), ("1 day", Some(86_400)), ("1 week", Some(7 * 86_400))];
-
 fn row() -> Div {
     div().flex().items_center().gap_3().px_2().py_1p5().rounded(px(4.)).hover(|s| s.bg(t::hover_strong()))
 }
 
 /// Open the settings on `tab` (or the first one we may use).
-/// Whether we may change anything Server Settings shows.
+/// Whether we may change anything Server Settings shows: core's
+/// `caps.settings`, the phone's too.
 pub fn available(app: &GuildApp) -> bool {
-    TABS.iter().any(|t| shown(app, *t))
+    available_in(&app.tree().caps)
+}
+
+/// The same for any server, by its tree's `caps` (a server's right-click
+/// on the rail, open or not).
+pub fn available_in(caps: &guild_core::admin_view::ServerCaps) -> bool {
+    caps.settings
 }
 
 pub fn open(app: Entity<GuildApp>, this: &mut GuildApp, tab: Option<Tab>, window: &mut Window, cx: &mut Context<GuildApp>) {
@@ -294,7 +311,8 @@ pub fn open_settings(app: Entity<GuildApp>, this: &mut GuildApp, tab: Option<Tab
     let pack_title = input(window, cx, "Pack name", "");
     let am_input = input(window, cx, "Add words or phrases, separated by commas", "");
     let am_allow_input = input(window, cx, "Words the lists shouldn't catch, separated by commas", "");
-    let rule_input = input(window, cx, "e.g. Be kind. No harassment or hate speech.", "");
+    // Core's longest rule (Discord's 300 characters), the phone's box's too.
+    let rule_input = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. Be kind. No harassment or hate speech.").validate(|s, _| s.chars().count() <= guild_core::limits::MAX_RULE_CHARS));
     let app2 = app.clone();
     let form = cx.new(|cx| {
         // Redraw as the server changes (a role deleted, an unban landing).
@@ -330,7 +348,7 @@ pub fn open_settings(app: Entity<GuildApp>, this: &mut GuildApp, tab: Option<Tab
     });
     let f = form.clone();
     window.open_dialog(cx, move |d, _, _| {
-        d.title("Server Settings").w(px(780.)).child(f.clone()).footer(
+        d.title(guild_core::app_words::SERVER_SETTINGS).w(px(780.)).child(f.clone()).footer(
             div().flex().justify_end().pt_3().child(Button::new("done").primary().label("Done").on_click(|_, w, cx| w.close_dialog(cx))),
         )
     });
@@ -366,9 +384,9 @@ impl ServerSettings {
 
 impl Render for ServerSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (m, client, allowed, members_bans) = {
+        let (m, client, allowed, members_bans, delete) = {
             let a = self.app.read(cx);
-            (a.manifest().cloned(), a.client.clone(), TABS.iter().copied().filter(|t| shown(a, *t)).collect::<Vec<_>>(), a.members_list().bans.clone())
+            (a.manifest().cloned(), a.client.clone(), TABS.iter().copied().filter(|t| shown(a, *t)).collect::<Vec<_>>(), a.members_list().bans.clone(), a.tree().caps.delete)
         };
         let Some(m) = m else {
             return div().p_4().text_color(t::muted()).child("You're no longer in this server.").into_any_element();
@@ -401,6 +419,31 @@ impl Render for ServerSettings {
                         f.tab = tab;
                         cx.notify()
                     })),
+            );
+        }
+        // Last, in red, as in Discord: the owner's alone (app/delete_server.rs).
+        if delete {
+            let app = self.app.clone();
+            nav = nav.child(div().h(px(1.)).mx_2().my_1().bg(t::hover_strong())).child(
+                div()
+                    .id("settings-delete-server")
+                    .h(px(32.))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .text_color(t::danger_text())
+                    .hover(|s| s.bg(t::hover_strong()))
+                    .child(tw::icon("trash", px(16.)).text_color(t::danger_text()))
+                    .child("Delete Server")
+                    .on_click(move |_, w, cx| {
+                        w.close_dialog(cx);
+                        app.update(cx, |a, cx| {
+                            a.confirm_delete_server(w, cx);
+                        });
+                    }),
             );
         }
         let content = match self.tab {
@@ -503,7 +546,7 @@ impl ServerSettings {
             let editable = guild_core::admin_view::role_editable(m, &me, r);
             let label = format!("{}{}", r.emoji.clone().map(|e| e + " ").unwrap_or_default(), r.name);
             let mut line = row()
-                .child(div().size(px(12.)).flex_none().rounded_full().bg(rgb(if r.color == 0 { 0x99aab5 } else { r.color })))
+                .child(div().size(px(12.)).flex_none().rounded_full().bg(rgb(if r.color == 0 { guild_core::admin_view::NO_ROLE_COLOR } else { r.color })))
                 .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).child(tw::line(&label, px(16.))))
                 .child(div().w(px(90.)).text_xs().text_color(t::muted()).child(SharedString::from(match holders {
                     1 => "1 member".to_string(),
@@ -523,6 +566,12 @@ impl ServerSettings {
             } else {
                 line = line.child(icon_button(("role-locked", i), "lock", "At or above your highest role", false).cursor_default());
             }
+            // Developer Mode's id, a role having no menu (app/copy_ids.rs).
+            let target = guild_core::engine::copy_ids::CopyTarget::Role { server: self.sid.0.clone(), role: r.id.0.clone() };
+            for (k, item) in client.copy_items(&target).into_iter().enumerate() {
+                let text = item.text;
+                line = line.child(Button::new(("role-copy", i * 8 + k)).small().ghost().label(item.label).on_click(move |_, _, cx| crate::copied::copy(text.clone(), crate::copied::What::Text, cx)));
+            }
             list = list.child(line);
         }
         if m.roles.is_empty() {
@@ -533,7 +582,7 @@ impl ServerSettings {
             .flex()
             .flex_col()
             .child(
-                div().flex().items_center().justify_between().child(heading(format!("Roles — {}", m.roles.len()))).child(Button::new("create-role").primary().small().label("Create Role").on_click(move |_, w, cx| {
+                div().flex().items_center().justify_between().child(heading(format!("{} — {}", page("roles"), m.roles.len()))).child(Button::new("create-role").primary().small().label("Create Role").on_click(move |_, w, cx| {
                     let ent = app2.clone();
                     app2.update(cx, |a, cx| forms::open_create_role(ent, a, w, cx));
                 })),
@@ -622,9 +671,12 @@ impl ServerSettings {
             change(f.am_actions.get_or_insert_with(|| saved.clone()));
         };
         let (e1, e2, e3, e4, e5, e6) = (edit.clone(), edit.clone(), edit.clone(), edit.clone(), edit.clone(), edit.clone());
-        // Mention spam: off, or more than N (1–50).
+        // Mention spam: off, or more than N; core's words and range, the
+        // phone's too.
         let limit = a.mention_limit;
-        let n = limit.unwrap_or(5);
+        let row = guild_core::automod_mentions::mention_limit(limit);
+        let n = row.value;
+        let (min, max) = (row.min, row.max);
         let stepper = |id: &'static str, icon: &'static str, enabled: bool| {
             div()
                 .id(id)
@@ -647,20 +699,19 @@ impl ServerSettings {
                 e1(f, &|x| x.mention_limit = on.then_some(n));
                 cx.notify()
             })))
-            .child(div().text_color(t::text_strong()).child("Block mention spam"))
+            .child(div().text_color(t::text_strong()).child(SharedString::from(row.title)))
             .when(limit.is_some(), |d| {
-                d.child(div().text_sm().text_color(t::muted()).child("more than"))
-                    .child(stepper("am-mention-down", "minus", n > 1).on_click(cx.listener(move |f, _, _, cx| {
-                        e2(f, &|x| x.mention_limit = Some(n.saturating_sub(1).max(1)));
-                        cx.notify()
-                    })))
-                    .child(div().w(px(24.)).text_center().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(SharedString::from(n.to_string())))
-                    .child(stepper("am-mention-up", "plus", n < 50).on_click(cx.listener(move |f, _, _, cx| {
-                        e3(f, &|x| x.mention_limit = Some((n + 1).min(50)));
-                        cx.notify()
-                    })))
-                    .child(div().text_sm().text_color(t::muted()).child("mentions"))
+                d.child(stepper("am-mention-down", "minus", n > min).on_click(cx.listener(move |f, _, _, cx| {
+                    e2(f, &|x| x.mention_limit = Some(guild_core::automod_mentions::clamp(n as i64 - 1)));
+                    cx.notify()
+                })))
+                .child(div().w(px(24.)).text_center().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(SharedString::from(n.to_string())))
+                .child(stepper("am-mention-up", "plus", n < max).on_click(cx.listener(move |f, _, _, cx| {
+                    e3(f, &|x| x.mention_limit = Some(guild_core::automod_mentions::clamp(n as i64 + 1)));
+                    cx.notify()
+                })))
             });
+        let mentions = div().flex().flex_col().gap_1().child(mentions).child(div().text_sm().text_color(t::muted()).child(SharedString::from(row.summary)));
         // Alerts: a channel, or none.
         let mut alerts = div().flex().flex_wrap().gap_1().pt_1();
         alerts = alerts.child(forms::chip("am-alert-none", "Don't send alerts", a.alert_channel.is_none()).on_click(cx.listener({
@@ -679,12 +730,13 @@ impl ServerSettings {
                 cx.notify()
             })));
         }
-        // Timeout: off or one of Discord's lengths.
+        // Timeout: off or one of Discord's lengths, from core (the phone's
+        // too), with one set elsewhere kept among them.
         let mut timeouts = div().flex().flex_wrap().gap_1().pt_1();
-        for (i, (label, secs)) in AM_TIMEOUTS.iter().enumerate() {
-            let secs = *secs;
+        for (i, c) in guild_core::choices::automod_timeout_choices(a.timeout_secs.map(u64::from)).into_iter().enumerate() {
+            let (label, secs) = (c.label, c.secs.map(|s| s as u32));
             let e = e5.clone();
-            timeouts = timeouts.child(forms::chip(("am-timeout", i), *label, a.timeout_secs == secs).on_click(cx.listener(move |f, _, _, cx| {
+            timeouts = timeouts.child(forms::chip(("am-timeout", i), label, a.timeout_secs == secs).on_click(cx.listener(move |f, _, _, cx| {
                 e(f, &|x| x.timeout_secs = secs);
                 cx.notify()
             })));
@@ -722,7 +774,6 @@ impl ServerSettings {
             .flex_col()
             .child(section("MENTION SPAM"))
             .child(mentions)
-            .child(div().pt_1().child(note("People, roles, @everyone and @here each count once. Messages over the limit aren't sent.")))
             .child(section("SEND ALERTS TO"))
             .child(alerts)
             .child(section("TIME OUT THE SENDER FOR"))
@@ -863,6 +914,10 @@ impl ServerSettings {
         let save_bar = dirty.then(|| {
             let (app, sid) = (self.app.clone(), self.sid.clone());
             let (w2, e2, act) = (words.clone(), exempt.clone(), self.am_actions.clone().filter(|_| actions_dirty));
+            // What it says once saved, in core's sentence (the phone's too).
+            let after = self.am_filters.clone().unwrap_or_else(|| AmFilters::of(m));
+            let limit = self.am_actions.as_ref().map_or(m.automod.mention_limit, |a| a.mention_limit);
+            let saved = guild_core::automod_notice::saved(after.presets.len(), words.len(), after.spam, limit);
             save_bar(
                 "am",
                 cx.listener(|f, _, _, cx| {
@@ -873,9 +928,10 @@ impl ServerSettings {
                     cx.notify()
                 }),
                 cx.listener(move |f, _, _, cx| {
-                    let (sid, words, exempt, act, lists) = (sid.clone(), w2.clone(), e2.clone(), act.clone(), lists.clone());
+                    let (sid, words, exempt, act, lists, saved) = (sid.clone(), w2.clone(), e2.clone(), act.clone(), lists.clone(), saved.clone());
                     app.update(cx, |a, cx| {
-                        a.run(cx, move |c| async move {
+                        let c = a.client.clone();
+                        let h = a.rt.spawn(async move {
                             if filter_dirty {
                                 c.set_automod(&sid, words, exempt).await?;
                             }
@@ -886,7 +942,16 @@ impl ServerSettings {
                                 Some(x) => c.set_automod_actions(&sid, x.mention_limit, x.alert_channel, x.timeout_secs, x.responder).await,
                                 None => Ok(()),
                             }
+                        });
+                        cx.spawn(async move |this, cx| {
+                            let said = match h.await {
+                                Ok(Ok(())) => saved,
+                                Ok(Err(e)) => e.user_text(crate::local_time::now_ms()),
+                                Err(e) => e.to_string(),
+                            };
+                            let _ = this.update(cx, |a, cx| a.notify_error(said, cx));
                         })
+                        .detach();
                     });
                     f.am_words = None;
                     f.am_exempt = None;
@@ -951,14 +1016,16 @@ impl ServerSettings {
             );
         }
         let saved = m.rules.clone();
+        // Core's most (limits.rs), the phone's too.
+        let full = rules.len() >= guild_core::limits::MAX_RULES;
         let add = div()
             .pt_2()
             .flex()
             .gap_2()
             .child(div().flex_1().child(Input::new(&self.rule_input)))
-            .child(Button::new("rule-add").label("Add Rule").on_click(cx.listener(move |f, _, w, cx| {
+            .child(Button::new("rule-add").label("Add Rule").disabled(full).on_click(cx.listener(move |f, _, w, cx| {
                 let typed = value(&f.rule_input, cx);
-                if !typed.is_empty() {
+                if !typed.is_empty() && !full {
                     f.rules.get_or_insert_with(|| saved.clone()).push(typed);
                 }
                 f.rule_input.update(cx, |s, cx| s.set_value("", w, cx));
@@ -1136,13 +1203,15 @@ impl ServerSettings {
         let webhooks = hooks_ok.then(|| {
             let hooks = client.webhooks(&self.sid);
             let hosts = client.webhook_hosts(&self.sid);
-            let channels: Vec<(guild_core::ChannelId, String)> =
-                m.channels.iter().filter(|c| !c.forum && !c.media).map(|c| (c.id.clone(), c.name.clone())).collect();
+            // Core's rule, the phone's too: a channel with a chat.
+            use guild_core::channel_editor::{key_of, webhook_channels};
+            let picks: Vec<_> = m.channels.iter().map(|c| guild_core::event_rules::ChannelPick { id: c.id.0.clone(), name: c.name.clone(), kind: key_of(c), ..Default::default() }).collect();
+            let channels: Vec<(guild_core::ChannelId, String)> = webhook_channels(&picks).into_iter().map(|c| (guild_core::ChannelId(c.id), c.label)).collect();
             let (app, sid) = (self.app.clone(), self.sid.clone());
             div()
                 .flex()
                 .flex_col()
-                .child(div().flex().items_center().child(div().flex_1().child(section("WEBHOOKS"))).child(div().pt_3().child(Button::new("webhook-new").small().primary().label("New Webhook").on_click(
+                .child(div().flex().items_center().child(div().flex_1().child(section(page("webhooks").to_uppercase()))).child(div().pt_3().child(Button::new("webhook-new").small().primary().label("New Webhook").on_click(
                     move |_, w, cx| {
                         crate::webhooks::open_new(app.clone(), sid.clone(), channels.clone(), hosts.clone(), w, cx);
                     },
@@ -1156,7 +1225,7 @@ impl ServerSettings {
         });
         let commands = self.commands(client, hooks_ok, cx);
         let follows = follows_ok.then(|| self.follows(client, cx));
-        div().flex().flex_col().child(heading("Integrations")).children(webhooks).child(commands).children(follows)
+        div().flex().flex_col().child(heading(page("integrations"))).children(webhooks).child(commands).children(follows)
     }
 
     /// Slash commands, by the bot that answers them. Bots register their
@@ -1177,6 +1246,8 @@ impl ServerSettings {
         }
         for (i, (bot, name, cmds)) in by_bot.into_iter().enumerate() {
             let (app, sid) = (self.app.clone(), self.sid.clone());
+            // Core's question, the phone's too.
+            let ask = guild_core::asks::remove_commands_confirm(&name, cmds.len());
             let mut rows = div().flex().flex_col().gap_0p5().pl(px(40.));
             for (ci, c) in cmds.iter().enumerate() {
                 let editing = self.cmd_access.as_ref().is_some_and(|a| a.0 == c.name);
@@ -1208,11 +1279,11 @@ impl ServerSettings {
                         .items_baseline()
                         .gap_1p5()
                         .text_sm()
-                        .child(div().flex_none().font_family("Menlo").text_color(t::text_strong()).child(SharedString::from(format!("/{}", c.name))))
+                        .child(div().flex_none().font_family(crate::theme::MONO).text_color(t::text_strong()).child(SharedString::from(format!("/{}", c.name))))
                         .when(c.kind == "message" || c.kind == "user", |d| {
                             d.child(div().flex_none().px_1().rounded(px(3.)).bg(t::hover_strong()).text_xs().text_color(t::muted()).child(if c.kind == "message" { "on messages" } else { "on members" }))
                         })
-                        .when(!c.usage.is_empty(), |d| d.child(div().flex_none().font_family("Menlo").text_color(t::muted()).child(SharedString::from(c.usage.clone()))))
+                        .when(!c.usage.is_empty(), |d| d.child(div().flex_none().font_family(crate::theme::MONO).text_color(t::muted()).child(SharedString::from(c.usage.clone()))))
                         .when(!c.description.is_empty(), |d| d.child(div().min_w(px(0.)).text_color(t::muted()).child(SharedString::from(format!("— {}", c.description)))))
                         .child(div().flex_1())
                         .child(access),
@@ -1233,9 +1304,12 @@ impl ServerSettings {
                             .child(div().size(px(32.)).flex_none().rounded_full().bg(t::accent()).flex().items_center().justify_center().child(tw::icon("bot", px(16.)).text_color(t::on_accent())))
                             .child(div().flex_1().min_w(px(0.)).flex().items_center().gap_1p5().child(div().text_color(t::text_strong()).font_weight(FontWeight::MEDIUM).child(tw::line(&name, px(16.)))).child(crate::webhooks::app_tag()).child(div().text_xs().text_color(t::muted()).child(SharedString::from(format!("{} command{}", cmds.len(), if cmds.len() == 1 { "" } else { "s" })))))
                             .when(can_remove, |d| {
-                                d.child(Button::new(("commands-remove", i)).small().danger().label("Remove Commands").on_click(move |_, _, cx| {
-                                    let (sid, bot) = (sid.clone(), Aci(bot.clone()));
-                                    app.update(cx, |a, cx| a.run(cx, move |c| async move { c.register_commands(&sid, &bot, vec![]).await }));
+                                d.child(Button::new(("commands-remove", i)).small().danger().label("Remove Commands").on_click(move |_, w, cx| {
+                                    let (app, sid, bot) = (app.clone(), sid.clone(), bot.clone());
+                                    forms::confirm_asked(w, cx, ask.clone(), None, move |_, cx| {
+                                        let (sid, bot) = (sid.clone(), Aci(bot.clone()));
+                                        app.update(cx, |a, cx| a.run(cx, move |c| async move { c.register_commands(&sid, &bot, vec![]).await }));
+                                    });
                                 }))
                             }),
                     )
@@ -1245,7 +1319,7 @@ impl ServerSettings {
         div()
             .flex()
             .flex_col()
-            .child(section("SLASH COMMANDS"))
+            .child(section(page("commands").to_uppercase()))
             .child(note("Typing / in a message offers these. A member's guild-admind registers and answers them (guild-admind --command NAME=PROGRAM), while it runs."))
             .child(list)
     }
@@ -1335,6 +1409,7 @@ impl ServerSettings {
         let mut list = div().flex().flex_col().gap_1().pt_2();
         for (i, f) in follows.iter().enumerate() {
             let (app, sid, id) = (self.app.clone(), self.sid.clone(), f.id.clone());
+            let ask = guild_core::asks::stop_following_confirm(&f.source, &f.target);
             list = list.child(
                 row()
                     .child(div().size(px(32.)).flex_none().rounded_full().bg(t::hover_strong()).flex().items_center().justify_center().child(tw::icon("megaphone", px(16.)).text_color(t::muted())))
@@ -1347,9 +1422,13 @@ impl ServerSettings {
                             .child(div().flex().items_center().gap_1().text_color(t::text_strong()).child(tw::line(&f.source, px(16.))).child(tw::icon("arrow-right", px(12.)).text_color(t::faint())).child(tw::line(&format!("#{}", f.target), px(16.))))
                             .child(div().text_xs().text_color(t::muted()).child(SharedString::from(if f.mine { "Passed on by your app".to_string() } else { format!("Passed on by {}'s app", f.by) }))),
                     )
-                    .child(Button::new(("follow-remove", i)).small().danger().label("Remove").on_click(move |_, _, cx| {
-                        let (sid, id) = (sid.clone(), id.clone());
-                        app.update(cx, |a, cx| a.run(cx, move |c| async move { c.unfollow(&sid, &id).await }));
+                    .child(Button::new(("follow-remove", i)).small().danger().label("Remove").on_click(move |_, w, cx| {
+                        // Core's question, the phone's too.
+                        let (app, sid, id) = (app.clone(), sid.clone(), id.clone());
+                        forms::confirm_asked(w, cx, ask.clone(), None, move |_, cx| {
+                            let (sid, id) = (sid.clone(), id.clone());
+                            app.update(cx, |a, cx| a.run(cx, move |c| async move { c.unfollow(&sid, &id).await }));
+                        });
                     })),
             );
         }
@@ -1362,7 +1441,7 @@ impl ServerSettings {
         div()
             .flex()
             .flex_col()
-            .child(section("CHANNELS FOLLOWED"))
+            .child(section(page("follows").to_uppercase()))
             .child(div().child(note(
                 "Announcement channels from other servers whose posts show up here. The app of whoever followed passes each post on, headed by where it's from.",
             )))
@@ -1375,7 +1454,7 @@ impl ServerSettings {
         div()
             .flex()
             .flex_col()
-            .child(heading("Server Template"))
+            .child(heading(page("template")))
             .child(div().pt_1().child(note(
                 "A template is this server's shape: channels, categories, roles, permissions, AutoMod and rules. Not its members, messages or emoji. Anyone can make a new server from it with + → Create from template.",
             )))
@@ -1387,7 +1466,7 @@ impl ServerSettings {
                     .gap_2()
                     .child(Button::new("tpl-copy").primary().label(if self.tpl_copied { "Copied" } else { "Copy Template" }).on_click(cx.listener(move |f, _, _, cx| {
                         if let Some(j) = &j1 {
-                            cx.write_to_clipboard(ClipboardItem::new_string(j.clone()));
+                            crate::copied::copy(j.clone(), crate::copied::What::Text, cx);
                             f.tpl_copied = true;
                             cx.notify()
                         }
@@ -1440,7 +1519,7 @@ impl ServerSettings {
         div()
             .flex()
             .flex_col()
-            .child(heading(format!("Join Requests — {}", list.len())))
+            .child(heading(format!("{} — {}", page("join_requests"), list.len())))
             .child(div().pt_1().child(note(
                 "People who asked to join through the invite link. \"Let in\" adds them everywhere, for people on sigcord; \"Signal app only\" adds them to the channels but not the hidden sync group, for people on the official Signal app.",
             )))
@@ -1458,9 +1537,13 @@ impl ServerSettings {
                 row()
                     .child(div().size(px(32.)).flex_none().rounded_full().bg(t::hover_strong()).text_color(t::text_strong()).text_xs().font_weight(FontWeight::BOLD).flex().items_center().justify_center().child(SharedString::from(initials)))
                     .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).child(tw::line(&name, px(16.))))
-                    .child(Button::new(("unban", i)).small().label("Unban").on_click(move |_, _, cx| {
-                        let (who, sid) = (who.clone(), sid.clone());
-                        app.update(cx, |a, cx| a.run(cx, move |c| async move { c.unban(&sid, &who).await }));
+                    .child(Button::new(("unban", i)).small().label("Unban").on_click(move |_, w, cx| {
+                        // Core's question, the phone's too.
+                        let (app, who, sid) = (app.clone(), who.clone(), sid.clone());
+                        forms::confirm_asked(w, cx, guild_core::asks::unban_confirm(&name), None, move |_, cx| {
+                            let (who, sid) = (who.clone(), sid.clone());
+                            app.update(cx, |a, cx| a.run(cx, move |c| async move { c.unban(&sid, &who).await }));
+                        });
                     })),
             );
         }
@@ -1472,14 +1555,13 @@ impl ServerSettings {
         div()
             .flex()
             .flex_col()
-            .child(heading(format!("Bans — {}", bans.len())))
+            .child(heading(format!("{} — {}", page("bans"), bans.len())))
             .child(div().pt_1().child(note("Banned people are taken out of every channel's Signal group and can't be invited back. Unbanning lets them be invited again; it doesn't add them back.")))
             .child(list)
     }
 
     fn audit(&mut self, client: &Client, cx: &mut Context<Self>) -> impl IntoElement {
         let all = client.audit_log(&self.sid.0);
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
         // Core's words and groups; the icon is ours.
         let shown: Vec<_> = all.iter().filter(|e| self.audit_filter.is_none_or(|f| e.group == f)).collect();
         let mut list = div().flex().flex_col().gap_0p5().pt_2();
@@ -1522,19 +1604,15 @@ impl ServerSettings {
                             )
                             .when(!detail.trim().is_empty(), |d| d.child(div().text_xs().text_color(t::muted()).child(SharedString::from(detail)))),
                     )
-                    .child(div().flex_none().text_xs().text_color(t::faint()).child(SharedString::from(relative_time(e.at, now)))),
+                    .child(div().flex_none().text_xs().text_color(t::faint()).child(SharedString::from(crate::app::fmt_when_pub(e.at)))),
             );
         }
         if shown.is_empty() {
             list = list.child(
-                div().py_8().flex().flex_col().items_center().gap_2().text_color(t::muted()).child(tw::icon("scroll-text", px(40.)).text_color(t::faint())).child(if all.is_empty() {
-                    "Nothing yet. Changes to the server, its channels, roles and members show up here."
-                } else {
-                    "Nothing of that kind yet."
-                }),
+                div().py_8().flex().flex_col().items_center().gap_2().text_color(t::muted()).child(tw::icon("scroll-text", px(40.)).text_color(t::faint())).child(guild_core::server_pages::audit_empty(!all.is_empty())),
             );
         }
-        let label = self.audit_filter.and_then(|f| AUDIT_GROUPS.iter().find(|g| g.0 == f)).map(|g| g.1).unwrap_or("All Actions");
+        let label = self.audit_filter.and_then(|f| AUDIT_GROUPS.iter().find(|g| g.0 == f)).map(|g| g.1).unwrap_or(guild_core::server_pages::AUDIT_ALL);
         let menu = self.audit_menu.then(|| {
             let mut m = div()
                 .id("audit-filter-menu")
@@ -1555,7 +1633,7 @@ impl ServerSettings {
                     f.audit_menu = false;
                     cx.notify()
                 }));
-            let mut opts: Vec<(Option<&'static str>, &'static str)> = vec![(None, "All Actions")];
+            let mut opts: Vec<(Option<&'static str>, &'static str)> = vec![(None, guild_core::server_pages::AUDIT_ALL)];
             opts.extend(AUDIT_GROUPS.iter().map(|g| (Some(g.0), g.1)));
             for (i, (key, text)) in opts.into_iter().enumerate() {
                 let on = self.audit_filter == key;
@@ -1592,7 +1670,7 @@ impl ServerSettings {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(heading("Audit Log"))
+                    .child(heading(page("audit")))
                     .child(
                         div()
                             .id("audit-filter")
@@ -1657,27 +1735,38 @@ fn audit_icon(kind: &str) -> &'static str {
     }
 }
 
-/// "just now", "5 minutes ago", "3 hours ago", "2 days ago", "12/1/2026".
-fn relative_time(at: u64, now: u64) -> String {
-    let s = now.saturating_sub(at) / 1000;
-    let plural = |n: u64, unit: &str| format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" });
-    match s {
-        0..=59 => "just now".into(),
-        60..=3_599 => plural(s / 60, "minute"),
-        3_600..=86_399 => plural(s / 3600, "hour"),
-        86_400..=2_591_999 => plural(s / 86_400, "day"),
-        _ => plural(s / 2_592_000, "month"),
-    }
-}
 
 #[cfg(test)]
 mod tests {
-    use super::relative_time;
-
+    /// Core's `caps.settings` (the menus' Server Settings) counts a page
+    /// only where we have a tab for it: else the menu would offer settings
+    /// that open on nothing.
     #[test]
-    fn audit_times() {
-        assert_eq!(relative_time(0, 30_000), "just now");
-        assert_eq!(relative_time(0, 5 * 60_000), "5 minutes ago");
-        assert_eq!(relative_time(0, 3_600_000), "1 hour ago");
+    fn cores_settings_pages_are_our_tabs() {
+        use guild_core::admin_view::ServerCaps;
+        let none = serde_json::to_value(ServerCaps::default()).unwrap();
+        for key in none.as_object().unwrap().keys().filter(|k| *k != "settings") {
+            let mut v = none.clone();
+            v[key] = true.into();
+            // Core's pages without a tab of their own always come with one
+            // that has it: commands with webhooks (both manage_webhooks),
+            // channels with follows (manage_channels), delete with overview.
+            if let Some(with) = [("commands", "webhooks"), ("channels", "follows"), ("delete", "overview")].iter().find(|(k, _)| *k == key.as_str()).map(|(_, w)| *w) {
+                v[with] = true.into();
+            }
+            let caps: ServerCaps = serde_json::from_value(v).unwrap();
+            assert!(super::TABS.iter().any(|t| super::shown_in(&caps, *t)), "core counts {key} as a settings page; we have no tab for it");
+        }
+        assert!(!super::available_in(&ServerCaps::default()));
+    }
+
+    /// Each tab has core's name (server_pages), the phone's rows' too.
+    #[test]
+    fn each_tab_is_named_by_core() {
+        for t in super::TABS {
+            assert!(!t.label().is_empty(), "{}", t.key());
+        }
+        assert_eq!(super::Tab::Rules.label(), "Rules Screening");
+        assert_eq!(super::Tab::Audit.label(), "Audit Log");
     }
 }

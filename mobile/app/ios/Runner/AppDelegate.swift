@@ -33,6 +33,8 @@ import UIKit
   ) -> Bool {
     // The debug log first, so everything after is in it.
     DebugLog.start()
+    // Before Dart writes anything.
+    keepOutOfBackups()
     // Normally Main.storyboard has filled the window by now. Builds made
     // without storyboards (Xcode without the matching iOS platform component
     // can't compile them; see mobile/build.sh ios-sim-app) fill it here.
@@ -73,6 +75,20 @@ import UIKit
         }
     }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  /// All we keep: our data folder (lib/main.dart, appDataDir) and the app
+  /// group's share inbox. (Caches and tmp aren't backed up.)
+  private func keepOutOfBackups() {
+    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+    let inbox = ShareInbox.root(group: Bundle.main.object(forInfoDictionaryKey: ShareInbox.groupKey) as? String)
+    for dir in [support?.appendingPathComponent("signal-guilds", isDirectory: true), inbox].compactMap({ $0 }) {
+      if ShareInbox.noBackup(dir) {
+        DebugLog.i("SGBackup", "\(dir.lastPathComponent) stays out of backups")
+      } else {
+        DebugLog.e("SGBackup", "\(dir.lastPathComponent) couldn't be kept out of backups")
+      }
+    }
   }
 }
 
@@ -127,6 +143,9 @@ final class FilesChannel: NSObject, UIDocumentPickerDelegate, UIDocumentInteract
   private let channel: FlutterMethodChannel
   private let root: () -> UIViewController?
   private var pending: FlutterResult?
+  /// The open picker chooses several (the composers' +): its answer is
+  /// {files, failed}.
+  private var pickMany = false
   private var preview: UIDocumentInteractionController?
 
   init(messenger: FlutterBinaryMessenger, root: @escaping () -> UIViewController?) {
@@ -149,7 +168,9 @@ final class FilesChannel: NSObject, UIDocumentPickerDelegate, UIDocumentInteract
     case "tempDir":
       result(FilesChannel.sharedDir.path)
     case "pick":
-      pick(images: args["images"] as? Bool ?? false, media: args["media"] as? Bool ?? false, result)
+      pick(
+        images: args["images"] as? Bool ?? false, media: args["media"] as? Bool ?? false,
+        multiple: args["multiple"] as? Bool ?? false, max: args["max"] as? Int ?? 1, result)
     case "open", "share":
       guard let path = args["path"] as? String, let url = shared(path) else {
         result(FlutterError(code: "not_shared", message: "Only files in the app's shared cache can be opened", details: nil))
@@ -187,11 +208,31 @@ final class FilesChannel: NSObject, UIDocumentPickerDelegate, UIDocumentInteract
     case "takeShare":
       // Something shared from another app (the Share extension; ShareIn.swift).
       ShareInChannel.take(result)
+    case "copySecret":
+      // A secret (core's copied.rs: the backup's recovery key, a webhook's
+      // address; lib/copied.dart): kept off the person's other devices
+      // (no Universal Clipboard), and gone from the pasteboard after core's
+      // minute, as Signal-iOS copies a recovery key
+      // (SaveAccountEntropyPoolViewController). The expiry takes our item
+      // only: anything copied since replaced it already.
+      let text = args["text"] as? String ?? ""
+      var options: [UIPasteboard.OptionsKey: Any] = [.localOnly: true]
+      if let secs = args["clearAfterSecs"] as? Int {
+        options[.expirationDate] = Date().addingTimeInterval(TimeInterval(secs))
+      }
+      UIPasteboard.general.setItems([[UIPasteboard.typeAutomatic: text]], options: options)
+      result(nil)
     case "clipboardHasImage":
       // Asks without reading it, so no paste prompt yet (lib/paste.dart).
       result(UIPasteboard.general.hasImages)
     case "clipboardImage":
-      result(clipboardImage())
+      // Off the main thread: iOS's paste question holds the reading
+      // thread until it's answered, and on the main one nothing drew
+      // meanwhile (and XCUITest couldn't reach the question).
+      DispatchQueue.global(qos: .userInitiated).async {
+        let image = self.clipboardImage()
+        DispatchQueue.main.async { result(image) }
+      }
     case "thumbnail":
       // A video's first frame (a GIF sent as video), from the cache.
       guard let path = args["path"] as? String, path.hasPrefix(NSTemporaryDirectory()) || path.hasPrefix(FilesChannel.sharedDir.path) else {
@@ -232,7 +273,10 @@ final class FilesChannel: NSObject, UIDocumentPickerDelegate, UIDocumentInteract
   // MARK: picking
 
   /// `images`: photos only; `media`: photos and videos; else any file.
-  private func pick(images: Bool, media: Bool = false, _ result: @escaping FlutterResult) {
+  /// `multiple`: several, up to `max` in the photo picker (core says how
+  /// many may still wait); the documents picker has no limit, and past
+  /// what may wait core says so.
+  private func pick(images: Bool, media: Bool = false, multiple: Bool = false, max: Int = 1, _ result: @escaping FlutterResult) {
     guard pending == nil else {
       result(FlutterError(code: "busy", message: "A picker is already open", details: nil))
       return
@@ -242,10 +286,11 @@ final class FilesChannel: NSObject, UIDocumentPickerDelegate, UIDocumentInteract
       return
     }
     pending = result
+    pickMany = multiple
     if images || media, #available(iOS 14, *) {
       var config = PHPickerConfiguration()
       config.filter = media ? .any(of: [.images, .videos]) : .images
-      config.selectionLimit = 1
+      config.selectionLimit = multiple ? Swift.max(1, max) : 1
       // HEIC becomes JPEG, which every Signal client can show.
       config.preferredAssetRepresentationMode = .compatible
       let picker = PHPickerViewController(configuration: config)
@@ -256,7 +301,7 @@ final class FilesChannel: NSObject, UIDocumentPickerDelegate, UIDocumentInteract
     let types = media ? ["public.image", "public.movie"] : [images ? "public.image" : "public.item"]
     let picker = UIDocumentPickerViewController(documentTypes: types, in: .import)
     picker.delegate = self
-    picker.allowsMultipleSelection = false
+    picker.allowsMultipleSelection = multiple
     top.present(picker, animated: true)
   }
 
@@ -264,8 +309,20 @@ final class FilesChannel: NSObject, UIDocumentPickerDelegate, UIDocumentInteract
     DispatchQueue.main.async {
       let result = self.pending
       self.pending = nil
+      self.pickMany = false
       result?(value)
     }
+  }
+
+  /// Several picked, each copied in (in the order chosen): those that
+  /// couldn't be (over 100 MB, say) are counted, not stopping the rest.
+  private func finishMany(_ copies: [Result<[String: Any], Error>]) {
+    var files: [[String: Any]] = []
+    var failed = 0
+    for c in copies {
+      if case .success(let f) = c { files.append(f) } else { failed += 1 }
+    }
+    finish(["files": files, "failed": failed])
   }
 
   private func fail(_ error: Error) {
@@ -273,6 +330,17 @@ final class FilesChannel: NSObject, UIDocumentPickerDelegate, UIDocumentInteract
   }
 
   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    if pickMany {
+      if urls.isEmpty { return finish(nil) }
+      DispatchQueue.global(qos: .userInitiated).async {
+        self.finishMany(urls.map { url in
+          let scoped = url.startAccessingSecurityScopedResource()
+          defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+          return Result { try FilesChannel.copyIn(url, name: url.lastPathComponent, mime: "") }
+        })
+      }
+      return
+    }
     guard let url = urls.first else { return finish(nil) }
     DispatchQueue.global(qos: .userInitiated).async {
       let scoped = url.startAccessingSecurityScopedResource()
@@ -374,7 +442,35 @@ final class FilesChannel: NSObject, UIDocumentPickerDelegate, UIDocumentInteract
 extension FilesChannel: PHPickerViewControllerDelegate {
   func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
     picker.dismiss(animated: true)
+    if pickMany {
+      if results.isEmpty { return finish(nil) }
+      // Each photo's copy, kept in the order chosen.
+      let group = DispatchGroup()
+      var copies = [Result<[String: Any], Error>?](repeating: nil, count: results.count)
+      for (i, r) in results.enumerated() {
+        group.enter()
+        FilesChannel.loadPhoto(r.itemProvider) { copied in
+          DispatchQueue.main.async {
+            copies[i] = copied
+            group.leave()
+          }
+        }
+      }
+      group.notify(queue: .main) { self.finishMany(copies.compactMap { $0 }) }
+      return
+    }
     guard let provider = results.first?.itemProvider else { return finish(nil) }
+    FilesChannel.loadPhoto(provider) { copied in
+      switch copied {
+      case .success(let f): self.finish(f)
+      case .failure(let e): self.fail(e)
+      }
+    }
+  }
+
+  /// A picked photo or video copied in, in a format every Signal client
+  /// shows.
+  static func loadPhoto(_ provider: NSItemProvider, _ done: @escaping (Result<[String: Any], Error>) -> Void) {
     // Formats Flutter (and Signal's other clients) can show, best first.
     let known: [(type: String, ext: String, mime: String)] = [
       ("public.png", "png", "image/png"),
@@ -391,11 +487,11 @@ extension FilesChannel: PHPickerViewControllerDelegate {
     provider.loadFileRepresentation(forTypeIdentifier: pick.type) { url, error in
       // The temporary file is deleted once this returns: copy it now.
       guard let url = url else {
-        return self.fail(error ?? NSError(domain: "SignalGuilds", code: 2,
-                                          userInfo: [NSLocalizedDescriptionKey: "Couldn't read the photo"]))
+        return done(.failure(error ?? NSError(domain: "SignalGuilds", code: 2,
+                                              userInfo: [NSLocalizedDescriptionKey: "Couldn't read the photo"])))
       }
       let stem = (provider.suggestedName ?? "").isEmpty ? "photo" : provider.suggestedName!
-      do { self.finish(try FilesChannel.copyIn(url, name: "\(stem).\(pick.ext)", mime: pick.mime)) } catch { self.fail(error) }
+      done(Result { try FilesChannel.copyIn(url, name: "\(stem).\(pick.ext)", mime: pick.mime) })
     }
   }
 }

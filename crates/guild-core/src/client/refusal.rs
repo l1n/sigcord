@@ -6,6 +6,37 @@ use super::ClientError;
 use crate::automod::{Reason, Spam};
 use crate::fmt::short_duration;
 
+/// What Signal refused ([`ClientError::SendRefused`]): its words say what
+/// didn't go, the same on both apps. A pin or a delete once said
+/// "Couldn't send", which isn't what anyone did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Attempt {
+    Send,
+    Edit,
+    Delete,
+    Pin,
+    Unpin,
+    Vote,
+    EndPoll,
+    React,
+}
+
+impl Attempt {
+    /// "Couldn't pin it: Signal didn't allow it."
+    pub fn refused(self) -> &'static str {
+        match self {
+            Attempt::Send => "Couldn't send: Signal didn't allow it.",
+            Attempt::Edit => "Couldn't edit it: Signal didn't allow it.",
+            Attempt::Delete => "Couldn't delete it: Signal didn't allow it.",
+            Attempt::Pin => "Couldn't pin it: Signal didn't allow it.",
+            Attempt::Unpin => "Couldn't unpin it: Signal didn't allow it.",
+            Attempt::Vote => "Couldn't vote: Signal didn't allow it.",
+            Attempt::EndPoll => "Couldn't end the poll: Signal didn't allow it.",
+            Attempt::React => "Couldn't react: Signal didn't allow it.",
+        }
+    }
+}
+
 impl ClientError {
     /// What to tell the person, `now_ms` being now. A timeout says how
     /// long is left rather than a time of day, so the words need no time
@@ -32,6 +63,15 @@ impl ClientError {
             ClientError::RulesFirst => "Read and agree to the server's rules before you post.".into(),
             ClientError::OnboardFirst => "Answer the server's onboarding questions before you post.".into(),
             ClientError::NoSend => "You don't have permission to send messages in this channel.".into(),
+            ClientError::NotJoined { server: true } => "You're not in this channel yet.".into(),
+            ClientError::NotJoined { server: false } => "You're not a member of this group.".into(),
+            ClientError::AdminsOnly { server: true } => "Only admins can post in this announcement channel.".into(),
+            ClientError::AdminsOnly { server: false } => "Only admins can send messages in this group.".into(),
+            ClientError::AgeGate => crate::paste::AGE_GATED.into(),
+            ClientError::ThreadArchived => crate::paste::ARCHIVED.into(),
+            ClientError::PostsOnly { files: true } => crate::paste::FILES_IN_POSTS.into(),
+            ClientError::PostsOnly { files: false } => "Messages go in a post here: start one with New Post.".into(),
+            ClientError::NoReact => "You don't have permission to add reactions in this channel.".into(),
             e => e.to_string(),
         }
     }
@@ -39,7 +79,9 @@ impl ClientError {
     /// A short name for a refusal the apps act on beyond showing it
     /// ("slowmode" holds the composer; "timed_out", "no_send",
     /// "rules_first" and "onboard_first" reload the channel list), and
-    /// for Signal's file servers not answering ("unreachable").
+    /// for Signal's file servers not answering ("unreachable"). The
+    /// other sends core refuses have one too, so the phone gets their
+    /// words (`text`), as the desktop shows them.
     pub fn code(&self) -> Option<&'static str> {
         Some(match self {
             ClientError::TimedOut { .. } => "timed_out",
@@ -48,6 +90,13 @@ impl ClientError {
             ClientError::RulesFirst => "rules_first",
             ClientError::OnboardFirst => "onboard_first",
             ClientError::NoSend => "no_send",
+            ClientError::NotJoined { .. } => "not_joined",
+            ClientError::AdminsOnly { .. } => "admins_only",
+            ClientError::AgeGate => "age_gate",
+            ClientError::ThreadArchived => "thread_archived",
+            ClientError::PostsOnly { .. } => "posts_only",
+            ClientError::NoReact => "no_react",
+            ClientError::SendRefused { .. } => "send_refused",
             ClientError::Backend(crate::backend::BackendError::Unreachable) => "unreachable",
             _ => return None,
         })
@@ -80,5 +129,40 @@ mod tests {
         assert_eq!(ClientError::AutoMod { reason: Reason::Word { word: "darn".into() } }.to_string(), "blocked by AutoMod: darn", "the error's own words stay");
         assert_eq!(ClientError::Slowmode { wait: 3 }.code(), Some("slowmode"));
         assert_eq!(ClientError::Invalid("x".into()).code(), None);
+    }
+
+    /// The sends refused for what a chat's view already says (see
+    /// send_rules.rs): their words match the composer's for a file
+    /// (`paste::upload_refusal`), and none is the backend's.
+    #[test]
+    fn the_views_refusals_in_the_composers_words() {
+        use crate::backend::BackendError;
+        use crate::paste::{upload_refusal, Chat, Composer, Thread};
+        let said = |e: ClientError| e.user_text(0);
+        let gated = Chat { kind: "text".into(), can_send: true, age_gate: true };
+        assert_eq!(said(ClientError::AgeGate), upload_refusal(Some(&gated), Composer::Chat).unwrap());
+        let forum = Chat { kind: "forum".into(), can_send: true, age_gate: false };
+        assert_eq!(said(ClientError::PostsOnly { files: true }), upload_refusal(Some(&forum), Composer::Chat).unwrap());
+        let archived = Composer::Thread(Some(Thread { archived: true, sending: false }));
+        assert_eq!(said(ClientError::ThreadArchived), upload_refusal(Some(&Chat { can_send: true, ..forum }), archived).unwrap());
+        assert_eq!(said(ClientError::AdminsOnly { server: true }), "Only admins can post in this announcement channel.");
+        assert_eq!(said(ClientError::AdminsOnly { server: false }), "Only admins can send messages in this group.");
+        let refused = ClientError::SendRefused { what: Attempt::Send, cause: BackendError::Forbidden("only admins can send to this group".into()) };
+        assert_eq!((said(refused), ClientError::SendRefused { what: Attempt::Send, cause: BackendError::Other(String::new()) }.to_string()), ("Couldn't send: Signal didn't allow it.".to_string(), "Couldn't send: Signal didn't allow it.".to_string()));
+        let pin = ClientError::SendRefused { what: Attempt::Pin, cause: BackendError::Forbidden("x".into()) };
+        assert_eq!((pin.code(), said(pin)), (Some("send_refused"), "Couldn't pin it: Signal didn't allow it.".to_string()));
+        for e in [
+            ClientError::NotJoined { server: true },
+            ClientError::NotJoined { server: false },
+            ClientError::AdminsOnly { server: true },
+            ClientError::AgeGate,
+            ClientError::ThreadArchived,
+            ClientError::PostsOnly { files: false },
+            ClientError::NoReact,
+            ClientError::SendRefused { what: Attempt::Delete, cause: BackendError::Forbidden("x".into()) },
+        ] {
+            assert!(e.code().is_some(), "{e:?}: the phone gets its words");
+            assert!(!said(e).contains("not allowed:"));
+        }
     }
 }

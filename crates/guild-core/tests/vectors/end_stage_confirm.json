@@ -1,0 +1,9 @@
+{
+ "about": "Ending a stage from its call: everyone goes back to the audience and we leave the call. Once only the phone asked.",
+ "core": "guild_core::asks::end_stage_confirm",
+ "pure": "end_stage_confirm",
+ "dart": null,
+ "cases": [
+  {"in": {}, "out": {"title": "End Stage", "body": "End the stage? Everyone on it goes back to the audience, and you leave the call.", "action": "End Stage", "danger": true, "reason": null}}
+ ]
+}

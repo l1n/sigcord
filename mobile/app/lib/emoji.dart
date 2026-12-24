@@ -234,6 +234,9 @@ Future<PickedEmoji?> showEmojiPicker(BuildContext context, GuildStore store, {bo
   return showModalBottomSheet<PickedEmoji>(
     context: context,
     isScrollControlled: true,
+    // With the keyboard up for a search it would reach under the status
+    // bar (the GIF picker's sheet keeps out of it the same way).
+    useSafeArea: true,
     backgroundColor: Palette.sidebar,
     builder: (_) => EmojiPickerSheet(
       store: store,

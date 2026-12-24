@@ -64,6 +64,9 @@ mod tests {
         assert_eq!(a["text"], "Your message was blocked by AutoMod: it contains “darn”.");
         assert_eq!(a["err"], "blocked by AutoMod: *darn*", "the error's own words are as before");
         assert_eq!(said(ClientError::NoSend, 0)["code"], "no_send");
+        // A send core refused for what the chat's view says: its words.
+        let a = said(ClientError::AdminsOnly { server: true }, 0);
+        assert_eq!((a["code"].as_str(), a["text"].as_str()), (Some("admins_only"), Some("Only admins can post in this announcement channel.")));
         // Not a refusal: only its words.
         assert_eq!(said(ClientError::NoServer, 0), json!({"err": "unknown server"}));
         let other: Value = serde_json::from_str(&err_json(&anyhow::anyhow!("bad request"))).unwrap();

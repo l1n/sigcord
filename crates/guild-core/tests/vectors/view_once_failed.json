@@ -1,0 +1,29 @@
+{
+ "about": "What to say when view-once media couldn't be opened: advice when Signal's file servers didn't answer (code unreachable), else the refusal's words. The computer showed the raw error every time.",
+ "core": "guild_core::engine::view_once::open_failed",
+ "pure": "view_once_failed",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "code": "unreachable",
+    "why": "timed out"
+   },
+   "out": "Can't load it on this network. Try again later."
+  },
+  {
+   "in": {
+    "code": null,
+    "why": "already viewed"
+   },
+   "out": "Couldn't open it: already viewed"
+  },
+  {
+   "in": {
+    "code": "no_send",
+    "why": "nope"
+   },
+   "out": "Couldn't open it: nope"
+  }
+ ]
+}

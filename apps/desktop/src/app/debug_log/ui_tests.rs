@@ -61,13 +61,13 @@ fn cmd_shift_l_opens_the_debug_log_once_from_anywhere(cx: &mut TestAppContext) {
     assert!(!dialog(cx));
 
     // Nothing focused.
-    cx.simulate_keystrokes("cmd-shift-l");
+    cx.simulate_keystrokes(super::DEBUG_LOG_KEY);
     draw(cx);
     assert!(dialog(cx), "the debug log opened");
     assert!(cx.debug_bounds("debug-log-tail").is_some(), "with its last lines");
 
     // Again while it's open: no second one, so one close leaves none.
-    cx.simulate_keystrokes("cmd-shift-l");
+    cx.simulate_keystrokes(super::DEBUG_LOG_KEY);
     draw(cx);
     close(cx);
     assert!(!dialog(cx), "it opened once");
@@ -76,7 +76,7 @@ fn cmd_shift_l_opens_the_debug_log_once_from_anywhere(cx: &mut TestAppContext) {
     let app = w.app.clone();
     cx.update(|window, cx| app.update(cx, |a, cx| a.composer.update(cx, |s, cx| s.focus(window, cx))));
     draw(cx);
-    cx.simulate_keystrokes("cmd-shift-l");
+    cx.simulate_keystrokes(super::DEBUG_LOG_KEY);
     draw(cx);
     assert!(dialog(cx), "opened from the composer");
     assert_eq!(cx.update(|_, cx| app.read(cx).composer.read(cx).value().to_string()), "");
@@ -87,10 +87,10 @@ fn cmd_shift_l_opens_the_debug_log_once_from_anywhere(cx: &mut TestAppContext) {
 fn not_over_another_dialog(cx: &mut TestAppContext) {
     let (w, cx) = open(cx);
     // The shortcuts list (Ctrl/⌘+/) is a dialog: the key leaves it be.
-    cx.simulate_keystrokes("cmd-/");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-/" } else { "ctrl-/" });
     draw(cx);
     assert!(dialog(cx));
-    cx.simulate_keystrokes("cmd-shift-l");
+    cx.simulate_keystrokes(super::DEBUG_LOG_KEY);
     draw(cx);
     assert!(cx.debug_bounds("debug-log-tail").is_none(), "no debug log over it");
     // Help → Debug Log is the same: nothing over a dialog either.

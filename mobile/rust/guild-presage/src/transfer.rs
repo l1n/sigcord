@@ -6,7 +6,7 @@
 //! in the registration data). The phone then exports a backup, uploads it
 //! to Signal's CDN and tells the server, which hands us `{cdn, key}` from
 //! `GET /v1/devices/transfer_archive`: a long poll, its answer kept an
-//! hour. We download it, check and decrypt it as libsignal's
+//! hour (transfer/run.rs has that part). We download it, check and decrypt it as libsignal's
 //! message-backup does a backup without forward secrecy, and add its
 //! messages: text, formatting, mentions, quotes, edits (the latest
 //! version, under the original's timestamp as live edits are), stickers,
@@ -14,11 +14,12 @@
 //! (fetchable while the phone's uploads last; a tile that says it can't
 //! load after that). A preview's image comes only if the phone sent it.
 //! Disappearing ones keep their timers and go when they would have on the
-//! phone. View-once and deleted-for-everyone messages show as they do
-//! live. What we can't show (contact cards, payments, gift badges) becomes
-//! a short line saying what it was. Left out: chat updates other than
-//! calls (group changes, safety numbers; not shown live either), and chats
-//! with people we know only by number (see [`Skipped`]).
+//! phone. View-once and deleted-for-everyone messages, contact cards,
+//! payments, gift badges and story replies show as they do live, pins stay
+//! pinned, and our voice messages keep their "Played". Left out: chat
+//! updates no person sent, but for calls (group changes, safety numbers;
+//! not shown live either), and chats with people we know only by number
+//! (see [`Skipped`]).
 //!
 //! The archive is `IV (16) ‖ AES-256-CBC(gzip(frames)) ‖ HMAC-SHA256 (32)`,
 //! the MAC over everything before it. Keys: backup id = HKDF(key,
@@ -33,16 +34,19 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use aes::cipher::BlockCipherDecrypt as _;
 use anyhow::{anyhow, bail, ensure, Context as _};
 use flate2::read::GzDecoder;
-use guild_core::backend::{Attachment, BackendEvent, CallInfo, LinkPreview, Quote, RequestAnswer, Sticker, TransferStatus};
+use guild_core::backend::{Attachment, BackendEvent, CallInfo, LinkPreview, Quote, Sticker, TransferStatus};
 use guild_core::engine::{Poll, Vote};
-use guild_core::history::{HistoryItem, HistoryReaction};
+use guild_core::history::{HistoryItem, HistoryPin, HistoryReaction};
 use guild_core::ids::{dm_group, dm_peer, now_ms, Aci, GroupId, PackRef};
 use guild_core::rich;
+use guild_core::special::{ContactCard, PaymentKind, Special};
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac as _};
 use presage::libsignal_service::attachment_cipher::decrypt_in_place;
@@ -58,6 +62,10 @@ use sha2::{Digest as _, Sha256};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::{mapping, Mgr};
+
+pub(crate) mod run;
+#[cfg(test)]
+mod resume_tests;
 
 /// How long the phone has to send it, from linking (the server keeps its
 /// answer an hour).
@@ -124,11 +132,26 @@ pub fn open(path: &Path, keys: &ArchiveKeys) -> anyhow::Result<Frames<impl Read>
     let mut tag = [0u8; MAC_LEN as usize];
     f.read_exact(&mut tag)?;
     mac.verify_slice(&tag).map_err(|_| anyhow!("the archive doesn't match its key (a wrong key, or it's damaged)"))?;
-    let mut body = BufReader::new(File::open(path)?).take(len - MAC_LEN);
+    let read = Arc::new(AtomicU64::new(0));
+    let mut body = Counted { r: BufReader::new(File::open(path)?).take(len - MAC_LEN), n: read.clone() };
     let mut iv = [0u8; 16];
     body.read_exact(&mut iv)?;
     let plain = CbcReader::new(body, &keys.aes, iv);
-    Ok(Frames { r: BufReader::new(GzDecoder::new(BufReader::new(plain))) })
+    Ok(Frames { r: BufReader::new(GzDecoder::new(BufReader::new(plain))), read, total: len - MAC_LEN })
+}
+
+/// Counts what's read through it.
+struct Counted<R> {
+    r: R,
+    n: Arc<AtomicU64>,
+}
+
+impl<R: Read> Read for Counted<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.r.read(buf)?;
+        self.n.fetch_add(n as u64, Ordering::Relaxed);
+        Ok(n)
+    }
 }
 
 /// AES-256-CBC decryption as a reader; drops the PKCS#7 padding at the end.
@@ -210,11 +233,14 @@ impl<R: Read> Read for CbcReader<R> {
 /// The archive's messages, as bytes.
 pub struct Frames<R> {
     r: R,
+    /// Bytes read of the file they're in, and how many there are.
+    read: Arc<AtomicU64>,
+    total: u64,
 }
 
 impl<R: Read> Frames<R> {
     pub fn new(r: R) -> Self {
-        Frames { r }
+        Frames { r, read: Default::default(), total: 0 }
     }
 
     /// The next message's bytes; `None` at the end.
@@ -348,9 +374,9 @@ mod pb {
         #[prost(message, repeated, tag = "6")]
         pub revisions: Vec<ChatItem>,
         #[prost(message, optional, tag = "8")]
-        pub incoming: Option<Empty>,
+        pub incoming: Option<Incoming>,
         #[prost(message, optional, tag = "9")]
-        pub outgoing: Option<Empty>,
+        pub outgoing: Option<Outgoing>,
         #[prost(message, optional, tag = "10")]
         pub directionless: Option<Empty>,
         #[prost(message, optional, tag = "11")]
@@ -373,8 +399,36 @@ mod pb {
         pub direct_story_reply_message: Option<DirectStoryReplyMessage>,
         #[prost(message, optional, tag = "20")]
         pub poll: Option<Poll>,
+        #[prost(message, optional, tag = "21")]
+        pub pin_details: Option<PinDetails>,
         #[prost(message, optional, tag = "22")]
         pub admin_deleted_message: Option<Empty>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct Outgoing {
+        #[prost(message, repeated, tag = "1")]
+        pub send_status: Vec<SendStatus>,
+    }
+
+    /// Of how it went, only whether they viewed (or played) it: we show no
+    /// other mark on a message, live either.
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct SendStatus {
+        #[prost(uint64, tag = "1")]
+        pub recipient_id: u64,
+        #[prost(message, optional, tag = "7")]
+        pub viewed: Option<Empty>,
+    }
+
+    /// Set only while it's pinned.
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct PinDetails {
+        #[prost(uint64, tag = "1")]
+        pub pinned_at_timestamp: u64,
+        /// Unset (or 0): until unpinned.
+        #[prost(uint64, optional, tag = "2")]
+        pub pin_expires_at_timestamp: Option<u64>,
     }
 
     #[derive(Clone, PartialEq, prost::Message)]
@@ -471,7 +525,13 @@ mod pb {
         #[prost(message, optional, tag = "1")]
         pub name: Option<ContactName>,
         #[prost(message, repeated, tag = "3")]
-        pub number: Vec<ContactPhone>,
+        pub number: Vec<ContactField>,
+        #[prost(message, repeated, tag = "4")]
+        pub email: Vec<ContactField>,
+        #[prost(message, repeated, tag = "5")]
+        pub address: Vec<ContactAddress>,
+        #[prost(message, optional, tag = "6")]
+        pub avatar: Option<FilePointer>,
         #[prost(string, tag = "7")]
         pub organization: String,
     }
@@ -482,14 +542,50 @@ mod pb {
         pub given_name: String,
         #[prost(string, tag = "2")]
         pub family_name: String,
+        #[prost(string, tag = "3")]
+        pub prefix: String,
+        #[prost(string, tag = "4")]
+        pub suffix: String,
+        #[prost(string, tag = "5")]
+        pub middle_name: String,
         #[prost(string, tag = "6")]
         pub nickname: String,
     }
 
+    /// A phone number or an email: both have these.
     #[derive(Clone, PartialEq, prost::Message)]
-    pub struct ContactPhone {
+    pub struct ContactField {
         #[prost(string, tag = "1")]
         pub value: String,
+        /// UNKNOWN 0 (home), HOME 1, MOBILE 2, WORK 3, CUSTOM 4: from 1 on,
+        /// as in a live message.
+        #[prost(int32, tag = "2")]
+        pub kind: i32,
+        #[prost(string, tag = "3")]
+        pub label: String,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct ContactAddress {
+        /// UNKNOWN 0 (home), HOME 1, WORK 2, CUSTOM 3.
+        #[prost(int32, tag = "1")]
+        pub kind: i32,
+        #[prost(string, tag = "2")]
+        pub label: String,
+        #[prost(string, tag = "3")]
+        pub street: String,
+        #[prost(string, tag = "4")]
+        pub pobox: String,
+        #[prost(string, tag = "5")]
+        pub neighborhood: String,
+        #[prost(string, tag = "6")]
+        pub city: String,
+        #[prost(string, tag = "7")]
+        pub region: String,
+        #[prost(string, tag = "8")]
+        pub postcode: String,
+        #[prost(string, tag = "9")]
+        pub country: String,
     }
 
     #[derive(Clone, PartialEq, prost::Message)]
@@ -514,10 +610,18 @@ mod pb {
 
     #[derive(Clone, PartialEq, prost::Message)]
     pub struct ChatUpdateMessage {
+        #[prost(message, optional, tag = "1")]
+        pub simple_update: Option<SimpleUpdate>,
         #[prost(message, optional, tag = "7")]
         pub individual_call: Option<IndividualCall>,
         #[prost(message, optional, tag = "8")]
         pub group_call: Option<GroupCall>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct SimpleUpdate {
+        #[prost(int32, tag = "1")]
+        pub kind: i32,
     }
 
     #[derive(Clone, PartialEq, prost::Message)]
@@ -568,6 +672,15 @@ mod pb {
     pub struct TextReply {
         #[prost(message, optional, tag = "1")]
         pub text: Option<Text>,
+        #[prost(message, optional, tag = "2")]
+        pub long_text: Option<FilePointer>,
+    }
+
+    /// IncomingMessageDetails.
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub struct Incoming {
+        #[prost(bool, tag = "3")]
+        pub read: bool,
     }
 
     #[derive(Clone, PartialEq, prost::Message)]
@@ -669,8 +782,8 @@ pub struct Skipped {
     pub other_chats: u64,
     /// Disappearing messages whose time was up.
     pub expired: u64,
-    /// Chat updates other than calls (group changes, safety numbers, timer
-    /// changes…): not shown live either.
+    /// Chat updates other than calls and what someone sent (group changes,
+    /// safety numbers, timer changes…): not shown live either.
     pub updates: u64,
     /// With nothing in them we know, or by an author we don't.
     pub unknown: u64,
@@ -881,7 +994,6 @@ impl Importer {
         let sent_at = it.revisions.iter().map(|r| r.date_sent).chain([it.date_sent]).filter(|t| *t > 0).min().unwrap_or(it.date_sent);
         let mut author = self.person(it.author_id);
         let mut item = HistoryItem { sent_at, edited: !it.revisions.is_empty(), ..Default::default() };
-        let mut story_reply = false;
         // Each kind that can have reactions carries its own list.
         let mut reactions = vec![];
         if let Some(m) = it.standard_message {
@@ -916,23 +1028,29 @@ impl Importer {
             reactions = std::mem::take(&mut p.reactions);
             item.poll = Some(self.poll(p));
         } else if let Some(c) = it.contact_message {
-            note(&mut item, contact_line(c.contact.unwrap_or_default()));
+            item.special = Some(Special::Contact { cards: vec![contact_card(c.contact.unwrap_or_default())] });
             reactions = c.reactions;
         } else if let Some(p) = it.payment_notification {
-            note(&mut item, payment_line(p));
+            item.special = Some(Special::Payment { what: PaymentKind::Payment, amount: p.amount_mob.unwrap_or_default(), note: p.note.unwrap_or_default() });
         } else if it.gift_badge.is_some() {
-            note(&mut item, "🎁 Gift badge · open it in Signal on your phone".into());
+            item.special = Some(Special::GiftBadge);
         } else if let Some(r) = it.direct_story_reply_message {
             reactions = r.reactions;
-            match (r.text_reply.and_then(|t| t.text), r.emoji) {
-                (Some(t), _) => {
-                    item.ranges = ranges(&t.body_ranges);
-                    item.body = t.body;
-                }
-                (None, Some(e)) => item.body = e,
-                (None, None) => return Err(Skip::Unknown),
+            // Only 1:1s have these, so it's ours or theirs; which story it
+            // was the archive doesn't say.
+            let story = dm_peer(&group).map(|peer| if author.as_ref() == Some(&self.me) { peer } else { self.me.clone() });
+            if let Some(t) = r.text_reply {
+                let text = t.text.unwrap_or_default();
+                item.ranges = ranges(&text.body_ranges);
+                item.body = text.body;
+                item.attachments = t.long_text.iter().map(|p| attachment(Some(p), 0, 0)).collect();
+                item.special = Some(Special::StoryReply { author: story, sent_at: None });
+            } else {
+                let emoji = r.emoji.filter(|e| !e.is_empty()).ok_or(Skip::Unknown)?;
+                item.special = Some(Special::StoryReaction { author: story, emoji, sent_at: None });
             }
-            story_reply = true;
+        } else if let Some(s) = it.update_message.as_ref().and_then(sent_update) {
+            item.special = Some(s);
         } else if let Some(u) = it.update_message {
             let (by, call) = self.call(group, u, author.as_ref()).ok_or(Skip::Update)?;
             author = Some(by);
@@ -941,13 +1059,13 @@ impl Importer {
             return Err(Skip::Unknown);
         }
         item.author = author.ok_or(Skip::Unknown)?;
-        // Only 1:1s have story replies: a quote says whose story it was.
-        if story_reply {
-            if let Some(peer) = dm_peer(&group) {
-                let owner = if item.author == self.me { peer } else { self.me.clone() };
-                item.quote = Some(Quote { author: owner, sent_at: 0, text: "Story".into(), ranges: vec![] });
-            }
+        if !item.deleted {
+            item.pin = it.pin_details.map(|p| HistoryPin { at: p.pinned_at_timestamp, until: p.pin_expires_at_timestamp.filter(|t| *t > 0) });
         }
+        item.unread = it.incoming.is_some_and(|i| !i.read) && item.author != self.me;
+        // Core keeps these for what can be viewed or played, and is ours.
+        let status = it.outgoing.map(|o| o.send_status).unwrap_or_default();
+        item.viewed_by = status.iter().filter(|x| x.viewed.is_some()).filter_map(|x| self.person(x.recipient_id)).collect();
         // A disappearing message keeps its timer. Ours started when sent
         // (Signal's rule); someone else's when first read, so one unread
         // on the phone starts when we first show it.
@@ -1028,13 +1146,6 @@ impl Importer {
     }
 }
 
-/// A line standing in for what we can't show, in italics like Signal's
-/// own notices.
-fn note(item: &mut HistoryItem, text: String) {
-    item.ranges = vec![rich::BodyRange { start: 0, length: text.encode_utf16().count() as u32, kind: rich::RangeKind::Italic }];
-    item.body = text;
-}
-
 /// A link preview, as the live path keeps one. Its image comes only if the
 /// phone sent it: one it didn't could only fail to load.
 fn preview(p: &pb::LinkPreview) -> Option<LinkPreview> {
@@ -1047,37 +1158,53 @@ fn preview(p: &pb::LinkPreview) -> Option<LinkPreview> {
     })
 }
 
-fn contact_line(c: pb::ContactAttachment) -> String {
-    let name = c
-        .name
-        .map(|n| {
-            let full = [n.given_name, n.family_name].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
-            if full.is_empty() {
-                n.nickname
-            } else {
-                full
-            }
-        })
-        .filter(|n| !n.is_empty())
-        .unwrap_or(c.organization);
-    let number = c.number.into_iter().map(|p| p.value).find(|v| !v.is_empty()).unwrap_or_default();
-    let what = [name, number].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
-    if what.is_empty() {
-        "👤 A shared contact".into()
-    } else {
-        format!("👤 Contact: {what}")
+/// Chat updates that are messages someone sent, which the live path shows.
+fn sent_update(u: &pb::ChatUpdateMessage) -> Option<Special> {
+    let payment = |what| Some(Special::Payment { what, amount: String::new(), note: String::new() });
+    match u.simple_update.as_ref()?.kind {
+        10 => payment(PaymentKind::Activated),
+        11 => payment(PaymentKind::ActivationRequest),
+        12 => Some(Special::Unsupported),
+        _ => None,
     }
 }
 
-fn payment_line(p: pb::PaymentNotification) -> String {
-    let mut s = match p.amount_mob.filter(|a| !a.is_empty()) {
-        Some(a) => format!("💸 Payment: {a} MOB"),
-        None => "💸 Payment".into(),
+/// A shared contact, by way of the live message's form: the two differ
+/// only in numbering. Its photo comes only if the phone sent it.
+fn contact_card(c: pb::ContactAttachment) -> ContactCard {
+    use presage::proto::data_message::{contact, Contact};
+    let kind = |k: i32| Some(k).filter(|k| *k > 0);
+    let avatar = c.avatar.as_ref().map(|f| attachment(Some(f), 0, 0)).filter(|a| !a.id.starts_with(GONE));
+    let live = Contact {
+        name: c.name.map(|n| contact::Name {
+            given_name: Some(n.given_name),
+            family_name: Some(n.family_name),
+            prefix: Some(n.prefix),
+            suffix: Some(n.suffix),
+            middle_name: Some(n.middle_name),
+            nickname: Some(n.nickname),
+        }),
+        number: c.number.into_iter().map(|p| contact::Phone { value: Some(p.value), r#type: kind(p.kind), label: Some(p.label) }).collect(),
+        email: c.email.into_iter().map(|p| contact::Email { value: Some(p.value), r#type: kind(p.kind), label: Some(p.label) }).collect(),
+        address: c
+            .address
+            .into_iter()
+            .map(|a| contact::PostalAddress {
+                r#type: kind(a.kind),
+                label: Some(a.label),
+                street: Some(a.street),
+                pobox: Some(a.pobox),
+                neighborhood: Some(a.neighborhood),
+                city: Some(a.city),
+                region: Some(a.region),
+                postcode: Some(a.postcode),
+                country: Some(a.country),
+            })
+            .collect(),
+        avatar: None,
+        organization: Some(c.organization),
     };
-    if let Some(n) = p.note.filter(|n| !n.is_empty()) {
-        s = format!("{s} · {n}");
-    }
-    s
+    ContactCard { avatar, ..mapping::contact_card(&live) }
 }
 
 fn ranges(rs: &[pb::BodyRange]) -> Vec<rich::BodyRange> {
@@ -1168,9 +1295,9 @@ pub(crate) async fn attachment_file(m: &Mgr, id: &str) -> Option<anyhow::Result<
             let ptr = mapping::pointer_from_id(ptr)?;
             let key: [u8; 64] = ptr.key().try_into().map_err(|_| anyhow!("a damaged attachment key"))?;
             let mut push = PushService::new(m.registration_data().signal_servers, None, crate::admin::USER_AGENT);
-            let mut dl = push.get_attachment(&ptr).await?;
-            let mut data = vec![];
-            futures::AsyncReadExt::read_to_end(&mut dl.stream, &mut data).await?;
+            let dl = push.get_attachment(&ptr).await?;
+            // Not futures' read_to_end: it holds the thread (download.rs).
+            let data = crate::download::read_all(dl.stream, ptr.size() as usize).await?;
             open_file(data, key, ptr.size(), &hash)
         }
         .await,
@@ -1187,7 +1314,7 @@ fn open_file(mut data: Vec<u8>, key: [u8; 64], size: u32, hash: &[u8]) -> anyhow
 }
 
 /// Read a checked archive's frames, sending what we keep to `ev` in
-/// batches. `now`: disappearing messages whose time is up by then are
+/// batches, with how far it is among them. `now`: disappearing messages whose time is up by then are
 /// left out.
 pub fn import(mut frames: Frames<impl Read>, me: Aci, now: u64, ev: &UnboundedSender<BackendEvent>) -> anyhow::Result<Imported> {
     frames.next_bytes()?.context("the archive is empty")?; // BackupInfo
@@ -1200,7 +1327,17 @@ pub fn import(mut frames: Frames<impl Read>, me: Aci, now: u64, ev: &UnboundedSe
             let _ = ev.send(BackendEvent::History { group, items });
         }
     };
+    let mut told = None;
     while let Some(b) = frames.next_bytes()? {
+        let at = frames.read.load(Ordering::Relaxed);
+        if told.replace(at * 100 / frames.total.max(1)) != told {
+            // After what was read so far: core has those by then.
+            send(&mut batch);
+            held = 0;
+            let _ = ev.send(BackendEvent::HistoryTransfer { status: TransferStatus::Adding { done: at, total: frames.total } });
+        }
+        // Nobody to take them: the account was closed.
+        ensure!(!ev.is_closed(), "stopped part way");
         match imp.frame(&b) {
             Ok(Some((g, item))) => {
                 kept_in.insert(g);
@@ -1225,7 +1362,7 @@ pub fn import(mut frames: Frames<impl Read>, me: Aci, now: u64, ev: &UnboundedSe
         let _ = ev.send(BackendEvent::History { group: *group, items: vec![] });
     }
     for peer in std::mem::take(&mut imp.accepted) {
-        let _ = ev.send(BackendEvent::RequestAnswered { peer, answer: RequestAnswer::Accept });
+        let _ = ev.send(BackendEvent::AcceptedBefore { peer });
     }
     // Counts only, never what's in them.
     let skipped = std::mem::take(&mut imp.skipped);
@@ -1292,195 +1429,10 @@ pub(crate) async fn learn_people<S: presage::store::ContentsStore>(store: &mut S
     (named, keys)
 }
 
-fn marker_path(db: &Path) -> PathBuf {
-    db.with_extension("history-transfer")
-}
-
-fn archive_path(db: &Path) -> PathBuf {
-    db.with_extension("history-archive")
-}
-
-/// Just linked: if the phone is sending our history, note when (so a
-/// restart can carry on) and start waiting for it.
-pub(crate) fn after_link(m: &Mgr, db: &Path, ev: &UnboundedSender<BackendEvent>) {
-    if m.registration_data().ephemeral_backup_key().is_none() {
-        tracing::info!("history transfer: the phone didn't offer one (chats come from storage and new messages)");
-        return;
-    }
-    tracing::info!("history transfer: the phone offered one");
-    let since = now_ms();
-    if let Err(e) = std::fs::write(marker_path(db), since.to_string()) {
-        tracing::warn!("history transfer: can't note it's under way: {e}");
-    }
-    tokio::task::spawn_local(run(m.clone(), ev.clone(), db.to_owned(), since));
-}
-
-/// Opening: carry on with a transfer a restart cut short, within the hour.
-pub(crate) fn resume(m: &Mgr, db: &Path, ev: &UnboundedSender<BackendEvent>) {
-    let Ok(s) = std::fs::read_to_string(marker_path(db)) else { return };
-    let since: u64 = s.trim().parse().unwrap_or(0);
-    if m.registration_data().ephemeral_backup_key().is_none() || now_ms() > since + WAIT_MS {
-        let _ = std::fs::remove_file(marker_path(db));
-        let _ = std::fs::remove_file(archive_path(db));
-        return;
-    }
-    tokio::task::spawn_local(run(m.clone(), ev.clone(), db.to_owned(), since));
-}
-
-async fn run(m: Mgr, ev: UnboundedSender<BackendEvent>, db: PathBuf, since: u64) {
-    let status = match fetch(&m, &ev, &db, since).await {
-        Ok(s) => s,
-        Err(e) => {
-            tracing::warn!("history transfer failed: {e:#}");
-            TransferStatus::Failed { reason: format!("{e:#}") }
-        }
-    };
-    let _ = ev.send(BackendEvent::HistoryTransfer { status });
-    let _ = std::fs::remove_file(archive_path(&db));
-    let _ = std::fs::remove_file(marker_path(&db));
-}
-
-async fn fetch(m: &Mgr, ev: &UnboundedSender<BackendEvent>, db: &Path, since: u64) -> anyhow::Result<TransferStatus> {
-    let say = |status| {
-        let _ = ev.send(BackendEvent::HistoryTransfer { status });
-    };
-    let Some(key) = m.registration_data().ephemeral_backup_key() else { return Ok(TransferStatus::Declined) };
-    say(TransferStatus::Waiting);
-    tracing::info!("history transfer: waiting for the phone");
-    let (cdn, cdn_key) = match wait(m, since).await? {
-        Archive::Ready { cdn, key } => (cdn, key),
-        Archive::Declined => {
-            tracing::info!("history transfer: declined on the phone");
-            return Ok(TransferStatus::Declined);
-        }
-        Archive::Relink => {
-            tracing::info!("history transfer: the phone asks to link again");
-            return Ok(TransferStatus::Relink);
-        }
-    };
-    say(TransferStatus::Downloading);
-    tracing::info!(cdn, "history transfer: downloading");
-    let path = archive_path(db);
-    if !download(m, cdn, &cdn_key, &path).await? {
-        bail!("it's no longer on Signal's servers");
-    }
-    say(TransferStatus::Adding);
-    tracing::info!(bytes = std::fs::metadata(&path).map(|x| x.len()).unwrap_or(0), "history transfer: downloaded; reading");
-    let reg = m.registration_data();
-    let keys = ArchiveKeys::new(key, reg.service_ids.aci);
-    let me = mapping::aci_of(reg.service_ids.aci);
-    let ev = ev.clone();
-    let ev2 = ev.clone();
-    let mut imported = tokio::task::spawn_blocking(move || import(open(&path, &keys)?, me, now_ms(), &ev2)).await??;
-    // Before the timers: a timer needs its contact in presage's store.
-    let (named, _) = learn_people(&mut m.store().clone(), std::mem::take(&mut imported.people)).await;
-    for contact in named {
-        let _ = ev.send(BackendEvent::Contact { contact });
-    }
-    crate::timers::from_phone(m, &ev, imported.timers).await;
-    tracing::info!(messages = imported.messages, dms = imported.dms, "history transfer: done");
-    Ok(TransferStatus::Done { messages: imported.messages })
-}
-
-enum Archive {
-    Ready { cdn: u32, key: String },
-    Declined,
-    Relink,
-}
-
-/// Wait (long polls of 50 s, under the client's 65 s read timeout) until
-/// the phone has uploaded the archive or given up.
-async fn wait(m: &Mgr, since: u64) -> anyhow::Result<Archive> {
-    let push = crate::admin::identified_push(m).map_err(|e| anyhow!("{e}"))?;
-    let mut errors = 0;
-    loop {
-        ensure!(now_ms() < since + WAIT_MS, "your phone didn't send it within an hour");
-        let sent = push
-            .request(reqwest::Method::GET, Endpoint::service("/v1/devices/transfer_archive?timeout=50"), HttpAuthOverride::NoOverride)?
-            .send()
-            .await;
-        let resp = match sent {
-            Ok(r) => r,
-            Err(e) => {
-                errors += 1;
-                ensure!(errors <= 30, "can't reach Signal: {e}");
-                tokio::time::sleep(Duration::from_secs(10)).await;
-                continue;
-            }
-        };
-        match resp.status().as_u16() {
-            200 => {
-                let v: serde_json::Value = serde_json::from_slice(&resp.bytes().await?)?;
-                if let Some(e) = v.get("error").and_then(|e| e.as_str()) {
-                    return match e {
-                        "CONTINUE_WITHOUT_UPLOAD" => Ok(Archive::Declined),
-                        "RELINK_REQUESTED" => Ok(Archive::Relink),
-                        other => bail!("your phone said {other}"),
-                    };
-                }
-                let cdn = v.get("cdn").and_then(|c| c.as_u64()).context("Signal's answer has no CDN")?;
-                let key = v.get("key").and_then(|k| k.as_str()).context("Signal's answer has no key")?;
-                return Ok(Archive::Ready { cdn: u32::try_from(cdn)?, key: key.to_string() });
-            }
-            204 => {}
-            429 => {
-                let after = resp.headers().get("retry-after").and_then(|h| h.to_str().ok()?.parse().ok()).unwrap_or(30u64);
-                tokio::time::sleep(Duration::from_secs(after.clamp(5, 300))).await;
-            }
-            s => {
-                errors += 1;
-                ensure!(errors <= 30, "Signal's server said {s}");
-                tokio::time::sleep(Duration::from_secs(10)).await;
-            }
-        }
-    }
-}
-
-/// As JavaScript's encodeURIComponent (what Signal's apps put in the path).
-fn encode_component(s: &str) -> String {
-    s.bytes()
-        .map(|b| if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") })
-        .collect()
-}
-
-/// Download the archive to `to`. False if it's gone (404).
-async fn download(m: &Mgr, cdn: u32, key: &str, to: &Path) -> anyhow::Result<bool> {
-    let push = PushService::new(m.registration_data().signal_servers, None, crate::admin::USER_AGENT);
-    let path = format!("/attachments/{}", encode_component(key));
-    let mut tries = 0;
-    loop {
-        tries += 1;
-        let got: anyhow::Result<bool> = async {
-            let mut resp = push.request(reqwest::Method::GET, Endpoint::cdn(cdn, path.clone()), HttpAuthOverride::Unidentified)?.send().await?;
-            if resp.status().as_u16() == 404 {
-                return Ok(false);
-            }
-            ensure!(resp.status().is_success(), "Signal's CDN said {}", resp.status());
-            let mut f = File::create(to)?;
-            let mut n = 0u64;
-            while let Some(chunk) = resp.chunk().await? {
-                n += chunk.len() as u64;
-                ensure!(n <= MAX_ARCHIVE, "the archive is too big");
-                f.write_all(&chunk)?;
-            }
-            f.sync_all()?;
-            Ok(true)
-        }
-        .await;
-        match got {
-            Ok(found) => return Ok(found),
-            Err(e) if tries < 3 => {
-                tracing::warn!("history transfer: download failed, trying again: {e:#}");
-                tokio::time::sleep(Duration::from_secs(5)).await;
-            }
-            Err(e) => return Err(e),
-        }
-    }
-}
-
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+    use guild_core::special::ContactField;
     use aes::cipher::BlockCipherEncrypt as _;
     use flate2::write::GzEncoder;
     use presage::libsignal_service::libsignal_account_keys::AccountEntropyPool;
@@ -1538,7 +1490,7 @@ mod tests {
 
     /// Gzip, AES-256-CBC with PKCS#7 padding, IV first, HMAC-SHA256 last:
     /// as the phone does.
-    fn seal(frames: &[u8], keys: &ArchiveKeys, iv: [u8; 16]) -> Vec<u8> {
+    pub(super) fn seal(frames: &[u8], keys: &ArchiveKeys, iv: [u8; 16]) -> Vec<u8> {
         let mut gz = GzEncoder::new(vec![], flate2::Compression::default());
         gz.write_all(frames).unwrap();
         let mut plain = gz.finish().unwrap();
@@ -1579,18 +1531,19 @@ mod tests {
         drop(tx);
         let mut items: HashMap<GroupId, Vec<HistoryItem>> = HashMap::new();
         let mut accepted = vec![];
+        let mut last = 0;
         while let Ok(ev) = rx.try_recv() {
             match ev {
                 BackendEvent::History { group, items: list } => items.entry(group).or_default().extend(list),
-                BackendEvent::RequestAnswered { peer, answer: RequestAnswer::Accept } => accepted.push(peer),
+                BackendEvent::AcceptedBefore { peer } => accepted.push(peer),
+                BackendEvent::HistoryTransfer { status: TransferStatus::Adding { done, total } } => {
+                    assert!(done > last && done <= total, "{done} of {total}");
+                    last = done;
+                }
                 other => panic!("{other:?}"),
             }
         }
         (done, items, accepted)
-    }
-
-    fn italic(text: &str) -> Vec<rich::BodyRange> {
-        vec![rich::BodyRange { start: 0, length: text.encode_utf16().count() as u32, kind: rich::RangeKind::Italic }]
     }
 
     /// `tests/res/transfer-frames.txtpb`, encoded by protoc against Signal's
@@ -1600,7 +1553,7 @@ mod tests {
         let (done, items, accepted) = imported();
         // Ada's chat: a week, at version 3 (what goes into presage's store).
         assert_eq!(done.timers, [(aci(1), 604_800, 3)]);
-        assert_eq!(done.messages, 26);
+        assert_eq!(done.messages, 32);
         // Every frame decodes with our structs: their numbers and types are
         // backup.proto's. Left out: the SMS and the unanswered request (no
         // ACI either), and three reactions on kept messages (by a number,
@@ -1625,7 +1578,7 @@ mod tests {
 
         let ada = &items[&dm_group(&aci(1)).unwrap()];
         let times: Vec<u64> = ada.iter().map(|i| i.sent_at).collect();
-        assert_eq!(times, [1000, 2000, 7500, 9500, 9600, 10000, 10100, 10700, 10900, 11000, 11100, 11200, 11300, 11600, 12000, 12100]);
+        assert_eq!(times, [1000, 2000, 7500, 9500, 9600, 10000, 10100, 10700, 10900, 11000, 11100, 11200, 11300, 11600, 12000, 12100, 13000, 13100, 13200, 13300, 13400]);
         let ada_at = |t: u64| ada.iter().find(|i| i.sent_at == t).unwrap();
         assert_eq!((ada[0].author.clone(), ada[0].body.as_str()), (aci(1), "hi there"));
         assert_eq!(ada[0].ranges, [rich::BodyRange { start: 0, length: 2, kind: rich::RangeKind::Bold }]);
@@ -1636,6 +1589,8 @@ mod tests {
         assert_eq!((ada[1].author.clone(), ada[1].body.as_str()), (aci(0), "hey Ada"));
         assert!(ada[1].reactions.is_empty() && ada[1].previews.is_empty());
         assert_eq!(ada[1].quote, Some(Quote { author: aci(1), sent_at: 1000, text: "hi there".into(), ranges: vec![] }));
+        assert!(!ada[0].unread && !ada[1].unread, "read there, and ours");
+        assert!(ada_at(7500).unread, "not read there");
         // An edit: the latest text, under the first version's time (what
         // live edits and quotes name).
         assert_eq!((ada_at(7500).body.as_str(), ada_at(7500).edited), ("first", true));
@@ -1652,21 +1607,35 @@ mod tests {
         // Our unanswered video call.
         let call = CallInfo { id: 77, video: true, outgoing: true, state: "unanswered".into(), group: false };
         assert_eq!((ada_at(10700).author.clone(), ada_at(10700).call.clone()), (aci(0), Some(call)));
-        // What we can't show says what it was.
-        for (t, line) in [
-            (10900, "👤 Contact: Grace Hopper · +15550100"),
-            (11000, "💸 Payment: 1.5 MOB · lunch"),
-            (11100, "🎁 Gift badge · open it in Signal on your phone"),
-        ] {
-            assert_eq!((ada_at(t).body.as_str(), ada_at(t).ranges.clone()), (line, italic(line)));
-        }
+        // A contact card, with all it had, as a live one.
+        let field = |label: &str, value: &str| ContactField { value: value.into(), label: label.into() };
+        let Some(Special::Contact { cards }) = &ada_at(10900).special else { panic!("{:?}", ada_at(10900).special) };
+        let [card] = cards.as_slice() else { panic!("{cards:?}") };
+        assert_eq!((card.name.as_str(), card.organization.as_str(), ada_at(10900).body.as_str()), ("Grace Hopper", "Navy", ""));
+        assert_eq!(card.numbers, [field("Mobile", "+15550100"), field("Ship", "15550103"), field("Home", "15550104")]);
+        assert_eq!((card.emails.clone(), card.addresses.clone()), (vec![field("Work", "grace@example.org")], vec![field("Lab", "1 Main St, Arlington")]));
+        assert!(card.avatar.as_ref().is_some_and(|a| a.id.starts_with(TRANSIT)), "{:?}", card.avatar);
+        // Payments, a gift badge, and what a newer Signal sent.
+        let payment = |what, amount: &str, note: &str| Some(Special::Payment { what, amount: amount.into(), note: note.into() });
+        assert_eq!(ada_at(11000).special, payment(PaymentKind::Payment, "1.5", "lunch"));
+        assert_eq!(ada_at(11100).special, Some(Special::GiftBadge));
+        assert_eq!((ada_at(13000).author.clone(), ada_at(13000).special.clone()), (aci(1), payment(PaymentKind::ActivationRequest, "", "")));
+        assert_eq!((ada_at(13100).author.clone(), ada_at(13100).special.clone()), (aci(0), payment(PaymentKind::Activated, "", "")));
+        assert_eq!(ada_at(13200).special, Some(Special::Unsupported));
+        // Pins, one that ends.
+        assert_eq!(ada_at(13300).pin, Some(HistoryPin { at: 13350, until: None }));
+        assert_eq!(ada_at(13400).pin, Some(HistoryPin { at: 13340, until: Some(4_000_000_000_000) }));
+        assert_eq!(items.values().flatten().filter(|i| i.pin.is_some()).count(), 2);
         // A reaction without its own time takes its message's.
         assert_eq!(ada_at(10900).reactions, [react(0, "👍", 10900)]);
-        // Story replies quote whose story it was.
-        let story = |who: Aci| Some(Quote { author: who, sent_at: 0, text: "Story".into(), ranges: vec![] });
-        assert_eq!((ada_at(11200).body.as_str(), ada_at(11200).quote.clone()), ("nice story", story(aci(0))));
-        assert_eq!(ada_at(11200).reactions, [react(0, "😂", 11250)]);
-        assert_eq!((ada_at(11300).author.clone(), ada_at(11300).body.as_str(), ada_at(11300).quote.clone()), (aci(0), "🔥", story(aci(1))));
+        // Story replies and reactions say whose story it was, and a long
+        // reply keeps its whole text.
+        let reply = ada_at(11200);
+        assert_eq!((reply.body.as_str(), reply.special.clone(), reply.quote.clone()), ("nice story", Some(Special::StoryReply { author: Some(aci(0)), sent_at: None }), None));
+        assert_eq!(reply.attachments.iter().map(|a| a.content_type.as_str()).collect::<Vec<_>>(), ["text/x-signal-plain"]);
+        assert_eq!(reply.reactions, [react(0, "😂", 11250)]);
+        let fire = Special::StoryReaction { author: Some(aci(1)), emoji: "🔥".into(), sent_at: None };
+        assert_eq!((ada_at(11300).author.clone(), ada_at(11300).body.as_str(), ada_at(11300).special.clone()), (aci(0), "", Some(fire)));
         // A quote whose message the phone lost keeps its text.
         assert_eq!(ada_at(11600).quote, Some(Quote { author: aci(1), sent_at: 0, text: "lost".into(), ranges: vec![] }));
         // Link previews: the URL, title and description; the image when the
@@ -1684,7 +1653,7 @@ mod tests {
 
         let group = &items[&mapping::group_id_of(&[1; 32])];
         let times: Vec<u64> = group.iter().map(|i| i.sent_at).collect();
-        assert_eq!(times, [3000, 4000, 10300, 10400, 10500, 10600, 10800, 11400]);
+        assert_eq!(times, [3000, 4000, 10300, 10400, 10500, 10600, 10800, 11400, 13500]);
         assert_eq!(group[0].ranges, [rich::BodyRange { start: 0, length: 1, kind: rich::RangeKind::Mention { aci: aci(0) } }]);
         // The photo still on the transit tier downloads as a live one; the
         // voice note only in the phone's own media backup stays, as a tile
@@ -1725,6 +1694,8 @@ mod tests {
         let call = CallInfo { id: 78, group: true, state: "started".into(), ..Default::default() };
         assert_eq!((group[6].author.clone(), group[6].call.clone()), (aci(1), Some(call)));
         assert!(group[7].deleted, "an admin's delete");
+        // Our voice message: Ada played it; Cy only got it.
+        assert_eq!((group[8].attachments[0].voice, group[8].viewed_by.as_slice()), (true, [aci(1)].as_slice()));
 
         let notes = &items[&dm_group(&aci(0)).unwrap()];
         assert_eq!(notes.iter().map(|i| i.body.as_str()).collect::<Vec<_>>(), ["note to self"]);
@@ -1820,6 +1791,6 @@ mod tests {
 
     #[test]
     fn encodes_cdn_keys_as_signal_does() {
-        assert_eq!(encode_component("a/b+c=d_e-f.g~h"), "a%2Fb%2Bc%3Dd_e-f.g~h");
+        assert_eq!(run::encode_component("a/b+c=d_e-f.g~h"), "a%2Fb%2Bc%3Dd_e-f.g~h");
     }
 }

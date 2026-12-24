@@ -16,6 +16,7 @@ use gpui_kit::component::button::*;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use guild_core::desktop_os::DesktopOs;
 use guild_core::presence::PresenceState;
 use guild_core::Client;
 use std::path::PathBuf;
@@ -54,29 +55,34 @@ pub struct Banner {
     waiting: Option<Hold>,
 }
 
-/// With the main window, for a linked account (never the demo): watch the
-/// update group, if this build has an update config and key and runs from
-/// sigcord.app. Otherwise nothing is joined or shown.
+/// With the main window, for a linked account (never the demo, but for
+/// the update demo's own group): watch the update group, if this build has
+/// an update config and key and runs from sigcord.app (or, on Linux and
+/// Windows, a packaged folder). Otherwise nothing is joined or shown.
 pub fn start(app: Entity<GuildApp>, window: AnyWindowHandle, client: Client, rt: Rt, cx: &mut App) {
-    let cfg = super::embedded_config();
+    #[cfg(feature = "screenshot")]
+    let demo = super::demo::get();
+    #[cfg(not(feature = "screenshot"))]
+    let demo: Option<(super::Config, ed25519_dalek::VerifyingKey)> = None;
+    let cfg = demo.as_ref().map(|d| d.0.clone()).unwrap_or_else(super::embedded_config);
     if !cfg.enabled() {
         // An update group an earlier build hid is a group again.
         guild_core::updates::off(&client);
         return;
     }
-    let key = match key::embedded() {
+    let key = match demo.map(|d| Ok(Some(d.1))).unwrap_or_else(key::embedded) {
         Ok(Some(k)) => k,
         Ok(None) => {
-            tracing::info!("updates: this build has no update key (apps/desktop/update-key.pub), so no Mac updates");
+            tracing::info!("updates: this build has no update key (apps/desktop/update-key.pub), so no updates");
             return;
         }
         Err(e) => {
-            tracing::warn!("updates: update-key.pub: {e}; no Mac updates");
+            tracing::warn!("updates: update-key.pub: {e}; no updates");
             return;
         }
     };
     let Some(me) = Installed::running() else {
-        tracing::info!("updates: not running from sigcord.app, so no updates");
+        tracing::info!("updates: not running from sigcord.app or a packaged folder, so no updates");
         return;
     };
     settings::init(Some(crate::data_root().join("updates.json")), cx);
@@ -86,29 +92,22 @@ pub fn start(app: Entity<GuildApp>, window: AnyWindowHandle, client: Client, rt:
         Outcome::WentBack { name, build, .. } => (None, Some((build, name))),
         _ => (None, None),
     };
-    let banner = cx.new(|cx| {
-        // Quitting with an update ready: in it goes, for the next launch.
-        cx.on_app_quit(|b: &mut Banner, cx| {
-            b.install_on_quit(cx);
-            async {}
-        })
-        .detach();
-        Banner {
-            rt: rt.clone(),
-            bundle: me.bundle.clone(),
-            ours: me.info.name.clone(),
-            ours_build: me.info.build,
-            ready: None,
-            phase: Phase::Ready,
-            dismissed: false,
-            updated,
-            went_back,
-            app: app.downgrade(),
-            window: Some(window),
-            dir: cache_dir(),
-            waiting: None,
-        }
+    let banner = cx.new(|_| Banner {
+        rt: rt.clone(),
+        bundle: me.bundle.clone(),
+        ours: me.info.name.clone(),
+        ours_build: me.info.build,
+        ready: None,
+        phase: Phase::Ready,
+        dismissed: false,
+        updated,
+        went_back,
+        app: app.downgrade(),
+        window: Some(window),
+        dir: cache_dir(),
+        waiting: None,
     });
+    install_as_it_quits(&banner, cx);
     app.update(cx, |a, cx| {
         a.updates = Some(banner.clone());
         cx.notify();
@@ -143,7 +142,7 @@ pub fn start(app: Entity<GuildApp>, window: AnyWindowHandle, client: Client, rt:
             let dnd = p.share && p.state == PresenceState::Dnd;
             if let Some((title, body)) = notify.filter(|_| !dnd && std::env::var_os("GUILDS_NO_SYSTEM_NOTIFY").is_none()) {
                 // Clicking it just brings the app forward, to the banner.
-                cx.update(|cx| cx.show_system_notification(SystemNotification { tag: "sigcord-update".into(), title: title.into(), body: body.into(), actions: vec![] }));
+                cx.update(|cx| crate::app::notify::show_update(title.into(), body.into(), cx));
             }
         }
     })
@@ -159,10 +158,28 @@ pub fn start(app: Entity<GuildApp>, window: AnyWindowHandle, client: Client, rt:
     .detach();
 }
 
+/// Quitting with an update ready: in it goes, for the next launch. The
+/// app's own hook, holding the card: on Linux and Windows closing the
+/// window quits, and with it goes the view that has the card.
+fn install_as_it_quits(banner: &Entity<Banner>, cx: &mut App) {
+    let banner = banner.clone();
+    cx.on_app_quit(move |cx| {
+        banner.update(cx, |b, cx| b.install_on_quit(cx));
+        async {}
+    })
+    .detach();
+}
+
 /// After a restart into an update (or back from one that didn't start):
 /// the main window where it was, in place of the default.
 pub fn place_window(opts: &mut WindowOptions) {
-    let Some(f) = guard::resume().and_then(|r| r.frame) else { return };
+    let Some(r) = guard::resume() else { return };
+    // Linux and Windows: a window that wasn't in front doesn't take the
+    // focus (the Mac's `open -g` does this there).
+    if !cfg!(target_os = "macos") && r.shown != guard::Shown::Front {
+        opts.focus = false;
+    }
+    let Some(f) = r.frame else { return };
     let [x, y, w, h] = f.bounds;
     let b = Bounds { origin: point(px(x), px(y)), size: size(px(w), px(h)) };
     opts.window_bounds = Some(match f.state {
@@ -299,7 +316,7 @@ impl Banner {
                     Ok(Ok(())) => {}
                     Ok(Err(e)) => {
                         tracing::warn!("updates: installed, but couldn't reopen: {e}");
-                        b.phase = Phase::Done("It's installed. Quit sigcord (⌘Q) and open it again to finish.".into());
+                        b.phase = Phase::Done(format!("It's installed. Quit sigcord ({}) and open it again to finish.", if cfg!(target_os = "macos") { "⌘Q" } else { "Ctrl+Q" }));
                     }
                     Err(super::bundle::InstallError::NotWritable(dir)) => {
                         if let Some(r) = b.ready.as_mut() {
@@ -355,7 +372,18 @@ impl Banner {
             (Phase::Installing | Phase::Done(_), _) => {}
             (Phase::Ready, Some(_)) => {
                 let zip = r.zip.clone();
-                buttons = buttons.child(Button::new("update-show").small().primary().label("Show in Finder").on_click(move |_, _, _| super::bundle::show_in_finder(&zip)));
+                let label = match DesktopOs::current() {
+                    DesktopOs::Mac => "Show in Finder",
+                    DesktopOs::Linux => "Show in Files",
+                    DesktopOs::Windows => "Show in Explorer",
+                };
+                buttons = buttons.child(Button::new("update-show").small().primary().label(label).on_click(move |_, _, cx| {
+                    if cfg!(target_os = "macos") {
+                        super::bundle::show_in_finder(&zip)
+                    } else {
+                        cx.reveal_path(&zip)
+                    }
+                }));
             }
             (Phase::Failed(_) | Phase::DidntStart, _) => {
                 buttons = buttons.child(Button::new("update-retry").small().primary().label("Try again").on_click(cx.listener(|b, _, window, cx| {
@@ -475,3 +503,6 @@ pub mod shots {
         });
     }
 }
+
+#[cfg(test)]
+mod quit_tests;

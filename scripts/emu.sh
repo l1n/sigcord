@@ -107,6 +107,21 @@ install() {
   echo "✓ installed $(basename "$apk") on $serial"
 }
 
+# Android's splash for sigcord is still up: the app never drew a frame. A
+# build flutter test left (./dev itest stopped short; versionCode 1) does
+# that for good, since its main waits for flutter test to send the tests.
+never_drawn() {
+  local windows code
+  windows="$("${adb[@]}" shell dumpsys window windows | tr -d '\r')"
+  [[ "$windows" == *"Splash Screen $pkg}"* ]] || return 0
+  code="$("${adb[@]}" shell dumpsys package "$pkg" | tr -d '\r' | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p')"
+  code="${code%%$'\n'*}"
+  echo "✗ sigcord never drew on $serial: Android's splash is still up (versionCode $code)." >&2
+  [ "$code" != 1 ] || echo "  That's likely flutter test's build, which waits for flutter test and never starts the app." >&2
+  echo "  Install a real build: ./dev emu $n install [APK]" >&2
+  exit 1
+}
+
 demo() {
   need_booted
   # Demo notifications would drop over the screen and take the taps, and
@@ -122,6 +137,7 @@ demo() {
   if "${ui[@]}" wait 'Try the demo server' 30 >/dev/null; then
     "${ui[@]}" tap 'Try the demo server'
   else
+    never_drawn
     echo "no \"Try the demo server\" on screen (a release build, or past the start screen already)"
   fi
   "${ui[@]}" wait "${SG_DEMO_READY:-general}" 120

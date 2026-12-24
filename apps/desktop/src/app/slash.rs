@@ -1,5 +1,6 @@
 //! Slash commands: typing `/` at the start of a message in a server offers
-//! the commands its guild-admind bots answer. Picking one fills in
+//! the commands its guild-admind bots answer, and sigcord's built-in ones
+//! (app/builtin_cmds.rs). Picking one fills in
 //! "/name "; sending is an ordinary message the bot's app sees and answers.
 //! A command with options then shows what it takes above the box: the
 //! options (click one to add "name: "), the one being typed, and its
@@ -26,28 +27,28 @@ impl GuildApp {
         // those we may use here (a command's roles and channels), and our
         // installed apps' (in any chat, Home's too).
         match self.selected_gid() {
-            Some(g) => self.client.commands_in(&g, prefix).into_iter().filter(|c| c.kind == "chat" || c.kind.is_empty()).collect(),
+            Some(g) => self.client.commands_at(&g, self.lists_in_thread, prefix).into_iter().filter(|c| c.kind == "chat" || c.kind.is_empty()).collect(),
             None => vec![],
         }
     }
 
     /// After the composer changes: open, update or close the list.
     pub(super) fn update_slash(&mut self, cx: &mut Context<Self>) {
-        let text = self.composer.read(cx).value().to_string();
+        let text = self.list_box().read(cx).value().to_string();
         let next = typed_command(&text).map(str::to_string).filter(|p| !self.slash_matches(p).is_empty());
         self.slash = match (next, self.slash.take()) {
             (Some(prefix), Some(old)) if old.prefix == prefix => Some(old),
             (Some(prefix), _) => Some(SlashPopup { prefix, selected: 0 }),
             (None, _) => None,
         };
-        let source = rich::content_to_source(&self.composer.read(cx).content());
-        self.command_hint = if self.slash.is_some() { None } else { self.selected_gid().and_then(|g| self.client.command_hint(&g, &source)) };
+        let source = rich::content_to_source(&self.list_box().read(cx).content());
+        self.command_hint = if self.slash.is_some() { None } else { self.selected_gid().and_then(|g| self.client.command_hint_at(&g, self.lists_in_thread, &source)) };
         cx.notify();
     }
 
     /// Put text at the end of the box (after a space).
     fn append_to_composer(&mut self, text: &str, replace_tail: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.composer.update(cx, |s, cx| {
+        self.list_box().update(cx, |s, cx| {
             let value = s.value().to_string();
             let len = value.len();
             let start = len.saturating_sub(replace_tail);
@@ -147,7 +148,7 @@ impl GuildApp {
         let Some(p) = self.slash.take() else { return };
         let cmds = self.slash_matches(&p.prefix);
         let Some(c) = cmds.get(pick.unwrap_or(p.selected)).or(cmds.first()).cloned() else { return };
-        self.composer.update(cx, |s, cx| {
+        self.list_box().update(cx, |s, cx| {
             let len = s.value().len();
             s.set_selected_range(0..len, cx);
             s.replace(format!("/{} ", c.name), window, cx);
@@ -181,7 +182,7 @@ impl GuildApp {
                     .when(on, |d| d.bg(t::hover_strong()))
                     .cursor_pointer()
                     .hover(|s| s.bg(t::hover_strong()))
-                    .child(div().size(px(24.)).flex_none().rounded_full().bg(t::accent()).flex().items_center().justify_center().child(tw::icon("bot", px(14.)).text_color(t::on_accent())))
+                    .child(div().size(px(24.)).flex_none().rounded_full().bg(t::accent()).flex().items_center().justify_center().child(tw::icon(if c.builtin { "slash" } else { "bot" }, px(14.)).text_color(t::on_accent())))
                     .child(
                         div()
                             .flex_1()
@@ -193,7 +194,9 @@ impl GuildApp {
                             .when(!c.usage.is_empty(), |d| d.child(div().flex_none().text_sm().text_color(t::muted()).child(SharedString::from(c.usage.clone()))))
                             .when(!c.description.is_empty(), |d| d.child(div().min_w(px(0.)).truncate().text_sm().text_color(t::muted()).child(SharedString::from(format!("— {}", c.description))))),
                     )
-                    .child(if c.app.is_empty() {
+                    .child(if c.builtin {
+                        builtin_chip()
+                    } else if c.app.is_empty() {
                         div().flex_none().text_xs().text_color(t::faint()).child(SharedString::from(c.bot_name.clone())).into_any_element()
                     } else {
                         div()
@@ -240,8 +243,7 @@ impl GuildApp {
     #[allow(dead_code)]
     pub fn debug_type(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.composer.update(cx, |s, cx| s.set_value(text.to_string(), window, cx));
-        self.update_slash(cx);
-        self.update_mention(cx);
+        self.update_lists(false, cx);
     }
 }
 
@@ -257,6 +259,20 @@ mod tests {
         assert_eq!(typed_command("/weather Paris"), None);
         assert_eq!(typed_command("hi /weather"), None);
     }
+}
+
+/// Beside a built-in command (sigcord's own, as Discord labels its own).
+fn builtin_chip() -> AnyElement {
+    div()
+        .flex_none()
+        .px_1()
+        .rounded(px(3.))
+        .bg(t::hover_strong())
+        .text_xs()
+        .font_weight(FontWeight::BOLD)
+        .text_color(t::muted())
+        .child("BUILT-IN")
+        .into_any_element()
 }
 
 /// Under an installed app's command: where the use goes.

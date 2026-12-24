@@ -17,20 +17,22 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'attachments.dart' show NativeFiles;
+import 'copied.dart';
 import 'pure.dart';
 import 'store.dart' show GuildStore, Json;
 import 'theme.dart';
 
-/// Said before the log leaves the phone.
-const logNote = 'The log has no messages, names or numbers, but shows what the app did. Share it only with people you trust.';
+// The screen's words are core's (guild_core::debug_log_words, with
+// guild-log's note), the desktop's too.
 
-const sendQuestion = 'Send your debug log to the sigcord developer? It has no messages, names or numbers.';
+/// Said before the log leaves the phone.
+String get logNote => Pure.debugLogWords['note'] as String;
 
 /// The backend before linking, as the log's header says it.
-const notLinked = 'not linked yet';
+String get notLinked => Pure.debugLogWords['not_linked'] as String;
 
 /// Copy takes the newest this much: enough for a paste, not a whole log.
-const copyBytes = 200 * 1024;
+int get copyBytes => Pure.debugLogWords['copy_bytes'] as int;
 
 /// What the screen needs of the log: the native library in the app, a fake
 /// in tests (the library isn't loaded under `flutter test`).
@@ -264,22 +266,29 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
     }
   }
 
-  Future<bool> _ask(String title, String text, String ok) async =>
-      await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(title),
-          content: Text(text),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(ok)),
-          ],
-        ),
-      ) ==
-      true;
+  /// Asks question [which] ("send", "share", "clear") from Pure.debugLogWords.
+  Future<bool> _ask(String which) async {
+    final q = (Pure.debugLogWords[which] as Map).cast<String, dynamic>();
+    return await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(q['title'] as String),
+            content: Text(q['body'] as String),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+              FilledButton(
+                style: q['danger'] == true ? FilledButton.styleFrom(backgroundColor: Palette.danger) : null,
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(q['action'] as String),
+              ),
+            ],
+          ),
+        ) ==
+        true;
+  }
 
   Future<void> _share() async {
-    if (!await _ask('Share debug log', logNote, 'Share')) return;
+    if (!await _ask('share')) return;
     await _busy(() async {
       final path = await widget.source.export(await NativeFiles.tempDir(), widget.backend);
       await (widget.share ?? (p) => NativeFiles.share(p, 'text/plain'))(path);
@@ -287,12 +296,11 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
   }
 
   Future<void> _copy() => _busy(() async {
-        await Clipboard.setData(ClipboardData(text: await widget.source.report(widget.backend, copyBytes)));
-        _say('Copied. $logNote');
+        await copyText(await widget.source.report(widget.backend, copyBytes), Pure.debugLogWords['copied'] as String, _say, what: Copying.text);
       });
 
   Future<void> _clear() async {
-    if (!await _ask('Clear debug log', 'Start the log afresh? What it has now is deleted.', 'Clear')) return;
+    if (!await _ask('clear')) return;
     await _busy(() async {
       await widget.source.clear();
       await _load();
@@ -300,15 +308,20 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
   }
 
   Future<void> _send() async {
-    if (!await _ask('Send to developer', sendQuestion, 'Send')) return;
+    if (!await _ask('send')) return;
     await _busy(() async {
-      await widget.call!('debug_log_send', {
-        'developer': widget.developer,
-        'dir': await NativeFiles.tempDir(),
-        'backend': widget.backend,
-        'platform': platformName,
-      });
-      _say('Sent. It’s in your chat with the developer.');
+      try {
+        await widget.call!('debug_log_send', {
+          'developer': widget.developer,
+          'dir': await NativeFiles.tempDir(),
+          'backend': widget.backend,
+          'platform': platformName,
+        });
+      } catch (e) {
+        _say(Pure.debugLogNotSent('$e'));
+        return;
+      }
+      _say(Pure.debugLogWords['sent'] as String);
     });
   }
 
@@ -363,7 +376,7 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
               const SizedBox(height: 12),
               Wrap(spacing: 8, runSpacing: 8, children: [
                 FilledButton.icon(onPressed: busy || !on ? null : _share, icon: const Icon(Icons.share_outlined), label: const Text('Share')),
-                if (canSend) FilledButton.tonalIcon(onPressed: busy || !on ? null : _send, icon: const Icon(Icons.send_outlined), label: const Text('Send to developer')),
+                if (canSend) FilledButton.tonalIcon(onPressed: busy || !on ? null : _send, icon: const Icon(Icons.send_outlined), label: Text((Pure.debugLogWords['send'] as Map)['title'] as String)),
                 OutlinedButton.icon(onPressed: busy || !on ? null : _copy, icon: const Icon(Icons.copy_rounded), label: const Text('Copy')),
                 OutlinedButton.icon(onPressed: busy || !on ? null : _clear, icon: const Icon(Icons.delete_outline_rounded), label: const Text('Clear')),
               ]),

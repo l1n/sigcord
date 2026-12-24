@@ -10,7 +10,8 @@ the time, owning servers and reconciling their groups), and one signal-cli
 account can only be driven by one process. It runs on an account of its
 own, never a person's.
 
-* **The bridge account** owns the server it makes for a guild, and lists
+* **The bridge account** owns the server it makes for a guild (or is let
+  into one, below), and lists
   itself in the manifest's `bridges` (`id`, `name`, `host`, `created_by`;
   at most 10, added by someone with manage_webhooks, with themselves as
   `created_by` and a member as `host`). Its posts headed `🪝 Name` show as
@@ -23,6 +24,33 @@ own, never a person's.
   Discord is visible to the server's admins only. Discord threads become
   threads on their starter message, or on a `🧵 name` line if it isn't
   bridged, dated as on Discord so what was said in them since counts.
+* **Into a server that's there** (guild-admind `bridge/attach.rs`): by
+  default the bridge makes a server for a guild and owns it. With `attach`
+  it bridges into one whose admins added its account instead, with Manage
+  webhooks (for its `bridges` entry) and, to make the channels that server
+  hasn't got, Manage channels. One account bridges every guild Fletcher is
+  in, so a guild's admins alone mustn't be able to send it into someone
+  else's server: the sidecar answers with a code, and goes ahead only once
+  someone with Manage server there sends the bridge account that code 1:1.
+  Codes live in memory for 30 minutes; the agreement is kept. Discord
+  channels go to the server's own of the same name (any case) or the one
+  named for them, and a missing one is made, in the category of the same
+  name. The server stays its admins': the bridge never renames it, never
+  edits, moves, re-permissions or deletes its channels or categories
+  (`LayoutCategory::keep`), leaves its invite link and emoji as they set
+  them (emoji only with Manage emoji), and doesn't take its members'
+  messages down for Discord. A private Discord channel never goes into one
+  everyone there reads, and history is copied only into channels the
+  bridge made, unless someone asks for one. Unbridging the whole guild
+  detaches it and deletes nothing; the sidecar names the channels it made
+  (`ChannelState::attached` tells them apart) for the admins to keep or
+  delete, and attaching again needs them again. A server takes one guild,
+  and a channel one Discord channel.
+* **The invite link** never goes in a Discord channel: Fletcher DMs it to
+  the admin who bridged, and to an admin who asks. Posted where everyone
+  reads it, it would let anyone in (or ask in); who gets it is for the
+  guild's admins to choose. An attached server's link is its admins': the
+  sidecar hands it over only while they have invites on.
 * **Live posts** go out as ordinary messages from the bridge account, with
   replies as quotes, and edits, deletes and reactions following them. One
   reaction per emoji, however many Discord users made it. A tap on the

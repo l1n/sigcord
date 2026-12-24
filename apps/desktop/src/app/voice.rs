@@ -1,24 +1,45 @@
-//! Voice messages and GIFs. GPUI has no audio or video, so a voice message
-//! plays through macOS's own `afplay` (AAC, M4A, MP3, WAV, …) and its
-//! length comes from `afinfo`; files they can't read (Ogg/Opus) open in the
-//! system player instead. Signal's GIFs are silent looping videos: one that
-//! is a real GIF image is drawn (GPUI animates it), a video gets a tile
-//! that opens it in the system player.
+//! Voice messages and GIFs. GPUI has no audio, so a voice message plays
+//! through a player of the system's (see DESIGN.md, Playing voice
+//! messages): on a Mac the file itself, through `afplay`; on Linux and
+//! Windows a WAV that core decodes from it, through `pw-play`, `paplay` or
+//! `aplay`, or Windows' own player (sound/wave_out.rs). Its length is
+//! core's reading of the file's index on every desktop, so they all agree;
+//! a Mac's `afinfo` reads what core doesn't (MP3, WAV, CAF, ...). Core
+//! decides which way each plays (`voice_play::route`); what can't play
+//! here opens in the system's player, with core's words. Signal's GIFs
+//! are silent looping videos: one that is a real GIF image is drawn (GPUI
+//! animates it), a video gets a tile that opens it in the system player.
 
 use super::*;
-use std::process::{Child, Command, Stdio};
+use crate::sound::Playback;
+use guild_core::voice_note::System;
+use guild_core::voice_play::{self as vp, Route};
+
+#[cfg(test)]
+mod ui_tests;
 
 pub(super) enum VoiceFile {
     Loading,
-    /// A local copy, and its length if `afinfo` could read it.
-    Ready { path: PathBuf, secs: Option<f32> },
+    /// A local copy; its length (core's, or on a Mac `afinfo`'s for what
+    /// core doesn't read); and whether core reads it.
+    Ready { path: PathBuf, ms: Option<u64>, readable: bool },
     Failed,
 }
 
 pub(super) struct Playing {
     key: String,
     path: PathBuf,
-    child: Child,
+    /// Its length, for the clock and the line, and for when it ends where
+    /// nothing plays it out loud.
+    ms: Option<u64>,
+    /// What plays it out loud: none while core makes its WAV, and none
+    /// where nothing plays (sounds off: screenshots, tests), where only
+    /// the clock runs.
+    out: Option<Playback>,
+    /// The WAV core made of it, removed when it stops.
+    wav: Option<PathBuf>,
+    /// Core is still making its WAV: the clock waits for it.
+    starting: bool,
     /// Shifted forward by time spent paused.
     started: Instant,
     paused: Option<Instant>,
@@ -26,24 +47,52 @@ pub(super) struct Playing {
 }
 
 impl Playing {
-    fn elapsed(&self) -> f32 {
-        self.paused.unwrap_or_else(Instant::now).duration_since(self.started).as_secs_f32()
-    }
-    fn signal(&self, sig: &str) {
-        let _ = Command::new("kill").arg(sig).arg(self.child.id().to_string()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    fn elapsed_ms(&self) -> u64 {
+        if self.starting {
+            return 0;
+        }
+        self.paused.unwrap_or_else(Instant::now).duration_since(self.started).as_millis() as u64
     }
 }
 
 impl Drop for Playing {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        // The player lets go of the WAV before it goes.
+        self.out = None;
+        if let Some(w) = self.wav.take() {
+            let _ = std::fs::remove_file(w);
+        }
     }
 }
 
-/// "0:07" (core's clock, as the phone's).
-fn mm_ss(secs: f32) -> String {
-    guild_core::fmt::clock((secs.max(0.) * 1000.) as u64)
+/// What the person sees of one: its clock, its line, its button.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Face {
+    pub clock: String,
+    pub progress: f32,
+    pub playing: bool,
+    pub paused: bool,
+}
+
+/// This desktop, for core's choices. Tests stand in another, to play
+/// the way Linux and Windows do on any machine.
+pub(super) fn here() -> System {
+    #[cfg(test)]
+    if let Some(s) = AS_IF.with(|a| a.get()) {
+        return s;
+    }
+    if cfg!(target_os = "macos") {
+        System::Mac
+    } else if cfg!(windows) {
+        System::Windows
+    } else {
+        System::Linux
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static AS_IF: std::cell::Cell<Option<System>> = const { std::cell::Cell::new(None) };
 }
 
 /// What a copy for the system player may be called: audio and video only.
@@ -66,23 +115,29 @@ fn media_copy(key: &str, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
-/// `afinfo`'s "estimated duration: 7.250000 sec".
-fn audio_secs(path: &std::path::Path) -> Option<f32> {
-    let out = Command::new("afinfo").arg(path).stderr(Stdio::null()).output().ok()?;
-    parse_afinfo(&String::from_utf8_lossy(&out.stdout))
+/// `afinfo`'s length for what core doesn't read (MP3, WAV, CAF, ...).
+/// Never for ADTS, whose length `afinfo` only estimates from the bit rate,
+/// seconds out: core reads that.
+#[cfg(target_os = "macos")]
+fn afinfo_ms(path: &std::path::Path) -> Option<u64> {
+    let out = std::process::Command::new("afinfo").arg(path).stderr(std::process::Stdio::null()).output().ok()?;
+    parse_afinfo(&String::from_utf8_lossy(&out.stdout)).map(|s| (s * 1000.) as u64)
 }
 
-fn parse_afinfo(text: &str) -> Option<f32> {
+/// `afinfo`'s "estimated duration: 7.250000 sec".
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn parse_afinfo(text: &str) -> Option<f64> {
     let line = text.lines().find(|l| l.trim_start().starts_with("estimated duration:"))?;
-    line.split(':').nth(1)?.trim().trim_end_matches("sec").trim().parse().ok()
+    line.split(':').nth(1)?.trim().trim_end_matches("sec").trim().parse().ok().filter(|s: &f64| s.is_finite() && *s >= 0.)
 }
 
 impl GuildApp {
-    /// A local copy of a voice message (and its length), made on first use.
-    fn voice_file(&mut self, src: &AttSrc, cx: &mut Context<Self>) -> Option<(PathBuf, Option<f32>)> {
+    /// A local copy of a voice message, its length and whether core reads
+    /// it, made on first use, off the UI thread.
+    fn voice_file(&mut self, src: &AttSrc, cx: &mut Context<Self>) -> Option<(PathBuf, Option<u64>, bool)> {
         let key = src.key();
         match self.voice_files.get(&key) {
-            Some(VoiceFile::Ready { path, secs }) => return Some((path.clone(), *secs)),
+            Some(VoiceFile::Ready { path, ms, readable }) => return Some((path.clone(), *ms, *readable)),
             Some(_) => return None,
             None => {}
         }
@@ -95,14 +150,19 @@ impl GuildApp {
             let ready = cx
                 .background_executor()
                 .spawn(async move {
-                    let path = media_copy(&k2, &name, &bytes?).map_err(|e| e.to_string())?;
-                    let secs = audio_secs(&path);
-                    Ok::<_, String>((path, secs))
+                    let bytes = bytes?;
+                    // From its index: no decoding, and nothing past core's caps.
+                    let ms = vp::length(&bytes);
+                    let path = media_copy(&k2, &name, &bytes).map_err(|e| e.to_string())?;
+                    let readable = ms.is_some();
+                    #[cfg(target_os = "macos")]
+                    let ms = ms.or_else(|| afinfo_ms(&path));
+                    Ok::<_, String>((path, ms, readable))
                 })
                 .await;
             let _ = this.update(cx, |app, cx| {
                 let state = match ready {
-                    Ok((path, secs)) => VoiceFile::Ready { path, secs },
+                    Ok((path, ms, readable)) => VoiceFile::Ready { path, ms, readable },
                     Err(e) => {
                         tracing::warn!("voice message fetch failed: {e}");
                         VoiceFile::Failed
@@ -116,19 +176,38 @@ impl GuildApp {
         None
     }
 
+    /// Its clock, line and button now (`key`: the attachment's).
+    pub(super) fn voice_face(&self, key: &str) -> Face {
+        let file = match self.voice_files.get(key) {
+            Some(VoiceFile::Ready { ms, .. }) => *ms,
+            _ => None,
+        };
+        let p = self.playing.as_ref().filter(|p| p.key == key);
+        let (ms, played) = (p.and_then(|p| p.ms).or(file), p.map(Playing::elapsed_ms));
+        let clock = match self.voice_files.get(key) {
+            Some(VoiceFile::Failed) => vp::UNAVAILABLE.to_string(),
+            _ => vp::clock(ms, played),
+        };
+        Face { clock, progress: vp::progress(ms, played), playing: p.is_some(), paused: p.is_some_and(|p| p.paused.is_some()) }
+    }
+
     /// Play, pause or resume a voice message. Another one stops. Starting
     /// it plays someone's message: the core tells them, once (DESIGN.md,
     /// Viewed receipts).
-    fn toggle_voice(&mut self, key: String, path: PathBuf, of: MessageRef, cx: &mut Context<Self>) {
+    fn toggle_voice(&mut self, key: String, path: PathBuf, ms: Option<u64>, readable: bool, of: MessageRef, cx: &mut Context<Self>) {
         if let Some(p) = self.playing.as_mut().filter(|p| p.key == key) {
-            match p.paused.take() {
-                Some(at) => {
-                    p.started += at.elapsed();
-                    p.signal("-CONT");
+            if p.starting {
+                // Pressed again while its WAV is made: it doesn't start.
+                self.playing = None;
+            } else if let Some(at) = p.paused.take() {
+                p.started += at.elapsed();
+                if let Some(o) = p.out.as_mut() {
+                    o.resume();
                 }
-                None => {
-                    p.paused = Some(Instant::now());
-                    p.signal("-STOP");
+            } else {
+                p.paused = Some(Instant::now());
+                if let Some(o) = p.out.as_mut() {
+                    o.pause();
                 }
             }
             cx.notify();
@@ -136,70 +215,139 @@ impl GuildApp {
         }
         self.playing = None;
         self.client.viewed(&of);
-        match Command::new("afplay").arg(&path).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
-            Ok(child) => {
-                self.play_seq += 1;
-                let seq = self.play_seq;
-                self.playing = Some(Playing { key, path, child, started: Instant::now(), paused: None, seq });
-                // Move the progress bar along until it ends.
-                cx.spawn(async move |this, cx| loop {
-                    cx.background_executor().timer(Duration::from_millis(200)).await;
-                    let more = this
-                        .update(cx, |app, cx| {
-                            let Some(p) = app.playing.as_mut().filter(|p| p.seq == seq) else { return false };
-                            match p.child.try_wait() {
-                                Ok(Some(status)) => {
-                                    // afplay couldn't read it: hand it to the system player.
-                                    if !status.success() && p.elapsed() < 1.5 {
-                                        cx.open_with_system(&p.path);
-                                    }
-                                    app.playing = None;
-                                    cx.notify();
-                                    false
-                                }
-                                _ => {
-                                    if p.paused.is_none() {
-                                        cx.notify();
-                                    }
-                                    true
-                                }
-                            }
-                        })
-                        .unwrap_or(false);
-                    if !more {
-                        break;
+        self.play_seq += 1;
+        let seq = self.play_seq;
+        let route = vp::route(here(), readable);
+        let playing = |out, starting| Playing { key, path: path.clone(), ms, out, wav: None, starting, started: Instant::now(), paused: None, seq };
+        match route {
+            Route::System => self.voice_elsewhere(&path, cx),
+            Route::File => {
+                let out = match self.call.sounds.then(|| Playback::start(&path)) {
+                    Some(Err(e)) => {
+                        tracing::warn!("voice message: {e}");
+                        self.voice_elsewhere(&path, cx);
+                        return;
                     }
+                    Some(Ok(o)) => Some(o),
+                    None => None,
+                };
+                self.playing = Some(playing(out, false));
+                self.heard_ticks(seq, cx);
+            }
+            Route::Wav => {
+                // Decoded off the UI thread; only the latest press plays.
+                self.playing = Some(playing(None, true));
+                let (dir, src) = (vp::wav_dir(), path.clone());
+                cx.spawn(async move |this, cx| {
+                    let made = cx
+                        .background_executor()
+                        .spawn(async move {
+                            vp::sweep(&dir);
+                            let wav = vp::new_wav(&dir);
+                            vp::to_wav(&src, &wav).map(|p| (wav, p.ms()))
+                        })
+                        .await;
+                    let _ = this.update(cx, |app, cx| app.voice_wav_made(seq, made, cx));
                 })
                 .detach();
             }
-            // No afplay (not a Mac): the system player.
-            Err(_) => cx.open_with_system(&path),
         }
         cx.notify();
+    }
+
+    /// Core made the WAV of the voice message pressed (press `seq`), or
+    /// couldn't decode it: it plays, or opens in the system's player.
+    fn voice_wav_made(&mut self, seq: u64, made: Result<(PathBuf, u64), String>, cx: &mut Context<Self>) {
+        let sounds = self.call.sounds;
+        let Some(p) = self.playing.as_mut().filter(|p| p.seq == seq && p.starting) else {
+            // Pressed again, or another one started: this WAV goes.
+            if let Ok((wav, _)) = made {
+                let _ = std::fs::remove_file(wav);
+            }
+            return;
+        };
+        let started = match made {
+            Ok((wav, ms)) => {
+                // The decoded length: what plays.
+                p.ms = Some(ms);
+                p.wav = Some(wav.clone());
+                match sounds.then(|| Playback::start(&wav)) {
+                    Some(Err(e)) => Err(e.to_string()),
+                    out => {
+                        p.out = out.and_then(Result::ok);
+                        p.starting = false;
+                        p.started = Instant::now();
+                        Ok(())
+                    }
+                }
+            }
+            Err(e) => Err(e),
+        };
+        match started {
+            Ok(()) => self.heard_ticks(seq, cx),
+            Err(e) => {
+                tracing::warn!("voice message: {e}");
+                let path = p.path.clone();
+                self.playing = None;
+                self.voice_elsewhere(&path, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// It can't play here: the system's player, and core's words for why.
+    pub(super) fn voice_elsewhere(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
+        cx.open_with_system(path);
+        self.notify_error(vp::PLAYS_ELSEWHERE, cx);
+    }
+
+    /// Move the clock and the line along until it ends.
+    fn heard_ticks(&mut self, seq: u64, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(200)).await;
+            if !this.update(cx, |app, cx| app.heard_tick(seq, cx)).unwrap_or(false) {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    /// A tick of press `seq`'s playing: false once it's over.
+    fn heard_tick(&mut self, seq: u64, cx: &mut Context<Self>) -> bool {
+        let Some(p) = self.playing.as_mut().filter(|p| p.seq == seq) else { return false };
+        let ended = match p.out.as_mut() {
+            Some(o) => o.ended(),
+            // Nothing out loud: it ends at its length.
+            None if p.paused.is_some() => None,
+            None => p.ms.is_none_or(|ms| p.elapsed_ms() >= ms).then_some(true),
+        };
+        match ended {
+            None => {
+                if p.paused.is_none() {
+                    cx.notify();
+                }
+                true
+            }
+            Some(ok) => {
+                // The player couldn't read it (it stopped at once): the
+                // system's player.
+                let elsewhere = (!ok && p.elapsed_ms() < 1_500).then(|| p.path.clone());
+                self.playing = None;
+                if let Some(path) = elsewhere {
+                    self.voice_elsewhere(&path, cx);
+                }
+                cx.notify();
+                false
+            }
+        }
     }
 
     /// Discord's voice message: play button, progress, time.
     pub(super) fn render_voice(&mut self, id: usize, src: AttSrc, of: MessageRef, cx: &mut Context<Self>) -> AnyElement {
         let key = src.key();
         let file = self.voice_file(&src, cx);
-        let failed = matches!(self.voice_files.get(&key), Some(VoiceFile::Failed));
-        let (playing, paused, elapsed) = match self.playing.as_ref().filter(|p| p.key == key) {
-            Some(p) => (true, p.paused.is_some(), p.elapsed()),
-            None => (false, false, 0.),
-        };
-        let total = file.as_ref().and_then(|f| f.1);
-        let frac = match total {
-            Some(t) if t > 0. && playing => (elapsed / t).clamp(0., 1.),
-            _ => 0.,
-        };
-        let time = match (playing, total) {
-            (true, Some(t)) => format!("{} / {}", mm_ss(elapsed.min(t)), mm_ss(t)),
-            (true, None) => mm_ss(elapsed),
-            (false, Some(t)) => mm_ss(t),
-            (false, None) if failed => "unavailable".into(),
-            (false, None) => "–:––".into(),
-        };
-        let icon = if playing && !paused { "pause" } else { "play" };
+        let face = self.voice_face(&key);
+        let icon = if face.playing && !face.paused { "pause" } else { "play" };
         let save_src = src.clone();
         let button = div()
             .id(("voice-play", id))
@@ -211,11 +359,11 @@ impl GuildApp {
             .items_center()
             .justify_center()
             .child(tw::icon(icon, px(18.)).text_color(t::text_strong()))
-            .when_some(file.clone(), |d, (path, _)| {
+            .when_some(file, |d, (path, ms, readable)| {
                 d.cursor_pointer()
                     .hover(|s| s.opacity(0.9))
-                    .tooltip_text(if playing && !paused { "Pause" } else { "Play" })
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_voice(key.clone(), path.clone(), of.clone(), cx)))
+                    .tooltip_text(if face.playing && !face.paused { "Pause" } else { "Play" })
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_voice(key.clone(), path.clone(), ms, readable, of.clone(), cx)))
             });
         div()
             .mt_1()
@@ -238,9 +386,9 @@ impl GuildApp {
                     .flex_col()
                     .gap_1p5()
                     .child(div().flex().items_center().gap_1().text_xs().text_color(t::muted()).child(tw::icon("mic", px(12.)).text_color(t::muted())).child("Voice message"))
-                    .child(div().h(px(4.)).rounded_full().bg(t::hover_strong()).child(div().h_full().w(relative(frac)).rounded_full().bg(t::text_strong()))),
+                    .child(div().h(px(4.)).rounded_full().bg(t::hover_strong()).child(div().h_full().w(relative(face.progress)).rounded_full().bg(t::text_strong()))),
             )
-            .child(div().flex_none().text_xs().text_color(t::muted()).child(SharedString::from(time)))
+            .child(div().flex_none().text_xs().text_color(t::muted()).child(SharedString::from(face.clock)))
             .child(
                 div()
                     .id(("voice-save", id))
@@ -259,6 +407,51 @@ impl GuildApp {
             .into_any_element()
     }
 
+    // ----------------------------------------------------- for the screenshots
+
+    /// Play the newest voice message someone sent in the open channel and,
+    /// once it plays, hold it paused `at_ms` in.
+    #[allow(dead_code)]
+    pub fn debug_play_voice(&mut self, at_ms: u64, cx: &mut Context<Self>) {
+        let found = self.messages.iter().rev().filter(|m| !m.is_me).find_map(|m| {
+            let a = m.attachments.iter().find(|a| guild_core::media::kind(a) == guild_core::media::Kind::Voice)?;
+            match self.voice_files.get(&a.id) {
+                Some(VoiceFile::Ready { path, ms, readable }) => Some((a.id.clone(), path.clone(), *ms, *readable, self.message_ref(m)?)),
+                _ => None,
+            }
+        });
+        let Some((key, path, ms, readable, of)) = found else { return };
+        self.toggle_voice(key, path, ms, readable, of, cx);
+        self.debug_voice_hold(at_ms, cx);
+    }
+
+    /// The voice message playing is playing out loud, not only its clock.
+    #[allow(dead_code)]
+    pub fn debug_voice_out_loud(&self) -> bool {
+        self.playing.as_ref().is_some_and(|p| p.out.is_some())
+    }
+
+    /// The voice message playing stops.
+    #[allow(dead_code)]
+    pub fn debug_stop_voice_message(&mut self, cx: &mut Context<Self>) {
+        self.playing = None;
+        cx.notify();
+    }
+
+    /// The voice message playing, held paused `at_ms` in (once its WAV is
+    /// made, where one is).
+    #[allow(dead_code)]
+    pub fn debug_voice_hold(&mut self, at_ms: u64, cx: &mut Context<Self>) {
+        let Some(p) = self.playing.as_mut().filter(|p| !p.starting) else { return };
+        let now = Instant::now();
+        p.started = now.checked_sub(Duration::from_millis(at_ms)).unwrap_or(now);
+        p.paused = Some(now);
+        if let Some(o) = p.out.as_mut() {
+            o.pause();
+        }
+        cx.notify();
+    }
+
     /// A GIF: looping in the chat while it's on screen (playback.rs). A
     /// picture or video we can't play shows as one.
     pub(super) fn render_gif(&mut self, id: usize, src: AttSrc, cx: &mut Context<Self>) -> AnyElement {
@@ -274,7 +467,7 @@ impl GuildApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{media_ext, mm_ss, parse_afinfo};
+    use super::{media_ext, parse_afinfo};
 
     #[test]
     fn a_senders_file_name_never_picks_what_opens_the_copy() {
@@ -290,6 +483,6 @@ mod tests {
         let out = "File:           a.m4a\nFile type ID:   m4af\nestimated duration: 7.250000 sec\naudio bytes: 1\n";
         assert_eq!(parse_afinfo(out), Some(7.25));
         assert_eq!(parse_afinfo("nothing"), None);
-        assert_eq!(mm_ss(7.25), "0:07");
+        assert_eq!(parse_afinfo("estimated duration: nan sec"), None);
     }
 }

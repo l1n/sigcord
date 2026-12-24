@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+import 'attachments.dart' show NativeFiles;
 import 'in_common.dart';
 import 'location_disclosure.dart';
 import 'map_draw.dart';
@@ -154,15 +155,9 @@ const _factIcons = {
   'together': Icons.people_outline,
 };
 
-const modeNames = {'off': 'Off', 'precise': 'Precise', 'approximate': 'Approximate', 'frozen': 'Frozen', 'ghost': 'Ghost'};
-
-const modeExplained = {
-  'off': 'They see nothing.',
-  'precise': 'Where you are, as exactly as your phone knows.',
-  'approximate': 'A spot on a grid about 3 km across: never closer, and never the moment you cross into a new square.',
-  'frozen': 'Where you were when you chose this, until you change it.',
-  'ghost': 'That you’re on the map, but not where.',
-};
+/// A sharing mode's name ("Precise"), as Pure.mapShareEditor lists them.
+String modeName(String? mode) =>
+    ((Pure.mapShareEditor('off', null, located: true)['modes'] as List).cast<Json>().where((m) => m['mode'] == mode).firstOrNull?['label'] as String?) ?? '';
 
 /// A pin's ring: grey when stale, green when live, else by mode (plain,
 /// the theme's strongest text colour, when precise).
@@ -208,7 +203,10 @@ class _FriendMapScreenState extends State<FriendMapScreen> with SingleTickerProv
   MapSource get src => widget.source;
   Json? view;
   List<Json> people = [];
-  String attribution = '';
+  /// Whose map it is, linked, as their licences ask: (words, URL).
+  List<(String, String)> credits = [];
+  /// Why the map isn't loading, in guild-map's words.
+  String? trouble;
   Camera cam = Camera(37.8020, -122.4460, 15);
   bool centred = false;
   final tiles = <String, DrawList>{};
@@ -289,7 +287,8 @@ class _FriendMapScreenState extends State<FriendMapScreen> with SingleTickerProv
       setState(() {
         view = (r['view'] as Map).cast<String, dynamic>();
         people = ((r['people'] as List?) ?? []).cast<Json>();
-        attribution = r['attribution'] as String? ?? '';
+        credits = [for (final c in ((r['credits'] as List?) ?? const []).cast<List>()) (c[0] as String, c[1] as String)];
+        trouble = r['trouble'] as String?;
         if (!centred) {
           final me = view!['me'] as Json?;
           if (me != null) {
@@ -329,7 +328,8 @@ class _FriendMapScreenState extends State<FriendMapScreen> with SingleTickerProv
     final key = p.key;
     if (tiles.containsKey(key) || loading.contains(key) || loading.length >= 6) return;
     final f = failed[key];
-    if (f != null && DateTime.now().difference(f) < const Duration(minutes: 1)) return;
+    // guild-map says when it's really asked for again.
+    if (f != null && DateTime.now().difference(f) < const Duration(seconds: 5)) return;
     loading.add(key);
     src.tile(p.z, p.x, p.y).then((bytes) {
       loading.remove(key);
@@ -649,6 +649,19 @@ class _FriendMapScreenState extends State<FriendMapScreen> with SingleTickerProv
               ),
             ),
           ),
+        if (trouble != null)
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: 24,
+            child: Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(color: Palette.menu.withAlpha(0xF2), borderRadius: BorderRadius.circular(8)),
+                child: Text(trouble!, style: TextStyle(color: Palette.text, fontSize: 12), textAlign: TextAlign.center),
+              ),
+            ),
+          ),
         if (selected != null) ...[_card(friends.where((f) => f['aci'] == selected).firstOrNull)],
         if (picked != null) _pickedCard(picked!),
         if (v['capture'] == 'live')
@@ -669,12 +682,20 @@ class _FriendMapScreenState extends State<FriendMapScreen> with SingleTickerProv
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
             color: Palette.chat.withAlpha(0xCC),
-            child: Text(attribution, style: TextStyle(color: Palette.muted, fontSize: 10)),
+            child: Wrap(spacing: 6, children: [for (final (text, url) in credits) _credit(text, url, 10)]),
           ),
         ),
       ]);
     });
   }
+
+  Widget _credit(String text, String url, double size) => Semantics(
+        link: true,
+        child: GestureDetector(
+          onTap: () => NativeFiles.openUrl(url),
+          child: Text(text, style: TextStyle(color: Palette.muted, fontSize: size)),
+        ),
+      );
 
   Widget _control(IconData icon, String tip, VoidCallback onTap, {bool on = false}) => Padding(
         padding: const EdgeInsets.only(bottom: 6),
@@ -729,7 +750,7 @@ class _FriendMapScreenState extends State<FriendMapScreen> with SingleTickerProv
     if (f == null) return const SizedBox.shrink();
     // Core's lines for the card (as the desktop's); the icons are ours.
     final facts = [
-      for (final x in ((f['facts'] as List?) ?? const []).cast<Json>()) (_factIcons[x['icon']] ?? Icons.info_outline, x['text'] as String),
+      for (final x in ((f['facts'] as List?) ?? const []).cast<Json>()) (_factIcons[x['icon']] ?? Icons.info_outline, x['text'] as String, x['credit'] as List?),
     ];
     return Positioned(
       left: 12,
@@ -750,24 +771,30 @@ class _FriendMapScreenState extends State<FriendMapScreen> with SingleTickerProv
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(f['name'] as String? ?? '', style: TextStyle(color: Palette.header, fontWeight: FontWeight.bold)),
-                  Text('${modeNames[f['mode']] ?? ''} sharing', style: TextStyle(color: Palette.muted, fontSize: 12)),
+                  Text('${modeName(f['mode'] as String?)} sharing', style: TextStyle(color: Palette.muted, fontSize: 12)),
                 ]),
               ),
             ]),
             const SizedBox(height: 8),
-            for (final (icon, text) in facts)
+            for (final (icon, text, credit) in facts)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 2),
                 child: Row(children: [
                   Icon(icon, size: 16, color: Palette.muted),
                   const SizedBox(width: 8),
-                  Expanded(child: Text(text, style: TextStyle(color: Palette.text, fontSize: 13))),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(text, style: TextStyle(color: Palette.text, fontSize: 13)),
+                      if (credit != null) _credit(credit[0] as String, credit[1] as String, 11),
+                    ]),
+                  ),
                 ]),
               ),
             InCommonView(
                 key: ValueKey('in-common-${f['aci']}'),
                 call: (m, p) => src.call(m, p),
                 aci: f['aci'] as String,
+                store: switch (src) { StoreMapSource s => s.store, _ => null },
                 onOpen: (group, server) => widget.onOpen?.call(group, server)),
             const SizedBox(height: 8),
             Row(children: [
@@ -1023,9 +1050,11 @@ class _FriendMapScreenState extends State<FriendMapScreen> with SingleTickerProv
           set(() {});
         }
 
-        final now = DateTime.now();
-        final tomorrow = DateTime(now.year, now.month, now.day + 1).millisecondsSinceEpoch;
-        final until = s['until'] as int?;
+        // Core's editor: the modes, what each shows, how long, the extras
+        // each allows (the desktop's too).
+        final e = Pure.mapShareEditor(mode, s['until'] as int?, located: me != null);
+        final howLong = (e['how_long'] as List).cast<Json>();
+        final places = e['place_names'] as Map, weather = e['weather'] as Map;
         return SafeArea(
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -1033,44 +1062,37 @@ class _FriendMapScreenState extends State<FriendMapScreen> with SingleTickerProv
               Text('Share with ${person['name']}', style: TextStyle(color: Palette.header, fontSize: 16, fontWeight: FontWeight.bold)),
               const SizedBox(height: 12),
               Wrap(spacing: 6, runSpacing: 6, children: [
-                for (final m in const ['off', 'precise', 'approximate', 'frozen', 'ghost'])
+                for (final m in (e['modes'] as List).cast<Json>())
                   ChoiceChip(
-                    label: Text(modeNames[m]!),
-                    selected: mode == m,
-                    onSelected: m == 'frozen' && me == null
+                    label: Text(m['label'] as String),
+                    selected: m['chosen'] == true,
+                    onSelected: m['enabled'] != true
                         ? null
                         : (_) => save({
-                              'mode': m,
-                              'frozen': m == 'frozen' && me != null ? [me['lat'], me['lon']] : null,
+                              'mode': m['mode'],
+                              'frozen': m['mode'] == 'frozen' && me != null ? [me['lat'], me['lon']] : null,
                             }),
                   ),
               ]),
               const SizedBox(height: 6),
-              Text(modeExplained[mode] ?? '', style: TextStyle(color: Palette.muted, fontSize: 12)),
-              if (mode != 'off') ...[
+              Text(e['explain'] as String, style: TextStyle(color: Palette.muted, fontSize: 12)),
+              if (howLong.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 Wrap(spacing: 6, children: [
-                  ChoiceChip(
-                      label: const Text('1 hour'),
-                      selected: until != null && until - now.millisecondsSinceEpoch <= 3600000,
-                      onSelected: (_) => save({'until': now.millisecondsSinceEpoch + 3600000})),
-                  ChoiceChip(
-                      label: const Text('Until tomorrow'),
-                      selected: until != null && until - now.millisecondsSinceEpoch > 3600000,
-                      onSelected: (_) => save({'until': tomorrow})),
-                  ChoiceChip(label: const Text('Always'), selected: until == null, onSelected: (_) => save({'until': null})),
+                  for (final h in howLong)
+                    ChoiceChip(label: Text(h['label'] as String), selected: h['chosen'] == true, onSelected: (_) => save({'until': h['until']})),
                 ]),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text('Show my place names (Home, Work…)', style: TextStyle(color: Palette.text, fontSize: 14)),
+                  title: Text(places['label'] as String, style: TextStyle(color: Palette.text, fontSize: 14)),
                   value: s['place_names'] == true,
-                  onChanged: mode == 'precise' ? (on) => save({'place_names': on}) : null,
+                  onChanged: places['enabled'] == true ? (on) => save({'place_names': on}) : null,
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text('Include my weather (from Open-Meteo)', style: TextStyle(color: Palette.text, fontSize: 14)),
+                  title: Text(weather['label'] as String, style: TextStyle(color: Palette.text, fontSize: 14)),
                   value: s['weather'] == true,
-                  onChanged: mode == 'precise' || mode == 'approximate' ? (on) => save({'weather': on}) : null,
+                  onChanged: weather['enabled'] == true ? (on) => save({'weather': on}) : null,
                 ),
               ],
             ]),

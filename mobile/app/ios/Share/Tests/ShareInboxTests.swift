@@ -35,6 +35,20 @@ final class ShareInboxTests: XCTestCase {
 
   // MARK: writing and taking
 
+  func testTheInboxStaysOutOfBackupsEvenMadeAgain() throws {
+    func out(_ u: URL) throws -> Bool? {
+      try URL(fileURLWithPath: u.path).resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+    }
+    for _ in 0..<2 {
+      _ = try ShareWriter(root: root)
+      XCTAssertEqual(try out(root), true)
+      try fm.removeItem(at: root)
+      try fm.createDirectory(at: root, withIntermediateDirectories: true)
+      XCTAssertEqual(try out(root), false)
+    }
+    XCTAssertTrue(ShareInbox.noBackup(tmp.appendingPathComponent("new/data")))
+  }
+
   func testWrittenShareIsTakenWithItsTextAndFiles() throws {
     let photo = Data([0x89, 0x50, 0x4E, 0x47, 1, 2, 3])
     let pdf = try source("Report.pdf", Data(repeating: 7, count: 2048))

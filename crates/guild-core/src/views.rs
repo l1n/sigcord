@@ -126,6 +126,11 @@ pub struct ChannelTree {
     /// [`crate::client::Client::mark_server_read`] reads). Never Home.
     #[serde(default)]
     pub can_mark_read: bool,
+    /// Leave Server is in its menus: a server, not Home, and not ours
+    /// (the owner hands it on first, Transfer Ownership). Both apps
+    /// worked it out from `server` and `is_owner`.
+    #[serde(default)]
+    pub can_leave: bool,
 }
 
 /// One of a server's invite codes (Discord's invites).
@@ -209,6 +214,13 @@ pub struct ChannelView {
     #[serde(default)]
     pub mentions: u32,
     pub can_send: bool,
+    /// Why we can't post here, in the words core refuses a send with
+    /// (`ClientError::user_text`), for the composer's place; None when we
+    /// can. The apps wrote their own ("You don't have permission to send
+    /// messages here" on the computer, "You are not in this channel yet"
+    /// on the phone, for the same chat).
+    #[serde(default)]
+    pub send_refusal: Option<String>,
     /// Its count in the channel list (see [`Badge`]).
     #[serde(default)]
     pub badge: Option<Badge>,
@@ -226,6 +238,21 @@ pub struct ChannelView {
     /// We follow it (opt-in channels).
     #[serde(default)]
     pub following: bool,
+    /// Follow is offered (the row's chip, the phone's channel sheet): an
+    /// opt-in channel we can see and don't follow yet
+    /// ([`crate::manifest::Manifest::can_follow`]). Not `!locked`: a
+    /// role-gated channel is followed by its role's members, and a channel
+    /// manager sees ones they can't follow.
+    #[serde(default)]
+    pub can_follow: bool,
+    /// Followed (an opt-in channel), and its group is still adding us: the
+    /// list says it's on its way rather than offering to open it.
+    #[serde(default)]
+    pub follow_waiting: bool,
+    /// Why it can't be opened yet, while we're not in its group: the
+    /// row's tip, and what tapping it says (`join_words::join_note`).
+    #[serde(default)]
+    pub join_note: Option<String>,
     /// The group's disappearing-messages timer, in seconds.
     #[serde(default)]
     pub disappearing: Option<u32>,
@@ -264,6 +291,10 @@ pub struct ChannelView {
     pub slowmode: u32,
     #[serde(default)]
     pub slowmode_wait: u32,
+    /// Slowmode is on here but doesn't hold us (we manage channels), so
+    /// the apps say so instead of counting down.
+    #[serde(default)]
+    pub slowmode_exempt: bool,
     /// A stage (kind "stage"): who's on it now (ACIs). Everyone else in
     /// its call listens.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -273,7 +304,7 @@ pub struct ChannelView {
     pub stage_moderator: bool,
     /// Plain chats, as Signal on the phone has them (read from its storage
     /// service, never written): pinned, archived, and marked unread (until
-    /// read here).
+    /// read here). Marked unread here too, any chat (Mark Unread).
     #[serde(default)]
     pub pinned: bool,
     #[serde(default)]
@@ -307,6 +338,10 @@ pub struct ChannelView {
     /// ([`chat_flags::can_mark_read`]).
     #[serde(default)]
     pub can_mark_read: bool,
+    /// Mark Unread is in its menu instead: nothing to read, so marking it
+    /// does something ([`chat_flags::can_mark_unread`]).
+    #[serde(default)]
+    pub can_mark_unread: bool,
     /// Note to Self: drawn with a note, as Signal draws it, not our own
     /// picture.
     #[serde(default)]
@@ -361,6 +396,10 @@ pub struct SearchHit {
     /// "#general · Night Owls", or the group's name.
     pub title: String,
     pub server: Option<String>,
+    /// What stands in for or goes with its text, as the inbox's
+    /// (`inbox_words::preview`): "Poll: Lunch?", "2 attachments".
+    #[serde(default)]
+    pub preview: Option<String>,
 }
 
 /// How much a channel or server notifies (Discord's levels).
@@ -428,6 +467,20 @@ pub struct Notification {
     /// The chat's read marker then (ms): what notified before it has been
     /// seen (`notify_fold` counts from it).
     pub read_up_to: u64,
+    /// Another of our devices is in use, and may well read it now: it waits
+    /// a little first ([`crate::notify_fold::ELSEWHERE_MS`]). Not a call's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wait: bool,
+    /// Not a message: the chat was read up to `read_up_to`, here or on
+    /// another of our devices, and this many of its messages are still
+    /// unread. In order with the messages, so [`crate::notify_fold::fold`]
+    /// can take down what's read and never show it later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<u32>,
+    /// Not a message: `author`, called this till now, is `author_name`. In
+    /// order with the messages, as `read` is: what's up says the new name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renamed: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -435,6 +488,10 @@ pub struct MemberList {
     pub sections: Vec<MemberSection>,
     pub roles: Vec<RoleView>,
     pub bans: Vec<String>,
+    /// People Signal's groups may still hold though they were taken out,
+    /// for those who may take people out (`crate::removals`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removing: Option<crate::removals::RemovingView>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -462,6 +519,10 @@ pub struct MemberView {
     pub uses_client: bool,
     pub is_owner: bool,
     pub syncs: bool,
+    /// Which app they use, in words ("Uses sigcord"):
+    /// `menu_words::client_line`.
+    #[serde(default)]
+    pub client_line: String,
     /// Timed out until then (ms).
     #[serde(default)]
     pub timed_out_until: Option<u64>,
@@ -657,6 +718,9 @@ pub struct PollView {
     pub options: Vec<PollOptionView>,
     /// People with a vote in.
     pub voters: u32,
+    /// What the card says around its options (crate::poll_words).
+    #[serde(default)]
+    pub words: crate::poll_words::PollWords,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -671,6 +735,12 @@ pub struct PollOptionView {
     /// We voted for it.
     pub me: bool,
     pub voters: Vec<String>,
+    /// Our vote once it's tapped (crate::poll_words::next_vote).
+    #[serde(default)]
+    pub vote: Vec<u32>,
+    /// Its tooltip: who voted for it, or "No votes yet".
+    #[serde(default)]
+    pub tip: String,
 }
 
 /// `votes` of `voters` as a whole percent, rounded half up (0 with no
@@ -757,6 +827,10 @@ pub struct QuoteView {
     pub author_name: String,
     pub sent_at: u64,
     pub text: String,
+    /// Posted through a webhook or a bridge: the name isn't `author`'s,
+    /// so theirs isn't the menu to open on it.
+    #[serde(default)]
+    pub webhook: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -796,6 +870,11 @@ pub struct EventView {
     /// In a channel (its id and name), or at a place.
     pub channel: Option<String>,
     pub channel_name: Option<String>,
+    /// Its channel's kind, as the channel editor's keys ("text", "voice",
+    /// "stage", "forum", …), for the icon the card draws beside the name:
+    /// both apps drew "#" for every channel, a voice channel's too.
+    #[serde(default)]
+    pub channel_kind: Option<String>,
     pub location: Option<String>,
     pub creator: String,
     pub creator_name: String,
@@ -900,6 +979,15 @@ pub struct WebhookView {
     /// `/api/webhooks/{id}/{token}` (the token is only shown when made).
     pub base_url: Option<String>,
     pub created_by_name: String,
+    /// Its line in the list, the same on both apps: "Posts in #general ·
+    /// Hosted by Ada", " (offline)" while its host hasn't said where it
+    /// takes posts; no "#" for a voice channel. The computer wrote "Posts
+    /// in #…", the phone "#… · hosted by … (not taking posts)".
+    #[serde(default)]
+    pub line: String,
+    /// "Made by Owner".
+    #[serde(default)]
+    pub made_by: String,
 }
 
 /// A member who hosts webhooks, and where.
@@ -1000,6 +1088,10 @@ pub struct CommandView {
     /// Both, for people: "Everyone", "Moderator, Staff · #bots".
     #[serde(default)]
     pub access: String,
+    /// One of sigcord's own (Discord's built-in commands): core runs it,
+    /// no bot (see `crate::slash_builtin`). The apps label it "Built-in".
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub builtin: bool,
 }
 
 /// A bot's form waiting for us to fill in.
@@ -1046,6 +1138,10 @@ pub struct GifView {
     pub height: u32,
     pub size: u64,
     pub added_at: u64,
+    /// The file is encrypted: ask core for its bytes to show it
+    /// (`Client::gif_file`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sealed: bool,
 }
 
 /// A server listed in a directory channel (Discord's discovery). Preview
@@ -1087,6 +1183,9 @@ pub struct CommandHint {
     /// An installed app's command: where the use goes (see CommandView).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub app: String,
+    /// A built-in command (see CommandView).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub builtin: bool,
     #[serde(flatten)]
     pub hint: crate::options::OptionsHint,
 }

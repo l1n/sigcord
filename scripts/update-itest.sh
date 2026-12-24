@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Android's in-app update for real, on emulator 1 (sg_pixel) and the demo
+# Android's in-app update for real, on emulator 1 (sg_pixel; SG_EMU=2: 2) and the demo
 # (./dev itest android update): build A installed, newer builds posted in the
 # demo's update group (mobile/app/lib/update_demo.dart), and Android's own
 # screens driven with adb and uiautomator, as scripts/notify-itest.sh does.
@@ -73,7 +73,8 @@ new_pkg=app.sigcord
 old_pkg=org.signalguilds.signal_guilds
 # The app under test: the new package, then the old one for the move.
 pkg=$new_pkg
-serial=emulator-5554
+# Emulator 1 is the integrator's: agents run with SG_EMU=2.
+case "${SG_EMU:-1}" in 1) emu=1 serial=emulator-5554 ;; 2) emu=2 serial=emulator-5556 ;; *) echo "SG_EMU is 1 or 2" >&2; exit 2 ;; esac
 rm -f "$out"/itest-android-update-*.png
 
 [ "${1:-android}" = android ] || { echo "updates install only on Android: ./dev itest android update" >&2; exit 2; }
@@ -175,7 +176,7 @@ apks() {
   echo "✓ test APKs: a.apk, b.apk, c.apk ($new_pkg), old.apk ($old_pkg) and other.apk signed by ${a:0:16}…; b-wrong-key.apk and old-wrong-key.apk by ${w:0:16}…; b-new-key.apk by ${n:0:16}… (the new key every build knows)"
 }
 
-# Android: adb on emulator 1 only, and uiautomator through scripts/ui.sh.
+# Android: adb on that emulator only, and uiautomator through scripts/ui.sh.
 adb() { "$SG_ADB" -s "$serial" "$@"; }
 ui() { "$root/scripts/ui.sh" "$serial" "$@"; }
 shot() { adb exec-out screencap -p > "$out/itest-android-update-$1.png"; echo "  shot $out/itest-android-update-$1.png"; }
@@ -285,6 +286,28 @@ tap_update_notification() {
   done
   return 1
 }
+# Tap "sigcord updated to $1" in the shade and see it go (auto-cancel).
+# Still there: a demo notification came between the dump and the tap and
+# took it (the tap opened a demo chat), so again, as for the offer.
+# Whole labels only, as above.
+tap_updated_notification() {
+  local i d hit xy
+  for i in 1 2 3 4 5 6; do
+    adb shell cmd statusbar expand-notifications
+    sleep 1
+    d="$(ui dump)"
+    hit="$(grep -E -m1 $'^[0-9]+,[0-9]+\t'"sigcord updated to $1\$" <<<"$d" || true)"
+    if [ -n "$hit" ]; then
+      xy="${hit%%$'\t'*}"
+      adb shell input tap "${xy%,*}" "${xy#*,}"
+      sleep 2
+      [ "$(said_updated)" = 0 ] && return 0
+      continue
+    fi
+    adb shell input swipe 540 1500 540 700 300
+  done
+  return 1
+}
 offered() { local d; d="$(adb shell dumpsys notification --noredact | tr -d '\r')"; grep -E -q "android.title=String \(Update available: $1\)" <<<"$d"; }
 
 # The refusal matching $1, with no tap: installing by itself (on by
@@ -303,8 +326,8 @@ refused() {
 android() {
   apks
   if ! "$SG_ADB" devices | grep -q "^$serial[[:space:]]"; then
-    "$root/scripts/emu.sh" 1 start
-    trap "'$root/scripts/emu.sh' 1 stop" EXIT
+    "$root/scripts/emu.sh" "$emu" start
+    trap "'$root/scripts/emu.sh' $emu stop" EXIT
   fi
   # A clean install of A: notifications allowed, none popping up over the
   # screen, "Install unknown apps" not yet allowed (a fresh install's).
@@ -399,7 +422,7 @@ android() {
   ui wait 'Tap to open it' 5 >/dev/null || fail "the notification doesn't say what a tap does"
   [ "$(said_updated)" = 1 ] || fail "not one notification saying it updated: $(said_updated)"
   shot updated-notification
-  ui tap 'sigcord updated to 1\.0\.1' >/dev/null || fail "couldn't tap it"
+  tap_updated_notification '1\.0\.1' || fail "the notification stayed after its tap (6 tries)"
   ui wait 'Night Owls|#general|general' 60 >/dev/null || fail "B didn't open on the demo from the notification"
   sleep 3
   shot reopened
@@ -486,7 +509,7 @@ quietly() {
   [ "$(first_install)" = "$first" ] || fail "first install time changed: an uninstall?"
   echo "✓ after it: \"sigcord updated to 1.0.2\", Stay connected back in a new process, data kept"
   # Its tap opens it, as after an install the person confirmed.
-  ui tap 'sigcord updated to 1\.0\.2' >/dev/null || fail "couldn't tap it"
+  tap_updated_notification '1\.0\.2' || fail "the notification stayed after its tap (6 tries)"
   ui wait 'Night Owls|#general|general' 60 >/dev/null || fail "C didn't open from the notification"
   sleep 3
   [ "$(said_updated)" = 0 ] || fail "the notification stayed after its tap"

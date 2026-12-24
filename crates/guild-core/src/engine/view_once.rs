@@ -198,6 +198,21 @@ impl Engine {
     }
 }
 
+/// What to say when view-once media couldn't be opened: `code` is the
+/// refusal's (`ClientError::code`), `why` its words. Signal's file servers
+/// not answering get advice rather than the error; the phone alone said
+/// so, and the computer showed the raw error.
+pub fn open_failed(code: Option<&str>, why: &str) -> String {
+    match code {
+        Some("unreachable") => "Can't load it on this network. Try again later.".into(),
+        _ => format!("Couldn't open it: {why}"),
+    }
+}
+
+/// Opened, but this app can't show it (a picture it can't read, a video
+/// with no private file to play from).
+pub const CANT_SHOW: &str = "Couldn't show this view-once media here.";
+
 /// A short line for view-once media (notifications, lists, quotes), as
 /// Signal words it.
 pub fn once_text(once: Option<&Once>) -> &'static str {
@@ -205,5 +220,17 @@ pub fn once_text(once: Option<&Once>) -> &'static str {
         Some(o) if o.video => "View-once video",
         Some(_) => "View-once photo",
         None => "View-once media",
+    }
+}
+
+#[cfg(test)]
+mod words_tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_open_says_why() {
+        assert_eq!(open_failed(Some("unreachable"), "timed out"), "Can't load it on this network. Try again later.");
+        assert_eq!(open_failed(None, "already viewed"), "Couldn't open it: already viewed");
+        assert_eq!(open_failed(Some("no_send"), "x"), "Couldn't open it: x");
     }
 }

@@ -6,13 +6,9 @@
 import 'package:flutter/material.dart';
 
 import 'emoji.dart';
+import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
-
-const channelPermissions = [
-  ('send_messages', 'Send messages', 'Post, reply and start threads here'),
-  ('add_reactions', 'Add reactions', 'React to messages here'),
-];
 
 Future<void> showChannelPermissions(BuildContext context, GuildStore store, Json channel) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChannelPermissionsScreen(store: store, channel: channel)));
@@ -194,7 +190,9 @@ class _OverrideCard extends StatelessWidget {
               onPressed: () => onChanged({}, {}),
             ),
           ]),
-          for (final (perm, title, help) in channelPermissions)
+          // What an override can change, in core's words (the computer's too).
+          for (final c in Pure.overrideChoices())
+            for (final (perm, title, help) in [(c['key'] as String, c['label'] as String, c['help'] as String)])
             Padding(
               padding: const EdgeInsets.only(top: 8, right: 8),
               child: Row(children: [

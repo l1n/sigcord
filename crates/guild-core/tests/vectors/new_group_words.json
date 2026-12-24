@@ -1,0 +1,29 @@
+{
+ "about": "New Group's and Introduce's own words, on both apps.",
+ "core": "guild_core::new_group::words",
+ "pure": "new_group_words",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": {
+    "new_group": "New Group",
+    "intro": "An ordinary Signal group. It shows up under Signal, and in everyone's Signal app.",
+    "search": "Search people",
+    "empty": "No one by that name in your Signal contacts.",
+    "name": "Group name (required)",
+    "photo": "Add photo",
+    "change_photo": "Change photo",
+    "remove_photo": "Remove photo",
+    "create": "Create Group",
+    "creating": "Creating…",
+    "open_existing": "Open",
+    "introduce_to": "Introduce to…",
+    "message": "Message to both",
+    "introduce": "Introduce",
+    "introducing": "Introducing…",
+    "back": "Back"
+   }
+  }
+ ]
+}

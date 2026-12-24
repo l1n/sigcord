@@ -8,6 +8,7 @@ use super::*;
 use gpui_kit::component::button::*;
 use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
 use guild_core::report::{Action, Reason, ReportAction, ReportAudience, ReportView, SpamTarget};
+use guild_core::report_words;
 
 /// What a report is about.
 #[derive(Clone)]
@@ -80,7 +81,7 @@ impl Render for ReportForm {
                     .child(div().text_color(t::text()).child(tw::line(&a.quote.chars().take(300).collect::<String>(), px(16.)))),
             );
         }
-        col = col.child(forms::label("WHY ARE YOU REPORTING THIS?"));
+        col = col.child(forms::label(report_words::WHY.to_uppercase()));
         for (i, r) in a.reasons.iter().enumerate() {
             let on = self.reason.as_deref() == Some(r.id.as_str());
             let id = r.id.clone();
@@ -110,7 +111,7 @@ impl Render for ReportForm {
             _ => None,
         };
         col = col.children(help.map(notice_box));
-        col = col.child(forms::label("ANYTHING ELSE? (OPTIONAL)")).child(Input::new(&self.note));
+        col = col.child(forms::label(report_words::NOTE_LABEL.to_uppercase())).child(Input::new(&self.note));
         col = col.child(
             div()
                 .id("report-audience")
@@ -129,7 +130,7 @@ impl Render for ReportForm {
                 .gap_2()
                 .pt_3()
                 .child(Button::new("report-cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx)))
-                .child(Button::new("report-send").danger().label("Send Report").disabled(!ready).on_click(cx.listener(|this, _, w, cx| this.send(w, cx)))),
+                .child(Button::new("report-send").danger().label(report_words::SEND).disabled(!ready).on_click(cx.listener(|this, _, w, cx| this.send(w, cx)))),
         )
     }
 }
@@ -283,7 +284,7 @@ impl GuildApp {
     /// Open the report form for a message.
     pub(super) fn open_report_message(&mut self, target: MessageRef, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<ReportForm>> {
         match self.client.report_message_audience(&target) {
-            Ok(audience) => Some(self.open_report(About::Message(target), audience, "Report Message".into(), window, cx)),
+            Ok(audience) => Some(self.open_report(About::Message(target), audience, window, cx)),
             Err(e) => {
                 self.notify_error(moderation::error_text(&e), cx);
                 None
@@ -295,10 +296,7 @@ impl GuildApp {
     pub(super) fn open_report_member(&mut self, who: Aci, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<ReportForm>> {
         let sid = self.server_id()?;
         match self.client.report_member_audience(&sid, &who) {
-            Ok(audience) => {
-                let title = format!("Report {}", audience.member_name);
-                Some(self.open_report(About::Member(sid, who), audience, title, window, cx))
-            }
+            Ok(audience) => Some(self.open_report(About::Member(sid, who), audience, window, cx)),
             Err(e) => {
                 self.notify_error(moderation::error_text(&e), cx);
                 None
@@ -306,8 +304,11 @@ impl GuildApp {
         }
     }
 
-    fn open_report(&mut self, about: About, audience: ReportAudience, title: String, window: &mut Window, cx: &mut Context<Self>) -> Entity<ReportForm> {
-        let note = forms::input(window, cx, "What happened? Moderators see this.", "");
+    /// The form, titled by core ("Report Message", "Report Ada": the
+    /// audience's `title`, the phone's too).
+    fn open_report(&mut self, about: About, audience: ReportAudience, window: &mut Window, cx: &mut Context<Self>) -> Entity<ReportForm> {
+        let title = audience.title.clone();
+        let note = forms::input(window, cx, report_words::NOTE_HINT, "");
         let app = cx.entity();
         let form = cx.new(|_| ReportForm { app, about, audience, reason: None, note });
         let f = form.clone();
@@ -402,26 +403,10 @@ impl GuildApp {
                 .rounded(px(4.))
                 .cursor_pointer()
                 .hover(|s| s.bg(t::hover_strong()))
-                .tooltip_text("Report Message")
+                .tooltip_text(guild_core::chat_words::REPORT_MESSAGE)
                 .child(tw::icon("flag", px(18.)).text_color(t::muted()))
                 .on_click(cx.listener(move |this, _, w, cx| {
                     this.open_report_message(target.clone(), w, cx);
-                }))
-                .into_any_element(),
-        )
-    }
-
-    /// "Report" in a member's menu.
-    pub(super) fn report_member_item(&mut self, who: &Aci, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.selected_server == HOME || *who == self.client.me() {
-            return None;
-        }
-        let who = who.clone();
-        Some(
-            moderation::menu_item("mm-report", "Report", true)
-                .on_click(cx.listener(move |this, _, w, cx| {
-                    this.member_menu = None;
-                    this.open_report_member(who.clone(), w, cx);
                 }))
                 .into_any_element(),
         )
@@ -434,7 +419,7 @@ impl GuildApp {
         }
         let who = who.clone();
         let name = self.client.display_name(&who);
-        Some(Self::icon_btn("user-card-report", "flag", format!("Report {name}"), false).size(px(36.)).bg(t::hover_strong()).on_click(cx.listener(move |this, _, w, cx| {
+        Some(Self::icon_btn("user-card-report", "flag", report_words::title(false, &name), false).size(px(36.)).bg(t::hover_strong()).on_click(cx.listener(move |this, _, w, cx| {
             this.user_card = None;
             this.open_report_member(who.clone(), w, cx);
         })))

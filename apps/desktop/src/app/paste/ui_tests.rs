@@ -3,7 +3,8 @@
 //! A picture; a picture with its address, as a browser copies one, both as
 //! GPUI's test platform gives it and as its macOS reader does (the address
 //! alone); real text; in the channel, a thread, a forum post and a DM; with
-//! a reply; with nothing focused; and a paste that can't go.
+//! a reply; with nothing focused; a paste that can't go; and into the
+//! inline edit box, where a picture or files wait as a new message.
 
 use super::*;
 // gpui's glob exports its own `test`; the `#[test]` its macro writes must be
@@ -94,10 +95,10 @@ fn text(s: &str) -> ClipboardEntry {
     ClipboardEntry::String(ClipboardString::new(s.into()))
 }
 
-/// ⌘V with `item` on the (test platform's) clipboard.
+/// ⌘V (Ctrl+V off a Mac) with `item` on the (test platform's) clipboard.
 fn paste(cx: &mut VisualTestContext, item: ClipboardItem) {
     cx.write_to_clipboard(item);
-    cx.simulate_keystrokes("cmd-v");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-v" } else { "ctrl-v" });
     draw(cx);
 }
 
@@ -351,4 +352,291 @@ fn a_picture_that_cant_go_says_why(cx: &mut TestAppContext) {
     let took = cx.update(|_, cx| app.update(cx, |a, cx| a.paste_into(Stage::Thread, &ClipboardItem::from(picture()), cx)));
     assert!(took);
     assert_eq!(cx.update(|_, cx| app.read(cx).notice.as_ref().map(|n| n.0.clone())).as_deref(), Some("This thread is archived."));
+}
+
+/// The open edit's text, or None with no edit open.
+fn edit_text(w: &World, cx: &mut VisualTestContext) -> Option<String> {
+    cx.update(|_, cx| w.app.read(cx).editing.as_ref().map(|e| e.input.read(cx).value().to_string()))
+}
+
+fn notice(w: &World, cx: &mut VisualTestContext) -> Option<String> {
+    cx.update(|_, cx| w.app.read(cx).notice.as_ref().map(|n| n.0.clone()))
+}
+
+/// Start editing our message `sent_at` in `g`, the edit box focused.
+fn start_edit(w: &World, cx: &mut VisualTestContext, g: GroupId, sent_at: u64, text: &str) {
+    let app = w.app.clone();
+    let me = w.you().me();
+    let text = text.to_string();
+    cx.update(|window, cx| app.update(cx, |a, cx| a.start_edit(MessageRef { group: g, author: me, sent_at }, text.clone(), text, window, cx)));
+    draw(cx);
+}
+
+/// ⌘V in an edit with a picture: an edit carries text only, so the picture
+/// waits in the composer under it to go as a new message, core says so, and
+/// the edit stays open as it was (it did nothing at all before). Text still
+/// pastes into the edit.
+#[gpui_kit::test]
+fn a_picture_pasted_into_an_edit_waits_below_as_a_new_message(cx: &mut TestAppContext) {
+    let (w, cx) = open(cx);
+    let g = group_of(&w, "general");
+    let you = w.you().clone();
+    let sent_at = w.block(async { you.send_text(&g, "deploying in 5 minutes", None).await.unwrap() });
+    let app = w.app.clone();
+    until(cx, "the app shows it", |cx| cx.update(|_, cx| app.read(cx).messages.iter().any(|m| m.sent_at == sent_at)));
+    start_edit(&w, cx, g, sent_at, "deploying in 5 minutes");
+    assert!(cx.update(|window, cx| app.read(cx).editing.as_ref().unwrap().input.read(cx).focus_handle(cx).is_focused(window)), "the edit has the keyboard");
+
+    // A browser's Copy Image: the picture, not its address, and not in the edit.
+    paste(cx, ClipboardItem { entries: vec![ClipboardEntry::Image(picture()), text(ADDRESS)] });
+    assert_eq!(staged(&w, cx, Stage::Channel).len(), 1, "it waits in the channel's composer");
+    assert_eq!(notice(&w, cx).as_deref(), Some("Edits can only change text. The picture is waiting below to send as a new message."));
+    assert_eq!(edit_text(&w, cx).as_deref(), Some("deploying in 5 minutes"), "the edit stays open, its text as it was");
+    assert_eq!(typed(&w, cx, Stage::Channel), "", "nothing typed in the composer either");
+    card_above_composer(cx, Stage::Channel, 0);
+    let (edit, card) = (cx.debug_bounds("edit-box").expect("the edit is drawn"), cx.debug_bounds("unstage-card-0").unwrap());
+    assert!(edit.bottom() <= card.top(), "below the edit: edit {edit:?}, card {card:?}");
+
+    // The macOS reader's form (the address alone, the picture beside it).
+    TEST_PASTEBOARD.with(|p| *p.borrow_mut() = Some(picture()));
+    paste(cx, ClipboardItem::new_string(ADDRESS.into()));
+    assert_eq!(staged(&w, cx, Stage::Channel).len(), 2);
+    assert_eq!(edit_text(&w, cx).as_deref(), Some("deploying in 5 minutes"));
+    TEST_PASTEBOARD.with(|p| p.borrow_mut().take());
+
+    // Copied files the same way, in their own words.
+    let dir = std::env::temp_dir().join(format!("sg-edit-paste-{}-{}", std::process::id(), notify::now_ms()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (a, b) = (dir.join("notes.txt"), dir.join("plan.txt"));
+    std::fs::write(&a, "bring a blanket").unwrap();
+    std::fs::write(&b, "noon").unwrap();
+    paste(cx, ClipboardItem { entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(vec![a.clone(), b.clone()].into())), text("notes.txt")] });
+    assert_eq!(staged(&w, cx, Stage::Channel)[2..], [a, b]);
+    assert_eq!(notice(&w, cx).as_deref(), Some("Edits can only change text. The files are waiting below to send as new messages."));
+
+    // Text pastes into the edit, as it always did.
+    paste(cx, ClipboardItem::new_string(" coffee first".into()));
+    let changed = edit_text(&w, cx).unwrap();
+    assert!(changed.contains("coffee first") && changed.contains("deploying") && changed.len() > "deploying in 5 minutes".len(), "{changed:?}");
+    assert_eq!(staged(&w, cx, Stage::Channel).len(), 4);
+
+    // Enter saves the edit, text alone; the files still wait.
+    cx.simulate_keystrokes("enter");
+    until(cx, "the edit has gone", |_| you.messages(&g, 50, None).iter().any(|m| m.sent_at == sent_at && m.body == changed.trim()));
+    assert!(edit_text(&w, cx).is_none());
+    let edited = you.messages(&g, 50, None).into_iter().find(|m| m.sent_at == sent_at).unwrap();
+    assert!(edited.attachments.is_empty(), "the edit carries no files");
+    assert_eq!(staged(&w, cx, Stage::Channel).len(), 4);
+
+    // And the composer sends them, each a new message.
+    let with_file = || you.messages(&g, 50, None).iter().filter(|m| m.is_me && m.attachments.len() == 1 && m.sending.is_none()).count();
+    let before = with_file();
+    focus_composer(&w, cx);
+    cx.simulate_keystrokes("enter");
+    until(cx, "four new messages with a file each", |_| with_file() == before + 4);
+    assert!(staged(&w, cx, Stage::Channel).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// In a thread's panel, the edit's composer is the thread's: what's pasted
+/// waits there, not in the channel's. Where it can't wait (archived), the
+/// edit says why, as a paste there would, and stays open.
+#[gpui_kit::test]
+fn a_picture_pasted_into_an_edit_in_a_thread_waits_in_the_thread(cx: &mut TestAppContext) {
+    let (w, cx) = open(cx);
+    let (g, sid) = (group_of(&w, "general"), w.demo.server.clone());
+    let you = w.you().clone();
+    let (id, sent_at) = w.block(async {
+        let root = you.send_text(&g, "picnic on the hill saturday?", None).await.unwrap();
+        let id = you.create_thread(&MessageRef { group: g, author: you.me(), sent_at: root }, "Picnic").await.unwrap();
+        let sent_at = you.send_in_thread(&sid, &id, "I'll bring the blanket", None).await.unwrap();
+        (id, sent_at)
+    });
+    let app = w.app.clone();
+    until(cx, "the app has the thread", |cx| cx.update(|_, cx| app.update(cx, |a, _| a.client.threads(&g).iter().any(|t| t.id == id))));
+    let tid = id.clone();
+    cx.update(|window, cx| app.update(cx, |a, cx| a.open_thread(tid, window, cx)));
+    until(cx, "the thread shows our message", |cx| cx.update(|_, cx| app.read(cx).thread.as_ref().is_some_and(|t| t.messages.iter().any(|m| m.sent_at == sent_at))));
+    start_edit(&w, cx, g, sent_at, "I'll bring the blanket");
+
+    paste(cx, ClipboardItem::from(picture()));
+    assert_eq!(staged(&w, cx, Stage::Thread).len(), 1, "in the thread's composer");
+    assert!(staged(&w, cx, Stage::Channel).is_empty(), "not the channel's");
+    assert_eq!(notice(&w, cx).as_deref(), Some("Edits can only change text. The picture is waiting below to send as a new message."));
+    assert_eq!(edit_text(&w, cx).as_deref(), Some("I'll bring the blanket"));
+    card_above_composer(cx, Stage::Thread, 0);
+
+    // Archived: nothing more waits, and the edit says why.
+    let (s2, i2) = (sid.clone(), id.clone());
+    w.block(async { you.edit_thread(&s2, &i2, None, Some(true)).await.unwrap() });
+    until(cx, "archived", |cx| cx.update(|_, cx| app.update(cx, |a, _| {
+        a.reload_thread();
+        a.thread.as_ref().and_then(|t| t.view.as_ref()).is_some_and(|v| v.archived)
+    })));
+    let took = cx.update(|_, cx| app.update(cx, |a, cx| a.paste_into_edit(Stage::Thread, &ClipboardItem::from(picture()), cx)));
+    assert!(took, "not left to paste as nothing");
+    assert_eq!(notice(&w, cx).as_deref(), Some("Edits can only change text. This thread is archived."));
+    assert_eq!(staged(&w, cx, Stage::Thread).len(), 1);
+    assert_eq!(edit_text(&w, cx).as_deref(), Some("I'll bring the blanket"), "the edit is still open");
+}
+
+/// Where the composer under it can't take files, an edit's paste says why
+/// in the same words a paste there would, and nothing waits.
+#[gpui_kit::test]
+fn a_picture_pasted_into_an_edit_where_files_cant_go_says_why(cx: &mut TestAppContext) {
+    let (w, cx) = open(cx);
+    let (you, sid) = (w.you().clone(), w.demo.server.clone());
+    w.block(async {
+        let ch = you.create_channel(&sid, "help", None, ChannelKind::Text, Visibility::Everyone).await.unwrap();
+        you.edit_channel(&sid, &ch, ChannelEdit { forum: Some(true), ..Default::default() }).await.unwrap();
+    });
+    let app = w.app.clone();
+    until(cx, "the app has the forum", |cx| cx.update(|_, cx| app.read(cx).tree.categories.iter().flat_map(|c| c.channels.iter()).any(|c| c.name == "help" && c.kind == "forum")));
+    cx.update(|_, cx| app.update(cx, |a, cx| a.debug_select_channel("help", cx)));
+    draw(cx);
+    let took = cx.update(|_, cx| app.update(cx, |a, cx| a.paste_into_edit(Stage::Channel, &ClipboardItem::from(picture()), cx)));
+    assert!(took);
+    assert_eq!(notice(&w, cx).as_deref(), Some("Edits can only change text. Files go in a post here: start one with New Post."));
+    assert!(staged(&w, cx, Stage::Channel).is_empty());
+    // Text is the edit's.
+    assert!(!cx.update(|_, cx| app.update(cx, |a, cx| a.paste_into_edit(Stage::Channel, &ClipboardItem::new_string("hi".into()), cx))));
+}
+
+/// Slowmode holds the send, not the files (guild_core::paste::upload_refusal):
+/// Enter during the wait says how long, and the text and the staged files
+/// stay where they were, in the channel's composer and a thread's. The
+/// channel's took the files before it asked, so they were lost; the
+/// thread's cleared both before core refused. Once the wait is over, Enter
+/// sends them.
+#[gpui_kit::test]
+fn slowmode_holds_the_send_not_the_staged_files(cx: &mut TestAppContext) {
+    let (w, cx) = open(cx);
+    let (g, sid) = (group_of(&w, "general"), w.demo.server.clone());
+    let (you, ada) = (w.you().clone(), w.demo.bots[0].clone());
+    // The demo's server exempts its owner (who manages channels): slowmode
+    // on #general, then the server handed to Ada, leaves us a member it
+    // holds. Our post just before starts the wait.
+    let (id, cid) = w.block(async {
+        let root = you.send_text(&g, "picnic on the hill saturday?", None).await.unwrap();
+        let id = you.create_thread(&MessageRef { group: g, author: you.me(), sent_at: root }, "Picnic").await.unwrap();
+        let cid = you.manifest(&sid).unwrap().channels.iter().find(|c| c.group.id == g).unwrap().id.clone();
+        you.edit_channel(&sid, &cid, ChannelEdit { slowmode: Some(30), ..Default::default() }).await.unwrap();
+        you.transfer_ownership(&sid, &ada.me()).await.unwrap();
+        (id, cid)
+    });
+    let app = w.app.clone();
+    until(cx, "slowmode holds us", |cx| {
+        cx.update(|_, cx| {
+            let a = app.read(cx);
+            a.current_channel().is_some_and(|c| !c.slowmode_exempt && c.can_send && a.slowmode_left(c) > 0)
+        })
+    });
+    let held = |w: &World, cx: &mut VisualTestContext| notice(w, cx).is_some_and(|n| n.starts_with("Slowmode is on"));
+
+    // The channel's composer.
+    focus_composer(&w, cx);
+    paste(cx, ClipboardItem::from(picture()));
+    let waiting = staged(&w, cx, Stage::Channel);
+    assert_eq!(waiting.len(), 1);
+    cx.simulate_input("the hill at noon");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert!(held(&w, cx), "{:?}", notice(&w, cx));
+    assert_eq!(staged(&w, cx, Stage::Channel), waiting, "the picture still waits");
+    assert_eq!(typed(&w, cx, Stage::Channel), "the hill at noon");
+    card_above_composer(cx, Stage::Channel, 0);
+
+    // A thread's, in the same channel: the same.
+    cx.update(|_, cx| app.update(cx, |a, cx| a.debug_clear_notice(cx)));
+    let tid = id.clone();
+    cx.update(|window, cx| app.update(cx, |a, cx| a.open_thread(tid, window, cx)));
+    draw(cx);
+    paste(cx, ClipboardItem::from(picture()));
+    let in_thread = staged(&w, cx, Stage::Thread);
+    assert_eq!(in_thread.len(), 1);
+    cx.simulate_input("bring the blanket");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert!(held(&w, cx), "{:?}", notice(&w, cx));
+    assert_eq!(staged(&w, cx, Stage::Thread), in_thread);
+    assert_eq!(typed(&w, cx, Stage::Thread), "bring the blanket");
+    assert_eq!(staged(&w, cx, Stage::Channel), waiting, "the channel's are left alone");
+
+    // Ada, the owner now, turns slowmode off: Enter takes them.
+    w.block(async {
+        for _ in 0..200 {
+            if ada.edit_channel(&sid, &cid, ChannelEdit { slowmode: Some(0), ..Default::default() }).await.is_ok() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("Ada couldn't turn slowmode off");
+    });
+    until(cx, "slowmode off", |cx| cx.update(|_, cx| app.read(cx).current_channel().is_some_and(|c| c.slowmode == 0)));
+    cx.update(|window, cx| app.update(cx, |a, cx| a.thread.as_ref().unwrap().composer.update(cx, |s, cx| s.focus(window, cx))));
+    cx.simulate_keystrokes("enter");
+    until(cx, "sent in the thread", |_| you.thread_messages(&sid, &id).iter().any(|m| m.is_me && m.body == "bring the blanket" && m.attachments.len() == 1 && m.sending.is_none()));
+    assert!(staged(&w, cx, Stage::Thread).is_empty());
+    focus_composer(&w, cx);
+    cx.simulate_keystrokes("enter");
+    until(cx, "sent in the channel", |_| you.messages(&g, 50, None).iter().any(|m| m.is_me && m.body == "the hill at noon" && m.attachments.len() == 1 && m.sending.is_none()));
+    assert!(staged(&w, cx, Stage::Channel).is_empty());
+}
+
+/// Core's refusal doesn't depend on the picture, so it's asked before the
+/// picture is read: where files can't go, a browser's Copy Image (its
+/// address as text, the picture beside it on the Mac's pasteboard) says
+/// why from the pasteboard's types alone, its picture never read, into an
+/// edit too. Where files can go, the picture is read and waits.
+#[gpui_kit::test]
+fn a_paste_that_cant_go_never_reads_the_picture(cx: &mut TestAppContext) {
+    let (w, cx) = open(cx);
+    let (you, sid) = (w.you().clone(), w.demo.server.clone());
+    let g = group_of(&w, "general");
+    let sent_at = w.block(async {
+        let ch = you.create_channel(&sid, "help", None, ChannelKind::Text, Visibility::Everyone).await.unwrap();
+        you.edit_channel(&sid, &ch, ChannelEdit { forum: Some(true), ..Default::default() }).await.unwrap();
+        you.send_text(&g, "deploying in 5 minutes", None).await.unwrap()
+    });
+    let app = w.app.clone();
+    until(cx, "the app has the forum", |cx| cx.update(|_, cx| app.read(cx).tree.categories.iter().flat_map(|c| c.channels.iter()).any(|c| c.name == "help" && c.kind == "forum")));
+    let reads = || TEST_PASTEBOARD_READS.with(|n| n.get());
+    let address = || ClipboardItem::new_string(ADDRESS.into());
+
+    // Allowed (#general): read, and it waits.
+    TEST_PASTEBOARD.with(|p| *p.borrow_mut() = Some(picture()));
+    let before = reads();
+    assert!(cx.update(|_, cx| app.update(cx, |a, cx| a.paste_from_clipboard(Stage::Channel, &address(), cx))));
+    assert_eq!(reads(), before + 1);
+    assert_eq!(staged(&w, cx, Stage::Channel).len(), 1);
+
+    // Refused (the forum's own composer): said, not read.
+    cx.update(|_, cx| app.update(cx, |a, cx| a.debug_select_channel("help", cx)));
+    draw(cx);
+    let before = reads();
+    assert!(cx.update(|_, cx| app.update(cx, |a, cx| a.paste_from_clipboard(Stage::Channel, &address(), cx))), "not pasted as its address");
+    assert_eq!(notice(&w, cx).as_deref(), Some("Files go in a post here: start one with New Post."));
+    assert_eq!(reads(), before, "the picture wasn't read");
+    assert!(staged(&w, cx, Stage::Channel).is_empty());
+    // No picture beside the address: it's text, pasted as text.
+    TEST_PASTEBOARD.with(|p| p.borrow_mut().take());
+    assert!(!cx.update(|_, cx| app.update(cx, |a, cx| a.paste_from_clipboard(Stage::Channel, &address(), cx))));
+
+    // Into an edit over a composer that can't take files: an edit's words.
+    TEST_PASTEBOARD.with(|p| *p.borrow_mut() = Some(picture()));
+    cx.update(|_, cx| app.update(cx, |a, cx| a.debug_clear_notice(cx)));
+    let before = reads();
+    assert!(cx.update(|_, cx| app.update(cx, |a, cx| a.paste_from_clipboard_into_edit(Stage::Channel, &address(), cx))));
+    assert_eq!(notice(&w, cx).as_deref(), Some("Edits can only change text. Files go in a post here: start one with New Post."));
+    assert_eq!(reads(), before);
+
+    // Back in #general, an edit's paste reads it and it waits below.
+    cx.update(|_, cx| app.update(cx, |a, cx| a.debug_select_channel("general", cx)));
+    until(cx, "the app shows ours", |cx| cx.update(|_, cx| app.read(cx).messages.iter().any(|m| m.sent_at == sent_at)));
+    start_edit(&w, cx, g, sent_at, "deploying in 5 minutes");
+    let before = reads();
+    assert!(cx.update(|_, cx| app.update(cx, |a, cx| a.paste_from_clipboard_into_edit(Stage::Channel, &address(), cx))));
+    assert_eq!(reads(), before + 1);
+    assert_eq!(notice(&w, cx).as_deref(), Some("Edits can only change text. The picture is waiting below to send as a new message."));
+    assert_eq!(staged(&w, cx, Stage::Channel).len(), 1);
 }

@@ -28,6 +28,8 @@ env_logger = "0.11"
 base64 = "0.22"
 # RingRTC's zkgroup, for a real endorsement key in the call link test.
 zkgroup = { git = "https://github.com/signalapp/libsignal", tag = "v0.99.1" }
+# Whose names zkgroup hides in the call server's answers.
+libsignal-core = { git = "https://github.com/signalapp/libsignal", tag = "v0.99.1" }
 hex = "0.4"
 serde_json = "1"
 # tls.rs's tests: a loopback TLS server, and the roots' fingerprints.

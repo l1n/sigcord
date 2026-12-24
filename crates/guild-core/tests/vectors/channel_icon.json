@@ -1,0 +1,92 @@
+{
+ "about": "Which icon a chat gets, by its kind, in every list (channels, header, switcher, inbox, groups in common, an event's channel); each app maps the name to its glyph once. Six maps disagreed: the phone's groups in common drew a stage as voice and media as a forum, the computer's switcher and groups in common had no plain group or locked channel.",
+ "core": "guild_core::channel_icon::icon",
+ "pure": "channel_icon",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "kind": "text",
+    "locked": false
+   },
+   "out": "text"
+  },
+  {
+   "in": {
+    "kind": "announcement",
+    "locked": false
+   },
+   "out": "announcement"
+  },
+  {
+   "in": {
+    "kind": "forum",
+    "locked": false
+   },
+   "out": "forum"
+  },
+  {
+   "in": {
+    "kind": "media",
+    "locked": false
+   },
+   "out": "media"
+  },
+  {
+   "in": {
+    "kind": "voice",
+    "locked": false
+   },
+   "out": "voice"
+  },
+  {
+   "in": {
+    "kind": "stage",
+    "locked": false
+   },
+   "out": "stage"
+  },
+  {
+   "in": {
+    "kind": "group",
+    "locked": false
+   },
+   "out": "group"
+  },
+  {
+   "in": {
+    "kind": "dm",
+    "locked": false
+   },
+   "out": "dm"
+  },
+  {
+   "in": {
+    "kind": "thread",
+    "locked": false
+   },
+   "out": "thread"
+  },
+  {
+   "in": {
+    "kind": "text",
+    "locked": true
+   },
+   "out": "locked"
+  },
+  {
+   "in": {
+    "kind": "voice",
+    "locked": true
+   },
+   "out": "voice"
+  },
+  {
+   "in": {
+    "kind": "",
+    "locked": false
+   },
+   "out": "text"
+  }
+ ]
+}

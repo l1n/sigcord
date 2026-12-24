@@ -7,18 +7,6 @@ use gpui_kit::component::button::*;
 use gpui_kit::component::{Disableable as _, WindowExt as _};
 use guild_core::new_message::{matching, NewMessagePerson};
 
-/// Signal's disappearing-message choices for a 1:1 chat.
-pub(super) const DM_TIMERS: [(&str, Option<u32>); 8] = [
-    ("Off", None),
-    ("30 seconds", Some(30)),
-    ("5 minutes", Some(300)),
-    ("1 hour", Some(3_600)),
-    ("8 hours", Some(8 * 3_600)),
-    ("1 day", Some(86_400)),
-    ("1 week", Some(7 * 86_400)),
-    ("4 weeks", Some(28 * 86_400)),
-];
-
 /// The other person in a 1:1 chat (us, for Note to Self).
 pub(super) fn dm_peer(group_b64: &str) -> Option<Aci> {
     group_id(group_b64).ok().and_then(|g| guild_core::ids::dm_peer(&g))
@@ -83,17 +71,20 @@ impl GuildApp {
         self.user_card = None;
     }
 
+    /// Go to a chat under Signal that may have just been listed.
+    pub(super) fn open_home_chat(&mut self, group: String, cx: &mut Context<Self>) {
+        self.selected_member = None;
+        // Read the home tree again, for the new chat.
+        if self.selected_server == HOME {
+            self.reload_tree();
+        }
+        self.navigate(None, group, cx);
+    }
+
     /// Start (or go to) a 1:1 chat with `peer`.
     pub(super) fn open_dm(&mut self, peer: Aci, cx: &mut Context<Self>) {
         match self.client.open_dm(&peer) {
-            Ok(g) => {
-                self.selected_member = None;
-                // The chat was just listed; read the home tree again.
-                if self.selected_server == HOME {
-                    self.reload_tree();
-                }
-                self.navigate(None, g.to_base64(), cx);
-            }
+            Ok(g) => self.open_home_chat(g.to_base64(), cx),
             Err(e) => self.notify_error(e.to_string(), cx),
         }
     }
@@ -131,8 +122,10 @@ impl GuildApp {
 
     fn show_new_message(&mut self, people: Vec<NewMessagePerson>, window: &mut Window, cx: &mut Context<Self>) -> Entity<NewMessage> {
         let app = cx.entity().downgrade();
-        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Type the name of a friend"));
-        let username = cx.new(|cx| InputState::new(window, cx).placeholder("name.42 or a signal.me link"));
+        // Core's words, the phone's sheet's too.
+        let words = guild_core::new_message::words();
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder(words.search));
+        let username = cx.new(|cx| InputState::new(window, cx).placeholder(words.username));
         let form = cx.new(|cx| {
             cx.subscribe(&filter, |_, _, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change) {
@@ -152,7 +145,7 @@ impl GuildApp {
             NewMessage { filter: filter.clone(), username: username.clone(), lookup: None, people, app }
         });
         let f = form.clone();
-        window.open_dialog(cx, move |d, _, _| d.title("Select a Friend").w(px(440.)).child(f.clone()));
+        window.open_dialog(cx, move |d, _, _| d.title(words.title).w(px(440.)).child(f.clone()));
         filter.update(cx, |s, cx| s.focus(window, cx));
         form
     }
@@ -219,9 +212,11 @@ impl GuildApp {
                 cx.notify();
             }))
             .child(div().px_2().pt_1().pb_1p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("DISAPPEARING MESSAGES"));
-        for (i, (label, secs)) in DM_TIMERS.iter().enumerate() {
-            let checked = current == *secs;
-            let secs = *secs;
+        // Signal's timers, from core (the phone's too), with one set on
+        // another device kept among them.
+        for (i, c) in guild_core::choices::disappearing_choices(current.map(u64::from)).into_iter().enumerate() {
+            let (label, secs) = (c.label, c.secs.map(|s| s as u32));
+            let checked = current == secs;
             menu = menu.child(
                 div()
                     .id(("dm-timer-opt", i))
@@ -235,7 +230,7 @@ impl GuildApp {
                     .text_color(t::text())
                     .cursor_pointer()
                     .hover(|s| s.bg(t::accent()).text_color(t::on_accent()))
-                    .child(*label)
+                    .child(label)
                     .when(checked, |d| d.child(tw::icon("check", px(16.)).text_color(t::text_strong())))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.timer_menu = false;
@@ -273,36 +268,34 @@ impl NewMessage {
             let a = app.read(cx);
             (a.client.clone(), a.rt.clone())
         };
-        // Usernames and signal.me username links both go to core as typed.
-        let is_link = guild_core::client::username_link(&name).is_some();
-        let q = name.clone();
-        let h = rt.spawn(async move { c.find_by_username(&q).await });
+        // Usernames and signal.me username links both go to core as typed;
+        // what it says when it finds no one is core's too.
+        let h = rt.spawn(async move { c.find_person(&name).await });
         self.lookup = Some(None);
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let r = h.await;
             let _ = this.update_in(cx, |f, window, cx| {
                 match r {
-                    Ok(Ok(Some(aci))) => {
+                    Ok(guild_core::new_message::FoundPerson { aci: Some(aci), .. }) => {
                         f.lookup = None;
                         window.close_dialog(cx);
-                        let _ = f.app.update(cx, |a, cx| a.open_dm(aci, cx));
+                        let _ = f.app.update(cx, |a, cx| a.open_dm(Aci(aci), cx));
                     }
-                    Ok(Ok(None)) if is_link => f.lookup = Some(Some("No one on Signal has that username link. They may have reset it.".into())),
-                    Ok(Ok(None)) => f.lookup = Some(Some(format!("No one on Signal has the username {}.", name.trim_start_matches('@')))),
-                    Ok(Err(guild_core::ClientError::Invalid(_))) if name.contains("signal.me") => {
-                        f.lookup = Some(Some("That isn't a whole username link (signal.me/#eu/…). Copy it again from Signal.".into()))
-                    }
-                    Ok(Err(guild_core::ClientError::Invalid(_))) => {
-                        f.lookup = Some(Some("That isn't a Signal username: a name, a dot and at least two digits, like name.42.".into()))
-                    }
-                    Ok(Err(e)) => f.lookup = Some(Some(format!("Couldn't look that up: {e}"))),
+                    Ok(found) => f.lookup = Some(found.notice),
                     Err(e) => f.lookup = Some(Some(format!("Couldn't look that up: {e}"))),
                 }
                 cx.notify()
             });
         })
         .detach();
+    }
+
+    /// What the username search says now: None before one, Some(None)
+    /// while looking (the tests read it).
+    #[allow(dead_code)]
+    pub fn debug_lookup(&self) -> Option<Option<String>> {
+        self.lookup.clone()
     }
 
     /// Fill in a username (the shots do).
@@ -317,9 +310,10 @@ impl Render for NewMessage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Whom the search finds: core's rule, as the phone's.
         let shown = matching(&self.people, &self.filter.read(cx).value());
+        let words = guild_core::new_message::words();
         let mut list = div().id("nm-list").max_h(px(320.)).overflow_y_scroll().flex().flex_col().gap_0p5();
         if shown.is_empty() {
-            list = list.child(div().py_6().flex().justify_center().text_color(t::muted()).child("No one by that name in your Signal contacts."));
+            list = list.child(div().py_6().flex().justify_center().text_color(t::muted()).child(words.empty));
         }
         for (i, p) in shown.into_iter().enumerate() {
             let app = self.app.clone();
@@ -356,7 +350,7 @@ impl Render for NewMessage {
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().text_xs().text_color(t::muted()).child("Start a 1:1 Signal chat. It shows up under Signal, and on their phone as a normal Signal conversation."))
+            .child(div().text_xs().text_color(t::muted()).child(words.intro))
             .child(div().rounded(px(4.)).bg(t::input_bg()).px_2().py_1().child(Input::new(&self.filter).appearance(false)))
             .child(list)
             .child(div().h(px(1.)).bg(t::hover_strong()))
@@ -365,7 +359,7 @@ impl Render for NewMessage {
                     .flex()
                     .flex_col()
                     .gap_1p5()
-                    .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("NOT IN YOUR CONTACTS?"))
+                    .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(words.not_in_contacts.to_uppercase()))
                     .child(
                         div()
                             .flex()
@@ -375,14 +369,14 @@ impl Render for NewMessage {
                             .child(
                                 Button::new("nm-find")
                                     .primary()
-                                    .label(if matches!(self.lookup, Some(None)) { "Finding…" } else { "Find" })
+                                    .label(if matches!(self.lookup, Some(None)) { words.finding } else { words.find })
                                     .disabled(self.username.read(cx).value().trim().is_empty() || matches!(self.lookup, Some(None)))
                                     .on_click(cx.listener(|f, _, w, cx| f.find(w, cx))),
                             ),
                     )
                     .child(match &self.lookup {
                         Some(Some(err)) => div().text_xs().text_color(t::danger()).child(SharedString::from(err.clone())),
-                        _ => div().text_xs().text_color(t::faint()).child("A username (a name, a dot and digits) or the signal.me link from their QR code. Finding someone doesn't tell them; messaging does."),
+                        _ => div().text_xs().text_color(t::faint()).child(words.hint),
                     }),
             )
     }

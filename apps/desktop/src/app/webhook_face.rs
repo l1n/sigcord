@@ -78,10 +78,8 @@ impl GuildApp {
         let c = self.webhook_card.as_ref()?;
         let WebhookWho { name, avatar, host, host_name, bridged_from } = c.who.clone();
         let at = c.at;
-        let how = match bridged_from {
-            Some(to) => format!("From {to}, bridged by {host_name}'s account."),
-            None => format!("Posted through a webhook that {host_name}'s app hosts."),
-        };
+        // Core's words, the phone's too.
+        let how = guild_core::webhook::origin_line(&host_name, bridged_from.as_deref());
         let ring = t::menu();
         let face = self.webhook_face(&name, avatar.as_ref(), 80., cx);
         // Their picture, full size, on a click (viewer.rs).

@@ -11,8 +11,13 @@
 //! Firefox), and GPUI's macOS reader returns the text alone whenever there
 //! is any, so that pasted the address. When the text only stands for a
 //! picture, we look for the picture beside it ourselves (`mac.rs`).
+//!
+//! The inline edit box takes them too: an edit carries text only, so they
+//! wait in the composer under it to go as a new message, and core says so
+//! (`guild_core::paste`, the phone's words too). Its ⌘V did nothing before.
 
 use super::*;
+use guild_core::paste as core_paste;
 use std::path::Path;
 
 #[cfg(target_os = "macos")]
@@ -32,22 +37,64 @@ impl GuildApp {
     /// A composer's ⌘V: true when it took files or a picture (or said why
     /// it couldn't); false lets the input paste the text.
     pub(super) fn paste_from_clipboard(&mut self, at: Stage, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
+        self.paste_read(at, item, false, cx)
+    }
+
+    /// The inline edit box's ⌘V, the edit's composer being `at`'s (the
+    /// channel's, or the thread's in its panel): true when it took files or
+    /// a picture, false lets the edit paste the text.
+    pub(super) fn paste_from_clipboard_into_edit(&mut self, at: Stage, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
+        self.paste_read(at, item, true, cx)
+    }
+
+    /// GPUI has read the clipboard; the picture its macOS reader hides
+    /// behind text that stands for one is ours to read. Core's refusal
+    /// doesn't depend on the picture, so it's asked first: a paste that
+    /// can't go here only asks whether one is there, to say why, and never
+    /// reads it (the phone asks before it reads Android's clipboard too).
+    fn paste_read(&mut self, at: Stage, item: &ClipboardItem, editing: bool, cx: &mut Context<Self>) -> bool {
+        if may_hide_picture(item) {
+            if let Some(why) = self.paste_refusal(at, editing) {
+                if !pasteboard_has_picture() {
+                    return false;
+                }
+                self.notify_error(why, cx);
+                return true;
+            }
+        }
         let filled = with_hidden_picture(item, pasteboard_picture);
-        self.paste_into(at, filled.as_ref().unwrap_or(item), cx)
+        self.paste(at, filled.as_ref().unwrap_or(item), editing, cx)
     }
 
     /// [`Self::paste_from_clipboard`] for what's already been read.
     pub(super) fn paste_into(&mut self, at: Stage, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
+        self.paste(at, item, false, cx)
+    }
+
+    /// [`Self::paste_from_clipboard_into_edit`] for what's already been
+    /// read. The edit is left open as it was, its text unchanged.
+    pub(super) fn paste_into_edit(&mut self, at: Stage, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
+        self.paste(at, item, true, cx)
+    }
+
+    fn paste(&mut self, at: Stage, item: &ClipboardItem, editing: bool, cx: &mut Context<Self>) -> bool {
         let pasted = what_pasted(item);
-        if pasted == Pasted::Text {
-            return false;
-        }
+        let what = match &pasted {
+            Pasted::Text => return false,
+            Pasted::Files(files) => core_paste::Pasted::Files(files.len()),
+            Pasted::Picture(_) => core_paste::Pasted::Picture,
+        };
         // Discord's way: a picture that can't go here says why, rather than
         // pasting nothing.
-        if let Some(why) = self.upload_refusal(at) {
+        if let Some(why) = self.paste_refusal(at, editing) {
             self.notify_error(why, cx);
             return true;
         }
+        // An edit carries text only: core says where the rest went.
+        let edit = editing.then(|| {
+            let (chat, composer) = self.files_place(at);
+            core_paste::edit_paste(what, chat.as_ref(), composer)
+        });
         let files = match pasted {
             Pasted::Text => return false,
             Pasted::Files(files) => files,
@@ -62,33 +109,63 @@ impl GuildApp {
                 }
             }
         };
+        let paths = files.clone();
         self.stage_files(at, files, cx);
+        if let Some(e) = edit {
+            // The composer grew under the edit: the list would leave the
+            // edit behind what now waits.
+            self.keep_edit_in_view(at);
+            // Once they all wait: one over Signal's limit says so instead.
+            if paths.iter().all(|p| self.staged(at).iter().any(|f| f.path == *p)) {
+                self.notify_error(e.notice, cx);
+            }
+        }
         true
     }
 
-    /// Why files can't wait above that composer now, in a few words; None
-    /// if they can.
-    pub(super) fn upload_refusal(&self, at: Stage) -> Option<&'static str> {
-        let Some(c) = self.current_channel() else {
-            return Some("Open a chat to send files.");
-        };
-        if !c.can_send {
-            return Some("You don't have permission to send files here.");
-        }
-        if c.age_gate {
-            return Some("This channel is age-restricted: confirm you're old enough first.");
-        }
+    /// Scroll the open edit into view, in the channel's list or the
+    /// thread's (as far as it must, when it's next drawn).
+    fn keep_edit_in_view(&self, at: Stage) {
+        let Some(target) = self.editing.as_ref().map(|e| &e.target) else { return };
+        let is_it = |m: &MessageView| self.message_ref(m).as_ref() == Some(target);
         match at {
-            // A forum's or media channel's files start a post (or go in one).
-            Stage::Channel if matches!(c.kind.as_str(), "forum" | "media") => Some("Files go in a post here: start one with New Post."),
-            Stage::Channel => None,
-            Stage::Thread => match self.thread.as_ref().and_then(|t| t.view.as_ref()) {
-                None => Some("Open a thread to send files in it."),
-                Some(v) if v.archived => Some("This thread is archived."),
-                Some(v) if v.sending.is_some() => Some("Replies open once the post has been sent."),
-                Some(_) => None,
-            },
+            Stage::Channel => {
+                if let Some(ix) = self.messages.iter().position(is_it) {
+                    self.scroll.scroll_to_item(self.item_of(ix));
+                }
+            }
+            // The root, the line counting the replies, then the replies.
+            Stage::Thread => {
+                if let Some(t) = self.thread.as_ref() {
+                    if let Some(i) = t.messages.iter().position(is_it) {
+                        t.scroll.scroll_to_item(if i == 0 { 0 } else { i + 1 });
+                    }
+                }
+            }
         }
+    }
+
+    /// Why files can't wait above that composer now, in a few words (core's,
+    /// the phone's too); None if they can.
+    pub(super) fn upload_refusal(&self, at: Stage) -> Option<&'static str> {
+        let (chat, composer) = self.files_place(at);
+        core_paste::upload_refusal(chat.as_ref(), composer)
+    }
+
+    /// Why a paste into that composer (into an edit over it, with
+    /// `editing`) can't wait there, in core's words; None if it can.
+    fn paste_refusal(&self, at: Stage, editing: bool) -> Option<String> {
+        let (chat, composer) = self.files_place(at);
+        core_paste::refusal(chat.as_ref(), composer, editing)
+    }
+
+    /// The open chat and that composer, as core decides on files there.
+    pub(super) fn files_place(&self, at: Stage) -> (Option<core_paste::Chat>, core_paste::Composer) {
+        let composer = match at {
+            Stage::Channel => core_paste::Composer::Chat,
+            Stage::Thread => core_paste::Composer::Thread(self.thread.as_ref().and_then(|t| t.view.as_ref()).map(core_paste::Thread::from)),
+        };
+        (self.current_channel().map(core_paste::Chat::from), composer)
     }
 
     /// The files waiting above that composer.
@@ -111,6 +188,19 @@ impl GuildApp {
     #[allow(dead_code)]
     pub fn debug_paste(&mut self, item: &ClipboardItem, thread: bool, cx: &mut Context<Self>) -> bool {
         self.paste_into(if thread { Stage::Thread } else { Stage::Channel }, item, cx)
+    }
+
+    /// The same, into the open edit of a message in the channel.
+    #[allow(dead_code)]
+    pub fn debug_paste_into_edit(&mut self, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
+        self.paste_into_edit(Stage::Channel, item, cx)
+    }
+
+    /// Its notice gone, so the screenshots after don't show it.
+    #[allow(dead_code)]
+    pub fn debug_clear_notice(&mut self, cx: &mut Context<Self>) {
+        self.notice = None;
+        cx.notify();
     }
 
     #[allow(dead_code)]
@@ -186,14 +276,20 @@ pub(crate) fn names_the_picture(text: &str) -> bool {
     address || file_name
 }
 
+/// Whether GPUI's item could have a picture its macOS reader left out:
+/// only text, and all of it could stand for a picture.
+pub(crate) fn may_hide_picture(item: &ClipboardItem) -> bool {
+    if item.entries.iter().any(|e| matches!(e, ClipboardEntry::Image(_) | ClipboardEntry::ExternalPaths(_))) {
+        return false;
+    }
+    let mut texts = texts(item).peekable();
+    texts.peek().is_some() && texts.all(names_the_picture)
+}
+
 /// GPUI's item with the picture its macOS reader left out beside text
 /// that stands for one, if `read` finds one; None to use the item as it is.
 pub(crate) fn with_hidden_picture(item: &ClipboardItem, read: impl FnOnce() -> Option<Image>) -> Option<ClipboardItem> {
-    if item.entries.iter().any(|e| matches!(e, ClipboardEntry::Image(_) | ClipboardEntry::ExternalPaths(_))) {
-        return None;
-    }
-    let mut texts = texts(item).peekable();
-    if texts.peek().is_none() || !texts.all(names_the_picture) {
+    if !may_hide_picture(item) {
         return None;
     }
     let picture = read().filter(|p| !p.bytes.is_empty())?;
@@ -207,6 +303,7 @@ pub(crate) fn with_hidden_picture(item: &ClipboardItem, read: impl FnOnce() -> O
 fn pasteboard_picture() -> Option<Image> {
     #[cfg(test)]
     {
+        TEST_PASTEBOARD_READS.with(|n| n.set(n.get() + 1));
         TEST_PASTEBOARD.with(|p| p.borrow().clone())
     }
     #[cfg(all(not(test), target_os = "macos"))]
@@ -220,11 +317,30 @@ fn pasteboard_picture() -> Option<Image> {
     }
 }
 
+/// Whether the pasteboard has a picture, asked without reading it (its
+/// types only), for a paste core refuses whatever it holds.
+fn pasteboard_has_picture() -> bool {
+    #[cfg(test)]
+    {
+        TEST_PASTEBOARD.with(|p| p.borrow().is_some())
+    }
+    #[cfg(all(not(test), target_os = "macos"))]
+    {
+        mac::general_has_picture()
+    }
+    #[cfg(all(not(test), not(target_os = "macos")))]
+    {
+        false
+    }
+}
+
 #[cfg(test)]
 thread_local! {
     /// The tests' stand-in for the picture beside the text on the Mac's
     /// pasteboard.
     pub(crate) static TEST_PASTEBOARD: std::cell::RefCell<Option<Image>> = const { std::cell::RefCell::new(None) };
+    /// How often that picture was read.
+    pub(crate) static TEST_PASTEBOARD_READS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// Save a pasted picture into `dir` as `pasted-<stamp>.<ext>` in its own

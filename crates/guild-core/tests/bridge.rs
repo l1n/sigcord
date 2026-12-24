@@ -42,7 +42,7 @@ async fn world() -> World {
     let linus = net.account("Linus");
     let sid = bot.create_server("Mirrored Guild", None).await.unwrap();
     bot.ensure_bridge(&sid, "Discord").await.unwrap();
-    let cats = vec![LayoutCategory { id: None, name: "Text Channels".into(), position: 0 }];
+    let cats = vec![LayoutCategory { id: None, name: "Text Channels".into(), position: 0, ..Default::default() }];
     let chans = vec![
         LayoutChannel { name: "general".into(), topic: "chat".into(), category: Some(0), position: 0, ..Default::default() },
         LayoutChannel { name: "staff".into(), category: Some(0), position: 1, private: true, ..Default::default() },
@@ -338,4 +338,23 @@ async fn the_demo_has_a_bridged_author_with_a_picture() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     assert!(in_inbox, "Dee's reply is in the inbox, with her picture");
+}
+
+/// A kept category (a server the bridge was let into, not its own) takes
+/// new channels and stays as its admins left it; one that isn't there is
+/// refused rather than made.
+#[tokio::test]
+async fn kept_categories_stay_as_they_are() {
+    let w = world().await;
+    let before = w.bot.manifest(&w.sid).unwrap().categories.iter().find(|c| c.name == "Text Channels").cloned().unwrap();
+    let cats = vec![LayoutCategory { id: Some(before.id.clone()), name: "Renamed".into(), position: 9, keep: true }];
+    let chans = vec![LayoutChannel { name: "new-one".into(), category: Some(0), position: 5, ..Default::default() }];
+    let (cat_ids, ids) = w.bot.bridge_layout(&w.sid, cats, chans).await.unwrap();
+    let m = w.bot.manifest(&w.sid).unwrap();
+    assert_eq!(cat_ids, [before.id.clone()]);
+    assert_eq!(m.categories.iter().find(|c| c.id == before.id), Some(&before), "neither renamed nor moved");
+    assert_eq!(m.channel(&ids[0]).unwrap().category.as_ref(), Some(&before.id), "the new channel is in it");
+    let gone = vec![LayoutCategory { id: Some(CategoryId("nope".into())), name: "x".into(), keep: true, ..Default::default() }];
+    assert!(w.bot.bridge_layout(&w.sid, gone, vec![]).await.is_err());
+    assert!(w.bot.manifest(&w.sid).unwrap().categories.iter().all(|c| c.id.0 != "nope"));
 }

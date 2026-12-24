@@ -3,8 +3,9 @@
 
 use super::*;
 
-/// macOS's Reduce Motion (Accessibility → Display), read once.
-/// `SIGNAL_GUILDS_REDUCE_MOTION=1` (or 0) overrides it.
+/// The system's Reduce Motion, read once: macOS's (Accessibility →
+/// Display), GNOME's Animations off on Linux, Windows' Animation effects
+/// off. `SIGNAL_GUILDS_REDUCE_MOTION=1` (or 0) overrides it.
 pub(super) fn reduced_motion() -> bool {
     use std::sync::OnceLock;
     static ON: OnceLock<bool> = OnceLock::new();
@@ -12,13 +13,38 @@ pub(super) fn reduced_motion() -> bool {
         if let Ok(v) = std::env::var("SIGNAL_GUILDS_REDUCE_MOTION") {
             return v == "1" || v.eq_ignore_ascii_case("true");
         }
-        std::process::Command::new("defaults")
-            .args(["read", "com.apple.universalaccess", "reduceMotion"])
-            .output()
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .is_some_and(|s| s.trim() == "1")
+        #[cfg(windows)]
+        return windows_animations_off();
+        #[cfg(not(windows))]
+        {
+            let (prog, args, reduced) = if cfg!(target_os = "macos") {
+                ("defaults", ["read", "com.apple.universalaccess", "reduceMotion"], "1")
+            } else {
+                ("gsettings", ["get", "org.gnome.desktop.interface", "enable-animations"], "false")
+            };
+            std::process::Command::new(prog)
+                .args(args)
+                .output()
+                .ok()
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+                .is_some_and(|s| s.trim() == reduced)
+        }
     })
+}
+
+/// SystemParametersInfo's client-area animations: off is Windows' Reduce
+/// Motion (Settings → Accessibility → Visual effects → Animation effects).
+#[cfg(windows)]
+fn windows_animations_off() -> bool {
+    #[link(name = "user32")]
+    extern "system" {
+        fn SystemParametersInfoW(action: u32, param: u32, pv: *mut core::ffi::c_void, win_ini: u32) -> i32;
+    }
+    const SPI_GETCLIENTAREAANIMATION: u32 = 0x1042;
+    let mut on: i32 = 1;
+    // SAFETY: the action writes one BOOL to the pointer given.
+    let ok = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&mut on as *mut i32).cast(), 0) };
+    ok != 0 && on == 0
 }
 
 /// How long a burst plays (the shots slow it down to catch one).
@@ -33,19 +59,10 @@ fn ring() -> Background {
     linear_gradient(90., linear_color_stop(rgb(0xff73fa), 0.), linear_color_stop(rgb(0x5865f2), 1.))
 }
 
-/// "Ada and Grace reacted with 🔥" plus the super ones on their own line.
+/// "Ada and Grace reacted with 🔥" plus the super ones on their own line:
+/// core's words, the phone's too.
 pub(super) fn reaction_tip(r: &ReactionView) -> String {
-    let mut lines = vec![];
-    if !r.burst_users.is_empty() {
-        lines.push(format!("✨ {} super reacted with {}", r.burst_users.join(", "), r.label));
-    }
-    if !r.users.is_empty() {
-        lines.push(format!("{} reacted with {}", r.users.join(", "), r.label));
-    }
-    if r.custom.is_some() {
-        lines.push(format!("Signal shows {}", r.fallback));
-    }
-    lines.join("\n")
+    guild_core::chat_words::reaction_tip(&r.users, &r.burst_users, &r.label, r.custom.is_some().then_some(r.fallback.as_str()))
 }
 
 impl GuildApp {

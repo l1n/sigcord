@@ -1,0 +1,22 @@
+{
+ "about": "Files offered to wait above a composer (picked, pasted, from a keyboard or shared in), after those already waiting: which of them wait now, by their places among those offered, why the rest don't, and how many more may wait after (room: what the next picker may offer). Not one already waiting (by path; said nothing of), not one over Signal's 100 MB for a file, and ten in all, as many as a share brings. A size of 0 isn't known, and sending checks it. Whether files may wait there at all is upload_refusal's.",
+ "core": "guild_core::staging::stage",
+ "pure": "stage_files",
+ "dart": null,
+ "cases": [
+  {"in": {"waiting": [], "adding": []},
+   "out": {"take": [], "room": 10}},
+  {"in": {"waiting": [], "adding": [{"path": "/c/a.jpg", "name": "a.jpg", "size": 2048, "mime": "image/jpeg"}]},
+   "out": {"take": [0], "room": 9}},
+  {"in": {"waiting": [{"path": "/c/a.jpg", "size": 2048}], "adding": [{"path": "/c/b.pdf", "size": 10}, {"path": "/c/a.jpg", "size": 2048}, {"path": "/c/c.txt"}]},
+   "out": {"take": [0, 2], "room": 7}},
+  {"in": {"waiting": [], "adding": [{"path": "/c/x/1", "name": "trip.mov", "size": 104857601}, {"path": "/c/ok.png", "size": 104857600}]},
+   "out": {"take": [1], "room": 9, "notice": "trip.mov is over Signal's 100 MB limit for a file."}},
+  {"in": {"waiting": [], "adding": [{"path": "/c/huge.zip", "size": 200000000}, {"path": "/c/huge2.zip", "size": 200000000}]},
+   "out": {"take": [], "room": 10, "notice": "2 files are over Signal's 100 MB limit for a file."}},
+  {"in": {"waiting": [{"path": "/1"}, {"path": "/2"}, {"path": "/3"}, {"path": "/4"}, {"path": "/5"}, {"path": "/6"}, {"path": "/7"}, {"path": "/8"}, {"path": "/9"}], "adding": [{"path": "/a"}, {"path": "/b"}, {"path": "/c"}]},
+   "out": {"take": [0], "room": 0, "notice": "Up to 10 files can wait to send: 2 more weren't added."}},
+  {"in": {"waiting": [{"path": "/1"}, {"path": "/2"}, {"path": "/3"}, {"path": "/4"}, {"path": "/5"}, {"path": "/6"}, {"path": "/7"}, {"path": "/8"}, {"path": "/9"}, {"path": "/10"}], "adding": [{"path": "/a"}]},
+   "out": {"take": [], "room": 0, "notice": "Up to 10 files can wait to send: 1 more wasn't added."}}
+ ]
+}

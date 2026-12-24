@@ -10,6 +10,8 @@ import 'dart:async';
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
+import 'core_icons.dart';
+import 'emoji.dart' show EmojiText;
 import 'store.dart';
 import 'theme.dart';
 
@@ -40,6 +42,7 @@ class InCommonView extends StatefulWidget {
     this.look = InCommonLook.compact,
     this.me,
     this.request = false,
+    this.store,
   });
 
   final InCommonCaller call;
@@ -51,8 +54,13 @@ class InCommonView extends StatefulWidget {
   final String? me;
 
   /// The chat is a message request: with nothing in common, Signal's
-  /// caution goes with it.
+  /// caution goes with it (core's `caution`, asked with `request`).
   final bool request;
+
+  /// Draws a server's emoji as Twemoji, as everywhere else in the app (and
+  /// on the desktop); without one, the system's font, which on the iOS
+  /// simulator drew 🦉 as a missing glyph.
+  final GuildStore? store;
 
   @override
   State<InCommonView> createState() => _InCommonViewState();
@@ -72,7 +80,7 @@ class _InCommonViewState extends State<InCommonView> {
   @override
   void didUpdateWidget(InCommonView old) {
     super.didUpdateWidget(old);
-    if (old.aci != widget.aci) {
+    if (old.aci != widget.aci || old.request != widget.request) {
       data = null;
       open = widget.look == InCommonLook.list;
       _load();
@@ -83,7 +91,7 @@ class _InCommonViewState extends State<InCommonView> {
     final aci = widget.aci;
     if (aci.isEmpty || aci == widget.me) return;
     try {
-      final r = await widget.call('groups_in_common', {'member': aci});
+      final r = await widget.call('groups_in_common', {'member': aci, if (widget.request) 'request': true});
       if (!mounted || aci != widget.aci || r is! Map) return;
       setState(() => data = r.cast<String, dynamic>());
     } catch (_) {
@@ -100,6 +108,18 @@ class _InCommonViewState extends State<InCommonView> {
     if (d == null || widget.aci == widget.me) return const SizedBox.shrink();
     final any = servers.isNotEmpty || groups.isNotEmpty;
     final summary = d['summary'] as String? ?? '';
+    // Signal's "Review requests carefully.", where core says (a request
+    // from someone we share nothing with).
+    final caution = d['caution'] as String?;
+    Widget cautionLine({EdgeInsets padding = const EdgeInsets.only(top: 2)}) => Padding(
+          key: const ValueKey('in-common-caution'),
+          padding: padding,
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.info_outline, size: 16, color: Palette.warning),
+            const SizedBox(width: 6),
+            Flexible(child: Text(caution!, style: TextStyle(color: Palette.warning))),
+          ]),
+        );
     switch (widget.look) {
       case InCommonLook.list:
         return Column(key: const ValueKey('in-common'), crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
@@ -108,6 +128,7 @@ class _InCommonViewState extends State<InCommonView> {
             child: Text(summary.toUpperCase(),
                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
           ),
+          if (caution != null) cautionLine(padding: const EdgeInsets.fromLTRB(16, 0, 16, 4)),
           if (any) _list(indent: 16),
         ]);
       case InCommonLook.memberOf:
@@ -127,15 +148,7 @@ class _InCommonViewState extends State<InCommonView> {
               ]),
             ),
           ),
-          if (!any && widget.request)
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(Icons.info_outline, size: 16, color: Palette.warning),
-                const SizedBox(width: 6),
-                Flexible(child: Text('Review requests carefully.', style: TextStyle(color: Palette.warning))),
-              ]),
-            ),
+          if (caution != null) cautionLine(),
           if (open) _list(indent: 0),
         ]);
       case InCommonLook.compact:
@@ -187,9 +200,12 @@ class _InCommonViewState extends State<InCommonView> {
       for (final s in servers) ...[
         row(
           ValueKey('in-common-server-${s['id']}'),
-          (s['icon_emoji'] as String?)?.isNotEmpty == true
-              ? Text(s['icon_emoji'] as String, style: const TextStyle(fontSize: 16))
-              : Icon(Icons.dns_outlined, size: 18, color: Palette.muted),
+          switch ((s['icon_emoji'] as String?, widget.store)) {
+            (final String e, final GuildStore store) when e.isNotEmpty =>
+              ListenableBuilder(listenable: store, builder: (_, __) => EmojiText(e, store: store, maxLines: 1, emojiSize: 18)),
+            (final String e, null) when e.isNotEmpty => Text(e, style: const TextStyle(fontSize: 16)),
+            _ => Icon(Icons.dns_outlined, size: 18, color: Palette.muted),
+          },
           s['name'] as String? ?? '',
           () {
             // The server: its first channel we share, or the server itself.
@@ -220,12 +236,9 @@ class _InCommonViewState extends State<InCommonView> {
   }
 }
 
-IconData channelIcon(String? kind) => switch (kind) {
-      'voice' || 'stage' => Icons.volume_up_outlined,
-      'announcement' => Icons.campaign_outlined,
-      'forum' || 'media' => Icons.forum_outlined,
-      _ => Icons.tag,
-    };
+/// A channel kind's icon, the one core names, as the channel list draws
+/// it (core_icons.dart).
+IconData channelIcon(String? kind) => chatIcon(kind);
 
 
 /// Open what was tapped: a chat (Back returns to where we were), or a
@@ -243,6 +256,7 @@ Widget inCommonFor(GuildStore store, String aci, {required BuildContext sheet, I
       me: store.me,
       look: look,
       request: request,
+      store: store,
       onOpen: (group, server) {
         Navigator.pop(sheet);
         openInCommon(store, group, server);

@@ -6,6 +6,8 @@
 //! burst of a thousand reactions to one message costs one row write, not a
 //! thousand.
 
+use crate::at_rest::Vault;
+use crate::calls::links::KeptLink;
 use crate::engine::StoredMessage;
 use crate::ids::*;
 use crate::reactions::ReactionState;
@@ -30,6 +32,9 @@ const EXPIRY: TableDefinition<(u64, &[u8], u64, &str), ()> = TableDefinition::ne
 /// Disappearing messages not yet seen (timer not started): (group,
 /// sent_at, author) → (). Marking a channel read starts these.
 const UNSTARTED: TableDefinition<(&[u8], u64, &str), ()> = TableDefinition::new("unstarted");
+/// Disappearing messages erased for good: (group, sent_at, author) → ().
+/// A copy that comes again stays gone (engine/erased.rs).
+const ERASED: TableDefinition<(&[u8], u64, &str), ()> = TableDefinition::new("erased");
 /// (sent_at, author) → group: Signal names a message by its author and
 /// timestamp alone (read syncs, receipts), without the chat.
 const BY_KEY: TableDefinition<(u64, &str), &[u8]> = TableDefinition::new("by_key");
@@ -40,6 +45,13 @@ const DONE: TableDefinition<&str, ()> = TableDefinition::new("done");
 /// backups: its files are this device's, and a restored backup mustn't
 /// offer to send old messages again.
 const OUTBOX: TableDefinition<(&[u8], u64), &[u8]> = TableDefinition::new("outbox");
+/// The admin passkeys of the call links we made (client/link_passkeys.rs):
+/// room → passkey. Signal gives none out again, so one goes only once the
+/// call server has said its link is no more, and backups carry them.
+const LINK_PASSKEYS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("link_passkeys");
+/// The call links we made (client/call_links.rs): room → JSON of a
+/// [`crate::calls::links::KeptLink`].
+const CALL_LINKS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("call_links");
 
 /// What the channel list needs about a channel without loading its
 /// messages.
@@ -53,6 +65,14 @@ pub struct Activity {
     /// Unread messages that mention us.
     #[serde(default)]
     pub mentions: u32,
+    /// Messages sent from then on (ms) may not have been notified of yet
+    /// (engine/elsewhere.rs); 0: none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub owed: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 #[derive(Clone, Debug)]
@@ -61,12 +81,13 @@ pub enum StoreOp {
     Reaction { target: MessageRef, state: ReactionState },
     Activity { group: GroupId, activity: Activity },
     /// Erase a message for good (a disappearing message whose time is
-    /// up): its row, reactions, timers and cached attachments.
+    /// up): its row, reactions, timers and cached attachments. Its key
+    /// stays, so a copy that comes again stays gone.
     Remove { target: MessageRef },
 }
 
 /// An edit or delete.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Patch {
     Edit(String, Vec<crate::rich::BodyRange>, Vec<crate::backend::LinkPreview>),
     Delete,
@@ -167,6 +188,10 @@ pub trait MessageSource: Send + Sync {
     fn unstarted(&self, _group: &GroupId) -> Vec<MessageRef> {
         vec![]
     }
+    /// Was this message erased (a disappearing message whose time was up)?
+    fn erased(&self, _r: &MessageRef) -> bool {
+        false
+    }
     /// Which group a message (by author and timestamp) is in.
     fn group_of(&self, _author: &Aci, _sent_at: u64) -> Option<GroupId> {
         None
@@ -195,10 +220,16 @@ pub struct Store {
 
 impl Store {
     pub fn open(path: &Path) -> Result<Store, StoreError> {
+        Store::open_in(path, &Vault::plain())
+    }
+
+    /// [`Store::open`], encrypted with the vault's key if it has one (a
+    /// store that's still plain opens as it is).
+    pub fn open_in(path: &Path, vault: &Vault) -> Result<Store, StoreError> {
         // A client shutting down in this process may still be closing it.
         let mut tries = 0;
         let db = loop {
-            match Database::create(path) {
+            match vault.database(path) {
                 Ok(db) => break db,
                 Err(redb::DatabaseError::DatabaseAlreadyOpen) if tries < 30 => {
                     tries += 1;
@@ -212,8 +243,8 @@ impl Store {
 
     /// Copy everything to a new store at `path`, as of one moment (one read
     /// transaction), for a backup.
-    pub fn copy_to(&self, path: &Path) -> Result<(), StoreError> {
-        let out = Database::create(path).map_err(err)?;
+    pub fn copy_to(&self, path: &Path, vault: &Vault) -> Result<(), StoreError> {
+        let out = vault.database(path).map_err(err)?;
         let r = self.db.begin_read().map_err(err)?;
         let w = out.begin_write().map_err(err)?;
         macro_rules! copy {
@@ -226,7 +257,7 @@ impl Store {
                 }
             })*};
         }
-        copy!(MESSAGES, REACTIONS, ACTIVITY, BLOBS, BLOB_META, EXPIRY, UNSTARTED, BY_KEY, DONE);
+        copy!(MESSAGES, REACTIONS, ACTIVITY, BLOBS, BLOB_META, EXPIRY, UNSTARTED, ERASED, BY_KEY, DONE, LINK_PASSKEYS, CALL_LINKS);
         w.commit().map_err(err)?;
         Ok(())
     }
@@ -248,9 +279,12 @@ impl Store {
             w.open_table(BLOB_META).map_err(err)?;
             w.open_table(EXPIRY).map_err(err)?;
             w.open_table(UNSTARTED).map_err(err)?;
+            w.open_table(ERASED).map_err(err)?;
             w.open_table(DONE).map_err(err)?;
             w.open_table(BY_KEY).map_err(err)?;
             w.open_table(OUTBOX).map_err(err)?;
+            w.open_table(LINK_PASSKEYS).map_err(err)?;
+            w.open_table(CALL_LINKS).map_err(err)?;
         }
         w.commit().map_err(err)?;
         let total = {
@@ -276,6 +310,7 @@ impl Store {
             let mut act = w.open_table(ACTIVITY).map_err(err)?;
             let mut expiry = w.open_table(EXPIRY).map_err(err)?;
             let mut unstarted = w.open_table(UNSTARTED).map_err(err)?;
+            let mut erased = w.open_table(ERASED).map_err(err)?;
             let mut blobs = w.open_table(BLOBS).map_err(err)?;
             let mut blob_meta = w.open_table(BLOB_META).map_err(err)?;
             let mut by_key = w.open_table(BY_KEY).map_err(err)?;
@@ -303,6 +338,7 @@ impl Store {
                             msgs.remove(k).map_err(err)?.and_then(|v| serde_json::from_slice(v.value()).ok());
                         reacts.remove(k).map_err(err)?;
                         unstarted.remove(k).map_err(err)?;
+                        erased.insert(k, ()).map_err(err)?;
                         by_key.remove((target.sent_at, target.author.0.as_str())).map_err(err)?;
                         if let Some(m) = old {
                             if let Some(at) = m.expire_at() {
@@ -470,6 +506,75 @@ impl Store {
         })
     }
 
+    /// Keep call links' admin passkeys, on the disk when this returns: all
+    /// of them or none. One already here stays as it is.
+    pub fn put_link_passkeys(&self, keys: &[(GroupId, Vec<u8>)]) -> Result<(), StoreError> {
+        let w = self.db.begin_write().map_err(err)?;
+        {
+            let mut t = w.open_table(LINK_PASSKEYS).map_err(err)?;
+            for (room, passkey) in keys {
+                if t.get(&room.0[..]).map_err(err)?.is_none() {
+                    t.insert(&room.0[..], &passkey[..]).map_err(err)?;
+                }
+            }
+        }
+        w.commit().map_err(err)
+    }
+
+    /// The admin passkey of the call link whose room this is, if we made it.
+    pub fn link_passkey(&self, room: &GroupId) -> Result<Option<Vec<u8>>, StoreError> {
+        let r = self.db.begin_read().map_err(err)?;
+        let t = r.open_table(LINK_PASSKEYS).map_err(err)?;
+        let found = t.get(&room.0[..]).map_err(err)?.map(|v| v.value().to_vec());
+        Ok(found)
+    }
+
+    /// The call links we keep, by room.
+    pub fn call_links(&self) -> Result<Vec<(GroupId, KeptLink)>, StoreError> {
+        let r = self.db.begin_read().map_err(err)?;
+        let t = r.open_table(CALL_LINKS).map_err(err)?;
+        let mut out = vec![];
+        for item in t.iter().map_err(err)? {
+            let (k, v) = item.map_err(err)?;
+            let Ok(room) = <[u8; 32]>::try_from(k.value()) else { continue };
+            match serde_json::from_slice(v.value()) {
+                Ok(l) => out.push((GroupId(room), l)),
+                Err(e) => tracing::warn!("a kept call link couldn't be read: {e}"),
+            }
+        }
+        Ok(out)
+    }
+
+    /// Change what we keep of one call link and its passkey, both or
+    /// neither, on the disk when this returns: `f` gets them as they are.
+    pub fn change_call_link<R>(&self, room: &GroupId, f: impl FnOnce(&mut Option<KeptLink>, &mut Option<Vec<u8>>) -> R) -> Result<R, StoreError> {
+        let w = self.db.begin_write().map_err(err)?;
+        let out = {
+            let mut links = w.open_table(CALL_LINKS).map_err(err)?;
+            let mut keys = w.open_table(LINK_PASSKEYS).map_err(err)?;
+            let id = &room.0[..];
+            let link_was: Option<KeptLink> = links.get(id).map_err(err)?.and_then(|v| serde_json::from_slice(v.value()).ok());
+            let key_was = keys.get(id).map_err(err)?.map(|v| v.value().to_vec());
+            let (mut link, mut key) = (link_was.clone(), key_was.clone());
+            let out = f(&mut link, &mut key);
+            if link != link_was {
+                match &link {
+                    Some(l) => drop(links.insert(id, &serde_json::to_vec(l).map_err(err)?[..]).map_err(err)?),
+                    None => drop(links.remove(id).map_err(err)?),
+                }
+            }
+            if key != key_was {
+                match &key {
+                    Some(k) => drop(keys.insert(id, &k[..]).map_err(err)?),
+                    None => drop(keys.remove(id).map_err(err)?),
+                }
+            }
+            out
+        };
+        w.commit().map_err(err)?;
+        Ok(out)
+    }
+
     /// Every message of a group, oldest first.
     pub fn all(&self, group: &GroupId) -> Vec<StoredMessage> {
         self.recent(group, None, usize::MAX)
@@ -584,6 +689,13 @@ impl MessageSource for Store {
         }
     }
 
+    fn erased(&self, r: &MessageRef) -> bool {
+        let Ok(tx) = self.db.begin_read() else { return false };
+        let Ok(t) = tx.open_table(ERASED) else { return false };
+        let found = t.get((&r.group.0[..], r.sent_at, r.author.0.as_str())).ok().flatten().is_some();
+        found
+    }
+
     fn group_of(&self, author: &Aci, sent_at: u64) -> Option<GroupId> {
         let tx = self.db.begin_read().ok()?;
         let t = tx.open_table(BY_KEY).ok()?;
@@ -645,6 +757,34 @@ mod tests {
     use super::*;
     use crate::backend::{OutgoingMessage, Quote};
     use crate::outbox::Saved;
+
+    /// Erasing a message keeps its key, in backups too, and nothing else
+    /// of it.
+    #[test]
+    fn erasing_keeps_the_key() {
+        let s = Store::in_memory().unwrap();
+        let g = GroupId([3; 32]);
+        let msg: StoredMessage = serde_json::from_value(serde_json::json!({
+            "author": "00000000-0000-4000-8000-000000000001", "sent_at": 5, "received_at": 5, "body": "secret",
+            "expires_in": 60, "expire_start": 10,
+        }))
+        .unwrap();
+        let r = MessageRef { group: g, author: msg.author.clone(), sent_at: 5 };
+        s.write(&[StoreOp::Message { group: g, msg }], false).unwrap();
+        assert!(!s.erased(&r));
+        s.write(&[StoreOp::Remove { target: r.clone() }], false).unwrap();
+        assert!(s.erased(&r));
+        assert!(s.get(&r).is_none() && s.expired(u64::MAX).is_empty() && s.group_of(&r.author, 5).is_none());
+        assert!(!s.erased(&MessageRef { sent_at: 6, ..r.clone() }), "only that one");
+
+        let dir = std::env::temp_dir().join(format!("sg-erased-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        s.copy_to(&dir.join("copy.redb"), &Vault::plain()).unwrap();
+        let copy = Store::open(&dir.join("copy.redb")).unwrap();
+        assert!(copy.erased(&r), "a restored backup keeps it");
+        drop(copy);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// What the outbox keeps comes back as it went in, and goes when asked.
     #[test]

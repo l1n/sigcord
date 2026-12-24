@@ -3,9 +3,9 @@
 
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import 'attachments.dart' show NativeFiles;
+import 'copied.dart';
 
 /// Where sigcord's source is published. Empty until the repository is
 /// public, and About shows no link then. apps/desktop/src/about.rs holds
@@ -27,10 +27,10 @@ List<Widget> sourceCodeRows(String url) => [
             subtitle: Text(url),
             onTap: () async {
               if (await NativeFiles.openUrl(url)) return;
-              await Clipboard.setData(ClipboardData(text: url));
-              if (context.mounted) {
-                ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('Link copied')));
-              }
+              // Said where the system doesn't say it (copied.dart).
+              await copyText(url, 'Link copied', (words) {
+                if (context.mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(words)));
+              }, what: Copying.link);
             },
           ),
         ),

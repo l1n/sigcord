@@ -156,6 +156,42 @@ async fn deafen_and_undeafen() {
     assert_eq!(ended, CallPhase::Ended("RemoteHangup".into()));
 }
 
+/// A call through this computer's default microphone and speaker, which
+/// must not be a person's: Bo is muted, so what the speaker plays is what
+/// Ada's microphone heard, through RingRTC and back. `./dev windows test
+/// --calls` runs it on a sound server of its own, with beeps for a
+/// microphone, and listens (tests/call-sound.sh).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "uses the default microphone and speaker; tests/call-sound.sh runs it"]
+async fn a_call_carries_sound() {
+    let _ = env_logger::builder().is_test(true).try_init();
+    let net = MockNetwork::new();
+    let co = || ClientOptions { data_dir: None, ..Default::default() };
+    let ada = Client::start(Arc::new(net.account("Ada")), co()).await;
+    let bo = Client::start(Arc::new(net.account("Bo")), co()).await;
+    let dm = guild_core::ids::dm_group(&ada.me()).unwrap();
+    bo.answer_request(&dm, guild_core::backend::RequestAnswer::Accept).await.unwrap();
+    let with_devices = || CallOptions { default_devices: true, ..opts() };
+    let ada_calls = Calls::start(ada.clone(), with_devices()).unwrap();
+    let bo_calls = Calls::start(bo.clone(), with_devices()).unwrap();
+    let (mut ada_ev, mut bo_ev) = (ada_calls.events(), bo_calls.events());
+
+    // Nothing may play yet.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    ada_calls.place(&bo.me()).await.unwrap();
+    let (id, _) = next_phase(&mut bo_ev, |p| matches!(p, CallPhase::Incoming { .. })).await;
+    next_phase(&mut bo_ev, |p| *p == CallPhase::Ringing).await;
+    bo_calls.accept(id);
+    next_phase(&mut ada_ev, |p| *p == CallPhase::Connected).await;
+    next_phase(&mut bo_ev, |p| *p == CallPhase::Connected).await;
+    bo_calls.set_muted(true);
+    // Long enough for some beeps, then for the quiet after a hang-up.
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    ada_calls.hangup();
+    next_phase(&mut bo_ev, |p| matches!(p, CallPhase::Ended(_))).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+}
+
 /// A stand-in for Signal's call server: notes each request's first line and
 /// Authorization header, and turns every one away.
 fn fake_sfu() -> (String, std::sync::mpsc::Receiver<(String, String)>) {
@@ -395,14 +431,16 @@ async fn call_links() {
     let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
     let _ = env_logger::builder().is_test(true).try_init();
     let net = MockNetwork::new();
-    let co = || ClientOptions { data_dir: None, ..Default::default() };
-    let ada = Client::start(Arc::new(net.account("Ada")), co()).await;
+    let dir = std::env::temp_dir().join(format!("sg-call-links-{}", std::process::id()));
+    let co = || ClientOptions { data_dir: Some(dir.clone()), ..Default::default() };
+    let account = net.account("Ada");
+    let ada = Client::start(Arc::new(account.clone()), co()).await;
     let me = ada.me().0;
     let recv = |rx: &std::sync::mpsc::Receiver<Heard>| rx.recv_timeout(WAIT).unwrap();
 
     // Not a link.
     let calls = Calls::start(ada.clone(), opts()).unwrap();
-    assert!(calls.read_call_link("https://example.com/hello").await.unwrap_err().contains("isn't a Signal call link"));
+    assert!(calls.read_call_link("https://example.com/hello").await.unwrap_err().to_string().contains("isn't a Signal call link"));
 
     // Making one: PUT with the create credential, then the link the server's
     // answer makes (its epoch in the key).
@@ -416,16 +454,22 @@ async fn call_links() {
     assert_eq!(headers["x-room-id"].len(), 64, "the room, hex");
     let sent: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(sent["zkparams"], b64(b"mock-public-params"));
-    assert!(sent["adminPasskey"].is_string());
+    let passkey = sent["adminPasskey"].as_str().unwrap().to_string();
     assert!(made.link.starts_with(guild_calls::CALL_LINK_PREFIX), "{}", made.link);
     assert!(made.approval && !made.revoked);
     assert_eq!(made.expires_at, 1_893_456_000_000);
+
+    // Its passkey outlives the app: core has it after a restart.
+    drop(calls);
+    ada.shutdown();
+    let ada = Client::start(Arc::new(account), co()).await;
+    assert_eq!(ada.link_passkey(&made.room).unwrap().map(|p| b64(&p)).as_ref(), Some(&passkey));
 
     // Reading it back: GET with the auth credential, for the same room.
     let room = headers["x-room-id"].clone();
     let (url, heard) = fake_server("404 Not Found", "");
     let calls = Calls::start(ada.clone(), CallOptions { sfu_url: url, ..opts() }).unwrap();
-    assert!(calls.read_call_link(&made.link).await.unwrap_err().contains("doesn't exist"));
+    assert!(calls.read_call_link(&made.link).await.unwrap_err().to_string().contains("doesn't exist"));
     let (line, headers, _) = recv(&heard);
     assert!(line.starts_with("GET /v1/call-link"), "{line}");
     assert!(headers["authorization"].starts_with("Bearer auth."));
@@ -457,4 +501,15 @@ async fn call_links() {
     .await
     .unwrap();
     assert!(!ended.is_empty());
+    // The join says we made it, by the passkey core kept over the restart.
+    let (_, _, body) = heard.try_iter().find(|(line, _, _)| line.starts_with("PUT /v2/conference/participants")).expect("a join");
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap()["adminPasskey"], passkey);
+
+    // One whose passkey can't be saved isn't asked for.
+    ada.shutdown();
+    let (url, heard) = fake_server("200 OK", "{}");
+    let calls = Calls::start(ada.clone(), CallOptions { sfu_url: url, ..opts() }).unwrap();
+    assert_eq!(calls.create_call_link("").await.unwrap_err(), guild_core::calls::words::LINK_NOT_KEPT);
+    assert!(heard.try_recv().is_err(), "the call server wasn't asked");
+    let _ = std::fs::remove_dir_all(&dir);
 }

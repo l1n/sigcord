@@ -1,0 +1,37 @@
+{
+ "about": "Time Out's lengths on a member, as Discord's member menu names them (seconds).",
+ "core": "guild_core::choices::timeout_choices",
+ "pure": "timeout_choices",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": [
+    {
+     "secs": 60,
+     "label": "60 Seconds"
+    },
+    {
+     "secs": 300,
+     "label": "5 Minutes"
+    },
+    {
+     "secs": 600,
+     "label": "10 Minutes"
+    },
+    {
+     "secs": 3600,
+     "label": "1 Hour"
+    },
+    {
+     "secs": 86400,
+     "label": "1 Day"
+    },
+    {
+     "secs": 604800,
+     "label": "1 Week"
+    }
+   ]
+  }
+ ]
+}

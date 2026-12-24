@@ -102,7 +102,7 @@ fn caches_on_disk_under_a_cap() {
 
     // A small cap: trimmed back as tiles come in.
     let small = scratch("small");
-    let tiles = Tiles::new(Some(small.clone()), 500_000);
+    let tiles = Tiles::new(Some(small.clone()), 400_000);
     for (x, y) in [(2618, 6330), (2619, 6330), (2618, 6331), (2619, 6331)] {
         tiles.raw(14, x, y, &fixture_fetch).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -119,9 +119,94 @@ fn caches_on_disk_under_a_cap() {
             }
         }
     }
-    assert!(total <= 500_000 && total > 0, "{total}");
+    assert!(total <= 400_000 && total > 0, "{total}");
     // The oldest went first.
     assert!(small.join("14/2619/6331.mvt").exists() && !small.join("14/2618/6330.mvt").exists());
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&small);
+}
+
+/// A tile recorded for a test only (tests/fixtures/README.md).
+fn recorded(name: &str) -> mvt::Tile {
+    mvt::decode(&std::fs::read(format!("{}/tests/fixtures/{name}.pbf.gz", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap()
+}
+
+const BORDER: u32 = 0xA99C92FF;
+const WATER: u32 = 0x9DD0EEFF;
+
+/// Its places come with some thousand states, which outnumbered the
+/// countries among the forty labels a tile gets.
+#[test]
+fn a_world_map_names_countries_and_draws_their_borders() {
+    let d = style::render(2, 1, 1, &recorded("2-1-1"));
+    let names: Vec<&str> = d.labels.iter().map(|l| l.text.as_str()).collect();
+    for want in ["España", "Colombia", "Morocco"] {
+        assert!(names.contains(&want), "{want} in {names:?}");
+    }
+    assert!(!names.contains(&"Alabama") && !names.contains(&"Connecticut"), "{names:?}");
+    let borders = d.items.iter().find(|i| i.color == BORDER).expect("borders");
+    assert!(!borders.fill && borders.paths.len() > 10 && borders.width == 1.2);
+}
+
+#[test]
+fn sea_and_the_far_north_and_both_sides_of_the_180th_meridian() {
+    // Nothing but water: one square of it.
+    let sea = style::render(14, 200, 8000, &recorded("14-200-8000"));
+    assert_eq!((sea.items.len(), sea.items[0].color, sea.labels.len()), (1, WATER, 0));
+    let cape = style::render(9, 292, 109, &recorded("9-292-109"));
+    assert!(cape.items.iter().any(|i| i.color == WATER) && cape.labels.iter().any(|l| l.text == "Skarsvåg"), "{:?}", cape.labels);
+    // The two tiles meet: water reaches the shared edge of each.
+    let reaches = |d: &DrawList, x: i16| d.items.iter().filter(|i| i.color == WATER).flat_map(|i| &i.paths).flatten().any(|p| if x == 0 { p.0 <= 0 } else { p.0 >= x });
+    assert!(reaches(&style::render(9, 511, 279, &recorded("9-511-279")), 4096));
+    let east = style::render(9, 0, 279, &recorded("9-0-279"));
+    assert!(reaches(&east, 0));
+    // A border far out at sea isn't drawn.
+    assert!(east.items.iter().all(|i| i.color != BORDER));
+}
+
+#[test]
+fn says_why_the_map_is_missing_and_carries_on() {
+    use guild_map::Trouble;
+    let tiles = Tiles::new(None, 1 << 20);
+    let answer = std::sync::Mutex::new(Some("signal backend: error sending request"));
+    let fetches = AtomicUsize::new(0);
+    let fetch = |url: &str, max: usize| match *answer.lock().unwrap() {
+        Some(e) => {
+            fetches.fetch_add(1, Ordering::SeqCst);
+            Err(e.to_string())
+        }
+        None => fixture_fetch(url, max),
+    };
+    assert_eq!(tiles.trouble(), None);
+    assert!(tiles.draw(14, 2618, 6330, &fetch).is_err());
+    assert_eq!(tiles.trouble(), Some(Trouble::Unreachable));
+    // Off line, the rest of the view doesn't wait its turn to fail.
+    assert!(tiles.draw(14, 2619, 6330, &fetch).is_err());
+    assert_eq!(fetches.load(Ordering::SeqCst), 1);
+
+    // A refusal is another matter, and a tile it doesn't have is none.
+    let refused = Tiles::new(None, 1 << 20);
+    *answer.lock().unwrap() = Some("signal backend: HTTP 429 Too Many Requests");
+    assert!(refused.draw(14, 2618, 6330, &fetch).is_err());
+    assert_eq!(refused.trouble(), Some(Trouble::Refused));
+    *answer.lock().unwrap() = None;
+    refused.draw(14, 2619, 6330, &fetch).unwrap();
+    assert_eq!(refused.trouble(), None, "it answers again");
+    assert!(refused.draw(14, 1, 1, &fetch).is_err());
+    assert_eq!(refused.trouble(), None, "one missing tile");
+    assert_ne!(Trouble::Unreachable.words(), Trouble::Refused.words());
+}
+
+/// What's cached shows with no network at all, and is kept gzipped.
+#[test]
+fn the_cache_works_offline() {
+    let dir = scratch("offline");
+    Tiles::new(Some(dir.clone()), 10 << 20).raw(14, 2619, 6331, &fixture_fetch).unwrap();
+    let plain = fixture_fetch("https://tiles.openfreemap.org/planet/20261122_124456_pt/14/2619/6331.pbf", usize::MAX).unwrap().len() as u64;
+    assert!(std::fs::metadata(dir.join("14/2619/6331.mvt")).unwrap().len() < plain * 2 / 3);
+    let tiles = Tiles::new(Some(dir.clone()), 10 << 20);
+    let none = |_: &str, _: usize| -> Result<Vec<u8>, String> { Err("offline".into()) };
+    assert!(tiles.draw(14, 2618, 6330, &none).is_err());
+    assert!(!tiles.draw_list(14, 2619, 6331, &none).unwrap().items.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
 }

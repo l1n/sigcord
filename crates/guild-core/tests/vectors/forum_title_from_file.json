@@ -1,0 +1,32 @@
+{
+ "about": "A media post's title from its picked file when none is typed: the name without its extension. Only the phone did this.",
+ "core": "guild_core::forum_words::title_from_file",
+ "pure": "forum_title_from_file",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "name": "Sunset.JPG"
+   },
+   "out": "Sunset"
+  },
+  {
+   "in": {
+    "name": "/tmp/clip.final.mp4"
+   },
+   "out": "clip.final"
+  },
+  {
+   "in": {
+    "name": ".hidden"
+   },
+   "out": ".hidden"
+  },
+  {
+   "in": {
+    "name": "notes"
+   },
+   "out": "notes"
+  }
+ ]
+}

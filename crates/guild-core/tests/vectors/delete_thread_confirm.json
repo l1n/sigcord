@@ -1,0 +1,9 @@
+{
+ "about": "Deleting a thread or forum post: its messages stay as replies. Once only the computer asked.",
+ "core": "guild_core::asks::delete_thread_confirm",
+ "pure": "delete_thread_confirm",
+ "dart": null,
+ "cases": [
+  {"in": {"name": "Plans"}, "out": {"title": "Delete Thread", "body": "Delete Plans? Its messages stay in the channel as plain replies.", "action": "Delete Thread", "danger": true, "reason": null}}
+ ]
+}

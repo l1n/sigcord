@@ -1,0 +1,67 @@
+{
+ "about": "The channels a new webhook may post into: a server's channels with a chat, not a forum or media channel. The phone offered forums. Each with its picker's name: \"#general\", but \"Lounge\" with no \"#\" for a voice channel (both apps put \"#\" before every channel).",
+ "core": "guild_core::channel_editor::webhook_channels",
+ "pure": "webhook_channels",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "channels": [
+     {
+      "id": "a",
+      "name": "general",
+      "kind": "text",
+      "locked": false
+     },
+     {
+      "id": "b",
+      "name": "ideas",
+      "kind": "forum",
+      "locked": false
+     },
+     {
+      "id": "c",
+      "name": "photos",
+      "kind": "media",
+      "locked": false
+     },
+     {
+      "id": "d",
+      "name": "Lounge",
+      "kind": "voice",
+      "locked": false
+     },
+     {
+      "id": "e",
+      "name": "news",
+      "kind": "announcement",
+      "locked": false
+     }
+    ]
+   },
+   "out": [
+    {
+     "id": "a",
+     "name": "general",
+     "kind": "text",
+     "locked": false,
+     "label": "#general"
+    },
+    {
+     "id": "d",
+     "name": "Lounge",
+     "kind": "voice",
+     "locked": false,
+     "label": "Lounge"
+    },
+    {
+     "id": "e",
+     "name": "news",
+     "kind": "announcement",
+     "locked": false,
+     "label": "#news"
+    }
+   ]
+  }
+ ]
+}

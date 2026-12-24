@@ -7,11 +7,24 @@ import 'dart:async';
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
+import 'attachments.dart';
+import 'automod.dart' show showRulesSheet;
+import 'composer_held.dart';
+import 'composer_lists.dart';
+import 'composer_notice.dart';
+import 'copy_ids.dart';
 import 'emoji.dart';
 import 'forum.dart';
 import 'jump.dart';
+import 'mention_field.dart';
 import 'messages.dart';
+import 'mod_reason.dart' show confirmAsk;
+import 'native.dart' show NativeError;
+import 'notice_lift.dart';
+import 'paste.dart';
 import 'pure.dart';
+import 'slash_builtin.dart' show newestSeen, runSlash;
+import 'staging.dart';
 import 'store.dart';
 import 'swipe_reply.dart';
 import 'theme.dart';
@@ -34,6 +47,7 @@ class ThreadChip extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(6),
           onTap: () => openThread(context, store, thread),
+          onLongPress: () => showThreadIds(context, store, thread),
           child: Container(
             constraints: const BoxConstraints(maxWidth: 340),
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
@@ -48,7 +62,7 @@ class ThreadChip extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontWeight: FontWeight.w700, color: Palette.header)),
               ),
-              Text(' · $n ${n == 1 ? 'message' : 'messages'}', style: TextStyle(color: linkBlue, fontWeight: FontWeight.w600)),
+              Text(' · ${Pure.threadCount(n)}', style: TextStyle(color: linkBlue, fontWeight: FontWeight.w600)),
               if (thread['archived'] == true) ...[
                 const SizedBox(width: 6),
                 Icon(Icons.inventory_2_outlined, size: 14, color: Palette.muted),
@@ -69,25 +83,29 @@ Future<void> openThread(BuildContext context, GuildStore store, Json thread) =>
 
 /// Name a new thread on [msg] and open it.
 Future<void> startThread(BuildContext context, GuildStore store, Json msg) async {
-  final body = (msg['body'] as String? ?? '').replaceAll('\n', ' ').trim();
-  final name = TextEditingController(text: body.length > 40 ? '${body.substring(0, 40).trim()}…' : body);
+  // Core's dialog: the suggested name, Discord's longest, its words.
+  final f = Pure.threadCreateForm(msg['body'] as String? ?? '');
+  final name = TextEditingController(text: f['name'] as String);
   name.selection = TextSelection(baseOffset: 0, extentOffset: name.text.length);
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) => AlertDialog(
-        title: const Text('Create thread'),
-        content: TextField(
-          controller: name,
-          autofocus: true,
-          maxLength: 100,
-          decoration: const InputDecoration(labelText: 'Thread name'),
-          onChanged: (_) => set(() {}),
-          onSubmitted: (_) => Navigator.pop(ctx, true),
-        ),
+        title: Text(f['title'] as String),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if ((f['note'] as String).isNotEmpty) Text(f['note'] as String, style: TextStyle(color: Palette.muted)),
+          TextField(
+            controller: name,
+            autofocus: true,
+            maxLength: f['max'] as int,
+            decoration: InputDecoration(labelText: f['hint'] as String),
+            onChanged: (_) => set(() {}),
+            onSubmitted: (_) => Navigator.pop(ctx, true),
+          ),
+        ]),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: name.text.trim().isEmpty ? null : () => Navigator.pop(ctx, true), child: const Text('Create')),
+          FilledButton(onPressed: name.text.trim().isEmpty ? null : () => Navigator.pop(ctx, true), child: Text(f['action'] as String)),
         ],
       ),
     ),
@@ -113,8 +131,9 @@ Future<void> startThread(BuildContext context, GuildStore store, Json msg) async
 Future<void> showThreads(BuildContext context, GuildStore store) async {
   final threads = await store.threads();
   if (!context.mounted) return;
-  final active = threads.where((t) => t['archived'] != true).toList();
-  final archived = threads.where((t) => t['archived'] == true).toList();
+  final words = Pure.threadWords;
+  // Core's parts: active, then archived, each with how many.
+  final sections = Pure.threadSections([for (final t in threads) t['archived'] == true]);
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -128,8 +147,8 @@ Future<void> showThreads(BuildContext context, GuildStore store) async {
               Icon(Icons.forum_outlined, color: Palette.muted),
               const SizedBox(width: 8),
               Expanded(
-                child: EmojiText('Threads in #${store.channel?['name'] ?? ''}',
-                    store: store, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
+                child: Text(words['threads'] as String,
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
               ),
             ]),
           ),
@@ -139,25 +158,27 @@ Future<void> showThreads(BuildContext context, GuildStore store) async {
                 ? Center(
                     child: Padding(
                       padding: const EdgeInsets.all(24),
-                      child: Text('No threads yet. Long-press a message and choose Create thread.',
-                          textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        Text(words['empty_title'] as String,
+                            textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w700, color: Palette.header)),
+                        const SizedBox(height: 6),
+                        Text(words['empty_body'] as String, textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
+                      ]),
                     ),
                   )
                 : ListView(children: [
-                    for (final (title, list) in [('ACTIVE', active), ('ARCHIVED', archived)])
-                      if (list.isNotEmpty) ...[
+                    for (final part in sections) ...[
                         Padding(
                           padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                          child: Text('$title — ${list.length}',
+                          child: Text(part['title'] as String,
                               style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
                         ),
-                        for (final t in list)
+                        for (final t in [for (final i in (part['rows'] as List).cast<int>()) threads[i]])
                           ListTile(
                             leading: const Icon(Icons.forum_outlined),
                             title: EmojiText(t['name'] as String? ?? '', store: store, style: const TextStyle(fontWeight: FontWeight.w600)),
                             subtitle: EmojiText(
-                              '${t['count']} ${t['count'] == 1 ? 'message' : 'messages'} · started by ${t['created_by_name']}'
-                              '${(t['last_at'] as int? ?? 0) > 0 ? ' · ${Pure.whenLabel(t['last_at'] as int)}' : ''}',
+                              Pure.threadLine((t['count'] as int?) ?? 0, t['last_at'] as int?, t['created_by_name'] as String? ?? ''),
                               store: store,
                               style: TextStyle(fontSize: 12.5, color: Palette.muted),
                             ),
@@ -165,6 +186,7 @@ Future<void> showThreads(BuildContext context, GuildStore store) async {
                               Navigator.pop(ctx);
                               openThread(context, store, t);
                             },
+                            onLongPress: () => showThreadIds(ctx, store, t),
                           ),
                       ],
                   ]),
@@ -194,10 +216,32 @@ class _ThreadScreenState extends State<ThreadScreen> {
 
   /// Ours, being edited in this composer (Edit, as in the channel's).
   Json? editing;
-  final text = TextEditingController();
+  final text = MentionController();
+  final focus = FocusNode();
+
+  /// The @, : and / lists above the box, as the channel's.
+  late final _lists = ComposerLists(
+      store: widget.store, text: text, focus: focus, editing: () => editing != null, thread: widget.thread['group'] as String?);
+
+  /// Picked or pasted files waiting above the box, to go in the thread
+  /// with what's typed as the first one's caption, as in the channel's
+  /// composer (staging.dart).
+  List<PickedFile> staged = [];
+
+  /// The composer's own notices, on a line in it (composer_notice.dart).
+  final _notice = ComposerNotice();
   StreamSubscription<Json>? _sub;
   bool _loading = false;
   bool _again = false;
+
+  /// Ticks slowmode's countdown on the box, as the channel's composer's,
+  /// until a frame shows Send free again ([_slowShown]: the last one held it).
+  Timer? _tick;
+  bool _slowShown = false;
+
+  /// While core takes a send, before the box clears: a second tap on
+  /// Send doesn't send it twice.
+  bool _sending = false;
 
   /// Jumps to a reply's original (oldest first, as the thread reads).
   final _jumps = ChatJumps(reverse: false);
@@ -215,14 +259,60 @@ class _ThreadScreenState extends State<ThreadScreen> {
       if ((c['type'] == 'messages' && c['group'] == thread['group']) || c['type'] == 'members' || c['type'] == 'servers') _load();
     });
     text.addListener(() => setState(() {}));
+    // It follows what's typed from the start.
+    _lists;
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && (_slowShown || _slowLeft > 0)) setState(() {});
+    });
   }
 
   @override
   void dispose() {
+    _tick?.cancel();
     _jumps.dispose();
     _sub?.cancel();
+    _notice.dispose();
+    _lists.dispose();
     text.dispose();
+    focus.dispose();
     super.dispose();
+  }
+
+  /// The thread's channel, as the channel list has it.
+  Json? get _channel => store.allChannels.where((c) => c['group'] == thread['group']).firstOrNull;
+
+  /// The channel's slowmode (seconds; 0 is off), which holds a thread's
+  /// sends too.
+  int get _slowmode => (_channel?['slowmode'] as int?) ?? 0;
+
+  /// Seconds until slowmode lets us send here (0: now): the store's wait
+  /// for the open channel, which a thread opens over. A wait it hadn't
+  /// counted, core says when it refuses (_send).
+  int get _slowLeft {
+    final s = _slowmode > 0 && store.group == thread['group'] ? store.slowUntil : null;
+    return s == null ? 0 : (s.difference(DateTime.now()).inMilliseconds / 1000).ceil();
+  }
+
+  /// A picked or pasted file waits above the box (_stageAll).
+  void _stage(PickedFile f) => _stageAll([f]);
+
+  /// Files wait above the box after those there, as in the channel's
+  /// composer (paste.dart's takeFiles, for this thread's composer). Pasted
+  /// into an edit, they wait all the same, to go as new messages in the
+  /// thread, and the edit stays as it was.
+  void _stageAll(List<PickedFile> files) {
+    if (!mounted) return;
+    final take = takeFiles(files, waiting: staged, chat: _channel, thread: thread, editing: editing != null, say: _notice.show);
+    if (take.isNotEmpty) setState(() => staged = [...staged, ...take]);
+  }
+
+  /// Why a picture pasted here can't wait, asked before it's read
+  /// (paste.dart's PasteRefusal); takeFiles says the same after.
+  String? _pasteRefused() => Pure.pasteRefusal(_channel, thread: thread, editing: editing != null);
+
+  /// The +: photos or files, to wait above the box (_stageAll).
+  Future<void> _attach() async {
+    _stageAll(await pickAttachments(context, waiting: staged, failed: _notice.show));
   }
 
   Future<void> _load() async {
@@ -258,7 +348,8 @@ class _ThreadScreenState extends State<ThreadScreen> {
   void _startEdit(Json m) => setState(() {
         editing = m;
         replyTo = null;
-        text.text = m['source'] as String? ?? m['body'] as String? ?? '';
+        final (body, picked) = sourceForBox(store, m);
+        text.setWithMentions(body, picked);
       });
 
   void _cancelEdit() => setState(() {
@@ -267,10 +358,30 @@ class _ThreadScreenState extends State<ThreadScreen> {
       });
 
   Future<void> _send() async {
-    final t = text.text.trim();
-    if (t.isEmpty) return;
+    if (_sending) return;
+    _sending = true;
+    try {
+      await _sendNow(newestSeen(msgs ?? const []));
+    } finally {
+      _sending = false;
+    }
+  }
+
+  /// [seen]: the newest message here as Send was pressed.
+  Future<void> _sendNow(Json? seen) async {
+    // What's typed, with its mentions as core takes them.
+    final String full;
+    try {
+      full = await encodeMentions(store, text);
+    } catch (e) {
+      store.showNotice('$e');
+      return;
+    }
+    if (!mounted) return;
+    final t = full.trim();
     final e = editing;
     if (e != null) {
+      if (t.isEmpty) return;
       _cancelEdit();
       // Unchanged: nothing to send. Core refuses what can't be edited.
       if (t != (e['source'] as String? ?? e['body'])) {
@@ -279,44 +390,113 @@ class _ThreadScreenState extends State<ThreadScreen> {
       await _load();
       return;
     }
+    final files = staged;
+    if (t.isEmpty && files.isEmpty) return;
+    // Slowmode holds the send, not what's typed or the file (core's rule,
+    // guild_core::paste): Send, and the keyboard's send key, wait out its
+    // countdown, as in the channel's composer.
+    if (_slowLeft > 0) return;
     final r = replyTo;
+    final group = thread['group'] as String;
+    if (files.isEmpty && await commandUnfinished(store, group, full, inThread: true)) return;
+    if (!mounted) return;
+    // Core takes it before the box clears, so a refusal keeps the text,
+    // the file and the reply: they were cleared first, and slowmode's
+    // refusal lost them (the desktop's thread composer asks first too).
+    var taken = false;
+    // A command, +:emoji: or s/old/new, for this thread (slash_builtin.dart).
+    if (files.isEmpty && Pure.typedRuns(full, reply: r != null)) {
+      taken = await runSlash(context, store, group, full, reply: r, seen: seen, thread: {'server': server, 'id': thread['id']});
+    } else {
+      // Shows at once; a failure stays in the thread to retry (sending.dart).
+      // The first file takes the text as its caption, and the reply, as in
+      // the channel; several go a message each (core's
+      // start_attachments_in_thread), and a refusal queues none.
+      await store.run(() async {
+        try {
+          await store.guild.call(
+              files.isEmpty
+                  ? 'start_in_thread'
+                  : files.length == 1
+                      ? 'start_attachment_in_thread'
+                      : 'start_attachments_in_thread',
+              {
+            'server': server,
+            'id': thread['id'],
+            if (files.isEmpty)
+              'text': t
+            else if (files.length == 1)
+              ...{'path': files.single.path, 'caption': t}
+            else
+              ...{'paths': [for (final f in files) f.path], 'caption': t},
+            if (r != null) ...{
+              'group': thread['group'],
+              'reply_to': {'author': r['author'], 'sent_at': r['sent_at']},
+            },
+          });
+          taken = true;
+        } on NativeError catch (e) {
+          if (e.code != 'slowmode') rethrow;
+          // A wait we hadn't counted: core's words on the composer's line,
+          // not a SnackBar over the box, and its countdown on the box.
+          _notice.show(e.text ?? e.message);
+          if (store.group == thread['group']) store.slowUntil = DateTime.now().add(Duration(seconds: e.wait ?? 0));
+        }
+      });
+    }
+    if (!mounted) return;
+    if (!taken) {
+      setState(() {});
+      return;
+    }
     text.clear();
-    setState(() => replyTo = null);
-    // Shows at once; a failure stays in the thread to retry (sending.dart).
-    await store.run(() => store.guild.call('start_in_thread', {
-          'server': server,
-          'id': thread['id'],
-          'text': t,
-          if (r != null) ...{
-            'group': thread['group'],
-            'reply_to': {'author': r['author'], 'sent_at': r['sent_at']},
-          },
-        }));
+    setState(() {
+      replyTo = null;
+      staged = [];
+    });
+    if (files.isNotEmpty) _notice.clear();
+    // Our wait starts now: the channel's, from core, as the channel's
+    // composer has it after a send.
+    if (_slowmode > 0) await store.reload();
     await _load();
+  }
+
+  /// The gate's button: Unarchive, or the server's rules.
+  Future<void> _gateAction(String id) async {
+    if (id == 'rules') return showRulesSheet(context, store);
+    await store.run(() => store.guild.call('edit_thread', {'server': server, 'id': thread['id'], 'archived': false}));
   }
 
   Future<void> _menu() async {
     final archived = thread['archived'] == true;
     final forumTags = ((store.allChannels.where((c) => c['group'] == thread['group']).firstOrNull?['tags'] as List?) ?? []).cast<String>();
+    // Core's words, the computer's too.
+    final w = Pure.threadWords;
+    final tagged = ((thread['tags'] as List?) ?? []).isNotEmpty;
     final pick = await showModalBottomSheet<String>(
       context: context,
       builder: (ctx) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           if (forumTags.isNotEmpty)
-            ListTile(leading: const Icon(Icons.sell_outlined), title: const Text('Edit tags'), onTap: () => Navigator.pop(ctx, 'tags')),
-          ListTile(leading: const Icon(Icons.edit_rounded), title: const Text('Rename thread'), onTap: () => Navigator.pop(ctx, 'rename')),
+            ListTile(
+                leading: const Icon(Icons.sell_outlined),
+                title: Text((tagged ? w['edit_tags'] : w['add_tags']) as String),
+                onTap: () => Navigator.pop(ctx, 'tags')),
+          ListTile(leading: const Icon(Icons.edit_rounded), title: Text(w['rename'] as String), onTap: () => Navigator.pop(ctx, 'rename')),
           ListTile(
             leading: Icon(archived ? Icons.unarchive_outlined : Icons.inventory_2_outlined),
-            title: Text(archived ? 'Unarchive thread' : 'Archive thread'),
-            subtitle: archived ? null : const Text('Hidden from the active list; it can still be read'),
+            title: Text((archived ? w['unarchive'] : w['archive']) as String),
+            subtitle: archived ? null : Text(w['archive_note'] as String),
             onTap: () => Navigator.pop(ctx, 'archive'),
           ),
           ListTile(
             leading: Icon(Icons.delete_outline_rounded, color: Palette.danger),
-            title: Text('Delete thread', style: TextStyle(color: Palette.danger)),
-            subtitle: const Text('Its messages stay in Signal as replies'),
+            title: Text(w['delete'] as String, style: TextStyle(color: Palette.danger)),
+            subtitle: Text(w['delete_note'] as String),
             onTap: () => Navigator.pop(ctx, 'delete'),
           ),
+          // Developer Mode's ids (copy_ids.dart).
+          CopyTiles(store: store, target: {'kind': 'thread', 'group': thread['group'], 'thread': thread['id']}),
         ]),
       ),
     );
@@ -328,8 +508,12 @@ class _ThreadScreenState extends State<ThreadScreen> {
           context: context,
           builder: (ctx) => StatefulBuilder(
             builder: (ctx, set) => AlertDialog(
-              title: const Text('Post tags'),
-              content: TagPicker(store: store, all: forumTags, picked: picked, onChanged: (v) => set(() => picked = v)),
+              title: Text(w['post_tags'] as String),
+              content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(w['tags_pick'] as String, style: TextStyle(color: Palette.muted)),
+                const SizedBox(height: 10),
+                TagPicker(store: store, all: forumTags, picked: picked, onChanged: (v) => set(() => picked = v)),
+              ]),
               actions: [
                 TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
                 FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
@@ -348,15 +532,21 @@ class _ThreadScreenState extends State<ThreadScreen> {
               }));
         }
       case 'rename':
-        final c = TextEditingController(text: thread['name'] as String? ?? '');
+        final f = Pure.threadRenameForm(thread['name'] as String? ?? '');
+        final c = TextEditingController(text: f['name'] as String);
         final name = await showDialog<String>(
           context: context,
           builder: (ctx) => AlertDialog(
-            title: const Text('Rename thread'),
-            content: TextField(controller: c, autofocus: true, maxLength: 100, onSubmitted: (v) => Navigator.pop(ctx, v)),
+            title: Text(f['title'] as String),
+            content: TextField(
+                controller: c,
+                autofocus: true,
+                maxLength: f['max'] as int,
+                decoration: InputDecoration(labelText: f['hint'] as String),
+                onSubmitted: (v) => Navigator.pop(ctx, v)),
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-              FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('Save')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: Text(f['action'] as String)),
             ],
           ),
         );
@@ -366,6 +556,8 @@ class _ThreadScreenState extends State<ThreadScreen> {
       case 'archive':
         await store.run(() => store.guild.call('edit_thread', {'server': server, 'id': thread['id'], 'archived': !archived}));
       case 'delete':
+        // Core's question, the desktop's too.
+        if (!await confirmAsk(context, store, Pure.deleteThreadConfirm(thread['name'] as String? ?? ''))) return;
         await store.run(() => store.guild.call('delete_thread', {'server': server, 'id': thread['id']}));
         await store.reload();
         if (mounted) Navigator.of(context).pop();
@@ -375,13 +567,44 @@ class _ThreadScreenState extends State<ThreadScreen> {
     await _load();
   }
 
+  // Its notices rest above its composer (notice_lift.dart), as the
+  // channel's.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => NoticeLift(child: _screen(context));
+
+  Widget _screen(BuildContext context) {
     final m = msgs;
-    final channel = store.allChannels.where((c) => c['group'] == thread['group']).firstOrNull;
+    final channel = _channel;
     // A post of ours not sent yet: nobody else has it to reply to.
     final pending = thread['sending'] != null;
     final canReply = !pending && thread['archived'] != true && channel?['can_send'] != false;
+    // Files may wait above the box where core lets them (paste.dart's
+    // takeFiles asks the same); an archived thread, say, says why not.
+    final staging = Pure.uploadRefusal(channel, thread: thread) == null;
+    final boxOpen = canReply || editing != null;
+    final ready = text.text.trim().isNotEmpty || (staged.isNotEmpty && editing == null);
+    // Slowmode's wait holds Send (not an edit's), as in the channel's
+    // composer; the box stays open, for the text and a file to wait.
+    final slowLeft = _slowLeft;
+    _slowShown = slowLeft > 0;
+    final timedOut = store.isHome ? null : store.timedOutUntil;
+    // Core's gate in the box's place (archived, a post not yet sent, the
+    // rules not agreed to), as the computer's; an edit begun before keeps
+    // its box.
+    final posted = (thread['sending'] as Map?)?['posted'] == true;
+    final gate = editing != null
+        ? null
+        : Pure.threadGate(
+            archived: thread['archived'] == true,
+            sending: pending ? posted : null,
+            mustAgree: !store.isHome && (store.tree?['must_agree'] == true || screenshotFlags.contains('must-agree')),
+            canManage: thread['can_manage'] == true,
+          );
+    // The channel's slowmode note, in core's words, as over its composer.
+    final slowNote = pending || thread['archived'] == true || timedOut != null
+        ? null
+        : Pure.slowmodeNote(_slowmode, slowLeft, channel?['slowmode_exempt'] == true);
+    final canSend = ready && boxOpen && (editing != null || slowLeft <= 0);
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 0,
@@ -401,7 +624,8 @@ class _ThreadScreenState extends State<ThreadScreen> {
           ),
         ]),
         actions: [
-          if (thread['can_manage'] == true) IconButton(tooltip: 'Thread options', icon: const Icon(Icons.more_vert), onPressed: _menu),
+          if (thread['can_manage'] == true)
+            IconButton(tooltip: Pure.threadWords['options'] as String, icon: const Icon(Icons.more_vert), onPressed: _menu),
         ],
       ),
       body: Column(children: [
@@ -424,13 +648,6 @@ class _ThreadScreenState extends State<ThreadScreen> {
                   jumpTo: widget.flash,
                   present: false,
                   padding: const EdgeInsets.only(top: 8, bottom: 8),
-                  end: m.length == 1
-                      ? Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Text('No replies yet. Start the conversation.',
-                              textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
-                        )
-                      : null,
                   row: (context, i) {
                     // Core leaves out replies' quotes of the root (they say
                     // so by being here) and groups as a channel does.
@@ -448,74 +665,158 @@ class _ThreadScreenState extends State<ThreadScreen> {
                             onReply: (r) => setState(() => replyTo = r),
                             onQuote: (q) => _jumps.toOriginal(q)),
                       ),
-                      if (i == 0) const Padding(padding: EdgeInsets.fromLTRB(16, 10, 16, 2), child: Divider()),
+                      if (i == 0)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+                          child: Row(children: [
+                            Text(Pure.threadPanelLine(m.length - 1),
+                                key: const ValueKey('thread-count'),
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Palette.muted)),
+                            const SizedBox(width: 8),
+                            const Expanded(child: Divider()),
+                          ]),
+                        ),
                     ]);
                   },
                 ),
         ),
-        if (editing != null)
-          Container(
-            key: const ValueKey('thread-editing'),
-            color: Palette.sidebar,
-            padding: const EdgeInsets.fromLTRB(16, 6, 4, 6),
-            child: Row(children: [
-              Icon(Icons.edit_rounded, size: 16, color: Palette.blurple),
-              const SizedBox(width: 8),
-              Expanded(child: Text('Editing message', style: TextStyle(color: Palette.muted))),
-              IconButton(tooltip: 'Cancel edit', icon: const Icon(Icons.close, size: 18), onPressed: _cancelEdit),
-            ]),
-          ),
-        if (replyTo != null)
-          Container(
-            color: Palette.sidebar,
-            padding: const EdgeInsets.fromLTRB(16, 6, 4, 6),
-            child: Row(children: [
-              Text('Replying to ', style: TextStyle(color: Palette.muted)),
-              Expanded(
-                  child: EmojiText(replyName(replyTo!),
-                      store: store, style: const TextStyle(fontWeight: FontWeight.w700))),
-              IconButton(icon: const Icon(Icons.close, size: 18), onPressed: () => setState(() => replyTo = null)),
-            ]),
-          ),
-        SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 8, 8),
-            child: Row(children: [
-              Expanded(
-                child: TextField(
-                  controller: text,
-                  minLines: 1,
-                  maxLines: 5,
-                  enabled: canReply || editing != null,
-                  textInputAction: TextInputAction.send,
-                  onSubmitted: (_) => _send(),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    fillColor: Palette.input,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    hintText: pending
-                        ? (thread['sending']?['posted'] == true ? 'Replies open once its thread is made' : 'Replies open once the post is sent')
-                        : thread['archived'] == true
-                            ? 'This thread is archived'
-                            : 'Message ${thread['name']}',
-                    hintStyle: TextStyle(color: Palette.muted),
-                    border: fieldBorder(22),
-                    enabledBorder: fieldBorder(22),
-                    focusedBorder: fieldBorder(22),
+        // Where the messages end: notices rest above the composer
+        // (notice_lift.dart), as in the channel.
+        const NoticeClear.composerTop(),
+        // Timed out: core's gate in its place, as under the channel (and the
+        // desktop's thread).
+        if (gate != null)
+          _GateBar(gate: gate, onAction: _gateAction)
+        else if (timedOut != null)
+          TimeoutGate(until: timedOut, server: store.tree?['name'] as String? ?? '')
+        else ...[
+          // Over what it's about, never over the box (composer_notice.dart).
+          ComposerNoticeLine(notice: _notice),
+          if (slowNote != null) SlowmodeNoteLine(note: slowNote),
+          // While editing too, above the edit: a picture pasted into an edit
+          // waits here to go as a new message in the thread (_stageAll).
+          if (staged.isNotEmpty)
+            WaitingFiles(
+              files: staged,
+              onRemove: (i) {
+                _notice.clear();
+                setState(() => staged = [...staged]..removeAt(i));
+              },
+              captionHint: editing == null,
+            ),
+          if (editing != null)
+            Container(
+              key: const ValueKey('thread-editing'),
+              color: Palette.sidebar,
+              padding: const EdgeInsets.fromLTRB(16, 6, 4, 6),
+              child: Row(children: [
+                Icon(Icons.edit_rounded, size: 16, color: Palette.blurple),
+                const SizedBox(width: 8),
+                Expanded(child: Text('Editing message', style: TextStyle(color: Palette.muted))),
+                IconButton(tooltip: 'Cancel edit', icon: const Icon(Icons.close, size: 18), onPressed: _cancelEdit),
+              ]),
+            ),
+          if (replyTo != null)
+            Container(
+              color: Palette.sidebar,
+              padding: const EdgeInsets.fromLTRB(16, 6, 4, 6),
+              child: Row(children: [
+                Text('Replying to ', style: TextStyle(color: Palette.muted)),
+                Expanded(
+                    child: EmojiText(replyName(replyTo!),
+                        store: store, style: const TextStyle(fontWeight: FontWeight.w700))),
+                IconButton(icon: const Icon(Icons.close, size: 18), onPressed: () => setState(() => replyTo = null)),
+              ]),
+            ),
+          if (boxOpen) ComposerListsView(lists: _lists),
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(editing == null ? 8 : 12, 4, 8, 8),
+              child: Row(children: [
+                if (editing == null)
+                  IconButton(
+                    tooltip: 'Attach a file',
+                    onPressed: staging ? _attach : null,
+                    icon: Icon(Icons.add_circle_rounded, color: Palette.muted),
+                  ),
+                Expanded(
+                  child: Actions(
+                    // Pictures pasted or from the keyboard wait above the box,
+                    // as in the channel's composer (paste.dart); into an edit
+                    // too, where core says what becomes of them (_stage).
+                    actions: {
+                      if (boxOpen) PasteTextIntent: PastePictureAction(_stage, refused: _pasteRefused, failed: _notice.show)
+                    },
+                    child: TextField(
+                      controller: text,
+                      focusNode: focus,
+                      minLines: 1,
+                      maxLines: 5,
+                      enabled: boxOpen,
+                      contentInsertionConfiguration:
+                          boxOpen ? keyboardPictures(_stage, failed: _notice.show, refused: _pasteRefused) : null,
+                      contextMenuBuilder: (context, state) => pasteMenu(context, state,
+                          onPicture: boxOpen ? _stage : null, failed: _notice.show, refused: _pasteRefused),
+                      textInputAction: TextInputAction.send,
+                      onSubmitted: (_) => _send(),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        fillColor: Palette.input,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        hintText: slowNote?['hint'] != null
+                            ? slowNote!['hint'] as String
+                            : staged.isNotEmpty && editing == null
+                                ? 'Add a caption'
+                                : Pure.composerPlaceholder('thread', thread['name'] as String?),
+                        // One line beside the buttons, however narrow the phone.
+                        hintMaxLines: 1,
+                        hintStyle: TextStyle(color: Palette.muted, overflow: TextOverflow.ellipsis),
+                        border: fieldBorder(22),
+                        enabledBorder: fieldBorder(22),
+                        focusedBorder: fieldBorder(22),
+                      ),
+                    ),
                   ),
                 ),
-              ),
-              IconButton(
-                tooltip: editing != null ? 'Save edit' : 'Send',
-                onPressed: text.text.trim().isEmpty ? null : _send,
-                icon: Icon(editing != null ? Icons.check_circle_rounded : Icons.send_rounded,
-                    color: text.text.trim().isEmpty ? Palette.muted : Palette.blurple),
-              ),
-            ]),
+                IconButton(
+                  tooltip: editing != null ? 'Save edit' : 'Send',
+                  onPressed: canSend ? _send : null,
+                  icon: Icon(editing != null ? Icons.check_circle_rounded : Icons.send_rounded,
+                      color: canSend ? Palette.blurple : Palette.muted),
+                ),
+              ]),
+            ),
           ),
-        ),
+        ],
       ]),
+    );
+  }
+}
+
+/// Core's gate in place of a thread's composer, with its button.
+class _GateBar extends StatelessWidget {
+  const _GateBar({required this.gate, required this.onAction});
+  final Json gate;
+  final void Function(String id) onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final action = (gate['action'] as Map?)?.cast<String, dynamic>();
+    return SafeArea(
+      top: false,
+      child: Container(
+        key: const ValueKey('thread-gate'),
+        color: Palette.sidebar,
+        padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+        child: Row(children: [
+          Expanded(child: Text(gate['text'] as String, style: TextStyle(color: Palette.muted))),
+          if (action != null) ...[
+            const SizedBox(width: 10),
+            FilledButton(onPressed: () => onAction(action['id'] as String), child: Text(action['label'] as String)),
+          ],
+        ]),
+      ),
     );
   }
 }

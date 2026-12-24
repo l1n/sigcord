@@ -64,6 +64,9 @@ class _Store extends Fake implements GuildStore {
   List<Json> emoji = [];
   @override
   bool get isHome => false;
+  // No rules to agree to (the thread's gate asks).
+  @override
+  Json? get tree => null;
   @override
   List<Json> get allChannels => [channel!];
   @override
@@ -119,7 +122,7 @@ Json _msg(String text, {String author = 'ada', int at = _at, Map<String, bool> a
       'grouped': grouped,
     };
 
-const _all = {'can_edit': true, 'can_delete': true, 'can_pin': true, 'can_thread': true, 'can_report': true, 'can_react': true};
+const _all = {'can_reply': true, 'can_edit': true, 'can_delete': true, 'can_pin': true, 'can_thread': true, 'can_report': true, 'can_react': true};
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -149,19 +152,19 @@ void main() {
   testWidgets('the sheet offers what core’s actions allow', (tester) async {
     tall(tester);
     await sheet(tester, _msg('all of it', author: 'me', actions: _all));
-    for (final t in ['Edit message', 'Pin message', 'Create thread', 'Report message', 'Delete for everyone']) {
+    for (final t in ['Reply', 'Edit Message', 'Pin Message', 'Create Thread', 'Report Message', 'Delete Message']) {
       expect(find.text(t), findsOneWidget, reason: t);
     }
     expect(find.byIcon(Icons.add_reaction_outlined), findsOneWidget, reason: 'reacting allowed');
   });
 
-  testWidgets('Delete for everyone asks first, ours too, with the question from core; Cancel deletes nothing', (tester) async {
+  testWidgets('Delete Message asks first, ours too, with the question from core; Cancel deletes nothing', (tester) async {
     tall(tester);
     for (final (who, at) in [('me', _at), ('ada', _at + 1)]) {
       final msg = _msg('delete me $who', author: who, at: at, actions: _all);
       final ask = Pure.deleteMessageConfirm(msg['author_name'] as String, who == 'me');
       await sheet(tester, msg);
-      await tester.tap(find.text('Delete for everyone'));
+      await tester.tap(find.text('Delete Message'));
       await tester.pumpAndSettle();
       expect(find.text(ask['title'] as String), findsOneWidget, reason: who);
       expect(find.text(ask['body'] as String), findsOneWidget, reason: who);
@@ -174,7 +177,7 @@ void main() {
 
       await tester.longPress(find.textContaining(msg['body'] as String, findRichText: true));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Delete for everyone'));
+      await tester.tap(find.text('Delete Message'));
       await tester.pumpAndSettle();
       await tester.tap(button);
       await tester.pumpAndSettle();
@@ -185,14 +188,15 @@ void main() {
 
   testWidgets('and nothing core doesn’t allow', (tester) async {
     tall(tester);
-    // Ours, where core allows none of it (timed out, say): Reply and Copy
-    // are the sheet's own and stay.
+    // Ours, where core allows none of it (timed out, say): Copy is the
+    // sheet's own and stays. Reply is core's (can_reply): its composer is
+    // closed here, so it had nowhere to go.
     await sheet(tester, _msg('none of it', author: 'me'));
-    for (final t in ['Edit message', 'Pin message', 'Unpin message', 'Create thread', 'Report message', 'Delete for everyone']) {
+    for (final t in ['Reply', 'Edit Message', 'Pin Message', 'Unpin Message', 'Create Thread', 'Report Message', 'Delete Message']) {
       expect(find.text(t), findsNothing, reason: t);
     }
     expect(find.byIcon(Icons.add_reaction_outlined), findsNothing);
-    expect(find.text('Reply'), findsOneWidget);
+    expect(find.byType(BottomSheet), findsOneWidget, reason: 'the sheet is open');
   });
 
   testWidgets('the avatar is the person’s; the role colour is the name’s', (tester) async {
@@ -303,7 +307,7 @@ void main() {
 
     await tester.longPress(find.textContaining('second reply', findRichText: true));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Edit message'));
+    await tester.tap(find.text('Edit Message'));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('thread-editing')), findsOneWidget);
     final field = find.descendant(of: find.byType(ThreadScreen), matching: find.byType(TextField));
@@ -313,5 +317,52 @@ void main() {
     await tester.pump();
     expect(store.guild.calls.where((c) => c.startsWith('edit ')), ['edit ${_at + 2000} second reply, edited']);
     expect(find.byKey(const ValueKey('thread-editing')), findsNothing);
+  });
+
+  testWidgets('an archived thread is read-only: its sheet offers no Reply, reaction or edit, as core’s actions say', (tester) async {
+    // What core's thread view leaves once it's archived
+    // (views::message::read_only): taking ours back and pinning stay.
+    const readOnly = {'can_delete': true, 'can_pin': true};
+    store.guild.thread = [
+      _msg('the root', at: _at, actions: const {'can_pin': true, 'can_report': true}),
+      _msg('my reply', author: 'me', at: _at + 1000, actions: readOnly),
+    ];
+    tall(tester);
+    Future<void> open(bool archived) async {
+      final thread = {'id': 't1', 'name': 'Owls', 'group': 'g', 'root_author': 'ada', 'root_sent_at': _at, 'archived': archived, 'can_manage': false};
+      await tester.pumpWidget(MaterialApp(theme: buildTheme(), home: ThreadScreen(store: store, thread: thread)));
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    await open(true);
+    // Its composer is closed: core's gate in its place, as on the computer.
+    expect(find.descendant(of: find.byType(ThreadScreen), matching: find.byType(TextField)), findsNothing);
+    expect(find.text("This thread is archived. It's read-only until someone who manages it unarchives it."), findsOneWidget);
+    expect(find.text('Unarchive'), findsNothing, reason: "we don't manage it");
+    for (final body in ['my reply', 'the root']) {
+      await tester.longPress(find.textContaining(body, findRichText: true));
+      await tester.pumpAndSettle();
+      for (final t in ['Reply', 'Edit Message', 'Create Thread']) {
+        expect(find.text(t), findsNothing, reason: '$body: $t');
+      }
+      expect(find.byIcon(Icons.add_reaction_outlined), findsNothing, reason: body);
+      expect(find.text('Pin Message'), findsOneWidget, reason: body);
+      expect(find.text('Delete Message'), body == 'my reply' ? findsOneWidget : findsNothing);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+    }
+
+    // Unarchived, core offers them again, and Reply goes in the thread.
+    store.guild.thread = [_msg('the root', at: _at, actions: _all), _msg('my reply', author: 'me', at: _at + 1000, actions: _all)];
+    await tester.pumpWidget(const SizedBox());
+    await open(false);
+    await tester.longPress(find.textContaining('the root', findRichText: true));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.add_reaction_outlined), findsOneWidget);
+    await tester.tap(find.text('Reply'));
+    await tester.pumpAndSettle();
+    expect(find.text('Replying to '), findsOneWidget);
   });
 }

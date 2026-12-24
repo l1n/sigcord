@@ -147,3 +147,43 @@ async fn a_new_media_post_waits_for_signal_cli() {
     assert_eq!(client.thread_messages(&sid, &id).first().map(|m| m.sent_at), Some(t.root_sent_at));
     let _ = std::fs::remove_file(&png);
 }
+
+/// signal-cli tries a change that met another admin's once more itself;
+/// when that one meets one too, it reports the 409 and we do as Signal's
+/// apps do: fetch the group and send what's left. Nothing left (another
+/// admin already added the person) is success.
+#[tokio::test]
+async fn a_group_change_meeting_another_is_tried_again() {
+    use guild_core::backend::{BackendError, GroupChange};
+    use serde_json::{json, Value};
+    let backend = SignalCliBackend::start(opts()).await.unwrap();
+    let call = |m: &'static str, p: Value| backend.call(m, p, WAIT);
+    let updates = async || call("fakeCounts", Value::Null).await.unwrap()["updateGroup"].as_u64().unwrap();
+    let g = backend.create_group("Owls", "", &[]).await.unwrap().id;
+    let (bob, carol, dave) = (Aci("00000000-0000-4000-8000-00000000000b".into()), Aci("00000000-0000-4000-8000-00000000000c".into()), Aci("00000000-0000-4000-8000-00000000000d".into()));
+    let before = updates().await;
+
+    // Another admin adds Bob while we do: our change finds nothing left.
+    call("fakeConflicts", json!({"n": 1, "member": bob.0})).await.unwrap();
+    backend.update_group(&g, GroupChange { add_members: vec![bob.clone()], ..Default::default() }).await.unwrap();
+    assert_eq!(updates().await, before + 1, "fetched again, nothing sent again");
+
+    // Carol added meanwhile; Dave and the new name still to do.
+    call("fakeConflicts", json!({"n": 1, "member": carol.0})).await.unwrap();
+    let change = GroupChange { add_members: vec![carol.clone(), dave.clone()], title: Some("Owls at night".into()), ..Default::default() };
+    backend.update_group(&g, change).await.unwrap();
+    let info = backend.groups().await.unwrap().into_iter().find(|i| i.group.id == g).unwrap();
+    assert!([&bob, &carol, &dave].iter().all(|a| info.members.contains(*a)) && info.title == "Owls at night", "{info:?}");
+    assert_eq!(updates().await, before + 3);
+
+    // A group that keeps changing: given up on after guild-core's tries.
+    call("fakeConflicts", json!({"n": 50})).await.unwrap();
+    let r = backend.update_group(&g, GroupChange { title: Some("Owls".into()), ..Default::default() }).await;
+    assert!(matches!(r, Err(BackendError::Conflict)), "{r:?}");
+    assert_eq!(updates().await, before + 3 + u64::from(guild_core::group_retry::ATTEMPTS));
+
+    // Leaving meets a change too, and still leaves.
+    call("fakeConflicts", json!({"n": 1})).await.unwrap();
+    backend.leave_group(&g).await.unwrap();
+    assert!(backend.groups().await.unwrap().iter().all(|i| i.group.id != g || !i.members.contains(&backend.me())));
+}

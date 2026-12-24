@@ -1,0 +1,80 @@
+{
+ "about": "The top of a chat: a 1:1 chat's name and Discord's \"beginning of your direct message history\" (Note to Self its own), a plain group as Discord's group chats, a channel as Discord's (no # before a voice channel or stage), each saying it's Signal underneath. The computer welcomed a plain group as \"Welcome to Family!\" and a voice channel with a #; the phone said only desktop users could join a voice channel's call.",
+ "core": "guild_core::chat_words::welcome",
+ "pure": "chat_welcome",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "kind": "text",
+    "name": "general",
+    "note_to_self": false,
+    "locked": false
+   },
+   "out": {
+    "title": "Welcome to #general!",
+    "body": "This is the start of the #general channel. It's a Signal group underneath, end-to-end encrypted by Signal."
+   }
+  },
+  {
+   "in": {
+    "kind": "text",
+    "name": "mods",
+    "note_to_self": false,
+    "locked": true
+   },
+   "out": {
+    "title": "Welcome to #mods!",
+    "body": "This is the start of the #mods channel. It's role-gated: its Signal group has only the people who can see it."
+   }
+  },
+  {
+   "in": {
+    "kind": "voice",
+    "name": "Lounge",
+    "note_to_self": false,
+    "locked": false
+   },
+   "out": {
+    "title": "Welcome to Lounge!",
+    "body": "This is the start of the Lounge channel. It's a Signal group underneath, end-to-end encrypted by Signal."
+   }
+  },
+  {
+   "in": {
+    "kind": "dm",
+    "name": "Ada",
+    "note_to_self": false,
+    "locked": false
+   },
+   "out": {
+    "title": "Ada",
+    "body": "This is the beginning of your direct message history with Ada, end-to-end encrypted by Signal."
+   }
+  },
+  {
+   "in": {
+    "kind": "dm",
+    "name": "Note to Self",
+    "note_to_self": true,
+    "locked": false
+   },
+   "out": {
+    "title": "Note to Self",
+    "body": "Notes to yourself. They sync to your other Signal devices."
+   }
+  },
+  {
+   "in": {
+    "kind": "group",
+    "name": "Family",
+    "note_to_self": false,
+    "locked": false
+   },
+   "out": {
+    "title": "Family",
+    "body": "Welcome to the beginning of the Family group. It's a plain Signal group, outside any server."
+   }
+  }
+ ]
+}

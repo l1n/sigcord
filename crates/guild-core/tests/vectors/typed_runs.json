@@ -1,0 +1,18 @@
+{
+ "about": "Whether what's typed goes to core to run (a / command, +:emoji: on the newest message, s/old/new on your last) rather than out as a message. A shortcut in a reply is text; a command isn't.",
+ "core": "guild_core::typed_shortcut::runs",
+ "pure": "typed_runs",
+ "dart": null,
+ "cases": [
+  {"in": {"text": "/shrug", "reply": false}, "out": true},
+  {"in": {"text": "/shrug", "reply": true}, "out": true},
+  {"in": {"text": "+:tada:", "reply": false}, "out": true},
+  {"in": {"text": "+🎉 ", "reply": false}, "out": true},
+  {"in": {"text": "+:tada:", "reply": true}, "out": false},
+  {"in": {"text": "+:tada: yes", "reply": false}, "out": false},
+  {"in": {"text": "+1", "reply": false}, "out": false},
+  {"in": {"text": "s/teh/the", "reply": false}, "out": true},
+  {"in": {"text": "s/teh/the", "reply": true}, "out": false},
+  {"in": {"text": "s/foo", "reply": false}, "out": false}
+ ]
+}

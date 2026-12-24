@@ -7,13 +7,26 @@ use crate::admin_view::{self, InviteCandidate, MemberActions, RoleEditor};
 
 impl Client {
     /// What we may do to `who` in `server`: kick, ban, time out, nickname,
-    /// and which roles we may give or take. Nothing outside a server.
+    /// and which roles we may give or take. Outside a server, none of
+    /// those. And their menu's rows (person_menu.rs), in either.
     pub fn member_actions(&self, server: &ServerId, who: &Aci) -> MemberActions {
         let e = self.inner.engine.lock().unwrap();
-        match e.manifest(server) {
-            Some(m) => admin_view::member_actions(m, e.me(), who, &e.display_name(who, Some(m)), now_ms()),
+        let mut a = match e.manifest(server) {
+            Some(m) => {
+                let mut a = admin_view::member_actions(m, e.me(), who, &e.display_name(who, Some(m)), now_ms());
+                // The box holds their nickname alone; empty shows their
+                // Signal name (crate::menu_words::nickname_form).
+                let current = m.members.get(who).and_then(|x| x.nickname.as_deref());
+                a.nickname_form = a.nickname.then(|| crate::menu_words::nickname_form(a.me, &m.name, &e.display_name(who, None), current));
+                a
+            }
             None => MemberActions { aci: who.0.clone(), me: who == e.me(), ..Default::default() },
-        }
+        };
+        a.blocked = e.is_blocked(who);
+        a.introduce = e.can_introduce(who);
+        a.invite_to = e.invite_servers(who);
+        a.rows = crate::person_menu::rows(&a, e.manifest(server).is_some());
+        a
     }
 
     /// The role editor for a new role (`None`) or one of `server`'s.

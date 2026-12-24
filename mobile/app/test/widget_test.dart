@@ -62,23 +62,13 @@ void main() {
   });
 
   test('GIFs, vanity names, tags and audit wording', () {
-    Map<String, dynamic> msg(List<Map<String, dynamic>> a) => {'attachments': a};
-    expect(
-        gifAttachmentIndex(msg([
-          {'content_type': 'image/png'},
-          {'content_type': 'image/gif'}
-        ])),
-        1);
-    expect(
-        gifAttachmentIndex(msg([
-          {'content_type': 'video/mp4', 'gif': true}
-        ])),
-        0);
-    expect(
-        gifAttachmentIndex(msg([
-          {'content_type': 'video/mp4'}
-        ])),
-        isNull);
+    // Which GIFs may be saved is core's (save_gifs; gif_save_test.dart).
+    Map<String, dynamic> msg(List<int> saves) => {
+          'actions': {'save_gifs': saves}
+        };
+    expect(gifAttachmentIndex(msg([1])), 1);
+    expect(gifAttachmentIndex(msg([0, 2])), 0);
+    expect(gifAttachmentIndex(msg([])), isNull);
     expect(gifAttachmentIndex({}), isNull);
 
     // Join a server: core says link or name (anything not a link is a name).

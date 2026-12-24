@@ -185,6 +185,7 @@ impl Client {
             self_harm: report::SELF_HARM.into(),
             member_name: e.display_name(&a.member, Some(m)),
             quote: a.message.as_ref().map(|x| x.quote.clone()).unwrap_or_default(),
+            title: crate::report_words::title(a.message.is_some(), &e.display_name(&a.member, Some(m))),
         }
     }
 
@@ -294,7 +295,7 @@ impl Client {
     fn with_reports<T>(&self, f: impl FnOnce(&mut Inbox) -> T) -> T {
         let mut r = self.inner.reports.lock().unwrap();
         let state = r.get_or_insert_with(|| {
-            self.reports_path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+            self.reports_path().and_then(|p| self.vault().read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
         });
         f(state)
     }
@@ -302,8 +303,7 @@ impl Client {
     fn save_reports(&self) {
         let Some(path) = self.reports_path() else { return };
         let body = self.with_reports(|i| serde_json::to_vec(i).expect("reports to json"));
-        let tmp = path.with_extension("json.tmp");
-        if let Err(e) = std::fs::write(&tmp, body).and_then(|_| std::fs::rename(&tmp, &path)) {
+        if let Err(e) = self.vault().write(&path, &body) {
             tracing::warn!("reports: couldn't save: {e}");
         }
     }

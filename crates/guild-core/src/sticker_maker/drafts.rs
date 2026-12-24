@@ -8,6 +8,7 @@
 //! way. Calls block (pictures are decoded and encoded): run them off the
 //! UI thread.
 
+use crate::at_rest::Vault;
 use super::art::{self, Mask, Source};
 use super::{Change, Draft, DraftSticker, DraftSummary, MakerError, Published, StickerEdit};
 use crate::backend::StickerUpload;
@@ -39,21 +40,25 @@ fn safe(id: &str) -> Result<&str, MakerError> {
     }
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), MakerError> {
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, bytes).map_err(io)?;
-    std::fs::rename(&tmp, path).map_err(io)
-}
-
 /// The drafts in one folder.
 #[derive(Clone, Debug)]
 pub struct Drafts {
     dir: PathBuf,
+    vault: Vault,
 }
 
 impl Drafts {
     pub fn new(dir: impl Into<PathBuf>) -> Drafts {
-        Drafts { dir: dir.into() }
+        Drafts::in_vault(dir, Vault::plain())
+    }
+
+    /// Drafts written as our other files are (at_rest).
+    pub fn in_vault(dir: impl Into<PathBuf>, vault: Vault) -> Drafts {
+        Drafts { dir: dir.into(), vault }
+    }
+
+    fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), MakerError> {
+        self.vault.write(path, bytes).map_err(io)
     }
 
     fn folder(&self, id: &str) -> Result<PathBuf, MakerError> {
@@ -77,14 +82,14 @@ impl Drafts {
     }
 
     pub fn load(&self, id: &str) -> Result<Draft, MakerError> {
-        let bytes = std::fs::read(self.folder(id)?.join("draft.json")).map_err(|_| MakerError::NoDraft)?;
+        let bytes = self.vault.read(self.folder(id)?.join("draft.json")).map_err(|_| MakerError::NoDraft)?;
         serde_json::from_slice(&bytes).map_err(|e| MakerError::Io(e.to_string()))
     }
 
     fn save(&self, d: &Draft) -> Result<(), MakerError> {
         let dir = self.folder(&d.id)?;
         std::fs::create_dir_all(&dir).map_err(io)?;
-        write_atomic(&dir.join("draft.json"), &serde_json::to_vec_pretty(d).expect("draft to json"))
+        self.write(&dir.join("draft.json"), &serde_json::to_vec_pretty(d).expect("draft to json"))
     }
 
     /// A new, empty draft by `author` (our name, to start with).
@@ -140,7 +145,7 @@ impl Drafts {
         let src = art::open(bytes)?;
         let sid = new_id(12);
         std::fs::create_dir_all(self.folder(id)?).map_err(io)?;
-        write_atomic(&self.file(id, &sid, "src.png")?, &art::save_source(&src))?;
+        self.write(&self.file(id, &sid, "src.png")?, &art::save_source(&src))?;
         let s = DraftSticker { id: sid.clone(), emoji: vec![], edit: StickerEdit::default(), width: src.width(), height: src.height(), animated: src.animated(), has_mask: false };
         self.update(id, |d| d.push(s)).inspect_err(|_| {
             let _ = std::fs::remove_file(self.file(id, &sid, "src.png").unwrap_or_default());
@@ -148,12 +153,12 @@ impl Drafts {
     }
 
     pub fn source(&self, id: &str, sticker: &str) -> Result<Source, MakerError> {
-        let bytes = std::fs::read(self.file(id, sticker, "src.png")?).map_err(|_| MakerError::NoSticker)?;
+        let bytes = self.vault.read(self.file(id, sticker, "src.png")?).map_err(|_| MakerError::NoSticker)?;
         art::load_source(&bytes)
     }
 
     pub fn mask(&self, id: &str, sticker: &str) -> Option<Mask> {
-        std::fs::read(self.file(id, sticker, "mask.png").ok()?).ok().and_then(|b| Mask::from_png(&b).ok())
+        self.vault.read(self.file(id, sticker, "mask.png").ok()?).ok().and_then(|b| Mask::from_png(&b).ok())
     }
 
     /// Remove background: the subject found by the model at `model`
@@ -181,7 +186,7 @@ impl Drafts {
         if (mask.width as u64 * h).abs_diff(mask.height as u64 * w) > w.max(h) * 2 {
             return Err(MakerError::BadMask);
         }
-        write_atomic(&self.file(id, sticker, "mask.png")?, &mask.to_png())?;
+        self.write(&self.file(id, sticker, "mask.png")?, &mask.to_png())?;
         self.update(id, |d| {
             let i = d.at(sticker)?;
             d.stickers[i].has_mask = true;
@@ -217,15 +222,15 @@ impl Drafts {
     fn render_one(&self, id: &str, s: &DraftSticker) -> Result<Vec<u8>, MakerError> {
         let key = serde_json::to_vec(&(s.edit, s.has_mask)).expect("edit to json");
         let (out, made_from) = (self.file(id, &s.id, "out")?, self.file(id, &s.id, "out.json")?);
-        if std::fs::read(&made_from).ok().as_deref() == Some(key.as_slice()) {
-            if let Ok(b) = std::fs::read(&out) {
+        if self.vault.read(&made_from).ok().as_deref() == Some(key.as_slice()) {
+            if let Ok(b) = self.vault.read(&out) {
                 return Ok(b);
             }
         }
         let src = self.source(id, &s.id)?;
         let bytes = art::render(&src, self.mask(id, &s.id).as_ref(), &s.edit)?.bytes;
-        write_atomic(&out, &bytes)?;
-        write_atomic(&made_from, &key)?;
+        self.write(&out, &bytes)?;
+        self.write(&made_from, &key)?;
         Ok(bytes)
     }
 

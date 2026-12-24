@@ -13,15 +13,19 @@ import 'admin.dart';
 import 'background.dart' show showBackgroundSettings, NativeBackground;
 import 'age_gate.dart';
 import 'attachments.dart';
+import 'core_icons.dart';
+import 'history_card.dart';
 import 'image_viewer.dart' show viewAttachment;
 import 'audit.dart';
 import 'automod.dart';
 import 'backups.dart';
+import 'call_links.dart';
 import 'call_ui.dart';
 import 'calls.dart';
 import 'captcha.dart';
 import 'chat_folders.dart';
 import 'commands.dart';
+import 'copy_ids.dart' show DeveloperModeTile;
 import 'pure.dart';
 import 'stickers.dart';
 import 'sticker_perf.dart' show openStickerShot;
@@ -38,10 +42,14 @@ import 'gifs.dart';
 import 'forum.dart';
 import 'inbox.dart';
 import 'invites.dart';
+import 'link_again.dart';
 import 'members.dart';
 import 'messages.dart';
 import 'my_profile.dart';
-import 'notify.dart';
+import 'new_group.dart';
+import 'notice_lift.dart';
+import 'notify_away_demo.dart';
+import 'notify_menu.dart';
 import 'onboarding.dart';
 import 'overrides.dart';
 import 'polls.dart';
@@ -383,14 +391,25 @@ class _HomeScreenState extends State<HomeScreen> {
           await Future<void>.delayed(const Duration(seconds: 6));
         }
         ready();
-      case 'ring-later':
-        // Stay connected (as a linked account would), then Ada calls in 20 s:
-        // time to close the app and see the ring's notification.
+      case 'ring-later' || 'group-ring-later':
+        // Stay connected (as a linked account would), then Ada calls in 20 s
+        // (or Linus rings the Family group): time to close the app, or lock
+        // the phone, and see the ring.
         await NativeBackground.setStay(true);
+        // Who, while the server's members are in view.
+        final ada = aciOf('Ada'), linus = aciOf('Linus');
+        String? family;
+        if (open == 'group-ring-later') {
+          await store.selectServer('home');
+          family = store.allChannels.where((c) => c['name'] == 'Family').firstOrNull?['group'] as String?;
+        }
         ready();
         await Future<void>.delayed(const Duration(seconds: 20));
-        final ada = aciOf('Ada');
-        if (ada != null) await store.guild.call('demo_call_ring', {'peer': ada});
+        if (family != null && linus != null) {
+          await store.guild.call('demo_call_group_ring', {'group': family, 'who': linus});
+        } else if (family == null && ada != null) {
+          await store.guild.call('demo_call_ring', {'peer': ada});
+        }
       case 'call-incoming':
         // Ada calls us.
         final ada = aciOf('Ada');
@@ -482,19 +501,28 @@ class _HomeScreenState extends State<HomeScreen> {
         // A call link we made, then its call with Ada in it.
         await store.selectServer('home');
         if (!mounted) return;
-        final info = await store.calls.service.createLink('Book club');
+        final made = (await linksOf(store).make('Book club')).link;
         if (!mounted) return;
         if (open == 'call-link') {
-          unawaited(showCallLink(context, store, info['link'] as String, info: info));
+          unawaited(showCallLink(context, store, made['link'] as String, view: made));
           await Future<void>.delayed(const Duration(seconds: 1));
           ready();
           return;
         }
-        unawaited(joinCallLink(context, store, info['link'] as String, 'Book club'));
+        unawaited(joinCallLink(context, store, made['link'] as String, 'Book club'));
         await until(() => store.calls.groupPhase == 'joined');
         final ada = aciOf('Ada') ?? (await store.contacts()).where((c) => c['name'] == 'Ada').firstOrNull?['aci'] as String?;
         if (ada != null) await store.guild.call('demo_call_join_by', {'who': ada, 'muted': false});
         await Future<void>.delayed(const Duration(seconds: 2));
+        ready();
+      case 'call-link-asking':
+        // The demo's Board meeting is ours: two people ask to join its call.
+        await store.selectServer('home');
+        final board = (await linksOf(store).list()).firstWhere((l) => l['title'] == 'Board meeting');
+        if (!mounted) return;
+        unawaited(joinCallLink(context, store, board['link'] as String, board['title'] as String));
+        await until(() => store.calls.requests.length == 2);
+        await Future<void>.delayed(const Duration(seconds: 1));
         ready();
       case 'call-links':
         await store.selectServer('home');
@@ -626,7 +654,7 @@ class _HomeScreenState extends State<HomeScreen> {
         if (mounted) showNewMessage(context, store);
       case 'notify':
         if (general != null) {
-          showNotifyOptions(context, store, target: general['group'] as String, noun: 'channel', inherit: 'Use server default');
+          showNotifyMenu(context, store, target: general['group'] as String, place: channelPlace(store, general));
         }
       case 'update-demo':
         // Android's updater on the demo's update group (scripts/update-itest.sh).
@@ -644,6 +672,10 @@ class _HomeScreenState extends State<HomeScreen> {
             ]
           });
         }
+      case 'notify-away':
+        await notifyAwayDemo(store);
+      case 'notify-wait':
+        await notifyWaitDemo(store);
       case 'muted':
         final memes = store.allChannels.where((c) => c['name'] == 'memes').firstOrNull;
         if (memes != null) await store.setNotify(memes['group'] as String, level: 'default', forever: true);
@@ -1362,7 +1394,8 @@ class _HomeScreenState extends State<HomeScreen> {
         // iOS's edge swipe, as Android's back in _chat.
         canEdgeBack: () => store.backTo != null,
         onEdgeBack: store.jumpBack,
-        child: _chat(context),
+        // Its notices keep above Jump to present (notice_lift.dart).
+        child: NoticeLift(child: _chat(context)),
       );
 
   Widget _chat(BuildContext context) {
@@ -1479,7 +1512,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             if (ch != null)
               IconButton(
-                tooltip: 'Pinned messages',
+                tooltip: Pure.appWords['pinned_messages'] as String,
                 visualDensity: VisualDensity.compact,
                 icon: const Icon(Icons.push_pin_outlined),
                 onPressed: () => showPinned(context, store),
@@ -1511,6 +1544,7 @@ class _HomeScreenState extends State<HomeScreen> {
         body: Column(children: [
           UpdateBanner(updates: store.updates, backup: (c) => showCreateBackup(c, store), me: store.me, demo: store.demo),
           InCallBar(store: store),
+          HistoryCard(call: store.guild.call, changes: store.guild.changes, onLinkAgain: () => linkAgain(store)),
           Expanded(child: NestFrame(color: Palette.chat, margin: const EdgeInsets.fromLTRB(6, 0, 6, 6), child: _body(ch))),
         ]),
       ),
@@ -1522,7 +1556,7 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Text(store.isHome ? 'No chat open' : 'Pick a channel', style: TextStyle(color: Palette.muted)),
             if (store.isHome)
-              TextButton.icon(onPressed: () => showNewMessage(context, store), icon: const Icon(Icons.edit_square), label: const Text('New message')),
+              TextButton.icon(onPressed: () => showNewMessage(context, store), icon: const Icon(Icons.edit_square), label: Text(Pure.newMessageWords['open'] as String)),
           ]),
         )
       : ch['age_gate'] == true
@@ -1532,16 +1566,10 @@ class _HomeScreenState extends State<HomeScreen> {
               : ChannelView(store: store);
 }
 
+/// A channel's icon, the one core names for its kind (core_icons.dart).
 IconData channelIcon(Map<String, dynamic>? ch) {
-  if (ch == null) return Icons.tag;
-  if (ch['kind'] == 'announcement') return Icons.campaign_rounded;
-  if (ch['kind'] == 'voice') return Icons.volume_up_rounded;
-  if (ch['kind'] == 'stage') return Icons.podcasts_rounded;
-  if (ch['kind'] == 'group') return Icons.group_rounded;
-  if (ch['kind'] == 'forum') return Icons.forum_rounded;
-  if (ch['kind'] == 'media') return Icons.perm_media_rounded;
-  if (ch['locked'] == true) return Icons.lock_rounded;
-  return Icons.tag;
+  final kind = ch?['kind'];
+  return chatIcon(kind is String ? kind : null, locked: ch?['locked'] == true);
 }
 
 /// The left panel: server rail plus the selected server's channel list.
@@ -1832,9 +1860,15 @@ class _ChannelListState extends State<ChannelList> {
                     onPressed: () => openSearch(context, store),
                   ),
                   IconButton(
-                    tooltip: 'New message',
+                    tooltip: Pure.newMessageWords['open'] as String,
                     icon: Icon(Icons.edit_square, color: Palette.muted, size: 21),
                     onPressed: () => showNewMessage(context, store),
+                  ),
+                  IconButton(
+                    key: const ValueKey('new-group'),
+                    tooltip: Pure.newGroupWords['new_group'] as String,
+                    icon: Icon(Icons.group_add_outlined, color: Palette.muted),
+                    onPressed: () => showNewGroup(context, store),
                   ),
                 ] else
                   Icon(Icons.expand_more, color: Palette.header),
@@ -1872,7 +1906,12 @@ class _ChannelListState extends State<ChannelList> {
     );
   }
 
-  Widget _categoryHeader(BuildContext context, Json cat) => Padding(
+  // Where we don't manage channels a long-press opens its sheet (its mute
+  // and notification rows, Developer Mode's ids); where we do, it drags,
+  // and letting go opens the same sheet with the managers' rows.
+  Widget _categoryHeader(BuildContext context, Json cat, {bool reorderable = false}) => GestureDetector(
+      onLongPress: reorderable || cat['id'] == null ? null : () => showCategorySheet(context, store, cat),
+      child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 16, 8, 4),
         child: Row(children: [
           Icon(Icons.expand_more, size: 14, color: Palette.muted),
@@ -1890,7 +1929,7 @@ class _ChannelListState extends State<ChannelList> {
               child: Icon(Icons.add, size: 18, color: Palette.muted),
             ),
         ]),
-      );
+      ));
 
   Widget _channelRow(BuildContext context, Json ch, {bool reorderable = false}) {
     final row = _channelRowOnly(context, ch, reorderable: reorderable);
@@ -1910,10 +1949,9 @@ class _ChannelListState extends State<ChannelList> {
           if (ch['joined'] != true) {
             if (ch['opt_in'] == true && ch['following'] != true) {
               showChannelSheet(context, store, ch);
-            } else if (ch['opt_in'] == true) {
-              store.showNotice('Following: waiting for an admin’s device to add you to its Signal group.');
             } else {
-              store.showNotice('You are not in this channel’s Signal group yet; an admin’s client adds you.');
+              // Core's words, the computer's tip too.
+              store.showNotice(ch['join_note'] as String? ?? '');
             }
             return;
           }
@@ -1949,10 +1987,10 @@ class _ChannelListState extends State<ChannelList> {
                 Icon(Icons.event_rounded, size: 20, color: Palette.muted),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(store.upcomingEvents == 1 ? '1 Event' : '${store.upcomingEvents} Events',
+                  child: Text(store.eventsSummary['label'] as String,
                       style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: Palette.muted)),
                 ),
-                if (store.events.any((e) => e['status'] == 'live'))
+                if (store.eventsSummary['live'] == true)
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                     decoration: BoxDecoration(color: Palette.green, borderRadius: BorderRadius.circular(9)),
@@ -1991,7 +2029,7 @@ class _ChannelListState extends State<ChannelList> {
           padding: const EdgeInsets.all(16),
           child: Column(children: [
             Text('No direct messages yet.', style: TextStyle(color: Palette.muted)),
-            TextButton.icon(onPressed: () => showNewMessage(context, store), icon: const Icon(Icons.edit_square), label: const Text('New message')),
+            TextButton.icon(onPressed: () => showNewMessage(context, store), icon: const Icon(Icons.edit_square), label: Text(Pure.newMessageWords['open'] as String)),
           ]),
         ),
     ];
@@ -2051,7 +2089,9 @@ class _ChannelListState extends State<ChannelList> {
         return ReorderableDelayedDragStartListener(
           key: ValueKey(key),
           index: i,
-          child: e['kind'] == 'cat' ? _categoryHeader(context, e['cat'] as Json) : _channelRow(context, e['ch'] as Json, reorderable: true),
+          child: e['kind'] == 'cat'
+              ? _categoryHeader(context, e['cat'] as Json, reorderable: true)
+              : _channelRow(context, e['ch'] as Json, reorderable: true),
         );
       },
     );
@@ -2076,8 +2116,9 @@ class _ChannelRow extends StatelessWidget {
     final badge = selected ? null : ch['badge'] as Map?;
     final joined = ch['joined'] == true;
     // As on desktop: no Follow on channels we can't see into.
-    final canFollow = ch['opt_in'] == true && ch['following'] != true && ch['locked'] != true;
-    final waiting = ch['opt_in'] == true && ch['following'] == true && !joined;
+    final canFollow = ch['can_follow'] == true;
+    // Core's: followed, and its group is still adding us.
+    final waiting = ch['follow_waiting'] == true;
     // Signal's "mark as unread" reads as unread (until read here).
     final marked = ch['marked_unread'] == true;
     final bright = selected || ((unread > 0 || marked) && !muted);
@@ -2147,12 +2188,12 @@ class _ChannelRow extends StatelessWidget {
                 Container(width: 10, height: 10, decoration: BoxDecoration(color: Palette.blurple, shape: BoxShape.circle)),
               if (waiting)
                 Tooltip(
-                  message: 'Following: waiting for an admin’s device to add you to the Signal group',
+                  message: ch['join_note'] as String? ?? '',
                   child: Icon(Icons.hourglass_top_rounded, size: 16, color: Palette.muted),
                 ),
               if (canFollow)
                 Tooltip(
-                  message: 'Opt-in channel: follow it to be added to its Signal group',
+                  message: ch['join_note'] as String? ?? '',
                   child: OutlinedButton(
                     style: OutlinedButton.styleFrom(
                       foregroundColor: Palette.text,
@@ -2286,6 +2327,12 @@ class _SelfBar extends StatelessWidget {
                   ),
                 // Android, where updates come from the update group.
                 AutoUpdateTile(updates: store.updates),
+                if (store.atRest != null)
+                  ListTile(
+                    leading: const Icon(Icons.enhanced_encryption_outlined),
+                    title: const Text('Encryption on this phone'),
+                    subtitle: Text(store.atRest!),
+                  ),
                 ListTile(
                   leading: const Icon(Icons.backup_outlined),
                   title: const Text('Create backup'),
@@ -2305,6 +2352,7 @@ class _SelfBar extends StatelessWidget {
                   },
                 ),
                 const ShakeTile(),
+                DeveloperModeTile(store: store),
                 ListTile(
                   leading: const Icon(Icons.info_outline_rounded),
                   title: const Text('About sigcord'),

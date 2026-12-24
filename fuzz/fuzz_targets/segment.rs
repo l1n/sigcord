@@ -15,6 +15,7 @@ static M: LazyLock<Manifest> = LazyLock::new(|| {
             pack: PackRef { pack_id: "aa".into(), pack_key: "bb".into() },
             sticker_id: i as u32,
             fallback: "🦉".into(),
+            animated: false,
         });
     }
     m

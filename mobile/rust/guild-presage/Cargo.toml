@@ -26,6 +26,8 @@ sha2 = "0.11"
 rand = "0.9"
 reqwest = { version = "0.13", default-features = false }
 serde_json = "1"
+# Encrypting presage's database (src/at_rest.rs): the sqlx its store uses.
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite"] }
 url = "2"
 # Our own profile photo: AES-256-GCM under the profile key, as libsignal-
 # service-rs encrypts profile fields; and presage's profile timestamps.
@@ -41,6 +43,8 @@ log = "0.4"
 tracing-core = "0.1"
 
 [dev-dependencies]
+# The friend map's tiles from the live service, by hand (src/live_map.rs).
+guild-map = { path = "../../../crates/guild-map" }
 proptest = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 qrcode = { version = "0.14", default-features = false }
@@ -48,7 +52,9 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # The websocket code libsignal-service reads frames with, for spam_token.rs's tests.
 tungstenite = { version = "0.28", default-features = false }
 
-# Android has no system OpenSSL/CommonCrypto for SQLCipher: build OpenSSL from
-# source (openssl-src, needs perl + make + the NDK clang).
-[target.'cfg(target_os = "android")'.dependencies]
+# Android and Windows have no system OpenSSL/CommonCrypto for SQLCipher: build
+# OpenSSL from source (openssl-src, needs perl + make + the target's C
+# compiler: the NDK's clang). For Windows scripts/windows-msvc.sh builds that
+# same source, with its names changed, and has openssl-sys take it.
+[target.'cfg(any(target_os = "android", windows))'.dependencies]
 libsqlite3-sys = { version = "0.36", features = ["bundled-sqlcipher-vendored-openssl"] }

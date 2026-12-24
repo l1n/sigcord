@@ -1,17 +1,20 @@
 // Notifications. guild-core decides which new messages deserve one (it
 // has applied mutes, levels and Do Not Disturb, and hidden what AutoMod
 // flagged) and folds them as the desktop does (Pure.notifyFold: one per
-// chat, held and counted, bursts as one, the chat on screen skipped); here
-// we only show them, through the "signal_guilds/notify" channel (Notify.kt:
-// NotificationManager; Notify.swift: UNUserNotificationCenter). Also the
-// Mute and Notifications menus.
+// chat, held and counted, bursts as one, the chat on screen skipped), and
+// says which go, their chat read here or on another device; here we only
+// show them and take them down, through the "signal_guilds/notify" channel
+// (Notify.kt: NotificationManager; Notify.swift: UNUserNotificationCenter).
+// The menus' mute and notification rows are notify_menu.dart's.
 
 import 'dart:async';
+import 'dart:convert' show utf8;
 
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'app_badge.dart';
 import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -29,23 +32,72 @@ class NativeNotify {
 
   /// [chat]: a chat's conversation (Android shows it with photos, Mark
   /// read and Reply; iOS with the sender's photo and the same buttons);
-  /// see [Notifier.conversation].
+  /// see [Notifier.conversation]. [number]: that chat's share of the
+  /// app's badge, for Android's launchers (app_badge.dart). Not the count
+  /// itself: iOS put a notification's number on the icon when its banner
+  /// had gone, over any newer count the app had set since. [quiet]: in the
+  /// place of the one that's up, with no sound or banner, and not at all if
+  /// the user swept that one away.
   static Future<void> show(
-      {required int id, required String title, required String body, String? group, String? server, String? event, Json? chat}) async {
+      {required int id,
+      required String title,
+      required String body,
+      String? group,
+      String? server,
+      String? event,
+      Json? chat,
+      int? number,
+      bool quiet = false}) async {
     try {
-      await ch.invokeMethod('show', {'id': id, 'title': title, 'body': body, 'group': group, 'server': server, 'event': event, ...?chat});
+      await ch.invokeMethod('show', {
+        'id': id,
+        'title': title,
+        'body': body,
+        'group': group,
+        'server': server,
+        'event': event,
+        ...?chat,
+        if (number != null) 'number': number,
+        if (quiet) 'quiet': true,
+      });
     } on MissingPluginException {
       // No native side (tests): nothing to show.
     }
   }
 
-  /// The presses [Notifier] took with "takeActions" are handled: iOS ends
-  /// the background time it started the app with (Android has no need).
+  /// The number on the app's icon (iOS; Android's launchers count the
+  /// notifications' numbers instead: app_badge.dart).
+  static Future<void> setBadge(int count) async {
+    try {
+      await ch.invokeMethod('setBadge', {'count': count});
+    } on MissingPluginException {
+      // As above.
+    }
+  }
+
+  /// The presses [Notifier] took with "takeActions" are handled: the phone
+  /// lets go of the process it held for them (iOS's background task,
+  /// Android's short foreground service).
   static Future<void> actionsDone() async {
     try {
       await ch.invokeMethod('actionsDone');
     } on MissingPluginException {
-      // Android, and tests.
+      // Tests.
+    }
+  }
+
+  /// What the system has up of ours, {id, body} each: for the demo the
+  /// itests run (notify_away_demo.dart).
+  static Future<List<Json>> up() async => ((await ch.invokeMethod<List>('up')) ?? const []).map((n) => (n as Map).cast<String, dynamic>()).toList();
+
+  /// A notification is held back for [wait]: the phone keeps us running
+  /// till then (Android's wake lock, iOS's background task), so that it
+  /// comes in the background too. Zero once none is.
+  static Future<void> hold(Duration wait) async {
+    try {
+      await ch.invokeMethod('hold', {'ms': wait.inMilliseconds});
+    } on MissingPluginException {
+      // Tests.
     }
   }
 
@@ -76,14 +128,30 @@ class Notifier with WidgetsBindingObserver {
   /// When core said to fold again, to show what it held back.
   Timer? _wake;
 
+  /// The phone keeps us running for what's held back ([NativeNotify.hold]).
+  bool _holding = false;
+
   /// The last fold's state, for the next (core's, kept as it gave it).
   Json _fold = const {};
   bool _foreground = true;
   String? _lastGroup;
 
-  /// When each chat was last seen or read here (ms), so a notification
-  /// still loading its photos then isn't shown after all.
-  final _cleared = <String, int>{};
+  /// Chats' notifications still loading their photos, by tag: one whose
+  /// chat is seen or read meanwhile isn't shown after all, nor one a newer
+  /// took over from (the desktop's own.rs, begin). `quiet`: it makes no
+  /// sound, as none waits that would have.
+  final _making = <String, ({int n, bool quiet})>{};
+  int _made = 0;
+
+  /// Chats whose notification was replied in: Android leaves it up, with
+  /// the reply in it (Notify.kt's replied), as Signal's app does, though
+  /// replying reads the chat. (iOS took it down with the press.)
+  final _answered = <String>{};
+
+  /// The app icon's number: core's, asked again whenever the store's
+  /// servers (the rail's counts) are new.
+  late final badge = AppBadge(store.guild);
+  List<Json>? _servers;
 
   bool _started = false;
 
@@ -96,9 +164,14 @@ class Notifier with WidgetsBindingObserver {
     NativeNotify.ch.setMethodCallHandler((call) async {
       if (call.method == 'opened') _open(call.arguments);
       if (call.method == 'action') await _action(call.arguments);
+      // iOS is about to suspend us: what's held comes now, not whenever
+      // we're next in front.
+      if (call.method == 'showHeld' && _wake != null) _flush(ahead: const Duration(seconds: 10));
     });
     _sub = store.notifications.listen(_add);
+    unawaited(_fromBefore());
     store.addListener(_onStore);
+    unawaited(badge.update());
     // A tap that launched us, and Mark read or Reply presses from before.
     try {
       _open(await NativeNotify.ch.invokeMethod('launchTarget'));
@@ -117,8 +190,22 @@ class Notifier with WidgetsBindingObserver {
     }
   }
 
-  /// Mark read or Reply on a chat's notification. iOS keeps us running
-  /// until this returns (a live press waits for the answer).
+  /// What the last run left: chats read while nothing here listened, one of
+  /// whose notifications may be up still (Android ends a background app when
+  /// it likes, and the reads that waited for us can be through before we
+  /// listen), and messages it ended before showing.
+  Future<void> _fromBefore() async {
+    try {
+      ((await store.guild.call('notes_at_start') as List?) ?? const []).cast<Json>().forEach(_add);
+    } catch (e) {
+      debugPrint('notes_at_start: $e');
+    }
+  }
+
+  /// Mark read or Reply on a chat's notification. Both phones keep us
+  /// running until this returns (a live press waits for the answer), and may
+  /// suspend or end us right after: so it returns once the read is saved
+  /// and told.
   Future<void> _action(dynamic a) async {
     if (a is! Map) return;
     var group = a['group'] as String?;
@@ -127,18 +214,25 @@ class Notifier with WidgetsBindingObserver {
     // that started the app names its chat by the last world's (FFI
     // demo_chat). A real account's ids don't change.
     if (store.demo) group = await store.guild.call('demo_chat', {'group': group}) as String? ?? group;
-    _cleared[group] = DateTime.now().millisecondsSinceEpoch;
+    // The phone took the one pressed down itself, or shows the reply in it.
+    _making.remove(group);
     if (a['kind'] == 'reply') {
+      _answered.add(group);
       final why = await store.replyIn(group, a['text'] as String? ?? '');
       if (why != null) {
-        // Its tap opens the chat, where a reply that failed on its way
-        // waits with Retry. Not under the chat's own id: its next message
-        // would replace this at once.
+        // Core's notification, as the desktop's: its tap opens the chat,
+        // where a reply that failed on its way waits with Retry. Under a
+        // tag of its own: the chat's next message would replace it.
+        final s = Pure.replyFailed(group, a['server'] as String?, why);
         NativeNotify.show(
-            id: idFor('reply-failed:$group'), title: 'Couldn’t send your reply', body: why, group: group, server: a['server'] as String?);
+            id: idFor(s['tag'] as String),
+            title: s['title'] as String? ?? '',
+            body: s['body'] as String? ?? '',
+            group: s['group'] as String?,
+            server: s['server'] as String?);
       }
     } else {
-      await store.markReadIn(group);
+      await store.markReadIn(group, reported: true);
     }
   }
 
@@ -153,13 +247,17 @@ class Notifier with WidgetsBindingObserver {
     _sub?.cancel();
     _timer?.cancel();
     _wake?.cancel();
+    _wake = null;
+    _making.clear();
+    _letGo();
+    unawaited(badge.clear());
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
     if (_foreground) {
-      _clear(store.group);
+      _seen(store.group);
       // The open chat wasn't read while we were away (GuildStore.inFront).
       store.backInFront();
     }
@@ -181,20 +279,31 @@ class Notifier with WidgetsBindingObserver {
     await store.jumpToChat(group, server: server);
   }
 
-  /// The chat on screen has been seen: drop its notification.
+  /// The chat on screen has been seen: drop its notification. New
+  /// counts: the icon's number again.
   void _onStore() {
+    if (!identical(store.servers, _servers)) {
+      _servers = store.servers;
+      unawaited(badge.update());
+    }
     final g = store.group;
     if (g != _lastGroup) {
       _lastGroup = g;
-      if (_foreground) _clear(g);
+      if (_foreground) _seen(g);
     }
   }
 
-  /// Seen: its notification goes (core counts afresh from its read marker).
-  void _clear(String? group) {
-    if (group == null) return;
-    _cleared[group] = DateTime.now().millisecondsSinceEpoch;
-    NativeNotify.cancel(idFor(group));
+  /// On screen: its notification goes at once, read or not (core says so
+  /// too, as it's read).
+  void _seen(String? group) {
+    if (group != null) _takeDown(group);
+  }
+
+  void _takeDown(String tag) {
+    _making.remove(tag);
+    _answered.remove(tag);
+    NativeNotify.cancel(idFor(tag));
+    _letGo();
   }
 
   void _add(Json n) {
@@ -202,31 +311,49 @@ class Notifier with WidgetsBindingObserver {
     _timer ??= Timer(gather, _flush);
   }
 
-  /// Fold what was gathered (or nothing, when core said to look again)
-  /// and post what core says to show.
-  void _flush() {
+  /// Fold what was gathered (or nothing, when core said to look again),
+  /// take down what core says is read and post what it says to show.
+  /// [ahead]: as if so much later.
+  void _flush({Duration ahead = Duration.zero}) {
+    _timer?.cancel();
     _timer = null;
     final batch = List<Json>.of(_batch);
     _batch.clear();
     final Json f;
     try {
-      f = Pure.notifyFold(batch, _fold, open: _foreground ? store.group : null);
+      f = Pure.notifyFold(batch, _fold, open: _foreground ? store.group : null, now: DateTime.now().add(ahead));
     } catch (e) {
       debugPrint('notify_fold: $e');
       return;
     }
     _fold = (f['state'] as Map).cast<String, dynamic>();
-    final at = DateTime.now().millisecondsSinceEpoch;
+    (f['gone'] as List).cast<String>().where((tag) => !_answered.contains(tag)).forEach(_takeDown);
     for (final s in (f['shown'] as List).cast<Map>()) {
-      _post(s.cast<String, dynamic>(), at);
+      _post(s.cast<String, dynamic>());
     }
+    final at = DateTime.now().millisecondsSinceEpoch;
     final wake = f['wake_at'] as int?;
     _wake?.cancel();
     // A burst being gathered folds them too.
-    _wake = wake == null ? null : Timer(Duration(milliseconds: wake > at ? wake - at : 0), () => _timer ?? _flush());
+    if (wake == null) {
+      _wake = null;
+      return _letGo();
+    }
+    final wait = Duration(milliseconds: wake > at ? wake - at : 0);
+    _wake = Timer(wait, () => _timer ?? _flush());
+    _holding = true;
+    NativeNotify.hold(wait);
   }
 
-  void _post(Json s, int at) {
+  /// Nothing's held back or on its way any more: the phone needn't keep us
+  /// running for it.
+  void _letGo() {
+    if (!_holding || _wake != null || _making.isNotEmpty) return;
+    _holding = false;
+    NativeNotify.hold(Duration.zero);
+  }
+
+  void _post(Json s) {
     final group = s['group'] as String?;
     if (group == null) {
       // An event reminder, or many chats at once.
@@ -238,10 +365,15 @@ class Notifier with WidgetsBindingObserver {
           event: s['event'] as String?);
       return;
     }
-    unawaited(_showChat(group, s, at));
+    unawaited(_showChat(group, s));
   }
 
-  Future<void> _showChat(String group, Json s, int at) async {
+  Future<void> _showChat(String group, Json s) async {
+    final tag = s['tag'] as String;
+    // Quiet says less than one before it. If that one is still being made,
+    // nobody has heard it: this takes its place, sound and all.
+    final mine = (n: ++_made, quiet: s['quiet'] == true && (_making[tag]?.quiet ?? true));
+    _making[tag] = mine;
     final photos = <String, Uint8List?>{};
     for (final m in (s['messages'] as List).cast<Map>()) {
       final who = m['sender'] as String? ?? '';
@@ -255,15 +387,23 @@ class Notifier with WidgetsBindingObserver {
               ? null
               : await store.avatarOf(m['author'] as String? ?? '');
     }
-    // Read or opened while the photos loaded: nothing to show.
-    if ((_cleared[group] ?? 0) >= at) return;
+    // The chat's share for Android's launchers, which add the
+    // notifications' up. (iOS's icon is set on its own: AppBadge.)
+    final count = await badge.forChat(group);
+    // Read or opened while the photos loaded, or a newer one began.
+    if (_making[tag] != mine) return;
+    _making.remove(tag);
+    _answered.remove(tag);
     NativeNotify.show(
-        id: idFor(group),
+        id: idFor(tag),
         title: s['title'] as String? ?? '',
         body: s['body'] as String? ?? '',
         group: group,
         server: s['server'] as String?,
-        chat: conversation(s, photos));
+        chat: conversation(s, photos),
+        number: count?.chat,
+        quiet: mine.quiet);
+    _letGo();
   }
 
   /// What Android and iOS show for a chat core folded ([s], one of its
@@ -291,97 +431,14 @@ class Notifier with WidgetsBindingObserver {
     };
   }
 
-  /// One notification id per chat, so a newer one replaces the last.
-  static int idFor(String group) => (group.hashCode & 0x3fffffff) | 1;
+  /// One notification id per tag, so a newer one replaces the last, and one
+  /// from before a restart (or an update) can be taken down: FNV-1a, the
+  /// same in every run and build, which Dart doesn't promise of hashCode.
+  static int idFor(String tag) {
+    var h = 0x811c9dc5;
+    for (final b in utf8.encode(tag)) {
+      h = ((h ^ b) * 0x01000193) & 0xffffffff;
+    }
+    return (h & 0x3fffffff) | 1;
+  }
 }
-
-/// Mute choices (null: until turned back on), as in Discord.
-const muteFor = <(String, Duration?)>[
-  ('For 15 minutes', Duration(minutes: 15)),
-  ('For 1 hour', Duration(hours: 1)),
-  ('For 8 hours', Duration(hours: 8)),
-  ('For 24 hours', Duration(hours: 24)),
-  ('Until I turn it back on', null),
-];
-
-/// Mute and notification level for a server (its id) or a channel or chat
-/// (its group). [inherit]: the label for following the server's setting.
-Future<void> showNotifyOptions(BuildContext context, GuildStore store,
-    {required String target, required String noun, String? inherit}) async {
-  final s = await store.notifySetting(target);
-  if (!context.mounted) return;
-  final muted = s['muted'] == true;
-  var level = s['level'] as String? ?? 'default';
-  // Without a server to follow, the default is every message.
-  if (inherit == null && level == 'default') level = 'all';
-  final until = s['muted_until'] as int?;
-  await showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    builder: (ctx) => SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-          _heading(muted ? '${noun.toUpperCase()} IS MUTED' : 'MUTE ${noun.toUpperCase()}'),
-          if (muted) ...[
-            ListTile(
-              leading: const Icon(Icons.notifications_active_outlined),
-              title: Text('Unmute $noun'),
-              subtitle:
-                  Text(s['forever'] == true || until == null ? 'Muted until you turn it back on' : 'Muted until ${Pure.whenLabel(until)}'),
-              onTap: () {
-                Navigator.pop(ctx);
-                store.setNotify(target, level: s['level'] as String? ?? 'default');
-              },
-            ),
-          ] else
-            for (final (label, d) in muteFor)
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.notifications_off_outlined),
-                title: Text(label),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  store.setNotify(target,
-                      level: s['level'] as String? ?? 'default',
-                      mutedUntil: d == null ? null : DateTime.now().add(d).millisecondsSinceEpoch,
-                      forever: d == null);
-                },
-              ),
-          const Divider(),
-          _heading('NOTIFICATIONS'),
-          RadioGroup<String>(
-            groupValue: level,
-            onChanged: (v) {
-              Navigator.pop(ctx);
-              store.setNotify(target, level: v ?? 'default', mutedUntil: muted ? until : null, forever: muted && s['forever'] == true);
-            },
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-              for (final (value, label) in [
-                if (inherit != null) ('default', inherit),
-                ('all', 'All messages'),
-                ('mentions', 'Only @mentions'),
-                ('nothing', 'Nothing'),
-              ])
-                RadioListTile<String>(
-                  dense: true,
-                  value: value,
-                  title: Text(label),
-                ),
-            ]),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-            child:
-                Text('A mention still notifies while muted, but not with Nothing.', style: TextStyle(fontSize: 12, color: Palette.muted)),
-          ),
-        ]),
-      ),
-    ),
-  );
-}
-
-Widget _heading(String t) => Padding(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-      child: Text(t, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
-    );

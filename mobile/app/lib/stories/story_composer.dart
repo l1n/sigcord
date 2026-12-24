@@ -18,21 +18,16 @@ import '../theme.dart';
 import 'stories_model.dart';
 import 'story_card.dart';
 
-/// Signal's styles, in its composers' order.
-const storyStyles = ['regular', 'bold', 'serif', 'script', 'condensed'];
-
-/// The text colours offered (ARGB): white, black and six more.
-const storyTextColors = [0xFFFFFFFF, 0xFF000000, 0xFFFF5D5D, 0xFFFFC65D, 0xFF5DE08C, 0xFF5DC8FF, 0xFF8C6DFF, 0xFFFF6DC8];
-
-/// Android stops a text story at 700 characters.
-const maxStoryText = 700;
-
-/// The longest video a story takes (Signal's 30 s, with a second's grace).
-const maxStoryVideo = Duration(seconds: 31);
+/// The composer's choices and words, from Pure.storyComposeWords: Signal's
+/// styles, the text colours, the longest text, what it says.
+Map<String, dynamic> get _w => Pure.storyComposeWords;
+List<Json> get _styles => (_w['styles'] as List).cast<Json>();
+List<int> get _colors => (_w['colors'] as List).cast<int>();
 
 /// The text background: none; white behind the colour (dark text if the
 /// colour is light); or the colour behind white (black on a light colour).
-/// Its colours are asked of core (Pure.storyTextColors), by name.
+/// Its colours and its name are asked of core (Pure.storyTextColors,
+/// storyComposeWords), by name.
 enum TextBg { none, background, inverse }
 
 /// Open the composer; true once a story went.
@@ -89,17 +84,17 @@ class StoryComposerState extends State<StoryComposer> {
   }
 
   bool get video => file?.mime.startsWith('video/') == true;
-  bool get tooLong => video && (videoLength ?? Duration.zero) > maxStoryVideo;
+  bool get tooLong => video && Pure.storyVideo(videoLength ?? Duration.zero).tooLong;
   bool get ready => !sending && to.isNotEmpty && !tooLong && (file != null || text.text.trim().isNotEmpty);
 
   /// The draft as core takes it.
   Json draft() {
     if (file != null) return {'kind': 'file', 'path': file!.path, 'caption': video ? '' : caption.text.trim()};
-    final (text: fg, :fill) = Pure.storyTextColors(textBg.name, storyTextColors[color]);
+    final (text: fg, :fill) = Pure.storyTextColors(textBg.name, _colors[color]);
     return {
       'kind': 'text',
-      'text': text.text.characters.take(maxStoryText).toString(),
-      'style': storyStyles[style],
+      'text': text.text.characters.take(_w['max_text'] as int).toString(),
+      'style': _styles[style]['style'],
       'color': fg,
       if (fill != null) 'text_background': fill,
       'background': backgrounds.isEmpty ? {'kind': 'color', 'color': 0xFF688BD4} : backgrounds[bg],
@@ -181,17 +176,17 @@ class StoryComposerState extends State<StoryComposer> {
 
   /// The text card, typed on.
   Widget _card() {
-    final (text: fg, :fill) = Pure.storyTextColors(textBg.name, storyTextColors[color]);
+    final (text: fg, :fill) = Pure.storyTextColors(textBg.name, _colors[color]);
     return ListenableBuilder(
       listenable: text,
       builder: (context, _) => StoryCard(
         key: const ValueKey('story-compose-card'),
         background: backgrounds.isEmpty ? null : backgrounds[bg],
-        layout: Pure.storyTextLayout({'text': text.text, 'style': storyStyles[style], 'color': fg, if (fill != null) 'text_background': fill}),
+        layout: Pure.storyTextLayout({'text': text.text, 'style': _styles[style]['style'], 'color': fg, if (fill != null) 'text_background': fill}),
         editor: (st, align) => TextField(
           key: const ValueKey('story-compose-text'),
           controller: text,
-          maxLength: maxStoryText,
+          maxLength: _w['max_text'] as int,
           maxLines: null,
           textAlign: align,
           style: st,
@@ -199,8 +194,10 @@ class StoryComposerState extends State<StoryComposer> {
           decoration: InputDecoration(
             isCollapsed: true,
             border: InputBorder.none,
-            counterText: '',
-            hintText: 'Add text',
+            // Core's count, as the text nears its end.
+            counterText: Pure.storyTextCount(text.text.characters.length) ?? '',
+            counterStyle: st.copyWith(fontSize: 12, color: st.color?.withValues(alpha: 0.8)),
+            hintText: _w['text_hint'] as String,
             hintStyle: st.copyWith(color: st.color?.withValues(alpha: 0.6)),
           ),
           onChanged: (_) => setState(() {}),
@@ -215,10 +212,14 @@ class StoryComposerState extends State<StoryComposer> {
         ? Column(mainAxisSize: MainAxisSize.min, children: [
             const Icon(Icons.movie_outlined, color: Colors.white70, size: 64),
             const SizedBox(height: 8),
-            Text(f.name, style: const TextStyle(color: Colors.white)),
-            if (videoLength != null) Text('${videoLength!.inSeconds} s', style: const TextStyle(color: Colors.white70)),
-            if (tooLong) const Padding(padding: EdgeInsets.only(top: 8), child: Text('Videos on stories can be 30 seconds at most.', style: TextStyle(color: Colors.redAccent))),
-            const Padding(padding: EdgeInsets.only(top: 8), child: Text('Videos are shared without a caption, as in Signal.', style: TextStyle(color: Colors.white54))),
+            // Its kind and length ("Video · 0:04"), never its name: Android's
+            // photo picker hands over a copy named by its media id. Core's
+            // words, the computer's too.
+            Text(Pure.storyFileLabel(video: true, length: videoLength),
+                key: const ValueKey('story-file-label'), style: const TextStyle(color: Colors.white)),
+            if (tooLong)
+              Padding(padding: const EdgeInsets.only(top: 8), child: Text(_w['too_long'] as String, style: const TextStyle(color: Colors.redAccent))),
+            Padding(padding: const EdgeInsets.only(top: 8), child: Text(_w['video_note'] as String, style: const TextStyle(color: Colors.white54))),
           ])
         : Image.file(File(f.path), fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined, color: Colors.white54, size: 48));
     return Column(children: [
@@ -231,7 +232,7 @@ class StoryComposerState extends State<StoryComposer> {
             controller: caption,
             style: const TextStyle(color: Colors.white),
             decoration: InputDecoration(
-              hintText: 'Add a caption',
+              hintText: _w['caption_hint'] as String,
               hintStyle: const TextStyle(color: Colors.white60),
               filled: true,
               fillColor: const Color(0x33FFFFFF),
@@ -251,20 +252,20 @@ class StoryComposerState extends State<StoryComposer> {
             TextButton(
               key: const ValueKey('story-style'),
               style: TextButton.styleFrom(foregroundColor: Colors.white),
-              onPressed: () => setState(() => style = (style + 1) % storyStyles.length),
-              child: Text('Aa · ${storyStyles[style][0].toUpperCase()}${storyStyles[style].substring(1)}'),
+              onPressed: () => setState(() => style = (style + 1) % _styles.length),
+              child: Text('Aa · ${_styles[style]['label']}'),
             ),
             TextButton(
               key: const ValueKey('story-text-bg'),
               style: TextButton.styleFrom(foregroundColor: Colors.white),
               onPressed: () => setState(() => textBg = TextBg.values[(textBg.index + 1) % TextBg.values.length]),
-              child: Text('Text background: ${switch (textBg) { TextBg.none => 'None', TextBg.background => 'Background', TextBg.inverse => 'Inverse' }}'),
+              child: Text('Text background: ${(_w['text_bgs'] as List).cast<Json>().firstWhere((b) => b['mode'] == textBg.name)['label']}'),
             ),
           ]),
           SizedBox(
             height: 36,
             child: ListView(scrollDirection: Axis.horizontal, children: [
-              for (final (i, c) in storyTextColors.indexed)
+              for (final (i, c) in _colors.indexed)
                 GestureDetector(
                   key: ValueKey('story-color-$i'),
                   onTap: () => setState(() => color = i),

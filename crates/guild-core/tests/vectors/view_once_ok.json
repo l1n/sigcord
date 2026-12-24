@@ -1,0 +1,14 @@
+{
+ "about": "Whether what waits above a composer may go view-once (Signal's 1): one photo or video alone (view_once_ext), above a chat's composer; a thread's sends no view-once media. With several waiting the switch goes, as view-once media goes alone and without a caption.",
+ "core": "guild_core::staging::view_once_ok",
+ "pure": "view_once_ok",
+ "dart": null,
+ "cases": [
+  {"in": {"waiting": [{"path": "/c/a.jpg"}]}, "out": true},
+  {"in": {"waiting": [{"path": "/c/1", "name": "IMG_1.HEIC", "mime": "image/heic"}]}, "out": true},
+  {"in": {"waiting": [{"path": "/c/a.jpg"}, {"path": "/c/b.jpg"}]}, "out": false},
+  {"in": {"waiting": [{"path": "/c/a.jpg"}], "thread": true}, "out": false},
+  {"in": {"waiting": [{"path": "/c/notes.txt"}]}, "out": false},
+  {"in": {"waiting": []}, "out": false}
+ ]
+}

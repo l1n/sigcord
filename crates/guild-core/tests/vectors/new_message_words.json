@@ -1,0 +1,23 @@
+{
+ "about": "New Message's own words on both apps: the computer's (Discord's Select a Friend, and what a username is); the phone's sheet said \"New message\", \"Search contacts\" and \"No contacts match.\".",
+ "core": "guild_core::new_message::words",
+ "pure": "new_message_words",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": {
+    "open": "New Message",
+    "title": "Select a Friend",
+    "intro": "Start a 1:1 Signal chat. It shows up under Signal, and on their phone as a normal Signal conversation.",
+    "search": "Type the name of a friend",
+    "empty": "No one by that name in your Signal contacts.",
+    "not_in_contacts": "Not in your contacts?",
+    "username": "name.42 or a signal.me link",
+    "hint": "A username (a name, a dot and digits) or the signal.me link from their QR code. Finding someone doesn't tell them; messaging does.",
+    "find": "Find",
+    "finding": "Finding…"
+   }
+  }
+ ]
+}

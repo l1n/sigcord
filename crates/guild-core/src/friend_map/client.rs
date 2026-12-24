@@ -10,8 +10,6 @@ use super::*;
 use crate::friend_map::{self as fm, wire, Capture, FriendMap, MapEvent, MapState, MapView, Out, Share, Timings, VisitView};
 
 const FILE: &str = "friend-map.json.z";
-/// Open-Meteo: free, keyless. Asked only for a 0.1°-rounded point.
-const WEATHER_URL: &str = "https://api.open-meteo.com/v1/forecast";
 /// Where map tiles come from (guild-map checks the same).
 const TILE_HOST: &str = "https://tiles.openfreemap.org/";
 
@@ -25,10 +23,10 @@ pub(super) struct MapCell {
     unsupported: std::sync::atomic::AtomicBool,
 }
 
-fn load(dir: Option<&std::path::Path>) -> MapState {
+fn load(dir: Option<&std::path::Path>, vault: &Vault) -> MapState {
     use std::io::Read;
     let Some(dir) = dir else { return MapState::default() };
-    let Ok(packed) = std::fs::read(dir.join(FILE)) else { return MapState::default() };
+    let Ok(packed) = vault.read(dir.join(FILE)) else { return MapState::default() };
     let mut json = Vec::new();
     if flate2::read::DeflateDecoder::new(&packed[..]).read_to_end(&mut json).is_err() {
         return MapState::default();
@@ -39,19 +37,17 @@ fn load(dir: Option<&std::path::Path>) -> MapState {
     })
 }
 
-fn store(dir: &std::path::Path, state: &MapState) -> std::io::Result<()> {
+fn store(dir: &std::path::Path, state: &MapState, vault: &Vault) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    let tmp = dir.join(format!("{FILE}.tmp"));
-    let mut enc = flate2::write::DeflateEncoder::new(std::fs::File::create(&tmp)?, flate2::Compression::fast());
+    let mut enc = flate2::write::DeflateEncoder::new(vec![], flate2::Compression::fast());
     serde_json::to_writer(&mut enc, state).map_err(std::io::Error::other)?;
-    enc.finish()?.sync_all()?;
-    std::fs::rename(&tmp, dir.join(FILE))
+    vault.write_synced(dir.join(FILE), &enc.finish()?)
 }
 
 impl MapCell {
-    pub(super) fn new(dir: Option<&std::path::Path>) -> MapCell {
+    pub(super) fn new(dir: Option<&std::path::Path>, vault: &Vault) -> MapCell {
         MapCell {
-            map: Mutex::new(FriendMap::new(load(dir), Timings::default())),
+            map: Mutex::new(FriendMap::new(load(dir, vault), Timings::default())),
             events: broadcast::channel(256).0,
             saved: Mutex::new(Some(std::time::Instant::now())),
             unsupported: Default::default(),
@@ -94,7 +90,7 @@ pub(super) fn save(c: &Client) {
         m.state.clone()
     };
     *c.inner.map.saved.lock().unwrap() = Some(std::time::Instant::now());
-    if let Err(e) = store(&dir, &state) {
+    if let Err(e) = store(&dir, &state, c.vault()) {
         tracing::error!("could not save the friend map: {e}");
     }
 }
@@ -127,17 +123,6 @@ pub(super) fn on_payload(c: &Client, e: &Engine, from: Aci, device: u32, bytes: 
         let c = c.clone();
         tokio::spawn(async move { c.map_run(outs).await });
     }
-}
-
-#[derive(serde::Deserialize)]
-struct Current {
-    temperature_2m: f32,
-    weather_code: u16,
-}
-
-#[derive(serde::Deserialize)]
-struct Forecast {
-    current: Current,
 }
 
 impl Client {
@@ -179,22 +164,20 @@ impl Client {
     }
 
     async fn fetch_weather(&self, lat: f64, lon: f64) {
-        let url = format!("{WEATHER_URL}?latitude={lat:.1}&longitude={lon:.1}&current=temperature_2m,weather_code");
-        let body = match self.inner.backend.http_get(&url, 16 * 1024).await {
-            Ok(b) => b,
-            Err(e) => {
-                tracing::debug!("weather: {e}");
-                self.inner.map.map.lock().unwrap().weather_failed();
-                return;
-            }
+        let got = match self.inner.backend.http_get(&fm::weather::url(lat, lon), fm::weather::MAX).await {
+            Ok(b) => fm::weather::parse(&b).ok_or_else(|| "unexpected answer".to_string()),
+            Err(e) => Err(e.to_string()),
         };
-        match serde_json::from_slice::<Forecast>(&body) {
-            Ok(f) if f.current.temperature_2m.is_finite() => {
-                let w = wire::Weather { t: (f.current.temperature_2m * 10.0).round() / 10.0, c: f.current.weather_code };
+        match got {
+            Ok(w) => {
                 self.inner.map.map.lock().unwrap().set_weather(w, lat, lon, now_ms());
                 let _ = self.inner.map.events.send(MapEvent::Changed);
             }
-            _ => tracing::debug!("weather: unexpected answer"),
+            // An answer we can't read backs off like none at all.
+            Err(e) => {
+                tracing::debug!("weather: {e}");
+                self.inner.map.map.lock().unwrap().weather_failed();
+            }
         }
     }
 

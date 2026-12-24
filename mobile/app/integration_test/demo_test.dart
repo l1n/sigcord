@@ -53,10 +53,6 @@ void main() {
         ready: () => store.messages.any((m) => store.attachmentsOf(m).any((a) => a['file_name'] == 'itest-dusk.png')), what: 'our picture');
 
     await reveal(tester, chatImage('owl-cam.png'));
-    // In the middle of the screen, clear of "Jump to present" (the demo's
-    // video and GIF above it make the chat taller).
-    await Scrollable.ensureVisible(tester.element(chatImage('owl-cam.png').first), alignment: 0.5);
-    await pumpFor(tester, const Duration(milliseconds: 300));
     await tester.tap(chatImage('owl-cam.png').first);
     await showsUp(tester, viewer);
     await pumpFor(tester, const Duration(milliseconds: 600));
@@ -128,6 +124,7 @@ void main() {
     final owl = store.emoji.firstWhere((e) => e['name'] == 'owl_eyes');
     final inChat = find.byWidgetPredicate((w) => w is PackImage && w.packId == owl['pack_id'] && w.stickerId == owl['sticker_id']);
     await reveal(tester, inChat);
+    await showsUp(tester, pictureIn(inChat.first));
     await tester.tap(inChat.first);
     final card = find.byKey(const ValueKey('emoji-info'));
     await showsUp(tester, card);
@@ -212,6 +209,7 @@ void main() {
 
     // A sticker in the chat: a tap opens its pack, with its actions.
     await reveal(tester, ours);
+    await showsUp(tester, pictureIn(ours.first));
     await tester.tap(ours.first);
     final pack = find.byType(StickerPackSheet);
     await showsUp(tester, pack);

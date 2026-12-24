@@ -54,7 +54,7 @@ Json _msg(List<Json> spans, {List<Json> reactions = const [], Json? quote, bool 
       'sent_at': DateTime(2026, 12, 15, 10).millisecondsSinceEpoch,
       'spans': spans,
       'reactions': reactions,
-      'actions': {'can_react': react, 'can_pin': true, 'can_report': true},
+      'actions': {'can_react': react, 'can_reply': true, 'can_pin': true, 'can_report': true},
       if (quote != null) 'quote': quote,
     };
 

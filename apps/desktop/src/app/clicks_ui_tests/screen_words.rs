@@ -1,0 +1,52 @@
+//! Words core decides for a thread's composer and a group chat's call
+//! button (guild_core::thread_words::gate, stage_words::call_button), the
+//! phone's too. The desktop wrote its own: "Start call" where the phone
+//! said a tooltip, and an archived thread's box the phone didn't have.
+
+use super::*;
+use guild_core::{stage_words, thread_words};
+
+/// What `debug_bounds` wants: a selector that lives as long as the test.
+fn sel(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
+#[gpui_kit::test]
+fn a_threads_gate_says_cores_words(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    let you = s.demo.you.clone();
+    let sid = s.demo.server.clone();
+    let app = s.app();
+    let general = s.cx.read(|cx| app.read(cx).selected_gid()).expect("#general");
+    s.runtime.block_on(you.send_text(&general, "who's up for a picnic?", None)).unwrap();
+    s.until("our message", |a| a.debug_ref_containing("picnic").is_some());
+    let root = s.cx.read(|cx| app.read(cx).debug_ref_containing("picnic")).unwrap();
+    let id = s.runtime.block_on(you.create_thread(&root, "Saturday picnic")).unwrap();
+    s.update(|a, w, cx| a.debug_open_thread(&id, w, cx));
+    s.until("the thread", |a| a.thread.as_ref().is_some_and(|t| t.view.is_some()));
+    // Open to replies: no gate.
+    assert_eq!(thread_words::gate(false, None, false, true), None);
+    let archived = thread_words::gate(true, None, false, true).expect("an archived thread's gate");
+    let at = sel(format!("thread-gate-{}", archived.text));
+    assert!(s.vcx().debug_bounds(at).is_none());
+
+    // Archived: core's words in the box's place, Unarchive ours to press.
+    s.runtime.block_on(you.edit_thread(&sid, &id, None, Some(true))).unwrap();
+    s.until("archived", |a| a.thread.as_ref().and_then(|t| t.view.as_ref()).is_some_and(|v| v.archived));
+    s.draw();
+    assert!(s.vcx().debug_bounds(at).is_some(), "core's gate, as on the phone");
+    assert_eq!(archived.action.map(|a| a.label).as_deref(), Some("Unarchive"));
+}
+
+#[gpui_kit::test]
+fn a_group_chats_call_button_says_cores_words(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::PlainGroup);
+    s.draw();
+    // Nobody in its call: start one, in core's words (Discord's casing).
+    let b = stage_words::call_button("group", "Family", false, 0, false);
+    assert_eq!((b.label.as_str(), b.action), ("Start Call", "start"));
+    assert!(s.vcx().debug_bounds(sel(format!("call-button-{}", b.label))).is_some(), "core's label");
+    assert!(s.vcx().debug_bounds("call-button-Start call").is_none(), "not the desktop's own");
+}

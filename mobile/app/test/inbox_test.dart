@@ -13,8 +13,19 @@ import 'package:signal_guilds/store.dart' show Json;
 import 'package:signal_guilds/theme.dart';
 import 'package:signal_guilds/trays.dart';
 
+/// A mention as core's inbox gives it, with core's words (place, why,
+/// preview: inbox_words.rs, whose tests check them).
 Json mention(String chat, String body,
-        {String? server, String kind = 'me', bool unread = false, String chatKind = 'text', String? thread, String group = 'g1', int at = 1000}) =>
+        {String? server,
+        String kind = 'me',
+        bool unread = false,
+        String chatKind = 'text',
+        String? thread,
+        String group = 'g1',
+        int at = 1000,
+        String? place,
+        String? why,
+        String? preview}) =>
     {
       'message': {'group': group, 'author': 'ada', 'author_name': 'Ada', 'sent_at': at, 'body': body},
       'kind': kind,
@@ -25,6 +36,9 @@ Json mention(String chat, String body,
       'thread': thread == null ? null : 't1',
       'thread_name': thread,
       'unread': unread,
+      'place': place ?? '#$chat${server == null ? '' : ' · $server'}',
+      'why': why,
+      'preview': preview,
     };
 
 /// Core's side: the mentions it has, and what was asked.
@@ -50,15 +64,7 @@ class FakeCore {
 Widget app(Widget home) => MaterialApp(debugShowCheckedModeBanner: false, theme: buildTheme(), home: home);
 
 void main() {
-  test('where a mention is, and why it is here', () {
-    expect(inboxWhere(mention('general', 'x', server: 'Night Owls')), '#general · Night Owls');
-    expect(inboxWhere(mention('general', 'x', server: 'Night Owls', thread: 'Plans')), '#general › Plans · Night Owls');
-    expect(inboxWhere(mention('lounge', 'x', server: 'Night Owls', chatKind: 'voice')), 'lounge · Night Owls');
-    expect(inboxWhere(mention('Family', 'x', chatKind: 'group')), 'Family');
-    expect(mentionWhy(mention('a', 'x', kind: 'reply')), 'replied to you');
-    expect(mentionWhy(mention('a', 'x', kind: 'role')), 'your role');
-    expect(mentionWhy(mention('a', 'x', kind: 'everyone')), 'everyone');
-    expect(mentionWhy(mention('a', 'x')), isNull);
+  test('the rail’s @ counts every server’s unread mentions', () {
     // The rail's "@" counts every server's unread mentions, Home's too.
     expect(inboxBadge([{'id': 'home', 'mentions': 1}, {'id': 's1', 'mentions': 3}, {'id': 's2'}]), 4);
   });
@@ -67,8 +73,8 @@ void main() {
     testWidgets('lists mentions newest first with where, who and what; unread ones are marked', (tester) async {
       final core = FakeCore([
         mention('general', 'hey @You look', server: 'Night Owls', unread: true, at: 3000),
-        mention('Family', 'answering you', kind: 'reply', chatKind: 'group', group: 'g2', at: 2000),
-        mention('general', 'in the thread', server: 'Night Owls', thread: 'Plans', at: 1000),
+        mention('Family', 'answering you', kind: 'reply', chatKind: 'group', group: 'g2', at: 2000, place: 'Family', why: 'replied to you'),
+        mention('general', 'in the thread', server: 'Night Owls', thread: 'Plans', at: 1000, place: '#general › Plans · Night Owls', preview: '2 attachments'),
       ]);
       await tester.pumpWidget(app(InboxScreen(call: core.call, onJump: (_) {})));
       await tester.pumpAndSettle();
@@ -77,6 +83,8 @@ void main() {
       expect(find.text('Family'), findsOneWidget);
       expect(find.text('#general › Plans · Night Owls'), findsOneWidget);
       expect(find.text('replied to you'), findsOneWidget);
+      // Core's line for what else a message has, under its text.
+      expect(find.text('2 attachments'), findsOneWidget);
       expect(find.text('Ada'), findsNWidgets(3));
       expect(find.text('hey @You look'), findsOneWidget);
       // Newest first, as core gave them.
@@ -126,7 +134,7 @@ void main() {
     testWidgets('no mentions: says what will show up', (tester) async {
       await tester.pumpWidget(app(InboxScreen(call: FakeCore([]).call, onJump: (_) {})));
       await tester.pumpAndSettle();
-      expect(find.text('No recent mentions'), findsOneWidget);
+      expect(find.text('You\'re all caught up'), findsOneWidget);
     });
   });
 

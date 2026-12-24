@@ -220,6 +220,19 @@ impl<'a> Index<'a> {
         }
     }
 
+    /// A manager who stays in an opt-in channel's group once there.
+    fn kept(&self, t: &Target, who: &Aci) -> bool {
+        t.keep.as_ref().is_some_and(|k| k.contains(who) && self.wants_signal_admin(who))
+    }
+
+    /// Whether someone found in a group's target must be taken out of it
+    /// (a stranger in an open channel is left alone).
+    pub fn must_go(&self, t: &Target, who: &Aci) -> bool {
+        let m = self.m;
+        let stays = t.want.contains(who) || who == &m.owner || self.kept(t, who);
+        !stays && (m.bans.contains(who) || m.removed.contains(who) || m.members.contains_key(who) || t.strict)
+    }
+
     /// Every managed group: the control group, then each channel.
     pub fn targets(&self) -> impl Iterator<Item = Target> + '_ {
         std::iter::once(self.control_target()).chain(self.m.channels.iter().map(|ch| self.channel_target(ch)))
@@ -253,14 +266,12 @@ pub fn plan_group(ix: &Index, t: &Target, info: Option<&GroupInfo>, me: &Aci, st
         }
     }
     // Managers kept in an opt-in channel count as wanted while they're there.
-    let kept = |who: &Aci| t.keep.as_ref().map(|k| k.contains(who) && ix.wants_signal_admin(who)).unwrap_or(false);
+    let kept = |who: &Aci| ix.kept(t, who);
     for who in info.members.iter().chain(info.pending.iter()) {
         if t.want.contains(who) || who == &m.owner || kept(who) {
             continue;
         }
-        let known = m.members.contains_key(who);
-        let must_go = m.bans.contains(who) || m.removed.contains(who) || known || t.strict;
-        if must_go {
+        if ix.must_go(t, who) {
             if who != me {
                 // Never remove ourselves as part of a reconcile.
                 change.remove_members.push(who.clone());
@@ -347,6 +358,25 @@ pub fn plan_some_at(m: &Manifest, groups: &HashMap<GroupId, GroupInfo>, me: &Aci
 
 pub fn plan(m: &Manifest, groups: &HashMap<GroupId, GroupInfo>, me: &Aci) -> Plan {
     plan_some(m, groups, me, None)
+}
+
+/// What a member who is only a Signal admin (neither the owner nor a
+/// manager) carries out of a plan: making Signal admins of those already
+/// in a group whom the manifest wants as admins, and nothing else. After a
+/// handover the old owner is such a member, and only they can make the new
+/// owner a Signal admin; adding or removing people stays the managers'
+/// (docs/design/reconciliation.md, "Who carries out a manifest").
+pub fn promotions_only(plan: Plan, m: &Manifest, groups: &HashMap<GroupId, GroupInfo>) -> Plan {
+    let ops = plan
+        .ops
+        .into_iter()
+        .filter_map(|(gid, c)| {
+            let info = groups.get(&gid)?;
+            let make_admin: Vec<Aci> = c.make_admin.into_iter().filter(|a| info.members.contains(a) && (a == &m.owner || m.wants_signal_admin(a))).collect();
+            (!make_admin.is_empty()).then(|| (gid, GroupChange { make_admin, ..Default::default() }))
+        })
+        .collect();
+    Plan { ops, ..Default::default() }
 }
 
 /// Which groups an edit from `old` to `new` can change, so a reconcile

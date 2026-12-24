@@ -21,15 +21,30 @@
 //!
 //! The group and publishers are Android's (`mobile/app/assets/update.json`,
 //! baked in too). Empty, or with no update key, it's all off and invisible.
+//!
+//! Linux and Windows update the same way, from their own posts
+//! (`sigcord update linux …`, `sigcord update windows …`): a zip of the
+//! app's folder, signed with the same key, checked and swapped in by the
+//! same code, the folder standing for the bundle (`folder.rs`), and a
+//! helper of ours standing for the Mac's `open` (`relaunch.rs`).
 
 pub mod auto;
 pub mod banner;
 pub mod bundle;
+#[cfg(feature = "screenshot")]
+pub mod demo;
+pub mod folder;
 pub mod guard;
+pub mod idle;
 pub mod key;
+pub mod listing;
+#[cfg(test)]
+pub mod pack;
+pub mod relaunch;
 pub mod settings;
 pub mod unzip;
 
+use guild_core::desktop_os::DesktopOs;
 use guild_core::updates::{self as shared, OfferView, Phase, Platform, Timing, Watch};
 use guild_core::Client;
 use std::path::{Path, PathBuf};
@@ -46,6 +61,11 @@ pub fn embedded_config() -> Config {
     Config::parse(EMBEDDED_CONFIG)
 }
 
+/// This build's platform: the posts it reads.
+pub fn platform() -> Platform {
+    Platform::desktop(DesktopOs::current())
+}
+
 /// An update downloaded, verified, unpacked and checked: one click from
 /// being installed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,9 +73,10 @@ pub struct Ready {
     pub name: String,
     pub build: Build,
     pub build_text: String,
-    /// The unpacked app.
+    /// The unpacked app (a .app bundle, or Linux's and Windows' folder).
     pub staged: PathBuf,
-    /// The verified zip, to show in Finder when we can't install it.
+    /// The verified zip, to show in Finder (or Files, or Explorer) when we
+    /// can't install it.
     pub zip: PathBuf,
     /// The folder the running app is in can't be written (or macOS runs
     /// a translocated copy of it).
@@ -65,12 +86,23 @@ pub struct Ready {
 /// The running app, as an update sees it.
 #[derive(Clone, Debug)]
 pub struct Installed {
+    /// sigcord.app, or Linux's and Windows' folder.
     pub bundle: PathBuf,
     pub info: bundle::BundleInfo,
 }
 
 impl Installed {
     pub fn running() -> Option<Installed> {
+        if !cfg!(target_os = "macos") {
+            let dir = folder::running()?;
+            return match folder::read_info(&dir) {
+                Ok(info) => Some(Installed { bundle: dir, info }),
+                Err(e) => {
+                    tracing::warn!("updates: {}: {e}", dir.display());
+                    None
+                }
+            };
+        }
         let bundle = bundle::running_bundle()?;
         match bundle::read_info(&bundle) {
             Ok(info) => Some(Installed { bundle, info }),
@@ -82,8 +114,22 @@ impl Installed {
     }
 }
 
+/// Open the app again once this one has quit (linking again). An error to
+/// show if it can't be done.
+pub fn reopen() -> Result<(), String> {
+    let by_hand = |why: &str| {
+        tracing::warn!("couldn't reopen: {why}");
+        "Quit sigcord and open it again to link.".to_string()
+    };
+    let me = Installed::running().ok_or_else(|| by_hand("not running from an installed app"))?;
+    bundle::relaunch_after_exit(&me.bundle, &["-n"]).map_err(|e| by_hand(&e.to_string()))
+}
+
 /// Where downloads and unpacked updates go.
 pub fn cache_dir() -> PathBuf {
+    if !cfg!(target_os = "macos") {
+        return crate::places::cache_root().join("updates");
+    }
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Library/Caches/signal-guilds/updates")
 }
 
@@ -105,7 +151,7 @@ impl Watcher {
     pub async fn run(self, tx: tokio::sync::mpsc::UnboundedSender<Ready>) {
         let (cache, installed) = (self.cache.clone(), self.me.info.build);
         let _ = tokio::task::spawn_blocking(move || clean_cache(&cache, installed)).await;
-        let watch = Watch { config: self.cfg.clone(), platform: Platform::Mac, installed, dir: Some(self.cache.clone()), fetch: true };
+        let watch = Watch { config: self.cfg.clone(), platform: platform(), installed, dir: Some(self.cache.clone()), fetch: true };
         let w = shared::Watcher::start(&self.client, watch, Timing::default());
         let mut rx = w.subscribe();
         // The download last checked: checked once, unless it's downloaded again.
@@ -160,8 +206,9 @@ pub enum Prep {
 }
 
 /// The checks, in order: the signature over the exact bytes, then a safe
-/// unpack into a new folder, then the app inside. Only verified bytes are
-/// kept.
+/// unpack into a new folder, then the app inside (the Mac's bundle, or
+/// Linux's or Windows' folder, by the offer's platform). Only verified
+/// bytes are kept.
 pub fn prepare_bytes(bytes: &[u8], o: &OfferView, key: &ed25519_dalek::VerifyingKey, me: &Installed, cache: &Path, zip_path: &Path) -> Result<Ready, Prep> {
     let bad = |e: String| Prep::Bad(e);
     let sig = o.sig.as_deref().and_then(key::decode_sig).ok_or_else(|| bad("the post has no signature".into()))?;
@@ -173,11 +220,17 @@ pub fn prepare_bytes(bytes: &[u8], o: &OfferView, key: &ed25519_dalek::Verifying
     }
     let dest = cache.join(format!("staged-{}-{}", o.build, o.sent_at));
     let _ = std::fs::remove_dir_all(&dest);
-    let unpacked = unzip::extract(bytes, &dest).and_then(|app| {
-        bundle::unquarantine(zip_path, &app)?;
-        bundle::check(&app, &me.info, &o.name, &o.build)?;
-        Ok(app)
-    });
+    let unpacked = match o.platform {
+        Platform::Mac => unzip::extract(bytes, &dest).and_then(|app| {
+            bundle::unquarantine(zip_path, &app)?;
+            bundle::check(&app, &me.info, &o.name, &o.build)?;
+            Ok(app)
+        }),
+        p => unzip::extract_folder(bytes, &dest).and_then(|app| {
+            folder::check(&app, &me.info, &o.name, &o.build, p)?;
+            Ok(app)
+        }),
+    };
     let staged = match unpacked {
         Ok(app) => app,
         Err(e) => {
@@ -186,7 +239,8 @@ pub fn prepare_bytes(bytes: &[u8], o: &OfferView, key: &ed25519_dalek::Verifying
         }
     };
     let dir = me.bundle.parent().map(Path::to_path_buf).unwrap_or_default();
-    let blocked = (bundle::translocated(&me.bundle) || !bundle::writable(&dir)).then_some(dir);
+    let translocated = o.platform == Platform::Mac && bundle::translocated(&me.bundle);
+    let blocked = (translocated || !bundle::writable(&dir)).then_some(dir);
     Ok(Ready { name: o.name.clone(), build: o.build, build_text: o.build_text.clone(), staged, zip: zip_path.to_path_buf(), blocked })
 }
 
@@ -200,7 +254,7 @@ pub fn clean_cache(cache: &Path, installed: Build) {
             let _ = std::fs::remove_dir_all(e.path());
         }
     }
-    shared::clean(cache, Platform::Mac, installed);
+    shared::clean(cache, platform(), installed);
 }
 
 #[cfg(test)]

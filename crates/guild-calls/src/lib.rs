@@ -8,6 +8,7 @@
 //! [`CallOptions::relay_only`] is off, so the other side never learns our
 //! IP address.
 
+mod call_links;
 mod tls;
 
 use std::collections::HashMap;
@@ -15,12 +16,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use guild_core::backend::{CallKeys, CallSignal, GroupCallAuth, HangupKind};
+use guild_core::calls::links::{LinkChange, LinkFail};
 use guild_core::calls::{CallLinkInfo, CallPerson, GroupCallPhase, PixelFormat, RingUpdate, VideoFrom, VideoSink};
-use ringrtc::lite::call_links::{self as links, CallLinkRestrictions, CallLinkRootKey, CallLinkState};
 use guild_core::client::{CallSignalEvent, Client};
 use guild_core::ids::{Aci, GroupId};
 use ringrtc::common::actor::{Actor, Stopper};
-use ringrtc::common::{CallConfig, CallId, CallMediaType, DeviceId, Result as RResult};
+use ringrtc::common::{CallConfig, CallEndReason, CallId, CallMediaType, DeviceId, Result as RResult};
 use ringrtc::core::call_manager::{CallManager, CreateGroupCallParams};
 use ringrtc::core::endpoint::{IceConfig, LocalMedia};
 use ringrtc::core::{group_call, signaling};
@@ -34,6 +35,8 @@ use ringrtc::webrtc::peer_connection_observer::NetworkRoute;
 use tokio::runtime::Handle;
 use tokio::sync::{broadcast, mpsc};
 
+pub use call_links::CALL_LINK_PREFIX;
+use call_links::{root_key_of, room_of};
 pub use guild_core::calls::{CallControl, CallEvent, CallPhase};
 
 #[derive(Clone, Debug)]
@@ -49,6 +52,7 @@ pub struct CallOptions {
 
 /// Signal's call server (SFU).
 pub use guild_core::calls::SIGNAL_SFU;
+pub use tls::USER_AGENT;
 
 impl Default for CallOptions {
     fn default() -> Self {
@@ -107,59 +111,20 @@ struct Groups {
     in_call: Option<GroupId>,
     /// Whose each device in the call is (ours too, once joined).
     devices: HashMap<u32, Aci>,
-    /// Call links' clients (no group token to refresh), and the admin
-    /// passkeys of links made on this device, by room.
+    /// Call links' clients (no group token to refresh).
     link_clients: std::collections::HashSet<group_call::ClientId>,
+    /// The one we joined as its link's admin.
+    admin_of: Option<group_call::ClientId>,
+    /// Who's waiting to be let into its call.
+    asking: Vec<Aci>,
     /// When each person in the call was last heard, and who we last said
     /// was talking.
     heard: HashMap<Aci, std::time::Instant>,
     speaking: Vec<Aci>,
-    passkeys: HashMap<GroupId, Vec<u8>>,
-}
-
-/// How Signal's apps write call links.
-pub const CALL_LINK_PREFIX: &str = "https://signal.link/call/#key=";
-
-/// A call link's root key, from the link or the bare key.
-fn root_key_of(link: &str) -> Result<CallLinkRootKey, String> {
-    let key = link.split_once("key=").map(|(_, k)| k).unwrap_or(link);
-    let key = key.split(['&', ' ', '\n']).next().unwrap_or("").trim();
-    CallLinkRootKey::try_from(key).map_err(|_| "That isn't a Signal call link.".to_string())
-}
-
-/// The id a call link's call goes by in our events: its room.
-fn room_of(key: &CallLinkRootKey) -> GroupId {
-    GroupId(key.derive_room_id().try_into().unwrap_or([0; 32]))
-}
-
-fn link_info(state: &CallLinkState) -> CallLinkInfo {
-    CallLinkInfo {
-        link: format!("{CALL_LINK_PREFIX}{}", state.root_key.to_formatted_string()),
-        name: state.name.clone(),
-        approval: matches!(state.restrictions, CallLinkRestrictions::AdminApproval),
-        revoked: state.revoked,
-        expires_at: state.expiration.duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0),
-        room: room_of(&state.root_key),
-    }
-}
-
-fn link_error(status: http::ResponseStatus) -> String {
-    match status.code {
-        404 => "That call link doesn't exist, or was deleted.".into(),
-        401 | 403 => "Signal's call server turned the link's credential away.".into(),
-        code => format!("Signal's call server said {code}."),
-    }
-}
-
-type LinkResult = Result<CallLinkState, http::ResponseStatus>;
-
-/// Wait for a call link answer from RingRTC.
-async fn link_answer(rx: tokio::sync::oneshot::Receiver<LinkResult>) -> Result<CallLinkState, String> {
-    match tokio::time::timeout(Duration::from_secs(20), rx).await {
-        Ok(Ok(Ok(state))) => Ok(state),
-        Ok(Ok(Err(status))) => Err(link_error(status)),
-        _ => Err("Signal's call server didn't answer.".into()),
-    }
+    /// What the call server answered our last join (its HTTP status): a
+    /// refusal's reason carries it (`calls::refused_reason`), as RingRTC's
+    /// own reason doesn't.
+    join_status: Option<u16>,
 }
 
 struct Live {
@@ -186,6 +151,11 @@ impl Calls {
     pub fn start(client: Client, opts: CallOptions) -> anyhow::Result<Calls> {
         let rt = Handle::current();
         let events = broadcast::channel(256).0;
+        // Windows' sockets want starting once per program, which WebRTC leaves
+        // to it: unstarted, it finds no network and a call never connects.
+        // Rust does it at a program's first socket, so here's one.
+        #[cfg(windows)]
+        drop(std::net::UdpSocket::bind("127.0.0.1:0"));
         let (out, out_rx) = mpsc::unbounded_channel();
         let stopper = Stopper::new();
         let live: Arc<Mutex<HashMap<u64, Live>>> = Arc::default();
@@ -200,7 +170,7 @@ impl Calls {
         let actor = Actor::start("guild-calls".to_string(), stopper.clone(), move |actor| {
             let (events, client, rt, out, relay_only, live, groups, me, peeks, auth_cache, sink) = parts;
             let glue = Glue { actor, events, client, rt, out, relay_only, live, groups, me, peeks, auth: auth_cache, sink };
-            let http = Http { actor: glue.actor.clone(), rt: glue.rt.clone(), web: reqwest::Client::new(), signal: tls::signal_client()? };
+            let http = Http { actor: glue.actor.clone(), rt: glue.rt.clone(), web: tls::other_client()?, signal: tls::signal_client()?, groups: glue.groups.clone() };
             let mut factory = PeerConnectionFactory::new(&pcf::AudioConfig::default(), false, "", None)?;
             if opts.default_devices {
                 default_devices(&mut factory);
@@ -308,9 +278,10 @@ impl CallControl for Calls {
 
     fn set_muted(&self, muted: bool) {
         let group = self.glue.groups.lock().unwrap().current;
+        let groups = self.glue.groups.clone();
         self.glue.actor.send(move |e| {
             e.media.outgoing_audio_track.set_enabled(!muted);
-            if let Some(cid) = group {
+            if let Some(cid) = group.filter(|cid| groups.lock().unwrap().by_client.contains_key(cid)) {
                 e.cm.set_outgoing_audio_muted(cid, muted);
             }
             if let Ok(mut c) = e.cm.active_connection() {
@@ -362,6 +333,7 @@ impl CallControl for Calls {
                         let mut g = glue.groups.lock().unwrap();
                         g.by_client.insert(cid, group);
                         g.current = Some(cid);
+                        g.join_status = None;
                     }
                     // A stage's audience joins muted: the microphone is
                     // never on, and the others see us muted from the start.
@@ -389,12 +361,13 @@ impl CallControl for Calls {
 
     fn set_video(&self, on: bool, screen: bool) {
         let group = self.glue.groups.lock().unwrap().current;
+        let groups = self.glue.groups.clone();
         let screen = on && screen;
         self.glue.actor.send(move |e| {
             let Some(track) = e.media.outgoing_video_track.clone() else { return };
             track.set_enabled(on);
             track.set_content_hint(screen);
-            if let Some(cid) = group {
+            if let Some(cid) = group.filter(|cid| groups.lock().unwrap().by_client.contains_key(cid)) {
                 e.cm.set_outgoing_video_muted(cid, !on);
                 e.cm.set_presenting(cid, screen);
                 e.cm.set_sharing_screen(cid, screen);
@@ -437,12 +410,12 @@ impl CallControl for Calls {
     fn react(&self, value: &str) {
         let Some(cid) = self.glue.groups.lock().unwrap().current else { return };
         let value = value.to_string();
-        self.glue.actor.send(move |e| e.cm.react(cid, value));
+        self.glue.with_client(cid, move |e| e.cm.react(cid, value));
     }
 
     fn ring_group(&self) {
         let Some(cid) = self.glue.groups.lock().unwrap().current else { return };
-        self.glue.actor.send(move |e| e.cm.group_ring(cid, None));
+        self.glue.with_client(cid, move |e| e.cm.group_ring(cid, None));
     }
 
     fn decline_ring(&self, group: &GroupId, ring: i64) {
@@ -456,7 +429,7 @@ impl CallControl for Calls {
 
     fn raise_hand(&self, raise: bool) {
         let Some(cid) = self.glue.groups.lock().unwrap().current else { return };
-        self.glue.actor.send(move |e| e.cm.raise_hand(cid, raise));
+        self.glue.with_client(cid, move |e| e.cm.raise_hand(cid, raise));
     }
 
     fn remote_mute(&self, who: &Aci) {
@@ -465,53 +438,31 @@ impl CallControl for Calls {
             let Some(cid) = g.current else { return };
             (cid, g.devices.iter().filter(|(_, a)| *a == who).map(|(d, _)| *d).collect::<Vec<_>>())
         };
-        self.glue.actor.send(move |e| {
+        self.glue.with_client(cid, move |e| {
             for d in targets {
                 e.cm.send_remote_mute_request(cid, d);
             }
         });
     }
 
-    async fn read_call_link(&self, link: &str) -> Result<CallLinkInfo, String> {
-        let key = root_key_of(link)?;
-        let auth = self.glue.client.call_link_auth(key.as_slice()).await.map_err(|e| e.to_string())?;
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        self.glue.actor.send(move |e| {
-            let url = e.sfu_url.clone();
-            links::read_call_link(e.cm.http_client(), &url, key, &auth.presentation, Box::new(move |r| drop(tx.send(r))));
-        });
-        Ok(link_info(&link_answer(rx).await?))
+    async fn read_call_link(&self, link: &str) -> Result<CallLinkInfo, LinkFail> {
+        self.glue.read_link(link).await
+    }
+
+    async fn change_call_link(&self, link: &str, passkey: &[u8], change: &LinkChange) -> Result<Option<CallLinkInfo>, LinkFail> {
+        self.glue.change_link(link, passkey, change).await
     }
 
     async fn create_call_link(&self, name: &str) -> Result<CallLinkInfo, String> {
-        let key = CallLinkRootKey::generate(rand::rng());
-        let passkey = CallLinkRootKey::generate_admin_passkey(rand::rng());
-        let room = key.derive_room_id();
-        let create = self.glue.client.call_link_create_auth(key.as_slice(), &room).await.map_err(|e| e.to_string())?;
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        let pk = passkey.clone();
-        self.glue.actor.send(move |e| {
-            let url = e.sfu_url.clone();
-            let done = Box::new(move |r| drop(tx.send(r)));
-            links::create_call_link(e.cm.http_client(), &url, key, &create.presentation, &pk, &create.public_params, None, done);
-        });
-        let mut state = link_answer(rx).await?;
-        // The server may have given the key its epoch: the link is the new one.
-        self.glue.groups.lock().unwrap().passkeys.insert(room_of(&state.root_key), passkey.clone());
-        let name = name.trim().to_string();
-        if !name.is_empty() {
-            let key = state.root_key;
-            let auth = self.glue.client.call_link_auth(key.as_slice()).await.map_err(|e| e.to_string())?;
-            let (tx, rx) = tokio::sync::oneshot::channel();
-            self.glue.actor.send(move |e| {
-                let url = e.sfu_url.clone();
-                let encrypted = key.encrypt(name.as_bytes(), rand::rng());
-                let update = links::CallLinkUpdateRequest { admin_passkey: &passkey, encrypted_name: Some(&encrypted), ..Default::default() };
-                links::update_call_link(e.cm.http_client(), &url, key, &auth.presentation, &update, Box::new(move |r| drop(tx.send(r))));
-            });
-            state = link_answer(rx).await?;
-        }
-        Ok(link_info(&state))
+        self.glue.make_link(name).await
+    }
+
+    fn answer_request(&self, who: &Aci, let_in: bool) {
+        self.glue.answer_asking(who, let_in);
+    }
+
+    fn remove_from_call(&self, who: &Aci, block: bool) {
+        self.glue.put_out(who, block);
     }
 
     async fn join_call_link(&self, link: &str) -> Result<GroupId, String> {
@@ -533,7 +484,11 @@ impl CallControl for Calls {
                 return Err(e.to_string());
             }
         };
-        let passkey = self.glue.groups.lock().unwrap().passkeys.get(&room).cloned();
+        let passkey = self.glue.client.link_passkey(&room).unwrap_or_else(|e| {
+            tracing::warn!("joining a call link without its passkey: {e}");
+            None
+        });
+        let admin = passkey.is_some();
         self.glue.group_phase(&room, GroupCallPhase::Connecting);
         let (glue, r) = (self.glue.clone(), room.clone());
         self.glue.actor.send(move |e| {
@@ -558,7 +513,10 @@ impl CallControl for Calls {
                         let mut g = glue.groups.lock().unwrap();
                         g.by_client.insert(cid, r);
                         g.link_clients.insert(cid);
+                        g.admin_of = admin.then_some(cid);
+                        g.asking.clear();
                         g.current = Some(cid);
+                        g.join_status = None;
                     }
                     e.media.outgoing_audio_track.set_enabled(true);
                     e.cm.set_deafened(cid, e.deafened);
@@ -600,7 +558,7 @@ impl CallControl for Calls {
             g.current.take()
         };
         let Some(cid) = cid else { return };
-        self.glue.actor.send(move |e| {
+        self.glue.with_client(cid, move |e| {
             e.cm.leave(cid);
             e.cm.disconnect(cid);
         });
@@ -922,12 +880,16 @@ impl SignalingSender for Glue {
 
     fn send_call_message_to_adhoc_group(
         &self,
-        _message: Vec<u8>,
-        _urgency: group_call::SignalingMessageUrgency,
+        message: Vec<u8>,
+        urgency: group_call::SignalingMessageUrgency,
         _expiration: u64,
-        _recipients_to_endorsements: HashMap<UserId, Vec<u8>>,
+        recipients_to_endorsements: HashMap<UserId, Vec<u8>>,
     ) -> RResult<()> {
-        Err(anyhow::anyhow!("call links aren't supported yet"))
+        // Our media key among them: unsent, nobody there could hear us. One
+        // by one, as RingRTC itself sends them to people it has no
+        // endorsement for (Signal's apps use those for one sealed send).
+        let to = recipients_to_endorsements.keys().filter_map(|u| aci_of_bytes(u)).filter(|a| *a != self.me).collect();
+        self.send_opaque(to, message, urgency)
     }
 }
 
@@ -1019,16 +981,30 @@ impl Glue {
         self.groups.lock().unwrap().by_client.get(&cid).cloned()
     }
 
-    /// RingRTC wants a fresh token or member list for a group call.
+    /// Do `f` with RingRTC's group client `cid`, on its thread, unless the
+    /// call has ended by then: an ended client is gone from `by_client`
+    /// (see `GroupUpdate::Ended`), and calling it again only gets RingRTC's
+    /// "Group Client not found".
+    fn with_client(&self, cid: group_call::ClientId, f: impl FnOnce(&mut Engine) + Send + 'static) {
+        let groups = self.groups.clone();
+        self.actor.send(move |e| {
+            if groups.lock().unwrap().by_client.contains_key(&cid) {
+                f(e);
+            }
+        });
+    }
+
+    /// RingRTC wants a token or member list for a group call: as it
+    /// connects and joins (three asks, just after the join fetched both),
+    /// and each day after. The join's own, minutes old, does.
     fn refresh_auth(&self, cid: group_call::ClientId, proof: bool) {
         let Some(group) = self.group_of(cid) else { return };
         let glue = self.clone();
         self.rt.spawn(async move {
-            match glue.client.group_call_auth(&group).await {
+            match glue.auth_for(&group).await {
                 Ok(auth) => {
-                    glue.auth.lock().unwrap().insert(group.clone(), (std::time::Instant::now(), auth.clone()));
                     glue.remember_members(&group, &auth);
-                    glue.actor.send(move |e| {
+                    glue.with_client(cid, move |e| {
                         if proof {
                             e.cm.set_membership_proof(cid, auth.proof.clone());
                         } else {
@@ -1063,11 +1039,28 @@ impl GroupUpdateHandler for Glue {
             }
             GroupUpdate::JoinStateChanged(cid, state) => {
                 let phase = match state {
+                    // Only our own leave is Left. Otherwise RingRTC is
+                    // ending the call itself (a refused join, removed
+                    // from the call…): Ended follows with why, and
+                    // saying Left first would lose that.
+                    JoinState::NotJoined(_) if self.groups.lock().unwrap().current == Some(cid) => return Ok(()),
                     JoinState::NotJoined(_) => GroupCallPhase::Left,
                     JoinState::Joined(ours) => {
-                        self.groups.lock().unwrap().devices.insert(ours, self.me.clone());
+                        let mut g = self.groups.lock().unwrap();
+                        g.devices.insert(ours, self.me.clone());
+                        let admin = g.admin_of == Some(cid);
+                        drop(g);
+                        if admin {
+                            // Said once we're in, whoever's asking: the app
+                            // offers what only a link's admin may.
+                            let Some(group) = self.group_of(cid) else { return Ok(()) };
+                            self.group_phase(&group, GroupCallPhase::Joined);
+                            self.asking(cid, None);
+                            return Ok(());
+                        }
                         GroupCallPhase::Joined
                     }
+                    JoinState::Pending(_) => GroupCallPhase::Waiting,
                     _ => GroupCallPhase::Joining,
                 };
                 if let Some(g) = self.group_of(cid) {
@@ -1096,8 +1089,11 @@ impl GroupUpdateHandler for Glue {
                 }
                 // One entry each, however many devices they're on.
                 let people = guild_core::calls::people_of(&devices_now, &self.me);
-                self.actor.send(move |e| e.cm.request_video(cid, wants, 0));
+                self.with_client(cid, move |e| e.cm.request_video(cid, wants, 0));
                 let _ = self.events.send(CallEvent::GroupPeople { group, people });
+            }
+            GroupUpdate::PeekChanged { client_id, peek_info } => {
+                self.asking(client_id, Some(peek_info.unique_pending_users().into_iter().filter_map(|u| aci_of_bytes(u)).collect()));
             }
             GroupUpdate::PeekResult { request_id, peek_result } => {
                 let Some(tx) = self.peeks.lock().unwrap().remove(&request_id) else { return Ok(()) };
@@ -1194,21 +1190,35 @@ impl GroupUpdateHandler for Glue {
                     let _ = self.events.send(CallEvent::MutedBy { group, by });
                 }
             }
+            // Gone from `by_client` before RingRTC lets go of it, so nothing
+            // queued after this calls into it (`Glue::with_client`).
             GroupUpdate::Ended(cid, reason, _) => {
-                let group = {
+                let (group, status) = {
                     let mut g = self.groups.lock().unwrap();
+                    let mut status = None;
                     if g.current == Some(cid) {
                         g.current = None;
                         g.in_call = None;
                         g.devices.clear();
                         g.heard.clear();
                         g.speaking.clear();
+                        status = g.join_status.take();
                     }
                     g.link_clients.remove(&cid);
-                    g.by_client.remove(&cid)
+                    g.admin_of = g.admin_of.filter(|c| *c != cid);
+                    (g.by_client.remove(&cid), status)
+                };
+                let reason = match (reason, status) {
+                    (CallEndReason::SfuClientFailedToJoin, Some(code)) if code >= 400 => guild_core::calls::refused_reason(code),
+                    (reason, _) => format!("{reason:?}"),
                 };
                 if let Some(group) = group {
-                    self.group_phase(&group, GroupCallPhase::Ended(format!("{reason:?}")));
+                    // A refused join's token isn't offered again: the next
+                    // try fetches a fresh one.
+                    if guild_core::calls::join_refused(&reason) {
+                        self.auth.lock().unwrap().remove(&group);
+                    }
+                    self.group_phase(&group, GroupCallPhase::Ended(reason));
                 }
                 self.actor.send(move |e| e.cm.delete_group_call_client(cid));
             }
@@ -1225,12 +1235,29 @@ struct Http {
     web: reqwest::Client,
     /// For Signal's hosts: trusts only Signal's roots (tls.rs).
     signal: reqwest::Client,
+    /// Where a join's answer is kept for its reason (`Groups::join_status`).
+    groups: Arc<Mutex<Groups>>,
+}
+
+/// The call server's path for peeks (GET) and joins (PUT).
+const PARTICIPANTS: &str = "/v2/conference/participants";
+
+/// What the call server said to a request that failed, for the log: its
+/// status and the start of its answer (it names what it didn't like), as
+/// plain text on one line. Never the request: that has the token.
+fn refusal_line(method: &reqwest::Method, url: &str, code: u16, body: &[u8]) -> String {
+    let path = reqwest::Url::parse(url).map(|u| u.path().to_string()).unwrap_or_default();
+    let said: String = String::from_utf8_lossy(body).chars().map(|c| if c.is_control() { ' ' } else { c }).take(200).collect();
+    match said.trim() {
+        "" => format!("Signal's call server said {code} to {method} {path}"),
+        said => format!("Signal's call server said {code} to {method} {path}: {said}"),
+    }
 }
 
 impl http::Delegate for Http {
     fn send_request(&self, request_id: u32, request: http::Request) {
         let web = if tls::is_signal_host(&request.url) { &self.signal } else { &self.web };
-        let (actor, web) = (self.actor.clone(), web.clone());
+        let (actor, web, groups) = (self.actor.clone(), web.clone(), self.groups.clone());
         self.rt.spawn(async move {
             let method = match request.method {
                 http::Method::Get => reqwest::Method::GET,
@@ -1238,7 +1265,8 @@ impl http::Delegate for Http {
                 http::Method::Post => reqwest::Method::POST,
                 http::Method::Delete => reqwest::Method::DELETE,
             };
-            let mut b = web.request(method, &request.url).timeout(Duration::from_secs(30));
+            let join = method == reqwest::Method::PUT && request.url.ends_with(PARTICIPANTS);
+            let mut b = web.request(method.clone(), &request.url).timeout(Duration::from_secs(30));
             for (k, v) in request.headers {
                 b = b.header(k, v);
             }
@@ -1248,7 +1276,16 @@ impl http::Delegate for Http {
             let response = match b.send().await {
                 Ok(r) => {
                     let code = r.status().as_u16();
-                    r.bytes().await.ok().map(|body| http::Response { status: code.into(), body: body.to_vec() })
+                    let body = r.bytes().await.ok();
+                    if join {
+                        // Kept before RingRTC hears it, so it's there when the call ends.
+                        groups.lock().unwrap().join_status = Some(code);
+                    }
+                    // A peek's 404 only means nobody's in the call.
+                    if code >= 400 && !(method == reqwest::Method::GET && code == 404) {
+                        tracing::warn!("{}", refusal_line(&method, &request.url, code, body.as_deref().unwrap_or_default()));
+                    }
+                    body.map(|body| http::Response { status: code.into(), body: body.to_vec() })
                 }
                 Err(err) => {
                     tracing::warn!("call server request failed: {err}");
@@ -1288,5 +1325,19 @@ impl ringrtc::webrtc::media::VideoSink for Frames {
 
     fn box_clone(&self) -> Box<dyn ringrtc::webrtc::media::VideoSink> {
         Box::new(self.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refusal_in_the_log_has_no_token() {
+        let url = "https://sfu.example/v2/conference/participants?token=secret";
+        assert_eq!(refusal_line(&reqwest::Method::PUT, url, 400, b""), "Signal's call server said 400 to PUT /v2/conference/participants");
+        let said = refusal_line(&reqwest::Method::GET, url, 401, "no\nentry".repeat(100).as_bytes());
+        assert!(said.starts_with("Signal's call server said 401 to GET /v2/conference/participants: no entry"), "{said}");
+        assert!(!said.contains("secret") && !said.contains('\n') && said.len() < 300, "{said}");
     }
 }

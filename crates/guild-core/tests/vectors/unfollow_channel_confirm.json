@@ -1,0 +1,9 @@
+{
+ "about": "Unfollowing an opt-in channel: we leave its Signal group and can follow again, so it isn't red. Once only the phone asked.",
+ "core": "guild_core::asks::unfollow_channel_confirm",
+ "pure": "unfollow_channel_confirm",
+ "dart": null,
+ "cases": [
+  {"in": {"name": "lfg"}, "out": {"title": "Unfollow #lfg?", "body": "You'll be removed from its Signal group. You can follow it again any time.", "action": "Unfollow", "danger": false, "reason": null}}
+ ]
+}

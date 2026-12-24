@@ -5,12 +5,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'native.dart';
+import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
 
-/// The most characters a box takes when the bot sets no limit.
-const formMaxChars = 4000;
+/// The most characters a box takes when the bot sets no limit
+/// (modal::MAX_VALUE, asked of core, which checks it).
+int get formMaxChars => Pure.limits['form_value'] as int;
 
 /// Show [form] (a ModalView) as a full-screen sheet. Submit sends the
 /// answers; Cancel (or closing it) puts the form away.
@@ -80,7 +81,7 @@ class _BotFormSheetState extends State<BotFormSheet> {
       });
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
-      final msg = e is NativeError ? e.message : '$e';
+      final msg = '$e';
       if (mounted) {
         setState(() {
           _sending = false;

@@ -57,6 +57,12 @@ impl Overlay {
         }
     }
 
+    /// Whether any is floating up now.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn showing(&self) -> bool {
+        self.live.showing(Instant::now())
+    }
+
     pub fn clear(&self) {
         self.live.clear();
     }

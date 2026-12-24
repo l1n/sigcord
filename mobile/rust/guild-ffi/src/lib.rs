@@ -17,22 +17,36 @@
 //! `{"type":"linked"}` and `{"type":"error","text":...}`.
 
 mod admin;
+mod at_rest;
 mod call_state;
 mod calls;
 mod challenge;
 mod chats;
+mod chat_words;
+mod choices;
+mod channel_editor;
+mod event_rules;
+mod invite_words;
+mod copy_ids;
 mod debug_log;
+mod delete_server;
+mod demo_slowmode;
 mod emoji_search;
 mod emoji_use;
+mod held;
 mod in_common;
+mod app_badge;
 mod inbox;
 mod lanes;
 mod map;
+mod mark_unread;
 mod mention;
 mod message_view;
 mod move_demo;
 mod my_profile;
+mod plain_group;
 mod pure;
+mod read_elsewhere;
 mod refusal;
 mod reports;
 mod sending;
@@ -48,6 +62,29 @@ mod video_reactions;
 mod play;
 mod view_once;
 mod viewed;
+mod stopping;
+mod history_card;
+mod linking;
+mod areas;
+mod pure_route;
+mod poll_words;
+mod search_words;
+mod debug_log_words;
+mod thread_words;
+mod automod_mentions;
+mod story_compose;
+mod present;
+mod copied;
+mod map_share_editor;
+mod app_words;
+mod notify_buttons;
+mod notify_menu;
+mod dm_words;
+mod channel_icon;
+mod find_person;
+mod new_group;
+mod screen_words;
+mod admin_words;
 
 use base64::Engine as _;
 use guild_core::client::{group_id, ChannelEdit, NewEmoji, RoleEdit};
@@ -98,7 +135,7 @@ fn default_device_name() -> String {
 }
 
 struct Session {
-    rt: tokio::runtime::Runtime,
+    rt: stopping::Rt,
     config: Config,
     client: Mutex<Option<Client>>,
     tx: mpsc::Sender<String>,
@@ -115,17 +152,22 @@ struct Session {
     pending: Mutex<Option<PendingStart>>,
     /// The demo's calls (see calls.rs), once asked for.
     calls: Mutex<Option<Arc<guild_core::calls::DemoCalls>>>,
+    /// Its files are being encrypted, or can't be opened yet (at_rest.rs).
+    opening: Mutex<Option<at_rest::Opening>>,
+    /// How the account's files are written, once they're open.
+    #[cfg_attr(not(feature = "presage"), allow(dead_code))]
+    kept: Mutex<Option<guild_core::at_rest::Opened>>,
     /// Linking in progress: stopped by `link_cancel` or a new `link`.
-    linking: Mutex<Option<tokio::task::AbortHandle>>,
+    linking: Mutex<Option<linking::Linking>>,
 }
 
 struct PendingStart {
     backend: Arc<dyn guild_core::backend::Backend>,
     data_dir: std::path::PathBuf,
+    vault: guild_core::at_rest::Vault,
 }
 
 /// Whether a data dir has none of this app's data (a backup may go in).
-#[cfg_attr(not(feature = "presage"), allow(dead_code))]
 fn fresh_data_dir(dir: &std::path::Path) -> bool {
     !["guild-state.json.z", "guild-state.json", "messages.redb"].iter().any(|n| dir.join(n).exists())
 }
@@ -169,21 +211,25 @@ impl Session {
             }
         });
         // Notifications core decided to show (settings already applied),
-        // as {"type":"notification", ...Notification}.
+        // and chats read since (read_elsewhere.rs), in order, as
+        // {"type":"notification", ...Notification}.
         let tx = self.tx.clone();
         let mut notes = client.notifications();
+        let c = client.clone();
         self.rt.spawn(async move {
             loop {
-                match notes.recv().await {
-                    Ok(n) => {
-                        let mut v = serde_json::to_value(&n).unwrap_or_default();
-                        v["type"] = json!("notification");
-                        if tx.send(v.to_string()).is_err() {
-                            break;
-                        }
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                let got = match notes.recv().await {
+                    Ok(n) => vec![n],
+                    // Some of what's read may be among those dropped.
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => c.read_chats(),
                     Err(_) => break,
+                };
+                for n in got {
+                    let mut v = serde_json::to_value(&n).unwrap_or_default();
+                    v["type"] = json!("notification");
+                    if tx.send(v.to_string()).is_err() {
+                        return;
+                    }
                 }
             }
         });
@@ -213,7 +259,7 @@ impl Session {
 
 /// Start a session. Returns 0 if the config can't be parsed or startup fails.
 fn new_session(config: Config) -> anyhow::Result<Arc<Session>> {
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+    let rt: stopping::Rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?.into();
     let (tx, rx) = mpsc::channel();
     Ok(Arc::new(Session {
         rt,
@@ -227,6 +273,8 @@ fn new_session(config: Config) -> anyhow::Result<Arc<Session>> {
         demo_stickers: Default::default(),
         demo_extras: Default::default(),
         pending: Mutex::new(None),
+        opening: Mutex::new(None),
+        kept: Mutex::new(None),
         linking: Mutex::new(None),
         calls: Mutex::new(None),
     }))
@@ -273,13 +321,19 @@ fn start(config_json: &str) -> anyhow::Result<u64> {
 
 #[cfg(feature = "presage")]
 fn start_presage(s: &Arc<Session>, db_path: &str) -> anyhow::Result<()> {
-    let path = std::path::PathBuf::from(db_path);
-    let opened = s.rt.block_on(guild_presage::PresageBackend::open(&path))?;
+    at_rest::start(s, std::path::PathBuf::from(db_path))
+}
+
+/// The account at `path`, its files open: its client, or linking.
+#[cfg(feature = "presage")]
+fn open_account(s: &Arc<Session>, path: &std::path::Path) -> anyhow::Result<()> {
+    let vault = at_rest::vault(s);
+    let opened = s.rt.block_on(guild_presage::PresageBackend::open_in(path, &vault))?;
     if let Some(backend) = opened {
         let data_dir = path.parent().map(|p| p.join("guild"));
         let client = s.rt.block_on(Client::start(
             Arc::new(backend),
-            guild_core::ClientOptions { data_dir, ..Default::default() },
+            guild_core::ClientOptions { data_dir, vault, ..Default::default() },
         ));
         s.attach(client);
     } else {
@@ -299,50 +353,17 @@ fn link(s: &Arc<Session>, device_name: Option<String>) -> anyhow::Result<Value> 
         anyhow::bail!("linking only works in presage mode");
     };
     let name = device_name.unwrap_or(default_name);
-    let s2 = s.clone();
-    let task = s.rt.spawn(async move {
-        let path = std::path::PathBuf::from(&db_path);
-        // Signal closes the pairing socket after about 90 s with no scan
-        // (sooner if the connection drops). As on the desktop, show a fresh
-        // code then, for up to an hour, instead of a dead one.
-        let mut attempt = 0;
-        let linked = loop {
-            attempt += 1;
-            let tx = s2.tx.clone();
-            let on_url = move |url: String| {
-                let _ = tx.send(json!({"type": "link_url", "url": url}).to_string());
-            };
-            let started = std::time::Instant::now();
-            match guild_presage::PresageBackend::link(&path, &name, on_url).await {
-                // A code that expired unscanned takes a minute or more;
-                // anything quicker is a real error worth showing.
-                Err(e) if attempt < 40 && started.elapsed() > std::time::Duration::from_secs(45) => {
-                    tracing::info!("link code expired ({e:#}); showing a new one");
-                }
-                other => break other,
-            }
-        };
-        match linked {
-            Ok(backend) => {
-                let data_dir = path.parent().map(|p| p.join("guild")).unwrap_or_else(|| std::path::PathBuf::from("guild"));
-                if fresh_data_dir(&data_dir) {
-                    // Nothing of ours here yet: a backup may be restored
-                    // before the client starts on this folder.
-                    *s2.pending.lock().unwrap() = Some(PendingStart { backend: Arc::new(backend), data_dir });
-                    s2.push(json!({"type": "linked", "restore": true}));
-                } else {
-                    let client = Client::start(Arc::new(backend), guild_core::ClientOptions { data_dir: Some(data_dir), ..Default::default() }).await;
-                    s2.push(json!({"type": "linked"}));
-                    s2.attach(client);
-                }
-            }
-            // guild-presage's error already starts "linking failed".
-            Err(e) => s2.push(json!({"type": "error", "text": format!("{e:#}")})),
+    let path = std::path::PathBuf::from(&db_path);
+    let vault = at_rest::vault(s);
+    let data_dir = path.parent().map(|p| p.join("guild")).unwrap_or_else(|| std::path::PathBuf::from("guild"));
+    let v2 = vault.clone();
+    linking::begin(s, data_dir, vault, move |registered, on_url| {
+        let (path, vault, name) = (path.clone(), v2.clone(), name.clone());
+        async move {
+            let b = guild_presage::PresageBackend::link_in(&path, &vault, &name, &registered, on_url).await?;
+            Ok(Arc::new(b) as Arc<dyn guild_core::backend::Backend>)
         }
     });
-    if let Some(old) = s.linking.lock().unwrap().replace(task.abort_handle()) {
-        old.abort();
-    }
     Ok(Value::Null)
 }
 
@@ -363,6 +384,9 @@ enum Req {
     GroupCallAuth { group: String },
     CallLinkAuth { root_key: String },
     CallLinkCreateAuth { root_key: String, room_id: String },
+    CallLinkKeep { room_id: String, admin: String },
+    CallLinkAdmin { room_id: String },
+    CallLinksMoveIn { keys: std::collections::BTreeMap<String, String> },
     CallLog { peer: String, call: String, at: u64, outgoing: bool, accepted: bool, reason: String },
     CallPlace { peer: String },
     CallAccept { call: String },
@@ -376,7 +400,10 @@ enum Req {
     CallRaiseHand { raise: bool },
     CallRemoteMute { aci: String },
     CallLinkCreate { #[serde(default)] name: String },
-    CallLinkRead { link: String },
+    CallLinkAsk { link: String, #[serde(default)] admin: Option<String>, #[serde(default)] change: Option<guild_core::calls::links::LinkChange> },
+    CallLinks { ask: guild_core::client::LinkAsk },
+    CallAnswerRequest { aci: String, let_in: bool },
+    CallRemove { aci: String, #[serde(default)] block: bool },
     CallLinkJoin { link: String },
     Soundboard,
     SoundWav { emoji: String },
@@ -395,6 +422,9 @@ enum Req {
     DemoCallVideoBy { who: String, video: bool, #[serde(default)] presenting: bool },
     DemoCallRemoteVideo { on: bool, #[serde(default)] screen: bool },
     Status,
+    /// What the person chose where the account's files can't be opened
+    /// (at_rest.rs).
+    AtRestDo { #[serde(rename = "do")] what: guild_core::at_rest::words::Do },
     Me,
     Capabilities,
     Servers,
@@ -465,7 +495,11 @@ enum Req {
     // ---- viewed receipts (viewed.rs): someone's voice message played
     Viewed { group: String, author: String, sent_at: u64 },
     // ---- groups in common (in_common.rs)
-    GroupsInCommon { member: String },
+    GroupsInCommon { member: String, #[serde(default)] request: bool },
+    // ---- the number on the app's icon (app_badge.rs)
+    AppBadge { #[serde(default)] group: Option<String> },
+    // ---- Delete Server (delete_server.rs)
+    DeleteServer { server: String },
     // ---- reporting (reports.rs)
     SpamTarget { group: String },
     ReportSpam { group: String, #[serde(default)] block: bool },
@@ -511,6 +545,9 @@ enum Req {
     Edit { group: String, sent_at: u64, text: String },
     Delete { group: String, sent_at: u64 },
     MarkRead { group: String },
+    /// A notification's Mark As Read (and its Reply's read): answered once
+    /// it's saved and told, as the press's background time lasts till then.
+    MarkReadReported { group: String },
     TypingStarted { group: String, started: bool },
 
     CreateServer { name: String, #[serde(default)] icon: Option<String> },
@@ -636,6 +673,8 @@ enum Req {
     RequestSync { server: String },
     Reconcile { server: String },
     PendingPlan { server: String },
+    /// Try Again on people still being taken out (`members`' `removing`).
+    RetryRemovals { server: String },
     Link { #[serde(default)] device_name: Option<String> },
     /// Leaving the link screen: stop fetching codes.
     LinkCancel,
@@ -681,9 +720,16 @@ enum Req {
     },
     HidePlainChats,
     SetHidePlainChats { on: bool },
+    // ---- Developer Mode, and what each menu offers to copy (copy_ids.rs)
+    DeveloperMode,
+    SetDeveloperMode { on: bool },
+    CopyItems { target: guild_core::engine::copy_ids::CopyTarget },
     // ---- texts from the composer (sending.rs)
     StartText { group: String, text: String, #[serde(default)] reply_to: Option<RefJson> },
     StartInThread { server: String, id: String, text: String, #[serde(default)] group: Option<String>, #[serde(default)] reply_to: Option<RefJson> },
+    StartAttachmentInThread { server: String, id: String, path: String, #[serde(default)] caption: String, #[serde(default)] group: Option<String>, #[serde(default)] reply_to: Option<RefJson> },
+    SendAttachments { group: String, paths: Vec<String>, #[serde(default)] caption: String, #[serde(default)] reply_to: Option<RefJson> },
+    StartAttachmentsInThread { server: String, id: String, paths: Vec<String>, #[serde(default)] caption: String, #[serde(default)] group: Option<String>, #[serde(default)] reply_to: Option<RefJson> },
     SendOutcome { group: String, sent_at: u64, #[serde(default)] wait_ms: Option<u64> },
     DemoSendTrouble { #[serde(default)] plan: Vec<(u64, bool)>, #[serde(default)] uploads: u32 },
     DemoChat { group: String },
@@ -777,6 +823,8 @@ enum Req {
     DismissEphemeral { group: String, author: String, sent_at: u64 },
     /// Our favourite GIFs (kept on this device), newest first.
     Gifs,
+    /// A saved GIF's bytes, where its file is encrypted.
+    GifFile { id: String },
     /// Save a message's GIF (its `index`th attachment) to the favourites.
     SaveGif { group: String, author: String, sent_at: u64, #[serde(default)] index: usize },
     RemoveGif { id: String },
@@ -982,14 +1030,14 @@ enum Req {
     /// Slash commands starting with `prefix` (as typed, "/" or not), for
     /// the composer's autocomplete; "" for all of a server's. With `group`
     /// (a channel), only those we may use there (roles and channels).
-    Commands { server: String, #[serde(default)] prefix: String, #[serde(default)] group: Option<String> },
+    Commands { server: String, #[serde(default)] prefix: String, #[serde(default)] group: Option<String>, #[serde(default)] in_thread: bool },
     /// Who may use a command, and where: role ids (none: everyone) and
     /// channel ids (none: all). Needs manage_webhooks.
     SetCommandAccess { server: String, name: String, #[serde(default)] roles: Vec<String>, #[serde(default)] channels: Vec<String> },
     /// What the command being typed in `text` takes, for the hint above the
     /// box: {name, description, options: [{name, description, kind,
     /// required, filled}], current, typed, choices, problem}, or null.
-    CommandHint { group: String, text: String },
+    CommandHint { group: String, text: String, #[serde(default)] in_thread: bool },
     /// Set the commands `bot` answers in a server (replacing its others);
     /// none removes them.
     RegisterCommands { server: String, bot: String, commands: Vec<CommandJson> },
@@ -1116,8 +1164,8 @@ fn channel_kind(kind: &str) -> ChannelKind {
     }
 }
 
-/// Signal's attachment size limit.
-pub const MAX_ATTACHMENT: u64 = 100 * 1024 * 1024;
+/// Signal's attachment size limit (core's, for staging too).
+pub const MAX_ATTACHMENT: u64 = guild_core::staging::MAX_FILE_BYTES;
 
 /// Paths to send come from the app, but check them anyway: an absolute path
 /// to a regular file (not a device such as /dev/zero, which would be read
@@ -1167,10 +1215,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         return link(s, device_name);
     }
     if let Req::LinkCancel = req {
-        if let Some(h) = s.linking.lock().unwrap().take() {
-            h.abort();
-        }
-        return Ok(Value::Null);
+        return Ok(json!({"linked": linking::cancel(s)}));
     }
     if let Req::EmojiCatalog = req {
         return Ok(emoji_catalog().clone());
@@ -1270,7 +1315,10 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             Config::Presage { .. } => "presage",
         };
         let restore = s.pending.lock().unwrap().is_some();
-        return Ok(json!({"mode": mode, "ready": c.is_some(), "me": c.map(|c| c.me().0), "restore": restore}));
+        return Ok(json!({"mode": mode, "ready": c.is_some(), "me": c.map(|c| c.me().0), "restore": restore, "opening": at_rest::showing(s), "at_rest": at_rest::status(s)}));
+    }
+    if let Req::AtRestDo { what } = &req {
+        return at_rest::press(s, *what);
     }
     if let Req::RestoreBackup { path, key } = &req {
         return restore_and_start(s, Some((path, key)));
@@ -1288,6 +1336,9 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         | Req::GroupCallAuth { .. }
         | Req::CallLinkAuth { .. }
         | Req::CallLinkCreateAuth { .. }
+        | Req::CallLinkKeep { .. }
+        | Req::CallLinkAdmin { .. }
+        | Req::CallLinksMoveIn { .. }
         | Req::CallLog { .. }
         | Req::CallPlace { .. }
         | Req::CallAccept { .. }
@@ -1301,7 +1352,10 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         | Req::CallRaiseHand { .. }
         | Req::CallRemoteMute { .. }
         | Req::CallLinkCreate { .. }
-        | Req::CallLinkRead { .. }
+        | Req::CallLinkAsk { .. }
+        | Req::CallLinks { .. }
+        | Req::CallAnswerRequest { .. }
+        | Req::CallRemove { .. }
         | Req::CallLinkJoin { .. }
         | Req::Soundboard
         | Req::SoundWav { .. }
@@ -1320,12 +1374,15 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         | Req::DemoCallVideoBy { .. }
         | Req::DemoCallRemoteVideo { .. }) => calls::handle(s, &c, r)?,
         r @ (Req::Home { .. } | Req::HidePlainChats | Req::SetHidePlainChats { .. }) => chats::handle(&c, r)?,
+        r @ (Req::DeveloperMode | Req::SetDeveloperMode { .. } | Req::CopyItems { .. }) => copy_ids::handle(&c, r)?,
         r @ (Req::UnreadMarker { .. } | Req::MessageDepth { .. } | Req::ActedIn { .. } | Req::MarkServerRead { .. }) => unread::handle(&c, r)?,
         Req::NewMessagePeople => to_value(rt.block_on(c.new_message_people()))?,
         Req::ShareTargets => to_value(c.share_targets())?,
         r @ (Req::OpenViewOnce { .. } | Req::CloseViewOnce) => view_once::handle(s, &c, r)?,
         r @ Req::Viewed { .. } => viewed::handle(&c, r)?,
         r @ Req::GroupsInCommon { .. } => in_common::handle(&c, r)?,
+        r @ Req::AppBadge { .. } => app_badge::handle(&c, r)?,
+        r @ Req::DeleteServer { .. } => delete_server::handle(s, &c, r)?,
         r @ (Req::SpamTarget { .. }
         | Req::ReportSpam { .. }
         | Req::ReportMessageAudience { .. }
@@ -1339,7 +1396,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         }
         r @ Req::EmojiSearch { .. } => emoji_search::handle(&c, r)?,
         r @ Req::PlayFile { .. } => play::handle(s, &c, r)?,
-        r @ (Req::StartText { .. } | Req::StartInThread { .. } | Req::SendOutcome { .. } | Req::DemoSendTrouble { .. } | Req::DemoChat { .. } | Req::StartPost { .. } | Req::StartMediaPost { .. }) => sending::handle(s, &c, r)?,
+        r @ (Req::StartText { .. } | Req::StartInThread { .. } | Req::StartAttachmentInThread { .. } | Req::SendAttachments { .. } | Req::StartAttachmentsInThread { .. } | Req::SendOutcome { .. } | Req::DemoSendTrouble { .. } | Req::DemoChat { .. } | Req::StartPost { .. } | Req::StartMediaPost { .. }) => sending::handle(s, &c, r)?,
         r @ (Req::Inbox { .. } | Req::MarkInboxRead) => inbox::handle(s, &c, r)?,
         r @ (Req::StartSticker { .. }
         | Req::StickerShelf { .. }
@@ -1353,6 +1410,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         | Req::StickerPackAct { .. }) => stickers::handle(s, &c, r)?,
         r @ (Req::MyProfile | Req::SetMyProfile { .. } | Req::PhotoOpen { .. } | Req::PhotoPrepare { .. }) => my_profile::handle(s, &c, r)?,
         Req::Status
+        | Req::AtRestDo { .. }
         | Req::Link { .. }
         | Req::LinkCancel
         | Req::EmojiCatalog
@@ -1367,16 +1425,16 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         | Req::DemoWebhooks { .. }
         | Req::RestoreBackup { .. }
         | Req::SkipRestore => unreachable!(),
-        Req::Commands { server, prefix, group } => {
+        Req::Commands { server, prefix, group, in_thread } => {
             anyhow::ensure!(prefix.len() <= 64, "that isn't a command");
             match group {
-                Some(g) => to_value(c.commands_in(&group_id(&g)?, &prefix))?,
+                Some(g) => to_value(c.commands_at(&group_id(&g)?, in_thread, &prefix))?,
                 None => to_value(c.commands(&sid(&server), &prefix))?,
             }
         }
-        Req::CommandHint { group, text } => {
+        Req::CommandHint { group, text, in_thread } => {
             anyhow::ensure!(text.len() <= 8000, "too long");
-            to_value(c.command_hint(&group_id(&group)?, &text))?
+            to_value(c.command_hint_at(&group_id(&group)?, in_thread, &text))?
         }
         Req::SetCommandAccess { server, name, roles, channels } => {
             let max = guild_core::manifest::MAX_COMMAND_LIMITS;
@@ -1761,6 +1819,10 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             c.mark_read(&group_id(&group)?);
             Value::Null
         }
+        Req::MarkReadReported { group } => {
+            rt.block_on(c.mark_read_reported(&group_id(&group)?));
+            Value::Null
+        }
         Req::TypingStarted { group, started } => {
             rt.block_on(c.typing_started(&group_id(&group)?, started));
             Value::Null
@@ -1872,8 +1934,8 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             Value::Null
         }
         Req::Invite { server, member, sync } => {
-            rt.block_on(c.invite(&sid(&server), &parse_aci(&member)?, sync))?;
-            Value::Null
+            // What to say of it, in core's words.
+            json!(rt.block_on(c.invite_told(&sid(&server), &parse_aci(&member)?, sync))?)
         }
         Req::Kick { server, member, reason } => {
             rt.block_on(c.kick_with_reason(&sid(&server), &parse_aci(&member)?, &reason))?;
@@ -2014,6 +2076,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         }
         Req::Modals => to_value(c.modals())?,
         Req::Gifs => to_value(c.gifs())?,
+        Req::GifFile { id } => json!(B64.encode(c.gif_file(&id)?)),
         Req::SaveGif { group, author, sent_at, index } => {
             let r = MessageRef { group: group_id(&group)?, author: parse_aci(&author)?, sent_at };
             to_value(rt.block_on(c.save_gif(&r, index))?)?
@@ -2187,8 +2250,11 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             c.confirm_age();
             Value::Null
         }
+        // A chat core can't place (a DM's) has none, as on the desktop.
         Req::FollowTargets { group } => Value::Array(
-            c.follow_targets(&group_id(&group)?)
+            group_id(&group)
+                .map(|g| c.follow_targets(&g))
+                .unwrap_or_default()
                 .into_iter()
                 .map(|(server, channel, label)| json!({"server": server.0, "channel": channel.0, "label": label}))
                 .collect(),
@@ -2356,6 +2422,10 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             let plan = rt.block_on(c.reconcile(&sid(&server)))?;
             json!({"ops": plan.ops.len(), "blocked": plan.blocked.iter().map(|(g, why)| json!({"group": g.to_base64(), "why": why})).collect::<Vec<_>>()})
         }
+        Req::RetryRemovals { server } => {
+            c.retry_removals(&sid(&server));
+            Value::Null
+        }
         Req::PendingPlan { server } => match c.pending_plan(&sid(&server)) {
             Some(plan) => json!({
                 "ops": plan.ops.len(),
@@ -2519,11 +2589,11 @@ fn restore_and_start(s: &Arc<Session>, backup: Option<(&String, &String)>) -> an
         anyhow::ensure!(f.is_absolute() && f.is_file(), "pick the backup file");
         anyhow::ensure!(key.len() <= 200, "that isn't a recovery key");
         std::fs::create_dir_all(&p.data_dir)?;
-        Client::restore_backup(std::path::Path::new(path), key, &p.data_dir, &p.backend.me())?;
+        Client::restore_backup(std::path::Path::new(path), key, &p.data_dir, &p.backend.me(), &p.vault)?;
     }
     let p = pending.take().expect("checked above");
     drop(pending);
-    let client = s.rt.block_on(Client::start(p.backend, guild_core::ClientOptions { data_dir: Some(p.data_dir), ..Default::default() }));
+    let client = s.rt.block_on(Client::start(p.backend, guild_core::ClientOptions { data_dir: Some(p.data_dir), vault: p.vault, ..Default::default() }));
     s.attach(client);
     Ok(Value::Null)
 }
@@ -2688,6 +2758,12 @@ pub fn call(h: u64, request: &str) -> String {
     if let Some(out) = switcher::route(&s, request) {
         return out;
     }
+    if let Some(out) = history_card::route(&s, request) {
+        return out;
+    }
+    if let Some(out) = mark_unread::route(&s, request) {
+        return out;
+    }
     if let Some(out) = debug_log::route(&s, request) {
         return out;
     }
@@ -2703,10 +2779,25 @@ pub fn call(h: u64, request: &str) -> String {
     if let Some(out) = update_demo::route(&s, request) {
         return out;
     }
+    if let Some(out) = demo_slowmode::route(&s, request) {
+        return out;
+    }
+    if let Some(out) = read_elsewhere::route(&s, request) {
+        return out;
+    }
     if let Some(out) = updates::route(&s, request) {
         return out;
     }
     if let Some(out) = sticker_maker::route(&s, request) {
+        return out;
+    }
+    if let Some(out) = plain_group::route(&s, request) {
+        return out;
+    }
+    if let Some(out) = find_person::route(&s, request) {
+        return out;
+    }
+    if let Some(out) = new_group::route(&s, request) {
         return out;
     }
     let req: Req = match serde_json::from_str(request) {
@@ -2745,15 +2836,7 @@ pub fn stop(h: u64) {
     let s = SESSIONS.lock().unwrap().remove(&h);
     map::forget(h);
     if let Some(s) = s {
-        updates::forget(&s);
-        if let Some(c) = s.client.lock().unwrap().take() {
-            c.shutdown();
-        }
-        s.demo.lock().unwrap().take();
-        // Dropping the runtime blocks on its tasks; do it on a thread of its own.
-        if let Ok(s) = Arc::try_unwrap(s) {
-            std::thread::spawn(move || drop(s));
-        }
+        stopping::stop(s);
     }
 }
 
@@ -2870,7 +2953,7 @@ mod tests {
     /// `link` leaves one, waiting for restore_backup or skip_restore.
     fn just_linked(backend: Arc<dyn guild_core::backend::Backend>, data_dir: std::path::PathBuf) -> u64 {
         let s = new_session(Config::Demo { live: false, data_dir: None, linked_as: None }).unwrap();
-        *s.pending.lock().unwrap() = Some(PendingStart { backend, data_dir });
+        *s.pending.lock().unwrap() = Some(PendingStart { backend, data_dir, vault: Default::default() });
         let h = NEXT.fetch_add(1, Ordering::SeqCst);
         SESSIONS.lock().unwrap().insert(h, s);
         h
@@ -3473,6 +3556,22 @@ mod tests {
             let m = ok(h, json!({"method": "members", "server": sid}));
             m["sections"].as_array().unwrap().iter().flat_map(|s| s["members"].as_array().unwrap().iter()).any(|m| m["name"] == "Grace" && m["presence"] == "dnd" && m["status_text"] == "on owl watch")
         }));
+        // Someone kicked while Signal can't be reached: core's words come
+        // with the members, and Try Again once it can takes them out.
+        let (net, you) = {
+            let s = session(h).unwrap();
+            let d = s.demo.lock().unwrap();
+            let d = d.as_ref().unwrap();
+            (d.network.clone(), d.you.me())
+        };
+        net.trouble_groups(&you, Some(guild_core::mock::GroupTrouble::Down));
+        ok(h, json!({"method": "kick", "server": sid, "member": linus}));
+        let removing = || ok(h, json!({"method": "members", "server": sid}))["removing"].clone();
+        assert!(wait_for(|| removing()["retry"] == "Try Again"), "{}", removing());
+        assert_eq!((removing()["title"].as_str(), removing()["people"][0]["aci"].as_str()), (Some("Still Being Removed"), linus.as_str()));
+        net.trouble_groups(&you, None);
+        ok(h, json!({"method": "retry_removals", "server": sid}));
+        assert!(wait_for(|| removing().is_null()), "{}", removing());
         // Core's notifications come through as changes: the mention, and the
         // message request.
         assert!(drain_until(h, |v| v["type"] == "notification" && v["mention"] == true && v["author_name"] == "Ada"));
@@ -3549,6 +3648,13 @@ mod tests {
         // Following Night Owls' announcements into the copy's #general.
         let news = channel_named(h, &sid, "announcements")["group"].as_str().unwrap().to_string();
         assert!(ok(h, json!({"method": "follow_targets", "group": general})).as_array().unwrap().is_empty(), "only announcement channels");
+        // Nor a Home chat: the phone asks for every chat, as the computer does,
+        // and core answers none outside our servers.
+        let home: Vec<Value> = ok(h, json!({"method": "channels", "server": "home"}))["categories"].as_array().unwrap().iter().flat_map(|k| k["channels"].as_array().unwrap().clone()).collect();
+        assert!(!home.is_empty());
+        for chat in &home {
+            assert!(ok(h, json!({"method": "follow_targets", "group": chat["group"]})).as_array().unwrap().is_empty(), "{chat}");
+        }
         let targets = ok(h, json!({"method": "follow_targets", "group": news}));
         let t = targets.as_array().unwrap().iter().find(|t| t["label"] == "Night Owls II #general").expect("the copy is a target").clone();
         assert_eq!(t["server"], copy.as_str());
@@ -3611,7 +3717,8 @@ mod tests {
         let memes = channel_named(h, &sid, "memes");
         assert!(err(h, json!({"method": "set_command_access", "server": sid, "name": "weather", "roles": ["nope"]})).contains("no such role"));
         ok(h, json!({"method": "set_command_access", "server": sid, "name": "weather", "channels": [memes["id"]]}));
-        let here = |g: &str| ok(h, json!({"method": "commands", "server": sid, "prefix": "", "group": g})).as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        // The bots' commands (built-in ones are offered too: slash_builtin.rs).
+        let here = |g: &str| ok(h, json!({"method": "commands", "server": sid, "prefix": "", "group": g})).as_array().unwrap().iter().filter(|c| c["builtin"] != true).map(|c| c["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
         assert!(!here(&general).contains(&"weather".to_string()) && here(&general).len() == 8, "{:?}", here(&general));
         assert!(here(memes["group"].as_str().unwrap()).contains(&"weather".to_string()));
         assert_eq!(ok(h, json!({"method": "commands", "server": sid, "prefix": "/we"}))[0]["access"], "Everyone · #memes");
@@ -4058,6 +4165,8 @@ mod tests {
 
         // Favourite GIFs: Grace's owl in #memes.
         let owl = msgs(&memes).into_iter().find(|m| m["attachments"][0]["content_type"] == "image/gif").expect("the demo's GIF");
+        // Which of its files may be saved is core's, for both apps.
+        assert_eq!(owl["actions"]["save_gifs"], json!([0]), "{owl}");
         let r = json!({"group": memes, "author": owl["author"], "sent_at": owl["sent_at"]});
         let save = |index: usize| json!({"method": "save_gif", "group": r["group"], "author": r["author"], "sent_at": r["sent_at"], "index": index});
         assert!(err(h, save(3)).contains("attachment"));
@@ -4227,10 +4336,32 @@ mod tests {
         // Call links (the demo's): made, read, joined as a group call.
         let link = ok(h, json!({"method": "call_link_create", "name": "Book club"}));
         assert_eq!(link["name"], "Book club");
-        assert_eq!(ok(h, json!({"method": "call_link_read", "link": link["link"]}))["room"], link["room"]);
-        assert!(err(h, json!({"method": "call_link_read", "link": "https://example.com"})).contains("isn't"));
+        let asked = |v: Value| ok(h, json!({"method": "call_link_ask", "link": v}));
+        assert_eq!(asked(link["link"].clone())["info"]["name"], "Book club");
+        assert!(asked(json!("https://example.com"))["fail"]["other"].as_str().unwrap().contains("isn't"));
+        // The list, and a change: may we, ask the call server, take its answer.
+        let links = |ask: Value| ok(h, json!({"method": "call_links", "ask": ask}));
+        let list = links(json!({"ask": "list"}));
+        assert_eq!((&list[0]["title"], &list[0]["room"]), (&json!("Book club"), &link["room"]));
+        assert!(list.as_array().unwrap().len() > 4, "and the demo's own, in every state");
+        let job = links(json!({"ask": "start", "room": link["room"], "change": {"change": "rename", "name": "Chess"}}));
+        let answer = ok(h, json!({"method": "call_link_ask", "link": job["link"], "admin": job["admin"], "change": job["change"]}));
+        links(json!({"ask": "done", "room": link["room"], "change": job["change"], "answer": answer}));
+        assert_eq!(links(json!({"ask": "list"}))[0]["title"], "Chess");
+        assert!(err(h, json!({"method": "call_links", "ask": {"ask": "remove", "room": link["room"]}})).contains("can't be done"));
         assert_eq!(ok(h, json!({"method": "call_link_join", "link": link["link"]})), link["room"]);
         assert!(drain_until(h, |v| v["event"] == "group" && v["group"] == link["room"] && v["phase"] == "joined"));
+        // Our link's call: people ask, and are let in.
+        let asking = std::cell::RefCell::new(String::new());
+        assert!(drain_until(h, |v| {
+            let who = v["who"][0].as_str().filter(|_| v["event"] == "join_requests");
+            who.is_some_and(|w| { *asking.borrow_mut() = w.into(); true })
+        }));
+        let asking = asking.into_inner();
+        ok(h, json!({"method": "call_answer_request", "aci": asking, "let_in": true}));
+        assert!(drain_until(h, |v| v["event"] == "group_people" && v["people"][0]["aci"] == asking.as_str()));
+        ok(h, json!({"method": "call_remove", "aci": asking, "block": true}));
+        assert!(drain_until(h, |v| v["event"] == "group_people" && v["people"] == json!([])));
         ok(h, json!({"method": "call_leave_group"}));
         assert!(drain_until(h, |v| v["event"] == "group" && v["phase"] == "left"));
         // What RingRTC asks for under Signal (the mock's answers here).
@@ -4246,6 +4377,16 @@ mod tests {
         assert!(link["presentation"].is_string() && link["endorsement_public_key"].is_string());
         let create = ok(h, json!({"method": "call_link_create_auth", "root_key": key, "room_id": B64.encode([2u8; 32])}));
         assert!(create["presentation"].is_string() && create["public_params"].is_string());
+        // Our links' admin passkeys: kept, asked for, and an earlier build's
+        // moved in (one that can't be read isn't said to be).
+        let (room, admin) = (B64.encode([2u8; 32]), B64.encode([3u8; 32]));
+        assert_eq!(ok(h, json!({"method": "call_link_admin", "room_id": room})), Value::Null);
+        ok(h, json!({"method": "call_link_keep", "room_id": room, "admin": admin}));
+        assert_eq!(ok(h, json!({"method": "call_link_admin", "room_id": room})), admin.as_str());
+        let moved = B64.encode([4u8; 32]);
+        let keys = json!({&moved: &admin, "not a room": &admin, B64.encode([5u8; 32]): "", B64.encode([6u8; 32]): "?"});
+        assert_eq!(ok(h, json!({"method": "call_links_move_in", "keys": keys})), json!([moved]));
+        assert_eq!(ok(h, json!({"method": "call_link_admin", "room_id": moved})), admin.as_str());
         // Sending a signal reaches the mock network; a malformed one doesn't.
         ok(h, json!({"method": "call_signal_send", "peer": ada, "signal": {"kind": "busy", "id": "18446744073709551615"}}));
         assert!(err(h, json!({"method": "call_signal_send", "peer": ada, "signal": {"kind": "busy", "id": 7}})).contains("id"));

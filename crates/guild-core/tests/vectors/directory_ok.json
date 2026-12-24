@@ -1,0 +1,44 @@
+{
+ "about": "Whether the channel editor shows Directory: a text or announcement chat, where listings are posted. The phone showed it on voice channels and forums too.",
+ "core": "guild_core::channel_editor::directory_ok",
+ "pure": "directory_ok",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "key": "text"
+   },
+   "out": true
+  },
+  {
+   "in": {
+    "key": "announcement"
+   },
+   "out": true
+  },
+  {
+   "in": {
+    "key": "voice"
+   },
+   "out": false
+  },
+  {
+   "in": {
+    "key": "stage"
+   },
+   "out": false
+  },
+  {
+   "in": {
+    "key": "forum"
+   },
+   "out": false
+  },
+  {
+   "in": {
+    "key": "media"
+   },
+   "out": false
+  }
+ ]
+}

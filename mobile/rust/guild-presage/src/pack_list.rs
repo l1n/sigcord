@@ -11,6 +11,7 @@
 //! Signal's file servers, which a messaging-only network blocks.
 
 use crate::{other, Mgr};
+use guild_core::at_rest::Vault;
 use guild_core::backend::BResult;
 use guild_core::ids::PackRef;
 use presage::store::{ContentsStore, StickerPack};
@@ -22,6 +23,7 @@ use std::rc::Rc;
 #[derive(Default)]
 pub(crate) struct Packs {
     file: RefCell<Option<PathBuf>>,
+    vault: RefCell<Vault>,
     /// (id, key, title), ids and keys in hex, in the order first seen.
     known: RefCell<Option<Vec<(String, String, String)>>>,
     /// The last pack read whole, for its stickers' images.
@@ -30,7 +32,8 @@ pub(crate) struct Packs {
 
 impl Packs {
     /// Keep the list in a file beside the store at `db`.
-    pub(crate) fn keep_beside(&self, db: &Path) {
+    pub(crate) fn keep_beside(&self, db: &Path, vault: &Vault) {
+        *self.vault.borrow_mut() = vault.clone();
         *self.file.borrow_mut() = Some(db.with_file_name("sticker-packs.json"));
     }
 
@@ -39,7 +42,7 @@ impl Packs {
             return k.clone();
         }
         let Some(file) = self.file.borrow().clone() else { return vec![] };
-        let Ok(v) = std::fs::read(&file).map_err(|_| ()).and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|_| ())) else { return vec![] };
+        let Ok(v) = self.vault.borrow().read(&file).map_err(|_| ()).and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|_| ())) else { return vec![] };
         v.as_array()
             .map(|rows| {
                 rows.iter()
@@ -55,7 +58,7 @@ impl Packs {
     fn save(&self, known: &[(String, String, String)]) {
         if let Some(file) = self.file.borrow().as_ref() {
             let rows: Vec<Value> = known.iter().map(|(i, k, t)| json!([i, k, t])).collect();
-            if let Err(e) = std::fs::write(file, Value::Array(rows).to_string()) {
+            if let Err(e) = self.vault.borrow().write(file, Value::Array(rows).to_string().as_bytes()) {
                 tracing::warn!("sticker pack list: {e}");
             }
         }
@@ -115,12 +118,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("presage.db");
         let a = Packs::default();
-        a.keep_beside(&db);
+        a.keep_beside(&db, &Vault::plain());
         assert!(a.load().is_empty());
         let rows = vec![("aa".to_string(), "bb".to_string(), "Night Birds".to_string())];
         a.save(&rows);
         let b = Packs::default();
-        b.keep_beside(&db);
+        b.keep_beside(&db, &Vault::plain());
         assert_eq!(b.load(), rows);
         std::fs::write(dir.join("sticker-packs.json"), "not json").unwrap();
         assert!(b.load().is_empty(), "a bad file reads as nothing known");

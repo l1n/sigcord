@@ -1,53 +1,69 @@
 //! Signal's call links: a call anyone with the link can ask to join, from
-//! any Signal app. Make one (with a name) and copy it, or paste one to see
-//! its name and join. Its call is a group call under the link's own room,
-//! with no Signal group behind it, so the call view is titled with the
-//! link's name ("Call link" when it has none).
+//! any Signal app. The dialog makes one, looks one up and joins it, and
+//! lists those we made, to rename, change or delete. What a link is, what
+//! may be done with it and every word are core's (guild_core::calls::links);
+//! the call engine asks Signal's call server. Its call is a group call under
+//! the link's own room, with no Signal group behind it, so the call view is
+//! titled with the link's name.
 
 use super::*;
 use gpui_kit::component::button::*;
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
+use guild_core::calls::links::{delete_confirm, made_note, LinkChange, LinkKey, LinkView, WORDS};
 use guild_core::calls::{CallControl, CallLinkInfo};
 
 /// How long the pasted link waits for more typing before it's looked up.
 const LOOK_AFTER: Duration = Duration::from_millis(300);
+/// How often the open list asks core which links are due another look.
+const LOOK_AGAIN: Duration = Duration::from_secs(15);
 
-/// Whether text is a call link (core's reading, as the phone's; the
-/// engine says for sure).
+/// Whether text is a call link (core's reading, the phone's too).
 pub(super) fn looks_like_link(text: &str) -> bool {
-    guild_core::calls::words::parse_call_link(text).is_some()
+    LinkKey::parse(text).is_some()
 }
 
-/// A link's name as shown (core's: "Call link" when it has none).
-pub(super) fn link_title(info: &CallLinkInfo) -> String {
-    guild_core::calls::words::link_title(&info.name)
+/// A link's call before the call server has said anything of it.
+fn bare(link: &LinkView) -> CallLinkInfo {
+    CallLinkInfo { link: link.link.clone(), name: link.name.clone(), approval: link.approval, revoked: false, expires_at: 0, room: link.room }
 }
 
 pub struct CallLinks {
     app: Entity<GuildApp>,
+    client: Client,
     engine: Arc<dyn CallControl>,
     rt: Rt,
     name: Entity<InputState>,
     pub(super) link: Entity<InputState>,
-    made: Option<CallLinkInfo>,
     making: bool,
     made_error: Option<String>,
     /// The pasted link: what it was, and what it is (None: looking).
-    looked: Option<(String, Option<Result<CallLinkInfo, String>>)>,
+    looked: Option<(String, Option<Result<LinkView, String>>)>,
     seq: u64,
-    copied: bool,
+    /// Those we made, as core lists them.
+    pub(super) links: Vec<LinkView>,
+    scroll: ScrollHandle,
+    /// The one showing what can be done with it.
+    pub(super) open: Option<GroupId>,
+    /// Its new name, being typed.
+    pub(super) renaming: Option<Entity<InputState>>,
+    /// The link being changed or deleted.
+    busy: Option<GroupId>,
+    /// What the last change came to, under its link: whether it's bad news.
+    pub(super) said: Option<(GroupId, String, bool)>,
     _subs: Vec<Subscription>,
+    _again: Task<()>,
 }
 
 impl CallLinks {
     /// Made while the app is mid-update (opened from it): don't read it here.
-    fn new(app: Entity<GuildApp>, engine: Arc<dyn CallControl>, rt: Rt, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name it (optional), e.g. Book club"));
+    fn new(app: Entity<GuildApp>, client: Client, engine: Arc<dyn CallControl>, rt: Rt, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder(WORDS.name));
         let link = cx.new(|cx| InputState::new(window, cx).placeholder("https://signal.link/call/#key=…"));
         let subs = vec![
-            cx.subscribe_in(&name, window, |this: &mut Self, _, ev: &InputEvent, _, cx| {
+            cx.subscribe_in(&name, window, |this: &mut Self, _, ev: &InputEvent, window, cx| {
                 if matches!(ev, InputEvent::PressEnter { .. }) {
-                    this.create(cx);
+                    this.create(window, cx);
                 }
             }),
             cx.subscribe_in(&link, window, |this: &mut Self, _, ev: &InputEvent, window, cx| match ev {
@@ -56,27 +72,52 @@ impl CallLinks {
                 _ => {}
             }),
         ];
-        CallLinks { app, engine, rt, name, link, made: None, making: false, made_error: None, looked: None, seq: 0, copied: false, _subs: subs }
+        // While it's open: core says which are due.
+        let (c, e, r) = (client.clone(), engine.clone(), rt.clone());
+        let again = cx.spawn(async move |this, cx| loop {
+            let (c, e) = (c.clone(), e.clone());
+            let _ = r.spawn(async move { c.read_call_links(e.as_ref()).await }).await;
+            cx.background_executor().timer(LOOK_AGAIN).await;
+            // An expiry passes with nothing else to say so.
+            if this.update(cx, |me, cx| me.reload(cx)).is_err() {
+                return;
+            }
+        });
+        let mut me = CallLinks { app, client, engine, rt, name, link, making: false, made_error: None, looked: None, seq: 0, links: vec![], scroll: ScrollHandle::new(), open: None, renaming: None, busy: None, said: None, _subs: subs, _again: again };
+        me.reload(cx);
+        me
     }
 
-    fn create(&mut self, cx: &mut Context<Self>) {
+    /// The list as core has it now.
+    pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
+        match self.client.call_links() {
+            Ok(l) => self.links = l,
+            Err(e) => tracing::warn!("the call links couldn't be read: {e}"),
+        }
+        cx.notify();
+    }
+
+    fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.making {
             return;
         }
         self.making = true;
         self.made_error = None;
-        self.copied = false;
-        let name = self.name.read(cx).value().trim().to_string();
-        let e = self.engine.clone();
+        let name = self.name.read(cx).value().to_string();
+        let (e, asked) = (self.engine.clone(), name.clone());
         let h = self.rt.spawn(async move { e.create_call_link(&name).await });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let r = h.await.map_err(|e| e.to_string()).and_then(|r| r);
-            let _ = this.update(cx, |me, cx| {
+            let _ = this.update_in(cx, |me, window, cx| {
                 me.making = false;
                 match r {
                     Ok(info) => {
-                        me.app.update(cx, |a, _| a.call.links.insert(info.room.clone(), info.clone()));
-                        me.made = Some(info);
+                        me.name.update(cx, |s, cx| s.set_value("", window, cx));
+                        me.said = made_note(&asked, &info).map(|n| (info.room, n.to_string(), true));
+                        me.open = Some(info.room);
+                        me.renaming = None;
+                        me.reload(cx);
+                        me.bring_open_up();
                     }
                     Err(e) => me.made_error = Some(e),
                 }
@@ -99,22 +140,18 @@ impl CallLinks {
         }
         self.looked = Some((text.clone(), None));
         cx.notify();
-        let e = self.engine.clone();
-        let rt = self.rt.clone();
+        let (e, c, rt) = (self.engine.clone(), self.client.clone(), self.rt.clone());
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(LOOK_AFTER).await;
             if this.read_with(cx, |me, _| me.seq != seq).unwrap_or(true) {
                 return;
             }
             let t = text.clone();
-            let h = rt.spawn(async move { e.read_call_link(&t).await });
+            let h = rt.spawn(async move { c.link_read(&t, e.read_call_link(&t).await) });
             let r = h.await.map_err(|e| e.to_string()).and_then(|r| r);
             let _ = this.update(cx, |me, cx| {
                 if me.seq != seq {
                     return;
-                }
-                if let Ok(info) = &r {
-                    me.app.update(cx, |a, _| a.call.links.insert(info.room.clone(), info.clone()));
                 }
                 me.looked = Some((text, Some(r)));
                 cx.notify();
@@ -123,14 +160,19 @@ impl CallLinks {
         .detach();
     }
 
-    /// Join the pasted link's call (or the one just made).
+    /// Join the pasted link's call.
     fn join(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.link.read(cx).value().trim().to_string();
         if !looks_like_link(&text) {
             return;
         }
         let known = match &self.looked {
-            Some((t, Some(Ok(info)))) if *t == text => Some(info.clone()),
+            Some((t, Some(Ok(v)))) if *t == text => {
+                if !v.can_join {
+                    return;
+                }
+                Some(bare(v))
+            }
             _ => None,
         };
         self.join_link(text, known, window, cx);
@@ -140,6 +182,86 @@ impl CallLinks {
         if self.app.update(cx, |a, cx| a.join_call_link(link, known, cx)) {
             window.close_all_dialogs(cx);
         }
+    }
+
+    /// What opened may be under the list's foot.
+    fn bring_open_up(&self) {
+        if let Some(i) = self.links.iter().position(|l| Some(l.room) == self.open) {
+            self.scroll.scroll_to_item(i);
+        }
+    }
+
+    /// Open one of ours, or close it.
+    pub(super) fn show(&mut self, room: GroupId, cx: &mut Context<Self>) {
+        self.open = (self.open != Some(room)).then_some(room);
+        self.bring_open_up();
+        self.renaming = None;
+        if self.busy.is_none() {
+            self.said = None;
+        }
+        cx.notify();
+    }
+
+    pub(super) fn rename(&mut self, link: &LinkView, window: &mut Window, cx: &mut Context<Self>) {
+        let (name, room) = (link.name.clone(), link.room);
+        let field = cx.new(|cx| InputState::new(window, cx).placeholder(WORDS.name).default_value(name));
+        self._subs.truncate(2);
+        self._subs.push(cx.subscribe(&field, move |this: &mut Self, _, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::PressEnter { .. }) {
+                this.save_name(room, cx);
+            }
+        }));
+        field.update(cx, |f, cx| f.focus(window, cx));
+        self.renaming = Some(field);
+        self.said = None;
+        cx.notify();
+    }
+
+    pub(super) fn save_name(&mut self, room: GroupId, cx: &mut Context<Self>) {
+        let Some(name) = self.renaming.as_ref().map(|f| f.read(cx).value().to_string()) else { return };
+        self.change(room, LinkChange::Rename { name }, cx);
+    }
+
+    /// Ask the call server. What shows is core's list, which changes only
+    /// once it says yes.
+    pub(super) fn change(&mut self, room: GroupId, change: LinkChange, cx: &mut Context<Self>) {
+        if self.busy.is_some() {
+            return;
+        }
+        self.busy = Some(room);
+        self.said = None;
+        let (c, e, what) = (self.client.clone(), self.engine.clone(), change.clone());
+        let h = self.rt.spawn(async move { c.change_call_link(e.as_ref(), &room, &what).await });
+        cx.spawn(async move |this, cx| {
+            let r = h.await.map_err(|e| e.to_string()).and_then(|r| r);
+            let _ = this.update(cx, |me, cx| {
+                me.busy = None;
+                match (r, change) {
+                    (Err(why), _) => me.said = Some((room, why, true)),
+                    (Ok(()), LinkChange::Delete) => {
+                        me.open = None;
+                        me.app.update(cx, |a, cx| a.show_call_note(WORDS.deleted, cx));
+                    }
+                    // Theirs may be another link's by now.
+                    (Ok(()), LinkChange::Rename { .. }) if me.open == Some(room) => me.renaming = None,
+                    _ => {}
+                }
+                me.reload(cx);
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// For good and for everyone: core's question first.
+    pub(super) fn delete(&mut self, link: &LinkView, window: &mut Window, cx: &mut Context<Self>) {
+        let (room, me) = (link.room, cx.entity());
+        crate::forms::confirm_asked(window, cx, delete_confirm(&link.name), None, move |_, cx| me.update(cx, |m, cx| m.change(room, LinkChange::Delete, cx)));
+    }
+
+    fn remove(&mut self, room: GroupId, cx: &mut Context<Self>) {
+        self.said = self.client.link_remove(&room).err().map(|why| (room, why, true));
+        self.reload(cx);
     }
 
     /// Join the pasted link (the shots do).
@@ -160,100 +282,203 @@ impl CallLinks {
     pub fn debug_create(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let name = name.to_string();
         self.name.update(cx, |s, cx| s.set_value(name, window, cx));
-        self.create(cx);
+        self.create(window, cx);
     }
+    /// The link just made (the shots do).
     #[allow(dead_code)]
     pub fn debug_made(&self) -> Option<String> {
-        self.made.as_ref().map(|i| i.link.clone())
+        self.links.iter().find(|l| Some(l.room) == self.open).map(|l| l.link.clone())
+    }
+    /// Open one of ours by its title: its link (the shots do).
+    #[allow(dead_code)]
+    pub fn debug_show(&mut self, title: &str, renaming: bool, window: &mut Window, cx: &mut Context<Self>) -> Option<String> {
+        let v = self.links.iter().find(|l| l.title == title)?.clone();
+        if self.open != Some(v.room) {
+            self.show(v.room, cx);
+        }
+        if renaming {
+            self.rename(&v, window, cx);
+        }
+        Some(v.link)
+    }
+    #[allow(dead_code)]
+    pub fn debug_delete(&mut self, title: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(v) = self.links.iter().find(|l| l.title == title).cloned() {
+            self.delete(&v, window, cx);
+        }
+    }
+
+    /// One of ours: its title and how it is, and, open, what can be done.
+    fn render_ours(&self, v: &LinkView, cx: &mut Context<Self>) -> AnyElement {
+        let room = v.room;
+        let open = self.open == Some(room);
+        let busy = self.busy == Some(room);
+        let sel = v.title.clone();
+        let row = div()
+            .id(SharedString::from(format!("call-link-{}", room.to_base64())))
+            .debug_selector(move || format!("call-link-{sel}"))
+            .px_3()
+            .py_2()
+            .flex()
+            .items_center()
+            .gap_3()
+            .cursor_pointer()
+            .child(tw::icon("link", px(18.)).text_color(if v.can_join { t::green() } else { t::faint() }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .child(div().text_color(t::text_strong()).font_weight(FontWeight::SEMIBOLD).child(tw::line(&v.title, px(18.))))
+                    .child(div().text_xs().text_color(t::muted()).child(SharedString::from(v.note.clone()))),
+            )
+            .child(tw::icon(if open { "chevron-down" } else { "chevron-right" }, px(16.)).text_color(t::muted()))
+            .on_click(cx.listener(move |me, _, _, cx| me.show(room, cx)));
+        let card = div().flex_none().rounded(px(8.)).bg(t::rail()).child(row);
+        if !open {
+            return card.into_any_element();
+        }
+        let mut body = div().px_3().pb_3().flex().flex_col().gap_2();
+        if let Some(why) = &v.warning {
+            body = body.child(div().text_xs().text_color(t::warning()).child(SharedString::from(why.clone())));
+        }
+        let (copied, join) = (v.link.clone(), v.clone());
+        let mut act = div().flex().flex_wrap().gap_2();
+        if v.can_join {
+            act = act.child(Button::new("call-link-start").small().primary().label(WORDS.join).on_click(cx.listener(move |me, _, w, cx| me.join_link(join.link.clone(), Some(bare(&join)), w, cx))));
+            act = act.child(Button::new("call-link-copy").small().label(WORDS.copy).on_click(cx.listener(move |me, _, _, cx| {
+                crate::copied::copy(copied.clone(), crate::copied::What::Link, cx);
+                me.said = Some((room, WORDS.copied.into(), false));
+                cx.notify();
+            })));
+        }
+        if v.can_change {
+            let field = self.renaming.as_ref();
+            if field.is_none() {
+                let of = v.clone();
+                act = act.child(Button::new("call-link-rename").small().label(WORDS.rename).disabled(busy).on_click(cx.listener(move |me, _, w, cx| me.rename(&of, w, cx))));
+            }
+            body = body.children(field.map(|f| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(WORDS.rename_label))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(div().flex_1().child(Input::new(f)))
+                            .child(Button::new("call-link-save").primary().label(WORDS.save).disabled(busy).on_click(cx.listener(move |me, _, _, cx| me.save_name(room, cx)))),
+                    )
+            }));
+            body = body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(div().text_sm().text_color(t::text()).child(WORDS.approval))
+                            .child(div().text_xs().text_color(t::muted()).child(WORDS.approval_about)),
+                    )
+                    .child(Switch::new("call-link-approval").flex_none().checked(v.approval).disabled(busy).on_click(cx.listener(move |me, on: &bool, _, cx| me.change(room, LinkChange::Approval { on: *on }, cx)))),
+            );
+        }
+        if v.can_delete {
+            let of = v.clone();
+            act = act.child(Button::new("call-link-delete").small().danger().label(WORDS.delete).disabled(busy).on_click(cx.listener(move |me, _, w, cx| me.delete(&of, w, cx))));
+        }
+        if v.can_remove {
+            act = act.child(Button::new("call-link-remove").small().label(WORDS.remove).on_click(cx.listener(move |me, _, _, cx| me.remove(room, cx))));
+        }
+        let said = self.said.as_ref().filter(|(r, ..)| *r == room).map(|(_, text, bad)| {
+            div().text_sm().text_color(if *bad { t::danger_text() } else { t::green() }).child(SharedString::from(text.clone()))
+        });
+        card.child(body.child(act).children(said)).into_any_element()
     }
 }
 
 impl Render for CallLinks {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let label = |s: &'static str| div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(s);
-        let made = self.made.clone().map(|info| {
-            let link = info.link.clone();
-            let copied = self.copied;
-            let join = info.clone();
-            div()
-                .mt_2()
-                .p_3()
-                .rounded(px(8.))
-                .bg(t::rail())
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(div().flex().items_center().gap_2().child(tw::icon("link", px(16.)).text_color(t::green())).child(div().text_color(t::text_strong()).font_weight(FontWeight::SEMIBOLD).child(tw::line(&link_title(&info), px(18.)))))
-                .child(
+        let typed = self.link.read(cx).value().trim().to_string();
+        let good = looks_like_link(&typed);
+        let mut can_join = good;
+        let looked = match &self.looked {
+            Some((t, r)) if *t == typed => Some(match r {
+                None => div().text_sm().text_color(t::muted()).child(WORDS.looking),
+                Some(Ok(v)) => {
+                    can_join = v.can_join;
                     div()
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().flex_1().min_w(px(0.)).px_2().py_1p5().rounded(px(4.)).bg(t::chat()).text_xs().font_family("Menlo").text_color(t::text()).truncate().child(SharedString::from(link.clone())))
-                        .child(Button::new("call-link-copy").small().label(if copied { "Copied" } else { "Copy" }).on_click(cx.listener(move |me, _, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
-                            me.copied = true;
-                            cx.notify();
-                        }))),
-                )
-                .child(div().text_xs().text_color(t::muted()).child(if info.approval { "Anyone with the link can ask to join; you let them in." } else { "Anyone with the link can join." }))
-                .child(div().flex().child(Button::new("call-link-start").small().primary().label("Join now").on_click(cx.listener(move |me, _, w, cx| me.join_link(join.link.clone(), Some(join.clone()), w, cx)))))
-        });
-        let typed = self.link.read(cx).value().trim().to_string();
-        let can_join = looks_like_link(&typed);
-        let looked = match &self.looked {
-            Some((t, r)) if *t == typed => Some(match r {
-                None => div().text_sm().text_color(t::muted()).child("Looking it up…"),
-                Some(Ok(info)) if info.revoked => div().text_sm().text_color(t::danger_text()).child("This call link was turned off by its admin."),
-                Some(Ok(info)) => div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(tw::icon("phone", px(16.)).text_color(t::green()))
-                    .child(div().text_color(t::text_strong()).font_weight(FontWeight::SEMIBOLD).child(tw::line(&link_title(info), px(18.))))
-                    .when(info.approval, |d| d.child(div().text_xs().text_color(t::muted()).child("· an admin approves who joins"))),
+                        .child(tw::icon("phone", px(16.)).text_color(if v.can_join { t::green() } else { t::faint() }))
+                        .child(div().text_color(t::text_strong()).font_weight(FontWeight::SEMIBOLD).child(tw::line(&v.title, px(18.))))
+                        .child(div().text_xs().text_color(if v.can_join { t::muted() } else { t::danger_text() }).child(SharedString::from(format!("· {}", v.note))))
+                }
                 Some(Err(e)) => div().text_sm().text_color(t::danger_text()).child(SharedString::from(e.clone())),
             }),
+            _ if !typed.is_empty() && !good => Some(div().text_sm().text_color(t::danger_text()).child(WORDS.not_a_link)),
             _ => None,
         };
+        let ours = self.links.iter().map(|v| self.render_ours(v, cx)).collect::<Vec<_>>();
         div()
             .flex()
             .flex_col()
             .gap_1()
-            .child(label("CREATE A CALL LINK"))
-            .child(div().text_sm().text_color(t::muted()).child("A call that anyone with the link can join from any Signal app, without a group. Share it however you like."))
+            .child(div().text_sm().text_color(t::muted()).child(WORDS.about))
+            .child(div().pt_2().child(label(WORDS.create)))
             .child(
                 div()
-                    .pt_1()
                     .flex()
                     .gap_2()
                     .child(div().flex_1().child(Input::new(&self.name)))
-                    .child(Button::new("call-link-create").primary().label(if self.making { "Creating…" } else { "Create" }).disabled(self.making).on_click(cx.listener(|me, _, _, cx| me.create(cx)))),
+                    .child(Button::new("call-link-create").primary().label(if self.making { "Creating…" } else { "Create" }).disabled(self.making).on_click(cx.listener(|me, _, w, cx| me.create(w, cx)))),
             )
             .children(self.made_error.clone().map(|e| div().text_sm().text_color(t::danger_text()).child(SharedString::from(e))))
-            .children(made)
-            .child(div().my_3().h(px(1.)).bg(t::border()))
-            .child(label("JOIN A CALL LINK"))
+            .child(div().pt_2().child(label(WORDS.join_with)))
             .child(
                 div()
-                    .pt_1()
                     .flex()
                     .gap_2()
                     .child(div().flex_1().child(Input::new(&self.link)))
                     .child(Button::new("call-link-join").primary().label("Join").disabled(!can_join).on_click(cx.listener(|me, _, w, cx| me.join(w, cx)))),
             )
             .children(looked.map(|d| div().pt_1().child(d)))
+            .child(div().mt_3().pt_3().border_t_1().border_color(t::border()).child(label(WORDS.yours)))
+            .when(ours.is_empty(), |d| d.child(div().text_sm().text_color(t::muted()).child(WORDS.none)))
+            .child(div().id("call-links-ours").pt_1().max_h(px(360.)).overflow_y_scroll().track_scroll(&self.scroll).flex().flex_col().gap_1p5().children(ours))
     }
 }
 
 impl GuildApp {
-    /// The Call links dialog: make one, or paste one to join.
+    /// Core's list changed (here, or on another of our devices): the dialog,
+    /// and the title of a call we're in.
+    pub(super) fn call_links_changed(&mut self, cx: &mut Context<Self>) {
+        if let Some(room) = self.call.state.live.as_ref().map(|l| l.group).filter(|g| self.call.links.contains_key(g)) {
+            if let Some(v) = self.client.call_links().unwrap_or_default().iter().find(|v| v.room == room) {
+                self.call.links.insert(room, bare(v));
+            }
+        }
+        // Not now: its own update may be what changed them.
+        if let Some(open) = self.call.links_open.clone() {
+            cx.defer(move |cx| {
+                let _ = open.update(cx, |l, cx| l.reload(cx));
+            });
+        }
+    }
+
+    /// The Call links dialog: make one, paste one to join, or change ours.
     pub(super) fn open_call_links(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<CallLinks>> {
         let engine = self.call.engine.clone()?;
-        let (app, rt) = (cx.entity(), self.rt.clone());
-        let view = cx.new(|cx| CallLinks::new(app, engine, rt, window, cx));
+        let (app, client, rt) = (cx.entity(), self.client.clone(), self.rt.clone());
+        let view = cx.new(|cx| CallLinks::new(app, client, engine, rt, window, cx));
+        self.call.links_open = Some(view.downgrade());
         let v2 = view.clone();
-        window.open_dialog(cx, move |d, _, _| d.title("Call links").w(px(480.)).child(v2.clone()));
+        window.open_dialog(cx, move |d, _, _| d.title(WORDS.title).w(px(480.)).child(v2.clone()));
         Some(view)
     }
 
@@ -261,6 +486,14 @@ impl GuildApp {
     #[allow(dead_code)]
     pub fn debug_call_links(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<CallLinks>> {
         self.open_call_links(window, cx)
+    }
+
+    /// Join a link's call, its name looked up first (the shots do).
+    #[allow(dead_code)]
+    pub fn debug_join_link(&mut self, link: String, cx: &mut Context<Self>) {
+        let Some(e) = self.call.engine.clone() else { return };
+        let known = self.rt.handle().block_on(e.read_call_link(&link)).ok();
+        self.join_call_link(link, known, cx);
     }
 
     /// Join a call link's call: its events come as a group call's, under
@@ -306,11 +539,8 @@ mod tests {
 
     #[test]
     fn links() {
-        assert!(looks_like_link(" https://signal.link/call/#key=bcdf-ghkm "));
+        assert!(looks_like_link(&guild_core::calls::their_demo_link()));
         assert!(!looks_like_link("https://signal.group/#abc"));
         assert!(!looks_like_link("hello"));
-        let info = |name: &str| CallLinkInfo { link: String::new(), name: name.into(), approval: false, revoked: false, expires_at: 0, room: GroupId([0; 32]) };
-        assert_eq!(link_title(&info("  Book club ")), "Book club");
-        assert_eq!(link_title(&info("")), "Call link");
     }
 }

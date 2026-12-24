@@ -1,0 +1,45 @@
+{
+ "about": "The events row atop the channel list and the events list's title: how many are coming, whether one is on now, and its words. The phone said \"0 Events\" where the computer said \"Events\".",
+ "core": "guild_core::event_rules::summary",
+ "pure": "events_summary",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "statuses": []
+   },
+   "out": {
+    "upcoming": 0,
+    "live": false,
+    "label": "Events"
+   }
+  },
+  {
+   "in": {
+    "statuses": [
+     "ended",
+     "scheduled"
+    ]
+   },
+   "out": {
+    "upcoming": 1,
+    "live": false,
+    "label": "1 Event"
+   }
+  },
+  {
+   "in": {
+    "statuses": [
+     "live",
+     "scheduled",
+     "cancelled"
+    ]
+   },
+   "out": {
+    "upcoming": 2,
+    "live": true,
+    "label": "2 Events"
+   }
+  }
+ ]
+}

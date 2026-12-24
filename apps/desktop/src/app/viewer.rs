@@ -518,6 +518,8 @@ impl GuildApp {
         };
         let file = matches!(item.pic, Pic::File(_));
         let once = matches!(item.pic, Pic::Once(..) | Pic::OnceVideo(_));
+        // The keys' names on this platform (keys.rs reads Ctrl off a Mac).
+        let mac = cfg!(target_os = "macos");
         let mut actions = div().flex().items_center().gap_1();
         if let Some(r) = item.at.clone() {
             actions = actions.child(btn("viewer-goto", "message-square-text", "Go to message").on_click(cx.listener(move |this, _, _, cx| {
@@ -530,7 +532,7 @@ impl GuildApp {
         }
         if !video {
             actions = actions
-            .child(btn("viewer-zoom-out", "zoom-out", "Zoom out (⌘−)").on_click(cx.listener(|this, _, w, cx| this.viewer_zoom(1. / 1.5, None, w, cx))))
+            .child(btn("viewer-zoom-out", "zoom-out", if mac { "Zoom out (⌘−)" } else { "Zoom out (Ctrl+−)" }).on_click(cx.listener(|this, _, w, cx| this.viewer_zoom(1. / 1.5, None, w, cx))))
             .child(
                 div()
                     .id("viewer-fit")
@@ -538,21 +540,21 @@ impl GuildApp {
                     .text_center()
                     .text_sm()
                     .cursor_pointer()
-                    .tooltip_text("Fit (⌘0)")
+                    .tooltip_text(if mac { "Fit (⌘0)" } else { "Fit (Ctrl+0)" })
                     .child(SharedString::from(zoom_label(zoom)))
                     .on_click(cx.listener(|this, _, _, cx| this.viewer_fit(cx))),
             )
-            .child(btn("viewer-zoom-in", "zoom-in", "Zoom in (⌘+)").on_click(cx.listener(|this, _, w, cx| this.viewer_zoom(1.5, None, w, cx))));
+            .child(btn("viewer-zoom-in", "zoom-in", if mac { "Zoom in (⌘+)" } else { "Zoom in (Ctrl++)" }).on_click(cx.listener(|this, _, w, cx| this.viewer_zoom(1.5, None, w, cx))));
         }
         if !once {
             if !video {
                 actions = actions.child(div().w(px(1.)).h(px(20.)).mx_1().bg(rgba(0xffffff33))).child(if copied {
                     div().px_2().text_sm().child("Copied").into_any_element()
                 } else {
-                    btn("viewer-copy", "copy", "Copy picture (⌘C)").on_click(cx.listener(|this, _, _, cx| this.viewer_copy(cx))).into_any_element()
+                    btn("viewer-copy", "copy", if mac { "Copy picture (⌘C)" } else { "Copy picture (Ctrl+C)" }).on_click(cx.listener(|this, _, _, cx| this.viewer_copy(cx))).into_any_element()
                 });
             }
-            actions = actions.child(btn("viewer-save", "download", "Save… (⌘S)").on_click(cx.listener(|this, _, _, cx| this.viewer_save(cx))));
+            actions = actions.child(btn("viewer-save", "download", if mac { "Save… (⌘S)" } else { "Save… (Ctrl+S)" }).on_click(cx.listener(|this, _, _, cx| this.viewer_save(cx))));
         }
         if let (true, Pic::File(src)) = (file, item.pic.clone()) {
             actions = actions.child(btn("viewer-system", "square-arrow-out-up-right", "Open in your picture viewer").on_click(cx.listener(move |this, _, _, cx| this.open_image(src.clone(), cx))));
@@ -684,6 +686,8 @@ impl GuildApp {
             Some(src) => img(src).size(px(96.)).flex_none().into_any_element(),
             None => div().size(px(96.)).flex_none().rounded(px(8.)).bg(t::hover_strong()).into_any_element(),
         };
+        // Developer Mode's ids under it (copy_ids.rs).
+        let ids = self.copy_rows("emoji-card-copy", &guild_core::engine::copy_ids::CopyTarget::Emoji { name: name.clone(), pack_id: pack.pack_id.clone(), sticker_id: id }, cx);
         let card = div()
             .id("emoji-card")
             .occlude()
@@ -695,23 +699,24 @@ impl GuildApp {
             .border_color(t::border())
             .shadow_lg()
             .flex()
-            .items_center()
-            .gap_4()
+            .flex_col()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.viewing.emoji = None;
                 cx.notify();
             }))
-            .child(picture)
             .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(div().text_base().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(tw::line(&title, px(18.))))
-                    .children(lines.into_iter().flatten().map(|l| div().text_sm().text_color(t::muted()).child(SharedString::from(l)))),
-            );
+                div().flex().items_center().gap_4().child(picture).child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(div().text_base().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(tw::line(&title, px(18.))))
+                        .children(lines.into_iter().flatten().map(|l| div().text_sm().text_color(t::muted()).child(SharedString::from(l)))),
+                ),
+            )
+            .children(ids);
         Some(deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).child(card)).with_priority(2).into_any_element())
     }
 

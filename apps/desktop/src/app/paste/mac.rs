@@ -7,7 +7,7 @@ use gpui_kit::{Image, ImageFormat};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
-use objc2_foundation::{NSData, NSString};
+use objc2_foundation::{NSArray, NSData, NSString};
 
 /// The pasteboard's picture types we can send, most faithful first: a GIF
 /// keeps its frames, a JPEG its original bytes; TIFF, which most Mac apps
@@ -30,6 +30,23 @@ pub(super) fn general_picture() -> Option<Image> {
     picture_on(&*pb?)
 }
 
+/// Whether the general pasteboard has a picture, from its types alone:
+/// nothing is read, for a paste core refuses whatever it holds.
+#[cfg(not(test))]
+pub(super) fn general_has_picture() -> bool {
+    // SAFETY: as in general_picture.
+    let pb: Option<Retained<AnyObject>> = unsafe { msg_send![class!(NSPasteboard), generalPasteboard] };
+    pb.is_some_and(|pb| has_picture_on(&pb))
+}
+
+/// Whether `pb` (an NSPasteboard) holds one of our picture types.
+pub(super) fn has_picture_on(pb: &AnyObject) -> bool {
+    // SAFETY: `pb` is an NSPasteboard; types returns an NSArray of
+    // NSString (or nil), retained here. It names the types, reading none.
+    let types: Option<Retained<NSArray<NSString>>> = unsafe { msg_send![pb, types] };
+    types.is_some_and(|types| types.iter().any(|t| TYPES.iter().any(|(uti, _)| t.to_string() == *uti)))
+}
+
 /// The picture on `pb` (an NSPasteboard), if it has one.
 pub(super) fn picture_on(pb: &AnyObject) -> Option<Image> {
     for (uti, format) in TYPES {
@@ -48,6 +65,7 @@ pub(super) fn picture_on(pb: &AnyObject) -> Option<Image> {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+    use std::sync::atomic::{AtomicU32, Ordering};
 
     /// A pasteboard of the test's own (never the person's clipboard),
     /// released when done.
@@ -55,8 +73,16 @@ mod tests {
 
     impl Private {
         fn new() -> Private {
-            // SAFETY: returns a new, uniquely named pasteboard.
-            let pb: Option<Retained<AnyObject>> = unsafe { msg_send![class!(NSPasteboard), pasteboardWithUniqueName] };
+            // Named after our process, not with pasteboardWithUniqueName:
+            // that names it after the clock's tick, so two test processes
+            // started together (nextest runs these at once) could get the
+            // same pasteboard, and each one's clearContents took the other's
+            // writes away.
+            static N: AtomicU32 = AtomicU32::new(0);
+            let name = format!("org.signalguilds.desktop.test-paste.{}.{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed));
+            let name = NSString::from_str(&name);
+            // SAFETY: returns the pasteboard of that name, made if new.
+            let pb: Option<Retained<AnyObject>> = unsafe { msg_send![class!(NSPasteboard), pasteboardWithName: &*name] };
             Private(pb.expect("a private pasteboard"))
         }
 
@@ -93,6 +119,7 @@ mod tests {
         pb.put(&[("public.utf8-plain-text", b"https://example.org/owl.jpg"), ("public.tiff", &tiff)]);
         let p = picture_on(&pb.0).expect("the picture");
         assert_eq!((p.format, p.bytes), (ImageFormat::Tiff, tiff));
+        assert!(has_picture_on(&pb.0), "and says there is one without reading it");
     }
 
     /// A PNG beside a TIFF (a screenshot, Chrome): the PNG. Text alone:
@@ -104,5 +131,6 @@ mod tests {
         assert_eq!(picture_on(&pb.0).map(|p| p.format), Some(ImageFormat::Png));
         pb.put(&[("public.utf8-plain-text", b"https://example.org/")]);
         assert_eq!(picture_on(&pb.0), None);
+        assert!(!has_picture_on(&pb.0));
     }
 }

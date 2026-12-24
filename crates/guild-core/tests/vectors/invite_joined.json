@@ -1,0 +1,20 @@
+{
+ "about": "Join's words once we're in: where it shows. The phone said \"You're in this server.\" for a plain group too.",
+ "core": "guild_core::invite_words::joined",
+ "pure": "invite_joined",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "server": true
+   },
+   "out": "You're in. It shows in your server list."
+  },
+  {
+   "in": {
+    "server": false
+   },
+   "out": "You're in. It shows with your chats."
+  }
+ ]
+}

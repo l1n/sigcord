@@ -16,8 +16,10 @@ import 'calls.dart';
 import 'chat_folders.dart';
 import 'emoji.dart' show maybeHasEmoji;
 import 'jump.dart' show ScrollSpots, actedSince;
+import 'lock_call.dart';
 import 'native.dart';
 import 'notify.dart';
+import 'peeks.dart';
 import 'pure.dart';
 import 'sending.dart' show Uploads, replyThrough;
 import 'share_in.dart';
@@ -37,6 +39,9 @@ class GuildStore extends ChangeNotifier {
       ..nameOf = nameOf
       ..notice = showNotice;
     calls.addListener(_callChanged);
+    // The call screen before the ring's notification: its full-screen
+    // intent shows it.
+    calls.addListener(lockCall.changed);
     calls.addListener(_ringNotice);
     calls.mutedBy.listen((by) => showNotice('${nameOf(by)} muted you.'));
     NativeBackground.onCallAction(_callAction);
@@ -65,29 +70,43 @@ class GuildStore extends ChangeNotifier {
   /// Shared from another app, for this chat's composer (share_in.dart).
   ShareDraft? shareDraft;
 
+  /// The call over the lock screen (lock_call.dart).
+  late final LockCall lockCall = LockCall(this);
+
+  /// Where a group's call is (its chat's name, and its server's), as its
+  /// ring and the call screen say it: blank until its chat has been
+  /// looked up, and said again once it has.
+  (String, String?) callPlace(String g) {
+    final known = _groupPlaces[g];
+    if (known != null) return known;
+    _groupPlaces[g] = ('', null);
+    channelOfGroup(g).then((c) {
+      final sid = c?['server'] as String?;
+      _groupPlaces[g] = (c?['name'] as String? ?? '', servers.where((s) => s['id'] == sid).firstOrNull?['name'] as String?);
+      lockCall.changed();
+      _ringNotice();
+    });
+    return ('', null);
+  }
+
   void _ringNotice() {
     final r = calls.groupRing;
     final g = r?.group;
-    if (g != null && !_groupPlaces.containsKey(g)) {
-      _groupPlaces[g] = ('', null);
-      channelOfGroup(g).then((c) {
-        final sid = c?['server'] as String?;
-        _groupPlaces[g] = (c?['name'] as String? ?? '', servers.where((s) => s['id'] == sid).firstOrNull?['name'] as String?);
-        _ringNotice();
-      });
-    }
     // What's ringing out loud, as core says (nothing on Do Not Disturb:
     // the call screen still shows), in the words both apps use.
-    final place = g == null ? null : _groupPlaces[g];
+    final place = g == null ? null : callPlace(g);
     final w = switch (calls.ringNotice) {
       'incoming' => Pure.ringWords(name: nameOf(calls.peer ?? ''), video: calls.video),
       'ring' when r != null => Pure.ringWords(from: nameOf(r.from), place: place?.$1 ?? '', server: place?.$2),
       _ => null,
     };
-    final key = w == null ? null : '${w['title']}\n${w['body']}';
+    // One notification for each ring (core's key), its words changed in
+    // place.
+    final n = calls.ringNoticeKey;
+    final key = w == null || n == null ? null : '${n.key}\n${w['title']}\n${w['body']}';
     if (key == _ringKey) return;
     _ringKey = key;
-    NativeBackground.ring(w?['title'] as String?, w?['body'] as String? ?? '');
+    NativeBackground.ring(w?['title'] as String?, body: w?['body'] as String? ?? '', key: n?.key, until: n?.until);
   }
 
   void _callAction(String action) {
@@ -104,6 +123,9 @@ class GuildStore extends ChangeNotifier {
         answerRing = true;
         notifyListeners();
       }
+    } else {
+      // The call screen's other buttons, over the lock screen.
+      lockCall.press(action);
     }
   }
 
@@ -249,8 +271,13 @@ class GuildStore extends ChangeNotifier {
         for (final s in ((members?['sections'] as List?) ?? []).cast<Json>()) ...(s['members'] as List).cast<Json>(),
       ];
 
-  /// Upcoming or live events in the open server.
-  int get upcomingEvents => events.where((e) => e['status'] == 'scheduled' || e['status'] == 'live').length;
+  /// The open server's events row, from core (the computer's too):
+  /// {upcoming, live, label}.
+  Json get eventsSummary => Pure.eventsSummary([for (final e in events) e['status'] as String? ?? '']);
+
+  /// How this phone's files are encrypted, in core's words, if there's
+  /// anything to say (at_rest.dart).
+  String? atRest;
 
   Future<void> init() async {
     await loadCatalog();
@@ -260,6 +287,9 @@ class GuildStore extends ChangeNotifier {
     calls.me = me;
     unawaited(_callsBlocked());
     caps = await guild.call('capabilities') as Json;
+    try {
+      atRest = ((await guild.call('status')) as Json)['at_rest'] as String?;
+    } catch (_) {}
     try {
       await calls.service.start(me);
     } catch (e) {
@@ -304,7 +334,12 @@ class GuildStore extends ChangeNotifier {
         if (c['server'] == serverId) _dirty.add('tree');
         _dirty.add('servers');
       case 'members':
-        if (c['server'] == serverId) _dirty.addAll(['members', 'emoji', 'tree']);
+        // Its people, or what they're called: the open chat's messages say
+        // it too, as on the computer.
+        if (c['server'] == serverId) _dirty.addAll(['members', 'emoji', 'tree', 'messages']);
+        // Someone's own name is new (docs/design/names.md): our copy of the
+        // contacts, once read, is old.
+        if (c['server'] == 'home' && _contacts != null) _dirty.add('contacts');
       case 'connection':
         connected = c['connected'] == true;
         // The line under our name says whether we're connected.
@@ -335,16 +370,31 @@ class GuildStore extends ChangeNotifier {
     _dirty.clear();
     try {
       if (d.contains('me')) myName = (await guild.call('me') as Json)['name'] as String? ?? myName;
-      if (d.contains('servers')) await _loadServers();
+      if (d.contains('servers')) {
+        final open = servers.any((s) => s['id'] == serverId);
+        await _loadServers();
+        // The open server went (its owner deleted it): Home, as on the
+        // computer.
+        if (open && serverId != 'home' && !servers.any((s) => s['id'] == serverId)) {
+          await selectServer('home');
+          d.remove('tree');
+        }
+      }
       if (d.contains('tree')) await _loadTree();
       if (d.contains('members')) await _loadMembers();
       if (d.contains('emoji')) await _loadEmoji();
       if (d.contains('messages')) await _loadMessages(markRead: true);
       if (d.contains('typing')) await _loadTyping();
+      if (d.contains('contacts')) {
+        _contacts = null;
+        await contacts();
+      }
       await _warm();
     } catch (e) {
       notice = e.toString();
     }
+    // The account closed while core answered: no one to tell.
+    if (_disposed) return;
     notifyListeners();
   }
 
@@ -433,9 +483,8 @@ class GuildStore extends ChangeNotifier {
 
   Future<void> _loadFollowTargets() async {
     final ch = channel;
-    followTargets = ch == null || isHome || ch['kind'] != 'announcement'
-        ? []
-        : ((await guild.call('follow_targets', {'group': ch['group']})) as List).cast<Json>();
+    // Core says where Follow goes: nowhere but from an announcement channel.
+    followTargets = ch == null ? [] : (((await guild.call('follow_targets', {'group': ch['group']})) as List?) ?? const []).cast<Json>();
   }
 
   void _slowFrom(Json ch) {
@@ -460,20 +509,23 @@ class GuildStore extends ChangeNotifier {
   }
 
   /// How many of the open channel's newest messages to show; scrolling to
-  /// the top shows more.
-  int _messageLimit = 100;
+  /// the top shows a page more (core's page, the desktop's too: as many as
+  /// members share in one).
+  late int _messageLimit = _page;
+  static int get _page => Pure.limits['message_page'] as int;
 
   /// Older shared history for the open channel: 'asking' just after asking
   /// for the page before the oldest shown, 'done' if nothing came.
   String? historyState;
   final _historyAsked = <String, int>{};
 
-  /// How long to wait for an older page before saying that's everything.
-  Duration historyWait = const Duration(seconds: 5);
+  /// How long to wait for an older page before saying that's everything
+  /// (core's, the desktop's too).
+  late Duration historyWait = Duration(seconds: Pure.limits['history_wait_secs'] as int);
   Timer? _historyTimer;
 
   /// Scrolled to the top: show more of what's kept here, or else (when the
-  /// oldest message is shared history) ask for the 200 before it.
+  /// oldest message is shared history) ask for the page before it.
   bool _paging = false;
   Future<void> reachedTop() async {
     if (_paging) return;
@@ -489,7 +541,7 @@ class GuildStore extends ChangeNotifier {
     final g = group;
     if (g == null || isHome || historyState == 'asking') return;
     if (messages.length >= _messageLimit) {
-      _messageLimit += 100;
+      _messageLimit += _page;
       await _loadMessages();
       notifyListeners();
       return;
@@ -512,7 +564,7 @@ class GuildStore extends ChangeNotifier {
       return;
     }
     _historyAsked[g] = before;
-    _messageLimit = messages.length + 200;
+    _messageLimit = messages.length + _page;
     historyState = 'asking';
     notifyListeners();
     _historyTimer?.cancel();
@@ -530,7 +582,9 @@ class GuildStore extends ChangeNotifier {
     if (g == null) return;
     messages = ((await guild.call('messages', {'group': g, 'limit': _messageLimit})) as List).cast<Json>();
     await _forgetMarkerOnAct(g);
-    if (markRead && inFront) await guild.call('mark_read', {'group': g});
+    // What's on screen is read, unless it was marked unread during this
+    // visit (core's read_open; DESIGN.md, Navigation: Mark Unread).
+    if (markRead && inFront) await guild.call('read_open', {'group': g});
     _watchRinging();
   }
 
@@ -614,7 +668,7 @@ class GuildStore extends ChangeNotifier {
     final fresh = ch['group'] != channel?['group'];
     final jump = fresh && _jumping?.group == ch['group'] ? _jumping : null;
     if (fresh) {
-      _messageLimit = 100;
+      _messageLimit = _page;
       historyState = null;
       _historyTimer?.cancel();
       unreadMarker = null;
@@ -624,18 +678,25 @@ class GuildStore extends ChangeNotifier {
       backTo = null;
       _jumping = null;
       jumpTarget = jump?.key;
+    } else {
+      // Tapped again: a new visit, which opens at its own line, not at the
+      // last one's jump (a jump within the chat sets its own after this).
+      jumpTarget = null;
     }
     channel = ch;
     replyTo = null;
     editing = null;
     typing = [];
     _slowFrom(ch);
-    // Before reading it marks it read.
-    if (fresh) await _takeMarker(ch['group'] as String?);
+    // Before reading it marks it read. A tap on the open chat is coming
+    // to it again too: what was marked unread there is read now, and its
+    // line is core's anew (none once read), as on the computer.
+    final line = await _takeMarker(ch['group'] as String?);
     // A message jumped to that's further back: show enough to reach it.
-    if (jump != null && jump.depth + _context > _messageLimit) _messageLimit = jump.depth + _context;
+    if (jump != null) _messageLimit = Pure.jumpLimit(jump.depth, _messageLimit);
     await _loadMessages(markRead: true);
-    if (fresh) visit++;
+    // Tapped again, it opens at a new line, else stays where it is.
+    if (fresh || line) visit++;
     await _loadFollowTargets();
     await _warm();
     notifyListeners();
@@ -658,18 +719,22 @@ class GuildStore extends ChangeNotifier {
   /// Where each chat was left this run (jump.dart), to open there again.
   final scrollSpots = ScrollSpots();
 
-  /// Read messages shown above the NEW line or a message jumped to.
-  static const _context = 20;
-
-  Future<void> _takeMarker(String? g) async {
-    if (g == null) return;
+  /// A visit to [g] starts (`open_chat`, in core): its NEW line, before
+  /// reading it marks it read. The open chat tapped again is a new visit
+  /// too, so its line is the one core gives now: none once it's been read
+  /// (DESIGN.md, Navigation: Mark Unread). Whether there's a line.
+  Future<bool> _takeMarker(String? g) async {
+    if (g == null) return false;
     try {
-      final m = await guild.call('unread_marker', {'group': g}) as Json?;
-      if (group != g) return;
+      final m = await guild.call('open_chat', {'group': g}) as Json?;
+      if (group != g) return false;
       unreadMarker = m;
+      unreadDismissed = false;
       final depth = (m?['depth'] as int?) ?? 0;
-      if (depth + _context > _messageLimit) _messageLimit = depth + _context;
+      _messageLimit = Pure.jumpLimit(depth, _messageLimit);
+      return m != null;
     } catch (_) {}
+    return false;
   }
 
   /// We acted in the open chat since it opened: its line and bar go
@@ -743,8 +808,10 @@ class GuildStore extends ChangeNotifier {
     }
     if (already) {
       // The chat was open: no new visit, so make one that reaches it.
-      if (depth + _context > _messageLimit) {
-        _messageLimit = depth + _context;
+      // Far enough back to show it with read ones above (core's count).
+      final reach = Pure.jumpLimit(depth, _messageLimit);
+      if (reach > _messageLimit) {
+        _messageLimit = reach;
         await _loadMessages();
       }
       jumpTarget = key;
@@ -767,7 +834,7 @@ class GuildStore extends ChangeNotifier {
       return false;
     }
     if (depth == null || group != g) return false;
-    if (depth + _context > _messageLimit) _messageLimit = depth + _context;
+    _messageLimit = Pure.jumpLimit(depth, _messageLimit);
     await _loadMessages();
     notifyListeners();
     return here();
@@ -877,7 +944,8 @@ class GuildStore extends ChangeNotifier {
       switch (e.code) {
         case 'slowmode':
           slowUntil = DateTime.now().add(Duration(seconds: e.wait ?? 0));
-        case 'timed_out' || 'no_send' || 'rules_first' || 'onboard_first':
+        // The view was behind what core holds us to: catch up.
+        case 'timed_out' || 'no_send' || 'rules_first' || 'onboard_first' || 'not_joined' || 'admins_only':
           await _loadTree();
       }
       notifyListeners();
@@ -927,19 +995,28 @@ class GuildStore extends ChangeNotifier {
   Future<List<Json>> contacts() async =>
       _contacts ??= ((await guild.call('contacts')) as List).cast<Json>().where((c) => c['aci'] != me).toList();
 
-  Future<void> send(String text) => run(() async {
-        final g = group;
-        if (g == null || text.trim().isEmpty) return;
-        final r = replyTo;
-        replyTo = null;
-        // Shows at once; a failure stays in the chat to retry (sending.dart).
-        await guild.call('start_text', {
-          'group': g,
-          'text': text,
-          if (r != null) 'reply_to': {'author': r['author'], 'sent_at': r['sent_at']},
-        });
-        await _afterSend();
+  /// Send [text], in reply to [replyTo] if that's showing; whether core
+  /// took it. Refused (AutoMod, a timeout, no permission), the reply stays
+  /// and the composer puts the text back (docs/design/composing.md, A
+  /// refused send loses nothing typed).
+  Future<bool> send(String text) async {
+    var taken = false;
+    await run(() async {
+      final g = group;
+      if (g == null || text.trim().isEmpty) return;
+      final r = replyTo;
+      // Shows at once; a failure stays in the chat to retry (sending.dart).
+      await guild.call('start_text', {
+        'group': g,
+        'text': text,
+        if (r != null) 'reply_to': {'author': r['author'], 'sent_at': r['sent_at']},
       });
+      taken = true;
+      if (identical(replyTo, r)) replyTo = null;
+      await _afterSend();
+    });
+    return taken;
+  }
 
   /// Send a favourite GIF (looped, as Signal does).
   Future<void> sendGif(String id) => run(() async {
@@ -961,32 +1038,69 @@ class GuildStore extends ChangeNotifier {
 
   /// Send [file] with an optional caption, in reply to [replyTo] if that's
   /// showing. Core makes the caption as it makes a text.
-  Future<void> sendAttachment(PickedFile file, String caption) => run(() async {
-        final g = group;
-        if (g == null) return;
-        final r = replyTo;
-        replyTo = null;
-        await guild.call('send_attachment', {
-          'group': g,
-          'path': file.path,
-          'caption': caption,
-          if (r != null) 'reply_to': {'author': r['author'], 'sent_at': r['sent_at']},
-        });
-        await _afterSend();
+  /// Whether core took it: refused, the composer puts it back ([send]).
+  Future<bool> sendAttachment(PickedFile file, String caption) async {
+    var taken = false;
+    await run(() async {
+      final g = group;
+      if (g == null) return;
+      final r = replyTo;
+      await guild.call('send_attachment', {
+        'group': g,
+        'path': file.path,
+        'caption': caption,
+        if (r != null) 'reply_to': {'author': r['author'], 'sent_at': r['sent_at']},
       });
+      taken = true;
+      if (identical(replyTo, r)) replyTo = null;
+      await _afterSend();
+    });
+    return taken;
+  }
+
+  /// Send the files waiting above the composer: a message each, [caption]
+  /// with the first and the reply on it, sent through core
+  /// (start_attachments), as the computer sends them. Whether core took
+  /// them: a refusal queues none, and the composer puts them all back
+  /// ([send]).
+  Future<bool> sendAttachments(List<PickedFile> files, String caption) async {
+    if (files.length == 1) return sendAttachment(files.single, caption);
+    var taken = false;
+    await run(() async {
+      final g = group;
+      if (g == null) return;
+      final r = replyTo;
+      await guild.call('send_attachments', {
+        'group': g,
+        'paths': [for (final f in files) f.path],
+        'caption': caption,
+        if (r != null) 'reply_to': {'author': r['author'], 'sent_at': r['sent_at']},
+      });
+      taken = true;
+      if (identical(replyTo, r)) replyTo = null;
+      await _afterSend();
+    });
+    return taken;
+  }
 
   /// Send a photo or video to be opened once, with no caption. Nothing of
   /// it is kept here.
-  Future<void> sendViewOnce(PickedFile file) => run(() async {
-        final g = group;
-        if (g == null) return;
-        replyTo = null;
-        final ext = viewOnceExtOf(file);
-        if (ext == null) throw 'View-once is for photos and videos.';
-        final path = await pathWithExtension(file, ext);
-        await guild.call('send_view_once', {'group': g, 'path': path});
-        await _afterSend();
-      });
+  /// Whether core took it: refused, the composer puts it back ([send]).
+  Future<bool> sendViewOnce(PickedFile file) async {
+    var taken = false;
+    await run(() async {
+      final g = group;
+      if (g == null) return;
+      final ext = viewOnceExtOf(file);
+      if (ext == null) throw 'View-once is for photos and videos.';
+      final path = await pathWithExtension(file, ext);
+      await guild.call('send_view_once', {'group': g, 'path': path});
+      taken = true;
+      replyTo = null;
+      await _afterSend();
+    });
+    return taken;
+  }
 
   /// Send a recorded voice message (an .m4a).
   Future<void> sendVoice(String path) => run(() async {
@@ -999,8 +1113,34 @@ class GuildStore extends ChangeNotifier {
 
   /// Messages and, for slowmode, the channel's wait.
   /// A notification's Mark read: that chat is read, wherever we are.
-  Future<void> markReadIn(String group) async {
-    await guild.call('mark_read', {'group': group});
+  /// [reported]: only once it's saved and our other devices and the senders
+  /// are told (FFI mark_read_reported), for a notification's press, whose
+  /// background time ends when we return (Notifier._action).
+  Future<void> markReadIn(String group, {bool reported = false}) async {
+    await guild.call(reported ? 'mark_read_reported' : 'mark_read', {'group': group});
+    await _loadTree();
+    notifyListeners();
+  }
+
+  /// Mark Unread on someone else's message (mark_unread.dart): in the open
+  /// chat its NEW line and bar move there, as Discord's do.
+  Future<void> markUnread(Json msg) async {
+    final g = msg['group'] as String;
+    await guild.call('mark_unread', {'group': g, 'author': msg['author'], 'sent_at': msg['sent_at']});
+    if (g == group) {
+      final m = await guild.call('unread_marker', {'group': g}) as Json?;
+      if (g == group && m != null) {
+        unreadMarker = m;
+        unreadDismissed = false;
+      }
+    }
+    await _loadTree();
+    notifyListeners();
+  }
+
+  /// Mark Unread in a chat's or channel's menu (mark_unread.dart).
+  Future<void> markChatUnread(String group) async {
+    await guild.call('mark_chat_unread', {'group': group});
     await _loadTree();
     notifyListeners();
   }
@@ -1013,7 +1153,7 @@ class GuildStore extends ChangeNotifier {
       if (group == this.group) await _loadMessages();
     });
     if (why != null) return why;
-    await markReadIn(group);
+    await markReadIn(group, reported: true);
     return null;
   }
 
@@ -1206,6 +1346,16 @@ class GuildStore extends ChangeNotifier {
         await _loadServers();
         final next = servers.firstWhere((s) => s['id'] != 'home', orElse: () => servers.isEmpty ? {} : servers.first);
         if (next.isNotEmpty) await selectServer(next['id'] as String, openFirst: true);
+        notifyListeners();
+      });
+
+  /// Delete the open server (the owner's alone): it leaves the list at
+  /// once, and we go Home.
+  Future<void> deleteServer() => run(() async {
+        final server = serverId;
+        await guild.call('delete_server', {'server': server});
+        await _loadServers();
+        if (serverId == server) await selectServer('home');
         notifyListeners();
       });
 
@@ -1418,6 +1568,12 @@ class GuildStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Invite [member] to [server], and show the answer.
+  Future<void> invite(String server, String member) => run(() async {
+        final said = await guild.call('invite', {'server': server, 'member': member, 'sync': true}) as String?;
+        if (said != null) showNotice(said);
+      });
+
   void showNotice(String text) {
     notice = text;
     notifyListeners();
@@ -1559,7 +1715,7 @@ class GuildStore extends ChangeNotifier {
 
   /// Who's in each group's call, from peeks.
   final _peeked = <String, List<String>>{};
-  final _peekedAt = <String, DateTime>{};
+  final _peeks = PeekPacer();
 
   /// Who's in [group]'s call: [{aci, muted}], us first when we're in it.
   List<Json> inVoice(String group) {
@@ -1576,19 +1732,21 @@ class GuildStore extends ChangeNotifier {
   }
 
   Future<void> _peek(String group, {bool force = false}) async {
-    final last = _peekedAt[group];
-    if (!force && last != null && DateTime.now().difference(last) < const Duration(seconds: 30)) return;
-    _peekedAt[group] = DateTime.now();
+    if (!_peeks.take(group, force: force)) return;
     try {
       final who = await calls.service.peekGroup(group);
+      _peeks.answered(group, ok: true);
       final before = _peeked[group];
       _peeked[group] = who;
       if (!listEquals(before, who)) notifyListeners();
-    } catch (_) {}
+    } catch (_) {
+      _peeks.answered(group, ok: false);
+    }
   }
 
-  /// Peek the open server's voice channels (at most every 30 s each;
-  /// [force]: now). Nothing for DMs and plain groups.
+  /// Peek the open server's voice channels (at most every 30 s each, less
+  /// often while they fail: [PeekPacer]; [force]: now). Nothing for DMs
+  /// and plain groups.
   Future<void> peekVoice({bool force = false}) async {
     if (!calls.service.available || isHome) return;
     await Future.wait([
@@ -1602,9 +1760,19 @@ class GuildStore extends ChangeNotifier {
     if (calls.service.available) await _peek(group);
   }
 
+  /// Set by [dispose]: a refresh already on its way when the account
+  /// closed (its timer had fired) mustn't notify.
+  bool _disposed = false;
+
   @override
   void dispose() {
+    _disposed = true;
     calls.removeListener(_callChanged);
+    calls.removeListener(_ringNotice);
+    calls.removeListener(lockCall.changed);
+    // No account here now to answer it: a ring up goes, and its screen.
+    if (_ringKey != null) NativeBackground.ring(null);
+    lockCall.dispose();
     calls.dispose();
     updates.dispose();
     _notes.close();

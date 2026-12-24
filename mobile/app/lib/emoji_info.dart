@@ -7,6 +7,7 @@
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
+import 'copy_ids.dart' show CopyTiles;
 import 'messages.dart' show PackImage;
 import 'store.dart';
 import 'theme.dart';
@@ -33,27 +34,34 @@ Future<void> showEmojiInfo(BuildContext context, GuildStore store, Json seg) {
       server == null ? 'A custom emoji from another server' : 'A custom emoji from $server',
       if (animated) 'Animated',
     ],
+    // Developer Mode's ids (copy_ids.dart).
+    footer: CopyTiles(
+        store: store,
+        target: {'kind': 'emoji', 'name': name, 'pack_id': seg['pack_id'], 'sticker_id': seg['sticker_id']}),
   );
 }
 
 Future<void> _sheet(BuildContext context,
-        {required String key, required Widget picture, required String title, List<String> lines = const []}) =>
+        {required String key, required Widget picture, required String title, List<String> lines = const [], Widget? footer}) =>
     showModalBottomSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
-        child: Padding(
-          key: ValueKey(key),
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-            picture,
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                Text(title, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
-                for (final l in lines) ...[const SizedBox(height: 4), Text(l, style: TextStyle(color: Palette.muted))],
-              ]),
-            ),
-          ]),
-        ),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            key: ValueKey(key),
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+              picture,
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  Text(title, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
+                  for (final l in lines) ...[const SizedBox(height: 4), Text(l, style: TextStyle(color: Palette.muted))],
+                ]),
+              ),
+            ]),
+          ),
+          if (footer != null) footer,
+        ]),
       ),
     );

@@ -1,9 +1,10 @@
 //! Discord's inbox of recent mentions: see `guild_core::engine::inbox`.
 //!
 //! ```text
-//! inbox {limit?: int (50; at most 200)} → [{message: MessageView,
+//! inbox {limit?: int (core's inbox_words::SHOWN; at most 200)} → [{message: MessageView,
 //!   kind: "me"|"role"|"everyone"|"reply", server, server_name, chat,
-//!   chat_kind, thread, thread_name, unread}], newest first
+//!   chat_kind, thread, thread_name, unread, place, why, preview}], newest first
+//!   (place, why, preview: core's words, guild_core::inbox_words)
 //! mark_inbox_read → int (the chats read; each sends {"type":"servers"})
 //! ```
 
@@ -13,7 +14,7 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 pub(crate) fn default_limit() -> usize {
-    50
+    guild_core::inbox_words::SHOWN
 }
 
 pub(crate) fn handle(s: &Arc<Session>, c: &Client, req: Req) -> anyhow::Result<Value> {
@@ -68,6 +69,9 @@ mod tests {
         let i = &items[0];
         assert_eq!((i["kind"].as_str(), i["chat"].as_str(), i["chat_kind"].as_str(), i["server_name"].as_str()), (Some("me"), Some("general"), Some("text"), Some("Night Owls")));
         assert!(i["message"]["body"].as_str().unwrap().starts_with("heads up"), "{i}");
+        // Core's words for it, which the phone draws.
+        assert_eq!((i["place"].as_str(), i["why"].as_str()), (Some("#general · Night Owls"), None), "{i}");
+        assert_eq!(items[1]["why"].as_str(), Some("replied to you"), "{}", items[1]);
         let unread = items.iter().filter(|i| i["unread"] == true).count() as u64;
         assert_eq!(unread, badges(h), "{items:?}");
         let times: Vec<u64> = items.iter().map(|i| i["message"]["sent_at"].as_u64().unwrap()).collect();

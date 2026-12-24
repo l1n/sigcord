@@ -1,0 +1,70 @@
+{
+ "about": "What stands in for the composer in a message request: Signal's sentence (accepting shares our name and photo, and tells them we've seen it), and the answers in the questions' words. The phone said \"Ada wants to message you\" over \"Block & delete\" and \"Report spam\"; the computer \"Message request from Ada\" with its own sentence.",
+ "core": "guild_core::dm_words::request_gate",
+ "pure": "request_gate",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "name": "Ada"
+   },
+   "out": {
+    "title": "Message request from Ada",
+    "body": "Let Ada message you and share your name and photo with them? They won't know you've seen their messages until you accept.",
+    "buttons": [
+     {
+      "id": "accept",
+      "label": "Accept"
+     },
+     {
+      "id": "block",
+      "label": "Block"
+     },
+     {
+      "id": "delete",
+      "label": "Delete"
+     },
+     {
+      "id": "block_and_delete",
+      "label": "Block & Delete"
+     },
+     {
+      "id": "report_spam",
+      "label": "Report Spam"
+     }
+    ]
+   }
+  },
+  {
+   "in": {
+    "name": "🦉 Owl"
+   },
+   "out": {
+    "title": "Message request from 🦉 Owl",
+    "body": "Let 🦉 Owl message you and share your name and photo with them? They won't know you've seen their messages until you accept.",
+    "buttons": [
+     {
+      "id": "accept",
+      "label": "Accept"
+     },
+     {
+      "id": "block",
+      "label": "Block"
+     },
+     {
+      "id": "delete",
+      "label": "Delete"
+     },
+     {
+      "id": "block_and_delete",
+      "label": "Block & Delete"
+     },
+     {
+      "id": "report_spam",
+      "label": "Report Spam"
+     }
+    ]
+   }
+  }
+ ]
+}

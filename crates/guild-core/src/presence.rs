@@ -148,14 +148,13 @@ pub const CHOICES: [(PresenceState, &str); 4] = [
 pub const CLEAR_AFTER: [&str; 5] = ["Today", "4 hours", "1 hour", "30 minutes", "Don't clear"];
 
 /// When choice `choice` of [`CLEAR_AFTER`] clears a status set at `now`
-/// (ms); None: it doesn't. "Today" is local midnight, by `now`'s offset.
-pub fn clear_at(choice: usize, now: crate::when::Local) -> Option<u64> {
+/// (ms); None: it doesn't. "Today" is local midnight tonight
+/// ([`crate::when::next_midnight`], from `probes`: an hour off by
+/// `now`'s offset on a night the clocks change).
+pub fn clear_at(choice: usize, now: crate::when::Local, probes: &[crate::when::Local]) -> Option<u64> {
     const MIN: u64 = 60_000;
     match choice {
-        0 => {
-            let midnight = (now.day() + 1) * 86_400 - i64::from(now.offset);
-            Some((midnight * 1000) as u64)
-        }
+        0 => Some(crate::when::next_midnight(now, probes)),
         1 => Some(now.ms + 240 * MIN),
         2 => Some(now.ms + 60 * MIN),
         3 => Some(now.ms + 30 * MIN),
@@ -289,9 +288,15 @@ mod tests {
         use crate::when::Local;
         // 2026-12-20 22:00 in New York (UTC-5): midnight there is 05:00 UTC.
         let now = Local::new(1_797_822_000_000, -5 * 3600);
-        assert_eq!(clear_at(0, now), Some(1_797_829_200_000));
-        assert_eq!(clear_at(3, now), Some(now.ms + 30 * 60_000));
-        assert_eq!(clear_at(4, now), None);
+        assert_eq!(clear_at(0, now, &[]), Some(1_797_829_200_000));
+        assert_eq!(clear_at(3, now, &[]), Some(now.ms + 30 * 60_000));
+        assert_eq!(clear_at(4, now, &[]), None);
+        // "Today" set at 00:30 on the night New York's clocks go forward
+        // (2026-03-08 07:00 UTC): Monday 00:00 EDT, 04:00 UTC, not 05:00.
+        let sunday = crate::when::days_from_civil(2026, 3, 8) as u64 * 86_400_000;
+        let at = |ms: u64| Local::new(ms, if ms < sunday + 7 * 3_600_000 { -5 * 3600 } else { -4 * 3600 });
+        let now = at(sunday + 5 * 3_600_000 + 1_800_000);
+        assert_eq!(clear_at(0, now, &crate::when::midnight_probes(now).map(at)), Some(sunday + 28 * 3_600_000));
         assert_eq!(CLEAR_AFTER[4], "Don't clear");
         assert_eq!(status_line(Some("  "), Some(" 🦉 ")).as_deref(), Some("🦉"));
         assert_eq!(status_line(None, None), None);

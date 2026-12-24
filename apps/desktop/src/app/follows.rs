@@ -12,11 +12,9 @@ type Target = (ServerId, ChannelId, String);
 
 impl GuildApp {
     /// "Follow", in an announcement channel's header, when we manage a
-    /// channel in some other server to pass its posts on to.
+    /// channel in some other server to pass its posts on to: core says
+    /// where (none for other channels or Home's chats), the phone asks too.
     pub(super) fn render_follow_button(&mut self, ch: &ChannelView, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if ch.kind != "announcement" || self.selected_server == HOME {
-            return None;
-        }
         let g = group_id(&ch.group).ok()?;
         let targets = self.client.follow_targets(&g);
         if targets.is_empty() {

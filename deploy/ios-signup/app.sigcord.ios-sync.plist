@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The Mac's iPhone sign-up sync as a launchd agent. Don't copy this by hand:
+  `./dev ios-adhoc sync agent install` fills in this checkout's path, your
+  PATH and the interval, writes ~/Library/LaunchAgents/app.sigcord.ios-sync.plist
+  and loads it (`sync agent print` shows what it would write).
+
+  An agent (not a daemon): it runs as you, only while you're logged in, and
+  StartInterval doesn't fire while the Mac sleeps; a run missed in sleep
+  happens once on waking. ProcessType Background keeps it off the fast cores.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>app.sigcord.ios-sync</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>@ROOT@/dev</string>
+		<string>ios-adhoc</string>
+		<string>sync</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>@ROOT@</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>@PATH@</string>
+		<key>HOME</key>
+		<string>@HOME@</string>
+	</dict>
+	<key>StartInterval</key>
+	<integer>300</integer>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>LowPriorityIO</key>
+	<true/>
+	<key>StandardOutPath</key>
+	<string>@ROOT@/build/logs/ios-sync.log</string>
+	<key>StandardErrorPath</key>
+	<string>@ROOT@/build/logs/ios-sync.log</string>
+</dict>
+</plist>

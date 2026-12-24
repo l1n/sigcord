@@ -1,0 +1,17 @@
+{
+ "about": "A chat notification's buttons on every system: Mark As Read (the menus' word, Discord's casing), Reply, and the typed reply's Send and placeholder. Android's and iOS's native code said \"Mark read\", the Mac's own notification center \"Mark as Read\". The phones' native code asks core itself (Swift through sg_pure, Kotlin through guild-ffi's JNI door), since iOS registers them before Dart runs.",
+ "core": "guild_core::notify_buttons::buttons",
+ "pure": "notify_buttons",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": {
+    "mark_read": "Mark As Read",
+    "reply": "Reply",
+    "send": "Send",
+    "reply_placeholder": "Message"
+   }
+  }
+ ]
+}

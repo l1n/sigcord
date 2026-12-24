@@ -5,6 +5,7 @@
 use super::*;
 use gpui_kit::component::button::*;
 use gpui_kit::component::{Disableable as _, Sizable as _};
+use guild_core::gif_words;
 use guild_core::gifsearch::FoundGif;
 use guild_core::views::GifView;
 
@@ -37,6 +38,11 @@ pub(super) struct GifSearch {
 }
 
 impl GifSearch {
+    /// Its box has the keyboard (keys.rs: the picker keys still work there).
+    pub(super) fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.query.read(cx).focus_handle(cx).is_focused(window)
+    }
+
     pub(super) fn new(window: &mut Window, cx: &mut Context<GuildApp>) -> Self {
         let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search GIPHY"));
         cx.subscribe_in(&query, window, |this: &mut GuildApp, _, ev: &InputEvent, _, cx| match ev {
@@ -85,11 +91,6 @@ fn columns(gifs: &[FoundGif]) -> [Vec<usize>; 2] {
     cols
 }
 
-/// What can be saved: a GIF image, or a looping video Signal marks as one.
-pub(super) fn saveable(a: &Attachment) -> bool {
-    a.content_type == "image/gif" || (a.gif && matches!(a.content_type.as_str(), "video/mp4" | "image/webp"))
-}
-
 /// The key for "saved here" stars: one attachment of one message.
 fn key(m: &MessageView, ai: usize) -> String {
     format!("{}:{}:{}:{ai}", m.group, m.author, m.sent_at)
@@ -124,7 +125,7 @@ impl GuildApp {
                     .cursor_pointer()
                     .when(!saved, |d| d.invisible().group_hover(group.clone(), |s| s.visible()))
                     .hover(|s| s.bg(t::hover_strong()))
-                    .tooltip_text(if saved { "In your favourite GIFs" } else { "Save to Favourites" })
+                    .tooltip_text(if saved { gif_words::SAVED } else { gif_words::SAVE })
                     .child(tw::icon(if saved { "star-fill" } else { "star" }, px(16.)).text_color(if saved { rgb(0xf0b232) } else { t::text_strong() }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
@@ -212,7 +213,7 @@ impl GuildApp {
             .flex()
             .items_center()
             .gap_1()
-            .child(tab("gif-tab-favourites", "star", "Favourites", !on_search).on_click(cx.listener(|this, _, _, cx| {
+            .child(tab("gif-tab-favourites", "star", gif_words::FAVOURITES, !on_search).on_click(cx.listener(|this, _, _, cx| {
                 this.gif.on_search = false;
                 cx.notify()
             })))
@@ -238,7 +239,7 @@ impl GuildApp {
     fn render_gif_favourites(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let gifs = self.client.gifs();
         let mut grid = div().id("gif-grid").h(px(372.)).overflow_y_scroll().px_2().pb_2().flex().flex_row().flex_wrap().gap_2().content_start();
-        grid = grid.child(div().w_full().px_1().pt_2().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("FAVOURITES"));
+        grid = grid.child(div().w_full().px_1().pt_2().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(SharedString::from(gif_words::FAVOURITES.to_uppercase())));
         if gifs.is_empty() {
             grid = grid.child(
                 div()
@@ -250,8 +251,9 @@ impl GuildApp {
                     .items_center()
                     .gap_2()
                     .child(tw::icon("star", px(32.)).text_color(t::faint()))
-                    .child(div().text_sm().text_color(t::text()).child("No favourite GIFs yet"))
-                    .child(div().text_xs().text_color(t::muted()).text_center().child("Click the star on a GIF someone sent, or on one you find in Search, to keep it here.")),
+                    // Core's words, the phone's too (its own way to save).
+                    .child(div().text_sm().text_color(t::text()).child(gif_words::NONE_YET))
+                    .child(div().text_xs().text_color(t::muted()).text_center().child(gif_words::none_yet_note(false))),
             );
         }
         for (i, g) in gifs.into_iter().enumerate() {
@@ -292,7 +294,7 @@ impl GuildApp {
                             .invisible()
                             .group_hover(group, |s| s.visible())
                             .hover(|s| s.bg(t::danger()))
-                            .tooltip_text("Remove from Favourites")
+                            .tooltip_text(gif_words::REMOVE)
                             .child(tw::icon("star-off", px(14.)).text_color(t::on_fill()))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
@@ -318,11 +320,10 @@ impl GuildApp {
                 .justify_center()
                 .gap_2()
                 .child(tw::icon("search", px(36.)).text_color(t::faint()))
-                .child(div().text_color(t::text_strong()).font_weight(FontWeight::SEMIBOLD).child("Search GIFs with GIPHY"))
-                .child(div().text_sm().text_color(t::muted()).text_center().child(
-                    "GIF search uses your own free GIPHY API key. Get one at developers.giphy.com, then add it in Privacy & Safety.",
-                ))
-                .child(div().pt_1().child(Button::new("gif-open-settings").primary().small().label("Open Settings").on_click(cx.listener(|this, _, window, cx| {
+                // Core's words, the phone's too.
+                .child(div().text_color(t::text_strong()).font_weight(FontWeight::SEMIBOLD).child(gif_words::SEARCH_OFF))
+                .child(div().text_sm().text_color(t::muted()).text_center().child(gif_words::SEARCH_OFF_NOTE))
+                .child(div().pt_1().child(Button::new("gif-open-settings").primary().small().label(gif_words::OPEN_SETTINGS).on_click(cx.listener(|this, _, window, cx| {
                     this.composer_picker = None;
                     cx.notify();
                     super::safety::open_user_settings(cx.entity(), window, cx);
@@ -457,7 +458,7 @@ impl GuildApp {
                     .bg(rgba(0x000000c0))
                     .when(!saved, |d| d.invisible().group_hover(group, |s| s.visible()))
                     .hover(|s| s.bg(rgba(0x000000f0)))
-                    .tooltip_text(if saved { "In your favourite GIFs" } else { "Save to Favourites" })
+                    .tooltip_text(if saved { gif_words::SAVED } else { gif_words::SAVE })
                     .child(tw::icon(if saved { "star-fill" } else { "star" }, px(14.)).text_color(if saved { rgb(0xf0b232) } else { t::on_fill() }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
@@ -603,12 +604,20 @@ impl GuildApp {
             .iter()
             .rev()
             .filter(|m| m.author_name == author)
-            .find_map(|m| m.attachments.iter().position(saveable).map(|ai| (m.clone(), ai)));
+            .find_map(|m| m.actions.save_gifs.first().map(|&ai| (m.clone(), ai)));
         if let Some((m, ai)) = hit {
             if let Some(r) = self.message_ref(&m) {
                 self.save_gif(r, ai, key(&m, ai), cx);
             }
         }
+    }
+    /// The picker's Search tab, searching for `q` (/giphy).
+    pub(super) fn open_gif_search(&mut self, q: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer_picker = Some(ComposerPicker::Gifs);
+        self.gif.on_search = true;
+        self.gif.query.update(cx, |s, cx| s.set_value(q.to_string(), window, cx));
+        self.gif.seq += 1;
+        self.gif_fetch(true, cx);
     }
     #[allow(dead_code)]
     pub fn debug_gif_picker(&mut self, cx: &mut Context<Self>) {
@@ -753,15 +762,5 @@ mod tests {
         assert_eq!(cols[1], vec![1, 2, 3]);
         assert_eq!(cell_h(&g(0, 0)), 120.);
         assert_eq!(cell_h(&g(10, 1000)), 240.);
-    }
-
-    #[test]
-    fn what_saves() {
-        let a = |ct: &str, gif: bool| Attachment { content_type: ct.into(), gif, ..Default::default() };
-        assert!(saveable(&a("image/gif", false)));
-        assert!(saveable(&a("video/mp4", true)));
-        assert!(saveable(&a("image/webp", true)));
-        assert!(!saveable(&a("video/mp4", false)));
-        assert!(!saveable(&a("image/png", false)));
     }
 }

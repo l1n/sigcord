@@ -88,11 +88,27 @@ target's bundle id, entitlements and profile as the archive will use them.
 **Automatic signing** (the default, and the easy one): sign in to Xcode
 with your Apple ID (Xcode > Settings > Accounts), or make an App Store
 Connect API key with the Admin role (App Store Connect > Users and Access
-> Integrations) and set `SG_IOS_ASC_KEY` (the .p8, outside the repo),
-`SG_IOS_ASC_KEY_ID` and `SG_IOS_ASC_ISSUER`. The first build then
-registers the three bundle ids, the app group and the capabilities, makes
-the certificates, and makes the Ad Hoc profile from every device
-registered. You can skip step 3.
+> Integrations > Team Keys: a team key, since individual keys can't
+register devices) and set `SG_IOS_ASC_KEY` (the .p8, outside the repo),
+`SG_IOS_ASC_KEY_ID` and `SG_IOS_ASC_ISSUER`. iPhone sign-ups
+(docs/release/ios-signup.md) need the key. The first build then
+registers the three bundle ids and the capabilities, makes the
+certificates, and makes the Ad Hoc profile from every device registered.
+
+With the key, the app group is still yours to make, once: the build turns
+App Groups on for the three ids but leaves the group's list empty, and the
+archive fails with "Provisioning profile … doesn't match the entitlements
+file's value for the com.apple.security.application-groups entitlement"
+(seen 2026-12-22). In Certificates, Identifiers & Profiles, as the
+account holder or an admin:
+
+1. Identifiers > + > App Groups: `group.app.sigcord`.
+2. Identifiers, then each of `app.sigcord`, `app.sigcord.Share` and
+   `app.sigcord.ScreenShare`: App Groups > Configure (or Edit), tick
+   `group.app.sigcord`, Continue, Save.
+
+Then build again (`./dev ios-adhoc sync --force` for a waiting sign-up):
+Xcode makes the profiles anew. The rest of step 3 can be skipped.
 
 **Manual signing**: you make everything in step 3 and 5 yourself and set
 `SG_IOS_PROFILE_APP`, `SG_IOS_PROFILE_SHARE`, `SG_IOS_PROFILE_SCREENSHARE`
@@ -134,8 +150,12 @@ Ways for a tester to find it, best first:
 * **A "find my UDID" website** works from the iPhone alone: it installs a
   profile that sends the site the UDID with the serial number, IMEI and
   model. That hands a stranger permanent hardware ids, so we don't
-  suggest it. Hosting such a profile service yourself needs a signed
-  `.mobileconfig` and a server to receive the answer; not built.
+  suggest it.
+* **Our own sign-ups** do the same from the iPhone alone, asking only
+  for the UDID and model: the tester opens our one sign-up link in
+  Safari (members of the update group can ask the bot "iphone" for it).
+  The Mac then registers the iPhone and builds, and the tester's sign-up
+  page offers the install link (docs/release/ios-signup.md).
 * **Firebase App Distribution** collects UDIDs and hands out builds for
   you, at the cost of a Google account for each tester and Google seeing
   both.
@@ -151,7 +171,7 @@ device connected to this Mac is also registered by Xcode's automatic
 signing when you run on it. The App Store Connect API can do it too
 (`POST /v1/devices` with `{"data": {"type": "devices", "attributes":
 {"name": …, "platform": "IOS", "udid": …}}}` and the API key's token);
-there's no script for it here, on purpose. A device counts toward the 100
+`./dev ios-adhoc sync` does that for sign-ups only, within their caps. A device counts toward the 100
 from the moment it's registered, even if you disable or delete it.
 
 ### 5. Profiles (manual signing only)
@@ -248,7 +268,8 @@ their own number, so simulator and Xcode builds never join or look.
 ### 9. Adding devices later
 
 A build installs only on the devices in its profile, and the profile is
-fixed when it's built. So: register the new devices (step 4), then
+fixed when it's built. Sign-ups do all of this by themselves
+(docs/release/ios-signup.md). By hand: register the new devices (step 4), then
 `./dev ios-adhoc` again; with manual signing, edit each of the three
 profiles to add them first (Profiles > Edit > select all > Save, then
 download). Upload and post as before. Testers already in needn't

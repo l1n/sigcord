@@ -1,0 +1,14 @@
+{
+ "about": "Join's words while a server's account is asked for the link behind its name, with how long it waits (Client::resolve_vanity). The computer said \"a few seconds\", the phone \"up to 20 seconds\".",
+ "core": "guild_core::invite_words::resolving",
+ "pure": "invite_resolving",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "name": "nightowls.01"
+   },
+   "out": "Asking nightowls.01 for its invite link… This can take up to 20 seconds."
+  }
+ ]
+}

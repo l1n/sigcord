@@ -28,7 +28,7 @@ pub(crate) fn linked(s: &Arc<Session>, aci: &str, data_dir: Option<&str>) -> any
     std::fs::create_dir_all(&dir)?;
     let net = MockNetwork::new();
     let you = net.account_with_aci("You", Aci(aci));
-    *s.pending.lock().unwrap() = Some(PendingStart { backend: Arc::new(you), data_dir: dir });
+    *s.pending.lock().unwrap() = Some(PendingStart { backend: Arc::new(you), data_dir: dir, vault: Default::default() });
     Ok(())
 }
 

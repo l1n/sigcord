@@ -1,0 +1,201 @@
+{
+ "about": "Discord's slowmode lengths (seconds; 0 turns it off). One set elsewhere stays a choice in its place.",
+ "core": "guild_core::choices::slowmode_choices",
+ "pure": "slowmode_choices",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "current": 0
+   },
+   "out": [
+    {
+     "secs": 0,
+     "label": "Off"
+    },
+    {
+     "secs": 5,
+     "label": "5s"
+    },
+    {
+     "secs": 10,
+     "label": "10s"
+    },
+    {
+     "secs": 15,
+     "label": "15s"
+    },
+    {
+     "secs": 30,
+     "label": "30s"
+    },
+    {
+     "secs": 60,
+     "label": "1m"
+    },
+    {
+     "secs": 120,
+     "label": "2m"
+    },
+    {
+     "secs": 300,
+     "label": "5m"
+    },
+    {
+     "secs": 600,
+     "label": "10m"
+    },
+    {
+     "secs": 900,
+     "label": "15m"
+    },
+    {
+     "secs": 1800,
+     "label": "30m"
+    },
+    {
+     "secs": 3600,
+     "label": "1h"
+    },
+    {
+     "secs": 7200,
+     "label": "2h"
+    },
+    {
+     "secs": 21600,
+     "label": "6h"
+    }
+   ]
+  },
+  {
+   "in": {
+    "current": 30
+   },
+   "out": [
+    {
+     "secs": 0,
+     "label": "Off"
+    },
+    {
+     "secs": 5,
+     "label": "5s"
+    },
+    {
+     "secs": 10,
+     "label": "10s"
+    },
+    {
+     "secs": 15,
+     "label": "15s"
+    },
+    {
+     "secs": 30,
+     "label": "30s"
+    },
+    {
+     "secs": 60,
+     "label": "1m"
+    },
+    {
+     "secs": 120,
+     "label": "2m"
+    },
+    {
+     "secs": 300,
+     "label": "5m"
+    },
+    {
+     "secs": 600,
+     "label": "10m"
+    },
+    {
+     "secs": 900,
+     "label": "15m"
+    },
+    {
+     "secs": 1800,
+     "label": "30m"
+    },
+    {
+     "secs": 3600,
+     "label": "1h"
+    },
+    {
+     "secs": 7200,
+     "label": "2h"
+    },
+    {
+     "secs": 21600,
+     "label": "6h"
+    }
+   ]
+  },
+  {
+   "in": {
+    "current": 45
+   },
+   "out": [
+    {
+     "secs": 0,
+     "label": "Off"
+    },
+    {
+     "secs": 5,
+     "label": "5s"
+    },
+    {
+     "secs": 10,
+     "label": "10s"
+    },
+    {
+     "secs": 15,
+     "label": "15s"
+    },
+    {
+     "secs": 30,
+     "label": "30s"
+    },
+    {
+     "secs": 45,
+     "label": "45s"
+    },
+    {
+     "secs": 60,
+     "label": "1m"
+    },
+    {
+     "secs": 120,
+     "label": "2m"
+    },
+    {
+     "secs": 300,
+     "label": "5m"
+    },
+    {
+     "secs": 600,
+     "label": "10m"
+    },
+    {
+     "secs": 900,
+     "label": "15m"
+    },
+    {
+     "secs": 1800,
+     "label": "30m"
+    },
+    {
+     "secs": 3600,
+     "label": "1h"
+    },
+    {
+     "secs": 7200,
+     "label": "2h"
+    },
+    {
+     "secs": 21600,
+     "label": "6h"
+    }
+   ]
+  }
+ ]
+}

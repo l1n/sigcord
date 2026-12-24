@@ -1,0 +1,14 @@
+{
+ "about": "Under the safety number: Signal's words for checking it (without the QR code we don't draw). Each app explained it its own way.",
+ "core": "guild_core::dm_words::safety_compare",
+ "pure": "safety_compare",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "name": "Ada"
+   },
+   "out": "To verify the security of your end-to-end encryption with Ada, compare the numbers above with their device."
+  }
+ ]
+}

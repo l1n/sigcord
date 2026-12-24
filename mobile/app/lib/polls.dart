@@ -22,15 +22,14 @@ class PollCard extends StatelessWidget {
     final ended = poll['ended'] == true;
     final multiple = poll['allow_multiple'] == true;
     final voters = (poll['voters'] as int?) ?? 0;
-    final mine = [
-      for (var i = 0; i < options.length; i++)
-        if (options[i]['me'] == true) i
-    ];
+    // Core's words for the card (PollView.words), the desktop's too.
+    final words = (poll['words'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final closed = words['closed'] as String?;
 
+    // Core's answer for what a tap makes our vote (each option's `vote`).
     void tap(int i) {
       if (ended) return;
-      final next = multiple ? (mine.contains(i) ? (List.of(mine)..remove(i)) : [...mine, i]) : (mine.contains(i) ? <int>[] : [i]);
-      store.vote(msg, next..sort());
+      store.vote(msg, ((options[i]['vote'] as List?) ?? const []).cast<int>());
     }
 
     return Padding(
@@ -49,14 +48,13 @@ class PollCard extends StatelessWidget {
             ),
           ]),
           const SizedBox(height: 2),
-          Text(ended ? 'Poll ended' : (multiple ? 'Select one or more' : 'Select one'),
-              style: TextStyle(fontSize: 12, color: Palette.muted)),
+          Text(words['hint'] as String? ?? '', style: TextStyle(fontSize: 12, color: Palette.muted)),
           const SizedBox(height: 8),
           for (var i = 0; i < options.length; i++) _option(context, options[i], voters, () => tap(i), ended, multiple),
           const SizedBox(height: 4),
           Row(children: [
             Expanded(
-              child: Text('$voters ${voters == 1 ? 'vote' : 'votes'}${ended ? ' · Final results' : ''}',
+              child: Text('${words['tally'] ?? ''}${closed == null ? '' : ' · $closed'}',
                   style: TextStyle(fontSize: 12.5, color: Palette.muted)),
             ),
             if (msg['is_me'] == true && !ended)
@@ -65,7 +63,8 @@ class PollCard extends StatelessWidget {
                 onPressed: () async {
                   if (await confirmAsk(context, store, Pure.endPollConfirm())) store.endPoll(msg);
                 },
-                child: const Text('End poll'),
+                // Its question's button, as the desktop's: "End Poll".
+                child: Text(Pure.endPollConfirm()['action'] as String),
               ),
           ]),
         ]),
@@ -80,11 +79,11 @@ class PollCard extends StatelessWidget {
     // several choices), as the desktop shows it.
     final percent = (o['percent'] as int?) ?? 0;
     final frac = percent / 100;
-    final names = ((o['voters'] as List?) ?? []).cast<String>();
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Tooltip(
-        message: names.isEmpty ? 'No votes yet' : names.join(', '),
+        // Core's: who voted for it, or "No votes yet".
+        message: o['tip'] as String? ?? '',
         child: Material(
           color: Palette.input,
           borderRadius: BorderRadius.circular(6),
@@ -132,23 +131,25 @@ Future<void> showCreatePoll(BuildContext context, GuildStore store) async {
     context: context,
     isScrollControlled: true,
     builder: (ctx) => StatefulBuilder(builder: (ctx, set) {
+      // Core's words and Signal's lengths (poll_words), the desktop's too.
+      final w = Pure.pollForm(options.length, ch: store.channel);
       final filled = options.where((o) => o.text.trim().isNotEmpty).length;
-      final ready = question.text.trim().isNotEmpty && filled >= 2;
+      final ready = question.text.trim().isNotEmpty && filled >= (w['min_options'] as int);
       return Padding(
         padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
         child: SafeArea(
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-              Text('Create a poll', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
+              Text(w['title'] as String, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
               const SizedBox(height: 4),
-              Text('A Signal poll: everyone in the channel can vote, in any Signal app.', style: TextStyle(color: Palette.muted)),
+              Text(w['note'] as String, style: TextStyle(color: Palette.muted)),
               const SizedBox(height: 14),
               TextField(
                 controller: question,
                 autofocus: true,
-                maxLength: 200,
-                decoration: const InputDecoration(labelText: 'Question', counterText: ''),
+                maxLength: w['question_max'] as int,
+                decoration: InputDecoration(hintText: w['question_hint'] as String, counterText: ''),
                 onChanged: (_) => set(() {}),
               ),
               const SizedBox(height: 12),
@@ -157,13 +158,13 @@ Future<void> showCreatePoll(BuildContext context, GuildStore store) async {
                   padding: const EdgeInsets.only(bottom: 8),
                   child: TextField(
                     controller: options[i],
-                    maxLength: 100,
+                    maxLength: w['option_max'] as int,
                     decoration: InputDecoration(
-                      labelText: 'Option ${i + 1}',
+                      hintText: w['answer_hint'] as String,
                       counterText: '',
-                      suffixIcon: options.length > 2
+                      suffixIcon: options.length > (w['min_options'] as int)
                           ? IconButton(
-                              tooltip: 'Remove option',
+                              tooltip: 'Remove answer',
                               icon: const Icon(Icons.close),
                               onPressed: () => set(() => options.removeAt(i).dispose()),
                             )
@@ -172,23 +173,24 @@ Future<void> showCreatePoll(BuildContext context, GuildStore store) async {
                     onChanged: (_) => set(() {}),
                   ),
                 ),
-              if (options.length < 10)
+              if (w['add'] != null)
                 Align(
                   alignment: Alignment.centerLeft,
                   child: TextButton.icon(
                     onPressed: () => set(() => options.add(TextEditingController())),
                     icon: const Icon(Icons.add),
-                    label: const Text('Add option'),
+                    label: Text(w['add'] as String),
                   ),
                 ),
+              Text(w['count'] as String, style: TextStyle(fontSize: 12, color: Palette.muted)),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Allow multiple answers'),
+                title: Text(w['multiple'] as String),
                 value: multiple,
                 onChanged: (v) => set(() => multiple = v),
               ),
               const SizedBox(height: 8),
-              FilledButton(onPressed: ready ? () => Navigator.pop(ctx, true) : null, child: const Text('Send poll')),
+              FilledButton(onPressed: ready ? () => Navigator.pop(ctx, true) : null, child: Text(w['send'] as String)),
             ]),
           ),
         ),

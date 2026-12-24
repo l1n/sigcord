@@ -1,0 +1,23 @@
+{
+ "about": "What stands in for the composer in a chat with someone we blocked: the phone said only \"You blocked Ada\", the computer why too.",
+ "core": "guild_core::dm_words::blocked_gate",
+ "pure": "blocked_gate",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "name": "Ada"
+   },
+   "out": {
+    "title": "You blocked Ada",
+    "body": "You won't get their messages or calls. Unblock them to talk again.",
+    "buttons": [
+     {
+      "id": "unblock",
+      "label": "Unblock"
+     }
+    ]
+   }
+  }
+ ]
+}

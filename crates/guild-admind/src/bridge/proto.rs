@@ -116,6 +116,10 @@ pub struct Channel {
     pub private: bool,
     #[serde(default)]
     pub nsfw: bool,
+    /// Attaching: the server's channel it goes to (a name, any case, or an
+    /// id), rather than the one named as it is.
+    #[serde(default)]
+    pub target: Option<String>,
 }
 
 fn text() -> String {
@@ -131,9 +135,17 @@ pub struct Mirror {
     pub categories: Vec<Category>,
     #[serde(default)]
     pub channels: Vec<Channel>,
-    /// Turn the server's invite link on for whoever has it.
+    /// Turn the server's invite link on for whoever has it (a server the
+    /// bridge made; an attached one's link is its admins').
     #[serde(default)]
     pub invite: bool,
+    /// Bridge into this existing server (its name, any case, or its id)
+    /// rather than make one (see `attach.rs`). Remembered once attached.
+    #[serde(default)]
+    pub attach: Option<String>,
+    /// Attaching: make the channels the server hasn't got.
+    #[serde(default = "yes")]
+    pub create: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -392,6 +404,9 @@ mod tests {
         }))
         .unwrap();
         assert_eq!((m.channels[0].kind.as_str(), m.channels[0].category, m.channels[1].category, m.channels[1].private), ("text", Some(2), None, true));
+        assert_eq!((m.attach.as_deref(), m.create, m.channels[0].target.as_deref()), (None, true, None), "a server of its own, as before");
+        let a: Mirror = serde_json::from_value(json!({"guild": {"id": 1, "name": "G"}, "attach": "Lantern Hall", "create": false, "channels": [{"id": 3, "name": "lobby", "target": "Town Square"}]})).unwrap();
+        assert_eq!((a.attach.as_deref(), a.create, a.channels[0].target.as_deref()), (Some("Lantern Hall"), false, Some("Town Square")));
         let h: History = serde_json::from_value(json!({"channel": 3, "items": [{"id": 5, "author": {"name": "Eve"}, "content": "x", "links": [{"filename": "a.pdf", "size": 9, "url": "https://x/a.pdf"}]}], "done": false})).unwrap();
         assert_eq!((h.items[0].author.id, h.items[0].at, h.items[0].links[0].size), (0, None, 9));
         let e: EmojiSync = serde_json::from_value(json!({

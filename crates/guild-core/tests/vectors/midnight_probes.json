@@ -1,0 +1,32 @@
+{
+ "about": "The moments whose UTC offsets say when the next local day starts: midnight tonight by today's offset, and the second before. The apps ask their OS for the offset at each and hand them to map_share_editor and status_clear_at (guild_core::when::next_midnight), so \"Until tomorrow\" and \"Today\" end at the real midnight on a night the clocks change; by today's offset alone they were an hour off.",
+ "core": "guild_core::when::midnight_probes",
+ "pure": "midnight_probes",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "now": {
+     "ms": 1774740600000,
+     "offset": 3600
+    }
+   },
+   "out": [
+    1774825199000,
+    1774825200000
+   ]
+  },
+  {
+   "in": {
+    "now": {
+     "ms": 1797822000000,
+     "offset": -18000
+    }
+   },
+   "out": [
+    1797829199000,
+    1797829200000
+   ]
+  }
+ ]
+}

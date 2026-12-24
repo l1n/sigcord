@@ -4,9 +4,10 @@
 #
 #   mobile/build.sh android        # arm64-v8a + x86_64 .so into android/app/src/main/jniLibs
 #   mobile/build.sh ios            # staticlibs into app/ios/rust/{iphoneos,iphonesimulator},
-#                                  # and Signal's RingRTC for iOS (fetch-ringrtc-ios.sh)
+#                                  # and RingRTC for iOS (third_party/ringrtc-ios/build.sh)
 #   mobile/build.sh ringrtc-ios    # only that: WebRTC + RingRTC xcframeworks into
-#                                  # app/ios/SignalRingRTC/Frameworks (pinned, checked)
+#                                  # app/ios/SignalRingRTC/Frameworks (WebRTC
+#                                  # prebuilt by Signal, pinned; RingRTC from our copy)
 #   mobile/build.sh all
 #   mobile/build.sh assets         # Twemoji PNGs into app/assets (android/ios do this too)
 #   mobile/build.sh ios-sim-app    # Runner.app for the simulator without storyboards; see below
@@ -145,9 +146,11 @@ ios() {
 }
 
 # Calls on iOS: SignalRingRTC (app/ios/SignalRingRTC, a local Swift package
-# the Runner target links) needs Signal's prebuilt WebRTC and RingRTC FFI.
+# the Runner target links) needs Signal's prebuilt WebRTC, and RingRTC's Rust
+# built from our patched copy (each does nothing when it's current).
 ringrtc_ios() {
   "$HERE/fetch-ringrtc-ios.sh"
+  "$ROOT/third_party/ringrtc-ios/build.sh"
 }
 
 ios_sim_app() {

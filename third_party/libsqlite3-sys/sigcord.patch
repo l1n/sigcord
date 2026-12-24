@@ -1,0 +1,47 @@
+--- a/libsqlite3-sys/sqlcipher/sqlite3.c
++++ b/libsqlite3-sys/sqlcipher/sqlite3.c
+@@ -108701,6 +108701,10 @@
+   return sqlcipher_static_mutex[mutex];
+ }
+ 
++/* sigcord: no cleanup when the process ends (see SIGCORD-PATCH.md). It
++ * freed the private heap, with every open database's codec in it, while
++ * other threads were still closing theirs. The system takes it all back. */
++#if 0
+ static void sqlcipher_atexit(void) {
+   sqlcipher_log(SQLCIPHER_LOG_DEBUG, SQLCIPHER_LOG_CORE, "%s: calling sqlcipher_extra_shutdown()", __func__);
+   sqlcipher_extra_shutdown();
+@@ -108735,6 +108739,7 @@
+ #else
+ static void (*const sqlcipher_fini_func)(void) __attribute__((used, section(".fini_array"))) = sqlcipher_fini;
+ #endif
++#endif /* sigcord */
+ 
+ static void sqlcipher_exportFunc(sqlite3_context*, int, sqlite3_value**);
+ 
+@@ -108759,11 +108764,7 @@
+     return SQLITE_OK;
+   }
+ 
+-  /* only register cleanup handlers once per process */
+-  if(!sqlcipher_cleanup) {
+-    atexit(sqlcipher_atexit);
+-    sqlcipher_cleanup = 1;
+-  }
++  /* sigcord: no atexit(sqlcipher_atexit) here; see above. */
+ 
+ #ifndef SQLCIPHER_OMIT_DEFAULT_LOGGING
+   /* when sqlcipher is first activated, set a default log target and level of WARN if the
+@@ -113196,6 +113197,12 @@
+ }
+ 
+ int sqlcipher_openssl_setup(sqlcipher_provider *p) {
++#if defined(OPENSSL_INIT_NO_ATEXIT)
++  /* sigcord: nor OpenSSL's own cleanup at exit, for the same reason. It
++   * registers one at its first use unless told not to first, and this is
++   * the first here. */
++  OPENSSL_init_crypto(OPENSSL_INIT_NO_ATEXIT, NULL);
++#endif
+   p->init = NULL;
+   p->shutdown = NULL;
+   p->get_provider_name = sqlcipher_openssl_get_provider_name;

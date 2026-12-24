@@ -34,8 +34,8 @@ pub struct Watch {
     /// The app's own folder for downloads. None: nothing is downloaded
     /// (iOS opens an install page instead).
     pub dir: Option<PathBuf>,
-    /// Download each offer as soon as it's seen: the Mac always, Android
-    /// when it installs updates by itself. Otherwise only when the app
+    /// Download each offer as soon as it's seen: the desktop always,
+    /// Android when it installs updates by itself. Otherwise only when the app
     /// asks ([`Watcher::fetch`], its Install).
     pub fetch: bool,
 }
@@ -510,8 +510,8 @@ pub fn quiet(client: &Client, g: &GroupId) {
 }
 
 /// Downloads of builds we've reached, and anything half written. Android's
-/// folder is the updater's alone, so anything else there goes too; the
-/// Mac's holds the app's own files beside them (guard.rs), so only ours.
+/// folder is the updater's alone, so anything else there goes too; a
+/// desktop's holds the app's own files beside them (guard.rs), so only ours.
 pub fn clean(dir: &Path, platform: Platform, installed: Build) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
@@ -530,8 +530,9 @@ pub fn clean(dir: &Path, platform: Platform, installed: Build) {
                     let _ = std::fs::remove_file(&path);
                 }
             }
-            Platform::Mac => {
-                if let Some(rest) = name.strip_prefix("sigcord-mac-") {
+            Platform::Mac | Platform::Linux | Platform::Windows => {
+                let prefix = format!("sigcord-{}-", platform.desktop_word().unwrap_or_default());
+                if let Some(rest) = name.strip_prefix(prefix.as_str()) {
                     let newer = rest.split('-').next().and_then(Build::parse).is_some_and(|b| b > installed);
                     if !(newer && name.ends_with(".zip")) {
                         let _ = std::fs::remove_file(&path);

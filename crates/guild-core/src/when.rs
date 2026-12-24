@@ -148,9 +148,98 @@ pub fn file_stamp(at: Local) -> String {
     format!("{y:04}{m:02}{d:02}-{:02}{:02}{:02}-{:03}", t / 3600, t % 3600 / 60, t % 60, at.ms % 1000)
 }
 
+/// Midnight tonight by `now`'s offset: right unless the clocks change
+/// before it.
+fn midnight_guess(now: Local) -> u64 {
+    (((now.day() + 1) * 86_400 - i64::from(now.offset)).max(0) as u64) * 1000
+}
+
+/// The moments whose offsets [`next_midnight`] needs: midnight tonight by
+/// today's offset, and the second before. The apps ask their OS for the
+/// offset at each, as for any moment, and hand them back as [`Local`]s.
+pub fn midnight_probes(now: Local) -> [u64; 2] {
+    let m = midnight_guess(now);
+    [m.saturating_sub(1000), m]
+}
+
+/// When the next local day starts: the moment the clock here reads 00:00
+/// tomorrow, in ms. Today's offset was taken to hold at midnight, so on a
+/// night the clocks change before it (a change at 2 AM, read just after
+/// midnight; a zone that changes at midnight) "until tomorrow" was an hour
+/// off. `probes` are [`midnight_probes`]' moments with their offsets;
+/// without them (an older caller) today's offset is still assumed.
+pub fn next_midnight(now: Local, probes: &[Local]) -> u64 {
+    let guess = midnight_guess(now);
+    let offset_at = |ms: u64| probes.iter().find(|p| p.ms == ms).map(|p| p.offset);
+    let Some(there) = offset_at(guess) else { return guess };
+    let by = |off: i32| ((((now.day() + 1) * 86_400) - i64::from(off)).max(0) as u64) * 1000;
+    if there <= now.offset {
+        // No change before midnight, or the clocks went back: midnight by
+        // the offset it has (later than the guess, so past the change).
+        return by(there);
+    }
+    // The clocks went forward before midnight. If they did at the guess
+    // itself (a zone that changes at 24:00), midnight is skipped and the
+    // day starts at the change; otherwise midnight by the new offset.
+    match offset_at(guess.saturating_sub(1000)) {
+        Some(before) if before == now.offset => guess,
+        _ => by(there),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A zone whose offset changes from `before` to `after` at `change`
+    /// (UTC ms), as an app's OS would answer.
+    fn zone(change: u64, before: i32, after: i32) -> impl Fn(u64) -> Local {
+        move |ms| Local::new(ms, if ms < change { before } else { after })
+    }
+
+    fn midnight_in(z: &impl Fn(u64) -> Local, now: u64) -> u64 {
+        let now = z(now);
+        next_midnight(now, &midnight_probes(now).map(z))
+    }
+
+    /// Across daylight-saving changes: Berlin's (at 01:00 UTC, 2 AM or
+    /// 3 AM local) read just after midnight, and the evening before; and a
+    /// zone that changes at 24:00 (Santiago's), where midnight is skipped.
+    #[test]
+    fn the_next_midnight_across_a_change() {
+        const S: u64 = 1000;
+        let day = |y, m, d| days_from_civil(y, m, d) as u64 * 86_400 * S;
+        // Berlin springs forward: 2026-03-29 01:00 UTC, +1h to +2h.
+        let berlin = zone(day(2026, 3, 29) + 3600 * S, 3600, 7200);
+        // Sunday 00:30 CET: tonight's midnight is Monday 00:00 CEST, 22:00 UTC.
+        let now = day(2026, 3, 28) + 23 * 3600 * S + 1800 * S;
+        assert_eq!(midnight_in(&berlin, now), day(2026, 3, 29) + 22 * 3600 * S);
+        assert_eq!(midnight_guess(berlin(now)), day(2026, 3, 29) + 23 * 3600 * S, "by today's offset: an hour late");
+        // Saturday 20:00 CET: midnight comes before the change.
+        assert_eq!(midnight_in(&berlin, day(2026, 3, 28) + 19 * 3600 * S), day(2026, 3, 28) + 23 * 3600 * S);
+        // After the change, the day's own offset holds.
+        assert_eq!(midnight_in(&berlin, day(2026, 3, 29) + 10 * 3600 * S), day(2026, 3, 29) + 22 * 3600 * S);
+
+        // Berlin falls back: 2026-10-25 01:00 UTC, +2h to +1h. Sunday 00:30
+        // CEST: Monday 00:00 CET is 23:00 UTC, not 22:00 (an hour early).
+        let autumn = zone(day(2026, 10, 25) + 3600 * S, 7200, 3600);
+        assert_eq!(midnight_in(&autumn, day(2026, 10, 24) + 22 * 3600 * S + 1800 * S), day(2026, 10, 25) + 23 * 3600 * S);
+        assert_eq!(midnight_in(&autumn, day(2026, 10, 24) + 12 * 3600 * S), day(2026, 10, 24) + 22 * 3600 * S, "before: CEST's");
+
+        // Santiago springs forward at Saturday 24:00 (-4h to -3h), 04:00
+        // UTC Sunday: no 00:00 that night, so the day starts at the change
+        // (01:00 by the new clock).
+        let santiago = zone(day(2026, 9, 6) + 4 * 3600 * S, -4 * 3600, -3 * 3600);
+        assert_eq!(midnight_in(&santiago, day(2026, 9, 6)), day(2026, 9, 6) + 4 * 3600 * S);
+        // And falls back at Saturday 24:00 (-3h to -4h): midnight comes
+        // once more an hour later, at 04:00 UTC.
+        let back = zone(day(2026, 4, 5) + 3 * 3600 * S, -3 * 3600, -4 * 3600);
+        assert_eq!(midnight_in(&back, day(2026, 4, 4) + 23 * 3600 * S), day(2026, 4, 5) + 4 * 3600 * S);
+
+        // No probes (an older caller): today's offset, as before.
+        let now = Local::new(day(2026, 3, 28) + 23 * 3600 * S + 1800 * S, 3600);
+        assert_eq!(next_midnight(now, &[]), day(2026, 3, 29) + 23 * 3600 * S);
+    }
 
     /// 2026-12-20 14:05 UTC.
     const NOW: u64 = 1_797_775_500_000;

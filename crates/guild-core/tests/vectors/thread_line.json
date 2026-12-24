@@ -1,0 +1,53 @@
+{
+ "about": "A thread's line in the threads list: its messages, when the last was (none without one), who started it.",
+ "core": "guild_core::thread_words::list_line",
+ "pure": "thread_line",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "count": 3,
+    "at": {
+     "ms": 1728050700000,
+     "offset": 0
+    },
+    "now": {
+     "ms": 1728054000000,
+     "offset": 0
+    },
+    "clock24": false,
+    "by": "Ada"
+   },
+   "out": "3 messages · Today at 2:05 PM · started by Ada"
+  },
+  {
+   "in": {
+    "count": 0,
+    "at": null,
+    "now": {
+     "ms": 1728000000000,
+     "offset": 0
+    },
+    "clock24": false,
+    "by": "Ada"
+   },
+   "out": "No messages yet · started by Ada"
+  },
+  {
+   "in": {
+    "count": 1,
+    "at": {
+     "ms": 1727946000000,
+     "offset": 0
+    },
+    "now": {
+     "ms": 1728003600000,
+     "offset": 0
+    },
+    "clock24": true,
+    "by": "Bo"
+   },
+   "out": "1 message · Yesterday at 09:00 · started by Bo"
+  }
+ ]
+}

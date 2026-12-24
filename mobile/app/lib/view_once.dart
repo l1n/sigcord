@@ -23,6 +23,7 @@ import 'package:flutter/services.dart';
 
 import 'image_viewer.dart';
 import 'native.dart';
+import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -139,7 +140,8 @@ Future<void> openViewOnce(BuildContext context, GuildStore store, Json msg) asyn
     final r = await store.guild.call('open_view_once', {'group': msg['group'], 'author': msg['author'], 'sent_at': msg['sent_at']});
     o = (r as Map).cast<String, dynamic>();
   } catch (e) {
-    store.showNotice(e is NativeError && e.code == 'unreachable' ? 'Can’t load it on this network. Try again later.' : 'Couldn’t open it: $e');
+    // Core's words, the desktop's too.
+    store.showNotice(Pure.viewOnceFailed(e is NativeError ? e.code : null, '$e'));
     return;
   }
   try {

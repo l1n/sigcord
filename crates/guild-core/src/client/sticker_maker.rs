@@ -10,7 +10,7 @@ impl Client {
     /// Our sticker pack drafts, beside our data.
     pub fn sticker_drafts(&self) -> Drafts {
         match &self.inner.opts.data_dir {
-            Some(d) => Drafts::new(d.join("sticker_drafts")),
+            Some(d) => Drafts::in_vault(d.join("sticker_drafts"), self.vault().clone()),
             None => Drafts::new(std::env::temp_dir().join("signal-guilds-sticker-drafts").join(&self.me().0)),
         }
     }

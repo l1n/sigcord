@@ -265,7 +265,7 @@ pub fn settings_body(app: &Entity<GuildApp>, sid: &guild_core::ServerId, cx: &mu
                         .rounded(px(6.))
                         .bg(t::input_bg())
                         .text_xs()
-                        .font_family("Menlo")
+                        .font_family(crate::theme::MONO)
                         .text_color(t::muted())
                         .child(SharedString::from(preview)),
                 )

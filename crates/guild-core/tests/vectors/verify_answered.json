@@ -1,0 +1,26 @@
+{
+ "about": "What a check Signal took says: how many held-up messages went again.",
+ "core": "guild_core::challenge::answered",
+ "pure": "verify_answered",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "sent": 0
+   },
+   "out": "Done. Signal will take your messages again."
+  },
+  {
+   "in": {
+    "sent": 1
+   },
+   "out": "Done. Your message is going again."
+  },
+  {
+   "in": {
+    "sent": 4
+   },
+   "out": "Done. Your 4 messages are going again."
+  }
+ ]
+}

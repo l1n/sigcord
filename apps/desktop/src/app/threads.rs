@@ -5,7 +5,7 @@
 //! them out of the channel.
 
 use super::*;
-use crate::forms::input;
+use guild_core::thread_words;
 use gpui_kit::component::button::*;
 use gpui_kit::component::{Sizable as _, WindowExt as _};
 
@@ -32,22 +32,24 @@ impl GuildApp {
             return;
         }
         self.client.note_visit(&id);
-        let composer = cx.new(|cx| InputState::new(window, cx).placeholder("Message the thread"));
+        // Its placeholder is core's, once its view is in (placeholders.rs).
+        let composer = cx.new(|cx| InputState::new(window, cx));
         cx.subscribe_in(&composer, window, |this: &mut Self, _, ev: &InputEvent, window, cx| {
-            if let InputEvent::PressEnter { shift: false, .. } = ev {
-                this.send_in_thread(window, cx);
+            match ev {
+                InputEvent::PressEnter { shift: false, .. } if !this.pick_in_list(true, window, cx) => this.send_in_thread(window, cx),
+                InputEvent::Change => this.update_lists(true, cx),
+                _ => {}
             }
         })
         .detach();
         composer.update(cx, |s, cx| s.focus(window, cx));
+        self.close_lists();
         self.thread = Some(OpenThread { id, server, group, view: None, messages: vec![], composer, reply: None, scroll: ScrollHandle::new(), files: vec![] });
         self.threads_open = false;
         self.search = None;
         self.reload_thread();
         if let Some(t) = &self.thread {
             t.scroll.scroll_to_bottom();
-            let name = t.view.as_ref().map(|v| v.name.clone()).unwrap_or_default();
-            t.composer.update(cx, |s, cx| s.set_placeholder(format!("Message {name}"), window, cx));
         }
         self.note_visit();
         cx.notify();
@@ -55,6 +57,7 @@ impl GuildApp {
 
     pub(super) fn close_thread(&mut self, cx: &mut Context<Self>) {
         self.thread = None;
+        self.close_lists();
         // Back in the channel, without having gone anywhere (history.rs).
         if let Some(p) = self.place() {
             self.nav.history.replace(p);
@@ -69,6 +72,7 @@ impl GuildApp {
         t.view = self.client.threads(&g).into_iter().find(|v| v.id == t.id);
         if t.view.is_none() {
             self.thread = None;
+            self.close_lists();
             return;
         }
         let before = t.messages.len();
@@ -79,30 +83,41 @@ impl GuildApp {
     }
 
     fn send_in_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(t) = self.thread.as_mut() else { return };
+        let Some(t) = self.thread.as_ref() else { return };
         let text = rich::content_to_source(&t.composer.read(cx).content());
         if text.trim().is_empty() && t.files.is_empty() {
             return;
         }
+        // The channel's slowmode holds a thread's send too, as in the
+        // channel's composer: the text and the files stay (core refused
+        // it after the box was cleared, and both were lost).
+        let group = t.group.clone();
+        if self.command_unfinished(&text, true, cx) || self.slowmode_holds(&group, cx) {
+            return;
+        }
+        self.close_lists();
+        let Some(t) = self.thread.as_mut() else { return };
+        let Ok(gid) = group_id(&t.group) else { return };
+        let seen = t.messages.last().map(Into::into);
         let files = std::mem::take(&mut t.files);
         t.composer.update(cx, |s, cx| s.set_value("", window, cx));
-        let (server, id, reply) = (t.server.clone(), t.id.clone(), t.reply.take().map(|r| r.0));
-        let restore = screening::Restore { input: t.composer.clone(), text: text.clone(), files: files.clone() };
+        let back = t.reply.take();
+        let (server, id, reply) = (t.server.clone(), t.id.clone(), back.as_ref().map(|r| r.0.clone()));
+        let restore = screening::Restore { input: t.composer.clone(), text: text.clone(), files: files.clone(), reply: None, thread_reply: back };
         let (group, thread) = (t.group.clone(), Some(t.id.clone()));
-        if files.is_empty() {
+        if files.is_empty() && guild_core::typed_shortcut::runs(&text, reply.is_some()) {
+            // A command, +:emoji: or s/old/new, for this thread (app/builtin_cmds.rs).
+            let at = guild_core::client::TypedIn { group: gid, thread: Some((server, id)), seen };
+            self.run_typed_command(window, cx, at, text, reply, false, Some(restore));
+        } else if files.is_empty() {
             // Shows at once; a failure stays in the thread to retry (app/sending.rs).
             self.run_send(window, cx, group, thread, restore, move |c| async move { c.start_in_thread(&server, &id, &text, reply.as_ref()).await });
         } else {
             // As the channel's: the text is the first file's caption, and
-            // that one carries the reply; each goes in the thread.
-            self.run_send(window, cx, group, thread, restore, move |c| async move {
-                for (i, f) in files.into_iter().enumerate() {
-                    let path = f.path.to_string_lossy().into_owned();
-                    let (caption, reply) = if i == 0 { (text.as_str(), reply.as_ref()) } else { ("", None) };
-                    c.start_attachment_in_thread(&server, &id, &path, caption, reply).await?;
-                }
-                Ok::<_, guild_core::ClientError>(())
-            });
+            // that one carries the reply; each goes in the thread (core's
+            // start_attachments_in_thread, the phone's too).
+            let paths: Vec<String> = files.iter().map(|f| f.path.to_string_lossy().into_owned()).collect();
+            self.run_send(window, cx, group, thread, restore, move |c| async move { c.start_attachments_in_thread(&server, &id, &paths, &text, reply.as_ref()).await });
         }
         cx.notify();
     }
@@ -117,9 +132,11 @@ impl GuildApp {
     }
 
     /// Ask for a name, start the thread, open it.
-    pub(super) fn prompt_create_thread(&mut self, root: MessageRef, suggestion: String, window: &mut Window, cx: &mut Context<Self>) {
+    /// Create Thread on the message `root`, saying `body`: core's dialog,
+    /// with the name it suggests.
+    pub(super) fn prompt_create_thread(&mut self, root: MessageRef, body: &str, window: &mut Window, cx: &mut Context<Self>) {
         let app = cx.entity();
-        prompt_name(window, cx, "Create Thread", "Give the thread a name. Replies in it stay out of the channel, like Discord.", suggestion, "Create Thread", move |name, w, cx| {
+        prompt_name(window, cx, guild_core::thread_words::create_form(body), move |name, w, cx| {
             let root = root.clone();
             app.update(cx, |a, cx| {
                 let c = a.client.clone();
@@ -142,11 +159,7 @@ impl GuildApp {
     /// Under a root message: "Picnic · 3 messages".
     pub(super) fn render_thread_chip(&mut self, ix: usize, tv: &ThreadView, cx: &mut Context<Self>) -> AnyElement {
         let id = tv.id.clone();
-        let count = match tv.count {
-            0 => "No messages yet".to_string(),
-            1 => "1 message".to_string(),
-            n => format!("{n} messages"),
-        };
+        let count = guild_core::thread_words::count_label(tv.count);
         div()
             .id(("thread-chip", ix))
             .mt_1()
@@ -169,6 +182,14 @@ impl GuildApp {
             .when(tv.archived, |d| d.child(div().px_1().rounded(px(3.)).bg(t::hover_strong()).text_xs().text_color(t::muted()).child("Archived")))
             .child(tw::icon("chevron-right", px(14.)).text_color(t::faint()))
             .on_click(cx.listener(move |this, _, w, cx| this.open_thread(id.clone(), w, cx)))
+            // Developer Mode's ids, not the message's (copy_ids.rs).
+            .on_mouse_down(MouseButton::Right, {
+                let tv = tv.clone();
+                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                    this.open_thread_menu(&tv, ev.position, cx);
+                    cx.stop_propagation();
+                })
+            })
             .into_any_element()
     }
 
@@ -208,16 +229,27 @@ impl GuildApp {
                     .items_center()
                     .gap_3()
                     .child(div().size(px(64.)).rounded_full().bg(t::chat()).flex().items_center().justify_center().child(tw::icon("messages-square", px(32.)).text_color(t::faint())))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child("There are no threads."))
-                    .child(div().text_center().text_sm().text_color(t::muted()).child("Hover a message and pick Create Thread to keep a side conversation out of the channel.")),
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(thread_words::EMPTY_TITLE))
+                    .child(div().text_center().text_sm().text_color(t::muted()).child(thread_words::EMPTY_BODY)),
             );
         }
-        for (i, tv) in threads.iter().enumerate() {
+        // Core's parts, active then archived (the phone's too).
+        let parts = thread_words::sections(&threads.iter().map(|t| t.archived).collect::<Vec<_>>());
+        let heading = |title: String| div().px_1().pt_2().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(SharedString::from(title));
+        let mut order: Vec<(Option<String>, usize)> = Vec::new();
+        for part in parts {
+            for (k, i) in part.rows.into_iter().enumerate() {
+                order.push(((k == 0).then(|| part.title.clone()), i));
+            }
+        }
+        for (title, i) in order {
+            let tv = &threads[i];
+            if let Some(title) = title {
+                list = list.child(heading(title));
+            }
             let id = tv.id.clone();
-            let count = match tv.count {
-                1 => "1 message".to_string(),
-                n => format!("{n} messages"),
-            };
+            // Core's line, the phone's too.
+            let line = guild_core::thread_words::list_line(tv.count, Some(crate::local_time::local(tv.last_at)), crate::local_time::local(crate::local_time::now_ms()), crate::local_time::clock24(), &tv.created_by_name);
             list = list.child(
                 div()
                     .id(("thread-row", i))
@@ -239,13 +271,14 @@ impl GuildApp {
                             .flex()
                             .flex_col()
                             .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(tw::line(&tv.name, px(16.))))
-                            .child(div().text_xs().text_color(t::muted()).child(tw::line(
-                                &format!("{count} · {} · started by {}", crate::local_time::when_label(tv.last_at), tv.created_by_name),
-                                px(14.),
-                            ))),
+                            .child(div().text_xs().text_color(t::muted()).child(tw::line(&line, px(14.)))),
                     )
-                    .when(tv.archived, |d| d.child(div().px_1().rounded(px(3.)).bg(t::hover_strong()).text_xs().text_color(t::muted()).child("Archived")))
-                    .on_click(cx.listener(move |this, _, w, cx| this.open_thread(id.clone(), w, cx))),
+                    .when(tv.archived, |d| d.child(div().px_1().rounded(px(3.)).bg(t::hover_strong()).text_xs().text_color(t::muted()).child(guild_core::forum_words::ARCHIVED)))
+                    .on_click(cx.listener(move |this, _, w, cx| this.open_thread(id.clone(), w, cx)))
+                    .on_mouse_down(MouseButton::Right, {
+                        let tv = tv.clone();
+                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.open_thread_menu(&tv, ev.position, cx))
+                    }),
             );
         }
         Some(
@@ -277,12 +310,7 @@ impl GuildApp {
                         .bg(t::rail())
                         .rounded_t(px(8.))
                         .child(tw::icon("messages-square", px(20.)).text_color(t::muted()))
-                        .child(div().flex_1().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child("Threads"))
-                        .child(div().text_xs().text_color(t::muted()).child(SharedString::from(match threads.len() {
-                            0 => String::new(),
-                            1 => "1 thread".into(),
-                            n => format!("{n} threads"),
-                        }))),
+                        .child(div().flex_1().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(thread_words::THREADS)),
                 )
                 .child(list)
                 .into_any_element(),
@@ -299,6 +327,7 @@ impl GuildApp {
         let root = messages.first().and_then(|m| self.message_ref(m));
         let chan_name = self.current_channel().map(|c| c.name.clone()).unwrap_or_default();
         let can_send = self.current_channel().map(|c| c.can_send).unwrap_or(false);
+        let refusal = self.current_channel().and_then(|c| c.send_refusal.clone()).unwrap_or_else(|| guild_core::ClientError::NoSend.user_text(0));
         let manage = view.can_manage;
 
         // Messages, with the root's quote hidden (every one quotes it).
@@ -318,11 +347,8 @@ impl GuildApp {
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(t::muted())
-                        .child(SharedString::from(match view.count {
-                            0 => "No replies yet".to_string(),
-                            1 => "1 message".to_string(),
-                            n => format!("{n} messages"),
-                        }))
+                        // Core's line, the phone's too.
+                        .child(SharedString::from(thread_words::panel_line(view.count)))
                         .child(div().flex_1().h(px(1.)).bg(t::hover_strong())),
                 );
             }
@@ -336,22 +362,23 @@ impl GuildApp {
             div()
                 .flex()
                 .gap_1()
-                .child(Self::icon_btn("thread-rename", "pencil", "Rename Thread", false).on_click(cx.listener(move |_, _, w, cx| {
+                .child(Self::icon_btn("thread-rename", "pencil", thread_words::RENAME, false).on_click(cx.listener(move |_, _, w, cx| {
                     let (app, sid, id) = (cx.entity(), s1.clone(), i1.clone());
-                    prompt_name(w, cx, "Rename Thread", "", n1.clone(), "Save", move |name, _, cx| {
+                    prompt_name(w, cx, guild_core::thread_words::rename_form(&n1), move |name, _, cx| {
                         let (sid, id) = (sid.clone(), id.clone());
                         app.update(cx, |a, cx| a.run(cx, move |c| async move { c.edit_thread(&sid, &id, Some(name), None).await }));
                     });
                 })))
                 .child(
-                    Self::icon_btn("thread-archive", if archived { "archive-restore" } else { "archive" }, if archived { "Unarchive Thread" } else { "Archive Thread" }, false).on_click(cx.listener(move |this, _, _, cx| {
+                    Self::icon_btn("thread-archive", if archived { "archive-restore" } else { "archive" }, if archived { thread_words::UNARCHIVE } else { thread_words::ARCHIVE }, false).on_click(cx.listener(move |this, _, _, cx| {
                         let (sid, id) = (s2.clone(), i2.clone());
                         this.run(cx, move |c| async move { c.edit_thread(&sid, &id, None, Some(!archived)).await });
                     })),
                 )
-                .child(Self::icon_btn("thread-delete", "trash", "Delete Thread", true).on_click(cx.listener(move |_, _, w, cx| {
+                .child(Self::icon_btn("thread-delete", "trash", thread_words::DELETE, true).on_click(cx.listener(move |_, _, w, cx| {
                     let (app, sid, id) = (cx.entity(), s3.clone(), i3.clone());
-                    forms::confirm(w, cx, "Delete Thread", format!("Delete {}? Its messages stay in the channel as plain replies.", n3), None, "Delete Thread", move |_, cx| {
+                    // Core's question, the phone's too.
+                    forms::confirm_asked(w, cx, guild_core::asks::delete_thread_confirm(&n3), None, move |_, cx| {
                         let (sid, id) = (sid.clone(), id.clone());
                         app.update(cx, |a, cx| a.run(cx, move |c| async move { c.delete_thread(&sid, &id).await }));
                     });
@@ -406,55 +433,65 @@ impl GuildApp {
                             .cursor_pointer()
                             .hover(|s| s.underline())
                             .child(tw::icon("tag", px(12.)).text_color(t::link()))
-                            .child(if view.tags.is_empty() { "Add Tags" } else { "Edit Tags" })
+                            .child(if view.tags.is_empty() { thread_words::ADD_TAGS } else { thread_words::EDIT_TAGS })
                             .on_click(cx.listener(move |this, _, w, cx| this.open_post_tags(id.clone(), current.clone(), w, cx))),
                     )
                 })
         });
         let timed_out = self.my_timeout();
         let automod_note = self.render_automod_note(&view_group, Some(&view.id), cx);
+        // The channel's slowmode holds the thread's send too: its note
+        // under this box as under the channel's (the phone's thread too).
+        let slow_note = if view.archived || timed_out.is_some() {
+            None
+        } else {
+            let ch = self.tree.categories.iter().flat_map(|c| c.channels.iter()).find(|c| c.group == view_group).cloned();
+            ch.and_then(|ch| self.render_slowmode_note(&ch)).map(|n| div().pt_1().flex().justify_end().text_xs().text_color(t::muted()).child(n))
+        };
         let files = self.render_pending_files(paste::Stage::Thread, cx);
-        let composer_el: AnyElement = if view.archived {
+        // A voice message recorded or reviewed here takes the box's place (voice_rec.rs).
+        let voice_bar = self.render_voice_bar(paste::Stage::Thread, cx);
+        let recording = voice_bar.is_some();
+        let mic = self.render_mic_tool(paste::Stage::Thread, cx);
+        // Core's gate (archived, a post of ours not yet sent, the rules not
+        // agreed to), the phone's too; then a timeout, then the channel's
+        // own refusal.
+        let gate = thread_words::gate(view.archived, view.sending.as_ref().map(|s| s.posted), self.must_agree(), manage);
+        let open = gate.is_none() && timed_out.is_none() && can_send;
+        let lists = if open { self.render_lists(true, cx) } else { None };
+        let composer_el: AnyElement = if let Some(gate) = gate {
             let (sid, id) = (server.clone(), view.id.clone());
+            let button = gate.action.map(|a| {
+                let rules = a.id == "rules";
+                Button::new(if rules { "thread-rules" } else { "unarchive" }).small().primary().label(a.label).on_click(cx.listener(move |this, _, w, cx| {
+                    if rules {
+                        return this.open_rules(w, cx);
+                    }
+                    let (sid, id) = (sid.clone(), id.clone());
+                    this.run(cx, move |c| async move { c.edit_thread(&sid, &id, None, Some(false)).await });
+                }))
+            });
+            let said = gate.text.clone();
             div()
+                .id("thread-gate")
+                .debug_selector(move || format!("thread-gate-{said}"))
                 .rounded(px(8.))
-                .bg(t::sidebar())
-                .border_1()
-                .border_color(t::border())
+                .bg(if view.archived { t::sidebar() } else { t::input_bg() })
+                .when(view.archived, |d| d.border_1().border_color(t::border()))
                 .px_4()
                 .py_3()
                 .flex()
                 .items_center()
                 .gap_3()
-                .child(tw::icon("archive", px(18.)).text_color(t::muted()))
-                .child(div().flex_1().min_w(px(0.)).text_sm().text_color(t::muted()).child("This thread is archived. It's read-only until someone who manages it unarchives it."))
-                .when(manage, |d| {
-                    d.child(Button::new("unarchive").small().primary().label("Unarchive").on_click(cx.listener(move |this, _, _, cx| {
-                        let (sid, id) = (sid.clone(), id.clone());
-                        this.run(cx, move |c| async move { c.edit_thread(&sid, &id, None, Some(false)).await });
-                    })))
-                })
+                .when(view.archived, |d| d.child(tw::icon("archive", px(18.)).text_color(t::muted())))
+                .child(div().flex_1().min_w(px(0.)).text_sm().text_color(t::muted()).child(SharedString::from(gate.text)))
+                .children(button)
                 .into_any_element()
-        } else if view.sending.is_some() {
-            // A new post of ours not yet sent: nobody else has it to reply to.
-            let wait = if view.sending.as_ref().is_some_and(|s| s.posted) { "Replies open once the post's thread is made." } else { "Replies open once the post has been sent." };
-            div().rounded(px(8.)).bg(t::input_bg()).px_4().py_3().text_sm().text_color(t::faint()).child(wait).into_any_element()
         } else if let Some(until) = timed_out {
-            div().rounded(px(8.)).bg(t::input_bg()).px_4().py_3().text_color(t::faint()).child(SharedString::from(format!("You're timed out until {}.", crate::local_time::when_label(until)))).into_any_element()
-        } else if self.must_agree() {
-            div()
-                .rounded(px(8.))
-                .bg(t::input_bg())
-                .px_4()
-                .py_3()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(div().flex_1().text_sm().text_color(t::muted()).child("Agree to the server's rules to reply."))
-                .child(Button::new("thread-rules").small().primary().label("Read Rules").on_click(cx.listener(|this, _, w, cx| this.open_rules(w, cx))))
-                .into_any_element()
+            // Core's gate, as in place of the channel's composer (the phone's thread too).
+            self.timeout_gate_el(until)
         } else if !can_send {
-            div().rounded(px(8.)).bg(t::input_bg()).px_4().py_3().text_color(t::faint()).child("You don't have permission to send messages here.").into_any_element()
+            div().rounded(px(8.)).bg(t::input_bg()).px_4().py_3().text_color(t::faint()).child(SharedString::from(refusal)).into_any_element()
         } else {
             div()
                 .flex()
@@ -481,10 +518,10 @@ impl GuildApp {
                     )
                 })
                 // Pasted files and pictures wait above it, as in the channel.
-                .child(div().rounded(px(8.)).bg(t::input_bg()).children(files).child(div().debug_selector(|| "thread-composer".into()).px_3().py_2().child(mention_input(&composer).on_paste({
+                .child(div().rounded(px(8.)).bg(t::input_bg()).children(files).children(voice_bar).child(div().debug_selector(|| "thread-composer".into()).flex().when(recording, |d| d.hidden()).items_center().gap_1().pl_3().pr_1().py_1().child(self.with_list_keys(div().flex_1().min_w(px(0.)).py_1(), true, cx).child(mention_input(&composer).on_paste({
                     let me = cx.entity().downgrade();
                     move |item, _, cx| me.update(cx, |a, cx| a.paste_from_clipboard(paste::Stage::Thread, item, cx)).unwrap_or(false)
-                }))))
+                }))).child(mic)))
                 .into_any_element()
         };
         Some(
@@ -501,26 +538,34 @@ impl GuildApp {
                 .child(header)
                 .children(tags_row)
                 .child(list)
-                .child(div().px_3().pb_4().pt_1().children(automod_note).child(composer_el))
+                .child(div().relative().px_3().pb_4().pt_1().children(lists.map(|l| div().absolute().bottom(relative(1.)).left(px(12.)).right(px(12.)).child(l))).children(automod_note).child(composer_el).children(slow_note))
                 .into_any_element(),
         )
     }
 }
 
 /// A one-field dialog for a name.
-fn prompt_name(window: &mut Window, cx: &mut App, title: &'static str, note: &'static str, initial: String, ok: &'static str, on_ok: impl Fn(String, &mut Window, &mut App) + 'static) {
-    let field = input(window, cx, "Thread name", &initial);
+fn prompt_name(window: &mut Window, cx: &mut App, form: guild_core::thread_words::NameForm, on_ok: impl Fn(String, &mut Window, &mut App) + 'static) {
+    // Core's dialog: its words, and Discord's longest name.
+    let max = form.max;
+    let field = cx.new(|cx| {
+        let mut s = InputState::new(window, cx).placeholder(form.hint.clone()).validate(move |s, _| s.chars().count() <= max);
+        if !form.name.is_empty() {
+            s.set_value(form.name.clone(), window, cx);
+        }
+        s
+    });
     field.update(cx, |s, cx| s.focus(window, cx));
     let on_ok = std::rc::Rc::new(on_ok);
     window.open_dialog(cx, move |d, _, _| {
         let (f2, ok2) = (field.clone(), on_ok.clone());
-        d.title(title)
+        d.title(SharedString::from(form.title.clone()))
             .w(px(440.))
-            .when(!note.is_empty(), |d| d.child(div().pb_2().text_sm().text_color(t::muted()).child(note)))
+            .when(!form.note.is_empty(), |d| d.child(div().pb_2().text_sm().text_color(t::muted()).child(SharedString::from(form.note.clone()))))
             .child(Input::new(&field))
             .footer(
                 div().flex().justify_end().gap_2().pt_3().child(Button::new("prompt-cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx))).child(
-                    Button::new("prompt-ok").primary().label(ok).on_click(move |_, w, cx| {
+                    Button::new("prompt-ok").primary().label(SharedString::from(form.action.clone())).on_click(move |_, w, cx| {
                         let name = crate::forms::value(&f2, cx);
                         if name.is_empty() {
                             return;

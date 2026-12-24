@@ -7,7 +7,10 @@
 // Notification Center's cells take no long press from XCUITest on iOS 26,
 // so the buttons come from long-pressing a banner: the app posts one for
 // each new message in #general while #announcements is open, and keeps
-// running for a while once it's in the background.
+// running for a while once it's in the background. There the simulator runs
+// it at background priority, which a busy Mac can starve for a minute, and
+// then runningboard may end it: the tests that terminate it anyway start it
+// again then. (A banner shown with the app in front goes with Home.)
 import XCTest
 
 final class NotifyUITests: XCTestCase {
@@ -38,9 +41,19 @@ final class NotifyUITests: XCTestCase {
   /// Our app on the demo, opened with SG_OPEN, notifications allowed.
   func launch(_ open: String) {
     app.launchEnvironment["SG_OPEN"] = open
+    // Notifications without sound (scripts/notify-itest.sh): they'd beep on the Mac.
+    if let q = ProcessInfo.processInfo.environment["SG_NOTIFY_QUIET"] { app.launchEnvironment["SG_NOTIFY_QUIET"] = q }
     app.launch()
     let allow = springboard.alerts.buttons["Allow"]
-    if allow.waitForExistence(timeout: 20) { allow.tap() }
+    if allow.waitForExistence(timeout: 20) {
+      // A tap while the question is still coming up misses it, and leaving
+      // for Home then puts it away unanswered: nothing would ever show.
+      for _ in 0..<5 {
+        allow.tap()
+        if allow.waitForNonExistence(timeout: 3) { break }
+      }
+      XCTAssertFalse(allow.exists, "notifications weren't allowed")
+    }
     // notify-actions opens #announcements, so #general's messages notify.
     XCTAssertTrue(labelled(app, "label CONTAINS 'Message #announcements'").waitForExistence(timeout: 30), app.debugDescription)
     print("SGNOTIFY launched: pid \(pid)")
@@ -52,13 +65,20 @@ final class NotifyUITests: XCTestCase {
 
   /// Long-presses the next banner of `chat` (whose text also matches
   /// `matching`, a regular expression) until its buttons show; returns its
-  /// title and its whole text ("SIGCORD, now, <title>, <body>").
+  /// title and its whole text ("SIGCORD, now, <title>, <body>"). With
+  /// `restart`, an app that runningboard ended meanwhile (starved in the
+  /// background, it missed its background task's end) is started again.
   @discardableResult
-  func expandBanner(_ chat: String, matching: String = ".*", timeout: TimeInterval = 120) -> (title: String, text: String) {
-    let read = springboard.buttons["Mark read"]
+  func expandBanner(_ chat: String, matching: String = ".*", timeout: TimeInterval = 120, restart: Bool = false) -> (title: String, text: String) {
+    let read = springboard.buttons["Mark As Read"]
     let deadline = Date().addingTimeInterval(timeout)
     let p = NSPredicate(format: "identifier == 'NotificationShortLookView' AND label CONTAINS %@ AND label MATCHES %@", chat, "(?s)" + matching)
     while Date() < deadline {
+      if restart && app.state == .notRunning {
+        print("SGNOTIFY the app was ended in the background; again")
+        launch("notify-actions")
+        XCUIDevice.shared.press(.home)
+      }
       let banner = springboard.descendants(matching: .any).matching(p).firstMatch
       guard banner.waitForExistence(timeout: 10) else { continue }
       let text = banner.label
@@ -129,10 +149,15 @@ final class NotifyUITests: XCTestCase {
     print("SGNOTIFY in front: pid \(pid) (state was \(was))")
     let menu = app.buttons["Open navigation menu"]
     let row = row(channel)
-    // The list may be open already; a tap while the chat settles can miss.
+    // The list may be open already; a drag while the chat settles can miss.
+    // Dragged in from the edge, not by its button: the bots' banners cover
+    // that nearly all the time, and one took the tap.
     let deadline = Date().addingTimeInterval(30)
     while !row.exists && Date() < deadline {
-      if menu.exists { tapClear(menu) }
+      if menu.exists {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+          .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
+      }
       _ = row.waitForExistence(timeout: 4)
     }
     if !row.exists { shot("no-row-\(channel)") }
@@ -159,8 +184,22 @@ final class NotifyUITests: XCTestCase {
 
   /// A chat opened unread starts at its NEW line; newer (our reply) is further down.
   func toPresent() {
-    let jump = labelled(app, "label CONTAINS 'Jump to present'")
+    let jump = labelled(app, "label CONTAINS 'Jump To Present'")
     if jump.waitForExistence(timeout: 2) { tapClear(jump) }
+  }
+
+  /// `text` in the open chat, at the present or a few screens back: a
+  /// reply pressed in the background has gone before we look, and the bots
+  /// post every few seconds (XCUITest may wait a minute for the app to
+  /// settle once in front).
+  func inChat(_ text: String) -> Bool {
+    let e = labelled(app, "label CONTAINS %@", text)
+    if e.waitForExistence(timeout: 10) { return true }
+    for _ in 0..<6 {
+      app.swipeDown()
+      if e.waitForExistence(timeout: 2) { return true }
+    }
+    return false
   }
 
   /// #general gets a bot's message every ten seconds or so: a few unread
@@ -187,7 +226,7 @@ final class NotifyUITests: XCTestCase {
     // Read by the reply; a bot posts every few seconds, so a new one or two.
     XCTAssertLessThanOrEqual(unreadInList("general"), 2, "read once replied")
     openChannel("general")
-    XCTAssertTrue(labelled(app, "label CONTAINS %@", text).waitForExistence(timeout: 10), "the reply isn't in #general")
+    XCTAssertTrue(inChat(text), "the reply isn't in #general")
     shot("bg-reply-in-chat")
   }
 
@@ -196,7 +235,7 @@ final class NotifyUITests: XCTestCase {
     XCUIDevice.shared.press(.home)
     letUnreadPileUp()
     expandBanner("#general")
-    springboard.buttons["Mark read"].tap()
+    springboard.buttons["Mark As Read"].tap()
     sleep(2)
     XCTAssertLessThanOrEqual(unreadInList("general"), 1, "read (a bot may have posted since)")
     shot("bg-read-list")
@@ -221,7 +260,126 @@ final class NotifyUITests: XCTestCase {
     XCTAssertTrue(said, "no failure notification")
     XCTAssertTrue(there, "the failed reply isn't in #general")
     print("SGNOTIFY in the chat: \(row.label.replacingOccurrences(of: "\n", with: " | "))")
-    XCTAssertTrue(labelled(app, "label CONTAINS 'Couldn’t send'").exists, "it isn't marked failed")
+    // Core's word for a failed send (SendingView's label), as the chat draws it.
+    XCTAssertTrue(labelled(app, "label CONTAINS %@", "Couldn't send").exists, "it isn't marked failed")
+  }
+
+  // MARK: the chat read on another device
+
+  /// Notification Center, down over whatever's in front.
+  func openNotificationCenter() {
+    let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.005))
+    top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.9)))
+    unfold()
+  }
+
+  /// It opens with ours folded in a stack ("+2 from sigcord"), whose lower
+  /// ones XCUITest doesn't see, though they're there: drawn up, it's a list.
+  func unfold() {
+    for _ in 0..<5 where folded { drawUp() }
+  }
+
+  func drawUp() {
+    let at = { (y: CGFloat) in self.springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: y)) }
+    at(0.8).press(forDuration: 0.05, thenDragTo: at(0.35))
+  }
+
+  var folded: Bool { listed("from sigcord").exists }
+
+  /// The notification in the system's list whose words match `format`.
+  func listed(_ text: String) -> XCUIElement { labelled(springboard, "label CONTAINS %@", text) }
+
+  /// Family's notification, with the app in the background: up, then with
+  /// what's left when the demo's phone has read part of the chat, then gone
+  /// when it has read the rest, as is one the app's last run would have left
+  /// up. Nothing is pressed, and the server's chats keep theirs. The app
+  /// goes round and round (lib/notify_away_demo.dart), so a step missed on
+  /// a slow machine comes again.
+  func testReadOnAnotherDevice() {
+    launch("notify-away")
+    XCUIDevice.shared.press(.home)
+    openNotificationCenter()
+    /// The app again, if runningboard ended it in the background.
+    func again() -> Bool {
+      guard app.state == .notRunning else { return false }
+      print("SGNOTIFY the app was ended in the background; again")
+      launch("notify-away")
+      XCUIDevice.shared.press(.home)
+      return true
+    }
+    let family = listed("or lunch"), left = listed("left from before")
+    let whole = labelled(springboard, "label CONTAINS 'or lunch' AND label CONTAINS '(+1 more)'")
+    // Twice in a row, with every one of ours in sight: a list that's moving
+    // or folded can lack one for a moment that's still there.
+    func wait(_ what: String, _ ok: () -> Bool) {
+      let deadline = Date().addingTimeInterval(180)
+      var held = 0, tries = 0
+      while held < 2 {
+        if again() { openNotificationCenter() }
+        if folded { unfold() }
+        // Pressed together at the bottom it doesn't say it's folded.
+        tries += 1
+        if tries % 8 == 0 { drawUp() }
+        held = !folded && listed("Night Owls").exists && ok() ? held + 1 : 0
+        if Date() > deadline {
+          shot("away-missing")
+          XCTFail("never \(what):\n\(springboard.debugDescription)")
+          return
+        }
+        usleep(500_000)
+      }
+      print("SGNOTIFY \(what)")
+    }
+    wait("up, both") { whole.exists && left.exists }
+    shot("away-up")
+    wait("saying what's left") { family.exists && !whole.exists }
+    shot("away-part")
+    wait("gone, both") { !family.exists && !left.exists }
+    shot("away-gone")
+
+    // On the Home Screen, where one that alerts comes down as a banner:
+    // from one round's to the next's, what's left in between never does.
+    // (Nor does a round begin before iOS itself has neither listed.)
+    XCUIDevice.shared.press(.home)
+    let banner = banners.matching(NSPredicate(format: "label CONTAINS 'or lunch'")).firstMatch
+    var alerted: [String] = []
+    let deadline = Date().addingTimeInterval(600)
+    while alerted.count < 2 && Date() < deadline {
+      if again() { alerted = [] }
+      // (Its label, if it's still there: asked of one that's gone, XCUITest fails the test.)
+      if banner.exists, let label = try? banner.snapshot().label, let from = label.range(of: "Linus:"),
+        case let said = String(label[from.lowerBound...]), alerted.last != said {
+        print("SGNOTIFY banner: \(said)")
+        XCTAssertTrue(said.contains("(+1 more)"), "less of it is no news: \(said)")
+        alerted.append(said)
+      }
+      usleep(300_000)
+    }
+    XCTAssertEqual(alerted.count, 2, "each round's first one alerts")
+  }
+
+  /// With the demo's phone in use, and the app in the background: a message
+  /// read there within five seconds is never up, and one that isn't comes,
+  /// as loud as any. The app looks at iOS's own list all the while and says
+  /// in a notification if either goes wrong (lib/notify_away_demo.dart);
+  /// here the banners are watched. Three times, the app started afresh each
+  /// time: it has about 30 s in the background, and a round takes half.
+  func testWaitsForAnotherDevice() {
+    let banner = banners.matching(NSPredicate(format: "label CONTAINS 'slow ' OR label CONTAINS 'quick ' OR label CONTAINS 'SGWAIT'")).firstMatch
+    for round in 1...3 {
+      launch("notify-wait")
+      XCUIDevice.shared.press(.home)
+      var came = ""
+      let deadline = Date().addingTimeInterval(120)
+      while came.isEmpty && Date() < deadline {
+        if banner.exists, let label = try? banner.snapshot().label { came = label }
+        usleep(300_000)
+      }
+      print("SGNOTIFY round \(round) came: \(came)")
+      XCTAssertTrue(came.contains("slow 1"), came)
+      XCTAssertNotEqual(app.state, .notRunning, "iOS ended the app")
+      app.terminate()
+    }
   }
 
   // MARK: the app terminated: iOS starts it in the background for the press
@@ -232,16 +390,22 @@ final class NotifyUITests: XCTestCase {
                              XCUIApplication.State.runningBackgroundSuspended.rawValue), object: app)
     _ = XCTWaiter.wait(for: [started], timeout: 20)
     XCTAssertNotEqual(app.state, .notRunning, "iOS didn't start the app for the press")
-    print("SGNOTIFY started in the background: state \(app.state.rawValue), pid \(pid)")
+    // No pid: asking the app for it waits on its main thread, starved here.
+    print("SGNOTIFY started in the background: state \(app.state.rawValue)")
   }
 
-  /// The app, started for a press, runs the account in the background: its
-  /// notifications come (as #general's in the demo's new world).
-  func waitForBannerInBackground(_ seconds: TimeInterval = 45) {
-    let any = banners.matching(NSPredicate(format: "label CONTAINS 'Night Owls'")).firstMatch
-    XCTAssertTrue(any.waitForExistence(timeout: seconds), "nothing from the app in the background (state \(app.state.rawValue))")
-    XCTAssertNotEqual(app.state, .runningForeground)
-    print("SGNOTIFY in the background: \(any.label)")
+  /// Gives the press a while in the background: the app says it's done
+  /// once core has saved and sent what it asked for, and iOS would suspend
+  /// it then (state 2; the simulator only says so, as the app has background
+  /// audio). Not asserted: a busy Mac can starve a background start past its
+  /// time, until runningboard ends it with the press still queued; in front,
+  /// the app takes it. What the press did is checked there.
+  func givePressTime(_ seconds: TimeInterval = 20) {
+    let done = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "state == %d", XCUIApplication.State.runningBackgroundSuspended.rawValue), object: app)
+    let t0 = Date()
+    let r = XCTWaiter.wait(for: [done], timeout: seconds)
+    print("SGNOTIFY press done in the background: \(r == .completed) after \(Int(Date().timeIntervalSince(t0)))s (state \(app.state.rawValue))")
   }
 
   func terminate() {
@@ -252,18 +416,18 @@ final class NotifyUITests: XCTestCase {
   func testReplyAfterTerminated() {
     launch("notify-actions")
     XCUIDevice.shared.press(.home)
-    expandBanner("#general")
+    expandBanner("#general", timeout: 240, restart: true)
     let text = token("killed-reply")
     reply(text, meanwhile: terminate)
     waitForBackgroundLaunch()
-    waitForBannerInBackground()
+    givePressTime()
     noFailure(5)
     shot("killed-reply-sent")
     // A new demo world (as after any restart), where #general opens first.
     app.activate()
     XCTAssertTrue(labelled(app, "label CONTAINS 'Message #general'").waitForExistence(timeout: 20), app.debugDescription)
     toPresent()
-    XCTAssertTrue(labelled(app, "label CONTAINS %@", text).waitForExistence(timeout: 10), "the reply isn't in #general")
+    XCTAssertTrue(inChat(text), "the reply isn't in #general")
     shot("killed-reply-in-chat")
   }
 
@@ -271,15 +435,14 @@ final class NotifyUITests: XCTestCase {
     launch("notify-actions")
     XCUIDevice.shared.press(.home)
     // #memes: not the channel a fresh start opens, and with unread posts from the start.
-    expandBanner("#memes")
+    expandBanner("#memes", timeout: 240, restart: true)
     terminate()
     sleep(2)
-    springboard.buttons["Mark read"].tap()
+    springboard.buttons["Mark As Read"].tap()
     waitForBackgroundLaunch()
-    waitForBannerInBackground()
-    // The new world's #memes starts with 4 unread. In the demo the press
-    // can wait behind the world's own setup calls (one FFI worker), so give
-    // it a moment more.
+    givePressTime()
+    // The new world's #memes starts with 4 unread. A start the simulator
+    // starved may reach the press only once in front: give it a moment.
     let n = unreadInList("memes", atMost: 1, wait: 30)
     shot("killed-read-list")
     XCTAssertLessThanOrEqual(n, 1, "read (a bot may have posted since)")

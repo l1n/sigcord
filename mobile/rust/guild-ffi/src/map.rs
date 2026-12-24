@@ -4,8 +4,10 @@
 //! methods (handled here, before lib.rs's `Req`):
 //!
 //! ```text
-//! map_view                       → {view: MapView, people: [{aci,name}], attribution}
-//! map_look                       → {attribution, land, night: [[day, night]]} (RGB)
+//! map_view                       → {view: MapView, people: [{aci,name}],
+//!                                   credits: [[text, url]], trouble?: why the map
+//!                                   isn't loading (guild_map::Trouble)}
+//! map_look                       → {land, night: [[day, night]]} (RGB)
 //! map_enable {on}
 //! map_source {on}                (send our location from this device)
 //! map_share {aci, mode: "off"|"precise"|"approximate"|"frozen"|"ghost",
@@ -38,7 +40,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 
 /// Disk space a session's map tiles may take.
 const TILE_CACHE: u64 = 150 << 20;
@@ -102,7 +104,7 @@ pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
 fn handle(s: &Arc<Session>, c: &Client, r: MapReq) -> anyhow::Result<Value> {
     let rt = &s.rt;
     Ok(match r {
-        MapReq::MapView => view_json(c),
+        MapReq::MapView => view_json(s, c),
         MapReq::MapEnable { on } => {
             rt.block_on(c.map_enable(on));
             Value::Null
@@ -122,7 +124,6 @@ fn handle(s: &Arc<Session>, c: &Client, r: MapReq) -> anyhow::Result<Value> {
         MapReq::MapCapture => serde_json::to_value(c.map_capture())?,
         // The day style's colours and their night ones, for dark themes.
         MapReq::MapLook => json!({
-            "attribution": guild_map::ATTRIBUTION,
             "land": guild_map::style::LAND >> 8,
             "night": guild_map::style::NIGHT.iter().map(|(d, n)| [*d, *n]).collect::<Vec<_>>(),
         }),
@@ -178,7 +179,7 @@ fn handle(s: &Arc<Session>, c: &Client, r: MapReq) -> anyhow::Result<Value> {
 }
 
 /// The map, plus who may be shared with, and friends' weather in words.
-fn view_json(c: &Client) -> Value {
+fn view_json(s: &Arc<Session>, c: &Client) -> Value {
     let view = c.map_view();
     let mut v = serde_json::to_value(&view).unwrap_or_default();
     if let Some(friends) = v["friends"].as_array_mut() {
@@ -191,7 +192,7 @@ fn view_json(c: &Client) -> Value {
     if let (Some(me), Some(w)) = (v.get_mut("me").filter(|m| !m.is_null()), view.me.as_ref().and_then(|m| m.weather)) {
         me["weather"]["sky"] = json!(w.sky());
     }
-    json!({"view": v, "people": c.map_people(), "attribution": guild_map::ATTRIBUTION})
+    json!({"view": v, "people": c.map_people(), "credits": guild_map::CREDITS, "trouble": trouble(s)})
 }
 
 /// Moments into the change queue, as `{"type":"map", ...}`.
@@ -243,10 +244,16 @@ fn event_json(c: &Client, e: &MapEvent) -> Value {
 
 // ------------------------------------------------------------------ tiles
 
-static TILES: LazyLock<Mutex<HashMap<u64, Arc<guild_map::Tiles>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// By handle, with whose they are.
+static TILES: LazyLock<Mutex<HashMap<u64, (Weak<Session>, Arc<guild_map::Tiles>)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 fn demo(s: &Session) -> bool {
     matches!(s.config, Config::Demo { .. })
+}
+
+/// Why the map isn't loading, in guild-map's words.
+fn trouble(s: &Arc<Session>) -> Option<&'static str> {
+    TILES.lock().unwrap().values().find(|(of, _)| of.ptr_eq(&Arc::downgrade(s))).and_then(|(_, t)| t.trouble()).map(guild_map::Trouble::words)
 }
 
 /// A tile's draw list, encoded.
@@ -262,8 +269,9 @@ pub fn tile(h: u64, z: u8, x: u32, y: u32) -> anyhow::Result<Arc<Vec<u8>>> {
                 Config::Presage { db_path, .. } => std::path::Path::new(db_path).parent().map(|p| p.join("map-tiles")),
                 Config::Demo { .. } => None,
             };
-            Arc::new(guild_map::Tiles::new(dir, TILE_CACHE))
+            (Arc::downgrade(&s), Arc::new(guild_map::Tiles::new(dir, TILE_CACHE)))
         })
+        .1
         .clone();
     if demo(&s) {
         return tiles.draw(z, x, y, &guild_map::fixture_fetch).map_err(anyhow::Error::msg);
@@ -359,11 +367,12 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
         };
         assert_eq!(v["view"]["enabled"], true);
-        assert!(v["attribution"].as_str().unwrap().contains("OpenStreetMap"));
+        assert_eq!(v["credits"][2], json!(["© OpenStreetMap contributors", "https://www.openstreetmap.org/copyright"]));
+        assert_eq!(v["trouble"], Value::Null);
         // Each friend's card, in core's words.
         let cloudy = v["view"]["friends"].as_array().unwrap().iter().find(|f| f["weather"]["sky"] == "Cloudy").unwrap().clone();
         let facts = cloudy["facts"].as_array().unwrap();
-        assert!(facts.iter().any(|f| f["icon"] == "weather" && f["text"].as_str().unwrap().ends_with("°C, cloudy")), "{facts:?}");
+        assert!(facts.iter().any(|f| f["icon"] == "weather" && f["text"].as_str().unwrap().ends_with("°C, cloudy") && f["credit"][1] == "https://open-meteo.com/"), "{facts:?}");
         assert!(facts.iter().all(|f| f["icon"].is_string() && f["text"].is_string()));
         let people = v["people"].as_array().unwrap();
         let ada = people.iter().find(|p| p["name"] == "Ada").unwrap()["aci"].as_str().unwrap().to_string();

@@ -1,0 +1,20 @@
+{
+ "about": "How to fill an empty GIF favourites tab: by the star on the computer, by a long press on a phone (touch). One sentence each, naming core's Save row.",
+ "core": "guild_core::gif_words::none_yet_note",
+ "pure": "gifs_none_yet_note",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "touch": true
+   },
+   "out": "Long-press a GIF someone sent, or one you find in Search, and choose Save to Favourites."
+  },
+  {
+   "in": {
+    "touch": false
+   },
+   "out": "Click the star on a GIF someone sent, or on one you find in Search, to keep it here."
+  }
+ ]
+}

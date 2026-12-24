@@ -1,0 +1,69 @@
+"""Tests for changed.py, on this repo's own sources: python3 -I scripts/test_changed.py
+(./dev test-all runs them in its core group)."""
+
+import os
+import re
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.dont_write_bytecode = True
+import changed  # noqa: E402
+
+TREE = changed.Tree()
+
+
+def reached(*files):
+    plan = changed.Plan(TREE)
+    for f in files:
+        plan.add(f)
+    return dict((line.split("\t") + [None])[:2] for line in plan.lines())
+
+
+class ChangedTest(unittest.TestCase):
+    def test_the_groups_are_test_alls(self):
+        """The crates listed here are the ones scripts/test-all.sh tests."""
+        text = changed.read(os.path.join(changed.ROOT, "scripts/test-all.sh"))
+        for group, crates in changed.GROUPS.items():
+            line = next(l for l in text.splitlines() if l.strip().startswith(f"{group}_args="))
+            self.assertEqual(re.findall(r"-p ([\w-]+)", line), crates)
+
+    def test_every_crate_has_a_group_or_says_so(self):
+        """A new crate is tested by some group, or is known not to be."""
+        self.assertEqual(set(TREE.dir) - {c for g in changed.GROUPS.values() for c in g}, {"guild-calls"})
+
+    def test_core_reaches_everything_on_it(self):
+        r = reached("crates/guild-core/src/client.rs")
+        self.assertEqual(set(r), {"core", "desktop", "mobile", "flutter"})
+        self.assertNotIn("guild-log", r["core"])
+
+    def test_an_app_reaches_itself(self):
+        self.assertEqual(reached("apps/desktop/src/main.rs"), {"desktop": "package(=guild-desktop)"})
+        self.assertEqual(reached("mobile/rust/guild-presage/src/lib.rs"), {"mobile": None})
+        self.assertEqual(reached("third_party/presage/presage/src/lib.rs"), {"mobile": None})
+
+    def test_one_test_file(self):
+        self.assertEqual(reached("crates/guild-core/tests/stories.rs"),
+                         {"core": "(package(=guild-core) & binary(=stories))"})
+        # With its crate changed too, all of it.
+        self.assertIn("package(=guild-core) +", reached("crates/guild-core/tests/stories.rs", "crates/guild-core/src/lib.rs")["core"])
+        self.assertIn("package(=guild-core) +", reached("crates/guild-core/src/lib.rs", "crates/guild-core/tests/stories.rs")["core"])
+
+    def test_files_read_across_crates(self):
+        # core's vectors, by the desktop, guild-ffi and Dart.
+        self.assertEqual(set(reached("crates/guild-core/tests/vectors/initials.json")), {"core", "desktop", "mobile", "flutter"})
+        # Dart's sources, by guild-ffi's lint and the desktop's theme test.
+        self.assertEqual(set(reached("mobile/app/lib/home.dart")), {"mobile", "flutter"})
+        self.assertEqual(set(reached("mobile/app/lib/theme.dart")), {"desktop", "mobile", "flutter"})
+
+    def test_what_nobody_tests_and_what_nobody_knows(self):
+        self.assertEqual(reached("docs/design/build-disk.md", "scripts/emu.sh"), {})
+        self.assertEqual(reached("scripts/gate.py"), {"core": "none()"})
+        for f in ("Cargo.lock", ".config/nextest.toml", "scripts/test-all.sh", "something/new.txt"):
+            self.assertEqual(reached(f), dict.fromkeys(("core", "desktop", "mobile", "flutter")), f)
+        self.assertEqual(reached("apps/desktop/Cargo.lock"), {"desktop": None})
+        self.assertEqual(reached("mobile/rust/rust-toolchain"), {"mobile": None, "flutter": None})
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

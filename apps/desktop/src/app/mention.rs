@@ -36,7 +36,7 @@ impl GuildApp {
     /// After the composer changes: open, update or close the popup.
     pub(super) fn update_mention(&mut self, cx: &mut Context<Self>) {
         let (text, cursor, tokens) = {
-            let s = self.composer.read(cx);
+            let s = self.list_box().read(cx);
             (s.value().to_string(), s.cursor(), s.tokens().iter().map(|t| t.range()).collect::<Vec<_>>())
         };
         let next = query_at(&text, cursor, &tokens).filter(|(_, q)| !self.mention_candidates(q).is_empty());
@@ -63,7 +63,7 @@ impl GuildApp {
         let cands = self.mention_candidates(&p.query);
         let Some(c) = cands.get(pick.unwrap_or(p.selected)).or(cands.first()).cloned() else { return };
         let label = format!("@{}", c.name);
-        self.composer.update(cx, |s, cx| {
+        self.list_box().update(cx, |s, cx| {
             let end = s.cursor().max(p.start);
             if c.is_group() {
                 s.set_selected_range(p.start..end, cx);
@@ -110,7 +110,8 @@ impl GuildApp {
                     .on_click(cx.listener(move |this, _, w, cx| this.accept_mention(Some(i), w, cx))),
             );
         }
-        let title = if query.is_empty() { "MEMBERS AND ROLES".to_string() } else { format!("MATCHING @{}", query.to_uppercase()) };
+        // Core's words, the phone's too.
+        let title = guild_core::chat_words::mention_header(&query);
         Some(
             div()
                 .w_full()

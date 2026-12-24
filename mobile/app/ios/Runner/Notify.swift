@@ -9,12 +9,12 @@ import UserNotifications
 /// leaves the device.
 ///
 /// A chat's notification is grouped by chat (threadIdentifier) and has Mark
-/// read, and Reply where we can post, as on Android (Notify.kt). The
+/// As Read, and Reply where we can post, as on Android (Notify.kt). The
 /// presses reach Dart as "action" {kind, group, id, text}, queued until
 /// Dart calls "takeActions". iOS starts the app in the background for a
 /// press: a background task keeps it running until Dart has sent the reply
-/// (or marked the chat read) and says so ("actionsDone", or the answer to
-/// "action").
+/// or marked the chat read (saved, and told to our other devices and the
+/// senders) and says so ("actionsDone", or the answer to "action").
 ///
 /// It is also a communication notification (iOS 15+): the sender's photo,
 /// or their coloured initial, with our icon as a badge. That needs the
@@ -44,6 +44,16 @@ final class NotifyChannel: NSObject, UNUserNotificationCenterDelegate {
   private var waiting: [Int: () -> Void] = [:]
   private var presses = 0
   private var task = UIBackgroundTaskIdentifier.invalid
+  /// While Dart holds a notification back.
+  private var holding: Hold?
+  /// Since we were last in front, the background time has run out: iOS ends
+  /// an app that begins a task then.
+  private var spent = false
+  /// Notifications are made, posted and taken down here, in order. On the
+  /// main thread, the sender's photo (`updating(from:)`, a synchronous call
+  /// into Intents, and the picture drawn) took seconds each under load, and
+  /// held up everything else there.
+  private let posting = DispatchQueue(label: "sigcord.notify.posting", qos: .userInitiated)
 
   init(messenger: FlutterBinaryMessenger, wake: @escaping () -> Void) {
     channel = FlutterMethodChannel(name: "signal_guilds/notify", binaryMessenger: messenger)
@@ -53,18 +63,40 @@ final class NotifyChannel: NSObject, UNUserNotificationCenterDelegate {
     // Set before launch finishes, so a press that launched us arrives.
     center.delegate = self
     center.setNotificationCategories(NotifyChannel.categories())
+    NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+      self?.spent = false
+    }
     channel.setMethodCallHandler { [weak self] call, result in self?.handle(call, result) }
   }
 
-  /// Neither button opens the app: both are done in the background.
+  /// Neither button opens the app: both are done in the background. Their
+  /// words are core's, as every app's notifications say them: asked of the
+  /// library directly, as this runs before Dart does.
   static func categories() -> Set<UNNotificationCategory> {
-    let read = UNNotificationAction(identifier: readAction, title: "Mark read", options: [])
+    let words = coreButtons()
+    let read = UNNotificationAction(identifier: readAction, title: words["mark_read"] ?? "", options: [])
     let reply = UNTextInputNotificationAction(
-      identifier: replyAction, title: "Reply", options: [], textInputButtonTitle: "Send", textInputPlaceholder: "Message")
+      identifier: replyAction, title: words["reply"] ?? "", options: [], textInputButtonTitle: words["send"] ?? "",
+      textInputPlaceholder: words["reply_placeholder"] ?? "")
     return [
       UNNotificationCategory(identifier: chatCategory, actions: [read], intentIdentifiers: [], options: []),
       UNNotificationCategory(identifier: replyCategory, actions: [read, reply], intentIdentifiers: [], options: []),
     ]
+  }
+
+  /// The buttons' words from core (guild_core::notify_buttons, through
+  /// sg_pure: Pure.h): {mark_read, reply, send, reply_placeholder}.
+  static func coreButtons() -> [String: String] {
+    guard let out = sg_pure(#"{"method":"notify_buttons"}"#) else { return [:] }
+    defer { sg_free(out) }
+    guard let data = String(cString: out).data(using: .utf8),
+      let answer = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let words = answer["ok"] as? [String: String]
+    else {
+      DebugLog.w("notify", "core gave no notification buttons")
+      return [:]
+    }
+    return words
   }
 
   private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
@@ -72,14 +104,49 @@ final class NotifyChannel: NSObject, UNUserNotificationCenterDelegate {
     let center = UNUserNotificationCenter.current()
     switch call.method {
     case "request":
-      center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+      var options: UNAuthorizationOptions = [.alert, .sound, .badge]
+      // The notification itests ask without sound (scripts/notify-itest.sh,
+      // through the launch environment), so the Mac running them stays quiet.
+      // Kept: iOS starts the app for a press without that environment, and
+      // asking again with sound would turn it back on.
+      let quiet = UserDefaults.standard
+      if ProcessInfo.processInfo.environment["SG_NOTIFY_QUIET"] != nil { quiet.set(true, forKey: "notify_quiet") }
+      if quiet.bool(forKey: "notify_quiet") { options.remove(.sound) }
+      center.requestAuthorization(options: options) { granted, _ in
         DispatchQueue.main.async { result(granted) }
       }
     case "show":
-      show(args)
+      posting.async { NotifyChannel.show(args) }
       result(nil)
     case "cancel":
-      center.removeDeliveredNotifications(withIdentifiers: ["sg-\(args["id"] as? Int ?? 0)"])
+      let id = "sg-\(args["id"] as? Int ?? 0)"
+      posting.async { center.removeDeliveredNotifications(withIdentifiers: [id]) }
+      result(nil)
+    // One is held back, or (0) none is any more: until it's up, iOS mustn't
+    // suspend us, or it would come when we're next in front.
+    case "hold":
+      if let ms = args["ms"] as? Int, ms > 0 {
+        hold(ms)
+      } else if let done = holding {
+        // Once it's up.
+        holding = nil
+        posting.async { done.end() }
+      }
+      result(nil)
+    // What the system has up of ours, for the on-device tests.
+    case "up":
+      posting.async {
+        let up = NotifyChannel.up().map { ["id": $0.request.content.userInfo["id"] as? Int ?? 0, "body": $0.request.content.body] as [String: Any] }
+        DispatchQueue.main.async { result(up) }
+      }
+    // The icon's number: core's count (lib/app_badge.dart).
+    case "setBadge":
+      let n = args["count"] as? Int ?? 0
+      if #available(iOS 16.0, *) {
+        center.setBadgeCount(n) { _ in }
+      } else {
+        UIApplication.shared.applicationIconBadgeNumber = n
+      }
       result(nil)
     case "launchTarget":
       result(launchTarget)
@@ -101,12 +168,72 @@ final class NotifyChannel: NSObject, UNUserNotificationCenterDelegate {
     }
   }
 
-  private func show(_ args: [String: Any]) {
+  /// A background task of its own for each, so none is ever old: iOS ends an
+  /// app that's still in one when its time is up, and a starved main thread
+  /// may not get to it. So each also ends by itself, off the main thread.
+  ///
+  /// Only with time for all of the wait (and the few seconds iOS keeps for
+  /// its warning); with less, what's held is shown now. "Unlimited" once
+  /// the time was spent means something else keeps us running, a call's
+  /// audio say, and the wait needs nothing from us.
+  private func hold(_ ms: Int) {
+    let app = UIApplication.shared
+    if app.applicationState == .background {
+      let left = app.backgroundTimeRemaining
+      let unlimited = left > 86400
+      if !unlimited && left < Double(ms) / 1000 + 8 { spent = true }
+      if spent {
+        holding?.end()
+        holding = nil
+        if !unlimited { channel.invokeMethod("showHeld", arguments: nil) }
+        return
+      }
+    }
+    let before = holding
+    let mine = Hold()
+    mine.task = app.beginBackgroundTask(withName: "Notification held back") { [weak self] in
+      self?.spent = true
+      // iOS's time is up (about 30 s in the background): show it now. Dart
+      // says when it has ("hold" 0), and iOS waits only a moment.
+      self?.channel.invokeMethod("showHeld", arguments: nil)
+      DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 2) { mine.end() }
+    }
+    holding = mine
+    before?.end()
+    DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + .milliseconds(ms + 3000)) { mine.end() }
+  }
+
+  /// One background task, ended once, from any thread.
+  private final class Hold {
+    var task = UIBackgroundTaskIdentifier.invalid
+    private let lock = NSLock()
+
+    func end() {
+      lock.lock()
+      defer { lock.unlock() }
+      if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
+      task = .invalid
+    }
+  }
+
+  /// On `posting`.
+  private static func show(_ args: [String: Any]) {
     let content = UNMutableNotificationContent()
     content.title = args["title"] as? String ?? ""
     content.body = args["body"] as? String ?? ""
     content.sound = .default
+    // No content.badge: SpringBoard applies a notification's number when
+    // its banner is done (seconds later, or when we go to the background),
+    // over a newer count from setBadge; the icon then stayed wrong, as
+    // AppBadge sets only changes. setBadge alone keeps it (app_badge.dart).
     let id = args["id"] as? Int ?? 0
+    // Less of the one that's up, in its place: into the list, with no sound
+    // or banner. Nothing where none is (the user swept it away).
+    if args["quiet"] as? Bool == true {
+      guard up().contains(where: { $0.request.identifier == "sg-\(id)" }) else { return }
+      content.sound = nil
+      content.interruptionLevel = .passive
+    }
     let group = args["group"] as? String
     // One stack per chat in Notification Center.
     if let g = group { content.threadIdentifier = g }
@@ -118,7 +245,28 @@ final class NotifyChannel: NSObject, UNUserNotificationCenterDelegate {
       content.categoryIdentifier = chat.canReply ? NotifyChannel.replyCategory : NotifyChannel.chatCategory
       shown = NotifyChannel.communication(content, group: g, chat: chat)
     }
-    UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "sg-\(id)", content: shown, trigger: nil)) { _ in }
+    // Up before the next: taken down as soon as it's asked for, it could
+    // still be on its way, and stay.
+    waitFor { done in
+      UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "sg-\(id)", content: shown, trigger: nil)) { _ in done(()) }
+    }
+  }
+
+  /// Ours that are up. On `posting`.
+  private static func up() -> [UNNotification] {
+    waitFor { UNUserNotificationCenter.current().getDeliveredNotifications(completionHandler: $0) } ?? []
+  }
+
+  /// What the center answers, on another queue; nil if it doesn't soon.
+  @discardableResult
+  private static func waitFor<T>(_ ask: (@escaping (T) -> Void) -> Void) -> T? {
+    let done = DispatchSemaphore(value: 0)
+    var answer: T?
+    ask {
+      answer = $0
+      done.signal()
+    }
+    return done.wait(timeout: .now() + 5) == .success ? answer : nil
   }
 
   /// One message line of a chat's notification (lib/notify.dart's
@@ -216,8 +364,10 @@ final class NotifyChannel: NSObject, UNUserNotificationCenterDelegate {
         self?.finish(nil)
       }
     }
+    // As Android says it (PressHold.kt), for the itests and the debug log.
+    DebugLog.i("SGNotify", "press \(n) held by a background task")
     if let id = action["id"] as? Int {
-      UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["sg-\(id)"])
+      posting.async { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["sg-\(id)"]) }
     }
     if dartReady {
       channel.invokeMethod("action", arguments: action) { [weak self] _ in self?.finish([n]) }
@@ -230,7 +380,11 @@ final class NotifyChannel: NSObject, UNUserNotificationCenterDelegate {
   /// These presses are done (nil: all of them, as time is up).
   private func finish(_ done: [Int]?) {
     let keys = done ?? Array(waiting.keys)
-    for k in keys { waiting.removeValue(forKey: k)?() }
+    for k in keys {
+      guard let handler = waiting.removeValue(forKey: k) else { continue }
+      handler()
+      DebugLog.i("SGNotify", done == nil ? "press \(k) let go undone: iOS's time is up" : "press \(k) done")
+    }
     if waiting.isEmpty && task != .invalid {
       UIApplication.shared.endBackgroundTask(task)
       task = .invalid
@@ -242,7 +396,9 @@ final class NotifyChannel: NSObject, UNUserNotificationCenterDelegate {
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
-    if #available(iOS 14.0, *) {
+    if notification.request.content.interruptionLevel == .passive {
+      completionHandler([.list])
+    } else if #available(iOS 14.0, *) {
       completionHandler([.banner, .list, .sound])
     } else {
       completionHandler([.alert, .sound])

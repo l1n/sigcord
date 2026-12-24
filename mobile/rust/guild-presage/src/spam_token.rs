@@ -27,13 +27,13 @@
 //! spelled out. Nothing read here is logged.
 
 use base64::Engine as _;
+use guild_core::at_rest::Vault;
 use presage::libsignal_service::prelude::Uuid;
 use presage::libsignal_service::proto::{web_socket_message, Envelope, WebSocketMessage};
 use prost::Message as _;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::fmt::{self, Write as _};
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tracing::callsite::Identifier;
@@ -45,6 +45,11 @@ use tracing::{Dispatch, Event, Level, Metadata};
 
 /// Where tungstenite logs the frames it reads (its `log` target).
 const TARGET: &str = "tungstenite::protocol::frame";
+/// A crate anywhere in the app can have `log` leave its TRACE calls out of
+/// release builds (RingRTC did: third_party/ringrtc/SIGCORD-PATCH.md), and
+/// every spam report would go without its token, unnoticed. Such a build
+/// stops here instead.
+const _: () = assert!(log::STATIC_MAX_LEVEL as usize == log::LevelFilter::Trace as usize, "log's TRACE lines are compiled out of this build, so no reporting token would be read");
 /// How a received frame's line starts ("writing frame " for ours).
 const RECEIVED: &str = "received frame ";
 /// No longer line is read: Signal's server sends nothing near this big
@@ -266,9 +271,9 @@ pub(crate) fn of(sender: Uuid) -> Option<Vec<u8>> {
 }
 
 /// Keep the tokens in a file beside the store at `db`.
-pub(crate) fn keep_beside(db: &Path) {
+pub(crate) fn keep_beside(db: &Path, vault: &Vault) {
     let_frames_through();
-    let tokens = Tokens::open(db.with_file_name("spam-tokens.json"));
+    let tokens = Tokens::open(db.with_file_name("spam-tokens.json"), vault.clone());
     TOKENS.with(|t| *t.borrow_mut() = tokens);
 }
 
@@ -276,16 +281,17 @@ pub(crate) fn keep_beside(db: &Path) {
 #[derive(Default)]
 struct Tokens {
     file: Option<PathBuf>,
+    vault: Vault,
     kept: Vec<(Uuid, Vec<u8>)>,
 }
 
 impl Tokens {
     /// `[[aci, base64 token], ...]`, oldest first.
-    fn open(file: PathBuf) -> Self {
+    fn open(file: PathBuf, vault: Vault) -> Self {
         let b64 = base64::engine::general_purpose::STANDARD;
-        let rows: Vec<(String, String)> = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let rows: Vec<(String, String)> = vault.read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let kept = rows.into_iter().filter_map(|(a, t)| Some((Uuid::parse_str(&a).ok()?, b64.decode(t).ok().filter(|t| !t.is_empty())?))).collect();
-        Tokens { file: Some(file), kept }
+        Tokens { file: Some(file), vault, kept }
     }
 
     fn get(&self, who: Uuid) -> Option<&[u8]> {
@@ -309,10 +315,8 @@ impl Tokens {
         let Some(file) = &self.file else { return };
         let b64 = base64::engine::general_purpose::STANDARD;
         let rows: Vec<(String, String)> = self.kept.iter().map(|(u, t)| (u.to_string(), b64.encode(t))).collect();
-        let tmp = file.with_extension("json.new");
         let text = serde_json::to_string(&rows).unwrap_or_default();
-        let written = crate::send_log::open_private(&tmp, false).and_then(|mut f| f.write_all(text.as_bytes())).and_then(|_| std::fs::rename(&tmp, file));
-        if let Err(e) = written {
+        if let Err(e) = self.vault.write_private(file, text.as_bytes()) {
             tracing::debug!("spam tokens: could not write: {e}");
         }
     }
@@ -473,11 +477,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("spam-tokens.json");
         let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
-        let mut t = Tokens::open(file.clone());
+        let mut t = Tokens::open(file.clone(), Vault::plain());
         t.set(a, vec![1]);
         t.set(b, vec![2]);
         t.set(a, vec![3]);
-        let back = Tokens::open(file.clone());
+        let back = Tokens::open(file.clone(), Vault::plain());
         assert_eq!((back.get(a), back.get(b)), (Some(&[3u8][..]), Some(&[2u8][..])));
         assert_eq!(back.kept.last().map(|(u, _)| *u), Some(a), "the newest last");
         #[cfg(unix)]
@@ -492,7 +496,7 @@ mod tests {
         assert_eq!(many.kept.len(), MAX_SENDERS);
         assert_eq!(many.get(Uuid::from_u128(1)), None, "the oldest went");
         std::fs::write(&file, "not json").unwrap();
-        assert!(Tokens::open(file).kept.is_empty());
+        assert!(Tokens::open(file, Vault::plain()).kept.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

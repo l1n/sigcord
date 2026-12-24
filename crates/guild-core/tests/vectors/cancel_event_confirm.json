@@ -1,0 +1,9 @@
+{
+ "about": "Cancelling an event: it stays listed, marked cancelled, so it isn't red. Once only the computer asked.",
+ "core": "guild_core::asks::cancel_event_confirm",
+ "pure": "cancel_event_confirm",
+ "dart": null,
+ "cases": [
+  {"in": {"name": "Movie night"}, "out": {"title": "Cancel Event", "body": "Cancel Movie night? It stays in the list, marked cancelled, so people know.", "action": "Cancel Event", "danger": false, "reason": null}}
+ ]
+}

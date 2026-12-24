@@ -13,6 +13,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import 'attachments.dart';
+import 'copy_ids.dart' show showThreadIds;
 import 'emoji.dart';
 import 'pure.dart';
 import 'sending.dart';
@@ -90,8 +91,12 @@ class _ForumViewState extends State<ForumView> {
   Widget build(BuildContext context) {
     final ch = store.channel!;
     final tags = ((ch['tags'] as List?) ?? []).cast<String>();
-    // In core's order: newest activity first, archived posts last.
-    final shown = posts?.where((p) => picked.isEmpty || ((p['tags'] as List?) ?? []).any(picked.contains)).toList();
+    // In core's order: newest activity first, archived posts last; those
+    // with any tag picked, as core filters (the computer's too).
+    final all = posts;
+    final shown = all == null
+        ? null
+        : [for (final i in Pure.forumShown([for (final p in all) ((p['tags'] as List?) ?? []).cast<String>()], tags, picked)) all[i]];
     final canPost = ch['can_send'] == true && store.timedOutUntil == null;
     final media = ch['kind'] == 'media';
     final columns = (MediaQuery.sizeOf(context).width / 180).floor().clamp(2, 5);
@@ -101,7 +106,7 @@ class _ForumViewState extends State<ForumView> {
           ? FloatingActionButton.extended(
               onPressed: () => media ? showNewMediaPost(context, store) : showNewPost(context, store),
               icon: Icon(media ? Icons.add_photo_alternate_rounded : Icons.post_add_rounded),
-              label: const Text('New post'),
+              label: Text(Pure.forumWords['new_post'] as String),
             )
           : null,
       body: RefreshIndicator(
@@ -127,18 +132,18 @@ class _ForumViewState extends State<ForumView> {
           if (shown == null)
             const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
           else if (shown.isEmpty)
-            Padding(
-              padding: const EdgeInsets.all(32),
-              child: Text(
-                picked.isNotEmpty
-                    ? 'No posts with those tags.'
-                    : media
-                        ? 'No posts yet. Share a picture or video with New post.'
-                        : 'No posts yet. Start one with New post.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Palette.muted),
-              ),
-            )
+            Builder(builder: (context) {
+              final e = Pure.forumEmpty(any: all!.isNotEmpty, media: media);
+              return Padding(
+                padding: const EdgeInsets.all(32),
+                child: Column(children: [
+                  Text(e['title'] as String,
+                      textAlign: TextAlign.center, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Palette.header)),
+                  const SizedBox(height: 6),
+                  Text(e['body'] as String, textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
+                ]),
+              );
+            })
           else if (media)
             GridView.count(
               crossAxisCount: columns,
@@ -167,7 +172,8 @@ class _PostCard extends StatelessWidget {
     final tags = ((post['tags'] as List?) ?? []).cast<String>();
     final n = (post['count'] as int?) ?? 0;
     final preview = (post['preview'] as String? ?? '').trim();
-    final last = (post['last_at'] as int?) ?? 0;
+    // Core's words, the computer's too: "Ada · Today at 2:05 PM", "3 replies".
+    final foot = Pure.forumPostWords(n, post['created_by_name'] as String? ?? '', post['last_at'] as int?);
     // Ours, not sent yet: its first message, as the outbox knows it.
     final root = post['sending'] is Map ? {'group': post['group'], 'sent_at': post['root_sent_at'], 'sending': post['sending']} : null;
     return Card(
@@ -177,6 +183,7 @@ class _PostCard extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
         onTap: () => openThread(context, store, post),
+        onLongPress: () => showThreadIds(context, store, post),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -205,21 +212,19 @@ class _PostCard extends StatelessWidget {
               )
             else
               Row(children: [
-                Flexible(
-                  child: EmojiText(post['created_by_name'] as String? ?? '',
-                      store: store, maxLines: 1, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Palette.muted)),
-                ),
-                const SizedBox(width: 10),
                 Icon(Icons.chat_bubble_outline_rounded, size: 14, color: Palette.muted),
                 const SizedBox(width: 3),
-                Text('$n', style: TextStyle(fontSize: 12.5, color: Palette.muted)),
-                if (last > 0) ...[
-                  const SizedBox(width: 10),
-                  Flexible(child: Text(Pure.whenLabel(last), maxLines: 1, style: TextStyle(fontSize: 12.5, color: Palette.muted))),
-                ],
+                Text(foot['replies'] as String, style: TextStyle(fontSize: 12.5, color: Palette.muted)),
+                const SizedBox(width: 10),
+                Flexible(
+                  child: EmojiText(foot['line'] as String,
+                      store: store, maxLines: 1, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Palette.muted)),
+                ),
                 if (post['archived'] == true) ...[
                   const SizedBox(width: 8),
-                  Icon(Icons.inventory_2_outlined, size: 14, color: Palette.muted),
+                  Tooltip(
+                      message: Pure.forumWords['archived'] as String,
+                      child: Icon(Icons.inventory_2_outlined, size: 14, color: Palette.muted)),
                 ],
               ]),
           ]),
@@ -250,6 +255,7 @@ class _MediaTile extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () => openThread(context, store, post),
+        onLongPress: () => showThreadIds(context, store, post),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Expanded(
             child: root == null
@@ -279,7 +285,7 @@ class _MediaTile extends StatelessWidget {
                 if (tags.isNotEmpty) const Spacer(),
                 Icon(Icons.chat_bubble_outline_rounded, size: 13, color: Palette.muted),
                 const SizedBox(width: 3),
-                Text('$n', style: TextStyle(fontSize: 12, color: Palette.muted)),
+                Text(Pure.forumPostWords(n, '', null)['replies'] as String, style: TextStyle(fontSize: 12, color: Palette.muted)),
               ]),
             ]),
           ),
@@ -343,9 +349,6 @@ class MediaCover extends StatelessWidget {
   }
 }
 
-/// Extensions guild-core takes for a media post.
-const _visualExts = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'mp4', 'mov', 'webm', 'm4v'];
-
 /// A new media post: an image or video, a title, a message and tags.
 Future<void> showNewMediaPost(BuildContext context, GuildStore store) async {
   final ch = store.channel!;
@@ -355,6 +358,9 @@ Future<void> showNewMediaPost(BuildContext context, GuildStore store) async {
   var picked = <String>{};
   PickedFile? file;
   Uint8List? preview;
+  // Core's form and words, the computer's too.
+  final form = Pure.forumPostForm(ch['name'] as String? ?? '', media: true);
+  String? error;
   Future<void> choose(void Function(void Function()) set) async {
     PickedFile? f;
     try {
@@ -364,8 +370,8 @@ Future<void> showNewMediaPost(BuildContext context, GuildStore store) async {
       return;
     }
     if (f == null) return;
-    if (!f.mime.startsWith('image/') && !f.mime.startsWith('video/')) {
-      store.showNotice('A media post is a picture or a video.');
+    if (Pure.mediaPostExt(f.path, f.mime) == null) {
+      store.showNotice(Pure.forumWords['not_media'] as String);
       return;
     }
     Uint8List? p;
@@ -375,7 +381,7 @@ Future<void> showNewMediaPost(BuildContext context, GuildStore store) async {
     set(() {
       file = f;
       preview = p;
-      if (title.text.trim().isEmpty) title.text = f!.name.replaceAll(RegExp(r'\.[A-Za-z0-9]+$'), '');
+      if (title.text.trim().isEmpty) title.text = Pure.forumTitleFromFile(f!.name);
     });
   }
 
@@ -389,7 +395,7 @@ Future<void> showNewMediaPost(BuildContext context, GuildStore store) async {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-              EmojiText('New post in #${ch['name']}',
+              EmojiText(form['title'] as String,
                   store: store, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
               const SizedBox(height: 14),
               Material(
@@ -404,7 +410,7 @@ Future<void> showNewMediaPost(BuildContext context, GuildStore store) async {
                         ? Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                             Icon(Icons.add_photo_alternate_outlined, size: 40, color: Palette.muted),
                             const SizedBox(height: 6),
-                            Text('Pick a picture or video', style: TextStyle(color: Palette.muted)),
+                            Text(form['choose'] as String, style: TextStyle(color: Palette.muted)),
                           ])
                         : Stack(fit: StackFit.expand, children: [
                             if (preview != null)
@@ -426,29 +432,16 @@ Future<void> showNewMediaPost(BuildContext context, GuildStore store) async {
                 ),
               ),
               const SizedBox(height: 12),
-              TextField(
-                controller: title,
-                maxLength: 100,
-                decoration: const InputDecoration(labelText: 'Title', counterText: ''),
-                onChanged: (_) => set(() {}),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: body,
-                minLines: 2,
-                maxLines: 6,
-                decoration: const InputDecoration(labelText: 'Message (optional)', alignLabelWithHint: true),
-              ),
-              if (tags.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Text('TAGS', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
-                const SizedBox(height: 6),
-                TagPicker(store: store, all: tags, picked: picked, onChanged: (v) => set(() => picked = v)),
-              ],
-              const SizedBox(height: 14),
+              ..._postFields(store, form, title, body, tags, picked, (v) => set(() => picked = v), set, error, bodyLines: 2),
               FilledButton(
-                onPressed: file == null || title.text.trim().isEmpty ? null : () => Navigator.pop(ctx, true),
-                child: const Text('Post'),
+                onPressed: title.text.trim().isEmpty
+                    ? null
+                    : () {
+                        final why = Pure.forumPostProblem(title.text, media: true, hasFile: file != null);
+                        if (why != null) return set(() => error = why);
+                        Navigator.pop(ctx, true);
+                      },
+                child: Text(form['action'] as String),
               ),
             ]),
           ),
@@ -460,14 +453,12 @@ Future<void> showNewMediaPost(BuildContext context, GuildStore store) async {
   if (ok != true || f == null) return;
   String? id;
   await store.run(() async {
-    // guild-core goes by the file's extension.
+    // guild-core goes by the file's extension: core's for a picture or a
+    // video (its path's, else its type's), named so first if it isn't.
     var path = f.path;
-    final ext = path.contains('.') ? path.split('.').last.toLowerCase() : '';
-    if (!_visualExts.contains(ext)) {
-      final want = mimeExtension(f.mime);
-      if (want == null) throw 'A media post is a picture or a video.';
-      path = (await File(path).rename('$path.$want')).path;
-    }
+    final want = Pure.mediaPostExt(path, f.mime);
+    if (want == null) throw 'A media post is a picture or a video.';
+    if (!path.toLowerCase().endsWith('.$want')) path = (await File(path).rename('$path.$want')).path;
     // Shows at once, its upload over its cover; a failure stays to retry.
     id = await store.guild.call('start_media_post', {
       'group': ch['group'],
@@ -485,6 +476,37 @@ Future<void> showNewMediaPost(BuildContext context, GuildStore store) async {
   final post = (await store.threads()).where((t) => t['id'] == id).firstOrNull;
   if (post != null && context.mounted) await openThread(context, store, post);
 }
+
+/// New Post's title, message, tags, note and problem: the words are [Pure.forumPostForm]'s.
+List<Widget> _postFields(GuildStore store, Json form, TextEditingController title, TextEditingController body, List<String> tags,
+        Set<String> picked, void Function(Set<String>) onPicked, void Function(void Function()) set, String? error,
+        {bool autofocus = false, int bodyLines = 3}) =>
+    [
+      TextField(
+        controller: title,
+        autofocus: autofocus,
+        maxLength: form['max'] as int,
+        decoration: InputDecoration(labelText: form['name'] as String, counterText: ''),
+        onChanged: (_) => set(() {}),
+      ),
+      const SizedBox(height: 10),
+      TextField(
+        controller: body,
+        minLines: bodyLines,
+        maxLines: bodyLines * 3,
+        decoration: InputDecoration(labelText: form['body'] as String, hintText: form['body_hint'] as String, alignLabelWithHint: true),
+      ),
+      if (tags.isNotEmpty) ...[
+        const SizedBox(height: 12),
+        Text((form['tags'] as String).toUpperCase(), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+        const SizedBox(height: 6),
+        TagPicker(store: store, all: tags, picked: picked, onChanged: onPicked),
+      ],
+      const SizedBox(height: 10),
+      Text(form['note'] as String, style: TextStyle(fontSize: 12, color: Palette.muted)),
+      if (error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(error, style: TextStyle(color: Palette.danger))),
+      const SizedBox(height: 14),
+    ];
 
 class TagPill extends StatelessWidget {
   const TagPill({super.key, required this.store, required this.tag});
@@ -523,6 +545,9 @@ Future<void> showNewPost(BuildContext context, GuildStore store) async {
   final title = TextEditingController();
   final body = TextEditingController();
   var picked = <String>{};
+  // Core's form and words, the computer's too.
+  final form = Pure.forumPostForm(ch['name'] as String? ?? '');
+  String? error;
   final ok = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
@@ -533,31 +558,19 @@ Future<void> showNewPost(BuildContext context, GuildStore store) async {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-              EmojiText('New post in #${ch['name']}',
+              EmojiText(form['title'] as String,
                   store: store, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
               const SizedBox(height: 14),
-              TextField(
-                controller: title,
-                autofocus: true,
-                maxLength: 100,
-                decoration: const InputDecoration(labelText: 'Title', counterText: ''),
-                onChanged: (_) => set(() {}),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: body,
-                minLines: 3,
-                maxLines: 8,
-                decoration: const InputDecoration(labelText: 'Message', alignLabelWithHint: true),
-              ),
-              if (tags.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Text('TAGS', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
-                const SizedBox(height: 6),
-                TagPicker(store: store, all: tags, picked: picked, onChanged: (v) => set(() => picked = v)),
-              ],
-              const SizedBox(height: 14),
-              FilledButton(onPressed: title.text.trim().isEmpty ? null : () => Navigator.pop(ctx, true), child: const Text('Post')),
+              ..._postFields(store, form, title, body, tags, picked, (v) => set(() => picked = v), set, error, autofocus: true),
+              FilledButton(
+                  onPressed: title.text.trim().isEmpty
+                      ? null
+                      : () {
+                          final why = Pure.forumPostProblem(title.text);
+                          if (why != null) return set(() => error = why);
+                          Navigator.pop(ctx, true);
+                        },
+                  child: Text(form['action'] as String)),
             ]),
           ),
         ),
@@ -599,7 +612,7 @@ class _TagEditorState extends State<TagEditor> {
 
   void _add() {
     final t = add.text.trim();
-    if (t.isEmpty || widget.tags.contains(t) || widget.tags.length >= 20) return;
+    if (t.isEmpty || widget.tags.contains(t) || widget.tags.length >= (Pure.limits['forum_tags'] as int)) return;
     widget.onChanged([...widget.tags, t]);
     add.clear();
   }

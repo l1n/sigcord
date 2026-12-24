@@ -1,8 +1,9 @@
 // Editing a channel (admin.dart showChannelEditor) whose slowmode isn't
-// one of the phone's choices (45 s, set by a bot, a template or the
+// one of the listed choices (45 s, set by a bot, a template or the
 // desktop): it shows as it is, and saving another change keeps it. The
-// phone used to save 0, turning slowmode off. The native library isn't
-// loaded here: the store and the core are fakes.
+// phone used to save 0, turning slowmode off. The choices are core's
+// (choices::slowmode_choices, through sg_pure, which keeps the 45 s in
+// its place); the store and the session's core are fakes.
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';

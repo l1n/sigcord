@@ -1,0 +1,26 @@
+{
+ "about": "Why a picture or file can't wait above a composer now, in a few words, or null if it can: the chat's composer, or a thread's (or forum post's) when `thread` is given. The phone sends its channel view as `chat` and its thread view as `thread`, as they are; the desktop asks core directly. Slowmode isn't a reason: it holds the send, not what waits for it.",
+ "core": "guild_core::paste::upload_refusal",
+ "pure": "upload_refusal",
+ "dart": null,
+ "cases": [
+  {"in": {"chat": {"kind": "text", "can_send": true}}, "out": null},
+  {"in": {"chat": {"kind": "dm", "can_send": true}}, "out": null},
+  {"in": {"chat": {"id": "c1", "group": "Z3JvdXA=", "name": "general", "topic": "", "kind": "text", "unread": 0, "can_send": true, "joined": true, "locked": false, "last_activity": 0, "age_gate": false, "slowmode": 30, "slowmode_wait": 12}},
+   "out": null},
+  {"in": {"chat": {"kind": "text", "can_send": true, "slowmode": 30, "slowmode_wait": 12}, "thread": {"id": "t1", "name": "ideas", "archived": false}},
+   "out": null},
+  {"in": {"chat": {"kind": "announcement", "can_send": false}}, "out": "You don't have permission to send files here."},
+  {"in": {"chat": {"kind": "text", "can_send": false}, "thread": {"id": "t1", "archived": false}}, "out": "You don't have permission to send files here."},
+  {"in": {"chat": {"kind": "text", "can_send": true, "age_gate": true}}, "out": "This channel is age-restricted: confirm you're old enough first."},
+  {"in": {"chat": {"kind": "forum", "can_send": true}}, "out": "Files go in a post here: start one with New Post."},
+  {"in": {"chat": {"kind": "media", "can_send": true}}, "out": "Files go in a post here: start one with New Post."},
+  {"in": {"chat": {"kind": "forum", "can_send": true}, "thread": {"id": "p1", "name": "Build fails", "archived": false, "tags": ["bug"]}}, "out": null},
+  {"in": {"chat": {"kind": "text", "can_send": true}, "thread": {"id": "t1", "name": "ideas", "archived": true}}, "out": "This thread is archived."},
+  {"in": {"chat": {"kind": "forum", "can_send": true}, "thread": {"id": "p1", "archived": false, "sending": {"stage": "uploading"}}},
+   "out": "Replies open once the post has been sent."},
+  {"in": {"chat": {"kind": "text", "can_send": true}, "thread": {"id": "t1", "archived": false, "sending": null}}, "out": null},
+  {"in": {"chat": null}, "out": "Open a chat to send files."},
+  {"in": {"chat": {"name": "general"}}, "out": "You don't have permission to send files here."}
+ ]
+}

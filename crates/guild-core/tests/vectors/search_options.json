@@ -1,0 +1,45 @@
+{
+ "about": "Search's options as both apps list them while the box is empty (Discord's: the filter and what follows it), and the filters a tap puts in the box.",
+ "core": "guild_core::search::options",
+ "pure": "search_options",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": {
+    "options": [
+     {
+      "key": "from:",
+      "example": "name"
+     },
+     {
+      "key": "in:",
+      "example": "channel"
+     },
+     {
+      "key": "has:",
+      "example": "file, image, link, poll or sticker"
+     },
+     {
+      "key": "mentions:",
+      "example": "me"
+     },
+     {
+      "key": "\"…\"",
+      "example": "an exact phrase"
+     }
+    ],
+    "filters": [
+     "from:",
+     "in:",
+     "has:file",
+     "has:image",
+     "has:link",
+     "has:poll",
+     "has:sticker",
+     "mentions:me"
+    ]
+   }
+  }
+ ]
+}

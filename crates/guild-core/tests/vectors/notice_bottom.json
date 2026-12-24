@@ -1,0 +1,72 @@
+{
+ "about": "Where a notice floating over the bottom of the chat goes (the desktop's toasts, the phone's SnackBars): its bottom edge, up from the bottom of what it floats in. Where it rests at the lowest, 8 px above the composer, and 8 px above Jump to Present's bar while the bar shows, never over either.",
+ "core": "guild_core::present::notice_bottom",
+ "pure": "notice_bottom",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "rest": 88.0,
+    "composer_top": null,
+    "bar_top": null
+   },
+   "out": 88.0
+  },
+  {
+   "in": {
+    "rest": 88.0,
+    "composer_top": null,
+    "bar_top": 118.0
+   },
+   "out": 126.0
+  },
+  {
+   "in": {
+    "rest": 0.0,
+    "composer_top": null,
+    "bar_top": 70.0
+   },
+   "out": 78.0
+  },
+  {
+   "in": {
+    "rest": 200.0,
+    "composer_top": null,
+    "bar_top": 118.0
+   },
+   "out": 200.0
+  },
+  {
+   "in": {
+    "rest": 0.0,
+    "composer_top": 64.0,
+    "bar_top": null
+   },
+   "out": 72.0
+  },
+  {
+   "in": {
+    "rest": 88.0,
+    "composer_top": 64.0,
+    "bar_top": null
+   },
+   "out": 88.0
+  },
+  {
+   "in": {
+    "rest": 88.0,
+    "composer_top": 150.0,
+    "bar_top": null
+   },
+   "out": 158.0
+  },
+  {
+   "in": {
+    "rest": 0.0,
+    "composer_top": 64.0,
+    "bar_top": 108.0
+   },
+   "out": 116.0
+  }
+ ]
+}

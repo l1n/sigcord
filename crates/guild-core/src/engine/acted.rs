@@ -60,27 +60,35 @@ impl Engine {
     /// A message of ours that reached us from another device: the chat is
     /// read up to it there, so here too.
     pub(super) fn sent_elsewhere(&mut self, group: GroupId, msg: &StoredMessage) {
-        if msg.author != self.me || self.acting.recording || msg.call.is_some() {
+        if !self.written_elsewhere(&group, msg) {
             return;
         }
-        // Passed on by our app there, not written: it reads nothing.
-        let relayed = self.server_of_group(&group).is_some_and(|m| self.crosspost_of(m, &group, msg).is_some() || self.webhook_of(m, &group, msg).is_some());
-        if relayed {
-            return;
-        }
+        self.device_used();
         // What the chat held when it came, which includes it.
         let up_to = self.newest_at(&group).max(msg.sent_at);
         self.read_through(&group, up_to);
     }
 
+    /// Written by us on another device, not passed on by our app there.
+    pub(super) fn written_elsewhere(&self, group: &GroupId, msg: &StoredMessage) -> bool {
+        if msg.author != self.me || self.acting.recording || msg.call.is_some() {
+            return false;
+        }
+        !self.server_of_group(group).is_some_and(|m| self.crosspost_of(m, group, msg).is_some() || self.webhook_of(m, group, msg).is_some())
+    }
+
     fn read_through(&mut self, group: &GroupId, up_to: u64) -> Vec<MessageRef> {
         let now = self.now();
         self.acting.stamps.insert(*group, now);
+        // Acting reads a chat marked unread here too (engine/mark_unread.rs).
+        let told = self.end_mark(group);
         let a = self.activity.get(group).copied().unwrap_or_default();
         if up_to <= a.read_up_to {
+            self.tell_read(group);
             return vec![];
         }
-        let (newly, rest): (Vec<MessageRef>, Vec<MessageRef>) = self.others_after(group, a.read_up_to).into_iter().partition(|r| r.sent_at <= up_to);
+        let (mut newly, rest): (Vec<MessageRef>, Vec<MessageRef>) = self.others_after(group, a.read_up_to).into_iter().partition(|r| r.sent_at <= up_to);
+        newly.retain(|r| r.sent_at > told);
         self.start_timers(group, up_to);
         let mentions = self.mentions_among(group, &rest);
         let a = self.activity.entry(*group).or_default();
@@ -92,13 +100,14 @@ impl Engine {
         } else {
             self.state_dirty = true;
         }
+        self.tell_read(group);
         newly
     }
 
     /// How many of these unread messages count as mentions, by the rule
     /// they were counted by as they came (`Engine::mention_in`). Only the
     /// newest [`inbox::PER_CHAT`], as the inbox looks.
-    fn mentions_among(&self, group: &GroupId, unread: &[MessageRef]) -> u32 {
+    pub(super) fn mentions_among(&self, group: &GroupId, unread: &[MessageRef]) -> u32 {
         let newest = unread.iter().rev().take(inbox::PER_CHAT);
         let msgs = newest.filter_map(|r| self.lookup(r)).filter(|m| !m.deleted);
         msgs.filter(|m| self.mention_in(group, &m.author, m.sent_at, &m.body, &m.ranges, m.quote.as_ref()).is_some()).count() as u32

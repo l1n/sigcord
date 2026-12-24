@@ -1,0 +1,14 @@
+{
+ "about": "Debug log: why Send to Developer didn't go, in words.",
+ "core": "guild_core::debug_log_words::not_sent",
+ "pure": "debug_log_not_sent",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "why": "offline"
+   },
+   "out": "Couldn't send it: offline"
+  }
+ ]
+}

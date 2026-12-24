@@ -1,7 +1,8 @@
 //! After a swap (DESIGN.md, "Mac updates through the same group"): the
 //! new build's first minute, the one notice that it updated, the window
 //! put back after a restart, and the way back to the old build if the new
-//! one can't get through that minute.
+//! one can't get through that minute. The same on Linux and Windows, with
+//! the app's folder for sigcord.app.
 //!
 //! A swap leaves `swap.json` in the update cache (what was swapped for
 //! what, how, and where the window was) and the old app beside the new as
@@ -352,7 +353,7 @@ static RUN: OnceLock<Run> = OnceLock::new();
 /// opens: act on a swap's record. A crashed first start means the old app
 /// goes back and opens instead of us, so this may not return. Only when
 /// running from sigcord.app.
-#[cfg_attr(not(feature = "presage"), allow(dead_code))]
+#[cfg_attr(not(any(feature = "presage", feature = "screenshot")), allow(dead_code))]
 pub fn start() {
     let Some(me) = Installed::running() else { return };
     let dir = cache_dir();
@@ -382,6 +383,14 @@ pub fn start() {
 /// What this start found (Normal unless [`start`] ran).
 pub fn outcome() -> Outcome {
     RUN.get().map(|r| r.outcome.clone()).unwrap_or(Outcome::Normal)
+}
+
+/// The old build, while this one is in its first minute after an update
+/// and would be put back should it crash (at_rest waits for that).
+#[cfg_attr(not(feature = "presage"), allow(dead_code))]
+pub fn would_go_back() -> Option<String> {
+    let r = RUN.get().filter(|r| matches!(r.outcome, Outcome::Updated { .. } | Outcome::Again))?;
+    read(&r.dir).map(|s| s.from.to_string())
 }
 
 /// What to put back, after a restart (not after a quit: the next launch

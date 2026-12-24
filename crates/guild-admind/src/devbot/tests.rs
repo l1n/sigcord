@@ -123,7 +123,7 @@ async fn the_socket_is_private_and_answers_lines() {
     // Nothing left of the private folder it was bound in.
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
     use std::os::unix::fs::MetadataExt;
-    tokio::spawn(serve(listener, f.clone(), std::fs::metadata(&sock).unwrap().uid()));
+    tokio::spawn(serve(listener, f.clone(), std::fs::metadata(&sock).unwrap().uid(), None, Late::default()));
 
     let d = dir.clone();
     let (ping, sent, refused, bad) = tokio::task::spawn_blocking(move || {

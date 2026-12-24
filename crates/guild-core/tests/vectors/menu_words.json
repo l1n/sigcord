@@ -1,0 +1,27 @@
+{
+ "about": "The words of a channel's, a category's and a member's menus and the member list's crown, in Discord's casing. The phone wrote them in sentence case (\"Edit channel\", \"Delete channel\", \"Rename category\", \"Create channel\", \"Server owner\"), and its category sheet said Rename where the computer's menu said Edit Category; the computer's own Create Channel and Create Category forms were titled \"Create channel\" and \"Create category\".",
+ "core": "guild_core::menu_words::words",
+ "pure": "menu_words",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": {
+    "edit_channel": "Edit Channel",
+    "permissions": "Permissions",
+    "delete_channel": "Delete Channel",
+    "edit_category": "Edit Category",
+    "create_channel": "Create Channel",
+    "create_category": "Create Category",
+    "delete_category": "Delete Category",
+    "category_name": "Category Name",
+    "profile": "Profile",
+    "message": "Message",
+    "transfer_ownership": "Transfer Ownership",
+    "edit_server_profile": "Edit Server Profile",
+    "apps": "Apps",
+    "server_owner": "Server Owner"
+   }
+  }
+ ]
+}

@@ -1,7 +1,9 @@
-// New Message (dms.dart showNewMessage): whom it lists and whom a search
-// finds are core's (new_message_people, Pure.newMessageMatching), so the
-// sheet only draws them. Against a fake core; matching runs in the host
-// build of guild-ffi, as in vectors_test.
+// New Message (dms.dart showNewMessage): whom it lists, whom a search
+// finds, what a username search says and the sheet's words are core's
+// (new_message_people, Pure.newMessageMatching, find_person,
+// Pure.newMessageWords), so the sheet only draws them. Against a fake
+// core; matching and the words run in the host build of guild-ffi, as in
+// vectors_test.
 import 'dart:async';
 
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
@@ -21,13 +23,22 @@ final people = <Json>[
 
 class _Guild extends Fake implements Guild {
   final calls = <String>[];
+  final asked = <Map<String, dynamic>>[];
   final changesOut = StreamController<Map<String, dynamic>>.broadcast();
   @override
   Stream<Map<String, dynamic>> get changes => changesOut.stream;
   @override
   Future<dynamic> call(String method, [Map<String, dynamic> params = const {}]) async {
     calls.add(method);
-    return method == 'new_message_people' ? people : null;
+    asked.add(params);
+    return switch (method) {
+      'new_message_people' => people,
+      // Core's answer for someone no one has (Client::find_person).
+      'find_person' => params['query'] == 'linus.42'
+          ? {'aci': 'linus', 'notice': null}
+          : {'aci': null, 'notice': 'No one on Signal has the username ${params['query']}.'},
+      _ => null,
+    };
   }
 }
 
@@ -61,20 +72,46 @@ void main() {
     expect(find.descendant(of: find.byKey(const ValueKey('new-message-me')), matching: find.byType(NoteToSelfAvatar)), findsOneWidget);
     expect(find.byType(NoteToSelfAvatar), findsOneWidget);
 
+    // Core's words, the computer's dialog's.
+    expect(find.text('Select a Friend'), findsOneWidget);
+    expect(find.textContaining('Finding someone doesn'), findsOneWidget, reason: 'what to type, until a search says something');
     // By number, as on the computer.
-    await tester.enterText(find.widgetWithText(TextField, 'Search contacts'), '0101');
+    await tester.enterText(find.widgetWithText(TextField, 'Type the name of a friend'), '0101');
     await tester.pumpAndSettle();
     expect(find.text('Linus'), findsOneWidget);
     expect(find.text('Mo'), findsNothing);
     // Nobody: says so.
     await tester.enterText(find.widgetWithText(TextField, '0101'), 'zz');
     await tester.pumpAndSettle();
-    expect(find.text('No contacts match.'), findsOneWidget);
+    expect(find.text('No one by that name in your Signal contacts.'), findsOneWidget);
     // Note to Self is found by its name, and opens our own chat.
     await tester.enterText(find.widgetWithText(TextField, 'zz'), 'note');
     await tester.pumpAndSettle();
     await tester.tap(find.text('Note to Self'));
     await tester.pumpAndSettle();
     expect(store.opened, ['me']);
+  });
+
+  testWidgets('a username search: what core says when no one has it; found, the chat opens', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.5;
+    addTearDown(tester.view.reset);
+    final g = _Guild();
+    final store = _Store(g);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: Builder(builder: (ctx) => Center(child: TextButton(onPressed: () => showNewMessage(ctx, store), child: const Text('open'))))),
+    ));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'name.42 or a signal.me link'), 'nobody.11');
+    await tester.tap(find.byTooltip('Find'));
+    await tester.pumpAndSettle();
+    expect(g.asked.last, {'query': 'nobody.11'});
+    expect(find.text('No one on Signal has the username nobody.11.'), findsOneWidget);
+    expect(store.opened, isEmpty);
+    await tester.enterText(find.widgetWithText(TextField, 'nobody.11'), 'linus.42');
+    await tester.tap(find.byTooltip('Find'));
+    await tester.pumpAndSettle();
+    expect(store.opened, ['linus']);
   });
 }

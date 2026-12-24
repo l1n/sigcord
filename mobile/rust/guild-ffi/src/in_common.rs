@@ -4,12 +4,15 @@
 //! holds, so it's quick and sends nothing.
 //!
 //! ```text
-//! groups_in_common {member} →
+//! groups_in_common {member, request?} →
 //!   {servers: [{id, name, icon_emoji?, nickname?,
 //!               channels: [{id, group, name, kind}]}],
 //!    groups: [{group, name}],
 //!    summary: "1 server and 1 group in common",
-//!    member_of?: "Member of Night Owls and Book Club"}
+//!    member_of?: "Member of Night Owls and Book Club",
+//!    caution?: "Review requests carefully."}
+//!   (request: the chat it's shown for is a message request; caution
+//!   then comes when there's nothing in common, InCommon::caution)
 //! ```
 
 use super::{parse_aci, Req};
@@ -18,7 +21,14 @@ use serde_json::Value;
 
 pub(crate) fn handle(c: &Client, req: Req) -> anyhow::Result<Value> {
     Ok(match req {
-        Req::GroupsInCommon { member } => serde_json::to_value(c.groups_in_common(&parse_aci(&member)?))?,
+        Req::GroupsInCommon { member, request } => {
+            let ic = c.groups_in_common(&parse_aci(&member)?);
+            let mut v = serde_json::to_value(&ic)?;
+            if let Some(caution) = ic.caution(request) {
+                v["caution"] = caution.into();
+            }
+            v
+        }
         _ => unreachable!("not a groups-in-common request"),
     })
 }
@@ -59,10 +69,16 @@ mod tests {
         let chans: Vec<&str> = ada["servers"][0]["channels"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
         assert!(chans.contains(&"general") && chans.contains(&"mod-chat") && !chans.contains(&"night-shift"), "{chans:?}");
         assert!(ada["groups"][0]["group"].as_str().is_some_and(|g| !g.is_empty()));
+        // A request's caution, only with nothing in common.
+        assert!(ada.get("caution").is_none());
+        let asked = ok(h, json!({"method": "groups_in_common", "member": aci("Ada"), "request": true}));
+        assert!(asked.get("caution").is_none(), "Ada shares a server with us: {asked}");
         let me = ok(h, json!({"method": "groups_in_common", "member": aci("You")}));
         assert_eq!(me["servers"], json!([]));
         assert_eq!(me["groups"], json!([]));
         assert!(me.get("member_of").is_none());
+        let stranger = ok(h, json!({"method": "groups_in_common", "member": aci("You"), "request": true}));
+        assert_eq!(stranger["caution"], "Review requests carefully.");
         let bad: Value = serde_json::from_str(&call(h, &json!({"method": "groups_in_common", "member": "not an id"}).to_string())).unwrap();
         assert!(bad.get("err").is_some());
         crate::stop(h);

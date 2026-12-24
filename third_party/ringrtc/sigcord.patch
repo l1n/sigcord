@@ -25,16 +25,29 @@ diff -ruN a/Cargo.toml b/Cargo.toml
    "mrp",
    "protobuf",
    "src/rust",
+diff -ruN a/mrp/Cargo.toml b/mrp/Cargo.toml
+--- a/mrp/Cargo.toml
++++ b/mrp/Cargo.toml
+@@ -16,7 +16,8 @@
+ 
+ [dependencies]
+ anyhow = "1.0.100"
+-log = { version = "0.4.29", features = ["std", "max_level_trace", "release_max_level_info"] }
++# sigcord: without upstream's "release_max_level_info" (SIGCORD-PATCH.md).
++log = { version = "0.4.29", features = ["std", "max_level_trace"] }
+ thiserror = "2.0.17"
+ 
+ [dev-dependencies]
 diff -ruN a/src/android/api/org/signal/ringrtc/CallManager.java b/src/android/api/org/signal/ringrtc/CallManager.java
 --- a/src/android/api/org/signal/ringrtc/CallManager.java
 +++ b/src/android/api/org/signal/ringrtc/CallManager.java
-@@ -950,8 +950,30 @@
+@@ -950,6 +950,28 @@
      ringrtcSetAudioEnable(nativeCallManager, enable);
    }
  
 +  // sigcord: Deafen for 1:1 calls (Call::set_deafened in the Rust patch).
-   /**
-    *
++  /**
++   *
 +   * Deafen (hear nothing of the active 1:1 call) or undeafen. Only what
 +   * plays: the microphone is setAudioEnable's. The call keeps it, so
 +   * accepting doesn't start playout while deafened. Each new call
@@ -54,34 +67,32 @@ diff -ruN a/src/android/api/org/signal/ringrtc/CallManager.java b/src/android/ap
 +    ringrtcSetDeafened(nativeCallManager, deafened);
 +  }
 +
-+  /**
-+   *
-    * Notification from application to enable/disable local video
-    * recording and transmission.
+   /**
     *
-@@ -2703,6 +2725,11 @@
- 
-   private native
+    * Notification from application to enable/disable local video
+@@ -2705,6 +2727,11 @@
      void ringrtcSetAudioEnable(long nativeCallManager, boolean enable)
-+    throws CallException;
-+
+     throws CallException;
+ 
 +  // sigcord: Deafen (setDeafened).
 +  private native
 +    void ringrtcSetDeafened(long nativeCallManager, boolean deafened)
-     throws CallException;
- 
++    throws CallException;
++
    private native
+     void ringrtcSetVideoEnable(long nativeCallManager, boolean enable)
+     throws CallException;
 diff -ruN a/src/android/api/org/signal/ringrtc/GroupCall.java b/src/android/api/org/signal/ringrtc/GroupCall.java
 --- a/src/android/api/org/signal/ringrtc/GroupCall.java
 +++ b/src/android/api/org/signal/ringrtc/GroupCall.java
-@@ -396,8 +396,30 @@
+@@ -396,6 +396,28 @@
          ringrtcSetOutgoingAudioMuted(nativeCallManager, this.clientId, muted);
      }
  
 +    // sigcord: Deafen for group and call link calls
 +    // (group_call::Client::set_deafened in the Rust patch).
-     /**
-      *
++    /**
++     *
 +     * Deafen (hear nothing of the call) or undeafen. Only what plays: the
 +     * microphone is setOutgoingAudioMuted's, and others aren't told.
 +     * While deafened, nothing plays even as others join. Leaving clears
@@ -100,35 +111,352 @@ diff -ruN a/src/android/api/org/signal/ringrtc/GroupCall.java b/src/android/api/
 +        ringrtcSetDeafened(nativeCallManager, this.clientId, deafened);
 +    }
 +
-+    /**
-+     *
-      * Mute outgoing audio due to a request from another user.
-      * This adjusts the outgoing audio track and sends the status to the SFU.
+     /**
       *
-@@ -1423,6 +1445,13 @@
-         void ringrtcSetOutgoingAudioMuted(long nativeCallManager,
-                                           long clientId,
+      * Mute outgoing audio due to a request from another user.
+@@ -1425,6 +1447,13 @@
                                            boolean muted)
-+        throws CallException;
-+
+         throws CallException;
+ 
 +    // sigcord: Deafen (setDeafened).
 +    private native
 +        void ringrtcSetDeafened(long nativeCallManager,
 +                                long clientId,
 +                                boolean deafened)
-         throws CallException;
- 
++        throws CallException;
++
      private native
+     void ringrtcSetOutgoingAudioMutedRemotely(long nativeCallManager,
+                                               long clientId,
+diff -ruN a/src/ios/SignalRingRTC/RingRTCFfi/ringrtc.h b/src/ios/SignalRingRTC/RingRTCFfi/ringrtc.h
+--- a/src/ios/SignalRingRTC/RingRTCFfi/ringrtc.h
++++ b/src/ios/SignalRingRTC/RingRTCFfi/ringrtc.h
+@@ -1470,6 +1470,13 @@
+ #endif
+ 
+ #if defined(TARGET_OS_ANDROID)
++void Java_org_signal_ringrtc_CallManager_ringrtcSetDeafened(EnvUnowned unowned_env,
++                                                            JObject _object,
++                                                            jlong call_manager,
++                                                            jboolean deafened);
++#endif
++
++#if defined(TARGET_OS_ANDROID)
+ void Java_org_signal_ringrtc_CallManager_ringrtcSetVideoEnable(EnvUnowned unowned_env,
+                                                                JObject _object,
+                                                                jlong call_manager,
+@@ -1657,6 +1664,14 @@
+ #endif
+ 
+ #if defined(TARGET_OS_ANDROID)
++void Java_org_signal_ringrtc_GroupCall_ringrtcSetDeafened(EnvUnowned unowned_env,
++                                                          JObject _object,
++                                                          jlong call_manager,
++                                                          jlong client_id,
++                                                          bool deafened);
++#endif
++
++#if defined(TARGET_OS_ANDROID)
+ void Java_org_signal_ringrtc_GroupCall_ringrtcSetOutgoingAudioMutedRemotely(EnvUnowned unowned_env,
+                                                                             JObject _object,
+                                                                             jlong call_manager,
+@@ -1944,6 +1959,27 @@
+ #endif
+ 
+ #if defined(TARGET_OS_IOS)
++void *ringrtcSetOutgoingVideoIsScreenShare(void *callManager, bool isScreenShare);
++#endif
++
++#if defined(TARGET_OS_IOS)
++void *ringrtcSetDeafened(void *callManager, bool deafened);
++#endif
++
++#if defined(TARGET_OS_IOS)
++/**
++ * sigcord: What our video track carries: a screen (kept sharp) or a camera.
++ * For 1:1 and group calls.
++ *
++ * # Safety
++ *
++ * nativeVideoTrackBorrowedRc must be a webrtc::VideoTrackInterface that the
++ * caller keeps alive.
++ */
++void ringrtcSetVideoTrackIsScreenShare(const void *nativeVideoTrackBorrowedRc, bool isScreenShare);
++#endif
++
++#if defined(TARGET_OS_IOS)
+ void ringrtcUpdateDataMode(void *callManager, int32_t dataMode);
+ #endif
+ 
+@@ -2027,6 +2063,20 @@
+ #endif
+ 
+ #if defined(TARGET_OS_IOS)
++void ringrtcSetPresenting(void *callManager, ClientId clientId, bool presenting);
++#endif
++
++#if defined(TARGET_OS_IOS)
++void ringrtcSetOutgoingGroupCallVideoIsScreenShare(void *callManager,
++                                                   ClientId clientId,
++                                                   bool isScreenShare);
++#endif
++
++#if defined(TARGET_OS_IOS)
++void ringrtcSetGroupDeafened(void *callManager, ClientId clientId, bool deafened);
++#endif
++
++#if defined(TARGET_OS_IOS)
+ void ringrtcResendMediaKeys(void *callManager, ClientId clientId);
+ #endif
+ 
+diff -ruN a/src/ios/SignalRingRTC/SignalRingRTC/CallContext.swift b/src/ios/SignalRingRTC/SignalRingRTC/CallContext.swift
+--- a/src/ios/SignalRingRTC/SignalRingRTC/CallContext.swift
++++ b/src/ios/SignalRingRTC/SignalRingRTC/CallContext.swift
+@@ -16,6 +16,8 @@
+ 
+     let audioTrack: RTCAudioTrack
+     let videoTrack: RTCVideoTrack
++    // sigcord: videoTrack's own native track, which it keeps alive.
++    var nativeVideoTrack: UnsafeRawPointer?
+     weak var videoCaptureController: VideoCaptureController!
+ 
+     // Cache the latest settings so we don't repeat them.
+diff -ruN a/src/ios/SignalRingRTC/SignalRingRTC/CallManager.swift b/src/ios/SignalRingRTC/SignalRingRTC/CallManager.swift
+--- a/src/ios/SignalRingRTC/SignalRingRTC/CallManager.swift
++++ b/src/ios/SignalRingRTC/SignalRingRTC/CallManager.swift
+@@ -602,7 +602,10 @@
+ 
+         videoCaptureController.capturerDelegate = videoSource
+ 
++        // sigcord: kept to say what the track carries (setOutgoingVideoIsScreenShare).
++        let nativeVideoTrack = videoTrack.getOwnedNativeTrack()
+         let appCallContext = CallContext(audioTrack: audioTrack, videoTrack: videoTrack, videoCaptureController: videoCaptureController)
++        appCallContext.nativeVideoTrack = UnsafeRawPointer(nativeVideoTrack)
+ 
+         let callConfig = AppCallConfig(
+             dataMode: dataMode.rawValue,
+@@ -620,7 +623,7 @@
+             destroyAppIceServerArray(appIceServerArray)
+         }
+         
+-        let retPtr = ringrtcProceed(ringRtcCallManager, callId, appCallContext.getWrapper(), callConfig, audioLevelsIntervalMillis ?? 0, hideIp, appIceServerArray, audioTrack.getOwnedNativeTrack(), videoTrack.getOwnedNativeTrack())
++        let retPtr = ringrtcProceed(ringRtcCallManager, callId, appCallContext.getWrapper(), callConfig, audioLevelsIntervalMillis ?? 0, hideIp, appIceServerArray, audioTrack.getOwnedNativeTrack(), nativeVideoTrack)
+         
+         if retPtr == nil {
+             throw CallManagerError.apiFailed(description: "proceed() function failure")
+@@ -728,6 +731,37 @@
+         }
+     }
+ 
++    // sigcord: as Android's CallManager.setOutgoingVideoIsScreenShare.
++    /// Tell the other side whether our video is a screen share, and have it
++    /// encoded as one (sharp rather than smooth). For the active 1:1 call;
++    /// with none, this does nothing.
++    @MainActor
++    public func setOutgoingVideoIsScreenShare(_ isScreenShare: Bool) {
++        Logger.info("setOutgoingVideoIsScreenShare(\(isScreenShare))")
++
++        if let callContext = ringrtcGetActiveCallContext(ringRtcCallManager) {
++            let appCallContext: CallContext = Unmanaged.fromOpaque(callContext).takeUnretainedValue()
++            ringrtcSetVideoTrackIsScreenShare(appCallContext.nativeVideoTrack, isScreenShare)
++        }
++        if ringrtcSetOutgoingVideoIsScreenShare(ringRtcCallManager, isScreenShare) == nil {
++            Logger.warn("ringrtcSetOutgoingVideoIsScreenShare() function failure")
++        }
++    }
++
++    // sigcord: Deafen for 1:1 calls (Call::set_deafened in the Rust patch).
++    /// Deafen (hear nothing of the active 1:1 call) or undeafen. Only what
++    /// plays: the microphone is setLocalAudioEnabled's. The call keeps it, so
++    /// accepting doesn't start playout while deafened. Each new call starts
++    /// heard; with no active call this does nothing.
++    @MainActor
++    public func setDeafened(_ deafened: Bool) {
++        Logger.info("setDeafened(\(deafened))")
++
++        if ringrtcSetDeafened(ringRtcCallManager, deafened) == nil {
++            Logger.warn("ringrtcSetDeafened() function failure")
++        }
++    }
++
+     @MainActor
+     public func updateDataMode(dataMode: DataMode) {
+         Logger.debug("updateDataMode(\(dataMode))")
+diff -ruN a/src/ios/SignalRingRTC/SignalRingRTC/GroupCall.swift b/src/ios/SignalRingRTC/SignalRingRTC/GroupCall.swift
+--- a/src/ios/SignalRingRTC/SignalRingRTC/GroupCall.swift
++++ b/src/ios/SignalRingRTC/SignalRingRTC/GroupCall.swift
+@@ -352,6 +352,8 @@
+     let videoCaptureController: VideoCaptureController
+     var audioTrack: RTCAudioTrack?
+     var videoTrack: RTCVideoTrack?
++    // sigcord: videoTrack's own native track, which it keeps alive.
++    private var nativeVideoTrack: UnsafeRawPointer?
+ 
+     @MainActor
+     internal init(ringRtcCallManager: UnsafeMutableRawPointer, factory: RTCPeerConnectionFactory, groupCallByClientId: GroupCallByClientId, groupId: Data, sfuUrl: String, hkdfExtraInfo: Data, audioLevelsIntervalMillis: UInt64?, dredDuration: UInt8 = 0, svcConfig: SvcConfig? = nil, videoCaptureController: VideoCaptureController) {
+@@ -447,6 +449,9 @@
+             let videoTrack = self.factory.videoTrack(with: videoSource, trackId: "video1")
+             videoTrack.isEnabled = !isOutgoingVideoMuted
+             self.videoTrack = videoTrack
++            // sigcord: kept to say what the track carries (setOutgoingVideoIsScreenShare).
++            let nativeVideoTrack = videoTrack.getOwnedNativeTrack()
++            self.nativeVideoTrack = UnsafeRawPointer(nativeVideoTrack)
+ 
+             // Define maximum output video format for group calls.
+             videoSource.adaptOutputFormat(
+@@ -465,7 +470,7 @@
+                 // Note: getOwnedNativeAudioTrack/getOwnedNativeVideoTrack
+                 // return owned RCs the first time they are called, and null after that.
+                 // TODO: Consider renaming getOwnedNativeX to takeNative.
+-                clientId = ringrtcCreateGroupCallClient(self.ringRtcCallManager, groupIdSlice, sfuUrlSlice, hkdfExtraInfoSlice, audioLevelsIntervalMillis, self.dredDuration, appOptionalSvcConfig, audioTrack.getOwnedNativeTrack(), videoTrack.getOwnedNativeTrack())
++                clientId = ringrtcCreateGroupCallClient(self.ringRtcCallManager, groupIdSlice, sfuUrlSlice, hkdfExtraInfoSlice, audioLevelsIntervalMillis, self.dredDuration, appOptionalSvcConfig, audioTrack.getOwnedNativeTrack(), nativeVideoTrack)
+ 
+             case .callLink(let authCredentialPresentation, let rootKey, let adminPasskey):
+                 let authCredentialPresentationSlice = allocatedAppByteSliceFromArray(maybe_bytes: authCredentialPresentation)
+@@ -481,7 +486,7 @@
+                 // Note: getOwnedNativeAudioTrack/getOwnedNativeVideoTrack/getOwnedNativeFactory
+                 // return owned RCs the first time they are called, and null after that.
+                 // TODO: Consider renaming getOwnedNativeX to takeNative.
+-                clientId = ringrtcCreateCallLinkCallClient(self.ringRtcCallManager, sfuUrlSlice, endorsementPublicKeySlice, authCredentialPresentationSlice, rootKeySlice, adminPasskeySlice, hkdfExtraInfoSlice, audioLevelsIntervalMillis, self.dredDuration, appOptionalSvcConfig, audioTrack.getOwnedNativeTrack(), videoTrack.getOwnedNativeTrack())
++                clientId = ringrtcCreateCallLinkCallClient(self.ringRtcCallManager, sfuUrlSlice, endorsementPublicKeySlice, authCredentialPresentationSlice, rootKeySlice, adminPasskeySlice, hkdfExtraInfoSlice, audioLevelsIntervalMillis, self.dredDuration, appOptionalSvcConfig, audioTrack.getOwnedNativeTrack(), nativeVideoTrack)
+             }
+             if clientId != GroupCall.invalidClientId {
+                 // Add this instance to the shared dictionary.
+@@ -647,6 +652,53 @@
+         }
+     }
+ 
++    // sigcord: as Android's GroupCall.setOutgoingVideoIsScreenShare and
++    // setPresenting.
++    /// Tell the others whether our video is a screen share, and have it
++    /// encoded as one (sharp rather than smooth).
++    @MainActor
++    public func setOutgoingVideoIsScreenShare(_ isScreenShare: Bool) {
++        Logger.info("setOutgoingVideoIsScreenShare(\(isScreenShare))")
++
++        guard let clientId = self.clientId else {
++            Logger.warn("no clientId defined for groupCall")
++            return
++        }
++
++        ringrtcSetVideoTrackIsScreenShare(self.nativeVideoTrack, isScreenShare)
++        ringrtcSetOutgoingGroupCallVideoIsScreenShare(self.ringRtcCallManager, clientId, isScreenShare)
++    }
++
++    /// Tell the others whether we're presenting.
++    @MainActor
++    public func setPresenting(_ isPresenting: Bool) {
++        Logger.info("setPresenting(\(isPresenting))")
++
++        guard let clientId = self.clientId else {
++            Logger.warn("no clientId defined for groupCall")
++            return
++        }
++
++        ringrtcSetPresenting(self.ringRtcCallManager, clientId, isPresenting)
++    }
++
++    // sigcord: Deafen for group and call link calls
++    // (group_call::Client::set_deafened in the Rust patch).
++    /// Deafen (hear nothing of the call) or undeafen. Only what plays: the
++    /// microphone is isOutgoingAudioMuted's. Each join starts heard; before
++    /// connect() there's no client yet, and this does nothing.
++    @MainActor
++    public func setDeafened(_ deafened: Bool) {
++        Logger.info("setDeafened(\(deafened))")
++
++        guard let clientId = self.clientId else {
++            Logger.warn("no clientId defined for groupCall")
++            return
++        }
++
++        ringrtcSetGroupDeafened(self.ringRtcCallManager, clientId, deafened)
++    }
++
+     @MainActor
+     public func ringAll() {
+         Logger.debug("ring")
+diff -ruN a/src/ios/SignalRingRTC/SignalRingRTC/VideoCaptureController.swift b/src/ios/SignalRingRTC/SignalRingRTC/VideoCaptureController.swift
+--- a/src/ios/SignalRingRTC/SignalRingRTC/VideoCaptureController.swift
++++ b/src/ios/SignalRingRTC/SignalRingRTC/VideoCaptureController.swift
+@@ -139,7 +139,9 @@
+                 _isUsingFrontCamera ? .front : .back
+             guard let device: AVCaptureDevice = self.device(position: position)
+             else {
+-                failDebug("unable to find captureDevice")
++                // sigcord: not failDebug. A simulator has no camera, and a
++                // screen share sends video without one.
++                Logger.warn("unable to find captureDevice")
+                 return
+             }
+ 
+diff -ruN a/src/rust/Cargo.toml b/src/rust/Cargo.toml
+--- a/src/rust/Cargo.toml
++++ b/src/rust/Cargo.toml
+@@ -45,7 +45,9 @@
+ ctr               = { version = "0.10.1"  }
+ hmac              = { version = "0.13.0"   }
+ libc              = { version = "0.2.178"    }
+-log               = { version = "0.4.29", features = ["std", "max_level_trace", "release_max_level_info"] }
++# sigcord: upstream's "release_max_level_info" is Android's only, below: it
++# holds for every crate in the app it's built into (SIGCORD-PATCH.md).
++log               = { version = "0.4.29", features = ["std", "max_level_trace"] }
+ num_enum          = { version = "0.7.5"  }
+ prost             = { version = "0.14.1" }
+ rand              = { version = "0.10.2", features = ["sys_rng"] }
+@@ -137,6 +139,8 @@
+ 
+ [target.'cfg(target_os="android")'.dependencies]
+ jni = { version = "0.22.4", default-features = false }
++# sigcord: from above; its own library there, so this reaches no one else.
++log = { version = "0.4.29", features = ["release_max_level_info"] }
+ 
+ [dev-dependencies]
+ uuid = { version = "1.19.0" }
+diff -ruN a/src/rust/build.rs b/src/rust/build.rs
+--- a/src/rust/build.rs
++++ b/src/rust/build.rs
+@@ -77,7 +77,9 @@
+         println!("cargo:rustc-link-search=native={}", webrtc_dir);
+         println!("cargo:rustc-link-lib=webrtc");
+ 
+-        if cfg!(target_os = "macos") {
++        // sigcord: the target's libraries, not the host's: our Windows build is
++        // cross-compiled on Linux (SIGCORD-PATCH.md).
++        if target_os == "macos" {
+             println!("cargo:rustc-link-lib=dylib=c++");
+             println!("cargo:rustc-link-lib=framework=Foundation");
+             println!("cargo:rustc-link-lib=framework=CoreAudio");
+@@ -90,7 +92,7 @@
+             } else {
+                 panic!("No valid macos search path found!")
+             }
+-        } else if cfg!(target_os = "windows") {
++        } else if target_os == "windows" {
+             println!("cargo:rustc-link-lib=winmm");
+             println!("cargo:rustc-link-lib=dmoguids");
+             println!("cargo:rustc-link-lib=msdmo");
+@@ -98,7 +100,9 @@
+             println!("cargo:rustc-link-lib=secur32");
+             println!("cargo:rustc-link-lib=iphlpapi");
+             // Include the appropriate static C/C++ Standard Libraries.
+-            if debug {
++            // sigcord: Signal's prebuilt WebRTC is a release build whatever
++            // ours is, and a program has one C runtime.
++            if debug && !cfg!(feature = "prebuilt_webrtc") {
+                 println!("cargo:rustc-link-lib=libcmtd");
+                 println!("cargo:rustc-link-lib=libcpmtd");
+             } else {
 diff -ruN a/src/rust/src/android/api/jni_call_manager.rs b/src/rust/src/android/api/jni_call_manager.rs
 --- a/src/rust/src/android/api/jni_call_manager.rs
 +++ b/src/rust/src/android/api/jni_call_manager.rs
-@@ -543,8 +543,24 @@
+@@ -543,6 +543,22 @@
          .resolve::<ThrowCallException>();
  }
  
 +// sigcord: Deafen the active 1:1 call (CallManager.setDeafened).
- #[unsafe(no_mangle)]
- #[allow(non_snake_case)]
++#[unsafe(no_mangle)]
++#[allow(non_snake_case)]
 +pub unsafe extern "C" fn Java_org_signal_ringrtc_CallManager_ringrtcSetDeafened(
 +    mut unowned_env: EnvUnowned,
 +    _object: JObject,
@@ -142,18 +470,13 @@ diff -ruN a/src/rust/src/android/api/jni_call_manager.rs b/src/rust/src/android/
 +        .resolve::<ThrowCallException>();
 +}
 +
-+#[unsafe(no_mangle)]
-+#[allow(non_snake_case)]
+ #[unsafe(no_mangle)]
+ #[allow(non_snake_case)]
  pub unsafe extern "C" fn Java_org_signal_ringrtc_CallManager_ringrtcSetVideoEnable(
-     mut unowned_env: EnvUnowned,
-     _object: JObject,
-@@ -997,6 +1013,27 @@
-                 call_manager as *mut AndroidCallManager,
-                 client_id as group_call::ClientId,
-                 muted,
-+            )
-+        })
-+        .resolve::<ThrowCallException>();
+@@ -1000,6 +1016,27 @@
+             )
+         })
+         .resolve::<ThrowCallException>();
 +}
 +
 +// sigcord: Deafen a group or call link call (GroupCall.setDeafened).
@@ -172,9 +495,12 @@ diff -ruN a/src/rust/src/android/api/jni_call_manager.rs b/src/rust/src/android/
 +                call_manager as *mut AndroidCallManager,
 +                client_id as group_call::ClientId,
 +                deafened,
-             )
-         })
-         .resolve::<ThrowCallException>();
++            )
++        })
++        .resolve::<ThrowCallException>();
+ }
+ 
+ #[unsafe(no_mangle)]
 diff -ruN a/src/rust/src/android/call_manager.rs b/src/rust/src/android/call_manager.rs
 --- a/src/rust/src/android/call_manager.rs
 +++ b/src/rust/src/android/call_manager.rs
@@ -198,13 +524,10 @@ diff -ruN a/src/rust/src/android/call_manager.rs b/src/rust/src/android/call_man
  /// CMI request to set the video status
  pub fn set_video_enable(call_manager: *mut AndroidCallManager, enable: bool) -> Result<()> {
      let call_manager = unsafe { ptr_as_mut(call_manager)? };
-@@ -1036,6 +1049,17 @@
- ) -> Result<()> {
-     let call_manager = unsafe { ptr_as_mut(call_manager)? };
-     call_manager.set_outgoing_audio_muted(client_id, muted);
-+    Ok(())
-+}
-+
+@@ -1039,6 +1052,17 @@
+     Ok(())
+ }
+ 
 +/// sigcord: Deafen a group call (`CallManager::set_deafened`).
 +pub fn set_group_deafened(
 +    call_manager: *mut AndroidCallManager,
@@ -213,9 +536,12 @@ diff -ruN a/src/rust/src/android/call_manager.rs b/src/rust/src/android/call_man
 +) -> Result<()> {
 +    let call_manager = unsafe { ptr_as_mut(call_manager)? };
 +    call_manager.set_deafened(client_id, deafened);
-     Ok(())
- }
- 
++    Ok(())
++}
++
+ pub fn set_outgoing_audio_muted_remotely(
+     call_manager: *mut AndroidCallManager,
+     client_id: group_call::ClientId,
 diff -ruN a/src/rust/src/core/call.rs b/src/rust/src/core/call.rs
 --- a/src/rust/src/core/call.rs
 +++ b/src/rust/src/core/call.rs
@@ -244,12 +570,10 @@ diff -ruN a/src/rust/src/core/call.rs b/src/rust/src/core/call.rs
          };
  
          Ok(call)
-@@ -340,6 +344,24 @@
-             Some(v) => Ok(v.clone()),
-             None => Err(RingRtcError::ConnectionNotFound(self.active_device_id()?).into()),
+@@ -342,6 +346,24 @@
          }
-+    }
-+
+     }
+ 
 +    /// sigcord: Deafen (hear nothing of the call) or undeafen. Only what we
 +    /// hear: the app mutes the microphone itself. It can be set any time:
 +    /// playout comes on only once the call is accepted (`enable_media`),
@@ -266,9 +590,11 @@ diff -ruN a/src/rust/src/core/call.rs b/src/rust/src/core/call.rs
 +    /// sigcord: Whether we've deafened (`set_deafened`).
 +    pub fn deafened(&self) -> bool {
 +        self.deafened.load(Ordering::SeqCst)
-     }
- 
++    }
++
      /// For an incoming call, create a PendingCall structure for
+     /// holding the offer and ICE candidates sent by the remote side
+     /// *before* the application has formally decided to accept the
 diff -ruN a/src/rust/src/core/call_manager.rs b/src/rust/src/core/call_manager.rs
 --- a/src/rust/src/core/call_manager.rs
 +++ b/src/rust/src/core/call_manager.rs
@@ -429,11 +755,10 @@ diff -ruN a/src/rust/src/core/group_call.rs b/src/rust/src/core/group_call.rs
                  state.peer_connection.set_outgoing_media_enabled(true);
                  state.peer_connection.set_audio_recording_enabled(true);
                  if state.bwe_check_state == BweCheckState::Disabled {
-@@ -9682,6 +9718,66 @@
-                 "Successful endorsements are only updated during client tick()"
+@@ -9683,6 +9719,66 @@
              );
          }
-+    }
+     }
 +
 +    /// sigcord: (playout on, deafened), once the client has done what it was told.
 +    fn playout_and_deafened(client: &TestClient) -> (bool, bool) {
@@ -493,9 +818,190 @@ diff -ruN a/src/rust/src/core/group_call.rs b/src/rust/src/core/group_call.rs
 +        // Leaving: the next join starts heard.
 +        client1.client.leave();
 +        assert!(!playout_and_deafened(&client1).1);
++    }
+ }
+ 
+ #[cfg(test)]
+diff -ruN a/src/rust/src/ios/api/call_manager_interface.rs b/src/rust/src/ios/api/call_manager_interface.rs
+--- a/src/rust/src/ios/api/call_manager_interface.rs
++++ b/src/rust/src/ios/api/call_manager_interface.rs
+@@ -1152,6 +1152,53 @@
      }
  }
  
++// sigcord: Screen sharing and Deafen in the active 1:1 call, as Android's API has them.
++#[unsafe(no_mangle)]
++#[allow(non_snake_case)]
++pub extern "C" fn ringrtcSetOutgoingVideoIsScreenShare(callManager: *mut c_void, isScreenShare: bool) -> *mut c_void {
++    match call_manager::set_outgoing_video_is_screenshare(callManager as *mut IosCallManager, isScreenShare) {
++        Ok(_v) => {
++            // Return the object reference back as indication of success.
++            callManager
++        }
++        Err(_e) => ptr::null_mut(),
++    }
++}
++
++#[unsafe(no_mangle)]
++#[allow(non_snake_case)]
++pub extern "C" fn ringrtcSetDeafened(callManager: *mut c_void, deafened: bool) -> *mut c_void {
++    match call_manager::set_deafened(callManager as *mut IosCallManager, deafened) {
++        Ok(_v) => {
++            // Return the object reference back as indication of success.
++            callManager
++        }
++        Err(_e) => ptr::null_mut(),
++    }
++}
++
++/// sigcord: What our video track carries: a screen (kept sharp) or a camera.
++/// For 1:1 and group calls.
++///
++/// # Safety
++///
++/// nativeVideoTrackBorrowedRc must be a webrtc::VideoTrackInterface that the
++/// caller keeps alive.
++#[unsafe(no_mangle)]
++#[allow(non_snake_case)]
++pub unsafe extern "C" fn ringrtcSetVideoTrackIsScreenShare(
++    nativeVideoTrackBorrowedRc: *const c_void,
++    isScreenShare: bool,
++) {
++    let track = webrtc::ptr::BorrowedRc::from_ptr(
++        nativeVideoTrackBorrowedRc as *const media::RffiVideoTrack,
++    );
++    if !track.is_null() {
++        let track = unsafe { webrtc::Arc::from_borrowed(track) };
++        media::VideoTrack::new(track, None).set_content_hint(isScreenShare);
++    }
++}
++
+ #[unsafe(no_mangle)]
+ #[allow(non_snake_case)]
+ pub extern "C" fn ringrtcUpdateDataMode(callManager: *mut c_void, dataMode: i32) {
+@@ -1485,6 +1532,46 @@
+     if result.is_err() {
+         error!("{:?}", result.err());
+     }
++}
++
++// sigcord: The same in a group or call link call.
++#[unsafe(no_mangle)]
++#[allow(non_snake_case)]
++pub extern "C" fn ringrtcSetPresenting(
++    callManager: *mut c_void,
++    clientId: group_call::ClientId,
++    presenting: bool,
++) {
++    let result = call_manager::set_presenting(callManager as *mut IosCallManager, clientId, presenting);
++    if result.is_err() {
++        error!("{:?}", result.err());
++    }
++}
++
++#[unsafe(no_mangle)]
++#[allow(non_snake_case)]
++pub extern "C" fn ringrtcSetOutgoingGroupCallVideoIsScreenShare(
++    callManager: *mut c_void,
++    clientId: group_call::ClientId,
++    isScreenShare: bool,
++) {
++    let result = call_manager::set_outgoing_group_call_video_is_screenshare(callManager as *mut IosCallManager, clientId, isScreenShare);
++    if result.is_err() {
++        error!("{:?}", result.err());
++    }
++}
++
++#[unsafe(no_mangle)]
++#[allow(non_snake_case)]
++pub extern "C" fn ringrtcSetGroupDeafened(
++    callManager: *mut c_void,
++    clientId: group_call::ClientId,
++    deafened: bool,
++) {
++    let result = call_manager::set_group_deafened(callManager as *mut IosCallManager, clientId, deafened);
++    if result.is_err() {
++        error!("{:?}", result.err());
++    }
+ }
+ 
+ #[unsafe(no_mangle)]
+diff -ruN a/src/rust/src/ios/call_manager.rs b/src/rust/src/ios/call_manager.rs
+--- a/src/rust/src/ios/call_manager.rs
++++ b/src/rust/src/ios/call_manager.rs
+@@ -395,6 +395,32 @@
+     })
+ }
+ 
++/// sigcord: Tell the other side whether our video is a screen share, as
++/// Android's call_manager does. With no active call there's nobody to tell.
++pub fn set_outgoing_video_is_screenshare(
++    call_manager: *mut IosCallManager,
++    is_screenshare: bool,
++) -> Result<()> {
++    let call_manager = unsafe { ptr_as_mut(call_manager)? };
++    if let Ok(mut active_connection) = call_manager.active_connection() {
++        active_connection.send_is_screenshare_update(is_screenshare)
++    } else {
++        Ok(())
++    }
++}
++
++/// sigcord: Deafen the active 1:1 call (core's `Call::set_deafened`). With
++/// no active call there's nothing to deafen: the app applies its flag to the
++/// next call once RingRTC has made it.
++pub fn set_deafened(call_manager: *mut IosCallManager, deafened: bool) -> Result<()> {
++    let call_manager = unsafe { ptr_as_mut(call_manager)? };
++    if let Ok(active_call) = call_manager.active_call() {
++        active_call.set_deafened(deafened)
++    } else {
++        Ok(())
++    }
++}
++
+ /// Request to update the data mode on the direct connection
+ pub fn update_data_mode(call_manager: *mut IosCallManager, data_mode: DataMode) -> Result<()> {
+     let call_manager = unsafe { ptr_as_mut(call_manager)? };
+@@ -595,6 +621,39 @@
+     Ok(())
+ }
+ 
++/// sigcord: Whether we're presenting, for the others in a group call.
++pub fn set_presenting(
++    call_manager: *mut IosCallManager,
++    client_id: group_call::ClientId,
++    presenting: bool,
++) -> Result<()> {
++    let call_manager = unsafe { ptr_as_mut(call_manager)? };
++    call_manager.set_presenting(client_id, presenting);
++    Ok(())
++}
++
++/// sigcord: Whether our video in a group call is a screen share.
++pub fn set_outgoing_group_call_video_is_screenshare(
++    call_manager: *mut IosCallManager,
++    client_id: group_call::ClientId,
++    is_screenshare: bool,
++) -> Result<()> {
++    let call_manager = unsafe { ptr_as_mut(call_manager)? };
++    call_manager.set_sharing_screen(client_id, is_screenshare);
++    Ok(())
++}
++
++/// sigcord: Deafen a group call (`CallManager::set_deafened`).
++pub fn set_group_deafened(
++    call_manager: *mut IosCallManager,
++    client_id: group_call::ClientId,
++    deafened: bool,
++) -> Result<()> {
++    let call_manager = unsafe { ptr_as_mut(call_manager)? };
++    call_manager.set_deafened(client_id, deafened);
++    Ok(())
++}
++
+ pub fn group_ring(
+     call_manager: *mut IosCallManager,
+     client_id: group_call::ClientId,
 diff -ruN a/src/rust/src/webrtc/sim/peer_connection.rs b/src/rust/src/webrtc/sim/peer_connection.rs
 --- a/src/rust/src/webrtc/sim/peer_connection.rs
 +++ b/src/rust/src/webrtc/sim/peer_connection.rs

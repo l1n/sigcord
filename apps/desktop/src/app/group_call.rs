@@ -10,7 +10,7 @@ use guild_core::calls::{CallInput, CallPerson, GroupCallPhase, VideoFrom};
 
 /// How often a server's voice channels are looked into (each look is a
 /// request to Signal's call server).
-pub(super) const PEEK_EVERY: Duration = Duration::from_secs(30);
+pub(super) const PEEK_EVERY: Duration = Duration::from_millis(guild_core::calls::PEEK_EVERY_MS);
 
 /// A group call that ended other than by our leaving: why, for a moment.
 pub(super) struct GroupEnded {
@@ -29,7 +29,7 @@ impl GuildApp {
     pub(super) fn call_place(&self, g: &GroupId) -> (String, Option<String>, Option<ServerId>) {
         // A call link's room: no group, just the link's name.
         if let Some(l) = self.call.links.get(g) {
-            return (if l.name.trim().is_empty() { "Call link".into() } else { l.name.trim().to_string() }, None, None);
+            return (guild_core::calls::words::link_title(&l.name), None, None);
         }
         if let Some(sid) = self.client.server_of_group(g) {
             if let Some(m) = self.client.manifest(&sid) {
@@ -100,12 +100,14 @@ impl GuildApp {
     }
 
     /// Look into groups' calls (who's there), one request each, skipping
-    /// any already being asked and the call we're in.
+    /// any already being asked, the call we're in, and any whose looks
+    /// keep failing until their wait is over.
     pub(super) fn peek_groups(&mut self, groups: Vec<GroupId>, cx: &mut Context<Self>) {
         let Some(engine) = self.call.engine.clone() else { return };
         for g in groups {
             let key = g.to_base64();
-            if self.call.state.live.as_ref().is_some_and(|l| l.group == g) || !self.call.peeking.insert(key.clone()) {
+            let resting = self.call.peek_failed.get(&key).is_some_and(|(n, at)| at.elapsed() < Duration::from_millis(guild_core::calls::peek_wait_ms(*n)));
+            if resting || self.call.state.live.as_ref().is_some_and(|l| l.group == g) || !self.call.peeking.insert(key.clone()) {
                 continue;
             }
             let e = engine.clone();
@@ -116,10 +118,15 @@ impl GuildApp {
                     app.call.peeking.remove(&key);
                     match r {
                         Ok(Ok(people)) => {
+                            app.call.peek_failed.remove(&key);
                             app.call.seen.insert(key, people);
                         }
                         // Not ours to see (or the server didn't say): as it was.
-                        Ok(Err(e)) => tracing::debug!("peek at a group call failed: {e}"),
+                        Ok(Err(e)) => {
+                            tracing::debug!("peek at a group call failed: {e}");
+                            let failed = app.call.peek_failed.entry(key).or_insert((0, Instant::now()));
+                            *failed = (failed.0.saturating_add(1), Instant::now());
+                        }
                         Err(_) => {}
                     }
                     cx.notify()
@@ -226,25 +233,30 @@ impl GuildApp {
     /// A group chat's (or a voice channel's chat's) header button: Start
     /// call, Join call when someone's in it, In call when we are.
     pub(super) fn render_group_call_button(&mut self, ch: &ChannelView, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.call.engine.as_ref()?;
         if !matches!(ch.kind.as_str(), "group" | "voice" | "stage") || !ch.joined || ch.request || ch.blocked {
             return None;
         }
+        if self.call.engine.is_none() {
+            return self.render_calls_gap(cx);
+        }
         let g = group_id(&ch.group).ok()?;
         let here = self.call.state.live.as_ref().is_some_and(|l| l.group == g);
-        let someone = self.call.seen.get(&ch.group).is_some_and(|p| !p.is_empty());
         let busy = self.in_any_call() && !here;
-        let (label, icon) = match (here, ch.kind.as_str(), someone) {
-            (true, _, _) => ("In call", "audio-lines"),
-            (false, "voice", _) => ("Join Voice", "volume-2"),
-            (false, "stage", _) => ("Join Stage", "radio-tower"),
-            (false, _, true) => ("Join call", "phone"),
-            (false, _, false) => ("Start call", "phone"),
+        // Core's words, tip and what it does (the phone's too), with who's
+        // in its call that we know of.
+        let people = self.call.seen.get(&ch.group).map_or(0, |p| p.len());
+        let b = guild_core::stage_words::call_button(&ch.kind, &ch.name, here, people, busy);
+        let icon = match (here, ch.kind.as_str()) {
+            (true, _) => "audio-lines",
+            (false, "voice") => "volume-2",
+            (false, "stage") => "radio-tower",
+            _ => "phone",
         };
-        let green = !here && (someone || ch.kind == "voice" || ch.kind == "stage");
-        let tip = if busy { "You're in a call".to_string() } else if here { "You're in this call".to_string() } else if someone { format!("Join the call in {}", ch.name) } else { format!("Start a call in {}", ch.name) };
+        let (label, tip, green) = (b.label, b.tip, b.green);
+        let said = label.clone();
         let btn = div()
             .id("group-call-btn")
+            .debug_selector(move || format!("call-button-{said}"))
             .h(px(28.))
             .px_2p5()
             .flex_none()
@@ -261,14 +273,14 @@ impl GuildApp {
             .child(tw::icon(icon, px(16.)).text_color(if green { t::on_fill() } else if here { t::green() } else { t::muted() }))
             .child(label);
         // Starting a group chat's call: it can ring the members.
-        let start = !busy && !here && !someone && ch.kind == "group";
+        let start = b.action == "start";
         let toggle = if start { self.render_ring_toggle(&g, cx) } else { None };
-        let btn = if busy || here {
-            btn.when(busy, |d| d.opacity(0.4)).into_any_element()
-        } else if start {
-            btn.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.start_group_call(g.clone(), cx))).into_any_element()
-        } else {
-            btn.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.join_group_call(g.clone(), cx))).into_any_element()
+        let btn = match b.action {
+            "none" => btn.opacity(0.4).into_any_element(),
+            "start" => btn.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.start_group_call(g.clone(), cx))).into_any_element(),
+            // Back to the call's view.
+            "open" => btn.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.open_call_view(g.clone(), cx))).into_any_element(),
+            _ => btn.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.join_group_call(g.clone(), cx))).into_any_element(),
         };
         Some(match toggle {
             Some(t) => div().flex().items_center().gap_1().child(t).child(btn).into_any_element(),
@@ -285,6 +297,7 @@ impl GuildApp {
             let (status, color) = match l.phase {
                 GroupCallPhase::Joined => ("Voice Connected", t::green()),
                 GroupCallPhase::Reconnecting => ("Reconnecting…", t::warning()),
+                GroupCallPhase::Waiting => (guild_core::calls::screen::group_status(&l.phase), t::warning()),
                 _ => ("Connecting…", t::warning()),
             };
             let (channel, server, sid) = self.call_place(&g);
@@ -309,12 +322,26 @@ impl GuildApp {
             let has_view = self.call_has_view(&g);
             let open = (sid.map(|s| s.0), g.to_base64(), g.clone());
             let video_row = self.render_panel_video(cx);
+            let asking = self.render_asking_line(cx);
             let deafen_btn = self.can_deafen().then(|| {
                 let (icon, tip) = deafen::deafen_look(deaf);
                 ctl("group-deafen", icon, tip, deaf).on_click(cx.listener(|this, _, _, cx| this.toggle_deafen(cx)))
             });
             return Some(
                 panel()
+                    // A line of its own, as in a 1:1 call's panel: beside
+                    // three buttons it doesn't fit.
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(color)
+                            .child(tw::icon("audio-lines", px(16.)).text_color(color))
+                            .child(status),
+                    )
                     .child(
                         div()
                             .flex()
@@ -326,17 +353,6 @@ impl GuildApp {
                                     .min_w(px(0.))
                                     .flex()
                                     .flex_col()
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap_1p5()
-                                            .text_sm()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(color)
-                                            .child(tw::icon("audio-lines", px(16.)).text_color(color))
-                                            .child(status),
-                                    )
                                     .child(
                                         div()
                                             .id("group-call-place")
@@ -375,6 +391,7 @@ impl GuildApp {
                                     .on_click(cx.listener(|this, _, _, cx| this.leave_group_call(cx))),
                             ),
                     )
+                    .children(asking)
                     .children(video_row)
                     .into_any_element(),
             );

@@ -3,6 +3,7 @@ package org.signalguilds.signal_guilds
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
 import org.signal.ringrtc.CameraControl
@@ -17,11 +18,19 @@ import java.util.UUID
  * signaling straight into the other in the bridge's JSON, as Dart would pass
  * it on. A calls B; B answers at once, before its RingRTC has rung (so the
  * glue must hold the answer until it rings, or RingRTC drops it); both
- * connect; A turns on video, a test pattern of red, green, blue and white
- * quarters (never a camera), and B's side checks the frames that arrive
- * (their size, and each quarter's colour); A mutes (B should hear of it),
- * then hangs up, and both calls end. Host candidates only (hideIp off, no
- * relays), so the media goes over the device's own address.
+ * connect, and then, each step waiting for the one before to show:
+ *  - each hears the other (debug builds: LoopbackSound.kt's made-up tones,
+ *    in place of the microphones' sound);
+ *  - A turns on video, a test pattern of red, green, blue and white quarters
+ *    (never a camera), and B's side checks the frames that arrive (their
+ *    size, and each quarter's colour);
+ *  - A's video says it's a screen share, then that it isn't;
+ *  - B deafens: its speaker stops, A's sound still arrives, A still hears
+ *    B; then undeafens;
+ *  - A mutes: B is told, and hears nothing;
+ *  - A hangs up, and both calls end.
+ * Host candidates only (hideIp off, no relays), so the media goes over the
+ * device's own address. A group call's part: GroupLoopback.kt.
  *
  * Run from Dart (lib/calls.dart: `callLoopback`) by the debug hook
  * `call-loopback`, or at start with `--dart-define=SG_CALL_SELFTEST=true`.
@@ -29,6 +38,10 @@ import java.util.UUID
  */
 object Loopback {
     private const val TAG = "SGLoopback"
+    private const val PASSED = "both ended"
+
+    /** Long enough for the tones' pauses (they come every half second). */
+    private const val HEARD_MS = 900L
 
     fun run(context: Context, done: (JSONObject) -> Unit) {
         val main = Handler(Looper.getMainLooper())
@@ -46,7 +59,11 @@ object Loopback {
         var aEnded: String? = null
         var bEnded: String? = null
         var muteHeard = false
-        var hungUp = false
+        var sharing: Boolean? = null
+        // When A's sound last arrived at B, whether or not B plays it.
+        var arrivedAt = 0L
+        var aSpeaker: Long? = null
+        val sound = LoopbackSound.orNull()
         var signals = 0
         // B's view of A's video.
         var videoHeard = false
@@ -64,7 +81,7 @@ object Loopback {
             }
             val pat = Pattern("quadrants", "", "", VideoSink {})
             val videoOk = videoHeard && frames >= 10 && size == "${pat.width}x${pat.height}" && colorsOk
-            val ok = aConnected && bConnected && aEnded != null && bEnded != null && videoOk
+            val ok = why == PASSED && aConnected && bConnected && aEnded != null && bEnded != null && videoOk
             val r = JSONObject()
                 .put("ok", ok)
                 .put("why", why)
@@ -73,6 +90,7 @@ object Loopback {
                 .put("a_ended", aEnded ?: JSONObject.NULL)
                 .put("b_ended", bEnded ?: JSONObject.NULL)
                 .put("mute_heard", muteHeard)
+                .put("sound", if (sound != null) "checked" else "not checked: not a debug build")
                 .put("video", JSONObject().put("ok", videoOk).put("heard", videoHeard).put("frames", frames).put("size", size)
                     .put("colors", colors ?: JSONObject.NULL))
                 .put("signals", signals)
@@ -81,10 +99,16 @@ object Loopback {
             DebugLog.i(TAG, "LOOPBACK ${if (ok) "PASS" else "FAIL"} $r")
             // Let RingRTC conclude before the managers close.
             main.postDelayed({
+                sound?.stop()
                 ea.close()
                 eb.close()
                 done(r)
             }, 1500)
+        }
+
+        fun note(what: String) {
+            synchronized(lock) { steps.put("${System.currentTimeMillis() - t0}ms $what") }
+            DebugLog.i(TAG, what)
         }
 
         fun step(who: String, e: JSONObject) {
@@ -119,17 +143,33 @@ object Loopback {
             }
         }
 
-        fun maybeHangUp() {
-            synchronized(lock) {
-                if (!(aConnected && bConnected) || hungUp) return
-                hungUp = true
-            }
-            // Video on, talk for a moment, mute (B should hear of it), then
-            // hang up.
-            main.postDelayed({ ea.setVideo(true, false) }, 300)
-            main.postDelayed({ ea.mute(true) }, 1500)
-            main.postDelayed({ ea.hangup() }, 6000)
+        /** The two speakers, each playing just the other side's tone. */
+        fun bothHear(): Boolean {
+            val h = sound!!.heard(HEARD_MS)
+            return h.size == 2 && h.values.all { it.size == 1 } && h.values.flatten().toSet().size == 2
         }
+
+        val script = LoopbackSteps(::note)
+        script.step("both connected") { aConnected && bConnected }
+        if (sound != null) script.step("each hears the other") { bothHear() }
+        script.step("A's video at B", { ea.setVideo(true, false) }) { videoHeard && frames >= 10 && colorsOk }
+        script.step("A's screen share said", { ea.setVideo(true, true) }) { sharing == true }
+        script.step("back to A's camera", { ea.setVideo(true, false) }) { sharing == false && videoHeard }
+        if (sound != null) {
+            script.step("B deafened: its speaker stops, A's sound still arrives, A still hears", { eb.deafen(true) }) {
+                val h = sound.heard(HEARD_MS)
+                (h.size == 1 && h.values.single().size == 1 && SystemClock.elapsedRealtime() - arrivedAt < HEARD_MS).also {
+                    if (it) aSpeaker = h.keys.single()
+                }
+            }
+            script.step("B undeafened: each hears the other again", { eb.deafen(false) }) { bothHear() }
+        }
+        script.step("A's mute heard", { ea.mute(true) }) { muteHeard }
+        if (sound != null) script.step("A muted: B hears nothing, A still hears") {
+            val h = sound.heard(HEARD_MS)
+            h.size == 2 && h.entries.all { (speaker, tones) -> tones.isEmpty() != (speaker == aSpeaker) }
+        }
+        script.step("both ended", { ea.hangup() }) { aEnded != null && bEnded != null }
 
         // A's "camera": the quarters pattern. B's: never on.
         val camA = LocalVideo(context, VideoSink {}).apply { kind = LocalVideo.Kind.PATTERN; patternStyle = "quadrants" }
@@ -193,14 +233,8 @@ object Loopback {
                 step("A", e)
                 if (e.optString("event") != "phase") return
                 when (e.optString("phase")) {
-                    "connected" -> {
-                        aConnected = true
-                        maybeHangUp()
-                    }
-                    "ended" -> {
-                        aEnded = e.optString("reason")
-                        if (bEnded != null) finish("both ended")
-                    }
+                    "connected" -> aConnected = true
+                    "ended" -> aEnded = e.optString("reason")
                     "rejected" -> finish("A rejected: ${e.optString("reason")}")
                 }
             }
@@ -217,15 +251,10 @@ object Loopback {
                 when (e.optString("event")) {
                     "remote_audio" -> if (!e.optBoolean("on")) muteHeard = true
                     "remote_video" -> if (e.optBoolean("on")) videoHeard = true
+                    "remote_sharing_screen" -> sharing = e.optBoolean("on")
                     "phase" -> when (e.optString("phase")) {
-                        "connected" -> {
-                            bConnected = true
-                            maybeHangUp()
-                        }
-                        "ended" -> {
-                            bEnded = e.optString("reason")
-                            if (aEnded != null) finish("both ended")
-                        }
+                        "connected" -> bConnected = true
+                        "ended" -> bEnded = e.optString("reason")
                         "rejected" -> finish("B rejected: ${e.optString("reason")}")
                     }
                 }
@@ -235,9 +264,10 @@ object Loopback {
                 deliver(b, s, ea, keyA, keyB)
                 eb.sent(s.optString("call", "").ifEmpty { null }, true)
             }
-        }, hideIp = false, video = videoB)
+        }, hideIp = false, video = videoB, levels = { _, received -> if (received > 300) arrivedAt = SystemClock.elapsedRealtime() })
 
         try {
+            sound?.start()
             ea.start()
             eb.start()
         } catch (e: Throwable) {
@@ -246,6 +276,6 @@ object Loopback {
             return
         }
         ea.place(b, 1, null)
-        main.postDelayed({ finish("timed out") }, 45_000)
+        script.run { missing -> finish(if (missing == null) PASSED else "never: $missing") }
     }
 }

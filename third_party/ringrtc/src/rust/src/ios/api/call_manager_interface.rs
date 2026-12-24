@@ -1152,6 +1152,53 @@ pub extern "C" fn ringrtcSetVideoEnable(callManager: *mut c_void, enable: bool) 
     }
 }
 
+// sigcord: Screen sharing and Deafen in the active 1:1 call, as Android's API has them.
+#[unsafe(no_mangle)]
+#[allow(non_snake_case)]
+pub extern "C" fn ringrtcSetOutgoingVideoIsScreenShare(callManager: *mut c_void, isScreenShare: bool) -> *mut c_void {
+    match call_manager::set_outgoing_video_is_screenshare(callManager as *mut IosCallManager, isScreenShare) {
+        Ok(_v) => {
+            // Return the object reference back as indication of success.
+            callManager
+        }
+        Err(_e) => ptr::null_mut(),
+    }
+}
+
+#[unsafe(no_mangle)]
+#[allow(non_snake_case)]
+pub extern "C" fn ringrtcSetDeafened(callManager: *mut c_void, deafened: bool) -> *mut c_void {
+    match call_manager::set_deafened(callManager as *mut IosCallManager, deafened) {
+        Ok(_v) => {
+            // Return the object reference back as indication of success.
+            callManager
+        }
+        Err(_e) => ptr::null_mut(),
+    }
+}
+
+/// sigcord: What our video track carries: a screen (kept sharp) or a camera.
+/// For 1:1 and group calls.
+///
+/// # Safety
+///
+/// nativeVideoTrackBorrowedRc must be a webrtc::VideoTrackInterface that the
+/// caller keeps alive.
+#[unsafe(no_mangle)]
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn ringrtcSetVideoTrackIsScreenShare(
+    nativeVideoTrackBorrowedRc: *const c_void,
+    isScreenShare: bool,
+) {
+    let track = webrtc::ptr::BorrowedRc::from_ptr(
+        nativeVideoTrackBorrowedRc as *const media::RffiVideoTrack,
+    );
+    if !track.is_null() {
+        let track = unsafe { webrtc::Arc::from_borrowed(track) };
+        media::VideoTrack::new(track, None).set_content_hint(isScreenShare);
+    }
+}
+
 #[unsafe(no_mangle)]
 #[allow(non_snake_case)]
 pub extern "C" fn ringrtcUpdateDataMode(callManager: *mut c_void, dataMode: i32) {
@@ -1482,6 +1529,46 @@ pub extern "C" fn ringrtcSetOutgoingVideoMuted(
 ) {
     let result =
         call_manager::set_outgoing_video_muted(callManager as *mut IosCallManager, clientId, muted);
+    if result.is_err() {
+        error!("{:?}", result.err());
+    }
+}
+
+// sigcord: The same in a group or call link call.
+#[unsafe(no_mangle)]
+#[allow(non_snake_case)]
+pub extern "C" fn ringrtcSetPresenting(
+    callManager: *mut c_void,
+    clientId: group_call::ClientId,
+    presenting: bool,
+) {
+    let result = call_manager::set_presenting(callManager as *mut IosCallManager, clientId, presenting);
+    if result.is_err() {
+        error!("{:?}", result.err());
+    }
+}
+
+#[unsafe(no_mangle)]
+#[allow(non_snake_case)]
+pub extern "C" fn ringrtcSetOutgoingGroupCallVideoIsScreenShare(
+    callManager: *mut c_void,
+    clientId: group_call::ClientId,
+    isScreenShare: bool,
+) {
+    let result = call_manager::set_outgoing_group_call_video_is_screenshare(callManager as *mut IosCallManager, clientId, isScreenShare);
+    if result.is_err() {
+        error!("{:?}", result.err());
+    }
+}
+
+#[unsafe(no_mangle)]
+#[allow(non_snake_case)]
+pub extern "C" fn ringrtcSetGroupDeafened(
+    callManager: *mut c_void,
+    clientId: group_call::ClientId,
+    deafened: bool,
+) {
+    let result = call_manager::set_group_deafened(callManager as *mut IosCallManager, clientId, deafened);
     if result.is_err() {
         error!("{:?}", result.err());
     }

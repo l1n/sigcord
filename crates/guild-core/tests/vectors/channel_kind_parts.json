@@ -1,0 +1,38 @@
+{
+ "about": "What a picked kind saves: the kind core stores, and the forum and media flags.",
+ "core": "guild_core::channel_editor::kind_parts",
+ "pure": "channel_kind_parts",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "key": "forum"
+   },
+   "out": {
+    "kind": "text",
+    "forum": true,
+    "media": false
+   }
+  },
+  {
+   "in": {
+    "key": "media"
+   },
+   "out": {
+    "kind": "text",
+    "forum": true,
+    "media": true
+   }
+  },
+  {
+   "in": {
+    "key": "voice"
+   },
+   "out": {
+    "kind": "voice",
+    "forum": false,
+    "media": false
+   }
+  }
+ ]
+}

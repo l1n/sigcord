@@ -4,63 +4,18 @@
 //! GPU) that GPUI draws as they are (`surface()`), with no copy to RGBA.
 //! AVFoundation decodes on its own threads, scaled to the size the video
 //! is drawn at. A poster (the first frame), the size and the length come
-//! from AVAssetImageGenerator, called off the UI thread. Elsewhere there's
-//! no player: the app shows the poster's box and Save.
+//! from AVAssetImageGenerator, called off the UI thread. On Linux and
+//! Windows it's core's (soft.rs).
 //!
 //! Players are made and used on the main thread (GPUI's), as AVPlayer asks.
+//! What a player is asked and says, and its rules, are core's
+//! (guild_core::video_play), the same for each.
 
+pub use guild_core::video_play::{decode_size, Opts, Probe, Status};
+#[cfg(target_os = "macos")]
+use guild_core::video_play::{ended, shown_position, starts_over};
+#[cfg(target_os = "macos")]
 use std::path::Path;
-
-/// How to play.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Opts {
-    /// From the start again at the end (Signal's GIFs).
-    pub looping: bool,
-    pub muted: bool,
-    /// The pixels it's drawn at; none: its own.
-    pub size: Option<(u32, u32)>,
-    /// Turned upright first (a phone's video, recorded on its side).
-    pub turned: bool,
-}
-
-/// Where a player is.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Status {
-    pub ready: bool,
-    pub failed: bool,
-    pub playing: bool,
-    /// At the end (and not looping).
-    pub ended: bool,
-    pub muted: bool,
-    /// Seconds in.
-    pub position: f64,
-    pub duration: Option<f64>,
-}
-
-/// What a video file is, read off the UI thread.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Probe {
-    /// Upright pixels.
-    pub width: u32,
-    pub height: u32,
-    pub duration: Option<f64>,
-    /// Stored on its side, with a turn to apply.
-    pub turned: bool,
-    /// The first frame, fitted to the size asked: (w, h, BGRA).
-    pub poster: Option<(u32, u32, Vec<u8>)>,
-}
-
-/// The decode size for a box `w`×`h` points on a screen of `scale`: even
-/// (NV12's halves), never bigger than the video, at least 2.
-pub fn decode_size(box_pts: (f32, f32), scale: f32, video: Option<(u32, u32)>) -> (u32, u32) {
-    let (mut w, mut h) = ((box_pts.0 * scale).round().max(2.) as u32, (box_pts.1 * scale).round().max(2.) as u32);
-    if let Some((vw, vh)) = video.filter(|v| v.0 > 0 && v.1 > 0) {
-        if w > vw || h > vh {
-            (w, h) = (vw, vh);
-        }
-    }
-    (w.max(2) & !1, h.max(2) & !1)
-}
 
 #[cfg(target_os = "macos")]
 pub use mac::{probe, Frame, Player};
@@ -177,14 +132,13 @@ mod mac {
                 let st = self.item.status();
                 let duration = seconds(self.item.duration());
                 let position = seconds(self.player.currentTime()).unwrap_or(0.);
-                let ended = !self.looping && duration.is_some_and(|d| position >= d - 0.05);
                 Status {
                     ready: st == AVPlayerItemStatus::ReadyToPlay,
                     failed: st == AVPlayerItemStatus::Failed,
                     playing: self.player.rate() != 0.,
-                    ended,
+                    ended: ended(self.looping, position, duration),
                     muted: self.player.isMuted(),
-                    position: duration.map_or(position, |d| position.min(d)),
+                    position: shown_position(position, duration),
                     duration,
                 }
             }
@@ -200,7 +154,7 @@ mod mac {
             unsafe {
                 let d = seconds(self.item.duration());
                 let at = seconds(self.player.currentTime()).unwrap_or(0.);
-                if self.player.rate() == 0. && d.is_some_and(|d| at >= d - 0.05) {
+                if starts_over(self.looping, self.wanted.get(), self.player.rate() != 0., at, d) {
                     self.seek(0.);
                     self.player.play();
                 }
@@ -219,6 +173,17 @@ mod mac {
                 }
             }
             self.frame.borrow().clone()
+        }
+
+        // What core's player says more of; AVPlayer doesn't.
+        pub fn waiting(&self) -> bool {
+            false
+        }
+        pub fn why(&self) -> Option<String> {
+            None
+        }
+        pub fn silent(&self) -> Option<String> {
+            None
         }
     }
 
@@ -286,57 +251,16 @@ mod mac {
     }
 }
 
-/// Not a Mac: no player (the chat shows the poster's box and Save).
 #[cfg(not(target_os = "macos"))]
-mod none {
-    use super::*;
-
-    pub type Frame = ();
-
-    pub struct Player;
-
-    impl Player {
-        pub fn open(_: &Path, _: Opts) -> Result<Player, String> {
-            Err("no video player here".into())
-        }
-        pub fn play(&self) {}
-        pub fn pause(&self) {}
-        pub fn seek(&self, _: f64) {}
-        pub fn set_muted(&self, _: bool) {}
-        pub fn status(&self) -> Status {
-            Status::default()
-        }
-        pub fn tick(&self) {}
-        pub fn frame(&self) -> Option<Frame> {
-            None
-        }
-    }
-
-    pub fn probe(_: &Path, _: (u32, u32)) -> Result<Probe, String> {
-        Err("no video player here".into())
-    }
-}
-
+mod soft;
 #[cfg(not(target_os = "macos"))]
-pub use none::{probe, Frame, Player};
+pub use soft::{probe, Frame, Player};
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
 
-    #[test]
-    fn decodes_at_the_size_drawn_never_bigger_than_the_video() {
-        // 240×135 points on a 2× screen: 480×270.
-        assert_eq!(decode_size((240., 135.), 2., Some((1920, 1080))), (480, 270));
-        // Bigger than the video: the video's own.
-        assert_eq!(decode_size((400., 300.), 2., Some((480, 270))), (480, 270));
-        // Odd sizes round down to even, for NV12's half-size colour.
-        assert_eq!(decode_size((100.5, 50.5), 1., None), (100, 50));
-        assert_eq!(decode_size((0., 0.), 2., None), (2, 2));
-    }
-
     /// AVFoundation reads the demo's video: its size, length and poster.
-    #[cfg(target_os = "macos")]
     #[test]
     fn probes_the_demo_video() {
         let dir = std::env::temp_dir().join(format!("sg-probe-{}", std::process::id()));

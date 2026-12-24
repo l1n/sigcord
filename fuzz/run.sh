@@ -6,7 +6,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 secs="${1:-30}"
 shift || true
-targets=("${@:-control_decode segment manifest_update signalcli_parse}")
+targets=("${@:-control_decode segment manifest_update signalcli_parse video_play}")
 export PATH="$root/.tools/bin:$PATH"
 command -v cargo-fuzz >/dev/null || { echo "cargo-fuzz missing: cargo install cargo-fuzz --locked --root $root/.tools"; exit 1; }
 cd "$root"

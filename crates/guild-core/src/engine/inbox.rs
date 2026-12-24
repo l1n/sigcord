@@ -50,6 +50,16 @@ pub struct InboxItem {
     pub thread_name: Option<String>,
     /// After where we'd read the chat to.
     pub unread: bool,
+    /// Where it was, in words (crate::inbox_words::place).
+    #[serde(default)]
+    pub place: String,
+    /// Why it's here when it isn't an @ of us by name: "replied to you".
+    #[serde(default)]
+    pub why: Option<String>,
+    /// What it has besides its text, or instead: "Poll: Lunch?", "Sticker",
+    /// "2 attachments", "This message was deleted.".
+    #[serde(default)]
+    pub preview: Option<String>,
 }
 
 /// A mention found, before it's made a view.
@@ -190,14 +200,20 @@ impl Engine {
             },
         };
         let read = self.activity.get(&h.group).map(|a| a.read_up_to).unwrap_or(0);
+        let message = self.message_view(&h.group, &h.msg, manifest);
+        let thread_name = h.thread.as_ref().and_then(|t| manifest?.threads.get(t)).map(|t| t.name.clone());
+        let server_name = manifest.map(|m| m.name.clone());
         InboxItem {
-            message: self.message_view(&h.group, &h.msg, manifest),
+            place: crate::inbox_words::place(&chat, chat_kind, thread_name.as_deref(), server_name.as_deref()),
+            why: crate::inbox_words::why(h.kind).map(str::to_string),
+            preview: crate::inbox_words::preview(&message),
+            message,
             kind: h.kind,
             server: manifest.map(|m| m.server_id.0.clone()),
-            server_name: manifest.map(|m| m.name.clone()),
+            server_name,
             chat,
             chat_kind: chat_kind.into(),
-            thread_name: h.thread.as_ref().and_then(|t| manifest?.threads.get(t)).map(|t| t.name.clone()),
+            thread_name,
             thread: h.thread,
             unread: h.msg.sent_at > read,
         }
@@ -242,6 +258,8 @@ mod tests {
             requesting: BTreeSet::new(),
             invite_link: None,
             disappearing_timer: None,
+            access: Default::default(),
+            avatar: String::new(),
         };
         (id, BackendEvent::GroupUpdated { info })
     }

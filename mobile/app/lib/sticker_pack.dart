@@ -12,9 +12,10 @@ import 'dart:math' as math;
 
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import 'attachments.dart' show NativeFiles;
+import 'copied.dart';
+import 'copy_ids.dart' show copyItems;
 import 'emoji.dart' show EmojiText;
 import 'messages.dart' show PackImage;
 import 'native.dart' show NativeError;
@@ -61,6 +62,9 @@ class _StickerPackSheetState extends State<StickerPackSheet> {
   bool copied = false;
   Timer? _copiedTimer;
 
+  /// Developer Mode's id, beside Copy link (copy_ids.dart).
+  List<Json> _ids = const [];
+
   Map<String, dynamic> get _ask => {
         'pack_id': widget.pack['pack_id'],
         'pack_key': widget.pack['pack_key'],
@@ -71,6 +75,9 @@ class _StickerPackSheetState extends State<StickerPackSheet> {
   void initState() {
     super.initState();
     _load();
+    copyItems(store, {'kind': 'sticker_pack', 'pack_id': widget.pack['pack_id']}).then((ids) {
+      if (mounted) setState(() => _ids = ids);
+    });
   }
 
   @override
@@ -109,14 +116,15 @@ class _StickerPackSheetState extends State<StickerPackSheet> {
         }));
   }
 
-  void _copy(String link) {
-    Clipboard.setData(ClipboardData(text: link));
-    _copiedTimer?.cancel();
-    setState(() => copied = true);
-    _copiedTimer = Timer(const Duration(seconds: 2), () {
-      if (mounted) setState(() => copied = false);
-    });
-  }
+  // "Copied" on the button where the system doesn't say it (copied.dart).
+  Future<void> _copy(String link) => copyText(link, 'Copied', (_) {
+        if (!mounted) return;
+        _copiedTimer?.cancel();
+        setState(() => copied = true);
+        _copiedTimer = Timer(const Duration(seconds: 2), () {
+          if (mounted) setState(() => copied = false);
+        });
+      }, what: Copying.link);
 
   @override
   Widget build(BuildContext context) {
@@ -248,6 +256,13 @@ class _StickerPackSheetState extends State<StickerPackSheet> {
             onPressed: () => _copy(link),
             icon: Icon(copied ? Icons.check_rounded : Icons.link_rounded, size: 18),
             label: Text(copied ? 'Copied' : 'Copy link'),
+          ),
+        for (final i in _ids)
+          TextButton.icon(
+            key: ValueKey('copy-${i['label']}'),
+            onPressed: () => copyOnly(i['text'] as String? ?? '', Copying.text),
+            icon: const Icon(Icons.tag_rounded, size: 18),
+            label: Text(i['label'] as String? ?? ''),
           ),
       ]),
     );

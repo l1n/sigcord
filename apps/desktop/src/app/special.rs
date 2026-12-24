@@ -178,7 +178,7 @@ impl GuildApp {
                         })
                         .when_some(first_number, |d, number| {
                             d.child(Button::new(("contact-copy", id)).small().label(if copied { "Copied" } else { "Copy number" }).on_click(cx.listener(move |_, _, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(number.clone()));
+                                crate::copied::copy(number.clone(), crate::copied::What::Text, cx);
                                 COPIED.with(|c| *c.borrow_mut() = Some((number.clone(), Instant::now())));
                                 cx.notify();
                             })))

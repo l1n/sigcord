@@ -13,9 +13,6 @@ import 'theme.dart';
 List<Json> _roles(GuildStore store) =>
     ((store.members?['roles'] as List?) ?? []).cast<Json>().where((r) => r['name'] != '@everyone').toList();
 
-/// Discord's timeout lengths, in seconds (named by core: Pure.longDuration).
-const automodTimeouts = [60, 300, 600, 3600, 86400, 604800];
-
 /// Blocked words (one per line, `*` as a wildcard), roles it skips, and
 /// what it does: mention spam, alerts, timeouts.
 Future<void> showAutomod(BuildContext context, GuildStore store) async {
@@ -35,7 +32,9 @@ Future<void> showAutomod(BuildContext context, GuildStore store) async {
   String? alertChannel = st['automod_alert_channel'] as String?;
   if (alertChannel != null && !channels.any((c) => c['id'] == alertChannel)) alertChannel = null;
   int? timeout = st['automod_timeout_secs'] as int?;
-  final timeouts = [...automodTimeouts, if (timeout != null && !automodTimeouts.contains(timeout)) timeout];
+  // Core's lengths (Pure.automodTimeoutChoices), the desktop's too, Off
+  // first; one set elsewhere stays a choice.
+  final timeouts = Pure.automodTimeoutChoices(timeout);
   final seen = <String>{};
   final members = [
     for (final m in store.memberList)
@@ -65,6 +64,9 @@ Future<void> showAutomod(BuildContext context, GuildStore store) async {
       allowInput.clear();
     });
   }
+
+  // The mention limit's row, as core words it for the limit now.
+  Map<String, dynamic> mentionRow() => Pure.automodMentionLimit(mentionLimit);
 
   final ok = await Navigator.of(context).push<bool>(MaterialPageRoute(
     builder: (ctx) => StatefulBuilder(
@@ -142,23 +144,23 @@ Future<void> showAutomod(BuildContext context, GuildStore store) async {
           ]),
           const SizedBox(height: 24),
           Text('MENTION SPAM', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+          // Core's row: its words and Discord's range.
           SwitchListTile(
+            key: const ValueKey('automod-mentions'),
             contentPadding: EdgeInsets.zero,
-            title: const Text('Limit mentions per message'),
-            subtitle: Text(mentionLimit == null
-                ? 'Off'
-                : 'At most $mentionLimit ${mentionLimit == 1 ? 'person or role' : 'people and roles'} (@everyone counts as one)'),
+            title: Text(mentionRow()['title'] as String),
+            subtitle: Text(mentionRow()['summary'] as String),
             value: mentionLimit != null,
-            onChanged: (v) => set(() => mentionLimit = v ? 5 : null),
+            onChanged: (v) => set(() => mentionLimit = v ? mentionRow()['value'] as int : null),
           ),
           if (mentionLimit != null)
             Slider(
-              value: mentionLimit!.toDouble(),
-              min: 1,
-              max: 50,
-              divisions: 49,
-              label: '$mentionLimit',
-              onChanged: (v) => set(() => mentionLimit = v.round()),
+              value: (mentionRow()['value'] as int).toDouble(),
+              min: (mentionRow()['min'] as int).toDouble(),
+              max: (mentionRow()['max'] as int).toDouble(),
+              divisions: (mentionRow()['max'] as int) - (mentionRow()['min'] as int),
+              label: '${mentionRow()['value']}',
+              onChanged: (v) => set(() => mentionLimit = Pure.automodMentionClamp(v.round())),
             ),
           const SizedBox(height: 12),
           Text('WHEN A MESSAGE IS FLAGGED', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
@@ -184,10 +186,7 @@ Future<void> showAutomod(BuildContext context, GuildStore store) async {
             initialValue: timeout,
             isExpanded: true,
             decoration: const InputDecoration(labelText: 'Time out the sender'),
-            items: [
-              const DropdownMenuItem(value: null, child: Text('Don’t time out')),
-              for (final t in timeouts) DropdownMenuItem(value: t, child: Text('For ${Pure.longDuration(t)}')),
-            ],
+            items: [for (final c in timeouts) DropdownMenuItem(value: c['secs'] as int?, child: Text(c['label'] as String))],
             onChanged: (v) => set(() => timeout = v),
           ),
           const SizedBox(height: 10),
@@ -222,14 +221,8 @@ Future<void> showAutomod(BuildContext context, GuildStore store) async {
       'timeout_secs': timeout,
       'responder': responder,
     });
-    final parts = [
-      if (on.isNotEmpty) 'uses ${on.length} ${on.length == 1 ? 'word list' : 'word lists'}',
-      if (list.isNotEmpty) 'blocks ${list.length} ${list.length == 1 ? 'word' : 'words'}',
-      if (spam) 'blocks suspected spam',
-      if (mentionLimit != null) 'allows $mentionLimit ${mentionLimit == 1 ? 'mention' : 'mentions'} a message',
-    ];
-    final said = parts.length < 2 ? parts.join() : '${parts.sublist(0, parts.length - 1).join(', ')} and ${parts.last}';
-    store.showNotice(parts.isEmpty ? 'AutoMod is off.' : 'AutoMod $said.');
+    // Core's sentence, the computer's too.
+    store.showNotice(Pure.automodSaved(lists: on.length, words: list.length, spam: spam, mentionLimit: mentionLimit));
     await store.reload();
   });
 }
@@ -266,6 +259,8 @@ Future<void> showRulesEditor(BuildContext context, GuildStore store) async {
                 controller: rules[i],
                 minLines: 1,
                 maxLines: 4,
+                // Core's longest rule (Discord's 300), the computer's box's too.
+                maxLength: Pure.limits['rule_chars'] as int,
                 decoration: InputDecoration(
                   labelText: 'Rule ${i + 1}',
                   suffixIcon: IconButton(
@@ -279,7 +274,7 @@ Future<void> showRulesEditor(BuildContext context, GuildStore store) async {
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton.icon(
-              onPressed: rules.length >= 25 ? null : () => set(() => rules.add(TextEditingController())),
+              onPressed: rules.length >= (Pure.limits['rules'] as int) ? null : () => set(() => rules.add(TextEditingController())),
               icon: const Icon(Icons.add),
               label: const Text('Add rule'),
             ),
@@ -305,6 +300,8 @@ Future<void> showRulesEditor(BuildContext context, GuildStore store) async {
 Future<void> showRulesSheet(BuildContext context, GuildStore store) async {
   final rules = ((store.tree?['rules'] as List?) ?? []).cast<String>();
   final must = store.tree?['must_agree'] == true || screenshotFlags.contains('must-agree');
+  // Core's words, the computer's too.
+  final w = Pure.rulesWords(store.tree?['name'] as String? ?? '');
   final agreed = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
@@ -314,13 +311,17 @@ Future<void> showRulesSheet(BuildContext context, GuildStore store) async {
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-            child: EmojiText('${store.tree?['name'] ?? 'Server'} rules',
+            child: EmojiText(w['sheet_title'] as String,
                 store: store, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
           ),
-          if (must)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text((must ? w['must'] : w['agreed']) as String, style: TextStyle(color: Palette.muted)),
+          ),
+          if (rules.isEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Text('Read and agree to these to post here.', style: TextStyle(color: Palette.muted)),
+              child: Text(w['empty'] as String, style: TextStyle(color: Palette.muted)),
             ),
           Flexible(
             child: ListView(shrinkWrap: true, padding: const EdgeInsets.symmetric(horizontal: 16), children: [
@@ -340,12 +341,16 @@ Future<void> showRulesSheet(BuildContext context, GuildStore store) async {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
             child: must
-                ? FilledButton.icon(
-                    onPressed: () => Navigator.pop(ctx, true),
-                    icon: const Icon(Icons.check_rounded),
-                    label: const Text('I agree to the rules'),
-                  )
-                : OutlinedButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Close')),
+                ? Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                    TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(w['not_now'] as String)),
+                    const SizedBox(width: 8),
+                    FilledButton.icon(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      icon: const Icon(Icons.check_rounded),
+                      label: Text(w['agree'] as String),
+                    ),
+                  ])
+                : OutlinedButton(onPressed: () => Navigator.pop(ctx, false), child: Text(w['close'] as String)),
           ),
         ]),
       ),
@@ -364,20 +369,29 @@ class AgreeBar extends StatelessWidget {
   const AgreeBar({super.key, required this.store});
   final GuildStore store;
   @override
-  Widget build(BuildContext context) => SafeArea(
-        top: false,
-        child: Container(
-          color: Palette.sidebar,
-          padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
-          child: Row(children: [
-            Icon(Icons.rule_rounded, color: Palette.muted),
-            const SizedBox(width: 10),
-            Expanded(
-                child: Text('This server asks you to agree to its rules before you post.', style: TextStyle(color: Palette.text))),
-            FilledButton(onPressed: () => showRulesSheet(context, store), child: const Text('Agree to the rules')),
-          ]),
-        ),
-      );
+  Widget build(BuildContext context) {
+    // Core's words, the computer's too.
+    final w = Pure.rulesWords(store.tree?['name'] as String? ?? '');
+    return SafeArea(
+      top: false,
+      child: Container(
+        color: Palette.sidebar,
+        padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+        child: Row(children: [
+          Icon(Icons.rule_rounded, color: Palette.muted),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              Text(w['bar_title'] as String, style: TextStyle(fontWeight: FontWeight.w700, color: Palette.header)),
+              EmojiText(w['bar_text'] as String, store: store, style: TextStyle(color: Palette.text)),
+            ]),
+          ),
+          const SizedBox(width: 8),
+          FilledButton(onPressed: () => showRulesSheet(context, store), child: Text(w['read_rules'] as String)),
+        ]),
+      ),
+    );
+  }
 }
 
 /// A message AutoMod flagged: covered until tapped.

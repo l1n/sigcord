@@ -17,7 +17,9 @@ impl Client {
     pub(super) fn acted(&self, group: &GroupId, seen: u64) {
         let (newly, receipts) = {
             let mut e = self.inner.engine.lock().unwrap();
-            (e.read_by_acting(group, seen), !e.is_request(group))
+            let newly = e.read_by_acting(group, seen);
+            self.tell_notes(&mut e);
+            (newly, !e.is_request(group))
         };
         // Messages too, so the apps put the chat's NEW line and bar away.
         self.emit(vec![Change::Messages { group: *group }, Change::Servers]);

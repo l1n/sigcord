@@ -15,8 +15,9 @@ import android.os.IBinder
  * Keeps a call going while the app is in the background: a foreground
  * service of type microphone (and camera while it's on, mediaProjection
  * while sharing the screen), with an ongoing notification (tap: back to the
- * app; "Hang up"). Started when a call starts (after the microphone
- * permission), stopped when it ends; see Calls.kt.
+ * app, or to the call over the lock screen while locked; "Hang up").
+ * Started when a call starts (after the microphone permission), stopped
+ * when it ends; see Calls.kt.
  */
 class CallForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
@@ -33,9 +34,11 @@ class CallForegroundService : Service() {
             ch.description = "While you're in a call"
             manager.createNotificationChannel(ch)
         }
+        // Back to the call: the app, or while the phone's locked the call
+        // over the lock screen (CallScreen.kt), never the app over it.
         val open = PendingIntent.getActivity(
             this, 0,
-            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            CallScreenActivity.intent(this),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val hangup = PendingIntent.getService(

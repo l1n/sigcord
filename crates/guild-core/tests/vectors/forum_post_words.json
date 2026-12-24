@@ -1,0 +1,81 @@
+{
+ "about": "A forum post's replies (\"3 replies\"; the phone showed a bare number) and its foot: who started it and when its last message was.",
+ "core": "guild_core::forum_words::post_words",
+ "pure": "forum_post_words",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "at": null,
+    "by": "Ada",
+    "clock24": false,
+    "count": 0,
+    "now": {
+     "ms": 1728054000000,
+     "offset": 0
+    }
+   },
+   "out": {
+    "line": "Ada",
+    "replies": "No replies"
+   }
+  },
+  {
+   "in": {
+    "at": {
+     "ms": 1728050700000,
+     "offset": 0
+    },
+    "by": "Ada",
+    "clock24": false,
+    "count": 1,
+    "now": {
+     "ms": 1728054000000,
+     "offset": 0
+    }
+   },
+   "out": {
+    "line": "Ada · Today at 2:05 PM",
+    "replies": "1 reply"
+   }
+  },
+  {
+   "in": {
+    "at": {
+     "ms": 1728050700000,
+     "offset": 0
+    },
+    "by": "Bo",
+    "clock24": true,
+    "count": 7,
+    "now": {
+     "ms": 1728054000000,
+     "offset": 0
+    }
+   },
+   "out": {
+    "line": "Bo · Today at 14:05",
+    "replies": "7 replies"
+   }
+  },
+  {
+   "in": {
+    "at": {
+     "ms": 0,
+     "offset": 0
+    },
+    "by": "Bo",
+    "clock24": false,
+    "count": 2,
+    "now": {
+     "ms": 1728054000000,
+     "offset": 0
+    }
+   },
+   "out": {
+    "line": "Bo",
+    "replies": "2 replies"
+   }
+  }
+ ]
+}

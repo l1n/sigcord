@@ -43,11 +43,12 @@ impl Render for LinkView {
         }
         let body: AnyElement = match &self.state {
             LinkState::Waiting => div().text_color(t::muted()).child("Asking Signal for a link code…").into_any_element(),
-            LinkState::Finishing => div().text_color(t::muted()).child("Linked. Syncing contacts and groups…").into_any_element(),
+            LinkState::Finishing => div().text_color(t::muted()).child(guild_core::linking::SETTING_UP).into_any_element(),
             LinkState::Restore(_) => unreachable!(),
             LinkState::Failed(e) => div().text_color(t::danger()).max_w(px(420.)).child(SharedString::from(e.clone())).into_any_element(),
             LinkState::Url { size, modules, .. } => qr_grid(*size, modules, 6.0).into_any_element(),
         };
+        let scanning = !matches!(self.state, LinkState::Finishing);
         div()
             .size_full()
             .bg(t::chat())
@@ -58,17 +59,12 @@ impl Render for LinkView {
             .justify_center()
             .gap_4()
             .child(div().text_size(px(24.)).font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(self.title))
-            .child(
-                div()
-                    .text_color(t::muted())
-                    .max_w(px(460.))
-                    .text_center()
-                    .child("On your phone open Signal → Settings → Linked devices → Link new device, then scan this code."),
-            )
+            // Once the phone said yes there's nothing left to scan.
+            .children(scanning.then(|| div().text_color(t::muted()).max_w(px(460.)).text_center().child(guild_core::linking::SCAN)))
             .child(body)
-            .child(div().text_xs().text_color(t::faint()).max_w(px(460.)).text_center().child(
+            .children(scanning.then(|| div().text_xs().text_color(t::faint()).max_w(px(460.)).text_center().child(
                 "This computer becomes a linked device, like Signal Desktop. When your phone asks, choose Transfer to bring your message history here too; otherwise it sees new messages from now on.",
-            ))
+            )))
             .into_any_element()
     }
 }
@@ -79,7 +75,7 @@ pub enum LinkProgress {
     Linked,
     /// A fresh data dir: ask about a backup, then answer `reply`.
     #[cfg_attr(not(feature = "presage"), allow(dead_code))]
-    OfferRestore { me: guild_core::Aci, dir: std::path::PathBuf, reply: tokio::sync::oneshot::Sender<()> },
+    OfferRestore { me: guild_core::Aci, dir: std::path::PathBuf, vault: guild_core::at_rest::Vault, reply: tokio::sync::oneshot::Sender<()> },
     Ready(Client),
     Failed(String),
 }

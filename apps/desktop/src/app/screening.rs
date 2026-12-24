@@ -22,6 +22,9 @@ pub(super) struct Restore {
     pub input: Entity<InputState>,
     pub text: String,
     pub files: Vec<PendingFile>,
+    /// The reply bar it went with: the channel's, or the thread's.
+    pub reply: Option<Reply>,
+    pub thread_reply: Option<(MessageRef, String)>,
 }
 
 /// Which `revealed` entry opens a flagged message (spoiler runs count up from 0).
@@ -83,6 +86,49 @@ impl GuildApp {
         }
     }
 
+    /// A send from that composer went: AutoMod's last words there are old.
+    pub(super) fn send_went(&mut self, group: &str, thread: Option<&String>, cx: &mut Context<Self>) {
+        if self.automod_block.as_ref().is_some_and(|b| b.group == group && b.thread.as_ref() == thread) {
+            self.automod_block = None;
+            cx.notify();
+        }
+    }
+
+    /// Refused, by AutoMod or otherwise (a timeout, no permission): what
+    /// was typed and staged comes back, as on the phone; only AutoMod's
+    /// words show inline.
+    pub(super) fn send_refused(&mut self, e: guild_core::ClientError, group: String, thread: Option<String>, restore: Option<Restore>, w: &mut Window, cx: &mut Context<Self>) {
+        let text = moderation::error_text(&e);
+        if let Some(restore) = restore {
+            // Back in the box, unless they've started typing again.
+            if restore.input.read(cx).value().trim().is_empty() {
+                let content = self.source_to_content(&restore.text);
+                restore.input.update(cx, |s, cx| s.set_value(content, w, cx));
+            }
+            if thread.is_none() && self.selected_group.as_ref() == Some(&group) {
+                if self.pending_files.is_empty() {
+                    self.pending_files = restore.files;
+                }
+                if self.reply.is_none() {
+                    self.reply = restore.reply;
+                }
+            } else if let Some(t) = self.thread.as_mut().filter(|t| thread.as_ref() == Some(&t.id)) {
+                if t.files.is_empty() {
+                    t.files = restore.files;
+                }
+                if t.reply.is_none() {
+                    t.reply = restore.thread_reply;
+                }
+            }
+        }
+        if matches!(e, guild_core::ClientError::AutoMod { .. }) {
+            self.automod_block = Some(AutoModBlock { group, thread, text });
+        } else {
+            self.notify_error(text, cx);
+        }
+        cx.notify();
+    }
+
     /// [`Self::run`] for a send: AutoMod's refusal shows inline and hands
     /// the text back; a later send that goes through clears it.
     pub(super) fn run_send<F, T>(&mut self, window: &mut Window, cx: &mut Context<Self>, group: String, thread: Option<String>, restore: Restore, f: impl FnOnce(Client) -> F)
@@ -94,28 +140,8 @@ impl GuildApp {
         cx.spawn_in(window, async move |this, cx| {
             let res = h.await;
             let _ = this.update_in(cx, |a, w, cx| match res {
-                Ok(Ok(_)) => {
-                    if a.automod_block.as_ref().is_some_and(|b| b.group == group && b.thread == thread) {
-                        a.automod_block = None;
-                        cx.notify();
-                    }
-                }
-                Ok(Err(e @ guild_core::ClientError::AutoMod { .. })) => {
-                    let text = moderation::error_text(&e);
-                    // Back in the box, unless they've started typing again.
-                    if restore.input.read(cx).value().trim().is_empty() {
-                        let content = a.source_to_content(&restore.text);
-                        restore.input.update(cx, |s, cx| s.set_value(content, w, cx));
-                    }
-                    if thread.is_none() && a.pending_files.is_empty() && a.selected_group.as_ref() == Some(&group) {
-                        a.pending_files = restore.files;
-                    } else if let Some(t) = a.thread.as_mut().filter(|t| thread.as_ref() == Some(&t.id) && t.files.is_empty()) {
-                        t.files = restore.files;
-                    }
-                    a.automod_block = Some(AutoModBlock { group, thread, text });
-                    cx.notify();
-                }
-                Ok(Err(e)) => a.notify_error(moderation::error_text(&e), cx),
+                Ok(Ok(_)) => a.send_went(&group, thread.as_ref(), cx),
+                Ok(Err(e)) => a.send_refused(e, group, thread, Some(restore), w, cx),
                 Err(e) => a.notify_error(e.to_string(), cx),
             });
         })
@@ -295,10 +321,11 @@ impl GuildApp {
                         .min_w(px(0.))
                         .flex()
                         .flex_col()
-                        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child("Read and agree to the rules"))
-                        .child(div().text_sm().text_color(t::muted()).child(SharedString::from(format!("{} asks members to agree to its rules before they post.", self.server_name())))),
+                        // Core's words, the phone's too.
+                        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(guild_core::rules_words::BAR_TITLE))
+                        .child(div().text_sm().text_color(t::muted()).child(SharedString::from(guild_core::rules_words::bar_text(&self.server_name())))),
                 )
-                .child(Button::new("read-rules").primary().label("Read Rules").on_click(cx.listener(|this, _, w, cx| this.open_rules(w, cx))))
+                .child(Button::new("read-rules").primary().label(guild_core::rules_words::READ_RULES).on_click(cx.listener(|this, _, w, cx| this.open_rules(w, cx))))
                 .into_any_element(),
         )
     }
@@ -308,7 +335,8 @@ impl GuildApp {
         let Some(sid) = self.server_id() else { return };
         let rules = self.tree.rules.clone();
         let must = self.must_agree();
-        let server = self.server_name();
+        // Core's words, the phone's too.
+        let (w, title) = (guild_core::rules_words::words(), guild_core::rules_words::sheet_title(&self.server_name()));
         let app = cx.entity();
         window.open_dialog(cx, move |d, _, _| {
             let mut list = div().flex().flex_col().gap_2();
@@ -326,26 +354,26 @@ impl GuildApp {
                 );
             }
             if rules.is_empty() {
-                list = list.child(div().text_sm().text_color(t::muted()).child("This server has no rules."));
+                list = list.child(div().text_sm().text_color(t::muted()).child(w.empty));
             }
             let body = div()
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(div().text_sm().text_color(t::muted()).child(if must { "Read these before you post. Agreeing is shared with the server's admins." } else { "You've agreed to these." }))
+                .child(div().text_sm().text_color(t::muted()).child(if must { w.must } else { w.agreed }))
                 .child(div().id("rules-list").max_h(px(360.)).overflow_y_scroll().child(list));
             let (app2, sid2) = (app.clone(), sid.clone());
             let footer = div().flex().justify_end().gap_2().pt_3();
             let footer = if must {
-                footer.child(Button::new("rules-cancel").ghost().label("Not Now").on_click(|_, w, cx| w.close_dialog(cx))).child(Button::new("rules-agree").primary().label("I've Read and Agree").on_click(move |_, w, cx| {
+                footer.child(Button::new("rules-cancel").ghost().label(w.not_now).on_click(|_, w, cx| w.close_dialog(cx))).child(Button::new("rules-agree").primary().label(w.agree).on_click(move |_, w, cx| {
                     let sid = sid2.clone();
                     app2.update(cx, |a, cx| a.run(cx, move |c| async move { c.agree_to_rules(&sid).await }));
                     w.close_dialog(cx);
                 }))
             } else {
-                footer.child(Button::new("rules-close").primary().label("Close").on_click(|_, w, cx| w.close_dialog(cx)))
+                footer.child(Button::new("rules-close").primary().label(w.close).on_click(|_, w, cx| w.close_dialog(cx)))
             };
-            d.title(SharedString::from(format!("{server} Rules"))).w(px(520.)).child(body).footer(footer)
+            d.title(SharedString::from(title.clone())).w(px(520.)).child(body).footer(footer)
         });
     }
 }

@@ -16,6 +16,8 @@ import 'package:signal_guilds/reports.dart';
 import 'package:signal_guilds/store.dart';
 import 'package:signal_guilds/theme.dart' show Palette;
 
+import 'person_rows.dart';
+
 const minorSafety = 'If a child is in danger right now, call your local emergency number. Report child sexual abuse material to '
     'NCMEC’s CyberTipline (report.cybertip.org) or a hotline listed at inhope.org.';
 
@@ -37,6 +39,8 @@ Json audience({bool canSend = true, String quote = 'buy coins now'}) => {
       'self_harm': 'In the US you can call or text 988.',
       'member_name': 'Linus',
       'quote': quote,
+      // Core's title for the form (report_words::title).
+      'title': quote.isEmpty ? 'Report Linus' : 'Report Message',
     };
 
 /// Core's actions on an open report, as report_view gives them: each with
@@ -140,6 +144,8 @@ class _Guild extends Fake implements Guild {
         return target;
       case 'report_spam':
         return {'reported': 2, 'blocked': params['block'], 'text': params['block'] == true ? 'Reported as spam and blocked' : 'Reported as spam'};
+      case 'member_actions':
+        return withRows({'aci': params['member'], 'me': params['member'] == 'me'}, inServer: params['server'] != 'home');
       case 'groups_in_common':
         return {'servers': [], 'groups': [], 'summary': 'No servers or groups in common'};
       case 'profile':
@@ -221,25 +227,26 @@ void main() {
     // nobody to block; Delete stays, as in Signal.
     await menu({'kind': 'dm', 'peer': 'me', 'name': 'Note to Self', 'group': 'g-self', 'can_delete_chat': true, 'can_set_timer': true});
     expect(find.text('Note to Self'), findsOneWidget, reason: 'its menu is open');
-    expect(find.text('Safety number'), findsNothing);
-    expect(find.text('Block Note to Self'), findsNothing);
-    expect(find.text('Delete chat'), findsOneWidget);
+    expect(find.text('View safety number'), findsNothing);
+    expect(find.text('Block'), findsNothing);
+    expect(find.text('Delete Chat'), findsOneWidget);
     expect(find.text('Disappearing messages'), findsOneWidget);
     // Someone else: all of it.
     await menu({'kind': 'dm', 'peer': 'ada', 'name': 'Ada', 'group': 'g-ada', 'can_block': true, 'has_safety_number': true, 'can_delete_chat': true, 'can_set_timer': true});
-    expect(find.text('Safety number'), findsOneWidget);
-    expect(find.text('Block Ada'), findsOneWidget);
-    expect(find.text('Delete chat'), findsOneWidget);
+    // Core's words (dm_words), the computer's menu's: no name on Block.
+    expect(find.text('View safety number'), findsOneWidget);
+    expect(find.text('Block'), findsOneWidget);
+    expect(find.text('Delete Chat'), findsOneWidget);
     expect(find.text('Disappearing messages'), findsOneWidget);
     // Someone blocked: Unblock, but no timer (setting it would message them).
     await menu({'kind': 'dm', 'peer': 'bo', 'name': 'Bo', 'group': 'g-bo', 'blocked': true, 'can_block': true, 'has_safety_number': true, 'can_delete_chat': true});
-    expect(find.text('Unblock Bo'), findsOneWidget);
+    expect(find.text('Unblock'), findsOneWidget);
     expect(find.text('Disappearing messages'), findsNothing);
     // A plain group: none of these.
     await menu({'kind': 'group', 'name': 'Family', 'group': 'g-family'});
-    expect(find.text('Safety number'), findsNothing);
+    expect(find.text('View safety number'), findsNothing);
     expect(find.textContaining('Block'), findsNothing);
-    expect(find.text('Delete chat'), findsNothing);
+    expect(find.text('Delete Chat'), findsNothing);
     expect(find.text('Disappearing messages'), findsNothing);
   });
 
@@ -251,7 +258,10 @@ void main() {
     await tester.pumpWidget(host((ctx) => showReportMessage(ctx, store, msg)));
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
-    expect(find.text('Report message'), findsOneWidget);
+    expect(find.text('Report Message'), findsOneWidget);
+    // Core's words, Discord's casing (the computer's form's too).
+    expect(find.text('WHY ARE YOU REPORTING THIS?'), findsOneWidget);
+    expect(find.text('Send Report'), findsOneWidget);
     expect(find.text('buy coins now'), findsOneWidget, reason: 'the quote');
     expect(find.textContaining('Goes to Night Owls’ moderators: Ada'), findsOneWidget);
     expect(tester.widget<FilledButton>(find.byKey(const ValueKey('report-send'))).onPressed, isNull, reason: 'no reason yet');
@@ -274,7 +284,7 @@ void main() {
   testWidgets('a report that would reach no one can’t be sent, and says so', (tester) async {
     tall(tester);
     await tester.pumpWidget(MaterialApp(
-        home: Scaffold(body: ReportForm(store: _Store(_Guild()), title: 'Report member', audience: audience(canSend: false), reason: 'spam'))));
+        home: Scaffold(body: ReportForm(store: _Store(_Guild()), audience: audience(canSend: false), reason: 'spam'))));
     expect(find.textContaining('reach no one'), findsOneWidget);
     expect(tester.widget<FilledButton>(find.byKey(const ValueKey('report-send'))).onPressed, isNull);
   });
@@ -287,10 +297,11 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.byKey(const ValueKey('report-member')), 200, scrollable: find.byType(Scrollable).last);
+    // Core's Report, as Block (the computer's menu's too); the form names them.
+    expect(find.descendant(of: find.byKey(const ValueKey('report-member')), matching: find.text('Report')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('report-member')));
     await tester.pumpAndSettle();
-    expect(find.text('Report member'), findsOneWidget);
-    expect(find.text('About Linus'), findsOneWidget);
+    expect(find.text('Report Linus'), findsOneWidget);
     await tester.tap(find.text('Harassment or bullying'));
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('report-send')));
@@ -433,7 +444,7 @@ void main() {
     expect(store.notice, 'Reported as spam and blocked');
   });
 
-  testWidgets('a request’s Block, Delete and Block & delete ask core’s question first, red; Accept goes ahead', (tester) async {
+  testWidgets('a request’s words are core’s; Block, Delete and Block & Delete ask core’s question first, red; Accept goes ahead', (tester) async {
     tall(tester);
     final g = _Guild();
     const ch = {'kind': 'dm', 'peer': 'linus', 'name': 'Linus', 'group': 'dm-linus', 'request': true};
@@ -447,6 +458,12 @@ void main() {
       RequestBar(store: store, ch: ch),
     ]))));
     Iterable<Object?> answers() => g.calls.where((c) => c.$1 == 'answer_request').map((c) => c.$2['answer']);
+    // The bar's words from core (request_gate), the computer's too.
+    expect(find.text('Message request from Linus'), findsOneWidget);
+    expect(find.textContaining('Let Linus message you'), findsOneWidget);
+    for (final (answer, label) in [('block', 'Block'), ('delete', 'Delete'), ('block_and_delete', 'Block & Delete'), ('accept', 'Accept')]) {
+      expect(find.descendant(of: find.byKey(ValueKey('request-$answer')), matching: find.text(label)), findsOneWidget);
+    }
     FilledButton action() => tester.widget<FilledButton>(find.byKey(const ValueKey('confirm-action')));
     // Each asks with core's words (request_confirm, the computer's too);
     // Cancel answers nothing.

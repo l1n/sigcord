@@ -107,7 +107,7 @@ impl Client {
 
     fn with_emoji_use<T>(&self, f: impl FnOnce(&mut EmojiUse) -> T) -> T {
         let mut u = self.inner.emoji_use.lock().unwrap();
-        let state = u.get_or_insert_with(|| self.emoji_use_path().map(|p| read_emoji_use(&p)).unwrap_or_default());
+        let state = u.get_or_insert_with(|| self.emoji_use_path().map(|p| read_emoji_use(&p, self.vault())).unwrap_or_default());
         f(state)
     }
 
@@ -118,12 +118,10 @@ impl Client {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(io)?;
         }
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, body).map_err(io)?;
-        std::fs::rename(&tmp, &path).map_err(io)
+        self.vault().write(&path, &body).map_err(io)
     }
 }
 
-fn read_emoji_use(path: &Path) -> EmojiUse {
-    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+fn read_emoji_use(path: &Path, vault: &Vault) -> EmojiUse {
+    vault.read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }

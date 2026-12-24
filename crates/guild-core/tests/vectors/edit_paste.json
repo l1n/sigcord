@@ -1,0 +1,32 @@
+{
+ "about": "A picture or files pasted into an edit of a message, whose composer is the chat's or a thread's (the phone sends its channel view as `chat`, and its thread view as `thread` when the edit is in a thread; the desktop asks core directly). An edit carries text only, so the paste waits in that composer to go as a new message, and the edit stays open as it was; where that composer can't take files, nothing waits and the notice says why, in a paste's own words (paste::upload_refusal).",
+ "core": "guild_core::paste::edit_paste",
+ "pure": "edit_paste",
+ "dart": null,
+ "cases": [
+  {"in": {"pasted": "picture", "chat": {"kind": "text", "can_send": true}},
+   "out": {"stage": true, "notice": "Edits can only change text. The picture is waiting below to send as a new message."}},
+  {"in": {"pasted": {"files": 1}, "chat": {"kind": "dm", "can_send": true}},
+   "out": {"stage": true, "notice": "Edits can only change text. The file is waiting below to send as a new message."}},
+  {"in": {"pasted": {"files": 3}, "chat": {"kind": "group", "can_send": true}},
+   "out": {"stage": true, "notice": "Edits can only change text. The files are waiting below to send as new messages."}},
+  {"in": {"pasted": "picture", "chat": {"id": "c1", "group": "Z3JvdXA=", "name": "general", "topic": "", "kind": "text", "unread": 0, "can_send": true, "joined": true, "locked": false, "last_activity": 0, "age_gate": false, "slowmode": 30, "slowmode_wait": 12}},
+   "out": {"stage": true, "notice": "Edits can only change text. The picture is waiting below to send as a new message."}},
+  {"in": {"pasted": "picture", "chat": {"kind": "announcement", "can_send": false}},
+   "out": {"stage": false, "notice": "Edits can only change text. You don't have permission to send files here."}},
+  {"in": {"pasted": "picture", "chat": {"kind": "text", "can_send": true, "age_gate": true}},
+   "out": {"stage": false, "notice": "Edits can only change text. This channel is age-restricted: confirm you're old enough first."}},
+  {"in": {"pasted": {"files": 2}, "chat": {"kind": "forum", "can_send": true}},
+   "out": {"stage": false, "notice": "Edits can only change text. Files go in a post here: start one with New Post."}},
+  {"in": {"pasted": "picture", "chat": null},
+   "out": {"stage": false, "notice": "Edits can only change text. Open a chat to send files."}},
+  {"in": {"pasted": "picture", "chat": {"name": "general"}},
+   "out": {"stage": false, "notice": "Edits can only change text. You don't have permission to send files here."}},
+  {"in": {"pasted": "picture", "chat": {"kind": "text", "can_send": true}, "thread": {"id": "t1", "name": "ideas", "archived": false}},
+   "out": {"stage": true, "notice": "Edits can only change text. The picture is waiting below to send as a new message."}},
+  {"in": {"pasted": "picture", "chat": {"kind": "forum", "can_send": true}, "thread": {"id": "p1", "name": "Build fails", "archived": false}},
+   "out": {"stage": true, "notice": "Edits can only change text. The picture is waiting below to send as a new message."}},
+  {"in": {"pasted": "picture", "chat": {"kind": "text", "can_send": true}, "thread": {"id": "t1", "name": "ideas", "archived": true}},
+   "out": {"stage": false, "notice": "Edits can only change text. This thread is archived."}}
+ ]
+}

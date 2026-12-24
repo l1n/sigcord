@@ -16,7 +16,7 @@ hook.
 
 **One device sends our location.** Every one of our devices with the map
 on would otherwise send on its own, so exactly one is the *source*: a
-phone by default, and a Mac only once it's chosen there ("Share My
+phone by default, and a computer only once it's chosen there ("Share My
 Location from This Mac"). The others send nothing, capture nothing, and
 show who we share with as chosen on the source. Choosing a device sends
 `Claim { at }` to our own other devices; the newest claim wins. The old
@@ -88,32 +88,44 @@ which decrypts it and throws it away. That's why the rates below are low.
 **Tile pipeline** (`crates/guild-map`). OpenFreeMap's vector tiles,
 OpenMapTiles schema: the "liberty" style JSON gives the TileJSON, which
 gives the tile URL template. The template is kept for a day, and read
-again sooner if tiles start coming back 404 (a new planet build).
+again sooner if tiles start coming back 404 (OpenFreeMap answers any
+date with its latest planet, so they don't).
 Tiles are fetched only once the map is on, through `Client::map_tile_get`,
 which refuses any host but `tiles.openfreemap.org`. On presage that's the
 same plain, credential-free `http_get` as GIPHY's, with a generic
 User-Agent. It follows a redirect only over https to GIPHY's or
 OpenFreeMap's own hosts (`*.giphy.com`, `*.openfreemap.org`), at most five. OpenFreeMap sees the IP address and the area looked at, as
-with any web map; the onboarding screen says so. Tiles are cached on disk
-under a cap (desktop 200 MB in `~/Library/Caches/signal-guilds/map-tiles`,
-phones 150 MB next to the account), with 160 decoded in memory, and a
-failure waits 60 s before a retry. `mvt` decodes them with our own prost
-structs. `style` turns 26 passes (water, landuse, parks, buildings, roads
-by class, rail, boundaries) into a draw list: fills and lines in tile
+with any web map; the onboarding screen says so. Every request asks for
+gzip, which halves a tile (a city's is half a megabyte plain); reqwest's own
+gzip feature would also turn it on towards Signal's servers. Tiles are
+cached on disk, gzipped, under a cap (desktop 200 MB in
+`~/Library/Caches/signal-guilds/map-tiles`,
+phones 150 MB next to the account), with 160 decoded in memory. A tile
+that's refused waits 60 s before a retry; with no answer at all, nothing
+is asked for 10 s, so the rest of a view doesn't wait its turn to time
+out. Meanwhile the map says why parts of it are missing
+(`source::Trouble`): it can't be reached, or it isn't sending maps. `mvt` decodes them with our own prost
+structs. `style` turns 27 passes (water, landuse, parks, buildings, countries'
+borders, roads by class, rail) into a draw list: fills and lines in tile
 units with RRGGBBAA colours, a width and a per-zoom growth, plus up to 40
-place and water labels. `draw` encodes it in a compact binary form
+place and water labels, countries before cities before states (a world
+tile has a thousand states). `draw` encodes it in a compact binary form
 ("SGMT", little-endian). The desktop paints it as GPUI paths; the phones
 get it from `sg_map_tile` (freed with `sg_free_bytes`) on a tile isolate,
 and a `CustomPainter` draws it. Past zoom 14 (OpenMapTiles' last) the
 z14 tile is drawn larger. While a tile loads, its parent's part is drawn
 in its place, or its children if those are what's cached. The
-attribution is always shown. In a dark theme the map is drawn in night
+credits are always shown, each a link (`source::CREDITS`): OpenMapTiles'
+and OpenStreetMap's licences ask for theirs. A friend's weather has
+Open-Meteo's under it, as its CC BY 4.0 data asks
+(`friend_map::weather::CREDIT`). In a dark theme the map is drawn in night
 colours: `style::NIGHT` swaps each of the style's colours for a dark one
 (`style::night`; the phones get the table from `map_look`). Pins, rings,
 cards, the fog and the On My Way line use the theme's colours. The demo
 and tests use recorded fixtures (the style, the TileJSON and four z14
 tiles of the Marina in San Francisco, in `crates/guild-map/tests/fixtures`)
-and never go online.
+and never go online. `guild-presage`'s `live_map.rs` checks what our
+requests carry, and, by hand, asks both services about a few landmarks.
 
 **Location capture**, only with the map on (in the demo, only once
 allowed there), only on the device that is our location's source, and only as much as
@@ -140,7 +152,9 @@ background mode. Live updates run only while the app is open, with the
 significant changes still under them, so a trip put away in the
 background still arrives. macOS uses
 CoreLocation through objc2, with battery from IOKit, following the same
-rules, and only in the presage build.
+rules, and only in the presage build. Linux asks GeoClue and Windows its
+location service, by the same rules; where they give nothing the map says
+why (desktop-platforms.md, Location on Linux and Windows).
 
 **Asking for the location** (`mobile/app/lib/location_disclosure.dart`),
 only when a share or an On My Way trip starts, in the order Android and

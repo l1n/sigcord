@@ -1,0 +1,77 @@
+{
+ "about": "The server settings' pages by key, in Discord's names: the computer's tabs, and the phone's rows that open them from its server menu and settings. The phone said \"Rules\", \"Template\", \"Join requests\", \"Audit log\", \"Invite link\", \"Slash commands\", \"Channel follows\" and \"Emoji\".",
+ "core": "guild_core::server_pages::pages",
+ "pure": "server_pages",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": [
+    {
+     "key": "overview",
+     "label": "Overview"
+    },
+    {
+     "key": "roles",
+     "label": "Roles"
+    },
+    {
+     "key": "emoji",
+     "label": "Emoji & Stickers"
+    },
+    {
+     "key": "automod",
+     "label": "AutoMod"
+    },
+    {
+     "key": "rules",
+     "label": "Rules Screening"
+    },
+    {
+     "key": "onboarding",
+     "label": "Onboarding"
+    },
+    {
+     "key": "invites",
+     "label": "Invites"
+    },
+    {
+     "key": "join_requests",
+     "label": "Join Requests"
+    },
+    {
+     "key": "discovery",
+     "label": "Discovery"
+    },
+    {
+     "key": "integrations",
+     "label": "Integrations"
+    },
+    {
+     "key": "webhooks",
+     "label": "Webhooks"
+    },
+    {
+     "key": "commands",
+     "label": "Slash Commands"
+    },
+    {
+     "key": "follows",
+     "label": "Channels Followed"
+    },
+    {
+     "key": "bans",
+     "label": "Bans"
+    },
+    {
+     "key": "template",
+     "label": "Server Template"
+    },
+    {
+     "key": "audit",
+     "label": "Audit Log"
+    }
+   ]
+  }
+ ]
+}

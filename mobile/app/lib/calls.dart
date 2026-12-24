@@ -18,6 +18,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'attachments.dart' show NativeFiles;
+import 'call_link_keys.dart';
 import 'mute_state.dart';
 import 'native.dart';
 import 'pure.dart';
@@ -120,8 +121,9 @@ class NativeCalls {
 
   /// The glue's self-test (Loopback.kt, Loopback.swift): two RingRTC CallManagers in this
   /// process call each other, with no network. {ok, steps, …}.
-  static Future<Map<String, dynamic>> loopback() async =>
-      jsonDecode(await _m.invokeMethod<String>('loopback') ?? '{}') as Map<String, dynamic>;
+  /// [group]: a group call, as far as it goes without Signal's call server.
+  static Future<Map<String, dynamic>> loopback({bool group = false}) async =>
+      jsonDecode(await _m.invokeMethod<String>('loopback', {'group': group}) ?? '{}') as Map<String, dynamic>;
 }
 
 /// Where a video tile's picture comes from (see [NativeCalls]): a source,
@@ -189,7 +191,8 @@ abstract class CallService {
   Future<void> joinGroup(String group, {String? title, bool muted = false});
   Future<void> leaveGroup();
 
-  /// Who's in [group]'s call now, without joining.
+  /// Who's in [group]'s call now, without joining; throws if the look
+  /// failed.
   Future<List<String>> peekGroup(String group);
 
   /// An emoji reaction in the group call we're in (a soundboard sound is
@@ -251,11 +254,21 @@ abstract class CallService {
   VideoFeed feed({required String aci, int? demux, bool screen = false, String label = ''}) =>
       VideoFeed(demux == null ? 'peer' : 'demux:$demux');
 
-  /// Make a call link: {link, name, approval, revoked, expires_at, room}.
+  /// Make a call link: {link, info: {link, name, approval, revoked,
+  /// expires_at}}, or {link, fail} (see [askLink]).
   Future<Map<String, dynamic>> createLink(String name);
 
-  /// A call link's name and state (as [createLink]).
-  Future<Map<String, dynamic>> readLink(String link);
+  /// Ask Signal's call server about [link]: how it is, or with [change]
+  /// (core's LinkChange) and its [admin] passkey to change it. Its answer, as
+  /// core takes it: {info}, {deleted: true} or {fail: {status}}. Throws if it
+  /// couldn't be asked.
+  Future<Map<String, dynamic>> askLink(String link, {String? admin, Map<String, dynamic>? change});
+
+  /// Let [aci] into the call on our link, or refuse them.
+  Future<void> answerRequest(String aci, bool letIn) async {}
+
+  /// Put [aci] out of the call on our link; [block]: for good.
+  Future<void> removeFromCall(String aci, bool block) async {}
 
   /// The room id (b64) a call link's call goes by in the `group` events.
   Future<String> linkRoom(String link);
@@ -370,14 +383,27 @@ class DemoCallService extends CallService {
   }
 
   @override
-  Future<Map<String, dynamic>> createLink(String name) async =>
-      await guild.call('call_link_create', {'name': name}) as Map<String, dynamic>;
+  Future<Map<String, dynamic>> createLink(String name) async {
+    final info = await guild.call('call_link_create', {'name': name}) as Map<String, dynamic>;
+    return {'link': info['link'], 'info': info};
+  }
 
   @override
-  Future<Map<String, dynamic>> readLink(String link) async => await guild.call('call_link_read', {'link': link}) as Map<String, dynamic>;
+  Future<Map<String, dynamic>> askLink(String link, {String? admin, Map<String, dynamic>? change}) async =>
+      await guild.call('call_link_ask', {'link': link, 'admin': admin, 'change': change}) as Map<String, dynamic>;
 
   @override
-  Future<String> linkRoom(String link) async => (await readLink(link))['room'] as String;
+  Future<void> answerRequest(String aci, bool letIn) => guild.call('call_answer_request', {'aci': aci, 'let_in': letIn});
+
+  @override
+  Future<void> removeFromCall(String aci, bool block) => guild.call('call_remove', {'aci': aci, 'block': block});
+
+  @override
+  Future<String> linkRoom(String link) async {
+    final info = (await askLink(link))['info'] as Map<String, dynamic>?;
+    if (info == null) throw const CallError("Couldn't look the link up");
+    return info['room'] as String;
+  }
 
   @override
   Future<void> joinLink(String link, {String? title, bool muted = false}) async {
@@ -427,7 +453,7 @@ class UnavailableCallService extends CallService {
   @override
   Future<Map<String, dynamic>> createLink(String name) async => _no();
   @override
-  Future<Map<String, dynamic>> readLink(String link) async => _no();
+  Future<Map<String, dynamic>> askLink(String link, {String? admin, Map<String, dynamic>? change}) async => _no();
   @override
   Future<String> linkRoom(String link) async => _no();
   @override
@@ -445,6 +471,7 @@ class RingRtcCallService extends CallService {
   }
 
   final Guild guild;
+  late final _linkKeys = CallLinkKeys(guild.call);
   String _me = '';
   late final StreamSubscription<Map<String, dynamic>> _native;
   late final StreamSubscription<Map<String, dynamic>> _signals;
@@ -468,6 +495,7 @@ class RingRtcCallService extends CallService {
   @override
   Future<void> start(String me) async {
     _me = me;
+    unawaited(_linkKeys.moveOld());
     await NativeCalls.invoke('init', {'self': me});
     try {
       _canDeafen = await NativeCalls.invoke<bool>('canDeafen') == true;
@@ -537,7 +565,15 @@ class RingRtcCallService extends CallService {
   void _fromNative(Map<String, dynamic> e) {
     switch (e['type']) {
       case 'call':
-        _track(e);
+        // The call log's trouble is never the call's: an event it can't
+        // take still goes on (one dropped here once kept a call ringing
+        // for hours).
+        try {
+          _track(e);
+        } catch (err) {
+          debugPrint('call log: $err');
+          _log = null;
+        }
         _events.add(e);
       case 'call_ui':
         _events.add(e);
@@ -649,7 +685,10 @@ class RingRtcCallService extends CallService {
   Future<List<String>> peekGroup(String group) async {
     final a = await _auth(group);
     final who = await NativeCalls.invoke<List<Object?>>('peekGroup', {'sfu': a['sfu_url'], 'auth': jsonEncode(a)});
-    return (who ?? const []).cast<String>();
+    // Null: the look failed (the call server said no, or didn't answer),
+    // which isn't an empty call: the store waits longer before the next.
+    if (who == null) throw const CallError("Couldn't look into the call");
+    return who.cast<String>();
   }
 
   @override
@@ -701,7 +740,9 @@ class RingRtcCallService extends CallService {
     final fresh = await _json('newLink');
     final create = await guild.callApart('call_link_create_auth', {'root_key': fresh['root_key'], 'room_id': fresh['room_id']});
     final auth = await _linkAuth(fresh['root_key'] as String);
-    return _json('createLink', {
+    // Kept first: a link we couldn't change or delete isn't worth making.
+    await _linkKeys.keep(fresh['room_id'] as String, fresh['admin'] as String);
+    final answer = await _json('createLink', {
       'sfu': _sfu,
       'link': fresh['link'],
       'admin': fresh['admin'],
@@ -709,14 +750,27 @@ class RingRtcCallService extends CallService {
       'create': jsonEncode(create),
       'auth': auth['presentation'],
     });
+    return {'link': fresh['link'], ...answer};
   }
 
   @override
-  Future<Map<String, dynamic>> readLink(String link) async {
+  Future<Map<String, dynamic>> askLink(String link, {String? admin, Map<String, dynamic>? change}) async {
     final keys = await _json('linkKeys', {'link': link});
     final auth = await _linkAuth(keys['root_key'] as String);
-    return _json('readLink', {'sfu': _sfu, 'link': link, 'presentation': auth['presentation']});
+    return _json('askLink', {
+      'sfu': _sfu,
+      'link': link,
+      'presentation': auth['presentation'],
+      'admin': admin,
+      'change': change == null ? null : jsonEncode(change),
+    });
   }
+
+  @override
+  Future<void> answerRequest(String aci, bool letIn) => NativeCalls.invoke('answerRequest', {'aci': aci, 'let_in': letIn});
+
+  @override
+  Future<void> removeFromCall(String aci, bool block) => NativeCalls.invoke('removeFromCall', {'aci': aci, 'block': block});
 
   @override
   Future<String> linkRoom(String link) async => (await _json('linkKeys', {'link': link}))['room_id'] as String;
@@ -727,7 +781,8 @@ class RingRtcCallService extends CallService {
     await _mic();
     final keys = await _json('linkKeys', {'link': link});
     final auth = await _linkAuth(keys['root_key'] as String);
-    await NativeCalls.invoke('joinLink', {'sfu': _sfu, 'link': link, 'auth': jsonEncode(auth), 'title': title, 'muted': muted});
+    final admin = await _linkKeys.of(keys['room_id'] as String);
+    await NativeCalls.invoke('joinLink', {'sfu': _sfu, 'link': link, 'auth': jsonEncode(auth), 'admin': admin, 'title': title, 'muted': muted});
   }
 
   @override
@@ -885,6 +940,10 @@ class CallController extends ChangeNotifier {
   // calls are decided there.
   Map<String, dynamic>? _g;
   Map<String, dynamic> _view = const {};
+
+  /// The call state as core keeps it (for its other answers: the call
+  /// screen over the lock screen, lock_call.dart).
+  Map<String, dynamic>? get state => _g;
   Map<String, dynamic>? get _live => _g?['live'] as Map<String, dynamic>?;
 
   /// Whom we've blocked: their rings never show (the store keeps it).
@@ -904,7 +963,8 @@ class CallController extends ChangeNotifier {
 
   String? get group => _live?['group'] as String?;
 
-  /// "connecting", "joining", "joined", "reconnecting" ('' when none).
+  /// "connecting", "joining", "waiting" (for a link's admin to let us in),
+  /// "joined", "reconnecting" ('' when none).
   String get groupPhase => _view['phase'] as String? ?? '';
   DateTime? joinedAt;
 
@@ -946,6 +1006,26 @@ class CallController extends ChangeNotifier {
   /// A call link's call (its [group] is the link's room).
   String? link;
 
+  /// Who's asking to join a call on a link we made.
+  List<String> get requests => ((_view['requests'] as List?) ?? const []).cast<String>();
+
+  /// It's our link's call: we can remove people from it.
+  bool get canRemove => _view['requests'] != null;
+
+  /// "Waiting to be let in…" (core's), while we wait.
+  String get waitingWords => _view['status'] as String? ?? '';
+
+  Future<void> answerRequests(List<String> who, {required bool letIn}) => _input({'input': 'answer_requests', 'who': who, 'let_in': letIn});
+
+  Future<void> removeFromCall(String aci, {bool block = false}) => _input({'input': 'remove_from_call', 'who': aci, 'block': block});
+
+  /// The link whose call we may be in has a new name.
+  void linkRenamed(String room, String title) {
+    if (link == null || group != room) return;
+    this.title = title;
+    notifyListeners();
+  }
+
   /// Who's talking in the group call now (us too), less anyone muted.
   Set<String> get speaking => ((_view['speaking'] as List?) ?? const []).cast<String>().toSet();
 
@@ -968,6 +1048,13 @@ class CallController extends ChangeNotifier {
   /// What the ring's system notification is for: "incoming" (a 1:1
   /// call), "ring" (a group's), or null (nothing, or Do Not Disturb).
   String? get ringNotice => _view['notice'] as String?;
+
+  /// That notification as core keeps it: one for each ring, by [key] (the
+  /// same for as long as it rings), gone by [until] (ms) at the latest.
+  ({String key, int until})? get ringNoticeKey {
+    final n = _view['ring_notice'] as Map<String, dynamic>?;
+    return n == null ? null : (key: n['key'] as String, until: n['until'] as int);
+  }
   String? _shownRing;
   String? _shownCall;
   Timer? _tick;
@@ -1243,6 +1330,10 @@ class CallController extends ChangeNotifier {
         quietly(service.raiseHand(a['raise'] == true));
       case 'ring_group':
         quietly(service.ringGroup());
+      case 'answer_request':
+        quietly(service.answerRequest(a['who'] as String, a['let_in'] == true));
+      case 'remove_from_call':
+        quietly(service.removeFromCall(a['who'] as String, a['block'] == true));
       case 'decline_ring':
         quietly(service.declineRing(a['group'] as String, '${a['ring']}'));
       case 'stop_video':
@@ -1395,7 +1486,7 @@ class CallController extends ChangeNotifier {
     switch (e['event']) {
       // The calls, their stage, and rings: the call state's (see [_step]).
       case 'phase' || 'remote_audio' || 'remote_video' || 'remote_sharing_screen':
-      case 'group' || 'group_people' || 'raised_hands' || 'speaking' || 'group_ring' || 'muted_by':
+      case 'group' || 'group_people' || 'raised_hands' || 'speaking' || 'group_ring' || 'muted_by' || 'join_requests':
         if (e['event'] == 'phase' && e['phase'] == 'concluded') return;
         // A new call coming in, if it rings: the speaker off, no video.
         if (e['event'] == 'phase' && e['phase'] == 'incoming' && !active) _reset();

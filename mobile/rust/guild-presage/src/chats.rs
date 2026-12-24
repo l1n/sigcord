@@ -5,13 +5,15 @@
 //! (`preferredReactionEmoji`): read here too, in the same reading (see
 //! DESIGN.md, Recent emoji and quick reactions).
 //!
+//! And the call links our devices made (call_link_sync.rs).
+//!
 //! Read only: nothing here writes a storage record, and nothing may. presage's
 //! own sync reads the same records for contacts, groups and settings but
 //! keeps none of this, so we read them again. A read costs Signal's
 //! storage credentials and the manifest; the records themselves only when
 //! the manifest's version moved since our last read.
 
-use crate::{admin, mapping, other, stories, Mgr};
+use crate::{admin, call_link_sync, mapping, other, stories, Mgr};
 use base64::Engine as _;
 use guild_core::backend::BResult;
 use guild_core::chats::{ChatFolder, ChatMarks, ChatOrganisation};
@@ -73,12 +75,12 @@ pub(crate) async fn read(m: &Mgr, cache: &Cache) -> BResult<ChatOrganisation> {
     Ok(org)
 }
 
-/// The records that say anything about chats.
+/// The records that say anything about chats, and our call links.
 fn wanted(manifest: &ManifestRecord) -> Vec<Vec<u8>> {
     manifest
         .identifiers
         .iter()
-        .filter(|id| matches!(id.r#type(), Type::Account | Type::Contact | Type::Groupv2 | Type::ChatFolder | Type::StoryDistributionList))
+        .filter(|id| matches!(id.r#type(), Type::Account | Type::Contact | Type::Groupv2 | Type::ChatFolder | Type::StoryDistributionList | Type::CallLink))
         .map(|id| id.raw.clone())
         .collect()
 }
@@ -146,6 +148,7 @@ pub(crate) fn organise(me: &Aci, records: impl IntoIterator<Item = StorageRecord
                 set(&mut org, g, marks);
             }
             Some(Record::ChatFolder(f)) if f.deleted_at_timestamp_ms == 0 && !f.identifier.is_empty() => org.folders.push(folder(&f)),
+            Some(Record::CallLink(l)) => org.call_links.push(call_link_sync::of_record(l)),
             Some(Record::StoryDistributionList(l)) => org.story_lists.extend(stories::list(&l)),
             _ => {}
         }
@@ -390,13 +393,13 @@ mod tests {
     }
 
     #[test]
-    fn only_account_contact_group_folder_and_story_list_records_are_read() {
+    fn only_the_records_we_use_are_read() {
         use presage::proto::manifest_record::Identifier;
         let id = |t: Type, n: u8| Identifier { raw: vec![n], r#type: t as i32 };
         let manifest = ManifestRecord {
             identifiers: vec![id(Type::Account, 1), id(Type::Contact, 2), id(Type::Groupv1, 3), id(Type::Groupv2, 4), id(Type::StoryDistributionList, 5), id(Type::ChatFolder, 6), id(Type::CallLink, 7)],
             ..Default::default()
         };
-        assert_eq!(wanted(&manifest), [vec![1], vec![2], vec![4], vec![5], vec![6]]);
+        assert_eq!(wanted(&manifest), [vec![1], vec![2], vec![4], vec![5], vec![6], vec![7]]);
     }
 }

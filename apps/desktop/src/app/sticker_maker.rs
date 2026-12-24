@@ -78,6 +78,8 @@ pub(super) fn model_path() -> Option<PathBuf> {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(bin) = exe.parent() {
             c.push(bin.join("../Resources/cutout").join(maker::MODEL_FILE));
+            // Linux's and Windows' packaged folder (updates/folder.rs).
+            c.push(bin.join("cutout").join(maker::MODEL_FILE));
         }
     }
     c.push(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/cutout")).join(maker::MODEL_FILE));
@@ -764,7 +766,7 @@ impl GuildApp {
                 .child(div().pt_4().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("LINK"))
                 .child(div().p_2().rounded(px(4.)).bg(t::input_bg()).text_xs().text_color(t::text()).child(SharedString::from(p.link.clone())))
                 .child(div().pt_2().debug_selector(|| "maker-copy".into()).child(Button::new("maker-copy").small().label(SharedString::from(l.copy_link.clone())).on_click(cx.listener(move |a, _, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+                    crate::copied::copy(link.clone(), crate::copied::What::Link, cx);
                     let copied = a.maker.as_ref().and_then(|m| m.open.as_ref()).map(|v| v.labels.copied.clone()).unwrap_or_default();
                     a.maker_say(copied, false, cx);
                 }))))

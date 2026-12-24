@@ -1,0 +1,16 @@
+{
+ "about": "A forum's words that take nothing: New Post (the phone's \"New post\"), a post's Archived mark, and what a media post's file must be.",
+ "core": "guild_core::forum_words::words",
+ "pure": "forum_words",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": {
+    "archived": "Archived",
+    "new_post": "New Post",
+    "not_media": "A media post is a picture or a video."
+   }
+  }
+ ]
+}

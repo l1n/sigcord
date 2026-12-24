@@ -1,13 +1,18 @@
 //! The app bundle side of a Mac update: what's running, whether an
-//! unpacked update may replace it, and the replacing itself.
+//! unpacked update may replace it, and the replacing itself; and the same
+//! steps for the app's folder on Linux and Windows, which `folder.rs`
+//! reads, checks and swaps.
 //!
 //! The swap moves the running sigcord.app aside to `sigcord.app.backup`
 //! (a running app keeps its open files), moves the new one into its place,
 //! and moves the old one back if that fails. The backup stays until the
 //! new build has run for a minute (`guard.rs`); a new build that can't
 //! get that far goes aside as `sigcord.app.failed` and the backup comes
-//! back ([`put_back`]). Nothing here runs unless the app is inside a .app
-//! bundle.
+//! back ([`put_back`]). Linux and Windows keep the same backup and failed
+//! copy beside the app's folder (`sigcord.backup`, `sigcord.failed`), but
+//! the folder stays: only the files its package listed move, since the
+//! person's own may be in it ([`Swap::Entries`]). Nothing here runs
+//! unless the app is inside a .app bundle or a packaged folder.
 
 use super::Build;
 use std::path::{Path, PathBuf};
@@ -130,7 +135,7 @@ pub fn backup_of(bundle: &Path) -> PathBuf {
 /// Where the new app waits, next to the old one, to be renamed into place.
 /// Neither name ends in .app, so Launch Services and Spotlight leave them
 /// alone.
-fn incoming_of(bundle: &Path) -> PathBuf {
+pub fn incoming_of(bundle: &Path) -> PathBuf {
     sibling(bundle, ".", ".incoming")
 }
 
@@ -148,12 +153,39 @@ fn sibling(bundle: &Path, before: &str, after: &str) -> PathBuf {
 /// `guard.rs`): its backup, any half-done swap, and a build that didn't
 /// start can go.
 pub fn after_start(bundle: &Path) {
+    if Swap::current() == Swap::Entries {
+        // Only what the swap listed in them (`folder.rs`).
+        return super::folder::after_start(bundle);
+    }
     for p in [backup_of(bundle), incoming_of(bundle), failed_of(bundle)] {
         if std::fs::symlink_metadata(&p).is_ok() {
             match std::fs::remove_dir_all(&p) {
                 Ok(()) => tracing::info!("updates: removed {}", p.display()),
                 Err(e) => tracing::warn!("updates: couldn't remove {}: {e}", p.display()),
             }
+        }
+    }
+}
+
+/// How the app's copy is swapped for another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Swap {
+    /// The whole bundle, in two renames: the Mac's, whose sigcord.app
+    /// holds only what we put there.
+    Whole,
+    /// What the package listed, the folder staying (`folder.rs`): Linux's
+    /// and Windows'. Their folder is wherever the person unzipped it, with
+    /// their own things in it or beside it; and Windows renames a running
+    /// .exe, but not the folder it's in.
+    Entries,
+}
+
+impl Swap {
+    pub const fn current() -> Swap {
+        if cfg!(target_os = "macos") {
+            Swap::Whole
+        } else {
+            Swap::Entries
         }
     }
 }
@@ -175,9 +207,17 @@ pub fn install(staged: &Path, bundle: &Path) -> Result<(), InstallError> {
 /// [`install`], with the renames that do the swap given, so tests can make
 /// one fail.
 pub fn install_with(staged: &Path, bundle: &Path, rename: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>) -> Result<(), InstallError> {
+    install_as(Swap::current(), staged, bundle, rename)
+}
+
+/// [`install_with`], swapping as `how` says.
+pub fn install_as(how: Swap, staged: &Path, bundle: &Path, rename: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>) -> Result<(), InstallError> {
     let dir = bundle.parent().ok_or_else(|| InstallError::Failed("the app has no folder".into()))?;
     if translocated(bundle) || !writable(dir) {
         return Err(InstallError::NotWritable(dir.to_path_buf()));
+    }
+    if how == Swap::Entries {
+        return super::folder::install(staged, bundle, rename);
     }
     let incoming = incoming_of(bundle);
     let backup = backup_of(bundle);
@@ -234,6 +274,9 @@ pub fn install_with(staged: &Path, bundle: &Path, rename: &mut dyn FnMut(&Path, 
 /// `sigcord.app.failed`) and the backup back into its place. On failure,
 /// as much as was moved goes back.
 pub fn put_back(bundle: &Path) -> Result<(), String> {
+    if Swap::current() == Swap::Entries {
+        return super::folder::put_back(bundle);
+    }
     let (backup, failed) = (backup_of(bundle), failed_of(bundle));
     if !std::fs::symlink_metadata(&backup).is_ok_and(|m| m.is_dir()) {
         return Err(format!("there's no {} to go back to", backup.display()));
@@ -257,9 +300,16 @@ pub fn put_back(bundle: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Once we've quit, open `bundle` with `open` and `flags`.
-#[cfg_attr(not(feature = "presage"), allow(dead_code))]
+/// Once we've quit, open `bundle` with `open` and `flags` (on Linux and
+/// Windows: start the app in the folder `bundle`, with our own arguments).
+#[cfg_attr(not(any(feature = "presage", feature = "screenshot")), allow(dead_code))]
 pub fn relaunch_after_exit(bundle: &Path, flags: &[&str]) -> std::io::Result<()> {
+    if !cfg!(target_os = "macos") {
+        // The old app, just put back: its own executable does the waiting.
+        let exe = bundle.join(super::folder::read_info(bundle).map_err(std::io::Error::other)?.exe);
+        let job = super::relaunch::Job { pid: std::process::id(), app: bundle.to_path_buf(), dir: None, ticks: 0, cwd: std::env::current_dir().ok() };
+        return super::relaunch::spawn(&exe, &job, &std::env::args_os().skip(1).collect::<Vec<_>>()).map(|_| ());
+    }
     let mut cmd: Vec<&std::ffi::OsStr> = vec!["/usr/bin/open".as_ref()];
     cmd.extend(flags.iter().map(|f| std::ffi::OsStr::new(*f)));
     cmd.push(bundle.as_os_str());
@@ -270,6 +320,14 @@ pub fn relaunch_after_exit(bundle: &Path, flags: &[&str]) -> std::io::Result<()>
 /// and watch its first minute and a half (see [`watch_after_exit`]).
 /// `dir` is the update cache, where its first start leaves its pid.
 pub fn relaunch_watched(bundle: &Path, dir: &Path, flags: &[&str]) -> std::io::Result<()> {
+    if !cfg!(target_os = "macos") {
+        // The old build, now in the backup, watches: if the new one won't
+        // start, the helper still runs.
+        let exe = std::env::current_exe()?;
+        let name = exe.file_name().ok_or_else(|| std::io::Error::other("no executable name"))?;
+        let job = super::relaunch::Job { pid: std::process::id(), app: bundle.to_path_buf(), dir: Some(dir.to_path_buf()), ticks: 900, cwd: std::env::current_dir().ok() };
+        return super::relaunch::spawn(&backup_of(bundle).join(name), &job, &std::env::args_os().skip(1).collect::<Vec<_>>()).map(|_| ());
+    }
     let mut open: Vec<&std::ffi::OsStr> = vec!["/usr/bin/open".as_ref()];
     open.extend(flags.iter().map(|f| std::ffi::OsStr::new(*f)));
     watch_after_exit(std::process::id(), bundle, dir, &open, 900).map(|_| ())
@@ -400,6 +458,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "a macOS app: codesign, ditto, open, CoreGraphics")]
     fn reads_info_and_checks_the_update() {
         let d = tmp("check");
         let ours = read_info(&fake_app(&d.join("a"), "sigcord.app", "org.signalguilds.desktop", "0.1.0", "20261215.1432", "old")).unwrap();
@@ -431,6 +490,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "a macOS app: codesign, ditto, open, CoreGraphics")]
     fn swaps_and_keeps_a_backup() {
         let d = tmp("swap");
         let bundle = fake_app(&d.join("Applications"), "sigcord.app", "org.signalguilds.desktop", "0.1.0", "1", "old");
@@ -448,6 +508,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "a macOS app: codesign, ditto, open, CoreGraphics")]
     fn rolls_back_when_the_new_one_cant_go_in() {
         let d = tmp("rollback");
         let bundle = fake_app(&d.join("Applications"), "sigcord.app", "org.signalguilds.desktop", "0.1.0", "1", "old");
@@ -475,6 +536,8 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
+    #[cfg_attr(not(target_os = "macos"), ignore = "a macOS app: codesign, ditto, open, CoreGraphics")]
     fn a_folder_it_cant_write_is_said_so() {
         use std::os::unix::fs::PermissionsExt;
         let d = tmp("readonly");
@@ -491,6 +554,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "a macOS app: codesign, ditto, open, CoreGraphics")]
     fn leftovers_from_a_crash_dont_block_the_next_try() {
         let d = tmp("leftovers");
         let bundle = fake_app(&d.join("Applications"), "sigcord.app", "org.signalguilds.desktop", "0.1.0", "1", "old");
@@ -503,7 +567,9 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
+    /// Unix only: the relaunch is a shell script waiting on a process id.
     #[test]
+    #[cfg(unix)]
     fn relaunches_only_once_we_have_gone() {
         let d = tmp("relaunch");
         std::fs::create_dir_all(&d).unwrap();
@@ -521,6 +587,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "a macOS app: codesign, ditto, open, CoreGraphics")]
     fn quarantine_comes_off_only_when_its_there() {
         let d = tmp("quarantine");
         let staged = fake_app(&d.join("staged"), "sigcord.app", "org.signalguilds.desktop", "0.1.1", "2", "new");

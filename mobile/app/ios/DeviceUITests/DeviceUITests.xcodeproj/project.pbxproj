@@ -10,12 +10,16 @@
 		445643480000000000000001 /* DemoUITestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 445643480000000000000002 /* DemoUITestCase.swift */; };
 		44564348000000000000000E /* LocationUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44564348000000000000000F /* LocationUITests.swift */; };
 		445643480000000000000010 /* BackSwipeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 445643480000000000000011 /* BackSwipeUITests.swift */; };
+		445643480000000000000012 /* PhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 445643480000000000000013 /* PhoneUITests.swift */; };
+		445643480000000000000014 /* PickUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 445643480000000000000015 /* PickUITests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		445643480000000000000002 /* DemoUITestCase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoUITestCase.swift; sourceTree = "<group>"; };
 		44564348000000000000000F /* LocationUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationUITests.swift; sourceTree = "<group>"; };
 		445643480000000000000011 /* BackSwipeUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackSwipeUITests.swift; sourceTree = "<group>"; };
+		445643480000000000000013 /* PhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneUITests.swift; sourceTree = "<group>"; };
+		445643480000000000000015 /* PickUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PickUITests.swift; sourceTree = "<group>"; };
 		445643480000000000000003 /* DeviceUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DeviceUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -36,6 +40,8 @@
 				445643480000000000000002 /* DemoUITestCase.swift */,
 				44564348000000000000000F /* LocationUITests.swift */,
 				445643480000000000000011 /* BackSwipeUITests.swift */,
+				445643480000000000000013 /* PhoneUITests.swift */,
+				445643480000000000000015 /* PickUITests.swift */,
 				445643480000000000000006 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -103,6 +109,8 @@
 				445643480000000000000001 /* DemoUITestCase.swift in Sources */,
 				44564348000000000000000E /* LocationUITests.swift in Sources */,
 				445643480000000000000010 /* BackSwipeUITests.swift in Sources */,
+				445643480000000000000012 /* PhoneUITests.swift in Sources */,
+				445643480000000000000014 /* PickUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -1,0 +1,15 @@
+{
+ "about": "A category's key for its notification settings: its server and its id, which can't be read as a group's or a server's (category ids are only unique in their server).",
+ "core": "guild_core::notify_menu::category_target",
+ "pure": "category_target",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "server": "9f2c",
+    "category": "a41b"
+   },
+   "out": "category:9f2c:a41b"
+  }
+ ]
+}

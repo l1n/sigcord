@@ -3,8 +3,8 @@
 // speaker, hang up; accept or decline when it's for us), the bar that takes
 // you back to it, voice channels as Discord's phone app shows them (who's
 // in, Join Voice, the chat a tap away), stages (speakers and an audience
-// that raises hands), the soundboard, and Signal's call links. Whoever's
-// talking gets Discord's green ring; a Signal group's call can ring its
+// that raises hands) and the soundboard. Signal's call links are in
+// call_links.dart. Whoever's talking gets Discord's green ring; a Signal group's call can ring its
 // members, and rings us.
 
 import 'dart:async';
@@ -12,13 +12,15 @@ import 'dart:math' as math;
 
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import 'activities.dart';
+import 'call_requests.dart';
 import 'calls.dart';
+import 'copied.dart';
 import 'dms.dart' show PersonAvatar;
 import 'emoji.dart' show EmojiText;
 import 'emoji_use.dart' show quickReactionsOf;
+import 'mod_reason.dart' show confirmAsk;
 import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -79,11 +81,9 @@ Future<void> joinGroupCall(BuildContext context, GuildStore store, String group,
   }
 }
 
-/// Signal rings groups of this many (us included) at most.
-const maxRingGroup = 16;
-
-/// Start a Signal group's call (nobody's in it yet): for groups of 2 to
-/// [maxRingGroup], first ask whether to ring its members (on by default).
+/// Start a Signal group's call (nobody's in it yet): for groups core says
+/// ring (Pure.ringsMembers: 2 to 16, as Signal), first ask whether to ring
+/// its members (on by default).
 Future<void> startGroupCall(BuildContext context, GuildStore store, String group, String title) async {
   final calls = store.calls;
   if (calls.active || !calls.service.available) return joinGroupCall(context, store, group, title);
@@ -94,7 +94,7 @@ Future<void> startGroupCall(BuildContext context, GuildStore store, String group
     members = const [];
   }
   if (!context.mounted) return;
-  if (members.length < 2 || members.length > maxRingGroup) return joinGroupCall(context, store, group, title);
+  if (!Pure.ringsMembers(members.length)) return joinGroupCall(context, store, group, title);
   final ring = await showModalBottomSheet<bool>(
     context: context,
     backgroundColor: Palette.sidebar,
@@ -343,6 +343,7 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
         'connecting' => 'Connecting…',
         'joining' => 'Joining…',
         'reconnecting' => 'Reconnecting…',
+        'waiting' => calls.waitingWords,
         'joined' => 'Voice connected · ${Pure.clock(DateTime.now().difference(calls.joinedAt ?? DateTime.now()).inMilliseconds)}',
         _ => 'Call ended',
       };
@@ -386,17 +387,14 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
                     IconButton(
                       tooltip: 'Copy the call link',
                       icon: Icon(Icons.link_rounded, color: _night.header),
-                      onPressed: () {
-                        Clipboard.setData(ClipboardData(text: calls.link!));
-                        store.showNotice('Call link copied.');
-                      },
+                      onPressed: () => copyText(calls.link!, 'Call link copied.', store.showNotice, what: Copying.link),
                     ),
                   if (calls.stage && calls.moderator && _stageChannel != null)
                     PopupMenuButton<String>(
-                      tooltip: 'Stage options',
+                      tooltip: Pure.stageWords['options'] as String,
                       icon: Icon(Icons.more_vert, color: _night.header),
                       onSelected: (_) => _endStage(),
-                      itemBuilder: (_) => const [PopupMenuItem(value: 'end', child: Text('End stage'))],
+                      itemBuilder: (_) => [PopupMenuItem(value: 'end', child: Text(Pure.stageWords['end_stage'] as String))],
                     ),
                 ]),
               ),
@@ -504,21 +502,8 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
   Future<void> _endStage() async {
     final ch = _stageChannel;
     if (ch == null) return;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('End the stage?'),
-        content: const Text('Everyone on it goes back to the audience.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: Palette.dangerFill),
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('End stage')),
-        ],
-      ),
-    );
-    if (ok == true) {
+    // Core's question, the desktop's too: we leave the call after, on both.
+    if (await confirmAsk(context, store, Pure.endStageConfirm())) {
       await store.endStage(ch);
       await calls.hangup();
     }
@@ -530,6 +515,8 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
     if (ch == null || !calls.moderator) return;
     final up = calls.speakers.contains(aci);
     final name = aci == store.me ? 'You' : store.nameOf(aci);
+    // Core's words, the computer's too.
+    final words = Pure.stagePerson(speaking: up, hand: calls.hands.contains(aci), me: aci == store.me);
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: Palette.sidebar,
@@ -538,12 +525,12 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
           ListTile(
             leading: PersonAvatar(store: store, name: name, seed: aci, radius: 18),
             title: EmojiText(name, store: store, style: TextStyle(fontWeight: FontWeight.w700, color: Palette.header)),
-            subtitle: Text(up ? 'Speaker' : (calls.hands.contains(aci) ? 'Hand raised' : 'In the audience')),
+            subtitle: Text(words['line'] as String),
           ),
           const Divider(height: 1),
           ListTile(
             leading: Icon(up ? Icons.arrow_downward_rounded : Icons.record_voice_over_rounded),
-            title: Text(up ? 'Move to audience' : (aci == store.me ? 'Become a speaker' : 'Invite to speak')),
+            title: Text(words['move'] as String),
             onTap: () {
               Navigator.pop(ctx);
               // Off the stage and still talking: core asks them to mute
@@ -577,7 +564,11 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
       deafened: p['deafened'] == true,
       speaking: calls.talking(aci, muted: p['muted'] == true),
       hand: calls.hands.contains(aci),
-      onTap: calls.stage && calls.moderator ? () => _stageMenu(aci) : null,
+      onTap: calls.stage && calls.moderator
+          ? () => _stageMenu(aci)
+          : calls.canRemove && !us
+              ? () => askRemoveFromCall(context, store, aci)
+              : null,
       feed: feed,
       mirror: us && _mirrorUs,
       onFlip: us && calls.cameraOn && !small ? () => calls.flipCamera() : null,
@@ -687,6 +678,9 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
       for (final a in calls.stageAudience)
         if (byAci[a] != null) byAci[a]!
     ];
+    // Core's headings and empty stage, the computer's too.
+    final stageLines = Pure.stageLines(speakers.length, audience.length,
+        hands: audience.where((p) => calls.hands.contains(p['aci'])).length, moderator: calls.moderator);
     return Column(children: [
       const SizedBox(height: 12),
       Row(mainAxisAlignment: MainAxisAlignment.center, children: [
@@ -716,8 +710,9 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
       if (calls.stage && calls.audience)
         Padding(
           padding: const EdgeInsets.only(top: 4),
-          child: Text('You’re in the audience: raise your hand to speak.', style: TextStyle(color: _night.muted)),
+          child: Text(Pure.stageWords['audience_note'] as String, style: TextStyle(color: _night.muted)),
         ),
+      JoinRequests(store: store),
       const SizedBox(height: 14),
       Expanded(
         child: layout.presenter != null
@@ -726,16 +721,16 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
                 if (!calls.stage)
                   _grid(everyone)
                 else ...[
-                  _section('Speakers · ${speakers.length}'),
+                  _section(stageLines['speakers'] as String),
                   if (speakers.isEmpty)
                     SliverToBoxAdapter(
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-                        child: Text('No one’s on the stage yet.', style: TextStyle(color: _night.muted)),
+                        child: Text(stageLines['empty'] as String, style: TextStyle(color: _night.muted)),
                       ),
                     ),
                   _grid(speakers),
-                  _section('Audience · ${audience.length}'),
+                  _section(stageLines['audience'] as String),
                   _grid(audience, aspect: 0.85),
                 ],
                 const SliverToBoxAdapter(child: SizedBox(height: 12)),
@@ -786,7 +781,7 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
           hand: group && calls.audience
               ? _RoundButton(
                   icon: Icons.back_hand_rounded,
-                  label: calls.handRaised ? 'Lower hand' : 'Raise hand',
+                  label: (calls.handRaised ? Pure.stageWords['lower_hand'] : Pure.stageWords['raise_hand']) as String,
                   on: calls.handRaised,
                   onTap: calls.toggleHand,
                 )
@@ -822,7 +817,8 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
           _RoundButton(icon: Icons.rocket_launch_rounded, label: 'Activities', on: showActivities, onTap: _toggleActivities),
         _RoundButton(
           icon: Icons.call_end_rounded,
-          label: group ? 'Leave' : 'End',
+          // A stage's is Discord's Leave Quietly (core's), as the computer's.
+          label: calls.stage ? Pure.stageWords['leave'] as String : (group ? 'Leave' : 'End'),
           color: Palette.dangerFill,
           onTap: () {
             if (calls.phase == 'ended') {
@@ -1280,9 +1276,12 @@ class _InCallBarState extends State<InCallBar> with _Ticking {
     final String when;
     if (c.inGroup) {
       what = c.title ?? 'Group call';
-      when = c.groupPhase == 'joined'
+      when = askingLine(store) ??
+          (c.groupPhase == 'joined'
           ? '${c.people.length + 1} in call · ${Pure.clock(DateTime.now().difference(c.joinedAt ?? DateTime.now()).inMilliseconds)}'
-          : 'Connecting…';
+          : c.groupPhase == 'waiting'
+              ? c.waitingWords
+              : 'Connecting…');
     } else {
       what = store.nameOf(c.peer ?? '');
       when = c.directStatus;
@@ -1792,9 +1791,13 @@ class _GroupCallButtonState extends State<GroupCallButton> {
     final title = widget.ch['name'] as String? ?? 'Group call';
     final people = store.inVoice(group);
     final here = store.calls.inGroup && store.calls.group == group;
-    if (people.isEmpty && !here) {
+    // Core's words, tip and what it does, the computer's too.
+    final b = Pure.callButton(widget.ch['kind'] as String? ?? 'group', title,
+        here: here, people: people.length, busy: !here && store.calls.active);
+    final action = b['action'] as String;
+    if (action == 'start') {
       return IconButton(
-        tooltip: 'Start a group call',
+        tooltip: b['tip'] as String,
         visualDensity: VisualDensity.compact,
         icon: const Icon(Icons.call_outlined),
         onPressed: () => startGroupCall(context, store, group, title),
@@ -1802,154 +1805,19 @@ class _GroupCallButtonState extends State<GroupCallButton> {
     }
     return Padding(
       padding: const EdgeInsets.only(left: 4),
-      child: FilledButton.icon(
-        style: FilledButton.styleFrom(
-          backgroundColor: Palette.green,
-          visualDensity: VisualDensity.compact,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Tooltip(
+        message: b['tip'] as String,
+        child: FilledButton.icon(
+          style: FilledButton.styleFrom(
+            backgroundColor: b['green'] == true ? Palette.green : null,
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+          ),
+          onPressed: action == 'none' ? null : () => joinGroupCall(context, store, group, title),
+          icon: const Icon(Icons.call_rounded, size: 18),
+          label: Text(b['label'] as String),
         ),
-        onPressed: () => joinGroupCall(context, store, group, title),
-        icon: const Icon(Icons.call_rounded, size: 18),
-        label: Text(here ? 'Open call' : 'Join call · ${people.length}'),
       ),
     );
   }
-}
-
-/// Signal's call links: make one, or join one by its link.
-Future<void> showCallLinks(BuildContext context, GuildStore store) async {
-  final name = TextEditingController();
-  final paste = TextEditingController();
-  await showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    backgroundColor: Palette.sidebar,
-    builder: (ctx) => Padding(
-      padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.of(ctx).viewInsets.bottom),
-      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('Call links', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: Palette.header)),
-        const SizedBox(height: 4),
-        Text('A link anyone can join a call with, Signal’s apps too. You let each person in.',
-            style: TextStyle(color: Palette.muted)),
-        const SizedBox(height: 14),
-        TextField(controller: name, decoration: const InputDecoration(labelText: 'Call name (optional)')),
-        const SizedBox(height: 10),
-        FilledButton.icon(
-          style: FilledButton.styleFrom(minimumSize: const Size(0, 46)),
-          icon: const Icon(Icons.add_link_rounded),
-          label: const Text('Create a call link'),
-          onPressed: () async {
-            try {
-              final info = await store.calls.service.createLink(name.text.trim());
-              if (!ctx.mounted) return;
-              Navigator.pop(ctx);
-              if (context.mounted) await showCallLink(context, store, info['link'] as String, info: info);
-            } catch (e) {
-              store.showNotice('$e');
-            }
-          },
-        ),
-        const Padding(padding: EdgeInsets.symmetric(vertical: 14), child: Divider(height: 1)),
-        TextField(
-          controller: paste,
-          decoration: const InputDecoration(labelText: 'Join with a link', hintText: 'https://signal.link/call/#key=…'),
-        ),
-        const SizedBox(height: 10),
-        OutlinedButton.icon(
-          style: OutlinedButton.styleFrom(minimumSize: const Size(0, 46)),
-          icon: const Icon(Icons.call_rounded),
-          label: const Text('Open the link'),
-          onPressed: () {
-            final link = paste.text.trim();
-            if (Pure.parseCallLink(link) == null) {
-              store.showNotice('That isn’t a Signal call link.');
-              return;
-            }
-            Navigator.pop(ctx);
-            showCallLink(context, store, link);
-          },
-        ),
-      ]),
-    ),
-  );
-}
-
-/// A call link: its name and state, Join, Copy.
-Future<void> showCallLink(BuildContext context, GuildStore store, String link, {Map<String, dynamic>? info}) async {
-  final read = info != null ? Future.value(info) : store.calls.service.readLink(link);
-  await showModalBottomSheet<void>(
-    context: context,
-    useSafeArea: true,
-    backgroundColor: Palette.sidebar,
-    builder: (ctx) => FutureBuilder<Map<String, dynamic>>(
-      future: read,
-      builder: (ctx, snap) {
-        final i = snap.data;
-        // Core's title for it ("Call link" when it has no name), as the desktop's.
-        final title = Pure.callLinkTitle(i?['name'] as String? ?? '');
-        final revoked = i?['revoked'] == true;
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(children: [
-              CircleAvatar(radius: 22, backgroundColor: Palette.blurple, child: const Icon(Icons.link_rounded, color: Colors.white)),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  EmojiText(title, store: store, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
-                  Text(
-                    snap.hasError
-                        ? '${snap.error}'
-                        : i == null
-                            ? 'Looking the link up…'
-                            : revoked
-                                ? 'This link was turned off.'
-                                : i['approval'] == true
-                                    ? 'An admin lets each person in'
-                                    : 'Anyone with the link can join',
-                    style: TextStyle(color: Palette.muted),
-                  ),
-                ]),
-              ),
-            ]),
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(color: Palette.input, borderRadius: BorderRadius.circular(8)),
-              child: SelectableText(link, style: TextStyle(color: Palette.text, fontSize: 12.5)),
-            ),
-            const SizedBox(height: 14),
-            Row(children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(minimumSize: const Size(0, 46)),
-                  icon: const Icon(Icons.copy_rounded),
-                  label: const Text('Copy link'),
-                  onPressed: () {
-                    Clipboard.setData(ClipboardData(text: link));
-                    store.showNotice('Call link copied.');
-                  },
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(backgroundColor: Palette.green, minimumSize: const Size(0, 46)),
-                  icon: const Icon(Icons.call_rounded),
-                  label: const Text('Join call'),
-                  onPressed: i == null || revoked
-                      ? null
-                      : () {
-                          Navigator.pop(ctx);
-                          joinCallLink(context, store, link, title);
-                        },
-                ),
-              ),
-            ]),
-          ]),
-        );
-      },
-    ),
-  );
 }

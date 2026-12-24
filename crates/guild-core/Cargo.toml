@@ -19,6 +19,10 @@ tracing.workspace = true
 hex.workspace = true
 anyhow.workspace = true
 verified-garbage = "0.1.1"
+# What we keep on disk, encrypted (at_rest): random bytes, and a key wiped
+# from memory once it's done with. Both already here through others.
+getrandom = "0.4"
+zeroize = "1"
 imbl = { version = "7", features = ["serde"] }
 unicode-segmentation = "1"
 # Profile photos: decode what the person picks, crop, scale and re-encode
@@ -35,10 +39,26 @@ color_quant = "1.1"
 tract-onnx = { version = "=0.23.12", optional = true, default-features = false }
 # Its matrix work spread over a few cores (rayon, which tract brings).
 tract-linalg = { version = "=0.23.12", optional = true, features = ["multithread-mm"] }
+# Voice messages recorded where the system has no AAC encoder at the phone's
+# 64 kbit/s (Linux; Windows' makes 96 and up): AAC-LC in pure Rust, MIT,
+# no dependencies; its decoder plays them back where players read no AAC
+# (voice_m4a.rs).
+ruaac = "0.2"
+# Videos where there's no system player to hand them to (video_play.rs: the
+# Linux and Windows desktops): H.264 and HEVC in Rust, no C and no
+# dependencies, MIT or Apache-2.0. Only those builds turn it on.
+rust_h264 = { version = "0.6.1", optional = true }
+rust_h265 = { version = "0.5", optional = true }
 
 [features]
 cutout = ["dep:tract-onnx", "dep:tract-linalg"]
+video = ["dep:rust_h264", "dep:rust_h265"]
 
 [dev-dependencies]
 emojis.workspace = true
 proptest = "1"
+# An MP4 parser of its own, to check the voice message files voice_m4a.rs writes.
+mp4 = "0.14"
+# `video`'s decoders, so its tests run with core's wherever they do.
+rust_h264 = "0.6.1"
+rust_h265 = "0.5"

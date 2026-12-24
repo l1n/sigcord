@@ -13,6 +13,7 @@
 
 mod device;
 mod file;
+pub mod frames;
 pub mod scrub;
 mod sink;
 
@@ -144,7 +145,7 @@ pub fn install_panic_hook() {
         std::panic::set_hook(Box::new(move |info| {
             if !busy() {
                 let bt = std::backtrace::Backtrace::force_capture();
-                tracing::error!(target: "panic", "{info}\n{bt}");
+                tracing::error!(target: "panic", "{info}\n{bt}{}", frames::places());
             }
             before(info);
         }));

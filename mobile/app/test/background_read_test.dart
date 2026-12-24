@@ -1,7 +1,9 @@
 // A chat open while the app runs in the background (Android's Stay
 // connected, or a notification's Mark read or Reply starting it) isn't
 // being read: what comes there stays unread, without read receipts, and
-// notifies, until the app is in front again (GuildStore.inFront).
+// notifies, until the app is in front again (GuildStore.inFront). The
+// open chat reads through core's read_open, which leaves a chat marked
+// unread during the visit (mark_unread_test.dart).
 import 'dart:async';
 import 'dart:ui' show AppLifecycleState;
 
@@ -29,7 +31,7 @@ void main() {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     final g = _Guild();
     await GuildStore(g).selectChannel(general);
-    expect(g.calls, contains('mark_read'));
+    expect(g.calls, contains('read_open'));
   });
 
   test('in the background a chat opens unread, and is read once the app is back in front', () async {
@@ -38,9 +40,9 @@ void main() {
     final store = GuildStore(g);
     await store.selectChannel(general);
     expect(g.calls, contains('messages'));
-    expect(g.calls, isNot(contains('mark_read')));
+    expect(g.calls, isNot(contains('read_open')));
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await store.backInFront();
-    expect(g.calls, contains('mark_read'));
+    expect(g.calls, contains('read_open'));
   });
 }

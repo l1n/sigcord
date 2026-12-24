@@ -40,6 +40,10 @@ Json adaInCommon() => {
 
 const nothing = {'servers': [], 'groups': [], 'summary': 'No servers or groups in common'};
 
+/// The core's answer for someone we share nothing with: asked for a
+/// message request's chat, with Signal's caution (InCommon::caution).
+Json strangerInCommon(Map<String, dynamic> p) => {...nothing, if (p['request'] == true) 'caution': 'Review requests carefully.'};
+
 class _MapSource extends FakeSource {
   _MapSource()
       : super(enabledView(), people: [
@@ -65,7 +69,7 @@ class _Guild extends Fake implements Guild {
   Future<dynamic> call(String method, [Map<String, dynamic> params = const {}]) async {
     calls.add((method, params));
     return switch (method) {
-      'groups_in_common' => params['member'] == 'ada' ? adaInCommon() : nothing,
+      'groups_in_common' => params['member'] == 'ada' ? adaInCommon() : strangerInCommon(params),
       'profile' => {'name': params['member'] == 'ada' ? 'Ada' : 'Bo', 'profile_name': '', 'about': '', 'about_emoji': ''},
       'blocked' => <dynamic>[],
       _ => null,
@@ -150,7 +154,12 @@ void main() {
 
   testWidgets('a 1:1 chat’s start: Signal’s Member of…, and the caution for a request with nothing in common', (tester) async {
     final opened = <(String?, String?)>[];
-    Future<dynamic> call(String m, Map<String, dynamic> p) async => p['member'] == 'ada' ? adaInCommon() : nothing;
+    final asked = <Map<String, dynamic>>[];
+    Future<dynamic> call(String m, Map<String, dynamic> p) async {
+      asked.add(p);
+      return p['member'] == 'ada' ? adaInCommon() : strangerInCommon(p);
+    }
+
     Widget intro(String aci, {bool request = false}) => MaterialApp(
             home: Scaffold(
                 body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -176,10 +185,37 @@ void main() {
     await tester.pump();
     expect(find.text('No servers or groups in common'), findsOneWidget);
     expect(find.text('Review requests carefully.'), findsNothing);
+    expect(asked.last.containsKey('request'), isFalse);
     await tester.pumpWidget(intro('stranger', request: true));
     await tester.pump();
+    expect(asked.last['request'], isTrue, reason: 'core is told it’s a request');
     expect(find.text('No servers or groups in common'), findsOneWidget);
     expect(find.text('Review requests carefully.'), findsOneWidget);
+  });
+
+  testWidgets('a request’s details say what its start says: the caution, from core', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.5;
+    addTearDown(tester.view.reset);
+    final g = _Guild();
+    final store = _Store(g);
+    final stranger = {'kind': 'dm', 'peer': 'stranger', 'name': 'Stranger', 'group': 'dm-stranger', 'request': true};
+    await tester.pumpWidget(host((ctx) => showChatMenu(ctx, store, stranger)));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    final asked = g.calls.where((c) => c.$1 == 'groups_in_common').last.$2;
+    expect(asked, {'member': 'stranger', 'request': true});
+    expect(find.text('NO SERVERS OR GROUPS IN COMMON'), findsOneWidget);
+    expect(find.text('Review requests carefully.'), findsOneWidget);
+
+    // Accepted: no caution, and core isn't told it's a request.
+    await tester.pumpWidget(const SizedBox()); // the last sheet goes with its app
+    await tester.pumpWidget(host((ctx) => showChatMenu(ctx, store, {...stranger, 'request': false})));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(g.calls.where((c) => c.$1 == 'groups_in_common').last.$2, {'member': 'stranger'});
+    expect(find.text('NO SERVERS OR GROUPS IN COMMON'), findsOneWidget);
+    expect(find.text('Review requests carefully.'), findsNothing);
   });
 
   testWidgets('the profile sheet: the line opens the list; a tap closes the sheet and opens the chat', (tester) async {

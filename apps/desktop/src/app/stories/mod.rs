@@ -133,8 +133,10 @@ impl GuildApp {
         }
         if self.stories.open.is_none() {
             let reply = cx.new(|cx| InputState::new(window, cx).placeholder("Reply"));
-            let text = cx.new(|cx| gpui_kit::component::input::TextareaState::new(window, cx).placeholder("Add text").auto_grow(2, 6));
-            let caption = cx.new(|cx| InputState::new(window, cx).placeholder("Add a caption"));
+            // The composer's words are core's (story_compose), the phone's too.
+            let words = guild_core::story_compose::words();
+            let text = cx.new(|cx| gpui_kit::component::input::TextareaState::new(window, cx).placeholder(words.text_hint.clone()).auto_grow(2, 6));
+            let caption = cx.new(|cx| InputState::new(window, cx).placeholder(words.caption_hint.clone()));
             let subs = vec![
                 cx.subscribe_in(&reply, window, |this, _, ev: &InputEvent, w, cx| {
                     if let Some(s) = this.stories.open.as_mut() {

@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 
 import 'native.dart' show NativeError;
+import 'pure.dart';
 import 'store.dart';
 
 /// Shows a captcha page (`url`, or a page of our own as `html`) and
@@ -28,9 +29,6 @@ class Captcha {
   static Future<String?> _native({String? url, String? html}) => _channel.invokeMethod<String>('open', {'url': url, 'html': html});
 }
 
-const verifyText = 'Signal wants to check that a person is sending from this device before it takes more messages. '
-    'Answer its captcha, and the messages it held up go again.';
-
 /// Verify: say why, show the check, send its answer, and say how it went.
 /// [ask]: false goes straight to the check (screenshots).
 Future<void> verifyChallenge(BuildContext context, GuildStore store, {bool ask = true}) async {
@@ -38,21 +36,23 @@ Future<void> verifyChallenge(BuildContext context, GuildStore store, {bool ask =
   try {
     ch = await store.guild.call('challenge') as Json?;
   } catch (e) {
-    store.showNotice('Couldn’t verify: ${_said(e)}');
+    store.showNotice(Pure.verifyFailed(_said(e)));
     return;
   }
   if (ch == null) {
-    store.showNotice('Signal isn’t asking for a check now. Retry the message.');
+    store.showNotice(Pure.verifyWords()['not_asking'] as String);
     return;
   }
   if (!context.mounted) return;
   final demo = ch['html'] != null;
+  // Verify's explanation, from core (guild_core::challenge).
+  final why = Pure.verifyWords()['text'] as String;
   final go = !ask || await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
       key: const ValueKey('verify-dialog'),
       title: const Text('Verify you’re human'),
-      content: Text(demo ? '$verifyText\n\nThis is the demo: its check is made up, and nothing leaves this device.' : verifyText),
+      content: Text(demo ? '$why\n\nThis is the demo: its check is made up, and nothing leaves this device.' : why),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Not now')),
         FilledButton(key: const ValueKey('verify-continue'), onPressed: () => Navigator.pop(ctx, true), child: const Text('Continue')),
@@ -71,13 +71,10 @@ Future<void> verifyChallenge(BuildContext context, GuildStore store, {bool ask =
   if (link == null) return;
   try {
     final n = await store.guild.call('answer_challenge', {'token': ch['token'], 'captcha': link}) as int? ?? 0;
-    store.showNotice(switch (n) {
-      0 => 'Thanks: you’re verified.',
-      1 => 'Thanks: your message is going again.',
-      _ => 'Thanks: your $n messages are going again.',
-    });
+    // Core's words, the desktop's too.
+    store.showNotice(Pure.verifyAnswered(n));
   } catch (e) {
-    store.showNotice('Couldn’t verify: ${_said(e)}');
+    store.showNotice(Pure.verifyFailed(_said(e)));
   }
 }
 

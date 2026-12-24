@@ -1,6 +1,6 @@
 // Server management: create and edit the server, channels, categories and
 // roles, assign roles, invite, kick, ban and unban, server emoji, nicknames,
-// following opt-in channels, ownership and leaving. Changes become manifest
+// following opt-in channels, ownership, leaving and deleting. Changes become manifest
 // snapshots in the server's control group; a client with Signal admin powers
 // carries out the group membership changes. Each action is offered only to
 // those whose permissions allow it (guild-core checks again).
@@ -19,6 +19,8 @@ import 'audit.dart';
 import 'calls.dart' show isCallChannel;
 import 'automod.dart';
 import 'commands.dart';
+import 'copy_ids.dart';
+import 'delete_server.dart';
 import 'stickers.dart';
 import 'discover.dart';
 import 'dms.dart';
@@ -31,9 +33,10 @@ import 'in_common.dart';
 import 'invites.dart';
 import 'messages.dart' show PackImage;
 import 'mod_reason.dart';
-import 'notify.dart';
+import 'notify_menu.dart';
 import 'onboarding.dart';
 import 'overrides.dart';
+import 'person_menu.dart' show personActions, personTiles;
 import 'profiles.dart';
 import 'pure.dart';
 import 'reports.dart';
@@ -41,11 +44,6 @@ import 'templates.dart';
 import 'store.dart';
 import 'theme.dart';
 import 'webhooks.dart';
-
-/// Slowmode choices, as in Discord (seconds; 0 is off).
-const slowmodes = [0, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 21600];
-
-const _roleColors = [0x5865F2, 0x2ECC71, 0x9B59B6, 0xE91E63, 0xF1C40F, 0xE67E22, 0xE74C3C, 0x1ABC9C, 0x95A5A6];
 
 Future<void> showServerMenu(BuildContext context, GuildStore store) async {
   // Core's answers: what we may do here, and which settings pages we'd see.
@@ -57,6 +55,9 @@ Future<void> showServerMenu(BuildContext context, GuildStore store) async {
     f();
   }
 
+  // The mute and notification rows, from core (notify_menu.dart).
+  final notify = await NotifyMenu.load(store, store.serverId!, {'kind': 'server'});
+  if (!context.mounted) return;
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -73,7 +74,8 @@ Future<void> showServerMenu(BuildContext context, GuildStore store) async {
             if (can('invite'))
               ListTile(
                   leading: const Icon(Icons.person_add_alt_1_rounded),
-                  title: const Text('Invite people'),
+                  // Core's words, the computer's menu's too.
+                  title: Text(Pure.appWords['invite_people'] as String),
                   subtitle: Text(store.tree?['invite_link'] != null ? 'Invite link and contacts' : 'From your contacts, or turn on a link'),
                   onTap: () => go(ctx, () => showInvite(context, store))),
             if (cap('join_requests'))
@@ -83,59 +85,47 @@ Future<void> showServerMenu(BuildContext context, GuildStore store) async {
                     label: Text('${store.tree?['join_requests']}'),
                     child: const Icon(Icons.how_to_reg_rounded),
                   ),
-                  title: const Text('Join requests'),
+                  title: Text(Pure.page('join_requests')),
                   subtitle: const Text('People asking to join with the link'),
                   onTap: () => go(ctx, () => showJoinRequests(context, store))),
             ReportsTile(store: store, onTap: () => go(ctx, () => showReports(context, store))),
             ListTile(
                 leading: const Icon(Icons.event_rounded),
-                title: Text(store.upcomingEvents == 1 ? '1 Event' : '${store.upcomingEvents} Events'),
+                title: Text(store.eventsSummary['label'] as String),
                 subtitle: can('manage_events') ? const Text('See and schedule events') : null,
                 onTap: () => go(ctx, () => showEvents(context, store))),
-            ListTile(
-                leading: Icon(store.servers.where((s) => s['id'] == store.serverId).firstOrNull?['muted'] == true
-                    ? Icons.notifications_off_outlined
-                    : Icons.notifications_none_rounded),
-                title: const Text('Mute and notifications'),
-                onTap: () => go(ctx, () => showNotifyOptions(context, store, target: store.serverId!, noun: 'server'))),
-            if (cap('webhooks') && !cap('overview')) ...[
+            ...notifyTiles(context, ctx, store, notify),
+            // Core's: some settings page is ours (the computer's rule too),
+            // not only its overview. Webhooks and follows are in it.
+            if (cap('settings'))
               ListTile(
-                  leading: const Icon(Icons.webhook_rounded),
-                  title: const Text('Webhooks'),
-                  onTap: () => go(ctx, () => showWebhooks(context, store))),
-              ListTile(
-                  leading: const Icon(Icons.terminal_rounded),
-                  title: const Text('Slash commands'),
-                  onTap: () => go(ctx, () => showSlashCommands(context, store))),
-            ],
-            if (cap('overview'))
-              ListTile(
+                  key: const ValueKey('menu-server-settings'),
                   leading: const Icon(Icons.settings_rounded),
-                  title: const Text('Server settings'),
-                  subtitle: const Text('Name, description and icon'),
+                  title: Text(Pure.appWords['server_settings'] as String),
+                  subtitle: cap('overview') ? const Text('Name, description and icon') : null,
                   onTap: () => go(ctx, () => showServerSettings(context, store))),
             if (cap('discovery'))
               ListTile(
                   leading: const Icon(Icons.explore_outlined),
-                  title: const Text('Discovery'),
+                  title: Text(Pure.page('discovery')),
                   subtitle: const Text('List the server in directory channels'),
                   onTap: () => go(ctx, () => showDiscoverySettings(context, store))),
             if (cap('audit'))
               ListTile(
                   leading: const Icon(Icons.history_rounded),
-                  title: const Text('Audit log'),
+                  title: Text(Pure.page('audit')),
                   subtitle: const Text('Who changed what'),
                   onTap: () => go(ctx, () => showAuditLog(context, store))),
             if (cap('automod'))
               ListTile(
                   leading: const Icon(Icons.shield_outlined),
-                  title: const Text('AutoMod'),
+                  title: Text(Pure.page('automod')),
                   subtitle: const Text('Blocked words'),
                   onTap: () => go(ctx, () => showAutomod(context, store))),
             if (cap('rules'))
               ListTile(
                   leading: const Icon(Icons.rule_rounded),
-                  title: const Text('Rules'),
+                  title: Text(Pure.page('rules')),
                   subtitle: const Text('What members agree to before posting'),
                   onTap: () => go(ctx, () => showRulesEditor(context, store))),
             if (store.hasOnboarding)
@@ -152,35 +142,35 @@ Future<void> showServerMenu(BuildContext context, GuildStore store) async {
             if (can('manage_channels')) ...[
               ListTile(
                   leading: const Icon(Icons.add_comment_rounded),
-                  title: const Text('Create channel'),
+                  title: Text(Pure.menuWords['create_channel'] as String),
                   subtitle: Text(store.caps['group_admin'] == true ? 'Creates a new Signal group' : 'Needs a desktop admin client'),
                   enabled: store.caps['group_admin'] == true,
                   onTap: () => go(ctx, () => showCreateChannel(context, store))),
               ListTile(
                   leading: const Icon(Icons.create_new_folder_rounded),
-                  title: const Text('Create category'),
+                  title: Text(Pure.menuWords['create_category'] as String),
                   onTap: () => go(ctx, () => _createCategory(context, store))),
             ],
             if (cap('roles'))
               ListTile(
                   leading: const Icon(Icons.shield_rounded),
-                  title: const Text('Roles'),
+                  title: Text(Pure.page('roles')),
                   subtitle: const Text('Create, edit and delete roles'),
                   onTap: () => go(ctx, () => showRoles(context, store))),
             if (cap('emoji'))
               ListTile(
                   leading: const Icon(Icons.add_reaction_rounded),
-                  title: const Text('Emoji'),
+                  title: Text(Pure.page('emoji')),
                   subtitle: const Text('Upload and remove server emoji'),
                   onTap: () => go(ctx, () => showEmojiManager(context, store))),
             if (cap('bans'))
               ListTile(
                   leading: const Icon(Icons.gavel_rounded),
-                  title: const Text('Bans'),
+                  title: Text(Pure.page('bans')),
                   onTap: () => go(ctx, () => showBans(context, store))),
             ListTile(
                 leading: const Icon(Icons.badge_rounded),
-                title: const Text('Change nickname'),
+                title: Text(Pure.menuWords['edit_server_profile'] as String),
                 subtitle: const Text('How you appear in this server'),
                 onTap: () => go(ctx, () => showNickname(context, store))),
             ListTile(
@@ -190,13 +180,16 @@ Future<void> showServerMenu(BuildContext context, GuildStore store) async {
             if (owner)
               ListTile(
                   leading: Icon(Icons.workspace_premium_rounded, color: Palette.danger),
-                  title: Text('Transfer ownership', style: TextStyle(color: Palette.danger)),
+                  title: Text(Pure.menuWords['transfer_ownership'] as String, style: TextStyle(color: Palette.danger)),
                   onTap: () => go(ctx, () => showTransferOwnership(context, store)))
-            else
+            // Core's: a server, not ours (the computer's menus too).
+            else if (store.tree?['can_leave'] == true)
               ListTile(
                   leading: Icon(Icons.logout_rounded, color: Palette.danger),
-                  title: Text('Leave server', style: TextStyle(color: Palette.danger)),
+                  title: Text(Pure.appWords['leave_server'] as String, style: TextStyle(color: Palette.danger)),
                   onTap: () => go(ctx, () => confirmLeave(context, store))),
+            // Developer Mode's ids (copy_ids.dart).
+            CopyTiles(store: store, target: {'kind': 'server', 'server': store.serverId}),
           ]),
         ),
       ),
@@ -264,8 +257,8 @@ Future<void> _createCategory(BuildContext context, GuildStore store) async {
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
-      title: const Text('Create category'),
-      content: TextField(controller: name, autofocus: true, decoration: const InputDecoration(labelText: 'Name')),
+      title: Text(Pure.menuWords['create_category'] as String),
+      content: TextField(controller: name, autofocus: true, decoration: InputDecoration(labelText: Pure.menuWords['category_name'] as String)),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
         FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Create')),
@@ -276,11 +269,18 @@ Future<void> _createCategory(BuildContext context, GuildStore store) async {
   await store.run(() => store.guild.call('create_category', {'server': store.serverId, 'name': name.text.trim()}));
 }
 
-/// A category's sheet (long-press it, needs manage_channels): rename it, or
-/// delete it. Its channels stay, as in Discord, among the uncategorised.
+/// A category's sheet (long-press it): its mute and notification rows
+/// from core (notify_menu.dart) for everyone, then, with manage_channels,
+/// edit (rename) it, add a channel to it, or delete it, in Discord's
+/// order, its words from menu_words. Its channels stay, as in Discord,
+/// among the uncategorised.
 Future<void> showCategorySheet(BuildContext context, GuildStore store, Json cat) async {
   final id = cat['id'] as String?;
-  if (id == null || !store.can('manage_channels')) return;
+  final server = store.serverId;
+  if (id == null || server == null) return;
+  final manage = store.can('manage_channels');
+  final notify = await NotifyMenu.load(store, Pure.categoryTarget(server, id), {'kind': 'category'});
+  if (!context.mounted) return;
   final pick = await showModalBottomSheet<String>(
     context: context,
     builder: (ctx) => SafeArea(
@@ -290,16 +290,24 @@ Future<void> showCategorySheet(BuildContext context, GuildStore store, Json cat)
           child: EmojiText((cat['name'] as String? ?? '').toUpperCase(),
               store: store, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Palette.header)),
         ),
-        ListTile(
-            leading: const Icon(Icons.add_comment_rounded),
-            title: const Text('Create channel'),
-            enabled: store.caps['group_admin'] == true,
-            onTap: () => Navigator.pop(ctx, 'channel')),
-        ListTile(leading: const Icon(Icons.edit_rounded), title: const Text('Rename category'), onTap: () => Navigator.pop(ctx, 'rename')),
-        ListTile(
-            leading: Icon(Icons.delete_rounded, color: Palette.danger),
-            title: Text('Delete category', style: TextStyle(color: Palette.danger)),
-            onTap: () => Navigator.pop(ctx, 'delete')),
+        ...notifyTiles(context, ctx, store, notify),
+        if (manage) ...[
+          ListTile(
+              leading: const Icon(Icons.edit_rounded),
+              title: Text(Pure.menuWords['edit_category'] as String),
+              onTap: () => Navigator.pop(ctx, 'rename')),
+          ListTile(
+              leading: const Icon(Icons.add_comment_rounded),
+              title: Text(Pure.menuWords['create_channel'] as String),
+              enabled: store.caps['group_admin'] == true,
+              onTap: () => Navigator.pop(ctx, 'channel')),
+          ListTile(
+              leading: Icon(Icons.delete_rounded, color: Palette.danger),
+              title: Text(Pure.menuWords['delete_category'] as String, style: TextStyle(color: Palette.danger)),
+              onTap: () => Navigator.pop(ctx, 'delete')),
+        ],
+        // Developer Mode's ids (copy_ids.dart).
+        CopyTiles(store: store, target: {'kind': 'category', 'server': store.serverId, 'category': id}),
       ]),
     ),
   );
@@ -312,8 +320,8 @@ Future<void> showCategorySheet(BuildContext context, GuildStore store, Json cat)
       final ok = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('Rename category'),
-          content: TextField(controller: name, autofocus: true, decoration: const InputDecoration(labelText: 'Name')),
+          title: Text(Pure.menuWords['edit_category'] as String),
+          content: TextField(controller: name, autofocus: true, decoration: InputDecoration(labelText: Pure.menuWords['category_name'] as String)),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
             FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
@@ -333,10 +341,6 @@ List<Map<String, dynamic>> _roles(GuildStore store) => ((store.members?['roles']
 
 Future<void> showCreateChannel(BuildContext context, GuildStore store, {String? category, String kind = 'text'}) =>
     showChannelEditor(context, store, category: category, kind: kind);
-
-/// The channel kinds the editor offers. Others (from a newer app) show as
-/// they are and are left alone on save.
-const channelKinds = ['text', 'announcement', 'voice', 'stage'];
 
 /// Create a channel, or with [channel] edit it.
 Future<void> showChannelEditor(BuildContext context, GuildStore store, {Json? channel, String? category, String kind = 'text'}) async {
@@ -365,28 +369,34 @@ Future<void> showChannelEditor(BuildContext context, GuildStore store, {Json? ch
   var private = picked.isNotEmpty;
   var optIn = current?['opt_in'] == true;
   var slowmode = (current?['slowmode'] as int?) ?? 0;
-  var forum = current?['forum'] == true;
-  var media = current?['media'] == true;
+  final wasForum = current?['forum'] == true;
+  final wasMedia = current?['media'] == true;
+  // Core's kinds, Discord's six one at a time (the computer's too); a kind
+  // from a newer app stays a choice and is left alone on save.
+  final wasKey = Pure.channelKindKey(wasKind, forum: wasForum, media: wasMedia);
+  var key = wasKey;
+  final kindChoices = Pure.channelKindChoices(wasKey);
   var ageRestricted = current?['age_restricted'] == true;
   final wasDirectory = current?['directory'] == true;
   var directory = wasDirectory;
   var tags = ((current?['tags'] as List?) ?? const []).cast<String>().toList();
-  // One set elsewhere (a bot, a template, the desktop) stays a choice, so
-  // saving another change keeps it.
-  final slowChoices = {...slowmodes, slowmode}.toList()..sort();
+  // Core's lengths (Pure.slowmodeChoices), the desktop's too; one set
+  // elsewhere (a bot, a template) stays a choice, so saving another change
+  // keeps it.
+  final slowChoices = Pure.slowmodeChoices(slowmode);
   final roles = _roles(store);
   if (!context.mounted) return;
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) => AlertDialog(
-        title: Text(editing ? 'Edit channel' : 'Create channel'),
+        title: Text(Pure.menuWords[editing ? 'edit_channel' : 'create_channel'] as String),
         content: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             TextField(
                 controller: name,
                 autofocus: !editing,
-                decoration: InputDecoration(labelText: 'Channel name', prefixText: isCallChannel(kind) ? null : '# ')),
+                decoration: InputDecoration(labelText: 'Channel name', prefixText: isCallChannel(key) ? null : '# ')),
             if (editing) ...[
               const SizedBox(height: 8),
               TextField(controller: topic, maxLines: 3, minLines: 1, decoration: const InputDecoration(labelText: 'Topic')),
@@ -403,36 +413,20 @@ Future<void> showChannelEditor(BuildContext context, GuildStore store, {Json? ch
                 onChanged: (v) => set(() => cat = v),
               ),
             const SizedBox(height: 8),
-            SegmentedButton<String>(
-              showSelectedIcon: false,
-              style: const ButtonStyle(
-                  visualDensity: VisualDensity.compact, padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 4))),
-              segments: [
-                // Labels only, shrunk to fit: with icons they don't fit a
-                // phone's dialog.
-                for (final (k, l) in [('text', 'Text'), ('announcement', 'Announce'), ('voice', 'Voice'), ('stage', 'Stage')])
-                  ButtonSegment(value: k, label: FittedBox(fit: BoxFit.scaleDown, child: Text(l, maxLines: 1, softWrap: false))),
-                if (!channelKinds.contains(wasKind)) ButtonSegment(value: wasKind, label: Text(wasKind)),
-              ],
-              selected: {kind},
-              onSelectionChanged: (s) => set(() {
-                kind = s.first;
-                if (isCallChannel(kind)) {
-                  forum = false;
-                  media = false;
-                }
-              }),
-            ),
-            if (isCallChannel(kind))
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  kind == 'stage'
-                      ? 'A voice channel where only speakers talk: moderators invite people up, everyone else listens. It has a chat too.'
-                      : 'Members join its call, from the phone or the desktop app. It has a chat too.',
-                  style: TextStyle(color: Palette.muted, fontSize: 12.5),
+            Wrap(spacing: 6, runSpacing: 4, children: [
+              for (final c in kindChoices)
+                ChoiceChip(
+                  label: Text(c['label'] as String),
+                  selected: key == c['key'],
+                  onSelected: (_) => set(() => key = c['key'] as String),
                 ),
-              ),
+            ]),
+            for (final c in kindChoices)
+              if (c['key'] == key && (c['help'] as String).isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(c['help'] as String, style: TextStyle(color: Palette.muted, fontSize: 12.5)),
+                ),
             if (editing) ...[
               const SizedBox(height: 10),
               DropdownButtonFormField<int>(
@@ -441,40 +435,20 @@ Future<void> showChannelEditor(BuildContext context, GuildStore store, {Json? ch
                   labelText: 'Slowmode',
                   helperText: 'How long members wait between messages',
                 ),
-                items: [for (final s in slowChoices) DropdownMenuItem(value: s, child: Text(s == 0 ? 'Off' : Pure.shortDuration(s)))],
+                items: [for (final c in slowChoices) DropdownMenuItem(value: c['secs'] as int, child: Text(c['label'] as String))],
                 onChanged: (v) => set(() => slowmode = v ?? 0),
               ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Directory channel'),
-                subtitle: const Text('Invite links posted here show in members’ Discover'),
-                value: directory,
-                onChanged: (v) => set(() => directory = v),
-              ),
+              // Core's rule, the computer's too: a text or announcement chat.
+              if (Pure.directoryOk(key))
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Directory channel'),
+                  subtitle: const Text('Servers post their listings here, and everyone in this server finds them under Discover.'),
+                  value: directory,
+                  onChanged: (v) => set(() => directory = v),
+                ),
             ],
-            if (!isCallChannel(kind)) ...[
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Forum'),
-                subtitle: const Text('Posts with titles and tags instead of a chat'),
-                value: forum,
-                onChanged: (v) => set(() {
-                  forum = v;
-                  if (!v) media = false;
-                }),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Media channel'),
-                subtitle: const Text('A gallery: every post is an image or video'),
-                value: media,
-                onChanged: (v) => set(() {
-                  media = v;
-                  if (v) forum = true;
-                }),
-              ),
-              if (forum) TagEditor(store: store, tags: tags, onChanged: (t) => set(() => tags = t)),
-            ],
+            if (key == 'forum' || key == 'media') TagEditor(store: store, tags: tags, onChanged: (t) => set(() => tags = t)),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Age-restricted'),
@@ -517,12 +491,18 @@ Future<void> showChannelEditor(BuildContext context, GuildStore store, {Json? ch
   );
   if (ok != true || name.text.trim().isEmpty) return;
   final visible = private ? picked.toList() : <String>[];
+  // What the kind picked saves (core's); one left as it was is saved as it was.
+  final parts = key == wasKey ? {'kind': wasKind, 'forum': wasForum, 'media': wasMedia} : Pure.channelKindParts(key);
+  kind = parts['kind'] as String;
+  final forum = parts['forum'] == true, media = parts['media'] == true;
+  // A kind that can't be a directory isn't one any more.
+  if (!Pure.directoryOk(key)) directory = false;
   if (!editing) {
     await store.run(() => store.guild.call('create_channel', {
           'server': store.serverId,
           'name': name.text.trim(),
           'category': cat,
-          'kind': channelKinds.contains(kind) ? kind : 'text',
+          'kind': kind,
           'roles': visible,
           'opt_in': optIn,
           'forum': forum,
@@ -573,6 +553,9 @@ Future<void> showChannelSheet(BuildContext context, GuildStore store, Json ch) a
     if (optIn && following && !joined) 'Waiting to be added',
     if (!optIn && !joined) 'Not in its Signal group yet',
   ];
+  // The mute and notification rows, from core (notify_menu.dart).
+  final notify = await NotifyMenu.load(store, ch['group'] as String, channelPlace(store, ch));
+  if (!context.mounted) return;
   await showModalBottomSheet<void>(
     context: context,
     builder: (ctx) => SafeArea(
@@ -604,16 +587,10 @@ Future<void> showChannelSheet(BuildContext context, GuildStore store, Json ch) a
         // As a chat's menu: Mark as read where there's something to read,
         // and a timer we can't change here, with what would let us.
         if (ch['can_mark_read'] == true) markReadTile(context, ctx, store, ch),
+        if (ch['can_mark_unread'] == true) markUnreadChatTile(ctx, store, ch),
         if (ch['timer_note'] is String) timerNoteTile(ch),
-        ListTile(
-          leading: Icon(ch['muted'] == true ? Icons.notifications_off_outlined : Icons.notifications_none_rounded),
-          title: Text(ch['muted'] == true ? 'Muted' : 'Mute and notifications'),
-          onTap: () {
-            Navigator.pop(ctx);
-            showNotifyOptions(context, store, target: ch['group'] as String, noun: 'channel', inherit: 'Use server default');
-          },
-        ),
-        if (optIn && !following)
+        ...notifyTiles(context, ctx, store, notify),
+        if (ch['can_follow'] == true)
           ListTile(
             leading: const Icon(Icons.add_circle_outline_rounded),
             title: const Text('Follow'),
@@ -646,24 +623,28 @@ Future<void> showChannelSheet(BuildContext context, GuildStore store, Json ch) a
         if (manage) ...[
           ListTile(
             leading: const Icon(Icons.edit_rounded),
-            title: const Text('Edit channel'),
+            title: Text(Pure.menuWords['edit_channel'] as String),
             onTap: () {
               Navigator.pop(ctx);
               showChannelEditor(context, store, channel: ch);
             },
           ),
-          ListTile(
-            leading: const Icon(Icons.admin_panel_settings_outlined),
-            title: const Text('Permissions'),
-            subtitle: const Text('Who may post and react here'),
-            onTap: () {
-              Navigator.pop(ctx);
-              showChannelPermissions(context, store, ch);
-            },
-          ),
+          // Overrides are manage_roles in core (the computer's
+          // Permissions page asks the same): Manage Channels alone got a
+          // page whose every change core refused.
+          if (store.can('manage_roles'))
+            ListTile(
+              leading: const Icon(Icons.admin_panel_settings_outlined),
+              title: Text(Pure.menuWords['permissions'] as String),
+              subtitle: const Text('Who may post and react here'),
+              onTap: () {
+                Navigator.pop(ctx);
+                showChannelPermissions(context, store, ch);
+              },
+            ),
           ListTile(
             leading: Icon(Icons.delete_outline_rounded, color: Palette.danger),
-            title: Text('Delete channel', style: TextStyle(color: Palette.danger)),
+            title: Text(Pure.menuWords['delete_channel'] as String, style: TextStyle(color: Palette.danger)),
             onTap: () async {
               Navigator.pop(ctx);
               if (await confirmAsk(context, store, Pure.deleteChannelConfirm(ch['name'] as String? ?? ''))) {
@@ -677,6 +658,8 @@ Future<void> showChannelSheet(BuildContext context, GuildStore store, Json ch) a
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
             child: Text('Your roles decide which channels you are in.', style: TextStyle(color: Palette.muted)),
           ),
+        // Developer Mode's ids (copy_ids.dart).
+        CopyTiles(store: store, target: {'kind': 'channel', 'group': ch['group']}),
         const SizedBox(height: 8),
       ]),
     ),
@@ -684,9 +667,8 @@ Future<void> showChannelSheet(BuildContext context, GuildStore store, Json ch) a
 }
 
 Future<void> confirmUnfollow(BuildContext context, GuildStore store, Json ch) async {
-  if (await confirm(
-      context, 'Unfollow #${ch['name']}?', 'You’ll be removed from its Signal group. You can follow it again any time.', 'Unfollow',
-      danger: false)) {
+  // Core's question, the desktop's too.
+  if (await confirmAsk(context, store, Pure.unfollowChannelConfirm(ch['name'] as String? ?? ''))) {
     await store.follow(ch, false);
   }
 }
@@ -726,7 +708,11 @@ Future<void> showRoles(BuildContext context, GuildStore store) async {
                     Builder(builder: (_) {
                       final editable = r['editable'] == true;
                       final members = r['members'] as int? ?? 0;
-                      return ListTile(
+                      // A long-press, editable or not: Developer Mode's ids (copy_ids.dart).
+                      return GestureDetector(
+                        onLongPress: () => showCopySheet(context, store, {'kind': 'role', 'server': store.serverId, 'role': r['id']},
+                            heading: r['name'] as String?),
+                        child: ListTile(
                         enabled: editable,
                         leading: CircleAvatar(radius: 10, backgroundColor: roleColor(r['color'])),
                         title: roleLabel(store, r),
@@ -738,7 +724,7 @@ Future<void> showRoles(BuildContext context, GuildStore store) async {
                             style: TextStyle(color: Palette.muted)),
                         trailing: editable ? const Icon(Icons.chevron_right_rounded) : const Icon(Icons.lock_outline_rounded, size: 18),
                         onTap: () => showRoleEditor(context, store, role: r),
-                      );
+                      ));
                     }),
                 ]),
               ),
@@ -765,12 +751,15 @@ Future<void> showRoleEditor(BuildContext context, GuildStore store, {Json? role}
     return;
   }
   final choices = ((editor['permissions'] as List?) ?? const []).cast<Json>();
-  final name = TextEditingController(text: role?['name'] as String? ?? '');
-  final emoji = TextEditingController(text: role?['emoji'] as String? ?? '');
-  var color = (role?['color'] as int?) ?? _roleColors.first;
-  final colors = [if (!_roleColors.contains(color)) color, ..._roleColors];
-  var hoist = role == null ? true : role['hoist'] == true;
-  var mentionable = role?['mentionable'] == true;
+  // Core's start and swatches (the computer's too): the role as it is, or
+  // the first swatch, shown apart.
+  final start = (editor['start'] as Json?) ?? const {};
+  final name = TextEditingController(text: start['name'] as String? ?? '');
+  final emoji = TextEditingController(text: start['emoji'] as String? ?? '');
+  var color = (start['color'] as int?) ?? 0;
+  final colors = ((editor['colors'] as List?) ?? const []).cast<int>();
+  var hoist = start['hoist'] == true;
+  var mentionable = start['mentionable'] == true;
   final perms = <String>{for (final c in choices) if (c['on'] == true) c['key'] as String};
   if (!context.mounted) return;
   final result = await showDialog<String>(
@@ -880,24 +869,29 @@ Future<void> showServerSettings(BuildContext context, GuildStore store) async {
   final name = TextEditingController(text: st['name'] as String? ?? '');
   final description = TextEditingController(text: st['description'] as String? ?? '');
   final icon = TextEditingController(text: st['icon_emoji'] as String? ?? '');
+  // Opened for any page of it we have (core's caps.settings): the name,
+  // description and icon only with the overview's.
+  final overview = store.cap('overview');
   if (!context.mounted) return;
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
-      title: const Text('Server settings'),
+      title: Text(Pure.appWords['server_settings'] as String),
       content: SingleChildScrollView(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(controller: name, decoration: const InputDecoration(labelText: 'Server name')),
-          const SizedBox(height: 8),
-          TextField(controller: description, minLines: 2, maxLines: 5, decoration: const InputDecoration(labelText: 'Description')),
-          const SizedBox(height: 8),
-          EmojiField(controller: icon, store: store, label: 'Icon emoji', helper: 'Empty shows the server’s initials'),
-          const SizedBox(height: 12),
+          if (overview) ...[
+            TextField(controller: name, decoration: const InputDecoration(labelText: 'Server name')),
+            const SizedBox(height: 8),
+            TextField(controller: description, minLines: 2, maxLines: 5, decoration: const InputDecoration(labelText: 'Description')),
+            const SizedBox(height: 8),
+            EmojiField(controller: icon, store: store, label: 'Icon emoji', helper: 'Empty shows the server’s initials'),
+            const SizedBox(height: 12),
+          ],
           if (store.cap('audit'))
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.history_rounded),
-              title: const Text('Audit log'),
+              title: Text(Pure.page('audit')),
               subtitle: const Text('Who changed what in this server'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => showAuditLog(ctx, store),
@@ -906,7 +900,7 @@ Future<void> showServerSettings(BuildContext context, GuildStore store) async {
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.shield_outlined),
-              title: const Text('AutoMod'),
+              title: Text(Pure.page('automod')),
               subtitle: const Text('Blocked words'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => showAutomod(ctx, store),
@@ -915,7 +909,7 @@ Future<void> showServerSettings(BuildContext context, GuildStore store) async {
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.rule_rounded),
-              title: const Text('Rules'),
+              title: Text(Pure.page('rules')),
               subtitle: const Text('Screening for new members'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => showRulesEditor(ctx, store),
@@ -924,7 +918,7 @@ Future<void> showServerSettings(BuildContext context, GuildStore store) async {
             ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.checklist_rounded),
-                title: const Text('Onboarding'),
+                title: Text(Pure.page('onboarding')),
                 subtitle: Text(store.hasOnboarding
                     ? '${(store.onboarding!['questions'] as List).length} questions for new members'
                     : 'Questions that give roles and channels'),
@@ -935,7 +929,7 @@ Future<void> showServerSettings(BuildContext context, GuildStore store) async {
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.copy_all_rounded),
-              title: const Text('Template'),
+              title: Text(Pure.page('template')),
               subtitle: const Text('Share this server’s layout'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => showTemplate(ctx, store),
@@ -944,7 +938,7 @@ Future<void> showServerSettings(BuildContext context, GuildStore store) async {
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.link_rounded),
-              title: const Text('Invite link'),
+              title: Text(Pure.page('invites')),
               subtitle: Text(inviteModeLine(store.tree)),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => showInvite(ctx, store),
@@ -953,7 +947,7 @@ Future<void> showServerSettings(BuildContext context, GuildStore store) async {
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.how_to_reg_rounded),
-              title: const Text('Join requests'),
+              title: Text(Pure.page('join_requests')),
               subtitle: Text('${store.tree?['join_requests'] ?? 0} waiting'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => showJoinRequests(ctx, store),
@@ -962,7 +956,7 @@ Future<void> showServerSettings(BuildContext context, GuildStore store) async {
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.webhook_rounded),
-              title: const Text('Webhooks'),
+              title: Text(Pure.page('webhooks')),
               subtitle: const Text('Let other services post in a channel'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => showWebhooks(ctx, store),
@@ -970,7 +964,7 @@ Future<void> showServerSettings(BuildContext context, GuildStore store) async {
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.terminal_rounded),
-            title: const Text('Slash commands'),
+            title: Text(Pure.page('commands')),
             subtitle: const Text('What bots here answer, by bot'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => showSlashCommands(ctx, store),
@@ -979,20 +973,29 @@ Future<void> showServerSettings(BuildContext context, GuildStore store) async {
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.campaign_outlined),
-              title: const Text('Channel follows'),
+              title: Text(Pure.page('follows')),
               subtitle: const Text('Announcements followed into this server'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => showChannelFollows(ctx, store),
             ),
+          // Last, in red, as in Discord: the owner's alone.
+          if (store.cap('delete'))
+            DeleteServerTile(onTap: () {
+              Navigator.pop(ctx, false);
+              confirmDeleteServer(context, store);
+            }),
         ]),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+        if (overview) ...[
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+        ] else
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Close')),
       ],
     ),
   );
-  if (ok != true) return;
+  if (ok != true || !overview) return;
   if (name.text.trim().isEmpty) {
     store.showNotice('A server needs a name.');
     return;
@@ -1006,37 +1009,18 @@ Future<void> showServerSettings(BuildContext context, GuildStore store) async {
   await store.run(() => store.guild.call('edit_server', {'server': store.serverId, ...changes}));
 }
 
+/// Our own nickname here (the server menu's Edit Server Profile): the form
+/// member_actions gives, as from our own member sheet.
 Future<void> showNickname(BuildContext context, GuildStore store) async {
-  String? current;
+  Json? form;
   try {
-    current = (await store.serverSettings())['nickname'] as String?;
+    form = (await store.guild.call('member_actions', {'server': store.serverId, 'member': store.me}) as Json)['nickname_form'] as Json?;
   } catch (e) {
     store.showNotice('$e');
     return;
   }
-  final nick = TextEditingController(text: current ?? '');
   if (!context.mounted) return;
-  final result = await showDialog<String>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      title: const Text('Change nickname'),
-      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        EmojiText('Only in ${store.tree?['name'] ?? 'this server'}. Everyone else keeps seeing your Signal name elsewhere.',
-            store: store, style: TextStyle(color: Palette.muted)),
-        const SizedBox(height: 12),
-        TextField(controller: nick, autofocus: true, maxLength: 32, decoration: const InputDecoration(labelText: 'Nickname')),
-      ]),
-      actions: [
-        if (current != null) TextButton(onPressed: () => Navigator.pop(ctx, 'reset'), child: const Text('Reset')),
-        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, 'save'), child: const Text('Save')),
-      ],
-    ),
-  );
-  if (result == null) return;
-  final value = result == 'reset' || nick.text.trim().isEmpty ? null : nick.text.trim();
-  if (value == current) return;
-  await store.run(() => store.guild.call('set_nickname', {'server': store.serverId, 'nickname': value}));
+  await _nickname(context, store, store.me, form);
 }
 
 Future<void> showBans(BuildContext context, GuildStore store) async {
@@ -1095,10 +1079,8 @@ class _BansSheetState extends State<_BansSheet> {
                             ? null
                             : () async {
                                 final aci = b['aci'] as String;
-                                if (!await confirm(context, 'Unban ${b['name']}?', 'They can be invited back to the server again.', 'Unban',
-                                    danger: false)) {
-                                  return;
-                                }
+                                // Core's question, the desktop's too.
+                                if (!await confirmAsk(context, store, Pure.unbanConfirm(b['name'] as String? ?? ''))) return;
                                 setState(() => busy.add(aci));
                                 await store.run(() => store.guild.call('unban', {'server': store.serverId, 'member': aci}));
                                 if (mounted) {
@@ -1356,7 +1338,7 @@ Future<void> showTransferOwnership(BuildContext context, GuildStore store, {Json
         child: ConstrainedBox(
           constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.8),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            _sheetTitle('Transfer ownership to…'),
+            _sheetTitle(Pure.menuWords['transfer_ownership'] as String),
             Flexible(
               child: ListView(shrinkWrap: true, children: [
                 for (final m in people)
@@ -1366,8 +1348,8 @@ Future<void> showTransferOwnership(BuildContext context, GuildStore store, {Json
                       child: EmojiText(initialOf(m['name'] as String?), store: store, style: const TextStyle(color: Colors.white)),
                     ),
                     title: EmojiText(m['name'] as String, store: store),
-                    subtitle: Text(m['uses_client'] == true ? 'Uses sigcord' : 'Uses the official Signal app',
-                        style: TextStyle(color: Palette.muted)),
+                    // Core's words for their app (the member list's client_line).
+                    subtitle: Text(m['client_line'] as String? ?? '', style: TextStyle(color: Palette.muted)),
                     onTap: () => Navigator.pop(ctx, m),
                   ),
               ]),
@@ -1438,7 +1420,7 @@ class _InviteSheetState extends State<_InviteSheet> {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Padding(
               padding: const EdgeInsets.all(16),
-              child: Text('Invite people', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
+              child: Text(Pure.appWords['invite_people'] as String, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
             ),
             // Out of the way while typing a name.
             if (keyboard == 0) ...[InviteLinkPanel(store: store), const Divider()],
@@ -1481,7 +1463,7 @@ class _InviteSheetState extends State<_InviteSheet> {
                       trailing: const Icon(Icons.person_add_alt_1_rounded),
                       onTap: () {
                         Navigator.pop(context);
-                        store.run(() => store.guild.call('invite', {'server': store.serverId, 'member': c['aci'], 'sync': true}));
+                        store.invite(store.serverId!, c['aci'] as String);
                       },
                     );
                   },
@@ -1500,15 +1482,12 @@ Future<void> showMemberSheet(BuildContext context, GuildStore store, Map<String,
   final aci = m['aci'] as String;
   // Core's answer (member_actions): what we may do to them, below our rank
   // as core enforces it, and the roles to show (theirs, and any we may give).
-  Json can = const {};
-  try {
-    can = await store.guild.call('member_actions', {'server': store.serverId, 'member': aci}) as Json;
-  } catch (_) {}
-  bool may(String what) => can[what] == true;
+  final can = await personActions(store, aci);
   final name = m['name'] as String;
   final until = m['timed_out_until'] as int?;
-  final timedOut = until != null && until > DateTime.now().millisecondsSinceEpoch;
-  final blocked = !self && (await store.blockedList()).any((b) => b['aci'] == aci);
+  // Core's words and check: null once it's over.
+  final timedOutLine = until == null ? null : Pure.timedOutLine(until);
+  final timedOut = timedOutLine != null;
   Json? profile;
   try {
     profile = await store.guild.call('profile', {'member': aci}) as Json;
@@ -1548,7 +1527,7 @@ Future<void> showMemberSheet(BuildContext context, GuildStore store, Map<String,
                   Text(
                       [
                         if (Pure.presenceLabel(m['presence'] as String?).isNotEmpty) Pure.presenceLabel(m['presence'] as String?),
-                        m['uses_client'] == true ? 'Uses sigcord' : 'Uses the official Signal app',
+                        m['client_line'] as String? ?? '',
                       ].join(' · '),
                       style: TextStyle(color: Palette.muted)),
                   if (timedOut)
@@ -1557,7 +1536,7 @@ Future<void> showMemberSheet(BuildContext context, GuildStore store, Map<String,
                       const SizedBox(width: 4),
                       Flexible(
                           child:
-                              Text('Timed out until ${Pure.whenLabel(until)}', style: TextStyle(fontSize: 12.5, color: Palette.danger))),
+                              Text(timedOutLine, style: TextStyle(fontSize: 12.5, color: Palette.danger))),
                     ]),
                 ]),
               ),
@@ -1590,7 +1569,7 @@ Future<void> showMemberSheet(BuildContext context, GuildStore store, Map<String,
                       store.openDm(aci);
                     },
                     icon: const Icon(Icons.chat_bubble_rounded, size: 18),
-                    label: const Text('Message'),
+                    label: Text(Pure.menuWords['message'] as String),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -1600,7 +1579,7 @@ Future<void> showMemberSheet(BuildContext context, GuildStore store, Map<String,
                     showSafetyNumber(context, store, aci, name);
                   },
                   icon: const Icon(Icons.verified_user_outlined, size: 18),
-                  label: const Text('Safety number'),
+                  label: Text(Pure.dmWords['view_safety_number'] as String),
                 ),
               ]),
             ],
@@ -1624,89 +1603,10 @@ Future<void> showMemberSheet(BuildContext context, GuildStore store, Map<String,
                       : null,
                 ),
             ]),
-            if (!self && !store.isHome && store.channel?['can_send'] == true)
-              AppsTiles(store: store, kind: 'user', onUse: (name) {
-                Navigator.pop(ctx);
-                store.useOnMember(aci, name);
-              }),
-            if (may('nickname') || may('transfer')) ...[
-              const SizedBox(height: 12),
-              const Divider(),
-              if (self && may('nickname'))
-                ListTile(
-                  leading: const Icon(Icons.badge_rounded),
-                  title: const Text('Change nickname'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    showNickname(context, store);
-                  },
-                ),
-              if (!self && may('nickname'))
-                ListTile(
-                  leading: const Icon(Icons.badge_rounded),
-                  title: const Text('Set nickname'),
-                  subtitle: const Text('How they appear in this server'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _memberNickname(context, store, m);
-                  },
-                ),
-              if (may('transfer'))
-                ListTile(
-                  leading: const Icon(Icons.workspace_premium_rounded),
-                  title: EmojiText('Transfer ownership to ${m['name']}', store: store),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    showTransferOwnership(context, store, to: m);
-                  },
-                ),
-            ],
-            if (may('kick') || may('ban') || may('timeout') || may('untimeout')) ...[
-              const SizedBox(height: 12),
-              const Divider(),
-              if (may('untimeout'))
-                ListTile(
-                  leading: const Icon(Icons.timer_outlined),
-                  title: const Text('Remove timeout'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    store.timeoutMember(aci, null);
-                  },
-                ),
-              if (may('timeout'))
-                ListTile(
-                  leading: Icon(Icons.timer_off_outlined, color: Palette.danger),
-                  title: EmojiText(timedOut ? 'Change timeout' : 'Time out $name',
-                      store: store, style: TextStyle(color: Palette.danger)),
-                  subtitle: const Text('They can read, but not post or react'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _timeout(context, store, m, can['timeout_reason'] as Json?);
-                  },
-                ),
-              // Kick and Ban are red where their questions are
-              // (Confirm.danger, from core).
-              if (may('kick'))
-                ListTile(
-                  leading: Icon(Icons.logout_rounded, color: _red(can['kick_confirm'])),
-                  title: EmojiText('Kick ${m['name']}', store: store, style: TextStyle(color: _red(can['kick_confirm']))),
-                  subtitle: const Text('Removes them from every channel’s Signal group'),
-                  onTap: () => _confirmed(context, ctx, store, can['kick_confirm'] as Json?,
-                      (why) => store.run(() => store.guild.call('kick', {'server': store.serverId, 'member': m['aci'], if (why.isNotEmpty) 'reason': why}))),
-                ),
-              if (may('ban'))
-                ListTile(
-                  leading: Icon(Icons.block_rounded, color: _red(can['ban_confirm'])),
-                  title: EmojiText('Ban ${m['name']}', store: store, style: TextStyle(color: _red(can['ban_confirm']))),
-                  onTap: () => _confirmed(context, ctx, store, can['ban_confirm'] as Json?,
-                      (why) => store.run(() => store.guild.call('ban', {'server': store.serverId, 'member': m['aci'], if (why.isNotEmpty) 'reason': why}))),
-                ),
-            ],
-            if (!self) ...[
-              const Divider(),
-              if (!store.isHome) reportMemberTile(context, ctx, store, aci, name),
-              blockTile(context, ctx, store, aci, name, blocked),
-            ],
+            // Core's rows for them (person_menu.dart).
+            ...personTiles(context, ctx, store, can, m),
+            // Developer Mode's ids (copy_ids.dart).
+            CopyTiles(store: store, target: {'kind': 'user', 'aci': aci}),
           ]),
         ),
       ),
@@ -1714,8 +1614,39 @@ Future<void> showMemberSheet(BuildContext context, GuildStore store, Map<String,
   );
 }
 
-/// Red for an action whose question is (its `danger`), else the theme's.
-Color? _red(Object? ask) => ask is Map && ask['danger'] == true ? Palette.danger : null;
+/// One of a person's rows that moderate them (person_menu.dart): [row],
+/// with [can]'s questions; null for one this app doesn't know.
+Widget? moderationTile(BuildContext context, BuildContext sheet, GuildStore store, Json m, Json can, Json row) {
+  final aci = m['aci'] as String;
+  final key = row['key'] as String;
+  final red = row['danger'] == true ? Palette.danger : null;
+  ListTile tile(IconData icon, String? under, VoidCallback onTap) => ListTile(
+        leading: Icon(icon, color: red),
+        title: EmojiText(row['label'] as String, store: store, style: TextStyle(color: red)),
+        subtitle: under == null ? null : Text(under),
+        onTap: onTap,
+      );
+  void then(void Function() open) {
+    Navigator.pop(sheet);
+    open();
+  }
+
+  // Kick and Ban ask first; the change carries the reason typed.
+  Future<void> remove(String why) =>
+      store.run(() => store.guild.call(key, {'server': store.serverId, 'member': aci, if (why.isNotEmpty) 'reason': why}));
+  return switch (key) {
+    'nickname' => tile(Icons.badge_rounded, aci == store.me ? null : 'How they appear in this server',
+        () => then(() => _nickname(context, store, aci, can['nickname_form'] as Json?))),
+    'transfer' => tile(Icons.workspace_premium_rounded, null, () => then(() => showTransferOwnership(context, store, to: m))),
+    'untimeout' => tile(Icons.timer_outlined, null, () => then(() => store.timeoutMember(aci, null))),
+    'timeout' => tile(Icons.timer_off_outlined, 'They can read, but not post or react',
+        () => then(() => _timeout(context, store, m, can['timeout_reason'] as Json?))),
+    'kick' => tile(Icons.logout_rounded, 'Removes them from every channel’s Signal group',
+        () => _confirmed(context, sheet, store, can['kick_confirm'] as Json?, remove)),
+    'ban' => tile(Icons.block_rounded, null, () => _confirmed(context, sheet, store, can['ban_confirm'] as Json?, remove)),
+    _ => null,
+  };
+}
 
 /// Kick or Ban from a member's sheet: close it, ask first (the question
 /// and its optional reason come with the member's actions), then do it
@@ -1726,15 +1657,6 @@ Future<void> _confirmed(BuildContext context, BuildContext sheet, GuildStore sto
   final why = await confirmModeration(context, store, ask);
   if (why != null) await act(why);
 }
-
-const _timeouts = <(String, Duration)>[
-  ('60 seconds', Duration(seconds: 60)),
-  ('5 minutes', Duration(minutes: 5)),
-  ('10 minutes', Duration(minutes: 10)),
-  ('1 hour', Duration(hours: 1)),
-  ('1 day', Duration(days: 1)),
-  ('1 week', Duration(days: 7)),
-];
 
 /// Time Out's lengths, with the optional Reason box above them when core
 /// gives one (`field`): whichever length is tapped takes what was typed.
@@ -1760,8 +1682,13 @@ Future<void> _timeout(BuildContext context, GuildStore store, Json m, Json? fiel
                   style: TextStyle(color: Palette.muted)),
             ),
             if (field != null) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 4), child: reasonBox(why, field)),
-            for (final (label, d) in _timeouts)
-              ListTile(dense: true, leading: const Icon(Icons.timer_outlined), title: Text(label), onTap: () => Navigator.pop(ctx, d)),
+            // Core's lengths (Pure.timeoutChoices), the desktop's too.
+            for (final c in Pure.timeoutChoices())
+              ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.timer_outlined),
+                  title: Text(c['label'] as String),
+                  onTap: () => Navigator.pop(ctx, Duration(seconds: c['secs'] as int))),
           ]),
         ),
       ),
@@ -1770,25 +1697,43 @@ Future<void> _timeout(BuildContext context, GuildStore store, Json m, Json? fiel
   if (d != null) await store.timeoutMember(m['aci'] as String, DateTime.now().add(d), reason: why.text);
 }
 
-Future<void> _memberNickname(BuildContext context, GuildStore store, Json m) async {
-  final c = TextEditingController(text: m['name'] as String? ?? '');
+/// The nickname form for [aci] (ours too), drawing [form]
+/// (member_actions' nickname_form): its words, their
+/// nickname alone in the box, and their Signal name as its placeholder; an
+/// empty box shows that again.
+Future<void> _nickname(BuildContext context, GuildStore store, String aci, Json? form) async {
+  if (form == null) return;
+  final current = form['current'] as String? ?? '';
+  final c = TextEditingController(text: current);
   final v = await showDialog<String>(
     context: context,
     builder: (ctx) => AlertDialog(
-      title: EmojiText('Nickname for ${m['name']}', store: store),
-      content: TextField(
-        controller: c,
-        autofocus: true,
-        maxLength: 32,
-        decoration: const InputDecoration(helperText: 'Leave empty to use their Signal name'),
-      ),
+      title: Text(form['title'] as String? ?? ''),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        EmojiText(form['body'] as String? ?? '', store: store, style: TextStyle(color: Palette.muted)),
+        const SizedBox(height: 12),
+        TextField(
+          key: const ValueKey('nickname-field'),
+          controller: c,
+          autofocus: true,
+          maxLength: Pure.limits['nickname'] as int,
+          decoration: InputDecoration(
+              labelText: form['label'] as String?, hintText: form['placeholder'] as String?, helperText: form['hint'] as String?, helperMaxLines: 2),
+        ),
+      ]),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
         FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('Save')),
       ],
     ),
   );
-  if (v != null) await store.setMemberNickname(m['aci'] as String, v.trim().isEmpty ? null : v.trim());
+  if (v == null || v.trim() == current) return;
+  final value = v.trim().isEmpty ? null : v.trim();
+  if (aci == store.me) {
+    await store.run(() => store.guild.call('set_nickname', {'server': store.serverId, 'nickname': value}));
+  } else {
+    await store.setMemberNickname(aci, value);
+  }
 }
 
 /// A role's name with its badge emoji (as Twemoji) in front.

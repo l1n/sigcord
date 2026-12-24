@@ -7,10 +7,15 @@
 //! guild-desktop --signal-cli [--account N]   # real Signal through an already-linked signal-cli
 //! ```
 
+// A Windows release build opens no console window beside its own.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod about;
 mod app;
+mod at_rest;
 mod appearance;
 mod bridge;
+mod copied;
 mod demo_bot;
 mod discovery;
 mod dock;
@@ -24,23 +29,38 @@ mod media;
 mod onboarding;
 mod overrides;
 mod pixels;
+mod places;
 mod player;
-#[cfg(all(feature = "presage", target_os = "macos"))]
-mod capture;
+#[cfg(all(target_os = "macos", any(test, feature = "presage")))]
+#[cfg_attr(test, allow(dead_code))]
+mod mac_frames;
+mod screen_share;
+#[cfg(all(test, windows))]
+mod crash_log_tests;
+mod webcam;
 // Apple's Vision cut-out, a reference for ours in tests only (DESIGN.md,
 // Making sticker packs, The model).
 #[cfg(all(test, target_os = "macos"))]
 mod vision_reference;
 mod settings;
 #[cfg(feature = "screenshot")]
+mod real_input;
+#[cfg(feature = "screenshot")]
 mod shots;
+mod sound;
 mod backup;
 mod templates;
 mod webhooks;
+#[cfg(not(target_os = "macos"))]
+mod windows_privacy;
+#[cfg(all(test, target_os = "linux"))]
+mod private_bus;
 mod theme;
 mod twemoji;
 mod updates;
 mod video_reactions;
+#[cfg(windows)]
+mod wine_exit;
 /// Tests' waits, shared with guild-core's tests.
 #[cfg(test)]
 #[path = "../../../crates/guild-core/tests/support/mod.rs"]
@@ -102,6 +122,9 @@ fn parse_args() -> (Mode, Option<PathBuf>) {
             }
             // Older macOS passes a process serial number to apps it opens.
             psn if psn.starts_with("-psn_") => {}
+            // Windows starts us for a press on a notification left in its
+            // list, through COM (app/notify/toast/winrt.rs).
+            "-ToastActivated" | "-Embedding" if cfg!(windows) => {}
             other => {
                 eprintln!("unknown argument {other}");
                 std::process::exit(2);
@@ -118,29 +141,18 @@ fn parse_args() -> (Mode, Option<PathBuf>) {
 }
 
 fn default_device_name() -> String {
-    let host = std::process::Command::new("scutil")
-        .args(["--get", "ComputerName"])
-        .output()
-        .ok()
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "Mac".into());
-    format!("sigcord on {host}")
+    places::device_name()
 }
 
 pub fn data_root() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("Library/Application Support/signal-guilds")
+    places::data_root()
 }
 
 /// Start a client on any backend. This is the hook every real backend uses:
 /// `--signal-cli` builds a `guild_signalcli::SignalCliBackend`, wraps it in
 /// an `Arc<dyn Backend>` and calls this.
-pub fn client_for_backend(rt: &Rt, backend: Arc<dyn Backend>, data_dir: PathBuf) -> Client {
-    let c = rt.handle().block_on(Client::start(backend, ClientOptions { data_dir: Some(data_dir), ..Default::default() }));
+pub fn client_for_backend(rt: &Rt, backend: Arc<dyn Backend>, data_dir: PathBuf, vault: guild_core::at_rest::Vault) -> Client {
+    let c = rt.handle().block_on(Client::start(backend, ClientOptions { data_dir: Some(data_dir), vault, ..Default::default() }));
     friend_map::not_the_source_by_default(&c);
     c
 }
@@ -164,10 +176,17 @@ impl CallEngine {
         match self {
             CallEngine::None => app::Capture::None,
             CallEngine::Demo(_) => app::Capture::MadeUp,
-            #[cfg(all(feature = "presage", target_os = "macos"))]
+            #[cfg(feature = "presage")]
             CallEngine::Signal => app::Capture::Real,
-            #[cfg(all(feature = "presage", not(target_os = "macos")))]
-            CallEngine::Signal => app::Capture::None,
+        }
+    }
+
+    /// What records voice messages: a real account's microphone; the demo
+    /// makes its recordings up, as it does its video, unless `demo_real`.
+    fn mic(&self, demo_real: bool) -> app::MicKind {
+        match self {
+            CallEngine::Demo(_) if !demo_real => app::MicKind::MadeUp,
+            _ => app::MicKind::Real,
         }
     }
 
@@ -196,6 +215,8 @@ impl CallEngine {
 enum Start {
     Ready(Client),
     Link(tokio::sync::mpsc::UnboundedReceiver<LinkProgress>),
+    /// Its files are being encrypted, or can't be opened (at_rest.rs).
+    Opening(at_rest::Opening),
 }
 
 /// RUST_LOG, or "info". libsignal-service logs every dropped socket as an
@@ -227,7 +248,12 @@ fn app_menu(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &HideApp, cx| cx.hide());
     cx.on_action(|_: &OpenDebugLog, cx| app::debug_log::open_from_menu(cx));
-    cx.bind_keys([KeyBinding::new("cmd-q", Quit, None), KeyBinding::new("cmd-h", HideApp, None), KeyBinding::new(DEBUG_LOG_KEY, OpenDebugLog, None)]);
+    // Linux and Windows: Ctrl+Q quits; there's nothing to hide into.
+    if cfg!(target_os = "macos") {
+        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None), KeyBinding::new("cmd-h", HideApp, None), KeyBinding::new(DEBUG_LOG_KEY, OpenDebugLog, None)]);
+    } else {
+        cx.bind_keys([KeyBinding::new("ctrl-q", Quit, None), KeyBinding::new(DEBUG_LOG_KEY, OpenDebugLog, None)]);
+    }
     cx.set_menus(vec![
         Menu {
             name: "sigcord".into(),
@@ -254,6 +280,9 @@ fn unhide(cx: &mut App) {
 }
 
 fn main() {
+    // An update's relaunch helper on Linux and Windows (updates/relaunch.rs):
+    // it does its job and ends here, before anything else starts.
+    updates::relaunch::helper_main();
     init_logging();
     let (mode, shots) = parse_args();
     // A real account keeps running when its window closes, like Signal
@@ -270,7 +299,12 @@ fn main() {
         Mode::Demo => {
             // A fresh directory per run: the demo world is rebuilt each time
             // with new accounts, so yesterday's state would not match it.
+            // Emptied first: a process id comes round again, and an earlier
+            // run's folder was loaded with it (under Wine, whose ids restart
+            // low and whose temp folder lasts: the demo opened on 2536
+            // groups, its unread badge 99+ where a fresh one has 9).
             let dir = std::env::temp_dir().join(format!("signal-guilds-demo-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
             // Screenshots want a still world: no chatter bots.
             let demo = runtime.block_on(guild_core::demo::start(Some(dir), shots.is_none())).expect("demo world");
             // The screenshot driver has the bots post things only others can
@@ -291,10 +325,18 @@ fn main() {
                 }
             }
             let c = demo.you.clone();
+            // SIGCORD_UPDATE_DEMO: the update demo's group and posts, which
+            // the updater then takes as a linked account's (updates/demo.rs).
+            #[cfg(feature = "screenshot")]
+            if shots.is_none() {
+                updates::demo::setup(&runtime, &demo.network, &demo.you);
+            }
             // It keeps the runtime's handle: made inside it.
             let demo_calls = {
                 let _in_rt = runtime.enter();
-                Arc::new(guild_core::calls::DemoCalls::new(c.clone()))
+                let calls = guild_core::calls::DemoCalls::new(c.clone());
+                calls.seed_links();
+                Arc::new(calls)
             };
             #[cfg(feature = "screenshot")]
             shots::set_demo_calls(demo_calls.clone());
@@ -312,7 +354,7 @@ fn main() {
         Mode::SignalCli { account } => {
             let opts = guild_signalcli::SignalCliOptions { account, ..Default::default() };
             match runtime.block_on(guild_signalcli::SignalCliBackend::start(opts)) {
-                Ok(b) => Start::Ready(client_for_backend(&rt, Arc::new(b), data_root().join("signal-cli"))),
+                Ok(b) => Start::Ready(client_for_backend(&rt, Arc::new(b), data_root().join("signal-cli"), Default::default())),
                 Err(e) => {
                     eprintln!("signal-cli: {e:#}\nLink it first: cargo run -p guild-signalcli --example link");
                     std::process::exit(1);
@@ -322,11 +364,17 @@ fn main() {
     };
 
     let shots_off = shots.is_none();
+    // Before the window opens: it's never in front in the screenshots.
+    app::ALWAYS_BEHIND.store(!shots_off, std::sync::atomic::Ordering::Relaxed);
     let application = gpui_kit::application().with_assets(gpui_kit::assets::AllAssets);
     // Clicking the Dock icon, or opening it again from Spotlight.
     application.on_reopen(unhide);
     application.run(move |cx| {
         gpui_kit::init(cx);
+        // Linux's notifications carry the app's name, and Windows' toasts
+        // need an AppUserModelID (the bundle id, as the Mac's).
+        #[cfg(not(target_os = "macos"))]
+        cx.set_app_identity("org.signalguilds.desktop", "sigcord");
         app_menu(cx);
         // A new build's first start that quits cleanly isn't a crash
         // (updates/guard.rs).
@@ -338,6 +386,7 @@ fn main() {
         // The theme chosen on this computer; the screenshots always use
         // the default and save nothing.
         appearance::init(shots_off.then(|| data_root().join("appearance.json")), cx);
+        app::own_video::init(shots_off.then(|| data_root().join("camera.json")), cx);
         // The link window closes once the main one is open, so only quit
         // when nothing is left.
         cx.on_window_closed(|cx, _| {
@@ -346,72 +395,123 @@ fn main() {
             }
         })
         .detach();
-        match start {
-            Start::Ready(client) => open_main(client, rt.clone(), calls.clone(), shots.clone(), None, keep_running, cx),
-            Start::Link(mut progress) => {
-                let opened = gpui_kit::open_window(window_options("Link sigcord", size(px(560.), px(720.)), cx), cx, |_, cx| {
-                    cx.new(|_| LinkView::new("Link sigcord to Signal"))
-                });
-                let rt = rt.clone();
-                cx.spawn(async move |cx| {
-                    let Ok((handle, view)) = opened.await else { return };
-                    while let Some(p) = progress.recv().await {
-                        match p {
-                            LinkProgress::Url(url) => {
-                                let _ = view.update(cx, |v, cx| v.show_url(url, cx));
-                            }
-                            LinkProgress::Linked => {
-                                let _ = view.update(cx, |v, cx| {
+        begin(start, Begin { rt, calls, shots, keep_running }, None, cx);
+    });
+    drop(_keep_alive);
+    // Under Wine the usual way out can hang (wine_exit.rs): stop the
+    // runtime, as returning would, and end the process here.
+    #[cfg(windows)]
+    if wine_exit::under_wine() {
+        drop(runtime);
+        wine_exit::now(0);
+    }
+}
+
+/// What every way in needs.
+#[derive(Clone)]
+struct Begin {
+    rt: Rt,
+    calls: CallEngine,
+    shots: Option<PathBuf>,
+    keep_running: bool,
+}
+
+type Then = Box<dyn FnOnce(&mut AsyncApp)>;
+
+/// Open the window this start calls for; `then` once it's up (to close the
+/// one before: with none open even for a moment, the app quits).
+fn begin(start: Start, b: Begin, then: Option<Then>, cx: &mut App) {
+    match start {
+        Start::Ready(client) => open_main(client, b.rt, b.calls, b.shots, then, b.keep_running, cx),
+        Start::Opening(o) => {
+            let first = o.first;
+            let act = o.act;
+            let opened = gpui_kit::open_window(window_options("sigcord", size(px(560.), px(420.)), cx), cx, |_, cx| cx.new(|_| at_rest::OpeningView::new(first, act)));
+            let mut said = o.said;
+            cx.spawn(async move |cx| {
+                let Ok((handle, view)) = opened.await else { return };
+                while let Some(m) = said.recv().await {
+                    match m {
+                        at_rest::Said::Show(s) => {
+                            let _ = view.update(cx, |v, cx| v.show(s, cx));
+                        }
+                        at_rest::Said::Unlocked => {}
+                        at_rest::Said::Started(next) => {
+                            let close: Then = Box::new(move |cx| {
+                                let _ = handle.update(cx, |_, w, _| w.remove_window());
+                            });
+                            let _ = cx.update(|cx| begin(*next, b, Some(close), cx));
+                            break;
+                        }
+                    }
+                }
+            })
+            .detach();
+        }
+        Start::Link(mut progress) => {
+            let opened = gpui_kit::open_window(window_options("Link sigcord", size(px(560.), px(720.)), cx), cx, |_, cx| {
+                cx.new(|_| LinkView::new("Link sigcord to Signal"))
+            });
+            cx.spawn(async move |cx| {
+                let Ok((handle, view)) = opened.await else { return };
+                if let Some(then) = then {
+                    then(cx);
+                }
+                while let Some(p) = progress.recv().await {
+                    match p {
+                        LinkProgress::Url(url) => {
+                            let _ = view.update(cx, |v, cx| v.show_url(url, cx));
+                        }
+                        LinkProgress::Linked => {
+                            let _ = view.update(cx, |v, cx| {
+                                v.state = link::LinkState::Finishing;
+                                cx.notify()
+                            });
+                        }
+                        LinkProgress::OfferRestore { me, dir, vault, reply } => {
+                            // Restored or skipped: back to "Syncing…", and
+                            // the client starts on the data dir.
+                            let reply = std::cell::RefCell::new(Some(reply));
+                            let v2 = view.clone();
+                            let on_done: std::rc::Rc<dyn Fn(&mut App)> = std::rc::Rc::new(move |cx| {
+                                if let Some(r) = reply.borrow_mut().take() {
+                                    let _ = r.send(());
+                                }
+                                v2.update(cx, |v, cx| {
                                     v.state = link::LinkState::Finishing;
                                     cx.notify()
                                 });
-                            }
-                            LinkProgress::OfferRestore { me, dir, reply } => {
-                                // Restored or skipped: back to "Syncing…", and
-                                // the client starts on the data dir.
-                                let reply = std::cell::RefCell::new(Some(reply));
-                                let v2 = view.clone();
-                                let on_done: std::rc::Rc<dyn Fn(&mut App)> = std::rc::Rc::new(move |cx| {
-                                    if let Some(r) = reply.borrow_mut().take() {
-                                        let _ = r.send(());
-                                    }
-                                    v2.update(cx, |v, cx| {
-                                        v.state = link::LinkState::Finishing;
-                                        cx.notify()
-                                    });
-                                });
-                                let _ = handle.update(cx, |_, window, cx| {
-                                    let form = cx.new(|cx| backup::RestoreForm::new(me, dir, on_done, window, cx));
-                                    view.update(cx, |v, cx| {
-                                        v.state = link::LinkState::Restore(form);
-                                        cx.notify()
-                                    });
-                                });
-                            }
-                            LinkProgress::Failed(e) => {
-                                let _ = view.update(cx, |v, cx| {
-                                    v.state = link::LinkState::Failed(e);
+                            });
+                            let _ = handle.update(cx, |_, window, cx| {
+                                let form = cx.new(|cx| backup::RestoreForm::new(me, dir, vault, on_done, window, cx));
+                                view.update(cx, |v, cx| {
+                                    v.state = link::LinkState::Restore(form);
                                     cx.notify()
                                 });
-                            }
-                            LinkProgress::Ready(client) => {
-                                // Close the link window only once the main one
-                                // is up: with no window open even for a moment,
-                                // the app quits.
-                                let close: Box<dyn FnOnce(&mut AsyncApp)> = Box::new(move |cx| {
-                                    let _ = handle.update(cx, |_, w, _| w.remove_window());
-                                });
-                                let _ = cx.update(|cx| open_main(client, rt.clone(), calls.clone(), None, Some(close), keep_running, cx));
-                                break;
-                            }
+                            });
+                        }
+                        LinkProgress::Failed(e) => {
+                            let _ = view.update(cx, |v, cx| {
+                                v.state = link::LinkState::Failed(e);
+                                cx.notify()
+                            });
+                        }
+                        LinkProgress::Ready(client) => {
+                            // Close the link window only once the main one
+                            // is up: with no window open even for a moment,
+                            // the app quits.
+                            let close: Box<dyn FnOnce(&mut AsyncApp)> = Box::new(move |cx| {
+                                let _ = handle.update(cx, |_, w, _| w.remove_window());
+                            });
+                            let _ = cx.update(|cx| open_main(client, b.rt.clone(), b.calls.clone(), None, Some(close), b.keep_running, cx));
+                            break;
                         }
                     }
-                })
-                .detach();
-            }
+                }
+            })
+            .detach();
         }
-    });
-    drop(_keep_alive);
+    }
 }
 
 pub(crate) fn window_options(title: &'static str, sz: Size<Pixels>, cx: &mut App) -> WindowOptions {
@@ -426,24 +526,35 @@ fn open_main(client: Client, rt: Rt, calls: CallEngine, shots: Option<PathBuf>, 
     // The demo's map is made up; a real account's may use the Mac's location.
     let (map_client, map_rt, real) = (client.clone(), rt.clone(), !matches!(calls, CallEngine::Demo(_)));
     // Updates through the update group: a linked account (presage, as
-    // Android's), never the demo or the screenshots.
+    // Android's), never the demo or the screenshots, but for the update
+    // demo's own group.
     #[cfg(feature = "presage")]
-    let updatable = matches!(calls, CallEngine::Signal) && shots.is_none();
+    let linked = matches!(calls, CallEngine::Signal);
     #[cfg(not(feature = "presage"))]
-    let updatable = false;
+    let linked = false;
+    #[cfg(feature = "screenshot")]
+    let linked = linked || updates::demo::active();
+    let updatable = linked && shots.is_none();
     let (up_client, up_rt) = (client.clone(), rt.clone());
     let engine = app::CallSetup {
         engine: calls.start(&client, &rt),
         capture: calls.capture(),
         // The screenshots never make a sound.
         sounds: shots.is_none(),
+        // SIGNAL_GUILDS_DEMO_MIC=1: the demo records from the microphone,
+        // to try it without an account (sent only to the demo's people).
+        // Never the screenshots.
+        mic: calls.mic(shots.is_none() && std::env::var("SIGNAL_GUILDS_DEMO_MIC").is_ok_and(|v| v == "1")),
     };
     let mut opts = window_options("sigcord", size(px(1320.), px(840.)), cx);
     // After a restart into an update, where the window was.
     updates::place_window(&mut opts);
     let opened = gpui_kit::open_window(opts, cx, move |window, cx| {
         appearance::follow_system(window);
-        if keep_running {
+        // Linux and Windows can't hide an app (GPUI has no tray icon there
+        // either), so closing the window quits, as Signal Desktop does
+        // unless it's kept in the tray.
+        if keep_running && cfg!(target_os = "macos") {
             // Closing hides the app instead (Quit is in its menu, ⌘Q).
             window.on_window_should_close(cx, |_, cx| {
                 cx.hide();
@@ -463,6 +574,16 @@ fn open_main(client: Client, rt: Rt, calls: CallEngine, shots: Option<PathBuf>, 
             Ok(x) => x,
             Err(e) => {
                 tracing::error!("could not open window: {e}");
+                // Linux and Windows: no Dock to find it in, so nothing would
+                // show and nothing would quit. Say why, and stop.
+                #[cfg(not(target_os = "macos"))]
+                {
+                    let why = format!("sigcord couldn't open its window: {e}");
+                    eprintln!("{why}");
+                    #[cfg(windows)]
+                    windows_alert(&why);
+                    let _ = cx.update(|cx| cx.quit());
+                }
                 return;
             }
         };
@@ -491,13 +612,41 @@ fn open_main(client: Client, rt: Rt, calls: CallEngine, shots: Option<PathBuf>, 
     .detach();
 }
 
+/// Why the app stops before it has a window: to the terminal, and on
+/// Windows in a message box too.
+#[cfg(feature = "presage")]
+fn say_why(why: &str) {
+    eprintln!("{why}");
+    #[cfg(windows)]
+    windows_alert(why);
+}
+
+/// A message box, for what can't wait for a window (a release build has
+/// no console to print to).
+#[cfg(windows)]
+fn windows_alert(text: &str) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn MessageBoxW(owner: *mut core::ffi::c_void, text: *const u16, caption: *const u16, kind: u32) -> i32;
+    }
+    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let (text, caption) = (wide(text), wide("sigcord"));
+    const MB_ICONERROR: u32 = 0x10;
+    // SAFETY: two NUL-terminated wide strings that outlive the call; no owner.
+    unsafe {
+        MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), MB_ICONERROR);
+    }
+}
+
 /// Real Signal through presage: open the linked store, or link first.
 #[cfg(feature = "presage")]
 fn start_presage(rt: &Rt, name: String) -> Start {
-    use guild_presage::PresageBackend;
+    // The log's too, unless it was sent elsewhere (SG_LOG_DIR).
+    let logs = std::env::var_os("SG_LOG_DIR").is_none().then(|| app::debug_log::log_dir(false));
+    places::keep_private(&[data_root(), places::cache_root()].iter().chain(&logs).map(|p| p.as_path()).collect::<Vec<_>>());
     let dir = data_root().join("presage");
     if let Err(e) = std::fs::create_dir_all(&dir) {
-        eprintln!("cannot create {}: {e}", dir.display());
+        say_why(&format!("cannot create {}: {e}", dir.display()));
         std::process::exit(1);
     }
     // One copy per account: two would fight over the same store. A second
@@ -505,7 +654,7 @@ fn start_presage(rt: &Rt, name: String) -> Start {
     match std::fs::File::create(dir.join("instance.lock")).map(|f| (f.try_lock(), f)) {
         Ok((Ok(()), f)) => std::mem::forget(f),
         Ok((Err(std::fs::TryLockError::WouldBlock), _)) => {
-            eprintln!("sigcord is already running for this account (click it in the Dock)");
+            say_why(&format!("sigcord is already running for this account{}", if cfg!(target_os = "macos") { " (click it in the Dock)" } else { "" }));
             std::process::exit(0);
         }
         Ok((Err(e), _)) => tracing::warn!("instance lock: {e}"),
@@ -515,57 +664,53 @@ fn start_presage(rt: &Rt, name: String) -> Start {
     // first start counts itself, and an earlier start that crashed puts
     // the old app back (DESIGN.md, "Mac updates through the same group").
     updates::guard::start();
+    let rt = rt.clone();
+    at_rest::start(&dir.clone(), move |vault| open_account(&rt, name, dir, vault))
+}
+
+/// The linked store, opened as `vault` says, or linking.
+#[cfg(feature = "presage")]
+fn open_account(rt: &Rt, name: String, dir: PathBuf, vault: guild_core::at_rest::Vault) -> Start {
+    use guild_presage::PresageBackend;
     let db = dir.join("store.db");
-    match rt.handle().block_on(PresageBackend::open(&db)) {
-        Ok(Some(b)) => Start::Ready(client_for_backend(rt, Arc::new(b), dir)),
+    match rt.handle().block_on(PresageBackend::open_in(&db, &vault)) {
+        Ok(Some(b)) => Start::Ready(client_for_backend(rt, Arc::new(b), dir, vault)),
         Ok(None) => {
             let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
             rt.spawn(async move {
-                // Signal closes the pairing socket after about 90 s with no
-                // scan. Like Signal Desktop, show a fresh code then, for a
-                // while (an hour), rather than a dead one.
-                let mut attempt = 0;
-                loop {
-                    attempt += 1;
+                let registered = guild_core::linking::Registered::default();
+                let linked = guild_core::linking::with_fresh_codes(&registered, || {
                     let url_tx = tx.clone();
-                    let started = std::time::Instant::now();
-                    match PresageBackend::link(&db, &name, move |url| {
+                    PresageBackend::link_in(&db, &vault, &name, &registered, move |url| {
                         let _ = url_tx.send(LinkProgress::Url(url));
                     })
-                    .await
-                    {
-                        Ok(b) => {
-                            let _ = tx.send(LinkProgress::Linked);
-                            // A fresh install: offer a backup before the
-                            // client starts on this data dir.
-                            if backup::needs_restore(&dir) {
-                                let (reply, answered) = tokio::sync::oneshot::channel();
-                                let me = guild_core::Backend::me(&b);
-                                if tx.send(LinkProgress::OfferRestore { me, dir: dir.clone(), reply }).is_ok() {
-                                    let _ = answered.await;
-                                }
-                            }
-                            let c = Client::start(Arc::new(b), ClientOptions { data_dir: Some(dir), ..Default::default() }).await;
-                            friend_map::not_the_source_by_default(&c);
-                            let _ = tx.send(LinkProgress::Ready(c));
-                            return;
-                        }
-                        // A code that expired unscanned takes a minute or more;
-                        // anything quicker is a real error worth showing.
-                        Err(e) if attempt < 40 && started.elapsed() > std::time::Duration::from_secs(45) => {
-                            eprintln!("link code expired ({e:#}); showing a new one");
-                        }
-                        Err(e) => {
-                            let _ = tx.send(LinkProgress::Failed(format!("Linking failed: {e:#}")));
-                            return;
-                        }
+                })
+                .await;
+                let b = match linked {
+                    Ok(b) => b,
+                    Err(e) => {
+                        let _ = tx.send(LinkProgress::Failed(format!("Linking failed: {e:#}")));
+                        return;
+                    }
+                };
+                let _ = tx.send(LinkProgress::Linked);
+                // A fresh install: offer a backup before the client starts
+                // on this data dir.
+                if backup::needs_restore(&dir) {
+                    let (reply, answered) = tokio::sync::oneshot::channel();
+                    let me = guild_core::Backend::me(&b);
+                    if tx.send(LinkProgress::OfferRestore { me, dir: dir.clone(), vault: vault.clone(), reply }).is_ok() {
+                        let _ = answered.await;
                     }
                 }
+                let c = Client::start(Arc::new(b), ClientOptions { data_dir: Some(dir), vault, ..Default::default() }).await;
+                friend_map::not_the_source_by_default(&c);
+                let _ = tx.send(LinkProgress::Ready(c));
             });
             Start::Link(rx)
         }
         Err(e) => {
-            eprintln!("could not open the Signal store at {}: {e:#}", db.display());
+            say_why(&format!("could not open the Signal store at {}: {e:#}", db.display()));
             std::process::exit(1);
         }
     }

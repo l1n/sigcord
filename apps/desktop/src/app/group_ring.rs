@@ -8,8 +8,6 @@ use guild_core::calls::words::{place_label, ring_words, Ring};
 use guild_core::calls::{Card, CallInput};
 use guild_core::soundboard;
 
-/// Signal rings groups this big or smaller (us included).
-pub(super) const RING_MAX_MEMBERS: usize = 16;
 /// How often the ring sounds while a call is ringing.
 const RING_EVERY: Duration = Duration::from_secs(3);
 
@@ -64,14 +62,16 @@ fn wav_of(pcm: &[i16]) -> Vec<u8> {
 impl GuildApp {
     /// A group call rings us (core said: not someone blocked, not on Do
     /// Not Disturb): a system notification too, when we post them, in the
-    /// words both apps use.
+    /// words both apps use. It's the ring's own, by its key, and goes when
+    /// it stops ringing (ring_note.rs).
     pub(super) fn notify_group_ring(&mut self, group: &GroupId, from: &Aci, cx: &mut Context<Self>) {
         if !self.system_notify {
             return;
         }
+        let Some(ring) = self.call.state.rings.iter().find(|r| r.group == *group).map(|r| r.ring) else { return };
         let (place, server, _) = self.call_place(group);
         let w = ring_words(&Ring::Group { from: self.client.display_name(from), place, server });
-        cx.show_system_notification(SystemNotification { tag: group.to_base64().into(), title: w.title.into(), body: w.body.into(), actions: vec![] });
+        self.post_ring(guild_core::calls::session::ring_key(group, ring), group.to_base64(), w, cx);
     }
 
     /// Each second: while anything rings out loud (core says: a group's
@@ -102,7 +102,8 @@ impl GuildApp {
             return None;
         }
         let n = self.client.group_info(g)?.members.len();
-        (2..=RING_MAX_MEMBERS).contains(&n).then_some(n)
+        // Core's rule (Signal's 2 to 16), the phone's too.
+        guild_core::calls::rings_members(n).then_some(n)
     }
 
     /// Start a group chat's call: it rings the members once we're in,

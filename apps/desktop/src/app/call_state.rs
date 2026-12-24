@@ -88,9 +88,13 @@ impl GuildApp {
                     self.notify_call(&peer, video, cx);
                     self.ring_sound(cx);
                 }
+                CallAction::AnswerRequest { who, let_in } => self.engine_do(|e| e.answer_request(&who, let_in)),
+                CallAction::RemoveFromCall { who, block } => self.engine_do(|e| e.remove_from_call(&who, block)),
                 CallAction::DirectOver { .. } => self.call_video_over(cx),
             }
         }
+        // A ring that's stopped: its notification goes.
+        self.ring_notes_follow(cx);
     }
 
     /// Ask the engine into `group`'s call, the microphone off if `muted`.

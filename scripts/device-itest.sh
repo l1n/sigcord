@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The phone's own location and iOS's back swipe, driven through the system's
-# UI on the demo (./dev itest android location, ./dev itest ios location|back):
+# UI on the demo (./dev itest android location, ./dev itest ios location|back|phone):
 #
 #   android location   on emulator 2 (sg_pixel2, emulator-5556; started and stopped
 #                      as ./dev itest does), through adb and uiautomator: sharing with
@@ -19,6 +19,10 @@
 #                      the member list, and after the quick switcher or a notification
 #                      returns once to the chat we were in (BackSwipeUITests; TEST:
 #                      its test names, default all)
+#   ios phone [TEST...] the same simulator: the icon's badge, several photos (PHPicker)
+#                      and files (documents picker) waiting and sent, Paste image (also
+#                      in a thread and into an edit), the viewer's Save into Photos and
+#                      its share-sheet fallback (PhoneUITests)
 #
 # Locations are faked in San Francisco's Marina, where the demo's recorded map
 # tiles are (crates/guild-map/tests/fixtures): the map never goes online. On
@@ -54,13 +58,36 @@ run() {
 
 # --------------------------------------------------------------------- iOS
 
+# For PhoneUITests: three pictures in Photos (the PHPicker's), and a text
+# file and a picture in Files' On My iPhone (the documents picker's).
+phone_media() {
+  local udid="$1" dir="$work/phone-media" e i=0 storage meta
+  rm -rf "$dir"; mkdir -p "$dir"
+  for e in 1f989 1f319 2b50; do
+    i=$((i + 1))
+    sips -z 480 480 "$root/assets/twemoji/72x72/$e.png" --out "$dir/itest-photo-$i.png" >/dev/null
+  done
+  xcrun simctl addmedia "$udid" "$dir"/itest-photo-*.png
+  for meta in "$HOME/Library/Developer/CoreSimulator/Devices/$udid/data/Containers/Shared/AppGroup"/*/.com.apple.mobile_container_manager.metadata.plist; do
+    if [ "$(plutil -extract MCMMetadataIdentifier raw "$meta" 2>/dev/null)" = group.com.apple.FileProvider.LocalStorage ]; then
+      storage="$(dirname "$meta")/File Provider Storage"
+    fi
+  done
+  [ -n "${storage:-}" ] || { echo "no On My iPhone folder on $udid" >&2; exit 1; }
+  mkdir -p "$storage"
+  printf 'night owls: notes from the 2am build\n' > "$storage/itest-notes.txt"
+  /bin/cp "$dir/itest-photo-1.png" "$storage/itest-owl.png"
+  echo "  three pictures in Photos; itest-notes.txt and itest-owl.png in On My iPhone"
+}
+
 ios() {
   local what="${1:-}"; shift || true
   local class
   case "$what" in
     location) class=LocationUITests ;;
     back) class=BackSwipeUITests ;;
-    *) echo "usage: ./dev itest ios location|back [TEST...]" >&2; exit 2 ;;
+    phone) class=PhoneUITests ;;
+    *) echo "usage: ./dev itest ios location|back|phone [TEST...]" >&2; exit 2 ;;
   esac
   if [ -z "${SG_DEVICE_REUSE:-}" ]; then
     "$root/scripts/mobile.sh" ios-libs iphonesimulator
@@ -85,6 +112,7 @@ ios() {
   xcrun simctl bootstatus "$udid" -b >/dev/null
   xcrun simctl install "$udid" "$app/build/ios/iphonesimulator/Runner.app"
   xcrun simctl location "$udid" set "${start[0]},${start[1]}"
+  [ "$what" != phone ] || phone_media "$udid"
   rm -f "$out"/itest-ios-"$what"-*.png
   local only=() t
   for t in "$@"; do only+=("-only-testing:DeviceUITests/$class/$t"); done

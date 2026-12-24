@@ -1,0 +1,21 @@
+{
+ "about": "Rename Thread's dialog, for the thread's name now.",
+ "core": "guild_core::thread_words::rename_form",
+ "pure": "thread_rename_form",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "name": "Plans"
+   },
+   "out": {
+    "title": "Rename Thread",
+    "note": "",
+    "hint": "Thread name",
+    "name": "Plans",
+    "max": 100,
+    "action": "Save"
+   }
+  }
+ ]
+}

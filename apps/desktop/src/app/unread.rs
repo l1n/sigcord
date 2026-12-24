@@ -12,12 +12,17 @@ use super::*;
 use guild_core::engine::unread::UnreadMarker;
 
 /// Read messages kept above the first unread one, and above a message
-/// jumped to, so there's something to scroll up to.
-pub(super) const CONTEXT: usize = 20;
+/// jumped to (core's, the phone's too).
+pub(super) const CONTEXT: usize = guild_core::present::CONTEXT;
 /// How long a jump's note ("Original message was deleted") stays.
 const NOTE: Duration = Duration::from_secs(4);
-/// Within this of the bottom counts as at the bottom.
-const AT_BOTTOM: f32 = 40.;
+/// Jump to Present's bar: how far up from the bottom of the messages, and
+/// how high.
+const PRESENT_BOTTOM: f32 = 8.;
+const PRESENT_HIGH: f32 = 30.;
+
+#[cfg(test)]
+mod present_ui_tests;
 
 #[derive(Default)]
 pub(super) struct Jumps {
@@ -32,6 +37,9 @@ pub(super) struct Jumps {
     /// frame wins, so a jump right after opening a channel isn't undone by
     /// the open's scroll to the bottom.
     pub want: Option<Want>,
+    /// Jump to Present's bar is drawn in the chat this frame (render_chat
+    /// says, before the toasts are placed: they keep above it).
+    pub present_up: bool,
 }
 
 pub(super) struct Visit {
@@ -76,18 +84,10 @@ pub(super) fn thread_item(i: usize) -> usize {
     }
 }
 
-/// What the Jump to Present bar says, if it shows: scrolled up more than a
-/// screen, or newer messages came in below.
+/// What the Jump to Present bar says, if it shows: core's rule and words,
+/// the phone's too.
 pub(super) fn present_label(from_bottom: f32, view_height: f32, unseen: usize) -> Option<String> {
-    if from_bottom < AT_BOTTOM {
-        return None;
-    }
-    match unseen {
-        0 if from_bottom > view_height => Some("You're viewing older messages".into()),
-        0 => None,
-        1 => Some("1 new message".into()),
-        n => Some(format!("{n} new messages")),
-    }
+    guild_core::present::present_label(from_bottom, view_height, unseen)
 }
 
 /// After the messages are read again: whether to stay with the newest.
@@ -117,10 +117,12 @@ pub(super) fn fell_off(first: Option<&(String, u64)>, msgs: &[MessageView], stay
 impl GuildApp {
     /// The channel was just opened: take its unread marker before reading
     /// the messages marks it read, and show enough messages to reach it.
+    /// A new visit, so a chat marked unread is read now (core's
+    /// `open_chat`; DESIGN.md, Navigation: Mark Unread).
     pub(super) fn take_marker(&mut self) {
         self.jumps = Jumps::default();
         let (Some(g), Some(group)) = (self.selected_gid(), self.selected_group.clone()) else { return };
-        let Some(marker) = self.client.unread_marker(&g) else {
+        let Some(marker) = self.client.open_chat(&g) else {
             // Nothing unread: it may open where we left it (spots.rs).
             self.recall_spot();
             return;
@@ -274,6 +276,17 @@ impl GuildApp {
 
     /// The bar over the messages: "4 new messages since 10:15 PM", Mark As
     /// Read. A click on it goes back to the NEW line.
+    /// The unread bar is up, above the messages.
+    pub(super) fn unread_bar_up(&self) -> bool {
+        self.jumps.visit.as_ref().is_some_and(|v| !v.dismissed && self.selected_group.as_deref() == Some(v.group.as_str()))
+    }
+
+    /// Where the notes floating over the top of the messages go: under the
+    /// unread bar while it's up (its margin and height), not over it.
+    pub(super) fn notes_top(&self) -> Pixels {
+        px(if self.unread_bar_up() { 10. + 4. + 28. } else { 10. })
+    }
+
     pub(super) fn render_unread_bar(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let v = self.jumps.visit.as_ref().filter(|v| !v.dismissed && self.selected_group.as_deref() == Some(v.group.as_str()))?;
         // Core's words (vectors/unread_bar.json), as on the phone.
@@ -282,6 +295,7 @@ impl GuildApp {
         Some(
             div()
                 .id("unread-bar")
+                .debug_selector(|| "unread-bar".into())
                 .flex_none()
                 .mx_4()
                 .mt_1()
@@ -308,7 +322,7 @@ impl GuildApp {
                         .flex_none()
                         .cursor_pointer()
                         .hover(|s| s.underline())
-                        .child("Mark As Read")
+                        .child(guild_core::app_words::MARK_READ)
                         .child(tw::icon("check-check", px(16.)).text_color(t::on_accent()))
                         .on_click(cx.listener(|this, _, _, cx| {
                             cx.stop_propagation();
@@ -319,6 +333,23 @@ impl GuildApp {
         )
     }
 
+    /// How far up from the window's bottom Jump to Present's bar reaches,
+    /// while the chat shows it: toasts float above it (notify.rs,
+    /// render_toasts), never over its words.
+    pub(super) fn present_bar_top(&self, window: &Window) -> Option<f32> {
+        let above = window.viewport_size().height - self.scroll.bounds().bottom();
+        self.jumps.present_up.then(|| f32::from(above) + PRESENT_BOTTOM + PRESENT_HIGH)
+    }
+
+    /// How far up from the window's bottom what's under the messages
+    /// reaches (the composer, a reply's or files' bar over it, the typing
+    /// line), while the list is drawn: toasts rest above it, as the phone's
+    /// notices do (notify.rs, render_toasts).
+    pub(super) fn composer_top(&self, window: &Window) -> Option<f32> {
+        let list = self.scroll.bounds();
+        (self.nav.spots.drawn.is_some() && list.size.height > px(0.)).then(|| f32::from(window.viewport_size().height - list.bottom()))
+    }
+
     /// Discord's bar above the composer while scrolled up: "You're viewing
     /// older messages" or "3 new messages", and Jump to Present.
     pub(super) fn render_present_bar(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -327,14 +358,15 @@ impl GuildApp {
         Some(
             div()
                 .absolute()
-                .bottom(px(8.))
+                .bottom(px(PRESENT_BOTTOM))
                 .left(px(16.))
                 .right(px(16.))
                 .child(
                     div()
                         .id("present-bar")
+                        .debug_selector(|| "present-bar".into())
                         .px_3()
-                        .h(px(30.))
+                        .h(px(PRESENT_HIGH))
                         .flex()
                         .items_center()
                         .gap_2()
@@ -347,7 +379,7 @@ impl GuildApp {
                         .hover(|s| s.bg(t::accent_hover()))
                         .on_click(cx.listener(|this, _, _, cx| this.jump_to_present(cx)))
                         .child(div().flex_1().min_w(px(0.)).child(tw::line(&label, px(16.))))
-                        .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child("Jump to Present"))
+                        .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(guild_core::app_words::JUMP_TO_PRESENT))
                         .child(tw::icon("arrow-down", px(16.)).text_color(t::on_accent())),
                 )
                 .into_any_element(),
@@ -361,7 +393,7 @@ impl GuildApp {
         Some(
             div()
                 .absolute()
-                .top(px(10.))
+                .top(self.notes_top())
                 .left_0()
                 .right_0()
                 .flex()
@@ -394,6 +426,7 @@ impl GuildApp {
 pub(super) fn new_line() -> AnyElement {
     div()
         .id("new-line")
+        .debug_selector(|| "new-line".into())
         .mx_4()
         .mt_2()
         .flex()

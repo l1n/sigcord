@@ -16,8 +16,8 @@ fn server() -> Manifest {
     let owner = Aci::new("owner");
     let mut m = Manifest::new("Night Owls", owner.clone(), GroupRef { id: GroupId([9; 32]), master_key: Some(MasterKey([7; 32])) });
     m.icon_emoji = Some("🦉".into());
-    m.roles.push(Role { id: RoleId("mod".into()), name: "Moderator".into(), color: 0x2ecc71, emoji: Some("🛡️".into()), position: 10, permissions: Permissions(Permissions::KICK_MEMBERS.0 | Permissions::MANAGE_ROLES.0 | Permissions::MANAGE_CHANNELS.0), hoist: true });
-    m.roles.push(Role { id: RoleId("night".into()), name: "Night Shift".into(), color: 0x9b59b6, emoji: Some("🌙".into()), position: 1, permissions: Permissions::NONE, hoist: true });
+    m.roles.push(Role { id: RoleId("mod".into()), name: "Moderator".into(), color: 0x2ecc71, emoji: Some("🛡️".into()), position: 10, permissions: Permissions(Permissions::KICK_MEMBERS.0 | Permissions::MANAGE_ROLES.0 | Permissions::MANAGE_CHANNELS.0), hoist: true, mentionable: false });
+    m.roles.push(Role { id: RoleId("night".into()), name: "Night Shift".into(), color: 0x9b59b6, emoji: Some("🌙".into()), position: 1, permissions: Permissions::NONE, hoist: true, mentionable: false });
     m.members.insert(Aci::new("mod"), Member { roles: [RoleId("mod".into())].into(), ..Default::default() });
     m.members.insert(Aci::new("user"), Member { roles: [RoleId("night".into())].into(), ..Default::default() });
     m.members.insert(Aci::new("phone"), Member { sync: false, ..Default::default() });
@@ -30,13 +30,18 @@ fn server() -> Manifest {
     .into_iter()
     .enumerate()
     {
-        m.channels.push(Channel { id: ChannelId(format!("c{i}")), group: GroupRef { id: GroupId([i as u8; 32]), master_key: None }, name: name.into(), topic: "t".into(), category: None, position: i as i32, kind, visibility: vis });
+        m.channels.push_back(Channel { id: ChannelId(format!("c{i}")), group: GroupRef { id: GroupId([i as u8; 32]), master_key: None }, name: name.into(), topic: "t".into(), category: None, position: i as i32, kind, visibility: vis, opt_in: false, slowmode: 0, forum: false, media: false, age_restricted: false, tags: vec![], overrides: vec![] });
     }
-    m.emoji.push(CustomEmoji { name: "party_parrot".into(), pack: PackRef { pack_id: "00ff".into(), pack_key: "11ee".into() }, sticker_id: 0, fallback: "🦜".into() });
+    m.emoji.push(CustomEmoji { name: "party_parrot".into(), pack: PackRef { pack_id: "00ff".into(), pack_key: "11ee".into() }, sticker_id: 0, fallback: "🦜".into(), animated: false });
     m
 }
 
 fn main() {
+    // The player's test videos: H.264 with AAC, in fragments, and HEVC.
+    for name in ["colours", "colours-frag", "colours-hevc"] {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/guild-core/assets/test").join(format!("{name}.mp4"));
+        write("video_play", name, &std::fs::read(file).unwrap());
+    }
     let base = server();
     let owner = base.owner.clone();
     let md = Aci::new("mod");

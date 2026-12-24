@@ -1,0 +1,86 @@
+{
+ "about": "The channels an event may be in: a server's channels we can see. The computer offered role-gated ones it couldn't see; the phone never left out a chat. Each with its picker's name: \"#general\", but \"Lounge\" with no \"#\" for a voice channel or a stage (both apps put \"#\" before every channel).",
+ "core": "guild_core::event_rules::channels",
+ "pure": "event_channels",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "channels": [
+     {
+      "id": "a",
+      "name": "general",
+      "kind": "text",
+      "locked": false
+     },
+     {
+      "id": "b",
+      "name": "Lounge",
+      "kind": "voice",
+      "locked": false
+     },
+     {
+      "id": "c",
+      "name": "staff",
+      "kind": "text",
+      "locked": true
+     },
+     {
+      "id": "d",
+      "name": "Book club",
+      "kind": "group",
+      "locked": false
+     },
+     {
+      "id": "e",
+      "name": "Ada",
+      "kind": "dm",
+      "locked": false
+     },
+     {
+      "id": "f",
+      "name": "Town Hall",
+      "kind": "stage",
+      "locked": false
+     },
+     {
+      "id": "g",
+      "name": "help",
+      "kind": "forum",
+      "locked": false
+     }
+    ]
+   },
+   "out": [
+    {
+     "id": "a",
+     "name": "general",
+     "kind": "text",
+     "locked": false,
+     "label": "#general"
+    },
+    {
+     "id": "b",
+     "name": "Lounge",
+     "kind": "voice",
+     "locked": false,
+     "label": "Lounge"
+    },
+    {
+     "id": "f",
+     "name": "Town Hall",
+     "kind": "stage",
+     "locked": false,
+     "label": "Town Hall"
+    },
+    {
+     "id": "g",
+     "name": "help",
+     "kind": "forum",
+     "locked": false,
+     "label": "#help"
+    }
+   ]
+  }
+ ]
+}

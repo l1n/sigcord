@@ -6,22 +6,45 @@
 # It doesn't run doctests; the repo's code blocks are all ```text.
 
 [profile.default]
-# A test that fails once and then passes is reported FLAKY (and passes), not
-# failed: the run stays green and the summary still names it.
+# One retry, to tell a flaky test (FLKY-FL: failed, then passed) from one
+# that fails every time; both fail the run. A flake is a bug, in the test
+# or in the code (one was the message store losing messages under load),
+# and a green run that hides one lets it come back.
 retries = 1
+flaky-result = "fail"
 # Every failure, not just the first.
 fail-fast = false
 # Flag a test as slow after 60 s and kill it after 3 minutes, so a hang
-# fails one test instead of stalling the whole run. (The slowest take about
-# 10 s. Deep property-test runs, PROPTEST_CASES=5000 ./dev test, go through
-# cargo test without these limits.)
+# fails one test instead of stalling the whole run. (Most take under 10 s;
+# the heavy ones at the end get longer. Deep property-test runs,
+# PROPTEST_CASES=5000 ./dev test, go through cargo test without these
+# limits.)
 slow-timeout = { period = "60s", terminate-after = 3 }
-# A test whose child processes keep its output open this long is "leaky".
+# A test whose output stays open this long after it ends is "leaky" (it
+# still passes). On macOS that's mostly not the test: the runner makes a
+# test's pipes with pipe() and only then marks them close-on-exec (macOS
+# has no pipe2), so a test process started in between inherits them and
+# holds them until it ends. A quick test started beside a long one (the
+# click sweeps) shows LEAK now and then, even one that does nothing but
+# arithmetic; a LEAK is worth a look only on a test that starts processes.
 leak-timeout = "1s"
-# Quiet while running; at the end, list the flaky and failed tests and the
-# failures' output (./dev test-all prints what follows the Summary line).
-status-level = "fail"
+# While running, a line for each failed try (TRY 1 FAIL, with its output:
+# a flaky test's first failure is the one to read), slow test and leaky
+# test (LEAK); at the end, the flaky and failed tests and the failures'
+# output again (./dev test-all prints what follows the Summary line, and
+# names every FLAKY and LEAK in its line for the group).
+status-level = "leak"
 final-status-level = "flaky"
-failure-output = "final"
+failure-output = "immediate-final"
 success-output = "never"
 
+# The heavy tests (the click sweeps and the sticker maker's UI test, a
+# property test, the sticker animation): one thread busy for up to a
+# minute on a quiet machine, and several times that on a loaded one (other
+# agents' builds and test runs: over four minutes at a load of 100). Three
+# minutes killed the click sweeps there, two of them on both tries, so
+# these get ten. A hang still ends them, and their own waits give up after
+# a minute (crates/guild-core/tests/support/mod.rs).
+[[profile.default.overrides]]
+filter = 'test(/^app::clicks_ui_tests::every_/) | test(=app::sticker_maker::ui_tests::a_pack_is_made_cut_out_and_published) | test(=props::new_groups_decrypt_to_what_was_asked) | test(=sticker_maker::tests::animations_become_apng_that_loops_and_fits)'
+slow-timeout = { period = "120s", terminate-after = 5 }

@@ -1,0 +1,48 @@
+{
+ "about": "A chat's words that take nothing: a message's actions in Discord's menu words (the phone wrote \"Create thread\", \"Pin message\", \"Edit message\", \"Delete for everyone\"; the computer \"Edit\" and \"Delete\"), the notes the phone draws under some, the attach menu's rows with Signal's 100 MB and a poll's 2 to 10 answers from core (the phone wrote both numbers itself, and \"File\" and \"Poll\"), the empty inbox and search (the computer's words), and the GIF favourites' (gif_words).",
+ "core": "guild_core::chat_words::words",
+ "pure": "chat_words",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": {
+    "add_reaction": "Add Reaction",
+    "reply": "Reply",
+    "create_thread": "Create Thread",
+    "apps": "Apps",
+    "pin_message": "Pin Message",
+    "unpin_message": "Unpin Message",
+    "edit_message": "Edit Message",
+    "delete_message": "Delete Message",
+    "report_message": "Report Message",
+    "pin_note": "For everyone in this chat",
+    "delete_admin_note": "As an admin of this Signal group",
+    "report_note": "To this server's moderators",
+    "remove_attachment": "Remove Attachment",
+    "view_once": "View once",
+    "view_once_offer": "Let them open it once, then it's gone.",
+    "upload_file": "Upload a File",
+    "upload_note": "Any files, up to 100 MB each",
+    "create_poll": "Create Poll",
+    "poll_note": "Ask a question with 2 to 10 answers",
+    "inbox_empty": "You're all caught up",
+    "inbox_empty_note": "Mentions of you, your roles and @everyone, and replies to you, show up here.",
+    "no_results": "No results found",
+    "no_results_note": "Try other words, or fewer filters.",
+    "gifs": {
+     "favourites": "Favourites",
+     "save": "Save to Favourites",
+     "saved": "In your favourite GIFs",
+     "remove": "Remove from Favourites",
+     "saved_notice": "Saved to your favourite GIFs.",
+     "save_note": "Send it again from the GIF button",
+     "none_yet": "No favourite GIFs yet",
+     "search_off": "Search GIFs with GIPHY",
+     "search_off_note": "GIF search uses your own free GIPHY API key. Get one at developers.giphy.com, then add it in settings.",
+     "open_settings": "Open Settings"
+    }
+   }
+  }
+ ]
+}

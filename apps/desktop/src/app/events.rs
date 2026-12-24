@@ -4,6 +4,7 @@
 //! with the UTC offset it has (crate::local_time), in core's words.
 
 use super::*;
+use guild_core::event_rules as ev;
 use crate::forms::{chip, input, label, value};
 use gpui_kit::component::button::*;
 use gpui_kit::component::{Sizable as _, WindowExt as _};
@@ -62,6 +63,18 @@ fn to_ms(date: &str, time: &str) -> Option<u64> {
     utc_of_local(local_secs(date, time)?).filter(|ms| *ms > 0)
 }
 
+/// A box taking no more than `max` characters (core's cap), as `input`.
+pub(super) fn capped(window: &mut Window, cx: &mut App, placeholder: impl Into<SharedString>, value: &str, max: usize) -> Entity<InputState> {
+    let (v, placeholder) = (value.to_string(), placeholder.into());
+    cx.new(|cx| {
+        let mut s = InputState::new(window, cx).placeholder(placeholder).validate(move |t, _| t.chars().count() <= max);
+        if !v.is_empty() {
+            s.set_value(v, window, cx);
+        }
+        s
+    })
+}
+
 /// What the form's date and time boxes start with.
 fn date_str(ms: u64, off: i32) -> String {
     let (y, m, d) = Local::new(ms, off).date();
@@ -87,8 +100,8 @@ impl GuildApp {
 
     /// Atop the channel list: "Events", and how many are coming up.
     pub(super) fn render_events_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let upcoming = self.events.iter().filter(|e| e.status == "scheduled" || e.status == "live").count();
-        let live = self.events.iter().any(|e| e.status == "live");
+        // Core's count and words, the phone's too.
+        let sum = guild_core::event_rules::summary(&self.events.iter().map(|e| e.status.as_str()).collect::<Vec<_>>());
         div()
             .id("events-row")
             .h(px(34.))
@@ -102,8 +115,8 @@ impl GuildApp {
             .cursor_pointer()
             .hover(|s| s.bg(t::hover_strong()).text_color(t::text()))
             .child(div().w(px(20.)).flex().justify_center().child(tw::icon("calendar", px(18.)).text_color(t::faint())))
-            .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(if upcoming == 1 { "1 Event".to_string() } else if upcoming > 0 { format!("{upcoming} Events") } else { "Events".to_string() }))
-            .when(live, |d| d.child(div().px_1p5().rounded(px(8.)).bg(t::green()).text_xs().font_weight(FontWeight::BOLD).text_color(t::on_fill()).child("LIVE")))
+            .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(sum.label))
+            .when(sum.live, |d| d.child(div().px_1p5().rounded(px(8.)).bg(t::green()).text_xs().font_weight(FontWeight::BOLD).text_color(t::on_fill()).child("LIVE")))
             .on_click(cx.listener(|this, _, w, cx| this.open_events(w, cx)))
             .into_any_element()
     }
@@ -113,7 +126,7 @@ impl GuildApp {
         self.reload_events();
         let app = cx.entity();
         let list = cx.new(|cx| EventsList { _observe: cx.observe(&app, |_, _, cx| cx.notify()), app, sid });
-        window.open_dialog(cx, move |d, _, _| d.title("Events").w(px(560.)).child(list.clone()));
+        window.open_dialog(cx, move |d, _, _| d.title(ev::words().events).w(px(560.)).child(list.clone()));
     }
 
     /// On a live event's channel, under the header.
@@ -133,38 +146,48 @@ impl GuildApp {
                 .items_center()
                 .gap_2()
                 .child(tw::icon("radio", px(18.)).text_color(t::green()))
-                .child(div().font_weight(FontWeight::BOLD).text_color(t::green()).child("Happening now"))
+                .child(div().font_weight(FontWeight::BOLD).text_color(t::green()).child(ev::words().live))
                 .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).child(tw::line(&e.name, px(16.))))
-                .child(div().text_xs().text_color(t::muted()).child(SharedString::from(format!("{} interested", e.interested))))
-                .child(Button::new("live-details").small().ghost().label("Details").on_click(cx.listener(|this, _, w, cx| this.open_events(w, cx))))
+                .children(ev::interested_line(e.interested).map(|n| div().text_xs().text_color(t::muted()).child(SharedString::from(n))))
+                .child(Button::new("live-details").small().ghost().label(ev::words().details).on_click(cx.listener(|this, _, w, cx| this.open_events(w, cx))))
                 .into_any_element(),
         )
     }
 
     pub(super) fn open_event_form(&mut self, existing: Option<EventView>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(sid) = self.server_id() else { return };
-        // A new event starts at the next whole hour.
-        let start = existing.as_ref().map(|e| e.start).unwrap_or_else(|| (notify::now_ms() / 3_600_000 + 1) * 3_600_000);
+        // Core's: a new event starts at the next whole hour here, in a
+        // channel an event may be in (the phone's too).
+        let start = existing.as_ref().map(|e| e.start).unwrap_or_else(|| guild_core::event_rules::default_start(crate::local_time::local(notify::now_ms())));
         let end = existing.as_ref().and_then(|e| e.end);
-        let channels: Vec<(String, String)> =
-            self.tree.categories.iter().flat_map(|c| c.channels.iter()).filter(|c| c.kind != "group" && c.kind != "dm").map(|c| (c.id.clone(), c.name.clone())).collect();
+        let picks: Vec<guild_core::event_rules::ChannelPick> = self
+            .tree
+            .categories
+            .iter()
+            .flat_map(|c| c.channels.iter())
+            .map(|c| guild_core::event_rules::ChannelPick { id: c.id.clone(), name: c.name.clone(), kind: c.kind.clone(), locked: c.locked, ..Default::default() })
+            .collect();
+        // Core's picks, each named as core says: "#general", "Lounge".
+        let channels: Vec<(String, String)> = guild_core::event_rules::channels(&picks).into_iter().map(|c| (c.id, c.label)).collect();
+        // Core's words, the phone's too.
+        let w = ev::words();
         let form = cx.new(|cx| EventForm {
-            name: input(window, cx, "What's your event?", existing.as_ref().map(|e| e.name.as_str()).unwrap_or("")),
-            description: input(window, cx, "Tell people a little more (optional)", existing.as_ref().map(|e| e.description.as_str()).unwrap_or("")),
+            name: capped(window, cx, w.topic_hint, existing.as_ref().map(|e| e.name.as_str()).unwrap_or(""), guild_core::event_rules::NAME_MAX),
+            description: capped(window, cx, w.description_hint, existing.as_ref().map(|e| e.description.as_str()).unwrap_or(""), guild_core::event_rules::DESCRIPTION_MAX),
             start_date: input(window, cx, "YYYY-MM-DD", &date_str(start, offset_at(start))),
             start_time: input(window, cx, "9:00 PM", &time_str(start, offset_at(start))),
             end_date: input(window, cx, "YYYY-MM-DD (optional)", &end.map(|e| date_str(e, offset_at(e))).unwrap_or_default()),
             end_time: input(window, cx, "HH:MM (optional)", &end.map(|e| time_str(e, offset_at(e))).unwrap_or_default()),
-            location: input(window, cx, "Where is it? A place, a link…", existing.as_ref().and_then(|e| e.location.as_deref()).unwrap_or("")),
+            location: capped(window, cx, w.location_hint, existing.as_ref().and_then(|e| e.location.as_deref()).unwrap_or(""), guild_core::event_rules::LOCATION_MAX),
             channel: existing.as_ref().map(|e| e.channel.clone()).unwrap_or_else(|| channels.first().map(|c| c.0.clone())),
             channels,
             error: None,
         });
         let (app, editing) = (cx.entity(), existing.map(|e| e.id));
-        let title = if editing.is_some() { "Edit Event" } else { "Create Event" };
+        let title = if editing.is_some() { w.edit_title } else { w.create };
         window.open_dialog(cx, move |d, _, _| {
             let (form2, app2, sid2, editing2) = (form.clone(), app.clone(), sid.clone(), editing.clone());
-            let ok = Button::new("event-ok").primary().label(if editing.is_some() { "Save Event" } else { "Create Event" }).on_click(move |_, w, cx| {
+            let ok = Button::new("event-ok").primary().label(if editing.is_some() { w.save } else { w.create }).on_click(move |_, w, cx| {
                 let spec = match form2.update(cx, |f, cx| f.spec(cx)) {
                     Ok(spec) => spec,
                     Err(e) => {
@@ -205,7 +228,9 @@ impl Render for EventsList {
             let a = self.app.read(cx);
             (a.client.events(&self.sid.0), a.can_manage_events())
         };
-        let upcoming = events.iter().filter(|e| e.status == "scheduled" || e.status == "live").count();
+        // Core's words and lines, the phone's too.
+        let w = ev::words();
+        let lines = ev::list_lines(ev::summary(&events.iter().map(|e| e.status.as_str()).collect::<Vec<_>>()).upcoming, can_create);
         let mut list = div().id("events-list").max_h(px(460.)).overflow_y_scroll().flex().flex_col().gap_2().pt_3();
         for (i, e) in events.iter().cloned().enumerate() {
             list = list.child(self.card(i, e, cx));
@@ -219,12 +244,8 @@ impl Render for EventsList {
                     .items_center()
                     .gap_2()
                     .child(tw::icon("calendar", px(40.)).text_color(t::faint()))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child("No upcoming events"))
-                    .child(div().text_sm().text_color(t::muted()).child(if can_create {
-                        "Schedule one for a watch party, a meeting or a game night."
-                    } else {
-                        "When someone schedules one, it shows up here."
-                    })),
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(w.empty))
+                    .child(div().text_sm().text_color(t::muted()).child(lines.empty)),
             );
         }
         let app = self.app.clone();
@@ -236,13 +257,9 @@ impl Render for EventsList {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().text_color(t::muted()).child(SharedString::from(match upcoming {
-                        0 => "Nothing coming up".to_string(),
-                        1 => "1 upcoming event".to_string(),
-                        n => format!("{n} upcoming events"),
-                    })))
+                    .child(div().text_color(t::muted()).child(SharedString::from(lines.line)))
                     .when(can_create, |d| {
-                        d.child(Button::new("create-event").primary().small().label("Create Event").on_click(move |_, w, cx| app.update(cx, |a, cx| a.open_event_form(None, w, cx))))
+                        d.child(Button::new("create-event").primary().small().label(w.create).on_click(move |_, w, cx| app.update(cx, |a, cx| a.open_event_form(None, w, cx))))
                     }),
             )
             .child(list)
@@ -251,20 +268,31 @@ impl Render for EventsList {
 
 impl EventsList {
     fn card(&self, i: usize, e: EventView, _cx: &mut Context<Self>) -> AnyElement {
-        let (status_icon, status_text, status_color): (&str, String, Rgba) = match e.status.as_str() {
-            "live" => ("radio", "Happening now".into(), t::green()),
-            "ended" => ("calendar-check", format!("Ended · {}", crate::local_time::when_label(e.end.unwrap_or(e.start))), t::faint()),
-            "cancelled" => ("calendar-x", "Cancelled".into(), t::danger()),
-            _ => ("calendar", crate::local_time::when_label(e.start), t::muted()),
-        };
-        let place: Option<(&str, String)> = match (&e.channel_name, &e.location) {
-            (Some(c), _) => Some(("hash", c.clone())),
-            (None, Some(l)) if !l.trim().is_empty() => Some(("map-pin", l.clone())),
-            _ => None,
+        // Core's line, the phone's too.
+        let lt = crate::local_time::local;
+        let status_text = guild_core::event_rules::status_line(&e.status, lt(e.start), e.end.map(lt), lt(notify::now_ms()), crate::local_time::clock24());
+        let (status_icon, status_color): (&str, Rgba) = match e.status.as_str() {
+            "live" => ("radio", t::green()),
+            "ended" => ("calendar-check", t::faint()),
+            "cancelled" => ("calendar-x", t::danger()),
+            _ => ("calendar", t::muted()),
         };
         let active = e.status == "scheduled" || e.status == "live";
+        // Core's lines, the phone's too: who's interested, who made it,
+        // and where with when it ends.
+        let w = ev::words();
+        let where_ = e.channel_name.clone().or_else(|| e.location.clone()).unwrap_or_default();
+        let lines = ev::card_lines(e.interested, &e.creator_name, &where_, e.end.map(lt), !active, lt(notify::now_ms()), crate::local_time::clock24());
+        let place: Option<(&str, String)> = match (&e.channel_name, &e.location) {
+            // Its kind's icon, as the channel list draws it: no "#" for a
+            // voice channel or a stage.
+            (Some(_), _) => Some((super::in_common::kind_icon(e.channel_kind.as_deref().unwrap_or("text")), lines.place.clone())),
+            _ if !lines.place.is_empty() => Some(("map-pin", lines.place.clone())),
+            _ => None,
+        };
         let (app, sid, id, me) = (self.app.clone(), self.sid.clone(), e.id.clone(), e.me_interested);
-        let interest = Button::new(("interest", i)).small().label(if me { "✓ Interested" } else { "Interested" });
+        // Core's word; the tick is drawing, as the phone's check icon.
+        let interest = Button::new(("interest", i)).small().label(if me { format!("✓ {}", w.interested) } else { w.interested.to_string() });
         let interest = if me { interest.primary() } else { interest.outline() };
         let interest = interest.on_click(move |_, _, cx| {
             let (sid, id) = (sid.clone(), id.clone());
@@ -274,20 +302,20 @@ impl EventsList {
         if e.can_manage {
             if active {
                 let (app, e2) = (self.app.clone(), e.clone());
-                manage = manage.child(Button::new(("edit-event", i)).small().ghost().label("Edit").on_click(move |_, w, cx| app.update(cx, |a, cx| a.open_event_form(Some(e2.clone()), w, cx))));
+                manage = manage.child(Button::new(("edit-event", i)).small().ghost().label(w.edit).on_click(move |_, w, cx| app.update(cx, |a, cx| a.open_event_form(Some(e2.clone()), w, cx))));
                 let (app, sid, id, name) = (self.app.clone(), self.sid.clone(), e.id.clone(), e.name.clone());
-                manage = manage.child(Button::new(("cancel-event", i)).small().ghost().label("Cancel Event").on_click(move |_, w, cx| {
+                manage = manage.child(Button::new(("cancel-event", i)).small().ghost().label(w.cancel).on_click(move |_, w, cx| {
                     let (app, sid, id) = (app.clone(), sid.clone(), id.clone());
-                    forms::confirm(w, cx, "Cancel Event", format!("Cancel {name}? It stays in the list, marked cancelled, so people know."), None, "Cancel Event", move |_, cx| {
+                    forms::confirm_asked(w, cx, guild_core::asks::cancel_event_confirm(&name), None, move |_, cx| {
                         let (sid, id) = (sid.clone(), id.clone());
                         app.update(cx, |a, cx| a.run(cx, move |c| async move { c.cancel_event(&sid, &id, false).await }));
                     });
                 }));
             }
             let (app, sid, id, name) = (self.app.clone(), self.sid.clone(), e.id.clone(), e.name.clone());
-            manage = manage.child(Button::new(("delete-event", i)).small().ghost().label("Delete").on_click(move |_, w, cx| {
+            manage = manage.child(Button::new(("delete-event", i)).small().ghost().label(w.delete).on_click(move |_, w, cx| {
                 let (app, sid, id) = (app.clone(), sid.clone(), id.clone());
-                forms::confirm(w, cx, "Delete Event", format!("Delete {name}? It's removed for everyone."), None, "Delete Event", move |_, cx| {
+                forms::confirm_asked(w, cx, guild_core::asks::delete_event_confirm(&name), None, move |_, cx| {
                     let (sid, id) = (sid.clone(), id.clone());
                     app.update(cx, |a, cx| a.run(cx, move |c| async move { c.cancel_event(&sid, &id, true).await }));
                 });
@@ -314,7 +342,9 @@ impl EventsList {
                     .child(tw::icon(status_icon, px(16.)).text_color(status_color))
                     .child(SharedString::from(status_text))
                     .child(div().flex_1())
-                    .child(div().flex().items_center().gap_1().text_xs().font_weight(FontWeight::NORMAL).text_color(t::muted()).child(tw::icon("users", px(14.)).text_color(t::muted())).child(SharedString::from(format!("{} interested", e.interested)))),
+                    .children(lines.interested.map(|n| {
+                        div().flex().items_center().gap_1().text_xs().font_weight(FontWeight::NORMAL).text_color(t::muted()).child(tw::icon("users", px(14.)).text_color(t::muted())).child(SharedString::from(n))
+                    })),
             )
             .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).when(e.status == "cancelled", |d| d.line_through()).child(tw::line(&e.name, px(20.))))
             .when(!e.description.trim().is_empty(), |d| d.child(div().text_sm().text_color(t::text()).line_clamp(3).text_ellipsis().child(SharedString::from(e.description.clone()))))
@@ -325,7 +355,7 @@ impl EventsList {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().min_w(px(0.)).text_xs().text_color(t::faint()).child(tw::line(&format!("Created by {}", e.creator_name), px(14.))))
+                    .child(div().flex_1().min_w(px(0.)).text_xs().text_color(t::faint()).child(tw::line(&lines.created_by, px(14.))))
                     .child(manage)
                     .when(active, |d| d.child(interest)),
             )
@@ -350,9 +380,6 @@ pub struct EventForm {
 impl EventForm {
     fn spec(&self, cx: &App) -> Result<EventSpec, String> {
         let name = value(&self.name, cx);
-        if name.is_empty() {
-            return Err("Give the event a name.".into());
-        }
         let start = to_ms(&value(&self.start_date, cx), &value(&self.start_time, cx)).ok_or("Start: use a date like 2026-12-20 and a time like 9:00 PM.")?;
         let (ed, et) = (value(&self.end_date, cx), value(&self.end_time, cx));
         let end = match (ed.is_empty(), et.is_empty()) {
@@ -361,16 +388,14 @@ impl EventForm {
             (true, false) => Some(to_ms(&date_str(start, offset_at(start)), &et).ok_or("End: use a time like 11:00 PM.")?),
             (false, _) => Some(to_ms(&ed, if et.is_empty() { "23:59" } else { &et }).ok_or("End: use a date like 2026-12-20 and a time like 11:00 PM.")?),
         };
-        if end.is_some_and(|e| e <= start) {
-            return Err("The event has to end after it starts.".into());
-        }
-        let location = value(&self.location, cx);
-        if self.channel.is_none() && location.is_empty() {
-            return Err("Say where it is: pick a channel, or type a place.".into());
+        let (location, description) = (value(&self.location, cx), value(&self.description, cx));
+        // Core's rule and words, the phone's too (what typed dates mean is ours).
+        if let Some(why) = guild_core::event_rules::problem(&name, &description, start, end, self.channel.as_deref(), &location) {
+            return Err(why);
         }
         Ok(EventSpec {
             name,
-            description: value(&self.description, cx),
+            description,
             start,
             end,
             channel: self.channel.clone().map(ChannelId),
@@ -384,12 +409,14 @@ impl Render for EventForm {
         let mut wheres = div().flex().flex_wrap().gap_1();
         for (i, (id, name)) in self.channels.iter().cloned().enumerate() {
             let on = self.channel.as_ref() == Some(&id);
-            wheres = wheres.child(chip(("ev-chan", i), format!("#{name}"), on).on_click(cx.listener(move |f, _, _, cx| {
+            wheres = wheres.child(chip(("ev-chan", i), name, on).on_click(cx.listener(move |f, _, _, cx| {
                 f.channel = Some(id.clone());
                 cx.notify()
             })));
         }
-        wheres = wheres.child(chip("ev-elsewhere", "Somewhere else", self.channel.is_none()).on_click(cx.listener(|f, _, _, cx| {
+        // Core's words, drawn as this app's labels are: capitals.
+        let w = ev::words();
+        wheres = wheres.child(chip("ev-elsewhere", w.elsewhere, self.channel.is_none()).on_click(cx.listener(|f, _, _, cx| {
             f.channel = None;
             cx.notify()
         })));
@@ -397,18 +424,18 @@ impl Render for EventForm {
         div()
             .flex()
             .flex_col()
-            .child(label("EVENT TOPIC"))
+            .child(label(w.topic.to_uppercase()))
             .child(Input::new(&self.name))
-            .child(label("DESCRIPTION"))
+            .child(label(w.description.to_uppercase()))
             .child(Input::new(&self.description))
-            .child(label("START DATE AND TIME"))
+            .child(label(w.start.to_uppercase()))
             .child(pair(&self.start_date, &self.start_time))
-            .child(label("END DATE AND TIME (OPTIONAL)"))
+            .child(label(w.end.to_uppercase()))
             .child(pair(&self.end_date, &self.end_time))
-            .child(label("WHERE"))
+            .child(label(w.where_.to_uppercase()))
             .child(wheres)
             .when(self.channel.is_none(), |d| d.child(div().pt_2().child(Input::new(&self.location))))
-            .child(div().pt_2().text_xs().text_color(t::faint()).child("Times are your local time. Members who mark it Interested get a notification when it starts."))
+            .child(div().pt_2().text_xs().text_color(t::faint()).child(w.note))
             .when_some(self.error.clone(), |d, e| d.child(div().pt_2().text_sm().text_color(t::danger_text()).child(SharedString::from(e))))
     }
 }

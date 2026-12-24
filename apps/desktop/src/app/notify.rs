@@ -4,35 +4,55 @@
 //! one per chat, held and counted, bursts as one); here we only show
 //! them: as system notifications from an app bundle, else as in-app toasts
 //! (macOS refuses notifications to a bare `cargo run` binary). A chat's
-//! system notification has Mark as Read, and Reply where we can post. On the Mac (the presage build, the one that's
-//! bundled) chats' notifications go through `mac`: Reply is typed in the
-//! notification and sent without opening the window, and the sender's
-//! picture is attached (`photo`). GPUI's own notifications take buttons
-//! but no typed reply and no picture, so elsewhere Reply opens the chat
-//! with the composer focused. Also the mute and notification-level menus.
+//! system notification has Mark As Read, and Reply where we can post,
+//! typed in the notification and sent without opening the window, and
+//! shows the sender's picture (`photo`). GPUI's own notifications take
+//! buttons but no typed reply and no picture, so ours are posted by us: on
+//! the Mac (the presage build, the one that's bundled) chats' through
+//! `mac`; on Linux and Windows everything through `own` (freedesktop's
+//! over D-Bus in `linux`, toasts in `toast`), which also takes one back
+//! (GPUI's on Linux can't). Linux and Windows post from a bare binary, so
+//! there's no bundle to wait for. What one says, its buttons and what a
+//! press does are core's (guild_core::notify_fold, notify_buttons). See
+//! docs/design/desktop-platforms.md, Notifications on Linux and Windows.
+//! Also a channel's or chat's right-click menu, whose mute and
+//! notification rows are core's (notify_menu.rs).
 
 use super::*;
+use guild_core::notify_buttons::{self, press, Press};
+#[cfg(any(not(target_os = "macos"), feature = "presage", test))]
+use guild_core::notify_buttons::{MARK_READ_ID as MARK_READ, REPLY_ID as REPLY};
 use guild_core::notify_fold::{self, Shown};
 use guild_core::views::{Notification, NotifyLevel, NotifySetting};
 
+mod awake;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(all(target_os = "macos", feature = "presage"))]
 mod mac;
+#[cfg(any(not(target_os = "macos"), feature = "presage", test))]
+mod making;
+#[cfg(any(not(target_os = "macos"), test))]
+mod own;
+#[cfg(test)]
+mod own_ui_tests;
 mod photo;
+#[cfg(test)]
+mod reply_ui_tests;
+#[cfg(any(windows, test))]
+mod toast;
 
 /// How long to gather a burst before folding it (core's, as the phone's).
 pub(super) const GATHER: Duration = Duration::from_millis(notify_fold::GATHER_MS);
 const TOAST_FOR: Duration = Duration::from_secs(6);
-
-pub(super) const MUTE_FOR: [(&str, Option<u64>); 5] = [
-    ("For 15 Minutes", Some(15 * 60_000)),
-    ("For 1 Hour", Some(3_600_000)),
-    ("For 8 Hours", Some(8 * 3_600_000)),
-    ("For 24 Hours", Some(24 * 3_600_000)),
-    ("Until I turn it back on", None),
-];
+/// Toasts' bottom edge, up from the window's: above the composer.
+const TOAST_BOTTOM: f32 = 88.;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Toast {
+    /// The OS notification's tag: core's (`Shown::tag`, the phone's ids).
+    /// A chat's group, `event:{id}`, a failed reply's own, or "summary".
+    pub tag: String,
     pub title: String,
     pub body: String,
     /// Where a click goes; none for a summary of several channels.
@@ -49,65 +69,41 @@ pub(super) struct Toast {
     /// bridged author's post the picture its host sent), for the picture
     /// on a chat's system notification.
     pub sender: Option<(String, String, Option<guild_core::Attachment>)>,
+    /// Less of the one that's up, in its place without alerting
+    /// (`Shown::quiet`).
+    pub quiet: bool,
 }
 
 impl From<Shown> for Toast {
     fn from(s: Shown) -> Self {
         let sender = s.messages.last().map(|m| (m.author.clone(), m.name.clone(), m.webhook_avatar.clone()));
-        Toast { title: s.title, body: s.body, group: s.group, server: s.server, mention: s.mention, request: s.request, event: s.event, reply: s.reply, sender }
+        Toast { tag: s.tag, title: s.title, body: s.body, group: s.group, server: s.server, mention: s.mention, request: s.request, event: s.event, reply: s.reply, sender, quiet: s.quiet }
     }
 }
 
-/// The system notification's buttons (their action ids).
-pub(super) const MARK_READ: &str = "read";
-pub(super) const REPLY: &str = "reply";
+impl Toast {
+    /// A stranger's photo waits until their request is accepted, as Signal
+    /// blurs it: their initials until then.
+    #[cfg_attr(all(target_os = "macos", not(feature = "presage")), allow(dead_code))]
+    fn shows_photo(&self) -> bool {
+        !self.request
+    }
+}
 
-/// A chat's buttons: Mark as Read, and Reply where we can post.
+/// A chat's buttons (core's), as GPUI takes them.
 pub(super) fn actions(toast: &Toast) -> Vec<SystemNotificationAction> {
     if toast.group.is_none() || toast.event.is_some() {
         return vec![];
     }
-    let mut v = vec![SystemNotificationAction { id: MARK_READ.into(), label: "Mark as Read".into() }];
-    if toast.reply {
-        v.push(SystemNotificationAction { id: REPLY.into(), label: "Reply".into() });
-    }
-    v
-}
-
-/// What a click on a system notification asks for.
-#[derive(Debug, PartialEq)]
-pub(super) enum Press {
-    /// The notification itself: open what it's about.
-    Open(String),
-    /// Mark as Read on a chat's: read it, without bringing the app up.
-    MarkRead(String),
-    /// Reply on a chat's, with nothing typed: open it, ready to type.
-    Reply(String),
-    /// A reply typed in a chat's: send it there, without bringing the app
-    /// up.
-    Send { group: String, text: String },
-}
-
-/// `tag` is the chat's group for a chat's notification (see
-/// `on_notifications`); `action` the button, if one was pressed; `typed`
-/// what was typed in Reply's field (see `take_typed`).
-pub(super) fn press(tag: &str, action: Option<&str>, typed: Option<String>) -> Press {
-    let chat = tag != "summary" && !tag.starts_with("event:");
-    match action {
-        Some(MARK_READ) if chat => Press::MarkRead(tag.to_string()),
-        Some(REPLY) if chat => match typed {
-            Some(text) if !text.trim().is_empty() => Press::Send { group: tag.to_string(), text },
-            _ => Press::Reply(tag.to_string()),
-        },
-        _ => Press::Open(tag.to_string()),
-    }
+    notify_buttons::chat(toast.reply).into_iter().map(|(id, label)| SystemNotificationAction { id: id.into(), label: label.into() }).collect()
 }
 
 /// Replies typed in notifications, by tag, from the moment `mac`'s
-/// delegate sees one until GPUI hands us the same response (at once).
+/// delegate (or `own`) sees one until the same response reaches
+/// `notification_response` (at once).
 static TYPED: std::sync::Mutex<Vec<(String, String, Instant)>> = std::sync::Mutex::new(Vec::new());
 
-#[cfg_attr(not(all(target_os = "macos", feature = "presage")), allow(dead_code))]
+#[cfg_attr(all(target_os = "macos", not(feature = "presage")), allow(dead_code))]
 pub(super) fn stash_typed(tag: String, text: String) {
     let mut t = TYPED.lock().unwrap_or_else(|e| e.into_inner());
     t.push((tag, text, Instant::now()));
@@ -150,7 +146,7 @@ impl ReplyTo for Client {
 
 /// A reply typed in a chat's notification: send it there, then mark the
 /// chat read, as the phones do. If it doesn't go, the notification that
-/// says why: it takes the chat's place, and a click opens the chat.
+/// says why: beside the chat's, and a click opens the chat.
 pub(super) async fn send_reply(c: &impl ReplyTo, group: &str, text: &str) -> Option<Toast> {
     let g = match group_id(group) {
         Ok(g) => g,
@@ -165,21 +161,65 @@ pub(super) async fn send_reply(c: &impl ReplyTo, group: &str, text: &str) -> Opt
     }
 }
 
-/// The notification for a reply that didn't go: Mark as Read, but no
-/// Reply (try again in the app, where it waits with Retry unless it was
-/// refused outright).
+/// The notification for a reply that didn't go: core's
+/// (`notify_fold::reply_failed`, the phone's id), under a tag of its own,
+/// so the chat's next message doesn't replace it (it took the chat's tag).
+/// Mark as Read, but no Reply (try again in the app, where it waits with
+/// Retry unless it was refused outright).
 fn reply_failed(group: &str, why: String) -> Toast {
-    Toast { title: "Couldn’t send your reply".into(), body: why, group: Some(group.to_string()), server: None, mention: false, request: false, event: None, reply: false, sender: None }
+    Toast::from(notify_fold::reply_failed(group, None, why))
 }
 
-/// Where we can read what's typed in a notification (the Mac, after
-/// GPUI's delegate is in place: app.rs calls this right after asking
-/// GPUI for responses).
-pub(super) fn listen_for_typed_replies() {
+/// Where we post ourselves (own.rs, on Linux and Windows), start to; on the
+/// Mac, read what's typed in a notification (after GPUI's delegate is in
+/// place: app.rs calls this right after asking GPUI for responses).
+pub(super) fn start(rt: &Rt, window: &Window, cx: &mut Context<GuildApp>) {
     #[cfg(all(target_os = "macos", feature = "presage"))]
     if !mac::install() {
         tracing::info!("typed replies in notifications are off: GPUI's notification delegate isn't in place");
     }
+    #[cfg(not(target_os = "macos"))]
+    own::start(rt, window, cx);
+    #[cfg(target_os = "macos")]
+    let _ = (rt, window, cx);
+}
+
+/// Post one that isn't a chat's: a ring's (`ring`), the friend map's, an
+/// update's. `toast` is what our window shows instead if this system can't.
+pub(super) fn show_system(n: SystemNotification, ring: bool, toast: Option<Toast>, cx: &mut App) {
+    #[cfg(any(not(target_os = "macos"), test))]
+    let n = match own::show(n, if ring { own::Kind::Ring } else { own::Kind::Plain }, toast, cx) {
+        Ok(()) => return,
+        Err(n) => n,
+    };
+    #[cfg(all(target_os = "macos", not(test)))]
+    let _ = (ring, toast);
+    cx.show_system_notification(n);
+}
+
+/// An update is ready; a click brings the app forward, to its bar.
+pub fn show_update(title: String, body: String, cx: &mut App) {
+    show_system(SystemNotification { tag: "sigcord-update".into(), title: title.into(), body: body.into(), actions: vec![] }, false, None, cx);
+}
+
+/// Take one down, wherever it was posted.
+pub(super) fn dismiss_system(tag: &str, cx: &App) {
+    #[cfg(any(not(target_os = "macos"), test))]
+    if let Some(c) = cx.try_global::<own::Center>() {
+        return c.dismiss(tag);
+    }
+    cx.dismiss_system_notification(tag).detach();
+}
+
+/// Take a chat's down: its own, a failed reply's, or a summary of many
+/// (core's tags). One the system still has from before a restart goes too,
+/// but on Linux, where nothing says which was whose.
+pub(super) fn dismiss_chat(tag: &str, cx: &App) {
+    #[cfg(all(target_os = "macos", feature = "presage"))]
+    if mac::ready() && notify_fold::tag_chat(tag).is_some() {
+        return mac::dismiss(tag);
+    }
+    dismiss_system(tag, cx);
 }
 
 pub(super) fn now_ms() -> u64 {
@@ -204,53 +244,81 @@ impl GuildApp {
     }
 
     /// A gathered batch of core's notifications (empty: a chat's held ones
-    /// may be due), folded by core and shown.
+    /// may be due), folded by core: what's read comes down, the rest is
+    /// shown.
     pub(super) fn on_notifications(&mut self, batch: Vec<Notification>, cx: &mut Context<Self>) {
         let open = if self.window_active { self.selected_group.clone() } else { None };
         let folded = notify_fold::fold(&mut self.notify_fold, batch, open.as_deref(), now_ms());
         if let Some(at) = folded.wake_at {
             let wait = Duration::from_millis(at.saturating_sub(now_ms()));
+            let awake = awake::Awake::new();
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(wait).await;
-                let _ = this.update(cx, |app, cx| app.on_notifications(vec![], cx));
+                // One being gathered folds what's held too, in a moment: a
+                // read may be among it.
+                let _ = this.update(cx, |app, cx| if !app.notes_gathering { app.on_notifications(vec![], cx) });
+                drop(awake);
             })
             .detach();
+        }
+        for tag in &folded.gone {
+            self.toasts.retain(|(t, _)| t.tag != *tag);
+            if self.system_notify {
+                dismiss_chat(tag, cx);
+            }
         }
         for toast in folded.shown.into_iter().map(Toast::from) {
             if self.system_notify {
                 self.post_system(toast, cx);
             } else {
-                self.toasts.push((toast, Instant::now()));
+                self.push_toast(toast);
             }
-        }
-        if self.toasts.len() > 3 {
-            let extra = self.toasts.len() - 3;
-            self.toasts.drain(..extra);
         }
         cx.notify();
     }
 
-    /// Post to the OS. A chat's goes through `mac` where that's in place
-    /// (typed Reply, the sender's picture), anything else through GPUI.
+    /// Show one in our own window, the newest three.
+    pub(super) fn push_toast(&mut self, toast: Toast) {
+        if toast.quiet {
+            // Says less, for as long as it had left; nothing if it's gone.
+            if let Some((up, _)) = self.toasts.iter_mut().find(|(t, _)| t.tag == toast.tag) {
+                up.body = toast.body;
+            }
+            return;
+        }
+        self.toasts.push((toast, Instant::now()));
+        if self.toasts.len() > 3 {
+            let extra = self.toasts.len() - 3;
+            self.toasts.drain(..extra);
+        }
+    }
+
+    /// Post to the OS: through `own` on Linux and Windows, a chat's through
+    /// `mac` where that's in place (typed Reply, the sender's picture),
+    /// anything else through GPUI.
     fn post_system(&self, toast: Toast, cx: &mut Context<Self>) {
-        let tag = match (&toast.event, &toast.server, &toast.group) {
-            (Some(_), Some(s), _) => format!("event:{s}"),
-            (_, _, Some(g)) => g.clone(),
-            _ => "summary".into(),
-        };
+        #[cfg(any(not(target_os = "macos"), test))]
+        if let Some(center) = cx.try_global::<own::Center>().cloned() {
+            return self.post_own(center, toast, cx);
+        }
+        let tag = toast.tag.clone();
         #[cfg(all(target_os = "macos", feature = "presage"))]
         if toast.group.is_some() && toast.event.is_none() && mac::ready() {
-            let note = mac::Note { tag, title: toast.title, body: toast.body, reply: toast.reply, photo: None };
+            let with_photo = toast.shows_photo();
+            let ticket = mac::begin(&tag, toast.quiet);
+            let note = mac::Note { tag, title: toast.title, body: toast.body, reply: toast.reply, photo: None, quiet: toast.quiet };
             let (client, svg) = (self.client.clone(), cx.svg_renderer());
             self.rt.spawn(async move {
-                // A stranger's photo waits until their request is accepted,
-                // as Signal blurs it: their initials until then.
                 let photo = match toast.sender {
-                    Some((aci, name, picture)) => photo::for_sender(client, svg, aci, name, picture, !toast.request).await,
+                    Some((aci, name, picture)) => photo::for_sender(client, svg, aci, name, picture, with_photo).await,
                     None => None,
                 };
-                mac::show(mac::Note { photo, ..note });
+                mac::show(ticket, mac::Note { photo, ..note });
             });
+            return;
+        }
+        // GPUI's always alert: the one that's up stays as it is.
+        if toast.quiet {
             return;
         }
         cx.show_system_notification(SystemNotification { tag: tag.into(), title: toast.title.clone().into(), body: toast.body.clone().into(), actions: actions(&toast) });
@@ -267,13 +335,19 @@ impl GuildApp {
             let _ = this.update(cx, |app, cx| match failed {
                 // Read now, as on the phones: the notification can go.
                 None => {
-                    cx.dismiss_system_notification(&group).detach();
+                    dismiss_chat(&group, cx);
                     cx.notify();
                 }
                 Some(toast) => app.post_system(toast, cx),
             });
         })
         .detach();
+    }
+
+    /// As a reply typed in `group`'s notification that didn't go.
+    #[cfg(test)]
+    pub(super) fn debug_post_reply_failed(&self, group: &str, cx: &mut Context<Self>) {
+        self.post_system(reply_failed(group, "no".into()), cx);
     }
 
     /// A system notification or one of its buttons was clicked.
@@ -285,7 +359,11 @@ impl GuildApp {
                 if let Ok(g) = group_id(&group) {
                     self.client.mark_read(&g);
                 }
-                cx.dismiss_system_notification(&group).detach();
+                dismiss_chat(&group, cx);
+                // A failed reply's, pressed: it goes too.
+                if *resp.tag != *group {
+                    dismiss_chat(&resp.tag, cx);
+                }
                 cx.notify();
             }
             Press::Reply(group) => {
@@ -296,29 +374,52 @@ impl GuildApp {
             }
             Press::Open(tag) => {
                 cx.activate(true);
+                // On Linux and Windows that does nothing: the window comes
+                // forward itself.
+                if cfg!(not(target_os = "macos")) {
+                    window.activate_window();
+                }
                 self.open_notified(&tag, cx);
             }
         }
     }
 
-    /// A system notification was clicked: its tag is the group.
+    /// The open chat is on screen: its notification goes at once, as the
+    /// phone's does (notify.dart, _seen). Read any other way, or elsewhere,
+    /// it goes when core says so (`on_notifications`).
+    pub(super) fn notification_seen(&self, cx: &mut Context<Self>) {
+        if let Some(g) = self.selected_group.as_ref().filter(|_| self.window_active && self.system_notify) {
+            dismiss_chat(g, cx);
+        }
+    }
+
+    /// A system notification was clicked: its tag is core's (a chat's, a
+    /// failed reply's, an event's), or a ring's key (ring_note.rs: the
+    /// call's chat).
     pub(super) fn open_notified(&mut self, tag: &str, cx: &mut Context<Self>) {
         if tag == "summary" {
             return;
         }
-        if let Some(server) = tag.strip_prefix("event:") {
+        if let Some(chat) = self.ring_note_chat(tag) {
+            return self.open_notified(&chat, cx);
+        }
+        if let Some(event) = tag.strip_prefix("event:") {
+            // The server whose events have it.
+            let server = self.servers.iter().map(|s| s.id.clone()).find(|sid| self.client.events(sid).iter().any(|e| e.id == event));
+            let Some(server) = server else { return };
             if server != self.selected_server {
-                self.select_server(server.to_string(), cx);
+                self.select_server(server, cx);
             }
             self.events_pending = true;
             cx.notify();
             return;
         }
-        let server = self.client.server_of_group(&match group_id(tag) {
+        let Some(chat) = notify_fold::tag_chat(tag) else { return };
+        let server = self.client.server_of_group(&match group_id(chat) {
             Ok(g) => g,
             Err(_) => return,
         });
-        self.navigate(server.map(|s| s.0), tag.to_string(), cx);
+        self.navigate(server.map(|s| s.0), chat.to_string(), cx);
     }
 
     pub(super) fn expire_toasts(&mut self, cx: &mut Context<Self>) {
@@ -329,11 +430,14 @@ impl GuildApp {
         }
     }
 
-    pub(super) fn render_toasts(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_toasts(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.toasts.is_empty() {
             return None;
         }
-        let mut col = div().absolute().bottom(px(88.)).right(px(16.)).w(px(340.)).flex().flex_col().gap_2();
+        // Above the composer, and Jump to Present while it shows, never
+        // over its words: core's rule, the phone's notices' too.
+        let bottom = guild_core::present::notice_bottom(TOAST_BOTTOM, self.composer_top(window), self.present_bar_top(window));
+        let mut col = div().absolute().debug_selector(|| "toasts".into()).bottom(px(bottom)).right(px(16.)).w(px(340.)).flex().flex_col().gap_2();
         for (i, (toast, _)) in self.toasts.clone().into_iter().enumerate() {
             let (group, server, event) = (toast.group.clone(), toast.server.clone(), toast.event.is_some());
             col = col.child(
@@ -400,7 +504,7 @@ impl GuildApp {
 
     // ------------------------------------------------------------ settings
 
-    fn mute(&mut self, target: &str, dur: Option<Option<u64>>, cx: &mut Context<Self>) {
+    pub(super) fn mute(&mut self, target: &str, dur: Option<Option<u64>>, cx: &mut Context<Self>) {
         let mut s = self.client.notify_setting(target);
         s.muted_until = match dur {
             None => None,
@@ -409,111 +513,77 @@ impl GuildApp {
         };
         self.client.set_notify(target, s);
         self.chan_menu = None;
+        self.cat_menu = None;
         self.server_menu = false;
+        self.server_menu_page = None;
+        self.rail_menu = None;
         cx.notify();
     }
 
-    fn set_level(&mut self, target: &str, level: NotifyLevel, cx: &mut Context<Self>) {
+    pub(super) fn set_level(&mut self, target: &str, level: NotifyLevel, cx: &mut Context<Self>) {
         let mut s = self.client.notify_setting(target);
         s.level = level;
         self.client.set_notify(target, s);
         self.chan_menu = None;
+        self.cat_menu = None;
         self.server_menu = false;
+        self.server_menu_page = None;
+        self.rail_menu = None;
         cx.notify();
-    }
-
-    /// Mute choices and notification levels for a server (its id) or a
-    /// channel or chat (its group). `inherit`: the label for following the
-    /// server, for server channels.
-    pub(super) fn notify_items(&mut self, target: String, noun: &'static str, inherit: Option<&'static str>, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let setting = self.client.notify_setting(&target);
-        let mut v: Vec<AnyElement> = vec![];
-        let item = |id: SharedString, label: SharedString| {
-            div()
-                .id(id)
-                .min_h(px(32.))
-                .px_2()
-                .py_1()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .rounded(px(4.))
-                .text_color(t::text())
-                .cursor_pointer()
-                .hover(|s| s.bg(t::accent()).text_color(t::on_accent()))
-                .child(label)
-        };
-        let heading = |text: String| div().px_2().pt_1p5().pb_0p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(SharedString::from(text));
-        if muted_now(&setting) {
-            let until = match setting.muted_until {
-                Some(u64::MAX) | None => "Muted until you turn it back on".to_string(),
-                Some(t) => format!("Muted until {}", crate::local_time::when_label(t)),
-            };
-            let tg = target.clone();
-            v.push(
-                item(format!("unmute-{target}").into(), format!("Unmute {noun}").into())
-                    .child(tw::icon("bell", px(16.)).text_color(t::muted()))
-                    .on_click(cx.listener(move |this, _, _, cx| this.mute(&tg, None, cx)))
-                    .into_any_element(),
-            );
-            v.push(div().px_2().pb_1().text_xs().text_color(t::faint()).child(SharedString::from(until)).into_any_element());
-        } else {
-            v.push(heading(format!("MUTE {}", noun.to_uppercase())).into_any_element());
-            for (i, (label, dur)) in MUTE_FOR.iter().enumerate() {
-                let (tg, dur) = (target.clone(), *dur);
-                v.push(item(format!("mute-{target}-{i}").into(), (*label).into()).on_click(cx.listener(move |this, _, _, cx| this.mute(&tg, Some(dur), cx))).into_any_element());
-            }
-        }
-        v.push(div().h(px(1.)).mx_1().my_1().bg(t::hover_strong()).into_any_element());
-        v.push(heading("NOTIFICATIONS".into()).into_any_element());
-        let mut levels: Vec<(NotifyLevel, &str)> = vec![];
-        if let Some(l) = inherit {
-            levels.push((NotifyLevel::Default, l));
-        }
-        levels.extend([(NotifyLevel::All, "All Messages"), (NotifyLevel::Mentions, "Only @mentions"), (NotifyLevel::Nothing, "Nothing")]);
-        // Without a server to follow, Default notifies for everything.
-        let current = if inherit.is_none() && setting.level == NotifyLevel::Default { NotifyLevel::All } else { setting.level };
-        for (i, (level, label)) in levels.into_iter().enumerate() {
-            let tg = target.clone();
-            let on = current == level;
-            v.push(
-                item(format!("level-{target}-{i}").into(), label.into())
-                    .child(
-                        div()
-                            .size(px(16.))
-                            .flex_none()
-                            .rounded_full()
-                            .border_2()
-                            .border_color(if on { t::text_strong() } else { t::muted() })
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .when(on, |d| d.child(div().size(px(6.)).rounded_full().bg(t::text_strong()))),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_level(&tg, level, cx)))
-                    .into_any_element(),
-            );
-        }
-        v
     }
 
     /// Right-click on a channel or chat.
     pub(super) fn render_chan_menu(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.chan_menu.clone()?;
-        let noun = match menu.kind.as_str() {
-            "dm" => "Conversation",
-            "group" => "Group",
-            _ => "Channel",
-        };
-        let inherit = menu.in_server.then_some("Use Server Default");
-        let items = self.notify_items(menu.group.clone(), noun, inherit, cx);
+        // Core's mute and notification rows (notify_menu.rs); a row's page
+        // takes the menu's place.
+        let place = self.chat_place(&menu.group, &menu.kind);
+        if let Some(page) = menu.page {
+            let items = self.notify_page("chan-menu", &menu.group, &place, page, |this| {
+                if let Some(m) = this.chan_menu.as_mut() {
+                    m.page = None;
+                }
+            }, cx);
+            let panel = div()
+                .id("chan-menu")
+                .occlude()
+                .w(px(232.))
+                .p_1p5()
+                .rounded(px(6.))
+                .bg(t::menu())
+                .border_1()
+                .border_color(t::border())
+                .shadow_lg()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.chan_menu = None;
+                    cx.notify();
+                }))
+                .children(items);
+            return Some(deferred(anchored().position(menu.at).snap_to_window_with_margin(px(8.)).child(panel)).with_priority(2).into_any_element());
+        }
+        let items = self.notify_rows("chan-menu", &menu.group, &place, |this, page| {
+            if let Some(m) = this.chan_menu.as_mut() {
+                m.page = Some(page);
+            }
+        }, cx);
         // Flags on the chat, from core, say what else its menu has: Mark
         // As Read only with something to read (as the phone's menu).
         let ch = self.tree.categories.iter().flat_map(|c| &c.channels).find(|c| c.group == menu.group).cloned();
         let can_read = ch.as_ref().is_some_and(|c| c.can_mark_read);
+        // Or Mark Unread, where there's nothing to read (mark_unread.rs).
+        let mark_unread = ch.as_ref().is_some_and(|c| c.can_mark_unread).then(|| self.chat_mark_unread_row(menu.group.clone(), cx));
         let dm_items = ch.map(|ch| self.dm_menu_items(&ch, &menu.name, cx)).unwrap_or_default();
         let spam_items = self.spam_menu_items(&menu.group, menu.report_spam, cx);
+        let group_items = self.plain_group_menu_items(&menu.group, cx);
+        // Edit, Permissions and Delete, for who manages channels (chan_manage.rs).
+        let manage_items = self.chan_manage_items(&menu, cx);
+        // Developer Mode's ids, for any kind of channel or chat (copy_ids.rs).
+        let copy_ids = self.copy_rows("chan-menu-copy", &guild_core::engine::copy_ids::CopyTarget::Channel { group: menu.group.clone() }, cx);
         let g = menu.group.clone();
         let panel = div()
             .id("chan-menu")
@@ -547,7 +617,7 @@ impl GuildApp {
                         .text_color(t::text())
                         .cursor_pointer()
                         .hover(|s| s.bg(t::accent()).text_color(t::on_accent()))
-                        .child("Mark As Read")
+                        .child(guild_core::app_words::MARK_READ)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Ok(gid) = group_id(&g) {
                                 this.client.mark_read(&gid);
@@ -558,9 +628,13 @@ impl GuildApp {
                 )
                 .child(div().h(px(1.)).mx_1().my_0p5().bg(t::hover_strong()))
             })
+            .when_some(mark_unread, |d, row| d.child(row).child(div().h(px(1.)).mx_1().my_0p5().bg(t::hover_strong())))
             .children(items)
             .children(dm_items)
-            .children(spam_items);
+            .children(group_items)
+            .children(spam_items)
+            .children(manage_items)
+            .children(copy_ids);
         Some(deferred(anchored().position(menu.at).snap_to_window_with_margin(px(8.)).child(panel)).with_priority(2).into_any_element())
     }
 }
@@ -595,10 +669,26 @@ mod tests {
         notify_fold::fold(&mut Default::default(), batch, None, now_ms()).shown.into_iter().map(Toast::from).collect()
     }
 
+    /// The tag posted is core's, for a chat, an event and a summary.
+    #[test]
+    fn system_tags_are_cores() {
+        let event = |id: &str| Notification { server: Some("s1".into()), title: "Movie night".into(), event: Some(id.into()), ..Default::default() };
+        let mut batch = vec![event("e1"), event("e2"), note("g1", "#general", "Ada", "hi", false)];
+        batch.extend((0..6).map(|i| note(&format!("g{i}"), &format!("#c{i}"), "Ada", "x", false)));
+        let shown = notify_fold::fold(&mut Default::default(), batch, None, now_ms()).shown;
+        assert!(shown.iter().any(|s| s.tag == "summary"), "{shown:?}");
+        let tags: Vec<String> = shown.iter().map(|s| s.tag.clone()).collect();
+        assert!(tags.contains(&"event:e1".to_string()) && tags.contains(&"event:e2".to_string()), "{tags:?}");
+        for s in shown {
+            let tag = s.tag.clone();
+            assert_eq!(Toast::from(s).tag, tag);
+        }
+    }
+
     #[test]
     fn a_folded_chat_is_one_toast() {
-        let t = coalesce(vec![note("g1", "#general", "Ada", "one", false), note("g1", "#general", "Grace", "two", true)]);
-        assert_eq!(t, vec![Toast { title: "#general".into(), body: "Grace: two (+1 more)".into(), group: Some("g1".into()), server: None, mention: true, request: false, event: None, reply: true, sender: Some(("a".into(), "Grace".into(), None)) }]);
+        let t = coalesce(vec![note("g1", "#general", "Ada", "one", false), Notification { sent_at: 2, ..note("g1", "#general", "Grace", "two", true) }]);
+        assert_eq!(t, vec![Toast { tag: "g1".into(), title: "#general".into(), body: "Grace: two (+1 more)".into(), group: Some("g1".into()), server: None, mention: true, request: false, event: None, reply: true, sender: Some(("a".into(), "Grace".into(), None)), quiet: false }]);
         let batch: Vec<_> = (0..6).map(|i| note(&format!("g{i}"), &format!("#c{i}"), "Ada", "x", false)).collect();
         let t = coalesce(batch);
         assert_eq!((t.len(), t[0].title.as_str(), t[0].group.as_deref()), (1, "6 new messages", None));
@@ -631,12 +721,12 @@ mod tests {
     fn chats_get_mark_read_and_reply_where_we_can_post() {
         let ids = |t: &Toast| actions(t).into_iter().map(|a| (a.id.to_string(), a.label.to_string())).collect::<Vec<_>>();
         let t = coalesce(vec![note("g1", "#general", "Ada", "hi", false)]);
-        assert_eq!(ids(&t[0]), [("read".to_string(), "Mark as Read".to_string()), ("reply".to_string(), "Reply".to_string())]);
+        assert_eq!(ids(&t[0]), [("read".to_string(), "Mark As Read".to_string()), ("reply".to_string(), "Reply".to_string())]);
 
         let mut announcements = note("g2", "#news", "Ada", "news", false);
         announcements.can_send = false;
         let t = coalesce(vec![announcements]);
-        assert_eq!(ids(&t[0]), [("read".to_string(), "Mark as Read".to_string())], "we can't post there");
+        assert_eq!(ids(&t[0]), [("read".to_string(), "Mark As Read".to_string())], "we can't post there");
 
         // A summary of several chats, and an event reminder: no buttons.
         let batch: Vec<_> = (0..6).map(|i| note(&format!("g{i}"), "#c", "Ada", "x", false)).collect();
@@ -647,24 +737,6 @@ mod tests {
         ev.server = Some("s1".into());
         let t = coalesce(vec![ev]);
         assert!(actions(&t[0]).is_empty());
-    }
-
-    #[test]
-    fn buttons_route_to_mark_read_reply_or_open() {
-        assert_eq!(press("g1", None, None), Press::Open("g1".into()));
-        assert_eq!(press("g1", Some(MARK_READ), None), Press::MarkRead("g1".into()));
-        assert_eq!(press("g1", Some(REPLY), None), Press::Reply("g1".into()));
-        assert_eq!(press("g1", Some("something-else"), None), Press::Open("g1".into()));
-        // Only a chat's notification has buttons; anything else just opens.
-        assert_eq!(press("summary", Some(MARK_READ), None), Press::Open("summary".into()));
-        assert_eq!(press("event:s1", Some(REPLY), None), Press::Open("event:s1".into()));
-    }
-
-    #[test]
-    fn typed_replies_send_and_nothing_typed_opens() {
-        assert_eq!(press("g1", Some(REPLY), Some("on my way".into())), Press::Send { group: "g1".into(), text: "on my way".into() });
-        assert_eq!(press("g1", Some(REPLY), Some("  \n".into())), Press::Reply("g1".into()), "nothing to send: open it instead");
-        assert_eq!(press("summary", Some(REPLY), Some("hi".into())), Press::Open("summary".into()));
     }
 
     #[test]
@@ -726,7 +798,8 @@ mod tests {
         let t = block_on(send_reply(&c, &g, "too soon")).expect("a notification says why");
         assert_eq!(t.title, "Couldn’t send your reply");
         assert_eq!(t.body, moderation::error_text(&guild_core::ClientError::Slowmode { wait: 30 }));
-        assert_eq!(t.group.as_deref(), Some(g.as_str()), "it replaces the chat's, and a click opens the chat");
+        assert_eq!(t.group.as_deref(), Some(g.as_str()), "a click opens the chat");
+        assert_eq!(t.tag, format!("reply-failed:{g}"), "core's tag: beside the chat's, not in its place");
         assert!(c.read.lock().unwrap().is_empty(), "still unread");
         // Mark as Read stays; no Reply that would fail the same way.
         assert_eq!(actions(&t).into_iter().map(|a| a.id.to_string()).collect::<Vec<_>>(), [MARK_READ]);

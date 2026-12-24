@@ -1,0 +1,65 @@
+{
+ "about": "A reaction chip's tooltip, Discord's \"Ada, Bo and Cy reacted with 🔥\", super reactions on a line of their own first, and what official Signal shows for a custom emoji. The phone listed everyone together with the super ones after, and said \"(official Signal shows …)\".",
+ "core": "guild_core::chat_words::reaction_tip",
+ "pure": "reaction_tip",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "users": [
+     "Ada"
+    ],
+    "burst_users": [],
+    "label": "🔥"
+   },
+   "out": "Ada reacted with 🔥"
+  },
+  {
+   "in": {
+    "users": [
+     "Ada",
+     "Bo",
+     "Cy"
+    ],
+    "burst_users": [],
+    "label": "🔥"
+   },
+   "out": "Ada, Bo and Cy reacted with 🔥"
+  },
+  {
+   "in": {
+    "users": [
+     "Ada"
+    ],
+    "burst_users": [
+     "Bo",
+     "Cy"
+    ],
+    "label": "🔥"
+   },
+   "out": "✨ Bo and Cy super reacted with 🔥\nAda reacted with 🔥"
+  },
+  {
+   "in": {
+    "users": [],
+    "burst_users": [
+     "Bo"
+    ],
+    "label": ":parrot:",
+    "fallback": "🦜"
+   },
+   "out": "✨ Bo super reacted with :parrot:\nSignal shows 🦜"
+  },
+  {
+   "in": {
+    "users": [
+     "Ada"
+    ],
+    "burst_users": [],
+    "label": ":parrot:",
+    "fallback": "🦜"
+   },
+   "out": "Ada reacted with :parrot:\nSignal shows 🦜"
+  }
+ ]
+}

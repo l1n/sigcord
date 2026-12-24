@@ -1,0 +1,20 @@
+{
+ "about": "Under the search options (the computer's popup, the phone's help): where a search looks. The computer's alone before.",
+ "core": "guild_core::search::scope_note",
+ "pure": "search_scope_note",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "server": "Night Owls"
+   },
+   "out": "Searches Night Owls."
+  },
+  {
+   "in": {
+    "server": null
+   },
+   "out": "Searches all your Signal chats and servers."
+  }
+ ]
+}

@@ -16,6 +16,8 @@ import 'package:signal_guilds/native.dart' show Guild;
 import 'package:signal_guilds/store.dart';
 import 'package:signal_guilds/theme.dart' show Palette;
 
+import 'person_rows.dart';
+
 class _Guild extends Fake implements Guild {
   final calls = <(String, Map<String, dynamic>)>[];
   Json actions = const {};
@@ -30,7 +32,7 @@ class _Guild extends Fake implements Guild {
     calls.add((method, params));
     switch (method) {
       case 'member_actions':
-        return actions;
+        return withRows(actions);
       case 'role_editor':
         return editor;
       case 'audit_log':
@@ -69,6 +71,17 @@ void tall(WidgetTester tester) {
 Json role(String id, String name, {bool has = false, bool toggle = false}) =>
     {'id': id, 'name': name, 'color': 0, 'emoji': null, 'has': has, 'toggle': toggle};
 
+/// A member's rows' words, as member_actions gives them (menu_words'
+/// member_labels: Discord's, naming them).
+Json labels(String name) => {
+      'time_out': 'Time Out $name',
+      'remove_timeout': 'Remove Timeout',
+      'kick': 'Kick $name',
+      'ban': 'Ban $name',
+      'nickname': 'Change Nickname',
+      'transfer': 'Transfer Ownership',
+    };
+
 void main() {
   testWidgets('a member’s sheet offers what core says, and only that', (tester) async {
     tall(tester);
@@ -84,18 +97,20 @@ void main() {
         'transfer': false,
         'roles': [role('mod', 'Moderator', has: true), role('vip', 'VIP', toggle: true)],
         'kick_confirm': {'title': 'Kick Linus from Night Owls?', 'body': 'A new invite brings them back.', 'action': 'Kick'},
+        'labels': labels('Linus'),
       };
     final store = _Store(g);
     await tester.pumpWidget(host((ctx) => showMemberSheet(ctx, store, {'aci': 'linus', 'name': 'Linus', 'roles': <dynamic>[]})));
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
     expect(g.calls.firstWhere((c) => c.$1 == 'member_actions').$2, {'server': 'srv', 'member': 'linus'});
-    expect(find.text('Set nickname'), findsOneWidget);
+    // Core's words for each row, Discord's.
+    expect(find.text('Change Nickname'), findsOneWidget);
     expect(find.text('Kick Linus'), findsOneWidget);
-    expect(find.text('Time out Linus'), findsOneWidget);
+    expect(find.text('Time Out Linus'), findsOneWidget);
     expect(find.text('Ban Linus'), findsNothing, reason: 'core said no');
-    expect(find.text('Remove timeout'), findsNothing);
-    expect(find.textContaining('Transfer ownership'), findsNothing);
+    expect(find.text('Remove Timeout'), findsNothing);
+    expect(find.text('Transfer Ownership'), findsNothing);
     // Their role, shown but fixed; one we may give.
     final chips = tester.widgetList<FilterChip>(find.byType(FilterChip)).toList();
     expect(chips.map((c) => (c.selected, c.onSelected != null)), [(true, false), (false, true)]);
@@ -113,6 +128,7 @@ void main() {
         'roles': const [],
         // An older core's question: no reason asked, none sent.
         'kick_confirm': {'title': 'Kick Linus from Night Owls?', 'body': 'A new invite brings them back.', 'action': 'Kick'},
+        'labels': labels('Linus'),
       };
     final store = _Store(g);
     Future<void> openAndKick() async {
@@ -147,6 +163,7 @@ void main() {
         'ban': true,
         'roles': const [],
         'ban_confirm': {'title': 'Ban Linus from Night Owls?', 'body': 'Their messages stay.', 'action': 'Ban', 'reason': field},
+        'labels': labels('Linus'),
       };
     final store = _Store(g);
     Future<void> openAndAsk() async {
@@ -183,29 +200,35 @@ void main() {
   testWidgets('Time Out has the reason box above its lengths', (tester) async {
     tall(tester);
     final g = _Guild()
-      ..actions = {'aci': 'linus', 'timeout': true, 'roles': const [], 'timeout_reason': field};
+      ..actions = {'aci': 'linus', 'timeout': true, 'roles': const [], 'timeout_reason': field, 'labels': labels('Linus')};
     final store = _Store(g);
     await tester.pumpWidget(host((ctx) => showMemberSheet(ctx, store, {'aci': 'linus', 'name': 'Linus', 'roles': <dynamic>[]})));
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Time out Linus'));
+    await tester.tap(find.text('Time Out Linus'));
     await tester.pumpAndSettle();
     expect(find.text('Reason'), findsOneWidget);
+    // Core's lengths (Pure.timeoutChoices), Discord's words, as the computer's menu.
+    for (final t in ['60 Seconds', '5 Minutes', '10 Minutes', '1 Hour', '1 Day', '1 Week']) {
+      expect(find.text(t), findsOneWidget, reason: t);
+    }
     await tester.enterText(find.byKey(const ValueKey('reason')), 'cool off');
-    await tester.tap(find.text('1 hour'));
+    final before = DateTime.now().millisecondsSinceEpoch;
+    await tester.tap(find.text('1 Hour'));
     await tester.pumpAndSettle();
     final call = g.calls.lastWhere((c) => c.$1 == 'timeout_member').$2;
     expect((call['member'], call['reason'], call['until'] is int), ('linus', 'cool off', true));
+    expect((call['until'] as int) - before, inInclusiveRange(3600 * 1000 - 1000, 3600 * 1000 + 5000), reason: 'an hour from now');
   });
 
   testWidgets('above us: no actions, no roles to change', (tester) async {
     tall(tester);
-    final g = _Guild()..actions = {'aci': 'ada', 'me': false, 'roles': [role('admin', 'Admin', has: true)]};
+    final g = _Guild()..actions = {'aci': 'ada', 'me': false, 'roles': [role('admin', 'Admin', has: true)], 'labels': labels('Ada')};
     final store = _Store(g);
     await tester.pumpWidget(host((ctx) => showMemberSheet(ctx, store, {'aci': 'ada', 'name': 'Ada', 'roles': <dynamic>[]})));
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
-    for (final t in ['Set nickname', 'Kick Ada', 'Ban Ada', 'Time out Ada']) {
+    for (final t in ['Change Nickname', 'Kick Ada', 'Ban Ada', 'Time Out Ada']) {
       expect(find.text(t), findsNothing, reason: t);
     }
     expect(tester.widget<FilterChip>(find.byType(FilterChip)).onSelected, isNull);
@@ -217,8 +240,8 @@ void main() {
       ..editor = {
         'editable': true,
         'permissions': [
-          {'key': 'send_messages', 'label': 'Send messages', 'on': true, 'can_change': true},
-          {'key': 'moderate_members', 'label': 'Time out members', 'on': false, 'can_change': true},
+          {'key': 'send_messages', 'label': 'Send Messages', 'on': true, 'can_change': true},
+          {'key': 'moderate_members', 'label': 'Time Out Members', 'on': false, 'can_change': true},
           {'key': 'administrator', 'label': 'Administrator', 'on': false, 'can_change': false},
         ],
         'delete': null,
@@ -228,11 +251,11 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
     FilterChip chip(String label) => tester.widget<FilterChip>(find.widgetWithText(FilterChip, label));
-    expect(chip('Send messages').selected, isTrue, reason: 'a new role starts with core’s defaults');
-    expect(chip('Time out members').onSelected, isNotNull);
+    expect(chip('Send Messages').selected, isTrue, reason: 'a new role starts with core’s defaults');
+    expect(chip('Time Out Members').onSelected, isNotNull);
     expect(chip('Administrator').onSelected, isNull, reason: 'we don’t hold it');
     await tester.enterText(find.widgetWithText(TextField, 'Role name'), 'Helpers');
-    await tester.tap(find.text('Time out members'));
+    await tester.tap(find.text('Time Out Members'));
     await tester.pump();
     await tester.tap(find.text('Create'));
     await tester.pumpAndSettle();
@@ -329,19 +352,26 @@ void main() {
     store.tree = {
       ...store.tree!,
       'can': {'manage_channels': false},
-      'caps': {'audit': true, 'bans': true, 'roles': false, 'overview': false},
+      'caps': {'audit': true, 'bans': true, 'roles': false, 'overview': false, 'settings': true},
     };
     await tester.pumpWidget(host((ctx) => showServerMenu(ctx, store)));
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
-    expect(find.text('Audit log'), findsOneWidget);
+    // Core's page names, Discord's (the computer's tabs).
+    expect(find.text('Audit Log'), findsOneWidget);
     expect(find.text('Bans'), findsOneWidget);
     expect(find.text('Roles'), findsNothing);
-    expect(find.text('Server settings'), findsNothing);
-    expect(find.text('Invite people'), findsNothing);
+    // Some page of it is ours (core's caps.settings), not the overview.
+    expect(find.text('Server Settings'), findsOneWidget);
+    expect(find.text('Name, description and icon'), findsNothing);
+    expect(find.text('Invite People'), findsNothing);
   });
 
   testWidgets('the audit log: core’s words, and its groups to filter by', (tester) async {
+    // Wide enough for every group's chip.
+    tester.view.physicalSize = const Size(2400, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     final g = _Guild()
       ..audit = [
         {
@@ -371,12 +401,28 @@ void main() {
     expect(find.textContaining('kicked'), findsWidgets);
     // The reason ends the kick's line, in core's words.
     expect(find.textContaining(': spamming invite links', findRichText: true), findsOneWidget);
-    // Core's groups, in core's order, only those with entries.
+    // Core's words, and every one of its groups in its order, as the
+    // computer's filter lists them.
+    expect(find.text('Audit Log'), findsOneWidget);
     final chips = tester.widgetList<ChoiceChip>(find.byType(ChoiceChip)).map((c) => (c.label as Text).data).toList();
-    expect(chips, ['All', 'Members', 'Integrations']);
-    await tester.tap(find.text('Integrations'));
-    await tester.pumpAndSettle();
+    expect(chips.take(4), ['All Actions', 'Server', 'Channels', 'Roles']);
+    Future<void> pick(String chip) async {
+      await tester.tap(find.text(chip));
+      await tester.pumpAndSettle();
+    }
+
+    // A kind with nothing in it says so, in core's words.
+    await pick('Roles');
+    expect(find.text('Nothing of that kind yet.'), findsOneWidget);
+    await pick('Integrations');
     expect(find.text('In #general'), findsOneWidget);
     expect(find.textContaining('kicked'), findsNothing);
+  });
+
+  testWidgets('an empty audit log says what shows up there', (tester) async {
+    final store = _Store(_Guild());
+    await tester.pumpWidget(MaterialApp(home: AuditLogScreen(store: store)));
+    await tester.pumpAndSettle();
+    expect(find.text('Nothing yet. Changes to the server, its channels, roles and members show up here.'), findsOneWidget);
   });
 }

@@ -23,8 +23,9 @@ impl Engine {
         self.app_groups.iter().copied().collect()
     }
 
-    /// One of the app's own groups: listed nowhere.
+    /// One of the app's own groups: listed nowhere. A deleted server's
+    /// groups are kept out of sight the same way (engine/deleted.rs).
     pub(crate) fn app_group(&self, g: &GroupId) -> bool {
-        self.app_groups.contains(g)
+        self.app_groups.contains(g) || self.of_deleted(g)
     }
 }

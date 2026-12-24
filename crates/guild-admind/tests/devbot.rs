@@ -121,7 +121,9 @@ fn ctl_drives_the_daemon_and_logs_are_kept() {
     let names = || -> Vec<String> {
         std::fs::read_dir(&logs).map(|r| r.map(|e| e.unwrap().file_name().into_string().unwrap()).collect()).unwrap_or_default()
     };
-    until("the debug log", || !names().is_empty());
+    // Finished: it's written under a dot name first, then renamed, and
+    // under load that takes a while (devbot/logs.rs, save).
+    until("the debug log", || names().iter().any(|n| !n.starts_with('.')));
     std::thread::sleep(Duration::from_millis(300));
     let names = names();
     assert_eq!(names.len(), 1, "{names:?}");

@@ -1,0 +1,37 @@
+{
+ "about": "Mute's lengths, as Discord's menus name them (seconds; null: until turned back on).",
+ "core": "guild_core::choices::mute_choices",
+ "pure": "mute_choices",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": [
+    {
+     "secs": 900,
+     "label": "For 15 Minutes"
+    },
+    {
+     "secs": 3600,
+     "label": "For 1 Hour"
+    },
+    {
+     "secs": 10800,
+     "label": "For 3 Hours"
+    },
+    {
+     "secs": 28800,
+     "label": "For 8 Hours"
+    },
+    {
+     "secs": 86400,
+     "label": "For 24 Hours"
+    },
+    {
+     "secs": null,
+     "label": "Until I turn it back on"
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,38 @@
+{
+ "about": "Whether starting a group chat's call rings its members: groups of 2 to 16, us included, as Signal rings. Both apps wrote 16.",
+ "core": "guild_core::calls::rings_members",
+ "pure": "rings_members",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "members": 0
+   },
+   "out": false
+  },
+  {
+   "in": {
+    "members": 1
+   },
+   "out": false
+  },
+  {
+   "in": {
+    "members": 2
+   },
+   "out": true
+  },
+  {
+   "in": {
+    "members": 16
+   },
+   "out": true
+  },
+  {
+   "in": {
+    "members": 17
+   },
+   "out": false
+  }
+ ]
+}

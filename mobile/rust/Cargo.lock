@@ -1265,11 +1265,13 @@ dependencies = [
  "color_quant",
  "emojis",
  "flate2",
+ "getrandom 0.4.4",
  "hex",
  "image",
  "imbl",
  "png",
  "redb",
+ "ruaac",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -1280,6 +1282,7 @@ dependencies = [
  "unicode-segmentation",
  "uuid",
  "verified-garbage",
+ "zeroize",
 ]
 
 [[package]]
@@ -1289,6 +1292,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "guild-core",
+ "guild-keystore",
  "guild-log",
  "guild-map",
  "guild-presage",
@@ -1300,6 +1304,19 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "guild-keystore"
+version = "0.1.0"
+dependencies = [
+ "core-foundation",
+ "guild-core",
+ "jni",
+ "libc",
+ "security-framework-sys",
+ "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1332,6 +1349,7 @@ dependencies = [
  "flate2",
  "futures",
  "guild-core",
+ "guild-map",
  "hex",
  "hkdf",
  "hmac",
@@ -1346,6 +1364,7 @@ dependencies = [
  "reqwest",
  "serde_json",
  "sha2",
+ "sqlx",
  "tokio",
  "tracing",
  "tracing-core",
@@ -2337,7 +2356,6 @@ dependencies = [
 [[package]]
 name = "libsqlite3-sys"
 version = "0.36.0"
-source = "git+https://github.com/whisperfish/rusqlite?rev=2a42b3354c9194700d08aa070f70a131a470e7dc#2a42b3354c9194700d08aa070f70a131a470e7dc"
 dependencies = [
  "cc",
  "openssl-sys",
@@ -3037,7 +3055,6 @@ checksum = "925383efa346730478fb4838dbe9137d2a47675ad789c546d150a6e1dd4ab31c"
 [[package]]
 name = "presage"
 version = "0.8.0-dev"
-source = "git+https://github.com/whisperfish/presage?rev=81815ab#81815abf15f7c7efe476f7476481a86171cd2e40"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -3064,7 +3081,6 @@ dependencies = [
 [[package]]
 name = "presage-store-sqlite"
 version = "0.8.0-dev"
-source = "git+https://github.com/whisperfish/presage?rev=81815ab#81815abf15f7c7efe476f7476481a86171cd2e40"
 dependencies = [
  "async-trait",
  "bytes",
@@ -3072,6 +3088,7 @@ dependencies = [
  "libsqlite3-sys",
  "presage",
  "prost",
+ "serde",
  "serde_json",
  "sqlx",
  "thiserror 2.0.21",
@@ -3647,6 +3664,12 @@ dependencies = [
  "untrusted",
  "windows-sys 0.52.0",
 ]
+
+[[package]]
+name = "ruaac"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fc45b4c3b8c69502aa5ed9c9f08370b9063d9a45e8f0d62c67657db51526871e"
 
 [[package]]
 name = "rustc-hash"

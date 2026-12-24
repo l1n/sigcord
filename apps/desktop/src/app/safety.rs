@@ -71,6 +71,9 @@ impl GuildApp {
         }
         let peer = dm::dm_peer(&ch.group)?;
         let name = ch.name.clone();
+        // Core's words, the phone's too.
+        let gate = if ch.blocked { guild_core::dm_words::blocked_gate(&name) } else { guild_core::dm_words::request_gate(&name) };
+        let label = |id: &str| gate.buttons.iter().find(|b| b.id == id).map_or("", |b| b.label);
         let shell = || div().rounded(px(8.)).bg(t::sidebar()).border_1().border_color(t::border()).px_4().py_3().flex().items_center().gap_3();
         if ch.blocked {
             return Some(
@@ -82,16 +85,17 @@ impl GuildApp {
                             .min_w(px(0.))
                             .flex()
                             .flex_col()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(tw::line(&format!("You blocked {name}"), px(16.))))
-                            .child(div().text_sm().text_color(t::muted()).child("You won't get their messages or calls. Unblock them to talk again.")),
+                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(tw::line(&gate.title, px(16.))))
+                            .child(div().text_sm().text_color(t::muted()).child(SharedString::from(gate.body.clone()))),
                     )
-                    .child(Button::new("unblock").primary().label("Unblock").on_click(cx.listener(move |this, _, w, cx| this.set_blocked_ui(peer.clone(), false, w, cx))))
+                    .child(Button::new("unblock").primary().label(label("unblock")).on_click(cx.listener(move |this, _, w, cx| this.set_blocked_ui(peer.clone(), false, w, cx))))
                     .into_any_element(),
             );
         }
-        let answer = |id: &'static str, label: &'static str, a: RequestAnswer| {
+        // `key`: the gate's button for answer `a`.
+        let answer = |id: &'static str, key: &str, a: RequestAnswer| {
             let (g, n) = (ch.group.clone(), name.clone());
-            let b = Button::new(id).label(label);
+            let b = Button::new(id).label(label(key));
             let b = match a {
                 RequestAnswer::Accept => b.primary(),
                 RequestAnswer::BlockAndDelete => b.danger(),
@@ -122,10 +126,8 @@ impl GuildApp {
                                 .min_w(px(0.))
                                 .flex()
                                 .flex_col()
-                                .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(tw::line(&format!("Message request from {name}"), px(16.))))
-                                .child(div().text_sm().text_color(t::muted()).child(SharedString::from(format!(
-                                    "Accept to reply. {name} won't know you've seen their messages, and won't see your name or photo, until you do."
-                                )))),
+                                .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(tw::line(&gate.title, px(16.))))
+                                .child(div().text_sm().text_color(t::muted()).child(SharedString::from(gate.body.clone()))),
                         ),
                 )
                 .child(
@@ -135,12 +137,12 @@ impl GuildApp {
                         .gap_2()
                         .when(ch.can_report_spam, |d| {
                             let g = ch.group.clone();
-                            d.child(Button::new("req-spam").ghost().label("Report Spam").on_click(cx.listener(move |this, _, w, cx| this.report_spam_ui(g.clone(), w, cx))))
+                            d.child(Button::new("req-spam").ghost().label(label("report_spam")).on_click(cx.listener(move |this, _, w, cx| this.report_spam_ui(g.clone(), w, cx))))
                         })
-                        .child(answer("req-block-delete", "Block & Delete", RequestAnswer::BlockAndDelete))
-                        .child(answer("req-block", "Block", RequestAnswer::Block))
-                        .child(answer("req-delete", "Delete", RequestAnswer::Delete))
-                        .child(answer("req-accept", "Accept", RequestAnswer::Accept)),
+                        .child(answer("req-block-delete", "block_and_delete", RequestAnswer::BlockAndDelete))
+                        .child(answer("req-block", "block", RequestAnswer::Block))
+                        .child(answer("req-delete", "delete", RequestAnswer::Delete))
+                        .child(answer("req-accept", "accept", RequestAnswer::Accept)),
                 )
                 .into_any_element(),
         )
@@ -176,7 +178,7 @@ impl GuildApp {
                 .flex()
                 .gap_2()
                 .when(ch.has_safety_number, |d| {
-                    d.child(Self::icon_btn("safety-btn", "shield-check", "View safety number", false).on_click(cx.listener(move |this, _, w, cx| this.open_safety_number(p2.clone(), w, cx))))
+                    d.child(Self::icon_btn("safety-btn", "shield-check", guild_core::dm_words::VIEW_SAFETY_NUMBER, false).on_click(cx.listener(move |this, _, w, cx| this.open_safety_number(p2.clone(), w, cx))))
                 })
                 .when(ch.can_block, |d| {
                     d.child(
@@ -211,12 +213,42 @@ impl GuildApp {
         };
         let (g, n) = (group.to_string(), name.to_string());
         let mut v = vec![div().h(px(1.)).mx_1().my_0p5().bg(t::hover_strong()).into_any_element()];
+        // Theirs from core's person menu, once their request is answered.
+        if let Some(peer) = peer.clone().filter(|_| !ch.request) {
+            for r in self.client.member_actions(&ServerId(HOME.into()), &peer).rows {
+                let peer = peer.clone();
+                match r.key.as_str() {
+                    "introduce" => v.push(
+                        item("chan-menu-introduce", r.label, r.danger)
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.chan_menu = None;
+                                this.open_introduce(peer.clone(), w, cx);
+                            }))
+                            .into_any_element(),
+                    ),
+                    // Its page is the person menu's.
+                    "invite" => v.push(
+                        item("chan-menu-invite", r.label, r.danger)
+                            .justify_between()
+                            .child(tw::icon("chevron-right", px(16.)).text_color(t::muted()))
+                            .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                                this.open_member_menu(peer.0.clone(), false, ev.position(), cx);
+                                if let Some(m) = this.member_menu.as_mut() {
+                                    m.inviting = true;
+                                }
+                            }))
+                            .into_any_element(),
+                    ),
+                    _ => {}
+                }
+            }
+        }
         if let Some(peer) = peer {
             // Red where its question is (Block's, not Unblock's), as on the
             // phone and the member menu.
             let red = !blocked && guild_core::asks::block_confirm(name).danger;
             v.push(
-                item("chan-menu-block", if blocked { "Unblock".into() } else { "Block".into() }, red)
+                item("chan-menu-block", guild_core::dm_words::block_label(blocked).into(), red)
                     .on_click(cx.listener(move |this, _, w, cx| {
                         this.chan_menu = None;
                         this.set_blocked_ui(peer.clone(), !blocked, w, cx);
@@ -226,7 +258,7 @@ impl GuildApp {
         }
         if ch.can_delete_chat {
             v.push(
-                item("chan-menu-delete", "Delete Chat".into(), true)
+                item("chan-menu-delete", guild_core::dm_words::DELETE_CHAT.into(), true)
                     .on_click(cx.listener(move |this, _, w, cx| {
                         this.chan_menu = None;
                         this.confirm_delete_chat(g.clone(), n.clone(), w, cx);
@@ -239,7 +271,8 @@ impl GuildApp {
 }
 
 /// User Settings: my profile, appearance, online status, GIF search,
-/// plain Signal chats, backups, who you've blocked, and the debug log.
+/// plain Signal chats, backups, who you've blocked, the debug log, and
+/// Developer Mode.
 pub struct UserSettings {
     app: Entity<GuildApp>,
     profile: Entity<super::my_profile::MyProfileSettings>,
@@ -286,6 +319,8 @@ impl UserSettings {
         let on = app.call.test.is_some();
         let pic = app.picture(&super::video::Feed::Test);
         let a = self.app.clone();
+        // Why it shows nothing, and which camera, where there are several.
+        let (trouble, cameras) = (app.call.own.check_trouble.clone(), super::own_video::cameras(&self.app, &app.call.own));
         let screen = div()
             .w(px(320.))
             .h(px(180.))
@@ -298,12 +333,13 @@ impl UserSettings {
             .child(match (on, pic) {
                 (true, Some(p)) => img(p).size_full().object_fit(ObjectFit::Cover).into_any_element(),
                 (true, None) => div().text_sm().text_color(t::muted()).child("Starting the camera…").into_any_element(),
+                (false, _) if trouble.is_some() => div().debug_selector(|| "camera-trouble".into()).px_4().text_sm().text_center().text_color(t::on_fill()).children(trouble).into_any_element(),
                 (false, _) => div().flex().flex_col().items_center().gap_2().child(tw::icon("video", px(32.)).text_color(t::faint())).child(div().text_sm().text_color(t::muted()).child("Camera preview")).into_any_element(),
             });
-        let note = if capture == super::Capture::MadeUp {
-            "The demo shows a made-up picture: it never opens your camera."
+        let note: SharedString = if capture == super::Capture::MadeUp {
+            "The demo shows a made-up picture: it never opens your camera.".into()
         } else {
-            "See how you look before a call. The picture stays on this Mac."
+            guild_core::capture::check_note(guild_core::desktop_os::DesktopOs::current()).into()
         };
         Some(
             div()
@@ -320,10 +356,11 @@ impl UserSettings {
                         .items_end()
                         .gap_3()
                         .child(screen)
-                        .child(Button::new("camera-check").label(if on { "Stop Video" } else { "Test Video" }).when(!on, |b| b.primary()).on_click(move |_, _, cx| {
+                        .child(div().debug_selector(|| "camera-check".into()).child(Button::new("camera-check").label(if on { "Stop Video" } else { "Test Video" }).when(!on, |b| b.primary()).on_click(move |_, _, cx| {
                             a.update(cx, |a, cx| a.camera_test(!on, cx));
-                        })),
+                        }))),
                 )
+                .children(cameras)
                 .into_any_element(),
         )
     }
@@ -350,7 +387,7 @@ impl Render for UserSettings {
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(dm::avatar(&who.0, &name, 32.))
                     .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).child(tw::line(&name, px(16.))))
-                    .child(Button::new(("unblock", i)).small().label("Unblock").on_click(move |_, w, cx| {
+                    .child(Button::new(("unblock", i)).small().label(guild_core::dm_words::UNBLOCK).on_click(move |_, w, cx| {
                         let who = who.clone();
                         app.update(cx, |a, cx| a.set_blocked_ui(who, false, w, cx));
                     })),
@@ -402,11 +439,13 @@ impl Render for UserSettings {
             .child(self.gif.clone())
             .child(super::home_chats::settings_section(self.app.clone(), cx))
             .child(super::stories::settings_section(self.app.clone(), cx))
+            .children(crate::at_rest::status_line())
             .child(crate::backup::settings_section(self.app.clone()))
             .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(SharedString::from(format!("BLOCKED USERS — {}", blocked.len()))))
             .child(div().pt_1().text_sm().text_color(t::muted()).child("Blocked people can't message or call you, and their messages are hidden in every chat and server. Signal syncs this list with your phone."))
             .child(list)
             .child(div().pt_4().child(self.debug_log.clone()))
+            .child(div().pt_4().child(super::copy_ids::settings_section(self.app.clone(), self.app.read(cx).client.developer_mode())))
             .children(crate::updates::settings::section(&self.app, cx).map(|s| div().pt_4().child(s)))
             .child(div().pt_4().child(crate::about::settings_section()))
     }
@@ -454,7 +493,7 @@ impl GuildApp {
         })
         .detach();
         window.open_dialog(cx, move |d, _, _| {
-            d.title("Safety Number").w(px(460.)).child(view.clone()).footer(
+            d.title(guild_core::dm_words::SAFETY_NUMBER).w(px(460.)).child(view.clone()).footer(
                 div().flex().justify_end().pt_3().child(Button::new("safety-done").primary().label("Done").on_click(|_, w, cx| w.close_dialog(cx))),
             )
         });
@@ -481,10 +520,7 @@ impl GuildApp {
                 .items_center()
                 .gap_3()
                 .child(tw::icon("shield-alert", px(20.)).text_color(t::warning()))
-                .child(div().flex_1().min_w(px(0.)).text_sm().text_color(t::text_strong()).child(SharedString::from(format!(
-                    "Your safety number with {} has changed. This could mean they reinstalled Signal or changed devices.",
-                    ch.name
-                ))))
+                .child(div().flex_1().min_w(px(0.)).text_sm().text_color(t::text_strong()).child(SharedString::from(guild_core::dm_words::safety_changed(&ch.name))))
                 .child(Button::new("safety-view").small().label("View").on_click(cx.listener(move |this, _, w, cx| this.open_safety_number(peer.clone(), w, cx))))
                 .child(Button::new("safety-dismiss").small().ghost().label("Dismiss").on_click(cx.listener(move |this, _, _, cx| {
                     this.client.ack_safety(&p2);
@@ -526,10 +562,7 @@ impl Render for SafetyNumber {
             .gap_3()
             .child(div().flex().items_center().gap_3().child(dm::avatar(&self.peer.0, &self.name, 40.)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(tw::line(&self.name, px(16.)))))
             .child(body)
-            .child(div().text_sm().text_color(t::muted()).child(SharedString::from(format!(
-                "If you and {} see the same numbers, your messages are end-to-end encrypted to each other with nobody in between. Compare them in person, or read them out on a call.",
-                self.name
-            ))))
+            .child(div().text_sm().text_color(t::muted()).child(SharedString::from(guild_core::dm_words::safety_compare(&self.name))))
     }
 }
 

@@ -1,0 +1,15 @@
+{
+ "about": "Whether what was typed in a type-to-confirm box (Delete Server's) is what it expects: the same letters, case and all, spaces around them aside. An empty name matches nothing.",
+ "core": "guild_core::asks::typed_matches",
+ "pure": "typed_matches",
+ "dart": null,
+ "cases": [
+  {"in": {"expect": "Night Owls", "typed": "Night Owls"}, "out": true},
+  {"in": {"expect": "Night Owls", "typed": "  Night Owls "}, "out": true},
+  {"in": {"expect": "Night Owls", "typed": "night owls"}, "out": false},
+  {"in": {"expect": "Night Owls", "typed": "Night Owl"}, "out": false},
+  {"in": {"expect": "Night Owls", "typed": ""}, "out": false},
+  {"in": {"expect": "🦉 Owl Club", "typed": "🦉 Owl Club"}, "out": true},
+  {"in": {"expect": " ", "typed": " "}, "out": false}
+ ]
+}

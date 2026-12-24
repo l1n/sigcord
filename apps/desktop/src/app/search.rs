@@ -7,15 +7,6 @@ use super::*;
 /// As many hits as the phone asks for (core's).
 pub(super) const LIMIT: usize = guild_core::search::SHOWN;
 
-/// What the options popup lists while the box is empty.
-const OPTIONS: [(&str, &str); 5] = [
-    ("from:", "name"),
-    ("in:", "channel"),
-    ("has:", "file, image, link, poll or sticker"),
-    ("mentions:", "me"),
-    ("\"…\"", "an exact phrase"),
-];
-
 pub(super) struct Search {
     pub query: String,
     pub hits: Vec<SearchHit>,
@@ -34,7 +25,7 @@ impl GuildApp {
             return;
         }
         let scope = (self.selected_server != HOME).then(|| self.selected_server.clone());
-        let scope_name = if scope.is_some() { self.server_name() } else { "Signal".into() };
+        let scope_name = guild_core::search::scope_name(scope.is_some().then(|| self.server_name()).as_deref());
         self.search_seq += 1;
         let seq = self.search_seq;
         self.search = Some(Search { query: query.clone(), hits: vec![], loading: true, scope_name, seq });
@@ -124,7 +115,9 @@ impl GuildApp {
             .flex_col()
             .gap_1()
             .child(div().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("SEARCH OPTIONS"));
-        for (k, v) in OPTIONS {
+        // Core's options, the phone's help too.
+        for o in guild_core::search::options() {
+            let (k, v) = (o.key, o.example);
             col = col.child(
                 div()
                     .h(px(28.))
@@ -137,7 +130,8 @@ impl GuildApp {
                     .child(div().text_color(t::muted()).child(v)),
             );
         }
-        let scope = if self.selected_server != HOME { format!("Searches {}.", self.server_name()) } else { "Searches all your Signal chats and servers.".into() };
+        // Core's words, the phone's help too.
+        let scope = guild_core::search::scope_note((self.selected_server != HOME).then(|| self.server_name()).as_deref());
         Some(col.child(div().pt_1().text_xs().text_color(t::faint()).child(SharedString::from(scope))).into_any_element())
     }
 
@@ -188,8 +182,8 @@ impl GuildApp {
                     .items_center()
                     .gap_2()
                     .child(tw::icon("search-x", px(48.)).text_color(t::faint()))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text()).child("No results found"))
-                    .child(div().text_xs().text_color(t::muted()).child("Try other words, or fewer filters.")),
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text()).child(guild_core::search::NO_RESULTS))
+                    .child(div().text_xs().text_color(t::muted()).child(guild_core::search::NO_RESULTS_NOTE)),
             );
         }
         let mut last_title = String::new();
@@ -199,23 +193,9 @@ impl GuildApp {
                 list = list.child(div().pt_1().px_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(tw::line(&hit.title, px(14.))));
             }
             let m = hit.message.clone();
-            let extra = if let Some(p) = &m.poll {
-                Some(("chart-bar", format!("Poll: {}", p.question)))
-            } else if m.view_once {
-                Some(("eye-off", "View-once media".to_string()))
-            } else if let Some(s) = special::summary(&m) {
-                Some(s)
-            } else if m.sticker.is_some() {
-                Some(("sticker", "Sticker".to_string()))
-            } else if !m.attachments.is_empty() {
-                Some(("paperclip", match (m.attachments.len(), m.attachments[0].file_name.clone()) {
-                    (1, Some(name)) => name,
-                    (1, None) => "1 attachment".into(),
-                    (n, _) => format!("{n} attachments"),
-                }))
-            } else {
-                None
-            };
+            // Core's words (the inbox's preview), the phone's too; the icon
+            // is ours.
+            let extra = hit.preview.clone().map(|p| (preview_icon(&m), p));
             let text = if m.poll.is_none() { self.render_text(&m, cx) } else { vec![] };
             let row_group: SharedString = format!("hit-{i}").into();
             list = list.child(
@@ -271,5 +251,22 @@ impl GuildApp {
             );
         }
         Some(div().w(px(420.)).h_full().flex_none().flex().flex_col().bg(t::sidebar()).child(header).child(list).into_any_element())
+    }
+}
+
+/// The icon beside a hit's preview line, by what the message has.
+fn preview_icon(m: &MessageView) -> &'static str {
+    if m.deleted {
+        "trash"
+    } else if m.poll.is_some() {
+        "chart-bar"
+    } else if m.view_once {
+        "eye-off"
+    } else if let Some((icon, _)) = special::summary(m) {
+        icon
+    } else if m.sticker.is_some() {
+        "sticker"
+    } else {
+        "paperclip"
     }
 }

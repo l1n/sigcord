@@ -1,8 +1,9 @@
 ## Videos and GIFs (`crates/guild-core/src/media.rs`, `client/play.rs`, `apps/desktop/src/player.rs`, `app/playback.rs`, `lib/player.dart`, `Player.kt`, `Player.swift`)
 
 Videos and GIFs play inside the app, as in Signal, instead of being handed
-to the system's player. Each platform uses its own built-in decoder, so
-there's no new dependency and no codec of ours.
+to the system's player. The Mac and the phones use their system's own
+decoder. Linux and Windows have none we can count on, so there the desktop
+decodes itself, in Rust (see DESIGN.md, Videos on Linux and Windows).
 
 * **What plays.** A video whose type a player opens (`media::player_ext`:
   MP4, QuickTime, M4V, 3GP, WebM) plays. A video flagged as a GIF (Signal's
@@ -36,7 +37,7 @@ there's no new dependency and no codec of ours.
   the normal output, with play/pause, a seek bar, the time and mute (Space
   and M on the desktop). Leaving the item, closing the viewer or the app
   going to the background stops the sound.
-* **Desktop (`player.rs`).** AVFoundation's `AVPlayer` decodes. An
+* **The Mac (`player.rs`).** AVFoundation's `AVPlayer` decodes. An
   `AVPlayerItemVideoOutput` hands back NV12 frames in IOSurfaces, scaled to
   the size drawn, and GPUI's `surface()` draws them on the GPU as they are.
   A video stored sideways is turned upright first. First frames, sizes and

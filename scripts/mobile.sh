@@ -48,8 +48,9 @@ stamps="$root/build/stamps"
 mkdir -p "$out" "$logs" "$stamps"
 
 # What the FFI library is built from (guild-ffi and its path dependencies).
-ffi_srcs=(crates/guild-core crates/guild-map crates/guild-video-reactions
-          mobile/rust/guild-ffi mobile/rust/guild-presage
+ffi_srcs=(crates/guild-core crates/guild-keystore crates/guild-map crates/guild-video-reactions
+          mobile/rust/guild-ffi mobile/rust/guild-presage third_party/presage
+          third_party/libsqlite3-sys
           mobile/rust/Cargo.toml mobile/rust/Cargo.lock mobile/rust/rust-toolchain
           mobile/build.sh)
 rust_mode="presage release"
@@ -129,6 +130,8 @@ android_lib() {
 ios_libs() {
   local force=""; [ "${1:-}" = force ] && { force=1; shift; }
   local sum stale=() sdk
+  # RingRTC too, when our copy of it changed (nothing to do otherwise).
+  nice -n 5 "$root/mobile/build.sh" ringrtc-ios
   sum="$(src_sum "${ffi_srcs[@]}")"
   for sdk in "$@"; do
     if [ -n "$force" ] || ! fresh "ios-$sdk" "$app/ios/rust/$sdk/libguild_ffi.a" "$sum" "${ffi_srcs[@]}"; then stale+=("$sdk"); fi

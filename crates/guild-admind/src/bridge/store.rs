@@ -59,6 +59,9 @@ pub struct SigReactions {
     pub sent: BTreeSet<String>,
 }
 
+/// Guild → the server its admins agreed it may bridge into.
+pub type AttachOk = BTreeMap<u64, ServerId>;
+
 /// What the bridge made of each guild's emoji and stickers (its own key,
 /// apart from [`State`], since a sync runs beside other requests).
 pub type EmojiBook = BTreeMap<u64, GuildEmoji>;
@@ -152,6 +155,15 @@ pub struct GuildState {
     /// Author name → the picture (Discord's avatar hash) last sent for it.
     #[serde(default)]
     pub personas: BTreeMap<String, String>,
+    /// A server that was there before, which the bridge was let into
+    /// (see `attach.rs`), rather than one it made: its own channels and
+    /// categories are never changed, and stopping the bridge forgets it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub attached: bool,
+    /// Attached: the Discord categories whose category the bridge made
+    /// (the others were the server's own).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub made_categories: BTreeSet<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -170,6 +182,10 @@ pub struct ChannelState {
     /// No longer bridged (kept, to carry on if it's bridged again).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub off: bool,
+    /// The server's own channel, there before the bridge (an attached
+    /// server's), rather than one the bridge made.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub attached: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -261,6 +277,26 @@ impl Store {
         let json = serde_json::to_vec(b).map_err(err)?;
         let w = self.db.begin_write().map_err(err)?;
         w.open_table(META).map_err(err)?.insert("emoji", json.as_slice()).map_err(err)?;
+        w.commit().map_err(err)
+    }
+
+    /// Guilds a server's admins agreed to let in, not attached yet (guild
+    /// → server; see `attach.rs`). Its own key: it's written as the
+    /// confirmation arrives, beside requests.
+    pub fn attach_ok(&self) -> Result<AttachOk, String> {
+        let r = self.db.begin_read().map_err(err)?;
+        let t = r.open_table(META).map_err(err)?;
+        let v = t.get("attach_ok").map_err(err)?;
+        match v {
+            Some(v) => serde_json::from_slice(v.value()).map_err(err),
+            None => Ok(AttachOk::default()),
+        }
+    }
+
+    pub fn save_attach_ok(&self, ok: &AttachOk) -> Result<(), String> {
+        let json = serde_json::to_vec(ok).map_err(err)?;
+        let w = self.db.begin_write().map_err(err)?;
+        w.open_table(META).map_err(err)?.insert("attach_ok", json.as_slice()).map_err(err)?;
         w.commit().map_err(err)
     }
 
@@ -385,9 +421,11 @@ mod tests {
                     spare_category: None,
                     spare_channel: None,
                     categories: BTreeMap::new(),
-                    channels: [(5, ChannelState { id: ChannelId("c".into()), group: g, since: 9, copying: true, copied: 0, off: false })].into(),
+                    channels: [(5, ChannelState { id: ChannelId("c".into()), group: g, since: 9, copying: true, copied: 0, off: false, attached: true })].into(),
                     threads: BTreeMap::new(),
                     personas: BTreeMap::new(),
+                    attached: true,
+                    made_categories: [7].into(),
                 },
             );
             s.save_state(&st).unwrap();
@@ -400,6 +438,8 @@ mod tests {
         }
         let s = Store::open(&path).unwrap();
         assert_eq!(s.state().unwrap().by_group(&g), Some((1, 5)));
+        let gs = &s.state().unwrap().guilds[&1];
+        assert!(gs.attached && gs.channels[&5].attached && gs.made_categories.contains(&7), "what was there before is told from what the bridge made");
         assert_eq!(s.placed(10).unwrap().unwrap().sent_at, 100);
         assert_eq!(s.discord_of(&g, 100, None).unwrap(), Some(10), "ours and Ada's at the same time are told apart");
         assert_eq!(s.discord_of(&g, 100, Some(&Aci::new("ada"))).unwrap(), Some(11));
@@ -419,6 +459,12 @@ mod tests {
         book.insert(1, GuildEmoji { hash: "h".into(), ..Default::default() });
         s.save_emoji_book(&book).unwrap();
         assert_eq!(s.emoji_book().unwrap(), book);
+        assert!(s.attach_ok().unwrap().is_empty());
+        s.save_attach_ok(&[(1, ServerId("lantern".into()))].into()).unwrap();
+        assert_eq!(s.attach_ok().unwrap()[&1], ServerId("lantern".into()));
+        // State from before attaching was a thing: a server of its own.
+        let old: GuildState = serde_json::from_value(serde_json::json!({"server": "s", "channels": {"5": {"id": "c", "group": g.to_base64(), "since": 9}}})).unwrap();
+        assert!(!old.attached && !old.channels[&5].attached && old.made_categories.is_empty());
         s.set_reactors(10, "d", "👍", &[]).unwrap();
         assert!(s.reactors(10, "d", "👍").unwrap().is_empty());
         assert_eq!(s.count().unwrap(), 2);

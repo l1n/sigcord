@@ -226,6 +226,24 @@ void main() {
     expect(find.byKey(const ValueKey('viewer-save')), findsOneWidget);
   });
 
+  testWidgets('Go to message stays in the server shown (no server would mean Home)', (tester) async {
+    Json att(String id) => {'id': id, 'content_type': 'image/png', 'size': 100, 'kind': 'picture'};
+    final msg = {'group': 'general', 'author': 'ada', 'sent_at': 7, 'attachments': [att('one')]};
+    for (final (shown, want) in [('s1', 's1'), ('home', null)]) {
+      final store = _Store([msg])..serverId = shown;
+      await tester.pumpWidget(const SizedBox()); // the last viewer goes with its app
+      await tester.pumpWidget(MaterialApp(
+        theme: buildTheme(),
+        home: Builder(builder: (ctx) => Scaffold(body: Center(child: TextButton(onPressed: () => viewAttachment(ctx, store, att('one'), msg: msg), child: const Text('open'))))),
+      ));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('viewer-goto')));
+      await tester.pumpAndSettle();
+      expect(store.jumps, [('general', 'ada', 7, want)], reason: 'from $shown');
+    }
+  });
+
   test('the gallery is the chat’s pictures, oldest first, from the one tapped', () {
     // Each with the kind core gives it.
     Json att(String id, [String type = 'image/png', String kind = 'picture']) => {'id': id, 'content_type': type, 'size': 100, 'kind': kind};
@@ -275,6 +293,11 @@ class _Store extends Fake implements GuildStore {
   ];
   @override
   String? serverId = 's1';
+  @override
+  bool get isHome => serverId == 'home';
+  final jumps = <(String, String, int, String?)>[];
+  @override
+  Future<void> jumpToMessage(String group, String author, int sentAt, {String? server}) async => jumps.add((group, author, sentAt, server));
   @override
   Set<String> animatedEmoji = {'owl'};
   @override

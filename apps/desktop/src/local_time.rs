@@ -1,6 +1,7 @@
-//! Times as this Mac shows them: core's words (guild_core::when), with the
-//! UTC offset the time zone had at each moment, and the clock the person
-//! chose (12- or 24-hour, System Settings). The offset is asked per
+//! Times as this computer shows them: core's words (guild_core::when), with
+//! the UTC offset the time zone had at each moment, and the clock the
+//! person chose (12- or 24-hour: System Settings on a Mac, the locale on
+//! Linux, Region settings on Windows). The offset is asked per
 //! moment, not once a run, so a July message read in December keeps its
 //! summer hour, and times stay right across a daylight-saving change.
 
@@ -59,7 +60,47 @@ fn ask_clock24() -> bool {
     NSDateFormatter::dateFormatFromTemplate_options_locale(&NSString::from_str("j"), 0, Some(&NSLocale::autoupdatingCurrentLocale())).is_some_and(|f| !f.to_string().contains('a'))
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Linux: the time format of the person's locale (LC_TIME, else LANG):
+/// "%r" or "%I…%p" is a 12-hour clock, "%T" or "%H:%M" a 24-hour one. A
+/// locale of its own (newlocale), so the process's stays as it is.
+#[cfg(target_os = "linux")]
+fn ask_clock24() -> bool {
+    // SAFETY: newlocale reads the environment's locale names; the format
+    // string it gives is read before the locale is freed.
+    unsafe {
+        let loc = libc::newlocale(libc::LC_TIME_MASK, c"".as_ptr(), std::ptr::null_mut());
+        if loc.is_null() {
+            return false;
+        }
+        let fmt = libc::nl_langinfo_l(libc::T_FMT, loc);
+        let on = !fmt.is_null() && clock24_format(&std::ffi::CStr::from_ptr(fmt).to_string_lossy());
+        libc::freelocale(loc);
+        on
+    }
+}
+
+/// Whether a strftime time format is a 24-hour clock.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn clock24_format(fmt: &str) -> bool {
+    !(fmt.contains("%r") || fmt.contains("%I") || fmt.contains("%l") || fmt.contains("%p") || fmt.contains("%P"))
+}
+
+/// Windows: the person's time format (Region settings), "h:mm tt" on a
+/// 12-hour clock, "HH:mm" on a 24-hour one.
+#[cfg(windows)]
+fn ask_clock24() -> bool {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetLocaleInfoEx(locale: *const u16, kind: u32, data: *mut u16, len: i32) -> i32;
+    }
+    const LOCALE_STIMEFORMAT: u32 = 0x1003;
+    let mut buf = [0u16; 80];
+    // SAFETY: the user's default locale (null) and a buffer of the length given.
+    let n = unsafe { GetLocaleInfoEx(std::ptr::null(), LOCALE_STIMEFORMAT, buf.as_mut_ptr(), buf.len() as i32) };
+    n > 0 && String::from_utf16_lossy(&buf[..n as usize]).contains('H')
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn ask_clock24() -> bool {
     false
 }
@@ -72,6 +113,12 @@ pub fn time_of_day(ms: u64) -> String {
 /// "Today at 2:05 PM", "Yesterday at …", "Mon, Dec 15 at …".
 pub fn when_label(ms: u64) -> String {
     when::when_label(local(ms), local(now_ms()), clock24())
+}
+
+/// "Timed out until …" for a timeout ending at `until`, or None once it's
+/// over: core's words and check (`menu_words::timed_out_line`).
+pub fn timed_out_line(until: u64) -> Option<String> {
+    guild_core::menu_words::timed_out_line(local(until), local(now_ms()), clock24())
 }
 
 #[cfg(test)]
@@ -88,5 +135,14 @@ mod tests {
         assert!(a.abs() <= 14 * 3600 && b.abs() <= 14 * 3600);
         assert_eq!(utc_of_local((dec / 1000) as i64 + i64::from(b)), Some(dec));
         assert_eq!(utc_of_local((july / 1000) as i64 + i64::from(a)), Some(july));
+    }
+
+    #[test]
+    fn locale_clocks() {
+        // glibc's en_US, de_DE, C and en_GB time formats.
+        assert!(!clock24_format("%r"));
+        assert!(!clock24_format("%I:%M:%S %p"));
+        assert!(clock24_format("%T"));
+        assert!(clock24_format("%H:%M:%S"));
     }
 }

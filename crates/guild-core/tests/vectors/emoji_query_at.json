@@ -1,0 +1,17 @@
+{
+ "about": "The :query the composer's cursor is just after, if any: where its colon is, what's typed after it (at least two characters of a shortcode) and the suggestions' heading. A colon after a letter or digit isn't one; one after a + is (+:fi reacts once sent). Offsets in UTF-16 code units, as Dart counts.",
+ "core": "guild_core::emoji::complete::query_at_utf16",
+ "pure": "emoji_query_at",
+ "dart": null,
+ "cases": [
+  {"in": {"text": ":fi", "cursor": 3, "picked": []}, "out": {"at": 0, "query": "fi", "header": "EMOJI MATCHING :FI"}},
+  {"in": {"text": "+:fi", "cursor": 4, "picked": []}, "out": {"at": 1, "query": "fi", "header": "EMOJI MATCHING :FI"}},
+  {"in": {"text": "🦉 :ta there", "cursor": 6, "picked": []}, "out": {"at": 3, "query": "ta", "header": "EMOJI MATCHING :TA"}},
+  {"in": {"text": ":f", "cursor": 2, "picked": []}, "out": null},
+  {"in": {"text": ":)", "cursor": 2, "picked": []}, "out": null},
+  {"in": {"text": "10:30", "cursor": 5, "picked": []}, "out": null},
+  {"in": {"text": ":fire:", "cursor": 6, "picked": []}, "out": null},
+  {"in": {"text": "@A :bc", "cursor": 6, "picked": [{"start": 0, "len": 6}]}, "out": null},
+  {"in": {"text": "", "cursor": 0, "picked": []}, "out": null}
+ ]
+}

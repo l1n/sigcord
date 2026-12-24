@@ -2,9 +2,15 @@
 //! app: blocking someone, a message request's Block, Delete and Block &
 //! Delete, deleting a chat, leaving a server, Report Spam, deleting a
 //! message, a channel, a category or a role, removing an emoji, handing a
-//! server over, ending a poll, and turning stories off, hiding or deleting
-//! one. Signal and Discord both ask before these; the button is red where
-//! it deletes, removes, blocks or gives something up (`Confirm::danger`).
+//! server over or deleting it (its name typed first), ending a poll,
+//! turning stories off, hiding or deleting one, and in a plain Signal
+//! group, leaving it, removing someone or an admin, and resetting its
+//! link; in a server, unbanning, deleting a thread, cancelling or
+//! deleting an event, ending a stage, resetting the invite link or
+//! deleting an invite, deleting a webhook, removing a bot's commands,
+//! stopping a follow and unfollowing an opt-in channel. Signal and Discord both ask before these; the button is red
+//! where it deletes, removes, blocks or gives something up
+//! (`Confirm::danger`).
 //! The desktop calls these; the phone asks through `sg_pure` (each by its
 //! name) or reads them on a view (a role's, `RoleDelete::confirm`).
 //! Unblocking asks on neither app, so it has no question here.
@@ -13,6 +19,18 @@ use crate::admin_view::Confirm;
 use crate::backend::RequestAnswer;
 use crate::report::SpamTarget;
 use serde::{Deserialize, Serialize};
+
+/// Link Again's question, on the card that says older messages didn't come
+/// or that Signal unlinked us.
+pub fn link_again_confirm() -> Confirm {
+    Confirm {
+        title: "Link again?".into(),
+        body: "sigcord unlinks itself from Signal and shows a new code to scan. Your messages, servers and settings here stay. When your phone asks, choose Transfer to bring your older messages over.".into(),
+        action: "Link Again".into(),
+        danger: false,
+        reason: None,
+    }
+}
 
 /// Block's question, wherever someone is blocked: a chat's menu or
 /// header, a member's card or menu, a message request.
@@ -80,6 +98,93 @@ pub fn leave_server_confirm(name: &str) -> Confirm {
         "Leave Server",
         true,
     )
+}
+
+/// Leave Group's question, for a plain Signal group (its menu, its
+/// settings, or /leave), in Signal's words. An empty `name` is "this
+/// group".
+pub fn leave_group_confirm(name: &str) -> Confirm {
+    let name = match name.trim() {
+        "" => "this group",
+        n => n,
+    };
+    ask(
+        "Leave group?".into(),
+        format!("You'll leave {name} and stop getting its messages, on all your devices. You can only come back if someone adds you or you join through its link."),
+        "Leave",
+        true,
+    )
+}
+
+/// Removing someone from a plain Signal group (its settings, or /kick):
+/// they leave it on every Signal app.
+pub fn remove_from_group_confirm(name: &str, group: &str) -> Confirm {
+    ask(
+        format!("Remove {name}?"),
+        format!("Remove {name} from {group}? They stop getting its messages, on Signal's own apps too. An admin can add them back."),
+        "Remove",
+        true,
+    )
+}
+
+/// Taking someone's admin powers in a plain Signal group: they stay in it.
+pub fn remove_admin_confirm(name: &str) -> Confirm {
+    ask(format!("Remove {name} as an admin?"), format!("{name} stays in the group, without an admin's powers."), "Remove as admin", true)
+}
+
+/// A plain Signal group's Reset link: the link given out so far stops
+/// working.
+pub fn reset_group_link_confirm() -> Confirm {
+    ask(
+        "Reset the group link?".into(),
+        "Anyone who has the current link won't be able to join with it. The group gets a new link to share.".into(),
+        "Reset link",
+        true,
+    )
+}
+
+/// A question whose red button works only with something typed first:
+/// Delete Server's, where the owner types the server's name, as Discord
+/// asks. The apps draw the box and check what's typed with
+/// [`typed_matches`] (the phone through `sg_pure`), showing `wrong` under
+/// the box until it does.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TypeToConfirm {
+    pub title: String,
+    pub body: String,
+    /// Above the box.
+    pub label: String,
+    /// What has to be typed.
+    pub expect: String,
+    /// Under the box when the button is pressed with anything else.
+    pub wrong: String,
+    pub action: String,
+    pub danger: bool,
+}
+
+/// Delete Server's question, from Server Settings, the owner's alone:
+/// Discord's words (its title, "This action cannot be undone", Enter
+/// Server Name), then what deleting does to a server made of Signal
+/// groups (see DESIGN.md, Deleting a server).
+pub fn delete_server_confirm(name: &str) -> TypeToConfirm {
+    TypeToConfirm {
+        title: format!("Delete '{name}'"),
+        body: format!(
+            "Are you sure you want to delete {name}? This action cannot be undone. Everyone is taken out of its Signal groups and its invite link stops working. sigcord removes it and its messages from members' devices; people on the regular Signal app keep the messages they have."
+        ),
+        label: "Enter server name".into(),
+        expect: name.into(),
+        wrong: "You didn't enter the server name correctly".into(),
+        action: "Delete Server".into(),
+        danger: true,
+    }
+}
+
+/// Whether what was typed is what a [`TypeToConfirm`] expects: the same
+/// letters, case and all, spaces around them aside.
+pub fn typed_matches(expect: &str, typed: &str) -> bool {
+    let expect = expect.trim();
+    !expect.is_empty() && typed.trim() == expect
 }
 
 /// Report Spam's question: two answers beside Cancel, reporting alone and
@@ -214,6 +319,85 @@ pub fn delete_story_confirm() -> Confirm {
     ask("Delete this story?".into(), "It will also be deleted for everyone who received it.".into(), "Delete", true)
 }
 
+// Questions each app once asked alone (the computer's Delete Thread,
+// Cancel and Delete Event; the phone's Unban, End Stage, Reset link,
+// Delete invite, Delete webhook, Remove commands, Stop following and
+// Unfollow):
+// now both ask them, in these words.
+
+/// Unbanning someone from Server Settings → Bans. Nothing goes (they
+/// aren't added back), so it isn't red.
+pub fn unban_confirm(name: &str) -> Confirm {
+    ask(format!("Unban {name}?"), format!("{name} can be invited back to the server again. Unbanning doesn't add them back."), "Unban", false)
+}
+
+/// Deleting a thread or forum post: its messages stay in the channel, as
+/// the replies they are to Signal's apps.
+pub fn delete_thread_confirm(name: &str) -> Confirm {
+    ask("Delete Thread".into(), format!("Delete {name}? Its messages stay in the channel as plain replies."), "Delete Thread", true)
+}
+
+/// Cancelling a scheduled event: it stays in the list, marked
+/// cancelled, so it isn't red (as ending a poll isn't).
+pub fn cancel_event_confirm(name: &str) -> Confirm {
+    ask("Cancel Event".into(), format!("Cancel {name}? It stays in the list, marked cancelled, so people know."), "Cancel Event", false)
+}
+
+/// Deleting a scheduled event: it goes for everyone.
+pub fn delete_event_confirm(name: &str) -> Confirm {
+    ask("Delete Event".into(), format!("Delete {name}? It's removed for everyone."), "Delete Event", true)
+}
+
+/// Ending a stage, from its call: everyone on it goes back to the
+/// audience, and we leave the call, as Discord's End Stage disconnects
+/// (we can only take ourselves out).
+pub fn end_stage_confirm() -> Confirm {
+    ask("End Stage".into(), "End the stage? Everyone on it goes back to the audience, and you leave the call.".into(), "End Stage", true)
+}
+
+/// A server's Reset link (Server Settings → Invites, or the invite
+/// sheet): the link given out so far stops working, as a plain group's
+/// ([`reset_group_link_confirm`]).
+pub fn reset_invite_link_confirm() -> Confirm {
+    ask(
+        "Reset the invite link?".into(),
+        "Anyone who has the current link won't be able to join with it. The server gets a new link to share.".into(),
+        "Reset link",
+        true,
+    )
+}
+
+/// Deleting one of the invite codes carried inside the server's link.
+pub fn delete_invite_confirm(code: &str) -> Confirm {
+    ask(format!("Delete invite {code}?"), "Its link stops letting people straight in. The server's own link still lets them ask.".into(), "Delete", true)
+}
+
+/// Deleting a webhook: whatever posts to its URL gets an error.
+pub fn delete_webhook_confirm(name: &str) -> Confirm {
+    ask(format!("Delete {name}?"), "Its URL stops working. Anything still posting to it gets an error.".into(), "Delete", true)
+}
+
+/// Removing a bot's slash commands (`commands` of them) from the server.
+pub fn remove_commands_confirm(name: &str, commands: usize) -> Confirm {
+    let what = match commands {
+        1 => "Its command".to_string(),
+        n => format!("Its {n} commands"),
+    };
+    ask(format!("Remove {name}'s commands?"), format!("{what} won't be offered any more, and {name}'s app stops answering them here."), "Remove", true)
+}
+
+/// Unfollowing an opt-in channel: we leave its Signal group, and can
+/// follow it again. Nothing is deleted, so it isn't red.
+pub fn unfollow_channel_confirm(name: &str) -> Confirm {
+    ask(format!("Unfollow #{name}?"), "You'll be removed from its Signal group. You can follow it again any time.".into(), "Unfollow", false)
+}
+
+/// Stopping a follow of `source` (another server's announcement channel)
+/// into our `#target`.
+pub fn stop_following_confirm(source: &str, target: &str) -> Confirm {
+    ask("Stop following?".into(), format!("New posts from {source} stop coming into #{target}."), "Stop following", true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,6 +431,18 @@ mod tests {
         let q = leave_server_confirm(" ");
         assert_eq!(q.title, "Leave Server");
         assert!(q.body.starts_with("Are you sure you want to leave this server?"), "{}", q.body);
+    }
+
+    #[test]
+    fn deleting_a_server_wants_its_name_typed() {
+        let q = delete_server_confirm("Night Owls");
+        assert_eq!((q.title.as_str(), q.action.as_str(), q.label.as_str(), q.expect.as_str(), q.danger), ("Delete 'Night Owls'", "Delete Server", "Enter server name", "Night Owls", true));
+        assert!(q.body.starts_with("Are you sure you want to delete Night Owls? This action cannot be undone."), "{}", q.body);
+        assert!(typed_matches("Night Owls", "Night Owls") && typed_matches("Night Owls", "  Night Owls "));
+        for typed in ["night owls", "Night Owl", "", "Night  Owls"] {
+            assert!(!typed_matches("Night Owls", typed), "{typed:?}");
+        }
+        assert!(!typed_matches(" ", " "), "an empty name matches nothing");
     }
 
     #[test]
@@ -294,6 +490,10 @@ mod tests {
             transfer_ownership_confirm("Ada", "Night Owls"),
             stories_off_confirm(),
             delete_story_confirm(),
+            leave_group_confirm("Family"),
+            remove_from_group_confirm("Ada", "Family"),
+            remove_admin_confirm("Ada"),
+            reset_group_link_confirm(),
         ] {
             assert!(q.danger && q.reason.is_none(), "{q:?}");
         }
@@ -301,5 +501,40 @@ mod tests {
         assert!(!end_poll_confirm().danger && !hide_story_confirm("Ada").danger);
         assert_eq!(transfer_ownership_confirm("Ada", "Night Owls").body, "Make Ada the owner of Night Owls? They get full control of it, and only they can give it back. You stay a member, with your roles.");
         assert!(remove_emoji_confirm("party").body.starts_with(":party: will stop working"));
+    }
+
+    #[test]
+    fn a_plain_groups_questions() {
+        assert!(leave_group_confirm("Family").body.starts_with("You'll leave Family and"));
+        assert!(leave_group_confirm(" ").body.starts_with("You'll leave this group and"));
+        assert_eq!(remove_from_group_confirm("Ada", "Family").title, "Remove Ada?");
+        assert!(remove_from_group_confirm("Ada", "Family").body.starts_with("Remove Ada from Family?"));
+        assert_eq!(remove_admin_confirm("Ada").action, "Remove as admin");
+        assert_eq!(reset_group_link_confirm().action, "Reset link");
+    }
+
+    #[test]
+    fn questions_once_asked_on_one_app() {
+        // Red where something goes for everyone; not where it stays
+        // (a cancelled event) or nothing is taken (an unban).
+        for q in [
+            delete_thread_confirm("Plans"),
+            delete_event_confirm("Movie night"),
+            end_stage_confirm(),
+            reset_invite_link_confirm(),
+            delete_invite_confirm("owls"),
+            delete_webhook_confirm("Deploys"),
+            remove_commands_confirm("Weatherbot", 2),
+            stop_following_confirm("News #updates", "general"),
+        ] {
+            assert!(q.danger && q.reason.is_none(), "{q:?}");
+        }
+        assert!(!unban_confirm("Linus").danger && !cancel_event_confirm("Movie night").danger && !unfollow_channel_confirm("lfg").danger);
+        assert_eq!(unfollow_channel_confirm("lfg").title, "Unfollow #lfg?");
+        assert_eq!(unban_confirm("Linus").title, "Unban Linus?");
+        assert_eq!(delete_thread_confirm("Plans").body, "Delete Plans? Its messages stay in the channel as plain replies.");
+        assert_eq!(remove_commands_confirm("Weatherbot", 1).body, "Its command won't be offered any more, and Weatherbot's app stops answering them here.");
+        assert!(remove_commands_confirm("Weatherbot", 3).body.starts_with("Its 3 commands"));
+        assert_eq!(stop_following_confirm("News #updates", "general").body, "New posts from News #updates stop coming into #general.");
     }
 }

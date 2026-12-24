@@ -11,11 +11,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'emoji.dart';
+import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
 
-/// Signal's quick reactions, until the core says what the account's are.
-const defaultQuickReactions = ['❤️', '👍', '👎', '😂', '😮', '😢'];
+/// Signal's quick reactions, until the core says what the account's are
+/// (DEFAULT_REACTIONS, asked of core).
+List<String> get defaultQuickReactions => (Pure.limits['quick_reactions'] as List).cast<String>();
 
 /// One session's quick reactions, as the core last said.
 class QuickReactions {

@@ -1,0 +1,38 @@
+{
+ "about": "What a forum with nothing to show says: no posts yet (a media channel's its own way), or a filter that leaves none.",
+ "core": "guild_core::forum_words::empty",
+ "pure": "forum_empty",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "any": false,
+    "media": false
+   },
+   "out": {
+    "body": "Start one: each post gets its own thread for replies.",
+    "title": "No posts yet"
+   }
+  },
+  {
+   "in": {
+    "any": false,
+    "media": true
+   },
+   "out": {
+    "body": "Share a picture or video: each post gets its own thread for replies.",
+    "title": "No posts yet"
+   }
+  },
+  {
+   "in": {
+    "any": true,
+    "media": false
+   },
+   "out": {
+    "body": "Pick other tags, or none to see every post.",
+    "title": "No posts with those tags"
+   }
+  }
+ ]
+}

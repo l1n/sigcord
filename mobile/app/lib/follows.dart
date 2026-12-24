@@ -5,8 +5,9 @@
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
-import 'admin.dart' show confirm;
 import 'emoji.dart';
+import 'mod_reason.dart' show confirmAsk;
+import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -89,9 +90,8 @@ class _ChannelFollowsScreenState extends State<ChannelFollowsScreen> {
   }
 
   Future<void> _remove(Json f) async {
-    if (!await confirm(context, 'Stop following?', 'New posts from ${f['source']} stop coming into #${f['target']}.', 'Stop following')) {
-      return;
-    }
+    // Core's question, the desktop's too.
+    if (!await confirmAsk(context, widget.store, Pure.stopFollowingConfirm(f['source'] as String? ?? '', f['target'] as String? ?? ''))) return;
     await widget.store.run(() => widget.store.guild.call('remove_channel_follow', {'server': widget.server, 'id': f['id']}));
     await _load();
   }

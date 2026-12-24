@@ -5,6 +5,7 @@
 //! a grid of covers.
 
 use super::*;
+use guild_core::forum_words;
 use crate::forms::{chip, input, label, value};
 use gpui_kit::component::button::*;
 use gpui_kit::component::{Sizable as _, WindowExt as _};
@@ -23,20 +24,26 @@ impl GuildApp {
     pub(super) fn render_forum(&mut self, ch: &ChannelView, cx: &mut Context<Self>) -> AnyElement {
         let Ok(g) = group_id(&ch.group) else { return div().into_any_element() };
         let posts = self.client.threads(&g);
-        // A filter for a tag the forum no longer has shows everything.
-        let filter = self.forum_filter.clone().filter(|f| ch.tags.contains(f));
-        let shown: Vec<&ThreadView> = posts.iter().filter(|p| filter.as_ref().is_none_or(|f| p.tags.contains(f))).collect();
+        // Core's filter (the phone's too): posts with any tag picked; a tag
+        // the forum no longer has doesn't count.
+        let all_tags: Vec<Vec<String>> = posts.iter().map(|p| p.tags.clone()).collect();
+        let shown: Vec<&ThreadView> = forum_words::shown(&all_tags, &ch.tags, &self.forum_filter).into_iter().map(|i| &posts[i]).collect();
+        let none_picked = !self.forum_filter.iter().any(|t| ch.tags.contains(t));
 
         let mut chips = div().flex().flex_wrap().items_center().gap_1();
         if !ch.tags.is_empty() {
-            chips = chips.child(chip("forum-all", "All", filter.is_none()).on_click(cx.listener(|this, _, _, cx| {
-                this.forum_filter = None;
+            chips = chips.child(chip("forum-all", "All", none_picked).on_click(cx.listener(|this, _, _, cx| {
+                this.forum_filter.clear();
                 cx.notify();
             })));
             for (i, tag) in ch.tags.iter().cloned().enumerate() {
-                let on = filter.as_ref() == Some(&tag);
+                let on = self.forum_filter.contains(&tag);
                 chips = chips.child(chip(("forum-tag", i), tag.clone(), on).on_click(cx.listener(move |this, _, _, cx| {
-                    this.forum_filter = if on { None } else { Some(tag.clone()) };
+                    if on {
+                        this.forum_filter.retain(|t| *t != tag);
+                    } else {
+                        this.forum_filter.push(tag.clone());
+                    }
                     cx.notify();
                 })));
             }
@@ -52,7 +59,7 @@ impl GuildApp {
             .gap_3()
             .child(div().flex_1().min_w(px(0.)).child(chips))
             .when(ch.can_send || (ch.joined && self.must_agree()), |d| {
-                d.child(Button::new("new-post").primary().label("New Post").on_click(cx.listener(move |this, _, w, cx| {
+                d.child(Button::new("new-post").primary().label(forum_words::NEW_POST).on_click(cx.listener(move |this, _, w, cx| {
                     // Rules first, then posting.
                     if this.must_agree() {
                         this.open_rules(w, cx)
@@ -71,11 +78,9 @@ impl GuildApp {
                 continue;
             }
             let id = p.id.clone();
-            let replies = match p.count {
-                0 => "No replies".to_string(),
-                1 => "1 reply".to_string(),
-                n => format!("{n} replies"),
-            };
+            // Core's words, the phone's too.
+            let lt = crate::local_time::local;
+            let foot = forum_words::post_words(p.count, &p.created_by_name, Some(lt(p.last_at)), lt(crate::local_time::now_ms()), crate::local_time::clock24());
             // Ours on its way (or failed): its state in place of the replies.
             let footer = match p.sending.clone() {
                 Some(s) => self.render_post_sending(i, p, &s, cx),
@@ -86,8 +91,8 @@ impl GuildApp {
                     .gap_3()
                     .text_xs()
                     .text_color(t::faint())
-                    .child(div().flex().items_center().gap_1().child(tw::icon("message-square", px(14.)).text_color(t::faint())).child(SharedString::from(replies)))
-                    .child(tw::line(&format!("{} · {}", p.created_by_name, crate::local_time::when_label(p.last_at)), px(14.)))
+                    .child(div().flex().items_center().gap_1().child(tw::icon("message-square", px(14.)).text_color(t::faint())).child(SharedString::from(foot.replies)))
+                    .child(tw::line(&foot.line, px(14.)))
                     .into_any_element(),
             };
             let title = if p.sending.is_some() { t::muted() } else { t::text_strong() };
@@ -111,15 +116,21 @@ impl GuildApp {
                             .items_center()
                             .gap_2()
                             .child(div().flex_1().min_w(px(0.)).text_base().font_weight(FontWeight::BOLD).text_color(title).child(tw::line(&p.name, px(18.))))
-                            .when(p.archived, |d| d.child(tag_pill("Archived"))),
+                            .when(p.archived, |d| d.child(tag_pill(forum_words::ARCHIVED))),
                     )
                     .when(!p.tags.is_empty(), |d| d.child(div().flex().flex_wrap().gap_1().children(p.tags.iter().map(|t| tag_pill(t)))))
                     .when(!preview_of(p).is_empty(), |d| d.child(div().text_sm().text_color(t::muted()).line_clamp(2).text_ellipsis().child(SharedString::from(preview_of(p)))))
                     .child(footer)
-                    .on_click(cx.listener(move |this, _, w, cx| this.open_thread(id.clone(), w, cx))),
+                    .on_click(cx.listener(move |this, _, w, cx| this.open_thread(id.clone(), w, cx)))
+                    // Developer Mode's ids (copy_ids.rs).
+                    .on_mouse_down(MouseButton::Right, {
+                        let p = ThreadView::clone(p);
+                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.open_thread_menu(&p, ev.position, cx))
+                    }),
             );
         }
         if shown.is_empty() {
+            let empty = forum_words::empty(!posts.is_empty(), media);
             list = list.child(
                 div()
                     .py_12()
@@ -129,12 +140,8 @@ impl GuildApp {
                     .gap_3()
                     .w_full()
                     .child(div().size(px(72.)).rounded_full().bg(t::sidebar()).flex().items_center().justify_center().child(tw::icon(if media { "image" } else { "message-square-text" }, px(36.)).text_color(t::faint())))
-                    .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(if posts.is_empty() { "No posts yet" } else { "No posts with that tag" }))
-                    .child(div().text_sm().text_color(t::muted()).child(match (posts.is_empty(), media) {
-                        (true, true) => "Share a picture or video: each post gets its own thread for replies.",
-                        (true, false) => "Start one: each post gets its own thread for replies.",
-                        _ => "Pick another tag, or All.",
-                    })),
+                    .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(SharedString::from(empty.title)))
+                    .child(div().text_sm().text_color(t::muted()).child(SharedString::from(empty.body))),
             );
         }
         div().flex_1().min_h(px(0.)).flex().flex_col().child(top).child(list).into_any_element()
@@ -167,11 +174,7 @@ impl GuildApp {
             Some(s) => self.with_post_sending(i, p, &s, cover, cx),
             None => cover,
         };
-        let replies = match p.count {
-            0 => "No replies".to_string(),
-            1 => "1 reply".to_string(),
-            n => format!("{n} replies"),
-        };
+        let replies = forum_words::replies(p.count);
         div()
             .id(("media-post", i))
             .w(px(W))
@@ -206,6 +209,10 @@ impl GuildApp {
                     ),
             )
             .on_click(cx.listener(move |this, _, w, cx| this.open_thread(id.clone(), w, cx)))
+            .on_mouse_down(MouseButton::Right, {
+                let p = ThreadView::clone(p);
+                cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.open_thread_menu(&p, ev.position, cx))
+            })
             .into_any_element()
     }
 
@@ -216,34 +223,33 @@ impl GuildApp {
     /// New Post, with its picture or video already chosen (`file`).
     pub(super) fn open_new_post_with(&mut self, group: String, tags: Vec<String>, media: bool, file: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(g) = group_id(&group) else { return };
+        // Core's form and words, the phone's too.
+        let channel = self.tree.categories.iter().flat_map(|c| c.channels.iter()).find(|c| c.group == group).map(|c| c.name.clone()).unwrap_or_default();
+        let words = forum_words::post_form(&channel, media);
+        // A picked file names the post while it has no title (the phone's too).
+        let named = file.as_ref().and_then(|p| p.file_name()).map(|n| forum_words::title_from_file(&n.to_string_lossy())).unwrap_or_default();
         let form = cx.new(|cx| PostForm {
-            title: input(window, cx, "Title", ""),
-            body: input(window, cx, if media { "Say something about it (optional)" } else { "What's it about?" }, ""),
+            title: super::events::capped(window, cx, "", &named, words.max),
+            body: input(window, cx, words.body_hint.clone(), ""),
             tags,
             picked: vec![],
             error: None,
             media,
             file,
+            words: words.clone(),
         });
         form.update(cx, |f, cx| f.title.update(cx, |s, cx| s.focus(window, cx)));
         let app = cx.entity();
         window.open_dialog(cx, move |d, _, _| {
             let (form2, app2) = (form.clone(), app.clone());
-            let ok = Button::new("post-ok").primary().label("Post").on_click(move |_, w, cx| {
+            let ok = Button::new("post-ok").primary().label(words.action.clone()).on_click(move |_, w, cx| {
                 let (title, body, tags, file) = {
                     let f = form2.read(cx);
                     (value(&f.title, cx), value(&f.body, cx), f.picked.clone(), f.file.clone())
                 };
-                let missing = if title.is_empty() {
-                    Some("Give the post a title.")
-                } else if media && file.is_none() {
-                    Some("Choose a picture or video to post.")
-                } else {
-                    None
-                };
-                if let Some(m) = missing {
+                if let Some(m) = forum_words::post_problem(&title, media, file.is_some()) {
                     form2.update(cx, |f, cx| {
-                        f.error = Some(m.into());
+                        f.error = Some(m);
                         cx.notify()
                     });
                     return;
@@ -268,7 +274,7 @@ impl GuildApp {
                     .detach();
                 });
             });
-            d.title("New Post").w(px(520.)).child(form.clone()).footer(
+            d.title(SharedString::from(words.title.clone())).w(px(520.)).child(form.clone()).footer(
                 div().flex().justify_end().gap_2().pt_3().child(Button::new("post-cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx))).child(ok),
             )
         });
@@ -288,7 +294,7 @@ impl GuildApp {
                 app2.update(cx, |a, cx| a.run(cx, move |c| async move { c.set_thread_tags(&sid, &id, &tags).await }));
                 w.close_dialog(cx);
             });
-            d.title("Post Tags").w(px(420.)).child(picker.clone()).footer(
+            d.title(guild_core::thread_words::POST_TAGS).w(px(420.)).child(picker.clone()).footer(
                 div().flex().justify_end().gap_2().pt_3().child(Button::new("tags-cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx))).child(ok),
             )
         });
@@ -321,16 +327,23 @@ pub struct PostForm {
     /// A media channel's post: its picture or video.
     media: bool,
     file: Option<PathBuf>,
+    /// Core's words for it.
+    words: forum_words::PostForm,
 }
 
 impl PostForm {
-    fn pick_file(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Choose a picture or video".into()) });
-        cx.spawn(async move |this, cx| {
+    fn pick_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(self.words.choose.clone().into()) });
+        cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else { return };
-            let _ = this.update(cx, |f, cx| {
+            let _ = this.update_in(cx, |f, w, cx| {
                 f.file = paths.into_iter().next();
                 f.error = None;
+                // Its name titles the post while it has none (the phone's too).
+                let name = f.file.as_ref().and_then(|p| p.file_name()).map(|n| forum_words::title_from_file(&n.to_string_lossy()));
+                if let Some(name) = name.filter(|_| value(&f.title, cx).is_empty()) {
+                    f.title.update(cx, |s, cx| s.set_value(name, w, cx));
+                }
                 cx.notify()
             });
         })
@@ -360,22 +373,29 @@ impl Render for PostForm {
                         .flex_col()
                         .gap_1()
                         .child(div().text_sm().text_color(t::text()).child(SharedString::from(
-                            self.file.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "No file chosen".into()),
+                            self.file.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| self.words.no_file.clone()),
                         )))
-                        .child(Button::new("post-file").small().label(if self.file.is_some() { "Change…" } else { "Choose Picture or Video…" }).on_click(cx.listener(|f, _, _, cx| f.pick_file(cx)))),
+                        .child(
+                            Button::new("post-file")
+                                .small()
+                                .label(if self.file.is_some() { self.words.change.clone() } else { self.words.choose.clone() })
+                                .on_click(cx.listener(|f, _, w, cx| f.pick_file(w, cx))),
+                        ),
                 )
         });
+        // Core's words, drawn as this app's labels are: capitals.
+        let w = &self.words;
         div()
             .flex()
             .flex_col()
-            .when(self.media, |d| d.child(label("PICTURE OR VIDEO")))
+            .when(self.media, |d| d.child(label(w.file.to_uppercase())))
             .children(file_row)
-            .child(label("POST TITLE"))
+            .child(label(w.name.to_uppercase()))
             .child(Input::new(&self.title))
-            .child(label("MESSAGE"))
+            .child(label(w.body.to_uppercase()))
             .child(Input::new(&self.body))
-            .when(!self.tags.is_empty(), |d| d.child(label("TAGS")).child(chips))
-            .child(div().pt_2().text_xs().text_color(t::faint()).child("The post goes to the channel's Signal group, headed by its title; replies gather in its thread."))
+            .when(!self.tags.is_empty(), |d| d.child(label(w.tags.to_uppercase())).child(chips))
+            .child(div().pt_2().text_xs().text_color(t::faint()).child(SharedString::from(w.note.clone())))
             .when_some(self.error.clone(), |d, e| d.child(div().pt_2().text_sm().text_color(t::danger_text()).child(SharedString::from(e))))
     }
 }
@@ -392,7 +412,7 @@ impl Render for TagPicker {
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().text_sm().text_color(t::muted()).child(if self.tags.is_empty() { "This forum has no tags. Add some in its channel settings." } else { "Pick the tags that fit this post." }))
+            .child(div().text_sm().text_color(t::muted()).child(if self.tags.is_empty() { guild_core::thread_words::TAGS_NONE } else { guild_core::thread_words::TAGS_PICK }))
             .child(chips)
     }
 }

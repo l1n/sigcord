@@ -20,6 +20,8 @@
 		4D41504C4F43000000000002 /* Location.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D41504C4F43000000000001 /* Location.swift */; };
 		5A6C0E092F0A000100C0FFEE /* RtcEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A6C0E082F0A000100C0FFEE /* RtcEngine.swift */; };
 		5A6C0E0B2F0A000100C0FFEE /* Loopback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A6C0E0A2F0A000100C0FFEE /* Loopback.swift */; };
+		5A6C0E122F0C000100C0FFEE /* LoopbackSound.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A6C0E112F0C000100C0FFEE /* LoopbackSound.swift */; };
+		5A6C0E142F0C000100C0FFEE /* GroupLoopback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A6C0E132F0C000100C0FFEE /* GroupLoopback.swift */; };
 		4E071F1C0000000000000002 /* Notify.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E071F1C0000000000000001 /* Notify.swift */; };
 		5A6C0E0D2F0A000100C0FFEE /* Video.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A6C0E0C2F0A000100C0FFEE /* Video.swift */; };
 		5A6C0E202F0A000100C0FFEE /* ScreenShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A6C0E102F0A000100C0FFEE /* ScreenShare.swift */; };
@@ -112,6 +114,8 @@
 		4D41504C4F43000000000001 /* Location.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Location.swift; sourceTree = "<group>"; };
 		5A6C0E082F0A000100C0FFEE /* RtcEngine.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = RtcEngine.swift; sourceTree = "<group>"; };
 		5A6C0E0A2F0A000100C0FFEE /* Loopback.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Loopback.swift; sourceTree = "<group>"; };
+		5A6C0E112F0C000100C0FFEE /* LoopbackSound.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = LoopbackSound.swift; sourceTree = "<group>"; };
+		5A6C0E132F0C000100C0FFEE /* GroupLoopback.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GroupLoopback.swift; sourceTree = "<group>"; };
 		4E071F1C0000000000000001 /* Notify.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Notify.swift; sourceTree = "<group>"; };
 		4E071F1C0000000000000003 /* RunnerCommunication.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = RunnerCommunication.entitlements; sourceTree = "<group>"; };
 		5A6C0E0C2F0A000100C0FFEE /* Video.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Video.swift; sourceTree = "<group>"; };
@@ -123,6 +127,7 @@
 		7E0E0A502F0A000100C0FFEE /* ViewOnce.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ViewOnce.swift; sourceTree = "<group>"; };
 		7E0E0A522F0A000100C0FFEE /* Player.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Player.swift; sourceTree = "<group>"; };
 		5A6C0E522F0A000100C0FFEE /* DebugLog.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = DebugLog.h; sourceTree = "<group>"; };
+		5A6C0E542F0A000100C0FFEE /* Pure.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Pure.h; sourceTree = "<group>"; };
 		5A6C0E112F0A000100C0FFEE /* ScreenWire.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ScreenWire.swift; sourceTree = "<group>"; };
 		5A6C0E122F0A000100C0FFEE /* SampleHandler.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SampleHandler.swift; sourceTree = "<group>"; };
 		5A6C0E132F0A000100C0FFEE /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -228,6 +233,8 @@
 				4D41504C4F43000000000001 /* Location.swift */,
 				5A6C0E082F0A000100C0FFEE /* RtcEngine.swift */,
 				5A6C0E0A2F0A000100C0FFEE /* Loopback.swift */,
+				5A6C0E112F0C000100C0FFEE /* LoopbackSound.swift */,
+				5A6C0E132F0C000100C0FFEE /* GroupLoopback.swift */,
 				4E071F1C0000000000000001 /* Notify.swift */,
 				5A6C0E0C2F0A000100C0FFEE /* Video.swift */,
 				5A6C0E102F0A000100C0FFEE /* ScreenShare.swift */,
@@ -242,6 +249,7 @@
 				534655544C53000000000002 /* signal-root-ca-2022-01-26.pem */,
 				534655544C53000000000003 /* signal-root-ca-2026-06-16.pem */,
 				5A6C0E522F0A000100C0FFEE /* DebugLog.h */,
+				5A6C0E542F0A000100C0FFEE /* Pure.h */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 				5A6C0E152F0A000100C0FFEE /* Runner.entitlements */,
 				4E071F1C0000000000000003 /* RunnerCommunication.entitlements */,
@@ -495,6 +503,8 @@
 				4D41504C4F43000000000002 /* Location.swift in Sources */,
 				5A6C0E092F0A000100C0FFEE /* RtcEngine.swift in Sources */,
 				5A6C0E0B2F0A000100C0FFEE /* Loopback.swift in Sources */,
+				5A6C0E122F0C000100C0FFEE /* LoopbackSound.swift in Sources */,
+				5A6C0E142F0C000100C0FFEE /* GroupLoopback.swift in Sources */,
 				4E071F1C0000000000000002 /* Notify.swift in Sources */,
 				5A6C0E0D2F0A000100C0FFEE /* Video.swift in Sources */,
 				5A6C0E202F0A000100C0FFEE /* ScreenShare.swift in Sources */,

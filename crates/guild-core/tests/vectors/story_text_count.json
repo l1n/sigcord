@@ -1,0 +1,32 @@
+{
+ "about": "The story text's count, shown as it nears Signal's 700.",
+ "core": "guild_core::story_compose::text_count",
+ "pure": "story_text_count",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "chars": 10
+   },
+   "out": null
+  },
+  {
+   "in": {
+    "chars": 600
+   },
+   "out": null
+  },
+  {
+   "in": {
+    "chars": 650
+   },
+   "out": "650 / 700"
+  },
+  {
+   "in": {
+    "chars": 701
+   },
+   "out": "701 / 700"
+  }
+ ]
+}

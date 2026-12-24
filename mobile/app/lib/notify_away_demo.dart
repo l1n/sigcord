@@ -1,0 +1,116 @@
+// A chat read on another device while its notification is up here, on the
+// demo (SG_OPEN=notify-away in debug and profile builds; run by
+// scripts/notify-itest.sh, `./dev itest ios|android notify`). Round after
+// round, so a test that looks at the system's own list sees each step
+// however slow the machine: Linus writes twice in Family, and the demo's
+// phone reads his first, then the other. Beside it, a notification for Book
+// Club as the app's last run would have left it, which only the system
+// knows of; the phone reads that chat too. See docs/design/notifications.md,
+// Read somewhere else.
+
+import 'package:flutter/widgets.dart';
+
+import 'notify.dart';
+import 'store.dart';
+
+/// How long each step stays to be looked at.
+const _hold = Duration(seconds: 12);
+
+/// A quiet channel open, so the others notify; and Home's chats by name.
+Future<String Function(String)> _quiet(GuildStore store) async {
+  final quiet = store.allChannels.where((c) => c['name'] == 'announcements').firstOrNull;
+  if (quiet != null) await store.selectChannel(quiet);
+  final home = await store.guild.call('channels', {'server': 'home'}) as Json;
+  final chats = [for (final c in (home['categories'] as List).cast<Json>()) ...(c['channels'] as List).cast<Json>()];
+  return (name) => chats.firstWhere((c) => c['name'] == name)['group'] as String;
+}
+
+/// What the system has up for [group].
+Future<String?> _up(String group) async =>
+    (await NativeNotify.up()).where((n) => n['id'] == Notifier.idFor(group)).firstOrNull?['body'] as String?;
+
+/// SG_OPEN=notify-wait: with the demo's phone in use, Linus writes in Family,
+/// round after round: "quick", which the phone reads within the five seconds
+/// a message waits, so it may never be up; and "slow", which it doesn't, so
+/// it must come, and not sooner. What goes wrong stops the rounds and is
+/// said in a notification, as an iOS test sees nothing else of us.
+Future<void> notifyWaitDemo(GuildStore store) async {
+  final family = (await _quiet(store))('Family');
+  Future<void> read() => store.guild.call('demo_read_elsewhere', {'group': family});
+  Future<void> linus(String text) => store.guild.call('demo_post', {'group': family, 'text': text});
+  Future<void> wait(int ms) => Future<void>.delayed(Duration(milliseconds: ms));
+  Future<void> wrong(String what) async {
+    debugPrint('SGWAIT FAILED: $what');
+    await NativeNotify.show(id: 1, title: 'SGWAIT FAILED', body: what);
+  }
+
+  // In the background, all of it.
+  while (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+    await wait(100);
+  }
+  for (var round = 1;; round++) {
+    await read();
+    while (await _up(family) != null) {
+      await wait(200);
+    }
+    debugPrint('SGWAIT quick $round sent (${Notifier.idFor(family)})');
+    final t = Stopwatch()..start();
+    await linus('quick $round');
+    await wait(2000);
+    await read();
+    // Starved of time, the read may have come too late to say anything.
+    final intime = t.elapsedMilliseconds < 4000;
+    String? seen;
+    while (t.elapsedMilliseconds < 8000) {
+      seen ??= await _up(family);
+      await wait(100);
+    }
+    debugPrint('SGWAIT quick $round over${intime ? '' : ' (read too late to count)'}');
+    if (intime && seen != null) return wrong('quick $round was up');
+
+    debugPrint('SGWAIT slow $round sent');
+    t.reset();
+    await linus('slow $round');
+    while (!(await _up(family) ?? '').contains('slow $round')) {
+      await wait(100);
+    }
+    final ms = t.elapsedMilliseconds;
+    debugPrint('SGWAIT slow $round up after $ms ms');
+    if (ms < 5000) return wrong('slow $round was up after $ms ms');
+    await wait(6000);
+  }
+}
+
+Future<void> notifyAwayDemo(GuildStore store) async {
+  final named = await _quiet(store);
+  final family = named('Family'), books = named('Book Club');
+  // What earlier tests left would fill the system's list, and ours be
+  // scrolled out of an iOS test's sight.
+  for (final n in await NativeNotify.up()) {
+    await NativeNotify.cancel(n['id'] as int);
+  }
+
+  Future<void> until(String what, String group, bool Function(String? says) ok) async {
+    while (!ok(await _up(group))) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    debugPrint('SGAWAY $what');
+    await Future<void>.delayed(_hold);
+  }
+
+  for (var round = 1;; round++) {
+    Future<Object?> linus(String text) => store.guild.call('demo_post', {'group': family, 'text': '$text $round'});
+    await NativeNotify.show(id: Notifier.idFor(books), title: 'Book Club', body: 'left from before $round', group: books);
+    final first = await linus('dinner?');
+    await linus('or lunch');
+    // Android's lists both messages, iOS's counts the first.
+    bool both(String? says) => says != null && (says.contains('dinner? $round') || says.contains('(+1 more)'));
+    await until('round $round: both up', family, both);
+    await store.guild.call('demo_read_elsewhere', {'group': family, 'sent_at': first});
+    await until('round $round: one left', family, (says) => says != null && !both(says));
+    await store.guild.call('demo_read_elsewhere', {'group': family});
+    await store.guild.call('demo_read_elsewhere', {'group': books});
+    await until('round $round: gone', family, (says) => says == null);
+    await until('round $round: the last run’s gone', books, (says) => says == null);
+  }
+}

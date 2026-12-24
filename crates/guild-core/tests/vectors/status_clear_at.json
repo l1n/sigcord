@@ -1,5 +1,5 @@
 {
- "about": "When a new custom status clears, by the choice's index in Discord's list (Today, 4 hours, 1 hour, 30 minutes, Don't clear): Today is local midnight, by the offset where it's set; null never.",
+ "about": "When a new custom status clears, by the choice's index in Discord's list (Today, 4 hours, 1 hour, 30 minutes, Don't clear): Today is local midnight, from the offsets there (probes, midnight_probes' moments; without them, by the offset where it's set): set at 00:30 the night New York's clocks go forward, it's 04:00 UTC, not 05:00; null never.",
  "core": "guild_core::presence::clear_at",
  "pure": "status_clear_at",
  "dart": null,
@@ -63,6 +63,26 @@
     }
    },
    "out": null
+  },
+  {
+   "in": {
+    "choice": 0,
+    "now": {
+     "ms": 1772947800000,
+     "offset": -18000
+    },
+    "probes": [
+     {
+      "ms": 1773032399000,
+      "offset": -14400
+     },
+     {
+      "ms": 1773032400000,
+      "offset": -14400
+     }
+    ]
+   },
+   "out": 1773028800000
   }
  ]
 }

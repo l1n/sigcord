@@ -9,7 +9,8 @@
   as "action"; if Dart isn't listening yet (the process was started for
   the press), Kotlin keeps it until Dart asks (`takeActions`). Reply
   shows the sent text in the notification at once (Android expects that)
-  and marks the chat read, as Signal does. Reply is left off where it
+  and marks the chat read, as Signal does; it stays up so until the
+  chat's next message or its opening. Reply is left off where it
   can't work: message requests and announcement-only channels (core's
   `Notification.can_send`).
 
@@ -20,6 +21,34 @@
   without a window (`Native.engine`); iOS launches us in the background,
   with a background task for the press (`Notify.swift`). The account
   opens by itself and `Notifier` takes the queued presses.
+- iOS suspends us once the press is done, and may end us there unwoken,
+  so a press is done only once core has done its part: Mark As Read (and
+  the read after a Reply) is `mark_read_reported`, which returns with the
+  read on disk and our other devices and the senders told. `mark_read`
+  saves at the next tick and tells them from a task of its own; a press
+  answered on it could come back unread at the next start, unheard by
+  Signal's apps.
+- Both phones hold the process from the press until Dart says it's done
+  (the answer to "action", or "actionsDone" for presses it took), one Dart
+  path. iOS holds it with a background task (about 30 s). Android, which
+  held it for a fixed 9 s whatever Dart was doing, holds it with a short
+  foreground service (`PressHold.kt`, shortService on 14+): a notification's
+  button may start one from the background, it may run about 3 minutes,
+  and its notice shows only if a press takes over 10 s (Android 12+). The
+  press's broadcast can't be the hold: a button's is a foreground one
+  (`FLAG_RECEIVER_FOREGROUND`, seen on Android 14), which Android gives
+  10 s counting the cold start, and while it's held Android sends us no
+  other broadcast, so a second press waited on the first; a Reply alone
+  may wait 25 s to go. WorkManager would add a dependency to keep a process
+  that Dart already works in, and would retry a press on its own, which iOS
+  doesn't. Each press lets go after 2 minutes if Dart never says (a hung
+  send). In an app restricted in the background Android quietly won't make
+  the service a foreground one, so there the broadcast holds the press, for
+  9 s.
+- Both phones make and post notifications off the main thread, in order
+  with taking them down: the sender's photo (iOS's `updating(from:)`, a
+  synchronous call into Intents; Android's photo decoding and conversation
+  shortcut) held it up, for seconds under load.
 - The demo is a new world at each start, under new ids, so a press from
   before names a chat that isn't there. Each world keeps its chats' names
   in its folder (`places.json`), and `demo_chat` finds the chat of the same
@@ -28,6 +57,10 @@
   demo's folder is the cache one the window's files channel names; a
   windowless start answers that too (`Native.engine`), or the new world
   went elsewhere and the last one wasn't found.
+- The demo (`SG_AUTODEMO`, as the itests build it) opens at once, as a
+  linked account does, not after the first frame: a start for a press
+  may draw none (Android's doesn't), so the press waited until the app
+  was opened, and the itests, which open it to look, passed anyway.
 - A chat open while the app isn't in front (Home pressed, Stay connected,
   or a background start, which opens the first channel) isn't being read:
   what comes there stays unread, sends no read receipts and notifies,
@@ -37,11 +70,30 @@
   next message replaced it at once.
 - Android: a press that starts the process answers its notification at
   once too (`Notify.press`); a Reply left unanswered spins in it.
+- One that goes as its chat is read on another device (notifications.md,
+  Read somewhere else) is looked for in the system's own list by the same
+  runs, with the app in the background: the demo's phone reads a chat
+  again and again (`notify_away_demo.dart`), so a step missed on a slow
+  machine comes round.
 - Checked by pressing the system's own buttons on the demo:
   `./dev itest android notify` (adb and uiautomator, the process killed
   with `am kill`) and `./dev itest ios notify` (an XCUITest bundle that
   drives SpringBoard, `mobile/app/ios/NotifyUITests`), in
-  `scripts/notify-itest.sh`. The demo's bots post every few seconds, so
+  `scripts/notify-itest.sh`. On Android it waits, with a deadline, for
+  the app's own word that the press is done (its log), then looks; it
+  used to sleep a fixed time. The demo's bots post every few seconds, so
   the iOS test long-presses banners as they come (Notification Center's
   cells take no long press from XCUITest), and taps in the app only once
-  no banner covers its top.
+  no banner covers its top. In the background the simulator runs the app
+  at background priority, which a busy Mac can starve for a minute, until
+  runningboard may end it (a banner shown with the app in front goes with
+  Home, so the banner has to come from the background). So the tests that
+  terminate the app start it again if it was ended before its banner
+  came, and after the press give it a while in the background, then check
+  in front, not wait for a bot's banner. A reply has gone by then, so it's
+  looked for a few screens back. State 2 there is only what iOS
+  would do: the simulator doesn't suspend an app with background audio.
+  Launched with `SG_NOTIFY_QUIET`, the app asks for notifications without
+  sound, so the runs don't beep on the Mac. It keeps that (in its
+  defaults), since iOS starts it for a press without the test's
+  environment, and asking again with sound turns sound back on.

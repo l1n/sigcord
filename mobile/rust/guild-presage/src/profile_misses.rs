@@ -1,7 +1,8 @@
-//! People whose profile Signal says isn't there, or that we have no key
-//! for: asked again only after a while, not each time a screen shows them
-//! (on a slow link each ask costs a round trip, and the answer won't change
-//! soon).
+//! People whose profile Signal says isn't there: asked again only after a
+//! while, not each time a screen shows them (on a slow link each ask costs
+//! a round trip, and the answer won't change soon). Someone we have no
+//! profile key for isn't one of them: nothing is asked then, and the key
+//! may come any moment, with their first message or their group.
 
 use guild_core::backend::{BResult, BackendError};
 use guild_core::ids::Aci;
@@ -37,11 +38,15 @@ impl Misses {
             Err(_) => {}
         }
     }
+
+    /// Their profile key is new: what was said of the old one doesn't count.
+    pub(crate) fn forget(&self, who: &Aci) {
+        self.0.borrow_mut().remove(who);
+    }
 }
 
 fn missing(e: &BackendError) -> bool {
     match e {
-        BackendError::NotFound(_) => true,
         // Signal's 404, as libsignal-service words it.
         BackendError::Other(s) => s.to_lowercase().contains("not found"),
         _ => false,
@@ -64,6 +69,9 @@ mod tests {
         m.note::<()>(&who, &Err(BackendError::Other("connection reset".into())));
         assert!(m.recent::<()>(&who).is_none(), "a network failure is asked again");
         m.note::<()>(&who, &Err(BackendError::NotFound("their profile key".into())));
-        assert!(m.recent::<()>(&who).is_some());
+        assert!(m.recent::<()>(&who).is_none(), "nothing was asked, and the key may come any moment");
+        m.note::<()>(&who, &Err(BackendError::Other("Service error: Not found.".into())));
+        m.forget(&who);
+        assert!(m.recent::<()>(&who).is_none(), "asked again with a new key");
     }
 }

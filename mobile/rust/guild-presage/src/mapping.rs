@@ -4,8 +4,8 @@
 use base64::Engine as _;
 use guild_core::backend::{
     CallSignal, CallUpdate, HangupKind,
-    Attachment, BackendEvent, Contact, GroupInfo, GroupLink, LinkPreview, MessageMeta, PollSpec, Quote, RequestAnswer,
-    Sticker,
+    Attachment, BackendEvent, Contact, GroupAccess, GroupInfo, GroupLink, LinkPreview, MessageMeta, PollSpec, Quote, RequestAnswer,
+    Sticker, WhoMay,
 };
 use guild_core::ids::{dm_group, dm_peer, Aci, GroupId, GroupRef, MasterKey, MessageRef, PackRef};
 use presage::libsignal_service::content::ContentBody;
@@ -20,6 +20,7 @@ use presage::proto::{attachment_pointer, data_message, typing_message, Attachmen
 use std::collections::BTreeSet;
 
 mod special;
+pub(crate) use special::card as contact_card;
 pub(crate) mod stories;
 
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -296,6 +297,8 @@ pub fn map_content(me: &Aci, sender: Aci, client_ts: u64, body: &ContentBody) ->
             }
             // Our phone opened a view-once message.
             out.extend(crate::view_once::event_of(s));
+            // Our phone made or changed a call link.
+            out.extend(crate::call_link_sync::event_of(s));
             // Our phone viewed or played something (DESIGN.md, Viewed receipts).
             out.extend(crate::viewed::sync_event(s));
             // The phone's whole blocked list (people only; we don't block
@@ -411,13 +414,23 @@ pub fn group_info(master_key: &[u8; 32], g: &Group) -> GroupInfo {
         description: g.description.clone().unwrap_or_default(),
         members,
         admins,
-        // presage's stored Group drops libsignal-service's announcements_only.
-        announcement_only: false,
+        // Our presage keeps it (third_party/presage/SIGCORD-PATCH.md). A
+        // group stored before it did reads as unknown, taken as off until
+        // lib.rs has fetched it (stored_group.rs).
+        announcement_only: g.announcements_only.unwrap_or(false),
         pending,
         requesting,
         invite_link,
         disappearing_timer: g.disappearing_messages_timer.as_ref().map(|t| t.duration).filter(|d| *d > 0),
+        access: g.access_control.as_ref().map(access_of).unwrap_or_default(),
+        avatar: g.avatar.clone(),
     }
+}
+
+/// Who may edit details and add people: Member (or Any) is everyone.
+fn access_of(a: &presage::model::groups::AccessControl) -> GroupAccess {
+    let who = |r: AccessRequired| if matches!(r, AccessRequired::Member | AccessRequired::Any) { WhoMay::Members } else { WhoMay::Admins };
+    GroupAccess { details: who(a.attributes), members: who(a.members) }
 }
 
 pub fn contact_of(c: &presage::model::contacts::Contact) -> Contact {
@@ -519,6 +532,7 @@ mod tests {
             }],
             invite_link_password: password,
             description: None,
+            announcements_only: Some(false),
         };
         let info = group_info(&mk(), &group(AccessRequired::Administrator, vec![5; 16]));
         assert_eq!(info.requesting, [aci_of(bob)].into());
@@ -530,6 +544,13 @@ mod tests {
         assert!(!group_info(&mk(), &group(AccessRequired::Any, vec![5; 16])).invite_link.unwrap().approval);
         assert!(group_info(&mk(), &group(AccessRequired::Unsatisfiable, vec![5; 16])).invite_link.is_none());
         assert!(group_info(&mk(), &group(AccessRequired::Administrator, vec![])).invite_link.is_none());
+        // Who may edit details and add people, and the photo's key.
+        assert_eq!(info.access, GroupAccess { details: WhoMay::Admins, members: WhoMay::Admins });
+        let mut open = group(AccessRequired::Any, vec![5; 16]);
+        open.access_control.as_mut().unwrap().members = AccessRequired::Member;
+        open.avatar = "groups/xyz".into();
+        let info = group_info(&mk(), &open);
+        assert_eq!((info.access.members, info.access.details, info.avatar.as_str()), (WhoMay::Members, WhoMay::Admins, "groups/xyz"));
     }
 
     #[test]

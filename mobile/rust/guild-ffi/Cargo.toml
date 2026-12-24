@@ -6,7 +6,9 @@ license.workspace = true
 description = "C ABI (JSON in, JSON out) over guild-core for the Flutter app"
 
 [lib]
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Not staticlib: only iOS links one, and mobile/build.sh asks for it by name
+# (cargo rustc --crate-type). Here every test build would write one, 600 MB.
+crate-type = ["cdylib", "rlib"]
 
 [features]
 default = []
@@ -23,6 +25,8 @@ guild-map = { path = "../../../crates/guild-map" }
 guild-video-reactions = { path = "../../../crates/guild-video-reactions" }
 # The debug log people can share (debug_log.rs; docs/design/debug-log.md).
 guild-log = { path = "../../../crates/guild-log" }
+# Where the key to encrypted files is kept (guild_core::at_rest).
+guild-keystore = { path = "../../../crates/guild-keystore", default-features = false }
 guild-presage = { path = "../guild-presage", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

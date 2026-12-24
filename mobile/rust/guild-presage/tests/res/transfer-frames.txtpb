@@ -86,13 +86,13 @@ chatItem { chatId: 10 authorId: 1 dateSent: 10700 directionless {} updateMessage
 ---
 chatItem { chatId: 11 authorId: 2 dateSent: 10800 directionless {} updateMessage { groupCall { callId: 78 state: GENERIC startedCallRecipientId: 2 startedCallTimestamp: 10800 } } }
 ---
-chatItem { chatId: 10 authorId: 2 dateSent: 10900 incoming { dateReceived: 10901 } contactMessage { contact { name { givenName: "Grace" familyName: "Hopper" } number { value: "+15550100" type: MOBILE } organization: "Navy" } reactions { emoji: "\360\237\221\215" authorId: 1 sortOrder: 1700000000000 } } }
+chatItem { chatId: 10 authorId: 2 dateSent: 10900 incoming { dateReceived: 10901 } contactMessage { contact { name { givenName: "Grace" familyName: "Hopper" } number { value: "+15550100" type: MOBILE } number { value: "15550103" type: CUSTOM label: "Ship" } number { value: "15550104" } email { value: "grace@example.org" type: WORK } address { type: CUSTOM label: "Lab" street: "1 Main St" city: "Arlington" } avatar { contentType: "image/jpeg" locatorInfo { key: "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk" plaintextHash: "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh" size: 50 transitCdnKey: "faceKey" transitCdnNumber: 3 } } organization: "Navy" } reactions { emoji: "\360\237\221\215" authorId: 1 sortOrder: 1700000000000 } } }
 ---
 chatItem { chatId: 10 authorId: 2 dateSent: 11000 incoming { dateReceived: 11001 } paymentNotification { amountMob: "1.5" feeMob: "0.01" note: "lunch" } }
 ---
 chatItem { chatId: 10 authorId: 2 dateSent: 11100 incoming { dateReceived: 11101 } giftBadge { receiptCredentialPresentation: "rrrr" state: OPENED } }
 ---
-chatItem { chatId: 10 authorId: 2 dateSent: 11200 incoming { dateReceived: 11201 } directStoryReplyMessage { textReply { text { body: "nice story" } } reactions { emoji: "\360\237\230\202" authorId: 1 sentTimestamp: 11250 sortOrder: 1 } } }
+chatItem { chatId: 10 authorId: 2 dateSent: 11200 incoming { dateReceived: 11201 } directStoryReplyMessage { textReply { text { body: "nice story" } longText { contentType: "text/x-signal-plain" locatorInfo { key: "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk" encryptedDigest: "dddddddddddddddddddddddddddddddd" size: 6000 transitCdnKey: "replyKey" transitCdnNumber: 3 } } } reactions { emoji: "\360\237\230\202" authorId: 1 sentTimestamp: 11250 sortOrder: 1 } } }
 ---
 chatItem { chatId: 10 authorId: 1 dateSent: 11300 outgoing { dateReceived: 11300 } directStoryReplyMessage { emoji: "\360\237\224\245" } }
 ---
@@ -117,3 +117,15 @@ chatItem { chatId: 10 authorId: 1 dateSent: 12100 outgoing { dateReceived: 12100
 chatItem { chatId: 15 authorId: 6 dateSent: 12200 incoming { dateReceived: 12201 } standardMessage { text { body: "still here?" } } }
 ---
 chatItem { chatId: 16 authorId: 1 dateSent: 12300 outgoing { dateReceived: 12300 } standardMessage { text { body: "hello?" } } }
+---
+chatItem { chatId: 10 authorId: 2 dateSent: 13000 directionless {} updateMessage { simpleUpdate { type: PAYMENT_ACTIVATION_REQUEST } } }
+---
+chatItem { chatId: 10 authorId: 1 dateSent: 13100 directionless {} updateMessage { simpleUpdate { type: PAYMENTS_ACTIVATED } } }
+---
+chatItem { chatId: 10 authorId: 2 dateSent: 13200 directionless {} updateMessage { simpleUpdate { type: UNSUPPORTED_PROTOCOL_MESSAGE } } }
+---
+chatItem { chatId: 10 authorId: 2 dateSent: 13300 incoming { dateReceived: 13301 } standardMessage { text { body: "pinned for good" } } pinDetails { pinnedAtTimestamp: 13350 pinNeverExpires: true } }
+---
+chatItem { chatId: 10 authorId: 2 dateSent: 13400 incoming { dateReceived: 13401 } standardMessage { text { body: "pinned for a while" } } pinDetails { pinnedAtTimestamp: 13340 pinExpiresAtTimestamp: 4000000000000 } }
+---
+chatItem { chatId: 11 authorId: 1 dateSent: 13500 outgoing { dateReceived: 13500 sendStatus { recipientId: 2 timestamp: 13510 viewed {} } sendStatus { recipientId: 8 timestamp: 13520 read {} } } standardMessage { attachments { pointer { contentType: "audio/aac" locatorInfo { key: "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk" plaintextHash: "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh" size: 99 transitCdnKey: "voiceKey" transitCdnNumber: 3 } } flag: VOICE_MESSAGE } } }

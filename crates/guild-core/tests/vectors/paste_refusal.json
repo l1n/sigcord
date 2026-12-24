@@ -1,0 +1,18 @@
+{
+ "about": "Why a paste into a composer (into an edit over it, with `editing`) can't wait there, in the words a refused paste gets, or null if it can: the chat's composer, or a thread's when `thread` is given. It never depends on what was pasted, so the apps ask it before they read the clipboard's picture (Android says it was pasted on every read). Into an edit, edit_paste's refusal; otherwise upload_refusal's.",
+ "core": "guild_core::paste::refusal",
+ "pure": "paste_refusal",
+ "dart": null,
+ "cases": [
+  {"in": {"chat": {"kind": "text", "can_send": true}}, "out": null},
+  {"in": {"chat": {"kind": "text", "can_send": true}, "editing": true}, "out": null},
+  {"in": {"chat": {"kind": "text", "can_send": true, "slowmode": 30, "slowmode_wait": 12}}, "out": null},
+  {"in": {"chat": {"kind": "announcement", "can_send": false}}, "out": "You don't have permission to send files here."},
+  {"in": {"chat": {"kind": "announcement", "can_send": false}, "editing": true}, "out": "Edits can only change text. You don't have permission to send files here."},
+  {"in": {"chat": {"kind": "forum", "can_send": true}, "editing": false}, "out": "Files go in a post here: start one with New Post."},
+  {"in": {"chat": {"kind": "text", "can_send": true}, "thread": {"id": "t1", "name": "ideas", "archived": false}, "editing": true}, "out": null},
+  {"in": {"chat": {"kind": "text", "can_send": true}, "thread": {"id": "t1", "name": "ideas", "archived": true}}, "out": "This thread is archived."},
+  {"in": {"chat": {"kind": "text", "can_send": true}, "thread": {"id": "t1", "name": "ideas", "archived": true}, "editing": true}, "out": "Edits can only change text. This thread is archived."},
+  {"in": {"chat": null, "editing": true}, "out": "Edits can only change text. Open a chat to send files."}
+ ]
+}

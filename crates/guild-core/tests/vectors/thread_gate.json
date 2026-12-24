@@ -1,0 +1,83 @@
+{
+ "about": "What closes a thread's composer, in order: archived (Unarchive for whoever manages it), a post of ours not sent or not yet a thread, the server's rules not agreed to. The phone said only \"This thread is archived\" and had no rules gate.",
+ "core": "guild_core::thread_words::gate",
+ "pure": "thread_gate",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "archived": true,
+    "can_manage": true,
+    "must_agree": true,
+    "sending": null
+   },
+   "out": {
+    "action": {
+     "id": "unarchive",
+     "label": "Unarchive"
+    },
+    "text": "This thread is archived. It's read-only until someone who manages it unarchives it."
+   }
+  },
+  {
+   "in": {
+    "archived": true,
+    "can_manage": false,
+    "must_agree": false,
+    "sending": null
+   },
+   "out": {
+    "action": null,
+    "text": "This thread is archived. It's read-only until someone who manages it unarchives it."
+   }
+  },
+  {
+   "in": {
+    "archived": false,
+    "can_manage": false,
+    "must_agree": true,
+    "sending": false
+   },
+   "out": {
+    "action": null,
+    "text": "Replies open once the post has been sent."
+   }
+  },
+  {
+   "in": {
+    "archived": false,
+    "can_manage": false,
+    "must_agree": false,
+    "sending": true
+   },
+   "out": {
+    "action": null,
+    "text": "Replies open once the post's thread is made."
+   }
+  },
+  {
+   "in": {
+    "archived": false,
+    "can_manage": false,
+    "must_agree": true,
+    "sending": null
+   },
+   "out": {
+    "action": {
+     "id": "rules",
+     "label": "Read Rules"
+    },
+    "text": "Agree to the server's rules to reply."
+   }
+  },
+  {
+   "in": {
+    "archived": false,
+    "can_manage": true,
+    "must_agree": false,
+    "sending": null
+   },
+   "out": null
+  }
+ ]
+}

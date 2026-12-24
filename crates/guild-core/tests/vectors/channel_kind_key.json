@@ -1,0 +1,40 @@
+{
+ "about": "A channel's kind among the editor's, from what core stores: a forum or media channel is that, whatever kind it was stored with.",
+ "core": "guild_core::channel_editor::kind_key",
+ "pure": "channel_kind_key",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "kind": "text",
+    "forum": false,
+    "media": false
+   },
+   "out": "text"
+  },
+  {
+   "in": {
+    "kind": "announcement",
+    "forum": true,
+    "media": false
+   },
+   "out": "forum"
+  },
+  {
+   "in": {
+    "kind": "text",
+    "forum": true,
+    "media": true
+   },
+   "out": "media"
+  },
+  {
+   "in": {
+    "kind": "stage",
+    "forum": false,
+    "media": false
+   },
+   "out": "stage"
+  }
+ ]
+}

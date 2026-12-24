@@ -1,0 +1,19 @@
+{
+ "about": "The report form's words and the rows that open it, in Discord's casing: Report Message, a member's Report (as Block, without their name: the form names them), Send Report. The phone wrote \"Report message\", \"Report Ada\" and \"Send report\".",
+ "core": "guild_core::report_words::words",
+ "pure": "report_words",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": {
+    "report_message": "Report Message",
+    "report": "Report",
+    "why": "Why are you reporting this?",
+    "note_label": "Anything else? (optional)",
+    "note_hint": "What happened? Moderators see this.",
+    "send": "Send Report"
+   }
+  }
+ ]
+}

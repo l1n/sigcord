@@ -19,6 +19,15 @@ app="$stage_dir/sigcord.app"
 c="$app/Contents"
 
 rm -rf "$app"
+# Bundles under any other name here are leftovers (signal-guilds.app, from
+# before the rename, had Flutter's icon). They share our bundle id, so
+# macOS may show their icon on our notifications: unregister and remove.
+lsr=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+for old in "$stage_dir"/*.app; do
+  [ -d "$old" ] && [ "$old" != "$app" ] || continue
+  [ -x "$lsr" ] && "$lsr" -u "$old" 2>/dev/null || true
+  rm -rf "$old"
+done
 mkdir -p "$c/MacOS" "$c/Resources"
 # Copy-on-write clones: instant, and the build's own files stay as they are.
 /bin/cp -c "$bin" "$c/MacOS/guild-desktop"

@@ -148,7 +148,16 @@ async fn handle(mut sock: TcpStream, client: Client, pictures: &Pictures) {
         Err(ClientError::Slowmode { wait }) => respond(&mut sock, 429, "rate limited", Some(wait.max(1))).await,
         Err(ClientError::Invalid(e)) if e == "unknown webhook" => respond(&mut sock, 404, "unknown webhook", None).await,
         Err(ClientError::Invalid(e)) => respond(&mut sock, 400, &e, None).await,
-        Err(e @ (ClientError::NoSend | ClientError::TimedOut { .. } | ClientError::RulesFirst | ClientError::OnboardFirst)) => {
+        Err(
+            e @ (ClientError::NoSend
+            | ClientError::TimedOut { .. }
+            | ClientError::RulesFirst
+            | ClientError::OnboardFirst
+            | ClientError::NotJoined { .. }
+            | ClientError::AdminsOnly { .. }
+            | ClientError::AgeGate
+            | ClientError::SendRefused { .. }),
+        ) => {
             respond(&mut sock, 403, &e.to_string(), None).await
         }
         Err(e) => {

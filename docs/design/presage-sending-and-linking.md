@@ -63,6 +63,11 @@ have, and where from:
   sent it (the same transit-tier fetch as attachments); one it didn't
   could only fail, so the preview shows without it. A preview's date isn't
   kept: our previews have none, live either.
+- **When.** Linking is over once Signal has registered this device; the
+  storage service is read after that, in the background and timed in the
+  log (it took 84 s on one phone, all of it looking like a link that
+  hadn't worked). A `link-setup` file beside the store has it read again at
+  the next start if it was cut short.
 - **Not restored**: 1:1 chats with no messages, not pinned and no transfer
   (Signal Desktop doesn't list those either; the person is a contact to start
   a chat with), and chats with someone known only by number: a recipient

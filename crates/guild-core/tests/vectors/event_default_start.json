@@ -1,0 +1,35 @@
+{
+ "about": "When a new event starts: the next whole hour where it's made. The computer took the next whole hour in UTC (a half hour in India), the phone the next hour a day later.",
+ "core": "guild_core::event_rules::default_start",
+ "pure": "event_default_start",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "now": {
+     "ms": 3600001,
+     "offset": 0
+    }
+   },
+   "out": 7200000
+  },
+  {
+   "in": {
+    "now": {
+     "ms": 1766000000000,
+     "offset": -28800
+    }
+   },
+   "out": 1766001600000
+  },
+  {
+   "in": {
+    "now": {
+     "ms": 1766000000000,
+     "offset": 19800
+    }
+   },
+   "out": 1766003400000
+  }
+ ]
+}

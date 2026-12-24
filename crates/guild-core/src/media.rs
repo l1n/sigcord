@@ -88,6 +88,32 @@ pub fn player_ext(content_type: &str) -> Option<&'static str> {
 /// "0:07", "1:02:03": a video's length, as Signal shows it on the poster.
 pub use crate::fmt::clock;
 
+/// Videos fetched for their poster without asking, up to this size, as
+/// Signal's auto-download of media; bigger ones wait for a click or tap.
+pub const AUTO_FETCH_BYTES: u64 = 25 * 1024 * 1024;
+
+/// The largest GIF kept as a favourite.
+pub const MAX_GIF_BYTES: u64 = 25 * 1024 * 1024;
+
+/// The extension `a` is kept under as a favourite GIF: a GIF image, or a
+/// looping video Signal marks as one (MP4, WebP); None for anything else.
+pub fn gif_ext(a: &Attachment) -> Option<&'static str> {
+    match a.content_type.as_str() {
+        "image/gif" => Some("gif"),
+        "video/mp4" if a.gif => Some("mp4"),
+        "image/webp" if a.gif => Some("webp"),
+        _ => None,
+    }
+}
+
+/// Whether `a` can be saved to our favourite GIFs: one [`gif_ext`] takes,
+/// not too big to keep. Each such attachment of a message is offered
+/// (`MessageActions::save_gifs`): the computer starred each, the phone
+/// offered the first alone.
+pub fn saveable_gif(a: &Attachment) -> bool {
+    gif_ext(a).is_some() && a.size <= MAX_GIF_BYTES
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,6 +163,18 @@ mod tests {
         assert_eq!(kind(&att("image/heic", false, false)), Kind::File);
         assert_eq!(kind(&att("image/svg+xml", false, false)), Kind::File);
         assert_eq!(kind(&att("audio/mpeg", false, false)), Kind::File, "audio without the voice flag is a file");
+    }
+
+    #[test]
+    fn gifs_that_can_be_saved() {
+        assert_eq!(gif_ext(&att("image/gif", false, false)), Some("gif"));
+        assert_eq!(gif_ext(&att("video/mp4", true, false)), Some("mp4"));
+        assert_eq!(gif_ext(&att("image/webp", true, false)), Some("webp"));
+        assert_eq!(gif_ext(&att("video/mp4", false, false)), None, "a plain video");
+        assert_eq!(gif_ext(&att("image/png", false, false)), None);
+        assert!(saveable_gif(&att("image/gif", false, false)));
+        let big = Attachment { size: MAX_GIF_BYTES + 1, ..att("image/gif", false, false) };
+        assert!(!saveable_gif(&big), "too big to keep");
     }
 
     #[test]

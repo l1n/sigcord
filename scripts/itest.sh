@@ -4,10 +4,11 @@
 #   ./dev itest ios [FILE...]       on the iOS simulator (SG_SIM_DEVICE, SG_SIM_RUNTIME as
 #                                   for ./dev ios-sim), booted for the run and shut down
 #                                   after if this booted it
-#   ./dev itest android [FILE...]   on emulator 1 (sg_pixel), started and stopped the same way
+#   ./dev itest android [FILE...]   on emulator 1 (sg_pixel), started and stopped the same way;
+#                                   SG_EMU=2: on emulator 2 (sg_pixel2), the agents' one
 #
 #   ./dev itest ios|android notify [TEST...]
-#                                   a notification's Mark read and Reply, pressed in the
+#                                   a notification's Mark As Read and Reply, pressed in the
 #                                   system's UI, the app in the background or killed
 #                                   (scripts/notify-itest.sh)
 #   ./dev itest android update      the in-app update installed for real: the update
@@ -17,6 +18,8 @@
 #                                   the phone's location on the friend map: the questions,
 #                                   our pin following it, the background, the service
 #   ./dev itest ios back [TEST...]  iOS's edge swipe as Android's back
+#   ./dev itest ios phone [TEST...] the icon's badge, the photo and document pickers, Paste
+#                                   image and the viewer's Save, through iOS's own UI
 #                                   (scripts/device-itest.sh)
 #
 # FILE: test files in integration_test/ (default: every *_test.dart there).
@@ -29,6 +32,12 @@
 # A test prints "SGITEST shot NAME" at a moment worth seeing; this takes the
 # screenshot from the host (simctl io, adb screencap) into
 # build/out/itest-<platform>-NAME.png. Logs: build/logs/itest-<platform>-<file>.log.
+# Then sg-itest-shot in the app's temp folder says it's taken: the test holds
+# still till then (itest.dart, shot), however far behind the log is read.
+# "SGITEST mic" allows Android's microphone (then sg-itest-mic says so).
+# "SGITEST media" and "SGITEST pick photo|video" have scripts/itest-pick.sh
+# put a picture and a video in the photo library, and choose one in the
+# system's picker the test opened.
 # On iOS the app is allowed to add to Photos before each file (simulator
 # only): the viewer's Save would otherwise ask. The app stays installed after
 # (--no-uninstall): flutter test's uninstall would drop that grant.
@@ -44,14 +53,23 @@ mkdir -p "$out" "$logs"
 plat="${1:-}"; shift || true
 case "$plat" in
   ios|android) ;;
-  *) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 # Flutter's tests can't press the system's notifications: XCUITest and adb can.
 if [ "${1:-}" = notify ]; then shift; exec "$root/scripts/notify-itest.sh" "$plat" "$@"; fi
 # Nor Settings' "Install unknown apps" and Android's installer.
 if [ "${1:-}" = update ]; then shift; exec "$root/scripts/update-itest.sh" "$plat" "$@"; fi
 # Nor the location's questions and Settings, or iOS's edge swipe.
-case "${1:-}" in location|back) exec "$root/scripts/device-itest.sh" "$plat" "$@" ;; esac
+case "${1:-}" in location|back|phone) exec "$root/scripts/device-itest.sh" "$plat" "$@" ;; esac
+# One `flutter test` at a time in a checkout: each writes the app's
+# build/test/listener_0.dart, and one finishing took it from under the
+# other (iOS and Android at once: "Error when reading
+# 'build/test/listener_0.dart'"). A second run waits here for the first.
+if [ -z "${SG_ITEST_HELD:-}" ]; then
+  mkdir -p "$app/build"
+  /usr/bin/lockf -s -k -t 0 "$app/build/.itest-lock" true || echo "… waiting for the other itest in this checkout"
+  SG_ITEST_HELD=1 exec /usr/bin/lockf -k "$app/build/.itest-lock" "$0" "$plat" "$@"
+fi
 files=()
 for f in "$@"; do files+=("$(basename "$f")"); done
 if [ ${#files[@]} -eq 0 ]; then
@@ -70,18 +88,27 @@ if [ "$plat" = ios ]; then
   # Before each file: an uninstall (another run's) drops the grant.
   allow() { xcrun simctl privacy "$device" grant photos-add app.sigcord; }
   take_shot() { xcrun simctl io "$device" screenshot "$1" >/dev/null 2>&1; }
+  # Tells the test the shot is taken: a file in its temp folder (itest.dart).
+  shot_taken() { touch "$(xcrun simctl get_app_container "$device" app.sigcord data)/tmp/sg-itest-shot"; }
   flavour=()
+  keep=(--no-uninstall)
 else
   "$root/scripts/mobile.sh" android-lib
-  device=emulator-5554
+  # Emulator 1 is the integrator's: agents run with SG_EMU=2.
+  case "${SG_EMU:-1}" in 1) emu=1 device=emulator-5554 ;; 2) emu=2 device=emulator-5556 ;; *) echo "SG_EMU is 1 or 2" >&2; exit 2 ;; esac
   if ! "$SG_ADB" devices | grep -q "^$device[[:space:]]"; then
-    "$root/scripts/emu.sh" 1 start
-    trap "'$root/scripts/emu.sh' 1 stop" EXIT
+    "$root/scripts/emu.sh" "$emu" start
+    trap "'$root/scripts/emu.sh' $emu stop" EXIT
   fi
   allow() { :; }
   take_shot() { "$SG_ADB" -s "$device" exec-out screencap -p > "$1"; }
+  shot_taken() { "$SG_ADB" -s "$device" shell run-as "${SG_APP_ID:-org.signalguilds.signal_guilds}" touch code_cache/sg-itest-shot; }
   # Android builds name a flavour (app/build.gradle); iOS has none.
   flavour=(--flavor direct)
+  # flutter test takes its build off when a file is done. Left on, it holds
+  # every later launch on Android's splash: its main waits for flutter test
+  # to send the tests and never starts the app (./dev emu N demo says so).
+  keep=()
 fi
 
 failed=()
@@ -93,22 +120,34 @@ for f in "${files[@]}"; do
   : > "$log"
   allow
   # The results as they come (the reporter's lines), and the screenshots.
-  if (cd "$app" && flutter test "integration_test/$f" -d "$device" ${flavour[@]+"${flavour[@]}"} --reporter expanded --no-uninstall \
-        --dart-define=SG_AUTODEMO=true "--dart-define=SG_OPEN=$open" 2>&1) |
+  if (cd "$app" && flutter test "integration_test/$f" -d "$device" ${flavour[@]+"${flavour[@]}"} --reporter expanded ${keep[@]+"${keep[@]}"} \
+        --dart-define=SG_AUTODEMO=true "--dart-define=SG_OPEN=$open" --dart-define=SG_SHOT_TAKEN=true 2>&1) |
      while IFS= read -r line; do
        printf '%s\n' "$line" >> "$log"
        case "$line" in
          *"SGITEST shot "*)
            shot="${line##*SGITEST shot }"; shot="${shot//[^A-Za-z0-9_-]/}"
            png="$out/itest-$plat-$shot.png"
-           take_shot "$png" && echo "  shot $png" ;;
+           take_shot "$png" && echo "  shot $png"; shot_taken 2>> "$log" ;;
+         # Android's microphone allowed for a call's test, which waits for
+         # the file that says so (iOS's opens no microphone).
+         *"SGITEST mic"*)
+           pkg="${SG_APP_ID:-org.signalguilds.signal_guilds}"
+           "$SG_ADB" -s "$device" shell "pm grant $pkg android.permission.RECORD_AUDIO && run-as $pkg touch code_cache/sg-itest-mic" >> "$log" 2>&1 && echo "  microphone allowed" ;;
+         # The system's photo picker, which the test can't reach (itest-pick.sh).
+         *"SGITEST media"*|*"SGITEST pick "*)
+           act="${line##*SGITEST }"; act="${act//[^a-z ]/}"
+           # shellcheck disable=SC2086 # "pick photo": two words
+           if "$root/scripts/itest-pick.sh" "$plat" "$device" $act >> "$log" 2>&1; then echo "  $act"; else echo "  ✗ $act (see $log)"; fi ;;
          [0-9][0-9]:[0-9][0-9]\ +*) echo "  $line" ;;
        esac
      done; then
     echo "✓ $name"
   else
     failed+=("$name")
-    echo "✗ $name. From $log:"
+    # Kept apart too, so a rerun's log doesn't take the failure's place.
+    cp "$log" "$logs/itest-$plat-$name.failed.log"
+    echo "✗ $name. From $log (kept as itest-$plat-$name.failed.log):"
     grep -E 'Expected:|Actual:|Which:|TestFailure|timed out|Exception|Error:|error:' "$log" | head -25 || true
   fi
 done

@@ -1,16 +1,19 @@
 // swift-tools-version:6.0
 
-// Signal's SignalRingRTC for the iOS app, pinned to RingRTC v2.78.0 (the
-// version ringrtc-android has on Android).
+// Signal's SignalRingRTC for the iOS app, at the version and with the patch
+// every platform has (third_party/ringrtc/SIGCORD-PATCH.md).
 //
-//   Sources/SignalRingRTC  RingRTC v2.78.0's src/ios/SignalRingRTC/SignalRingRTC,
-//                          unchanged (AGPL-3.0-only, see LICENSE)
-//   Sources/RingRTCFfi     its RingRTCFfi module map and ringrtc.h
-//   Frameworks/            Signal's prebuilt binaries, not committed: run
-//                          mobile/fetch-ringrtc-ios.sh (mobile/build.sh ios
-//                          does), which downloads and checks them:
-//     WebRTC.xcframework         webrtc-8127b-ios-release.xcframework.zip
-//     LibRingRTCFfi.xcframework  ringrtc-ios-build-v2.78.0.xcframework.zip
+//   Sources                a link to third_party/ringrtc's
+//                          src/ios/SignalRingRTC (AGPL-3.0-only, see
+//                          LICENSE): SignalRingRTC, its Swift, and
+//                          RingRTCFfi, its module map and ringrtc.h
+//   Frameworks/            binaries, not committed (mobile/build.sh
+//                          ringrtc-ios, which ios and ./dev run too):
+//     WebRTC.xcframework         prebuilt by Signal, pinned
+//                                (mobile/fetch-ringrtc-ios.sh)
+//     LibRingRTCFfi.xcframework  RingRTC's Rust, built from
+//                                third_party/ringrtc
+//                                (third_party/ringrtc-ios/build.sh)
 //
 // RingRTC's own Package.swift, less its tests, with the FFI library as a
 // local binary target (Signal-iOS supplies it the same way). A libringrtc

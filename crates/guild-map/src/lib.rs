@@ -12,7 +12,7 @@ pub mod source;
 pub mod style;
 
 pub use draw::DrawList;
-pub use source::{Tiles, ATTRIBUTION, MAX_ZOOM};
+pub use source::{Tiles, Trouble, CREDITS, MAX_ZOOM};
 
 /// A web-mercator tile's (fractional) x, y at zoom `z`.
 pub fn tile_xy(lat: f64, lon: f64, z: u8) -> (f64, f64) {

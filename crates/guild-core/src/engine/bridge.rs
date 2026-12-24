@@ -58,6 +58,9 @@ impl Engine {
             poll: None,
             call: None,
             reactions: vec![],
+            special: None,
+            pin: None,
+            viewed_by: vec![],
             ..i
         });
         let n = self.add_old(g, items, None);

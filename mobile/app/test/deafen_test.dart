@@ -54,7 +54,7 @@ class _Engine extends CallService {
   @override
   Future<Map<String, dynamic>> createLink(String name) async => const {};
   @override
-  Future<Map<String, dynamic>> readLink(String link) async => const {};
+  Future<Map<String, dynamic>> askLink(String link, {String? admin, Map<String, dynamic>? change}) async => const {};
   @override
   Future<String> linkRoom(String link) async => 'room';
   @override

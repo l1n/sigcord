@@ -1,0 +1,60 @@
+{
+ "about": "Whether the app says itself that something was copied (a SnackBar, a toast, a \"Copied\" label): not on Android 13 (API 33) and later, whose system shows its own confirmation with a preview; everywhere else, where nothing would. One confirmation either way.",
+ "core": "guild_core::copied::app_confirms",
+ "pure": "app_confirms_copy",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "os": "android",
+    "api": 32
+   },
+   "out": true
+  },
+  {
+   "in": {
+    "os": "android",
+    "api": 33
+   },
+   "out": false
+  },
+  {
+   "in": {
+    "os": "android",
+    "api": 36
+   },
+   "out": false
+  },
+  {
+   "in": {
+    "os": "android",
+    "api": 0
+   },
+   "out": true
+  },
+  {
+   "in": {
+    "os": "ios"
+   },
+   "out": true
+  },
+  {
+   "in": {
+    "os": "mac"
+   },
+   "out": true
+  },
+  {
+   "in": {
+    "os": "linux"
+   },
+   "out": true
+  },
+  {
+   "in": {
+    "os": "windows"
+   },
+   "out": true
+  }
+ ]
+}

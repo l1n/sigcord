@@ -41,18 +41,26 @@
 //! `--bridge` (with `--data DIR`) makes this the sigcord half of Fletcher's
 //! Discord bridge: Fletcher runs it as a child and speaks JSON lines on its
 //! stdin and stdout (see bridge/mod.rs); logs go to stderr. It stops when
-//! stdin closes. Use an account of the bridge's own, never a person's.
+//! stdin closes, or (as in every mode) on SIGINT or SIGTERM: it saves,
+//! stops signal-cli and exits, whether or not stdin is still open. Use an
+//! account of the bridge's own, never a person's.
 //!
 //! `--devbot` (with `--data DIR`) also lets `./dev bot` on the developer's
 //! Mac use this account, which it shares: a control socket in DIR for its
 //! few actions (`guild-admind ctl --data DIR REQUEST` asks it), and the
 //! debug logs testers send kept in DIR/debug-logs (see devbot/mod.rs).
+//! With `DIR/ios-signup.json` it also takes iPhone sign-ups for Ad Hoc
+//! builds (devbot/signup/).
+//!
+//! `guild-admind ios-sync` runs on the developer's Mac, not the server:
+//! `./dev ios-adhoc sync` (see iossync/mod.rs).
 
 mod avatar;
 mod bot;
 mod bridge;
 mod devbot;
 mod http;
+mod iossync;
 
 use guild_core::client::{Client, ClientOptions};
 use guild_core::{Backend, Change, ServerId};
@@ -60,11 +68,26 @@ use guild_signalcli::{SignalCliBackend, SignalCliOptions};
 use std::sync::Arc;
 use std::time::Duration;
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+/// How long, once stopped, the runtime waits for blocking work still going
+/// (a write to a stdout pipe nobody reads, say) before we exit anyway.
+const STOP_GRACE: Duration = Duration::from_secs(5);
+
+fn main() -> anyhow::Result<()> {
+    let rt = tokio::runtime::Runtime::new()?;
+    let r = rt.block_on(run());
+    // Dropping the runtime instead would wait for that work for ever, and
+    // whoever runs us (Fletcher) only sees us gone when the process ends.
+    rt.shutdown_timeout(STOP_GRACE);
+    r
+}
+
+async fn run() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("ctl") {
         std::process::exit(devbot::ctl(&args[2..]));
+    }
+    if args.get(1).map(String::as_str) == Some("ios-sync") {
+        std::process::exit(iossync::cli(&args[2..]).await);
     }
     let bridging = args.iter().any(|a| a == "--bridge");
     // With --bridge, stdout carries the JSON lines.
@@ -116,9 +139,11 @@ async fn main() -> anyhow::Result<()> {
     let backend = Arc::new(SignalCliBackend::start(opts).await?);
     tracing::info!("running as {} ({})", backend.number(), backend.me());
     // Up once signal-cli is: a socket that answers means we hold the account.
+    // The bridge answers the socket's ops on its own servers once it's up.
+    let own = devbot::Late::default();
     let _devbot = if devbot {
         std::fs::create_dir_all(&data)?;
-        Some(devbot::start(backend.clone(), &data)?)
+        Some(devbot::start(backend.clone(), &data, own.clone())?)
     } else {
         None
     };
@@ -129,11 +154,22 @@ async fn main() -> anyhow::Result<()> {
         ClientOptions { data_dir: Some(data.clone()), admin_reconcile_delay: Duration::from_secs(2), ..Default::default() },
     )
     .await;
+    // Nobody reads through a daemon, so no age gate holds what it posts
+    // (webhooks, bots) in age-restricted channels, Discord's NSFW ones
+    // bridged among them: core refuses posts behind the gate.
+    client.confirm_age();
+    // From here on SIGINT and SIGTERM stop us through `client.shutdown()`,
+    // which saves. Until now they end us at once: what's wanted while we
+    // wait for the bridge's data or signal-cli, and nothing is lost (the
+    // client's loops only start at the end of `Client::start`).
+    let stop = stop_signal()?;
+    tokio::pin!(stop);
 
     let mut bridging_done = match store {
         Some(store) => {
             let (out_tx, out_rx) = tokio::sync::mpsc::unbounded_channel();
             let b = Arc::new(bridge::Bridge::new(client.clone(), store, out_tx, data.join("outbox")).map_err(|e| anyhow::anyhow!(e))?);
+            let _ = own.set(b.clone());
             Some(tokio::spawn(bridge::run(b, out_rx, tap_rx)))
         }
         None => None,
@@ -161,6 +197,7 @@ async fn main() -> anyhow::Result<()> {
 
     let mut changes = client.subscribe();
     let mut tick = tokio::time::interval(interval);
+    tracing::info!("up; SIGINT or SIGTERM stops it");
     loop {
         tokio::select! {
             c = changes.recv() => match c {
@@ -171,26 +208,58 @@ async fn main() -> anyhow::Result<()> {
                 Err(_) => break,
             },
             _ = tick.tick() => {
-                if !bot.commands.is_empty() {
-                    bot.register(&client).await;
-                }
-                if let Some(text) = &listing {
-                    bot.list(&client, text).await;
-                }
-                // Periodic sweep in case an event was missed.
-                for s in client.servers().into_iter().filter(|s| s.id != guild_core::HOME) {
-                    let sid = ServerId(s.id.clone());
-                    match client.reconcile(&sid).await {
-                        Ok(plan) if !plan.blocked.is_empty() => tracing::warn!("{}: blocked: {:?}", s.name, plan.blocked),
-                        Ok(_) => {}
-                        Err(e) => tracing::warn!("{}: reconcile failed: {e}", s.name),
+                let sweep = async {
+                    if !bot.commands.is_empty() {
+                        bot.register(&client).await;
+                    }
+                    if let Some(text) = &listing {
+                        bot.list(&client, text).await;
+                    }
+                    // Periodic sweep in case an event was missed.
+                    for s in client.servers().into_iter().filter(|s| s.id != guild_core::HOME) {
+                        let sid = ServerId(s.id.clone());
+                        match client.reconcile(&sid).await {
+                            Ok(plan) if !plan.blocked.is_empty() => tracing::warn!("{}: blocked: {:?}", s.name, plan.blocked),
+                            Ok(_) => {}
+                            Err(e) => tracing::warn!("{}: reconcile failed: {e}", s.name),
+                        }
+                    }
+                };
+                // A stop doesn't wait out a sweep: each reconcile can wait
+                // on signal-cli, and the next run's sweep finishes what
+                // this one left.
+                tokio::select! {
+                    _ = sweep => {}
+                    why = &mut stop => {
+                        tracing::info!("{why}: stopping");
+                        break;
                     }
                 }
             }
             _ = async { bridging_done.as_mut().unwrap().await }, if bridging_done.is_some() => break,
-            _ = tokio::signal::ctrl_c() => break,
+            why = &mut stop => {
+                tracing::info!("{why}: stopping");
+                break;
+            }
         }
     }
     client.shutdown();
+    tracing::info!("saved; exiting");
     Ok(())
+}
+
+/// SIGINT or SIGTERM, whichever comes first: Ctrl-C, or Fletcher, systemd
+/// or kill stopping us. Made once and polled from then on, since tokio
+/// drops a signal that comes while nothing listens for it: a fresh
+/// `ctrl_c()` each time round the loop lost one sent during a sweep.
+fn stop_signal() -> std::io::Result<impl std::future::Future<Output = &'static str>> {
+    use tokio::signal::unix::{signal, SignalKind};
+    let mut int = signal(SignalKind::interrupt())?;
+    let mut term = signal(SignalKind::terminate())?;
+    Ok(async move {
+        tokio::select! {
+            _ = int.recv() => "SIGINT",
+            _ = term.recv() => "SIGTERM",
+        }
+    })
 }

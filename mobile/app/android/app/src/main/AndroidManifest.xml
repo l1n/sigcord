@@ -11,6 +11,8 @@
          background. -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
+    <!-- For the few seconds a notification is held back (Notify.kt, "hold"). -->
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
@@ -46,7 +48,13 @@
     <!-- enableOnBackInvokedCallback: predictive back, which targeting
          Android 16 turns on there anyway; on, so Android 13 to 15 take back
          the same way (docs/design/android-target-sdk.md). -->
+    <!-- Nothing of ours in Google's backups or in Android's copy to a new
+         phone: a second copy of a linked device breaks its Signal sessions
+         (docs/design/encryption-at-rest.md, The phones' own backups). -->
     <application
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/full_backup_content"
         android:label="sigcord"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
@@ -108,6 +116,19 @@
                 <data android:mimeType="application/*"/>
             </intent-filter>
         </activity>
+        <!-- The call over the lock screen (CallScreen.kt), as Signal's own
+             app has it: its own task, out of Recents, shown over the
+             keyguard and turning the screen on, with nothing but the call. -->
+        <activity
+            android:name=".CallScreenActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity=".calling"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|density|uiMode"
+            android:theme="@android:style/Theme.Black.NoTitleBar" />
         <!-- A view-once video, played once under FLAG_SECURE (ViewOnce.kt). -->
         <activity
             android:name=".ViewOnceActivity"
@@ -136,6 +157,13 @@
             android:name=".LocationShareService"
             android:exported="false"
             android:foregroundServiceType="location" />
+        <!-- Holds the process while a notification's Mark As Read or Reply
+             is done (PressHold.kt): short, and needs no permission of its
+             own beyond FOREGROUND_SERVICE. -->
+        <service
+            android:name=".PressService"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
         <receiver
             android:name=".BootReceiver"
             android:exported="true">

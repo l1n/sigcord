@@ -104,6 +104,11 @@ pub struct ChatOrganisation {
     /// and read with it (see DESIGN.md, Recent emoji and quick reactions).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub preferred_reactions: Vec<String>,
+    /// Call links our devices made (`CallLinkRecord`), read with the rest.
+    /// Handed on at once to client/call_links.rs: passkeys don't belong in
+    /// this, which is saved with the engine's state.
+    #[serde(skip)]
+    pub call_links: Vec<crate::backend::SyncedLink>,
 }
 
 /// One of Signal's story distribution lists.
@@ -149,6 +154,10 @@ pub struct ChatsState {
     /// so a chat read here stops showing it until Signal's mark goes away.
     #[serde(default)]
     pub unmarked: BTreeSet<GroupId>,
+    /// Chats marked unread here (Mark Unread), ours alone like
+    /// `hide_plain`: see `mark_unread.rs`.
+    #[serde(default, skip_serializing_if = "crate::mark_unread::MarkedUnread::is_empty")]
+    pub marked: crate::mark_unread::MarkedUnread,
 }
 
 impl ChatsState {
@@ -162,9 +171,10 @@ impl ChatsState {
         changed
     }
 
-    /// Show Signal's "marked unread" on this chat.
+    /// Show this chat as marked unread: Signal says so (until read here),
+    /// or we marked it here.
     pub fn marked_unread(&self, g: &GroupId) -> bool {
-        self.org.marks(g).marked_unread && !self.unmarked.contains(g)
+        (self.org.marks(g).marked_unread && !self.unmarked.contains(g)) || self.marked.chat(g)
     }
 
     /// The chat was read here. Returns whether that hid a mark.

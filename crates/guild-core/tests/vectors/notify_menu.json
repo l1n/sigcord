@@ -1,0 +1,628 @@
+{
+ "about": "A menu's mute and notification entries for a place (a server, a category, a server's channel, a 1:1 chat, a plain group), in Discord's words and order: Mute … with its lengths, or Unmute … with until when, then Notification Settings with its levels (a channel's first following its category or server). A 1:1 chat has only Mute @name, unless a level was set before. The computer had Notification Settings and Mute Server as two rows opening one page; the phone one \"Mute and notifications\" row.",
+ "cases": [
+  {
+   "in": {
+    "clock24": false,
+    "level": "default",
+    "muted": false,
+    "now": {
+     "ms": 1765810800000,
+     "offset": 0
+    },
+    "place": {
+     "kind": "server"
+    },
+    "until": null
+   },
+   "out": [
+    {
+     "footnote": null,
+     "kind": "mute",
+     "label": "Mute Server",
+     "lengths": [
+      {
+       "label": "For 15 Minutes",
+       "secs": 900
+      },
+      {
+       "label": "For 1 Hour",
+       "secs": 3600
+      },
+      {
+       "label": "For 3 Hours",
+       "secs": 10800
+      },
+      {
+       "label": "For 8 Hours",
+       "secs": 28800
+      },
+      {
+       "label": "For 24 Hours",
+       "secs": 86400
+      },
+      {
+       "label": "Until I turn it back on",
+       "secs": null
+      }
+     ],
+     "levels": [],
+     "note": null
+    },
+    {
+     "footnote": "A mention still notifies while muted, but not with Nothing.",
+     "kind": "levels",
+     "label": "Notification Settings",
+     "lengths": [],
+     "levels": [
+      {
+       "label": "All Messages",
+       "level": "all",
+       "on": true
+      },
+      {
+       "label": "Only @mentions",
+       "level": "mentions",
+       "on": false
+      },
+      {
+       "label": "Nothing",
+       "level": "nothing",
+       "on": false
+      }
+     ],
+     "note": null
+    }
+   ]
+  },
+  {
+   "in": {
+    "clock24": false,
+    "level": "default",
+    "muted": true,
+    "now": {
+     "ms": 1765810800000,
+     "offset": 0
+    },
+    "place": {
+     "kind": "server"
+    },
+    "until": null
+   },
+   "out": [
+    {
+     "footnote": null,
+     "kind": "unmute",
+     "label": "Unmute Server",
+     "lengths": [],
+     "levels": [],
+     "note": "Muted until you turn it back on"
+    },
+    {
+     "footnote": "A mention still notifies while muted, but not with Nothing.",
+     "kind": "levels",
+     "label": "Notification Settings",
+     "lengths": [],
+     "levels": [
+      {
+       "label": "All Messages",
+       "level": "all",
+       "on": true
+      },
+      {
+       "label": "Only @mentions",
+       "level": "mentions",
+       "on": false
+      },
+      {
+       "label": "Nothing",
+       "level": "nothing",
+       "on": false
+      }
+     ],
+     "note": null
+    }
+   ]
+  },
+  {
+   "in": {
+    "clock24": false,
+    "level": "mentions",
+    "muted": false,
+    "now": {
+     "ms": 1765810800000,
+     "offset": 0
+    },
+    "place": {
+     "kind": "category"
+    },
+    "until": null
+   },
+   "out": [
+    {
+     "footnote": null,
+     "kind": "mute",
+     "label": "Mute Category",
+     "lengths": [
+      {
+       "label": "For 15 Minutes",
+       "secs": 900
+      },
+      {
+       "label": "For 1 Hour",
+       "secs": 3600
+      },
+      {
+       "label": "For 3 Hours",
+       "secs": 10800
+      },
+      {
+       "label": "For 8 Hours",
+       "secs": 28800
+      },
+      {
+       "label": "For 24 Hours",
+       "secs": 86400
+      },
+      {
+       "label": "Until I turn it back on",
+       "secs": null
+      }
+     ],
+     "levels": [],
+     "note": null
+    },
+    {
+     "footnote": "A mention still notifies while muted, but not with Nothing.",
+     "kind": "levels",
+     "label": "Notification Settings",
+     "lengths": [],
+     "levels": [
+      {
+       "label": "Use Server Default",
+       "level": "default",
+       "on": false
+      },
+      {
+       "label": "All Messages",
+       "level": "all",
+       "on": false
+      },
+      {
+       "label": "Only @mentions",
+       "level": "mentions",
+       "on": true
+      },
+      {
+       "label": "Nothing",
+       "level": "nothing",
+       "on": false
+      }
+     ],
+     "note": null
+    }
+   ]
+  },
+  {
+   "in": {
+    "clock24": false,
+    "level": "default",
+    "muted": false,
+    "now": {
+     "ms": 1765810800000,
+     "offset": 0
+    },
+    "place": {
+     "in_category": true,
+     "kind": "text"
+    },
+    "until": null
+   },
+   "out": [
+    {
+     "footnote": null,
+     "kind": "mute",
+     "label": "Mute Channel",
+     "lengths": [
+      {
+       "label": "For 15 Minutes",
+       "secs": 900
+      },
+      {
+       "label": "For 1 Hour",
+       "secs": 3600
+      },
+      {
+       "label": "For 3 Hours",
+       "secs": 10800
+      },
+      {
+       "label": "For 8 Hours",
+       "secs": 28800
+      },
+      {
+       "label": "For 24 Hours",
+       "secs": 86400
+      },
+      {
+       "label": "Until I turn it back on",
+       "secs": null
+      }
+     ],
+     "levels": [],
+     "note": null
+    },
+    {
+     "footnote": "A mention still notifies while muted, but not with Nothing.",
+     "kind": "levels",
+     "label": "Notification Settings",
+     "lengths": [],
+     "levels": [
+      {
+       "label": "Use Category Default",
+       "level": "default",
+       "on": true
+      },
+      {
+       "label": "All Messages",
+       "level": "all",
+       "on": false
+      },
+      {
+       "label": "Only @mentions",
+       "level": "mentions",
+       "on": false
+      },
+      {
+       "label": "Nothing",
+       "level": "nothing",
+       "on": false
+      }
+     ],
+     "note": null
+    }
+   ]
+  },
+  {
+   "in": {
+    "clock24": false,
+    "level": "default",
+    "muted": true,
+    "now": {
+     "ms": 1765810800000,
+     "offset": 0
+    },
+    "place": {
+     "kind": "voice"
+    },
+    "until": {
+     "ms": 1765814400000,
+     "offset": 0
+    }
+   },
+   "out": [
+    {
+     "footnote": null,
+     "kind": "unmute",
+     "label": "Unmute Channel",
+     "lengths": [],
+     "levels": [],
+     "note": "Muted until Today at 4:00 PM"
+    },
+    {
+     "footnote": "A mention still notifies while muted, but not with Nothing.",
+     "kind": "levels",
+     "label": "Notification Settings",
+     "lengths": [],
+     "levels": [
+      {
+       "label": "Use Server Default",
+       "level": "default",
+       "on": true
+      },
+      {
+       "label": "All Messages",
+       "level": "all",
+       "on": false
+      },
+      {
+       "label": "Only @mentions",
+       "level": "mentions",
+       "on": false
+      },
+      {
+       "label": "Nothing",
+       "level": "nothing",
+       "on": false
+      }
+     ],
+     "note": null
+    }
+   ]
+  },
+  {
+   "in": {
+    "clock24": false,
+    "level": "default",
+    "muted": false,
+    "now": {
+     "ms": 1765810800000,
+     "offset": 0
+    },
+    "place": {
+     "kind": "dm",
+     "name": "Ada"
+    },
+    "until": null
+   },
+   "out": [
+    {
+     "footnote": null,
+     "kind": "mute",
+     "label": "Mute @Ada",
+     "lengths": [
+      {
+       "label": "For 15 Minutes",
+       "secs": 900
+      },
+      {
+       "label": "For 1 Hour",
+       "secs": 3600
+      },
+      {
+       "label": "For 3 Hours",
+       "secs": 10800
+      },
+      {
+       "label": "For 8 Hours",
+       "secs": 28800
+      },
+      {
+       "label": "For 24 Hours",
+       "secs": 86400
+      },
+      {
+       "label": "Until I turn it back on",
+       "secs": null
+      }
+     ],
+     "levels": [],
+     "note": null
+    }
+   ]
+  },
+  {
+   "in": {
+    "clock24": true,
+    "level": "default",
+    "muted": true,
+    "now": {
+     "ms": 1765810800000,
+     "offset": 0
+    },
+    "place": {
+     "kind": "dm",
+     "name": "Ada"
+    },
+    "until": {
+     "ms": 1765897200000,
+     "offset": 3600
+    }
+   },
+   "out": [
+    {
+     "footnote": null,
+     "kind": "unmute",
+     "label": "Unmute @Ada",
+     "lengths": [],
+     "levels": [],
+     "note": "Muted until Tomorrow at 16:00"
+    }
+   ]
+  },
+  {
+   "in": {
+    "clock24": false,
+    "level": "default",
+    "muted": false,
+    "now": {
+     "ms": 1765810800000,
+     "offset": 0
+    },
+    "place": {
+     "kind": "dm",
+     "name": "Note to Self",
+     "note_to_self": true
+    },
+    "until": null
+   },
+   "out": [
+    {
+     "footnote": null,
+     "kind": "mute",
+     "label": "Mute Conversation",
+     "lengths": [
+      {
+       "label": "For 15 Minutes",
+       "secs": 900
+      },
+      {
+       "label": "For 1 Hour",
+       "secs": 3600
+      },
+      {
+       "label": "For 3 Hours",
+       "secs": 10800
+      },
+      {
+       "label": "For 8 Hours",
+       "secs": 28800
+      },
+      {
+       "label": "For 24 Hours",
+       "secs": 86400
+      },
+      {
+       "label": "Until I turn it back on",
+       "secs": null
+      }
+     ],
+     "levels": [],
+     "note": null
+    }
+   ]
+  },
+  {
+   "in": {
+    "clock24": false,
+    "level": "nothing",
+    "muted": false,
+    "now": {
+     "ms": 1765810800000,
+     "offset": 0
+    },
+    "place": {
+     "kind": "dm",
+     "name": "Ada"
+    },
+    "until": null
+   },
+   "out": [
+    {
+     "footnote": null,
+     "kind": "mute",
+     "label": "Mute @Ada",
+     "lengths": [
+      {
+       "label": "For 15 Minutes",
+       "secs": 900
+      },
+      {
+       "label": "For 1 Hour",
+       "secs": 3600
+      },
+      {
+       "label": "For 3 Hours",
+       "secs": 10800
+      },
+      {
+       "label": "For 8 Hours",
+       "secs": 28800
+      },
+      {
+       "label": "For 24 Hours",
+       "secs": 86400
+      },
+      {
+       "label": "Until I turn it back on",
+       "secs": null
+      }
+     ],
+     "levels": [],
+     "note": null
+    },
+    {
+     "footnote": null,
+     "kind": "levels",
+     "label": "Notification Settings",
+     "lengths": [],
+     "levels": [
+      {
+       "label": "All Messages",
+       "level": "all",
+       "on": false
+      },
+      {
+       "label": "Only @mentions",
+       "level": "mentions",
+       "on": false
+      },
+      {
+       "label": "Nothing",
+       "level": "nothing",
+       "on": true
+      }
+     ],
+     "note": null
+    }
+   ]
+  },
+  {
+   "in": {
+    "clock24": false,
+    "level": "mentions",
+    "muted": false,
+    "now": {
+     "ms": 1765810800000,
+     "offset": 0
+    },
+    "place": {
+     "kind": "group"
+    },
+    "until": null
+   },
+   "out": [
+    {
+     "footnote": null,
+     "kind": "mute",
+     "label": "Mute Group",
+     "lengths": [
+      {
+       "label": "For 15 Minutes",
+       "secs": 900
+      },
+      {
+       "label": "For 1 Hour",
+       "secs": 3600
+      },
+      {
+       "label": "For 3 Hours",
+       "secs": 10800
+      },
+      {
+       "label": "For 8 Hours",
+       "secs": 28800
+      },
+      {
+       "label": "For 24 Hours",
+       "secs": 86400
+      },
+      {
+       "label": "Until I turn it back on",
+       "secs": null
+      }
+     ],
+     "levels": [],
+     "note": null
+    },
+    {
+     "footnote": "A mention still notifies while muted, but not with Nothing.",
+     "kind": "levels",
+     "label": "Notification Settings",
+     "lengths": [],
+     "levels": [
+      {
+       "label": "All Messages",
+       "level": "all",
+       "on": false
+      },
+      {
+       "label": "Only @mentions",
+       "level": "mentions",
+       "on": true
+      },
+      {
+       "label": "Nothing",
+       "level": "nothing",
+       "on": false
+      }
+     ],
+     "note": null
+    }
+   ]
+  }
+ ],
+ "core": "guild_core::notify_menu::entries",
+ "dart": null,
+ "pure": "notify_menu"
+}

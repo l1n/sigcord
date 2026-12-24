@@ -111,6 +111,9 @@ pub struct KeyState {
     /// ringing us.
     pub call: bool,
     pub ringing: bool,
+    /// The composer's open picker has the keyboard (its search box): its
+    /// own key shuts it, another's switches, as in Discord.
+    pub picker: bool,
 }
 
 /// Which of our keys `k` is, if any.
@@ -171,9 +174,10 @@ pub fn route(k: &Keystroke, st: &KeyState) -> Option<Nav> {
             _ => {}
         }
     }
-    // The composer's pickers fill the composer: not from another field.
+    // The composer's pickers fill the composer: not from another field
+    // (but from their own search box).
     let composing = matches!(st.focus, Focus::Nothing | Focus::Composer { .. });
-    if cmd && !m.alt && !m.shift && composing && st.composer {
+    if cmd && !m.alt && !m.shift && (composing || st.picker) && st.composer {
         match key {
             "e" => return Some(Nav::Picker(Pick::Emoji)),
             "g" => return Some(Nav::Picker(Pick::Gif)),
@@ -321,7 +325,7 @@ pub fn shortcuts(mac: bool) -> Vec<(&'static str, String)> {
         ("Previous or next channel with a mention", format!("{} / {}", chord(mac, &["cmd", "alt", "shift", "up"]), chord(mac, &["cmd", "alt", "shift", "down"]))),
         ("Back or forward through chats", format!("{} / {}", chord(mac, &["cmd", "["]), chord(mac, &["cmd", "]"]))),
         ("Open the inbox (recent mentions)", chord(mac, &["cmd", "I"])),
-        ("Pinned messages", chord(mac, &["cmd", "P"])),
+        (guild_core::app_words::PINNED_MESSAGES, chord(mac, &["cmd", "P"])),
         ("Search", chord(mac, &["cmd", "F"])),
         ("Show or hide the member list", chord(mac, &["cmd", "U"])),
         ("Scroll the chat up or down", format!("{} / {}", chord(mac, &["pageup"]), chord(mac, &["pagedown"]))),
@@ -395,6 +399,13 @@ impl GuildApp {
                 app.update(cx, |this, cx| this.close_sticker_pack(cx));
                 return;
             }
+            // So does a voice message being recorded (voice_rec.rs), unsent,
+            // as in Signal Desktop.
+            if app.read(cx).voice_rec.is_recording() && ev.keystroke.key == "escape" {
+                cx.stop_propagation();
+                app.update(cx, |this, cx| this.voice_escape(cx));
+                return;
+            }
             let dialog = window.has_active_dialog(cx) || window.has_active_sheet(cx);
             // A field still focused but no longer on screen isn't in the
             // context stack: nothing has the keyboard then.
@@ -413,7 +424,7 @@ impl GuildApp {
         } else if switcher {
             Focus::Switcher
         } else if self.composer.read(cx).focus_handle(cx).is_focused(window) {
-            Focus::Composer { empty: self.composer.read(cx).value().is_empty(), popup: self.mention.is_some() || self.slash.is_some() }
+            Focus::Composer { empty: self.composer.read(cx).value().is_empty(), popup: self.list_open(false) }
         } else {
             Focus::Field
         };
@@ -421,7 +432,13 @@ impl GuildApp {
         // it's ringing (core's card).
         let call = self.call.state.direct.holds_mic() || self.call.state.live.is_some();
         let ringing = self.call.state.card().is_some();
-        KeyState { mac: cfg!(target_os = "macos"), focus, reply: self.reply.is_some(), dialog, inbox: self.nav.inbox.is_some(), composer: self.nav.composer_live, call, ringing }
+        let picker = match self.composer_picker {
+            Some(ComposerPicker::Emoji) => self.emoji_search.has_keyboard(window, cx),
+            Some(ComposerPicker::Gifs) => self.gif.has_keyboard(window, cx),
+            Some(ComposerPicker::Stickers) => self.stickers.has_keyboard(window, cx),
+            Some(ComposerPicker::Plus) | None => false,
+        };
+        KeyState { mac: cfg!(target_os = "macos"), focus, reply: self.reply.is_some(), dialog, inbox: self.nav.inbox.is_some(), composer: self.nav.composer_live, call, ringing, picker }
     }
 
     pub(super) fn do_nav(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
@@ -514,8 +531,7 @@ impl GuildApp {
                 });
                 // As the composer's own Change: typing, and the / and @ lists.
                 self.typed(cx);
-                self.update_slash(cx);
-                self.update_mention(cx);
+                self.update_lists(false, cx);
                 cx.notify();
             }
             Nav::FocusComposer => {
@@ -651,7 +667,7 @@ mod tests {
     use core::prelude::v1::test;
 
     fn st(focus: Focus) -> KeyState {
-        KeyState { mac: true, focus, reply: false, dialog: false, inbox: false, composer: true, call: false, ringing: false }
+        KeyState { mac: true, focus, reply: false, dialog: false, inbox: false, composer: true, call: false, ringing: false, picker: false }
     }
     fn on(k: &'static str, s: KeyState) -> Option<Nav> {
         route(&Keystroke::parse(k).unwrap(), &s)
@@ -811,6 +827,21 @@ mod tests {
         assert_eq!(route(&Keystroke::parse("ctrl-e").unwrap(), &pc), Some(Nav::Picker(Pick::Emoji)));
         assert_eq!(route(&Keystroke::parse("ctrl-g").unwrap(), &pc), Some(Nav::Picker(Pick::Gif)));
         assert_eq!(route(&Keystroke::parse("ctrl-s").unwrap(), &pc), Some(Nav::Picker(Pick::Sticker)));
+    }
+
+    #[test]
+    fn from_an_open_pickers_own_search_box_its_key_shuts_it_and_anothers_switches() {
+        // The emoji picker's box takes the keyboard as it opens: ⌘E again
+        // used to fall to that "other field" and do nothing (found pressing
+        // the keys in the running app, shots 91).
+        let in_picker = KeyState { picker: true, ..st(Focus::Field) };
+        assert_eq!(on("cmd-e", in_picker), Some(Nav::Picker(Pick::Emoji)));
+        assert_eq!(on("cmd-g", in_picker), Some(Nav::Picker(Pick::Gif)));
+        assert_eq!(on("cmd-s", in_picker), Some(Nav::Picker(Pick::Sticker)));
+        assert_eq!(on("e", in_picker), None, "letters still search");
+        assert_eq!(on("escape", in_picker), None, "the box's own Esc");
+        let pc = KeyState { mac: false, ..in_picker };
+        assert_eq!(route(&Keystroke::parse("ctrl-g").unwrap(), &pc), Some(Nav::Picker(Pick::Gif)));
     }
 
     #[test]

@@ -40,6 +40,8 @@ fn engine(store: Option<Arc<Store>>, limits: Limits) -> Engine {
         requesting: Default::default(),
         invite_link: None,
         disappearing_timer: Some(60),
+        access: Default::default(),
+        avatar: String::new(),
     };
     e.handle(BackendEvent::GroupUpdated { info });
     e

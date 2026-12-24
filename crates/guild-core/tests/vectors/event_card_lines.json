@@ -1,0 +1,71 @@
+{
+ "about": "An event card's lines: how many are interested (none: nothing), who made it (the phone said \"By Ada\"), and its place with when it ends while it hasn't (only the phone said that).",
+ "core": "guild_core::event_rules::card_lines",
+ "pure": "event_card_lines",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "clock24": false,
+    "creator": "Ada",
+    "end": {
+     "ms": 1728082800000,
+     "offset": 0
+    },
+    "interested": 0,
+    "now": {
+     "ms": 1728054000000,
+     "offset": 0
+    },
+    "over": false,
+    "place": "#general"
+   },
+   "out": {
+    "created_by": "Created by Ada",
+    "interested": null,
+    "place": "#general · until 11:00 PM"
+   }
+  },
+  {
+   "in": {
+    "clock24": false,
+    "creator": "Bo",
+    "end": {
+     "ms": 1728082800000,
+     "offset": 0
+    },
+    "interested": 3,
+    "now": {
+     "ms": 1728054000000,
+     "offset": 0
+    },
+    "over": true,
+    "place": "The park"
+   },
+   "out": {
+    "created_by": "Created by Bo",
+    "interested": "3 interested",
+    "place": "The park"
+   }
+  },
+  {
+   "in": {
+    "clock24": true,
+    "creator": "Bo",
+    "end": null,
+    "interested": 1,
+    "now": {
+     "ms": 1728054000000,
+     "offset": 0
+    },
+    "over": false,
+    "place": ""
+   },
+   "out": {
+    "created_by": "Created by Bo",
+    "interested": "1 interested",
+    "place": ""
+   }
+  }
+ ]
+}

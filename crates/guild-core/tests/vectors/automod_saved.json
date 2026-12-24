@@ -1,0 +1,44 @@
+{
+ "about": "AutoMod's notice once its settings are saved, in one sentence. Only the phone said anything.",
+ "core": "guild_core::automod_notice::saved",
+ "pure": "automod_saved",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "lists": 0,
+    "mention_limit": null,
+    "spam": false,
+    "words": 0
+   },
+   "out": "AutoMod is off."
+  },
+  {
+   "in": {
+    "lists": 0,
+    "mention_limit": null,
+    "spam": false,
+    "words": 1
+   },
+   "out": "AutoMod blocks 1 word."
+  },
+  {
+   "in": {
+    "lists": 1,
+    "mention_limit": null,
+    "spam": false,
+    "words": 3
+   },
+   "out": "AutoMod uses 1 word list and blocks 3 words."
+  },
+  {
+   "in": {
+    "lists": 2,
+    "mention_limit": 5,
+    "spam": true,
+    "words": 3
+   },
+   "out": "AutoMod uses 2 word lists, blocks 3 words, blocks suspected spam and allows 5 mentions a message."
+  }
+ ]
+}

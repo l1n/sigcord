@@ -1,0 +1,22 @@
+{
+ "about": "A message's row (the phone's) or star (the computer's) saving a GIF to the favourites: plain for one, numbered where a message has several. Discord's Title Case; the phone wrote \"Save to favourites\".",
+ "core": "guild_core::gif_words::save_label",
+ "pure": "gif_save_label",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "n": 1,
+    "of": 1
+   },
+   "out": "Save to Favourites"
+  },
+  {
+   "in": {
+    "n": 2,
+    "of": 3
+   },
+   "out": "Save GIF 2 to Favourites"
+  }
+ ]
+}

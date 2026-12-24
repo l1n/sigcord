@@ -11,6 +11,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'copied.dart';
 import 'emoji.dart';
 import 'stories/story_viewer.dart' show StoryQuote;
 import 'store.dart';
@@ -195,9 +196,10 @@ class ContactCard extends StatelessWidget {
               if (numbers.isNotEmpty)
                 OutlinedButton.icon(
                   onPressed: () {
-                    Clipboard.setData(ClipboardData(text: '${numbers.first['value']}'));
-                    ScaffoldMessenger.maybeOf(context)
-                        ?.showSnackBar(SnackBar(content: const Text('Number copied'), backgroundColor: Palette.input));
+                    final messenger = ScaffoldMessenger.maybeOf(context);
+                    copyText('${numbers.first['value']}', 'Number copied',
+                        (words) => messenger?.showSnackBar(SnackBar(content: Text(words), backgroundColor: Palette.input)),
+                        what: Copying.text);
                   },
                   icon: const Icon(Icons.copy_rounded, size: 16),
                   label: const Text('Copy number'),

@@ -165,6 +165,11 @@ fn a_pack_link_in_manage_opens_the_pack(cx: &mut TestAppContext) {
         })
     });
     draw(cx);
+    // Open sits under the shelf's packs, which core gives a moment after
+    // the picker opens: under load they can land mid-click and push Open
+    // down, so the press misses it. Click once they're drawn.
+    let shelf = w.runtime.block_on(w.demo.you.sticker_shelf(Some(&w.demo.server)));
+    until(cx, "the shelf", |cx| cx.update(|_, cx| app.read(cx).stickers.shelf.iter().map(|p| &p.pack).eq(shelf.iter().map(|p| &p.pack))));
     click(cx, "stk-add-link".into());
     until(cx, "the linked pack", |cx| view(&w, cx).is_some());
     let v = view(&w, cx).unwrap();

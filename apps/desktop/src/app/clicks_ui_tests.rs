@@ -23,7 +23,21 @@
 //! and the test platform keeps its clipboard, URLs, file prompts and
 //! "open with" to itself. The friend map draws its fixture tiles.
 
+mod call_links;
+mod chat_words;
+mod core_rules;
+mod dm_words;
+mod event_notes;
+mod names;
+mod new_group;
+mod person_menu;
+mod plain_group;
 mod reentry_lint;
+mod removing;
+mod ring_notes;
+mod screen_words;
+mod seen_notes;
+mod typed_shortcut;
 
 use super::*;
 // gpui's glob exports its own `test`; the `#[test]` its macro writes must be
@@ -76,6 +90,8 @@ enum Scene {
     Member,
     /// In the demo server's voice channel.
     Voice,
+    /// The Call links dialog, one of ours open.
+    CallLinks,
     /// In a 1:1 call with Ada.
     DmCall,
     /// Privacy & Safety open.
@@ -84,6 +100,12 @@ enum Scene {
     ServerSettings,
     /// #general's settings open.
     ChannelSettings,
+    /// Home's Family (a plain Signal group we're an admin of) open, its
+    /// menu, Group settings or Add people too (clicks_ui_tests/plain_group.rs).
+    PlainGroup,
+    PlainGroupMenu,
+    GroupSettings,
+    AddPeople,
 }
 
 struct Sweep {
@@ -190,10 +212,12 @@ impl Sweep {
         // last window. It keeps the runtime's handle: made inside it.
         let calls = {
             let _in = self.runtime.enter();
-            Arc::new(DemoCalls::new(client.clone()))
+            let calls = DemoCalls::new(client.clone());
+            calls.seed_links();
+            Arc::new(calls)
         };
         self.calls = Some(calls.clone());
-        let setup = CallSetup { engine: Some(calls as Arc<dyn CallControl>), capture: Capture::MadeUp, sounds: false };
+        let setup = CallSetup { engine: Some(calls as Arc<dyn CallControl>), capture: Capture::MadeUp, sounds: false, ..Default::default() };
         let mut app = None;
         let window = self.cx.open_window(size(px(WINDOW.0), px(WINDOW.1)), |window, cx| {
             let a = cx.new(|cx| GuildApp::new(client, rt, setup, window, cx));
@@ -253,6 +277,7 @@ impl Sweep {
                 self.update(|a, _, cx| a.debug_join_voice("Lounge", cx));
                 self.until("in the voice channel", |a| a.call.state.live.is_some());
             }
+            Scene::CallLinks => self.open_call_links("Board meeting"),
             Scene::DmCall => {
                 let ada = self.demo.bots[0].me();
                 self.update(|a, _, cx| a.open_dm_with(ada, cx));
@@ -268,6 +293,7 @@ impl Sweep {
                 let id = a.current_channel().map(|c| c.id.clone()).unwrap_or_default();
                 crate::forms::open_channel_settings(cx.entity(), a, id, w, cx);
             }),
+            Scene::PlainGroup | Scene::PlainGroupMenu | Scene::GroupSettings | Scene::AddPeople => return self.set_up_plain_group(scene),
         }
         true
     }
@@ -418,6 +444,36 @@ fn leave_server_asks_and_cancel_keeps_us(cx: &mut TestAppContext) {
     s.cx.executor().advance_clock(Duration::from_millis(500));
     s.draw();
     assert!(s.demo.you.servers().iter().any(|v| v.id == sid.0), "still in the server");
+}
+
+/// Delete Server (the owner's, last in Server Settings' sidebar) asks
+/// core's question (`asks::delete_server_confirm`, the phone's too) with
+/// the server's name to type. Pressed with anything else it stays open,
+/// saying so (`typed_matches`); with the name, the server goes and we're
+/// taken Home.
+#[gpui_kit::test]
+fn delete_server_wants_the_name_typed(cx: &mut TestAppContext) {
+    use gpui_kit::component::WindowExt as _;
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    let sid = s.demo.server.clone();
+    assert!(s.cx.read(|cx| s.app().read(cx).tree().caps.delete), "the demo's server is ours");
+    let ask = s.update(|a, w, cx| a.confirm_delete_server(w, cx)).expect("it asks");
+    s.draw();
+    let w = s.window.expect("a window");
+    s.cx.update_window(w, |_, window, cx| {
+        assert!(window.has_active_dialog(cx), "it asks first");
+        ask.input.update(cx, |i, cx| i.set_value("night owls", window, cx));
+        (ask.press)(window, cx);
+        assert!(ask.wrong.get() && window.has_active_dialog(cx), "not its name: it stays open, saying so");
+        ask.input.update(cx, |i, cx| i.set_value("Night Owls", window, cx));
+        (ask.press)(window, cx);
+        assert!(!window.has_active_dialog(cx), "its name: it goes ahead");
+    })
+    .unwrap();
+    s.until("the server gone, and Home open", |a| a.selected_server == HOME && a.servers.iter().all(|v| v.id != sid.0));
+    assert!(s.demo.you.servers().iter().all(|v| v.id != sid.0));
+    assert!(s.demo.you.manifest(&sid).is_none());
 }
 
 #[gpui_kit::test]

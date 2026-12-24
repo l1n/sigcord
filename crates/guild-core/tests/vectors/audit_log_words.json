@@ -1,0 +1,17 @@
+{
+ "about": "The audit log's title, its every-kind filter and what it says empty. The phone said \"Audit log\", \"All\" and \"Nothing here yet.\"",
+ "core": "guild_core::server_pages::audit_words",
+ "pure": "audit_log_words",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": {
+    "title": "Audit Log",
+    "all": "All Actions",
+    "empty": "Nothing yet. Changes to the server, its channels, roles and members show up here.",
+    "empty_filtered": "Nothing of that kind yet."
+   }
+  }
+ ]
+}

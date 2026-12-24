@@ -7,6 +7,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show mergeSort;
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
@@ -354,7 +355,9 @@ class MapPainter extends CustomPainter {
     }
     final k = size / extent;
     canvas.save();
-    canvas.clipRect(Rect.fromLTWH(p.left, p.top, p.size, p.size));
+    // Unsmoothed: two smoothed edges side by side let the land through, a
+    // pale line across the sea.
+    canvas.clipRect(Rect.fromLTWH(p.left, p.top, p.size, p.size), doAntiAlias: false);
     canvas.translate(left, top);
     canvas.scale(k);
     for (final item in t.list.items) {
@@ -379,31 +382,36 @@ class MapPainter extends CustomPainter {
   void _labels(Canvas canvas, Size size) {
     final taken = <Rect>[];
     var count = 0;
-    for (final t in tiles) {
-      if (t.part != null) continue;
-      final p = t.placed;
-      for (final l in t.list.labels) {
-        if (count >= 50) return;
-        final at = Offset(p.left + l.x / extent * p.size, p.top + l.y / extent * p.size);
-        final tp = TextPainter(
-          text: TextSpan(
-              text: l.text,
-              style: TextStyle(
-                color: look.of(l.color),
-                fontSize: l.size,
-                fontWeight: FontWeight.w500,
-                shadows: [Shadow(color: look.of(land).withAlpha(0xCC), blurRadius: 3)],
-              )),
-          textDirection: TextDirection.ltr,
-          maxLines: 1,
-        )..layout();
-        final r = Rect.fromCenter(center: at, width: tp.width, height: tp.height);
-        if (!(Offset.zero & size).contains(r.topLeft) || !(Offset.zero & size).contains(r.bottomRight)) continue;
-        if (taken.any((q) => q.inflate(6).overlaps(r))) continue;
-        taken.add(r);
-        tp.paint(canvas, r.topLeft);
-        count++;
-      }
+    // The most important first, whichever tile they're in: a country isn't
+    // crowded out by the next tile's towns.
+    final wanted = [
+      for (final t in tiles)
+        if (t.part == null)
+          for (final l in t.list.labels) (t.placed, l),
+    ];
+    mergeSort(wanted, compare: (a, b) => a.$2.rank.compareTo(b.$2.rank));
+    for (final (p, l) in wanted) {
+      if (count >= 50) return;
+      final at = Offset(p.left + l.x / extent * p.size, p.top + l.y / extent * p.size);
+      if (!(Offset.zero & size).contains(at)) continue;
+      final tp = TextPainter(
+        text: TextSpan(
+            text: l.text,
+            style: TextStyle(
+              color: look.of(l.color),
+              fontSize: l.size,
+              fontWeight: FontWeight.w500,
+              shadows: [Shadow(color: look.of(land).withAlpha(0xCC), blurRadius: 3)],
+            )),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+      )..layout();
+      final r = Rect.fromCenter(center: at, width: tp.width, height: tp.height);
+      if (!(Offset.zero & size).contains(r.topLeft) || !(Offset.zero & size).contains(r.bottomRight)) continue;
+      if (taken.any((q) => q.inflate(6).overlaps(r))) continue;
+      taken.add(r);
+      tp.paint(canvas, r.topLeft);
+      count++;
     }
   }
 

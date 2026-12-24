@@ -11,6 +11,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import 'attachments.dart' show NativeFiles;
+import 'pure.dart';
 import 'store.dart' show GuildStore, Json;
 import 'theme.dart';
 
@@ -19,8 +20,8 @@ typedef CoreCall = Future<dynamic> Function(String method, [Map<String, dynamic>
 
 /// Signal's limits, in characters as people see them (Flutter's counter
 /// counts the same way). Core checks them, and the byte limits, again.
-const nameMax = 26;
-const aboutMax = 140;
+int get nameMax => Pure.limits['profile_name'] as int;
+int get aboutMax => Pure.limits['profile_about'] as int;
 
 Future<void> showMyProfile(BuildContext context, GuildStore store) => Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => MyProfileScreen(

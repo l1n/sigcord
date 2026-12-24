@@ -9,6 +9,7 @@
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
+import 'core_icons.dart';
 import 'dms.dart' show NoteToSelfAvatar, PersonAvatar;
 import 'emoji.dart' show EmojiText;
 import 'pure.dart';
@@ -243,21 +244,18 @@ class _QuickSwitcherState extends State<QuickSwitcher> {
         height: 32,
         alignment: Alignment.center,
         decoration: BoxDecoration(color: Palette.rail, borderRadius: BorderRadius.circular(10)),
-        child: Text(icon ?? initialOf(name), style: TextStyle(fontSize: icon == null ? 14 : 18, color: Palette.header, fontWeight: FontWeight.w700)),
+        // Twemoji, as the rail draws it: the system's font drew 🦉 as a
+        // missing glyph on the iOS simulator.
+        child: icon != null && store != null
+            ? EmojiText(icon, store: store, maxLines: 1, emojiSize: 22)
+            : Text(icon ?? initialOf(name), style: TextStyle(fontSize: icon == null ? 14 : 18, color: Palette.header, fontWeight: FontWeight.w700)),
       );
     }
-    final IconData glyph = switch (kind) {
-      'thread' => Icons.forum_outlined,
-      'group' => Icons.group_rounded,
-      _ => switch (it['channel_kind']) {
-          'announcement' => Icons.campaign_rounded,
-          'forum' => Icons.forum_rounded,
-          'media' => Icons.perm_media_rounded,
-          'voice' => Icons.volume_up_rounded,
-          'stage' => Icons.podcasts_rounded,
-          _ => Icons.tag,
-        },
-    };
+    // Core's icon for its kind, as the channel list's (core_icons.dart).
+    final glyph = chatIcon(switch (kind) {
+      'thread' || 'group' => kind,
+      _ => it['channel_kind'] as String?,
+    });
     return Icon(glyph, color: Palette.muted, size: 22);
   }
 }

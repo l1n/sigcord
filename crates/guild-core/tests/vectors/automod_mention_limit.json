@@ -1,0 +1,44 @@
+{
+ "about": "AutoMod's mention limit row: its words, range (Discord's 1 to 50) and the value shown (5 when off).",
+ "core": "guild_core::automod_mentions::mention_limit",
+ "pure": "automod_mention_limit",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "limit": null
+   },
+   "out": {
+    "title": "Block mention spam",
+    "summary": "Off",
+    "min": 1,
+    "max": 50,
+    "value": 5
+   }
+  },
+  {
+   "in": {
+    "limit": 1
+   },
+   "out": {
+    "title": "Block mention spam",
+    "summary": "Blocks messages with more than 1 mention of people and roles. @everyone and @here count as one.",
+    "min": 1,
+    "max": 50,
+    "value": 1
+   }
+  },
+  {
+   "in": {
+    "limit": 20
+   },
+   "out": {
+    "title": "Block mention spam",
+    "summary": "Blocks messages with more than 20 mentions of people and roles. @everyone and @here count as one.",
+    "min": 1,
+    "max": 50,
+    "value": 20
+   }
+  }
+ ]
+}

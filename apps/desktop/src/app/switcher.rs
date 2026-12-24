@@ -253,15 +253,9 @@ impl GuildApp {
                     .child(label)
                     .into_any_element()
             }
-            SwitchKind::Channel | SwitchKind::Voice => glyph(match it.channel_kind.as_str() {
-                "announcement" => "megaphone",
-                "forum" => "message-square-text",
-                "media" => "image",
-                "voice" => "volume-2",
-                "stage" => "radio-tower",
-                _ => "hash",
-            }),
-            SwitchKind::Thread => glyph("messages-square"),
+            // Core's icon for its kind, as the channel list's.
+            SwitchKind::Channel | SwitchKind::Voice => glyph(super::channel_icons::of(&it.channel_kind, false)),
+            SwitchKind::Thread => glyph(super::channel_icons::of("thread", false)),
             SwitchKind::Group | SwitchKind::Person => match it.group.clone() {
                 Some(g) => self.chat_face(&g, &it.name, it.note_to_self, 22., cx).flex_none().into_any_element(),
                 None => self.face(&it.id, &it.name, 22., cx).flex_none().into_any_element(),

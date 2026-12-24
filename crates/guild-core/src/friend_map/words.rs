@@ -2,7 +2,7 @@
 //! (docs/design/shared-logic.md): distances, times, a friend's card facts,
 //! and the moments worth a notification.
 
-use super::{FriendView, MapEvent};
+use super::{weather, FriendView, MapEvent};
 use serde::Serialize;
 
 /// "just now", "5 min ago", "3 h ago", "2 d ago".
@@ -104,12 +104,15 @@ pub fn moment(e: &MapEvent, name: impl Fn(&crate::Aci) -> String) -> Option<(Str
 pub struct Fact {
     pub icon: &'static str,
     pub text: String,
+    /// Whose data it is, to show as a link beside it: (words, URL).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credit: Option<(&'static str, &'static str)>,
 }
 
 /// A friend's card, top to bottom.
 pub fn facts(f: &FriendView, now: u64) -> Vec<Fact> {
     let mut out = vec![];
-    let mut fact = |icon: &'static str, text: String| out.push(Fact { icon, text });
+    let mut fact = |icon: &'static str, text: String| out.push(Fact { icon, text, credit: (icon == "weather").then_some(weather::CREDIT) });
     if let Some(p) = &f.place {
         fact("place", p.clone());
     }

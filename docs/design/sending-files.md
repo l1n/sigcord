@@ -134,6 +134,39 @@ keeps unsent messages and shows them failed after a restart; so do we.
   world's unsent messages are carried into the new one by chat name
   (`demo::carry_sends`), at the end of that chat.
 
+### Several files at once (`staging.rs`, `client/staging.rs`, `lib/staging.dart`)
+
+The computer staged several files above its composers and sent them in a
+loop of its own; the phone took one, and a second replaced it (a share
+from another app staged its first and queued the rest, one after each
+send). Each app also had its own size check and words. Core decides now,
+for both:
+
+* **What may wait** (`staging::stage`): not a file already waiting (by
+  path, said nothing of), none over Signal's 100 MB for a file, and ten
+  in all, as a share from another app brings (docs/design/scale-and-storage.md,
+  Sharing in). Its words say which were left out and why, and `room`
+  says how many more may wait, which the phone's photo pickers take as
+  their limit. Whether files may wait there at all is still
+  `upload_refusal`'s; into an edit, `edit_paste`'s.
+* **How they go** (`Client::start_attachments`,
+  `start_attachments_in_thread`): as Signal's apps send several, a message
+  each, in the order they wait, the text as the first one's caption and
+  the reply on that one; in a thread, every one in it. Every file is
+  checked before any is queued, so a refusal (a timeout, AutoMod on the
+  caption) queues none and they all wait again, with the text. The
+  computer's loop had queued the first before the second was refused, and
+  put them all back.
+* **View-once** (`staging::view_once_ok`) is one photo or video alone,
+  above a chat's composer: with several waiting the switch goes, and
+  adding a second turns it off.
+* **On the phone** the + picks several (Android's photo picker up to
+  `room`, its documents picker and iOS's pickers too), Paste image and a
+  keyboard's picture add to what waits, and a share's files all wait at
+  once. One file shows as it did, with its view-once switch; several in a
+  row of their own, each with its ✕ (`WaitingFiles`). Files a pick or a
+  share couldn't read are counted in core's words (`staging::unread_notice`).
+
 ### Notification replies and threads
 
 A reply typed in a notification, or in a thread's (or forum post's)
@@ -230,3 +263,58 @@ pictures), BMP and HEIC become PNG.
   whether there's a picture doesn't read it, so Android shows its
   "pasted" notice and iOS its paste prompt only when Paste image is
   chosen.
+* **Refused before it's read** (`paste::refusal`). Whether a paste may
+  wait, and the words when it can't, never depend on the picture, so both
+  apps ask core first. A paste core was going to refuse (into an edit in
+  an archived thread, say) read the clipboard all the same, and Android
+  said "sigcord pasted from your clipboard" for nothing. Now the phone's
+  Paste image, a hardware keyboard's paste and a keyboard's picture say
+  why without reading or saving it; the desktop, whose ⌘V GPUI has
+  already read, asks the Mac's pasteboard only whether a picture is
+  hidden behind the text (its types), not for the picture.
+* **Into an edit** (`guild_core::paste`). An edit carries text only
+  (docs/design/message-view.md, Edit: our own text only), so a picture
+  pasted into one did nothing, and said nothing: the phone hid Paste image
+  while editing, and the desktop's edit box ignored ⌘V. Now it waits in
+  that chat's composer (a thread's, in its panel) to go as a new message,
+  as a paste there does; the edit stays open, its text as it was; and
+  core's notice says why, the same on both apps: "Edits can only change
+  text. The picture is waiting below to send as a new message." Where
+  that composer can't take files, nothing waits and the notice gives the
+  reason in a paste's own words (`upload_refusal`, core's now too, which
+  were the desktop's). The phone shows what waits above the edit, without
+  the view-once switch (it would clear the edit's text) or the caption
+  hint.
+* **The phone's thread composer** took no files at all, editing or not,
+  while the desktop's took pasted ones. It has the channel's pieces now:
+  the + (Photo, File; a poll goes in a channel), Paste image, a hardware
+  keyboard's paste and a keyboard's picture, and a paste into an edit
+  there. What's staged goes in the thread with the text as its caption,
+  and the reply, as in the channel (FFI `start_attachment_in_thread`).
+  Whether a file may wait is asked of core for both composers in one
+  place (`takeFiles` in `lib/paste.dart`: `upload_refusal`, `edit_paste`,
+  given the thread view for a thread's), so an archived thread, or a
+  post not sent yet, says why in the desktop's words.
+* **Slowmode holds the send, not the files** (`upload_refusal` has no
+  slowmode reason, on purpose). The phone shut its box for the whole
+  wait, so nothing could be typed, pasted or attached; the desktop let
+  files wait. Now the phone's box stays open during the wait, the + and
+  pastes stage as core allows, and Send (the keyboard's send key too)
+  waits for the countdown, as Discord's does. The + offers no poll then:
+  a poll goes at once, so slowmode would refuse it after it was written.
+  The desktop's Enter took the channel's staged files before it asked
+  about slowmode, so a send held by it kept the text and lost the files;
+  its thread composer cleared both before core refused. Both composers
+  now ask first (`slowmode_holds`) and keep both. The phone's thread
+  composer did the same. Its Send now waits out the channel's countdown,
+  as the channel's composer's does, and it clears the box only once core
+  has taken the send. So a refusal the phone didn't see coming (a wait
+  it hadn't counted) keeps the text, the file and the reply, and core's
+  words go on the composer's line.
+* **Where the notice shows.** The phone showed these notices as
+  SnackBars, which sit at the foot of the screen: with the keyboard up,
+  over the box, so "Edits can only change text..." hid the edit being
+  typed for 4 s. A composer's own notices (a paste's, a picked file's)
+  are a line at the top of that composer now (`lib/composer_notice.dart`),
+  among its other lines (what waits, the edit, the reply), for 7 s or
+  until ✕, as the desktop shows its notices just above its composer.

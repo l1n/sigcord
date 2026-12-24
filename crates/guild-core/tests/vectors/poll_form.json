@@ -1,0 +1,92 @@
+{
+ "about": "Create Poll's words and Signal's lengths (100 characters for the question and each answer), with so many answer boxes showing, in the chat of a kind and name (a text channel with its #; none if the name is empty): Add another answer only while there's room.",
+ "core": "guild_core::poll_words::form",
+ "pure": "poll_form",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "answers": 2,
+    "kind": "text",
+    "name": "general"
+   },
+   "out": {
+    "title": "Create a Poll in #general",
+    "note": "A Signal poll: everyone here can vote, in any Signal app.",
+    "question_hint": "What question do you want to ask?",
+    "answer_hint": "Type your answer",
+    "add": "Add another answer",
+    "count": "2 of 10 answers",
+    "multiple": "Allow multiple answers",
+    "send": "Post",
+    "question_max": 100,
+    "option_max": 100,
+    "min_options": 2,
+    "max_options": 10
+   }
+  },
+  {
+   "in": {
+    "answers": 10,
+    "kind": "group",
+    "name": "Book club"
+   },
+   "out": {
+    "title": "Create a Poll in Book club",
+    "note": "A Signal poll: everyone here can vote, in any Signal app.",
+    "question_hint": "What question do you want to ask?",
+    "answer_hint": "Type your answer",
+    "add": null,
+    "count": "10 of 10 answers",
+    "multiple": "Allow multiple answers",
+    "send": "Post",
+    "question_max": 100,
+    "option_max": 100,
+    "min_options": 2,
+    "max_options": 10
+   }
+  },
+  {
+   "in": {
+    "answers": 3,
+    "kind": "",
+    "name": ""
+   },
+   "out": {
+    "title": "Create a Poll",
+    "note": "A Signal poll: everyone here can vote, in any Signal app.",
+    "question_hint": "What question do you want to ask?",
+    "answer_hint": "Type your answer",
+    "add": "Add another answer",
+    "count": "3 of 10 answers",
+    "multiple": "Allow multiple answers",
+    "send": "Post",
+    "question_max": 100,
+    "option_max": 100,
+    "min_options": 2,
+    "max_options": 10
+   }
+  },
+  {
+   "in": {
+    "answers": 2,
+    "kind": "voice",
+    "name": "lounge"
+   },
+   "out": {
+    "title": "Create a Poll in lounge",
+    "note": "A Signal poll: everyone here can vote, in any Signal app.",
+    "question_hint": "What question do you want to ask?",
+    "answer_hint": "Type your answer",
+    "add": "Add another answer",
+    "count": "2 of 10 answers",
+    "multiple": "Allow multiple answers",
+    "send": "Post",
+    "question_max": 100,
+    "option_max": 100,
+    "min_options": 2,
+    "max_options": 10
+   }
+  }
+ ]
+}

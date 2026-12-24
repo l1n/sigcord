@@ -14,10 +14,10 @@ import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
 
-/// The most tags a listing has (core's MAX_LISTING_TAGS) and the longest
-/// description (MAX_LISTING).
-const maxListingTags = 5;
-const maxListingChars = 300;
+/// The most tags a listing has and the longest description, asked of core
+/// (MAX_LISTING_TAGS, MAX_LISTING), which checks them.
+int get maxListingTags => Pure.limits['listing_tags'] as int;
+int get maxListingChars => Pure.limits['listing_chars'] as int;
 
 Future<void> showDiscover(BuildContext context, GuildStore store) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => DiscoverScreen(store: store)));
@@ -265,19 +265,19 @@ class _ListingCardState extends State<ListingCard> {
             const SizedBox(width: 12),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                // Core's words, the computer's too.
                 name.isEmpty
-                    ? Text(failed ? 'A Signal group' : 'Loading…',
+                    ? Text(Pure.inviteWords['unnamed'] as String,
                         style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, color: Palette.muted))
                     : EmojiText(name,
                         store: store, style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, color: Palette.header)),
                 const SizedBox(height: 2),
                 Text(
-                  [
-                    if (count != null) '$count ${count == 1 ? 'member' : 'members'}',
-                    if (p != null && p['server'] != true) 'Signal group',
-                    if (p?['approval'] == true) 'Asks to join',
-                    if (failed) 'Couldn’t check the link',
-                  ].join(' · '),
+                  failed
+                      ? Pure.inviteWords['lookup_failed'] as String
+                      : p == null
+                          ? Pure.inviteWords['looking_up'] as String
+                          : Pure.inviteFacts(count ?? 0, server: p['server'] == true, approval: p['approval'] == true),
                   style: TextStyle(fontSize: 12.5, color: Palette.muted),
                 ),
               ]),

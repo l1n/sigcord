@@ -67,6 +67,11 @@ impl EmojiSearch {
         .detach();
         EmojiSearch { input, open: None, stale: false, hits: vec![], hits_for: None, highlight: 0, grid: ScrollHandle::new() }
     }
+
+    /// Its box has the keyboard (keys.rs: the picker keys still work there).
+    pub(super) fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.input.read(cx).focus_handle(cx).is_focused(window)
+    }
 }
 
 /// Where the highlight goes from `at` among `n` results, a row being

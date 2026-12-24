@@ -35,3 +35,9 @@
   as a tint. Frames are padding and borders only, with no blur or shadow,
   so they cost nothing to draw. GPUI clips to rectangles, so the desktop
   pads 3 px inside each frame to keep square children off its corners.
+* **Titles start on the left**, on both phones, as the desktop's headers
+  and Discord's chat headers do (`centerTitle: false` in the theme).
+  Flutter centres a title on iOS when its bar has one action or none, so
+  the same screen differed between the phones. Discord's own pushed
+  screens couldn't be checked on Android; its iOS app centres some
+  ("New Message"), so this follows the desktop.

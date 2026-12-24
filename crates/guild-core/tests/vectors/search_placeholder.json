@@ -1,0 +1,20 @@
+{
+ "about": "The search box's placeholder, as Discord's: \"Search Night Owls\" in a server, \"Search Signal\" from Home or with the phone's server chip off. The phone said \"Search everywhere\".",
+ "core": "guild_core::search::placeholder",
+ "pure": "search_placeholder",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "server": "Night Owls"
+   },
+   "out": "Search Night Owls"
+  },
+  {
+   "in": {
+    "server": null
+   },
+   "out": "Search Signal"
+  }
+ ]
+}

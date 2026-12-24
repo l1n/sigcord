@@ -62,7 +62,8 @@ class NativeError implements Exception {
   /// Core's refusals: "timed_out" (with [until], ms), "slowmode" (with
   /// [wait], seconds), "automod", "no_send", "rules_first" (agree to the
   /// server's rules first), "onboard_first" (answer its onboarding
-  /// questions first); and "unreachable" (Signal's file servers).
+  /// questions first), "not_joined", "admins_only" (and more: guild-ffi
+  /// refusal.rs); and "unreachable" (Signal's file servers).
   final String? code;
   final int? until;
   final int? wait;
@@ -70,8 +71,12 @@ class NativeError implements Exception {
   /// A refusal in core's words for the person, as the desktop says it
   /// (guild-ffi refusal.rs).
   final String? text;
+
+  /// Core's words where it has them, so every '$e' a screen shows (an
+  /// activity's start, a call's) says what the computer says, not the
+  /// raw error.
   @override
-  String toString() => message;
+  String toString() => text ?? message;
 }
 
 // ------------------------------------------------------------- worker isolate
@@ -304,6 +309,19 @@ class Guild {
     await _changes.close();
   }
 }
+
+/// This phone's key store, and a made-up account encrypted with it, in
+/// [dir] (`sg_at_rest_selftest`): "PASS …", or why not.
+Future<String> atRestSelftest(String dir) => Isolate.run(() {
+      final lib = Platform.isAndroid ? DynamicLibrary.open('libguild_ffi.so') : DynamicLibrary.process();
+      final test = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Utf8>), Pointer<Utf8> Function(Pointer<Utf8>)>('sg_at_rest_selftest');
+      final d = dir.toNativeUtf8();
+      try {
+        return _Lib().take(test(d));
+      } finally {
+        malloc.free(d);
+      }
+    });
 
 /// HTTPS from Rust, checked on this device (`sg_tls_selftest`): a page with
 /// a good certificate, then two with bad ones; one line each.

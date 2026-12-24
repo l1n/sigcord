@@ -28,7 +28,9 @@ shows Mutual Servers and Signal's chat details show "N groups in common"
   "No servers or groups in common") and Signal's "Member of A, B and C"
   (three names, then "and N more"), so the apps say the same thing. As
   Signal does, a stranger's message request with nothing in common adds
-  "Review requests carefully."
+  "Review requests carefully." (`InCommon::caution`, which the phone asks
+  for with `request`): at the start of the chat, and on phones in its
+  details too, which weren't told the chat was a request before.
 * **Where.** The friend map's card, as one line until clicked or tapped.
   Desktop: the profile card and the member panel, and the start of a 1:1
   chat, with each place as a chip. Phones: the profile and member sheets

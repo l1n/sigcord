@@ -1,0 +1,20 @@
+{
+ "about": "A check that didn't go through, and why, with one full stop.",
+ "core": "guild_core::challenge::not_verified",
+ "pure": "verify_failed",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "why": "Signal didn't take the answer"
+   },
+   "out": "Couldn't verify: Signal didn't take the answer."
+  },
+  {
+   "in": {
+    "why": "connection lost."
+   },
+   "out": "Couldn't verify: connection lost."
+  }
+ ]
+}

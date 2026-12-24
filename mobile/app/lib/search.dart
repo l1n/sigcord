@@ -10,7 +10,6 @@ import 'dms.dart';
 import 'emoji.dart';
 import 'pure.dart';
 import 'rich.dart';
-import 'special.dart' show specialSummary;
 import 'store.dart';
 import 'theme.dart';
 import 'webhook_avatar.dart';
@@ -37,7 +36,8 @@ class _SearchScreenState extends State<SearchScreen> {
   Timer? _debounce;
   int _seq = 0;
 
-  static const _filters = ['from:', 'in:', 'has:file', 'has:image', 'has:link', 'has:poll', 'has:sticker', 'mentions:me'];
+  /// Core's filters for the chips, and its options for the help.
+  final _options = Pure.searchOptions();
 
   @override
   void initState() {
@@ -99,7 +99,8 @@ class _SearchScreenState extends State<SearchScreen> {
           onSubmitted: (_) => _run(),
           decoration: InputDecoration(
             isDense: true,
-            hintText: scope == null ? 'Search everywhere' : 'Search ${widget.scopeName ?? 'this server'}',
+            // Core's words, the computer's too: "Search Night Owls", "Search Signal".
+            hintText: Pure.searchPlaceholder(scope == null ? null : widget.scopeName),
             prefixIcon: const Icon(Icons.search),
             suffixIcon: q.text.isEmpty
                 ? null
@@ -130,7 +131,7 @@ class _SearchScreenState extends State<SearchScreen> {
                   },
                 ),
               ),
-            for (final f in _filters)
+            for (final f in _options.filters)
               Padding(
                 padding: const EdgeInsets.only(right: 6),
                 child: ActionChip(label: Text(f), onPressed: () => _addFilter(f)),
@@ -140,9 +141,9 @@ class _SearchScreenState extends State<SearchScreen> {
         if (busy) const LinearProgressIndicator(minHeight: 2),
         Expanded(
           child: h == null
-              ? const _Help()
+              ? _Help(options: _options.options, scope: scope == null ? null : widget.scopeName)
               : h.isEmpty
-                  ? Center(child: Text('No messages match.', style: TextStyle(color: Palette.muted)))
+                  ? const _NoResults()
                   : ListView.separated(
                       itemCount: h.length + 1,
                       separatorBuilder: (_, __) => const Divider(height: 1, indent: 16, endIndent: 16),
@@ -165,31 +166,50 @@ class _SearchScreenState extends State<SearchScreen> {
 }
 
 class _Help extends StatelessWidget {
-  const _Help();
+  const _Help({required this.options, required this.scope});
+  final List<Map<String, dynamic>> options;
+
+  /// The server searched, by name; null for all of Signal.
+  final String? scope;
   @override
   Widget build(BuildContext context) => ListView(padding: const EdgeInsets.all(20), children: [
         Text('SEARCH OPTIONS', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
         const SizedBox(height: 10),
-        const _HelpRow('from:', 'ada', 'messages by someone'),
-        const _HelpRow('in:', 'general', 'in a channel or chat'),
-        const _HelpRow('has:', 'file · image · link · poll · sticker', 'messages with one'),
-        const _HelpRow('mentions:', 'me', 'messages that mention you'),
-        const _HelpRow('"', 'exact phrase"', 'words in this order'),
+        for (final o in options) _HelpRow(o['key'] as String, o['example'] as String),
+        const SizedBox(height: 4),
+        Text(Pure.searchScopeNote(scope), style: TextStyle(fontSize: 12, color: Palette.faint)),
       ]);
 }
 
+/// Nothing found, in core's words (the computer's too).
+class _NoResults extends StatelessWidget {
+  const _NoResults();
+  @override
+  Widget build(BuildContext context) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.search_off_rounded, size: 48, color: Palette.faint),
+            const SizedBox(height: 10),
+            Text(Pure.chatWords['no_results'] as String, style: TextStyle(fontWeight: FontWeight.w700, color: Palette.header)),
+            const SizedBox(height: 4),
+            Text(Pure.chatWords['no_results_note'] as String, textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, color: Palette.muted)),
+          ]),
+        ),
+      );
+}
+
+/// An option as core words it: the filter, and what follows it.
 class _HelpRow extends StatelessWidget {
-  const _HelpRow(this.key_, this.example, this.what);
+  const _HelpRow(this.key_, this.example);
   final String key_;
   final String example;
-  final String what;
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(bottom: 10),
         child: Text.rich(TextSpan(children: [
           TextSpan(text: key_, style: TextStyle(fontWeight: FontWeight.w700, color: Palette.header)),
-          TextSpan(text: example, style: TextStyle(color: Palette.text)),
-          TextSpan(text: '  $what', style: TextStyle(color: Palette.muted)),
+          TextSpan(text: ' $example', style: TextStyle(color: Palette.muted)),
         ])),
       );
 }
@@ -244,18 +264,12 @@ class SearchHitRow extends StatelessWidget {
                   const SizedBox(width: 8),
                   Text(Pure.whenLabel(m['sent_at'] as int), style: TextStyle(fontSize: 11.5, color: Palette.muted)),
                 ]),
-                if (m['poll'] != null)
-                  Row(children: [
-                    Icon(Icons.poll_outlined, size: 18, color: Palette.muted),
-                    const SizedBox(width: 6),
-                    Expanded(child: EmojiText('${(m['poll'] as Json)['question']}', store: store)),
-                  ])
-                else if (spansOf(m).isNotEmpty)
-                  MessageText(store: store, spans: spansOf(m), size: 18, maxLines: 4, groupMentions: ((m['group_mentions'] as List?) ?? const []).cast<Json>())
-                else if (specialSummary(m) case final s?)
-                  Text(s, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.muted, fontStyle: FontStyle.italic))
-                else if (((m['attachments'] as List?) ?? []).isNotEmpty)
-                  Text('Attachment', style: TextStyle(color: Palette.muted, fontStyle: FontStyle.italic)),
+                // The text (a poll's is its question, below), then core's
+                // preview line, as the inbox draws (the computer's too).
+                if (m['poll'] == null && spansOf(m).isNotEmpty)
+                  MessageText(store: store, spans: spansOf(m), size: 18, maxLines: 4, groupMentions: ((m['group_mentions'] as List?) ?? const []).cast<Json>()),
+                if (hit['preview'] case final String p)
+                  EmojiText(p, store: store, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.muted, fontStyle: FontStyle.italic)),
               ]),
             ),
           ]),

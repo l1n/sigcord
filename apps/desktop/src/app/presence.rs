@@ -40,8 +40,10 @@ pub(super) struct Faces {
 }
 
 impl Faces {
-    /// Drop someone's photo and card; they're fetched again when shown.
+    /// Drop someone's photo and card; they're fetched again when shown
+    /// (a photo being fetched now too: that one's answer is already old).
     pub(super) fn forget(&mut self, aci: &str) {
+        self.queued.remove(aci);
         self.photos.remove(aci);
         self.profiles.remove(aci);
     }
@@ -245,6 +247,12 @@ impl GuildApp {
         }
     }
 
+    /// As if ten idle minutes had set us Idle.
+    #[cfg(test)]
+    pub(super) fn debug_went_idle(&mut self) {
+        self.faces.auto_idle = true;
+    }
+
     /// Quitting: tell servers we're offline (waiting a moment for it), and
     /// put back an Online that only idling had changed.
     pub(super) fn quit_presence(&mut self) {
@@ -404,7 +412,8 @@ impl GuildApp {
         let mk = |placeholder: &str, value: Option<String>, window: &mut Window, cx: &mut Context<Self>| {
             let placeholder = placeholder.to_string();
             cx.new(|cx| {
-                let mut s = InputState::new(window, cx).placeholder(placeholder);
+                // Core's most (limits.rs), the phone's too.
+                let mut s = InputState::new(window, cx).placeholder(placeholder).validate(|s, _| s.chars().count() <= guild_core::limits::MAX_CUSTOM_STATUS);
                 if let Some(v) = value {
                     s.set_value(v, window, cx);
                 }
@@ -424,7 +433,9 @@ impl GuildApp {
                         let val = |e: &Entity<InputState>, cx: &App| Some(e.read(cx).value().trim().to_string()).filter(|s| !s.is_empty());
                         let (text, emoji) = (val(&f.text, cx), val(&f.emoji, cx));
                         let now = crate::local_time::local(notify::now_ms());
-                        let until = if text.is_some() || emoji.is_some() { guild_core::presence::clear_at(f.clear, now) } else { None };
+                        // Today's midnight with the offsets there (a night the clocks change).
+                        let probes = guild_core::when::midnight_probes(now).map(crate::local_time::local);
+                        let until = if text.is_some() || emoji.is_some() { guild_core::presence::clear_at(f.clear, now, &probes) } else { None };
                         app2.update(cx, |a, cx| a.set_custom_status(text, emoji, until, cx));
                         w.close_dialog(cx);
                     }),
@@ -512,14 +523,16 @@ impl GuildApp {
         }
         // Discord's Mutual Servers, Signal's groups in common (in_common.rs).
         body = body.children(self.render_in_common(&aci, cx));
-        let how = if is_me {
-            "You"
+        // Which app they use is core's line (menu_words::client_line), as
+        // the phone's member sheet says it.
+        let how: SharedString = if is_me {
+            "You".into()
         } else if blocked {
-            "Blocked"
-        } else if member.as_ref().is_some_and(|m| !m.uses_client) {
-            "Uses the regular Signal app"
+            "Blocked".into()
+        } else if let Some(m) = &member {
+            m.client_line.clone().into()
         } else {
-            "On Signal"
+            "On Signal".into()
         };
         body = body.child(div().pt_2().text_xs().text_color(if blocked { t::danger() } else { t::faint() }).child(how));
         let who2 = who.clone();
@@ -532,6 +545,14 @@ impl GuildApp {
                     this.user_card = None;
                     this.set_blocked_ui(who.clone(), !blocked, w, cx);
                 }))
+        });
+        // The rest of what a right-click on them offers.
+        let more = (!is_me).then(|| {
+            let aci = aci.clone();
+            Self::icon_btn("user-card-more", "ellipsis", "More", false)
+                .size(px(36.))
+                .bg(t::hover_strong())
+                .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.open_member_menu(aci.clone(), false, ev.position(), cx)))
         });
         let report = self.report_member_button(&who, cx);
         let manage = in_server.then(|| {
@@ -571,7 +592,8 @@ impl GuildApp {
                 )
                 .children(manage)
                 .children(report)
-                .children(block),
+                .children(block)
+                .children(more),
         );
         if !is_me {
             body = body.child(
@@ -586,13 +608,15 @@ impl GuildApp {
                     .cursor_pointer()
                     .hover(|s| s.underline())
                     .child(tw::icon("shield-check", px(12.)).text_color(t::link()))
-                    .child("View safety number")
+                    .child(guild_core::dm_words::VIEW_SAFETY_NUMBER)
                     .on_click(cx.listener(move |this, _, w, cx| {
                         this.user_card = None;
                         this.open_safety_number(who2.clone(), w, cx);
                     })),
             );
         }
+        // Developer Mode's ids (copy_ids.rs).
+        body = body.children(self.copy_rows("user-card-copy", &guild_core::engine::copy_ids::CopyTarget::User { aci: aci.clone() }, cx));
         let card = div()
             .id("user-card")
             .occlude()

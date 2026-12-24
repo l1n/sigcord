@@ -1,0 +1,10 @@
+{
+ "about": "Removing a bot's slash commands from the server. Once only the phone asked.",
+ "core": "guild_core::asks::remove_commands_confirm",
+ "pure": "remove_commands_confirm",
+ "dart": null,
+ "cases": [
+  {"in": {"name": "Weatherbot", "commands": 1}, "out": {"title": "Remove Weatherbot's commands?", "body": "Its command won't be offered any more, and Weatherbot's app stops answering them here.", "action": "Remove", "danger": true, "reason": null}},
+  {"in": {"name": "Weatherbot", "commands": 3}, "out": {"title": "Remove Weatherbot's commands?", "body": "Its 3 commands won't be offered any more, and Weatherbot's app stops answering them here.", "action": "Remove", "danger": true, "reason": null}}
+ ]
+}

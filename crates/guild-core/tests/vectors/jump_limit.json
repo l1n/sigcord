@@ -1,0 +1,29 @@
+{
+ "about": "How many messages to read so one depth back shows with the 20 read ones kept above it.",
+ "core": "guild_core::present::limit_for",
+ "pure": "jump_limit",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "depth": 5,
+    "limit": 50
+   },
+   "out": 50
+  },
+  {
+   "in": {
+    "depth": 45,
+    "limit": 50
+   },
+   "out": 65
+  },
+  {
+   "in": {
+    "depth": 0,
+    "limit": 0
+   },
+   "out": 20
+  }
+ ]
+}

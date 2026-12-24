@@ -439,6 +439,7 @@ void main() {
     late FakeNative native;
     late UpdateWatcher w;
     late ValueNotifier<bool> calling;
+    late List<String> logged;
 
     setUp(() {
       dir = Directory.systemTemp.createTempSync('sg-updates-auto');
@@ -447,6 +448,7 @@ void main() {
         ..autoOn = true
         ..allowed = true;
       calling = ValueNotifier(false);
+      logged = [];
       w = UpdateWatcher(
         call: bridge.call,
         callApart: bridge.apart,
@@ -455,6 +457,7 @@ void main() {
         config: () async => cfg,
         inCall: () => calling.value,
         calls: calling,
+        log: logged.add,
       );
       // The app on screen, as when an account opens.
       w.didChangeAppLifecycleState(AppLifecycleState.resumed);
@@ -466,6 +469,7 @@ void main() {
       dir.deleteSync(recursive: true);
       UpdateWatcher.settle = const Duration(seconds: 5);
       UpdateWatcher.lookAgain = const Duration(minutes: 1);
+      UpdateWatcher.holdNotice = const Duration(hours: 1);
     });
 
     Future<void> until(bool Function() ok) async {
@@ -522,6 +526,59 @@ void main() {
       expect(quietly(), isEmpty);
       calling.value = false;
       await until(() => w.phase == 'installing');
+    });
+
+    // A phone's call state once stayed "ringing" for five hours (a lost
+    // end, fixed in core since), and the update waited all that time with
+    // nothing to see but the banner inside the app.
+    test('held by a call: why goes in the debug log once, not at every look; no notification within the hour', () async {
+      UpdateWatcher.lookAgain = const Duration(milliseconds: 20);
+      calling.value = true;
+      await w.start();
+      await until(() => w.phase == 'ready');
+      w.didChangeAppLifecycleState(AppLifecycleState.paused);
+      await idle(200);
+      expect(w.phase, 'ready');
+      expect(native.asked.where((a) => a.startsWith('notify') || a.startsWith('install')), isEmpty);
+      expect(logged, [
+        'offered 1.2.3 (2045), to install by itself',
+        '1.2.3 (2045) checked: it installs by itself when nothing needs the app',
+        '1.2.3 (2045) waits to install by itself: the app is on screen',
+        '1.2.3 (2045) waits to install by itself: a call is ringing or under way',
+      ]);
+      calling.value = false;
+      await until(() => w.phase == 'installing');
+      expect(logged.last, 'installing 1.2.3 (2045) by itself');
+    });
+
+    test('held past holdNotice with the app away: the person is told, once; it still goes by itself when it can', () async {
+      UpdateWatcher.lookAgain = const Duration(milliseconds: 20);
+      UpdateWatcher.holdNotice = Duration.zero;
+      calling.value = true;
+      await w.start();
+      await until(() => w.phase == 'ready');
+      w.didChangeAppLifecycleState(AppLifecycleState.paused);
+      await until(() => native.asked.contains('notify 1.2.3 2045'));
+      // More looks: still one notification, and still waiting to go by itself.
+      await idle(150);
+      expect(native.asked.where((a) => a.startsWith('notify')).length, 1);
+      expect((w.phase, quietly().isEmpty), ('ready', true));
+      expect(logged.where((l) => l.endsWith('(a call is ringing or under way): notifying')).length, 1);
+      // Its tap would install now, Android asking (as "tapping the
+      // notification installs that version"); here the call ends first.
+      calling.value = false;
+      await until(() => w.phase == 'installing');
+      expect(quietly(), ['install signal-guilds-2045-7.apk 2045 by itself']);
+    });
+
+    test('held while the app is on screen: no notification, however long (the banner says it)', () async {
+      UpdateWatcher.lookAgain = const Duration(milliseconds: 20);
+      UpdateWatcher.holdNotice = Duration.zero;
+      await w.start();
+      await until(() => w.phase == 'ready');
+      await idle(150);
+      expect(native.asked.where((a) => a.startsWith('notify') || a.startsWith('install')), isEmpty);
+      expect(logged.last, '1.2.3 (2045) waits to install by itself: the app is on screen');
     });
 
     test('not while one of our messages uploads: once it has gone', () async {
@@ -586,11 +643,15 @@ void main() {
       w.didChangeAppLifecycleState(AppLifecycleState.paused);
       await until(() => quietly().isNotEmpty);
       await until(() => w.phase == 'ready');
-      // Looked at again by itself.
+      // Looked at again by itself. It looks every 50 ms, so under load it
+      // may have tried (and been told later) more than once before this:
+      // count from the switch, not from the start.
       native.autoAnswer = UpdateNative.ask;
+      final tries = quietly().length;
       await until(() => w.phase == 'idle');
       expect(native.asked.last, 'notify 1.2.3 2045');
-      expect(quietly().length, 2);
+      expect(quietly().length, tries + 1);
+      expect(quietly().length, greaterThanOrEqualTo(2));
     });
 
     test('"Install unknown apps" not yet on: as before, the person installs the first one', () async {

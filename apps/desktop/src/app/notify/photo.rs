@@ -4,9 +4,12 @@
 //! so a group's shows the sender too, as on iOS.) macOS attaches a file,
 //! so each picture is written as a PNG to our own cache folder, readable
 //! by us alone; macOS takes the file when it shows the notification, and
-//! any left an hour later go.
+//! any left an hour later go. Windows' toasts read a file too, for as long
+//! as they're up, so toast.rs deletes each with its toast. Linux takes the
+//! pixels, so nothing is written there.
 
-// Only the presage build posts with pictures; the tests use the rest.
+// Each system uses part of this; on the Mac only the presage build posts
+// with pictures. The tests use the rest.
 #![cfg_attr(not(all(target_os = "macos", feature = "presage")), allow(dead_code))]
 
 use crate::app::{avatar_color, initials};
@@ -22,12 +25,18 @@ const SIDE: u32 = 128;
 const STALE: Duration = Duration::from_secs(3600);
 
 /// The picture for a message from `aci`, written out for macOS to attach.
-/// A webhook's or bridged author's post (`webhook_picture`) shows the
-/// picture its host sent, not the host's photo. Without `with_photo`,
-/// their initials.
 pub(super) async fn for_sender(client: guild_core::Client, svg: SvgRenderer, aci: String, name: String, webhook_picture: Option<guild_core::Attachment>, with_photo: bool) -> Option<PathBuf> {
+    let img = drawn(client, svg, aci, name, webhook_picture, with_photo).await?;
+    tokio::task::spawn_blocking(move || write(&png(&img))).await.ok().flatten()
+}
+
+/// The picture for a message from `aci`. A webhook's or bridged author's
+/// post (`webhook_picture`) shows the picture its host sent, not the
+/// host's photo. Without `with_photo`, their initials, and their photo
+/// isn't even fetched.
+pub(super) async fn drawn(client: guild_core::Client, svg: SvgRenderer, aci: String, name: String, webhook_picture: Option<guild_core::Attachment>, with_photo: bool) -> Option<image::RgbaImage> {
     let photo = if with_photo { sender_photo(&client, &aci, webhook_picture.as_ref()).await } else { None };
-    tokio::task::spawn_blocking(move || write(&picture(&svg, photo.as_deref(), &aci, &name)?)).await.ok().flatten()
+    tokio::task::spawn_blocking(move || picture(&svg, photo.as_deref(), &aci, &name)).await.ok().flatten()
 }
 
 /// Their profile photo, or a webhook post's picture (an attachment, cached
@@ -41,11 +50,13 @@ async fn sender_photo(client: &guild_core::Client, aci: &str, webhook_picture: O
     }
 }
 
-/// The picture as a PNG: the photo if there's one we can read, else the
-/// initials.
-pub(super) fn picture(svg: &SvgRenderer, photo: Option<&[u8]>, aci: &str, name: &str) -> Option<Vec<u8>> {
-    let img = photo.and_then(|p| round_photo(svg, p)).or_else(|| initials_image(svg, aci, name))?;
-    Some(guild_core::png::encode_rgba(img.width(), img.height(), img.as_raw()))
+/// The photo if there's one we can read, else the initials.
+fn picture(svg: &SvgRenderer, photo: Option<&[u8]>, aci: &str, name: &str) -> Option<image::RgbaImage> {
+    photo.and_then(|p| round_photo(svg, p)).or_else(|| initials_image(svg, aci, name))
+}
+
+pub(super) fn png(img: &image::RgbaImage) -> Vec<u8> {
+    guild_core::png::encode_rgba(img.width(), img.height(), img.as_raw())
 }
 
 /// The photo's middle square, scaled to `SIDE` and cut round.
@@ -97,9 +108,10 @@ fn rgba(img: Arc<RenderImage>) -> Option<image::RgbaImage> {
     image::RgbaImage::from_raw(s.width.0 as u32, s.height.0 as u32, px)
 }
 
-/// ~/Library/Caches/signal-guilds/notification-photos, ours alone.
-fn dir() -> Option<PathBuf> {
-    let d = PathBuf::from(std::env::var_os("HOME")?).join("Library/Caches/signal-guilds/notification-photos");
+/// notification-photos in our cache folder (on a Mac,
+/// ~/Library/Caches/signal-guilds), ours alone.
+pub(super) fn dir() -> Option<PathBuf> {
+    let d = crate::places::cache_root().join("notification-photos");
     std::fs::create_dir_all(&d).ok()?;
     #[cfg(unix)]
     std::fs::set_permissions(&d, std::os::unix::fs::PermissionsExt::from_mode(0o700)).ok()?;
@@ -112,8 +124,13 @@ pub(super) fn write(png: &[u8]) -> Option<PathBuf> {
 }
 
 fn write_in(dir: &Path, png: &[u8]) -> std::io::Result<PathBuf> {
-    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     sweep(dir, STALE);
+    write_new(dir, png)
+}
+
+/// Write one, leaving the others be.
+pub(super) fn write_new(dir: &Path, png: &[u8]) -> std::io::Result<PathBuf> {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     // One file per notification (macOS takes it); one copy runs per
     // account, so the process id keeps theirs apart.
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -157,6 +174,10 @@ mod tests {
         image::load_from_memory_with_format(png, image::ImageFormat::Png).unwrap().to_rgba8()
     }
 
+    fn drawn_png(photo: Option<&[u8]>, aci: &str, name: &str) -> Vec<u8> {
+        png(&picture(&svg(), photo, aci, name).unwrap())
+    }
+
     fn color_of(aci: &str) -> [u8; 3] {
         let c = avatar_color(aci);
         [c.r, c.g, c.b].map(|v| (v * 255.0).round() as u8)
@@ -168,7 +189,7 @@ mod tests {
 
     #[test]
     fn without_a_photo_its_their_initials_on_their_colour() {
-        let img = decode(&picture(&svg(), None, "aci-ada", "Ada Lovelace").unwrap());
+        let img = decode(&drawn_png(None, "aci-ada", "Ada Lovelace"));
         assert_eq!(img.dimensions(), (SIDE, SIDE));
         assert_eq!(img.get_pixel(1, 1).0[3], 0, "round: the corners are clear");
         assert!(near(img.get_pixel(12, SIDE / 2).0, color_of("aci-ada")), "{:?}", img.get_pixel(12, SIDE / 2));
@@ -184,7 +205,7 @@ mod tests {
         let (w, h) = (200u32, 100u32);
         let px: Vec<u8> = (0..w * h).flat_map(|i| if i % w < w / 2 { [255, 0, 0, 255] } else { [0, 0, 255, 255] }).collect();
         let photo = guild_core::png::encode_rgba(w, h, &px);
-        let img = decode(&picture(&svg(), Some(&photo), "aci-ada", "Ada").unwrap());
+        let img = decode(&drawn_png(Some(&photo), "aci-ada", "Ada"));
         assert_eq!(img.dimensions(), (SIDE, SIDE));
         assert!(near(img.get_pixel(SIDE / 4, SIDE / 2).0, [255, 0, 0]));
         assert!(near(img.get_pixel(SIDE * 3 / 4, SIDE / 2).0, [0, 0, 255]));
@@ -212,7 +233,7 @@ mod tests {
             let got = sender_photo(you, &m.author, m.webhook_avatar.as_ref()).await;
             assert_eq!(got.as_deref(), Some(guild_core::demo::bridged_picture().as_slice()));
             // Drawn round: the face's yellow in the middle, not the initials.
-            let img = decode(&picture(&svg(), got.as_deref(), &m.author, "Dee").unwrap());
+            let img = decode(&drawn_png(got.as_deref(), &m.author, "Dee"));
             assert!(near(img.get_pixel(SIDE / 2, SIDE / 2).0, [0xFF, 0xC5, 0x3D]), "{:?}", img.get_pixel(SIDE / 2, SIDE / 2));
             assert_eq!(img.get_pixel(1, 1).0[3], 0);
             // A member's post still asks for their profile photo.
@@ -222,7 +243,7 @@ mod tests {
 
     #[test]
     fn a_photo_we_cant_read_gives_the_initials() {
-        let img = decode(&picture(&svg(), Some(b"\xFF\xD8\xFFnot really a jpeg"), "aci-sam", "Sam").unwrap());
+        let img = decode(&drawn_png(Some(b"\xFF\xD8\xFFnot really a jpeg"), "aci-sam", "Sam"));
         assert!(near(img.get_pixel(12, SIDE / 2).0, color_of("aci-sam")));
     }
 

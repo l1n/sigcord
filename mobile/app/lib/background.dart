@@ -44,12 +44,29 @@ class NativeBackground {
   static Future<void> linking(bool on) => _call('linking', {'on': on});
 
   /// What's ringing us (null: nothing). Shown only while we're not in front.
-  static Future<void> ring(String? title, [String body = '']) => _call('ring', title == null ? {} : {'title': title, 'body': body});
+  /// [key] names the ring (the call state's `ring_notice`): one
+  /// notification for each, changed in place, and it alerts once however
+  /// often it's put back; [until] (ms) is when it goes at the latest.
+  static Future<void> ring(String? title, {String body = '', String? key, int? until}) => _call(
+      'ring',
+      title == null
+          ? {}
+          : {
+              'title': title,
+              'body': body,
+              'key': key ?? title,
+              if (until != null) 'until': until,
+            });
+
+  /// The call over the lock screen, as JSON from lock_call.dart (null:
+  /// none). Shown only while the phone's locked.
+  static Future<void> callScreen(String? json) => _call('callScreen', {'screen': json});
 
   static Future<bool> askBatteryExempt() async => await _call<bool>('askBatteryExempt') ?? false;
   static Future<bool> fullScreenSettings() async => await _call<bool>('fullScreenSettings') ?? false;
 
-  /// Answer or Decline on the ring's notification.
+  /// Answer or Decline on the ring's notification, or a button pressed
+  /// on the call over the lock screen (by its id).
   static void onCallAction(void Function(String action) f) {
     ch.setMethodCallHandler((call) async {
       if (call.method == 'callAction' && call.arguments is String) f(call.arguments as String);

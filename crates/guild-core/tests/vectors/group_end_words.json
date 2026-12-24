@@ -15,6 +15,10 @@
   {"in": {"reason": "CallManagerIsBusy"}, "out": "You're in another call"},
   {"in": {"reason": "ServerChangedDemuxId"}, "out": "The call restarted: join again"},
   {"in": {"reason": "InternalFailure"}, "out": "Call failed"},
-  {"in": {"reason": "SomethingNew"}, "out": "Disconnected from the call"}
+  {"in": {"reason": "SomethingNew"}, "out": "Disconnected from the call"},
+  {"in": {"reason": "SfuClientFailedToJoin/400"}, "out": "Couldn't join: Signal's call server refused the request (400)"},
+  {"in": {"reason": "SfuClientFailedToJoin/403"}, "out": "Couldn't join: Signal's call server didn't let you in (403)"},
+  {"in": {"reason": "SfuClientFailedToJoin/429"}, "out": "Couldn't join: Signal's call server is busy, try again later (429)"},
+  {"in": {"reason": "SfuClientFailedToJoin/503"}, "out": "Couldn't join: Signal's call server had a problem (503)"}
  ]
 }

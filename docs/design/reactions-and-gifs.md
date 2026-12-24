@@ -19,7 +19,10 @@ message's GIF (an `image/gif`, or an MP4 or WebP with Signal's GIF flag) into
 `gifs/` in the data folder, named by a hash of its bytes so a GIF saved twice
 is kept once, with `gifs/index.json` listing them newest first (up to 500,
 25 MB each). `send_gif` sends one with the GIF flag set on the attachment
-pointer. They aren't synced between devices.
+pointer. They aren't synced between devices. Which of a message's files
+can be saved is core's too (`media::saveable_gif`, on the view as
+`actions.save_gifs`): each such file, on both apps (DESIGN.md, The
+message view).
 
 GIF search (`gifsearch.rs`) uses GIPHY with the user's own API key, kept in
 `gif-search.json` in the data folder; with none set it's off. Core builds

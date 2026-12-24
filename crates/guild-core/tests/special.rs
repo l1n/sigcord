@@ -34,7 +34,7 @@ async fn what_only_signal_sends_shows_notifies_quotes_and_searches() {
     };
     let sent = [
         ("", Special::Contact { cards: vec![card] }),
-        ("", Special::Payment { what: PaymentKind::Payment, note: "pizza".into() }),
+        ("", Special::Payment { what: PaymentKind::Payment, amount: String::new(), note: "pizza".into() }),
         ("", Special::GiftBadge),
         ("", Special::StoryReaction { author: Some(you.me()), emoji: "❤️".into(), sent_at: None }),
         ("love this one", Special::StoryReply { author: Some(you.me()), sent_at: None }),
@@ -102,7 +102,7 @@ async fn our_own_from_the_phone_say_you() {
     let chat = dm_group(&grace.me()).unwrap();
     let at = guild_core::now_ms();
     net.signal_only(&phone, &chat, at, "", Special::GiftBadge);
-    net.signal_only(&phone, &chat, at + 1, "", Special::Payment { what: PaymentKind::Payment, note: String::new() });
+    net.signal_only(&phone, &chat, at + 1, "", Special::Payment { what: PaymentKind::Payment, amount: String::new(), note: String::new() });
     until("both", || you.messages(&chat, 50, None).len() == 2).await;
     let texts: Vec<String> = you.messages(&chat, 50, None).into_iter().map(|m| m.special.unwrap().text).collect();
     assert_eq!(texts, ["You sent Grace a gift badge", "You sent Grace a payment"]);

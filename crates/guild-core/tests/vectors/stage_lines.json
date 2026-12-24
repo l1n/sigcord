@@ -1,0 +1,34 @@
+{
+ "about": "A stage's headings (\"SPEAKERS — 2\", \"AUDIENCE — 5 · 2 ✋\") and what an empty stage says, to a moderator or not. The phone said \"Speakers · 2\".",
+ "core": "guild_core::stage_words::lines",
+ "pure": "stage_lines",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "audience": 3,
+    "hands": 0,
+    "moderator": true,
+    "speakers": 0
+   },
+   "out": {
+    "audience": "AUDIENCE — 3",
+    "empty": "Nobody's on stage. Invite someone up from the audience.",
+    "speakers": "SPEAKERS — 0"
+   }
+  },
+  {
+   "in": {
+    "audience": 5,
+    "hands": 2,
+    "moderator": false,
+    "speakers": 2
+   },
+   "out": {
+    "audience": "AUDIENCE — 5 · 2 ✋",
+    "empty": "Nobody's on stage yet.",
+    "speakers": "SPEAKERS — 2"
+   }
+  }
+ ]
+}

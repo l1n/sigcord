@@ -1,0 +1,19 @@
+{
+ "about": "Putting someone out of a call on our link: removed or blocked.",
+ "core": "guild_core::calls::links::remove_ask",
+ "pure": "remove_from_call_ask",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "name": "Ada"
+   },
+   "out": {
+    "title": "Remove Ada from the call?",
+    "body": "Someone removed can join again, or ask to. Someone blocked can't come back to this call.",
+    "remove": "Remove",
+    "block": "Block from call"
+   }
+  }
+ ]
+}

@@ -320,7 +320,7 @@ impl Client {
 
     fn with_sticker_prefs<T>(&self, f: impl FnOnce(&mut Prefs) -> T) -> T {
         let mut p = self.inner.sticker_prefs.lock().unwrap();
-        let prefs = p.get_or_insert_with(|| read_prefs(&self.sticker_prefs_path()));
+        let prefs = p.get_or_insert_with(|| read_prefs(&self.sticker_prefs_path(), self.vault()));
         f(prefs)
     }
 
@@ -331,14 +331,12 @@ impl Client {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(io)?;
         }
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, body).map_err(io)?;
-        std::fs::rename(&tmp, &path).map_err(io)
+        self.vault().write(&path, &body).map_err(io)
     }
 }
 
-fn read_prefs(path: &Path) -> Prefs {
-    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+fn read_prefs(path: &Path, vault: &Vault) -> Prefs {
+    vault.read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
 #[cfg(test)]

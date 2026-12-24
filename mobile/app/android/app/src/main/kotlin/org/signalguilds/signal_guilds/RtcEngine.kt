@@ -65,7 +65,16 @@ class RtcEngine(
     private val hideIp: Boolean = true,
     /** Where video goes and comes from (Video.kt; none: voice only). */
     private val video: Video = Video.NONE,
+    /** Stands in for the call server (the self-test's; null: Signal's, over HTTPS). */
+    private val server: Server? = null,
+    /** Hears a 1:1 call's sound levels, ours and theirs (the self-test). */
+    private val levels: ((captured: Int, received: Int) -> Unit)? = null,
 ) {
+    fun interface Server {
+        /** The answer's status and body. */
+        fun ask(method: String, url: String, body: ByteArray?): Pair<Int, ByteArray>
+    }
+
     interface Out {
         fun event(e: JSONObject)
         fun send(s: JSONObject)
@@ -114,7 +123,7 @@ class RtcEngine(
     /** Relays sent along with offers, until RingRTC starts the call. */
     private val offerRelays = HashMap<String, JSONArray>()
 
-    private class Group(val id: String, val call: GroupCall, val link: Boolean = false) {
+    private class Group(val id: String, val call: GroupCall, val link: Boolean = false, val admin: Boolean = false) {
         var auth: JSONObject? = null
         var phase = ""
         var leaving = false
@@ -241,7 +250,9 @@ class RtcEngine(
                     val id = idOf(sig.getString("id"))
                     j.optJSONArray("relays")?.let { offerRelays[idString(id)] = it }
                     val type = if (sig.optBoolean("video")) CallManager.CallMediaType.VIDEO_CALL else CallManager.CallMediaType.AUDIO_CALL
-                    m.receivedOffer(id, remote, device, bytes(sig, "opaque"), age, type, local, bytes(k, "theirs"), bytes(k, "ours"))
+                    // The offer's id goes with it: RingRTC names only the
+                    // remote when it turns the offer away (onCallEvent).
+                    m.receivedOffer(id, Peer(peer, offer = idString(id)), device, bytes(sig, "opaque"), age, type, local, bytes(k, "theirs"), bytes(k, "ours"))
                 }
                 "answer" -> {
                     val k = keys ?: throw IllegalArgumentException("an answer needs keys")
@@ -274,7 +285,7 @@ class RtcEngine(
         val m = manager ?: return
         d.connected = true
         guard { m.setAudioEnable(!muted) }
-        if (sending) guard { m.setVideoEnable(true, screenShare) }
+        if (sending) directVideo(m)
         val mic = app.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
         DebugLog.i(TAG, "1:1 call connected: sending audio ${!muted}, video $sending, microphone permission $mic")
     }
@@ -340,8 +351,19 @@ class RtcEngine(
                 g.call.setPresenting(screenShare)
             }
         } else if (direct != null) {
-            guard { manager?.setVideoEnable(on, screenShare) }
+            manager?.let(::directVideo)
         }
+    }
+
+    /**
+     * Our video in the 1:1 call as it is now. RingRTC's setVideoEnable takes
+     * whether it's a screen, but only for the encoder; the other side is
+     * told by setOutgoingVideoIsScreenShare (GroupCall's setOutgoingVideoMuted
+     * does both).
+     */
+    private fun directVideo(m: CallManager) {
+        guard { m.setVideoEnable(sending, screenShare) }
+        guard { m.setOutgoingVideoIsScreenShare(screenShare) }
     }
 
     /**
@@ -401,20 +423,39 @@ class RtcEngine(
             .put("admin", b64(CallLinkRootKey.generateAdminPasskey()))
     }
 
-    /** A link's name and state ({name, approval, revoked, expires_at, room}). */
-    fun readLink(sfu: String, link: String, presentation: String, done: (JSONObject?, String?) -> Unit) = rtc.execute {
+    /**
+     * Look [link] up, or make [change] (core's LinkChange) to it with its
+     * [admin] passkey. [done] gets the call server's answer as core takes it
+     * (its LinkAnswer): {info}, {deleted} or {fail: {status}}.
+     */
+    fun askLink(sfu: String, link: String, presentation: String, admin: String?, change: JSONObject?, done: (JSONObject?, String?) -> Unit) = rtc.execute {
         val m = manager ?: return@execute done(null, "calls haven't started")
-        val key = rootKey(link)
         try {
-            m.readCallLink(sfu, unb64(presentation), key) { r -> done(r.value?.let { linkJson(link, key, it) }, if (r.isSuccess) null else "status ${r.status}") }
-        } catch (e: CallException) {
+            val key = rootKey(link)
+            val auth = unb64(presentation)
+            val pass = admin?.let(::unb64) ?: ByteArray(0)
+            val told = { r: CallManager.HttpResult<CallLinkState> -> done(r.value?.let { JSONObject().put("info", linkJson(link, key, it)) } ?: linkFail(r.status), null) }
+            when (change?.getString("change")) {
+                null -> m.readCallLink(sfu, auth, key, told)
+                "rename" -> m.updateCallLinkName(sfu, auth, key, pass, change.getString("name"), told)
+                "approval" -> {
+                    val to = if (change.getBoolean("on")) CallLinkState.Restrictions.ADMIN_APPROVAL else CallLinkState.Restrictions.NONE
+                    m.updateCallLinkRestrictions(sfu, auth, key, pass, to, told)
+                }
+                "delete" -> m.deleteCallLink(sfu, auth, key, pass) { r -> done(if (r.isSuccess) JSONObject().put("deleted", true) else linkFail(r.status), null) }
+                else -> done(null, "unknown change to a call link")
+            }
+        } catch (e: Exception) {
             done(null, e.message)
         }
     }
 
+    /** What core makes words of (LinkFail). */
+    private fun linkFail(status: Short) = JSONObject().put("fail", JSONObject().put("status", status.toInt()))
+
     /**
      * Make [link] (from [newLink]) on the server, with admin approval on as
-     * Signal makes them, then name it.
+     * Signal makes them, then name it. [done]: as [askLink].
      */
     fun createLink(sfu: String, link: String, admin: String, name: String, create: JSONObject, auth: String, done: (JSONObject?, String?) -> Unit) =
         rtc.execute {
@@ -424,14 +465,16 @@ class RtcEngine(
             try {
                 m.createCallLink(sfu, bytes(create, "presentation"), key, pass, bytes(create, "public_params"), CallLinkState.Restrictions.ADMIN_APPROVAL) { r ->
                     val state = r.value
-                    if (state == null || name.isBlank()) return@createCallLink done(state?.let { linkJson(link, key, it) }, if (r.isSuccess) null else "status ${r.status}")
+                    if (state == null) return@createCallLink done(linkFail(r.status), null)
+                    val made = { s: CallLinkState -> done(JSONObject().put("info", linkJson(link, key, s)), null) }
+                    if (name.isBlank()) return@createCallLink made(state)
                     rtc.execute {
                         try {
                             m.updateCallLinkName(sfu, unb64(auth), key, pass, name) { n ->
-                                done(linkJson(link, key, n.value ?: state), null)
+                                made(n.value ?: state)
                             }
                         } catch (e: CallException) {
-                            done(linkJson(link, key, state), null)
+                            made(state)
                         }
                     }
                 }
@@ -452,7 +495,27 @@ class RtcEngine(
             DebugLog.w(TAG, "call link", e)
             null
         } ?: return@execute groupPhase(room, "ended", "InternalFailure")
-        enter(Group(room, gc, link = true), startMuted) {}
+        enter(Group(room, gc, link = true, admin = admin != null), startMuted) {}
+    }
+
+    /** Let [aci] into the call on our link, or refuse them. */
+    fun answerRequest(aci: String, letIn: Boolean) = rtc.execute {
+        val g = group?.takeIf { it.admin } ?: return@execute
+        val who = UUID.fromString(aci)
+        guard { if (letIn) g.call.approveUser(who) else g.call.denyUser(who) }
+    }
+
+    /** Put [aci] out of the call on our link (each of their devices); [block]: for good. */
+    fun removeFromCall(aci: String, block: Boolean) = rtc.execute {
+        val g = group?.takeIf { it.admin } ?: return@execute
+        for ((demux, who) in g.demux) if (who == aci.lowercase()) guard { if (block) g.call.blockClient(demux) else g.call.removeClient(demux) }
+    }
+
+    /** Who's asking to join: only the link's admin hears, once in the call. */
+    private fun sayAsking(g: Group) {
+        if (!g.admin || g.phase != "joined") return
+        val who = g.call.peekInfo?.pendingUsers ?: emptyList<UUID>()
+        emit(JSONObject().put("event", "join_requests").put("group", g.id).put("who", JSONArray(who.map { it.toString().lowercase() }.distinct())))
     }
 
     private fun linkJson(link: String, key: CallLinkRootKey, s: CallLinkState) = JSONObject()
@@ -593,8 +656,11 @@ class RtcEngine(
                 CallManager.CallEvent.REMOTE_SHARING_SCREEN_ENABLE -> remoteFlag("remote_sharing_screen", peer, true)
                 CallManager.CallEvent.REMOTE_SHARING_SCREEN_DISABLE -> remoteFlag("remote_sharing_screen", peer, false)
                 null -> {}
-                // Offers turned away (old, while busy, both calling at once).
-                else -> phase(peer, if (d != null) id else "0", "rejected", reason = camel(event))
+                // Offers turned away (old, while busy, both calling at once):
+                // said with the offer's own id, never the call we have
+                // (an expired re-send from the same person once ended a
+                // real ring), and not at all without one.
+                else -> (remote as Peer).offer?.let { phase(peer, it, "rejected", reason = camel(event)) }
             }
         }
 
@@ -623,6 +689,7 @@ class RtcEngine(
 
         // Only for the log: whether what we send ever has sound in it.
         override fun onAudioLevels(remote: Remote?, captured: Int, received: Int) {
+            levels?.invoke(captured, received)
             if (captured <= 0) return
             rtc.execute {
                 val d = direct ?: return@execute
@@ -665,13 +732,17 @@ class RtcEngine(
             )
         }
 
-        // Call links aren't supported.
-        override fun onSendCallMessageToAdhocGroup(message: ByteArray, urgency: CallManager.CallMessageUrgency, expiration: Instant?, recipients: MutableMap<UUID, ByteArray>) {}
+        // A call link's. Our media key among them: unsent, nobody there
+        // could hear us. One by one, as RingRTC itself sends them to people
+        // it has no endorsement for.
+        override fun onSendCallMessageToAdhocGroup(message: ByteArray, urgency: CallManager.CallMessageUrgency, expiration: Instant?, recipients: MutableMap<UUID, ByteArray>) {
+            for (to in recipients.keys) if (to.toString().lowercase() != self) onSendCallMessage(to, message, urgency)
+        }
 
         override fun onSendHttpRequest(requestId: Long, url: String, method: CallManager.HttpMethod, headers: MutableList<HttpHeader>?, body: ByteArray?) {
             http.execute {
                 val res = try {
-                    request(url, method, headers ?: emptyList(), body)
+                    server?.ask(method.name, url, body) ?: request(url, method, headers ?: emptyList(), body)
                 } catch (e: Exception) {
                     DebugLog.w(TAG, "call HTTP request failed: ${e.message}")
                     null
@@ -709,6 +780,7 @@ class RtcEngine(
             val p = when {
                 s.connectionState == GroupCall.ConnectionState.RECONNECTING -> "reconnecting"
                 s.joinState == GroupCall.JoinState.JOINED -> "joined"
+                s.joinState == GroupCall.JoinState.PENDING -> "waiting"
                 s.connectionState == GroupCall.ConnectionState.CONNECTED -> "joining"
                 s.connectionState == GroupCall.ConnectionState.CONNECTING -> "connecting"
                 else -> ""
@@ -716,6 +788,7 @@ class RtcEngine(
             if (p.isNotEmpty() && p != g.phase) {
                 g.phase = p
                 groupPhase(g.id, p)
+                sayAsking(g)
             }
         }
 
@@ -741,7 +814,7 @@ class RtcEngine(
                 g.demux[d.demuxId] = who
                 list.put(
                     JSONObject().put("aci", who).put("demux", d.demuxId).put("muted", d.audioMuted ?: false)
-                        .put("video", d.videoMuted == false).put("presenting", d.presenting ?: false),
+                        .put("video", d.videoMuted == false).put("presenting", d.presenting == true || d.sharingScreen == true),
                 )
             }
             // Gone: their track goes with them.
@@ -764,7 +837,7 @@ class RtcEngine(
             guard { gc?.dispose() }
         }
 
-        override fun onPeekChanged(gc: GroupCall?) {}
+        override fun onPeekChanged(gc: GroupCall?) = rtc.execute { group?.takeIf { it.call === gc }?.let(::sayAsking) }
         override fun onSpeakingNotification(gc: GroupCall?, e: GroupCall.SpeechEvent?) {}
 
         /**
@@ -886,8 +959,9 @@ class RtcEngine(
         }
     }
 
-    /** Who RingRTC calls: an ACI. */
-    class Peer(val aci: String) : Remote {
+    /** Who RingRTC calls: an ACI; for an offer coming in, its call id too
+     * (RingRTC hands this back when it turns the offer away). */
+    class Peer(val aci: String, val offer: String? = null) : Remote {
         override fun recipientEquals(other: Remote?): Boolean = other is Peer && other.aci == aci
     }
 

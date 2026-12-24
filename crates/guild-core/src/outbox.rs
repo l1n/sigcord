@@ -7,6 +7,7 @@
 //! each (with its own copies of the files), so a restart doesn't lose it:
 //! one that was still going comes back as failed, as Signal's apps do.
 
+use crate::at_rest::Vault;
 use crate::backend::{Attachment, BResult, BackendError, OutgoingMessage};
 use crate::ids::GroupId;
 use serde::{Deserialize, Serialize};
@@ -250,7 +251,7 @@ impl SendProgress {
 
 /// The total size of a message's files, as they are on disk.
 pub fn files_size(paths: &[String]) -> u64 {
-    paths.iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum()
+    paths.iter().filter_map(|p| crate::at_rest::file_len(p).ok()).sum()
 }
 
 /// A picture's size from its header, so its tile is the right size before
@@ -260,32 +261,19 @@ pub fn image_size(path: &str) -> Option<(u32, u32)> {
     if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp") {
         return None;
     }
-    image::image_dimensions(path).ok().filter(|(w, h)| *w > 0 && *h > 0)
+    let dims = if crate::at_rest::is_sealed(path) {
+        let bytes = crate::at_rest::read(path).ok()?;
+        image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions()
+    } else {
+        image::image_dimensions(path)
+    };
+    dims.ok().filter(|(w, h)| *w > 0 && *h > 0)
 }
 
-/// A type for a local file, from its name.
+/// A type for a local file, from its name (one table for every app:
+/// [`crate::file_types`]).
 pub fn content_type_of(path: &str) -> &'static str {
-    let ext = std::path::Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    match ext.as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "heic" => "image/heic",
-        "heif" => "image/heif",
-        "mp4" | "m4v" => "video/mp4",
-        "mov" => "video/quicktime",
-        "webm" => "video/webm",
-        "m4a" => "audio/mp4",
-        "aac" => "audio/aac",
-        "ogg" | "opus" => "audio/ogg",
-        "mp3" => "audio/mpeg",
-        "wav" => "audio/wav",
-        "pdf" => "application/pdf",
-        "txt" | "log" => "text/plain",
-        "zip" => "application/zip",
-        _ => "application/octet-stream",
-    }
+    crate::file_types::type_of_name(path)
 }
 
 /// What Signal sends view-once: photos and videos, by extension.
@@ -524,7 +512,7 @@ pub(crate) enum Halt {
 /// is complete. Returns the paths to send, and the files that are now
 /// ours. A file that can't be copied (a full disk) is sent from where it
 /// is; one that's gone stops it.
-pub(crate) fn take_files(dir: &Path, sent_at: u64, paths: &[String], ours: &[PathBuf], halt: &dyn Fn() -> Option<Halt>) -> Result<(Vec<String>, Vec<PathBuf>), Halt> {
+pub(crate) fn take_files(dir: &Path, sent_at: u64, paths: &[String], ours: &[PathBuf], halt: &dyn Fn() -> Option<Halt>, vault: &Vault) -> Result<(Vec<String>, Vec<PathBuf>), Halt> {
     let mut sent = vec![];
     let mut owned: Vec<PathBuf> = vec![];
     // What this call made, removed again if it's cancelled.
@@ -544,7 +532,7 @@ pub(crate) fn take_files(dir: &Path, sent_at: u64, paths: &[String], ours: &[Pat
             let name = src.file_name().map(|n| n.to_os_string()).unwrap_or_else(|| "file".into());
             let to = dir.join(format!("{sent_at}-{i}")).join(name);
             let mine = ours.iter().any(|o| o == src);
-            match copy_one(src, &to, mine, halt) {
+            match copy_one(src, &to, mine, halt, vault) {
                 Ok(()) => {
                     if mine {
                         let _ = std::fs::remove_file(src);
@@ -579,12 +567,31 @@ pub(crate) fn take_files(dir: &Path, sent_at: u64, paths: &[String], ours: &[Pat
     }
 }
 
+/// Where a copy is written: a file, or an encrypted one, which has an end.
+trait Out: std::io::Write {
+    fn end(self: Box<Self>) -> std::io::Result<()>;
+}
+
+impl Out for std::fs::File {
+    fn end(self: Box<Self>) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Out for crate::at_rest::Writer<std::io::BufWriter<std::fs::File>> {
+    fn end(self: Box<Self>) -> std::io::Result<()> {
+        self.finish().map(|_| ())
+    }
+}
+
 /// One file of [`take_files`]: moved if it's `mine`, else copied in steps.
 /// `Err(None)`: it couldn't be copied, `Err(Some(_))`: stopped.
-fn copy_one(src: &Path, to: &Path, mine: bool, halt: &dyn Fn() -> Option<Halt>) -> Result<(), Option<Halt>> {
+fn copy_one(src: &Path, to: &Path, mine: bool, halt: &dyn Fn() -> Option<Halt>, vault: &Vault) -> Result<(), Option<Halt>> {
     use std::io::{Read, Write};
     let folder = to.parent().ok_or(None)?;
-    if mine && std::fs::create_dir_all(folder).is_ok() && std::fs::rename(src, to).is_ok() {
+    // Ours, and written as the rest is already: only moved.
+    let as_it_is = !vault.encrypts() || crate::at_rest::is_sealed(src);
+    if mine && as_it_is && std::fs::create_dir_all(folder).is_ok() && std::fs::rename(src, to).is_ok() {
         return Ok(());
     }
     let mut from = match std::fs::File::open(src) {
@@ -601,10 +608,10 @@ fn copy_one(src: &Path, to: &Path, mine: bool, halt: &dyn Fn() -> Option<Halt>) 
     let copied = (|| -> Result<(), Option<Halt>> {
         // Apple's file systems clone a file in no time and no space.
         #[cfg(target_vendor = "apple")]
-        if from.metadata().is_ok_and(|m| m.is_file()) {
+        if as_it_is && from.metadata().is_ok_and(|m| m.is_file()) {
             return std::fs::copy(src, &part).map(|_| ()).map_err(|_| None);
         }
-        let mut out = std::fs::File::create(&part).map_err(|_| None)?;
+        let mut out: Box<dyn Out> = if as_it_is { Box::new(std::fs::File::create(&part).map_err(|_| None)?) } else { Box::new(vault.writer(&part).map_err(|_| None)?) };
         let mut buf = vec![0u8; 1 << 20];
         loop {
             if let Some(h) = halt() {
@@ -612,7 +619,7 @@ fn copy_one(src: &Path, to: &Path, mine: bool, halt: &dyn Fn() -> Option<Halt>) 
             }
             let n = from.read(&mut buf).map_err(|_| None)?;
             if n == 0 {
-                return Ok(());
+                return out.end().map_err(|_| None);
             }
             out.write_all(&buf[..n]).map_err(|_| None)?;
         }
@@ -997,7 +1004,7 @@ mod tests {
         std::fs::write(&photo, b"png").unwrap();
         std::fs::write(&gif, b"gif").unwrap();
         let paths = vec![photo.to_string_lossy().into_owned(), gif.to_string_lossy().into_owned()];
-        let (sent, ours) = take_files(&outbox, 77, &paths, std::slice::from_ref(&gif), &|| None).unwrap();
+        let (sent, ours) = take_files(&outbox, 77, &paths, std::slice::from_ref(&gif), &|| None, &Vault::plain()).unwrap();
         assert_eq!(sent, [outbox.join("77-0").join("sky.png"), outbox.join("77-1").join("giphy-owl.gif")].map(|p| p.to_string_lossy().into_owned()));
         assert_eq!(ours.len(), 2);
         assert!(photo.exists(), "the user's own file stays");
@@ -1008,7 +1015,7 @@ mod tests {
 
         // One that can't be copied is sent from where it is.
         let missing = picked.join("gone.txt").to_string_lossy().into_owned();
-        assert_eq!(take_files(&outbox, 78, std::slice::from_ref(&missing), &[], &|| None), Err(Halt::Gone), "one that's gone stops it");
+        assert_eq!(take_files(&outbox, 78, std::slice::from_ref(&missing), &[], &|| None, &Vault::plain()), Err(Halt::Gone), "one that's gone stops it");
         assert_eq!(std::fs::read_dir(&outbox).unwrap().count(), 0, "no empty folder left");
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1027,19 +1034,19 @@ mod tests {
         let paths = [&a, &b].map(|p| p.to_string_lossy().into_owned());
         // Cancelled once the first is done.
         let halt = || outbox.join("5-0").join("a.txt").exists().then_some(Halt::Cancelled);
-        assert_eq!(take_files(&outbox, 5, &paths, &[], &halt), Err(Halt::Cancelled));
+        assert_eq!(take_files(&outbox, 5, &paths, &[], &halt, &Vault::plain()), Err(Halt::Cancelled));
         assert_eq!(std::fs::read_dir(&outbox).unwrap().count(), 0, "the first's copy went again");
         assert!(a.exists() && b.exists(), "the user's own files stay");
 
         // Stopped: the copies made so far stay, under their names.
         let stop = || outbox.join("6-0").join("a.txt").exists().then_some(Halt::Stopped);
-        assert_eq!(take_files(&outbox, 6, &paths, &[], &stop), Err(Halt::Stopped));
+        assert_eq!(take_files(&outbox, 6, &paths, &[], &stop, &Vault::plain()), Err(Halt::Stopped));
         assert!(outbox.join("6-0").join("a.txt").is_file());
         let _ = std::fs::remove_dir_all(&outbox);
 
         // The second is gone: the first's copy goes too.
         std::fs::remove_file(&b).unwrap();
-        assert_eq!(take_files(&outbox, 7, &paths, &[], &|| None), Err(Halt::Gone));
+        assert_eq!(take_files(&outbox, 7, &paths, &[], &|| None, &Vault::plain()), Err(Halt::Gone));
         assert_eq!(std::fs::read_dir(&outbox).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&root);
     }

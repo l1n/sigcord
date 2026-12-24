@@ -20,10 +20,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub mod acted;
 mod app_groups;
+pub mod app_badge;
 pub mod bridge;
 pub mod in_common;
 pub mod inbox;
 mod linked;
+mod new_group;
+mod person_menu;
+pub mod mark_unread;
 pub mod unread;
 mod special_view;
 pub mod view_once;
@@ -31,6 +35,16 @@ pub mod viewed;
 pub mod stories;
 pub mod report_spam;
 mod message_actions;
+pub mod copy_ids;
+mod deleted;
+mod announce_only;
+mod erased;
+mod from_phone;
+mod read_notes;
+mod late_history;
+mod elsewhere;
+mod names;
+mod removals;
 
 /// Keep at most this many messages per group in memory and on disk.
 pub const MAX_MESSAGES: usize = 5000;
@@ -78,6 +92,9 @@ pub enum Command {
     React { group: GroupId, target: MessageRef, emoji: String, remove: bool },
     /// Re-run membership reconciliation for this server if we can.
     Reconcile { server: ServerId },
+    /// Carry on emptying and leaving the groups of a server we deleted
+    /// (client/delete_server.rs).
+    FinishDeleting { server: ServerId },
     /// The server's invite link changed: re-post our listings of it.
     RefreshListings { server: ServerId },
 }
@@ -87,6 +104,8 @@ pub enum Command {
 pub enum Change {
     Servers,
     Channels { server: String },
+    /// Its people changed, or what they're called, which its open chat
+    /// shows too. Home's ([`HOME`]) are everyone in plain chats.
     Members { server: String },
     Messages { group: GroupId },
     Typing { group: GroupId },
@@ -104,6 +123,11 @@ pub enum Change {
     /// A server's reports for its moderators came or were dealt with (see
     /// DESIGN.md, Reporting).
     Reports { server: String },
+    /// The call links we made changed (client/call_links.rs).
+    CallLinks,
+    /// The card about older messages coming in changed
+    /// (`Client::history_card`, history_progress.rs).
+    HistoryCard,
 }
 
 /// Which of the follower's devices this is, for a followed post: how long
@@ -121,7 +145,7 @@ pub enum CrosspostWait {
     Jitter,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StoredMessage {
     pub author: Aci,
     pub sent_at: u64,
@@ -178,7 +202,9 @@ pub struct StoredMessage {
     pub server_guid: Option<String>,
 }
 
-/// Why we can't post somewhere just now.
+/// Why we can't post (or react) somewhere just now: the parts of the one
+/// rule behind the channel list's `can_send` and `can_react` (see
+/// engine/message_actions.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hold {
     TimedOut { until: u64 },
@@ -190,6 +216,16 @@ pub enum Hold {
     Onboarding,
     /// Slowmode: seconds to wait.
     Slowmode { wait: u32 },
+    /// Not in the chat's Signal group: not yet (a server channel), or no
+    /// longer (a plain group).
+    NotJoined { server: bool },
+    /// Only its Signal admins post: an announcement channel, or a group
+    /// set so (Signal's "Send messages: Only admins").
+    AdminsOnly { server: bool },
+    /// Age-restricted, and we haven't said we're old enough.
+    AgeGate,
+    /// The channel's permissions don't let us react.
+    NoReact,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -293,6 +329,17 @@ impl Incoming {
             Incoming::Delta(d) => d.version,
         }
     }
+    /// What it is, for a log line: kind, server, version, ids. Never its
+    /// contents.
+    fn describe(&self) -> String {
+        let short = |id: &str| id.chars().take(8).collect::<String>();
+        match self {
+            Incoming::Full(m) => format!("snapshot v{} ({}) of server {}", m.version, short(&m.id), m.server_id.0),
+            Incoming::Delta(d) => {
+                format!("delta v{} ({}) on v{} ({}) of server {}", d.version, short(&d.id), d.parent.version, short(&d.parent.id), d.server_id.0)
+            }
+        }
+    }
 }
 
 impl ServerState {
@@ -364,11 +411,18 @@ impl ServerState {
 /// reactions and activity live there instead and these fields stay empty.
 #[derive(Default, Serialize, Deserialize)]
 pub struct EngineSnapshot {
+    /// Whose this is; linking another account sets it aside (linking.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub me: Option<Aci>,
     pub servers: BTreeMap<ServerId, ServerState>,
     pub groups: HashMap<GroupId, GroupInfo>,
     pub contacts: HashMap<Aci, Contact>,
     #[serde(default)]
     pub messages: HashMap<GroupId, Vec<StoredMessage>>,
+    /// Disappearing messages erased, so a copy stays gone
+    /// (engine/erased.rs).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub erased: BTreeSet<MessageRef>,
     #[serde(default)]
     pub reactions: Vec<(MessageRef, ReactionState)>,
     /// Older saves only; now part of `activity`.
@@ -405,6 +459,10 @@ pub struct EngineSnapshot {
     pub my_presence: crate::presence::MyPresence,
     #[serde(default)]
     pub adult: bool,
+    /// Developer Mode: "Copy … ID" in every menu (engine/copy_ids.rs).
+    /// On this device only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub developer_mode: bool,
     #[serde(default)]
     pub webhook_hosts: BTreeMap<ServerId, BTreeMap<Aci, String>>,
     #[serde(default)]
@@ -429,6 +487,23 @@ pub struct EngineSnapshot {
     /// Unexpired stories and our story settings (see `engine/stories.rs`).
     #[serde(default)]
     pub stories: stories::StoryState,
+    /// Servers deleted while we were in them (see `engine/deleted.rs`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub deleted: BTreeMap<ServerId, crate::delete_server::DeletedServer>,
+    /// People still to be taken out of Signal groups (engine/removals.rs).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub removals: BTreeMap<ServerId, crate::removals::Owed>,
+    /// Reads waiting for their message, and edits' times (see
+    /// `engine/read_notes.rs`).
+    #[serde(default, skip_serializing_if = "read_notes::ReadSyncs::is_empty")]
+    pub read_syncs: read_notes::ReadSyncs,
+    /// What a phone's history still on its way mustn't undo (see
+    /// `engine/late_history.rs`).
+    #[serde(default)]
+    pub late: late_history::Late,
+    /// How a history ended, until dismissed (history_progress.rs).
+    #[serde(default, skip_serializing_if = "crate::history_progress::Progress::is_empty")]
+    pub progress: crate::history_progress::Progress,
 }
 
 /// How much message history to keep in memory.
@@ -452,6 +527,9 @@ pub struct Engine {
     /// This install's id (see [`ChannelFollow::device`]).
     device: Option<String>,
     servers: BTreeMap<ServerId, ServerState>,
+    /// Servers deleted while we were in them (engine/deleted.rs).
+    deleted: BTreeMap<ServerId, crate::delete_server::DeletedServer>,
+    removals: BTreeMap<ServerId, crate::removals::Owed>,
     groups: HashMap<GroupId, GroupInfo>,
     contacts: HashMap<Aci, Contact>,
     /// Without a store: all messages (capped at MAX_MESSAGES per group).
@@ -482,6 +560,8 @@ pub struct Engine {
     my_presence: crate::presence::MyPresence,
     /// We said we're 18 or over (for age-restricted channels).
     adult: bool,
+    /// Developer Mode (engine/copy_ids.rs).
+    developer_mode: bool,
     /// Signal's chat folders, pins, archive and mutes (read only), and our
     /// own setting for plain chats.
     chats: crate::chats::ChatsState,
@@ -520,6 +600,11 @@ pub struct Engine {
     bridge: bridge::BridgeState,
     view_once: view_once::OnceIndex,
     early_views: viewed::EarlyViews,
+    early_unpins: from_phone::EarlyUnpins,
+    /// What read syncs name that isn't a message here (engine/read_notes.rs).
+    read_syncs: read_notes::ReadSyncs,
+    /// Our other devices in use, and what waits for them (engine/elsewhere.rs).
+    elsewhere: elsewhere::Elsewhere,
     stories: stories::StoryState,
     /// Bots' buttons under their messages.
     buttons: HashMap<MessageRef, Vec<crate::control::Button>>,
@@ -562,10 +647,16 @@ pub struct Engine {
     dirty_activity: HashSet<GroupId>,
     /// Disappearing messages to erase from disk at the next flush.
     removed: BTreeSet<MessageRef>,
-    /// Deletes and edits of messages we don't have (in memory only): the
+    /// Disappearing messages erased, with no store (with one, the store
+    /// keeps them): a copy that comes again stays gone (engine/erased.rs).
+    erased: BTreeSet<MessageRef>,
+    /// Deletes and edits of messages we don't have (saved only while a
+    /// phone's history is on its way, engine/late_history.rs): the
     /// phone's history transfer brings its copy of a message after the
     /// live delete or edit of it.
     early_patches: HashMap<MessageRef, Patch>,
+    late: late_history::Late,
+    pub(crate) progress: crate::history_progress::Progress,
     /// Something other than messages changed since the last save.
     state_dirty: bool,
     reassembler: Reassembler,
@@ -581,6 +672,8 @@ impl Engine {
             me,
             device: None,
             servers: BTreeMap::new(),
+            deleted: BTreeMap::new(),
+            removals: BTreeMap::new(),
             groups: HashMap::new(),
             contacts: HashMap::new(),
             messages: HashMap::new(),
@@ -600,6 +693,7 @@ impl Engine {
             presence: HashMap::new(),
             my_presence: Default::default(),
             adult: false,
+            developer_mode: false,
             chats: Default::default(),
             app_groups: HashSet::new(),
             my_name: None,
@@ -618,6 +712,9 @@ impl Engine {
             bridge: Default::default(),
             view_once: Default::default(),
             early_views: Default::default(),
+            early_unpins: Default::default(),
+            read_syncs: Default::default(),
+            elsewhere: Default::default(),
             stories: Default::default(),
             buttons: HashMap::new(),
             modals_open: HashMap::new(),
@@ -642,7 +739,10 @@ impl Engine {
             dirty_reactions: BTreeSet::new(),
             dirty_activity: HashSet::new(),
             removed: BTreeSet::new(),
+            erased: BTreeSet::new(),
             early_patches: HashMap::new(),
+            late: Default::default(),
+            progress: Default::default(),
             state_dirty: false,
             reassembler: Reassembler::default(),
             connected: true,
@@ -657,10 +757,12 @@ impl Engine {
     pub fn snapshot(&self) -> EngineSnapshot {
         let stored = self.store.is_some();
         EngineSnapshot {
+            me: Some(self.me.clone()),
             servers: self.servers.clone(),
             groups: self.groups.clone(),
             contacts: self.contacts.clone(),
             messages: if stored { HashMap::new() } else { self.messages.clone() },
+            erased: if stored { BTreeSet::new() } else { self.erased.clone() },
             reactions: if stored { vec![] } else { self.reactions.iter().map(|(k, v)| (k.clone(), v.clone())).collect() },
             read_up_to: HashMap::new(),
             activity: if stored { HashMap::new() } else { self.activity.clone() },
@@ -675,6 +777,7 @@ impl Engine {
             presence: self.presence.clone(),
             my_presence: self.my_presence.clone(),
             adult: self.adult,
+            developer_mode: self.developer_mode,
             webhook_hosts: self.webhook_hosts.clone(),
             buttons: self.buttons.iter().map(|(r, b)| (r.clone(), b.clone())).collect(),
             chats: self.chats.clone(),
@@ -683,6 +786,11 @@ impl Engine {
             bridge: self.bridge.clone(),
             view_once: self.view_once.clone(),
             stories: self.stories.clone(),
+            deleted: self.deleted.clone(),
+            removals: self.removals.clone(),
+            read_syncs: self.read_syncs.clone(),
+            late: self.save_late(),
+            progress: self.progress.saved(),
         }
     }
 
@@ -691,6 +799,7 @@ impl Engine {
         self.groups = s.groups;
         self.contacts = s.contacts;
         self.messages = s.messages;
+        self.erased = s.erased;
         self.reactions = s.reactions.into_iter().collect();
         self.activity = s.activity;
         self.pins = s.pins;
@@ -703,6 +812,7 @@ impl Engine {
         self.presence = s.presence;
         self.my_presence = s.my_presence;
         self.adult = s.adult;
+        self.developer_mode = s.developer_mode;
         self.webhook_hosts = s.webhook_hosts;
         self.buttons = s.buttons.into_iter().collect();
         self.chats = s.chats;
@@ -711,6 +821,12 @@ impl Engine {
         self.bridge = s.bridge;
         self.view_once = s.view_once;
         self.stories = s.stories;
+        self.deleted = s.deleted;
+        self.removals = s.removals;
+        self.read_syncs = s.read_syncs;
+        self.restore_late(s.late);
+        self.progress = s.progress;
+        self.servers.retain(|sid, _| !self.deleted.contains_key(sid));
         if !s.requests {
             let peers: Vec<Aci> = self.groups.keys().filter_map(dm_peer).collect();
             self.accepted.extend(peers);
@@ -724,8 +840,9 @@ impl Engine {
             let read = s.read_up_to.get(g).copied().unwrap_or(0);
             let unread = list.iter().filter(|m| m.sent_at > read && m.author != self.me).count() as u32;
             let last = list.last().map(|m| m.sent_at).unwrap_or(0);
-            self.activity.insert(*g, Activity { last, unread, read_up_to: read, mentions: 0 });
+            self.activity.insert(*g, Activity { last, unread, read_up_to: read, ..Default::default() });
         }
+        self.load_owed();
     }
 
     /// Keep messages on disk from now on, with only recent ones in memory.
@@ -735,10 +852,13 @@ impl Engine {
         for (g, a) in store.activity() {
             self.activity.insert(g, a);
         }
+        self.load_owed();
         for (g, list) in std::mem::take(&mut self.messages) {
             self.pending.entry(g).or_default().extend(list);
             self.dirty_activity.insert(g);
         }
+        // Their erasures too: written as the store's own.
+        self.removed.extend(std::mem::take(&mut self.erased));
         self.dirty_reactions.extend(self.reactions.keys().cloned());
         self.store = Some(store);
         self.limits = limits;
@@ -754,21 +874,30 @@ impl Engine {
     /// message edited five times, or reacted to a thousand times, is one
     /// write.
     pub fn take_outbox(&mut self) -> Vec<StoreOp> {
+        let ops = self.outbox();
+        self.written(&ops);
+        ops
+    }
+
+    /// [`Self::take_outbox`] for a write that happens while the engine
+    /// goes on: messages not in memory, and erasures, stay where loading
+    /// sees them (`pending`, `removed`) until [`Self::written`]. Taken
+    /// at once, a channel opened before the write landed came up without
+    /// them, and stayed that way.
+    pub fn outbox(&mut self) -> Vec<StoreOp> {
         if self.store.is_none() {
             return vec![];
         }
         let mut ops = vec![];
         // Erasures first: nothing below may write a removed message back.
-        let removed = std::mem::take(&mut self.removed);
-        for r in &removed {
+        for r in &self.removed {
             ops.push(StoreOp::Remove { target: r.clone() });
         }
         // (Expiry already dropped erased messages from `pending` and
-        // `dirty_msgs`, and nothing loads or patches them back; anything
-        // with the same key there now is a new message, written after the
-        // erasure.)
-        for (group, list) in std::mem::take(&mut self.pending) {
-            ops.extend(list.into_iter().map(|msg| StoreOp::Message { group, msg }));
+        // `dirty_msgs`, and nothing loads, patches or takes a copy of them
+        // back (engine/erased.rs), so nothing below writes one again.)
+        for (group, list) in &self.pending {
+            ops.extend(list.iter().map(|msg| StoreOp::Message { group: *group, msg: msg.clone() }));
         }
         for r in std::mem::take(&mut self.dirty_msgs) {
             if let Some(m) = self.held_message(&r) {
@@ -788,7 +917,38 @@ impl Engine {
         ops
     }
 
+    /// `ops` from [`Self::outbox`] are on disk (or failed, and are given
+    /// up as before): what they carried stops waiting, unless it changed
+    /// meanwhile.
+    pub fn written(&mut self, ops: &[StoreOp]) {
+        let mut sent: HashMap<GroupId, HashMap<(u64, &Aci), &StoredMessage>> = HashMap::new();
+        for op in ops {
+            match op {
+                // The store keeps its key from now on (engine/erased.rs).
+                StoreOp::Remove { target } => {
+                    self.removed.remove(target);
+                }
+                StoreOp::Message { group, msg } => {
+                    sent.entry(*group).or_default().insert((msg.sent_at, &msg.author), msg);
+                }
+                _ => {}
+            }
+        }
+        for (g, sent) in sent {
+            if let Some(list) = self.pending.get_mut(&g) {
+                list.retain(|m| sent.get(&(m.sent_at, &m.author)) != Some(&m));
+                if list.is_empty() {
+                    self.pending.remove(&g);
+                }
+            }
+        }
+    }
+
     /// True once, after anything the snapshot holds changed.
+    pub(crate) fn touch_state(&mut self) {
+        self.state_dirty = true;
+    }
+
     pub fn take_state_dirty(&mut self) -> bool {
         std::mem::take(&mut self.state_dirty)
     }
@@ -1080,6 +1240,8 @@ impl Engine {
                 requesting: BTreeSet::new(),
                 invite_link: None,
                 disappearing_timer: None,
+                access: Default::default(),
+                avatar: String::new(),
             },
         );
         self.state_dirty = true;
@@ -1117,6 +1279,7 @@ impl Engine {
                     end: e.end,
                     channel: e.channel.as_ref().map(|c| c.0.clone()),
                     channel_name: e.channel.as_ref().and_then(|c| m.channel(c)).map(|c| c.name.clone()),
+                    channel_kind: e.channel.as_ref().and_then(|c| m.channel(c)).map(crate::channel_editor::key_of),
                     location: e.location.clone(),
                     creator: e.created_by.0.clone(),
                     creator_name: self.display_name(&e.created_by, Some(m)),
@@ -1131,26 +1294,18 @@ impl Engine {
         out
     }
 
-    /// Why we can't post in this chat right now, if we can't: timed out in
-    /// its server, or slowmode (seconds left).
+    /// Why we can't post in this chat right now, if we can't: what the
+    /// chat's `can_send` says no to ([`Self::send_hold`]), its age gate,
+    /// or slowmode (seconds left).
     pub fn posting_hold(&self, g: &GroupId) -> Option<Hold> {
+        if let Some(h) = self.send_hold(g) {
+            return Some(h);
+        }
+        if self.age_gated(g) {
+            return Some(Hold::AgeGate);
+        }
         let (s, ch) = self.locate(g)?;
-        let m = &s.manifest;
-        let now = self.wall();
-        if let Some(until) = m.timed_out(&self.me, now) {
-            return Some(Hold::TimedOut { until });
-        }
-        if m.must_agree(&self.me) {
-            return Some(Hold::Rules);
-        }
-        if m.must_onboard(&self.me) {
-            return Some(Hold::Onboarding);
-        }
-        let ch = ch?;
-        if !m.permissions_in(&self.me, ch).contains(Permissions::SEND_MESSAGES) {
-            return Some(Hold::NoSend);
-        }
-        let wait = self.slowmode_wait(m, ch, now);
+        let wait = self.slowmode_wait(&s.manifest, ch?, self.wall());
         (wait > 0).then_some(Hold::Slowmode { wait })
     }
 
@@ -1158,14 +1313,20 @@ impl Engine {
     /// ours still on its way counts (see DESIGN.md, Sending files).
     pub fn slowmode_after(&self, g: &GroupId, at: u64) -> u32 {
         let Some((s, Some(ch))) = self.locate(g) else { return 0 };
-        if ch.slowmode == 0 || s.manifest.permissions_of(&self.me).contains(Permissions::MANAGE_CHANNELS) {
+        if ch.slowmode == 0 || self.slowmode_exempt(&s.manifest) {
             return 0;
         }
         (at + ch.slowmode as u64 * 1000).saturating_sub(self.wall()).div_ceil(1000) as u32
     }
 
+    /// Slowmode doesn't hold people who manage channels: one rule for the
+    /// wait, the refusal and the view's `slowmode_exempt`.
+    fn slowmode_exempt(&self, m: &Manifest) -> bool {
+        m.permissions_of(&self.me).contains(Permissions::MANAGE_CHANNELS)
+    }
+
     fn slowmode_wait(&self, m: &Manifest, ch: &Channel, now: u64) -> u32 {
-        if ch.slowmode == 0 || m.permissions_of(&self.me).contains(Permissions::MANAGE_CHANNELS) {
+        if ch.slowmode == 0 || self.slowmode_exempt(m) {
             return 0;
         }
         let Some(last) = self.last_post.get(&ch.group.id) else { return 0 };
@@ -1241,29 +1402,8 @@ impl Engine {
         if dm_peer(g).is_none() {
             return vec![];
         }
-        let mut refs: BTreeSet<MessageRef> = BTreeSet::new();
-        let mut take = |m: &StoredMessage| {
-            refs.insert(MessageRef { group: *g, author: m.author.clone(), sent_at: m.sent_at });
-        };
-        self.messages.remove(g).into_iter().flatten().for_each(|m| take(&m));
-        self.pending.remove(g).into_iter().flatten().for_each(|m| take(&m));
-        if let Some(store) = &self.store {
-            for m in store.recent(g, None, usize::MAX) {
-                take(&m);
-            }
-        }
-        for r in &refs {
-            self.reactions.remove(r);
-            self.dirty_msgs.remove(r);
-            self.dirty_reactions.remove(r);
-        }
-        if self.store.is_some() {
-            self.removed.extend(refs);
-            self.dirty_activity.insert(*g);
-        }
-        self.loaded.remove(g);
-        self.activity.remove(g);
-        self.pins.remove(g);
+        self.note_cleared(g);
+        self.erase_group(g);
         self.groups.remove(g);
         self.state_dirty = true;
         vec![Change::Messages { group: *g }, Change::Servers, Change::Channels { server: HOME.into() }]
@@ -1382,13 +1522,22 @@ impl Engine {
             | BackendEvent::Story { author, .. } => self.blocked.contains(author),
             _ => false,
         };
-        if from_blocked {
+        // A non-admin's post in an announcement-only group, which Signal's
+        // apps drop (engine/announce_only.rs).
+        if from_blocked || self.not_for_announcements(&ev) {
             return (changes, cmds);
         }
+        if let Some(cmds) = self.from_deleted(&ev) {
+            return (changes, cmds);
+        }
+        self.notice_device(&ev);
         match ev {
             BackendEvent::Connection { connected } => {
                 self.connected = connected;
                 changes.push(Change::Connection { connected });
+                if connected && std::mem::take(&mut self.progress.unlinked) {
+                    changes.extend(self.progress_news());
+                }
             }
             BackendEvent::ReadSync { reads } => {
                 changes.extend(self.read_sync(&reads));
@@ -1423,16 +1572,33 @@ impl Engine {
             BackendEvent::RequestAnswered { peer, answer } => {
                 changes.extend(self.answer_request(&peer, answer));
             }
+            BackendEvent::AcceptedBefore { peer } => {
+                changes.extend(self.accepted_before(&peer));
+            }
             BackendEvent::History { group, items } => {
                 changes.extend(self.transferred(group, items));
             }
             BackendEvent::HistoryTransfer { status } => {
-                changes.push(Change::Notice { text: status.text() });
+                // Saved: that one is under way, and how it ended.
+                self.state_dirty |= self.late.running == status.ended() || status.ended();
+                self.late.running = !status.ended();
+                self.progress.stage = Some((&status).into());
+                changes.extend(self.progress_news());
+            }
+            BackendEvent::SettingUp { on } => {
+                self.progress.setting_up = on;
+                changes.extend(self.progress_news());
+            }
+            BackendEvent::Unlinked => {
+                self.progress.unlinked = true;
+                changes.extend(self.progress_news());
             }
             // The client reads the new organisation itself.
             BackendEvent::StorageChanged => {}
             // The client fetches the profile again itself.
             BackendEvent::ProfileChanged { .. } => {}
+            // The client keeps it (client/call_links.rs).
+            BackendEvent::CallLinkSynced { .. } => {}
             BackendEvent::Identity { peer, key } => {
                 if peer != self.me {
                     match self.identities.insert(peer.clone(), key.clone()) {
@@ -1485,6 +1651,7 @@ impl Engine {
                     return (changes, cmds);
                 }
                 let at = self.now();
+                self.note_unpin(&target, pinned);
                 let list = self.pins.entry(group).or_default();
                 list.retain(|p| p.target != target);
                 if pinned {
@@ -1493,8 +1660,7 @@ impl Engine {
                 changes.push(Change::Messages { group });
             }
             BackendEvent::Contact { contact } => {
-                self.contacts.insert(contact.aci.clone(), contact);
-                changes.push(Change::Servers);
+                changes.extend(self.contact_told(contact));
             }
             BackendEvent::GroupUpdated { info } => {
                 let gid = info.group.id;
@@ -1524,7 +1690,7 @@ impl Engine {
                     }
                     // Newly in a control group: introduce ourselves and ask for the manifest.
                     if self.is_control_group(&gid) && now_member && !was_member {
-                        cmds.extend(self.hello_and_sync(&gid));
+                        cmds.extend(self.hello_and_sync(&gid, "newly in its control group"));
                     }
                     // Someone who named one of our invite codes is now asking.
                     if self.is_control_group(&gid) {
@@ -1536,6 +1702,7 @@ impl Engine {
                     }
                 } else if now_member && !was_member && self.looks_like_control(&gid) {
                     // A control group of a server we don't know yet.
+                    tracing::info!("in the control group {gid:?} of a server we don't know: asking for it");
                     let now = self.wall();
                     self.asked_unknown.insert(gid, (now, 1));
                     cmds.push(Command::SendControl {
@@ -1749,6 +1916,9 @@ impl Engine {
                 let received_at = self.now();
                 if let Some(orig) = edit_of {
                     let r = MessageRef { group, author, sent_at: orig };
+                    if self.lookup(&r).is_some_and(|m| self.written_elsewhere(&group, &m)) {
+                        self.device_used();
+                    }
                     // Our copies of it, if it's a followed post, found by
                     // its text before the edit.
                     let copies = self.lookup(&r).filter(|m| m.attachments.is_empty()).map(|m| self.crosspost_copies(group, &m)).unwrap_or_default();
@@ -1759,8 +1929,9 @@ impl Engine {
                             cmds.push(Command::CrosspostChange { target, copy_sent_at, header, edit: Some(body.clone()), wait, at: sent_at });
                         }
                     } else {
-                        self.patch_early(r, edit);
+                        self.patch_early(r.clone(), edit);
                     }
+                    changes.extend(self.edit_arrived(r, sent_at));
                     return (changes, cmds);
                 }
                 let r = MessageRef { group, author: author.clone(), sent_at };
@@ -1769,6 +1940,11 @@ impl Engine {
                     || (!self.held(&r) && !self.removed.contains(&r) && self.store.as_ref().and_then(|s| s.get(&r)).is_some());
                 if duplicate {
                     return (changes, cmds); // e.g. our own optimistic copy
+                }
+                // A copy of one that disappeared here (a Retry under the
+                // same timestamp, Signal delivering it again) stays gone.
+                if self.is_erased(&r) {
+                    return (changes, cmds);
                 }
                 if !meta.view_once && meta.timer().is_none() && meta.special.is_none() {
                     cmds.extend(self.crossposts(group, &author, sent_at, &body, &attachments));
@@ -1846,7 +2022,9 @@ impl Engine {
                 self.viewed_arrived(&r, &mut msg);
                 // Ours, from another device: read up to it (engine/acted.rs).
                 self.sent_elsewhere(group, &msg);
-                if !quiet {
+                // Read on another device before it came here.
+                let read = self.read_arrived(&r, &mut msg);
+                if !quiet && !read {
                     self.maybe_notify(group, &msg, mentioned);
                 }
                 if self.held(&r) && (self.store.is_none() || self.loaded.contains(&group)) {
@@ -1887,24 +2065,81 @@ impl Engine {
             .unwrap_or(false)
     }
 
-    fn hello_and_sync(&self, control: &GroupId) -> Vec<Command> {
+    /// Say hello in a server's control group and ask for anything newer
+    /// than our copy. Noted as said, so [`Engine::greet_servers`] doesn't
+    /// say it again; joining the group again still does.
+    fn hello_and_sync(&mut self, control: &GroupId, why: &str) -> Vec<Command> {
         let Some((s, None)) = self.locate(control) else { return vec![] };
-        let m = &s.manifest;
+        let (sid, version) = (s.manifest.server_id.clone(), s.manifest.version);
+        tracing::info!("server {} (v{version}): {why}; saying hello and asking for anything newer", sid.0);
+        let me = self.me.clone();
+        if let Some(s) = self.servers.get_mut(&sid) {
+            s.clients.insert(me);
+        }
+        self.state_dirty = true;
         vec![
-            Command::SendControl {
-                group: *control,
-                event: ControlEvent::Hello { server_id: m.server_id.clone(), client: CLIENT_NAME.into() },
-            },
-            Command::SendControl {
-                group: *control,
-                event: ControlEvent::SyncRequest { server_id: m.server_id.clone(), have_version: m.version },
-            },
+            Command::SendControl { group: *control, event: ControlEvent::Hello { server_id: sid.clone(), client: CLIENT_NAME.into() } },
+            Command::SendControl { group: *control, event: ControlEvent::SyncRequest { server_id: sid, have_version: version } },
         ]
+    }
+
+    /// Servers that name us and whose control group Signal lists us in,
+    /// but that never had our hello: say it, ask for anything newer, and
+    /// ask for the history of their channels we're in, as taking in the
+    /// server would have. Once each, as it's noted. Joining does this as
+    /// it happens; this catches what a start finds missed, such as a saved
+    /// state from a run that had our own ACI wrong and never saw us join.
+    pub fn greet_servers(&mut self) -> Vec<Command> {
+        let me = self.me.clone();
+        let in_group = |e: &Engine, g: &GroupId| e.groups.get(g).is_some_and(|i| i.members.contains(&me));
+        let due: Vec<(GroupId, Vec<GroupId>)> = self
+            .servers
+            .values()
+            .filter(|s| s.manifest.is_member(&me) && !s.clients.contains(&me) && in_group(self, &s.manifest.control_group.id))
+            .map(|s| (s.manifest.control_group.id, s.manifest.channels.iter().map(|c| c.group.id).filter(|g| in_group(self, g)).collect()))
+            .collect();
+        let mut cmds = vec![];
+        for (control, chans) in due {
+            cmds.extend(self.hello_and_sync(&control, "in its control group, and it never had our hello"));
+            cmds.extend(self.ask_history(chans));
+        }
+        cmds
+    }
+
+    /// One line on what a start found, for the log: no names or contents.
+    pub fn log_standing(&self) {
+        let me = &self.me;
+        let controls: Vec<&GroupId> = self
+            .groups
+            .iter()
+            .filter(|(_, i)| i.members.contains(me) && i.description.contains(crate::planner::CONTROL_MARKER))
+            .map(|(g, _)| g)
+            .collect();
+        let unknown = controls.iter().filter(|g| self.locate(g).is_none()).count();
+        let ours = self.servers.values().filter(|s| s.manifest.is_member(me)).count();
+        let greeted = self.servers.values().filter(|s| s.manifest.is_member(me) && s.clients.contains(me)).count();
+        tracing::info!(
+            "{} groups; in {} control groups, {unknown} of servers we don't know; {} servers known, {ours} naming us, {greeted} of those with our hello",
+            self.groups.len(),
+            controls.len(),
+            self.servers.len()
+        );
     }
 
     /// Are we a Signal admin of the control group? That's the trust anchor.
     fn is_signal_admin(&self, who: &Aci, g: &GroupId) -> bool {
         self.groups.get(g).map(|i| i.admins.contains(who)).unwrap_or(false)
+    }
+
+    /// How we see a group, for a log line about whom we trusted in it.
+    fn group_seen(&self, g: &GroupId) -> String {
+        match self.groups.get(g) {
+            None => "we don't know that group".into(),
+            Some(i) => {
+                let us = if i.members.contains(&self.me) { "us among them" } else { "us not among them" };
+                format!("{} admins, {} members, {us}", i.admins.len(), i.members.len())
+            }
+        }
     }
 
     fn can_manage_signal(&self, sid: &ServerId) -> bool {
@@ -1917,6 +2152,9 @@ impl Engine {
     fn handle_control(&mut self, group: GroupId, sender: &Aci, ev: ControlEvent, attachments: &[Attachment]) -> (Vec<Change>, Vec<Command>) {
         let mut changes = vec![];
         let mut cmds = vec![];
+        if self.of_deleted(&group) {
+            return (changes, cmds);
+        }
         match ev {
             ControlEvent::SnapshotRef { server_id, version, id, size, sha256 } => {
                 // Only worth downloading if it's newer than what we have, and
@@ -1924,10 +2162,17 @@ impl Engine {
                 let wanted = self.snapshot_wanted(&server_id, version, &id);
                 let trusted = self.is_signal_admin(sender, &group);
                 let att = attachments.first().cloned();
-                if wanted && trusted && size <= control::SNAPSHOT_MAX_JSON {
-                    if let Some(attachment) = att {
-                        cmds.push(Command::FetchSnapshot { group, sender: sender.clone(), attachment, sha256, server: server_id, version, id });
-                    }
+                let what = || format!("snapshot file v{version} ({}) of server {}", id.chars().take(8).collect::<String>(), server_id.0);
+                if !wanted {
+                    // We have it, or newer.
+                } else if !trusted {
+                    tracing::info!("ignored {} from {sender:?}: not a Signal admin of its control group as we see it ({})", what(), self.group_seen(&group));
+                } else if size > control::SNAPSHOT_MAX_JSON {
+                    tracing::info!("ignored {} from {sender:?}: {size} bytes is over the limit", what());
+                } else if let Some(attachment) = att {
+                    cmds.push(Command::FetchSnapshot { group, sender: sender.clone(), attachment, sha256, server: server_id, version, id });
+                } else {
+                    tracing::info!("ignored {} from {sender:?}: no file came with it", what());
                 }
             }
             ControlEvent::Delta { delta } => {
@@ -1936,13 +2181,15 @@ impl Engine {
                     return (changes, cmds);
                 }
                 let sid = delta.server_id.clone();
-                let r = self.accept(sender, Incoming::Delta(delta));
-                self.after_accept(group, sender, r, &mut changes, &mut cmds);
+                let inc = Incoming::Delta(delta);
+                let what = inc.describe();
+                let r = self.accept(sender, inc);
+                self.after_accept(group, sender, &what, r, &mut changes, &mut cmds);
                 // Missing a parent for a while, or don't know the server at
                 // all: ask for a full snapshot (at most once a minute).
                 let now = self.now();
                 let need_sync = match self.servers.get_mut(&sid) {
-                    None => true,
+                    None => !self.deleted.contains_key(&sid),
                     Some(s) => !s.orphans.is_empty() && now.saturating_sub(s.last_sync_request) > 60_000 && {
                         s.last_sync_request = now;
                         true
@@ -1958,8 +2205,10 @@ impl Engine {
                     tracing::warn!("manifest sent outside its control group; ignored");
                     return (changes, cmds);
                 }
-                let r = self.accept(sender, Incoming::Full(manifest));
-                self.after_accept(group, sender, r, &mut changes, &mut cmds);
+                let inc = Incoming::Full(manifest);
+                let what = inc.describe();
+                let r = self.accept(sender, inc);
+                self.after_accept(group, sender, &what, r, &mut changes, &mut cmds);
             }
             ControlEvent::SyncRequest { server_id, have_version } => {
                 let found = self.servers.values().find(|s| {
@@ -2244,6 +2493,10 @@ impl Engine {
             Incoming::Full(m) => (m.server_id.clone(), &m.updated_by),
             Incoming::Delta(d) => (d.server_id.clone(), &d.updated_by),
         };
+        // Deleted: nothing more about it counts.
+        if self.deleted.contains_key(&sid) {
+            return Ok(None);
+        }
         let known = self.servers.contains_key(&sid);
         if author != sender {
             return Err((known.then(|| sid.clone()), Rejection::Forged));
@@ -2272,6 +2525,10 @@ impl Engine {
             if !self.catch_up_ok(sender, &m, None) {
                 return Err((None, Rejection::MissingPermission("signal admin of control group")));
             }
+            if m.deleted {
+                self.deleted_unseen(&m);
+                return Ok(None);
+            }
             self.servers.insert(sid.clone(), ServerState::new(m));
             return Ok(Some(sid));
         };
@@ -2279,6 +2536,17 @@ impl Engine {
             return Ok(None);
         }
         let parent = inc.parent().and_then(|p| state.find(p));
+        // A deletion counts from whoever owns the server now, as far as we
+        // know: an owner who has since handed it over can't delete it from
+        // an older snapshot. It changes nothing else, so it needs no parent
+        // (see DESIGN.md, Deleting a server, Making it stick).
+        let deletion = match &inc {
+            Incoming::Full(m) => m.deleted,
+            Incoming::Delta(d) => d.header.deleted,
+        };
+        if deletion && sender != &state.manifest.owner {
+            return Err((Some(sid), Rejection::Invalid("only the owner can delete the server".into())));
+        }
         let next = match (parent, &inc) {
             (Some(parent), _) => {
                 let next = match &inc {
@@ -2289,6 +2557,12 @@ impl Engine {
                     return Err((Some(sid), e));
                 }
                 next
+            }
+            (None, Incoming::Delta(d)) if deletion => {
+                let mut m = state.manifest.clone();
+                (m.deleted, m.version, m.updated_by, m.updated_at, m.id, m.parent) =
+                    (true, d.version, d.updated_by.clone(), d.updated_at, d.id.clone(), Some(d.parent.clone()));
+                m
             }
             (None, Incoming::Full(m)) if self.catch_up_ok(sender, m, Some(&state.manifest)) => m.clone(),
             (None, _) => {
@@ -2313,11 +2587,15 @@ impl Engine {
         &mut self,
         group: GroupId,
         sender: &Aci,
+        what: &str,
         r: Result<Option<ServerId>, (Option<ServerId>, Rejection)>,
         changes: &mut Vec<Change>,
         cmds: &mut Vec<Command>,
     ) {
         match r {
+            Ok(Some(sid)) if self.servers.get(&sid).is_some_and(|s| s.manifest.deleted) => {
+                changes.extend(self.forget_deleted(&sid, None));
+            }
                     Ok(Some(sid)) => {
                 cmds.extend(self.redo_lost_edit(&sid));
                 // First time we see this server as a member: say hello so
@@ -2353,7 +2631,7 @@ impl Engine {
             }
             Ok(None) => {}
             Err((sid, why)) => {
-                tracing::info!("rejected manifest from {sender:?}: {why}");
+                tracing::info!("rejected manifest {what} from {sender:?}: {why} (its control group as we see it: {})", self.group_seen(&group));
                 if let Some(s) = sid.and_then(|sid| self.servers.get_mut(&sid)) {
                     s.rejected.insert(0, (sender.clone(), now_ms(), why.to_string()));
                     s.rejected.truncate(20);
@@ -2370,6 +2648,7 @@ impl Engine {
         (self.is_signal_admin(sender, &anchor) || cur.map(|c| &c.owner == sender).unwrap_or(sender == &next.owner))
             && (next.wants_signal_admin(sender) || sender == &next.owner)
             && cur.map(|c| (next.owner == c.owner || sender == &c.owner) && next.control_group == c.control_group).unwrap_or(true)
+            && (!next.deleted || cur.map_or(sender == &next.owner, |c| sender == &c.owner))
             && next.check_well_formed().is_ok()
     }
 
@@ -2399,6 +2678,7 @@ impl Engine {
         }
         if let Some(old) = old {
             self.log_changes(sid, &old);
+            self.note_removals(sid, &old);
         }
         for (from, o) in ready {
             if let Ok(Some(_)) = self.accept(&from, o) {
@@ -2516,6 +2796,7 @@ impl Engine {
             entry.mine = Some((old.clone(), entry.manifest.clone(), 0));
             entry.redo = false;
             self.log_changes(&sid, &old);
+            self.note_removals(&sid, &old);
             Command::SendControl { group: control, event: ControlEvent::Delta { delta } }
         } else {
             next.check_well_formed()?;
@@ -2687,11 +2968,14 @@ impl Engine {
         if self.chats.read_here(group) {
             self.state_dirty = true;
         }
+        // Marked unread here: read now, and what Signal heard read before
+        // the mark isn't reported again (engine/mark_unread.rs).
+        let told = self.end_mark(group);
         let a = self.activity.get(group).copied().unwrap_or_default();
         if a.unread == 0 && a.read_up_to >= a.last {
             return vec![];
         }
-        let newly = self.others_after(group, a.read_up_to);
+        let newly = self.others_after(group, a.read_up_to.max(told));
         let a = self.activity.entry(*group).or_default();
         a.read_up_to = a.last;
         a.unread = 0;
@@ -2701,6 +2985,7 @@ impl Engine {
         } else {
             self.state_dirty = true;
         }
+        self.tell_read(group);
         newly
     }
 
@@ -2740,29 +3025,20 @@ impl Engine {
         let now = self.now();
         let mut groups: BTreeMap<GroupId, u64> = BTreeMap::new();
         for (author, sent_at) in reads {
-            let Some(g) = self.group_of(author, *sent_at) else { continue };
-            self.patch_message(&MessageRef { group: g, author: author.clone(), sent_at: *sent_at }, Patch::StartTimer(now));
-            let up = groups.entry(g).or_default();
-            *up = (*up).max(*sent_at);
+            // Held if it hasn't come (engine/read_notes.rs).
+            let Some(r) = self.read_named(author, *sent_at) else { continue };
+            let up = groups.entry(r.group).or_default();
+            *up = (*up).max(r.sent_at);
+            self.patch_message(&r, Patch::StartTimer(now));
         }
         if groups.is_empty() {
             return vec![];
         }
         for (g, up_to) in &groups {
-            let a = self.activity.get(g).copied().unwrap_or_default();
-            if *up_to <= a.read_up_to {
-                continue;
-            }
-            let unread = self.others_after(g, *up_to).len() as u32;
-            let a = self.activity.entry(*g).or_default();
-            a.read_up_to = *up_to;
-            // Which of the rest mention us isn't known without loading
-            // them; never more than are unread.
-            a.mentions = a.mentions.min(unread);
-            a.unread = unread;
-            if self.store.is_some() {
-                self.dirty_activity.insert(*g);
-            }
+            self.read_to(g, *up_to);
+            // Also where the marker was there already: a message that came
+            // late, sent before it, notified all the same.
+            self.tell_read(g);
         }
         if self.store.is_none() {
             self.state_dirty = true;
@@ -2770,6 +3046,27 @@ impl Engine {
         let mut ch: Vec<Change> = groups.keys().map(|g| Change::Messages { group: *g }).collect();
         ch.push(Change::Servers);
         ch
+    }
+
+    /// Another of our devices read this chat up to `up_to`: its marker goes
+    /// there, never back, and its counts are what's after.
+    fn read_to(&mut self, g: &GroupId, up_to: u64) {
+        let a = self.activity.get(g).copied().unwrap_or_default();
+        if up_to <= a.read_up_to {
+            return;
+        }
+        // Read there after we marked it unread here: the newer read wins.
+        self.end_mark(g);
+        let unread = self.others_after(g, up_to).len() as u32;
+        let a = self.activity.entry(*g).or_default();
+        a.read_up_to = up_to;
+        // Which of the rest mention us isn't known without loading
+        // them; never more than are unread.
+        a.mentions = a.mentions.min(unread);
+        a.unread = unread;
+        if self.store.is_some() {
+            self.dirty_activity.insert(*g);
+        }
     }
 
     /// The channel has been seen (up to `up_to`): start every disappearing
@@ -2822,8 +3119,8 @@ impl Engine {
             });
         }
         if let Some(store) = &self.store {
-            // Not those already queued for erasure: anything with their key
-            // in memory now is a new message.
+            // Not those already queued for erasure, still on disk until
+            // the save.
             gone.extend(store.expired(now).into_iter().filter(|r| !self.removed.contains(r)));
         }
         let once = self.expire_once(now);
@@ -2846,6 +3143,7 @@ impl Engine {
                 self.top_up(g);
             }
         } else {
+            self.erased.extend(gone);
             self.state_dirty = true;
         }
         let mut out: Vec<Change> = groups.into_iter().map(|group| Change::Messages { group }).collect();
@@ -2898,8 +3196,9 @@ impl Engine {
         self.notify.get(key).copied().unwrap_or_default()
     }
 
-    /// Set the notification level and mute of a server (by id) or a channel
-    /// or plain group (by its group id in base64).
+    /// Set the notification level and mute of a server (by id), a
+    /// category (`notify_menu::category_target`) or a channel or plain
+    /// group (by its group id in base64).
     pub fn set_notify(&mut self, key: &str, setting: NotifySetting) -> Vec<Change> {
         if setting == NotifySetting::default() {
             self.notify.remove(key);
@@ -2910,16 +3209,22 @@ impl Engine {
         let server = match GroupId::from_base64(key).ok().and_then(|g| self.locate(&g).map(|(s, _)| s.manifest.server_id.0.clone())) {
             Some(s) => s,
             None if self.servers.contains_key(&ServerId(key.to_string())) => key.to_string(),
-            None => HOME.to_string(),
+            None => match crate::notify_menu::parse_category_target(key) {
+                Some((server, _)) => server.to_string(),
+                None => HOME.to_string(),
+            },
         };
         vec![Change::Servers, Change::Channels { server }]
     }
 
-    /// The settings that apply to a group: its own, then its server's.
-    fn notify_chain(&self, g: &GroupId) -> [NotifySetting; 2] {
+    /// The settings that apply to a group: its own, its category's (as
+    /// Discord's: muting a category mutes what's in it), then its server's.
+    fn notify_chain(&self, g: &GroupId) -> [NotifySetting; 3] {
         let own = self.notify_setting(&g.to_base64());
-        let server = self.locate(g).map(|(s, _)| self.notify_setting(&s.manifest.server_id.0)).unwrap_or_default();
-        [own, server]
+        let Some((s, ch)) = self.locate(g) else { return [own, NotifySetting::default(), NotifySetting::default()] };
+        let server = &s.manifest.server_id.0;
+        let category = ch.and_then(|c| c.category.as_ref()).map(|c| self.notify_setting(&crate::notify_menu::category_target(server, &c.0))).unwrap_or_default();
+        [own, category, self.notify_setting(server)]
     }
 
     fn is_muted(&self, g: &GroupId) -> bool {
@@ -2996,13 +3301,25 @@ impl Engine {
     /// through. As in Discord and Signal, a mention gets through a mute,
     /// but not a level of Nothing, nor Do Not Disturb.
     fn maybe_notify(&mut self, group: GroupId, msg: &StoredMessage, mentioned: bool) {
+        let Some(mut note) = self.notification_of(group, msg, mentioned) else { return };
+        let now = now_ms();
+        // Someone's calling now; anything else may be read there first.
+        note.wait = msg.call.is_none() && self.used_elsewhere(now);
+        if note.wait {
+            self.owe(group, msg.sent_at, now);
+        }
+        self.notes.push(note);
+    }
+
+    /// The notification for a message, if the settings let it through.
+    fn notification_of(&self, group: GroupId, msg: &StoredMessage, mentioned: bool) -> Option<Notification> {
         if msg.author == self.me || self.looks_like_control(&group) || matches!(self.locate(&group), Some((_, None))) {
-            return;
+            return None;
         }
         // Hidden plain chats never notify, not even for a mention; nor do
         // the app's own groups.
         if self.plain_hidden(&group) || self.app_group(&group) {
-            return;
+            return None;
         }
         // Signal lets a group's mentions through its mute unless told not to.
         let marks = self.chats.org.marks(&group);
@@ -3015,7 +3332,7 @@ impl Engine {
         };
         // Do Not Disturb: unread counts still change, nothing pops up.
         if !wanted || self.my_presence.do_not_disturb() {
-            return;
+            return None;
         }
         let manifest = self.server_of_group(&group);
         let title = self.place_title(&group);
@@ -3039,7 +3356,7 @@ impl Engine {
             ..Default::default()
         };
         self.webhook_note(&mut note, manifest, &group, msg);
-        self.notes.push(note);
+        Some(note)
     }
 
     /// AutoMod flagged it (its words, or its spam rule), as the message's
@@ -3078,6 +3395,8 @@ impl Engine {
         }
         match msg.attachments.first() {
             Some(a) if a.content_type.starts_with("image/") => "📷 Photo".into(),
+            // Not its file's name, which says nothing to the person.
+            Some(a) if a.voice => "🎤 Voice message".into(),
             Some(a) => format!("📎 {}", a.file_name.clone().unwrap_or_else(|| "File".into())),
             None => String::new(),
         }
@@ -3170,10 +3489,9 @@ impl Engine {
 
     pub fn search_views(&self, hits: Vec<(GroupId, StoredMessage)>) -> Vec<SearchHit> {
         hits.into_iter()
-            .map(|(g, m)| SearchHit {
-                message: self.message_view(&g, &m, self.server_of_group(&g)),
-                title: self.place_title(&g),
-                server: self.locate(&g).map(|(s, _)| s.manifest.server_id.0.clone()),
+            .map(|(g, m)| {
+                let message = self.message_view(&g, &m, self.server_of_group(&g));
+                SearchHit { preview: crate::inbox_words::preview(&message), message, title: self.place_title(&g), server: self.locate(&g).map(|(s, _)| s.manifest.server_id.0.clone()) }
             })
             .collect()
     }
@@ -3308,12 +3626,16 @@ impl Engine {
                     unread: self.unread(&g.group.id),
                     mentions: self.mentions(&g.group.id),
                     can_send: self.group_rights(Some(g)).send,
+                    send_refusal: self.refusal_words(self.group_send_hold(Some(g))),
                     can_react: self.group_rights(Some(g)).react,
                     joined: true,
                     locked: false,
                     last_activity: self.last_activity(&g.group.id),
                     opt_in: false,
                     following: false,
+                    can_follow: false,
+                    follow_waiting: false,
+                    join_note: None,
                     disappearing: g.disappearing_timer,
                     muted: self.is_muted(&g.group.id),
                     request: self.is_request(&g.group.id),
@@ -3325,6 +3647,7 @@ impl Engine {
                     age_gate: false,
                     slowmode: 0,
                     slowmode_wait: 0,
+                    slowmode_exempt: false,
                     speakers: vec![],
                     stage_moderator: false,
                     pinned: crate::chats::pin_rank(&self.chats.org.pinned, &g.group.id).is_some(),
@@ -3338,6 +3661,7 @@ impl Engine {
                     note_to_self: dm_peer(&g.group.id).is_some_and(|p| p == self.me),
                     // From the rest, in with_badge.
                     can_mark_read: false,
+                    can_mark_unread: false,
                     timer_note: None,
                     badge: None,
                 })
@@ -3369,6 +3693,7 @@ impl Engine {
                 invite_codes: vec![],
                 // Never Home's chats at once (Client::mark_server_read).
                 can_mark_read: false,
+                can_leave: false,
             };
         }
         let Some(s) = self.servers.get(&ServerId(server.to_string())) else {
@@ -3409,11 +3734,16 @@ impl Engine {
                             // One rule with each message's actions (DESIGN.md, The message view).
                             can_react: rights.react,
                             can_send: rights.send,
+                            send_refusal: self.refusal_words(self.channel_send_hold(m, c)),
                             joined,
                             locked: !matches!(c.visibility, Visibility::Everyone),
                             last_activity: self.last_activity(&c.group.id),
                             opt_in: c.opt_in,
                             following: m.members.get(&self.me).map(|x| x.follows.contains(&c.id)).unwrap_or(false),
+                            can_follow: m.can_follow(&self.me, c),
+                            follow_waiting: c.opt_in && !joined && m.members.get(&self.me).is_some_and(|x| x.follows.contains(&c.id)),
+                            // From joined, can_follow and follow_waiting, in with_note.
+                            join_note: None,
                             disappearing: self.groups.get(&c.group.id).and_then(|g| g.disappearing_timer),
                             muted: self.is_muted(&c.group.id),
                             request: false,
@@ -3425,12 +3755,14 @@ impl Engine {
                             age_gate: c.age_restricted && !self.adult,
                             slowmode: c.slowmode,
                             slowmode_wait: self.slowmode_wait(m, c, now),
+                            slowmode_exempt: c.slowmode > 0 && self.slowmode_exempt(m),
                             speakers: m.stages.get(&c.id).into_iter().flatten().map(|a| a.0.clone()).collect(),
                             stage_moderator: c.kind == ChannelKind::Stage
                                 && perms.intersects(Permissions::MANAGE_CHANNELS.union(Permissions::MODERATE_MEMBERS)),
                             pinned: false,
                             archived: false,
-                            marked_unread: false,
+                            // Ours only: Signal's mark is for plain chats.
+                            marked_unread: self.chats.marked.chat(&c.group.id),
                             can_report_spam: false,
                             can_block: false,
                             has_safety_number: false,
@@ -3438,11 +3770,13 @@ impl Engine {
                             can_set_timer: false,
                             note_to_self: false,
                             can_mark_read: false,
+                            can_mark_unread: false,
                             timer_note: None,
                             badge: None,
                         }
                     })
                     .map(crate::admin_view::with_badge)
+                    .map(crate::join_words::with_note)
                     .collect(),
             })
             .collect();
@@ -3452,6 +3786,7 @@ impl Engine {
             name: m.name.clone(),
             categories,
             can_mark_read,
+            can_leave: m.owner != self.me,
             permissions: perms.names().into_iter().map(String::from).collect(),
             is_owner: m.owner == self.me,
             can_manage: perms.intersects(Permissions::NEEDS_SIGNAL_ADMIN.union(Permissions::MANAGE_EMOJI)),
@@ -3536,6 +3871,7 @@ impl Engine {
                 uses_client,
                 is_owner: who == &m.owner,
                 syncs: m.members.get(who).map(|mm| mm.sync).unwrap_or(false),
+                client_line: crate::menu_words::client_line(uses_client, m.members.get(who).map(|mm| mm.sync).unwrap_or(false)).into(),
                 timed_out_until: m.timed_out(who, self.wall()),
                 presence: self.presence_of(who).0,
                 status_text: self.presence_of(who).1,
@@ -3589,7 +3925,7 @@ impl Engine {
                 editable: crate::admin_view::role_editable(m, &self.me, r),
             })
             .collect();
-        MemberList { sections, roles, bans: m.bans.iter().map(|a| a.0.clone()).collect() }
+        MemberList { sections, roles, bans: m.bans.iter().map(|a| a.0.clone()).collect(), removing: None }
     }
 
     pub fn messages_view(&self, group: &GroupId, limit: usize, before: Option<u64>) -> Vec<MessageView> {
@@ -3770,7 +4106,12 @@ impl Engine {
             let t = m.threads.values().find(|t| t.channel == ch.id && t.root_author == msg.author && t.root_sent_at == msg.sent_at)?;
             Some(self.thread_summary(m, group, t))
         });
-        let actions = self.message_actions(group, msg, webhook.is_some(), crosspost.is_some(), thread.is_some());
+        let mut actions = self.message_actions(group, msg, webhook.is_some(), crosspost.is_some(), thread.is_some());
+        // A reply to an archived thread's root would land in the thread,
+        // which takes none (Client::quote_of refuses it).
+        if thread.as_ref().is_some_and(|t| t.archived) {
+            actions.can_reply = false;
+        }
         // The group mentions that count, everyone first, then roles; the
         // text's spans name them by their place here.
         let (group_mentions, group_ranges) = match manifest {
@@ -3837,6 +4178,7 @@ impl Engine {
                 }
                 QuoteView {
                     author: q.author.0.clone(),
+                    webhook: hook.is_some(),
                     author_name: hook.unwrap_or_else(|| self.display_name(&q.author, manifest)),
                     sent_at: q.sent_at,
                     text,
@@ -3986,6 +4328,11 @@ impl Engine {
                 }
             }
         }
+        // The read position is the channel's, which a thread's messages
+        // don't show in: no Mark Unread here (engine/mark_unread.rs).
+        for v in &mut out {
+            v.actions.can_mark_unread = false;
+        }
         out
     }
 
@@ -4122,6 +4469,9 @@ impl Engine {
             .iter()
             .rev()
             .filter(|m| !m.deleted && m.expires_in.is_none() && !m.view_once && m.imported.is_none() && m.call.is_none())
+            // Shares carry no cards, payments and the like: without them
+            // these would be empty messages.
+            .filter(|m| m.special.is_none())
             // A bridge's copy still on its way: not yet (see `engine/bridge.rs`).
             .filter(|m| !self.bridge.held(g, m.sent_at))
             .take(limit)
@@ -4149,53 +4499,12 @@ impl Engine {
             .into_iter()
             .take(crate::history::MAX_ITEMS)
             .filter(|i| !i.deleted && !i.view_once && i.call.is_none())
-            .map(|i| crate::history::HistoryItem { poll: None, previews: vec![], reactions: vec![], ..i });
+            .map(|i| crate::history::HistoryItem { poll: None, previews: vec![], reactions: vec![], special: None, pin: None, viewed_by: vec![], ..i });
         if self.add_old(g, items, Some(from)) == 0 {
             return vec![];
         }
         self.state_dirty = true;
         vec![Change::Messages { group: g }]
-    }
-
-    /// Messages from before we linked, from our phone's history transfer.
-    /// They're Signal's own (not shared by anyone), already read, and a
-    /// 1:1 chat we wrote in counts as accepted, as on the phone.
-    pub fn transferred(&mut self, g: GroupId, items: Vec<crate::history::HistoryItem>) -> Vec<Change> {
-        // Not what the live path acts on and never keeps: server control
-        // messages, invite-code claims, an app's answers for us alone.
-        let dm = dm_peer(&g).is_some();
-        let items: Vec<_> = items
-            .into_iter()
-            .filter(|i| {
-                !control::is_control_body(&i.body)
-                    && !i.body.starts_with(crate::EPHEMERAL_HEAD)
-                    && !(dm && i.author != self.me && crate::invite_code::claimed_code(&i.body).is_some())
-            })
-            .collect();
-        let newest = items.iter().map(|i| i.sent_at).max();
-        let wrote = items.iter().any(|i| i.author == self.me);
-        // A 1:1 chat the phone had shows even if none of its messages are
-        // kept (all disappeared, or only chat updates): the importer lists
-        // it with an empty batch.
-        let listed = dm && self.ensure_dm(&g);
-        if self.add_old(g, items.into_iter(), None) == 0 {
-            return if listed { vec![Change::Channels { server: HOME.into() }] } else { vec![] };
-        }
-        if let Some(peer) = dm_peer(&g) {
-            if wrote && peer != self.me {
-                self.accepted.insert(peer);
-            }
-        }
-        if let Some(t) = newest {
-            let a = self.activity.entry(g).or_default();
-            a.last = a.last.max(t);
-            a.read_up_to = a.read_up_to.max(t);
-            if self.store.is_some() {
-                self.dirty_activity.insert(g);
-            }
-        }
-        self.state_dirty = true;
-        vec![Change::Messages { group: g }, Change::Channels { server: HOME.into() }]
     }
 
     /// Keep a delete or edit of a message we don't have, for when it comes
@@ -4206,6 +4515,7 @@ impl Engine {
         }
         if self.early_patches.get(&r) != Some(&Patch::Delete) {
             self.early_patches.insert(r, p);
+            self.state_dirty |= self.late.running;
         }
     }
 
@@ -4217,9 +4527,11 @@ impl Engine {
         for mut it in items {
             let r = MessageRef { group: g, author: it.author.clone(), sent_at: it.sent_at };
             let reactions = std::mem::take(&mut it.reactions);
+            let (pin, viewed_by) = (it.pin.take(), std::mem::take(&mut it.viewed_by));
             let have = self.held_message(&r).is_some()
                 || self.pending.get(&g).is_some_and(|l| l.iter().any(|m| m.author == r.author && m.sent_at == r.sent_at))
-                || self.removed.contains(&r)
+                // Disappeared here: someone's copy doesn't bring it back.
+                || self.is_erased(&r)
                 || (!self.held(&r) && self.store.as_ref().and_then(|s| s.get(&r)).is_some());
             if have {
                 continue;
@@ -4248,7 +4560,7 @@ impl Engine {
                 previews: it.previews,
                 imported: imported.cloned(),
                 call: it.call,
-                special: None,
+                special: it.special,
                 viewed_by: vec![],
                 server_guid: None,
             };
@@ -4257,6 +4569,9 @@ impl Engine {
             }
             if let Some(p) = self.early_patches.remove(&r) {
                 p.apply(&mut msg);
+            }
+            if imported.is_none() {
+                self.viewed_from_phone(&r, &mut msg, viewed_by);
             }
             // Already gone: never shown, never written.
             if msg.expire_at().is_some_and(|t| t <= now) {
@@ -4271,6 +4586,9 @@ impl Engine {
                     if st.signal_of(&x.author).is_none() {
                         st.apply_signal(&x.author, &x.emoji, false, x.at);
                     }
+                }
+                if let Some(p) = pin {
+                    self.pin_from_phone(&r, p);
                 }
             }
             if self.held(&r) && (self.store.is_none() || self.loaded.contains(&g)) {
@@ -4347,7 +4665,7 @@ impl Engine {
         let unknown: Vec<GroupId> = self
             .groups
             .iter()
-            .filter(|(g, i)| i.members.contains(&self.me) && i.description.contains(crate::planner::CONTROL_MARKER) && self.locate(g).is_none())
+            .filter(|(g, i)| i.members.contains(&self.me) && i.description.contains(crate::planner::CONTROL_MARKER) && self.locate(g).is_none() && !self.of_deleted(g))
             .map(|(g, _)| *g)
             .collect();
         self.asked_unknown.retain(|g, _| unknown.contains(g));
@@ -4359,6 +4677,7 @@ impl Engine {
                 continue;
             }
             self.asked_unknown.insert(g, (now, tries + 1));
+            tracing::info!("still don't know the server of control group {g:?}: asking for it (ask {})", tries + 1);
             cmds.push(Command::SendControl { group: g, event: ControlEvent::SyncRequest { server_id: ServerId(String::new()), have_version: 0 } });
         }
         cmds
@@ -4970,21 +5289,28 @@ impl Engine {
     fn poll_view(&self, p: &Poll, manifest: Option<&Manifest>) -> PollView {
         let voted = |i: usize| p.votes.iter().filter(move |v| v.options.contains(&(i as u32)));
         let voters = p.votes.iter().filter(|v| !v.options.is_empty()).count() as u32;
+        let mine: Vec<bool> = (0..p.options.len()).map(|i| voted(i).any(|v| v.voter == self.me)).collect();
         PollView {
             question: p.question.clone(),
             allow_multiple: p.allow_multiple,
             ended: p.ended,
             voters,
+            words: crate::poll_words::words(p.allow_multiple, p.ended, voters),
             options: p
                 .options
                 .iter()
                 .enumerate()
-                .map(|(i, text)| PollOptionView {
-                    text: text.clone(),
-                    votes: voted(i).count() as u32,
-                    percent: crate::views::poll_percent(voted(i).count() as u32, voters),
-                    me: voted(i).any(|v| v.voter == self.me),
-                    voters: voted(i).map(|v| self.display_name(&v.voter, manifest)).collect(),
+                .map(|(i, text)| {
+                    let names: Vec<String> = voted(i).map(|v| self.display_name(&v.voter, manifest)).collect();
+                    PollOptionView {
+                        text: text.clone(),
+                        votes: voted(i).count() as u32,
+                        percent: crate::views::poll_percent(voted(i).count() as u32, voters),
+                        me: mine[i],
+                        tip: crate::poll_words::option_tip(&names),
+                        voters: names,
+                        vote: crate::poll_words::next_vote(&mine, p.allow_multiple, i),
+                    }
                 })
                 .collect(),
         }
@@ -5127,6 +5453,8 @@ mod request_tests {
             requesting: BTreeSet::new(),
             invite_link: None,
             disappearing_timer: None,
+            access: Default::default(),
+            avatar: String::new(),
         };
         let asks = |cmds: &[Command]| cmds.iter().filter(|c| matches!(c, Command::SendControl { group, event: ControlEvent::SyncRequest { .. } } if *group == control)).count();
         let mut e = Engine::new(me.clone());
@@ -5154,6 +5482,95 @@ mod request_tests {
         e2.handle(BackendEvent::GroupUpdated { info: other });
         e2.asked_unknown.clear();
         assert_eq!(e2.ask_unknown_servers().len(), 1);
+    }
+
+    /// A server we took in while we had our own ACI wrong (signal-cli gave
+    /// us our PNI): we never saw ourselves in it, so never said hello, and
+    /// never kept its groups. Started again as ourselves, its control group
+    /// comes in as new to us: we say hello and ask what's newer.
+    #[test]
+    fn a_known_server_we_find_ourselves_in_gets_our_hello() {
+        let (aci, pni, owner) = (
+            Aci("00000000-0000-4000-8000-0000000000a1".into()),
+            Aci("00000000-0000-4000-8000-0000000000f1".into()),
+            Aci("00000000-0000-4000-8000-0000000000b1".into()),
+        );
+        let control = GroupId([9; 32]);
+        let mut m = Manifest::new("Spire Guild", owner.clone(), GroupRef { id: control, master_key: None });
+        m.members.insert(aci.clone(), crate::manifest::Member { sync: true, ..Default::default() });
+        let sid = m.server_id.clone();
+        let mut wrong = Engine::new(pni);
+        let (_, cmds) = wrong.handle_control(control, &owner, ControlEvent::Manifest { manifest: m.clone() }, &[]);
+        assert!(wrong.servers.contains_key(&sid), "taken in on its owner's word");
+        assert!(!cmds.iter().any(|c| matches!(c, Command::SendControl { event: ControlEvent::Hello { .. }, .. })));
+        let mut e = Engine::new(aci.clone());
+        e.restore(wrong.snapshot());
+        // From JSON, so fields GroupInfo gains later take their defaults.
+        let info: GroupInfo = serde_json::from_value(serde_json::json!({
+            "group": {"id": control},
+            "title": "Spire Guild sync",
+            "description": crate::planner::control_description(&m),
+            "members": [aci, owner],
+            "admins": [owner],
+        }))
+        .unwrap();
+        let (_, cmds) = e.handle(BackendEvent::GroupUpdated { info });
+        let said = |f: fn(&ControlEvent) -> bool| cmds.iter().any(|c| matches!(c, Command::SendControl { group, event } if *group == control && f(event)));
+        assert!(said(|ev| matches!(ev, ControlEvent::Hello { .. })), "{cmds:?}");
+        assert!(said(|ev| matches!(ev, ControlEvent::SyncRequest { have_version: 1, .. })), "{cmds:?}");
+        // Noted: a later start doesn't say it again.
+        assert!(e.greet_servers().is_empty());
+    }
+
+    /// The same server, but the run that had our ACI wrong kept its
+    /// control group (a start's read of all groups lists us by ACI, which
+    /// that run didn't take for ours). Started as ourselves, the group is
+    /// no news, as we're in it as saved: joining's hello never comes, and
+    /// the start's look for servers that never had our hello says it.
+    /// Once: it's noted, and kept across a restart.
+    #[test]
+    fn a_server_that_never_had_our_hello_gets_it_once() {
+        let (aci, pni, owner) = (
+            Aci("00000000-0000-4000-8000-0000000000a1".into()),
+            Aci("00000000-0000-4000-8000-0000000000f1".into()),
+            Aci("00000000-0000-4000-8000-0000000000b1".into()),
+        );
+        let control = GroupId([9; 32]);
+        let chan = GroupId([10; 32]);
+        let mut m = Manifest::new("Spire Guild", owner.clone(), GroupRef { id: control, master_key: None });
+        m.members.insert(aci.clone(), crate::manifest::Member { sync: true, ..Default::default() });
+        let general: crate::manifest::Channel =
+            serde_json::from_value(serde_json::json!({"id": "general", "group": {"id": chan}, "name": "general", "position": 0})).unwrap();
+        m.channels.push_back(general);
+        let sid = m.server_id.clone();
+        let group = |id: GroupId, description: String| -> GroupInfo {
+            serde_json::from_value(serde_json::json!({
+                "group": {"id": id}, "title": "Spire Guild", "description": description,
+                "members": [aci, owner], "admins": [owner],
+            }))
+            .unwrap()
+        };
+        let mut wrong = Engine::new(pni);
+        wrong.handle_control(control, &owner, ControlEvent::Manifest { manifest: m.clone() }, &[]);
+        wrong.handle(BackendEvent::GroupUpdated { info: group(control, crate::planner::control_description(&m)) });
+        wrong.handle(BackendEvent::GroupUpdated { info: group(chan, String::new()) });
+        assert!(wrong.greet_servers().is_empty(), "not a server that names the id it had");
+
+        let mut e = Engine::new(aci.clone());
+        e.restore(wrong.snapshot());
+        let (_, cmds) = e.handle(BackendEvent::GroupUpdated { info: group(control, crate::planner::control_description(&m)) });
+        let hello = |cmds: &[Command]| cmds.iter().any(|c| matches!(c, Command::SendControl { group, event: ControlEvent::Hello { .. } } if *group == control));
+        assert!(!hello(&cmds), "no news to joining: {cmds:?}");
+        let cmds = e.greet_servers();
+        assert!(hello(&cmds), "{cmds:?}");
+        let to_control = |f: fn(&ControlEvent) -> bool| cmds.iter().any(|c| matches!(c, Command::SendControl { group, event } if *group == control && f(event)));
+        assert!(to_control(|ev| matches!(ev, ControlEvent::SyncRequest { have_version: 1, .. })), "{cmds:?}");
+        assert!(to_control(|ev| matches!(ev, ControlEvent::HistoryRequest { groups, .. } if groups.len() == 1)), "{cmds:?}");
+        assert!(e.servers[&sid].clients.contains(&aci));
+        assert!(e.greet_servers().is_empty(), "once");
+        let mut again = Engine::new(aci);
+        again.restore(e.snapshot());
+        assert!(again.greet_servers().is_empty(), "noted across a restart");
     }
 }
 

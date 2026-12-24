@@ -1,0 +1,22 @@
+{
+ "about": "Where a webhook's or bridged author's post came from, on their card.",
+ "core": "guild_core::webhook::origin_line",
+ "pure": "webhook_origin",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "host": "Ada",
+    "bridged_from": null
+   },
+   "out": "Posted through a webhook that Ada's app hosts."
+  },
+  {
+   "in": {
+    "host": "Ada",
+    "bridged_from": "Discord"
+   },
+   "out": "From Discord, bridged by Ada's account."
+  }
+ ]
+}

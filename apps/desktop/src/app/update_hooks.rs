@@ -1,4 +1,4 @@
-//! What a Mac update asks of the app (crate::updates): what it's doing,
+//! What a desktop update asks of the app (crate::updates): what it's doing,
 //! for whether a restart by itself may happen now, and where it is, for
 //! the new build to come back to.
 
@@ -16,12 +16,16 @@ impl GuildApp {
         let typed = |s: &Entity<InputState>, cx: &App| !s.read(cx).value().trim().is_empty();
         let thread = self.thread.as_ref().is_some_and(|t| typed(&t.composer, cx) || !t.files.is_empty());
         let unsent = typed(&self.composer, cx) || self.editing.is_some() || !self.pending_files.is_empty() || thread || window.has_active_dialog(cx);
-        let key = window.is_window_active();
+        let key = super::in_front(window);
+        // Unknown counts as busy.
+        let idle = auto::system_idle().unwrap_or_default();
+        // The update demo's "nobody's there" (updates/demo.rs).
+        #[cfg(feature = "screenshot")]
+        let idle = if crate::updates::demo::away() { guild_core::updates::desktop::AWAY_AFTER } else { idle };
         let activity = Activity {
             call,
             window_key: key,
-            // Unknown counts as busy.
-            idle: auto::system_idle().unwrap_or_default(),
+            idle,
             transfers: self.client.sends_going() + auto::saving(),
             unsent,
         };

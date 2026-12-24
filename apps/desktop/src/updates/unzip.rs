@@ -1,4 +1,5 @@
-//! Unpacking an update's zip of sigcord.app. We read the zip ourselves
+//! Unpacking an update's zip of sigcord.app (or, on Linux and Windows, of
+//! the app's folder: [`extract_folder`]). We read the zip ourselves
 //! rather than hand it to ditto or unzip, so nothing in it can land outside
 //! the folder it's unpacked into, whatever the zip says: no absolute paths
 //! or `..`, no symlink pointing out of the bundle or with entries written
@@ -18,10 +19,12 @@ const MAX_ENTRIES: usize = 50_000;
 const MAX_TOTAL: u64 = 2 << 30;
 
 struct Entry {
-    /// Its path's parts: the first is the bundle (`sigcord.app`).
+    /// Its path's parts: the first is the bundle (`sigcord.app`, or the
+    /// folder).
     parts: Vec<String>,
     kind: Kind,
-    /// Executable, for files.
+    /// Executable, for files (Windows has no such mark).
+    #[cfg_attr(not(unix), allow(dead_code))]
     exec: bool,
     method: u16,
     crc: u32,
@@ -201,12 +204,22 @@ fn resolve(at: &[String], target: &str) -> Option<Vec<String>> {
 /// of symlinks found to lead out, stops it part way: the caller removes
 /// `dest` on any error.
 pub fn extract(zip: &[u8], dest: &Path) -> Result<PathBuf, String> {
+    extract_with(zip, dest, |top| top.ends_with(".app"))
+}
+
+/// [`extract`] for Linux's and Windows' package: one folder (`sigcord`),
+/// whatever its name, held to the same rules.
+pub fn extract_folder(zip: &[u8], dest: &Path) -> Result<PathBuf, String> {
+    extract_with(zip, dest, |_| true)
+}
+
+fn extract_with(zip: &[u8], dest: &Path, top_ok: impl Fn(&str) -> bool) -> Result<PathBuf, String> {
     let list = entries(zip)?;
     let top = list.first().map(|e| e.parts[0].clone()).ok_or("it's empty")?;
-    if !top.ends_with(".app") {
+    if !top_ok(&top) {
         return Err(format!("it holds {top:?}, not an app"));
     }
-    // APFS ignores case, so `A` and `a` would be the same file.
+    // APFS (and NTFS) ignore case, so `A` and `a` would be the same file.
     let mut seen = HashSet::new();
     let mut links = HashSet::new();
     for e in &list {
@@ -253,17 +266,16 @@ pub fn extract(zip: &[u8], dest: &Path) -> Result<PathBuf, String> {
         match e.kind {
             Kind::Dir => std::fs::create_dir_all(&p).map_err(|err| format!("{}: {err}", p.display()))?,
             Kind::File => {
-                use std::os::unix::fs::OpenOptionsExt;
                 if let Some(parent) = p.parent() {
                     std::fs::create_dir_all(parent).map_err(|err| format!("{}: {err}", parent.display()))?;
                 }
                 // A new file only: never one that's there, or a link's.
-                let mut f = std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .mode(if e.exec { 0o755 } else { 0o644 })
-                    .open(&p)
-                    .map_err(|err| format!("{}: {err}", p.display()))?;
+                let mut opts = std::fs::OpenOptions::new();
+                opts.write(true).create_new(true);
+                // Unix modes (Windows has none to give).
+                #[cfg(unix)]
+                std::os::unix::fs::OpenOptionsExt::mode(&mut opts, if e.exec { 0o755 } else { 0o644 });
+                let mut f = opts.open(&p).map_err(|err| format!("{}: {err}", p.display()))?;
                 copy_out(zip, e, &mut f)?;
             }
             Kind::Link => {}
@@ -275,7 +287,12 @@ pub fn extract(zip: &[u8], dest: &Path) -> Result<PathBuf, String> {
         if let Some(parent) = p.parent() {
             std::fs::create_dir_all(parent).map_err(|err| format!("{}: {err}", parent.display()))?;
         }
+        #[cfg(unix)]
         std::os::unix::fs::symlink(t, &p).map_err(|err| format!("{}: {err}", p.display()))?;
+        // A Mac app's links (Linux's and Windows' packages have none): not
+        // on Windows.
+        #[cfg(not(unix))]
+        return Err(format!("{}: can't make the link to {t} here", p.display()));
     }
     // And followed for real (chains included), each must stay inside.
     let root = dest.join(&top).canonicalize().map_err(|e| format!("{top}: {e}"))?;
@@ -361,7 +378,9 @@ pub(crate) mod tests {
         d
     }
 
+    /// Unix only: the app has a link, which Windows refuses to make.
     #[test]
+    #[cfg(unix)]
     fn unpacks_an_app() {
         for deflate in [false, true] {
             let zip = make_zip(
@@ -390,6 +409,8 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
+    #[cfg_attr(not(target_os = "macos"), ignore = "a macOS app: codesign, ditto, open, CoreGraphics")]
     fn unpacks_what_ditto_makes() {
         // The real tool publish-update.sh uses, on a little bundle with a
         // folder, an executable and a symlink.
@@ -459,6 +480,35 @@ pub(crate) mod tests {
         let zip = make_zip(&[("sigcord.app/", D, b""), ("sigcord.app/C/", D, b""), ("sigcord.app/C/up", L, b".."), ("sigcord.app/C/out", L, b"up/..")], false);
         assert!(extract(&zip, &d).is_err());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn unpacks_a_folder_and_refuses_the_same() {
+        let zip = make_zip(&[("sigcord/", D, b""), ("sigcord/guild-desktop", X, b"\x7fELF"), ("sigcord/twemoji/72x72/1f600.png", F, b"png")], true);
+        let d = tmp("folder");
+        let app = extract_folder(&zip, &d).unwrap();
+        assert_eq!(app, d.join("sigcord"));
+        assert_eq!(std::fs::read(app.join("twemoji/72x72/1f600.png")).unwrap(), b"png");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(app.join("guild-desktop")).unwrap().permissions().mode() & 0o777, 0o755);
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+        // The Mac's wants an app; and the folder's rules are the Mac's.
+        assert!(extract(&zip, &tmp("folder-mac")).unwrap_err().contains("not an app"));
+        for (entries, why) in [
+            (vec![("sigcord/", D, &b""[..]), ("sigcord/../../evil", F, b"x")], ".."),
+            (vec![("guild-desktop", X, b"x")], "a program, not a folder"),
+            (vec![("sigcord/", D, b""), ("other/x", F, b"x")], "two tops"),
+            (vec![("sigcord/", D, b""), ("sigcord/x", F, b"1"), ("sigcord/X", F, b"2")], "the same path twice"),
+            (vec![("sigcord/", D, b""), ("sigcord/out", L, b"../..")], "a link out"),
+        ] {
+            let d = tmp("folder-bad");
+            assert!(extract_folder(&make_zip(&entries, true), &d.join("out")).is_err(), "{why}");
+            assert!(!d.join("out").exists(), "{why}: nothing written");
+            let _ = std::fs::remove_dir_all(&d);
+        }
     }
 
     #[test]

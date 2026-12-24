@@ -27,6 +27,7 @@ import 'package:flutter/services.dart';
 
 import 'attachments.dart' show NativeFiles;
 import 'backups.dart' show BackupMade;
+import 'debug_log.dart' show NativeLog;
 import 'move.dart';
 import 'native.dart';
 import 'store.dart' show Json;
@@ -237,10 +238,12 @@ class UpdateWatcher extends ChangeNotifier with WidgetsBindingObserver {
       UpdateNative? native,
       Future<UpdateConfig> Function()? config,
       bool Function()? inCall,
-      this.calls})
+      this.calls,
+      void Function(String line)? log})
       : native = native ?? UpdateNative(),
         _config = config ?? UpdateConfig.load,
-        inCall = inCall ?? _never;
+        inCall = inCall ?? _never,
+        log = log ?? _debugLog;
 
   /// For a session. Waiting for a download goes on an isolate of its own,
   /// so it doesn't hold up other calls. [inCall] and
@@ -262,6 +265,12 @@ class UpdateWatcher extends ChangeNotifier with WidgetsBindingObserver {
 
   static bool _never() => false;
 
+  /// A line for the debug log (docs/design/debug-log.md): versions and
+  /// why an update waits, so a tester's log says it. Nothing about anyone.
+  final void Function(String line) log;
+
+  static void _debugLog(String line) => NativeLog.log(3, 'updates', line);
+
   /// Installing by itself: how long the app must have been away from the
   /// screen first (a glance at another app and back costs nothing), how
   /// often to look again while an update waits (an upload or a call may
@@ -270,6 +279,10 @@ class UpdateWatcher extends ChangeNotifier with WidgetsBindingObserver {
   static Duration settle = const Duration(seconds: 5);
   static Duration lookAgain = const Duration(minutes: 1);
   static Duration noAnswer = const Duration(minutes: 3);
+
+  /// ... and how long a checked update may wait, the app off screen, before
+  /// the person hears of it ([_hold]).
+  static Duration holdNotice = const Duration(hours: 1);
 
   UpdateConfig config = UpdateConfig.off;
 
@@ -326,6 +339,11 @@ class UpdateWatcher extends ChangeNotifier with WidgetsBindingObserver {
   final _uploads = <String, (Object?, Object?)>{};
   AppLifecycleState? _lifecycle;
   bool _trying = false;
+  // Held back: when it was checked (by the clock: time asleep counts),
+  // why (as last logged), and whether the person has been told.
+  DateTime? _readyAt;
+  String? _heldBy;
+  bool _told = false;
   bool _downloadFailed = false;
   // The offer's failure is a refusal by our checks (core skips it now).
   bool _refusal = false;
@@ -487,10 +505,14 @@ class UpdateWatcher extends ChangeNotifier with WidgetsBindingObserver {
     _ready = null;
     _refusal = false;
     _downloadFailed = false;
+    _readyAt = null;
+    _heldBy = null;
+    _told = false;
     _tick?.cancel();
     _tick = null;
     _changed();
     if (o == null) return;
+    log('offered ${o.name} (${o.code})${_byItself && o.link == null ? ', to install by itself' : ''}');
     try {
       if (_byItself && o.link == null) {
         // Installing by itself: checked now (core is downloading it),
@@ -595,8 +617,10 @@ class UpdateWatcher extends ChangeNotifier with WidgetsBindingObserver {
       if (why == UpdateNative.move) return _move(path);
       if (why.isNotEmpty) return _refuse(o, why);
       // "Install unknown apps" first needs the person: as before, then.
-      if (!await native.canInstall()) return _needsYou(o);
+      if (!await native.canInstall()) return _needsYou(o, '“Install unknown apps” is off');
       _ready = (path, o);
+      _readyAt ??= DateTime.now();
+      log('${o.name} (${o.code}) checked: it installs by itself when nothing needs the app');
       _set('ready');
       unawaited(_whenSafe());
     } catch (e) {
@@ -609,18 +633,24 @@ class UpdateWatcher extends ChangeNotifier with WidgetsBindingObserver {
   /// screen it opened: Updater.kt looks too; with the screen off it's
   /// fine), in a call, or while one of our messages is uploading. Looked
   /// at again when the app leaves the screen, a call changes, an upload
-  /// may have ended, and every [lookAgain].
+  /// may have ended, and every [lookAgain]. Held back too long, the person
+  /// hears of it ([_hold]).
   Future<void> _whenSafe() async {
     final r = _ready;
     if (r == null || phase != 'ready' || _trying || _disposed) return;
     final (path, o) = r;
-    if (!_byItself || _asked.contains(o.code)) return _needsYou(o);
-    if (_front || inCall()) return;
+    if (!_byItself || _asked.contains(o.code)) {
+      return _needsYou(o, _byItself ? 'Android asked for the person before' : 'installing by itself is off');
+    }
+    if (_front) return _hold(o, 'the app is on screen');
+    if (inCall()) return _hold(o, 'a call is ringing or under way');
     _trying = true;
     try {
-      if (!await native.canInstall()) return _needsYou(o);
-      if (await _uploading()) return;
+      if (!await native.canInstall()) return _needsYou(o, '“Install unknown apps” is off');
+      if (await _uploading()) return _hold(o, 'one of our messages is uploading');
       if (_ready != r || phase != 'ready' || _front || inCall() || _disposed) return;
+      log('installing ${o.name} (${o.code}) by itself');
+      _heldBy = null;
       _set('installing');
       final err = await native.install(path, o.code, auto: true);
       // Android's answer may have come first.
@@ -634,11 +664,13 @@ class UpdateWatcher extends ChangeNotifier with WidgetsBindingObserver {
           });
         case UpdateNative.later:
           _set('ready');
+          _hold(o, 'a screen of ours is in front');
         case UpdateNative.ask:
-          _needsYou(o);
+          _needsYou(o, 'only the person can say yes on this phone');
         case UpdateNative.move:
           _move(path);
         default:
+          log('${o.name} (${o.code}) didn’t install: $err');
           _fail(err);
       }
     } catch (e) {
@@ -650,10 +682,32 @@ class UpdateWatcher extends ChangeNotifier with WidgetsBindingObserver {
 
   bool get _front => _lifecycle == AppLifecycleState.resumed || _lifecycle == AppLifecycleState.inactive;
 
-  /// It can't go by itself (Android wanted the person, or "Install unknown
-  /// apps" isn't on yet): as before, the banner's and the notification's
-  /// Install, and Android asks. Not tried by itself again this run.
-  void _needsYou(UpdateOffer o) {
+  /// Not now, installing by itself ([why]): said in the log when the
+  /// reason changes, not at every look. Once it has waited [holdNotice]
+  /// since it was checked, the app off screen, the person is told: the
+  /// "Update available" notification, whose tap installs (Android asks).
+  /// Otherwise a wait that never ends shows nowhere: a phone whose call
+  /// state was stuck ringing (a lost end, since fixed in core) held an
+  /// update for hours that way. It still goes by itself once it can, and
+  /// the new version takes the notification down.
+  void _hold(UpdateOffer o, String why) {
+    if (why != _heldBy) {
+      _heldBy = why;
+      log('${o.name} (${o.code}) waits to install by itself: $why');
+    }
+    final waited = DateTime.now().difference(_readyAt ?? DateTime.now());
+    if (_told || _front || waited < holdNotice) return;
+    _told = true;
+    log('${o.name} (${o.code}) has waited ${waited.inMinutes} min ($why): notifying');
+    unawaited(native.notify(o));
+  }
+
+  /// It can't go by itself ([why]: Android wanted the person, or "Install
+  /// unknown apps" isn't on yet): as before, the banner's and the
+  /// notification's Install, and Android asks. Not tried by itself again
+  /// this run.
+  void _needsYou(UpdateOffer o, String why) {
+    log('${o.name} (${o.code}) needs the person: $why');
     _asked.add(o.code);
     _set('idle');
     unawaited(native.notify(o));
@@ -742,13 +796,16 @@ class UpdateWatcher extends ChangeNotifier with WidgetsBindingObserver {
     // Installing by itself, Android wanted the person after all (the
     // session's dropped: Updater.kt), or gave up.
     final o = offer;
-    if (o != null && (r['status'] == UpdateNative.ask || (r['status'] == 'aborted' && phase == 'installing'))) return _needsYou(o);
+    if (o != null && (r['status'] == UpdateNative.ask || (r['status'] == 'aborted' && phase == 'installing'))) {
+      return _needsYou(o, 'Android asks before installing it');
+    }
     switch (r['status']) {
       case 'success' || 'aborted':
         // Aborted: Cancel on Android's question.
         _set('idle');
       default:
         final m = r['message'] as String?;
+        log('${o?.name} (${o?.code}): Android didn’t install it: ${m ?? ''}');
         _fail('Android didn’t install it${m == null || m.isEmpty ? '' : ': $m'}.');
     }
   }

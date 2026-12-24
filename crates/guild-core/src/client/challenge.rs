@@ -37,6 +37,7 @@ impl Client {
             tracing::warn!("the spam check wasn't accepted: {e}");
             return Err(e.into());
         }
+        self.repair_checked();
         let mut held: Vec<(u64, GroupId)> = {
             let mut ob = self.inner.outbox.lock().unwrap();
             // A newer one stays to be answered.

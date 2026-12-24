@@ -1,0 +1,9 @@
+{
+ "about": "Deleting an event: it goes for everyone. Once only the computer asked.",
+ "core": "guild_core::asks::delete_event_confirm",
+ "pure": "delete_event_confirm",
+ "dart": null,
+ "cases": [
+  {"in": {"name": "Movie night"}, "out": {"title": "Delete Event", "body": "Delete Movie night? It's removed for everyone.", "action": "Delete Event", "danger": true, "reason": null}}
+ ]
+}

@@ -18,6 +18,23 @@
   {"in": {"error": {"code": "automod", "reason": {"kind": "spam", "spam": {"kind": "link_from_new_member"}}}, "now": 0}, "out": "Blocked by AutoMod: a link from a new member."},
   {"in": {"error": {"code": "rules_first"}, "now": 0}, "out": "Read and agree to the server's rules before you post."},
   {"in": {"error": {"code": "onboard_first"}, "now": 0}, "out": "Answer the server's onboarding questions before you post."},
-  {"in": {"error": {"code": "no_send"}, "now": 0}, "out": "You don't have permission to send messages in this channel."}
+  {"in": {"error": {"code": "no_send"}, "now": 0}, "out": "You don't have permission to send messages in this channel."},
+  {"in": {"error": {"code": "not_joined", "server": true}, "now": 0}, "out": "You're not in this channel yet."},
+  {"in": {"error": {"code": "not_joined", "server": false}, "now": 0}, "out": "You're not a member of this group."},
+  {"in": {"error": {"code": "admins_only", "server": true}, "now": 0}, "out": "Only admins can post in this announcement channel."},
+  {"in": {"error": {"code": "admins_only", "server": false}, "now": 0}, "out": "Only admins can send messages in this group."},
+  {"in": {"error": {"code": "age_gate"}, "now": 0}, "out": "This channel is age-restricted: confirm you're old enough first."},
+  {"in": {"error": {"code": "thread_archived"}, "now": 0}, "out": "This thread is archived."},
+  {"in": {"error": {"code": "posts_only", "files": false}, "now": 0}, "out": "Messages go in a post here: start one with New Post."},
+  {"in": {"error": {"code": "posts_only", "files": true}, "now": 0}, "out": "Files go in a post here: start one with New Post."},
+  {"in": {"error": {"code": "no_react"}, "now": 0}, "out": "You don't have permission to add reactions in this channel."},
+  {"in": {"error": {"code": "send_refused"}, "now": 0}, "out": "Couldn't send: Signal didn't allow it."},
+  {"in": {"error": {"code": "send_refused", "what": "pin"}, "now": 0}, "out": "Couldn't pin it: Signal didn't allow it."},
+  {"in": {"error": {"code": "send_refused", "what": "unpin"}, "now": 0}, "out": "Couldn't unpin it: Signal didn't allow it."},
+  {"in": {"error": {"code": "send_refused", "what": "delete"}, "now": 0}, "out": "Couldn't delete it: Signal didn't allow it."},
+  {"in": {"error": {"code": "send_refused", "what": "edit"}, "now": 0}, "out": "Couldn't edit it: Signal didn't allow it."},
+  {"in": {"error": {"code": "send_refused", "what": "vote"}, "now": 0}, "out": "Couldn't vote: Signal didn't allow it."},
+  {"in": {"error": {"code": "send_refused", "what": "end_poll"}, "now": 0}, "out": "Couldn't end the poll: Signal didn't allow it."},
+  {"in": {"error": {"code": "send_refused", "what": "react"}, "now": 0}, "out": "Couldn't react: Signal didn't allow it."}
  ]
 }

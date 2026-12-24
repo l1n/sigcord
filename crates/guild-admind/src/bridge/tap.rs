@@ -27,6 +27,9 @@ impl Backend for Tap {
     fn capabilities(&self) -> Capabilities {
         self.inner.capabilities()
     }
+    async fn own_pni(&self) -> Option<Aci> {
+        self.inner.own_pni().await
+    }
     fn keeps_sent_at(&self) -> bool {
         self.inner.keeps_sent_at()
     }

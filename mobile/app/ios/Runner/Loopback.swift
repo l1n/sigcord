@@ -1,142 +1,80 @@
+import Flutter
 import Foundation
 import Security
 
 /// A self-test of the calling glue, with no Signal and no servers: two
 /// `RtcEngine`s (two RingRTC CallManagers) in this process, each sending its
 /// signaling straight into the other in the bridge's JSON, as Dart would pass
-/// it on. A calls B; B answers at once, before its RingRTC has rung (so the
-/// glue must hold the answer until it rings, or RingRTC drops it); both
-/// connect; A mutes (B should hear of it), then hangs up, and both calls end.
+/// it on. As Android's Loopback.kt. A calls B; B answers at once, before its
+/// RingRTC has rung (so the glue must hold the answer until it rings, or
+/// RingRTC drops it); both connect, and then, each step waiting for the one
+/// before to show:
+///  - each hears the other (LoopbackSound.swift's made-up tones);
+///  - A shares its screen, a test pattern of red, green, blue and white
+///    quarters: B is told it's a screen, and its picture has the right size
+///    and colours; then A stops, and B is told that too;
+///  - B deafens: its speaker stops, A's sound still arrives, A still hears
+///    B; then undeafens;
+///  - A mutes: B is told, and hears nothing;
+///  - A hangs up, and both calls end.
 /// Host candidates only (hideIp off, no relays), so the media goes over this
-/// device's own address. As Android's Loopback.kt.
+/// device's own address. A group call's part: GroupLoopback.swift.
 ///
-/// No microphone, speaker or camera: WebRTC's manual audio stays off
-/// (`RTCAudioSession.isAudioEnabled` is false; nothing here calls
-/// CallAudio), so its audio unit is never started, and the capturer RingRTC
-/// wants is never started either. The calls carry no sound.
+/// No microphone, speaker or camera is opened. RingRTC's iOS video only
+/// starts from a camera, so the camera's way in (`setVideo`) isn't tried;
+/// the share takes the same track.
 ///
-/// Two modes (`SG_LOOPBACK` in the environment, e.g. `SIMCTL_CHILD_SG_LOOPBACK`):
-///  - "full": as above.
-///  - "signaling": the ICE candidates aren't passed on, so no packet goes
-///    anywhere: offer, answer, the held accept, and both ends' hangup, but no
-///    connection (A hangs up 4 s in). The default in the Simulator: there
-///    the full test's ICE goes over the Mac's own network address, which
-///    macOS 15 and later count as local-network access, asking the user to
-///    allow the app.
+/// The result's `video` also checks the receiving side's frame path on its
+/// own (`VideoSelfTest`: I420 and BGRA, upright and turned).
 ///
-/// No video crosses: the signaling mode carries no media at all, and a
-/// 1:1 call only sends video through RingRTC's `setLocalVideoEnabled`,
-/// which starts the camera capturer (never in a test). Instead the result's
-/// `video` checks the receiving side's frame path on its own
-/// (`VideoSelfTest`: a test pattern as WebRTC frames, I420 and BGRA,
-/// upright and turned, through a hub to a texture: size and colours).
-///
-/// Run from Dart (lib/calls.dart: `NativeCalls.loopback`) by the debug hook
+/// Run from Dart (lib/calls.dart: `NativeCalls.loopback`) by
+/// `./dev itest ios call_loopback_test.dart`, by the debug hook
 /// `call-loopback`, or at start with `--dart-define=SG_CALL_SELFTEST=true`.
 /// The result is logged as "SGLoopback: LOOPBACK PASS|FAIL {...}" too.
 @MainActor
 enum Loopback {
   private static var running = false
 
-  nonisolated static var defaultMode: String {
-    if let m = ProcessInfo.processInfo.environment["SG_LOOPBACK"], m == "full" || m == "signaling" { return m }
-    #if targetEnvironment(simulator)
-      return "signaling"
-    #else
-      return "full"
-    #endif
-  }
+  /// Long enough for the tones' pauses (they come every half second).
+  static let heardFor: TimeInterval = 0.9
 
-  static func run(mode: String = defaultMode, done: @escaping @MainActor ([String: Any]) -> Void) {
+  static func run(done: @escaping @MainActor ([String: Any]) -> Void) {
     if running { return done(["ok": false, "why": "already running"]) }
     running = true
-    let full = mode == "full"
     let t0 = Date()
     var steps: [String] = []
     let a = UUID().uuidString.lowercased()
     let b = UUID().uuidString.lowercased()
     let keyA = random(32)
     let keyB = random(32)
-    var finished = false
-    var aOutgoing = false
     var aConnected = false
     var bConnected = false
     var aEnded: String?
     var bEnded: String?
     var muteHeard = false
-    var hungUp = false
+    var videoOn = false
+    var sharing: Bool?
     var signals = 0
-    var kinds: [String: Int] = [:]
-    var iceHeld = 0
     var ea: RtcEngine!
     var eb: RtcEngine!
 
-    func ms() -> Int { Int(Date().timeIntervalSince(t0) * 1000) }
-
-    func finish(_ why: String) {
-      if finished { return }
-      finished = true
-      let ok: Bool
-      if full {
-        ok = aConnected && bConnected && aEnded != nil && bEnded != nil
-      } else {
-        // Offer and answer through the glue, both ends hung up.
-        ok = aOutgoing && (kinds["offer"] ?? 0) > 0 && (kinds["answer"] ?? 0) > 0 && aEnded != nil && bEnded != nil
-      }
-      var r: [String: Any] = [
-        "ok": ok,
-        "mode": mode,
-        "why": why,
-        "a_connected": aConnected,
-        "b_connected": bConnected,
-        "a_ended": aEnded ?? NSNull(),
-        "b_ended": bEnded ?? NSNull(),
-        "mute_heard": muteHeard,
-        "signals": signals,
-        "signal_kinds": kinds,
-        "ms": ms(),
-        "steps": steps,
-      ]
-      if !full { r["ice_held_back"] = iceHeld }
-      // Video's frame path (Video.swift), here in this process.
-      let video = VideoSelfTest.run()
-      r["video"] = video
-      if video["ok"] as? Bool != true { r["ok"] = false }
-      DebugLog.i("SGLoopback", "LOOPBACK \(r["ok"] as? Bool == true ? "PASS" : "FAIL") \(J.string(r))")
-      // Let RingRTC conclude before the managers close.
-      RtcEngine.after(1.5) {
-        ea.close()
-        eb.close()
-        // The engines' closures hold these: let them go.
-        ea = nil
-        eb = nil
-        running = false
-        done(r)
-      }
+    func note(_ what: String) {
+      steps.append("\(Int(Date().timeIntervalSince(t0) * 1000))ms \(what)")
+      DebugLog.i("SGLoopback", what)
     }
 
     func step(_ who: String, _ e: [String: Any]) {
-      let what: String
       if e["event"] as? String == "phase" {
-        what = (e["phase"] as? String ?? "") + ((e["reason"] as? String).map { "(\($0))" } ?? "")
+        note("\(who) \(e["phase"] ?? "")" + ((e["reason"] as? String).map { "(\($0))" } ?? ""))
       } else {
-        what = "\(e["event"] ?? "")=\(e["on"] ?? "")"
+        note("\(who) \(e["event"] ?? "")=\(e["on"] ?? "")")
       }
-      steps.append("\(ms())ms \(who) \(what)")
-      DebugLog.i("SGLoopback", "\(who) \(what)")
     }
 
     /// What `from` sent, as the bridge would hand it to `to`'s side.
     func deliver(_ from: String, _ s: [String: Any], to: RtcEngine, ours: Data, theirs: Data) {
       guard s["type"] as? String == "send", let sig = s["signal"] as? [String: Any] else { return }
-      let kind = sig["kind"] as? String ?? "?"
-      if !full && kind == "ice" {
-        // Signaling only: no candidates, so no connectivity checks.
-        iceHeld += 1
-        return
-      }
       signals += 1
-      kinds[kind, default: 0] += 1
       var j: [String: Any] = [
         "type": "call_signal",
         "peer": from,
@@ -150,20 +88,20 @@ enum Loopback {
       RtcEngine.after(0) {
         to.received(j)
         // B answers the moment the offer is in: before it rings.
-        if to === eb, kind == "offer", let id = sig["id"] as? String {
-          steps.append("\(ms())ms B accepts before ringing")
+        if to === eb, sig["kind"] as? String == "offer", let id = sig["id"] as? String {
+          note("B accepts before ringing")
           eb.accept(id)
         }
       }
     }
 
-    func maybeHangUp() {
-      if !(aConnected && bConnected) || hungUp { return }
-      hungUp = true
-      // Talk for a moment, mute (B should hear of it), then hang up.
-      RtcEngine.after(1.5) { ea.mute(true) }
-      RtcEngine.after(4) { ea.hangup() }
-    }
+    let soundA = MadeUpSound(tone: MadeUpSound.tones[0])
+    let soundB = MadeUpSound(tone: MadeUpSound.tones[1])
+    let arrived = LastArrival()
+    // Where B shows A's video.
+    let videoB = CallVideo(registry: NoTextures(), emit: { _ in })
+    let seen = VideoTexture()
+    videoB.hub("peer").add(seen)
 
     ea = RtcEngine(
       me: a,
@@ -172,24 +110,9 @@ enum Loopback {
           step("A", e)
           guard e["event"] as? String == "phase" else { return }
           switch e["phase"] as? String {
-          case "outgoing":
-            aOutgoing = true
-            if !full {
-              RtcEngine.after(4) {
-                steps.append("\(ms())ms A hangs up")
-                ea?.hangup()
-              }
-            }
-          case "connected":
-            aConnected = true
-            maybeHangUp()
-          case "ended":
-            aEnded = e["reason"] as? String ?? ""
-            if bEnded != nil { finish("both ended") }
-          case "rejected":
-            finish("A rejected: \(e["reason"] ?? "")")
-          default:
-            break
+          case "connected": aConnected = true
+          case "ended", "rejected": aEnded = e["reason"] as? String ?? ""
+          default: break
           }
         },
         send: { s in
@@ -197,31 +120,25 @@ enum Loopback {
           let call = s["call"] as? String
           RtcEngine.after(0) { ea?.sent(call: call, ok: true) }
         }),
-      hideIp: false)
+      hideIp: false, sound: soundA)
 
     eb = RtcEngine(
       me: b,
       out: RtcEngine.Out(
         event: { e in
           step("B", e)
+          let on = e["on"] as? Bool
           switch e["event"] as? String {
-          case "remote_audio":
-            if e["on"] as? Bool == false { muteHeard = true }
+          case "remote_audio": if on == false { muteHeard = true }
+          case "remote_video": videoOn = on == true
+          case "remote_sharing_screen": sharing = on
           case "phase":
             switch e["phase"] as? String {
-            case "connected":
-              bConnected = true
-              maybeHangUp()
-            case "ended":
-              bEnded = e["reason"] as? String ?? ""
-              if aEnded != nil { finish("both ended") }
-            case "rejected":
-              finish("B rejected: \(e["reason"] ?? "")")
-            default:
-              break
+            case "connected": bConnected = true
+            case "ended", "rejected": bEnded = e["reason"] as? String ?? ""
+            default: break
             }
-          default:
-            break
+          default: break
           }
         },
         send: { s in
@@ -229,17 +146,83 @@ enum Loopback {
           let call = s["call"] as? String
           RtcEngine.after(0) { eb?.sent(call: call, ok: true) }
         }),
-      hideIp: false)
+      hideIp: false, video: videoB, sound: soundB, levels: { _, received in if received > 300 { arrived.now() } })
 
-    DebugLog.i("SGLoopback", "start (\(mode))")
+    let pattern = Pattern(PatternSpec(label: "", style: "quadrants", seed: "")) { [feed = ea.screenFeed] px in
+      feed.deliver(px, rotation: 0)
+    }
+
+    func bothHear() -> Bool { soundA.heard(heardFor) == [MadeUpSound.tones[1]] && soundB.heard(heardFor) == [MadeUpSound.tones[0]] }
+
+    let script = LoopbackSteps { note($0) }
+    script.step("both connected") { aConnected && bConnected }
+    script.step("each hears the other") { bothHear() }
+    script.step(
+      "A's screen at B, said to be one",
+      {
+        note("A shares: \(ea.setScreen(true))")
+        pattern.start()
+      }
+    ) {
+      guard videoOn, sharing == true, let px = seen.copyPixelBuffer()?.takeRetainedValue() else { return false }
+      return VideoSelfTest.quarters(px) == ["red", "green", "blue", "white"]
+        && CVPixelBufferGetWidth(px) == pattern.width && CVPixelBufferGetHeight(px) == pattern.height
+    }
+    script.step(
+      "A's share over",
+      {
+        pattern.stop()
+        _ = ea.setScreen(false)
+      }
+    ) { sharing == false && !videoOn }
+    script.step("B deafened: its speaker stops, A's sound still arrives, A still hears", { eb.deafen(true) }) {
+      soundB.heard(heardFor) == nil && arrived.ago < heardFor && soundA.heard(heardFor) == [MadeUpSound.tones[1]]
+    }
+    script.step("B undeafened: each hears the other again", { eb.deafen(false) }) { bothHear() }
+    script.step("A's mute heard", { ea.mute(true) }) { muteHeard }
+    script.step("A muted: B hears nothing, A still hears") {
+      soundB.heard(heardFor) == [] && soundA.heard(heardFor) == [MadeUpSound.tones[1]]
+    }
+    script.step("both ended", { ea.hangup() }) { aEnded != nil && bEnded != nil }
+
+    DebugLog.i("SGLoopback", "start")
     ea.start()
     eb.start()
     guard ea.started, eb.started else {
       running = false
-      return done(["ok": false, "mode": mode, "why": "RingRTC didn't start"])
+      return done(["ok": false, "why": "RingRTC didn't start"])
     }
     ea.place(peer: b, device: 1, relays: nil)
-    RtcEngine.after(45) { finish("timed out") }
+    Task { @MainActor in
+      let missing = await script.run()
+      pattern.stop()
+      let video = VideoSelfTest.run()
+      let r: [String: Any] = [
+        "ok": missing == nil && video["ok"] as? Bool == true,
+        "why": missing.map { "never: \($0)" } ?? "both ended",
+        "a_connected": aConnected,
+        "b_connected": bConnected,
+        "a_ended": aEnded ?? NSNull(),
+        "b_ended": bEnded ?? NSNull(),
+        "mute_heard": muteHeard,
+        "sound": "checked",
+        "signals": signals,
+        "video": video,
+        "ms": Int(Date().timeIntervalSince(t0) * 1000),
+        "steps": steps,
+      ]
+      DebugLog.i("SGLoopback", "LOOPBACK \(r["ok"] as? Bool == true ? "PASS" : "FAIL") \(J.string(r))")
+      // Let RingRTC conclude before the managers close.
+      RtcEngine.after(1.5) {
+        ea.close()
+        eb.close()
+        // The engines' closures hold these: let them go.
+        ea = nil
+        eb = nil
+        running = false
+        done(r)
+      }
+    }
   }
 
   private static func random(_ n: Int) -> Data {
@@ -247,4 +230,29 @@ enum Loopback {
     let ok = d.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, n, $0.baseAddress!) }
     return ok == errSecSuccess ? d : Data((0..<n).map { _ in UInt8.random(in: 0...255) })
   }
+
+  /// When sound last arrived, played or not (RingRTC's thread says).
+  private final class LastArrival: @unchecked Sendable {
+    private let lock = NSLock()
+    private var at: TimeInterval = 0
+
+    func now() {
+      lock.lock()
+      at = ProcessInfo.processInfo.systemUptime
+      lock.unlock()
+    }
+
+    var ago: TimeInterval {
+      lock.lock()
+      defer { lock.unlock() }
+      return ProcessInfo.processInfo.systemUptime - at
+    }
+  }
+}
+
+/// CallVideo's textures without Flutter: the self-test looks at the picture itself.
+final class NoTextures: NSObject, FlutterTextureRegistry {
+  func register(_ texture: FlutterTexture) -> Int64 { 0 }
+  func textureFrameAvailable(_ textureId: Int64) {}
+  func unregisterTexture(_ textureId: Int64) {}
 }

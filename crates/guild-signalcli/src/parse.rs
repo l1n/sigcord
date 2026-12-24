@@ -11,6 +11,8 @@ pub struct Mapped {
     pub events: Vec<BackendEvent>,
     /// Groups whose state changed; the caller re-reads them with listGroups.
     pub group_changed: Vec<GroupId>,
+    /// The group revision each group message named (revisions.rs).
+    pub revisions: Vec<(GroupId, u64)>,
 }
 
 fn s<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
@@ -68,6 +70,9 @@ fn data(dm: &Value, author: &Aci, sent_at: u64, edit_of: Option<u64>, out: &mut 
     let kind = s(gi, "type").unwrap_or("DELIVER");
     if kind.eq_ignore_ascii_case("UPDATE") || kind.eq_ignore_ascii_case("QUIT") {
         out.group_changed.push(group);
+    }
+    if let Some(rev) = u(gi, "revision") {
+        out.revisions.push((group, rev));
     }
     if let Some(r) = dm.get("reaction") {
         if let (Some(emoji), Some(target_author), Some(target_ts)) =
@@ -191,6 +196,15 @@ pub fn range_args(rs: &[rich::BodyRange]) -> (Vec<String>, Vec<String>) {
     (mentions, styles)
 }
 
+/// A permission of `listGroups`: "EVERY_MEMBER" or "ONLY_ADMINS" (or
+/// missing, which we take as admins only).
+fn who_may(g: &Value, key: &str) -> WhoMay {
+    match s(g, key) {
+        Some(p) if p.eq_ignore_ascii_case("EVERY_MEMBER") => WhoMay::Members,
+        _ => WhoMay::Admins,
+    }
+}
+
 /// One entry of `listGroups`.
 pub fn group(g: &Value) -> Option<GroupInfo> {
     let id = GroupId::from_base64(s(g, "id")?).ok()?;
@@ -207,6 +221,8 @@ pub fn group(g: &Value) -> Option<GroupInfo> {
         // always do (the planner turns links on with approval).
         invite_link: s(g, "groupInviteLink").filter(|u| !u.is_empty()).map(|u| GroupLink { url: u.into(), approval: true }),
         disappearing_timer: u(g, "messageExpirationTime").map(|t| t as u32).filter(|t| *t > 0),
+        access: GroupAccess { details: who_may(g, "permissionEditDetails"), members: who_may(g, "permissionAddMember") },
+        avatar: String::new(),
     };
     for m in g.get("members").and_then(Value::as_array).into_iter().flatten() {
         if let Some(uuid) = s(m, "uuid") {

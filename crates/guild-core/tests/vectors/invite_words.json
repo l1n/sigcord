@@ -1,0 +1,20 @@
+{
+ "about": "An invite link's fixed words: a preview while it's looked up or when it couldn't be, a link with no name, Join's progress, and the server's link when it's off or still coming. The computer and the phone wrote their own (\"Making the link…\" against \"Signal is turning the link on…\").",
+ "core": "guild_core::invite_words::WORDS",
+ "pure": "invite_words",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": {
+    "looking_up": "Looking up the link…",
+    "lookup_failed": "Couldn't look up the link",
+    "unnamed": "A Signal group",
+    "joining": "Joining…",
+    "asked": "Asked to join. You'll be in once an admin lets you in.",
+    "link_off": "The invite link is off.",
+    "link_coming": "Signal is turning the link on…"
+   }
+  }
+ ]
+}

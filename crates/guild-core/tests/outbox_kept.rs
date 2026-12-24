@@ -376,3 +376,50 @@ async fn the_slowmode_countdown_counts_texts_still_going() {
     until("it fails", || failed(ada, &og, lost)).await;
     assert_eq!(slow(ada).unwrap().slowmode_wait, 0);
 }
+
+/// Several files staged together (DESIGN.md, Sending files: Several files
+/// at once): a message each, the caption and the reply on the first, in
+/// the order staged; in a thread, every one in the thread. A refusal
+/// queues none, so what waited can wait again whole (the computer's loop
+/// had queued the first before the second was refused).
+#[tokio::test]
+async fn several_files_go_as_a_message_each() {
+    let w = threaded().await;
+    let (owner, ada, sid, g, id) = (&w.owner, &w.ada, &w.sid, w.g, w.thread.as_str());
+    let pics: Vec<String> = (0..3).map(|i| picture(&format!("several{i}")).to_string_lossy().into_owned()).collect();
+    let hers = ada.send_text(&g, "pictures from the hill?", None).await.unwrap();
+    until("we have hers", || owner.messages(&g, 50, None).iter().any(|m| m.sent_at == hers)).await;
+    let to = MessageRef { group: g, author: ada.me(), sent_at: hers };
+
+    let at = owner.start_attachments(&g, &pics, "the hill", Some(&to)).await.unwrap();
+    assert_eq!(at.len(), 3);
+    assert!(at.windows(2).all(|p| p[0] < p[1]), "in the order staged: {at:?}");
+    let rows: Vec<_> = at.iter().map(|t| row(owner, &g, *t).expect("each shows at once")).collect();
+    assert_eq!(rows.iter().map(|m| m.body.as_str()).collect::<Vec<_>>(), ["the hill", "", ""]);
+    assert_eq!(rows.iter().map(|m| m.quote.as_ref().map(|q| q.sent_at)).collect::<Vec<_>>(), [Some(hers), None, None]);
+    assert!(rows.iter().all(|m| m.attachments.len() == 1));
+    until("Ada has all three", || at.iter().all(|t| ada.messages(&g, 50, None).iter().any(|m| m.sent_at == *t && m.attachments.len() == 1))).await;
+
+    // In a thread: each in it, none in the channel.
+    let tat = owner.start_attachments_in_thread(sid, id, &pics[..2], "from the top", None).await.unwrap();
+    for t in &tat {
+        assert!(in_thread(owner, sid, id, *t).is_some(), "in the thread");
+        assert!(row(owner, &g, *t).is_none(), "not in the channel");
+    }
+    assert_eq!(in_thread(owner, sid, id, tat[0]).unwrap().body, "from the top");
+    until("Ada has both in the thread", || tat.iter().all(|t| in_thread(ada, sid, id, *t).is_some_and(|m| m.attachments.len() == 1))).await;
+
+    // Timed out, Ada's three are refused whole: none queued.
+    let until_t = now_ms() + 60_000;
+    owner.timeout_member(sid, &ada.me(), Some(until_t)).await.unwrap();
+    until("Ada sees the timeout", || ada.channels(sid.as_str()).timed_out_until == Some(until_t)).await;
+    assert!(matches!(ada.start_attachments(&g, &pics, "mine", None).await, Err(guild_core::ClientError::TimedOut { .. })));
+    assert!(ada.sending(&g).is_empty(), "none of them queued");
+    // Nothing, or more than ten, is refused.
+    assert!(owner.start_attachments(&g, &[], "", None).await.is_err());
+    let eleven = vec![pics[0].clone(); 11];
+    assert!(owner.start_attachments(&g, &eleven, "", None).await.is_err());
+    for p in &pics {
+        let _ = std::fs::remove_file(p);
+    }
+}

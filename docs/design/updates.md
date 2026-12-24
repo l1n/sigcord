@@ -215,6 +215,18 @@ updates automatically, on by default; off, it's all as above.
   quick install happens on leaving the app even without Stay connected,
   before Android freezes the process. Started without a window (Stay
   connected at boot), it goes as soon as it's checked.
+* **Waiting too long.** A wait has no end of its own: a call can last
+  hours, and a call state that's wrong lasts until the app restarts. On
+  2026-12-21 a phone's 1:1 ring stayed up in the app for five hours (its
+  end was lost; core now lets a ring go after 65 s), and two releases
+  waited, downloaded and checked, with nothing to see outside the app and
+  nothing in its log. So, checked an hour ago and still held with the app
+  off screen, the person is told: the "Update available" notification
+  (once per version), whose tap installs and Android asks. It still goes
+  by itself as soon as it can. On screen there's no notification: the
+  banner says it. Why it waits (on screen, a call, an upload, a screen of
+  ours) goes in the debug log when that changes, not at every look, with
+  the offer, the check, the install and Android's answer.
 * **Afterwards**, as above: "sigcord updated to 1.2.3", from our session's
   success. Stay connected comes back by itself (`BootReceiver` takes
   MY_PACKAGE_REPLACED, which also lets a foreground service start for 20 s).
@@ -232,7 +244,8 @@ updates automatically, on by default; off, it's all as above.
   `setInstallerPackageName` is left alone too: it's the caller already, and
   only INSTALL_PACKAGES holders may name another.
 * Tests: `test/updates_test.dart` (checked at once, held while on screen,
-  no window, calls, uploads, Android asking anyway, in front after all,
+  no window, calls, held past the hour (told once, still by itself after;
+  never while on screen; the log's lines), uploads, Android asking anyway, in front after all,
   "Install unknown apps" off, refusals and the move never installed, a failed download checked once core has it, the setting off and
   back on, Android 11, the banner and the setting). On the emulator, `./dev
   itest android update`: C offered to B (installed by its own session) with
@@ -421,7 +434,9 @@ Desktop and Discord update themselves: no server of our own.
   build dies in its first minute and a half, it opens it once more, and
   that start puts the old one back. A build that crashes before it gets
   to count itself (before our code runs) isn't caught: its backup stays,
-  never deleted, to move back by hand.
+  never deleted, to move back by hand. Encrypting what's on disk waits for
+  this: the old build has to be able to open it (encryption-at-rest.md,
+  Moving a store over).
 * **Untested for real:** no real post has gone through yet, nor a real
   swap of /Applications/sigcord.app, nor a real quit, logout or
   relaunch. macOS's App Management protection might refuse an ad-hoc
@@ -438,6 +453,103 @@ Desktop and Discord update themselves: no server of our own.
   new build dying, a healthy one and a clean quit) with a stand-in
   `open`; all on fake apps in temp folders. Core's tests check Android
   ignores Mac posts.
+
+### Linux and Windows from the same group (`folder.rs`, `relaunch.rs`, `idle.rs`, `publish-update-desktop.sh`)
+
+Linux and Windows builds update the Mac's way, through the same code: the
+same group, publishers and key, the same unzip, checks, card, rules,
+swap record, first minute and way back. Only what the OS does differently
+is theirs.
+
+* **Posts.** `sigcord update linux 0.1.1 (20261216.0900)` and
+  `sigcord update windows …`, each with its `sig=` over the zip, read by
+  core like the Mac's (`Platform::Linux`, `Platform::Windows`). Each build
+  takes only its own: a Mac never reads a Windows post, nor Android a
+  Linux one, nor the reverse (`update_post.json` checks every pairing).
+* **The package: a zip of one folder, `sigcord/`**: the program, Twemoji
+  and Remove background's model beside it, and `sigcord-build.json`
+  (`{"id", "name", "build", "exe", "files"}`), which says what Info.plist
+  says on a Mac, and lists every file the package holds (`listing.rs`),
+  itself included. A zip rather than a tarball so the Mac's hardened
+  reader unpacks it with the same refusals; an AppImage or an installer
+  would each need their own updater, and a folder needs none. The build
+  number is the build's time, as on the Mac. A copy runs as its own
+  folder wherever it's put; a program with no manifest beside it
+  (`cargo run`, `./dev ui`) never updates. `./dev linux package` and
+  `./dev windows package` build the release with real Signal into that
+  folder on the build server; `publish-update-desktop.sh linux|windows`
+  zips it with `sigcord-update-sign pack`, which writes the list into the
+  zip's manifest (the same bytes every time; an empty folder or a link is
+  refused, as no list could hold it), signs it, checks the key and config
+  are in the program as `publish-update.sh` does, and prints the post. It
+  sends nothing.
+* **The checks** are the Mac's, less the code signature (there is none):
+  our id, newer than ours and the post's build, a plain program name, a
+  program of that system's kind (ELF or `MZ`, so a Linux build posted as
+  Windows' is refused) that can run. And the list: exactly what the
+  package holds, nothing more or less, each path plain (relative, `/`
+  between names, no `.`, `..`, `\`, `:` or control characters), none twice.
+* **The swap moves only what a package listed.** A Mac's sigcord.app
+  holds only what we put there; the app's folder here is wherever the
+  person unzipped it: `sigcord/` with their own things saved in it, or
+  Downloads itself, the entries dragged out. So the folder never moves.
+  The old build's files (its manifest's list) go into `sigcord.backup`
+  beside it, then the new build's into their places, a folder whole when
+  all it holds is listed, else what's listed in it one by one; anything
+  else, a link included, stays where it is, even inside our own
+  `twemoji/`. The same on Linux and Windows (which wouldn't rename the
+  folder anyway while its .exe runs, but renames the .exe). If anything
+  not ours is where the new build would put something, or a
+  `sigcord.backup` we didn't make is there, nothing moves and the card
+  says what's in the way. A failure part way moves back what moved. The
+  way back after a crash moves the new build's files (its list) into
+  `sigcord.failed` and the backup's back. Each folder an update makes
+  beside the app (`sigcord.backup`, `sigcord.failed`, `.sigcord.incoming`)
+  gets `sigcord-swap.json` first, listing what will go in it; clearing one
+  removes only those files, then the folders that leaves empty, then the
+  folder if it's empty, and logs what else it left. A folder by one of
+  those names without that list isn't ours and is never touched. A folder
+  the app can't write is the Mac's "can't write there" card, with the zip
+  shown in Files or Explorer instead of Finder.
+* **The relaunch** has no `open` to lean on, so it's the old build itself
+  (`relaunch.rs`): after the swap, the copy of the old program in the
+  backup starts with `--sigcord-relaunch` and a job, detached, before
+  anything else in `main`. It waits for the app to end, starts the new
+  program with the app's own arguments (if it can't, the old one goes
+  back and starts), and watches the first minute as the Mac's shell does:
+  a new build that dies with its pid file left is started once more, and
+  that start puts the old one back. On Windows the backup can't be
+  deleted while that helper runs, so its removal after the first minute
+  tries a few times.
+* **Nobody's there** (`idle.rs`): X11 asks the X server (XScreenSaver's
+  `ms_since_user_input`, any client's input, no permission); Windows asks
+  `GetLastInputInfo`. Wayland has no such question for an ordinary
+  client (`ext-idle-notify` only tells a client that asked beforehand,
+  and GPUI doesn't), and XWayland's count misses input to Wayland
+  windows, sigcord's own included: so under Wayland the idle time is
+  unknown, which counts as busy, and an update restarts the app only
+  while its window isn't in front, or installs as it quits. A relaunched
+  window that wasn't in front doesn't take the focus.
+* **The rule** for when it installs itself (`may_install`,
+  `may_restart_now`) moved to core (`guild_core::updates::desktop`), one
+  for the three desktops; the app only gathers what it asks.
+* **Tried end to end** on the build server (`./dev linux update`,
+  `./dev windows update`, `apps/desktop/update-e2e.sh`): real packages of
+  a demo build, a test key made for the run, and the update demo
+  (`updates/demo.rs`, `screenshot` builds only: `SIGCORD_UPDATE_DEMO`
+  posts them in the demo's own update group). Build 1 refuses a bad
+  signature, another app and a package older than its post, takes 2,
+  swaps and restarts into it, and the backup goes after a minute; build
+  2 takes 3, which dies on its first start, and goes back to 2, which
+  doesn't try 3 by itself again; on Linux, a folder it can't write is
+  left alone. All of it runs from a Downloads of someone's own things (a
+  file, a folder, a file in the package's own folder), which stay where
+  they were throughout. Unit tests do the rest on fake folders, on every
+  system: the swap and its failure at each step, a name in the way, a
+  `sigcord.backup` not ours, the way back, the clearing, the list's
+  checks, the helper's waits.
+* **Untested for real:** a real desktop (a window manager, Wayland, a
+  real Windows rather than Wine, SmartScreen), and a real post.
 
 ## iOS: a notice, not an install (`lib/updates_ios.dart`, `scripts/ios-adhoc.sh`)
 
@@ -527,6 +639,10 @@ account of its own (the bridge's number), its phone the primary device.
   (ControlMaster, ControlPersist 60 s, its socket in
   `~/.config/sigcord/devbot/ssh`, mode 700), since the server lets few
   new ones in (6 in 30 s).
+* **iPhone sign-ups** (with `<data>/ios-signup.json`): one open page on
+  the bridge's web half (members who message the bot "iphone" get its
+  link), and the Mac's `./dev ios-adhoc sync` takes the queue through the
+  same socket (`signup-*` ops) and the same ssh master. See ios-signup.md.
 * Tests: `./dev bot test` runs both states on a fake server (stand-in
   ssh, scp, signal-cli and guild-admind), and the real
   `publish-update.sh` on a stand-in app with a throwaway key, with no

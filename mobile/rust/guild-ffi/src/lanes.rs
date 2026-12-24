@@ -44,11 +44,18 @@ pub(crate) const FILES: &[&str] = &[
     "upload_emoji",
     "create_media_post",
     "set_my_profile",
+    // a plain group's photo (plain_group.rs)
+    "group_photo",
     // the update watcher's download (updates.rs)
     "update_fetch",
+    // the demo's bots post four files at each start, each taking the demo's
+    // upload time: on the local worker, every call waited behind them
+    "demo_attachments",
 ];
 
 pub(crate) const NET: &[&str] = &[
+    // unlinks from Signal first
+    "link_again",
     // calls
     "call_signal_send",
     "call_keys",
@@ -61,10 +68,12 @@ pub(crate) const NET: &[&str] = &[
     "call_join_group",
     "call_peek_group",
     "call_link_create",
-    "call_link_read",
+    "call_link_ask",
     "call_link_join",
     // messages
     "send_text",
+    // waits for the read to reach our other devices and the senders
+    "mark_read_reported",
     "send_sticker",
     "send_in_thread",
     "send_poll",
@@ -116,6 +125,7 @@ pub(crate) const NET: &[&str] = &[
     "remove_channel_follow",
     "leave_server",
     "transfer_ownership",
+    "delete_server",
     "remove_emoji",
     "request_sync",
     "reconcile",
@@ -156,6 +166,24 @@ pub(crate) const NET: &[&str] = &[
     "edit_event",
     "cancel_event",
     "set_interested",
+    // plain groups' settings, and built-in slash commands (plain_group.rs)
+    "plain_group_candidates",
+    "add_to_group",
+    "remove_from_group",
+    "set_group_admin",
+    "set_group_link",
+    "set_group_link_approval",
+    "reset_group_link",
+    "answer_group_request",
+    "edit_group_details",
+    "set_group_photo",
+    "set_group_permission",
+    "leave_plain_group",
+    "run_command",
+    // New Group and Introduce (new_group.rs)
+    "find_group_person",
+    "introduce_form",
+    "create_plain_group",
     // people
     "my_profile",
     "find_by_username",
@@ -200,24 +228,63 @@ const LOCAL: &[(&str, &str)] = &[
     ("typing_started", "the backend answers at once and sends in the background"),
     ("start_text", "queued in the outbox; only an installed app's command waits"),
     ("start_in_thread", "queued in the outbox"),
+    ("start_attachment_in_thread", "queued in the outbox (start_attachment)"),
     ("start_post", "queued in the outbox"),
     ("start_media_post", "queued in the outbox"),
     ("send_attachment", "queued in the outbox (start_attachment)"),
+    ("send_attachments", "queued in the outbox (start_attachments)"),
+    ("start_attachments_in_thread", "queued in the outbox (start_attachments)"),
     ("send_view_once", "queued in the outbox"),
     ("send_voice", "queued in the outbox"),
     ("send_gif", "a saved GIF, queued in the outbox"),
     ("skip_restore", "starts the client, which nothing can run before"),
+    ("restore_backup", "starts the client, which nothing can run before"),
     ("demo_webhooks", "the demo's in-process network"),
     ("demo_announce", "the demo's in-process network"),
     ("demo_commands", "the demo's in-process network"),
     ("demo_stickers", "the demo's in-process network"),
     ("demo_sticker_chat", "the demo's in-process network"),
+    ("demo_invites", "the demo's in-process network"),
+    ("demo_welcome", "the demo's in-process network"),
+    ("demo_onboarding", "the demo's in-process network"),
+    ("demo_extras", "the demo's in-process network; the app's call doesn't wait for it"),
+    ("demo_post", "the demo's in-process network"),
     ("start_sticker", "queued in the outbox"),
 ];
 
 /// Methods answered outside the request enums, by name.
 #[cfg(test)]
-const BY_NAME: &[&str] = &["answer_challenge", "debug_log_send", "challenge", "demo_demand_challenge", "lanes", "files_retry", "demo_block_files", "update_fetch"];
+const BY_NAME: &[&str] = &[
+    "link_again",
+    "answer_challenge",
+    "debug_log_send",
+    "challenge",
+    "demo_demand_challenge",
+    "lanes",
+    "files_retry",
+    "demo_block_files",
+    "demo_post",
+    "update_fetch",
+    // plain_group.rs
+    "plain_group_candidates",
+    "add_to_group",
+    "remove_from_group",
+    "set_group_admin",
+    "set_group_link",
+    "set_group_link_approval",
+    "reset_group_link",
+    "answer_group_request",
+    "edit_group_details",
+    "set_group_photo",
+    "set_group_permission",
+    "leave_plain_group",
+    "run_command",
+    "group_photo",
+    // new_group.rs
+    "find_group_person",
+    "introduce_form",
+    "create_plain_group",
+];
 
 /// `lanes`, `files_retry` and the demo's `demo_block_files`; None for
 /// every other method.
@@ -284,9 +351,38 @@ mod tests {
         out
     }
 
+    /// The top-level functions in `src` that block on the client, as the
+    /// handlers that hand their work to one do (`return demo_attachments(..)`).
+    fn blocking_fns(src: &str, out: &mut BTreeSet<String>) {
+        let mut f: Option<(String, String)> = None;
+        for l in src.lines() {
+            let head = ["fn ", "pub fn ", "pub(crate) fn "].iter().find_map(|p| l.strip_prefix(p));
+            if let Some(rest) = head {
+                f = Some((rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect(), String::new()));
+            }
+            if let Some((_, body)) = &mut f {
+                body.push_str(l);
+                body.push('\n');
+            }
+            if l == "}" {
+                if let Some((name, body)) = f.take() {
+                    if body.contains("block_on(") {
+                        out.insert(name);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether `body` calls `f`.
+    fn calls(body: &str, f: &str) -> bool {
+        body.match_indices(&format!("{f}(")).any(|(i, _)| !body[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '.' || c == ':'))
+    }
+
     /// Each `ty::Variant` arm (or `if let ty::Variant`) in `src`: whether
-    /// its body blocks on the client, by method name.
-    fn arms(src: &str, ty: &str, out: &mut BTreeMap<String, bool>) {
+    /// its body blocks on the client, itself or in one of `helpers`, by
+    /// method name.
+    fn arms(src: &str, ty: &str, helpers: &BTreeSet<String>, out: &mut BTreeMap<String, bool>) {
         let lines: Vec<&str> = src.lines().collect();
         let pat = format!("{ty}::");
         let starts = |t: &str| t.starts_with(&pat) || t.starts_with(&format!("r @ ({pat}")) || t.starts_with(&format!("if let {pat}"));
@@ -311,7 +407,7 @@ mod tests {
             let if_let = t.starts_with("if let");
             let cut = if if_let { arm.find('{') } else { arm.find("=>") }.unwrap_or(arm.len());
             let (head, body) = arm.split_at(cut);
-            let blocks = body.contains("block_on(");
+            let blocks = body.contains("block_on(") || helpers.iter().any(|f| calls(body, f));
             for v in head.split(&pat).skip(1) {
                 let v: String = v.chars().take_while(|c| c.is_alphanumeric()).collect();
                 *out.entry(snake(&v)).or_default() |= blocks;
@@ -333,14 +429,19 @@ mod tests {
         let lib = std::fs::read_to_string(format!("{dir}/lib.rs")).unwrap();
         let map = std::fs::read_to_string(format!("{dir}/map.rs")).unwrap();
         let mut methods: BTreeSet<String> = variants(&lib, "Req").into_iter().chain(variants(&map, "MapReq")).collect();
+        let mut helpers = BTreeSet::new();
+        for src in &sources {
+            blocking_fns(src, &mut helpers);
+        }
         let mut blocking = BTreeMap::new();
         for src in &sources {
-            arms(src, "Req", &mut blocking);
-            arms(src, "MapReq", &mut blocking);
+            arms(src, "Req", &helpers, &mut blocking);
+            arms(src, "MapReq", &helpers, &mut blocking);
         }
         let unseen: Vec<_> = methods.iter().filter(|m| !blocking.contains_key(*m)).collect();
         assert!(unseen.is_empty(), "the scan found no handler for {unseen:?}");
         assert!(blocking["attachment"] && blocking["map_fix"] && !blocking["messages"], "the scan reads arms right");
+        assert!(blocking["demo_attachments"], "the scan follows a handler into its helper");
 
         let files: BTreeSet<&str> = FILES.iter().copied().collect();
         let net: BTreeSet<&str> = NET.iter().copied().collect();

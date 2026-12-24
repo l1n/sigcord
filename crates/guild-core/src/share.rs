@@ -1,8 +1,8 @@
 //! Where something shared in from another app can go (the phones' share
 //! picker: docs/design/scale-and-storage.md, Sharing in from other apps),
 //! and whom its search finds, once for every app: each chat we're in that
-//! takes a plain message, Signal's own first, then each server's in the
-//! rail's order. The apps draw the rows.
+//! takes a plain message from us, Signal's own first, then each server's in
+//! the rail's order. The apps draw the rows.
 
 use crate::views::{ChannelTree, ServerView};
 use crate::HOME;
@@ -36,7 +36,9 @@ const POSTABLE: [&str; 4] = ["text", "announcement", "dm", "group"];
 
 /// From the rail's `servers` (Home first, as `Client::servers` lists
 /// them) and each one's tree: the chats we're in that take a plain
-/// message, in that order.
+/// message, and where we may post now (`can_send`: not an announcement
+/// channel we don't run, say, where the share would only be refused), in
+/// that order.
 pub fn targets(servers: &[ServerView], tree_of: impl Fn(&str) -> ChannelTree) -> Vec<ShareTarget> {
     let mut order: Vec<&ServerView> = servers.iter().collect();
     // Signal's own chats first, whatever the rail does.
@@ -45,7 +47,7 @@ pub fn targets(servers: &[ServerView], tree_of: impl Fn(&str) -> ChannelTree) ->
     for s in order {
         let home = s.id == HOME;
         let tree = tree_of(&s.id);
-        for c in tree.categories.iter().flat_map(|c| &c.channels).filter(|c| c.joined && POSTABLE.contains(&c.kind.as_str())) {
+        for c in tree.categories.iter().flat_map(|c| &c.channels).filter(|c| c.joined && c.can_send && POSTABLE.contains(&c.kind.as_str())) {
             out.push(ShareTarget {
                 group: c.group.clone(),
                 name: c.name.clone(),
@@ -76,7 +78,7 @@ mod tests {
     }
 
     fn chan(group: &str, name: &str, kind: &str, joined: bool) -> ChannelView {
-        ChannelView { group: group.into(), name: name.into(), kind: kind.into(), joined, ..Default::default() }
+        ChannelView { group: group.into(), name: name.into(), kind: kind.into(), joined, can_send: joined, ..Default::default() }
     }
 
     fn tree(chans: Vec<ChannelView>) -> ChannelTree {
@@ -94,6 +96,7 @@ mod tests {
                 chan("g-voice", "Lounge", "voice", true),
                 chan("g-forum", "ideas", "forum", true),
                 chan("g-left", "left-behind", "text", false),
+                ChannelView { can_send: false, ..chan("g-rules", "rules", "announcement", true) },
             ]),
         })
     }
@@ -102,7 +105,7 @@ mod tests {
     fn signals_chats_first_then_each_servers_postable_ones() {
         let l = list();
         let names: Vec<&str> = l.iter().map(|t| t.name.as_str()).collect();
-        assert_eq!(names, ["Ada", "Note to Self", "Family", "general", "news"], "no calls, forums or channels we're not in");
+        assert_eq!(names, ["Ada", "Note to Self", "Family", "general", "news"], "no calls, forums, channels we're not in or can't post in");
         assert_eq!((l[0].server.as_deref(), l[0].server_name.as_str()), (None, "Signal"));
         assert_eq!((l[3].server.as_deref(), l[3].server_name.as_str(), l[3].kind.as_str()), (Some("s1"), "Book club", "text"));
         assert!(l[1].note_to_self && !l[0].note_to_self);

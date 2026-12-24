@@ -1,9 +1,14 @@
-//! Signs a Mac update's zip for the update group. `publish-update.sh` runs
-//! it; it reads files and prints lines, and never sends anything.
+//! Signs an update's zip for the update group. `publish-update.sh` (the
+//! Mac's) and `publish-update-desktop.sh` (Linux's and Windows') run it; it
+//! reads files and prints lines, and never sends anything.
 //!
 //! ```text
 //! sigcord-update-sign ZIP     prints key=, public=, trusted=, sig=
 //! sigcord-update-sign --public  prints key= and public= only
+//! sigcord-update-sign pack FOLDER EXE ZIP
+//!                             zips Linux's or Windows' app folder (EXE its
+//!                             program) as the app unpacks it, its manifest
+//!                             listing every file; no key
 //! ```
 //!
 //! The private key is `$SIGCORD_UPDATE_KEY`, else
@@ -15,16 +20,30 @@
 #[allow(dead_code)]
 #[path = "../updates/key.rs"]
 mod key;
+#[path = "../updates/listing.rs"]
+mod listing;
+#[path = "../updates/pack.rs"]
+mod pack;
 
 use std::path::PathBuf;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [cmd, folder, exe, zip] = args.as_slice() {
+        if cmd == "pack" {
+            let r = pack::pack(&PathBuf::from(folder), exe).and_then(|bytes| std::fs::write(zip, bytes).map_err(|e| format!("{zip}: {e}")));
+            if let Err(e) = r {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+            return;
+        }
+    }
     let zip = match args.as_slice() {
         [flag] if flag == "--public" => None,
         [zip] if !zip.starts_with('-') => Some(PathBuf::from(zip)),
         _ => {
-            eprintln!("usage: sigcord-update-sign ZIP | --public");
+            eprintln!("usage: sigcord-update-sign ZIP | --public | pack FOLDER EXE ZIP");
             std::process::exit(2);
         }
     };

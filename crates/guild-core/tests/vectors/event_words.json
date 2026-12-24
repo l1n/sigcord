@@ -1,0 +1,40 @@
+{
+ "about": "The events list's, cards' and form's words in Discord's casing. The phone wrote \"Create event\", \"Cancel event\", \"Create an event\" and its own field names.",
+ "core": "guild_core::event_rules::words",
+ "pure": "event_words",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": {
+    "cancel": "Cancel Event",
+    "channel": "Channel",
+    "clear": "Clear",
+    "create": "Create Event",
+    "delete": "Delete Event",
+    "description": "Description",
+    "description_hint": "Tell people a little more (optional)",
+    "details": "Details",
+    "edit": "Edit Event",
+    "edit_title": "Edit Event",
+    "elsewhere": "Somewhere Else",
+    "empty": "No upcoming events",
+    "end": "End Date and Time (Optional)",
+    "events": "Events",
+    "in_channel": "In a Channel",
+    "interested": "Interested",
+    "live": "Happening now",
+    "location": "Location",
+    "location_hint": "Where is it? A place, a link…",
+    "not_set": "Not set",
+    "note": "Times are your local time. Members who mark it Interested get a notification when it starts.",
+    "options": "Event Options",
+    "save": "Save Event",
+    "start": "Start Date and Time",
+    "topic": "Event Topic",
+    "topic_hint": "What's your event?",
+    "where": "Where"
+   }
+  }
+ ]
+}

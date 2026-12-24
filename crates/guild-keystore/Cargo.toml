@@ -1,0 +1,41 @@
+[package]
+name = "guild-keystore"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "Each system's place for secrets, behind guild_core::at_rest::KeyStore"
+# Built and tested in the desktop's workspace, as guild-map is; the phones'
+# FFI uses it by path.
+workspace = "../../apps/desktop"
+
+[features]
+# Off for the phones, whose lockfile would carry all of D-Bus for nothing.
+default = ["secret-service"]
+secret-service = ["dep:oo7", "dep:zbus"]
+
+[dependencies]
+guild-core = { path = "../guild-core" }
+tracing = "0.1"
+
+# All of these were in the lockfiles already.
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+core-foundation = "0.10"
+security-framework-sys = "2.17"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_Storage_FileSystem"] }
+
+# The Secret Service and, in a sandbox, the portal: what GPUI uses, MIT.
+[target.'cfg(target_os = "linux")'.dependencies]
+oo7 = { version = "0.6", default-features = false, features = ["async-std", "native_crypto"], optional = true }
+zbus = { version = "5", default-features = false, features = ["async-io"], optional = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+serde = { version = "1", features = ["derive"] }

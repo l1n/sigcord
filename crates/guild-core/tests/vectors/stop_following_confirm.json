@@ -1,0 +1,9 @@
+{
+ "about": "Stopping a follow of another server's announcement channel into ours. Once only the phone asked.",
+ "core": "guild_core::asks::stop_following_confirm",
+ "pure": "stop_following_confirm",
+ "dart": null,
+ "cases": [
+  {"in": {"source": "Night Owls #news", "target": "general"}, "out": {"title": "Stop following?", "body": "New posts from Night Owls #news stop coming into #general.", "action": "Stop following", "danger": true, "reason": null}}
+ ]
+}

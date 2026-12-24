@@ -11,6 +11,10 @@
 //!   {input: "accept"} | {input: "hangup"} | … (guild_core::calls::CallInput);
 //!   event: a call event in the bridge's shapes; around: {blocked, dnd})
 //! call_log_track {log?, event, now} → {log, line}
+//! call_screen {state, names?, speaker?, now} → the call over the lock
+//!   screen ({key, title, status, bad, ringing, buttons: [{id, label, on}],
+//!   tick}) or null; names: {people: {aci: name}, places: {group: {place,
+//!   server?}}}
 //! ring_words {ring: {direct: {name, video}} | {group: {from, place, server?}}} → {title, body}
 //! call_place_label {channel, server?} → "Lounge / Night Owls", "Family", "Group call"
 //! call_status {phase, video, elapsed} → "Calling…", "Connected · 0:42"
@@ -24,7 +28,7 @@ use guild_core::calls::{door, words};
 use serde_json::{json, Value};
 
 /// The methods answered here.
-pub(crate) const METHODS: [&str; 6] = ["call_state", "call_log_track", "ring_words", "call_place_label", "call_status", "video_react"];
+pub(crate) const METHODS: [&str; 7] = ["call_state", "call_log_track", "call_screen", "ring_words", "call_place_label", "call_status", "video_react"];
 
 /// One of ours, answered; None for every other method.
 pub(crate) fn route(request: &str) -> Option<String> {
@@ -38,6 +42,7 @@ pub(crate) fn route(request: &str) -> Option<String> {
     let r = match v.get("method")?.as_str()? {
         "call_state" => door::step_json(&v),
         "call_log_track" => door::log_json(&v),
+        "call_screen" => door::screen_json(&v),
         "ring_words" => serde_json::from_value::<words::Ring>(v["ring"].clone()).map(|r| json!(words::ring_words(&r))).map_err(|e| format!("ring: {e}")),
         "call_place_label" => v["channel"].as_str().ok_or_else(|| bad("channel")).map(|c| json!(words::place_label(c, v["server"].as_str()))),
         "call_status" => v["phase"].as_str().ok_or_else(|| bad("phase")).and_then(|p| Ok(json!(words::direct_status(p, b("video")?, v["elapsed"].as_u64().unwrap_or(0))))),

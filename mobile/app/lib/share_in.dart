@@ -1,8 +1,8 @@
 // Sharing into the app from another one (the share sheet: Android's
 // ShareActivity.kt, iOS's Share extension and ShareIn.swift; see DESIGN.md,
 // Sharing in from other apps): pick a chat, and it opens with the text in
-// the box and the first file ready to send (the rest follow one by one), as
-// Signal does. Which chats, in what order, and whom the search finds come
+// the box and its files waiting to send, all at once (they followed one by
+// one), as Signal does. Which chats, in what order, and whom the search finds come
 // from core (share_targets, Pure.shareMatching); this draws them.
 
 import 'dart:io';
@@ -25,9 +25,9 @@ class ShareDraft {
 
 /// Ask where [s] goes, then open that chat with it in the composer.
 Future<void> showSharePicker(BuildContext context, GuildStore store, SharedIn s) async {
-  if (s.failed > 0) {
-    store.showNotice(s.failed == 1 ? 'One file couldn’t be read (files over 100 MB can’t be sent).' : '${s.failed} files couldn’t be read or were past the first ten.');
-  }
+  // Core's words, for a pick's too (Pure.filesUnread).
+  final unread = Pure.filesUnread(s.failed);
+  if (unread != null) store.showNotice(unread);
   if (s.text.isEmpty && s.files.isEmpty) return;
   final t = await Navigator.of(context).push<Json>(MaterialPageRoute(builder: (_) => _SharePicker(store: store, share: s)));
   if (t == null) {

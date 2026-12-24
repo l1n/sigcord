@@ -48,7 +48,7 @@ app.*.map.json
 /ios/rust/
 /assets/twemoji/
 /assets/cutout/
-# Signal's prebuilt WebRTC + RingRTC for iOS (../fetch-ringrtc-ios.sh), and
+# WebRTC and RingRTC for iOS (../build.sh ringrtc-ios), and
 # SwiftPM's scratch files for the local SignalRingRTC package.
 /ios/SignalRingRTC/Frameworks/
 /ios/SignalRingRTC/.build/

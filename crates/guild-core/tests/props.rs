@@ -581,7 +581,7 @@ proptest! {
             members.insert(me.clone());
             let mut ad: BTreeSet<Aci> = admins[i % admins.len()].iter().map(|x| aci(*x)).filter(|a| members.contains(a)).collect();
             ad.insert(me.clone());
-            groups.insert(*g, GroupInfo { group: GroupRef { id: *g, master_key: None }, title: String::new(), description: String::new(), members, admins: ad, announcement_only: false, pending: BTreeSet::new(), requesting: BTreeSet::new(), invite_link: None, disappearing_timer: None });
+            groups.insert(*g, GroupInfo { group: GroupRef { id: *g, master_key: None }, title: String::new(), description: String::new(), members, admins: ad, announcement_only: false, pending: BTreeSet::new(), requesting: BTreeSet::new(), invite_link: None, disappearing_timer: None, access: Default::default(), avatar: String::new() });
         }
         let apply = |groups: &mut HashMap<GroupId, GroupInfo>, g: &GroupId, c: &GroupChange| {
             let info = groups.get_mut(g).unwrap();
@@ -662,7 +662,7 @@ proptest! {
         let mut groups: HashMap<GroupId, GroupInfo> = HashMap::new();
         let ids: Vec<GroupId> = std::iter::once(start.control_group.id).chain(start.channels.iter().map(|c| c.group.id)).chain(next.channels.iter().map(|c| c.group.id)).collect();
         for g in ids {
-            groups.insert(g, GroupInfo { group: GroupRef { id: g, master_key: None }, title: String::new(), description: String::new(), members: [me.clone()].into(), admins: [me.clone()].into(), announcement_only: false, pending: BTreeSet::new(), requesting: BTreeSet::new(), invite_link: None, disappearing_timer: None });
+            groups.insert(g, GroupInfo { group: GroupRef { id: g, master_key: None }, title: String::new(), description: String::new(), members: [me.clone()].into(), admins: [me.clone()].into(), announcement_only: false, pending: BTreeSet::new(), requesting: BTreeSet::new(), invite_link: None, disappearing_timer: None, access: Default::default(), avatar: String::new() });
         }
         for _ in 0..3 {
             for (g, c) in planner::plan(&start, &groups, &me).ops {
@@ -714,7 +714,7 @@ proptest! {
             let mut admins = BTreeSet::new();
             admins.insert(start.owner.clone());
             admins.insert(admin.clone());
-            let _ = e.handle(ev(GroupInfo { group: start.control_group.clone(), title: String::new(), description: String::new(), members: admins.clone(), admins: admins.clone(), announcement_only: false, pending: BTreeSet::new(), requesting: BTreeSet::new(), invite_link: None, disappearing_timer: None }));
+            let _ = e.handle(ev(GroupInfo { group: start.control_group.clone(), title: String::new(), description: String::new(), members: admins.clone(), admins: admins.clone(), announcement_only: false, pending: BTreeSet::new(), requesting: BTreeSet::new(), invite_link: None, disappearing_timer: None, access: Default::default(), avatar: String::new() }));
             let feed = |e: &mut Engine, from: &Aci, m: &Manifest| {
                 for body in control::encode(&ControlEvent::Manifest { manifest: m.clone() }) {
                     let _ = e.handle(guild_core::BackendEvent::Message { group: control, author: from.clone(), sent_at: 1, body, quote: None, sticker: None, attachments: vec![], edit_of: None, meta: Default::default() });
@@ -754,7 +754,7 @@ proptest! {
         let g = gid(9);
         let mut e = Engine::new(me.clone());
         let members: BTreeSet<Aci> = [me.clone(), aci(1)].into();
-        let _ = e.handle(guild_core::BackendEvent::GroupUpdated { info: GroupInfo { group: GroupRef { id: g, master_key: None }, title: "Chat".into(), description: String::new(), members: members.clone(), admins: BTreeSet::new(), announcement_only: false, pending: BTreeSet::new(), requesting: BTreeSet::new(), invite_link: None, disappearing_timer: None } });
+        let _ = e.handle(guild_core::BackendEvent::GroupUpdated { info: GroupInfo { group: GroupRef { id: g, master_key: None }, title: "Chat".into(), description: String::new(), members: members.clone(), admins: BTreeSet::new(), announcement_only: false, pending: BTreeSet::new(), requesting: BTreeSet::new(), invite_link: None, disappearing_timer: None, access: Default::default(), avatar: String::new() } });
         // (time, ours, mentions us)
         let mut model: Vec<(u64, bool, bool)> = vec![];
         let mut read = 0u64;

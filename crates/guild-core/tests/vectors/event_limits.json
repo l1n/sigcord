@@ -1,0 +1,16 @@
+{
+ "about": "Discord's caps on an event's name, description and place, for the form's boxes. Only the phone capped them.",
+ "core": "guild_core::event_rules::{NAME_MAX, DESCRIPTION_MAX, LOCATION_MAX}",
+ "pure": "event_limits",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": {
+    "name": 100,
+    "description": 1000,
+    "location": 100
+   }
+  }
+ ]
+}

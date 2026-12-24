@@ -14,6 +14,8 @@ import 'package:signal_guilds/attachments.dart' show PickedFile;
 import 'package:signal_guilds/paste.dart';
 import 'package:signal_guilds/theme.dart';
 
+import 'pump_until.dart';
+
 final _png = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
 
 void main() {
@@ -76,14 +78,6 @@ void main() {
     return text;
   }
 
-  /// Settle real I/O (writing the file) and then the frames it brings.
-  Future<void> settle(WidgetTester tester) async {
-    for (var i = 0; i < 5; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-      await tester.pump();
-    }
-  }
-
   void expectStagedPng() {
     expect(staged, hasLength(1));
     final f = staged.single;
@@ -107,7 +101,7 @@ void main() {
           ])),
           (_) {});
     });
-    await settle(tester);
+    await pumpUntil(tester, () => staged.isNotEmpty, 'the keyboard’s picture to be staged');
     expectStagedPng();
     expect(text.text, isEmpty);
   });
@@ -119,7 +113,7 @@ void main() {
     expect(asked, contains('clipboardHasImage'), reason: 'asking reads nothing');
     expect(asked, isNot(contains('clipboardImage')));
     await tester.tap(find.text('Paste image'));
-    await settle(tester);
+    await pumpUntil(tester, () => staged.isNotEmpty, 'the clipboard’s picture to be staged');
     expectStagedPng();
     expect(find.text('Paste image'), findsNothing, reason: 'the menu closes');
   });
@@ -131,7 +125,7 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     });
-    await settle(tester);
+    await pumpUntil(tester, () => staged.isNotEmpty, 'Ctrl+V’s picture to be staged');
     expectStagedPng();
 
     staged.clear();
@@ -141,7 +135,7 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     });
-    await settle(tester);
+    await pumpUntil(tester, () => text.text.isNotEmpty, 'Ctrl+V’s text in the field');
     expect(staged, isEmpty);
     expect(text.text, 'hello');
   });

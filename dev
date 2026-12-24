@@ -13,10 +13,25 @@
 #   signal [args]   build with presage (real Signal, links on first run), install it as
 #                   /Applications/sigcord.app, and run it here (its logs in this terminal)
 #   install         the same build and install, without running it (open it from Spotlight)
+#   mac-build       the Mac app as `publish --mac` builds it, zipped and signed, in
+#                   apps/desktop/target-signal/update/; sends and installs nothing
+#   linux build|shots|test|run|check|update|package|status [args]
+#                   the desktop app for Linux, built and run (demo only) on the build
+#                   server (SG_BUILD_REMOTE in .dev.local); shots under Xvfb ->
+#                   build/out/linux-shots/; update: the self-update end to end;
+#                   package: the folder publish-update-desktop.sh signs (scripts/desktop-port.sh)
+#   windows build|run|shots|test|check|update|package|names|status [args]
+#                   guild-desktop.exe cross-compiled there with clang -> build/out/windows/;
+#                   run: the demo under Wine; shots: UI states under Wine ->
+#                   build/out/windows-shots/; test: the desktop tests under Wine
 # Tests
 #   test [args]     guild-core + guild-signalcli tests (PROPTEST_CASES=5000 ./dev test for a deep run)
 #   test-all [group...]  core, desktop, mobile Rust and Flutter suites in parallel (nextest),
 #                   a line per group and only the failures (logs in build/logs/)
+#   test-changed [--since REF] [FILE...]
+#                   the same, but only the tests this branch's changes since REF (default
+#                   main) can reach, for the edit loop: it says which and why. The whole of
+#                   test-all still runs before a merge
 #   quick           what `watch` runs on save: core tests, then the desktop build
 #   watch           rerun `quick` whenever a .rs file under crates/ or apps/desktop/src changes
 #   check           type-check the root workspace and build the desktop app
@@ -38,24 +53,34 @@
 #                   emulator 1) -> docs/release/play-listing/ (scripts/play-listing.sh)
 #   ios-sim [--run] iOS: simulator Rust library if changed, then the simulator build;
 #                   --run: autodemo smoke test on the simulator -> build/out/ios-sim.png
-#   ios-adhoc [check|unsigned|devices|ota [IPA]]
+#   ios-adhoc [check|unsigned|devices|ota [IPA]|sync [--dry-run|--force|check|agent ...]]
 #                   iOS Ad Hoc for testers' iPhones, signed by your Apple team (SG_IOS_* in
 #                   .dev.local): archive and export -> build/out/sigcord-<version>-<build>.ipa,
 #                   and with SG_IOS_OTA_URL the install page in build/out/ios-ota/. check: what's
-#                   missing; unsigned: the archive without a team (docs/release/ios-ad-hoc.md)
+#                   missing; unsigned: the archive without a team (docs/release/ios-ad-hoc.md);
+#                   sync: iPhone sign-ups from the bot to Apple, a build and their links
+#                   (docs/release/ios-signup.md)
+#   release-all [--yes] [--wait MIN]
+#                   a release of main: test-all, then the Mac app, the APK and their checks
+#                   side by side (emulator 1), and with --yes published once all has passed.
+#                   Starts only with room on the disk for all that's left of it. Stops at
+#                   the first failure; run again on the same commit, it goes on from there
+#                   (scripts/release.py)
 #   release         Rust for Android, release + profile APKs, Rust for iOS, then `install`
 #                   unless the Mac app is running (SG_SKIP_INSTALL=1: never)
 #   mobile-run [args]  flutter run on an emulator, for hot reload (Dart-only changes)
 #   itest ios|android [FILE...]  on-device tests on the demo (mobile/app/integration_test),
-#                   on the simulator or emulator 1; screenshots -> build/out/itest-*.png
-#   itest ios|android notify     a notification's Mark read and Reply pressed in the system's
+#                   on the simulator or emulator 1 (SG_EMU=2: emulator 2, for agents; also
+#                   for notify and update); screenshots -> build/out/itest-*.png
+#   itest ios|android notify     a notification's Mark As Read and Reply pressed in the system's
 #                   UI, in the background and after a kill (scripts/notify-itest.sh)
 #   itest android update         the in-app update installed for real: offer, checks, refusals,
 #                   "Install unknown apps", Android's question, installing by itself (and
 #                   when Android asks anyway), and the move from the old package to
 #                   app.sigcord (scripts/update-itest.sh)
 #   itest ios|android location   the phone's location on the friend map (emulator 2 on
-#                   Android); itest ios back: iOS's edge swipe (scripts/device-itest.sh)
+#                   Android); itest ios back: iOS's edge swipe; itest ios phone: the icon's
+#                   badge, the photo and document pickers, Paste image, Save (scripts/device-itest.sh)
 #   emu [1|2] start|stop|install [apk]|demo|shot|ui ...
 #                   headless emulators: 1 = sg_pixel (emulator-5554), 2 = sg_pixel2 (5556)
 #   phone [apk]     install on your phone over its SSH tunnel (settings in .dev.local)
@@ -71,13 +96,19 @@
 #   twemoji         (re)fetch the Twemoji images into assets/twemoji
 #   worktree ...    parallel work: add <name> [core|desktop|signal|mobile|all], rm <name>, ls
 #                   (git worktrees in ../sg-wt with cloned build caches; see scripts/worktree.sh)
-#   prune [--dry-run]
-#                   delete old build copies cargo keeps forever (main and every worktree;
-#                   scripts/prune.py). Builds run it themselves when space runs low
+#   disk            what the build caches really take, per checkout and folder (clones
+#                   counted once, unlike du), and the builds running and waiting
+#   prune [--dry-run] [--idle-hours H]
+#                   delete superseded build copies, profiles unused for days, and the
+#                   caches of worktrees idle H hours, default 24 (main and every worktree;
+#                   scripts/disk.py). Builds do it themselves: their own checkout after
+#                   each build, everything when space runs short
 #
-# Builds wait for disk space (pruning first) and, for the big ones, for one of
-# SG_BUILD_SLOTS (default 2) machine-wide build slots: scripts/gate.py. They
-# say so on stderr while they wait. SG_NO_GATE=1 skips it.
+# Every build waits until the disk has room for what it's expected to grow, on
+# top of what running builds may still grow and a 10 GB floor (SG_DISK_FLOOR_GB),
+# and big ones for one of SG_BUILD_SLOTS (default 2) machine-wide build slots:
+# scripts/gate.py, docs/design/build-disk.md. They say so on stderr while
+# they wait. SG_NO_GATE=1 skips it.
 #
 # Desktop dev builds always include the `screenshot` feature, so `ui` and
 # `shots` share one binary and one incremental cache. Switching features
@@ -96,7 +127,10 @@ timed() {
 }
 
 desk_build() { "$desk/build.sh" build -q "${feat[@]}"; }
-core_test() { (cd "$root" && cargo test -q -p guild-core -p guild-signalcli "$@" 2>&1 | grep -vE '^(running [0-9]+ tests?|test result: ok\.|\s*$|\.+$)' || true; exit "${PIPESTATUS[0]}"); }
+# The filter never fails the pipe (grep finds nothing to show when all
+# pass), so with pipefail the pipe's status is cargo's. `|| true` after the
+# pipe used to reset PIPESTATUS, and a failing test printed ✓.
+core_test() { (cd "$root" && cargo test -q -p guild-core -p guild-signalcli "$@" 2>&1 | { grep -vE '^(running [0-9]+ tests?|test result: ok\.|\s*$|\.+$)' || true; }); }
 
 # shots [--only GLOB] [--out DIR]
 shots() {
@@ -125,7 +159,7 @@ shots() {
 
 cmd="${1:-help}"; shift || true
 case "$cmd" in
-  help|-h|--help|worktree|emu|phone|bot|publish|prune|keys) ;;
+  help|-h|--help|worktree|emu|phone|bot|publish|prune|disk|keys|room) ;;
   *) [ -d "$root/assets/twemoji/72x72" ] || { echo "fetching Twemoji (first run)…"; "$root/scripts/fetch-twemoji.sh"; }
      # Remove background's model: fetched once into a shared cache (not
      # git), checked, and put in assets/cutout and the Flutter app's assets.
@@ -135,23 +169,41 @@ esac
 main="$(env -u DEVELOPER_DIR -u SDKROOT /usr/bin/git -C "$root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || echo "$root/.git")"
 main="$(dirname "$main")"
 gate() { [ "${SG_NO_GATE:-}" = 1 ] || python3 -I "$root/scripts/gate.py" --main "$main" --checkout "$root" --pid $$ --what "$cmd" "$@"; }
+# The build is over though this process goes on, as the app it built: an
+# open app mustn't keep a build slot or its share of the disk budget.
+gate_done() { [ "${SG_NO_GATE:-}" = 1 ] || python3 -I "$root/scripts/gate.py" --main "$main" --checkout "$root" --pid $$ --done || true; }
 case "$cmd" in
-  test-all|apk|aab|listing|ios-sim|itest|release|mobile-run|signal|install|fuzz|load) gate --min-gb 15 --slots "${SG_BUILD_SLOTS:-2}" ;;
-  test|quick|ui|shots|check) gate --min-gb 8 ;;
-  ios-adhoc) case "${1:-build}" in build|unsigned) gate --min-gb 15 --slots "${SG_BUILD_SLOTS:-2}" ;; esac ;;
+  test-all|apk|aab|listing|ios-sim|itest|release|mobile-run|signal|install|mac-build|fuzz|load) gate --slots "${SG_BUILD_SLOTS:-2}" ;;
+  test|quick|ui|shots|check) gate ;;
+  # A slot when it's several groups, as much work as test-all; one group
+  # goes ahead like `test`, so a small change doesn't wait for big builds,
+  # and the scripts' own tests build nothing.
+  test-changed)
+    case "$(python3 -I "$root/scripts/changed.py" "$@" 2>/dev/null)" in
+      ''|*"none()") ;;
+      *$'\n'*) gate --slots "${SG_BUILD_SLOTS:-2}" ;;
+      *) gate ;;
+    esac ;;
+  ios-adhoc) case "${1:-build}" in build|unsigned) gate --slots "${SG_BUILD_SLOTS:-2}" ;; esac ;;
 esac
 case "$cmd" in
   test)    timed "tests" core_test "$@" ;;
   test-all) exec "$root/scripts/test-all.sh" "$@" ;;
+  test-changed) exec "$root/scripts/test-all.sh" --changed "$@" ;;
   quick)   timed "tests" core_test && timed "desktop build" desk_build ;;
-  ui)      timed "desktop build" desk_build && exec "$desk/target/debug/guild-desktop" --demo "$@" ;;
+  ui)      timed "desktop build" desk_build && gate_done && exec "$desk/target/debug/guild-desktop" --demo "$@" ;;
   signal|install)
     timed "desktop build (presage)" env PRESAGE=1 "$desk/build.sh" build -q
     app="$("$desk/bundle.sh" "$desk/target-signal/debug/guild-desktop")"
     echo "✓ installed $app"
-    [ "$cmd" = signal ] && exec "$app/Contents/MacOS/guild-desktop" --signal "$@"
+    [ "$cmd" = signal ] && gate_done && exec "$app/Contents/MacOS/guild-desktop" --signal "$@"
     exit 0 ;;
+  mac-build) exec "$desk/publish-update.sh" ;;
+  # For release-all: whether these commands all fit on the disk.
+  room)    gate --room "$@" ;;
+  release-all) exec python3 -I "$root/scripts/release.py" "$@" ;;
   shots)   shots "$@" ;;
+  linux|windows) exec "$root/scripts/desktop-port.sh" "$cmd" "$@" ;;
   watch)
     command -v watchexec >/dev/null || { echo "watchexec not found (scripts/env.sh takes it from the flake)"; exit 1; }
     exec watchexec -w "$root/crates" -w "$desk/src" -e rs --on-busy-update restart --clear -- "$root/dev" quick ;;
@@ -168,9 +220,9 @@ case "$cmd" in
   publish) exec "$root/scripts/bot.sh" publish "$@" ;;
   twemoji) exec "$root/scripts/fetch-twemoji.sh" ;;
   worktree) exec "$root/scripts/worktree.sh" "$@" ;;
-  prune)   shopt -s nullglob; wts=("${SG_WORKTREES:-$(dirname "$main")/sg-wt}"/*/.git); wts=("${wts[@]%/.git}")
-           python3 -I "$root/scripts/prune.py" "$@" --main "$main" "$main" "${wts[@]}"
+  prune)   python3 -I "$root/scripts/disk.py" sweep --main "$main" "$@"
            df -h "$main" | awk 'NR==2 { print "free: " $4 }' ;;
+  disk)    exec python3 -I "$root/scripts/disk.py" report --main "$main" ;;
   load)    cd "$root" && exec cargo run --release -q -p guild-core --example load -- "${1:-100000}" "${2:-1000}" "${3:-200000}" ;;
   help|-h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0" ;;
   *)       echo "unknown command: $cmd (./dev help)" >&2; exit 2 ;;

@@ -1,0 +1,107 @@
+{
+ "about": "What's wrong with an event's form, in the words both apps show, or null. Core's create and edit refuse the same. The phone let an event end at its start and said \"Pick a channel.\" or \"Say where it is.\".",
+ "core": "guild_core::event_rules::problem",
+ "pure": "event_problem",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "name": "Movie night",
+    "description": "",
+    "start": 10,
+    "end": 20,
+    "channel": "c1",
+    "location": ""
+   },
+   "out": null
+  },
+  {
+   "in": {
+    "name": "Picnic",
+    "description": "",
+    "start": 10,
+    "end": null,
+    "channel": null,
+    "location": "The park"
+   },
+   "out": null
+  },
+  {
+   "in": {
+    "name": "  ",
+    "description": "",
+    "start": 10,
+    "end": null,
+    "channel": "c1",
+    "location": ""
+   },
+   "out": "Give the event a name."
+  },
+  {
+   "in": {
+    "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "description": "",
+    "start": 10,
+    "end": null,
+    "channel": "c1",
+    "location": ""
+   },
+   "out": "Keep the name to 100 characters."
+  },
+  {
+   "in": {
+    "name": "A",
+    "description": "ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "start": 10,
+    "end": null,
+    "channel": "c1",
+    "location": ""
+   },
+   "out": "Keep the description to 1000 characters."
+  },
+  {
+   "in": {
+    "name": "A",
+    "description": "",
+    "start": 10,
+    "end": 10,
+    "channel": "c1",
+    "location": ""
+   },
+   "out": "The event has to end after it starts."
+  },
+  {
+   "in": {
+    "name": "A",
+    "description": "",
+    "start": 10,
+    "end": 5,
+    "channel": "c1",
+    "location": ""
+   },
+   "out": "The event has to end after it starts."
+  },
+  {
+   "in": {
+    "name": "A",
+    "description": "",
+    "start": 10,
+    "end": null,
+    "channel": null,
+    "location": " "
+   },
+   "out": "Say where it is: pick a channel, or type a place."
+  },
+  {
+   "in": {
+    "name": "A",
+    "description": "",
+    "start": 10,
+    "end": null,
+    "channel": null,
+    "location": "ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp"
+   },
+   "out": "Keep the place to 100 characters."
+  }
+ ]
+}

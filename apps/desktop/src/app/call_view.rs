@@ -7,6 +7,7 @@
 
 use super::*;
 use guild_core::calls::{GroupCallPhase, VideoFrom};
+use guild_core::capture::{share_heading, share_note};
 use guild_core::soundboard;
 use gpui_kit::component::button::*;
 use gpui_kit::component::Sizable as _;
@@ -70,6 +71,15 @@ pub(super) fn fit_tiles(n: usize, w: f32, h: f32, gap: f32) -> (usize, f32, f32)
     best
 }
 
+/// The biggest box of a `pw`×`ph` picture's shape in `w`×`h`.
+fn fit_picture(pw: f32, ph: f32, w: f32, h: f32) -> (f32, f32) {
+    if pw <= 0. || ph <= 0. {
+        return (w, h);
+    }
+    let by = (w / pw).min(h / ph);
+    (pw * by, ph * by)
+}
+
 /// A soundboard sound, out loud. The app only calls this when sounds are
 /// on (not for the screenshots).
 fn play_sound(emoji: &str) {
@@ -77,14 +87,14 @@ fn play_sound(emoji: &str) {
     play_wav(&format!("sound-{ix}.wav"), || soundboard::wav(emoji));
 }
 
-/// A sound out loud through macOS's `afplay`: a WAV kept in the temp
-/// folder as `name`, made by `make` the first time. Tests never make a
+/// A sound out loud (sound.rs: macOS's `afplay`, Linux's player program,
+/// Windows' PlaySound): a WAV kept in the temp folder as `name`, made by
+/// `make` the first time. Tests never make a
 /// sound; callers check that sounds are on (they're off for the
 /// screenshots).
 pub(super) fn play_wav(name: &str, make: impl FnOnce() -> Option<Vec<u8>>) {
     #[cfg(not(test))]
     {
-        use std::process::{Command, Stdio};
         let path = std::env::temp_dir().join("signal-guilds-sounds").join(name);
         if !path.exists() {
             let Some(wav) = make() else { return };
@@ -95,11 +105,7 @@ pub(super) fn play_wav(name: &str, make: impl FnOnce() -> Option<Vec<u8>>) {
                 return;
             }
         }
-        if let Ok(mut child) = Command::new("afplay").arg(&path).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
-        }
+        crate::sound::play_wav(&path);
     }
     #[cfg(test)]
     let _ = (name, make);
@@ -373,8 +379,9 @@ impl GuildApp {
         let live = (big && tile.presenting).then(|| div().absolute().top(px(8.)).left(px(8.)).child(live_badge(false)));
         // Talking: Discord's green ring round the tile (not round a screen).
         let ring = (!(big && tile.presenting) && self.talking(&tile.who)).then(speaking_ring);
+        let put_out = floats.then(|| self.remove_button(&tile.who, cx)).flatten();
         let floats = if floats { self.render_floats(&tile.who, (h * 0.8).max(110.), cx) } else { None };
-        div().relative().flex_none().w(px(w)).h(px(h)).child(inner).children(ring).child(label).children(live).children(floats).into_any_element()
+        div().group(call_requests::TILE).relative().flex_none().w(px(w)).h(px(h)).child(inner).children(ring).child(label).children(live).children(put_out).children(floats).into_any_element()
     }
 
     /// The group call's tiles in `w`×`h`: a grid, or someone's screen big
@@ -388,7 +395,11 @@ impl GuildApp {
         let area = div().relative().w(px(w)).h(px(h)).flex().flex_col().items_center().justify_center().gap(px(GAP));
         if let Some(pi) = presenter {
             let big_h = (h - STRIP_H - GAP).max(80.);
-            let big = self.render_tile(&tiles[pi], w, big_h, true, false, cx);
+            // The tile is the picture's shape, so its labels are on it and
+            // not on the black beside it.
+            let pic = tiles[pi].feed.as_ref().and_then(|f| self.picture(f)).map(|p| p.size(0));
+            let (tw, th) = pic.map_or((w, big_h), |s| fit_picture(s.width.0 as f32, s.height.0 as f32, w, big_h));
+            let big = self.render_tile(&tiles[pi], tw, th, true, false, cx);
             let mut strip = div().flex().gap(px(GAP)).justify_center().max_w(px(w)).overflow_hidden();
             for t in &tiles {
                 // Their screen is the big one: here, their face.
@@ -611,6 +622,7 @@ impl GuildApp {
     pub(super) fn render_call_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(l) = self.call.state.live.as_ref() else { return div().into_any_element() };
         let g = l.group.clone();
+        let waiting = matches!(l.phase, GroupCallPhase::Waiting).then(|| guild_core::calls::screen::group_status(&l.phase));
         let connecting = !matches!(l.phase, GroupCallPhase::Joined);
         let link = self.call.links.get(&g).map(|i| i.link.clone());
         let (name, _, _) = self.call_place(&g);
@@ -626,7 +638,7 @@ impl GuildApp {
             .gap_2()
             .child(tw::icon(if link.is_some() { "link" } else if stage_kind { "radio-tower" } else { "volume-2" }, px(22.)).text_color(t::faint()))
             .child(div().font_weight(FontWeight::BOLD).text_color(t::text_strong()).text_base().child(tw::line(&name, px(18.))))
-            .when(connecting, |d| d.child(div().text_sm().text_color(rgb(0xf0b232)).child("Connecting…")))
+            .when(connecting, |d| d.child(div().text_sm().text_color(rgb(0xf0b232)).child(waiting.unwrap_or("Connecting…"))))
             .child(div().flex_1())
             .children(self.render_stage_header_tools(&g, cx))
             .child(match link {
@@ -647,7 +659,7 @@ impl GuildApp {
                     .child(tw::icon("copy", px(16.)).text_color(t::muted()))
                     .child("Copy link")
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+                        crate::copied::copy(link.clone(), crate::copied::What::Link, cx);
                         this.show_call_note("Call link copied", cx);
                     }))
                     .into_any_element(),
@@ -672,6 +684,7 @@ impl GuildApp {
         let tiles_h = (h - 48. - CONTROLS_H - 24.).max(120.);
         let tiles = if stage_kind { self.render_stage_people(tiles_w, tiles_h, cx) } else { self.render_tiles(tiles_w, tiles_h, cx) };
         let controls = self.render_controls(true, cx);
+        let asking = self.render_requests(cx);
         div()
             .id("call-view")
             .flex_1()
@@ -681,6 +694,7 @@ impl GuildApp {
             .flex_col()
             .bg(rgb(0x000000))
             .child(header)
+            .children(asking)
             .child(div().flex_1().min_h(px(0.)).px_4().pt_2().flex().items_center().justify_center().overflow_hidden().child(tiles))
             .child(controls)
             .into_any_element()
@@ -776,14 +790,21 @@ impl GuildApp {
             .into_any_element()
     }
 
-    /// Which screen to share: the screens there are, by name and size.
+    /// What to share: the screens there are and, where our picker has them,
+    /// the windows, by name and size.
     pub(super) fn render_screen_picker(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let choices = self.call.picker.clone()?;
-        let mut list = div().flex().flex_col().gap_1p5().pt_3();
+        // As many as a small window holds; the rest scroll.
+        let mut list = div().id("screen-choices").mt_3().max_h(px(360.)).overflow_y_scroll().flex().flex_col().gap_1p5();
         for (i, c) in choices.iter().enumerate() {
+            if let Some(h) = share_heading(&choices, i) {
+                list = list.child(div().flex_none().when(i > 0, |d| d.pt_2()).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(t::muted()).child(h));
+            }
+            let picture = if c.is_window() { "app-window" } else { "monitor" };
             list = list.child(
                 div()
                     .id(("screen-choice", i))
+                    .flex_none()
                     .h(px(64.))
                     .px_3()
                     .flex()
@@ -793,17 +814,17 @@ impl GuildApp {
                     .bg(t::hover_strong())
                     .cursor_pointer()
                     .hover(|s| s.bg(t::selected()))
-                    .child(div().size(px(44.)).rounded(px(6.)).bg(t::rail()).flex().items_center().justify_center().child(tw::icon("monitor", px(24.)).text_color(t::text())))
+                    .child(div().size(px(44.)).rounded(px(6.)).bg(t::rail()).flex().items_center().justify_center().child(tw::icon(picture, px(24.)).text_color(t::text())))
                     .child(
                         div()
                             .flex_1()
                             .min_w(px(0.))
                             .flex()
                             .flex_col()
-                            .child(div().flex().items_center().gap_2().child(div().text_color(t::text_strong()).font_weight(FontWeight::SEMIBOLD).child(tw::line(&c.label, px(16.)))).when(c.main, |d| {
+                            .child(div().flex().items_center().gap_2().child(div().text_color(t::text_strong()).font_weight(FontWeight::SEMIBOLD).min_w(px(0.)).child(tw::line(&c.name, px(16.)))).when(c.is_main(), |d| {
                                 d.child(div().px_1p5().rounded(px(4.)).bg(t::selected()).text_xs().text_color(t::muted()).child("Main"))
                             }))
-                            .child(div().text_xs().text_color(t::muted()).child(SharedString::from(c.detail.clone()))),
+                            .child(div().text_xs().text_color(t::muted()).truncate().child(SharedString::from(c.detail()))),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| this.choose_screen(i, cx))),
             );
@@ -834,7 +855,7 @@ impl GuildApp {
                         .occlude()
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child("Share your screen"))
-                        .child(div().pt_1().text_sm().text_color(t::muted()).child("Everyone in the call sees the screen you pick, until you stop sharing."))
+                        .child(div().pt_1().text_sm().text_color(t::muted()).child(share_note(&choices)))
                         .child(list)
                         .child(
                             div().pt_4().flex().justify_end().child(
@@ -947,6 +968,14 @@ impl GuildApp {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn a_screens_tile_is_its_shape() {
+        assert_eq!(fit_picture(1280., 800., 960., 600.), (960., 600.));
+        assert_eq!(fit_picture(1280., 800., 976., 600.), (960., 600.), "no wider than the picture");
+        assert_eq!(fit_picture(400., 100., 800., 600.), (800., 200.), "nor taller");
+        assert_eq!(fit_picture(0., 0., 800., 600.), (800., 600.));
+    }
 
     #[test]
     fn tiles_fit() {

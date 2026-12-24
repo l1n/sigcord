@@ -1,0 +1,25 @@
+{
+ "about": "The rules gate's words for a server: the bar's heading, line and Read Rules, the sheet's title, its notes, an empty list, and I've Read and Agree, Not Now and Close. The phone had its own (\"Agree to the rules\", \"Night Owls rules\").",
+ "core": "guild_core::rules_words::for_server",
+ "pure": "rules_words",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "server": "Night Owls"
+   },
+   "out": {
+    "agree": "I've Read and Agree",
+    "agreed": "You've agreed to these.",
+    "bar_text": "Night Owls asks members to agree to its rules before they post.",
+    "bar_title": "Read and agree to the rules",
+    "close": "Close",
+    "empty": "This server has no rules.",
+    "must": "Read these before you post. Agreeing is shared with the server's admins.",
+    "not_now": "Not Now",
+    "read_rules": "Read Rules",
+    "sheet_title": "Night Owls Rules"
+   }
+  }
+ ]
+}

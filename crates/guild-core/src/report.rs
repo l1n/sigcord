@@ -473,6 +473,10 @@ pub struct ReportAudience {
     pub member_name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub quote: String,
+    /// The form's title: "Report Message", or "Report Ada" about a member
+    /// (`report_words::title`).
+    #[serde(default)]
+    pub title: String,
 }
 
 /// What sending did.

@@ -47,7 +47,7 @@ class FakeCalls extends CallService {
   @override
   Future<Map<String, dynamic>> createLink(String name) async => {'link': 'L', 'name': name, 'room': room1};
   @override
-  Future<Map<String, dynamic>> readLink(String link) async => {'link': link, 'name': 'Book club', 'room': room1};
+  Future<Map<String, dynamic>> askLink(String link, {String? admin, Map<String, dynamic>? change}) async => const {};
   @override
   Future<String> linkRoom(String link) async => room1;
   @override
@@ -193,6 +193,23 @@ void main() {
     f.send({'event': 'group', 'group': g1, 'phase': 'ended', 'reason': 'DeviceExplicitlyDisconnected'});
     f.send({'event': 'group', 'group': g1, 'phase': 'left'});
     expect(said, ['The call is full']);
+    c.dispose();
+  });
+
+  test('a join the call server turned away: why, and Join waits with no new try', () async {
+    final f = FakeCalls();
+    final said = <String>[];
+    final c = CallController(f)..notice = said.add;
+    await c.join(g1, title: 'Lounge');
+    expect(f.asked, ['join $g1']);
+    f.send({'event': 'group', 'group': g1, 'phase': 'ended', 'reason': 'SfuClientFailedToJoin'});
+    expect(c.inGroup, isFalse);
+    expect(said, ["Couldn't connect to the call"]);
+    // Pressed again at once: why and how long, as a failed start says it.
+    await expectLater(
+        c.join(g1, title: 'Lounge'), throwsA(isA<CallError>().having((e) => e.message, 'message', startsWith("Couldn't connect to the call. Try again in "))));
+    expect(f.asked, ['join $g1'], reason: 'nothing asked of the engine');
+    expect(c.inGroup, isFalse);
     c.dispose();
   });
 

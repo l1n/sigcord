@@ -22,6 +22,52 @@ pub fn count_label(hits: usize) -> String {
     }
 }
 
+/// Nothing found. The phone said only "No messages match."; the
+/// computer's words.
+pub const NO_RESULTS: &str = "No results found";
+pub const NO_RESULTS_NOTE: &str = "Try other words, or fewer filters.";
+
+/// Where a search looks: the open server's name (`server`), or all of
+/// Signal from Home.
+pub fn scope_name(server: Option<&str>) -> String {
+    server.unwrap_or("Signal").to_string()
+}
+
+/// The search box's placeholder, as Discord's: "Search Night Owls", or
+/// "Search Signal" from Home. The phone said "Search everywhere".
+pub fn placeholder(server: Option<&str>) -> String {
+    format!("Search {}", scope_name(server))
+}
+
+/// Under the search options: where a search looks.
+pub fn scope_note(server: Option<&str>) -> String {
+    match server {
+        Some(s) => format!("Searches {s}."),
+        None => "Searches all your Signal chats and servers.".into(),
+    }
+}
+
+/// A search option as both apps list it while the box is empty (the
+/// computer's popup, the phone's help): the filter, and what follows it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SearchOption {
+    pub key: String,
+    pub example: String,
+}
+
+/// Discord's search options, as its popup lists them. The phone listed
+/// its own (with "ada" and "general" for examples, and a third column).
+pub fn options() -> Vec<SearchOption> {
+    [("from:", "name"), ("in:", "channel"), ("has:", "file, image, link, poll or sticker"), ("mentions:", "me"), ("\"…\"", "an exact phrase")]
+        .into_iter()
+        .map(|(key, example)| SearchOption { key: key.into(), example: example.into() })
+        .collect()
+}
+
+/// The filters to put in the box with a tap (the phone's chips), in
+/// order: each one [`SearchQuery::parse`] reads.
+pub const FILTERS: [&str; 8] = ["from:", "in:", "has:file", "has:image", "has:link", "has:poll", "has:sticker", "mentions:me"];
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SearchQuery {
     /// Lowercased words and phrases that must all appear.
@@ -192,7 +238,24 @@ impl SearchPlan {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn options_and_filters_are_what_parse_reads() {
+        assert_eq!(options().iter().map(|o| o.key.as_str()).collect::<Vec<_>>(), ["from:", "in:", "has:", "mentions:", "\"…\""]);
+        for f in FILTERS {
+            let q = SearchQuery::parse(&if f.ends_with(':') { format!("{f}x") } else { f.to_string() });
+            assert!(q.words.is_empty(), "{f} is a filter, not words: {q:?}");
+        }
+    }
+
     use super::*;
+
+    #[test]
+    fn scope_words() {
+        assert_eq!(placeholder(Some("Night Owls")), "Search Night Owls");
+        assert_eq!(placeholder(None), "Search Signal");
+        assert_eq!(scope_note(Some("Night Owls")), "Searches Night Owls.");
+        assert_eq!(scope_note(None), "Searches all your Signal chats and servers.");
+    }
 
     #[test]
     fn parsing() {

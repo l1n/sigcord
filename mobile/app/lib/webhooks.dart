@@ -4,10 +4,11 @@
 
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
-import 'admin.dart' show confirm;
+import 'copied.dart';
 import 'emoji.dart';
+import 'mod_reason.dart' show confirmAsk;
+import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -56,9 +57,8 @@ class _WebhooksScreenState extends State<WebhooksScreen> {
   }
 
   Future<void> _delete(Json w) async {
-    if (!await confirm(context, 'Delete ${w['name']}?', 'Its URL stops working. Anything still posting to it gets an error.', 'Delete')) {
-      return;
-    }
+    // Core's question, the desktop's too.
+    if (!await confirmAsk(context, store, Pure.deleteWebhookConfirm(w['name'] as String? ?? ''))) return;
     await store.run(() => store.guild.call('delete_webhook', {'server': widget.server, 'id': w['id']}));
     await _load();
   }
@@ -85,17 +85,16 @@ class _WebhooksScreenState extends State<WebhooksScreen> {
           Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(color: Palette.rail, borderRadius: BorderRadius.circular(8)),
-            child: SelectableText(url ?? 'Its host hasn’t said where it takes posts yet.',
+            // Not selectable: Copy copies it as a secret (copied.dart), as
+            // the computer's does; the selection menu's Copy wouldn't.
+            child: Text(url ?? 'Its host hasn’t said where it takes posts yet.',
                 style: TextStyle(fontFamily: 'monospace', fontSize: 12.5, color: Palette.text)),
           ),
         ]),
         actions: [
           if (url != null)
             TextButton.icon(
-              onPressed: () {
-                Clipboard.setData(ClipboardData(text: url));
-                store.showNotice('Webhook URL copied.');
-              },
+              onPressed: () => copyText(url, 'Webhook URL copied.', store.showNotice, what: Copying.webhookUrl),
               icon: const Icon(Icons.copy_rounded),
               label: const Text('Copy'),
             ),
@@ -136,11 +135,8 @@ class _WebhooksScreenState extends State<WebhooksScreen> {
                   ListTile(
                     leading: CircleAvatar(backgroundColor: Palette.rail, child: Icon(Icons.webhook_rounded, color: Palette.text)),
                     title: EmojiText(w['name'] as String? ?? '', store: store),
-                    subtitle: EmojiText(
-                      '#${w['channel_name']} · hosted by ${w['host_name']}${w['base_url'] == null ? ' (not taking posts)' : ''}\n'
-                      'Made by ${w['created_by_name']}',
-                      store: store,
-                    ),
+                    // Core's words, the computer's too.
+                    subtitle: EmojiText('${w['line']}\n${w['made_by']}', store: store),
                     isThreeLine: true,
                     trailing: IconButton(
                       tooltip: 'Delete webhook',
@@ -191,7 +187,9 @@ class _NewWebhookState extends State<_NewWebhook> {
   String? host;
   bool busy = false;
 
-  List<Json> get channels => widget.store.allChannels.where((c) => c['kind'] != 'dm' && c['kind'] != 'group' && c['id'] != null).toList();
+  // Core's rule, the computer's too: a server channel with a chat.
+  // Each with core's name for it: "#general", "Lounge".
+  late final List<Json> channels = Pure.webhookChannels(widget.store.allChannels.where((c) => c['id'] != null).toList());
 
   @override
   void initState() {
@@ -215,7 +213,7 @@ class _NewWebhookState extends State<_NewWebhook> {
             TextField(
               controller: name,
               autofocus: true,
-              maxLength: 80,
+              maxLength: Pure.limits['webhook_name'] as int,
               decoration: const InputDecoration(labelText: 'Name', hintText: 'Builds', counterText: ''),
               onChanged: (_) => setState(() {}),
             ),
@@ -226,7 +224,7 @@ class _NewWebhookState extends State<_NewWebhook> {
               decoration: const InputDecoration(labelText: 'Channel'),
               items: [
                 for (final c in channels)
-                  DropdownMenuItem(value: c['id'] as String, child: EmojiText('#${c['name']}', store: store, maxLines: 1)),
+                  DropdownMenuItem(value: c['id'] as String, child: EmojiText(c['label'] as String, store: store, maxLines: 1)),
               ],
               onChanged: (v) => setState(() => channel = v),
             ),

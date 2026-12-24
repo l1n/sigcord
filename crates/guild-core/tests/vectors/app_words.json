@@ -1,0 +1,21 @@
+{
+ "about": "Words both apps draw that no other module owns, in Discord's casing: Mark As Read (a chat's, channel's and server's menus, the unread bar), Mark Unread, Jump To Present, Pinned Messages and the server menus' Server Settings, Invite People, Copy Invite Link and Leave Server. The phone wrote them in sentence case (\"Mark as read\", \"Leave server\"), the computer \"Jump to Present\".",
+ "core": "guild_core::app_words::words",
+ "pure": "app_words",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": {
+    "mark_read": "Mark As Read",
+    "mark_unread": "Mark Unread",
+    "jump_to_present": "Jump To Present",
+    "pinned_messages": "Pinned Messages",
+    "server_settings": "Server Settings",
+    "invite_people": "Invite People",
+    "copy_invite_link": "Copy Invite Link",
+    "leave_server": "Leave Server"
+   }
+  }
+ ]
+}

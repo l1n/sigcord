@@ -1,0 +1,16 @@
+{
+ "about": "A plain Signal group's rows in its chat's menu and header, in Signal's words and casing: the computer's menu said \"Group settings…\".",
+ "core": "guild_core::plain_group::words",
+ "pure": "plain_group_words",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": {
+    "invite_people": "Invite people",
+    "copy_group_link": "Copy group link",
+    "group_settings": "Group settings"
+   }
+  }
+ ]
+}

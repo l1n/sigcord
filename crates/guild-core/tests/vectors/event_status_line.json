@@ -1,0 +1,75 @@
+{
+ "about": "An event card's line. The phone's ended event didn't say when.",
+ "core": "guild_core::event_rules::status_line",
+ "pure": "event_status_line",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "status": "live",
+    "start": {
+     "ms": 1766000000000,
+     "offset": 0
+    },
+    "end": null,
+    "now": {
+     "ms": 1766000000000,
+     "offset": 0
+    },
+    "clock24": false
+   },
+   "out": "Happening now"
+  },
+  {
+   "in": {
+    "status": "cancelled",
+    "start": {
+     "ms": 1766000000000,
+     "offset": 0
+    },
+    "end": null,
+    "now": {
+     "ms": 1766000000000,
+     "offset": 0
+    },
+    "clock24": false
+   },
+   "out": "Cancelled"
+  },
+  {
+   "in": {
+    "status": "ended",
+    "start": {
+     "ms": 1766000000000,
+     "offset": 0
+    },
+    "end": {
+     "ms": 1766007200000,
+     "offset": 0
+    },
+    "now": {
+     "ms": 1766010000000,
+     "offset": 0
+    },
+    "clock24": true
+   },
+   "out": "Ended · Today at 21:33"
+  },
+  {
+   "in": {
+    "status": "scheduled",
+    "start": {
+     "ms": 1766086400000,
+     "offset": 0
+    },
+    "end": null,
+    "now": {
+     "ms": 1766000000000,
+     "offset": 0
+    },
+    "clock24": false
+   },
+   "out": "Tomorrow at 7:33 PM"
+  }
+ ]
+}

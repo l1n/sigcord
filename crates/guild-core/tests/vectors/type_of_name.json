@@ -1,0 +1,68 @@
+{
+ "about": "The type a file is sent as, from its name or path: one table for every app. The phone's own table called an .m4v video/x-m4v where core sends video/mp4, and each knew types the other didn't.",
+ "core": "guild_core::file_types::type_of_name",
+ "pure": "type_of_name",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "name": "IMG_1.JPG"
+   },
+   "out": "image/jpeg"
+  },
+  {
+   "in": {
+    "name": "/cache/clip.m4v"
+   },
+   "out": "video/mp4"
+  },
+  {
+   "in": {
+    "name": "clip.mov"
+   },
+   "out": "video/quicktime"
+  },
+  {
+   "in": {
+    "name": "notes.md"
+   },
+   "out": "text/markdown"
+  },
+  {
+   "in": {
+    "name": "scan.bmp"
+   },
+   "out": "image/bmp"
+  },
+  {
+   "in": {
+    "name": "voice.opus"
+   },
+   "out": "audio/ogg"
+  },
+  {
+   "in": {
+    "name": "song.wav"
+   },
+   "out": "audio/wav"
+  },
+  {
+   "in": {
+    "name": "data.json"
+   },
+   "out": "application/json"
+  },
+  {
+   "in": {
+    "name": "README"
+   },
+   "out": "application/octet-stream"
+  },
+  {
+   "in": {
+    "name": "archive.tar.gz"
+   },
+   "out": "application/octet-stream"
+  }
+ ]
+}

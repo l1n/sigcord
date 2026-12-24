@@ -10,7 +10,15 @@ license = "AGPL-3.0-only"
 # Same patches as presage's own workspace (rev 81815ab): presage-store-sqlite
 # needs whisperfish's libsqlite3-sys fork.
 [patch.crates-io]
-libsqlite3-sys = { version = "0.36.0", git = "https://github.com/whisperfish/rusqlite", rev = "2a42b3354c9194700d08aa070f70a131a470e7dc" }
+# Vendored with a small patch (nothing is cleaned up at exit): see
+# third_party/libsqlite3-sys/SIGCORD-PATCH.md.
+libsqlite3-sys = { path = "../../third_party/libsqlite3-sys" }
+
+# Our presage, vendored with a small patch (its stored groups keep
+# announcement-only): see third_party/presage/SIGCORD-PATCH.md.
+[patch."https://github.com/whisperfish/presage"]
+presage = { path = "../../third_party/presage/presage" }
+presage-store-sqlite = { path = "../../third_party/presage/presage-store-sqlite" }
 
 # Debug builds keep only line tables for our code (backtraces still name
 # the file and line) and no debug info for dependencies: full debug info

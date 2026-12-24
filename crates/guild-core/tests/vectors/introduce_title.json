@@ -1,0 +1,14 @@
+{
+ "about": "Introduce's title while the other person is picked (once they are, it's on core's form).",
+ "core": "guild_core::new_group::introduce_title",
+ "pure": "introduce_title",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "name": "Ada"
+   },
+   "out": "Introduce Ada to…"
+  }
+ ]
+}

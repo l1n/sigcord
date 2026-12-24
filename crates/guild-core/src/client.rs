@@ -2,6 +2,7 @@
 //! executes commands, reconciles group membership and persists state.
 //! Both UIs (GPUI desktop and Flutter mobile through FFI) sit on this.
 
+use crate::at_rest::Vault;
 use crate::backend::*;
 use crate::control::{self, ControlEvent, ReactionEmoji};
 use crate::engine::{Change, Command, CrosspostWait, Engine, EngineSnapshot};
@@ -19,31 +20,51 @@ mod acted;
 mod admin_view;
 mod app_groups;
 mod bridge;
+mod call_links;
 mod challenge;
+mod copy_ids;
 mod debug_log;
+mod delete_server;
 mod emoji_use;
 mod fetch_later;
+mod group_failed;
 mod in_common;
+mod invited;
+mod link_passkeys;
+mod mark_unread;
 mod mention;
 mod mod_reason;
+mod new_group;
 mod new_message;
+mod plain_group;
 mod play;
 mod prepare_text;
+mod read_notes;
+mod reconciling;
+mod read_press;
 mod refusal;
 mod report_spam;
 mod reports;
+mod send_rules;
 mod sending;
 mod server_read;
 mod share;
+mod slash_builtin;
+mod staging;
 mod stickers;
 mod sticker_maker;
 mod switcher;
+mod typed_shortcut;
 mod view_once;
 mod viewed;
 mod stories;
 pub use view_once::OpenedOnce;
+pub use slash_builtin::{SlashOpen, SlashOutcome};
+pub use typed_shortcut::{Seen, TypedIn};
+pub use call_links::{LinkAsk, LinkJob};
 pub use bridge::{LayoutCategory, LayoutChannel, LayoutThread};
 pub use stickers::{sticker_matches, ShelfPack, ShelfSource, RECENT_STICKERS};
+pub use refusal::Attempt;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
@@ -69,12 +90,51 @@ pub enum ClientError {
     NoSend,
     #[error("blocked by AutoMod: {reason}")]
     AutoMod { reason: crate::automod::Reason },
+    /// Not in the chat's Signal group: not yet (a server channel), or no
+    /// longer (a plain group). See client/send_rules.rs for these.
+    #[error("you're not in this chat's Signal group")]
+    NotJoined { server: bool },
+    /// Only its Signal admins post here: an announcement channel, or a
+    /// group set to "Only admins" may send.
+    #[error("only admins can send messages here")]
+    AdminsOnly { server: bool },
+    /// Age-restricted, and we haven't said we're old enough.
+    #[error("this channel is age-restricted")]
+    AgeGate,
+    /// In (or replying into) an archived thread: read-only.
+    #[error("this thread is archived")]
+    ThreadArchived,
+    /// A forum's or media channel's messages, and files, go in posts.
+    #[error("a forum takes posts (create_post), not messages")]
+    PostsOnly { files: bool },
+    #[error("you can't react in this channel")]
+    NoReact,
+    /// Signal refused a send (`what`: a message, a pin, a delete…) for a
+    /// reason the chat, as we have it, doesn't show; `cause` is the
+    /// backend's (for the log).
+    #[error("{}", .what.refused())]
+    SendRefused {
+        what: Attempt,
+        #[source]
+        cause: BackendError,
+    },
+    /// A Signal group change failed: `text` is core's words for it
+    /// (`client/group_failed.rs`), `cause` what the backend said.
+    #[error("{text}")]
+    Group {
+        text: String,
+        #[source]
+        cause: BackendError,
+    },
 }
 pub type CResult<T> = Result<T, ClientError>;
 
 #[derive(Clone, Debug)]
 pub struct ClientOptions {
     pub data_dir: Option<PathBuf>,
+    /// How what's kept there is written: plain, or encrypted
+    /// ([`crate::at_rest::open`] says).
+    pub vault: Vault,
     /// Non-owner admins wait this long before reconciling, so the owner's
     /// client usually does the work and the others find nothing left to do.
     pub admin_reconcile_delay: Duration,
@@ -109,12 +169,16 @@ pub struct ClientOptions {
     /// The first wait before trying a server's snapshot or history file
     /// again; it doubles each time, to ten minutes.
     pub files_retry: Duration,
+    /// The first wait before trying a server's failed Signal group changes
+    /// again; it doubles each time (see `client/reconciling.rs`).
+    pub group_retry: Duration,
 }
 
 impl Default for ClientOptions {
     fn default() -> Self {
         ClientOptions {
             data_dir: None,
+            vault: Vault::plain(),
             admin_reconcile_delay: Duration::from_secs(5),
             limits: Default::default(),
             blob_budget: 512 * 1024 * 1024,
@@ -128,6 +192,7 @@ impl Default for ClientOptions {
             chats_every: Duration::from_secs(30 * 60),
             files_pause: Duration::from_secs(60),
             files_retry: Duration::from_secs(10),
+            group_retry: Duration::from_secs(10),
         }
     }
 }
@@ -176,13 +241,12 @@ pub struct EventSpec {
 
 impl EventSpec {
     fn into_event(self, id: String, created_by: Aci) -> CResult<Event> {
+        // The form's rule, both apps' (event_rules): a name, an end after
+        // the start, a channel or a place, Discord's caps.
+        if let Some(why) = crate::event_rules::problem(&self.name, &self.description, self.start, self.end, self.channel.as_ref().map(|c| c.0.as_str()), self.location.as_deref().unwrap_or("")) {
+            return Err(ClientError::Invalid(why));
+        }
         let name = self.name.trim().to_string();
-        if name.is_empty() {
-            return Err(ClientError::Invalid("an event needs a name".into()));
-        }
-        if self.end.is_some_and(|e| e < self.start) {
-            return Err(ClientError::Invalid("an event can't end before it starts".into()));
-        }
         Ok(Event {
             id,
             name,
@@ -222,6 +286,13 @@ struct Inner {
     flushing: Mutex<()>,
     stopped: std::sync::atomic::AtomicBool,
     reconciling: Mutex<HashMap<ServerId, bool>>,
+    /// Asked to reconcile while that runs: one waiting for the owner's
+    /// client looks whether it still should.
+    reconcile_asked: tokio::sync::Notify,
+    /// What didn't go through (client/reconciling.rs).
+    repairs: Mutex<reconciling::Repairs>,
+    /// Servers we're deleting (client/delete_server.rs).
+    deleting: Mutex<delete_server::Deleting>,
     /// For work started from non-async callers (the UI thread).
     rt: tokio::runtime::Handle,
     notes: broadcast::Sender<Notification>,
@@ -249,6 +320,9 @@ struct Inner {
     gif_fetches: tokio::sync::Semaphore,
     /// Profiles and photos, fetched at most every ten minutes.
     profiles: Mutex<HashMap<Aci, (Profile, Option<Arc<Vec<u8>>>, std::time::Instant)>>,
+    /// Counts the changes `profile_event` hears of: one asked for before
+    /// one of them isn't kept.
+    profile_changes: std::sync::atomic::AtomicU64,
     /// Recent posts per webhook we host (for its rate limit).
     webhook_posts: Mutex<HashMap<String, std::collections::VecDeque<std::time::Instant>>>,
     last_plan: Mutex<HashMap<ServerId, Plan>>,
@@ -261,8 +335,16 @@ struct Inner {
     outbox: Mutex<crate::outbox::Outbox>,
     /// Whether Signal's file servers answer (see DESIGN.md, Slow networks).
     cdn: crate::cdn::Breaker,
+    /// Groups being made, by their form (client/new_group.rs).
+    new_groups: new_group::Attempts,
     /// Places opened lately, for the quick switcher (client/switcher.rs).
     places: Mutex<crate::switcher::Recent>,
+    /// Call links' passkeys when nothing is kept on disk (client/link_passkeys.rs).
+    link_passkeys: Mutex<HashMap<GroupId, Vec<u8>>>,
+    /// And the links themselves (client/call_links.rs).
+    call_links: Mutex<HashMap<GroupId, crate::calls::links::KeptLink>>,
+    /// The last read of our groups failed: the save loop tries again.
+    groups_unread: std::sync::atomic::AtomicBool,
 }
 
 #[path = "friend_map/client.rs"]
@@ -287,7 +369,7 @@ pub struct CallSignalEvent {
 
 /// Most saved GIFs, and the biggest (Signal's GIFs are small MP4s).
 const MAX_GIFS: usize = 500;
-const MAX_GIF_BYTES: u64 = 25 * 1024 * 1024;
+const MAX_GIF_BYTES: u64 = crate::media::MAX_GIF_BYTES;
 
 /// Most events handled per lock and per UI notification.
 const MAX_BATCH: usize = 1024;
@@ -316,10 +398,10 @@ fn device_id(dir: Option<&std::path::Path>) -> String {
     id
 }
 
-fn load_snapshot(dir: &PathBuf) -> Option<EngineSnapshot> {
+fn load_snapshot(dir: &PathBuf, vault: &Vault) -> Option<EngineSnapshot> {
     use std::io::Read;
     let parse = |bytes: &[u8]| serde_json::from_slice::<EngineSnapshot>(bytes);
-    if let Ok(packed) = std::fs::read(dir.join("guild-state.json.z")) {
+    if let Ok(packed) = vault.read(dir.join("guild-state.json.z")) {
         let mut json = Vec::new();
         if flate2::read::DeflateDecoder::new(&packed[..]).read_to_end(&mut json).is_ok() {
             match parse(&json) {
@@ -328,17 +410,20 @@ fn load_snapshot(dir: &PathBuf) -> Option<EngineSnapshot> {
             }
         }
     }
-    let bytes = std::fs::read(snapshot_path(dir)).ok()?;
+    let bytes = vault.read(snapshot_path(dir)).ok()?;
     parse(&bytes).map_err(|e| tracing::warn!("could not restore state: {e}")).ok()
 }
 
-fn save_snapshot(dir: &PathBuf, snap: &EngineSnapshot) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let tmp = dir.join("guild-state.json.z.tmp");
-    let mut enc = flate2::write::DeflateEncoder::new(std::fs::File::create(&tmp)?, flate2::Compression::fast());
+/// The state file's bytes: deflated JSON.
+fn pack_snapshot(snap: &EngineSnapshot) -> std::io::Result<Vec<u8>> {
+    let mut enc = flate2::write::DeflateEncoder::new(vec![], flate2::Compression::fast());
     serde_json::to_writer(&mut enc, snap).map_err(std::io::Error::other)?;
-    enc.finish()?.sync_all()?;
-    std::fs::rename(&tmp, dir.join("guild-state.json.z"))?;
+    enc.finish()
+}
+
+fn save_snapshot(dir: &PathBuf, snap: &EngineSnapshot, vault: &Vault) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    vault.write_synced(dir.join("guild-state.json.z"), &pack_snapshot(snap)?)?;
     let _ = std::fs::remove_file(snapshot_path(dir));
     Ok(())
 }
@@ -351,15 +436,17 @@ impl Client {
         engine.set_device(device_id(opts.data_dir.as_deref()));
         let mut store = None;
         if let Some(dir) = &opts.data_dir {
-            if let Some(s) = load_snapshot(dir) {
-                engine.restore(s);
+            match load_snapshot(dir, &opts.vault) {
+                Some(s) if backend.may_change_account() && s.me.as_ref().is_some_and(|me| *me != backend.me()) => crate::linking::set_aside(dir),
+                Some(s) => engine.restore(s),
+                None => {}
             }
             let _ = std::fs::create_dir_all(dir);
             // A view-once video left open when the app last died.
             view_once::sweep(&dir.join("view-once"));
             // Last session's copies for the video player.
             play::sweep(dir);
-            match crate::store::Store::open(&dir.join("messages.redb")) {
+            match crate::store::Store::open_in(&dir.join("messages.redb"), &opts.vault) {
                 Ok(s) => {
                     let s = Arc::new(s);
                     engine.attach_store(s.clone(), opts.limits);
@@ -371,6 +458,7 @@ impl Client {
         let (tx, _) = broadcast::channel(4096);
         let opts_dir = opts.data_dir.clone();
         let files_pause = opts.files_pause;
+        let vault = opts.vault.clone();
         let client = Client {
             inner: Arc::new(Inner {
                 backend,
@@ -381,6 +469,9 @@ impl Client {
                 flushing: Mutex::new(()),
                 stopped: Default::default(),
                 reconciling: Mutex::new(HashMap::new()),
+                reconcile_asked: tokio::sync::Notify::new(),
+                repairs: Mutex::default(),
+                deleting: Mutex::default(),
                 rt: tokio::runtime::Handle::current(),
                 notes: broadcast::channel(256).0,
                 interactions: broadcast::channel(256).0,
@@ -396,14 +487,19 @@ impl Client {
                 gif_key: Mutex::new(None),
                 gif_fetches: tokio::sync::Semaphore::new(6),
                 profiles: Mutex::new(HashMap::new()),
+                profile_changes: Default::default(),
                 webhook_posts: Mutex::new(HashMap::new()),
                 last_plan: Mutex::new(HashMap::new()),
                 shutdown: tokio::sync::Notify::new(),
                 chats_changed: tokio::sync::Notify::new(),
-                map: friend_map_glue::MapCell::new(opts_dir.as_deref()),
+                map: friend_map_glue::MapCell::new(opts_dir.as_deref(), &vault),
                 outbox: Default::default(),
                 cdn: crate::cdn::Breaker::new(files_pause),
                 places: Mutex::default(),
+                link_passkeys: Mutex::default(),
+                new_groups: Default::default(),
+                call_links: Mutex::default(),
+                groups_unread: Default::default(),
             }),
         };
         // What was on its way out when the app last closed (client/sending.rs).
@@ -413,6 +509,7 @@ impl Client {
             client.apply(BackendEvent::BlockedList { acis }).await;
         }
         client.backfill_timers();
+        client.catch_up_on_start();
         let c = client.clone();
         tokio::spawn(async move { c.event_loop().await });
         // Saves (with a data dir) and erases disappearing messages whose
@@ -422,21 +519,56 @@ impl Client {
         let c = client.clone();
         tokio::spawn(async move { c.chats_loop().await });
         friend_map_glue::spawn(&client);
+        // A server we were deleting when the app closed.
+        client.resume_deleting(true);
         client
     }
 
     /// Re-read groups and contacts from the backend.
     pub async fn refresh(&self) {
         let b = self.inner.backend.clone();
-        if let Ok(contacts) = b.contacts().await {
-            for contact in contacts {
-                self.apply(BackendEvent::Contact { contact }).await;
+        match b.contacts().await {
+            Ok(contacts) => {
+                for contact in contacts {
+                    self.apply(BackendEvent::Contact { contact }).await;
+                }
+            }
+            Err(e) => tracing::warn!("reading our contacts failed: {e}"),
+        }
+        match b.groups().await {
+            Ok(groups) => {
+                self.inner.groups_unread.store(false, std::sync::atomic::Ordering::Relaxed);
+                for info in groups {
+                    self.apply(BackendEvent::GroupUpdated { info }).await;
+                }
+            }
+            // Without them we'd neither see a server we were added to
+            // while away nor greet one: the save loop tries again.
+            Err(e) => {
+                self.inner.groups_unread.store(true, std::sync::atomic::Ordering::Relaxed);
+                tracing::warn!("reading our groups failed: {e}; trying again shortly");
             }
         }
-        if let Ok(groups) = b.groups().await {
-            for info in groups {
-                self.apply(BackendEvent::GroupUpdated { info }).await;
-            }
+    }
+
+    /// What the start's read of our groups calls for at once, rather than
+    /// at the save loop's first look: asking for servers whose control
+    /// group we're in but that we don't know, and saying hello where we
+    /// never did (`Engine::greet_servers`). Sent off the start, which
+    /// doesn't wait on the network for them.
+    fn catch_up_on_start(&self) {
+        let cmds = {
+            let mut e = self.inner.engine.lock().unwrap();
+            e.log_standing();
+            let mut cmds = e.ask_unknown_servers();
+            cmds.extend(e.greet_servers());
+            // People we hadn't got out of a group when the app closed.
+            cmds.extend(e.servers_removing().into_iter().map(|server| Command::Reconcile { server }));
+            cmds
+        };
+        if !cmds.is_empty() {
+            let c = self.clone();
+            tokio::spawn(async move { c.run(cmds).await });
         }
     }
 
@@ -444,7 +576,8 @@ impl Client {
         self.inner.changes.subscribe()
     }
 
-    /// New messages to tell the user about, per the notification settings.
+    /// New messages to tell the user about, per the notification settings,
+    /// and chats read meanwhile (`Notification::read`), in order.
     pub fn notifications(&self) -> broadcast::Receiver<Notification> {
         self.inner.notes.subscribe()
     }
@@ -462,6 +595,11 @@ impl Client {
 
     pub fn me(&self) -> Aci {
         self.inner.backend.me()
+    }
+
+    /// How what we keep on disk is written.
+    pub(crate) fn vault(&self) -> &Vault {
+        &self.inner.opts.vault
     }
 
     pub fn capabilities(&self) -> Capabilities {
@@ -526,16 +664,19 @@ impl Client {
     }
 
     async fn apply_batch(&self, batch: Vec<BackendEvent>) {
+        let settle;
         let (changes, cmds) = {
             let mut e = self.inner.engine.lock().unwrap();
             let mut changes = vec![];
             let mut cmds = vec![];
+            settle = batch.iter().any(|e| matches!(e, BackendEvent::HistoryTransfer { status } if status.ended()));
             for ev in batch {
                 if matches!(ev, BackendEvent::StorageChanged) {
                     self.inner.chats_changed.notify_one();
                 }
                 if matches!(ev, BackendEvent::Connection { connected: true }) {
                     self.inner.cdn.retry_now();
+                    self.repair_soon();
                 }
                 self.profile_event(&e, &ev);
                 let ev = match self.call_signal(&e, ev) {
@@ -546,16 +687,18 @@ impl Client {
                 changes.extend(c);
                 cmds.extend(k);
             }
-            for n in e.take_notifications() {
-                let _ = self.inner.notes.send(n);
-            }
+            self.tell_notes(&mut e);
             (changes, cmds)
         };
         self.emit(changes);
+        if settle {
+            self.settle_history().await;
+        }
         self.run(cmds).await;
     }
 
     async fn save_loop(&self) {
+        let mut ticks: u32 = 0;
         loop {
             tokio::select! {
                 _ = tokio::time::sleep(self.inner.opts.save_interval) => {}
@@ -564,20 +707,32 @@ impl Client {
             if self.stopped() {
                 return;
             }
+            // Our groups once the backend gives them, if the last read
+            // failed (every 20 ticks: 30 s by default).
+            ticks = ticks.wrapping_add(1);
+            if ticks % 20 == 0 && self.inner.groups_unread.load(std::sync::atomic::Ordering::Relaxed) {
+                self.refresh().await;
+            }
             self.expire_now();
-            let (notes, cmds) = {
+            let card;
+            let cmds = {
                 let mut e = self.inner.engine.lock().unwrap();
                 e.remind_events();
+                self.tell_notes(&mut e);
+                // What was held back, and the minutes waited.
+                card = e.progress_news();
+                e.settle_owed(now_ms());
                 let mut cmds = e.update_presence(|_| {}, false);
                 cmds.extend(e.invite_expiries());
                 cmds.extend(e.ask_unknown_servers());
+                cmds.extend(e.greet_servers());
                 cmds.extend(e.take_deferred());
-                (e.take_notifications(), cmds)
+                cmds
             };
+            self.emit(card.into_iter().collect());
             self.run(cmds).await;
-            for n in notes {
-                let _ = self.inner.notes.send(n);
-            }
+            self.resume_deleting(false);
+            self.resume_repairs();
             if self.inner.opts.data_dir.is_none() {
                 continue;
             }
@@ -626,7 +781,10 @@ impl Client {
     /// Read Signal's chat organisation from the backend now (a backend
     /// that can't tell changes nothing).
     pub async fn refresh_chat_organisation(&self) -> CResult<()> {
-        if let Some(org) = self.inner.backend.chat_organisation().await? {
+        if let Some(mut org) = self.inner.backend.chat_organisation().await? {
+            for link in std::mem::take(&mut org.call_links) {
+                self.link_synced(&link);
+            }
             let ch = self.inner.engine.lock().unwrap().set_chat_organisation(org);
             self.emit(ch);
         }
@@ -657,16 +815,18 @@ impl Client {
     }
 
     /// Write pending messages (one transaction), shrink memory, and save
-    /// the state file if it changed.
-    fn flush(&self, durable: bool) {
-        let Some(dir) = &self.inner.opts.data_dir else { return };
+    /// the state file if it changed. Whether it's all on disk.
+    fn flush(&self, durable: bool) -> bool {
+        let Some(dir) = &self.inner.opts.data_dir else { return true };
         let _one = self.inner.flushing.lock().unwrap_or_else(|e| e.into_inner());
         if self.stopped() && !durable {
-            return;
+            return false;
         }
+        let mut kept = true;
         let (ops, snap) = {
             let mut e = self.inner.engine.lock().unwrap();
-            let ops = e.take_outbox();
+            // What isn't in memory stays readable until it's on disk.
+            let ops = e.outbox();
             let snap = e.take_state_dirty().then(|| e.snapshot());
             (ops, snap)
         };
@@ -674,17 +834,62 @@ impl Client {
         if let Some(store) = &store {
             if !ops.is_empty() || durable {
                 if let Err(e) = store.write(&ops, true) {
+                    kept = false;
                     tracing::error!("{e}");
                     self.notice(format!("Couldn't save messages: {e}"));
                 }
             }
-            self.inner.engine.lock().unwrap().trim();
+            let mut e = self.inner.engine.lock().unwrap();
+            e.written(&ops);
+            e.trim();
         }
         if let Some(snap) = snap {
-            save_snapshot(dir, &snap).unwrap_or_else(|e| {
+            save_snapshot(dir, &snap, self.vault()).unwrap_or_else(|e| {
+                kept = false;
                 tracing::error!("could not save state: {e}");
                 self.notice(format!("Couldn't save local state: {e}"));
             });
+        }
+        kept
+    }
+
+    /// The card about older messages coming in (or that we're no longer
+    /// linked), to draw as it is until it's `None`: ask at start, and at
+    /// each [`Change::HistoryCard`].
+    pub fn history_card(&self) -> Option<crate::history_progress::Card> {
+        self.inner.engine.lock().unwrap().progress.card(now_ms())
+    }
+
+    /// The card as it would be then: for the demos and pictures of it.
+    #[doc(hidden)]
+    pub fn debug_history_card(&self, p: crate::history_progress::Progress) {
+        self.inner.engine.lock().unwrap().progress = p;
+        self.emit(vec![Change::HistoryCard]);
+    }
+
+    /// Its Dismiss button.
+    pub fn dismiss_history_card(&self) {
+        {
+            let mut e = self.inner.engine.lock().unwrap();
+            e.progress.dismiss();
+            e.touch_state();
+        }
+        self.emit(vec![Change::HistoryCard]);
+    }
+
+    /// Its Link Again button, once confirmed: the app then stops this
+    /// client and starts over, which shows a code.
+    pub async fn link_again(&self) -> CResult<()> {
+        Ok(self.inner.backend.link_again().await?)
+    }
+
+    /// A phone's history came, or it's known why not: once that's on our
+    /// disk, the backend needn't keep what it would do it over with.
+    async fn settle_history(&self) {
+        let c = self.clone();
+        // Off the async threads: a flush is disk I/O.
+        if tokio::task::spawn_blocking(move || c.flush(false)).await.unwrap_or(false) {
+            self.inner.backend.history_settled().await;
         }
     }
 
@@ -833,6 +1038,14 @@ impl Client {
                 }
                 None
             }
+            BackendEvent::CallLinkSynced { link } => {
+                self.link_synced(&link);
+                None
+            }
+            BackendEvent::Connection { connected: true } => {
+                self.tell_links();
+                Some(ev)
+            }
             ev => Some(ev),
         }
     }
@@ -936,7 +1149,7 @@ impl Client {
                     let dir = self.inner.opts.data_dir.clone().unwrap_or_else(std::env::temp_dir).join("outgoing");
                     std::fs::create_dir_all(&dir).map_err(|e| ClientError::Io(e.to_string()))?;
                     let path = dir.join(format!("snapshot-{id}.sgz"));
-                    std::fs::write(&path, &packed).map_err(|e| ClientError::Io(e.to_string()))?;
+                    self.vault().write(&path, &packed).map_err(|e| ClientError::Io(e.to_string()))?;
                     let json_size = serde_json::to_vec(&event).map(|v| v.len() as u64).unwrap_or(0);
                     let head = ControlEvent::SnapshotRef { server_id: sid, version, id, size: json_size, sha256 };
                     let body = control::encode(&head).remove(0);
@@ -984,7 +1197,7 @@ impl Client {
                         return tracing::warn!("history: {e}");
                     }
                     let path = dir.join(format!("history-{id}.bin"));
-                    if let Err(e) = std::fs::write(&path, &data) {
+                    if let Err(e) = c.vault().write(&path, &data) {
                         return tracing::warn!("history: {e}");
                     }
                     let head = ControlEvent::HistoryRef { groups, id, key: mine, count, sha256 };
@@ -1088,7 +1301,7 @@ impl Client {
                         let Ok(bytes) = c.inner.cdn.fetch("attachment", c.inner.backend.attachment(&a.id)).await else { continue };
                         let name = a.file_name.clone().filter(|n| !n.contains('/') && !n.contains('\\') && !n.starts_with('.'));
                         let p = dir.join(format!("cross-{}-{i}-{}", uuid::Uuid::new_v4().simple(), name.unwrap_or_else(|| "file".into())));
-                        if std::fs::create_dir_all(&dir).is_ok() && std::fs::write(&p, &bytes).is_ok() {
+                        if std::fs::create_dir_all(&dir).is_ok() && c.vault().write(&p, &bytes).is_ok() {
                             paths.push(p.to_string_lossy().into_owned());
                         }
                     }
@@ -1151,114 +1364,14 @@ impl Client {
                 }
             }
             Command::Reconcile { server } => {
-                let c = self.clone();
-                tokio::spawn(async move {
-                    if let Err(e) = c.reconcile(&server).await {
-                        tracing::warn!("reconcile failed: {e}");
-                    }
-                });
+                self.spawn_reconcile(server);
             }
+            Command::FinishDeleting { server } => self.spawn_finish_deleting(server),
         }
         Ok(())
     }
 
     // ----------------------------------------------------------- reconcile
-
-    /// Bring every Signal group of the server in line with the manifest.
-    /// Runs at most once at a time per server; a request that arrives while
-    /// one is running makes it go around again.
-    pub async fn reconcile(&self, server: &ServerId) -> CResult<Plan> {
-        if !self.capabilities().group_admin {
-            return Ok(Plan::default());
-        }
-        {
-            let mut r = self.inner.reconciling.lock().unwrap();
-            if let Some(again) = r.get_mut(server) {
-                *again = true;
-                return Ok(Plan::default());
-            }
-            r.insert(server.clone(), false);
-        }
-        let me = self.me();
-        let is_owner = self
-            .inner
-            .engine
-            .lock()
-            .unwrap()
-            .manifest(server)
-            .map(|m| m.owner == me)
-            .unwrap_or(false);
-        if !is_owner && !self.inner.opts.admin_reconcile_delay.is_zero() {
-            tokio::time::sleep(self.inner.opts.admin_reconcile_delay).await;
-        }
-        // An open invite link: let in whoever asks.
-        let joins: Vec<Aci> = {
-            let e = self.inner.engine.lock().unwrap();
-            match e.manifest(server) {
-                Some(m) if m.invites == InviteMode::Open && m.invite_live(now_ms()) && m.permissions_of(&me).contains(Permissions::INVITE_MEMBERS) => {
-                    e.join_requests(server).into_iter().take(m.invite_limits.left() as usize).collect()
-                }
-                _ => vec![],
-            }
-        };
-        for who in joins {
-            if let Err(e) = self.admit(server, &who, true).await {
-                tracing::warn!("letting someone in through the link failed: {e}");
-            }
-        }
-        let mut last = Plan::default();
-        loop {
-            let plan = {
-                let e = self.inner.engine.lock().unwrap();
-                let Some(m) = e.manifest(server) else { break };
-                planner::plan(m, e.groups(), &me)
-            };
-            for (gid, change) in &plan.ops {
-                match self.inner.backend.update_group(gid, change.clone()).await {
-                    Ok(()) => {}
-                    Err(e) => {
-                        tracing::warn!("group change failed: {e}");
-                        self.notice(format!("Couldn't update a channel's Signal group: {e}"));
-                    }
-                }
-            }
-            if !plan.ops.is_empty() {
-                // Pick up the new group state right away rather than waiting
-                // for the update events.
-                // That re-reads every group, so it can be the first we hear
-                // of one someone else just added us to: what joining it
-                // calls for (asking for its server, its history) must run
-                // now, as the update event that follows will find us
-                // already in. Reconciling again is what we're doing.
-                if let Ok(groups) = self.inner.backend.groups().await {
-                    let mut follow_up = vec![];
-                    for info in groups {
-                        let (ch, cmds) = self.inner.engine.lock().unwrap().handle(BackendEvent::GroupUpdated { info });
-                        self.emit(ch);
-                        follow_up.extend(cmds.into_iter().filter(|c| !matches!(c, Command::Reconcile { server: s } if s == server)));
-                    }
-                    self.run(follow_up).await;
-                }
-            }
-            last = plan;
-            let again = {
-                let mut r = self.inner.reconciling.lock().unwrap();
-                let again = r.get(server).copied().unwrap_or(false);
-                if again {
-                    r.insert(server.clone(), false);
-                } else {
-                    r.remove(server);
-                }
-                again
-            };
-            if !again {
-                break;
-            }
-        }
-        self.inner.reconciling.lock().unwrap().remove(server);
-        self.inner.last_plan.lock().unwrap().insert(server.clone(), last.clone());
-        Ok(last)
-    }
 
     /// What reconciliation still wants to do (for the admin screen).
     pub fn pending_plan(&self, server: &ServerId) -> Option<Plan> {
@@ -1272,13 +1385,23 @@ impl Client {
     pub fn servers(&self) -> Vec<ServerView> {
         self.inner.engine.lock().unwrap().servers_view()
     }
+    /// The number on the app's icon (engine/app_badge.rs).
+    pub fn app_badge(&self) -> u32 {
+        self.inner.engine.lock().unwrap().app_badge()
+    }
+    /// One chat's share of [`Client::app_badge`], for its notification.
+    pub fn chat_badge(&self, g: &GroupId) -> u32 {
+        self.inner.engine.lock().unwrap().chat_badge(g)
+    }
     pub fn channels(&self, server: &str) -> ChannelTree {
         let mut tree = self.inner.engine.lock().unwrap().channels_view(server);
         self.slowmode_with_queued(&mut tree);
         tree
     }
     pub fn members(&self, server: &str) -> MemberList {
-        self.inner.engine.lock().unwrap().members_view(server)
+        let mut list = self.inner.engine.lock().unwrap().members_view(server);
+        list.removing = self.removing(server);
+        list
     }
     pub fn messages(&self, group: &GroupId, limit: usize, before: Option<u64>) -> Vec<MessageView> {
         let mut e = self.inner.engine.lock().unwrap();
@@ -1298,6 +1421,7 @@ impl Client {
 
     /// Start a thread on a message; returns its id.
     pub async fn create_thread(&self, root: &MessageRef, name: &str) -> CResult<String> {
+        self.may_start_thread(root)?;
         self.create_thread_tagged(root, name, BTreeSet::new()).await
     }
 
@@ -1311,6 +1435,9 @@ impl Client {
         let name = name.trim().to_string();
         if name.is_empty() {
             return Err(ClientError::Invalid("a thread needs a name".into()));
+        }
+        if name.chars().count() > crate::thread_words::NAME_MAX {
+            return Err(ClientError::Invalid("a thread's name is 100 characters at most".into()));
         }
         let (server, channel) = {
             let e = self.inner.engine.lock().unwrap();
@@ -1383,9 +1510,7 @@ impl Client {
         if !self.inner.engine.lock().unwrap().is_forum(group) {
             return Err(ClientError::Invalid("not a forum or media channel".into()));
         }
-        let lower = path.to_lowercase();
-        let visual = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".mp4", ".mov", ".webm", ".m4v"].iter().any(|x| lower.ends_with(x));
-        if !visual {
+        if !crate::file_types::media_post_ok(path) {
             return Err(ClientError::Invalid("a media post is an image or video".into()));
         }
         let text = if body.trim().is_empty() { format!("**{title}**") } else { format!("**{title}**\n{}", body.trim()) };
@@ -1462,8 +1587,15 @@ impl Client {
     /// The commands we may use in a channel (its roles and channels
     /// limits), or (with a prefix) those that start with it.
     pub fn commands_in(&self, group: &GroupId, prefix: &str) -> Vec<crate::views::CommandView> {
+        self.commands_at(group, false, prefix)
+    }
+
+    /// [`Client::commands_in`], for a thread's composer if `in_thread`.
+    /// Installed apps' aren't offered there: a use in a reply isn't sent
+    /// to the app (`text_route`), and all of a thread is replies.
+    pub fn commands_at(&self, group: &GroupId, in_thread: bool, prefix: &str) -> Vec<crate::views::CommandView> {
         let p = prefix.trim_start_matches('/').to_lowercase();
-        let apps = self.installed_apps();
+        let apps = if in_thread { vec![] } else { self.installed_apps() };
         let e = self.inner.engine.lock().unwrap();
         let mut out: Vec<crate::views::CommandView> = match e.locate(group) {
             Some((s, Some(ch))) => {
@@ -1485,6 +1617,10 @@ impl Client {
                 }
             }
         }
+        drop(e);
+        // Built-in ones, where no bot or app has the name (slash_builtin.rs).
+        let taken: Vec<String> = out.iter().map(|c| c.name.clone()).collect();
+        out.extend(self.builtin_views(group, in_thread, &p, &taken));
         out.sort_by(|a, b| a.name.cmp(&b.name));
         out
     }
@@ -1534,19 +1670,27 @@ impl Client {
     /// the box: once its name is followed by a space, for a command with
     /// options that we may use in this channel.
     pub fn command_hint(&self, group: &GroupId, draft: &str) -> Option<crate::views::CommandHint> {
+        self.command_hint_at(group, false, draft)
+    }
+
+    /// [`Client::command_hint`], for a thread's composer if `in_thread`.
+    pub fn command_hint_at(&self, group: &GroupId, in_thread: bool, draft: &str) -> Option<crate::views::CommandHint> {
+        if let Some(h) = self.builtin_hint(group, in_thread, draft) {
+            return Some(h);
+        }
         let rest = draft.strip_prefix('/')?;
         let (name, args) = rest.split_once(char::is_whitespace)?;
         let name = name.to_lowercase();
-        if let Some(a) = self.app_use_target(group, draft) {
+        if let Some(a) = self.app_use_target(group, draft).filter(|_| !in_thread) {
             let v = self.commands_in(group, &name).into_iter().find(|c| c.name == name && c.bot == a.0)?;
             let hint = crate::options::hint(&v.options, args, &crate::options::Lookup::none());
-            return Some(crate::views::CommandHint { name: v.name, description: v.description, app: v.app, hint });
+            return Some(crate::views::CommandHint { name: v.name, description: v.description, app: v.app, builtin: false, hint });
         }
         let e = self.inner.engine.lock().unwrap();
         let (s, Some(ch)) = e.locate(group)? else { return None };
         let m = &s.manifest;
         let c = m.commands.iter().find(|c| c.name == name && !c.options.is_empty() && m.may_use(c, e.me(), &ch.id))?;
-        Some(crate::views::CommandHint { name: c.name.clone(), description: c.description.clone(), app: String::new(), hint: e.options_hint(m, &c.options, args) })
+        Some(crate::views::CommandHint { name: c.name.clone(), description: c.description.clone(), app: String::new(), builtin: false, hint: e.options_hint(m, &c.options, args) })
     }
 
     /// Limit who may use a command, and where: members with one of `roles`
@@ -1739,6 +1883,10 @@ impl Client {
         if name.is_empty() || name.chars().count() > crate::webhook::MAX_NAME {
             return Err(ClientError::Invalid("a webhook needs a name (up to 80 characters)".into()));
         }
+        // A webhook's message isn't a post (channel_editor::webhook_channels).
+        if self.manifest(server).and_then(|m| m.channel(channel).map(|c| c.forum || c.media)).unwrap_or(false) {
+            return Err(ClientError::Invalid("a webhook posts into a channel with a chat, not a forum".into()));
+        }
         let (_, token) = crate::history::new_key().map_err(ClientError::Invalid)?;
         let id = uuid::Uuid::new_v4().simple().to_string();
         let me = self.me();
@@ -1780,15 +1928,22 @@ impl Client {
         let hosts = e.webhook_hosts(server);
         m.webhooks
             .iter()
-            .map(|w| crate::views::WebhookView {
-                id: w.id.clone(),
-                name: w.name.clone(),
-                channel: w.channel.0.clone(),
-                channel_name: m.channel(&w.channel).map(|c| c.name.clone()).unwrap_or_default(),
-                host: w.host.0.clone(),
-                host_name: e.display_name(&w.host, Some(m)),
-                base_url: hosts.get(&w.host).cloned(),
-                created_by_name: e.display_name(&w.created_by, Some(m)),
+            .map(|w| {
+                let ch = m.channel(&w.channel);
+                let (host_name, base_url, created_by_name) = (e.display_name(&w.host, Some(m)), hosts.get(&w.host).cloned(), e.display_name(&w.created_by, Some(m)));
+                let place = ch.map(|c| crate::place::chat_name(&crate::channel_editor::key_of(c), &c.name)).unwrap_or_default();
+                crate::views::WebhookView {
+                    id: w.id.clone(),
+                    name: w.name.clone(),
+                    channel: w.channel.0.clone(),
+                    channel_name: ch.map(|c| c.name.clone()).unwrap_or_default(),
+                    host: w.host.0.clone(),
+                    line: format!("Posts in {place} · Hosted by {host_name}{}", if base_url.is_none() { " (offline)" } else { "" }),
+                    made_by: format!("Made by {created_by_name}"),
+                    host_name,
+                    base_url,
+                    created_by_name,
+                }
             })
             .collect()
     }
@@ -1801,7 +1956,7 @@ impl Client {
         self.may_post(&group)?;
         let body = format!("{}\n{}", crate::webhook::header(&name), payload.text());
         let msg = self.with_timer(&group, OutgoingMessage { body, ..Default::default() });
-        let sent = self.inner.backend.send_full(&group, msg.clone()).await?;
+        let sent = self.inner.backend.send_full(&group, msg.clone()).await.map_err(|e| self.send_refusal(&group, e))?;
         let at = sent.sent_at;
         let ch = self.inner.engine.lock().unwrap().record_sent_with(group, &msg, sent);
         self.emit(ch);
@@ -1971,24 +2126,26 @@ impl Client {
         self.flush(true);
         let tmp = dir.join(format!("backup-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&tmp).map_err(io)?;
+        let vault = self.vault();
         let result = (|| {
             let store = self.inner.store.lock().unwrap().clone();
             if let Some(s) = store {
-                s.copy_to(&tmp.join("messages.redb")).map_err(|e| ClientError::Io(e.to_string()))?;
+                s.copy_to(&tmp.join("messages.redb"), vault).map_err(|e| ClientError::Io(e.to_string()))?;
             }
             let snap = self.inner.engine.lock().unwrap().snapshot();
-            save_snapshot(&tmp, &snap).map_err(io)?;
+            let state = pack_snapshot(&snap).map_err(io)?;
             let about = serde_json::json!({ "me": self.me().0, "made_at": now_ms(), "client": crate::engine::CLIENT_NAME });
-            std::fs::write(tmp.join("about.json"), about.to_string()).map_err(io)?;
             let (shown, key) = crate::backup::new_key().map_err(io)?;
             let part = dest.with_file_name(format!("{}.part", dest.file_name().and_then(|n| n.to_str()).unwrap_or("backup")));
             let mut w = crate::backup::Writer::new(std::io::BufWriter::new(std::fs::File::create(&part).map_err(io)?), &key).map_err(io)?;
-            for name in ["about.json", "guild-state.json.z", "messages.redb"] {
-                let p = tmp.join(name);
-                if let Ok(f) = std::fs::File::open(&p) {
-                    let size = f.metadata().map_err(io)?.len();
-                    w.file(name, size, std::io::BufReader::new(f)).map_err(io)?;
-                }
+            for (name, bytes) in [("about.json", about.to_string().as_bytes()), ("guild-state.json.z", &state)] {
+                w.file(name, bytes.len() as u64, bytes).map_err(io)?;
+            }
+            // The copy is encrypted as our own store is; what goes in the
+            // backup is redb's plain bytes, so any install can restore it.
+            if tmp.join("messages.redb").exists() {
+                let (size, bytes) = vault.database_bytes(&tmp.join("messages.redb")).map_err(io)?;
+                w.file("messages.redb", size, bytes).map_err(io)?;
             }
             let f = w.finish().map_err(io)?.into_inner().map_err(|e| ClientError::Io(e.to_string()))?;
             f.sync_all().map_err(io)?;
@@ -2002,7 +2159,7 @@ impl Client {
     /// Restore a backup into `data_dir`, for `me` (the account this
     /// install is linked to), before starting the client there. Refuses a
     /// data directory that already has this app's data.
-    pub fn restore_backup(src: &std::path::Path, recovery_key: &str, data_dir: &std::path::Path, me: &Aci) -> CResult<()> {
+    pub fn restore_backup(src: &std::path::Path, recovery_key: &str, data_dir: &std::path::Path, me: &Aci, vault: &Vault) -> CResult<()> {
         let io = |e: std::io::Error| ClientError::Io(e.to_string());
         let key = crate::backup::parse_key(recovery_key).ok_or_else(|| ClientError::Invalid("that isn't a recovery key".into()))?;
         let ours = ["guild-state.json.z", "guild-state.json", "messages.redb"];
@@ -2013,17 +2170,14 @@ impl Client {
         std::fs::create_dir_all(&tmp).map_err(io)?;
         let result = (|| {
             let f = std::fs::File::open(src).map_err(io)?;
-            crate::backup::read(std::io::BufReader::new(f), &key, |name, _, r| {
-                if ["about.json", "guild-state.json.z", "messages.redb"].contains(&name) {
-                    let mut out = std::fs::File::create(tmp.join(name))?;
-                    std::io::copy(r, &mut out)?;
-                    out.sync_all()?;
-                }
-                Ok(())
+            crate::backup::read(std::io::BufReader::new(f), &key, |name, size, r| match name {
+                "messages.redb" => vault.put_database(&tmp.join(name), size, r),
+                "about.json" | "guild-state.json.z" => vault.write_from(&tmp.join(name), r, true),
+                _ => Ok(()),
             })
             .map_err(|e| ClientError::Invalid(e.to_string()))?;
             let about: serde_json::Value =
-                serde_json::from_slice(&std::fs::read(tmp.join("about.json")).map_err(io)?).map_err(|e| ClientError::Invalid(e.to_string()))?;
+                serde_json::from_slice(&vault.read(tmp.join("about.json")).map_err(io)?).map_err(|e| ClientError::Invalid(e.to_string()))?;
             if about.get("me").and_then(|v| v.as_str()) != Some(me.0.as_str()) {
                 return Err(ClientError::Invalid("this backup is of another Signal account".into()));
             }
@@ -2079,6 +2233,9 @@ impl Client {
             Some((_, root)) => crate::views::message::finish_thread(&mut out, &root.author.0, root.sent_at),
             None => crate::views::message::mark_grouped(&mut out),
         }
+        if e.manifest(server).and_then(|m| m.threads.get(id)).is_some_and(|t| t.archived) {
+            crate::views::message::read_only(&mut out);
+        }
         out
     }
 
@@ -2095,6 +2252,9 @@ impl Client {
         self.edit(server, |m| {
             let mut t = m.threads.get(id).cloned().ok_or_else(|| ClientError::Invalid("no such thread".into()))?;
             if let Some(n) = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) {
+                if n.chars().count() > crate::thread_words::NAME_MAX {
+                    return Err(ClientError::Invalid("a thread's name is 100 characters at most".into()));
+                }
                 t.name = n;
             }
             if let Some(a) = archived {
@@ -2225,6 +2385,8 @@ impl Client {
                 return (p.clone(), a.clone());
             }
         }
+        let changes = || self.inner.profile_changes.load(std::sync::atomic::Ordering::SeqCst);
+        let asked = changes();
         let p = match self.inner.backend.profile(who).await {
             Ok(p) => p,
             Err(e) => {
@@ -2236,6 +2398,10 @@ impl Client {
         };
         let avatar = if p.has_avatar { self.inner.cdn.fetch("avatar", self.inner.backend.avatar(who)).await.ok().flatten().map(Arc::new) } else { None };
         let mut cache = self.inner.profiles.lock().unwrap();
+        // Their profile key came meanwhile, say: the next ask gets more.
+        if changes() != asked {
+            return (p, avatar);
+        }
         if cache.len() > 2000 {
             cache.retain(|_, (_, _, at)| at.elapsed() < FRESH);
         }
@@ -2257,7 +2423,7 @@ impl Client {
 
     /// A custom status (both empty clears it), until a time (ms) or not.
     pub async fn set_custom_status(&self, text: Option<String>, emoji: Option<String>, until: Option<u64>) {
-        let clean = |s: Option<String>| s.map(|x| x.trim().chars().take(128).collect::<String>()).filter(|x| !x.is_empty());
+        let clean = |s: Option<String>| s.map(|x| x.trim().chars().take(crate::limits::MAX_CUSTOM_STATUS).collect::<String>()).filter(|x| !x.is_empty());
         let (text, emoji) = (clean(text), clean(emoji));
         let cmds = self.inner.engine.lock().unwrap().update_presence(
             |p| {
@@ -2370,14 +2536,23 @@ impl Client {
         let who = match ev {
             BackendEvent::ProfileChanged { who } => who.clone(),
             BackendEvent::Contact { contact } if contact.aci != self.me() && !contact.name.is_empty() => {
-                if e.contact_name(&contact.aci).is_none_or(|n| n == contact.name) {
-                    return;
+                match e.contact_name(&contact.aci) {
+                    Some(n) if n == contact.name => return,
+                    Some(_) => {}
+                    // Their first name: of note only if their profile was
+                    // asked for before, in vain.
+                    None if self.inner.profiles.lock().unwrap().get(&contact.aci).is_some_and(|c| c.0 == Profile::default()) => {}
+                    None => return,
                 }
                 contact.aci.clone()
             }
             _ => return,
         };
-        self.inner.profiles.lock().unwrap().remove(&who);
+        {
+            let mut cache = self.inner.profiles.lock().unwrap();
+            cache.remove(&who);
+            self.inner.profile_changes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
         if who != self.me() {
             self.emit(vec![Change::Profile { who }]);
             return;
@@ -2467,9 +2642,7 @@ impl Client {
     /// Where a text goes: refused (a forum takes posts), to an installed
     /// app whose command it uses (Some), or here as a message (None).
     fn text_route(&self, group: &GroupId, text: &str, reply_to: Option<&MessageRef>) -> CResult<Option<Aci>> {
-        if reply_to.is_none() && self.inner.engine.lock().unwrap().is_forum(group) {
-            return Err(ClientError::Invalid("a forum takes posts (create_post), not messages".into()));
-        }
+        self.posts_only(group, false, reply_to.is_some())?;
         if reply_to.is_none() {
             if let Some(app) = self.app_use_target(group, text) {
                 return Ok(Some(app));
@@ -2504,7 +2677,7 @@ impl Client {
     async fn send_rich(&self, group: &GroupId, text: &str, reply_to: Option<&MessageRef>) -> CResult<u64> {
         let msg = self.text_message(group, text, reply_to)?;
         let seen = self.acting(group);
-        let sent = self.inner.backend.send_full(group, msg.clone()).await?;
+        let sent = self.inner.backend.send_full(group, msg.clone()).await.map_err(|e| self.send_refusal(group, e))?;
         let at = sent.sent_at;
         let ch = self.inner.engine.lock().unwrap().record_sent_with(*group, &msg, sent);
         self.emit(ch);
@@ -2533,10 +2706,12 @@ impl Client {
 
     pub async fn send_sticker(&self, group: &GroupId, sticker: Sticker) -> CResult<u64> {
         self.may_post(group)?;
+        self.posts_only(group, false, false)?;
+        self.slowmode_queued(group)?;
         self.note_sticker_sent(&sticker);
         let msg = self.with_timer(group, OutgoingMessage { sticker: Some(sticker), ..Default::default() });
         let seen = self.acting(group);
-        let at = self.inner.backend.send(group, msg.clone()).await?;
+        let at = self.inner.backend.send(group, msg.clone()).await.map_err(|e| self.send_refusal(group, e))?;
         let ch = self.inner.engine.lock().unwrap().record_sent(*group, at, &msg);
         self.emit(ch);
         self.acted(group, seen);
@@ -2544,6 +2719,7 @@ impl Client {
     }
 
     pub async fn send_attachment(&self, group: &GroupId, path: &str, caption: &str) -> CResult<u64> {
+        self.may_post_files(group, false)?;
         self.send_file(group, path, caption, false).await
     }
 
@@ -2552,11 +2728,13 @@ impl Client {
     /// A photo or video the recipients' phones show once. Signal's apps
     /// take no caption with it, and our own copy keeps nothing to reopen.
     pub async fn send_view_once(&self, group: &GroupId, path: &str) -> CResult<u64> {
+        self.may_post_files(group, false)?;
         let msg = self.view_once_message(group, path)?;
         self.send_queued(group, msg, vec![]).await
     }
 
     pub async fn send_voice(&self, group: &GroupId, path: &str) -> CResult<u64> {
+        self.may_post_files(group, false)?;
         self.send_file(group, path, "", true).await
     }
 
@@ -2575,7 +2753,7 @@ impl Client {
         let mut g = self.inner.gifs.lock().unwrap();
         let list = g.get_or_insert_with(|| {
             let index = self.gif_dir().join("index.json");
-            let mut list: Vec<crate::views::GifView> = std::fs::read(&index).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+            let mut list: Vec<crate::views::GifView> = self.vault().read(&index).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
             list.retain(|v| std::path::Path::new(&v.path).exists());
             list
         });
@@ -2585,14 +2763,20 @@ impl Client {
     fn save_gif_index(&self, list: &[crate::views::GifView]) -> CResult<()> {
         let dir = self.gif_dir();
         std::fs::create_dir_all(&dir).map_err(|e| ClientError::Io(e.to_string()))?;
-        let tmp = dir.join("index.json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec(list).expect("gif list to json")).map_err(|e| ClientError::Io(e.to_string()))?;
-        std::fs::rename(&tmp, dir.join("index.json")).map_err(|e| ClientError::Io(e.to_string()))
+        self.vault().write(dir.join("index.json"), &serde_json::to_vec(list).expect("gif list to json")).map_err(|e| ClientError::Io(e.to_string()))
+    }
+
+    /// A saved GIF's bytes, to show. The apps read its file themselves
+    /// where it's plain ([`GifView::sealed`](crate::views::GifView)).
+    pub fn gif_file(&self, id: &str) -> CResult<Vec<u8>> {
+        self.vault().read(self.saved_gif_path(id)?).map_err(|e| ClientError::Io(e.to_string()))
     }
 
     /// Our saved GIFs, newest first.
     pub fn gifs(&self) -> Vec<crate::views::GifView> {
-        self.with_gifs(|l| l.clone())
+        self.with_gifs(|l| {
+            l.iter().cloned().map(|g| crate::views::GifView { sealed: self.vault().encrypts(), ..g }).collect()
+        })
     }
 
     /// Save a message's GIF (its `index`th attachment) to send again.
@@ -2600,11 +2784,8 @@ impl Client {
     pub async fn save_gif(&self, r: &MessageRef, index: usize) -> CResult<crate::views::GifView> {
         let msg = self.inner.engine.lock().unwrap().message_copy(r).ok_or_else(|| ClientError::Invalid("no such message".into()))?;
         let a = msg.attachments.get(index).ok_or_else(|| ClientError::Invalid("no such attachment".into()))?.clone();
-        let ext = match a.content_type.as_str() {
-            "image/gif" => "gif",
-            "video/mp4" if a.gif => "mp4",
-            "image/webp" if a.gif => "webp",
-            _ => return Err(ClientError::Invalid("that isn't a GIF".into())),
+        let Some(ext) = crate::media::gif_ext(&a) else {
+            return Err(ClientError::Invalid("that isn't a GIF".into()));
         };
         if a.size > MAX_GIF_BYTES {
             return Err(ClientError::Invalid("that GIF is too big to save".into()));
@@ -2622,7 +2803,7 @@ impl Client {
         let dir = self.gif_dir();
         std::fs::create_dir_all(&dir).map_err(|e| ClientError::Io(e.to_string()))?;
         let path = dir.join(format!("{id}.{ext}"));
-        std::fs::write(&path, bytes).map_err(|e| ClientError::Io(e.to_string()))?;
+        self.vault().write(&path, bytes).map_err(|e| ClientError::Io(e.to_string()))?;
         let view = crate::views::GifView {
             id: id.clone(),
             path: path.to_string_lossy().into_owned(),
@@ -2631,6 +2812,7 @@ impl Client {
             height,
             size: bytes.len() as u64,
             added_at: crate::now_ms(),
+            sealed: self.vault().encrypts(),
         };
         let (list, dropped) = self.with_gifs(|l| {
             l.retain(|g| g.id != id);
@@ -2670,7 +2852,7 @@ impl Client {
     fn gif_key(&self) -> Option<String> {
         let mut k = self.inner.gif_key.lock().unwrap();
         k.get_or_insert_with(|| {
-            let saved = self.gif_key_file().and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+            let saved = self.gif_key_file().and_then(|f| self.vault().read(f).ok()).and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
             saved.and_then(|v| v["giphy_key"].as_str().map(str::to_string)).or_else(|| self.inner.opts.gif_key.clone())
         })
         .clone()
@@ -2697,7 +2879,7 @@ impl Client {
                     if let Some(dir) = f.parent() {
                         std::fs::create_dir_all(dir).map_err(|e| ClientError::Io(e.to_string()))?;
                     }
-                    std::fs::write(&f, serde_json::json!({ "giphy_key": k }).to_string()).map_err(|e| ClientError::Io(e.to_string()))?;
+                    self.vault().write(&f, serde_json::json!({ "giphy_key": k }).to_string().as_bytes()).map_err(|e| ClientError::Io(e.to_string()))?;
                 }
                 None => {
                     let _ = std::fs::remove_file(&f);
@@ -2737,6 +2919,7 @@ impl Client {
 
     /// Send a GIF found by search, flagged so Signal loops it.
     pub async fn send_found_gif(&self, group: &GroupId, gif: &crate::gifsearch::FoundGif) -> CResult<u64> {
+        self.may_post_files(group, false)?;
         let (msg, path) = self.found_gif_message(group, gif).await?;
         self.send_queued(group, msg, vec![path]).await
     }
@@ -2749,6 +2932,7 @@ impl Client {
 
     /// Send a saved GIF, flagged so Signal loops it.
     pub async fn send_gif(&self, group: &GroupId, id: &str) -> CResult<u64> {
+        self.may_post_files(group, false)?;
         let path = self.saved_gif_path(id)?;
         self.send_file_as(group, &path, "", OutgoingMessage { gif: true, ..Default::default() }).await
     }
@@ -2770,14 +2954,19 @@ impl Client {
     pub async fn edit_message(&self, group: &GroupId, sent_at: u64, text: &str) -> CResult<()> {
         let r = MessageRef { group: *group, author: self.me(), sent_at };
         self.not_yet_sent(&r)?;
+        self.in_chat(group)?;
         // As the view's can_edit says: an edit carries text alone.
         if !self.inner.engine.lock().unwrap().may_edit(&r) {
             return Err(ClientError::Invalid("only the text of your own messages can be edited".into()));
         }
+        // An archived thread's are read-only (its view's can_edit).
+        if self.inner.engine.lock().unwrap().in_archived_thread(&r) {
+            return Err(ClientError::ThreadArchived);
+        }
         let (body, ranges) = self.prepare_text(group, text, false)?;
         let msg = self.with_timer(group, OutgoingMessage { body, ranges, edit_of: Some(sent_at), ..Default::default() });
         let seen = self.acting(group);
-        self.inner.backend.send(group, msg.clone()).await?;
+        self.inner.backend.send(group, msg.clone()).await.map_err(|e| self.refusal(group, Attempt::Edit, e))?;
         let ch = self.inner.engine.lock().unwrap().record_sent(*group, sent_at, &msg);
         self.emit(ch);
         self.acted(group, seen);
@@ -2785,7 +2974,8 @@ impl Client {
     }
 
     pub async fn delete_message(&self, group: &GroupId, sent_at: u64) -> CResult<()> {
-        self.inner.backend.delete(group, sent_at).await?;
+        self.in_chat(group)?;
+        self.inner.backend.delete(group, sent_at).await.map_err(|e| self.refusal(group, Attempt::Delete, e))?;
         self.apply(BackendEvent::Delete { group: *group, author: self.me(), target_sent_at: sent_at }).await;
         Ok(())
     }
@@ -2793,16 +2983,23 @@ impl Client {
     /// Start a poll: a question and 2 to 10 options (Signal's limits).
     pub async fn send_poll(&self, group: &GroupId, question: &str, options: &[String], allow_multiple: bool) -> CResult<u64> {
         self.may_post(group)?;
+        self.posts_only(group, false, false)?;
+        // As a text's: one still on its way counts (the view's countdown).
+        self.slowmode_queued(group)?;
         self.automod_check(group, &format!("{question} {}", options.join(" ")))?;
         let question = question.trim();
         let options: Vec<String> = options.iter().map(|o| o.trim().to_string()).filter(|o| !o.is_empty()).collect();
-        if question.is_empty() || !(2..=10).contains(&options.len()) {
+        if question.is_empty() || !(crate::limits::POLL_MIN_OPTIONS..=crate::limits::POLL_MAX_OPTIONS).contains(&options.len()) {
             return Err(ClientError::Invalid("a poll needs a question and 2 to 10 options".into()));
+        }
+        // Signal's lengths, as the apps' boxes stop at (crate::poll_words).
+        if question.chars().count() > crate::poll_words::QUESTION_MAX || options.iter().any(|o| o.chars().count() > crate::poll_words::OPTION_MAX) {
+            return Err(ClientError::Invalid("a poll's question and answers are 100 characters at most".into()));
         }
         let poll = PollSpec { question: question.into(), options, allow_multiple };
         let msg = self.with_timer(group, OutgoingMessage { poll: Some(poll), ..Default::default() });
         let seen = self.acting(group);
-        let at = self.inner.backend.send(group, msg.clone()).await?;
+        let at = self.inner.backend.send(group, msg.clone()).await.map_err(|e| self.send_refusal(group, e))?;
         let ch = self.inner.engine.lock().unwrap().record_sent(*group, at, &msg);
         self.emit(ch);
         self.acted(group, seen);
@@ -2823,8 +3020,9 @@ impl Client {
             }
             p.votes.iter().find(|v| v.voter == me).map(|v| v.count).unwrap_or(0) + 1
         };
+        self.in_chat(&poll.group)?;
         let seen = self.acting(&poll.group);
-        self.inner.backend.vote(&poll.group, poll, options, count).await?;
+        self.inner.backend.vote(&poll.group, poll, options, count).await.map_err(|e| self.refusal(&poll.group, Attempt::Vote, e))?;
         self.apply(BackendEvent::PollVote { group: poll.group, author: me, target: poll.clone(), options: options.to_vec(), count }).await;
         self.acted(&poll.group, seen);
         Ok(())
@@ -2832,7 +3030,8 @@ impl Client {
 
     /// Close one of our polls.
     pub async fn end_poll(&self, group: &GroupId, sent_at: u64) -> CResult<()> {
-        self.inner.backend.end_poll(group, sent_at).await?;
+        self.in_chat(group)?;
+        self.inner.backend.end_poll(group, sent_at).await.map_err(|e| self.refusal(group, Attempt::EndPoll, e))?;
         self.apply(BackendEvent::PollEnd { group: *group, author: self.me(), target_sent_at: sent_at }).await;
         Ok(())
     }
@@ -2843,7 +3042,8 @@ impl Client {
         if let Err(e @ ClientError::TimedOut { .. }) = self.may_post(&target.group) {
             return Err(e);
         }
-        self.inner.backend.pin(&target.group, target, pinned, None).await?;
+        self.in_chat(&target.group)?;
+        self.inner.backend.pin(&target.group, target, pinned, None).await.map_err(|e| self.refusal(&target.group, if pinned { Attempt::Pin } else { Attempt::Unpin }, e))?;
         self.apply(BackendEvent::Pin { group: target.group, author: self.me(), target: target.clone(), pinned, until: None }).await;
         Ok(())
     }
@@ -2860,26 +3060,25 @@ impl Client {
         if target.author == me {
             return self.delete_message(&target.group, target.sent_at).await;
         }
+        self.in_chat(&target.group)?;
         if !self.can_delete(target) {
             return Err(ClientError::Invalid("only the group's admins can delete others' messages".into()));
         }
-        self.inner.backend.admin_delete(&target.group, target).await?;
+        self.inner.backend.admin_delete(&target.group, target).await.map_err(|e| self.refusal(&target.group, Attempt::Delete, e))?;
         self.apply(BackendEvent::AdminDelete { group: target.group, author: me, target: target.clone() }).await;
         Ok(())
     }
 
     pub async fn react(&self, target: &MessageRef, emoji: ReactionEmoji, add: bool) -> CResult<()> {
-        self.not_yet_sent(target)?;
-        // Timeouts hold reactions too; slowmode doesn't.
-        if let Err(e @ ClientError::TimedOut { .. }) = self.may_post(&target.group) {
-            return Err(e);
-        }
+        // The message's can_react: timeouts hold reactions too; slowmode
+        // and an announcement channel don't.
+        self.may_react(target, add)?;
         let seen = self.acting(&target.group);
         let used = add.then(|| emoji.clone());
         let (ch, cmds) = self.inner.engine.lock().unwrap().react(target, emoji, add).map_err(ClientError::Invalid)?;
         self.emit(ch);
         for cmd in cmds {
-            self.run_one(cmd).await?;
+            self.run_one(cmd).await.map_err(|e| self.refusal(&target.group, Attempt::React, e))?;
         }
         self.acted(&target.group, seen);
         if let Some(e) = used {
@@ -2890,16 +3089,13 @@ impl Client {
 
     /// Super-react (Discord's burst reaction), or take it back.
     pub async fn super_react(&self, target: &MessageRef, emoji: ReactionEmoji, add: bool) -> CResult<()> {
-        self.not_yet_sent(target)?;
-        if let Err(e @ ClientError::TimedOut { .. }) = self.may_post(&target.group) {
-            return Err(e);
-        }
+        self.may_react(target, add)?;
         let seen = self.acting(&target.group);
         let used = add.then(|| emoji.clone());
         let (ch, cmds) = self.inner.engine.lock().unwrap().super_react(target, emoji, add).map_err(ClientError::Invalid)?;
         self.emit(ch);
         for cmd in cmds {
-            self.run_one(cmd).await?;
+            self.run_one(cmd).await.map_err(|e| self.refusal(&target.group, Attempt::React, e))?;
         }
         self.acted(&target.group, seen);
         if let Some(e) = used {
@@ -2950,12 +3146,21 @@ impl Client {
     }
 
     pub fn mark_read(&self, group: &GroupId) {
+        let (newly, receipts) = self.read_here(group);
+        self.report_read(group, newly, receipts);
+    }
+
+    /// `mark_read` in memory: what's newly read, and whether its senders
+    /// may get read receipts (not in a message request).
+    fn read_here(&self, group: &GroupId) -> (Vec<MessageRef>, bool) {
         let (newly, receipts) = {
             let mut e = self.inner.engine.lock().unwrap();
-            (e.mark_read(group), !e.is_request(group))
+            let newly = e.mark_read(group);
+            self.tell_notes(&mut e);
+            (newly, !e.is_request(group))
         };
         self.emit(vec![Change::Servers]);
-        self.report_read(group, newly, receipts);
+        (newly, receipts)
     }
 
     /// We read these here: tell our other devices, and with `receipts`
@@ -3041,7 +3246,8 @@ impl Client {
         let b = &self.inner.backend;
         let mut draft = Manifest::new(name, me.clone(), GroupRef { id: GroupId([0; 32]), master_key: None });
         draft.icon_emoji = icon_emoji.map(String::from);
-        let control = b.create_group(&planner::control_title(&draft), &planner::control_description(&draft), &[]).await?;
+        let made = |e| self.group_failed("make the server's Signal groups", e);
+        let control = b.create_group(&planner::control_title(&draft), &planner::control_description(&draft), &[]).await.map_err(made)?;
         draft.control_group = control;
         let cat = Category { id: CategoryId::random(), name: "Text Channels".into(), position: 0 };
         let mut general = Channel {
@@ -3063,7 +3269,8 @@ impl Client {
         };
         general.group = b
             .create_group(&planner::channel_title(&draft, &general), &planner::channel_description(&draft, &general), &[])
-            .await?;
+            .await
+            .map_err(made)?;
         draft.categories.push(cat);
         draft.channels.push_back(general);
         let sid = draft.server_id.clone();
@@ -3105,7 +3312,8 @@ impl Client {
             draft.rules = t.rules;
             draft.rules_rev = 1;
         }
-        draft.control_group = b.create_group(&planner::control_title(&draft), &planner::control_description(&draft), &[]).await?;
+        let made = |e| self.group_failed("make the server's Signal groups", e);
+        draft.control_group = b.create_group(&planner::control_title(&draft), &planner::control_description(&draft), &[]).await.map_err(made)?;
         let mut channels = t.channels;
         if channels.is_empty() {
             channels.push(crate::template::TemplateChannel {
@@ -3145,7 +3353,7 @@ impl Client {
             if ch.name.is_empty() {
                 continue;
             }
-            ch.group = b.create_group(&planner::channel_title(&draft, &ch), &planner::channel_description(&draft, &ch), &[]).await?;
+            ch.group = b.create_group(&planner::channel_title(&draft, &ch), &planner::channel_description(&draft, &ch), &[]).await.map_err(made)?;
             draft.channels.push_back(ch);
         }
         let sid = draft.server_id.clone();
@@ -3331,7 +3539,8 @@ impl Client {
             .inner
             .backend
             .create_group(&planner::channel_title(&m, &ch), &planner::channel_description(&m, &ch), &[])
-            .await?;
+            .await
+            .map_err(|e| self.group_failed("make the channel's Signal group", e))?;
         let id = ch.id.clone();
         self.refresh_group(&ch.group.id).await;
         self.edit(server, move |m| {
@@ -3402,7 +3611,14 @@ impl Client {
             }
             if let Some(t) = edit.tags {
                 let mut seen = BTreeSet::new();
-                ch.tags = t.into_iter().map(|x| x.trim().to_string()).filter(|x| !x.is_empty() && seen.insert(x.clone())).take(20).collect();
+                ch.tags = t.into_iter().map(|x| x.trim().to_string()).filter(|x| !x.is_empty() && seen.insert(x.clone())).take(crate::limits::MAX_FORUM_TAGS).collect();
+            }
+            // A kind that can't be a directory isn't one any more, whoever
+            // changed it (both apps cleared it; an older app or a bot
+            // wouldn't), as set_directory refuses to make one.
+            let key = crate::channel_editor::key_of(ch);
+            if !crate::channel_editor::directory_ok(&key) {
+                m.directories.remove(channel);
             }
             Ok(())
         })
@@ -3738,6 +3954,9 @@ impl Client {
         if mention_limit == Some(0) {
             return Err(ClientError::Invalid("allow at least one mention".into()));
         }
+        if mention_limit.is_some_and(|n| n > crate::automod_mentions::MAX) {
+            return Err(ClientError::Invalid("the mention limit is 50 at most".into()));
+        }
         if timeout_secs.is_some_and(|s| s == 0 || s > 28 * 86_400) {
             return Err(ClientError::Invalid("timeouts run from a second to 28 days".into()));
         }
@@ -3773,6 +3992,13 @@ impl Client {
     /// Set the server's rules (empty: none). Everyone agrees again.
     pub async fn set_rules(&self, server: &ServerId, rules: Vec<String>) -> CResult<()> {
         let rules: Vec<String> = rules.into_iter().map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).collect();
+        if rules.len() > crate::limits::MAX_RULES {
+            return Err(ClientError::Invalid(format!("a server has at most {} rules", crate::limits::MAX_RULES)));
+        }
+        // Only here, as we send: rules that come to us longer still show.
+        if rules.iter().any(|r| r.chars().count() > crate::limits::MAX_RULE_CHARS) {
+            return Err(ClientError::Invalid(format!("a rule is at most {} characters", crate::limits::MAX_RULE_CHARS)));
+        }
         self.edit(server, |m| {
             if m.rules != rules {
                 m.rules = rules;
@@ -3894,7 +4120,7 @@ impl Client {
         let theirs = |c: &Client| -> Vec<MessageView> { c.messages(&g, 20, None).into_iter().filter(|m| m.author == host.0).collect() };
         let before: BTreeSet<u64> = theirs(self).iter().map(|m| m.sent_at).collect();
         self.send_text(&g, "join", None).await?;
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(crate::invite_words::RESOLVE_WAIT_SECS);
         loop {
             if let Some(m) = theirs(self).into_iter().find(|m| !before.contains(&m.sent_at)) {
                 return match find_invite_url(&m.body) {
@@ -3928,8 +4154,13 @@ impl Client {
     /// in members' Discover view.
     pub async fn set_directory(&self, server: &ServerId, channel: &ChannelId, on: bool) -> CResult<()> {
         self.edit(server, |m| {
-            if m.channel(channel).is_none() {
+            let Some(c) = m.channel(channel) else {
                 return Err(ClientError::Invalid("no such channel".into()));
+            };
+            // Listings are messages: a chat, not a call's or a forum's
+            // (channel_editor::directory_ok, where both apps show the switch).
+            if on && !crate::channel_editor::directory_ok(&crate::channel_editor::key_of(c)) {
+                return Err(ClientError::Invalid("only a text or announcement channel can be a directory".into()));
             }
             if on {
                 m.directories.insert(channel.clone());
@@ -4015,7 +4246,7 @@ impl Client {
 
     fn with_apps<T>(&self, f: impl FnOnce(&mut Vec<crate::views::InstalledAppView>) -> T) -> T {
         let mut a = self.inner.apps.lock().unwrap();
-        let list = a.get_or_insert_with(|| std::fs::read(self.apps_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default());
+        let list = a.get_or_insert_with(|| self.vault().read(self.apps_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default());
         f(list)
     }
 
@@ -4024,9 +4255,7 @@ impl Client {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| ClientError::Io(e.to_string()))?;
         }
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec(list).expect("apps to json")).map_err(|e| ClientError::Io(e.to_string()))?;
-        std::fs::rename(&tmp, &path).map_err(|e| ClientError::Io(e.to_string()))
+        self.vault().write(&path, &serde_json::to_vec(list).expect("apps to json")).map_err(|e| ClientError::Io(e.to_string()))
     }
 
     /// The apps we installed for ourselves.
@@ -4324,7 +4553,11 @@ impl Client {
     /// A new invite link: the old one stops working.
     pub async fn reset_invite_link(&self, server: &ServerId) -> CResult<()> {
         let control = self.may_invite(server)?;
-        self.inner.backend.update_group(&control, GroupChange { reset_invite_link: true, ..Default::default() }).await?;
+        self.inner
+            .backend
+            .update_group(&control, GroupChange { reset_invite_link: true, ..Default::default() })
+            .await
+            .map_err(|e| self.group_failed("reset the invite link", e))?;
         Ok(())
     }
 
@@ -4393,7 +4626,11 @@ impl Client {
     /// Turn a request to join down.
     pub async fn deny_join(&self, server: &ServerId, who: &Aci) -> CResult<()> {
         let control = self.may_invite(server)?;
-        self.inner.backend.update_group(&control, GroupChange { remove_members: vec![who.clone()], ..Default::default() }).await?;
+        self.inner
+            .backend
+            .update_group(&control, GroupChange { remove_members: vec![who.clone()], ..Default::default() })
+            .await
+            .map_err(|e| self.group_failed("turn the request down", e))?;
         Ok(())
     }
 
@@ -4408,7 +4645,12 @@ impl Client {
     /// invite code: we tell the code's maker, whose app lets us in.
     pub async fn join_by_link(&self, url: &str) -> CResult<InvitePreview> {
         let (plain, carried) = crate::invite_code::split(url.trim());
-        let p = server_preview(self.inner.backend.join_by_link(&plain).await?);
+        // A link that's off or reset, or isn't one, keeps the backend's
+        // own words; what Signal said beyond that gets core's.
+        let p = server_preview(self.inner.backend.join_by_link(&plain).await.map_err(|e| match e {
+            BackendError::Forbidden(_) | BackendError::NotFound(_) | BackendError::Challenge(_) | BackendError::Unsupported(_) => ClientError::Backend(e),
+            e => self.group_failed("join through that link", e),
+        })?);
         if let Some(c) = carried.filter(|c| c.by != self.me() && (p.requested || p.joined)) {
             if let Some(dm) = crate::ids::dm_group(&c.by) {
                 let msg = OutgoingMessage { body: crate::invite_code::claim_text(&c.code), ..Default::default() };
@@ -4584,19 +4826,17 @@ impl Client {
         .map(|_| ())
     }
 
-    /// Whether we can post here now; the reason if not.
+    /// Whether we can post here now; the reason if not (the chat's
+    /// `can_send`, its age gate, slowmode: client/send_rules.rs).
     fn may_post(&self, group: &GroupId) -> CResult<()> {
-        match self.inner.engine.lock().unwrap().posting_hold(group) {
-            None => Ok(()),
-            Some(crate::engine::Hold::TimedOut { until }) => Err(ClientError::TimedOut { until }),
-            Some(crate::engine::Hold::Slowmode { wait }) => Err(ClientError::Slowmode { wait }),
-            Some(crate::engine::Hold::Rules) => Err(ClientError::RulesFirst),
-            Some(crate::engine::Hold::Onboarding) => Err(ClientError::OnboardFirst),
-            Some(crate::engine::Hold::NoSend) => Err(ClientError::NoSend),
-        }
+        let hold = self.inner.engine.lock().unwrap().posting_hold(group);
+        hold.map_or(Ok(()), |h| Err(h.into()))
     }
 
     pub async fn set_member_nickname(&self, server: &ServerId, who: &Aci, nickname: Option<String>) -> CResult<()> {
+        if nickname.as_ref().is_some_and(|n| n.trim().chars().count() > crate::limits::MAX_NICKNAME) {
+            return Err(ClientError::Invalid(format!("a nickname is at most {} characters", crate::limits::MAX_NICKNAME)));
+        }
         self.edit(server, |m| {
             let mm = m.members.get_mut(who).ok_or_else(|| ClientError::Invalid("not a member".into()))?;
             mm.nickname = nickname.filter(|n| !n.trim().is_empty());
@@ -4974,5 +5214,6 @@ fn command_view(e: &Engine, m: &Manifest, c: &SlashCommand) -> crate::views::Com
         roles: roles.iter().map(|r| r.id.to_string()).collect(),
         channels: channels.iter().map(|ch| ch.id.to_string()).collect(),
         access,
+        builtin: false,
     }
 }

@@ -16,8 +16,11 @@ use std::time::{Duration, SystemTime};
 pub const STYLE_URL: &str = "https://tiles.openfreemap.org/styles/liberty";
 /// OpenMapTiles' data stops here; nearer in, its tiles are scaled up.
 pub const MAX_ZOOM: u8 = 14;
-/// Shown on the map, as OpenFreeMap and OpenStreetMap ask.
-pub const ATTRIBUTION: &str = "© OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors";
+/// Shown on the map, each part a link: OpenMapTiles' and OpenStreetMap's
+/// licences ask for theirs (OpenStreetMap's to the page saying the data is
+/// under the ODbL), and OpenFreeMap likes to be named.
+pub const CREDITS: [(&str, &str); 3] =
+    [("OpenFreeMap", "https://openfreemap.org"), ("© OpenMapTiles", "https://www.openmaptiles.org/"), ("© OpenStreetMap contributors", "https://www.openstreetmap.org/copyright")];
 /// The template is looked up again after this long (OpenFreeMap moves to a
 /// new dated set of tiles now and then).
 const TEMPLATE_TTL: Duration = Duration::from_secs(24 * 3600);
@@ -31,8 +34,45 @@ const REDISCOVER: Duration = Duration::from_secs(600);
 /// A tile that failed isn't asked for again this soon.
 const RETRY: Duration = Duration::from_secs(60);
 
-/// A plain HTTPS GET of at most `max` bytes. An error saying "404" means
-/// the server doesn't have it.
+/// After a request that got no answer at all, none is made for this long:
+/// off line, each one would only wait its turn to fail.
+const OFFLINE: Duration = Duration::from_secs(10);
+
+/// What a request met is told for this long: a map still missing tiles has
+/// asked again by then, and one with all it needs has nothing to say.
+const TROUBLED: Duration = Duration::from_secs(90);
+
+/// Why new tiles aren't coming.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// No answer: we're offline, or something in between blocks it.
+    Unreachable,
+    /// It answered, with a refusal or an error of its own.
+    Refused,
+}
+
+impl Trouble {
+    /// `e`: a [`Fetch`]'s error. None for one that's about a single tile.
+    fn of(e: &str) -> Option<Trouble> {
+        match e.split_once("HTTP ") {
+            Some((_, status)) if status.starts_with("404") => None,
+            Some(_) => Some(Trouble::Refused),
+            None => Some(Trouble::Unreachable),
+        }
+    }
+
+    /// Said on the map. What's cached still shows, and it's asked again.
+    pub fn words(self) -> &'static str {
+        match self {
+            Trouble::Unreachable => "Can't reach the map service. Parts of the map may be missing until you're back online.",
+            Trouble::Refused => "The map service isn't sending maps right now. Parts of the map may be missing; trying again soon.",
+        }
+    }
+}
+
+/// A plain HTTPS GET of at most `max` bytes. One saying "HTTP 404"
+/// means the server doesn't have it, "HTTP" and another status that it
+/// refused, and anything else that it couldn't be reached.
 pub type Fetch<'a> = &'a (dyn Fn(&str, usize) -> Result<Vec<u8>, String> + Sync);
 
 /// The tile URL template from OpenFreeMap's style (and the TileJSON it
@@ -68,6 +108,15 @@ pub fn tile_url(template: &str, z: u8, x: u32, y: u32) -> String {
     template.replace("{z}", &z.to_string()).replace("{x}", &x.to_string()).replace("{y}", &y.to_string())
 }
 
+fn gzip(b: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    if b.starts_with(&[0x1f, 0x8b]) {
+        return b.to_vec();
+    }
+    let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    z.write_all(b).and_then(|_| z.finish()).unwrap_or_else(|_| b.to_vec())
+}
+
 /// Tiles, from memory, then disk, then the network.
 pub struct Tiles {
     dir: Option<PathBuf>,
@@ -75,6 +124,8 @@ pub struct Tiles {
     template: Mutex<Option<(String, SystemTime)>>,
     mem: Mutex<HashMap<(u8, u32, u32), (Arc<Vec<u8>>, u64)>>,
     failed: Mutex<HashMap<(u8, u32, u32), SystemTime>>,
+    /// What the last request met, and when.
+    trouble: Mutex<Option<(Trouble, SystemTime)>>,
     clock: std::sync::atomic::AtomicU64,
     /// Bytes written since the cache was last trimmed.
     written: std::sync::atomic::AtomicU64,
@@ -89,6 +140,7 @@ impl Tiles {
             template: Mutex::new(None),
             mem: Mutex::new(HashMap::new()),
             failed: Mutex::new(HashMap::new()),
+            trouble: Mutex::new(None),
             clock: Default::default(),
             written: Default::default(),
         }
@@ -131,6 +183,11 @@ impl Tiles {
         self.dir.as_ref().map(|d| d.join(z.to_string()).join(x.to_string()).join(format!("{y}.mvt")))
     }
 
+    /// Why tiles aren't coming just now, if they aren't.
+    pub fn trouble(&self) -> Option<Trouble> {
+        self.trouble.lock().unwrap().filter(|(_, at)| at.elapsed().unwrap_or_default() < TROUBLED).map(|(t, _)| t)
+    }
+
     /// A tile's raw bytes (MVT, maybe gzipped).
     pub fn raw(&self, z: u8, x: u32, y: u32, fetch: Fetch) -> Result<Vec<u8>, String> {
         if z > MAX_ZOOM || x >= 1 << z || y >= 1 << z {
@@ -144,6 +201,9 @@ impl Tiles {
         if self.failed.lock().unwrap().get(&(z, x, y)).is_some_and(|t| t.elapsed().unwrap_or_default() < RETRY) {
             return Err("failed a moment ago".into());
         }
+        if self.trouble.lock().unwrap().is_some_and(|(t, at)| t == Trouble::Unreachable && at.elapsed().unwrap_or_default() < OFFLINE) {
+            return Err("offline a moment ago".into());
+        }
         let got = self.template(fetch, false).and_then(|t| match fetch(&tile_url(&t, z, x, y), MAX_TILE) {
             // A new dated set may have replaced ours: look again (not
             // more than every few minutes, whatever keeps failing).
@@ -153,8 +213,17 @@ impl Tiles {
             r => r,
         });
         let bytes = match got {
-            Ok(b) => b,
+            Ok(b) => {
+                *self.trouble.lock().unwrap() = None;
+                b
+            }
             Err(e) => {
+                let trouble = Trouble::of(&e);
+                *self.trouble.lock().unwrap() = trouble.map(|t| (t, SystemTime::now()));
+                // Nothing said about this tile: ask as soon as we're back.
+                if trouble == Some(Trouble::Unreachable) {
+                    return Err(e);
+                }
                 let mut f = self.failed.lock().unwrap();
                 if f.len() > 1000 {
                     f.clear();
@@ -168,8 +237,10 @@ impl Tiles {
                 let _ = std::fs::create_dir_all(parent);
             }
             let tmp = p.with_extension("tmp");
-            if std::fs::write(&tmp, &bytes).and_then(|_| std::fs::rename(&tmp, &p)).is_ok() {
-                let w = self.written.fetch_add(bytes.len() as u64, std::sync::atomic::Ordering::SeqCst) + bytes.len() as u64;
+            // Gzipped: a city's tile is half a megabyte plain.
+            let kept = gzip(&bytes);
+            if std::fs::write(&tmp, &kept).and_then(|_| std::fs::rename(&tmp, &p)).is_ok() {
+                let w = self.written.fetch_add(kept.len() as u64, std::sync::atomic::Ordering::SeqCst) + kept.len() as u64;
                 if w >= self.cap / 10 {
                     self.written.store(0, std::sync::atomic::Ordering::SeqCst);
                     self.trim();

@@ -1,0 +1,44 @@
+{
+ "about": "How a copy goes onto the clipboard, by what it is: a secret (the backup's recovery key, a webhook's address) is marked so each system keeps it out of previews, clipboard history and other devices, and taken off the clipboard after a minute if it's still ours, as Signal's own apps do for a recovery key; links and other text go plainly.",
+ "core": "guild_core::copied::handling",
+ "pure": "copy_handling",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "what": "recovery_key"
+   },
+   "out": {
+    "secret": true,
+    "clear_after_secs": 60
+   }
+  },
+  {
+   "in": {
+    "what": "webhook_url"
+   },
+   "out": {
+    "secret": true,
+    "clear_after_secs": 60
+   }
+  },
+  {
+   "in": {
+    "what": "link"
+   },
+   "out": {
+    "secret": false,
+    "clear_after_secs": null
+   }
+  },
+  {
+   "in": {
+    "what": "text"
+   },
+   "out": {
+    "secret": false,
+    "clear_after_secs": null
+   }
+  }
+ ]
+}

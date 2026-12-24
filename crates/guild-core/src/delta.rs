@@ -22,6 +22,11 @@ pub struct Header {
     pub owner: Aci,
     pub control_group: GroupRef,
     pub everyone_permissions: Permissions,
+    /// The owner deleted the server. Left out while false, so every other
+    /// change hashes as it always did; an older app can't check a deletion
+    /// and refuses it (see DESIGN.md, Deleting a server).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -170,6 +175,7 @@ pub fn diff(a: &Manifest, b: &Manifest) -> ManifestDelta {
             owner: b.owner.clone(),
             control_group: b.control_group.clone(),
             everyone_permissions: b.everyone_permissions,
+            deleted: b.deleted,
         },
         categories: (a.categories != b.categories).then(|| b.categories.clone()),
         roles: (a.roles != b.roles).then(|| b.roles.clone()),
@@ -274,6 +280,7 @@ pub fn apply(parent: &Manifest, d: &ManifestDelta) -> Manifest {
     m.owner = d.header.owner.clone();
     m.control_group = d.header.control_group.clone();
     m.everyone_permissions = d.header.everyone_permissions;
+    m.deleted = d.header.deleted;
     if let Some(x) = &d.categories {
         m.categories = x.clone();
     }
@@ -395,7 +402,7 @@ pub fn rebase(base: &Manifest, ours: &Manifest, theirs: &Manifest, me: &crate::i
             }
         )*};
     }
-    field!(name, description, icon_emoji, owner, control_group, everyone_permissions, categories, roles, emoji, sticker_packs, events, automod, rules, rules_rev, invites, onboarding, channel_follows, webhooks, bridges, commands, vanity, listing, directories);
+    field!(name, description, icon_emoji, owner, control_group, everyone_permissions, categories, roles, emoji, sticker_packs, events, automod, rules, rules_rev, invites, onboarding, channel_follows, webhooks, bridges, commands, vanity, listing, directories, deleted);
     // Stages merge person by person: a moderator bringing someone up while
     // another steps down keeps both.
     if ours.stages != base.stages {

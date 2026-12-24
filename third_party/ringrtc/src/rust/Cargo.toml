@@ -45,7 +45,9 @@ bytes             = { version = "1.11.0"    }
 ctr               = { version = "0.10.1"  }
 hmac              = { version = "0.13.0"   }
 libc              = { version = "0.2.178"    }
-log               = { version = "0.4.29", features = ["std", "max_level_trace", "release_max_level_info"] }
+# sigcord: upstream's "release_max_level_info" is Android's only, below: it
+# holds for every crate in the app it's built into (SIGCORD-PATCH.md).
+log               = { version = "0.4.29", features = ["std", "max_level_trace"] }
 num_enum          = { version = "0.7.5"  }
 prost             = { version = "0.14.1" }
 rand              = { version = "0.10.2", features = ["sys_rng"] }
@@ -137,6 +139,8 @@ required-features = ["sim"]
 
 [target.'cfg(target_os="android")'.dependencies]
 jni = { version = "0.22.4", default-features = false }
+# sigcord: from above; its own library there, so this reaches no one else.
+log = { version = "0.4.29", features = ["release_max_level_info"] }
 
 [dev-dependencies]
 uuid = { version = "1.19.0" }

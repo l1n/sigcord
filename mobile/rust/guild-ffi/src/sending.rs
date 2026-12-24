@@ -9,6 +9,18 @@
 //! start_in_thread {server, id, text, group?, reply_to?} → int
 //!   (start_text for a thread's composer: a reply to `reply_to`, which
 //!   `group` places, if it's in the thread, else to its root)
+//! start_attachment_in_thread {server, id, path, caption?, group?, reply_to?} → int
+//!   (send_attachment for a thread's composer, an absolute path: in the
+//!   thread as start_in_thread's text is, the caption with it; it shows
+//!   there at once, preparing and uploading, and fails there)
+//! send_attachments {group, paths, caption?, reply_to?} → [int]
+//!   (the files waiting above a chat's composer, absolute paths, at most
+//!   ten: a message each, in order, the caption and the reply on the
+//!   first (Client::start_attachments). Each is checked first, so a
+//!   refusal queues none; their timestamps once all are queued)
+//! start_attachments_in_thread {server, id, paths, caption?, group?, reply_to?} → [int]
+//!   (send_attachments for a thread's composer: each in the thread, the
+//!   first in reply to `reply_to` as start_in_thread's text is)
 //! send_outcome {group, sent_at, wait_ms?} → "sent" | "sending"
 //!   (waits, up to wait_ms (default and most 60 s), for a queued message
 //!   to be done: "sent", or its failure as an error; "sending" if it's
@@ -65,6 +77,35 @@ pub(crate) fn handle(s: &Arc<Session>, c: &Client, req: Req) -> anyhow::Result<V
                 _ => None,
             };
             json!(s.rt.block_on(c.start_in_thread(&ServerId(server), &id, &text, r.as_ref()))?)
+        }
+        Req::StartAttachmentInThread { server, id, path, caption, group, reply_to } => {
+            super::check_attachment_path(&path)?;
+            let r = match (group, reply_to) {
+                (Some(g), Some(r)) => Some(MessageRef { group: group_id(&g)?, author: parse_aci(&r.author)?, sent_at: r.sent_at }),
+                _ => None,
+            };
+            json!(s.rt.block_on(c.start_attachment_in_thread(&ServerId(server), &id, &path, &caption, r.as_ref()))?)
+        }
+        Req::SendAttachments { group, paths, caption, reply_to } => {
+            let g = group_id(&group)?;
+            for p in &paths {
+                super::check_attachment_path(p)?;
+            }
+            let r = match reply_to {
+                Some(r) => Some(MessageRef { group: g, author: parse_aci(&r.author)?, sent_at: r.sent_at }),
+                None => None,
+            };
+            json!(s.rt.block_on(c.start_attachments(&g, &paths, &caption, r.as_ref()))?)
+        }
+        Req::StartAttachmentsInThread { server, id, paths, caption, group, reply_to } => {
+            for p in &paths {
+                super::check_attachment_path(p)?;
+            }
+            let r = match (group, reply_to) {
+                (Some(g), Some(r)) => Some(MessageRef { group: group_id(&g)?, author: parse_aci(&r.author)?, sent_at: r.sent_at }),
+                _ => None,
+            };
+            json!(s.rt.block_on(c.start_attachments_in_thread(&ServerId(server), &id, &paths, &caption, r.as_ref()))?)
         }
         Req::SendOutcome { group, sent_at, wait_ms } => {
             let g = group_id(&group)?;
@@ -252,6 +293,93 @@ mod tests {
         wait_for("sent in the thread", || in_thread(h).is_some_and(|m| m.get("sending").is_none() && m["body"] == "first!"));
         assert!(row(h, &g, &at).is_none());
         stop(h);
+    }
+
+    /// The phone's thread composer sends files too: a picture with its
+    /// caption, as a reply in the thread, shows there at once (our copy,
+    /// preparing or uploading) and goes, never in the channel. A path that
+    /// isn't a file is refused at once.
+    #[test]
+    fn a_picture_sent_in_a_thread_goes_in_the_thread() {
+        let (h, g) = demo();
+        let sid = server(h);
+        let me = ok(h, json!({"method": "me"}))["aci"].as_str().unwrap().to_string();
+        let root = ok(h, json!({"method": "send_text", "group": g, "text": "pictures here"}));
+        let tid = ok(h, json!({"method": "create_thread", "group": g, "author": me, "sent_at": root, "name": "owls"}));
+        let reply = ok(h, json!({"method": "start_in_thread", "server": sid, "id": tid, "text": "which owl?"}));
+        let find = |h, at: &Value| {
+            let t = ok(h, json!({"method": "thread_messages", "server": sid, "id": tid}));
+            t.as_array().unwrap().iter().find(|m| m["sent_at"] == *at).cloned()
+        };
+        wait_for("the reply it answers, sent", || find(h, &reply).is_some_and(|m| m.get("sending").is_none()));
+        let dir = std::env::temp_dir().join(format!("sg-ffi-thread-file-{}-{}", std::process::id(), guild_core::ids::now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let owl = dir.join("pasted-owl.png");
+        std::fs::write(&owl, guild_core::png::draw_emoji(64, 0x3D5AFE, guild_core::png::Face::Star)).unwrap();
+
+        let at = ok(h, json!({"method": "start_attachment_in_thread", "server": sid, "id": tid, "path": owl, "caption": "this one",
+            "group": g, "reply_to": {"author": me, "sent_at": reply}}));
+        let in_thread = |h| find(h, &at);
+        let m = in_thread(h).expect("it shows in the thread at once");
+        assert!(m["attachments"][0]["id"].as_str().is_some_and(|id| id.starts_with("sending:")), "{m}");
+        wait_for("sent in the thread", || in_thread(h).is_some_and(|m| m.get("sending").is_none()));
+        let m = in_thread(h).unwrap();
+        assert_eq!(m["body"], "this one");
+        assert_eq!(m["quote"]["sent_at"], reply, "the reply it answers, in the thread: {m}");
+        assert!(row(h, &g, &at).is_none(), "not in the channel");
+
+        let bad: Value = serde_json::from_str(&call(h, &json!({"method": "start_attachment_in_thread", "server": sid, "id": tid, "path": dir}).to_string())).unwrap();
+        assert!(bad["err"].as_str().is_some_and(|e| e.contains("not a regular file")), "{bad}");
+        stop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Several files staged on the phone go as the desktop sends them, a
+    /// message each: the caption and the reply on the first, in a thread
+    /// every one in it. One bad path refuses them all before any is queued.
+    #[test]
+    fn several_files_go_together() {
+        let (h, g) = demo();
+        let sid = server(h);
+        let me = ok(h, json!({"method": "me"}))["aci"].as_str().unwrap().to_string();
+        let dir = std::env::temp_dir().join(format!("sg-ffi-files-{}-{}", std::process::id(), guild_core::ids::now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pics: Vec<String> = (0..3)
+            .map(|i| {
+                let p = dir.join(format!("owl{i}.png"));
+                std::fs::write(&p, guild_core::png::draw_emoji(32, 0x3D5AFE, guild_core::png::Face::Star)).unwrap();
+                p.to_string_lossy().into_owned()
+            })
+            .collect();
+        let hers = ok(h, json!({"method": "send_text", "group": g, "text": "owls?"}));
+        let at = ok(h, json!({"method": "send_attachments", "group": g, "paths": pics, "caption": "three owls",
+            "reply_to": {"author": me, "sent_at": hers}}));
+        let at: Vec<u64> = serde_json::from_value(at).unwrap();
+        assert_eq!(at.len(), 3);
+        for (i, t) in at.iter().enumerate() {
+            let t = json!(t);
+            wait_for("sent", || row(h, &g, &t).is_some_and(|m| m.get("sending").is_none()));
+            let m = row(h, &g, &t).unwrap();
+            assert_eq!(m["attachments"].as_array().map(Vec::len), Some(1), "{m}");
+            assert_eq!(m["body"], if i == 0 { "three owls" } else { "" }, "{m}");
+            assert_eq!(m["quote"]["sent_at"], if i == 0 { json!(hers) } else { Value::Null }, "{m}");
+        }
+
+        let root = ok(h, json!({"method": "send_text", "group": g, "text": "thread of owls"}));
+        let tid = ok(h, json!({"method": "create_thread", "group": g, "author": me, "sent_at": root, "name": "owls"}));
+        let tat = ok(h, json!({"method": "start_attachments_in_thread", "server": sid, "id": tid, "paths": &pics[..2], "caption": "two"}));
+        let thread = ok(h, json!({"method": "thread_messages", "server": sid, "id": tid}));
+        for t in tat.as_array().unwrap() {
+            assert!(thread.as_array().unwrap().iter().any(|m| m["sent_at"] == *t), "{t} in the thread");
+            assert!(row(h, &g, t).is_none(), "not in the channel");
+        }
+
+        let before = ok(h, json!({"method": "messages", "group": g, "limit": 200})).as_array().unwrap().len();
+        let bad: Value = serde_json::from_str(&call(h, &json!({"method": "send_attachments", "group": g, "paths": [pics[0].clone(), dir.to_string_lossy()]}).to_string())).unwrap();
+        assert!(bad["err"].as_str().is_some_and(|e| e.contains("not a regular file")), "{bad}");
+        assert_eq!(ok(h, json!({"method": "messages", "group": g, "limit": 200})).as_array().unwrap().len(), before, "none queued");
+        stop(h);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// New Post through the outbox: the post shows at once in `threads`

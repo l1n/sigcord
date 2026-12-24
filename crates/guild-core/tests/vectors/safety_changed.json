@@ -1,0 +1,14 @@
+{
+ "about": "The banner over a 1:1 chat whose safety number changed: the phone said only its first sentence.",
+ "core": "guild_core::dm_words::safety_changed",
+ "pure": "safety_changed",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "name": "Ada"
+   },
+   "out": "Your safety number with Ada has changed. This could mean they reinstalled Signal or changed devices."
+  }
+ ]
+}

@@ -39,6 +39,21 @@ enum ShareInbox {
     return dir.appendingPathComponent(folder, isDirectory: true)
   }
 
+  /// Keep `dir`, made if it isn't there, and all in it out of iCloud's and
+  /// Finder's backups (docs/design/encryption-at-rest.md, The phones' own
+  /// backups). The mark is the folder's own, so one made again has lost
+  /// it: marked at every start. Whether it took, read back.
+  @discardableResult
+  static func noBackup(_ dir: URL) -> Bool {
+    var marked = URLResourceValues()
+    marked.isExcludedFromBackup = true
+    var url = dir
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    try? url.setResourceValues(marked)
+    let now = try? URL(fileURLWithPath: dir.path).resourceValues(forKeys: [.isExcludedFromBackupKey])
+    return now?.isExcludedFromBackup == true
+  }
+
   /// A file name that stays in its folder (the same rules as the app's
   /// FilesChannel.safeName).
   static func safeName(_ name: String) -> String {
@@ -204,6 +219,8 @@ final class ShareWriter {
     created = Int64(now.timeIntervalSince1970 * 1000)
     id = String(format: "%013lld-%@", created, UUID().uuidString)
     self.root = root
+    // Perhaps before the app ever ran.
+    ShareInbox.noBackup(root)
     tmp = root.appendingPathComponent(".tmp-" + id, isDirectory: true)
     try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
   }

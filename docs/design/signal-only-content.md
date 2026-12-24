@@ -37,5 +37,5 @@ one-line summary) with the names it knows, so the desktop and the phones
 say the same, and notifications, search results, the inbox and quotes of
 these use the summary ("👤 Contact: Ada Lovelace", "🎁 Gift badge"). Signal
 sends no quote text for them; a quote shows the summary while we still hold
-the original. History transferred from the phone when linking still turns
-these into short italic lines (`transfer.rs`).
+the original. History transferred from the phone when linking brings the
+same ones (`transfer.rs`).

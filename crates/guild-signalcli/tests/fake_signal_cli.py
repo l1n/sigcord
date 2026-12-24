@@ -4,17 +4,52 @@ Only what guild-signalcli uses. Messages that start with "echo:" make a fake
 "Bob" answer in the same group, so tests can see incoming envelopes. Ones
 that start with "dm-log:" make Bob send us a debug log 1:1 (and Carol a
 picture), as testers' apps do (guild-admind's dev bot keeps the log).
+Tests may call two methods of the fake's own: fakeConflicts (the next n
+changes to a group meet another admin's, as signal-cli reports a 409 once
+its own retry is spent) and fakeCounts (how often each method was called).
+"dm-iphone:" makes Carol message us "iphone" 1:1 (the dev bot's iPhone
+sign-ups). With FAKE_SIGNAL_GROUP set, a group with that id (Carol in it)
+is there from the start; with FAKE_SIGNAL_SENT, every send is appended to
+that file as a JSON line {"to": group id, recipient or "self", "message"}.
+
+Our own identity as signal-cli 0.14.11 gives it: getUserStatus on our own
+number asks contact discovery, which without the number's access key names
+its PNI, so that's what it answers; listContacts on our number reads
+signal-cli's store, whose `uuid` is always the ACI.
+
+Others, played by tests: fakeGroup {id, name, description, members,
+admins, by, quiet} puts us in a group as `by` (an admin) would, with the
+UPDATE envelope that brings (none if quiet: added while we were away);
+fakeReceive {envelopes, files} delivers envelopes, with files (base64 by
+attachment id) for getAttachment; fakeSent answers every group send so far
+as {"to", "message"}; fakeFail {method, n} makes the next n calls of a
+method fail, as signal-cli answers when it can't.
 """
 import base64, json, os, sys, time, uuid
 
 ME_NUM = "+15550000001"
 ME = "00000000-0000-4000-8000-000000000001"
+ME_PNI = "00000000-0000-4000-8000-0000000000f1"
 BOB = "00000000-0000-4000-8000-00000000000b"
 CAROL = "00000000-0000-4000-8000-00000000000c"
 groups = {}
 packs = {}
 files = {}
+sent = []
 clock = [int(time.time() * 1000)]
+conflicts = {"n": 0, "member": None}
+counts = {}
+fails = {}
+if os.environ.get("FAKE_SIGNAL_GROUP"):
+    _g = os.environ["FAKE_SIGNAL_GROUP"]
+    groups[_g] = {"id": _g, "name": "sigcord updates", "description": "", "members": {ME, CAROL}, "admins": {ME}, "announce": True}
+
+
+def record(to, message):
+    path = os.environ.get("FAKE_SIGNAL_SENT")
+    if path:
+        with open(path, "a") as f:
+            f.write(json.dumps({"to": to, "message": message}) + "\n")
 
 
 def tick():
@@ -46,12 +81,59 @@ def group_json(g):
     }
 
 
+def meet_another_change(gid):
+    """A conflict, if fakeConflicts asked for one: another admin's change
+    (adding `member`) took the revision first."""
+    if conflicts["n"] <= 0:
+        return
+    conflicts["n"] -= 1
+    if conflicts["member"]:
+        groups[gid]["members"].add(conflicts["member"])
+        conflicts["member"] = None
+    raise IOError("Failed to send message: [409] Conflict (ConflictException)")
+
+
 def handle(method, p):
+    counts[method] = counts.get(method, 0) + 1
+    if method == "fakeConflicts":
+        conflicts["n"], conflicts["member"] = int(p.get("n", 1)), p.get("member")
+        return {}
+    if method == "fakeCounts":
+        return counts
+    if method == "fakeFail":
+        fails[p["method"]] = int(p.get("n", 1))
+        return {}
+    if fails.get(method, 0) > 0:
+        fails[method] -= 1
+        raise IOError(f"{method} failed (fakeFail)")
+    if method == "fakeSent":
+        return sent
+    if method == "fakeGroup":
+        gid, by = p["id"], p["by"]
+        groups[gid] = {"id": gid, "name": p.get("name", ""), "description": p.get("description", ""),
+                       "members": set(p["members"]), "admins": set(p["admins"]), "announce": False}
+        if not p.get("quiet"):
+            ts = tick()
+            out({"jsonrpc": "2.0", "method": "receive", "params": {"envelope": {
+                "sourceUuid": by, "sourceNumber": None, "sourceDevice": 1, "timestamp": ts,
+                "dataMessage": {"timestamp": ts, "groupInfo": {"groupId": gid, "groupName": groups[gid]["name"],
+                                                               "revision": 2, "type": "UPDATE"}}},
+                "account": ME_NUM}})
+        return {}
+    if method == "fakeReceive":
+        for k, v in (p.get("files") or {}).items():
+            files[k] = base64.b64decode(v)
+        for env in p.get("envelopes", []):
+            out({"jsonrpc": "2.0", "method": "receive", "params": {"envelope": env, "account": ME_NUM}})
+        return {}
     if method == "listAccounts":
-        return [{"number": ME_NUM}]
+        return [{"number": ME_NUM, "aci": ME}]
     if method == "getUserStatus":
-        return [{"recipient": ME_NUM, "number": ME_NUM, "uuid": ME, "isRegistered": True}]
+        return [{"recipient": r, "number": r, "uuid": ME_PNI if r == ME_NUM else BOB, "isRegistered": True}
+                for r in as_list(p, "recipient")]
     if method == "listContacts":
+        if ME_NUM in as_list(p, "recipient"):
+            return [{"number": ME_NUM, "uuid": ME, "name": "", "profile": None}]
         return [{"number": "+15550000002", "uuid": BOB, "name": "Bob", "profile": None}]
     if method == "listGroups":
         ids = as_list(p, "groupId")
@@ -65,6 +147,8 @@ def handle(method, p):
                            "members": {ME} | set(as_list(p, "member")), "admins": {ME}, "announce": False}
             # Made with its link and permissions, as signal-cli does.
             p = {k: v for k, v in p.items() if k in ("link", "setPermissionSendMessages")}
+        if not made:
+            meet_another_change(gid)
         g = groups[gid]
         if ME not in g["admins"] and (as_list(p, "member") or as_list(p, "removeMember")):
             raise PermissionError("Not an admin")
@@ -95,6 +179,7 @@ def handle(method, p):
             return {"groupId": gid, "timestamp": tick(), "results": []}
         return {"timestamp": tick(), "results": []}
     if method == "quitGroup":
+        meet_another_change(p["groupId"])
         groups[p["groupId"]]["members"].discard(ME)
         return {"timestamp": tick(), "results": []}
     if method == "listDevices":
@@ -102,6 +187,14 @@ def handle(method, p):
                 {"id": 2, "name": "bridge", "createdTimestamp": 1765100000000, "lastSeenTimestamp": 1765800000000}]
     if method == "getAttachment":
         return {"data": base64.b64encode(files[p["id"]]).decode()}
+    if method == "send" and "groupId" not in p:
+        to = as_list(p, "recipient")
+        if p.get("noteToSelf"):
+            to = ["self"]
+        if len(to) != 1:
+            raise ValueError("one recipient or noteToSelf")
+        record(to[0], p.get("message", ""))
+        return {"timestamp": tick(), "results": [{"type": "SUCCESS"}]}
     if method == "send":
         gid = p["groupId"]
         if ME not in groups[gid]["members"]:
@@ -111,6 +204,12 @@ def handle(method, p):
                 raise FileNotFoundError(a)
         ts = tick()
         msg = p.get("message", "")
+        record(gid, msg)
+        sent.append({"to": gid, "message": msg})
+        if msg.startswith("dm-iphone:"):
+            out({"jsonrpc": "2.0", "method": "receive", "params": {"envelope": {
+                "sourceUuid": CAROL, "sourceNumber": "+15550000003", "sourceName": "Carol", "timestamp": ts + 1,
+                "dataMessage": {"timestamp": ts + 1, "message": "iphone"}}, "account": ME_NUM}})
         if msg.startswith("dm-log:"):
             files["LOG1"] = b"sigcord debug log\nApp:     sigcord 1.0.0 (1001)\n----\n" + msg[7:].encode() + b"\n"
             files["PIC1"] = b"not a log"

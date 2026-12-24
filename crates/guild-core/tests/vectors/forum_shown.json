@@ -1,0 +1,112 @@
+{
+ "about": "The posts a tag filter shows: those with any of the picked tags, a tag the forum no longer has not counting, every post with none picked. The computer filtered by one tag at a time.",
+ "core": "guild_core::forum_words::shown",
+ "pure": "forum_shown",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "forum_tags": [
+     "help",
+     "idea",
+     "ui"
+    ],
+    "picked": [],
+    "posts": [
+     [
+      "help"
+     ],
+     [
+      "idea",
+      "ui"
+     ],
+     []
+    ]
+   },
+   "out": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "in": {
+    "forum_tags": [
+     "help",
+     "idea",
+     "ui"
+    ],
+    "picked": [
+     "idea"
+    ],
+    "posts": [
+     [
+      "help"
+     ],
+     [
+      "idea",
+      "ui"
+     ],
+     []
+    ]
+   },
+   "out": [
+    1
+   ]
+  },
+  {
+   "in": {
+    "forum_tags": [
+     "help",
+     "idea",
+     "ui"
+    ],
+    "picked": [
+     "help",
+     "ui"
+    ],
+    "posts": [
+     [
+      "help"
+     ],
+     [
+      "idea",
+      "ui"
+     ],
+     []
+    ]
+   },
+   "out": [
+    0,
+    1
+   ]
+  },
+  {
+   "in": {
+    "forum_tags": [
+     "help",
+     "idea",
+     "ui"
+    ],
+    "picked": [
+     "gone"
+    ],
+    "posts": [
+     [
+      "help"
+     ],
+     [
+      "idea",
+      "ui"
+     ],
+     []
+    ]
+   },
+   "out": [
+    0,
+    1,
+    2
+   ]
+  }
+ ]
+}

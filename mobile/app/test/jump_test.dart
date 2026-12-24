@@ -239,8 +239,8 @@ void main() {
     expect(line.top - listRect(tester).top, inInclusiveRange(0, 24));
     expect(onScreen(tester, 'message 59'), isFalse);
     // Twenty unread messages are more than a screen: Jump to present offers the rest.
-    expect(find.text('Jump to present'), findsOneWidget);
-    expect(chat.jumps.presentLabel, 'You’re viewing older messages');
+    expect(find.text('Jump To Present'), findsOneWidget);
+    expect(chat.jumps.presentLabel, "You're viewing older messages");
   });
 
   testWidgets('with nothing unread it opens at the newest message, and so does the next chat', (tester) async {
@@ -248,7 +248,7 @@ void main() {
     expect(find.byType(NewDivider), findsNothing);
     expect(find.byKey(const ValueKey('unread-bar')), findsNothing);
     expect(onScreen(tester, 'message 59'), isTrue);
-    expect(find.text('Jump to present'), findsNothing);
+    expect(find.text('Jump To Present'), findsNothing);
 
     // Scrolled up, then another chat opens: at its newest.
     await tester.drag(find.byType(ListView), const Offset(0, 900));
@@ -263,10 +263,10 @@ void main() {
       (tester) async {
     final chat = await _pump(tester, _Chat(initial: messages(0, 60), newAt: 40));
     expect(find.textContaining('20 new messages since '), findsOneWidget);
-    expect(find.text('Mark as read'), findsOneWidget);
+    expect(find.text('Mark As Read'), findsOneWidget);
 
     // Read down to the newest: the line goes out of view above, the bar stays.
-    await tester.tap(find.text('Jump to present'));
+    await tester.tap(find.text('Jump To Present'));
     await tester.pumpAndSettle();
     expect(onScreen(tester, 'message 59'), isTrue);
     expect(onScreen(tester, 'message 40'), isFalse);
@@ -278,7 +278,7 @@ void main() {
     expect(onScreen(tester, 'message 40'), isTrue);
     expect(tester.getRect(find.byType(NewDivider)).top - listRect(tester).top, inInclusiveRange(0, 24));
 
-    await tester.tap(find.text('Mark as read'));
+    await tester.tap(find.text('Mark As Read'));
     await tester.pumpAndSettle();
     expect(chat.marked, 1);
     expect(find.byKey(const ValueKey('unread-bar')), findsNothing);
@@ -311,30 +311,30 @@ void main() {
     // Less than a screen up: nothing yet.
     await tester.drag(find.byType(ListView), const Offset(0, 200));
     await tester.pumpAndSettle();
-    expect(find.text('Jump to present'), findsNothing);
+    expect(find.text('Jump To Present'), findsNothing);
     // Sending takes us down to what we sent, as in Discord.
     chat.add({'author': 'me', 'sent_at': 2000, 'body': 'mine', 'is_me': true});
     await tester.pumpAndSettle();
     expect(onScreen(tester, 'mine'), isTrue);
-    expect(find.text('Jump to present'), findsNothing);
+    expect(find.text('Jump To Present'), findsNothing);
     // Someone else's below, while scrolled up: Jump to present says so.
     await tester.drag(find.byType(ListView), const Offset(0, 200));
     await tester.pumpAndSettle();
-    expect(find.text('Jump to present'), findsNothing);
+    expect(find.text('Jump To Present'), findsNothing);
     chat.add({'author': 'a1', 'sent_at': 2001, 'body': 'theirs'});
     await tester.pumpAndSettle();
     expect(find.text('1 new message'), findsOneWidget);
-    expect(find.text('Jump to present'), findsOneWidget);
-    await tester.tap(find.text('Jump to present'));
+    expect(find.text('Jump To Present'), findsOneWidget);
+    await tester.tap(find.text('Jump To Present'));
     await tester.pumpAndSettle();
     expect(onScreen(tester, 'theirs'), isTrue);
-    expect(find.text('Jump to present'), findsNothing);
+    expect(find.text('Jump To Present'), findsNothing);
     expect(chat.jumps.newBelow, 0);
 
     // More than a screen up.
     await tester.drag(find.byType(ListView), const Offset(0, 1000));
     await tester.pumpAndSettle();
-    expect(find.text('You’re viewing older messages'), findsOneWidget);
+    expect(find.text("You're viewing older messages"), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('jump-to-present')));
     await tester.pumpAndSettle();
     expect(onScreen(tester, 'theirs'), isTrue);
@@ -342,13 +342,13 @@ void main() {
     chat.add({'author': 'a2', 'sent_at': 2002, 'body': 'another'});
     await tester.pumpAndSettle();
     expect(onScreen(tester, 'another'), isTrue);
-    expect(find.text('Jump to present'), findsNothing);
+    expect(find.text('Jump To Present'), findsNothing);
   });
 
   testWidgets('scrolled up, a message coming in leaves the view where it is', (tester) async {
     final chat = await _pump(tester, _Chat(initial: messages(0, 60), newAt: 40));
     // The bar's tap puts the NEW line at the top; then someone posts.
-    await tester.tap(find.text('Jump to present'));
+    await tester.tap(find.text('Jump To Present'));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('unread-bar')));
     await tester.pumpAndSettle();
@@ -372,12 +372,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getRect(find.byType(NewDivider)).top, moreOrLessEquals(line.top + 100, epsilon: 1));
     // At the newest, they show at the bottom as before.
-    await tester.tap(find.text('Jump to present'));
+    await tester.tap(find.text('Jump To Present'));
     await tester.pumpAndSettle();
     chat.add({'author': 'a1', 'sent_at': 2004, 'body': 'newest'});
     await tester.pumpAndSettle();
     expect(onScreen(tester, 'newest'), isTrue);
-    expect(find.text('Jump to present'), findsNothing);
+    expect(find.text('Jump To Present'), findsNothing);
   });
 
   testWidgets('scrolled up, the place holds whatever changes below: an image loading, the typing line, a burst',
@@ -526,7 +526,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(onScreen(tester, 'message 1'), isTrue);
     expect(chat.jumps.flashing, keyOf(1));
-    expect(find.text('Jump to present'), findsNothing, reason: 'threads leave it out');
+    expect(find.text('Jump To Present'), findsNothing, reason: 'threads leave it out');
     await settleTimers(tester);
   });
 
@@ -560,17 +560,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getRect(find.text('message 40')).top, moreOrLessEquals(was.top, epsilon: 1));
     expect(onScreen(tester, 'message 59'), isFalse);
-    expect(find.text('You’re viewing older messages'), findsOneWidget, reason: 'Jump to present still offers the way down');
+    expect(find.text("You're viewing older messages"), findsOneWidget, reason: 'Jump to present still offers the way down');
 
     // Read down to the newest and leave: it opens at the newest again.
-    await tester.tap(find.text('Jump to present'));
+    await tester.tap(find.text('Jump To Present'));
     await tester.pumpAndSettle();
     chat.go('random', messages(100, 160));
     await tester.pumpAndSettle();
     chat.go('general', messages(0, 60));
     await tester.pumpAndSettle();
     expect(onScreen(tester, 'message 59'), isTrue);
-    expect(find.text('Jump to present'), findsNothing);
+    expect(find.text('Jump To Present'), findsNothing);
 
     // And through a screen without the list (a forum): still kept.
     await tester.drag(find.byType(ListView), const Offset(0, 900));

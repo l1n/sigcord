@@ -28,6 +28,7 @@ use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{mpsc, oneshot};
 
 pub mod parse;
+mod revisions;
 
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 
@@ -169,7 +170,12 @@ impl Rpc {
 
 fn map_error(msg: &str) -> BackendError {
     let l = msg.to_lowercase();
-    if l.contains("not a member") || l.contains("permission") || l.contains("not allowed") || l.contains("admin") {
+    // signal-cli's words for the group server's 409 (another change took
+    // the revision first), once its own one retry is spent: "Failed to
+    // send message: [409] Conflict (ConflictException)".
+    if l.contains("conflictexception") || l.contains("[409]") {
+        BackendError::Conflict
+    } else if l.contains("not a member") || l.contains("permission") || l.contains("not allowed") || l.contains("admin") {
         BackendError::Forbidden(msg.into())
     } else if l.contains("not found") || l.contains("unknown") || l.contains("invalid group") {
         BackendError::NotFound(msg.into())
@@ -228,6 +234,8 @@ pub struct SignalCliBackend {
     rpc: Arc<Rpc>,
     me: Aci,
     number: String,
+    /// Our PNI, once asked for (`own_pni`).
+    pni: tokio::sync::OnceCell<Option<Aci>>,
     events: tokio::sync::Mutex<mpsc::UnboundedReceiver<BackendEvent>>,
     /// Sticker packs we've asked signal-cli to install.
     installed_packs: Mutex<BTreeSet<String>>,
@@ -252,15 +260,7 @@ impl SignalCliBackend {
         };
         let (raw_tx, mut raw_rx) = mpsc::unbounded_channel::<Value>();
         let rpc = Rpc::spawn(&opts, Some(&number), Some(raw_tx))?;
-        let status = rpc.call("getUserStatus", json!({"recipient": [number]})).await?;
-        let uuid = status
-            .as_array()
-            .and_then(|a| a.first())
-            .and_then(|s| s.get("uuid"))
-            .and_then(Value::as_str)
-            .ok_or_else(|| anyhow!("could not find our own ACI"))?
-            .to_string();
-        let me = Aci(uuid);
+        let me = own_aci(&rpc, &number).await?;
         let (tx, rx) = mpsc::unbounded_channel();
         let attachment_groups = Arc::new(Mutex::new(HashMap::new()));
         // Turn raw envelopes into events. Group changes need a listGroups
@@ -271,6 +271,7 @@ impl SignalCliBackend {
         let (envelopes, _) = tokio::sync::broadcast::channel(256);
         let raw_out = envelopes.clone();
         tokio::spawn(async move {
+            let mut seen = revisions::Revisions::default();
             let _ = tx.send(BackendEvent::Connection { connected: true });
             while let Some(raw) = raw_rx.recv().await {
                 if raw.get("__closed").is_some() {
@@ -282,6 +283,27 @@ impl SignalCliBackend {
                     let _ = raw_out.send(env.clone());
                 }
                 let mapped = parse::envelope(env, &me2);
+                // The group's new state first, so the envelope's messages
+                // are taken by the group as it now is (an announcement-only
+                // group's rule; see DESIGN.md, Announcement-only groups).
+                for (g, marked) in seen.to_read(&mapped) {
+                    match fetch_group(&rpc2, &g).await {
+                        Ok(Some(info)) if info.members.contains(&me2) || info.pending.contains(&me2) => {
+                            let _ = tx.send(BackendEvent::GroupUpdated { info });
+                        }
+                        // Only at a new revision, of a group signal-cli
+                        // doesn't list: nothing to go on (revisions.rs).
+                        Ok(None) if !marked => {}
+                        Ok(info) => {
+                            // Worth seeing: a group we were just added to
+                            // that doesn't list us means we have our own
+                            // identity wrong.
+                            tracing::info!("group {g:?} changed and doesn't list us ({} members): taken as left", info.map(|i| i.members.len()).unwrap_or(0));
+                            let _ = tx.send(BackendEvent::GroupLeft { group: g });
+                        }
+                        Err(e) => tracing::warn!("could not refresh group: {e}"),
+                    }
+                }
                 for ev in mapped.events {
                     if let BackendEvent::Message { group, attachments, .. } = &ev {
                         let mut m = ag.lock().unwrap();
@@ -291,23 +313,13 @@ impl SignalCliBackend {
                     }
                     let _ = tx.send(ev);
                 }
-                for g in mapped.group_changed {
-                    match fetch_group(&rpc2, &g).await {
-                        Ok(Some(info)) if info.members.contains(&me2) || info.pending.contains(&me2) => {
-                            let _ = tx.send(BackendEvent::GroupUpdated { info });
-                        }
-                        Ok(_) => {
-                            let _ = tx.send(BackendEvent::GroupLeft { group: g });
-                        }
-                        Err(e) => tracing::warn!("could not refresh group: {e}"),
-                    }
-                }
             }
         });
         Ok(SignalCliBackend {
             rpc,
             me,
             number,
+            pni: Default::default(),
             events: tokio::sync::Mutex::new(rx),
             installed_packs: Mutex::new(BTreeSet::new()),
             attachment_groups,
@@ -342,6 +354,119 @@ impl SignalCliBackend {
         self.installed_packs.lock().unwrap().insert(pack.pack_id.clone());
         Ok(())
     }
+
+    /// One updateGroup call. signal-cli makes each kind of change a
+    /// revision of its own, leaving out what its copy of the group has.
+    async fn update_group_once(&self, group: &GroupId, change: GroupChange) -> BResult<()> {
+        let list = |v: &[Aci]| json!(v.iter().map(|a| a.0.clone()).collect::<Vec<_>>());
+        let mut p = json!({"groupId": group.to_base64()});
+        if !change.add_members.is_empty() {
+            p["members"] = list(&change.add_members);
+        }
+        if !change.remove_members.is_empty() {
+            p["removeMembers"] = list(&change.remove_members);
+        }
+        if !change.make_admin.is_empty() {
+            p["admins"] = list(&change.make_admin);
+        }
+        if !change.revoke_admin.is_empty() {
+            p["removeAdmins"] = list(&change.revoke_admin);
+        }
+        if let Some(t) = &change.title {
+            p["name"] = json!(t);
+        }
+        if let Some(d) = &change.description {
+            p["description"] = json!(d);
+        }
+        if let Some(a) = change.announcement_only {
+            p["setPermissionSendMessages"] = json!(if a { "only-admins" } else { "every-member" });
+        }
+        // signal-cli approves requesting members named in `members` and
+        // turns down those in `removeMembers`.
+        let approval = change.link_approval.unwrap_or(true);
+        match (change.invite_link, change.link_approval) {
+            (Some(true), _) | (None, Some(_)) => p["link"] = json!(if approval { "enabled-with-approval" } else { "enabled" }),
+            (Some(false), _) => p["link"] = json!("disabled"),
+            (None, None) => {}
+        }
+        if change.reset_invite_link {
+            p["resetLink"] = json!(true);
+        }
+        if !change.add_members.is_empty() || !change.make_admin.is_empty() {
+            // Only admins may add people or edit details in server groups.
+            p["setPermissionAddMember"] = json!("only-admins");
+            p["setPermissionEditDetails"] = json!("only-admins");
+        }
+        // A plain group's own settings, when asked for, win.
+        let who = |w: WhoMay| json!(if w == WhoMay::Members { "every-member" } else { "only-admins" });
+        if let Some(w) = change.members_access {
+            p["setPermissionAddMember"] = who(w);
+        }
+        if let Some(w) = change.details_access {
+            p["setPermissionEditDetails"] = who(w);
+        }
+        if change.avatar.is_some() {
+            return Err(BackendError::Unsupported("group photos"));
+        }
+        self.rpc.call("updateGroup", p).await?;
+        Ok(())
+    }
+
+    async fn join_by_link_once(&self, url: &str) -> BResult<InvitePreview> {
+        let r = self.rpc.call("joinGroup", json!({"uri": url})).await?;
+        let id = r
+            .get("groupId")
+            .and_then(Value::as_str)
+            .and_then(|g| GroupId::from_base64(g).ok())
+            .ok_or_else(|| BackendError::Other("joinGroup gave no group id".into()))?;
+        let requested = r.get("onlyRequested").and_then(Value::as_bool).unwrap_or(false);
+        let info = if requested { None } else { fetch_group(&self.rpc, &id).await? };
+        Ok(InvitePreview {
+            group: GroupRef { id, master_key: None },
+            title: info.as_ref().map(|i| i.title.clone()).unwrap_or_default(),
+            description: info.as_ref().map(|i| i.description.clone()).unwrap_or_default(),
+            member_count: info.as_ref().map(|i| i.members.len() as u32).unwrap_or(0),
+            approval: requested,
+            requested,
+            joined: !requested,
+            server: false,
+        })
+    }
+}
+
+/// Our own ACI, as signal-cli stored it when the account was linked.
+///
+/// Not `getUserStatus` on our own number: that asks Signal's contact
+/// discovery, which names a number's ACI only to someone holding its access
+/// key and otherwise its PNI (signal-cli's `RegisteredUser.getServiceId`).
+/// For our own number signal-cli sends none, so the answer was our PNI, and
+/// we then found ourselves in no group: nothing we created was ours to
+/// manage, and no server we were added to ever loaded. `listContacts` on our
+/// number reads its own store instead, and its `uuid` is only ever an ACI
+/// (`RecipientAddress.uuid()`).
+async fn own_aci(rpc: &Rpc, number: &str) -> anyhow::Result<Aci> {
+    match rpc.call("listContacts", json!({"recipient": [number], "allRecipients": true})).await {
+        Ok(v) => {
+            // Asked for our number alone, so ours is the one entry.
+            let list = v.as_array().cloned().unwrap_or_default();
+            let ours = list.iter().find(|c| c.get("number").and_then(Value::as_str) == Some(number)).or((list.len() == 1).then(|| &list[0]));
+            if let Some(aci) = ours.and_then(uuid_of) {
+                return Ok(aci);
+            }
+            tracing::warn!("signal-cli's store has no ACI for our own number");
+        }
+        Err(e) => tracing::warn!("reading our own ACI from signal-cli failed: {e}"),
+    }
+    // What we did before: right only when discovery gives the ACI.
+    let status = rpc.call("getUserStatus", json!({"recipient": [number]})).await?;
+    let aci = status.as_array().and_then(|a| a.first()).and_then(uuid_of).ok_or_else(|| anyhow!("could not find our own ACI"))?;
+    tracing::warn!("going by contact discovery for our own ACI ({}); if that's our PNI, we'll find ourselves in no group", aci.0);
+    Ok(aci)
+}
+
+/// An answer's `uuid`, if it is one.
+fn uuid_of(v: &Value) -> Option<Aci> {
+    v.get("uuid").and_then(Value::as_str).filter(|u| uuid::Uuid::parse_str(u).is_ok()).map(|u| Aci(u.to_lowercase()))
 }
 
 async fn fetch_group(rpc: &Rpc, g: &GroupId) -> Result<Option<GroupInfo>, BackendError> {
@@ -353,6 +478,28 @@ async fn fetch_group(rpc: &Rpc, g: &GroupId) -> Result<Option<GroupInfo>, Backen
 impl Backend for SignalCliBackend {
     fn me(&self) -> Aci {
         self.me.clone()
+    }
+
+    /// What contact discovery names our own number: our PNI (see
+    /// `own_aci`), which is what we took for ourselves before reading our
+    /// ACI from signal-cli's store, so what owns anything we made then.
+    /// signal-cli has no other way to say it (neither `listAccounts` nor
+    /// `listContacts` gives one). Asked the first time it's wanted (only
+    /// guild-admind's `own-servers` and `delete-own-server` want it) and
+    /// kept; asked again after a failure. `None` if discovery names our
+    /// ACI instead.
+    async fn own_pni(&self) -> Option<Aci> {
+        let ask = || async {
+            let v = self.rpc.call("getUserStatus", json!({"recipient": [self.number]})).await?;
+            Ok::<_, BackendError>(v.as_array().and_then(|a| a.first()).and_then(uuid_of).filter(|a| a != &self.me))
+        };
+        match self.pni.get_or_try_init(ask).await {
+            Ok(pni) => pni.clone(),
+            Err(e) => {
+                tracing::warn!("asking contact discovery for our own PNI failed: {e}");
+                None
+            }
+        }
     }
 
     fn capabilities(&self) -> Capabilities {
@@ -473,70 +620,37 @@ impl Backend for SignalCliBackend {
     }
 
     async fn update_group(&self, group: &GroupId, change: GroupChange) -> BResult<()> {
-        let list = |v: &[Aci]| json!(v.iter().map(|a| a.0.clone()).collect::<Vec<_>>());
-        let mut p = json!({"groupId": group.to_base64()});
-        if !change.add_members.is_empty() {
-            p["members"] = list(&change.add_members);
-        }
-        if !change.remove_members.is_empty() {
-            p["removeMembers"] = list(&change.remove_members);
-        }
-        if !change.make_admin.is_empty() {
-            p["admins"] = list(&change.make_admin);
-        }
-        if !change.revoke_admin.is_empty() {
-            p["removeAdmins"] = list(&change.revoke_admin);
-        }
-        if let Some(t) = &change.title {
-            p["name"] = json!(t);
-        }
-        if let Some(d) = &change.description {
-            p["description"] = json!(d);
-        }
-        if let Some(a) = change.announcement_only {
-            p["setPermissionSendMessages"] = json!(if a { "only-admins" } else { "every-member" });
-        }
-        // signal-cli approves requesting members named in `members` and
-        // turns down those in `removeMembers`.
-        if let Some(on) = change.invite_link {
-            p["link"] = json!(if on { "enabled-with-approval" } else { "disabled" });
-        }
-        if change.reset_invite_link {
-            p["resetLink"] = json!(true);
-        }
-        if !change.add_members.is_empty() || !change.make_admin.is_empty() {
-            // Only admins may add people or edit details in server groups.
-            p["setPermissionAddMember"] = json!("only-admins");
-            p["setPermissionEditDetails"] = json!("only-admins");
-        }
-        self.rpc.call("updateGroup", p).await?;
-        Ok(())
+        // signal-cli fetches the group and tries once more itself when its
+        // change meets another; past that, we do as Signal's apps do: fetch
+        // it again and send what's left (see DESIGN.md, Reconciliation).
+        let first = &std::sync::atomic::AtomicBool::new(true);
+        let change = &change;
+        guild_core::group_retry::retry_conflicts(move || async move {
+            if first.swap(false, Ordering::Relaxed) {
+                return self.update_group_once(group, change.clone()).await;
+            }
+            let Some(now) = fetch_group(&self.rpc, group).await? else {
+                return Err(BackendError::NotFound("group".into()));
+            };
+            let left = change.left_to_do(&now);
+            if left.is_empty() {
+                return Ok(());
+            }
+            self.update_group_once(group, left).await
+        })
+        .await
     }
 
     async fn join_by_link(&self, url: &str) -> BResult<InvitePreview> {
-        let r = self.rpc.call("joinGroup", json!({"uri": url})).await?;
-        let id = r
-            .get("groupId")
-            .and_then(Value::as_str)
-            .and_then(|g| GroupId::from_base64(g).ok())
-            .ok_or_else(|| BackendError::Other("joinGroup gave no group id".into()))?;
-        let requested = r.get("onlyRequested").and_then(Value::as_bool).unwrap_or(false);
-        let info = if requested { None } else { fetch_group(&self.rpc, &id).await? };
-        Ok(InvitePreview {
-            group: GroupRef { id, master_key: None },
-            title: info.as_ref().map(|i| i.title.clone()).unwrap_or_default(),
-            description: info.as_ref().map(|i| i.description.clone()).unwrap_or_default(),
-            member_count: info.as_ref().map(|i| i.members.len() as u32).unwrap_or(0),
-            approval: requested,
-            requested,
-            joined: !requested,
-            server: false,
-        })
+        guild_core::group_retry::retry_conflicts(|| self.join_by_link_once(url)).await
     }
 
     async fn leave_group(&self, group: &GroupId) -> BResult<()> {
-        self.rpc.call("quitGroup", json!({"groupId": group.to_base64()})).await?;
-        Ok(())
+        guild_core::group_retry::retry_conflicts(|| async {
+            self.rpc.call("quitGroup", json!({"groupId": group.to_base64()})).await?;
+            Ok(())
+        })
+        .await
     }
 
     async fn upload_sticker_pack(&self, upload: StickerUpload) -> BResult<PackRef> {
@@ -589,8 +703,11 @@ impl Backend for SignalCliBackend {
         if let Some(e) = emoji {
             p["memberLabelEmoji"] = json!(e);
         }
-        self.rpc.call("updateGroup", p).await?;
-        Ok(())
+        guild_core::group_retry::retry_conflicts(|| async {
+            self.rpc.call("updateGroup", p.clone()).await?;
+            Ok(())
+        })
+        .await
     }
 }
 
@@ -605,5 +722,19 @@ fn sniff_image(b: &[u8]) -> (&'static str, &'static str) {
         ("webp", "image/webp")
     } else {
         ("png", "image/png")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signal_clis_409_is_a_conflict() {
+        // What signal-cli 0.14.11's updateGroup and quitGroup say when the
+        // group server's 409 outlasts its own retry.
+        assert!(matches!(map_error("Failed to send message: [409] Conflict (ConflictException)"), BackendError::Conflict));
+        assert!(matches!(map_error("User is not a member in group"), BackendError::Forbidden(_)));
+        assert!(matches!(map_error("Failed to send message: [500] (NonSuccessfulResponseCodeException)"), BackendError::Other(_)));
     }
 }

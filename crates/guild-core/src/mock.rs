@@ -5,7 +5,10 @@
 //! only accept messages from admins, every device of an account (including
 //! the sender's other devices) receives messages, sticker packs are
 //! immutable uploads, and reactions that aren't real emoji are dropped the way
-//! Signal-Android drops them.
+//! Signal-Android drops them. Group changes are a fetch and a write, and a
+//! write built on a revision someone else's change took first is refused,
+//! as Signal's group server refuses it (409); tests can make such a change
+//! land in between (`interpose`, `race_group_changes`).
 
 use crate::backend::*;
 use crate::emoji::is_signal_reaction_emoji;
@@ -30,6 +33,8 @@ struct Account {
 struct Net {
     accounts: HashMap<Aci, Account>,
     groups: HashMap<GroupId, GroupInfo>,
+    /// Group photos by their key ([`GroupInfo::avatar`]).
+    group_photos: HashMap<String, Vec<u8>>,
     /// Pack id → (ref, title, author, stickers).
     packs: HashMap<String, (PackRef, String, String, Vec<(Vec<u8>, String)>)>,
     /// A pack's cover, when one was chosen (else its first).
@@ -50,6 +55,8 @@ struct Net {
     username_links: HashMap<String, Aci>,
     /// Phone numbers, as contacts carry them (see `set_number`).
     numbers: HashMap<Aci, String>,
+    /// Accounts nobody has a profile key of yet (see `stranger`).
+    strangers: BTreeSet<Aci>,
     /// Canned web answers by URL prefix (longest wins), and what was asked.
     http: Vec<(String, Vec<u8>)>,
     http_log: Vec<String>,
@@ -59,6 +66,9 @@ struct Net {
     attachments: HashMap<String, Vec<u8>>,
     /// How long a message with files takes to send (uploading them).
     upload_delay: std::time::Duration,
+    /// How long a group call token takes (Signal's group server can be
+    /// slower than its call server; see `set_call_auth_delay`).
+    call_auth_delay: std::time::Duration,
     /// How many of the next uploads fail halfway (see `fail_uploads`).
     failing_uploads: u32,
     /// How Signal's file servers behave for each account (`block_files`).
@@ -112,6 +122,47 @@ struct Net {
     answers: Vec<(Aci, Aci, RequestAnswer)>,
     /// Who added whom to a group: (group, member) → by.
     added_by: HashMap<(GroupId, Aci), Aci>,
+    /// Each group's revision, as Signal's group server counts its states.
+    revisions: HashMap<GroupId, u32>,
+    /// Others' changes to land between the next fetch of a group and that
+    /// change's write (`interpose`): (by whom, the change).
+    interposed: HashMap<GroupId, VecDeque<(Aci, GroupChange)>>,
+    /// The next group writes, held after their fetch until all have
+    /// fetched (`race_group_changes`): how many more, and their barrier.
+    race: Option<(usize, Arc<tokio::sync::Barrier>)>,
+    /// Group writes refused because the group had moved on (Signal's 409).
+    conflicts: u32,
+    /// Accounts whose group changes and leaves fail (`trouble_groups`).
+    group_trouble: HashMap<Aci, GroupTrouble>,
+    /// People Signal only lets others invite (`invite_only`).
+    invite_only: BTreeSet<Aci>,
+    /// How many plain groups to make and then say nothing of
+    /// (`lose_new_groups`).
+    lost_new_groups: u32,
+    /// People no one can add to a group (`refuse_adding`).
+    unaddable: BTreeSet<Aci>,
+    /// Out-of-date copies of groups: whose, and what they hold
+    /// (`hold_group_copy`).
+    held_copies: HashMap<(Aci, GroupId), GroupInfo>,
+    /// Every group change and leave as it ended, retries and all: (whose,
+    /// which of their devices, the group, the error's words).
+    group_change_log: Vec<(Aci, usize, GroupId, Result<(), String>)>,
+    /// Every time an account asked to put something in a chat (a message,
+    /// a reaction, a delete, a vote, a pin), refused or not: (who, the
+    /// chat, what). For tests that something core refused never got here.
+    chat_attempts: Vec<(Aci, GroupId, &'static str)>,
+}
+
+/// The longest a write held by `race_group_changes` waits for the others.
+const RACE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// How an account's group changes fail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroupTrouble {
+    /// Signal's group server can't be reached.
+    Down,
+    /// It wants fewer requests (429), for this long if it says.
+    Limited(Option<std::time::Duration>),
 }
 
 /// How Signal's file servers behave for an account: as a messaging-only
@@ -149,6 +200,26 @@ impl MockNetwork {
         self.account_with_aci(name, aci)
     }
 
+    /// An account nobody knows: no contact, and no profile to be had until
+    /// [`MockNetwork::introduce`], as on Signal before their first message
+    /// brings their profile key.
+    pub fn stranger(&self, name: &str) -> MockBackend {
+        let aci = Aci(uuid::Uuid::new_v4().to_string());
+        self.net.lock().unwrap().strangers.insert(aci.clone());
+        self.account_with_aci(name, aci)
+    }
+
+    /// A stranger's profile was found: everyone's devices hear what
+    /// guild-presage says then (its names.rs).
+    pub fn introduce(&self, who: &MockBackend) {
+        let mut n = self.net.lock().unwrap();
+        n.strangers.remove(&who.me);
+        let name = n.accounts.get(&who.me).map(|a| a.name.clone()).unwrap_or_default();
+        let others: BTreeSet<Aci> = n.accounts.keys().filter(|a| **a != who.me).cloned().collect();
+        n.deliver(&others, None, &BackendEvent::Contact { contact: Contact { aci: who.me.clone(), name, number: None } });
+        n.deliver(&others, None, &BackendEvent::ProfileChanged { who: who.me.clone() });
+    }
+
     pub fn account_with_aci(&self, name: &str, aci: Aci) -> MockBackend {
         let dev = Arc::new(Device { queue: Mutex::new(VecDeque::new()), notify: Notify::new(), closed: Mutex::new(false) });
         {
@@ -156,14 +227,14 @@ impl MockNetwork {
             n.accounts.insert(aci.clone(), Account { name: name.into(), devices: vec![dev.clone()] });
             let contact = Contact { aci: aci.clone(), name: name.into(), number: None };
             for (other, acc) in n.accounts.iter() {
-                if other != &aci {
+                if other != &aci && !n.strangers.contains(&aci) {
                     for d in &acc.devices {
                         push(d, BackendEvent::Contact { contact: contact.clone() });
                     }
                 }
             }
         }
-        MockBackend { net: self.clone(), me: aci, device: dev, caps: Capabilities { group_admin: true, sticker_upload: true, member_labels: true } }
+        MockBackend { net: self.clone(), me: aci, device: dev, caps: Capabilities { group_admin: true, sticker_upload: true, member_labels: true }, pni: None, relinks: false }
     }
 
     /// Link another device to an existing account. New devices don't get
@@ -191,6 +262,15 @@ impl MockNetwork {
         let ev = BackendEvent::Message { group: *group, author: from.me.clone(), sent_at: at, body: body.into(), quote: None, sticker: None, attachments: vec![], edit_of: None, meta };
         let n = self.net.lock().unwrap();
         let _ = n.fan_out(group, &from.me, &from.device, false, &ev);
+    }
+
+    /// `ev` (a message, typing, a reaction…) from `from` into `group`, from
+    /// a client that doesn't hold to announcement-only: Signal's servers
+    /// can't refuse it there (sealed sender), so it reaches everyone else,
+    /// whatever the group's rule (see DESIGN.md, Announcement-only groups).
+    pub fn unchecked(&self, from: &MockBackend, group: &GroupId, ev: BackendEvent) {
+        let n = self.net.lock().unwrap();
+        let _ = n.fan_out(group, &from.me, &from.device, true, &ev);
     }
 
     /// A file on the mock's file servers, for a message made up by hand
@@ -262,7 +342,7 @@ impl MockNetwork {
     pub fn link_device(&self, of: &MockBackend) -> MockBackend {
         let dev = Arc::new(Device { queue: Mutex::new(VecDeque::new()), notify: Notify::new(), closed: Mutex::new(false) });
         self.net.lock().unwrap().accounts.get_mut(&of.me).expect("account").devices.push(dev.clone());
-        MockBackend { net: self.clone(), me: of.me.clone(), device: dev, caps: of.caps.clone() }
+        MockBackend { net: self.clone(), me: of.me.clone(), device: dev, caps: of.caps.clone(), pni: of.pni.clone(), relinks: of.relinks }
     }
 
     pub fn group(&self, g: &GroupId) -> Option<GroupInfo> {
@@ -281,7 +361,127 @@ impl MockNetwork {
         if let Some(info) = n.groups.get_mut(g) {
             info.disappearing_timer = secs.filter(|s| *s > 0);
         }
-        MockBackend::group_changed(&n, g, &BTreeSet::new());
+        MockBackend::group_changed(&mut n, g, &BTreeSet::new());
+    }
+
+    /// Invite `who` to `group` without letting them in, as Signal does
+    /// when the inviter hasn't their profile key: they're pending until
+    /// they accept, which they never do here.
+    pub fn invite_pending(&self, group: &GroupId, who: &Aci) {
+        let mut n = self.net.lock().unwrap();
+        if let Some(g) = n.groups.get_mut(group) {
+            g.pending.insert(who.clone());
+        }
+        MockBackend::group_changed(&mut n, group, &BTreeSet::new());
+    }
+
+    /// Make `change`, by `by`, land on `group` between the next fetch of
+    /// it and that change's write, as another admin's (or our other
+    /// device's) would on Signal. That write then names a revision already
+    /// taken, is refused (409) and is tried again. Queued: one per write.
+    pub fn interpose(&self, group: &GroupId, by: &Aci, change: GroupChange) {
+        self.net.lock().unwrap().interposed.entry(*group).or_default().push_back((by.clone(), change));
+    }
+
+    /// Hold the next `n` group writes, by anyone, after their fetch until
+    /// all `n` have fetched: `n` devices changing groups at the same moment,
+    /// each building on the same revision, so all but one are refused.
+    pub fn race_group_changes(&self, n: usize) {
+        self.net.lock().unwrap().race = (n > 1).then(|| (n, Arc::new(tokio::sync::Barrier::new(n))));
+    }
+
+    /// Make every group change and leave by `who` fail, or (None) work again.
+    pub fn trouble_groups(&self, who: &Aci, trouble: Option<GroupTrouble>) {
+        let mut n = self.net.lock().unwrap();
+        match trouble {
+            Some(t) => n.group_trouble.insert(who.clone(), t),
+            None => n.group_trouble.remove(who),
+        };
+    }
+
+    /// A new plain group with `who` in it, or a change adding them, only
+    /// invites them (pending), as Signal does for someone whose profile
+    /// key whoever adds them doesn't have.
+    pub fn invite_only(&self, who: &Aci) {
+        self.net.lock().unwrap().invite_only.insert(who.clone());
+    }
+
+    /// Make the next `n` plain groups, but have their maker told it failed:
+    /// the server's answer got lost on the way.
+    pub fn lose_new_groups(&self, n: u32) {
+        self.net.lock().unwrap().lost_new_groups = n;
+    }
+
+    /// Nobody can add `who` to a group (or, with false, they can again): no
+    /// profile key is known for them. As on Signal, a change that adds
+    /// them fails whole.
+    pub fn refuse_adding(&self, who: &Aci, refuse: bool) {
+        let mut n = self.net.lock().unwrap();
+        if refuse {
+            n.unaddable.insert(who.clone());
+        } else {
+            n.unaddable.remove(who);
+        }
+    }
+
+    /// From now on `who`'s devices hear of no change to `group`, and keep
+    /// the copy they have: a backend reads groups from its own store, which
+    /// lags when a message naming the new revision hasn't come. Their next
+    /// change to the group fetches it, which brings the copy up to date.
+    pub fn hold_group_copy(&self, who: &Aci, group: &GroupId) {
+        let mut n = self.net.lock().unwrap();
+        if let Some(info) = n.groups.get(group).cloned() {
+            n.held_copies.insert((who.clone(), *group), info);
+        }
+    }
+
+    /// Make `change` to `group` by `by` now, as their other device would.
+    pub fn change_group_as(&self, group: &GroupId, by: &Aci, change: GroupChange) {
+        self.net.lock().unwrap().apply_group_change(group, by, change).expect("a change the group takes");
+    }
+
+    /// How many group writes met a newer revision (Signal's 409).
+    pub fn group_conflicts(&self) -> u32 {
+        self.net.lock().unwrap().conflicts
+    }
+
+    /// Every group change and leave as it ended, after any retries:
+    /// (whose, which of their devices from 0, the group, the error).
+    pub fn group_change_log(&self) -> Vec<(Aci, usize, GroupId, Result<(), String>)> {
+        self.net.lock().unwrap().group_change_log.clone()
+    }
+
+    /// A group's revision: how many changes it has had.
+    pub fn group_revision(&self, g: &GroupId) -> u32 {
+        self.net.lock().unwrap().revisions.get(g).copied().unwrap_or(0)
+    }
+
+    /// What runs between a group change's fetch and its write: a held
+    /// race, then any interposed change.
+    async fn between_fetch_and_write(&self, group: &GroupId) {
+        let race = {
+            let mut n = self.net.lock().unwrap();
+            match n.race.take() {
+                Some((left, b)) => {
+                    if left > 1 {
+                        n.race = Some((left - 1, b.clone()));
+                    }
+                    Some(b)
+                }
+                None => None,
+            }
+        };
+        if let Some(b) = race {
+            if tokio::time::timeout(RACE_WAIT, b.wait()).await.is_err() {
+                tracing::warn!("mock: a held group change waited for the others in vain");
+            }
+        }
+        let mut n = self.net.lock().unwrap();
+        if let Some((by, change)) = n.interposed.get_mut(group).and_then(|q| q.pop_front()) {
+            if let Err(e) = n.apply_group_change(group, &by, change) {
+                tracing::warn!("mock: an interposed group change failed: {e}");
+            }
+        }
     }
 
     pub fn all_groups(&self) -> Vec<GroupInfo> {
@@ -302,6 +502,12 @@ impl MockNetwork {
     /// Make messages with files take this long to send, as uploads do.
     pub fn set_upload_delay(&self, d: std::time::Duration) {
         self.net.lock().unwrap().upload_delay = d;
+    }
+
+    /// Make each group call token take `d`, so a call can end before a
+    /// token it asked for comes back.
+    pub fn set_call_auth_delay(&self, d: std::time::Duration) {
+        self.net.lock().unwrap().call_auth_delay = d;
     }
 
     /// Make the next `n` messages with files fail halfway through their
@@ -352,6 +558,30 @@ impl MockNetwork {
 
     pub fn log(&self) -> Vec<(GroupId, Aci, String)> {
         self.net.lock().unwrap().log.clone()
+    }
+
+    /// What `who` asked to put in `group` (messages, reactions, deletes,
+    /// votes, pins), refused or not, oldest first.
+    pub fn chat_attempts(&self, who: &Aci, group: &GroupId) -> Vec<&'static str> {
+        self.net.lock().unwrap().chat_attempts.iter().filter(|(a, g, _)| a == who && g == group).map(|(_, _, what)| *what).collect()
+    }
+
+    /// Make a group announcement-only (or not) without telling anyone, as
+    /// when the change hasn't reached us yet: a send then meets the
+    /// network's refusal rather than core's.
+    pub fn set_announcement_only_unheard(&self, g: &GroupId, on: bool) {
+        if let Some(info) = self.net.lock().unwrap().groups.get_mut(g) {
+            info.announcement_only = on;
+        }
+    }
+
+    /// Take `who`'s admin away in Signal's copy of the group without
+    /// telling anyone, so their client still thinks it's an admin's and
+    /// Signal refuses what only admins may do.
+    pub fn revoke_admin_unheard(&self, g: &GroupId, who: &Aci) {
+        if let Some(info) = self.net.lock().unwrap().groups.get_mut(g) {
+            info.admins.retain(|a| a != who);
+        }
     }
 
     /// The server GUIDs `to`'s devices got on `author`'s messages:
@@ -432,6 +662,13 @@ impl MockNetwork {
     pub fn story_recipients(&self, of: &MockBackend, sent_at: u64, recipients: Vec<crate::stories::StoryRecipient>) {
         let n = self.net.lock().unwrap();
         n.deliver(&[of.me.clone()].into(), None, &BackendEvent::StoryRecipients { sent_at, recipients });
+    }
+
+    /// `of`'s phone read these (author, sent_at): Signal's read sync to
+    /// every device of theirs here.
+    pub fn read_sync(&self, of: &Aci, read: &[(Aci, u64)]) {
+        let n = self.net.lock().unwrap();
+        n.deliver(&[of.clone()].into(), None, &BackendEvent::ReadSync { reads: read.to_vec() });
     }
 
     /// `of`'s phone viewed these (author, sent_at): Signal's viewed sync
@@ -552,6 +789,100 @@ impl Net {
         Ok(())
     }
 
+    /// Make `change` to `group`, by `by`, and tell its members: a write
+    /// that the group server took.
+    fn apply_group_change(&mut self, group: &GroupId, by: &Aci, change: GroupChange) -> BResult<()> {
+        let n = self;
+        let info = n.groups.get(group).cloned().ok_or_else(|| BackendError::NotFound("group".into()))?;
+        for a in change.add_members.iter() {
+            if !n.accounts.contains_key(a) {
+                return Err(BackendError::NotFound(format!("account {a}")));
+            }
+        }
+        for a in change.add_members.iter().filter(|a| !info.members.contains(*a)) {
+            n.added_by.insert((*group, a.clone()), by.clone());
+        }
+        let before = info.members.clone();
+        let photo = change.avatar.map(|bytes| {
+            if bytes.is_empty() {
+                return String::new();
+            }
+            let key = format!("mock-photo-{}", hex::encode(&rand32()[..8]));
+            n.group_photos.insert(key.clone(), bytes);
+            key
+        });
+        let g = n.groups.get_mut(group).expect("group");
+        if let Some(key) = photo {
+            g.avatar = key;
+        }
+        if let Some(w) = change.details_access {
+            g.access.details = w;
+        }
+        if let Some(w) = change.members_access {
+            g.access.members = w;
+        }
+        for a in change.add_members {
+            // Adding someone who asked through the link approves them.
+            let asked = g.requesting.remove(&a);
+            if n.invite_only.contains(&a) && !asked && !g.members.contains(&a) {
+                g.pending.insert(a);
+            } else {
+                g.members.insert(a);
+            }
+        }
+        for a in change.remove_members {
+            g.members.remove(&a);
+            g.admins.remove(&a);
+            g.requesting.remove(&a);
+            // Signal takes back an invitation the same way.
+            g.pending.remove(&a);
+        }
+        // Shaped like Signal's: a GroupInviteLink protobuf (field 1, 32
+        // bytes here), base64url without padding.
+        let fresh = || {
+            use base64::Engine as _;
+            let mut proto = vec![0x0a, 0x20];
+            proto.extend_from_slice(&rand32());
+            format!("https://signal.group/#{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(proto))
+        };
+        match change.invite_link {
+            Some(true) => {
+                let url = g.invite_link.take().map(|l| l.url).unwrap_or_else(fresh);
+                g.invite_link = Some(GroupLink { url, approval: change.link_approval.unwrap_or(true) });
+            }
+            Some(false) => g.invite_link = None,
+            None => {
+                if let (Some(approval), Some(l)) = (change.link_approval, g.invite_link.as_mut()) {
+                    l.approval = approval;
+                }
+            }
+        }
+        if change.reset_invite_link {
+            if let Some(l) = &mut g.invite_link {
+                l.url = fresh();
+            }
+        }
+        for a in change.make_admin {
+            if g.members.contains(&a) {
+                g.admins.insert(a);
+            }
+        }
+        for a in change.revoke_admin {
+            g.admins.remove(&a);
+        }
+        if let Some(t) = change.title {
+            g.title = t;
+        }
+        if let Some(d) = change.description {
+            g.description = d;
+        }
+        if let Some(a) = change.announcement_only {
+            g.announcement_only = a;
+        }
+        MockBackend::group_changed(n, group, &before);
+        Ok(())
+    }
+
     fn member_group(&self, g: &GroupId, who: &Aci) -> BResult<&GroupInfo> {
         let info = self.groups.get(g).ok_or_else(|| BackendError::NotFound("group".into()))?;
         if !info.members.contains(who) {
@@ -568,12 +899,36 @@ pub struct MockBackend {
     me: Aci,
     device: Arc<Device>,
     caps: Capabilities,
+    /// What `own_pni` says: none, unless a test gives one.
+    pni: Option<Aci>,
+    /// What `may_change_account` says.
+    relinks: bool,
 }
 
 impl MockBackend {
+    /// Note that we asked to put `what` in `group` (`MockNetwork::chat_attempts`).
+    fn attempt(&self, group: &GroupId, what: &'static str) {
+        self.net.net.lock().unwrap().chat_attempts.push((self.me.clone(), *group, what));
+    }
+
     /// Pretend to be a backend without group admin powers (like presage).
     pub fn without_admin(mut self) -> Self {
         self.caps = Capabilities { group_admin: false, sticker_upload: false, member_labels: false };
+        self
+    }
+
+    /// Say `pni` is our PNI, as signal-cli's backend does (see DESIGN.md,
+    /// Deleting a server, Made under our PNI). Only a name: the network
+    /// still knows us by our ACI alone.
+    pub fn with_pni(mut self, pni: Aci) -> Self {
+        self.pni = Some(pni);
+        self
+    }
+
+    /// Be a backend that links by a code, as the apps' is: its folder may
+    /// come to hold another account.
+    pub fn relinking(mut self) -> Self {
+        self.relinks = true;
         self
     }
 
@@ -631,7 +986,7 @@ impl MockBackend {
         };
         let mut attachments = vec![];
         for path in &msg.attachments {
-            let bytes = std::fs::read(path).map_err(|e| BackendError::Other(e.to_string()))?;
+            let bytes = crate::at_rest::read(path).map_err(|e| BackendError::Other(e.to_string()))?;
             let id = uuid::Uuid::new_v4().to_string();
             attachments.push(Attachment {
                 id: id.clone(),
@@ -683,6 +1038,84 @@ impl MockBackend {
         Ok(Sent { sent_at: msg.edit_of.unwrap_or(at), attachments, previews })
     }
 
+    fn log_group_change(&self, group: &GroupId, r: &BResult<()>) {
+        let mut n = self.net.net.lock().unwrap();
+        let device = n.accounts.get(&self.me).and_then(|a| a.devices.iter().position(|d| Arc::ptr_eq(d, &self.device))).unwrap_or(0);
+        n.group_change_log.push((self.me.clone(), device, *group, r.as_ref().map(|_| ()).map_err(|e| e.to_string())));
+    }
+
+    /// One try at a group change, as Signal's apps make it: fetch the
+    /// group, build what's left of the change against it, write that.
+    async fn update_once(&self, group: &GroupId, change: &GroupChange) -> BResult<()> {
+        self.group_gate()?;
+        let (rev, left) = {
+            let mut n = self.net.net.lock().unwrap();
+            let info = n.member_group(group, &self.me)?.clone();
+            // Fetched: our copy is up to date now.
+            if n.held_copies.remove(&(self.me.clone(), *group)).is_some() {
+                n.deliver(&[self.me.clone()].into(), None, &BackendEvent::GroupUpdated { info: info.clone() });
+            }
+            let left = change.left_to_do(&info);
+            if left.add_members.iter().any(|a| n.unaddable.contains(a)) {
+                return Err(BackendError::Other("cannot add someone: no profile key is known for them yet".into()));
+            }
+            // Signal's group server checks each action against the group's
+            // access control: admins for some, everyone for others.
+            if let Some(why) = crate::plain_group::refusal(&info, &self.me, &left).filter(|_| !left.is_empty()) {
+                return Err(BackendError::Forbidden(why.into()));
+            }
+            (n.revisions.get(group).copied().unwrap_or(0), left)
+        };
+        if left.is_empty() {
+            return Ok(());
+        }
+        self.net.between_fetch_and_write(group).await;
+        // Refused if the group moved on meanwhile.
+        let mut n = self.net.net.lock().unwrap();
+        if n.revisions.get(group).copied().unwrap_or(0) != rev {
+            n.conflicts += 1;
+            return Err(BackendError::Conflict);
+        }
+        n.apply_group_change(group, &self.me, left)
+    }
+
+    /// Fails as `trouble_groups` says.
+    fn group_gate(&self) -> BResult<()> {
+        match self.net.net.lock().unwrap().group_trouble.get(&self.me) {
+            None => Ok(()),
+            Some(GroupTrouble::Down) => Err(BackendError::Other("HTTP reqwest error: error sending request".into())),
+            Some(GroupTrouble::Limited(retry_after)) => Err(BackendError::RateLimited { retry_after: *retry_after }),
+        }
+    }
+
+    /// One try at leaving a group: a change like any other.
+    async fn leave_once(&self, group: &GroupId) -> BResult<()> {
+        self.group_gate()?;
+        let rev = {
+            let n = self.net.net.lock().unwrap();
+            n.member_group(group, &self.me)?;
+            n.revisions.get(group).copied().unwrap_or(0)
+        };
+        self.net.between_fetch_and_write(group).await;
+        let mut n = self.net.net.lock().unwrap();
+        if n.revisions.get(group).copied().unwrap_or(0) != rev {
+            n.conflicts += 1;
+            return Err(BackendError::Conflict);
+        }
+        let before = n.member_group(group, &self.me)?.members.clone();
+        let g = n.groups.get_mut(group).expect("group");
+        g.members.remove(&self.me);
+        g.admins.remove(&self.me);
+        if g.admins.is_empty() {
+            // Signal promotes someone so a group never loses all admins.
+            if let Some(first) = g.members.iter().next().cloned() {
+                g.admins.insert(first);
+            }
+        }
+        MockBackend::group_changed(&mut n, group, &before);
+        Ok(())
+    }
+
     pub fn network(&self) -> &MockNetwork {
         &self.net
     }
@@ -698,12 +1131,14 @@ impl MockBackend {
         self.device.notify.notify_one();
     }
 
-    fn group_changed(n: &Net, g: &GroupId, also: &BTreeSet<Aci>) {
+    fn group_changed(n: &mut Net, g: &GroupId, also: &BTreeSet<Aci>) {
+        *n.revisions.entry(*g).or_default() += 1;
         let info = n.groups.get(g).cloned().expect("group");
         let mut to: BTreeSet<Aci> = info.members.clone();
         to.extend(info.pending.iter().cloned());
-        n.deliver(&to, None, &BackendEvent::GroupUpdated { info: info.clone() });
         let gone: BTreeSet<Aci> = also.difference(&to).cloned().collect();
+        to.retain(|a| !n.held_copies.contains_key(&(a.clone(), *g)));
+        n.deliver(&to, None, &BackendEvent::GroupUpdated { info: info.clone() });
         n.deliver(&gone, None, &BackendEvent::GroupLeft { group: *g });
     }
 }
@@ -734,6 +1169,14 @@ impl Backend for MockBackend {
         self.caps.clone()
     }
 
+    async fn own_pni(&self) -> Option<Aci> {
+        self.pni.clone()
+    }
+
+    fn may_change_account(&self) -> bool {
+        self.relinks
+    }
+
     fn keeps_sent_at(&self) -> bool {
         true
     }
@@ -752,12 +1195,12 @@ impl Backend for MockBackend {
 
     async fn groups(&self) -> BResult<Vec<GroupInfo>> {
         let n = self.net.net.lock().unwrap();
-        Ok(n.groups.values().filter(|g| g.members.contains(&self.me) || g.pending.contains(&self.me)).cloned().collect())
+        Ok(n.groups.values().map(|g| n.held_copies.get(&(self.me.clone(), g.group.id)).unwrap_or(g)).filter(|g| g.members.contains(&self.me) || g.pending.contains(&self.me)).cloned().collect())
     }
 
     async fn contacts(&self) -> BResult<Vec<Contact>> {
         let n = self.net.net.lock().unwrap();
-        Ok(n.accounts.iter().map(|(a, acc)| Contact { aci: a.clone(), name: acc.name.clone(), number: n.numbers.get(a).cloned() }).collect())
+        Ok(n.accounts.iter().filter(|(a, _)| !n.strangers.contains(a)).map(|(a, acc)| Contact { aci: a.clone(), name: acc.name.clone(), number: n.numbers.get(a).cloned() }).collect())
     }
 
     async fn send(&self, group: &GroupId, msg: OutgoingMessage) -> BResult<u64> {
@@ -765,6 +1208,7 @@ impl Backend for MockBackend {
     }
 
     async fn send_full(&self, group: &GroupId, msg: OutgoingMessage) -> BResult<Sent> {
+        self.attempt(group, "message");
         if !msg.attachments.is_empty() {
             self.files_gate().await?;
         }
@@ -778,6 +1222,7 @@ impl Backend for MockBackend {
     /// Uploads in ten steps over the upload delay, counting bytes, so the
     /// apps' bars move; a cancel between steps stops it.
     async fn send_tracked(&self, group: &GroupId, msg: OutgoingMessage, progress: crate::outbox::SendProgress) -> BResult<Sent> {
+        self.attempt(group, "message");
         if !msg.attachments.is_empty() {
             progress.unless_cancelled(self.files_gate()).await?;
             let (delay, fail) = {
@@ -821,6 +1266,7 @@ impl Backend for MockBackend {
     }
 
     async fn react(&self, group: &GroupId, target: &MessageRef, emoji: &str, remove: bool) -> BResult<u64> {
+        self.attempt(group, "reaction");
         let mut n = self.net.net.lock().unwrap();
         if dm_peer(group).is_none() {
             n.member_group(group, &self.me)?;
@@ -836,22 +1282,26 @@ impl Backend for MockBackend {
     }
 
     async fn delete(&self, group: &GroupId, target_sent_at: u64) -> BResult<()> {
+        self.attempt(group, "delete");
         let n = self.net.net.lock().unwrap();
         n.fan_out(group, &self.me, &self.device, false, &BackendEvent::Delete { group: *group, author: self.me.clone(), target_sent_at })
     }
 
     async fn vote(&self, group: &GroupId, poll: &MessageRef, options: &[u32], count: u32) -> BResult<()> {
+        self.attempt(group, "vote");
         let n = self.net.net.lock().unwrap();
         let ev = BackendEvent::PollVote { group: *group, author: self.me.clone(), target: poll.clone(), options: options.to_vec(), count };
         n.fan_out(group, &self.me, &self.device, false, &ev)
     }
 
     async fn end_poll(&self, group: &GroupId, sent_at: u64) -> BResult<()> {
+        self.attempt(group, "end_poll");
         let n = self.net.net.lock().unwrap();
         n.fan_out(group, &self.me, &self.device, false, &BackendEvent::PollEnd { group: *group, author: self.me.clone(), target_sent_at: sent_at })
     }
 
     async fn pin(&self, group: &GroupId, target: &MessageRef, pinned: bool, duration: Option<u32>) -> BResult<()> {
+        self.attempt(group, "pin");
         let n = self.net.net.lock().unwrap();
         let until = duration.map(|d| crate::ids::now_ms() + u64::from(d) * 1000);
         let ev = BackendEvent::Pin { group: *group, author: self.me.clone(), target: target.clone(), pinned, until };
@@ -859,6 +1309,7 @@ impl Backend for MockBackend {
     }
 
     async fn admin_delete(&self, group: &GroupId, target: &MessageRef) -> BResult<()> {
+        self.attempt(group, "admin_delete");
         let n = self.net.net.lock().unwrap();
         let info = n.member_group(group, &self.me)?.clone();
         if !info.admins.contains(&self.me) {
@@ -936,13 +1387,20 @@ impl Backend for MockBackend {
         Ok(())
     }
 
+    async fn call_link_updated(&self, root_key: &[u8], passkey: &[u8]) -> BResult<()> {
+        // To our other devices only.
+        let link = SyncedLink { root_key: root_key.to_vec(), passkey: passkey.to_vec(), deleted_at: 0 };
+        self.net.net.lock().unwrap().deliver(&[self.me.clone()].into(), Some(&self.device), &BackendEvent::CallLinkSynced { link });
+        Ok(())
+    }
+
     async fn send_story(&self, story: &crate::stories::OutgoingStory) -> BResult<Option<Attachment>> {
         use crate::stories::*;
         let (body, file) = match &story.body {
             OutgoingBody::Text(t) => (StoryBody::Text(t.clone()), None),
             OutgoingBody::File { path, caption, content_type } => {
                 self.files_gate().await?;
-                let bytes = std::fs::read(path).map_err(|e| BackendError::Other(e.to_string()))?;
+                let bytes = crate::at_rest::read(path).map_err(|e| BackendError::Other(e.to_string()))?;
                 let id = uuid::Uuid::new_v4().to_string();
                 let (width, height) = crate::outbox::image_size(path).unwrap_or((0, 0));
                 let a = Attachment { id: id.clone(), content_type: content_type.clone(), size: bytes.len() as u64, width, height, ..Default::default() };
@@ -1036,7 +1494,7 @@ impl Backend for MockBackend {
 
     async fn profile(&self, who: &Aci) -> BResult<Profile> {
         let n = self.net.net.lock().unwrap();
-        let acc = n.accounts.get(who).ok_or_else(|| BackendError::NotFound(format!("account {who}")))?;
+        let acc = n.accounts.get(who).filter(|_| !n.strangers.contains(who)).ok_or_else(|| BackendError::NotFound(format!("account {who}")))?;
         let (about, about_emoji, avatar) = n.profiles.get(who).cloned().unwrap_or_default();
         let (given, family) = n.name_parts.get(who).cloned().unwrap_or_else(|| (acc.name.clone(), None));
         Ok(Profile { name: Some(acc.name.clone()), about, about_emoji, has_avatar: avatar.is_some(), given_name: Some(given), family_name: family })
@@ -1107,6 +1565,10 @@ impl Backend for MockBackend {
 
     /// A stand-in token, and each member's id as is.
     async fn group_call_auth(&self, group: &GroupId) -> BResult<crate::backend::GroupCallAuth> {
+        let delay = self.net.net.lock().unwrap().call_auth_delay;
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
         let n = self.net.net.lock().unwrap();
         let g = n.groups.get(group).ok_or_else(|| BackendError::NotFound("no such group".into()))?;
         if !g.members.contains(&self.me) {
@@ -1199,6 +1661,12 @@ impl Backend for MockBackend {
         }
     }
 
+    async fn group_avatar(&self, group: &GroupId) -> BResult<Option<Vec<u8>>> {
+        let n = self.net.net.lock().unwrap();
+        let info = n.member_group(group, &self.me)?;
+        Ok(n.group_photos.get(&info.avatar).cloned())
+    }
+
     async fn invite_preview(&self, url: &str) -> BResult<InvitePreview> {
         let n = self.net.net.lock().unwrap();
         let g = n
@@ -1233,7 +1701,7 @@ impl Backend for MockBackend {
             g.members.insert(self.me.clone());
             p.joined = true;
         }
-        MockBackend::group_changed(&n, &p.group.id, &before);
+        MockBackend::group_changed(&mut n, &p.group.id, &before);
         Ok(p)
     }
 
@@ -1261,97 +1729,76 @@ impl Backend for MockBackend {
                 requesting: BTreeSet::new(),
                 invite_link: None,
                 disappearing_timer: None,
+                access: Default::default(),
+                avatar: String::new(),
             },
         );
-        MockBackend::group_changed(&n, &g.id, &BTreeSet::new());
+        MockBackend::group_changed(&mut n, &g.id, &BTreeSet::new());
         Ok(g)
+    }
+
+    async fn create_plain_group(&self, new: NewPlainGroup) -> BResult<GroupRef> {
+        if !self.caps.group_admin {
+            return Err(BackendError::Unsupported("group creation"));
+        }
+        self.group_gate()?;
+        // A round trip, so two at once really overlap.
+        tokio::task::yield_now().await;
+        let mut n = self.net.net.lock().unwrap();
+        if let Some(g) = n.groups.values().find(|g| g.group.master_key == Some(new.key)) {
+            return Ok(g.group.clone());
+        }
+        let group = GroupRef { id: GroupId(rand32()), master_key: Some(new.key) };
+        let (pending, mut members): (BTreeSet<Aci>, BTreeSet<Aci>) = new.members.into_iter().partition(|a| n.invite_only.contains(a));
+        for a in &members {
+            n.added_by.insert((group.id, a.clone()), self.me.clone());
+        }
+        members.insert(self.me.clone());
+        let avatar = new.photo.map(|p| {
+            let key = hex::encode(&rand32()[..8]);
+            n.group_photos.insert(key.clone(), p);
+            key
+        });
+        let info = GroupInfo {
+            group: group.clone(),
+            title: new.title,
+            description: String::new(),
+            members,
+            admins: [self.me.clone()].into(),
+            announcement_only: false,
+            pending,
+            requesting: BTreeSet::new(),
+            invite_link: None,
+            disappearing_timer: None,
+            access: GroupAccess { details: WhoMay::Members, members: WhoMay::Members },
+            avatar: avatar.unwrap_or_default(),
+        };
+        n.groups.insert(group.id, info);
+        MockBackend::group_changed(&mut n, &group.id, &BTreeSet::new());
+        if n.lost_new_groups > 0 {
+            n.lost_new_groups -= 1;
+            return Err(BackendError::Unreachable);
+        }
+        Ok(group)
     }
 
     async fn update_group(&self, group: &GroupId, change: GroupChange) -> BResult<()> {
         if !self.caps.group_admin {
             return Err(BackendError::Unsupported("group admin"));
         }
-        let mut n = self.net.net.lock().unwrap();
-        let info = n.member_group(group, &self.me)?.clone();
-        if !info.admins.contains(&self.me) {
-            return Err(BackendError::Forbidden("only admins can change this group".into()));
-        }
-        for a in change.add_members.iter() {
-            if !n.accounts.contains_key(a) {
-                return Err(BackendError::NotFound(format!("account {a}")));
-            }
-        }
-        for a in change.add_members.iter().filter(|a| !info.members.contains(*a)) {
-            n.added_by.insert((*group, a.clone()), self.me.clone());
-        }
-        let before = info.members.clone();
-        let g = n.groups.get_mut(group).expect("group");
-        for a in change.add_members {
-            // Adding someone who asked through the link approves them.
-            g.requesting.remove(&a);
-            g.members.insert(a);
-        }
-        for a in change.remove_members {
-            g.members.remove(&a);
-            g.admins.remove(&a);
-            g.requesting.remove(&a);
-        }
-        // Shaped like Signal's: a GroupInviteLink protobuf (field 1, 32
-        // bytes here), base64url without padding.
-        let fresh = || {
-            use base64::Engine as _;
-            let mut proto = vec![0x0a, 0x20];
-            proto.extend_from_slice(&rand32());
-            format!("https://signal.group/#{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(proto))
-        };
-        match change.invite_link {
-            Some(true) => {
-                let url = g.invite_link.take().map(|l| l.url).unwrap_or_else(fresh);
-                g.invite_link = Some(GroupLink { url, approval: true });
-            }
-            Some(false) => g.invite_link = None,
-            None => {}
-        }
-        if change.reset_invite_link {
-            if let Some(l) = &mut g.invite_link {
-                l.url = fresh();
-            }
-        }
-        for a in change.make_admin {
-            if g.members.contains(&a) {
-                g.admins.insert(a);
-            }
-        }
-        for a in change.revoke_admin {
-            g.admins.remove(&a);
-        }
-        if let Some(t) = change.title {
-            g.title = t;
-        }
-        if let Some(d) = change.description {
-            g.description = d;
-        }
-        if let Some(a) = change.announcement_only {
-            g.announcement_only = a;
-        }
-        MockBackend::group_changed(&n, group, &before);
-        Ok(())
+        let r = crate::group_retry::retry_conflicts(|| self.update_once(group, &change)).await;
+        self.log_group_change(group, &r);
+        r
+    }
+
+    async fn group_revision(&self, group: &GroupId) -> Option<u32> {
+        Some(self.net.group_revision(group))
     }
 
     async fn leave_group(&self, group: &GroupId) -> BResult<()> {
-        let mut n = self.net.net.lock().unwrap();
-        let before = n.member_group(group, &self.me)?.members.clone();
-        let g = n.groups.get_mut(group).expect("group");
-        g.members.remove(&self.me);
-        g.admins.remove(&self.me);
-        if g.admins.is_empty() {
-            // Signal promotes someone so a group never loses all admins.
-            if let Some(first) = g.members.iter().next().cloned() {
-                g.admins.insert(first);
-            }
-        }
-        MockBackend::group_changed(&n, group, &before);
-        Ok(())
+        let r = crate::group_retry::retry_conflicts(|| self.leave_once(group)).await;
+        self.log_group_change(group, &r);
+        r
     }
 
     async fn upload_sticker_pack(&self, upload: StickerUpload) -> BResult<PackRef> {
@@ -1446,6 +1893,9 @@ fn guess_type(path: &str) -> String {
         "image/webp"
     } else if lower.ends_with(".mp4") {
         "video/mp4"
+    } else if lower.ends_with(".m4a") || lower.ends_with(".aac") {
+        // As presage sends them: a recorded voice message (voice_note.rs).
+        crate::voice_note::CONTENT_TYPE
     } else {
         "application/octet-stream"
     }

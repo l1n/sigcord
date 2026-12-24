@@ -168,6 +168,12 @@ impl StickerUi {
         self.pack.is_some()
     }
 
+    /// Its search box has the keyboard (keys.rs: the picker keys still work
+    /// there).
+    pub(super) fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.query.read(cx).focus_handle(cx).is_focused(window)
+    }
+
     pub(super) fn new(window: &mut Window, cx: &mut Context<GuildApp>) -> Self {
         let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search stickers by emoji or name"));
         cx.subscribe_in(&query, window, |this: &mut GuildApp, _, ev: &InputEvent, _, cx| {
@@ -289,7 +295,7 @@ impl GuildApp {
         let waker = canvas(
             move |bounds, window, cx| {
                 let shown = window.content_mask().bounds.intersects(&bounds);
-                if shown && (window.is_window_active() || ANIMATE_UNFOCUSED.load(Ordering::Relaxed)) {
+                if shown && (super::in_front(window) || ANIMATE_UNFOCUSED.load(Ordering::Relaxed)) {
                     clock.shown.set(clock.shown.get() + 1);
                     clock.wake_at(Instant::now() + next, window, cx);
                 }
@@ -791,7 +797,7 @@ impl GuildApp {
     fn copy_pack_link(&mut self, cx: &mut Context<Self>) {
         let Some(open) = self.stickers.pack.as_mut() else { return };
         let Some(link) = open.view.as_ref().map(|v| v.link.clone()) else { return };
-        cx.write_to_clipboard(ClipboardItem::new_string(link));
+        crate::copied::copy(link, crate::copied::What::Link, cx);
         open.copied = true;
         let pack = open.pack.clone();
         cx.spawn(async move |this, cx| {
@@ -924,6 +930,12 @@ impl GuildApp {
                     .tooltip("The pack's signal.art link")
                     .on_click(cx.listener(|this, _, _, cx| this.copy_pack_link(cx))),
             );
+        }
+        // Developer Mode's id, beside the link (copy_ids.rs).
+        let ids = self.client.copy_items(&guild_core::engine::copy_ids::CopyTarget::StickerPack { pack_id: pack.pack_id.clone() });
+        for (i, item) in ids.into_iter().enumerate() {
+            let text = item.text;
+            buttons = buttons.child(Button::new(("stk-pack-id", i)).small().ghost().label(item.label).on_click(move |_, _, cx| crate::copied::copy(text.clone(), crate::copied::What::Text, cx)));
         }
         let card = div()
             .id("sticker-pack")

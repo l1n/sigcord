@@ -1,0 +1,29 @@
+{
+ "about": "Whether a member's menu lists the bots' user commands (Discord's Apps): in a server, where the open channel takes our messages, since the command goes there. On ourselves too, as Discord's; the phone left us out.",
+ "core": "guild_core::menu_words::apps_shown",
+ "pure": "member_apps",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "in_server": true,
+    "can_send": true
+   },
+   "out": true
+  },
+  {
+   "in": {
+    "in_server": true,
+    "can_send": false
+   },
+   "out": false
+  },
+  {
+   "in": {
+    "in_server": false,
+    "can_send": true
+   },
+   "out": false
+  }
+ ]
+}

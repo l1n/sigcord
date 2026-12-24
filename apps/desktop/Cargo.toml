@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 # Calls (RingRTC) build and test here, with the desktop's toolchain setup.
-members = [".", "../../crates/guild-calls", "../../crates/guild-map"]
+members = [".", "../../crates/guild-calls", "../../crates/guild-map", "../../crates/guild-keystore"]
 
 [package]
 name = "guild-desktop"
@@ -21,12 +21,14 @@ guild-map = { path = "../../crates/guild-map" }
 guild-video-reactions = { path = "../../crates/guild-video-reactions" }
 # The debug log people can share (src/app/debug_log.rs).
 guild-log = { path = "../../crates/guild-log" }
+# Where the key to encrypted files is kept (guild_core::at_rest).
+guild-keystore = { path = "../../crates/guild-keystore", optional = true }
+# Calls (RingRTC and Signal's prebuilt WebRTC), only with real Signal.
+guild-calls = { path = "../../crates/guild-calls", optional = true }
 # Real Signal, linked in-process (libsignal). Off in the dev loop: it adds
 # minutes of C/C++ to a cold build. `./dev signal` builds with it into its
 # own target dir so the demo build's cache is never invalidated.
 guild-presage = { path = "../../mobile/rust/guild-presage", optional = true }
-# Calls (RingRTC + Signal's prebuilt WebRTC), only with real Signal.
-guild-calls = { path = "../../crates/guild-calls", optional = true }
 qrcode = { version = "0.14", default-features = false }
 gpui-kit = "0.13"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
@@ -50,14 +52,16 @@ base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png", "tiff", "webp"] }
 # The screenshots make an animated emoji (APNG) to upload.
 png = { version = "0.18", optional = true }
+# The screenshots' real keys and clicks (src/real_input.rs) go to the
+# window's own NSView, HWND or X window. The version GPUI uses.
+raw-window-handle = { version = "0.6", optional = true }
 # Only for the `screenshot` feature: the off-screen rasteriser lives behind
 # these crates' test-support features (same versions gpui-kit 0.13 pins).
 gpui-pre = { version = "=0.3.16", optional = true }
-gpui-pre-macos = { version = "=0.3.16", optional = true }
 
-# AVFoundation: our video player (src/player.rs), in every build; and
-# camera and screen capture for calls, only with real Signal (capture.rs:
-# the demo makes its frames up and never opens the camera or the screen).
+# AVFoundation: our video player (src/player.rs), in every build; and the
+# camera for calls, only with real Signal (webcam/avfoundation.rs: the demo
+# makes its frames up and never opens the camera).
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = "0.3"
@@ -69,28 +73,133 @@ objc2-core-video = "0.3"
 objc2-core-foundation = "0.3"
 objc2-core-graphics = "0.3"
 dispatch2 = { version = "0.3", optional = true }
-block2 = { version = "0.6", optional = true }
+# Sharing the screen in a call, only with real Signal: macOS's own picker,
+# the frames of what's picked and word of its end, which GPUI's capture
+# doesn't give (screen_share/screen_capture_kit.rs), and the screens' names.
+# The versions GPUI uses.
+objc2-screen-capture-kit = { version = "0.3", optional = true }
+objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "NSScreen", "NSGraphics"] }
+# Blocks for AVFoundation's answers: the microphone's permission for voice
+# messages (app/voice_rec/mac.rs) in every build; with real Signal also the
+# camera's and the notifications'.
+block2 = "0.6"
+# Voice messages: AVAudioRecorder records the microphone as the iPhone
+# does, AVAudioFile encodes the demo's made-up ones the same way
+# (app/voice_rec/mac.rs). The version objc2-av-foundation already uses.
+objc2-avf-audio = "0.3"
 # Chats' notifications: typed Reply and the sender's picture (GPUI's own
 # notifications take neither). Same crate and version GPUI uses.
 objc2-user-notifications = { version = "0.3", optional = true, default-features = false, features = ["std", "block2", "bitflags", "UNNotification", "UNNotificationAction", "UNNotificationAttachment", "UNNotificationCategory", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNUserNotificationCenter"] }
+# GPUI's own Mac platform, only for the screenshots (`screenshot`). The
+# same version gpui-kit 0.13 pins.
+gpui-pre-macos = { version = "=0.3.16", optional = true }
+
+# Linux: the locale's 12- or 24-hour clock (src/local_time.rs). The same
+# libc GPUI's Linux platform builds.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+# `screenshot` on Linux: GPUI's X11 windows can't render off screen, so the
+# frame is read back from the X server (src/shots.rs). The same x11rb. And,
+# in every build, how long since the last input, for an update's restart
+# while nobody's there (src/updates/idle.rs: its screen saver extension);
+# and sharing an X11 screen or window (src/screen_share/x11.rs: its screens,
+# shared memory, the pointer's picture, and a window's own picture).
+x11rb = { version = "0.13", features = ["composite", "damage", "randr", "screensaver", "shm", "xfixes"] }
+# D-Bus: where we are, from GeoClue (src/friend_map/location_linux.rs), and
+# notifications with Reply, Mark As Read, a picture and withdrawing
+# (src/app/notify/linux.rs), and the desktop's portal for sharing a screen
+# (src/screen_share/portal.rs). The version and runtime GPUI's ashpd uses.
+zbus = { version = "5", default-features = false, features = ["async-io"] }
+# GPUI's Linux platform itself, only to hand it a notification's token
+# (src/app/notify/own.rs; ours: third_party/gpui-pre-linux).
+gpui-pre-linux = { version = "=0.3.16", default-features = false }
+# Our X11 window's number, for the portal's dialog to go over it
+# (src/app/own_video.rs). The version GPUI uses.
+raw-window-handle = "0.6"
+
+# `screenshot` on Windows: GPUI's Direct3D renderer draws a frame off screen
+# behind this crate's test-support feature, as the Mac's does (src/shots.rs).
+# The same version (ours: third_party/gpui-pre-windows).
+[target.'cfg(windows)'.dependencies]
+gpui-pre-windows = { version = "=0.3.16", optional = true }
+# Windows' location service (src/friend_map/location_windows.rs) and its
+# toasts (src/app/notify/toast.rs), and its cameras through Media Foundation
+# (src/webcam/media_foundation.rs, which loads it rather than link it), and
+# its screens and windows (src/screen_share/windows_screens.rs). The version GPUI's
+# Windows platform uses.
+windows = { version = "0.62", features = [
+    "Data_Xml_Dom",
+    "Devices_Geolocation",
+    "Foundation_Collections",
+    "Graphics_Capture",
+    "Graphics_DirectX_Direct3D11",
+    "UI_Notifications",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_MediaFoundation",
+    "Win32_Storage_Xps",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Direct3D11",
+    "Win32_System_WinRT_Graphics_Capture",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Notifications",
+    "Win32_UI_WindowsAndMessaging",
+] }
+# What its `implement` macro writes out names this crate itself.
+windows-core = "0.62"
+
+# Linux and Windows: the microphone for voice messages (app/voice_rec/device.rs),
+# ALSA's default device on Linux (which PipeWire and PulseAudio serve) and
+# WASAPI on Windows; core encodes. Apache-2.0. Its `windows` is the 0.62
+# GPUI's Windows platform already builds; on Linux it links libasound.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+cpal = "0.18"
+# A camera's frames as JPEG (src/webcam/unpack.rs), in Rust: what most USB
+# cameras give 720p as. The version `image` already decodes pictures with.
+# MIT, Apache-2.0 or Zlib.
+zune-jpeg = "0.5"
+# Their video player is core's (src/player/soft.rs): H.264 and HEVC in Rust.
+# cpal plays the sound (src/sound/stream.rs).
+guild-core = { path = "../../crates/guild-core", features = ["cutout", "video"] }
 
 # Tests that drive the app in a headless window (GPUI's test platform, with
 # its own clipboard): the same GPUI, with its test support.
 [dev-dependencies]
 gpui-pre = { version = "=0.3.16", features = ["test-support"] }
+# Reads Windows' toasts back (app/notify/toast/tests.rs). Already here for
+# GPUI's SVGs.
+roxmltree = "0.21"
+
+# The Mac's camera and screen sharing are tried with frames made up in the
+# tests, in every build (webcam/avfoundation.rs, screen_share/
+# screen_capture_kit.rs).
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+dispatch2 = "0.3"
+objc2-screen-capture-kit = "0.3"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSScreen", "NSGraphics"] }
 
 [features]
 presage = [
     "dep:guild-presage",
+    "dep:guild-keystore",
     "dep:guild-calls",
-    "gpui-pre-macos/screen-capture",
     "dep:dispatch2",
-    "dep:block2",
+    "dep:objc2-app-kit",
+    "dep:objc2-screen-capture-kit",
     "dep:objc2-user-notifications",
 ]
 # `--screenshot DIR`: render UI states off-screen to PNGs (uses GPUI's
 # test-support rasteriser, so it works while the window is hidden).
-screenshot = ["dep:png", "gpui-pre/test-support", "gpui-pre-macos/test-support"]
+screenshot = ["dep:png", "gpui-pre/test-support", "gpui-pre-macos/test-support", "gpui-pre-windows/test-support", "dep:raw-window-handle"]
 
 # Debug builds keep only line tables for our code (backtraces still name
 # the file and line) and no debug info for dependencies: full debug info
@@ -104,12 +213,25 @@ debug = false
 
 # Same as mobile/rust: presage-store-sqlite needs whisperfish's libsqlite3-sys.
 [patch.crates-io]
-libsqlite3-sys = { version = "0.36.0", git = "https://github.com/whisperfish/rusqlite", rev = "2a42b3354c9194700d08aa070f70a131a470e7dc" }
+# Vendored with a small patch (nothing is cleaned up at exit): see
+# third_party/libsqlite3-sys/SIGCORD-PATCH.md.
+libsqlite3-sys = { path = "../../third_party/libsqlite3-sys" }
+# Our gpui-pre-windows, vendored with a small patch so it finds fonts under
+# Wine: see third_party/gpui-pre-windows/SIGCORD-PATCH.md. Same version.
+gpui-pre-windows = { path = "../../third_party/gpui-pre-windows" }
+# Our gpui-pre-linux, vendored with a small patch so files copied in a file
+# manager paste as files: see third_party/gpui-pre-linux/SIGCORD-PATCH.md.
+gpui-pre-linux = { path = "../../third_party/gpui-pre-linux" }
 
 # Our RingRTC, vendored with a small patch (Deafen): see
 # third_party/ringrtc/SIGCORD-PATCH.md. Same version as guild-calls asks for.
 [patch."https://github.com/signalapp/ringrtc"]
 ringrtc = { path = "../../third_party/ringrtc/src/rust" }
+
+# Same as mobile/rust: our presage (third_party/presage/SIGCORD-PATCH.md).
+[patch."https://github.com/whisperfish/presage"]
+presage = { path = "../../third_party/presage/presage" }
+presage-store-sqlite = { path = "../../third_party/presage/presage-store-sqlite" }
 
 # Unoptimized ML-KEM can stack-overflow decrypting PQXDH prekey messages.
 [profile.dev.package.libcrux-ml-kem]

@@ -5,8 +5,9 @@
 
 use guild_core::backend::{Attachment, BackendEvent, CallInfo, GroupInfo, TransferStatus};
 use guild_core::engine::{Change, Engine, Limits, Poll};
-use guild_core::history::HistoryItem;
+use guild_core::history::{HistoryItem, HistoryPin};
 use guild_core::ids::*;
+use guild_core::special::{ContactCard, ContactField, PaymentKind, Special};
 use guild_core::store::{MessageSource, Store};
 use std::sync::Arc;
 
@@ -78,7 +79,7 @@ fn transferred_history_is_ours_read_and_kept() {
     assert!(c.request && c.unread == 0, "{c:?}");
 
     let (changes, _) = e.handle(BackendEvent::HistoryTransfer { status: TransferStatus::Done { messages: 4 } });
-    assert_eq!(changes, [Change::Notice { text: "Your message history is here: 4 messages.".into() }]);
+    assert_eq!(changes, [Change::HistoryCard]);
 }
 
 fn with_store(me: &Aci) -> (Engine, Arc<Store>) {
@@ -153,6 +154,8 @@ fn history_for_a_group_not_known_yet_waits_for_it() {
         requesting: Default::default(),
         invite_link: None,
         disappearing_timer: None,
+        access: Default::default(),
+        avatar: String::new(),
     };
     e.handle(BackendEvent::GroupUpdated { info });
     let c = chat(&e, &g).expect("listed under Home");
@@ -316,4 +319,116 @@ fn shared_history_never_carries_reactions_or_previews() {
     let v = shown(&mut e, &g);
     assert_eq!(times(&v), [100]);
     assert!(v[0].reactions.is_empty() && v[0].previews.is_empty(), "{v:?}");
+}
+
+fn pin(at: u64, until: Option<u64>) -> Option<HistoryPin> {
+    Some(HistoryPin { at, until })
+}
+
+/// Contact cards, payments and story replies from the phone are the ones
+/// the live path shows, from memory and disk.
+#[test]
+fn transferred_cards_payments_and_story_replies_show_as_live_ones() {
+    let (me, ada) = (aci(0), aci(1));
+    let (mut e, store) = with_store(&me);
+    let dm = dm_group(&ada).unwrap();
+    let grace = ContactCard { name: "Grace".into(), numbers: vec![ContactField { value: "+15550100".into(), label: "Mobile".into() }], ..Default::default() };
+    let special = |sent_at, body: &str, s| HistoryItem { special: Some(s), ..item(&ada, sent_at, body) };
+    let now = now_ms();
+    let items = vec![
+        special(100, "", Special::Contact { cards: vec![grace] }),
+        special(200, "", Special::Payment { what: PaymentKind::Payment, amount: "1.5".into(), note: "lunch".into() }),
+        special(300, "nice", Special::StoryReply { author: Some(me.clone()), sent_at: None }),
+        // One that disappears still does.
+        HistoryItem { expires_in: Some(60), expire_start: Some(now - 30_000), ..special(400, "", Special::GiftBadge) },
+        HistoryItem { deleted: true, ..special(500, "", Special::GiftBadge) },
+    ];
+    e.handle(BackendEvent::History { group: dm, items });
+    flush(&mut e, &store);
+    let v = shown(&mut e, &dm);
+    let s = |i: usize| v[i].special.clone().unwrap();
+    assert_eq!(v.iter().map(|m| m.special.as_ref().map_or("", |s| s.kind.as_str()).to_string()).collect::<Vec<_>>(), ["contact", "payment", "story_reply", "gift_badge", ""]);
+    assert_eq!((s(0).contacts[0].name.as_str(), s(0).contacts.len()), ("Grace", 1));
+    assert!(s(1).text.ends_with("sent you a payment of 1.5 MOB") && s(1).note == "lunch", "{:?}", s(1));
+    assert!(v[2].body == "nice" && s(2).text.contains("your story") && s(2).story.is_none(), "{:?}", s(2));
+    assert_eq!(v[3].expires_at, Some(now + 30_000));
+    e.expire(now + 30_000);
+    flush(&mut e, &store);
+    assert_eq!(times(&shown(&mut e, &dm)), [100, 200, 300, 500]);
+}
+
+/// The phone's pins stay pinned, in the order they were made. What came
+/// live while it packed its archive is newer: an unpin holds, and a pin
+/// isn't doubled. One that ended, or whose message is gone, isn't kept.
+#[test]
+fn transferred_pins_stay_pinned() {
+    let (me, ada) = (aci(0), aci(1));
+    let (mut e, store) = with_store(&me);
+    let dm = dm_group(&ada).unwrap();
+    let live = |sent_at, pinned| BackendEvent::Pin { group: dm, author: ada.clone(), target: MessageRef { group: dm, author: ada.clone(), sent_at }, pinned, until: None };
+    e.handle(BackendEvent::History { group: dm, items: vec![] });
+    e.handle(live(300, false));
+    e.handle(live(400, true));
+    let now = now_ms();
+    let pinned = |sent_at, p| HistoryItem { pin: p, ..item(&ada, sent_at, "hi") };
+    let items = vec![
+        pinned(100, pin(900, None)),
+        pinned(200, pin(800, Some(now + 60_000))),
+        pinned(300, pin(700, None)),
+        pinned(400, pin(600, None)),
+        pinned(500, pin(500, Some(now - 1))),
+        HistoryItem { deleted: true, ..pinned(600, pin(400, None)) },
+        HistoryItem { expires_in: Some(60), expire_start: Some(now - 120_000), ..pinned(700, pin(300, None)) },
+        item(&ada, 800, "not pinned"),
+    ];
+    e.handle(BackendEvent::History { group: dm, items: items.clone() });
+    e.handle(BackendEvent::History { group: dm, items });
+    flush(&mut e, &store);
+    // Newest pin first.
+    assert_eq!(times(&e.pinned_view(&dm)), [400, 100, 200]);
+    assert_eq!(e.snapshot().pins[&dm].len(), 3, "nor is anything kept for the rest");
+}
+
+/// Our voice messages keep who played them, and a receipt that came live
+/// before the phone's copy counts too. Nothing else is marked.
+#[test]
+fn transferred_voice_messages_keep_who_played_them() {
+    let (me, ada) = (aci(0), aci(1));
+    let (mut e, store) = with_store(&me);
+    let dm = dm_group(&ada).unwrap();
+    e.handle(BackendEvent::Viewed { by: ada.clone(), sent_at: vec![300] });
+    let voice = || vec![Attachment { id: "v".into(), content_type: "audio/aac".into(), voice: true, ..Default::default() }];
+    let by = vec![ada.clone(), me.clone()];
+    let items = vec![
+        HistoryItem { attachments: voice(), viewed_by: by.clone(), ..item(&me, 100, "") },
+        HistoryItem { attachments: voice(), ..item(&me, 200, "") },
+        HistoryItem { attachments: voice(), ..item(&me, 300, "") },
+        HistoryItem { viewed_by: by.clone(), ..item(&me, 400, "text") },
+        HistoryItem { attachments: voice(), viewed_by: by, ..item(&ada, 500, "") },
+    ];
+    e.handle(BackendEvent::History { group: dm, items });
+    flush(&mut e, &store);
+    let v = shown(&mut e, &dm);
+    assert_eq!(v.iter().map(|m| m.viewed.is_some()).collect::<Vec<_>>(), [true, false, true, false, false]);
+    let kept = store.get(&MessageRef { group: dm, author: me.clone(), sent_at: 100 }).unwrap();
+    assert_eq!(kept.viewed_by, [ada]);
+}
+
+/// None of these from someone's shared history: a share could make them up.
+/// Nor do we share a message that would be empty without its card.
+#[test]
+fn shared_history_never_carries_cards_pins_or_viewers() {
+    let (me, ada) = (aci(0), aci(1));
+    let mut e = Engine::new(me.clone());
+    let g = GroupId([7; 32]);
+    let voice = Attachment { id: "v".into(), content_type: "audio/aac".into(), voice: true, ..Default::default() };
+    let it = HistoryItem { special: Some(Special::GiftBadge), pin: pin(1, None), viewed_by: vec![ada.clone()], attachments: vec![voice], ..item(&me, 100, "hi") };
+    e.history_arrived(g, &ada, vec![it]);
+    let v = shown(&mut e, &g);
+    assert_eq!(times(&v), [100]);
+    assert!(v[0].special.is_none() && v[0].viewed.is_none() && e.pinned_view(&g).is_empty(), "{v:?}");
+
+    let own = GroupId([8; 32]);
+    e.transferred(own, vec![item(&ada, 100, "hi"), HistoryItem { special: Some(Special::GiftBadge), ..item(&ada, 200, "") }]);
+    assert_eq!(e.history_items(&own, u64::MAX, 10).iter().map(|i| i.sent_at).collect::<Vec<_>>(), [100]);
 }

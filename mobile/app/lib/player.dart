@@ -30,17 +30,15 @@ import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
 
-/// Video types the platforms' players open (guild-core's `player_ext`).
-const playerTypes = {'video/mp4', 'video/quicktime', 'video/x-m4v', 'video/3gpp', 'video/webm'};
-
 /// [a] plays in our player: a video, or Signal's GIF (a video looped
 /// silently), as its `kind` says (DESIGN.md, The message view); not a file
 /// of ours still sending.
 bool playsHere(Json a) => !isSendingFile(a) && (a['kind'] == 'video' || a['kind'] == 'gif');
 
 /// Videos fetched for their first frame without asking, up to this size
-/// (bigger ones wait for a tap, as Signal's auto-download does).
-const autoFetchLimit = 25 * 1024 * 1024;
+/// (bigger ones wait for a tap, as Signal's auto-download does), asked of
+/// core (guild_core::limits), as the computer asks.
+int get autoFetchLimit => Pure.limits['auto_fetch'] as int;
 
 /// "0:01 / 0:04" under the viewer's video (core's clock).
 String timeLine(Duration at, Duration length) => length > Duration.zero

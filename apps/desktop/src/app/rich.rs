@@ -151,6 +151,7 @@ impl GuildApp {
                         .text_color(mention_text(mine))
                         .hover(|s| s.bg(t::accent()).text_color(t::on_accent()))
                         .tooltip_text("Show profile")
+                        .on_mouse_down(MouseButton::Right, Self::person_menu_on(Some(aci.clone()), cx))
                         .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.show_user(aci2.clone(), ev.position(), cx)))
                 };
                 out.push(pill.child(SharedString::from(text.clone())).into_any_element());

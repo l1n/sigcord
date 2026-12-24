@@ -11,6 +11,7 @@ use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use guild_core::backend::InvitePreview;
+use guild_core::manifest::{MAX_LISTING, MAX_LISTING_TAGS};
 use guild_core::views::ListingView;
 use guild_core::{ClientError, ServerId};
 use std::collections::HashMap;
@@ -49,7 +50,7 @@ fn said(s: &Said) -> Option<Div> {
     s.as_ref().map(|(text, err)| div().pt_1().text_sm().text_color(if *err { t::danger_text() } else { t::green() }).child(SharedString::from(text.clone())))
 }
 
-fn input(window: &mut Window, cx: &mut App, placeholder: &'static str, value: &str) -> Entity<InputState> {
+fn input(window: &mut Window, cx: &mut App, placeholder: impl Into<SharedString>, value: &str) -> Entity<InputState> {
     let v = value.to_string();
     cx.new(|cx| {
         let mut s = InputState::new(window, cx).placeholder(placeholder);
@@ -204,8 +205,9 @@ pub struct DiscoveryPage {
 impl DiscoveryPage {
     pub fn new(app: Entity<GuildApp>, sid: ServerId, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let listing = app.read(cx).client.manifest(&sid).and_then(|m| m.listing);
-        let desc = input(window, cx, "What's the server about? Up to 300 characters.", listing.as_ref().map(|l| l.description.as_str()).unwrap_or(""));
-        let tags = input(window, cx, "Up to 5 tags, separated by commas", &listing.as_ref().map(|l| l.tags.join(", ")).unwrap_or_default());
+        // Core's limits, which it checks when the listing is saved.
+        let desc = input(window, cx, format!("What's the server about? Up to {MAX_LISTING} characters."), listing.as_ref().map(|l| l.description.as_str()).unwrap_or(""));
+        let tags = input(window, cx, format!("Up to {MAX_LISTING_TAGS} tags, separated by commas"), &listing.as_ref().map(|l| l.tags.join(", ")).unwrap_or_default());
         cx.observe(&app, |_, _, cx| cx.notify()).detach();
         cx.observe(&desc, |_, _, cx| cx.notify()).detach();
         cx.observe(&tags, |_, _, cx| cx.notify()).detach();
@@ -285,7 +287,7 @@ impl Render for DiscoveryPage {
             .pt_3()
             .flex()
             .gap_2()
-            .child(Button::new("listing-save").primary().label(if listing.is_some() { "Save Listing" } else { "List Server" }).disabled(self.busy || typed_desc.is_empty() || desc_len > 300 || !changed).on_click(cx.listener(|p, _, _, cx| p.save(true, cx))))
+            .child(Button::new("listing-save").primary().label(if listing.is_some() { "Save Listing" } else { "List Server" }).disabled(self.busy || typed_desc.is_empty() || desc_len > MAX_LISTING || !changed).on_click(cx.listener(|p, _, _, cx| p.save(true, cx))))
             .when(listing.is_some(), |d| d.child(Button::new("listing-off").ghost().label("Unlist").disabled(self.busy).on_click(cx.listener(|p, _, _, cx| p.save(false, cx)))));
         // Where it can go: directory channels in any of our servers.
         let mut menu = div().mt_1().w(px(320.)).rounded(px(6.)).bg(t::menu()).border_1().border_color(t::border()).shadow_lg().p_1().flex().flex_col();
@@ -344,7 +346,7 @@ impl Render for DiscoveryPage {
             )))
             .child(section("DESCRIPTION"))
             .child(Input::new(&self.desc))
-            .child(div().pt_1().flex().justify_end().text_xs().text_color(if desc_len > 300 { t::danger_text() } else { t::faint() }).child(SharedString::from(format!("{desc_len}/300"))))
+            .child(div().pt_1().flex().justify_end().text_xs().text_color(if desc_len > MAX_LISTING { t::danger_text() } else { t::faint() }).child(SharedString::from(format!("{desc_len}/{MAX_LISTING}"))))
             .child(section("TAGS"))
             .child(Input::new(&self.tags))
             .child(tag_row)
@@ -443,7 +445,7 @@ impl DiscoverView {
     fn app_card(&mut self, i: usize, l: &guild_core::views::AppListingView, cx: &mut Context<Self>) -> AnyElement {
         let mut commands = div().flex().flex_wrap().gap_1();
         for c in &l.commands {
-            commands = commands.child(div().px_1p5().rounded(px(3.)).bg(t::hover_strong()).text_xs().font_family("Menlo").text_color(t::text()).child(SharedString::from(format!("/{c}"))));
+            commands = commands.child(div().px_1p5().rounded(px(3.)).bg(t::hover_strong()).text_xs().font_family(crate::theme::MONO).text_color(t::text()).child(SharedString::from(format!("/{c}"))));
         }
         let mut adds = div().flex().flex_col().items_end().gap_1();
         for (k, target) in l.addable.iter().enumerate() {
@@ -529,22 +531,16 @@ impl DiscoverView {
         let name = if !l.name.is_empty() {
             l.name.clone()
         } else {
-            p.map(|p| p.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "A Signal group".into())
+            p.map(|p| p.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| guild_core::invite_words::WORDS.unnamed.into())
         };
         let initials: String = name.split_whitespace().filter_map(|w| w.chars().next()).take(2).collect::<String>().to_uppercase();
         let joined = p.is_some_and(|p| p.joined);
         let requested = p.is_some_and(|p| p.requested);
+        // Core's words, the phone's too.
         let facts: SharedString = match &preview {
-            None => "Looking up the link…".into(),
-            Some(Ok(p)) => format!(
-                "{} member{}{}{}",
-                p.member_count,
-                if p.member_count == 1 { "" } else { "s" },
-                if p.server { "" } else { " · a Signal group" },
-                if p.approval { " · someone lets you in" } else { "" }
-            )
-            .into(),
-            Some(Err(_)) => "Couldn't look up its link".into(),
+            None => guild_core::invite_words::WORDS.looking_up.into(),
+            Some(Ok(p)) => guild_core::invite_words::preview_facts(p.member_count, p.server, p.approval).into(),
+            Some(Err(_)) => guild_core::invite_words::WORDS.lookup_failed.into(),
         };
         let mut tags = div().flex().flex_wrap().gap_1();
         for t in &l.tags {

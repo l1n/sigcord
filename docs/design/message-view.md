@@ -11,14 +11,19 @@ neither lit "@here" (it came to them as "everyone"); a file called
 `clip.mp4` was a video on the phone and a file on the desktop. Core now
 says, on the view, and holds to it.
 
-* **What we may do: `actions`.** `can_edit`, `can_delete`, `can_pin`,
-  `can_thread`, `can_report`, `can_react`, decided per message for the one
-  looking (`Engine::message_actions`). The apps show what's allowed and
-  nothing else, and core refuses the rest:
+* **What we may do: `actions`.** `can_reply`, `can_edit`, `can_delete`,
+  `can_pin`, `can_thread`, `can_report`, `can_react`, decided per message
+  for the one looking (`Engine::message_actions`). The apps show what's
+  allowed and nothing else, and core refuses the rest:
+  - Reply: where we may post (`can_send`), as the composer it goes in is
+    open only there. Both apps offered it everywhere, so a reply could be
+    started in an archived thread, or while timed out, with nowhere to go.
   - Edit: our own text only. Not a message with files, a sticker, a poll,
     view-once media, Signal's special content, a call, or a webhook's or
     followed channel's post we only carried. `edit_message` checks the
-    same (`Engine::may_edit`). In a thread too, as Discord allows.
+    same (`Engine::may_edit`). In a thread too, as Discord allows. A
+    picture or files pasted into an edit wait to go as a new message
+    instead, and core says so (DESIGN.md, Pasting pictures).
   - Delete: ours, or anyone's as an admin of the Signal group (moderators
     are, after reconciliation). `Client::can_delete` is the same rule.
   - Pin: anyone in the chat, but not while timed out (a timeout holds
@@ -32,8 +37,19 @@ says, on the view, and holds to it.
   - React: the chat's `can_react`. With it off a reaction chip does
     nothing, not even take ours back: a timeout holds that too, and
     `react` refuses it.
+  - Save a GIF (`save_gifs`): the attachments that can be kept as
+    favourites (`media::saveable_gif`), each one, never view-once media.
+    The computer stars each; the phone's sheet has a Save for each. The
+    phone offered the first GIF alone, by a rule of its own.
   None at all for a deleted message, a call, an ephemeral answer (ours
   alone) or one still sending (its strip has Cancel, Retry and Delete).
+  An archived thread is read-only until someone who manages it unarchives
+  it (its composer is closed on both apps), so in its view
+  (`views::message::read_only`) nothing takes a reply, a reaction or an
+  edit, root included, as Discord has it. Delete, Pin and Report stay:
+  taking a message back or moderating it doesn't wait for an unarchive.
+  The root in the channel is the channel's, and keeps its actions but
+  Reply: a reply to a root lands in its thread, so core refuses it too.
   Posting and reacting are one rule (`Engine::channel_rights` for a
   server channel, `group_rights` for a plain group or 1:1 chat), used by
   `channels_view`'s `can_send` and `can_react`, these actions and a

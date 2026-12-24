@@ -5,6 +5,9 @@
 //! mention_candidates {group, query, limit?}  → [{kind, aci, name, color, detail}]
 //!   (best first; kind "person" | "everyone" | "here" | "role"; aci is
 //!   empty but for a person; limit defaults to 9)
+//! emoji_suggestions {group, query}           → [{label, insert, picture}]
+//!   (what the composer's :query offers: guild_core::emoji::complete;
+//!   picture is an emoji or custom segment)
 //! mention_encode {text, mentions: [{start, len, aci}]} → string
 //!   (the text with each picked mention, a range of it in UTF-16 code
 //!   units as Dart counts, written as <@aci> for start_text, edit and
@@ -13,6 +16,7 @@
 
 use super::Session;
 use guild_core::client::group_id;
+use guild_core::emoji::complete::SUGGESTIONS;
 use guild_core::ids::Aci;
 use guild_core::mention::{encode_mentions, utf16_range};
 use serde::Deserialize;
@@ -23,6 +27,7 @@ use std::sync::Arc;
 #[serde(tag = "method", rename_all = "snake_case")]
 enum MentionReq {
     MentionCandidates { group: String, #[serde(default)] query: String, #[serde(default)] limit: Option<usize> },
+    EmojiSuggestions { group: String, query: String },
     MentionEncode { text: String, #[serde(default)] mentions: Vec<Picked> },
 }
 
@@ -37,7 +42,8 @@ struct Picked {
 /// A mention request, answered; None for every other method.
 pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
     let head: Value = serde_json::from_str(request).ok()?;
-    if !head.get("method")?.as_str()?.starts_with("mention_") {
+    let method = head.get("method")?.as_str()?;
+    if !method.starts_with("mention_") && method != "emoji_suggestions" {
         return None;
     }
     let out = serde_json::from_value::<MentionReq>(head).map_err(|e| anyhow::anyhow!("bad request: {e}")).and_then(|r| handle(s, r));
@@ -50,6 +56,7 @@ pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
 fn handle(s: &Arc<Session>, r: MentionReq) -> anyhow::Result<Value> {
     Ok(match r {
         MentionReq::MentionCandidates { group, query, limit } => serde_json::to_value(s.client()?.mention_candidates(&group_id(&group)?, &query, limit.unwrap_or(9)))?,
+        MentionReq::EmojiSuggestions { group, query } => serde_json::to_value(s.client()?.emoji_suggestions(&group_id(&group)?, &query, SUGGESTIONS))?,
         MentionReq::MentionEncode { text, mentions } => {
             let picks: Vec<_> = mentions.into_iter().filter_map(|m| Some((utf16_range(&text, m.start, m.len)?, Aci(m.aci)))).collect();
             json!(encode_mentions(&text, &picks))

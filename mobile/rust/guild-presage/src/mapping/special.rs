@@ -82,7 +82,7 @@ pub(super) fn of(d: &DataMessage) -> Option<Special> {
             // A kind of payment message newer than ours: still a payment.
             None => (PaymentKind::Payment, String::new()),
         };
-        return Some(Special::Payment { what, note });
+        return Some(Special::Payment { what, amount: String::new(), note });
     }
     if d.gift_badge.is_some() {
         return Some(Special::GiftBadge);
@@ -94,7 +94,8 @@ pub(super) fn of(d: &DataMessage) -> Option<Special> {
     None
 }
 
-fn card(c: &data_message::Contact) -> ContactCard {
+/// Also for the phone's history (transfer.rs).
+pub(crate) fn card(c: &data_message::Contact) -> ContactCard {
     let organization = c.organization.clone().unwrap_or_default();
     ContactCard {
         name: c.name.as_ref().map(full_name).filter(|n| !n.is_empty()).unwrap_or_else(|| organization.clone()),
@@ -246,13 +247,13 @@ mod tests {
     fn payments_are_a_notice() {
         let note = payment::Notification { note: Some("pizza".into()), transaction: None };
         let d = DataMessage { payment: Some(data_message::Payment { item: Some(payment::Item::Notification(note)) }), ..Default::default() };
-        assert_eq!(one(d).1, Some(Special::Payment { what: PaymentKind::Payment, note: "pizza".into() }));
+        assert_eq!(one(d).1, Some(Special::Payment { what: PaymentKind::Payment, amount: String::new(), note: "pizza".into() }));
         let ask = payment::Activation { r#type: Some(payment::activation::Type::Request as i32) };
         let d = DataMessage { payment: Some(data_message::Payment { item: Some(payment::Item::Activation(ask)) }), ..Default::default() };
-        assert_eq!(one(d).1, Some(Special::Payment { what: PaymentKind::ActivationRequest, note: String::new() }));
+        assert_eq!(one(d).1, Some(Special::Payment { what: PaymentKind::ActivationRequest, amount: String::new(), note: String::new() }));
         let on = payment::Activation { r#type: Some(payment::activation::Type::Activated as i32) };
         let d = DataMessage { payment: Some(data_message::Payment { item: Some(payment::Item::Activation(on)) }), ..Default::default() };
-        assert_eq!(one(d).1, Some(Special::Payment { what: PaymentKind::Activated, note: String::new() }));
+        assert_eq!(one(d).1, Some(Special::Payment { what: PaymentKind::Activated, amount: String::new(), note: String::new() }));
     }
 
     #[test]

@@ -13,6 +13,7 @@ import 'dms.dart' show PersonAvatar;
 import 'emoji.dart' show EmojiText;
 import 'image_viewer.dart' show openViewer, attachmentItem;
 import 'messages.dart' show AppTag;
+import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -22,11 +23,7 @@ String replyName(Json msg) => msg['webhook'] as String? ?? msg['author_name'] as
 
 /// What a webhook or bridged author's card says about where the post came
 /// from, and whose app carried it.
-String webhookOrigin(Json msg) {
-  final host = msg['author_name'] as String? ?? '';
-  final from = msg['bridged_from'] as String?;
-  return from != null ? "From $from, bridged by $host's account." : "Posted through a webhook that $host's app hosts.";
-}
+String webhookOrigin(Json msg) => Pure.webhookOrigin(msg['author_name'] as String? ?? '', msg['bridged_from'] as String?);
 
 /// A webhook or bridged author's name and the APP tag, in a row (search,
 /// the inbox).

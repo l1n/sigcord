@@ -25,6 +25,9 @@ pub(super) struct CallUi {
     pub seen: HashMap<String, Vec<Aci>>,
     /// Looks under way.
     pub peeking: HashSet<String>,
+    /// Groups whose looks keep failing: how many in a row, and when the
+    /// last did. The next waits longer (`calls::peek_wait_ms`).
+    pub peek_failed: HashMap<String, (u32, Instant)>,
     /// When the server in view (and the group chat open) were looked into.
     pub peeked: Option<(String, Instant)>,
     pub peeked_chat: Option<(String, Instant)>,
@@ -40,12 +43,12 @@ pub(super) struct CallUi {
     /// The camera check in settings.
     pub test: Option<video::Source>,
     /// Which screen to share, asked.
-    pub picker: Option<Vec<video::ScreenChoice>>,
+    pub picker: Option<Vec<guild_core::capture::ShareChoice>>,
     /// The activity tray's lists, read when it opened: what we may start
     /// in the call's chat, and what's running there.
     pub shelf: (Vec<guild_core::views::ActivityView>, Vec<guild_core::views::RunningActivityView>),
-    #[cfg(all(feature = "presage", target_os = "macos"))]
-    pub screens: Vec<std::rc::Rc<dyn ScreenCaptureSource>>,
+    /// Our camera and screen.
+    pub own: own_video::OwnVideo,
     /// The call view open in the main area: a voice or stage channel's
     /// call, or a call link's.
     pub view: Option<GroupId>,
@@ -58,8 +61,13 @@ pub(super) struct CallUi {
     pub reaction_seq: u64,
     /// Call links made or looked up here, by the room their call goes by.
     pub links: HashMap<GroupId, guild_core::calls::CallLinkInfo>,
+    /// The Call links dialog, while it's open.
+    pub links_open: Option<WeakEntity<call_links::CallLinks>>,
     /// When the ring last sounded.
     pub rang: Option<Instant>,
+    /// The rings' system notifications up, by the ring's key (core's), with
+    /// the chat each is for (ring_note.rs).
+    pub ring_notes: Vec<(String, String)>,
     /// Group chats whose "Ring members" is off (by group).
     pub ring_off: HashSet<String>,
 }
@@ -139,14 +147,16 @@ impl GuildApp {
 
     /// Someone's calling (core said: not blocked, not on Do Not Disturb,
     /// not while another call has us): a system notification too, when we
-    /// post them, in the words both apps use.
+    /// post them, in the words both apps use. It's the call's own, by its
+    /// key, and goes when it stops ringing (ring_note.rs).
     pub(super) fn notify_call(&mut self, peer: &Aci, video: bool, cx: &mut Context<Self>) {
         if !self.system_notify {
             return;
         }
         let Some(g) = guild_core::ids::dm_group(peer) else { return };
+        let Some(call) = self.call.state.direct.live.as_ref().filter(|l| l.ringing_us()).map(|l| l.call) else { return };
         let w = ring_words(&Ring::Direct { name: self.client.display_name(peer), video });
-        cx.show_system_notification(SystemNotification { tag: g.to_base64().into(), title: w.title.into(), body: w.body.into(), actions: vec![] });
+        self.post_ring(guild_core::calls::session::call_key(call), g.to_base64(), w, cx);
     }
 
     /// The second's tick: the timer moves, an ended note goes.
@@ -214,13 +224,33 @@ impl GuildApp {
         self.group_input(CallInput::ToggleMute, cx);
     }
 
+    /// Why this build has no calls, in core's words (Windows:
+    /// docs/design/desktop-platforms.md). None where it has them, and with
+    /// signal-cli, which has none anywhere.
+    pub(super) fn calls_gap(&self) -> Option<String> {
+        if self.call.engine.is_some() {
+            return None;
+        }
+        video::capture_gap(guild_core::desktop_os::Feature::Calls)
+    }
+
+    /// Where a call button would be in a build without calls: a resting
+    /// phone whose tip and click say why.
+    pub(super) fn render_calls_gap(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let why = self.calls_gap()?;
+        let btn = Self::icon_btn("call-btn", "phone", why.clone(), false).debug_selector(|| "calls-gap".into());
+        Some(btn.opacity(0.4).cursor_default().on_click(cx.listener(move |this, _, _, cx| this.show_call_note(why.clone(), cx))).into_any_element())
+    }
+
     /// The phone in a 1:1 chat's header: not for groups, Note to Self,
     /// message requests or someone blocked (core's `can_call`); resting
     /// while a call is on.
     pub(super) fn render_call_button(&mut self, ch: &ChannelView, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.call.engine.as_ref()?;
         if !ch.can_call {
             return None;
+        }
+        if self.call.engine.is_none() {
+            return self.render_calls_gap(cx);
         }
         let peer = dm::dm_peer(&ch.group)?;
         let busy = self.in_any_call();

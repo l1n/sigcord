@@ -22,6 +22,8 @@ import 'package:signal_guilds/store.dart' show GuildStore, Json;
 import 'package:signal_guilds/theme.dart';
 import 'package:signal_guilds/updates.dart' show UpdateWatcher;
 
+import 'pump_until.dart';
+
 class _Guild extends Fake implements Guild {
   /// share_targets as core lists them: Signal's own chats first, then
   /// each server's that take a plain message (no voice channels, none
@@ -130,14 +132,6 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  /// Settle real I/O (deleting files) and then the frames it brings.
-  Future<void> settle(WidgetTester tester) async {
-    for (var i = 0; i < 5; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-      await tester.pumpAndSettle();
-    }
-  }
-
   Future<_Store> open(WidgetTester tester) async {
     final store = _Store();
     await tester.pumpWidget(MaterialApp(theme: buildTheme(), home: _Home(store: store)));
@@ -163,7 +157,7 @@ void main() {
     expect(asked, 1);
     expect(find.text('Share to…'), findsOneWidget);
     expect(find.text('2 files · Look at this\nhttps://example.org/page'), findsOneWidget);
-    expect(store.notices, ['One file couldn’t be read (files over 100 MB can’t be sent).']);
+    expect(store.notices, ["One file couldn't be read (files over 100 MB can't be sent)."], reason: 'core\'s words (files_unread)');
     // Core's chats, as it orders them: Signal's first, then each server's.
     expect(find.text('Ada'), findsOneWidget);
     // Note to Self with its note (core's note_to_self), not a person.
@@ -231,7 +225,8 @@ void main() {
     await shareReady(tester);
     expect(find.text('2 files'), findsOneWidget);
     await tester.tap(find.byType(BackButton));
-    await settle(tester);
+    await tester.pumpAndSettle();
+    await pumpUntil(tester, () => !a.existsSync() && !b.existsSync(), 'the share’s copies to be deleted');
     expect(find.text('Share to…'), findsNothing);
     expect(store.shareDraft, isNull);
     expect(store.opened, isEmpty);
@@ -251,7 +246,7 @@ void main() {
     waiting.add({'text': '', 'files': <Object>[], 'failed': 3});
     final store = await open(tester);
     await shareReady(tester);
-    expect(store.notices, ['3 files couldn’t be read or were past the first ten.']);
+    expect(store.notices, ["3 files couldn't be read or were past the first 10."], reason: 'core\'s words (files_unread)');
     expect(find.text('Share to…'), findsNothing);
   });
 }

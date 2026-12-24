@@ -1,0 +1,9 @@
+{
+ "about": "Deleting one invite code carried in the server's link. Once only the phone asked.",
+ "core": "guild_core::asks::delete_invite_confirm",
+ "pure": "delete_invite_confirm",
+ "dart": null,
+ "cases": [
+  {"in": {"code": "owls"}, "out": {"title": "Delete invite owls?", "body": "Its link stops letting people straight in. The server's own link still lets them ask.", "action": "Delete", "danger": true, "reason": null}}
+ ]
+}

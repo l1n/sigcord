@@ -395,6 +395,32 @@ pub fn set_video_enable(call_manager: *mut IosCallManager, enable: bool) -> Resu
     })
 }
 
+/// sigcord: Tell the other side whether our video is a screen share, as
+/// Android's call_manager does. With no active call there's nobody to tell.
+pub fn set_outgoing_video_is_screenshare(
+    call_manager: *mut IosCallManager,
+    is_screenshare: bool,
+) -> Result<()> {
+    let call_manager = unsafe { ptr_as_mut(call_manager)? };
+    if let Ok(mut active_connection) = call_manager.active_connection() {
+        active_connection.send_is_screenshare_update(is_screenshare)
+    } else {
+        Ok(())
+    }
+}
+
+/// sigcord: Deafen the active 1:1 call (core's `Call::set_deafened`). With
+/// no active call there's nothing to deafen: the app applies its flag to the
+/// next call once RingRTC has made it.
+pub fn set_deafened(call_manager: *mut IosCallManager, deafened: bool) -> Result<()> {
+    let call_manager = unsafe { ptr_as_mut(call_manager)? };
+    if let Ok(active_call) = call_manager.active_call() {
+        active_call.set_deafened(deafened)
+    } else {
+        Ok(())
+    }
+}
+
 /// Request to update the data mode on the direct connection
 pub fn update_data_mode(call_manager: *mut IosCallManager, data_mode: DataMode) -> Result<()> {
     let call_manager = unsafe { ptr_as_mut(call_manager)? };
@@ -592,6 +618,39 @@ pub fn set_outgoing_video_muted(
 ) -> Result<()> {
     let call_manager = unsafe { ptr_as_mut(call_manager)? };
     call_manager.set_outgoing_video_muted(client_id, muted);
+    Ok(())
+}
+
+/// sigcord: Whether we're presenting, for the others in a group call.
+pub fn set_presenting(
+    call_manager: *mut IosCallManager,
+    client_id: group_call::ClientId,
+    presenting: bool,
+) -> Result<()> {
+    let call_manager = unsafe { ptr_as_mut(call_manager)? };
+    call_manager.set_presenting(client_id, presenting);
+    Ok(())
+}
+
+/// sigcord: Whether our video in a group call is a screen share.
+pub fn set_outgoing_group_call_video_is_screenshare(
+    call_manager: *mut IosCallManager,
+    client_id: group_call::ClientId,
+    is_screenshare: bool,
+) -> Result<()> {
+    let call_manager = unsafe { ptr_as_mut(call_manager)? };
+    call_manager.set_sharing_screen(client_id, is_screenshare);
+    Ok(())
+}
+
+/// sigcord: Deafen a group call (`CallManager::set_deafened`).
+pub fn set_group_deafened(
+    call_manager: *mut IosCallManager,
+    client_id: group_call::ClientId,
+    deafened: bool,
+) -> Result<()> {
+    let call_manager = unsafe { ptr_as_mut(call_manager)? };
+    call_manager.set_deafened(client_id, deafened);
     Ok(())
 }
 

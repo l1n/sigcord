@@ -13,6 +13,7 @@
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+#[cfg_attr(not(unix), allow(unused_imports))] // load_or_create's
 use std::io::{Read, Write};
 use std::path::Path;
 
@@ -75,6 +76,7 @@ pub use guild_core::updates::decode_sig;
 /// file, mode 600, in a folder made mode 700 if it wasn't there. An
 /// existing file is never overwritten. Returns the key and whether it's new.
 #[allow(dead_code)]
+#[cfg(unix)]
 pub fn load_or_create(path: &Path) -> Result<(SigningKey, bool), String> {
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     match std::fs::read_to_string(path) {
@@ -104,6 +106,14 @@ pub fn load_or_create(path: &Path) -> Result<(SigningKey, bool), String> {
         }
         Err(e) => Err(format!("{}: {e}", path.display())),
     }
+}
+
+/// Windows: the publisher's key is made and kept on a Mac (or Linux),
+/// where its file can be made private by its mode.
+#[allow(dead_code)]
+#[cfg(not(unix))]
+pub fn load_or_create(path: &Path) -> Result<(SigningKey, bool), String> {
+    Err(format!("{}: the signing key is kept on macOS or Linux", path.display()))
 }
 
 #[cfg(test)]
@@ -162,7 +172,9 @@ mod tests {
         assert!(embedded().is_ok(), "apps/desktop/update-key.pub doesn't parse");
     }
 
+    /// Unix only: Windows never makes the key (`load_or_create` says so).
     #[test]
+    #[cfg(unix)]
     fn makes_a_private_key_once() {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("sigcord-key-test-{}", std::process::id()));
