@@ -1,0 +1,28 @@
+# A thread beside its channel, a reply typed in it, and another coming in.
+size 1100 720
+say You general "picnic on the hill saturday, if the clouds hold off?"
+thread You general "picnic on the hill" "Saturday picnic"
+reply Ada "Saturday picnic" "I'm in. I'll bring the big thermos ☕"
+reply Grace "Saturday picnic" "count me in, I can do sandwiches"
+wait 600
+move 560 400
+scroll -4000
+wait 300
+move 980 480
+record
+hold 700
+click 500 618
+hold 700
+click 850 681
+move 1010 480
+type "I'll bring the blankets"
+hold 300
+key enter
+play 500
+hold 700
+reply Grace "Saturday picnic" "bring two, the grass will be damp"
+play 500
+hold 600
+reply Ada "Saturday picnic" "and a spare for the owl 🦉"
+play 500
+hold 2000

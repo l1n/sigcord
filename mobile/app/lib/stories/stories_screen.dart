@@ -316,6 +316,7 @@ class StoryFace extends StatelessWidget {
     final face = aci == null
         ? initial()
         : FutureBuilder(
+            key: ValueKey(aci),
             future: store.avatarOf(aci),
             builder: (context, snap) => snap.data == null ? initial() : CircleAvatar(radius: radius, backgroundImage: MemoryImage(snap.data!)),
           );

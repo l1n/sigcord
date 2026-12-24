@@ -1,0 +1,28 @@
+# The channel drawer, a channel, and one behind a role.
+open chat
+wait-for general
+wait 20000
+# Once round unrecorded, so every picture is there.
+tap 72 200
+wait 4000
+tap 560 775
+wait 6000
+tap 72 200
+wait 4000
+tap 560 877
+wait 6000
+tap 72 200
+wait 4000
+tap 560 668
+wait 6000
+trim 1.2
+record
+wait 1000
+tap 72 200
+wait 1600
+tap 560 775
+wait 2200
+tap 72 200
+wait 1500
+tap 560 877
+wait 1000

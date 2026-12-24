@@ -1,0 +1,43 @@
+# Around the demo server: channels, two roles' own channels, a member's panel.
+size 1100 720
+channel text roof-cam "What the owl box sees. Mostly owls." ""
+say Ada roof-cam "she's back! third night running :owl_eyes:"
+say Grace roof-cam "and she brought a friend 🦉🦉"
+react You roof-cam "brought a friend" 😍
+react Ada roof-cam "brought a friend" 🎉
+say Linus roof-cam "do they pay rent"
+react Grace roof-cam "pay rent" 😂
+say Ada roof-cam ":owl_eyes: :blob_heart: :owl_eyes:"
+wait 600
+open night-shift
+say Grace night-shift "coffee's on, second pot ☕"
+say You night-shift "roof in ten? the clouds are clearing"
+react Grace night-shift "roof in ten" 🔭
+say Grace night-shift "bringing the binoculars"
+wait 600
+open mod-chat
+say Ada mod-chat "quiet night so far. two reports, both sorted"
+say Grace general "first light on the roof cam tonight 🔭"
+say Linus general "clouds gone by ten, they say"
+say Ada general "then I'm bringing the big telescope"
+react Grace general "big telescope" 🎉
+react You general "big telescope" 🦉
+wait 600
+open general
+wait 300
+move 560 400
+scroll -4000
+wait 300
+move 980 480
+record
+hold 900
+click 140 185
+hold 1200
+click 150 342
+hold 1200
+click 147 513
+hold 1100
+click 137 270
+hold 400
+click 970 64
+hold 1700

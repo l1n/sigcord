@@ -3063,12 +3063,14 @@ impl GuildApp {
                 cx.notify();
             }
         });
+        // A click on it stays on it: the messages are right under.
+        let over = || div().occlude();
         let popup: Option<AnyElement> = match (can_send, mention_popup, self.composer_picker) {
-            (_, Some(p), _) => Some(div().absolute().bottom(relative(1.)).left(px(16.)).right(px(16.)).child(p).into_any_element()),
-            (true, None, Some(ComposerPicker::Emoji)) => Some(div().absolute().bottom(relative(1.)).right(px(16.)).on_mouse_down_out(close_out).child(self.render_picker(99_999, PickTarget::Composer, in_server, cx)).into_any_element()),
-            (true, None, Some(ComposerPicker::Stickers)) => Some(div().absolute().bottom(relative(1.)).right(px(16.)).on_mouse_down_out(close_out).child(self.render_sticker_picker(cx)).into_any_element()),
-            (true, None, Some(ComposerPicker::Gifs)) => Some(div().absolute().bottom(relative(1.)).right(px(16.)).on_mouse_down_out(close_out).child(self.render_gif_picker(cx)).into_any_element()),
-            (true, None, Some(ComposerPicker::Plus)) => Some(div().absolute().bottom(relative(1.)).left(px(16.)).on_mouse_down_out(close_out).child(self.render_plus_menu(cx)).into_any_element()),
+            (_, Some(p), _) => Some(over().absolute().bottom(relative(1.)).left(px(16.)).right(px(16.)).child(p).into_any_element()),
+            (true, None, Some(ComposerPicker::Emoji)) => Some(over().absolute().bottom(relative(1.)).right(px(16.)).on_mouse_down_out(close_out).child(self.render_picker(99_999, PickTarget::Composer, in_server, cx)).into_any_element()),
+            (true, None, Some(ComposerPicker::Stickers)) => Some(over().absolute().bottom(relative(1.)).right(px(16.)).on_mouse_down_out(close_out).child(self.render_sticker_picker(cx)).into_any_element()),
+            (true, None, Some(ComposerPicker::Gifs)) => Some(over().absolute().bottom(relative(1.)).right(px(16.)).on_mouse_down_out(close_out).child(self.render_gif_picker(cx)).into_any_element()),
+            (true, None, Some(ComposerPicker::Plus)) => Some(over().absolute().bottom(relative(1.)).left(px(16.)).on_mouse_down_out(close_out).child(self.render_plus_menu(cx)).into_any_element()),
             _ => None,
         };
         let composer = div()
@@ -3878,6 +3880,7 @@ impl GuildApp {
         let item = |id: &'static str, icon: &'static str, label: &'static str| {
             div()
                 .id(id)
+                .debug_selector(|| id.into())
                 .group(id)
                 .h(px(36.))
                 .px_2()

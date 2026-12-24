@@ -125,7 +125,7 @@ impl Render for ChannelPerms {
         self.added.retain(|a| !list.iter().any(|o| o.kind == a.kind && o.id == a.id));
         list.extend(self.added.iter().cloned());
 
-        let mut cards = div().flex().flex_col().gap_2().pt_2();
+        let mut cards = div().debug_selector(|| "ovr-cards".into()).flex().flex_col().gap_2().pt_2();
         for (i, o) in list.iter().enumerate() {
             let color = (o.kind == "role").then(|| roles.iter().find(|r| r.id == o.id).map(|r| r.color)).flatten().filter(|c| *c != 0);
             let icon = match o.kind.as_str() {
@@ -176,15 +176,15 @@ impl Render for ChannelPerms {
             cards = cards.child(card);
         }
 
-        // Add role/member: a menu of who isn't listed yet.
+        // Add role/member: a list of who isn't listed yet. It pushes the
+        // cards down: over them it was drawn under the first, and the
+        // dialog's end cut it off.
         let listed = |kind: &str, id: &str| list.iter().any(|o| o.kind == kind && o.id == id);
         let menu = self.picking.then(|| {
             let mut m = div()
                 .id("ovr-menu")
-                .occlude()
-                .absolute()
-                .top(px(34.))
-                .left_0()
+                .debug_selector(|| "ovr-menu".into())
+                .mt_1()
                 .w(px(260.))
                 .max_h(px(260.))
                 .overflow_y_scroll()
@@ -226,9 +226,10 @@ impl Render for ChannelPerms {
                 "Change what @everyone, a role or one member may do here. ✗ denies, / follows their server roles, ✓ allows. A member's own entry wins over their roles', and roles' over @everyone. Who can see the channel is set in Overview.",
             ))
             .child(
-                div().relative().pt_2().child(
+                div().pt_2().child(
                     div()
                         .id("ovr-add")
+                        .debug_selector(|| "ovr-add".into())
                         .flex()
                         .items_center()
                         .gap_1()

@@ -702,10 +702,11 @@ pub fn open_discover(app: Entity<GuildApp>, window: &mut Window, cx: &mut App) -
         cx.observe(&app, |_, _, cx| cx.notify()).detach();
         DiscoverView { app, query: query.clone(), previews: HashMap::new(), apps: false, asked: Default::default() }
     });
-    query.update(cx, |s, cx| s.focus(window, cx));
     let v = view.clone();
     window.open_dialog(cx, move |d, _, _| {
         d.title("Discover").w(px(720.)).child(v.clone()).footer(div().flex().justify_end().pt_3().child(Button::new("discover-done").ghost().label("Close").on_click(|_, w, cx| w.close_dialog(cx))))
     });
+    // After it opened: it remembers what had the focus before.
+    query.update(cx, |s, cx| s.focus(window, cx));
     view
 }

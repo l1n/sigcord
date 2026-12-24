@@ -61,6 +61,10 @@ class PersonAvatar extends StatelessWidget {
     final face = seed.length < 32
         ? initial
         : FutureBuilder<Uint8List?>(
+            // Whose it is: without it, a row reused for someone else shows
+            // the last person's photo until theirs has loaded. The same for
+            // every picture in a list.
+            key: ValueKey(seed),
             future: store.avatarOf(seed),
             builder: (context, snap) => snap.data == null
                 ? initial

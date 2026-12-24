@@ -608,6 +608,14 @@ impl DemoCalls {
         });
     }
 
+    /// Whether a call has us, so none can be joined. A 1:1 call only
+    /// ringing us doesn't count, as in the real engine: one ringing just
+    /// as we joined made the join fail, and rang on instead of hearing
+    /// we're busy.
+    fn taken(&self) -> bool {
+        self.now.lock().unwrap().as_ref().is_some_and(|c| c.outgoing || c.connected) || self.group.lock().unwrap().is_some()
+    }
+
     /// Into `group`'s call, or (`waiting`) to its door.
     fn enter(&self, group: &GroupId, muted: bool, waiting: bool) {
         self.mic.store(!muted, std::sync::atomic::Ordering::Relaxed);
@@ -730,7 +738,7 @@ impl CallControl for DemoCalls {
     }
 
     async fn join_group(&self, group: &GroupId, muted: bool) -> Result<(), String> {
-        if self.now.lock().unwrap().is_some() || self.group.lock().unwrap().is_some() {
+        if self.taken() {
             return Err(words::ALREADY_IN_CALL.into());
         }
         self.enter(group, muted, false);

@@ -35,6 +35,14 @@ pub(crate) fn chip(id: impl Into<ElementId>, text: impl Into<SharedString>, on: 
         .child(crate::twemoji::line(&text.into(), px(14.)))
 }
 
+/// Enter does nothing to a dialog itself. The component library has it
+/// close one as OK would, but our dialogs act by their own buttons: it threw
+/// away what was typed. A box that wants Enter hears `PressEnter`, and a
+/// button with the focus is still pressed by it.
+pub(crate) fn init(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new("enter", NoAction, Some("Dialog"))]);
+}
+
 pub(crate) fn footer(ok: &'static str, on_ok: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
     div()
         .flex()

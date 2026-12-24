@@ -727,6 +727,7 @@ class PackImage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<Uint8List?>(
+      key: ValueKey((packId, stickerId)),
       future: store.image(packId, packKey, stickerId),
       builder: (context, snap) {
         final b = snap.data;

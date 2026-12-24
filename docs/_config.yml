@@ -19,6 +19,7 @@ privacy_effective: ""
 # so add new developer docs to this list.
 exclude:
   - design
+  - media
   - release
   - feature-matrix.md
   - call-test-checklist.md

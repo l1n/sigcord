@@ -10,6 +10,9 @@
 #                   build, then render UI states to apps/desktop/screenshots/ (all of them,
 #                   ~5 min); --only renders just the matching ones (e.g. '83*', quicker),
 #                   --out puts them elsewhere
+#   gifs [phone] [--out DIR] [NAME...]
+#                   the README's GIFs (docs/media/), recorded again on the demo from
+#                   docs/media/reels/; phone: on emulator 2 (scripts/readme-gifs.py)
 #   signal [args]   build with presage (real Signal, links on first run), install it as
 #                   /Applications/sigcord.app, and run it here (its logs in this terminal)
 #   install         the same build and install, without running it (open it from Spotlight)
@@ -175,6 +178,7 @@ gate_done() { [ "${SG_NO_GATE:-}" = 1 ] || python3 -I "$root/scripts/gate.py" --
 case "$cmd" in
   test-all|apk|aab|listing|ios-sim|itest|release|mobile-run|signal|install|mac-build|fuzz|load) gate --slots "${SG_BUILD_SLOTS:-2}" ;;
   test|quick|ui|shots|check) gate ;;
+  gifs) [ "${1:-}" = phone ] || gate ;;
   # A slot when it's several groups, as much work as test-all; one group
   # goes ahead like `test`, so a small change doesn't wait for big builds,
   # and the scripts' own tests build nothing.
@@ -203,6 +207,8 @@ case "$cmd" in
   room)    gate --room "$@" ;;
   release-all) exec python3 -I "$root/scripts/release.py" "$@" ;;
   shots)   shots "$@" ;;
+  gifs)    [ "${1:-}" = phone ] || { timed "desktop build" desk_build; gate_done; }
+           exec python3 -I "$root/scripts/readme-gifs.py" "$@" ;;
   linux|windows) exec "$root/scripts/desktop-port.sh" "$cmd" "$@" ;;
   watch)
     command -v watchexec >/dev/null || { echo "watchexec not found (scripts/env.sh takes it from the flake)"; exit 1; }

@@ -1,0 +1,36 @@
+# +:name: reacts to the newest message, picked from the list as it's typed;
+# then a server emoji in a message, the same way.
+size 1100 720
+say Grace general "first light on the roof cam tonight 🔭"
+say Linus general "clouds gone by ten, they say"
+say Ada general "a barn owl just landed on the roof cam!"
+react Grace general "barn owl" 😍
+wait 600
+move 560 400
+scroll -4000
+wait 300
+move 980 480
+record
+hold 700
+click 540 677
+move 980 560
+type "+:ow"
+wait 100
+hold 900
+key down
+hold 350
+key up
+hold 400
+key enter
+hold 500
+key enter
+play 400
+hold 800
+type "best night yet :gol"
+wait 100
+hold 800
+key enter
+hold 400
+key enter
+play 400
+hold 1200

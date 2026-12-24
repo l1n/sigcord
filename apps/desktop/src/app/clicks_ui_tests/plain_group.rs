@@ -46,7 +46,7 @@ impl Sweep {
         true
     }
 
-    fn asking(&self) -> bool {
+    pub(super) fn asking(&self) -> bool {
         self.vcx().update(|window, cx| window.has_active_dialog(cx))
     }
 

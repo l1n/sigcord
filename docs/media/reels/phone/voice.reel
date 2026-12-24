@@ -1,0 +1,11 @@
+# In a voice channel: a reaction from the call's panel.
+open voice-speaking
+wait 45000
+trim 1.8
+last 0.5
+record
+wait 1200
+tap 675 2135
+wait 1500
+tap 95 1545
+wait 3500

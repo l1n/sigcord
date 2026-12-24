@@ -26,6 +26,7 @@
 mod call_links;
 mod chat_words;
 mod core_rules;
+mod dialogs;
 mod dm_words;
 mod event_notes;
 mod names;
@@ -148,6 +149,7 @@ impl Sweep {
         // not GPUI's deterministic schedule.
         cx.executor().allow_parking();
         cx.update(gpui_kit::init);
+        cx.update(crate::forms::init);
         // The theme in memory only: nothing saved.
         cx.update(|cx| crate::appearance::init(None, cx));
         // Toasts, never the OS's notifications.

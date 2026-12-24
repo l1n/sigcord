@@ -1,0 +1,25 @@
+# Dark to light and the rest, from the settings.
+size 1100 720
+say Grace general "first light on the roof cam tonight 🔭"
+say Linus general "clouds gone by ten, they say"
+say Ada general "then I'm bringing the big telescope"
+react Grace general "big telescope" 🎉
+wait 600
+move 560 400
+scroll -4000
+wait 300
+move 980 480
+record
+hold 700
+click 288 694
+move 550 500
+scroll -300
+hold 300
+click 428 280
+hold 1100
+click 344 368
+hold 1000
+click 428 368
+hold 1000
+click 765 651
+hold 1800

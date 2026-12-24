@@ -319,6 +319,7 @@ class MediaCover extends StatelessWidget {
     final video = a['kind'] == 'video' || a['kind'] == 'gif';
     final px = (240 * MediaQuery.devicePixelRatioOf(context)).ceil();
     return FutureBuilder<Uint8List?>(
+      key: ValueKey(a['id']),
       future: _bytes(),
       builder: (context, snap) {
         final b = snap.data;

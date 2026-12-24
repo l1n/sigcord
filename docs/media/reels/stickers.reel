@@ -1,0 +1,28 @@
+# Animated stickers from the picker.
+size 1100 720
+open night-shift
+say Grace night-shift "sticker night! show me what you've got"
+stickers night-shift 1
+wait 1500
+# Once unrecorded, so every sticker is there.
+click 748 677
+wait 800
+click 527 200
+wait 800
+move 560 300
+wait 800
+click 748 677
+wait 300
+move 980 480
+wait 300
+record
+play 900
+click 748 677
+play 700
+click 527 200
+move 560 300
+play 1100
+click 560 300
+play 200
+move 980 480
+play 1800

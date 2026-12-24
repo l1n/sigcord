@@ -173,7 +173,6 @@ impl GuildApp {
         let n = opts0.len().clamp(MIN_OPTIONS, MAX_OPTIONS);
         let options: Vec<Entity<InputState>> = (0..n).map(|i| field(words.answer_hint.clone(), words.option_max, opts0.get(i).cloned().unwrap_or_default(), window, cx)).collect();
         let form = cx.new(|_| PollForm { question: question.clone(), options, multiple, error: None });
-        question.update(cx, |s, cx| s.focus(window, cx));
         let app = cx.entity();
         window.open_dialog(cx, move |d, _, _| {
             let (form2, app2) = (form.clone(), app.clone());
@@ -205,6 +204,8 @@ impl GuildApp {
                         })),
                 )
         });
+        // After it opened: it remembers what had the focus before.
+        question.update(cx, |s, cx| s.focus(window, cx));
     }
 }
 

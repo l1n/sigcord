@@ -227,6 +227,7 @@ class StoryThumb extends StatelessWidget {
       inside = StoryCard.of(story, round: false, store: store);
     } else if (story['video'] == true) {
       inside = FutureBuilder(
+        key: ValueKey(file['id']),
         future: Videos.of(store, file),
         builder: (context, snap) {
           final poster = snap.data?.$2?.poster;
@@ -235,6 +236,7 @@ class StoryThumb extends StatelessWidget {
       );
     } else {
       inside = FutureBuilder(
+        key: ValueKey(file['id']),
         future: store.attachmentBytes(file),
         builder: (context, snap) {
           final b = snap.data;

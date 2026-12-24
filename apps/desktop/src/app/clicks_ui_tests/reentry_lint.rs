@@ -298,7 +298,7 @@ fn findings(root: &Path) -> Vec<(String, String, usize)> {
     files.sort();
     for path in files {
         let rel = path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
-        if rel.contains("ui_tests") || rel.ends_with("_tests.rs") || rel.contains("clicks_ui_tests/") || rel == "shots.rs" {
+        if rel.contains("ui_tests") || rel.ends_with("_tests.rs") || rel.contains("clicks_ui_tests/") || rel == "shots.rs" || rel.starts_with("shots/") {
             continue;
         }
         let src = std::fs::read_to_string(&path).unwrap();

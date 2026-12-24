@@ -538,7 +538,7 @@ impl GuildApp {
                 .child(header)
                 .children(tags_row)
                 .child(list)
-                .child(div().relative().px_3().pb_4().pt_1().children(lists.map(|l| div().absolute().bottom(relative(1.)).left(px(12.)).right(px(12.)).child(l))).children(automod_note).child(composer_el).children(slow_note))
+                .child(div().relative().px_3().pb_4().pt_1().children(lists.map(|l| div().occlude().absolute().bottom(relative(1.)).left(px(12.)).right(px(12.)).child(l))).children(automod_note).child(composer_el).children(slow_note))
                 .into_any_element(),
         )
     }
@@ -555,7 +555,7 @@ fn prompt_name(window: &mut Window, cx: &mut App, form: guild_core::thread_words
         }
         s
     });
-    field.update(cx, |s, cx| s.focus(window, cx));
+    let name = field.clone();
     let on_ok = std::rc::Rc::new(on_ok);
     window.open_dialog(cx, move |d, _, _| {
         let (f2, ok2) = (field.clone(), on_ok.clone());
@@ -576,4 +576,6 @@ fn prompt_name(window: &mut Window, cx: &mut App, form: guild_core::thread_words
                 ),
             )
     });
+    // After it opened: it remembers what had the focus before.
+    name.update(cx, |s, cx| s.focus(window, cx));
 }

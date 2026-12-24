@@ -15,6 +15,9 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
+/// The README's GIFs (`./dev gifs`), on the same demo and renderer.
+mod reel;
+
 static BOTS: OnceLock<Vec<Client>> = OnceLock::new();
 static NET: OnceLock<guild_core::mock::MockNetwork> = OnceLock::new();
 static VANILLA: OnceLock<guild_core::mock::MockBackend> = OnceLock::new();
@@ -416,6 +419,9 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
         settle(cx, 300).await;
         frames(handle, cx).await;
         frames(handle, cx).await;
+        if let Ok(script) = std::env::var("SIGNAL_GUILDS_REEL") {
+            return reel::play(&script, handle, app, dir, cx).await;
+        }
         if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("83"))) {
             friend_map(handle, &app, &shot, cx).await;
             finish(&dir, cx);

@@ -1,0 +1,32 @@
+# A poll made from the + menu, and the votes coming in.
+size 1100 720
+say Ada general "I'm starving. dinner before the build?"
+wait 600
+move 560 400
+scroll -4000
+wait 300
+record
+hold 300
+click 352 677
+click 500 631
+hold 200
+type "Dinner tonight?"
+click 540 250
+type "Pizza 🍕"
+click 540 288
+type "Sushi 🍣"
+hold 200
+move 749 443
+hold 200
+click 749 443
+hold 200
+move 980 480
+play 600
+vote Grace general "Dinner tonight" 1
+play 400
+vote Ada general "Dinner tonight" 1
+play 400
+click 480 513
+move 980 480
+play 500
+hold 900

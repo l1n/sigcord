@@ -311,6 +311,9 @@ class _InlineImage extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(top: 6),
       child: FutureBuilder<Uint8List?>(
+        // The message's, not the file's: sent, a picture gets another id, and
+        // the one we had stays until the sent copy loads.
+        key: ValueKey(msg == null ? a['id'] : (msg!['author'], msg!['sent_at'])),
         future: store.attachmentBytes(a),
         builder: (context, snap) {
           final b = snap.data;

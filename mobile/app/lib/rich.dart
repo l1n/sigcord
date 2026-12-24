@@ -232,6 +232,7 @@ class LinkPreviewCard extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
                   child: FutureBuilder(
+                    key: ValueKey(image['id']),
                     future: store.attachmentBytes(image),
                     builder: (context, snap) {
                       final b = snap.data;

@@ -12,12 +12,12 @@ impl Sweep {
         self.draw();
     }
 
-    fn key(&self, key: &str) {
+    pub(super) fn key(&self, key: &str) {
         self.vcx().simulate_keystrokes(key);
         self.draw();
     }
 
-    fn box_text(&self) -> String {
+    pub(super) fn box_text(&self) -> String {
         let app = self.app();
         self.cx.read(|cx| app.read(cx).composer.read(cx).value().to_string())
     }

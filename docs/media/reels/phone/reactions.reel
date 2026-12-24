@@ -1,0 +1,28 @@
+# A long press on a message, one of the server's emoji, then a super reaction.
+open chat
+wait-for general
+wait 15000
+tap 72 200
+wait 4000
+tap 560 877
+wait 6000
+press 700 2065
+wait 4000
+back
+wait 3000
+tap 920 345
+wait 3000
+trim 1.8
+last 0.8
+record
+wait 700
+press 700 2065
+wait 1300
+tap 226 1175
+wait 1500
+press 700 1980
+wait 800
+tap 930 828
+wait 800
+tap 362 1175
+wait 2000

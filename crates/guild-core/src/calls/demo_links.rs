@@ -153,7 +153,7 @@ impl DemoCalls {
 
     pub(super) fn join_link(&self, link: &str) -> Result<GroupId, String> {
         let room = LinkKey::parse(link).ok_or(NOT_A_LINK)?.room();
-        if self.now.lock().unwrap().is_some() || self.group.lock().unwrap().is_some() {
+        if self.taken() {
             return Err(words::ALREADY_IN_CALL.into());
         }
         let ours = self.client.link_passkey(&room).ok().flatten().is_some();

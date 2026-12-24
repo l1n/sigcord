@@ -238,7 +238,7 @@ impl GuildApp {
             file,
             words: words.clone(),
         });
-        form.update(cx, |f, cx| f.title.update(cx, |s, cx| s.focus(window, cx)));
+        let title = form.read(cx).title.clone();
         let app = cx.entity();
         window.open_dialog(cx, move |d, _, _| {
             let (form2, app2) = (form.clone(), app.clone());
@@ -278,6 +278,8 @@ impl GuildApp {
                 div().flex().justify_end().gap_2().pt_3().child(Button::new("post-cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx))).child(ok),
             )
         });
+        // After it opened: it remembers what had the focus before.
+        title.update(cx, |s, cx| s.focus(window, cx));
     }
 
     /// Retag a post (its forum's tags only).

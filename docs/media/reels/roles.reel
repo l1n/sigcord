@@ -1,0 +1,24 @@
+# A role opens its channel: Ada gets Night Shift, and is in #night-shift.
+# Then what a role may do in it.
+size 1100 720
+open night-shift
+say Grace night-shift "coffee's on, second pot ☕"
+say You night-shift "roof in ten? the clouds are clearing"
+wait 500
+move 700 520
+record
+hold 900
+click 970 64
+hold 500
+click 935 148
+play 700
+hold 300
+say Ada night-shift "oh, so this is where everyone goes at 2am"
+play 500
+hold 900
+click 286 299
+hold 900
+click 471 79
+hold 700
+click 690 386
+hold 1700

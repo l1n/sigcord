@@ -132,6 +132,7 @@ class WebhookAvatar extends StatelessWidget {
     final side = radius * 2;
     final px = (side * MediaQuery.devicePixelRatioOf(context)).round();
     return FutureBuilder<Uint8List?>(
+      key: ValueKey(pic['id']),
       // The store keeps the future, so a rebuild doesn't fetch again.
       future: store.attachmentBytes(pic),
       builder: (context, snap) {

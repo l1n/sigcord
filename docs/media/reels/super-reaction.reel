@@ -1,0 +1,30 @@
+# A super reaction from the picker, and its burst.
+size 1100 720
+say Grace general "first light on the roof cam tonight 🔭"
+say Linus general "clouds gone by ten, they say"
+say Ada general "we have a comet. WE HAVE A COMET"
+react Grace general "COMET" 😍
+wait 600
+move 560 400
+scroll -4000
+wait 300
+move 980 480
+record
+hold 700
+move 560 600
+hold 300
+move 666 565
+pick-reaction "COMET"
+hold 500
+click 668 329
+hold 400
+click 540 329
+type "comet"
+wait 200
+hold 400
+click 397 403
+play 900
+move 980 480
+hold 300
+super-react Grace general "COMET" ☄️
+play 1500

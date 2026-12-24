@@ -15,6 +15,60 @@ developers run no servers of their own.
 > Technology Foundation; "Signal" is their trademark. Please don't ask
 > Signal's support about sigcord.
 
+## What it looks like
+
+These show the demo: a mock Signal network with made-up people, the same one
+`./dev ui` opens.
+
+**Channels.** Locked ones are for a role: only its people are in that Signal
+group.
+
+![Clicking through a server's channels, then opening a member's panel with their roles](docs/media/channels.gif)
+
+**Roles and permissions.** Giving Ada the Night Shift role lets her into
+#night-shift; each channel has its own permissions.
+
+![Giving a member a role, her first message in the role's channel, and the channel's permissions](docs/media/roles.gif)
+
+**Reactions from the keyboard.** `+:ow` finds the server's owl and reacts to
+the last message; `:gol` finds an emoji for the one you're writing.
+
+![Typing +:ow, picking from the suggestions and the reaction landing on the message above](docs/media/reactions.gif)
+
+**Super reactions**, with a glow and a few sparks.
+
+![Turning on Super in the emoji picker and reacting with a comet](docs/media/super-reaction.gif)
+
+**Animated stickers.**
+
+![Picking a bouncing owl from a sticker pack and sending it](docs/media/stickers.gif)
+
+**Threads.**
+
+![Opening a thread beside the channel and replying in it](docs/media/threads.gif)
+
+**Polls.**
+
+![Writing a poll, posting it and votes coming in](docs/media/polls.gif)
+
+**Forum and media channels**, with tags to filter by.
+
+![Filtering forum posts by tag, reading one, then a grid of pictures in a media channel](docs/media/forum.gif)
+
+**Voice channels**, with cameras and reactions.
+
+![Joining a voice channel, turning the camera on, and reactions floating up](docs/media/voice.gif)
+
+**Themes.**
+
+![Switching between dark, light and the app's own Nested themes in settings](docs/media/themes.gif)
+
+On a phone:
+
+| Channels | Reactions | Voice |
+| :---: | :---: | :---: |
+| ![The channel drawer on a phone, opening two channels](docs/media/phone-channels.gif) | ![Long-pressing a message to react, then a super reaction](docs/media/phone-reactions.gif) | ![A voice channel on a phone and a reaction sent from its panel](docs/media/phone-voice.gif) |
+
 ## Status
 
 Early, and moving fast. One Rust core drives a desktop app (built and used
@@ -81,6 +135,8 @@ PROPTEST_CASES=5000 ./dev test   # deeper property-test run
 ./dev test-all       # every suite in parallel: core, desktop, mobile Rust, Flutter
 ./dev shots          # render every UI state to apps/desktop/screenshots/ (~5 min)
 ./dev shots --only '83*' --out build/out/shots   # only the friend map's states
+./dev gifs           # record this page's GIFs again, from docs/media/reels/ (`./dev gifs polls` for one)
+./dev gifs phone     # the phones' ones, on emulator 2 (`--apk` takes a debug or profile APK)
 ./dev mobile-run     # the Flutter app on an emulator, with hot reload
 ./dev apk profile    # Android: Rust library if changed, then build/out/sigcord-profile.apk
 ./dev ios-sim --run  # iOS simulator build, autodemo, screenshot in build/out/ios-sim.png

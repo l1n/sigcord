@@ -1,0 +1,32 @@
+# A forum channel: posts, a tag, a post and its replies; then a media channel.
+size 1100 720
+channel forum help-desk "Ask anything. One post per question." "Question,Bug,Idea,Solved"
+channel media astro-shots "Your best frames from the night." "Moon,Deep sky,Gear"
+post Ada help-desk "Stickers don't show on my phone" "I added the owl pack on desktop but Signal on my phone shows a blank square. Am I missing a step?" "Bug"
+post You help-desk "Idea: a weekly stargazing thread" "Same time every Friday, whoever's up posts what they can see." "Idea"
+post Grace help-desk "How do opt-in channels work?" "If I follow #night-shift, does everyone see that I joined the Signal group?" "Question"
+reply Ada "How do opt-in channels work?" "Yes: following adds you to the channel's Signal group, so its members see you join."
+reply Grace "How do opt-in channels work?" "makes sense, thanks!"
+media-post Grace astro-shots "Noon, for once" "" "Gear" noon
+media-post Ada astro-shots "Orion over the ridge" "25s at f/2.8, ISO 3200" "Deep sky" sky
+media-post You astro-shots "Moonrise from the roof" "" "Moon" dawn
+media-post Grace astro-shots "Last light" "First night with the new tripod." "Gear" dusk
+open astro-shots
+wait 800
+open help-desk
+wait 600
+move 560 620
+record
+hold 700
+click 399 80
+hold 800
+click 344 80
+hold 400
+click 560 150
+hold 1500
+click 1074 24
+hold 200
+click 150 221
+hold 1000
+click 510 180
+hold 1500

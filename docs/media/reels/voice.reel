@@ -1,0 +1,31 @@
+# A voice channel: joined, cameras on, someone talking, reactions floating up.
+size 1100 720
+call seat Lounge Ada
+call seat Lounge Linus
+wait 600
+move 560 400
+scroll -4000
+wait 300
+move 980 480
+record
+hold 700
+click 137 556
+wait 300
+call Ada joins unmuted
+call Linus joins muted
+play 700
+click 137 463
+play 500
+call view
+call Ada camera on
+play 600
+click 495 684
+move 700 640
+play 900
+call Ada speaks on
+play 900
+call Ada reacts 😂
+call mine 🎉
+play 600
+call Linus reacts 👏
+play 1500

@@ -422,6 +422,11 @@ pub struct JoinForm {
 }
 
 impl JoinForm {
+    #[cfg(test)]
+    pub(crate) fn idle(&self) -> bool {
+        matches!(self.look, Look::Idle)
+    }
+
     /// Ask Signal what the link is for; a vanity name first asks its
     /// account for the link.
     pub fn look_up(&mut self, cx: &mut Context<Self>) {
@@ -630,7 +635,6 @@ pub fn open_join(app: Entity<GuildApp>, url: Option<String>, window: &mut Window
     if url.is_some() {
         form.update(cx, |f, cx| f.look_up(cx));
     }
-    link.update(cx, |s, cx| s.focus(window, cx));
     let form2 = form.clone();
     window.open_dialog(cx, move |d, _, cx| {
         let (joinable, approval, group) = {
@@ -647,5 +651,7 @@ pub fn open_join(app: Entity<GuildApp>, url: Option<String>, window: &mut Window
             div().flex().justify_end().gap_2().pt_3().child(Button::new("join-close").ghost().label("Close").on_click(|_, w, cx| w.close_dialog(cx))).child(join),
         )
     });
+    // After it opened: it remembers what had the focus before.
+    link.update(cx, |s, cx| s.focus(window, cx));
     form
 }

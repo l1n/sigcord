@@ -371,6 +371,7 @@ fn main() {
     application.on_reopen(unhide);
     application.run(move |cx| {
         gpui_kit::init(cx);
+        forms::init(cx);
         // Linux's notifications carry the app's name, and Windows' toasts
         // need an AppUserModelID (the bundle id, as the Mac's).
         #[cfg(not(target_os = "macos"))]
