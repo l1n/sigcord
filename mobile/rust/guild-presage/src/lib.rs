@@ -145,6 +145,8 @@ pub(crate) fn other(e: impl std::fmt::Display) -> BackendError {
 
 enum Cmd {
     HistorySettled,
+    /// Someone takes events now: connect and receive.
+    Listen,
     LinkAgain(Reply<()>),
     Groups(Reply<Vec<GroupInfo>>),
     Contacts(Reply<Vec<Contact>>),
@@ -205,6 +207,8 @@ pub struct PresageBackend {
     me: Aci,
     tx: mpsc::UnboundedSender<Cmd>,
     events: tokio::sync::Mutex<mpsc::UnboundedReceiver<BackendEvent>>,
+    /// Whether anyone has asked for an event yet (`Cmd::Listen`).
+    listening: std::sync::atomic::AtomicBool,
 }
 
 async fn open_store(path: &Path, vault: &Vault) -> anyhow::Result<SqliteStore> {
@@ -333,7 +337,7 @@ impl PresageBackend {
                 }
             }
         });
-        Ok(ready_rx.await??.map(|me| PresageBackend { me, tx, events: tokio::sync::Mutex::new(ev_rx) }))
+        Ok(ready_rx.await??.map(|me| PresageBackend { me, tx, events: tokio::sync::Mutex::new(ev_rx), listening: Default::default() }))
     }
 
     /// Link as a secondary device. Calls `on_url` with the sgnl://linkdevice
@@ -426,7 +430,7 @@ impl PresageBackend {
             }
         });
         let me = ready_rx.await??;
-        Ok(PresageBackend { me, tx, events: tokio::sync::Mutex::new(ev_rx) })
+        Ok(PresageBackend { me, tx, events: tokio::sync::Mutex::new(ev_rx), listening: Default::default() })
     }
 
     async fn data(&self, group: &GroupId, dm: DataMessage) -> BResult<()> {
@@ -455,6 +459,9 @@ impl Backend for PresageBackend {
     }
 
     async fn next_event(&self) -> Option<BackendEvent> {
+        if !self.listening.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            let _ = self.tx.send(Cmd::Listen);
+        }
         self.events.lock().await.recv().await
     }
 
@@ -878,10 +885,17 @@ async fn run_actor(m: Mgr, mut rx: mpsc::UnboundedReceiver<Cmd>, ev: mpsc::Unbou
     // The receive loop may start the connection over with new state
     // (reconnect.rs); commands from then on use it.
     let cur = Rc::new(RefCell::new(m));
-    if online {
-        tokio::task::spawn_local(receive_loop(cur.clone(), ev.clone(), st.clone(), me));
-    }
+    // Not before someone takes what comes: Signal forgets a message once we
+    // have it, and core may only start once a question is answered (a backup
+    // to restore, just after linking). Closing the app then lost them all.
+    let mut receiving = Some(receive_loop(cur.clone(), ev.clone(), st.clone(), me));
     while let Some(cmd) = rx.recv().await {
+        if let Cmd::Listen = cmd {
+            if let (true, Some(r)) = (online, receiving.take()) {
+                tokio::task::spawn_local(r);
+            }
+            continue;
+        }
         if let Cmd::HistorySettled = cmd {
             transfer::run::settled(&files);
             continue;
@@ -1235,7 +1249,7 @@ async fn revision(m: &Mgr, mk: [u8; 32]) -> u32 {
 async fn handle(m: Mgr, cmd: Cmd, ev: mpsc::UnboundedSender<BackendEvent>, st: Rc<State>) {
     match cmd {
         // `run_actor`'s.
-        Cmd::HistorySettled | Cmd::LinkAgain(_) => {}
+        Cmd::HistorySettled | Cmd::Listen | Cmd::LinkAgain(_) => {}
         Cmd::Groups(r) => {
             let _ = r.send(list_groups(&m, &st).await);
         }

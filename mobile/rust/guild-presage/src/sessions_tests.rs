@@ -475,3 +475,32 @@ fn a_damaged_session_is_replaced() {
         assert_eq!(w.arrives(&friend, &m).await, Ok("on the one set aside".into()));
     });
 }
+
+/// A record libsignal can't read at all is no session: we write, and read
+/// what they start, as if we'd never met. It failed both for good.
+#[test]
+fn an_unreadable_session_is_replaced() {
+    run(async {
+        for we_first in [true, false] {
+            let mut w = World::new(&format!("unreadable-{we_first}")).await;
+            let friend = w.friend.clone();
+            w.we_write("before").await.unwrap();
+            w.they_read().await;
+            let file = format!("sqlite://{}", w.dir.join("store.db").display());
+            let db = sqlx::SqlitePool::connect(&file).await.unwrap();
+            let broke = sqlx::query("UPDATE sessions SET record = x'ffff' WHERE address = ?").bind(friend.addr.name()).execute(&db).await.unwrap();
+            assert_eq!(broke.rows_affected(), 1);
+            db.close().await;
+            assert!(w.record(&friend).await.is_none());
+
+            if !we_first {
+                w.they_start(&friend).await;
+                let m = w.they_write(&friend, "hello again").await;
+                assert_eq!(w.arrives(&friend, &m).await, Ok("hello again".into()));
+            }
+            assert_eq!(w.we_write("after").await, Ok(vec![1]));
+            assert_eq!(w.they_read().await, [(1, "after".to_owned())]);
+            assert!(w.active(&friend).await);
+        }
+    });
+}

@@ -123,6 +123,11 @@ docs/design/link-cards.md.
   `send_message_to_group` no longer make a preview themselves
   (`fetch_link_previews` is gone): guild-presage's `link_cards.rs` does.
 
+**An unreadable session.** `presage-store-sqlite/src/protocol.rs`:
+`load_session` takes a record libsignal can't read for no session, with a
+warning, as Signal's apps do. See docs/design/broken-sessions.md, "Sessions
+set aside"; the test is guild-presage's (`sessions_tests.rs`).
+
 **Writes that can be seen.** `presage-store-sqlite/src/lib.rs`: each
 transaction that writes comes with a `write_transaction` span, open from
 before it's asked for until it's over. presage writes inside its receive

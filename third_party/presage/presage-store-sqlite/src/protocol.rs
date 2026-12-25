@@ -53,19 +53,25 @@ impl SessionStore for SqliteProtocolStore {
         address: &ProtocolAddress,
     ) -> Result<Option<SessionRecord>, SignalProtocolError> {
         let device_id: u8 = address.device_id().into();
-        let address = address.name();
-        query!(
+        let name = address.name();
+        let record = query!(
             "SELECT record FROM sessions
             WHERE address = ? AND device_id = ? AND identity = ?",
-            address,
+            name,
             device_id,
             self.identity,
         )
         .fetch_optional(&self.store.db)
         .await
-        .into_protocol_error()?
-        .map(|record| SessionRecord::deserialize(&record.record))
-        .transpose()
+        .into_protocol_error()?;
+        // sigcord: one libsignal can't read is no session, as in Signal's apps,
+        // so a new one takes its place. Upstream failed here every time, and
+        // with it every message to and from that device.
+        Ok(record.and_then(|record| {
+            SessionRecord::deserialize(&record.record)
+                .inspect_err(|error| warn!(%address, %error, "unreadable session, taken for none"))
+                .ok()
+        }))
     }
 
     /// Set the entry for `address` to the value of `record`.

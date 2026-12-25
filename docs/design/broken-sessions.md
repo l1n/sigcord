@@ -38,6 +38,31 @@ threads while presage's `!Send` types stay on theirs. A second open of a
 claimed database waits up to ten seconds for the first to stop, then is
 refused. Across processes the desktop already holds `instance.lock`.
 
+presage's stream also writes to the database between envelopes (each
+message it saves, new pre-keys), and an open transaction is a second lock.
+Whoever holds the session lock must not wait for the database while the
+stream, unpolled, has it: SQLite gives up after 30 s and the send or receipt
+fails with "database is locked". So the stream keeps the session lock until
+it isn't writing. What it hands on doesn't wait for that; its caller works on
+it beside `settle`, and presage takes in no new envelope until both are done
+(`hold_messages`, in the vendored presage).
+
+**Known gap: closed between presage and core.** presage decrypts a message,
+saves its own copy, tells Signal it has it, and only then hands it on. If
+the app is closed or killed before core has saved it, it's lost: Signal
+won't send it again, its key is used up, and nobody reads presage's copy,
+which goes at the next start (`purge_presage_messages`). The window is as
+long as our handling and core's queue, usually milliseconds. (It was as long
+as someone looked at "Restore from a backup?" just after linking, before core
+starts: nothing is received now until someone asks for events, `Cmd::Listen`.)
+To close it, read presage's copies at start, before the purge, and hand them on as if
+they had just come. To settle first: a copy goes when it's handed on, not
+when core has saved it, so that has to move to after core's save; presage
+keeps what we sent in the same place; core must drop what it has already (by
+author and time); and presage's store doesn't keep all kinds (not
+receipts or call signals, nor our apps' own payloads between our own devices;
+a friend's come in NullMessages, which it keeps).
+
 **Retry receipts instead of starting over** (`retry.rs`). presage neither
 sends nor answers Signal's retry requests (DecryptionErrorMessage), and
 reports "we couldn't decrypt theirs" and "they couldn't decrypt ours" as one
@@ -118,10 +143,10 @@ only to devices with an active session, and the server names any that are
 missing. So do we, in libsignal-service, retry.rs and stories.rs
 (`get_usable_sub_devices`).
 
-Not covered: a record libsignal can't read at all fails every send to that
-device and every message from it, as before. Signal's apps take it for no
-session (`SessionTable.load`, `loadSession`); ours is
-presage-store-sqlite's `load_session`.
+A record libsignal can't read at all failed every send to that device and
+every message from it. presage-store-sqlite's `load_session` now takes it for
+no session, as Signal's apps do (`SessionTable.load`, `loadSession`), and logs
+"unreadable session, taken for none". The next session takes its place.
 
 **The send log** (`send_log.rs`). What we sent in the last day, as it went
 out (presage hands back the text a long message was cut from; it's cut
