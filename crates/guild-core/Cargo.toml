@@ -12,13 +12,11 @@ uuid.workspace = true
 base64.workspace = true
 flate2.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
 async-trait.workspace = true
 emojis.workspace = true
 tracing.workspace = true
 hex.workspace = true
 anyhow.workspace = true
-verified-garbage = "0.1.1"
 # What we keep on disk, encrypted (at_rest): random bytes, and a key wiped
 # from memory once it's done with. Both already here through others.
 getrandom = "0.4"
@@ -49,6 +47,20 @@ ruaac = "0.2"
 # dependencies, MIT or Apache-2.0. Only those builds turn it on.
 rust_h264 = { version = "0.6.1", optional = true }
 rust_h265 = { version = "0.5", optional = true }
+
+# In a browser, tokio is the page's event loop, std has files and clocks, and
+# the ciphers aren't assembly (docs/design/web.md, The platform layer).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio.workspace = true
+verified-garbage = "0.1.1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-tokio = { path = "../web-tokio" }
+web-std = { path = "../web-std" }
+web-crypto = { path = "../web-crypto" }
+# The browser's random bytes, for getrandom and uuid.
+getrandom = { version = "0.4", features = ["wasm_js"] }
+uuid = { version = "1", features = ["js"] }
 
 [features]
 cutout = ["dep:tract-onnx", "dep:tract-linalg"]

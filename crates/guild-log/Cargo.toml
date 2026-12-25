@@ -13,5 +13,9 @@ description = "The debug log people can share: a scrubbed, rolling log file (and
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
+# A browser's files and clocks (docs/design/web.md).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-std = { path = "../web-std" }
+
 [dev-dependencies]
 proptest = "1"

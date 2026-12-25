@@ -22,7 +22,7 @@ pub(crate) fn linked(s: &Arc<Session>, aci: &str, data_dir: Option<&str>) -> any
     anyhow::ensure!(is_aci, "linked_as must be an ACI");
     let base = data_dir.ok_or_else(|| anyhow::anyhow!("linked_as needs a data_dir to restore into"))?;
     let base = std::path::Path::new(base);
-    anyhow::ensure!(base.is_absolute(), "the demo's data_dir must be absolute");
+    anyhow::ensure!(guild_core::files::is_absolute(base), "the demo's data_dir must be absolute");
     let dir = base.join("sg-demo-moved");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)?;

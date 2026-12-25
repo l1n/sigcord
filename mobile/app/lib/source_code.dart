@@ -7,10 +7,10 @@ import 'package:flutter/material.dart';
 import 'attachments.dart' show NativeFiles;
 import 'copied.dart';
 
-/// Where sigcord's source is published. Empty until the repository is
-/// public, and About shows no link then. apps/desktop/src/about.rs holds
+/// Where sigcord's source is published. Empty:
+/// About shows no link then. apps/desktop/src/about.rs holds
 /// the same URL; its test checks the two match.
-const sourceCodeUrl = '';
+const sourceCodeUrl = 'https://github.com/l1n/sigcord';
 
 /// The licence line About shows, with or without a source link.
 const licenceNotice = 'Free software under the GNU Affero General Public License, version 3.';

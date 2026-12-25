@@ -11,6 +11,7 @@
 //! animates it), a video gets a tile that opens it in the system player.
 
 use super::*;
+use guild_core::desktop_os::DesktopOs;
 use crate::sound::Playback;
 use guild_core::voice_note::System;
 use guild_core::voice_play::{self as vp, Route};
@@ -297,8 +298,8 @@ impl GuildApp {
 
     /// It can't play here: the system's player, and core's words for why.
     pub(super) fn voice_elsewhere(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
-        cx.open_with_system(path);
-        self.notify_error(vp::PLAYS_ELSEWHERE, cx);
+        crate::dialogs::open(path, cx);
+        self.notify_error(vp::plays_elsewhere(DesktopOs::current()), cx);
     }
 
     /// Move the clock and the line along until it ends.

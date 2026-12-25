@@ -96,7 +96,7 @@ pub(super) fn play_wav(name: &str, make: impl FnOnce() -> Option<Vec<u8>>) {
     #[cfg(not(test))]
     {
         let path = std::env::temp_dir().join("signal-guilds-sounds").join(name);
-        if !path.exists() {
+        if !guild_core::files::exists(&path) {
             let Some(wav) = make() else { return };
             if let Some(dir) = path.parent() {
                 let _ = std::fs::create_dir_all(dir);

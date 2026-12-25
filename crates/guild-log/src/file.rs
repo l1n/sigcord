@@ -52,7 +52,7 @@ impl RollingFile {
         }
         for n in (1..self.files).rev() {
             let from = self.path(n - 1);
-            if from.exists() {
+            if fs::metadata(&from).is_ok() {
                 let to = self.path(n);
                 let _ = fs::remove_file(&to);
                 fs::rename(&from, &to)?;
@@ -108,7 +108,7 @@ pub fn files(dir: &Path) -> Vec<PathBuf> {
     let mut out = vec![];
     for n in (0..16).rev() {
         let p = path_of(dir, n);
-        if p.is_file() {
+        if fs::metadata(&p).is_ok_and(|m| m.is_file()) {
             out.push(p);
         }
     }

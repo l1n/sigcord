@@ -86,8 +86,38 @@ fn real() -> Box<dyn Mic> {
     Box::new(super::mac::Recorder::default())
 }
 
+/// A browser: not yet, in core's words.
+#[cfg(target_arch = "wasm32")]
+fn real() -> Box<dyn Mic> {
+    Box::new(NoMic)
+}
+
+#[cfg(target_arch = "wasm32")]
+struct NoMic;
+
+#[cfg(target_arch = "wasm32")]
+impl Mic for NoMic {
+    fn access(&self) -> Access {
+        Access::Granted
+    }
+    fn ask(&self, done: Box<dyn FnOnce(bool) + Send>) {
+        done(true)
+    }
+    fn start(&mut self, _: &Path) -> Result<(), StartError> {
+        use guild_core::desktop_os::{DesktopOs, Feature};
+        Err(StartError::Failed(DesktopOs::Web.missing(Feature::VoiceRecording).unwrap_or_default()))
+    }
+    fn sample(&mut self) -> (u64, f32) {
+        (0, vn::db_of(&[]))
+    }
+    fn stop(&mut self) -> Result<u64, String> {
+        Err("not recording".into())
+    }
+    fn cancel(&mut self) {}
+}
+
 /// Linux and Windows: cpal, into core's encoder (device.rs).
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
 fn real() -> Box<dyn Mic> {
     Box::new(super::device::Recorder::default())
 }

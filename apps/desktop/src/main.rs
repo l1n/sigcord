@@ -7,8 +7,15 @@
 //! guild-desktop --signal-cli [--account N]   # real Signal through an already-linked signal-cli
 //! ```
 
+// A page has fewer devices and no command line, so parts go unused there.
+#![cfg_attr(target_arch = "wasm32", allow(dead_code, unused_imports, unused_variables))]
 // A Windows release build opens no console window beside its own.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+#[cfg(target_arch = "wasm32")]
+extern crate web_std as std;
+#[cfg(target_arch = "wasm32")]
+extern crate web_tokio as tokio;
 
 mod about;
 mod app;
@@ -17,6 +24,7 @@ mod appearance;
 mod bridge;
 mod copied;
 mod demo_bot;
+mod dialogs;
 mod discovery;
 mod dock;
 mod forms;
@@ -59,6 +67,8 @@ mod theme;
 mod twemoji;
 mod updates;
 mod video_reactions;
+#[cfg(target_arch = "wasm32")]
+mod web;
 #[cfg(windows)]
 mod wine_exit;
 /// Tests' waits, shared with guild-core's tests.
@@ -74,12 +84,14 @@ use std::sync::Arc;
 
 pub use bridge::Rt;
 
+#[cfg(not(target_arch = "wasm32"))]
 enum Mode {
     Demo,
     Signal { name: String },
     SignalCli { account: Option<String> },
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn parse_args() -> (Mode, Option<PathBuf>) {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut mode = if cfg!(feature = "presage") { Mode::Signal { name: String::new() } } else { Mode::Demo };
@@ -151,6 +163,7 @@ pub fn data_root() -> PathBuf {
 /// Start a client on any backend. This is the hook every real backend uses:
 /// `--signal-cli` builds a `guild_signalcli::SignalCliBackend`, wraps it in
 /// an `Arc<dyn Backend>` and calls this.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn client_for_backend(rt: &Rt, backend: Arc<dyn Backend>, data_dir: PathBuf, vault: guild_core::at_rest::Vault) -> Client {
     let c = rt.handle().block_on(Client::start(backend, ClientOptions { data_dir: Some(data_dir), vault, ..Default::default() }));
     friend_map::not_the_source_by_default(&c);
@@ -223,6 +236,7 @@ enum Start {
 /// ERROR, though we reconnect within seconds; our receive loop reports
 /// outages at a level that matches how long they last instead. Name the
 /// target in RUST_LOG to see its lines again.
+#[cfg(not(target_arch = "wasm32"))]
 fn log_filter() -> tracing_subscriber::EnvFilter {
     let spec = std::env::var("RUST_LOG").unwrap_or_else(|_| "info".into());
     let mut f = tracing_subscriber::EnvFilter::try_new(&spec).unwrap_or_else(|_| "info".into());
@@ -235,6 +249,7 @@ fn log_filter() -> tracing_subscriber::EnvFilter {
 /// Logs go to the terminal, and from the first line on to the debug log
 /// (app/debug_log.rs): ~/Library/Logs/sigcord, scrubbed, what Privacy &
 /// Safety → Debug log shows, copies and sends.
+#[cfg(not(target_arch = "wasm32"))]
 fn init_logging() {
     app::debug_log::init_logging(log_filter());
 }
@@ -265,6 +280,7 @@ fn app_menu(cx: &mut App) {
 }
 
 /// Show the app again after its window was closed (it was only hidden).
+#[cfg(not(target_arch = "wasm32"))]
 fn unhide(cx: &mut App) {
     #[cfg(all(target_os = "macos", feature = "presage"))]
     // SAFETY: on the main thread (GPUI's callbacks run there); NSApp
@@ -279,6 +295,11 @@ fn unhide(cx: &mut App) {
     cx.activate(true);
 }
 
+/// A page starts at web::start, once it has its files.
+#[cfg(target_arch = "wasm32")]
+fn main() {}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn main() {
     // An update's relaunch helper on Linux and Windows (updates/relaunch.rs):
     // it does its job and ends here, before anything else starts.
@@ -306,7 +327,7 @@ fn main() {
             let dir = std::env::temp_dir().join(format!("signal-guilds-demo-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             // Screenshots want a still world: no chatter bots.
-            let demo = runtime.block_on(guild_core::demo::start(Some(dir), shots.is_none())).expect("demo world");
+            let (demo, demo_calls) = runtime.block_on(start_demo(&rt, dir, shots.is_none())).expect("demo world");
             // The screenshot driver has the bots post things only others can
             // send you (image attachments, files).
             #[cfg(feature = "screenshot")]
@@ -315,15 +336,6 @@ fn main() {
             shots::set_network(demo.network.clone());
             #[cfg(feature = "screenshot")]
             shots::set_vanilla(demo.vanilla.clone());
-            // Ada's bot answers /vote with buttons. The screenshots register
-            // their own commands; otherwise /vote is hers from the start.
-            if let Some(ada) = demo.bots.first().cloned() {
-                demo_bot::spawn_vote_bot(runtime.handle(), ada.clone());
-                if shots.is_none() {
-                    let (you, sid) = (demo.you.clone(), demo.server.clone());
-                    runtime.spawn(async move { you.register_command_list(&sid, &ada.me(), demo_bot::demo_commands(&ada.me())).await });
-                }
-            }
             let c = demo.you.clone();
             // SIGCORD_UPDATE_DEMO: the update demo's group and posts, which
             // the updater then takes as a linked account's (updates/demo.rs).
@@ -331,13 +343,6 @@ fn main() {
             if shots.is_none() {
                 updates::demo::setup(&runtime, &demo.network, &demo.you);
             }
-            // It keeps the runtime's handle: made inside it.
-            let demo_calls = {
-                let _in_rt = runtime.enter();
-                let calls = guild_core::calls::DemoCalls::new(c.clone());
-                calls.seed_links();
-                Arc::new(calls)
-            };
             #[cfg(feature = "screenshot")]
             shots::set_demo_calls(demo_calls.clone());
             calls = CallEngine::Demo(demo_calls);
@@ -369,8 +374,49 @@ fn main() {
     let application = gpui_kit::application().with_assets(gpui_kit::assets::AllAssets);
     // Clicking the Dock icon, or opening it again from Spotlight.
     application.on_reopen(unhide);
+    launch(application, start, Begin { rt, calls, shots, keep_running });
+    drop(_keep_alive);
+    // Under Wine the usual way out can hang (wine_exit.rs): stop the
+    // runtime, as returning would, and end the process here.
+    #[cfg(windows)]
+    if wine_exit::under_wine() {
+        drop(runtime);
+        wine_exit::now(0);
+    }
+}
+
+/// The demo's world and its calls; `live`: with its chatter and commands
+/// (the screenshots have neither).
+async fn start_demo(rt: &Rt, dir: PathBuf, live: bool) -> anyhow::Result<(guild_core::demo::Demo, Arc<guild_core::calls::DemoCalls>)> {
+    let demo = guild_core::demo::start(Some(dir), live).await?;
+    // Ada's bot answers /vote with buttons. The screenshots register
+    // their own commands; otherwise /vote is hers from the start.
+    if let Some(ada) = demo.bots.first().cloned() {
+        demo_bot::spawn_vote_bot(rt.handle(), ada.clone());
+        if live {
+            let (you, sid) = (demo.you.clone(), demo.server.clone());
+            rt.spawn(async move { you.register_command_list(&sid, &ada.me(), demo_bot::demo_commands(&ada.me())).await });
+        }
+    }
+    // They keep the runtime's handle: made inside it, as this is.
+    let calls = guild_core::calls::DemoCalls::new(demo.you.clone());
+    calls.seed_links();
+    Ok((demo, Arc::new(calls)))
+}
+
+/// Run the app, its first window `start`'s.
+fn launch(application: Application, start: Start, b: Begin) {
+    let shots_off = b.shots.is_none();
     application.run(move |cx| {
+        #[cfg(target_arch = "wasm32")]
+        if let Err(e) = cx.text_system().add_fonts(web::fonts()) {
+            tracing::error!("fonts: {e:#}");
+        }
         gpui_kit::init(cx);
+        #[cfg(target_arch = "wasm32")]
+        {
+            gpui_kit::component::Theme::global_mut(cx).mono_font_family = theme::MONO.into();
+        }
         forms::init(cx);
         // Linux's notifications carry the app's name, and Windows' toasts
         // need an AppUserModelID (the bundle id, as the Mac's).
@@ -396,16 +442,8 @@ fn main() {
             }
         })
         .detach();
-        begin(start, Begin { rt, calls, shots, keep_running }, None, cx);
+        begin(start, b, None, cx);
     });
-    drop(_keep_alive);
-    // Under Wine the usual way out can hang (wine_exit.rs): stop the
-    // runtime, as returning would, and end the process here.
-    #[cfg(windows)]
-    if wine_exit::under_wine() {
-        drop(runtime);
-        wine_exit::now(0);
-    }
 }
 
 /// What every way in needs.

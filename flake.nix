@@ -48,6 +48,13 @@
           name = "sigcord-bot-tools";
           paths = [ (signalCli pkgs) ] ++ (with pkgs; [ qrencode jq shellcheck ]);
         };
+        # ./dev web (scripts/web.py): wasm-opt, node for the tests, and the
+        # fonts a page brings, as GPUI sees none of the browser's (IBM Plex,
+        # OFL-1.1). Kept off PATH too.
+        web-tools = pkgs.buildEnv {
+          name = "sigcord-web-tools";
+          paths = [ pkgs.binaryen pkgs.nodejs (pkgs.ibm-plex.override { families = [ "sans" "mono" ]; }) ];
+        };
       });
 
       devShells = forAll (pkgs: {

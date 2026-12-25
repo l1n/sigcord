@@ -2143,7 +2143,7 @@ impl Client {
             }
             // The copy is encrypted as our own store is; what goes in the
             // backup is redb's plain bytes, so any install can restore it.
-            if tmp.join("messages.redb").exists() {
+            if crate::files::exists(tmp.join("messages.redb")) {
                 let (size, bytes) = vault.database_bytes(&tmp.join("messages.redb")).map_err(io)?;
                 w.file("messages.redb", size, bytes).map_err(io)?;
             }
@@ -2163,7 +2163,7 @@ impl Client {
         let io = |e: std::io::Error| ClientError::Io(e.to_string());
         let key = crate::backup::parse_key(recovery_key).ok_or_else(|| ClientError::Invalid("that isn't a recovery key".into()))?;
         let ours = ["guild-state.json.z", "guild-state.json", "messages.redb"];
-        if ours.iter().any(|n| data_dir.join(n).exists()) {
+        if ours.iter().any(|n| crate::files::exists(data_dir.join(n))) {
             return Err(ClientError::Invalid("this install already has data: restore into a fresh one".into()));
         }
         let tmp = data_dir.join(format!("restore-{}", uuid::Uuid::new_v4().simple()));
@@ -2182,7 +2182,7 @@ impl Client {
                 return Err(ClientError::Invalid("this backup is of another Signal account".into()));
             }
             for name in ["guild-state.json.z", "messages.redb"] {
-                if tmp.join(name).exists() {
+                if crate::files::exists(tmp.join(name)) {
                     std::fs::rename(tmp.join(name), data_dir.join(name)).map_err(io)?;
                 }
             }
@@ -2754,7 +2754,7 @@ impl Client {
         let list = g.get_or_insert_with(|| {
             let index = self.gif_dir().join("index.json");
             let mut list: Vec<crate::views::GifView> = self.vault().read(&index).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-            list.retain(|v| std::path::Path::new(&v.path).exists());
+            list.retain(|v| crate::files::exists(&v.path));
             list
         });
         f(list)

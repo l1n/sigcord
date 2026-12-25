@@ -189,6 +189,12 @@ pub fn alive(pid: u32) -> bool {
     }
 }
 
+/// A page has no processes, and nothing to relaunch.
+#[cfg(target_arch = "wasm32")]
+pub fn alive(_: u32) -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

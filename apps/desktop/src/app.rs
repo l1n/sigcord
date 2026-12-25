@@ -1600,7 +1600,7 @@ impl GuildApp {
 
     /// Open the file picker; chosen files wait above the composer.
     fn pick_files(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Upload".into()) });
+        let rx = crate::dialogs::choose(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Upload".into()) }, cx);
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else { return };
             let _ = this.update(cx, |app, cx| app.stage_files(paste::Stage::Channel, paths, cx));
@@ -1766,7 +1766,7 @@ impl GuildApp {
 
     /// Ask where to save an attachment, then write it there.
     fn save_attachment(&mut self, src: AttSrc, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_new_path(&media::downloads_dir(), Some(&src.name()));
+        let rx = crate::dialogs::save(&media::downloads_dir(), Some(&src.name()), cx);
         // An update doesn't restart the app under a save.
         let saving = crate::updates::Saving::start();
         cx.spawn(async move |this, cx| {
@@ -1778,8 +1778,11 @@ impl GuildApp {
                 Ok(Err(e)) => Err(e),
                 Err(e) => Err(e.to_string()),
             };
-            if let Err(e) = res {
-                let _ = this.update(cx, |app, cx| app.notify_error(format!("Couldn't save {}: {e}", path.display()), cx));
+            match res {
+                Ok(()) => crate::dialogs::saved(&path),
+                Err(e) => {
+                    let _ = this.update(cx, |app, cx| app.notify_error(format!("Couldn't save {}: {e}", path.display()), cx));
+                }
             }
         })
         .detach();
@@ -1799,7 +1802,7 @@ impl GuildApp {
             };
             match res {
                 Ok(path) => {
-                    let _ = cx.update(|cx| cx.open_with_system(&path));
+                    let _ = cx.update(|cx| crate::dialogs::open(&path, cx));
                 }
                 Err(e) => {
                     let _ = this.update(cx, |app, cx| app.notify_error(format!("Couldn't open the image: {e}"), cx));
@@ -3260,7 +3263,7 @@ impl GuildApp {
         .when(!is_forum && !gated && can_send, |d| {
             d.drag_over::<ExternalPaths>(|s, _, _, _| s.bg(t::hover_strong()))
                 .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                    let files: Vec<PathBuf> = paths.paths().iter().filter(|p| p.is_file()).cloned().collect();
+                    let files: Vec<PathBuf> = paths.paths().iter().filter(|p| guild_core::files::is_file(p)).cloned().collect();
                     if files.len() < paths.paths().len() {
                         this.notify_error("Folders can't be sent: drop the files in them instead".to_string(), cx);
                     }

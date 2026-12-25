@@ -82,6 +82,7 @@ pub(super) fn model_path() -> Option<PathBuf> {
             c.push(bin.join("cutout").join(maker::MODEL_FILE));
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
     c.push(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/cutout")).join(maker::MODEL_FILE));
     c.into_iter().find(|p| p.is_file()).and_then(|p| p.canonicalize().ok())
 }
@@ -290,7 +291,7 @@ impl GuildApp {
 
     fn maker_add_pictures(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.maker.as_ref().and_then(|m| m.open.as_ref()).map(|v| v.id.clone()) else { return };
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Add pictures".into()) });
+        let rx = crate::dialogs::choose(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Add pictures".into()) }, cx);
         let drafts = self.client.sticker_drafts();
         let rt = self.rt.clone();
         cx.spawn_in(window, async move |this, cx| {

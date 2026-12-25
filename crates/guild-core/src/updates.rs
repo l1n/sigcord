@@ -56,6 +56,8 @@ impl Platform {
             crate::desktop_os::DesktopOs::Mac => Platform::Mac,
             crate::desktop_os::DesktopOs::Linux => Platform::Linux,
             crate::desktop_os::DesktopOs::Windows => Platform::Windows,
+            // Never asked: a page doesn't update itself (Feature::SelfUpdate).
+            crate::desktop_os::DesktopOs::Web => Platform::Linux,
         }
     }
 

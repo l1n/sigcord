@@ -206,11 +206,14 @@ impl Render for DebugLogSettings {
             .flex()
             .flex_wrap()
             .gap_2()
-            .child(Button::new("debug-log-folder").label("Open Log Folder").disabled(dir.is_none()).on_click(move |_, _, cx| {
-                if let Some(d) = guild_log::dir() {
-                    cx.open_with_system(&d);
-                }
-            }))
+            // A page has no folders to show.
+            .when(!cfg!(target_arch = "wasm32"), |d| {
+                d.child(Button::new("debug-log-folder").label("Open Log Folder").disabled(dir.is_none()).on_click(move |_, _, cx| {
+                    if let Some(d) = guild_log::dir() {
+                        cx.open_with_system(&d);
+                    }
+                }))
+            })
             .child(Button::new("debug-log-copy").label(if self.copied { "Copied" } else { "Copy Log" }).on_click(cx.listener(|v, _, _, cx| {
                 // The newest of it (core's size, the phone's too). The whole
                 // log is in the folder.

@@ -207,6 +207,20 @@ fn made_up(store: Arc<VideoStore>, engine: Option<Arc<dyn CallControl>>, feed: F
     };
     put(0);
     let s = stop.clone();
+    // A page's one thread can't wait between them.
+    #[cfg(target_arch = "wasm32")]
+    tokio::spawn(async move {
+        let mut tick = 1u32;
+        loop {
+            tokio::time::sleep(MADE_UP_GAP).await;
+            if s.load(Ordering::Relaxed) {
+                break;
+            }
+            put(tick);
+            tick = tick.wrapping_add(1);
+        }
+    });
+    #[cfg(not(target_arch = "wasm32"))]
     std::thread::spawn(move || {
         let mut tick = 1u32;
         loop {

@@ -1092,7 +1092,7 @@ impl Render for EmojiForm {
 
 pub fn pick_emoji_files(app: Entity<GuildApp>, this: &mut GuildApp, _window: &mut Window, cx: &mut Context<GuildApp>) {
     let Some(sid) = this.server_id() else { return };
-    let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Choose PNG, APNG or WebP images".into()) });
+    let rx = crate::dialogs::choose(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Choose PNG, APNG or WebP images".into()) }, cx);
     cx.spawn(async move |_, cx| {
         let Ok(Ok(Some(paths))) = rx.await else { return };
         let _ = cx.update(|cx| {

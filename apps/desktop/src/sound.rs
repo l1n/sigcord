@@ -5,23 +5,29 @@
 //! WAV plays through the system's PlaySound, and a voice message's through
 //! our own player (wave_out.rs), which can pause; anything else opens in
 //! the system's player (docs/design/desktop-platforms.md). A video's sound
-//! goes to the system's output itself off the Mac (stream.rs).
+//! goes to the system's output itself off the Mac (stream.rs). In a browser
+//! it's the page's own player (web.rs).
 
 use std::path::Path;
+#[cfg(not(target_arch = "wasm32"))]
 use std::process::{Child, Command, Stdio};
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
 pub mod stream;
+#[cfg(target_arch = "wasm32")]
+mod web;
 #[cfg(windows)]
 mod wave_out;
 
 /// A voice message playing, which pauses and says when it's over: the
 /// player program (Mac, Linux), or on Windows our own player of a WAV.
 pub enum Playback {
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_arch = "wasm32")))]
     Program(Child),
     #[cfg(windows)]
     Wave(wave_out::Player),
+    #[cfg(target_arch = "wasm32")]
+    Page(web::Player),
 }
 
 impl Playback {
@@ -32,7 +38,9 @@ impl Playback {
     pub fn start(path: &Path) -> std::io::Result<Self> {
         #[cfg(windows)]
         return wave_out::Player::start(path).map(Playback::Wave);
-        #[cfg(not(windows))]
+        #[cfg(target_arch = "wasm32")]
+        return web::Player::start(path).map(Playback::Page);
+        #[cfg(not(any(windows, target_arch = "wasm32")))]
         {
             // aplay reads only WAV, and plays anything else as noise.
             if program() == Some("aplay") && !is_wav(path) {
@@ -53,12 +61,14 @@ impl Playback {
     fn hold(&mut self, on: bool) {
         match self {
             // The program stops where it is and carries on from there.
-            #[cfg(not(windows))]
+            #[cfg(not(any(windows, target_arch = "wasm32")))]
             Playback::Program(c) => {
                 let _ = Command::new("kill").arg(if on { "-STOP" } else { "-CONT" }).arg(c.id().to_string()).stdout(Stdio::null()).stderr(Stdio::null()).status();
             }
             #[cfg(windows)]
             Playback::Wave(p) => p.pause(on),
+            #[cfg(target_arch = "wasm32")]
+            Playback::Page(p) => p.pause(on),
         }
     }
 
@@ -66,7 +76,7 @@ impl Playback {
     /// play the file); None while it plays.
     pub fn ended(&mut self) -> Option<bool> {
         match self {
-            #[cfg(not(windows))]
+            #[cfg(not(any(windows, target_arch = "wasm32")))]
             Playback::Program(c) => match c.try_wait() {
                 Ok(Some(status)) => Some(status.success()),
                 Ok(None) => None,
@@ -74,13 +84,15 @@ impl Playback {
             },
             #[cfg(windows)]
             Playback::Wave(p) => p.ended(),
+            #[cfg(target_arch = "wasm32")]
+            Playback::Page(p) => p.ended(),
         }
     }
 }
 
 /// Stopping it: the program ends, paused or not (Windows' player stops
-/// itself).
-#[cfg(not(windows))]
+/// itself, and so does a page's).
+#[cfg(not(any(windows, target_arch = "wasm32")))]
 impl Drop for Playback {
     fn drop(&mut self) {
         let Playback::Program(c) = self;
@@ -90,6 +102,7 @@ impl Drop for Playback {
 }
 
 /// The player program here, if there is one.
+#[cfg(not(target_arch = "wasm32"))]
 fn program() -> Option<&'static str> {
     if cfg!(target_os = "macos") {
         return Some("afplay");
@@ -110,6 +123,7 @@ fn is_wav(path: &Path) -> bool {
 }
 
 /// Whether `name` is a program on PATH.
+#[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(any(target_os = "macos", windows), allow(dead_code))]
 fn on_path(name: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|d| d.join(name).is_file()))
@@ -118,6 +132,7 @@ fn on_path(name: &str) -> bool {
 /// Start playing `path`; it plays to its end unless the child is stopped.
 /// An error where there's no player program (Windows) or it won't start:
 /// the caller opens it in the system's player instead.
+#[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(windows, allow(dead_code))]
 pub fn spawn(path: &Path) -> std::io::Result<Child> {
     let prog = program().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no sound player program here"))?;
@@ -130,7 +145,11 @@ pub fn play_wav(path: &Path) {
     {
         windows_wav(path);
     }
-    #[cfg(not(windows))]
+    #[cfg(target_arch = "wasm32")]
+    if let Ok(p) = web::Player::start(path) {
+        p.forget();
+    }
+    #[cfg(not(any(windows, target_arch = "wasm32")))]
     if let Ok(mut child) = spawn(path) {
         std::thread::spawn(move || {
             let _ = child.wait();

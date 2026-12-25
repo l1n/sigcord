@@ -8,6 +8,7 @@
 //! and one longer than [`MOST_MS`] by its index isn't decoded at all. The
 //! apps call these off the UI thread.
 
+use crate::desktop_os::DesktopOs;
 use crate::voice_m4a;
 use crate::voice_note::System;
 use std::path::{Path, PathBuf};
@@ -51,6 +52,14 @@ pub fn route(on: System, readable: bool) -> Route {
 /// Said when a voice message opens in the system's player instead of
 /// playing here: core couldn't decode it, or nothing here could play it.
 pub const PLAYS_ELSEWHERE: &str = "This voice message can't play in sigcord, so it opened in your system's player.";
+
+/// [`PLAYS_ELSEWHERE`] on that desktop: a browser downloads it.
+pub const fn plays_elsewhere(os: DesktopOs) -> &'static str {
+    match os {
+        DesktopOs::Web => "This voice message can't play here, so it was downloaded.",
+        _ => PLAYS_ELSEWHERE,
+    }
+}
 
 /// Its clock while no length is known: still reading it, or one core can't
 /// read (and `afinfo` couldn't, on a Mac).

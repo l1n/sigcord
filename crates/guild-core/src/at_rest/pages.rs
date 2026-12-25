@@ -18,8 +18,10 @@
 use super::sealed::{bad, new_header, open_header, seal, HEADER, PAGES};
 use super::{beside, random, Key};
 use redb::{BackendError, Database, DatabaseError, StorageBackend};
-#[cfg(not(test))]
+#[cfg(not(any(test, target_arch = "wasm32")))]
 use redb::backends::FileBackend;
+#[cfg(target_arch = "wasm32")]
+use super::web_file::WebFile as FileBackend;
 #[cfg(test)]
 use super::unflushed::Unflushed as FileBackend;
 use std::io::{self, Read};
@@ -301,11 +303,11 @@ fn file(path: &Path) -> io::Result<FileBackend> {
 }
 
 /// redb's own plain file at `path`, made if it isn't there.
-#[cfg(not(test))]
+#[cfg(not(any(test, target_arch = "wasm32")))]
 pub(crate) fn plain_db(path: &Path) -> Result<Database, DatabaseError> {
     Database::create(path)
 }
-#[cfg(test)]
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) fn plain_db(path: &Path) -> Result<Database, DatabaseError> {
     let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path).map_err(|e| DatabaseError::Storage(redb::StorageError::Io(e)))?;
     Database::builder().create_with_backend(FileBackend::new(f))

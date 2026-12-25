@@ -24,8 +24,11 @@ pub fn dir() -> Option<&'static PathBuf> {
                 candidates.push(bin.join("twemoji/72x72"));
             }
         }
+        #[cfg(target_arch = "wasm32")]
+        candidates.push(std::path::Path::new(crate::web::RESOURCES).join("twemoji/72x72"));
+        #[cfg(not(target_arch = "wasm32"))]
         candidates.push(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/twemoji/72x72")));
-        let found = candidates.into_iter().find(|d| d.join("1f44d.png").exists());
+        let found = candidates.into_iter().find(|d| guild_core::files::exists(d.join("1f44d.png")));
         if found.is_none() {
             tracing::warn!("Twemoji images not found; run scripts/fetch-twemoji.sh (falling back to the system emoji font)");
         }

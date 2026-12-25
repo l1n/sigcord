@@ -232,7 +232,7 @@ pub(crate) fn what_pasted(item: &ClipboardItem) -> Pasted<'_> {
     for e in &item.entries {
         if let ClipboardEntry::ExternalPaths(p) = e {
             copied = true;
-            files.extend(p.paths().iter().filter(|p| p.is_file()).cloned());
+            files.extend(p.paths().iter().filter(|p| guild_core::files::is_file(p)).cloned());
         }
     }
     if !files.is_empty() {

@@ -1,0 +1,20 @@
+[package]
+name = "web-crypto"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "verified-garbage's ciphers for a browser, where its assembly can't run: RustCrypto's, under its names"
+
+# RustCrypto's (MIT or Apache-2.0) and dalek's (BSD-3-Clause), the versions
+# libsignal already brings to the phones.
+[dependencies]
+sha2 = "0.11"
+hkdf = "0.13"
+chacha20poly1305 = { version = "0.11", default-features = false }
+aes-gcm-siv = { version = "0.12", default-features = false, features = ["aes"] }
+x25519-dalek = { version = "3", default-features = false, features = ["static_secrets", "zeroize"] }
+getrandom = "0.4"
+
+# What these must agree with, byte for byte.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+verified-garbage = "0.1.1"

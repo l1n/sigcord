@@ -98,7 +98,7 @@ impl Client {
                 if !content_type.starts_with("image/") && !content_type.starts_with("video/") {
                     return Err(ClientError::Invalid("a story is a photo, a video or text".into()));
                 }
-                if !std::path::Path::new(path).is_file() {
+                if !crate::files::is_file(path) {
                     return Err(ClientError::Invalid("that file isn't there".into()));
                 }
                 // Signal Desktop sends videos without a caption.

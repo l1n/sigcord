@@ -100,7 +100,15 @@ fn ask_clock24() -> bool {
     n > 0 && String::from_utf16_lossy(&buf[..n as usize]).contains('H')
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+/// A browser: how its language writes one in the afternoon.
+#[cfg(target_arch = "wasm32")]
+fn ask_clock24() -> bool {
+    let language = web_sys::window().and_then(|w| w.navigator().language()).unwrap_or_else(|| "en".into());
+    let one = js_sys::Date::new_with_year_month_day_hr(2026, 0, 1, 13);
+    one.to_locale_time_string(&language).as_string().is_some_and(|t| t.contains("13"))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows, target_arch = "wasm32")))]
 fn ask_clock24() -> bool {
     false
 }

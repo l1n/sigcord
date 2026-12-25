@@ -15,6 +15,10 @@
 //! does the iPhone, through guild-ffi (`sg_video_reactions_*`). Android's
 //! VideoReactions.kt has the same motion.
 
+// A browser's files and clocks (docs/design/web.md, The platform layer).
+#[cfg(target_arch = "wasm32")]
+extern crate web_std as std;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};

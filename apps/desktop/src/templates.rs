@@ -54,7 +54,7 @@ impl TemplateForm {
     }
 
     fn open_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Open Template".into()) });
+        let rx = crate::dialogs::choose(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Open Template".into()) }, cx);
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else { return };
             let Some(path) = paths.into_iter().next() else { return };
@@ -277,11 +277,12 @@ pub fn settings_body(app: &Entity<GuildApp>, sid: &guild_core::ServerId, cx: &mu
 
 /// Ask where to save the template, then write it.
 pub fn save_as(json: String, server: &str, cx: &mut App) {
-    let rx = cx.prompt_for_new_path(&media::downloads_dir(), Some(&file_name(server)));
+    let rx = crate::dialogs::save(&media::downloads_dir(), Some(&file_name(server)), cx);
     cx.spawn(async move |_| {
         if let Ok(Ok(Some(path))) = rx.await {
-            if let Err(e) = std::fs::write(&path, json) {
-                tracing::error!("couldn't save template to {}: {e}", path.display());
+            match std::fs::write(&path, json) {
+                Ok(()) => crate::dialogs::saved(&path),
+                Err(e) => tracing::error!("couldn't save template to {}: {e}", path.display()),
             }
         }
     })

@@ -18,7 +18,7 @@ use guild_core::voice_note::{self as vn, Draft, Step, Stopped};
 use guild_core::voice_play::{self as vp, Route};
 use paste::Stage;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
 mod device;
 #[cfg(target_os = "macos")]
 mod mac;

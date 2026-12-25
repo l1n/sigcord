@@ -20,7 +20,7 @@ pub mod made_up;
 mod media_foundation;
 #[cfg(all(target_os = "linux", any(test, feature = "screenshot")))]
 pub mod stand_in;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
 mod unpack;
 #[cfg(all(test, not(target_os = "macos")))]
 pub use unpack::tests as unpack_tests;
@@ -105,7 +105,7 @@ impl Default for Webcams {
         // The tests never reach the person's camera, whatever they do.
         #[cfg(all(target_os = "macos", feature = "presage", not(test)))]
         return Self::on(Arc::new(avfoundation::Devices));
-        #[cfg(all(target_os = "macos", not(all(feature = "presage", not(test)))))]
+        #[cfg(any(target_arch = "wasm32", all(target_os = "macos", not(all(feature = "presage", not(test))))))]
         return Self::on(Arc::new(NoCameras));
     }
 }
@@ -159,11 +159,11 @@ impl Webcams {
     }
 }
 
-/// The demo's and the tests' on a Mac.
-#[cfg(all(target_os = "macos", not(all(feature = "presage", not(test)))))]
+/// The demo's and the tests' on a Mac, and a browser's.
+#[cfg(any(target_arch = "wasm32", all(target_os = "macos", not(all(feature = "presage", not(test))))))]
 struct NoCameras;
 
-#[cfg(all(target_os = "macos", not(all(feature = "presage", not(test)))))]
+#[cfg(any(target_arch = "wasm32", all(target_os = "macos", not(all(feature = "presage", not(test))))))]
 impl System for NoCameras {
     fn list(&self) -> Result<Vec<CameraInfo>, CameraTrouble> {
         Ok(vec![])

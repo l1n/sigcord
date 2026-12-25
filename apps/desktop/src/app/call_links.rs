@@ -492,7 +492,11 @@ impl GuildApp {
     #[allow(dead_code)]
     pub fn debug_join_link(&mut self, link: String, cx: &mut Context<Self>) {
         let Some(e) = self.call.engine.clone() else { return };
+        #[cfg(not(target_arch = "wasm32"))]
         let known = self.rt.handle().block_on(e.read_call_link(&link)).ok();
+        // The shots don't run in a browser, where nothing can wait.
+        #[cfg(target_arch = "wasm32")]
+        let (known, _) = (None, e);
         self.join_call_link(link, known, cx);
     }
 

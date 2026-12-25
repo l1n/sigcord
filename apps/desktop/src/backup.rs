@@ -57,7 +57,7 @@ pub struct BackupView {
 
 /// Settings → Backups → Create backup…: where to save, then the key, once.
 pub fn create(app: Entity<GuildApp>, window: &mut Window, cx: &mut App) {
-    let rx = cx.prompt_for_new_path(&crate::media::downloads_dir(), Some(&default_name(&crate::app::local_date())));
+    let rx = crate::dialogs::save(&crate::media::downloads_dir(), Some(&default_name(&crate::app::local_date())), cx);
     let handle = window.window_handle();
     cx.spawn(async move |cx| {
         let Ok(Ok(Some(path))) = rx.await else { return };
@@ -81,7 +81,10 @@ pub fn start(app: Entity<GuildApp>, path: PathBuf, window: &mut Window, cx: &mut
             let r = h.await;
             let _ = v.update(cx, |v, cx| {
                 v.step = match r {
-                    Ok(Ok(key)) => Step::Key { key, path, copied: false },
+                    Ok(Ok(key)) => {
+                        crate::dialogs::saved(&path);
+                        Step::Key { key, path, copied: false }
+                    }
                     Ok(Err(e)) => Step::Failed(format!("Couldn't write the backup: {e}")),
                     Err(e) => Step::Failed(format!("Couldn't write the backup: {e}")),
                 };
@@ -221,7 +224,7 @@ impl RestoreForm {
     }
 
     fn pick(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Restore".into()) });
+        let rx = crate::dialogs::choose(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Restore".into()) }, cx);
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(mut paths))) = rx.await {
                 if let Some(p) = paths.pop() {

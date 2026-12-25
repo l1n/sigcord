@@ -519,7 +519,7 @@ pub fn clean(dir: &Path, platform: Platform, installed: Build) {
         let path = e.path();
         match platform {
             Platform::Android => {
-                if !path.is_file() {
+                if !crate::files::is_file(&path) {
                     continue;
                 }
                 let code = name.strip_prefix("signal-guilds-").and_then(|r| {

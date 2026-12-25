@@ -97,7 +97,7 @@ fn handle(s: &Arc<Session>, r: MakerReq) -> anyhow::Result<Value> {
         MakerReq::MakerChange { draft, change } => view(drafts.change(&draft, change)?)?,
         MakerReq::MakerCutout { draft, sticker, model } => {
             let model = std::path::PathBuf::from(model);
-            anyhow::ensure!(model.is_absolute(), "the model's path must be absolute");
+            anyhow::ensure!(guild_core::files::is_absolute(&model), "the model's path must be absolute");
             let t = std::time::Instant::now();
             let d = drafts.cut_out(&draft, &sticker, &model)?;
             tracing::info!(ms = t.elapsed().as_millis() as u64, "sticker cut-out");

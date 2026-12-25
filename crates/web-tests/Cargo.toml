@@ -1,0 +1,20 @@
+[package]
+name = "web-tests"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "guild-core in a browser: its demo and the platform layer under it, run as wasm by ./dev web test"
+
+[lib]
+path = "src/lib.rs"
+test = false
+doctest = false
+
+# Only for wasm: elsewhere there's nothing here to build. wasm-bindgen-test
+# (MIT or Apache-2.0) runs tests in node or a browser.
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+guild-core = { path = "../guild-core" }
+web-std = { path = "../web-std" }
+web-tokio = { path = "../web-tokio" }
+anyhow = "1"
+wasm-bindgen-test = "0.3"

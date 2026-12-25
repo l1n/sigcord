@@ -65,7 +65,9 @@ pub const DEFAULT: ThemeId = ThemeId::Ash;
 /// The monospace face (codes, keys, commands, links): Menlo on a Mac, and
 /// elsewhere the one gpui-kit's theme picks for that platform, since Menlo
 /// is only on Macs.
-pub const MONO: &str = if cfg!(target_os = "macos") {
+pub const MONO: &str = if cfg!(target_arch = "wasm32") {
+    "IBM Plex Mono"
+} else if cfg!(target_os = "macos") {
     "Menlo"
 } else if cfg!(windows) {
     "Consolas"

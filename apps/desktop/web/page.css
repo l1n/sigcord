@@ -1,0 +1,42 @@
+:root {
+  --ground: #fff; --text: #23252b; --quiet: #5a5e69; --card: #f3f4f7; --line: #dcdfe6; --act: #4752c4; --on-act: #fff;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --ground: #1e1f22; --text: #e6e8ec; --quiet: #a9adb8; --card: #2b2d31; --line: #3b3e45; --act: #5865f2; --on-act: #fff; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--ground); color: var(--text); font: 17px/1.55 system-ui, sans-serif; }
+main { max-width: 720px; margin: 0 auto; padding: 48px 20px 64px; }
+header { display: flex; align-items: center; gap: 14px; }
+h1 { font-size: 2.2rem; margin: 0; letter-spacing: -0.02em; }
+h2 { font-size: 1.35rem; line-height: 1.3; margin: 0 0 8px; }
+h3 { font-size: 1rem; margin: 0 0 4px; }
+p { margin: 0 0 12px; }
+ul { margin: 0 0 12px; padding-left: 1.2em; }
+li { margin: 4px 0; }
+a { color: inherit; }
+.lead { font-size: 1.15rem; margin: 20px 0 32px; }
+section { margin: 0 0 40px; }
+#demo { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 24px; }
+button { font: inherit; font-weight: 600; color: var(--on-act); background: var(--act); border: 0; border-radius: 8px; padding: 12px 24px; cursor: pointer; margin: 4px 0 12px; }
+button:hover { filter: brightness(1.1); }
+button:focus-visible, a:focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }
+.small, footer { color: var(--quiet); font-size: 0.9rem; }
+.small { margin-bottom: 4px; }
+.narrow { display: none; }
+progress { width: 100%; accent-color: var(--act); }
+#wait p { margin: 0; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 0 0 16px; }
+.two > div { border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px; }
+.two p { margin: 0; font-size: 0.95rem; }
+footer { border-top: 1px solid var(--line); padding-top: 20px; }
+@media (max-width: 800px) {
+  .narrow { display: block; }
+}
+@media (max-width: 640px) {
+  main { padding-top: 28px; }
+  .two { grid-template-columns: 1fr; }
+  button { width: 100%; }
+}
+/* The demo has the whole window. */
+body.running { overflow: hidden; height: 100vh; background: #313338; }

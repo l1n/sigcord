@@ -1289,8 +1289,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65c35e4b699c7e15ccbe7ee35c005e4fc0a278d22238a2857e6ce2dadeda1b06"
 dependencies = [
  "cfg-if",
+ "cipher 0.5.2",
  "cpufeatures 0.3.2",
  "rand_core 0.10.1",
+]
+
+[[package]]
+name = "chacha20poly1305"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9b89e1c441e926b9c82a8d023f6e1b7ae0adcfaa7d621814e4d60789bac751cb"
+dependencies = [
+ "aead 0.6.1",
+ "chacha20",
+ "cipher 0.5.2",
+ "poly1305",
 ]
 
 [[package]]
@@ -3527,7 +3540,6 @@ dependencies = [
  "futures",
  "parking_lot",
  "rand 0.9.5",
- "wasm_thread",
  "web-time",
 ]
 
@@ -3557,7 +3569,6 @@ dependencies = [
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",
- "wasm_thread",
  "web-sys",
  "web-time",
 ]
@@ -3630,7 +3641,6 @@ dependencies = [
  "gpui-base",
  "gpui-component",
  "gpui-fast-platform",
- "gpui-fast-web",
  "gpui-kit-assets",
  "gpui-pre",
  "gpui-pre-macros",
@@ -4027,7 +4037,6 @@ dependencies = [
  "futures",
  "parking_lot",
  "rand 0.9.5",
- "wasm_thread",
  "web-time",
 ]
 
@@ -4090,7 +4099,6 @@ dependencies = [
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",
- "wasm_thread",
  "web-sys",
  "web-time",
 ]
@@ -4212,6 +4220,9 @@ dependencies = [
  "unicode-segmentation",
  "uuid",
  "verified-garbage",
+ "web-crypto",
+ "web-std",
+ "web-tokio",
  "zeroize",
 ]
 
@@ -4232,6 +4243,7 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-linux",
  "gpui-pre-macos",
+ "gpui-pre-web",
  "gpui-pre-windows",
  "guild-calls",
  "guild-core",
@@ -4242,6 +4254,7 @@ dependencies = [
  "guild-signalcli",
  "guild-video-reactions",
  "image",
+ "js-sys",
  "libc",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
@@ -4262,6 +4275,11 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-std",
+ "web-sys",
+ "web-tokio",
  "windows 0.62.2",
  "windows-core 0.62.2",
  "x11rb",
@@ -4291,6 +4309,7 @@ version = "0.1.0"
 dependencies = [
  "tracing",
  "tracing-subscriber",
+ "web-std",
 ]
 
 [[package]]
@@ -4300,6 +4319,7 @@ dependencies = [
  "flate2",
  "prost",
  "serde_json",
+ "web-std",
 ]
 
 [[package]]
@@ -4356,6 +4376,7 @@ name = "guild-video-reactions"
 version = "0.1.0"
 dependencies = [
  "image",
+ "web-std",
 ]
 
 [[package]]
@@ -7761,6 +7782,16 @@ name = "pollster"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2f3a9f18d041e6d0e102a0a46750538147e5e8992d3b4873aaafee2520b00ce3"
+
+[[package]]
+name = "poly1305"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e2d0073b297041425c7c3df6eb4792d598a15323fe63346852b092eca02904c"
+dependencies = [
+ "cpufeatures 0.3.2",
+ "universal-hash 0.6.1",
+]
 
 [[package]]
 name = "polycool"
@@ -11583,18 +11614,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "wasm_thread"
-version = "0.3.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b7516db7f32decdadb1c3b8deb1b7d78b9df7606c5cc2f6241737c2ab3a0258e"
-dependencies = [
- "futures",
- "js-sys",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
 name = "wayland-backend"
 version = "0.3.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11694,6 +11713,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "web-crypto"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm-siv 0.12.1",
+ "chacha20poly1305",
+ "getrandom 0.4.4",
+ "hkdf 0.13.0",
+ "sha2 0.11.3",
+ "x25519-dalek",
+]
+
+[[package]]
+name = "web-std"
+version = "0.1.0"
+dependencies = [
+ "web-time",
+]
+
+[[package]]
 name = "web-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11711,6 +11749,16 @@ checksum = "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "web-tokio"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-time",
 ]
 
 [[package]]

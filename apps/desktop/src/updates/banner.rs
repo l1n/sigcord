@@ -374,7 +374,7 @@ impl Banner {
                 let zip = r.zip.clone();
                 let label = match DesktopOs::current() {
                     DesktopOs::Mac => "Show in Finder",
-                    DesktopOs::Linux => "Show in Files",
+                    DesktopOs::Linux | DesktopOs::Web => "Show in Files",
                     DesktopOs::Windows => "Show in Explorer",
                 };
                 buttons = buttons.child(Button::new("update-show").small().primary().label(label).on_click(move |_, _, cx| {

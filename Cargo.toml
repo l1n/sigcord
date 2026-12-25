@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/guild-core", "crates/guild-signalcli", "crates/guild-admind", "crates/guild-video-reactions", "crates/guild-log"]
+members = ["crates/guild-core", "crates/guild-signalcli", "crates/guild-admind", "crates/guild-video-reactions", "crates/guild-log", "crates/web-std", "crates/web-crypto", "crates/web-tokio", "crates/web-tests"]
 # apps/desktop and mobile/rust are separate workspaces (GPUI and presage
 # bring their own dependency pins and [patch] sections). third_party/ringrtc
 # is RingRTC's own workspace (its crates inherit their version from it).

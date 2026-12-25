@@ -555,7 +555,7 @@ pub(crate) fn take_files(dir: &Path, sent_at: u64, paths: &[String], ours: &[Pat
     match go() {
         Ok(()) => {
             // Ours that weren't among its files (or couldn't be moved) stay ours.
-            let left: Vec<PathBuf> = ours.iter().filter(|o| !owned.contains(o) && o.exists()).cloned().collect();
+            let left: Vec<PathBuf> = ours.iter().filter(|o| !owned.contains(o) && crate::files::exists(o)).cloned().collect();
             owned.extend(left);
             Ok((sent, owned))
         }
@@ -654,7 +654,7 @@ pub(crate) fn settle(dir: &Path, s: &mut Saved) {
         let folder = dir.join(format!("{}-{i}", s.sent_at));
         let _ = std::fs::remove_file(folder.join(format!(".{}.part", name.to_string_lossy())));
         let to = folder.join(&name);
-        if to.is_file() {
+        if crate::files::is_file(&to) {
             // Ours, moved or copied: the copy is it now.
             if s.temp.contains(&src) {
                 let _ = std::fs::remove_file(&src);

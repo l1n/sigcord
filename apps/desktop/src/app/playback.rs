@@ -19,6 +19,7 @@
 use super::stickers::{decode_art, StickerArt};
 use super::*;
 use crate::player::{self, Player, Probe};
+use guild_core::desktop_os::DesktopOs;
 use guild_core::media::{play_kind, Play};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -147,7 +148,7 @@ pub(super) fn time_line(position: f64, duration: Option<f64>) -> String {
 /// Windows). AVFoundation's reasons aren't for people.
 fn cant_play(why: Option<&str>, elsewhere: bool) -> String {
     match why.filter(|_| !cfg!(target_os = "macos")) {
-        Some(why) if elsewhere => format!("{why} {}", guild_core::video_play::ELSEWHERE),
+        Some(why) if elsewhere => format!("{why} {}", guild_core::video_play::elsewhere(DesktopOs::current())),
         Some(why) => why.into(),
         None => "Couldn't play this video".into(),
     }
@@ -280,7 +281,8 @@ impl GuildApp {
         let kind = play_kind(a)?;
         let why = self.why_not(&a.id).filter(|_| !cfg!(target_os = "macos"))?;
         let a = a.clone();
-        let open = (kind == Play::Video).then(|| {
+        // A browser's would be the Download button beside it again.
+        let open = (kind == Play::Video && DesktopOs::current() != DesktopOs::Web).then(|| {
             div()
                 .id(("video-elsewhere", id))
                 .debug_selector(|| "video-elsewhere".into())
@@ -292,7 +294,7 @@ impl GuildApp {
                 .rounded(px(4.))
                 .cursor_pointer()
                 .hover(|s| s.bg(t::hover_strong()))
-                .tooltip_text("Open in your video player")
+                .tooltip_text(guild_core::video_play::elsewhere_button(DesktopOs::current()))
                 .child(tw::icon("square-arrow-out-up-right", px(20.)).text_color(t::text()))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -580,7 +582,7 @@ impl GuildApp {
             }
             let Some(File::Ready(path)) = self.playback.files.get(&k) else { continue };
             // Trimmed from the core's budget since: fetched again.
-            if !path.is_file() {
+            if !guild_core::files::is_file(path) {
                 self.playback.files.remove(&k);
                 continue;
             }
@@ -663,7 +665,7 @@ impl GuildApp {
         let (bw, bh) = media::fit(info.dims, (aw, ah - if once || gif { 0. } else { 56. }));
         if self.playback.showing.as_ref().is_none_or(|s| s.key != key) {
             // Trimmed from the core's budget since: fetched again.
-            if !once && !path.is_file() {
+            if !once && !guild_core::files::is_file(&path) {
                 self.playback.files.remove(&key);
                 return Some((centred_note("Loading…", "loader", area), None));
             }
@@ -915,7 +917,7 @@ impl GuildApp {
         let h = self.rt.spawn(async move { c.play_file(&a).await });
         cx.spawn(async move |this, cx| match h.await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.to_string())) {
             Ok(path) => {
-                let _ = cx.update(|cx| cx.open_with_system(&path));
+                let _ = cx.update(|cx| crate::dialogs::open(&path, cx));
             }
             Err(e) => {
                 let _ = this.update(cx, |app, cx| app.notify_error(format!("Couldn't open the video: {e}"), cx));

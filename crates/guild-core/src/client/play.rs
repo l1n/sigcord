@@ -21,7 +21,7 @@ impl Client {
         let ext = crate::media::player_ext(&a.content_type).ok_or_else(|| ClientError::Invalid("that isn't a video".into()))?;
         let dir = self.play_dir().ok_or_else(|| ClientError::Io("no private folder to play it from".into()))?;
         let path = dir.join(format!("{}.{ext}", &crate::control::sha256_hex(a.id.as_bytes())[..32]));
-        if path.is_file() {
+        if crate::files::is_file(&path) {
             // Used now: the budget keeps it over older ones.
             let _ = std::fs::File::options().append(true).open(&path).and_then(|f| f.set_modified(std::time::SystemTime::now()));
             return Ok(path);

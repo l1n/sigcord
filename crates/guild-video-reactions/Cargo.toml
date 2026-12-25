@@ -11,3 +11,7 @@ description = "Reactions drawn into our own video (1:1 calls): the desktop draws
 [dependencies]
 # Twemoji's PNGs (the same image crate, and features, the desktop uses).
 image = { version = "0.25", default-features = false, features = ["png"] }
+
+# A browser's files and clocks (docs/design/web.md).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-std = { path = "../web-std" }

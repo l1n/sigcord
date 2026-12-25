@@ -30,7 +30,7 @@ class ChangedTest(unittest.TestCase):
 
     def test_every_crate_has_a_group_or_says_so(self):
         """A new crate is tested by some group, or is known not to be."""
-        self.assertEqual(set(TREE.dir) - {c for g in changed.GROUPS.values() for c in g}, {"guild-calls"})
+        self.assertEqual(set(TREE.dir) - {c for g in changed.GROUPS.values() for c in g}, {"guild-calls", "web-tokio", "web-tests"})
 
     def test_core_reaches_everything_on_it(self):
         r = reached("crates/guild-core/src/client.rs")

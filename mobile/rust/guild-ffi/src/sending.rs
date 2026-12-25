@@ -146,7 +146,7 @@ pub(crate) fn handle(s: &Arc<Session>, c: &Client, req: Req) -> anyhow::Result<V
 /// Before the demo's folder is wiped: move it aside, so what was still
 /// being sent in it can come back. Where it went, if anywhere.
 pub(crate) fn demo_set_aside(dir: &Path) -> Option<PathBuf> {
-    if !dir.join("messages.redb").exists() {
+    if !guild_core::files::exists(dir.join("messages.redb")) {
         return None;
     }
     let last = dir.with_file_name("sg-demo-last");

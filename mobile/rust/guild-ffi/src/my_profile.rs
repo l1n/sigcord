@@ -43,7 +43,7 @@ pub(crate) enum PhotoReq {
 /// size we take (a device file would never end).
 pub(crate) fn read_picture(path: &str) -> anyhow::Result<Vec<u8>> {
     let p = std::path::Path::new(path);
-    anyhow::ensure!(p.is_absolute(), "the picture's path must be absolute");
+    anyhow::ensure!(guild_core::files::is_absolute(p), "the picture's path must be absolute");
     let meta = std::fs::metadata(p).map_err(|e| anyhow::anyhow!("can't read the picture: {e}"))?;
     anyhow::ensure!(meta.is_file(), "not a picture file");
     let mut bytes = Vec::new();

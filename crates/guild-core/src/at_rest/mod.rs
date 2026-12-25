@@ -20,6 +20,8 @@ pub mod words;
 mod tests;
 #[cfg(test)]
 mod unflushed;
+#[cfg(target_arch = "wasm32")]
+mod web_file;
 
 pub use moving::{after, after_with, more_after, more_after_with, open, open_as, open_with, start_over, stay_plain, Opened, Place, Ran, SignalDb, Start, State, Stopped};
 pub use sealed::{Reader, Writer};

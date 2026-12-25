@@ -102,7 +102,7 @@ impl Drafts {
     pub fn delete(&self, id: &str) -> Result<(), MakerError> {
         let _w = WRITING.lock().unwrap();
         let dir = self.folder(id)?;
-        if dir.exists() {
+        if crate::files::exists(&dir) {
             std::fs::remove_dir_all(dir).map_err(io)?;
         }
         Ok(())

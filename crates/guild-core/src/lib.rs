@@ -10,6 +10,15 @@
 //! * [`backend`]: what a Signal implementation must provide; [`mock`] is an
 //!   in-memory one used by tests and [`demo`].
 
+// In a browser, std has files and clocks, tokio is the page's event loop and
+// the ciphers aren't assembly (docs/design/web.md, The platform layer).
+#[cfg(target_arch = "wasm32")]
+extern crate web_std as std;
+#[cfg(target_arch = "wasm32")]
+extern crate web_tokio as tokio;
+#[cfg(target_arch = "wasm32")]
+extern crate web_crypto as verified_garbage;
+
 pub mod backend;
 pub mod activity;
 pub mod admin_view;
@@ -35,6 +44,7 @@ pub mod emoji;
 pub mod emoji_use;
 pub mod engine;
 pub mod file_types;
+pub mod files;
 pub mod fmt;
 pub mod friend_map;
 pub mod group_retry;

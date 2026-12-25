@@ -169,7 +169,7 @@ struct PendingStart {
 
 /// Whether a data dir has none of this app's data (a backup may go in).
 fn fresh_data_dir(dir: &std::path::Path) -> bool {
-    !["guild-state.json.z", "guild-state.json", "messages.redb"].iter().any(|n| dir.join(n).exists())
+    !["guild-state.json.z", "guild-state.json", "messages.redb"].iter().any(|n| guild_core::files::exists(dir.join(n)))
 }
 
 static SESSIONS: LazyLock<Mutex<HashMap<u64, Arc<Session>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -291,7 +291,7 @@ fn start(config_json: &str) -> anyhow::Result<u64> {
             let dir = data_dir.as_ref().map(|d| std::path::Path::new(d).join("sg-demo"));
             let mut last = None;
             if let Some(d) = &dir {
-                anyhow::ensure!(d.is_absolute(), "the demo's data_dir must be absolute");
+                anyhow::ensure!(guild_core::files::is_absolute(d), "the demo's data_dir must be absolute");
                 last = sending::demo_set_aside(d);
                 let _ = std::fs::remove_dir_all(d);
                 std::fs::create_dir_all(d)?;
@@ -1172,7 +1172,7 @@ pub const MAX_ATTACHMENT: u64 = guild_core::staging::MAX_FILE_BYTES;
 /// forever) within Signal's size limit.
 pub fn check_attachment_path(path: &str) -> anyhow::Result<()> {
     let p = std::path::Path::new(path);
-    if !p.is_absolute() {
+    if !guild_core::files::is_absolute(p) {
         anyhow::bail!("attachment path must be absolute");
     }
     let meta = std::fs::metadata(p).map_err(|e| anyhow::anyhow!("can't read the file: {e}"))?;
@@ -1626,7 +1626,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         }
         Req::ExportBackup { path } => {
             let p = std::path::Path::new(&path);
-            anyhow::ensure!(p.is_absolute() && p.file_name().is_some(), "the backup path must be an absolute file path");
+            anyhow::ensure!(guild_core::files::is_absolute(p) && p.file_name().is_some(), "the backup path must be an absolute file path");
             json!(rt.block_on(c.export_backup(p))?)
         }
         Req::EmojiSegment { text, server: Some(server) } => {
@@ -2446,7 +2446,7 @@ fn demo_attachments(s: &Arc<Session>, dir: &str) -> anyhow::Result<Value> {
         (d.bots[0].clone(), d.bots[1].clone(), general)
     };
     let dir = std::path::Path::new(dir);
-    if !dir.is_absolute() || !dir.is_dir() {
+    if !guild_core::files::is_absolute(dir) || !guild_core::files::is_dir(dir) {
         anyhow::bail!("dir must be an existing absolute directory");
     }
     if s.demo_attachments.swap(true, Ordering::SeqCst) {
@@ -2470,7 +2470,7 @@ fn demo_attachments(s: &Arc<Session>, dir: &str) -> anyhow::Result<Value> {
         s.rt.block_on(grace.send_view_once(&general, &once.to_string_lossy()))?;
         // The app puts a recorded clip here first (we can't encode AAC).
         let hoot = dir.join("owl-hoot.m4a");
-        if hoot.is_file() {
+        if guild_core::files::is_file(&hoot) {
             s.rt.block_on(grace.send_voice(&general, &hoot.to_string_lossy()))?;
         }
         Ok(())
@@ -2586,7 +2586,7 @@ fn restore_and_start(s: &Arc<Session>, backup: Option<(&String, &String)>) -> an
     let p = pending.as_ref().ok_or_else(|| anyhow::anyhow!("a backup can only be restored right after linking"))?;
     if let Some((path, key)) = backup {
         let f = std::path::Path::new(path);
-        anyhow::ensure!(f.is_absolute() && f.is_file(), "pick the backup file");
+        anyhow::ensure!(guild_core::files::is_absolute(f) && guild_core::files::is_file(f), "pick the backup file");
         anyhow::ensure!(key.len() <= 200, "that isn't a recovery key");
         std::fs::create_dir_all(&p.data_dir)?;
         Client::restore_backup(std::path::Path::new(path), key, &p.data_dir, &p.backend.me(), &p.vault)?;

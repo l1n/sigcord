@@ -1,0 +1,85 @@
+<!doctype html>
+<!-- The page the demo is on (docs/design/web.md). ./dev web build fills in
+     the gaps and puts it beside the app. Every address is relative, so it
+     works under any path, and the policy below lets the page ask only the
+     site it came from. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src blob:; connect-src 'self'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="sigcord: Discord-style servers on ordinary Signal groups. Try the demo in your browser.">
+<title>sigcord</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<main id="page">
+  <header>
+    <picture><source srcset="mark-dark.svg" media="(prefers-color-scheme: dark)"><img src="mark.svg" alt="" width="56" height="56"></picture>
+    <h1>sigcord</h1>
+  </header>
+
+  <p class="lead">sigcord turns ordinary Signal groups into Discord-style servers, with channels, roles, threads and custom emoji. It links to your Signal account as another device, so messages stay end-to-end encrypted, and friends on the official Signal app can still take part.</p>
+
+  <section id="demo" aria-labelledby="demo-title">
+    <h2 id="demo-title">Try the demo</h2>
+    <p>The real desktop app, running in this page on a made-up Signal network. Everyone in it is made up, and so are their replies. You don't need an account.</p>
+    <button id="try" type="button">Try the demo</button>
+    <p class="small" id="size">Downloads about {{SIZE}} MB, only once you press the button. Nothing you do in it is kept: reload the page and it starts over.</p>
+    <p class="small narrow">It needs a computer's window: on a screen this narrow, the messages don't fit.</p>
+    <div id="wait" role="status" hidden><p id="said">Loading the demo…</p><progress id="bar" max="1" value="0" aria-label="Loading the demo"></progress></div>
+    <noscript><p>The demo needs JavaScript.</p></noscript>
+  </section>
+
+  <section aria-labelledby="desktop-title">
+    <h2 id="desktop-title">For your real account, use the desktop app</h2>
+    <p>This page can't sign in to Signal, and we suggest the desktop app over anything in a browser:</p>
+    <ul>
+      <li><strong>Your keys stay in an app.</strong> A web page is sent to you afresh each time you open it, so whoever runs the site could change what it does with your keys.</li>
+      <li><strong>Calls and notifications.</strong> The app has both. This page only has the demo's made-up calls.</li>
+      <li><strong>A direct connection.</strong> The app talks straight to Signal's servers. Your attachments don't pass through a relay.</li>
+    </ul>
+    <p>{{DESKTOP}}</p>
+  </section>
+
+  <section aria-labelledby="relay-title">
+    <h2 id="relay-title">Could a browser use real Signal?</h2>
+    <p><strong>The demo talks to no one.</strong> Once it has loaded, it runs entirely in your browser and never contacts Signal.</p>
+    <p>A web page can't reach Signal at all. Signal's servers use Signal's own certificates, which browsers don't accept, and they don't admit other websites.</p>
+    <p>A browser <em>extension</em> could, by going through relays that Signal runs for people in countries that block it. We're trying that out. <strong>It's an experiment: you can't get it, and it has never been used with an account.</strong></p>
+    <div class="two">
+      <div>
+        <h3>What a relay would see</h3>
+        <ul>
+          <li>your IP address</li>
+          <li>when you're connected, and for how long</li>
+          <li>which of Signal's servers you're talking to</li>
+          <li>how much data goes each way</li>
+          <li>that you use sigcord</li>
+          <li>for attachments, which encrypted file you fetch or send</li>
+        </ul>
+      </div>
+      <div>
+        <h3>What it wouldn't see</h3>
+        <ul>
+          <li>your messages, or what's in your attachments</li>
+          <li>your Signal login</li>
+        </ul>
+        <p>Those are encrypted inside the connection, and only Signal's server or the person you write to can open them.</p>
+      </div>
+    </div>
+    <p>The relays are Signal's, meant for people who can't reach it otherwise. Signal hasn't approved this use, and could stop it at any time.</p>
+  </section>
+
+  <footer>
+    <p><strong>Not affiliated with Signal.</strong> sigcord is an independent project. It is not made, endorsed or supported by Signal Messenger LLC or the Signal Technology Foundation; “Signal” is their trademark. Please don't ask Signal's support about sigcord.</p>
+    <p>This page has no cookies, no analytics and nothing from other sites.</p>
+    <p>sigcord is free software under the <a href="LICENSE.txt">GNU AGPL, version 3</a>.{{SOURCE}} In the demo: emoji by <a href="LICENSE-twemoji.txt">Twemoji</a> (CC-BY 4.0), icons by <a href="LICENSE-lucide.txt">Lucide</a>, type by <a href="LICENSE-ibm-plex.txt">IBM Plex</a>.</p>
+  </footer>
+</main>
+<script type="module" src="page.js" data-sizes="{{SIZES}}"></script>
+</body>
+</html>

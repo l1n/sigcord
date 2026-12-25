@@ -11,6 +11,10 @@
 //! then:    size(), tail(n), report(backend, max), export(dir, backend), clear()
 //! ```
 
+// A browser's files and clocks (docs/design/web.md, The platform layer).
+#[cfg(target_arch = "wasm32")]
+extern crate web_std as std;
+
 mod device;
 mod file;
 pub mod frames;
@@ -91,7 +95,22 @@ where
     S: Subscriber + for<'a> LookupSpan<'a>,
 {
     // fmt's default time is UTC (RFC 3339, to the microsecond).
-    tracing_subscriber::fmt::layer().with_ansi(false).with_writer(FileWriter(log)).with_filter(filter())
+    let layer = tracing_subscriber::fmt::layer().with_ansi(false).with_writer(FileWriter(log));
+    #[cfg(target_arch = "wasm32")]
+    let layer = layer.with_timer(PageClock);
+    layer.with_filter(filter())
+}
+
+/// The same time in a browser, where fmt's own asks a clock that isn't there.
+#[cfg(target_arch = "wasm32")]
+struct PageClock;
+
+#[cfg(target_arch = "wasm32")]
+impl tracing_subscriber::fmt::time::FormatTime for PageClock {
+    fn format_time(&self, w: &mut tracing_subscriber::fmt::format::Writer<'_>) -> std::fmt::Result {
+        let (y, mo, d, h, mi, s) = device::utc(SystemTime::now());
+        write!(w, "{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}Z")
+    }
 }
 
 /// The file's layer, for an app that has a subscriber of its own (the

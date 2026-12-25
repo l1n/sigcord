@@ -15,7 +15,6 @@ default-run = "guild-desktop"
 [dependencies]
 # `cutout`: Remove background's model, run in core (app/sticker_maker.rs).
 guild-core = { path = "../../crates/guild-core", features = ["cutout"] }
-guild-signalcli = { path = "../../crates/guild-signalcli" }
 # The friend map's tiles (OpenFreeMap vector tiles into draw lists).
 guild-map = { path = "../../crates/guild-map" }
 guild-video-reactions = { path = "../../crates/guild-video-reactions" }
@@ -30,8 +29,9 @@ guild-calls = { path = "../../crates/guild-calls", optional = true }
 # own target dir so the demo build's cache is never invalidated.
 guild-presage = { path = "../../mobile/rust/guild-presage", optional = true }
 qrcode = { version = "0.14", default-features = false }
-gpui-kit = "0.13"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+# Its defaults but web-threads, which needs nightly Rust and a server that
+# sends isolation headers (docs/design/web.md); it only touches wasm builds.
+gpui-kit = { version = "0.13", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
 anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -93,6 +93,27 @@ objc2-user-notifications = { version = "0.3", optional = true, default-features 
 # GPUI's own Mac platform, only for the screenshots (`screenshot`). The
 # same version gpui-kit 0.13 pins.
 gpui-pre-macos = { version = "=0.3.16", optional = true }
+
+# In a browser: no processes, and the page's event loop for tokio.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+guild-signalcli = { path = "../../crates/guild-signalcli" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-std = { path = "../../crates/web-std" }
+web-tokio = { path = "../../crates/web-tokio" }
+# The page: its audio element and blobs (src/sound/web.rs), the way in
+# (src/web.rs). All MIT or Apache-2.0, and all in GPUI's web platform.
+wasm-bindgen = "0.2"
+# The browser's time zone for it.
+chrono = { version = "0.4", default-features = false, features = ["clock", "wasmbind"] }
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "console", "Document", "Element", "File", "FileList", "HtmlAnchorElement", "HtmlAudioElement", "HtmlElement", "HtmlInputElement", "HtmlMediaElement", "MediaError", "Navigator", "Url", "Window"] }
+# GPUI's web platform by name, for the one thing gpui-kit doesn't pass on:
+# characters our fonts lack from the browser's. Apache-2.0; the version
+# gpui-kit 0.13 pins.
+gpui-web = { package = "gpui-pre-web", version = "=0.3.16", default-features = false }
 
 # Linux: the locale's 12- or 24-hour clock (src/local_time.rs). The same
 # libc GPUI's Linux platform builds.
@@ -161,7 +182,7 @@ windows-core = "0.62"
 # ALSA's default device on Linux (which PipeWire and PulseAudio serve) and
 # WASAPI on Windows; core encodes. Apache-2.0. Its `windows` is the 0.62
 # GPUI's Windows platform already builds; on Linux it links libasound.
-[target.'cfg(not(target_os = "macos"))'.dependencies]
+[target.'cfg(not(any(target_os = "macos", target_arch = "wasm32")))'.dependencies]
 cpal = "0.18"
 # A camera's frames as JPEG (src/webcam/unpack.rs), in Rust: what most USB
 # cameras give 720p as. The version `image` already decodes pictures with.
@@ -204,6 +225,12 @@ screenshot = ["dep:png", "gpui-pre/test-support", "gpui-pre-macos/test-support",
 # Debug builds keep only line tables for our code (backtraces still name
 # the file and line) and no debug info for dependencies: full debug info
 # made each build copy several GB of objects on macOS (./dev prune).
+# ./dev web build: small, as it's downloaded.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+strip = "debuginfo"
+
 [profile.dev]
 debug = "line-tables-only"
 

@@ -5,7 +5,7 @@
 //! AVFoundation decodes on its own threads, scaled to the size the video
 //! is drawn at. A poster (the first frame), the size and the length come
 //! from AVAssetImageGenerator, called off the UI thread. On Linux and
-//! Windows it's core's (soft.rs).
+//! Windows it's core's (soft.rs); a browser has none yet (web.rs).
 //!
 //! Players are made and used on the main thread (GPUI's), as AVPlayer asks.
 //! What a player is asked and says, and its rules, are core's
@@ -251,10 +251,14 @@ mod mac {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
 mod soft;
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_arch = "wasm32")]
+mod web;
+#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
 pub use soft::{probe, Frame, Player};
+#[cfg(target_arch = "wasm32")]
+pub use web::{probe, Frame, Player};
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {

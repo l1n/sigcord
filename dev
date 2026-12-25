@@ -23,6 +23,9 @@
 #                   server (SG_BUILD_REMOTE in .dev.local); shots under Xvfb ->
 #                   build/out/linux-shots/; update: the self-update end to end;
 #                   package: the folder publish-update-desktop.sh signs (scripts/desktop-port.sh)
+#   web build [--quick]|page|serve [PORT]|test
+#                   the demo in a browser, as static files -> build/out/web/, shown on
+#                   127.0.0.1 only (docs/design/web.md; scripts/web.py)
 #   windows build|run|shots|test|check|update|package|names|status [args]
 #                   guild-desktop.exe cross-compiled there with clang -> build/out/windows/;
 #                   run: the demo under Wine; shots: UI states under Wine ->
@@ -188,6 +191,7 @@ case "$cmd" in
       *$'\n'*) gate --slots "${SG_BUILD_SLOTS:-2}" ;;
       *) gate ;;
     esac ;;
+  web)     case "${1:-}" in build|test) gate ;; esac ;;
   ios-adhoc) case "${1:-build}" in build|unsigned) gate --slots "${SG_BUILD_SLOTS:-2}" ;; esac ;;
 esac
 case "$cmd" in
@@ -210,6 +214,7 @@ case "$cmd" in
   gifs)    [ "${1:-}" = phone ] || { timed "desktop build" desk_build; gate_done; }
            exec python3 -I "$root/scripts/readme-gifs.py" "$@" ;;
   linux|windows) exec "$root/scripts/desktop-port.sh" "$cmd" "$@" ;;
+  web)     exec python3 -I "$root/scripts/web.py" "$@" ;;
   watch)
     command -v watchexec >/dev/null || { echo "watchexec not found (scripts/env.sh takes it from the flake)"; exit 1; }
     exec watchexec -w "$root/crates" -w "$desk/src" -e rs --on-busy-update restart --clear -- "$root/dev" quick ;;

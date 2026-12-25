@@ -335,7 +335,7 @@ pub struct PostForm {
 
 impl PostForm {
     fn pick_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(self.words.choose.clone().into()) });
+        let rx = crate::dialogs::choose(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(self.words.choose.clone().into()) }, cx);
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else { return };
             let _ = this.update_in(cx, |f, w, cx| {

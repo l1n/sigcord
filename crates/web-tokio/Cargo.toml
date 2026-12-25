@@ -1,0 +1,19 @@
+[package]
+name = "web-tokio"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "The parts of tokio a browser can't run (its runtime and timers), on the page's own event loop, under tokio's names"
+
+[lib]
+# Its only target is wasm (src/lib.rs); nothing to run on the Mac.
+test = false
+doctest = false
+
+# tokio's own channels and macros, which run anywhere; tasks through
+# wasm-bindgen-futures (MIT or Apache-2.0), the browser's microtasks.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+tokio = { version = "1", features = ["sync", "macros", "io-util"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-time = "1.1"

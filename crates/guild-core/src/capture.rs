@@ -126,6 +126,7 @@ impl CameraTrouble {
             (CameraTrouble::NotAllowed, DesktopOs::Linux) => {
                 "This account may not use the camera. On most systems it has to be in the \"video\" group: add it, sign out and in again, then try again.".into()
             }
+            (CameraTrouble::NotAllowed, DesktopOs::Web) => "Your browser didn't let this page use the camera. Allow it in the page's settings, then try again.".into(),
             (CameraTrouble::Unplugged, _) => "The camera was unplugged, so it's off.".into(),
             (CameraTrouble::NoPicture, _) => "The camera isn't giving a picture. Check its cover or switch, or plug it in again.".into(),
             (CameraTrouble::Unreadable, _) => "sigcord can't read this camera's kind of picture yet. Try another camera.".into(),

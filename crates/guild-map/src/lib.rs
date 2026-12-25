@@ -6,6 +6,10 @@
 //! draw lists ([`draw`]) that the desktop paints as GPUI paths and the
 //! phones as a Flutter CustomPainter.
 
+// A browser's files and clocks (docs/design/web.md, The platform layer).
+#[cfg(target_arch = "wasm32")]
+extern crate web_std as std;
+
 pub mod draw;
 pub mod mvt;
 pub mod source;

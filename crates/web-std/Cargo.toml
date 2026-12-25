@@ -1,0 +1,11 @@
+[package]
+name = "web-std"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "The parts of std a browser has none of (files, clocks), for our crates' wasm builds, under std's own names"
+
+# Browser clocks behind std's types: `performance.now` and `Date`. MIT or
+# Apache-2.0; GPUI uses the same crate. On other targets it is std's.
+[dependencies]
+web-time = "1.1"

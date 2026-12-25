@@ -1,4 +1,5 @@
-//! The desktop app on macOS, Linux and Windows (docs/design/desktop-platforms.md):
+//! The desktop app on macOS, Linux and Windows (docs/design/desktop-platforms.md),
+//! and in a browser (docs/design/web.md):
 //! what each build has, and what the app says where it lacks something.
 //! Said once, here, so a gap reads the same wherever the app meets it, and
 //! a build that fills one changes a line here rather than a sentence in
@@ -10,6 +11,8 @@ pub enum DesktopOs {
     Mac,
     Linux,
     Windows,
+    /// The desktop app in a browser tab.
+    Web,
 }
 
 /// Something a desktop build may not have yet.
@@ -46,7 +49,9 @@ pub enum Feature {
 impl DesktopOs {
     /// The build this is. Another Unix gets Linux's (its nearest).
     pub const fn current() -> Self {
-        if cfg!(target_os = "macos") {
+        if cfg!(target_arch = "wasm32") {
+            DesktopOs::Web
+        } else if cfg!(target_os = "macos") {
             DesktopOs::Mac
         } else if cfg!(windows) {
             DesktopOs::Windows
@@ -55,12 +60,13 @@ impl DesktopOs {
         }
     }
 
-    /// What people call it: "macOS", "Linux", "Windows".
+    /// What people call it: "macOS", "Linux", "Windows", "browser".
     pub const fn name(self) -> &'static str {
         match self {
             DesktopOs::Mac => "macOS",
             DesktopOs::Linux => "Linux",
             DesktopOs::Windows => "Windows",
+            DesktopOs::Web => "browser",
         }
     }
 
@@ -72,11 +78,13 @@ impl DesktopOs {
         }
     }
 
-    /// Whether this build has `f`. Today all three have all of them; the
-    /// next gap is a line here, and says its sentence wherever it's met.
+    /// Whether this build has `f`. The three desktops have all of them, a
+    /// browser none; the next gap is a line here, and says its sentence
+    /// wherever it's met.
     pub const fn has(self, f: Feature) -> bool {
         match (self, f) {
             (DesktopOs::Mac | DesktopOs::Linux | DesktopOs::Windows, _) => true,
+            (DesktopOs::Web, _) => false,
         }
     }
 
@@ -86,6 +94,9 @@ impl DesktopOs {
             return None;
         }
         let os = self.name();
+        if self == DesktopOs::Web {
+            return Some(in_a_browser(f).into());
+        }
         Some(match f {
             Feature::Camera => format!("Camera isn't in the {os} build yet."),
             Feature::ScreenShare => format!("Screen sharing isn't in the {os} build yet."),
@@ -95,6 +106,20 @@ impl DesktopOs {
             Feature::SelfUpdate => format!("The {os} build doesn't update itself yet. Get new builds where you got this one."),
             Feature::VoiceRecording => format!("Recording voice messages isn't in the {os} build yet. Voice messages you get still play."),
         })
+    }
+}
+
+/// A browser's sentences: some name a thing it can't do, not one that's
+/// only not there yet.
+const fn in_a_browser(f: Feature) -> &'static str {
+    match f {
+        Feature::Camera => "sigcord doesn't use the camera in a browser yet. The desktop and phone apps do.",
+        Feature::ScreenShare => "sigcord doesn't share the screen in a browser yet. The desktop app does.",
+        Feature::VideoPlayback => "Videos don't play in the browser yet.",
+        Feature::Calls => "Calls don't work in the browser yet. Use the desktop or phone app.",
+        Feature::Location => "sigcord doesn't share your location from a browser yet. The desktop and phone apps do.",
+        Feature::SelfUpdate => "In a browser sigcord is always the newest the site has: reload the page to get it.",
+        Feature::VoiceRecording => "sigcord doesn't record in a browser yet. Voice messages you get still play.",
     }
 }
 
@@ -114,6 +139,19 @@ mod tests {
                 assert_eq!(os.missing(f), None);
             }
         }
+    }
+
+    #[test]
+    fn a_browser_says_what_it_lacks() {
+        for f in ALL {
+            let said = DesktopOs::Web.missing(f).unwrap();
+            assert!(said.contains("browser") && said.ends_with('.'), "{f:?}: {said}");
+        }
+        // It has no other player: what won't play is downloaded.
+        assert!(crate::video_play::elsewhere(DesktopOs::Web).starts_with("Download"));
+        assert!(crate::voice_play::plays_elsewhere(DesktopOs::Web).contains("downloaded"));
+        assert_eq!(crate::video_play::elsewhere(DesktopOs::Mac), crate::video_play::ELSEWHERE);
+        assert_eq!(crate::voice_play::plays_elsewhere(DesktopOs::Linux), crate::voice_play::PLAYS_ELSEWHERE);
     }
 
     #[test]

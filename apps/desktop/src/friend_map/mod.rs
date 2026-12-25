@@ -434,6 +434,12 @@ impl MapScreen {
             if demo {
                 tiles.draw_list(z, x, y, &guild_map::fixture_fetch)
             } else {
+                #[cfg(target_arch = "wasm32")]
+                let fetch = |_: &str, _: usize| -> Result<Vec<u8>, String> {
+                    let _ = (&client, &h);
+                    Err("not fetched in a browser yet".into())
+                };
+                #[cfg(not(target_arch = "wasm32"))]
                 let fetch = |url: &str, max: usize| h.block_on(client.map_tile_get(url, max)).map_err(|e| e.to_string());
                 tiles.draw_list(z, x, y, &fetch)
             }

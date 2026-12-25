@@ -7,10 +7,10 @@ use gpui_kit::component::button::*;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-/// Where sigcord's source is published. Empty until the repository is
-/// public, and About has no button then. `mobile/app/lib/source_code.dart`
+/// Where sigcord's source is published. Empty:
+/// About has no button then. `mobile/app/lib/source_code.dart`
 /// holds the same URL; the test below checks the two match.
-pub const SOURCE_URL: &str = "";
+pub const SOURCE_URL: &str = "https://github.com/l1n/sigcord";
 
 /// The licence line, as the phones' About shows it.
 const LICENCE: &str = "Free software under the GNU Affero General Public License, version 3.";

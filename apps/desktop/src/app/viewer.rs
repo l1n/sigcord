@@ -438,11 +438,14 @@ impl GuildApp {
                 let Some(image) = self.photo(aci, cx) else { return };
                 let ext = media::image_format(&image.bytes).map(media::extension).unwrap_or("jpg");
                 let name = media::safe_name(Some(&format!("{}.{ext}", item.name)), "image/jpeg");
-                let rx = cx.prompt_for_new_path(&media::downloads_dir(), Some(&name));
+                let rx = crate::dialogs::save(&media::downloads_dir(), Some(&name), cx);
                 cx.spawn(async move |this, cx| {
                     let Ok(Ok(Some(path))) = rx.await else { return };
-                    if let Err(e) = std::fs::write(&path, &image.bytes) {
-                        let _ = this.update(cx, |app, cx| app.notify_error(format!("Couldn't save {}: {e}", path.display()), cx));
+                    match std::fs::write(&path, &image.bytes) {
+                        Ok(()) => crate::dialogs::saved(&path),
+                        Err(e) => {
+                            let _ = this.update(cx, |app, cx| app.notify_error(format!("Couldn't save {}: {e}", path.display()), cx));
+                        }
                     }
                 })
                 .detach();

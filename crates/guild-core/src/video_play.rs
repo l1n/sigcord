@@ -14,6 +14,8 @@
 //! memory its pictures take are checked against the limits here before
 //! anything is decoded.
 
+use crate::desktop_os::DesktopOs;
+
 /// How to play.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Opts {
@@ -157,6 +159,22 @@ impl std::fmt::Display for Why {
 /// Said after [`Why::say`] where the system's player can have it instead
 /// (an ordinary video: not a GIF, never view-once).
 pub const ELSEWHERE: &str = "Open it in your video player instead.";
+
+/// [`ELSEWHERE`] on that desktop: a browser can only download it.
+pub const fn elsewhere(os: DesktopOs) -> &'static str {
+    match os {
+        DesktopOs::Web => "Download it to play it.",
+        _ => ELSEWHERE,
+    }
+}
+
+/// The button that does it.
+pub const fn elsewhere_button(os: DesktopOs) -> &'static str {
+    match os {
+        DesktopOs::Web => "Download",
+        _ => "Open in your video player",
+    }
+}
 
 /// The mute button of a video whose sound is in a format the player
 /// doesn't decode.

@@ -28,6 +28,8 @@ mod screen_capture_kit;
 mod spa;
 #[cfg(all(target_os = "linux", any(test, feature = "screenshot")))]
 pub mod stand_in;
+#[cfg(target_arch = "wasm32")]
+mod web_screens;
 #[cfg(windows)]
 mod windows_screens;
 #[cfg(target_os = "linux")]
@@ -38,7 +40,7 @@ use guild_core::capture::{ScreenTrouble, ShareChoice, SCREEN_FPS};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_arch = "wasm32")))]
 use tokio::sync::oneshot;
 #[cfg(target_os = "linux")]
 use tokio::sync::watch;
@@ -107,6 +109,8 @@ pub enum Way {
 use windows_screens as ours;
 #[cfg(target_os = "linux")]
 use x11 as ours;
+#[cfg(target_arch = "wasm32")]
+use web_screens as ours;
 
 /// What happens to a share: `Started` once its frames come, then `Over`
 /// if it ends before it's dropped.
@@ -139,11 +143,11 @@ impl Drop for Share {
     }
 }
 
-/// Windows has no dialog of its own for us to put up.
-#[cfg(windows)]
+/// Windows has no dialog of its own for us to put up, nor has a browser yet.
+#[cfg(any(windows, target_arch = "wasm32"))]
 pub enum Dialog {}
 
-#[cfg(windows)]
+#[cfg(any(windows, target_arch = "wasm32"))]
 pub fn through_dialog(dialog: Dialog, _: String, _: Ear) -> Share {
     match dialog {}
 }
@@ -175,7 +179,7 @@ pub async fn way() -> Result<Way, ScreenTrouble> {
 }
 
 /// Windows: our picker.
-#[cfg(windows)]
+#[cfg(any(windows, target_arch = "wasm32"))]
 pub async fn way() -> Result<Way, ScreenTrouble> {
     our_list().await
 }
