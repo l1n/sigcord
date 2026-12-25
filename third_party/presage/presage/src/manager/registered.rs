@@ -18,7 +18,7 @@ use libsignal_service::{
     content::{Content, ContentBody, Metadata},
     encrypt_device_name,
     groups_v2::{decrypt_group, GroupsManager, InMemoryCredentialsCache},
-    messagepipe::{Incoming, MessagePipe, ServiceCredentials},
+    messagepipe::{AckHandle, Incoming, MessagePipe, ServiceCredentials},
     prelude::{phonenumber::PhoneNumber, MessageSenderError, ProtobufMessage, ServiceError, Uuid},
     profile_cipher::ProfileCipher,
     proto::{
@@ -63,13 +63,14 @@ use tokio::sync::Mutex;
 use tracing::{debug, error, info, trace, warn};
 use url::Url;
 
+use super::again::Again;
 use super::contact_seen::{contact_seen, ContactSaved};
 use crate::model::contacts::Contact;
 use crate::model::previews;
 use crate::model::settings::Settings;
 use crate::model::stories::Story;
 use crate::serde::serde_profile_key;
-use crate::store::{ContentsStore, Sticker, StickerPack, StickerPackManifest, Store, Thread};
+use crate::store::{ContentsStore, Journaled, Sticker, StickerPack, StickerPackManifest, Store, Thread};
 use crate::{model::groups::Group, AvatarBytes, Error, Manager};
 use libsignal_service::master_key::StorageServiceKey;
 use libsignal_service::proto::{manifest_record, storage_record};
@@ -253,6 +254,25 @@ impl<S: Store> Manager<S, Registered> {
     /// clears it polls the stream again.
     pub fn hold_messages(&self) -> &Arc<std::sync::atomic::AtomicBool> {
         &self.state.hold_messages
+    }
+
+    /// sigcord: for tests, connections to use in place of ones to Signal, for as long as they're
+    /// open.
+    pub async fn use_websockets(
+        &self,
+        identified: SignalWebSocket<websocket::Identified>,
+        unidentified: SignalWebSocket<websocket::Unidentified>,
+    ) {
+        self.state
+            .identified_websocket
+            .lock()
+            .await
+            .replace(identified);
+        self.state
+            .unidentified_websocket
+            .lock()
+            .await
+            .replace(unidentified);
     }
 
     /// Returns a clone of a cached push service (with credentials).
@@ -731,6 +751,8 @@ impl<S: Store> Manager<S, Registered> {
         let incoming_messages_stream = futures::stream::unfold(init, |mut state| {
             async move {
                 loop {
+                    // sigcord: first, what an earlier run took in and didn't save (again.rs).
+                    let mut again = state.again.next(&state.manager.store).await;
                     // sigcord: not while they're held (`hold_messages`).
                     let next = future::poll_fn(|cx| {
                         if state.manager.state.hold_messages.load(std::sync::atomic::Ordering::Relaxed) {
@@ -738,11 +760,34 @@ impl<S: Store> Manager<S, Registered> {
                         }
                         state.encrypted_messages.poll_next_unpin(cx)
                     });
-                    match next.await {
+                    let next = if again.is_some() {
+                        Some(Ok(Incoming::Envelope {
+                            envelope: Default::default(),
+                            ack: AckHandle::none(),
+                        }))
+                    } else {
+                        next.await
+                    };
+                    match next {
                         Some(Ok(Incoming::Envelope { envelope, ack })) => {
-                            let envelope = {
+                            let journaled;
+                            let envelope = if let Some((content, place)) = again.take() {
+                                journaled = Some(place);
+                                Ok(Some(content))
+                            } else {
+                                // sigcord: what opening it writes is one transaction, and the
+                                // message is in the journal by the time its session has moved
+                                // on. If that can't be written, the envelope isn't acknowledged
+                                // and comes again.
+                                let opening = match state.manager.store.begin_envelope().await {
+                                    Ok(opening) => opening,
+                                    Err(error) => {
+                                        error!(%error, "couldn't write to the store, leaving the message with Signal");
+                                        continue;
+                                    }
+                                };
                                 // the permit is released at the end of the block (impl Drop)
-                                match envelope.parse_destination_service_id() {
+                                let opened = match envelope.parse_destination_service_id() {
                                     None => {
                                         warn!("Message has no destination service ID, dropping.");
                                         continue;
@@ -750,7 +795,7 @@ impl<S: Store> Manager<S, Registered> {
                                     Some(ServiceId::Aci(_)) => {
                                         state
                                             .manager
-                                            .new_service_cipher_aci()
+                                            .new_service_cipher_aci_on(&opening)
                                             .open_envelope(envelope, &mut rand::rng())
                                             .await
                                     }
@@ -763,17 +808,41 @@ impl<S: Store> Manager<S, Registered> {
                                         }
                                         state
                                             .manager
-                                            .new_service_cipher_pni()
+                                            .new_service_cipher_pni_on(&opening)
                                             .open_envelope(envelope, &mut rng())
                                             .await
                                     }
+                                };
+                                let content = opened.as_ref().ok().and_then(|c| c.as_ref());
+                                match opening
+                                    .end_envelope(content.filter(|c| is_journaled(c)))
+                                    .await
+                                {
+                                    Ok(id) => {
+                                        journaled = id.map(|id| Journaled {
+                                            id,
+                                            again: false,
+                                            told: false,
+                                        });
+                                    }
+                                    Err(error) => {
+                                        error!(%error, "couldn't save the message, leaving it with Signal");
+                                        continue;
+                                    }
                                 }
+                                opened
                             };
                             match envelope {
                                 Ok(Some(mut content)) => {
                                     match is_blocked(&state.manager.store, &content).await {
                                         Ok(true) => {
                                             debug!(sender = %content.metadata.sender.service_id_string(), "dropping message from blocked contact or group");
+                                            // sigcord: nor is it kept.
+                                            if let Some(place) = journaled {
+                                                if let Err(error) = state.manager.store.forget(place.id).await {
+                                                    warn!(%error, "couldn't forget a blocked message");
+                                                }
+                                            }
                                             continue;
                                         }
                                         Ok(false) => {}
@@ -1188,7 +1257,10 @@ impl<S: Store> Manager<S, Registered> {
                                     }
 
                                     ack.ack();
-                                    return Some((Received::Content(Box::new(content)), state));
+                                    if let Some(place) = &journaled {
+                                        state.manager.store.handing_on(place.id);
+                                    }
+                                    return Some((Received::Content(Box::new(content), journaled), state));
                                 }
                                 Ok(None) => {
                                     debug!("empty envelope, message will be skipped!")
@@ -2012,8 +2084,13 @@ impl<S: Store> Manager<S, Registered> {
     }
 
     fn new_service_cipher_aci(&self) -> ServiceCipher<S::AciStore> {
+        self.new_service_cipher_aci_on(&self.store)
+    }
+
+    // sigcord: on this copy of the store (`Journal::begin_envelope`).
+    fn new_service_cipher_aci_on(&self, store: &S) -> ServiceCipher<S::AciStore> {
         ServiceCipher::new(
-            self.store.aci_protocol_store(),
+            store.aci_protocol_store(),
             self.state
                 .service_configuration()
                 .unidentified_sender_trust_roots,
@@ -2024,9 +2101,9 @@ impl<S: Store> Manager<S, Registered> {
         )
     }
 
-    fn new_service_cipher_pni(&self) -> ServiceCipher<S::PniStore> {
+    fn new_service_cipher_pni_on(&self, store: &S) -> ServiceCipher<S::PniStore> {
         ServiceCipher::new(
-            self.store.pni_protocol_store(),
+            store.pni_protocol_store(),
             self.state
                 .service_configuration()
                 .unidentified_sender_trust_roots,
@@ -2496,6 +2573,16 @@ struct StreamState<S: Store> {
     pending_delivery_receipts: HashMap<ServiceId, Vec<u64>>,
     pending_delivery_receipts_count: usize,
     queue_empty: bool,
+    // sigcord: what an earlier run didn't save.
+    again: Again,
+}
+
+// sigcord: not what's worth nothing after a restart, nor what isn't handed on as content.
+fn is_journaled(content: &Content) -> bool {
+    !matches!(
+        content.body,
+        ContentBody::TypingMessage(_) | ContentBody::DecryptionErrorMessage(_)
+    )
 }
 
 // Same batch size as Signal-Android's `IncomingMessageObserver`.
@@ -2513,6 +2600,7 @@ impl<S: Store> StreamState<S> {
             pending_delivery_receipts: HashMap::new(),
             pending_delivery_receipts_count: 0,
             queue_empty: false,
+            again: Again::new(&manager.store).await,
             manager,
         })
     }

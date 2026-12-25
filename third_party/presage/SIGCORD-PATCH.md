@@ -140,6 +140,23 @@ one, or whoever writes next waits for it until SQLite gives up
 work and takes in no envelope. presage tells Signal it has a message before
 it hands it on, so one taken in while the caller is busy could be lost.
 
+**What the app hasn't saved yet.** presage saved a message's session, told
+Signal we have it and handed it on, so an app that ended before it had saved
+the message lost it. See docs/design/broken-sessions.md, "Until core has
+saved it"; the tests are guild-presage's (`unsaved_tests.rs`).
+
+- `presage/src/store/journal.rs`: the `Journal` trait, which `Store` now asks
+  for, and `Journaled`, which `Received::Content` carries.
+- `presage/src/manager/again.rs`: what's handed on again at the start.
+- `presage/src/manager/registered.rs`: `receive_messages` opens each envelope
+  in one transaction with its journal row, and gives what's left in the
+  journal first. `use_websockets` lets a test name connections of its own.
+- `presage-store-sqlite/src/journal.rs`: the table and that transaction. The
+  protocol stores libsignal uses to decrypt (`src/protocol.rs`) go by
+  `connection` and `begin_connection`, which are the envelope's while there
+  is one. `src/content.rs`: `delete_message` also works within a
+  transaction.
+
 ## Updating presage
 
 1. Check whether upstream now keeps `announcements_only` itself. If it

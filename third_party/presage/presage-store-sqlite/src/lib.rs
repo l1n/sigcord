@@ -1,4 +1,8 @@
-use std::{str::FromStr, time::Duration};
+use std::{
+    str::FromStr,
+    sync::{Arc, Mutex, atomic::AtomicI64},
+    time::Duration,
+};
 
 use presage::{
     libsignal_service::{
@@ -16,6 +20,7 @@ use sqlx::{
 mod content;
 mod data;
 mod error;
+mod journal;
 mod protocol;
 mod stories;
 
@@ -29,10 +34,14 @@ use crate::error::SqlxErrorExt;
 pub struct SqliteStore {
     pub(crate) db: SqlitePool,
     pub(crate) trust_new_identities: OnNewIdentity,
+    // sigcord: journal.rs.
+    pub(crate) handed_on: Arc<AtomicI64>,
+    pub(crate) envelope: Option<Arc<Mutex<Option<Writing>>>>,
 }
 
 /// sigcord: a transaction that writes, and a span that lasts as long, so whoever polls
 /// can see there is one: left unpolled, it keeps every other writer waiting.
+#[derive(Debug)]
 pub(crate) struct Writing {
     // First: it lets go before the span says so.
     transaction: sqlx::Transaction<'static, sqlx::Sqlite>,
@@ -111,9 +120,12 @@ impl SqliteStore {
             .await?;
 
         sqlx::migrate!().run(&db).await?;
+        journal::make(&db).await?;
         Ok(Self {
             db,
             trust_new_identities,
+            handed_on: Default::default(),
+            envelope: None,
         })
     }
 }
@@ -225,6 +237,7 @@ impl StateStore for SqliteStore {
         query!("DELETE FROM sender_keys")
             .execute(&mut *transaction)
             .await?;
+        journal::clear(&mut transaction).await?;
         transaction.commit().await.into_protocol_error()?;
         Ok(())
     }

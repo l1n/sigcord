@@ -47,6 +47,7 @@ mod late_history;
 mod elsewhere;
 mod names;
 mod removals;
+mod saving;
 mod who_runs;
 
 /// Keep at most this many messages per group in memory and on disk.
@@ -509,6 +510,10 @@ pub struct EngineSnapshot {
     /// `engine/late_history.rs`).
     #[serde(default)]
     pub late: late_history::Late,
+    /// The last of what the backend gave us that's in this save
+    /// (engine/saving.rs).
+    #[serde(default)]
+    pub saved: u64,
     /// How a history ended, until dismissed (history_progress.rs).
     #[serde(default, skip_serializing_if = "crate::history_progress::Progress::is_empty")]
     pub progress: crate::history_progress::Progress,
@@ -672,6 +677,7 @@ pub struct Engine {
     /// live delete or edit of it.
     early_patches: HashMap<MessageRef, Patch>,
     late: late_history::Late,
+    saving: saving::Saving,
     pub(crate) progress: crate::history_progress::Progress,
     /// Something other than messages changed since the last save.
     state_dirty: bool,
@@ -762,6 +768,7 @@ impl Engine {
             erased: BTreeSet::new(),
             early_patches: HashMap::new(),
             late: Default::default(),
+            saving: Default::default(),
             progress: Default::default(),
             state_dirty: false,
             reassembler: Reassembler::default(),
@@ -812,6 +819,7 @@ impl Engine {
             removals: self.removals.clone(),
             read_syncs: self.read_syncs.clone(),
             late: self.save_late(),
+            saved: self.taken_so_far(),
             progress: self.progress.saved(),
             heard: self.heard.clone(),
         }
@@ -849,6 +857,7 @@ impl Engine {
         self.removals = s.removals;
         self.read_syncs = s.read_syncs;
         self.restore_late(s.late);
+        self.saved_before(s.saved);
         self.progress = s.progress;
         self.heard = s.heard;
         self.servers.retain(|sid, _| !self.deleted.contains_key(sid));
@@ -879,6 +888,7 @@ impl Engine {
             self.activity.insert(g, a);
         }
         self.load_owed();
+        self.saved_before(store.saved_up_to());
         for (g, list) in std::mem::take(&mut self.messages) {
             self.pending.entry(g).or_default().extend(list);
             self.dirty_activity.insert(g);
@@ -1626,6 +1636,8 @@ impl Engine {
             }
             // The client reads the new organisation itself.
             BackendEvent::StorageChanged => {}
+            // The client takes it apart (client/saving.rs).
+            BackendEvent::Kept { .. } => {}
             // The client fetches the profile again itself.
             BackendEvent::ProfileChanged { .. } => {}
             // The client keeps it (client/call_links.rs).
@@ -3330,6 +3342,10 @@ impl Engine {
     /// through. As in Discord and Signal, a mention gets through a mute,
     /// but not a level of Nothing, nor Do Not Disturb.
     fn maybe_notify(&mut self, group: GroupId, msg: &StoredMessage, mentioned: bool) {
+        // The last run may have (engine/saving.rs).
+        if self.is_quiet() {
+            return;
+        }
         let Some(mut note) = self.notification_of(group, msg, mentioned) else { return };
         let now = now_ms();
         // Someone's calling now; anything else may be read there first.

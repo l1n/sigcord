@@ -30,6 +30,8 @@ docs/design/broken-sessions.md, "Sessions set aside".
   ones, only devices with an active session are written to until the server
   names others, and the sessions of devices it calls stale or gone are
   archived, not deleted.
+- `src/messagepipe.rs`: `AckHandle::none`, for what presage hands on again from
+  its journal.
 - `src/configuration.rs`: `grpc_url` is public, for a test to name a server
   of its own.
 

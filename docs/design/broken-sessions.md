@@ -47,21 +47,73 @@ it isn't writing. What it hands on doesn't wait for that; its caller works on
 it beside `settle`, and presage takes in no new envelope until both are done
 (`hold_messages`, in the vendored presage).
 
-**Known gap: closed between presage and core.** presage decrypts a message,
-saves its own copy, tells Signal it has it, and only then hands it on. If
-the app is closed or killed before core has saved it, it's lost: Signal
-won't send it again, its key is used up, and nobody reads presage's copy,
-which goes at the next start (`purge_presage_messages`). The window is as
-long as our handling and core's queue, usually milliseconds. (It was as long
-as someone looked at "Restore from a backup?" just after linking, before core
-starts: nothing is received now until someone asks for events, `Cmd::Listen`.)
-To close it, read presage's copies at start, before the purge, and hand them on as if
-they had just come. To settle first: a copy goes when it's handed on, not
-when core has saved it, so that has to move to after core's save; presage
-keeps what we sent in the same place; core must drop what it has already (by
-author and time); and presage's store doesn't keep all kinds (not
-receipts or call signals, nor our apps' own payloads between our own devices;
-a friend's come in NullMessages, which it keeps).
+**Until core has saved it** (`unsaved.rs`, `unsaved_tests.rs`; presage's
+`store/journal.rs` and `manager/again.rs`; core's `client/saving.rs` and
+`engine/saving.rs`). Decrypting a message moves its session on, so its
+envelope never opens again: from then on the plaintext is all there is.
+presage used to save the session, then its own copy, tell Signal we have it
+and hand it on, and core saves every 1.5 s. An app closed or killed in
+between lost the message for good, and Android kills apps as it likes.
+
+Now each thing we decrypt is written to a journal in presage's database, in
+the one transaction that moves its session on, as Signal-Desktop does
+(`unprocessed`). It's out again once core says it has saved it. What's still
+in it when the app opens goes through presage and our receive loop once
+more, before anything new. We considered two smaller ways:
+
+- *Tell Signal later*, once core has saved. It would come again, and not
+  open: the session has moved on. Holding the session back too would make
+  the next message, and every send to that person, wait for core.
+- *Read presage's own copies at start.* They're written after the session,
+  so the gap would be shorter and still there, and they leave out what
+  presage doesn't store: receipts, call signals, and our apps' payloads
+  between our own devices.
+
+The journal has no kinds: it holds Signal's content and envelope details, so
+receipts, call signals and our own payloads are kept like messages. Left out
+are typing (worth nothing after a restart) and retry requests, which reach
+us through `tap.rs` and not as content (one lost so is lost, as before).
+
+- **When core has saved it.** What a message comes to goes to core as one
+  event with its id (`BackendEvent::Kept`). Each save says how far it goes
+  (`Backend::saved`), and only if all of it got to the disk, the friend map
+  included. After a save that failed, core says nothing more that run, and
+  everything since comes again.
+- **Once each.** The id is saved with what it covers: in the messages'
+  transaction, or if the state file is written too, in that, which is last.
+  So what comes again after core saved it is known by its id, whatever has
+  become of it since (deleted, run out, read). If the app ended between the
+  two files, everything comes again and the messages are known by author and
+  time. A message read here is saved at once, not at the next tick.
+- **One notification.** Core notifies as it takes a message in, long before
+  it saves. So the journal notes that one is being handed on first, and
+  handed on again it's unread and quiet: no notification, no ringing, no
+  buzz, no bot answering or alert a second time. If the app ends in between,
+  or while it still holds the notification back (see notifications.md), that
+  message is only unread. One never handed on is news as ever; an old call
+  is told by its age.
+- **One that ends the app.** Whatever wasn't saved goes at once the first
+  time. If the app ends again before core saved it, they go one at a time,
+  each once core has saved the one before: then it's plain which one it is.
+  After two tries alone it's left out, with an error in the log, and the
+  rest go on. Its row stays a month, though nothing reads it yet.
+- **No longer waits.** Opening an envelope was a transaction for each thing
+  libsignal stored (two for most messages), then one for presage's copy and
+  one to delete it. It's one for the envelope, one for the copy, and one
+  that notes it's handed on and deletes the copy. Should a write fail, the
+  session hasn't moved and Signal isn't told, so it comes again.
+- **Other versions.** The journal is a table made as the database is opened,
+  not a migration, which an older version would refuse the database for.
+  Older versions leave it alone: what was in it waits until a newer one
+  opens it. Ids go by the clock, so a database made anew by linking again
+  doesn't start below what core remembers.
+
+Not covered: a message we couldn't decrypt (if the app ends before we ask
+for it again, nobody does); what core does after taking one in and hadn't
+finished (a followed post passed on, a control group's answer), as before;
+and the parts of a control message in several, which core has only in memory
+until the last one comes. (Nothing is received before core starts, either:
+`Cmd::Listen`.)
 
 **Retry receipts instead of starting over** (`retry.rs`). presage neither
 sends nor answers Signal's retry requests (DecryptionErrorMessage), and

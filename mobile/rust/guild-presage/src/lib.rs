@@ -43,6 +43,9 @@ mod stories;
 mod tap;
 pub mod transfer;
 mod timers;
+mod unsaved;
+#[cfg(test)]
+mod unsaved_tests;
 mod upload;
 mod view_once;
 mod viewed;
@@ -145,6 +148,8 @@ pub(crate) fn other(e: impl std::fmt::Display) -> BackendError {
 
 enum Cmd {
     HistorySettled,
+    /// Core has this one and all before it on its disk (unsaved.rs).
+    Saved(u64),
     /// Someone takes events now: connect and receive.
     Listen,
     LinkAgain(Reply<()>),
@@ -475,6 +480,10 @@ impl Backend for PresageBackend {
 
     async fn history_settled(&self) {
         let _ = self.tx.send(Cmd::HistorySettled);
+    }
+
+    fn saved(&self, up_to: u64) {
+        let _ = self.tx.send(Cmd::Saved(up_to));
     }
 
     async fn groups(&self) -> BResult<Vec<GroupInfo>> {
@@ -896,6 +905,10 @@ async fn run_actor(m: Mgr, mut rx: mpsc::UnboundedReceiver<Cmd>, ev: mpsc::Unbou
             }
             continue;
         }
+        if let Cmd::Saved(up_to) = cmd {
+            tokio::task::spawn_local(unsaved::let_go(cur.borrow().clone(), up_to));
+            continue;
+        }
         if let Cmd::HistorySettled = cmd {
             transfer::run::settled(&files);
             continue;
@@ -989,17 +1002,11 @@ async fn receive_loop(cur: Rc<RefCell<Mgr>>, ev: mpsc::UnboundedSender<BackendEv
                                     tokio::task::spawn_local(retry::on_request(m.clone(), st.retry.clone(), sender, seen));
                                 }
                             }
-                            Received::Content(c) => {
+                            Received::Content(c, place) => {
                                 let sender = mapping::aci_of(c.metadata.sender.raw_uuid());
                                 let ts = c.metadata.client_timestamp.timestamp_millis().max(0) as u64;
-                                // presage has saved its own copy; ours is the one the
-                                // app uses (and expires). Don't keep a second.
-                                if let Ok(thread) = presage::store::Thread::try_from(&*c) {
-                                    let mut s = m.store().clone();
-                                    if let Err(e) = s.delete_message(&thread, ts).await {
-                                        tracing::debug!("could not drop presage's copy of a message: {e}");
-                                    }
-                                }
+                                // What it comes to, for the app.
+                                let mut events = vec![];
                                 let sender_uuid = c.metadata.sender.raw_uuid();
                                 if sender != me {
                                     report_identity(&m, &ev, &st, sender_uuid).await;
@@ -1008,19 +1015,11 @@ async fn receive_loop(cur: Rc<RefCell<Mgr>>, ev: mpsc::UnboundedSender<BackendEv
                                 // Our apps' own payloads (the friend map), in
                                 // NullMessages or (from our other devices) bare
                                 // sync messages; Signal's own are ignored.
-                                if let Some(e) = app_payload::event_of(&me, &sender, u32::from(c.metadata.sender_device), &c.body) {
-                                    if ev.send(e).is_err() {
-                                        return ControlFlow::Break(());
-                                    }
-                                }
+                                events.extend(app_payload::event_of(&me, &sender, u32::from(c.metadata.sender_device), &c.body));
                                 // Call signaling, for a calling engine, with the
                                 // device it came from.
                                 if let ContentBody::CallMessage(cm) = &c.body {
-                                    for e in mapping::call_signals(&sender, u32::from(c.metadata.sender_device), ts, cm) {
-                                        if ev.send(e).is_err() {
-                                            return ControlFlow::Break(());
-                                        }
-                                    }
+                                    events.extend(mapping::call_signals(&sender, u32::from(c.metadata.sender_device), ts, cm));
                                 }
                                 // presage has already stored any group change:
                                 // pass it on first, so the message is taken by
@@ -1040,9 +1039,7 @@ async fn receive_loop(cur: Rc<RefCell<Mgr>>, ev: mpsc::UnboundedSender<BackendEv
                                         BackendEvent::Viewed { .. } if !m.settings().read_receipts => continue,
                                         _ => {}
                                     }
-                                    if ev.send(e).is_err() {
-                                        return ControlFlow::Break(());
-                                    }
+                                    events.push(e);
                                 }
                                 if let ContentBody::SynchronizeMessage(s) = &c.body {
                                     if !matches!(s.content, Some(SyncContent::Sent(_))) {
@@ -1051,15 +1048,19 @@ async fn receive_loop(cur: Rc<RefCell<Mgr>>, ev: mpsc::UnboundedSender<BackendEv
                                     }
                                 }
                                 // The client reads chat folders and pins again.
-                                if chats::storage_changed(&c.body) && ev.send(BackendEvent::StorageChanged).is_err() {
-                                    return ControlFlow::Break(());
+                                if chats::storage_changed(&c.body) {
+                                    events.push(BackendEvent::StorageChanged);
                                 }
                                 // Another of our devices changed our profile.
                                 if mapping::aci_of(sender_uuid) == me && profile::local_profile_changed(&c.body) {
                                     profile::forget_own(&m).await;
-                                    if ev.send(BackendEvent::ProfileChanged { who: me.clone() }).is_err() {
-                                        return ControlFlow::Break(());
-                                    }
+                                    events.push(BackendEvent::ProfileChanged { who: me.clone() });
+                                }
+                                // presage has saved its own copy; ours is the one the
+                                // app uses (and expires). Don't keep a second.
+                                let copy = presage::store::Thread::try_from(&*c).ok();
+                                if !unsaved::hand_on(&m, &ev, place, copy.map(|t| (t, ts)), events).await {
+                                    return ControlFlow::Break(());
                                 }
                             }
                         }
@@ -1249,7 +1250,7 @@ async fn revision(m: &Mgr, mk: [u8; 32]) -> u32 {
 async fn handle(m: Mgr, cmd: Cmd, ev: mpsc::UnboundedSender<BackendEvent>, st: Rc<State>) {
     match cmd {
         // `run_actor`'s.
-        Cmd::HistorySettled | Cmd::Listen | Cmd::LinkAgain(_) => {}
+        Cmd::HistorySettled | Cmd::Saved(_) | Cmd::Listen | Cmd::LinkAgain(_) => {}
         Cmd::Groups(r) => {
             let _ = r.send(list_groups(&m, &st).await);
         }

@@ -40,6 +40,8 @@ const ERASED: TableDefinition<(&[u8], u64, &str), ()> = TableDefinition::new("er
 const BY_KEY: TableDefinition<(u64, &str), &[u8]> = TableDefinition::new("by_key");
 /// One-time migrations done on this store: name → ().
 const DONE: TableDefinition<&str, ()> = TableDefinition::new("done");
+/// The last of what the backend gave us that's saved (engine/saving.rs).
+const SAVED: TableDefinition<(), u64> = TableDefinition::new("saved");
 /// Our messages on their way out (outbox.rs): (group, sent_at) → JSON of
 /// an [`crate::outbox::Saved`], so a restart doesn't lose them. Not in
 /// backups: its files are this device's, and a restored backup mustn't
@@ -84,6 +86,9 @@ pub enum StoreOp {
     /// up): its row, reactions, timers and cached attachments. Its key
     /// stays, so a copy that comes again stays gone.
     Remove { target: MessageRef },
+    /// All the backend gave up to this one is in this write
+    /// (engine/saving.rs).
+    Saved { up_to: u64 },
 }
 
 /// An edit or delete.
@@ -188,6 +193,10 @@ pub trait MessageSource: Send + Sync {
     fn unstarted(&self, _group: &GroupId) -> Vec<MessageRef> {
         vec![]
     }
+    /// The last [`StoreOp::Saved`].
+    fn saved_up_to(&self) -> u64 {
+        0
+    }
     /// Was this message erased (a disappearing message whose time was up)?
     fn erased(&self, _r: &MessageRef) -> bool {
         false
@@ -281,6 +290,7 @@ impl Store {
             w.open_table(UNSTARTED).map_err(err)?;
             w.open_table(ERASED).map_err(err)?;
             w.open_table(DONE).map_err(err)?;
+            w.open_table(SAVED).map_err(err)?;
             w.open_table(BY_KEY).map_err(err)?;
             w.open_table(OUTBOX).map_err(err)?;
             w.open_table(LINK_PASSKEYS).map_err(err)?;
@@ -314,6 +324,7 @@ impl Store {
             let mut blobs = w.open_table(BLOBS).map_err(err)?;
             let mut blob_meta = w.open_table(BLOB_META).map_err(err)?;
             let mut by_key = w.open_table(BY_KEY).map_err(err)?;
+            let mut saved = w.open_table(SAVED).map_err(err)?;
             for op in ops {
                 match op {
                     StoreOp::Message { group, msg } => {
@@ -362,6 +373,9 @@ impl Store {
                             let v = serde_json::to_vec(state).map_err(err)?;
                             reacts.insert(k, &v[..]).map_err(err)?;
                         }
+                    }
+                    StoreOp::Saved { up_to } => {
+                        saved.insert((), *up_to).map_err(err)?;
                     }
                     StoreOp::Activity { group, activity } => {
                         let v = serde_json::to_vec(activity).map_err(err)?;
@@ -737,6 +751,13 @@ impl MessageSource for Store {
             out.push(MessageRef { group: *group, author: Aci(author.to_string()), sent_at });
         }
         out
+    }
+
+    fn saved_up_to(&self) -> u64 {
+        let Ok(tx) = self.db.begin_read() else { return 0 };
+        let Ok(t) = tx.open_table(SAVED) else { return 0 };
+        let up_to = t.get(()).ok().flatten().map(|v| v.value());
+        up_to.unwrap_or(0)
     }
 
     fn activity(&self) -> Vec<(GroupId, Activity)> {

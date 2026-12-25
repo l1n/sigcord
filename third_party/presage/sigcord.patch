@@ -1,3 +1,92 @@
+diff -ruN a/presage/src/manager/again.rs b/presage/src/manager/again.rs
+--- a/presage/src/manager/again.rs
++++ b/presage/src/manager/again.rs
+@@ -0,0 +1,85 @@
++//! sigcord: what an earlier run of the app took in and didn't save, handed on
++//! again before anything new (`store/journal.rs`).
++//!
++//! One of them may be what ended the app. The first time, they all go at
++//! once. If the app ended again before it saved them, they go one at a time,
++//! each only once the app has saved the one before: then the one it never
++//! gets to save is the one at fault, and after two such tries it's left out,
++//! and the ones after it go on.
++
++use std::collections::VecDeque;
++use std::time::{Duration, Instant};
++
++use libsignal_service::prelude::Content;
++use tracing::{error, warn};
++
++use crate::store::{Journal, Journaled, TRIES};
++
++/// How long the one before is waited for: an app that can't save (a full
++/// disk) still gets its messages.
++const SAVES_WITHIN: Duration = Duration::from_secs(10);
++const LOOK_EVERY: Duration = Duration::from_millis(10);
++
++#[derive(Default)]
++pub(super) struct Again {
++    rows: VecDeque<i64>,
++    one_by_one: bool,
++    before: Option<i64>,
++}
++
++impl Again {
++    pub(super) async fn new<S: Journal>(store: &S) -> Self {
++        let mut rows = match store.unsaved().await {
++            Ok(rows) => rows,
++            Err(error) => {
++                error!(%error, "couldn't read what the app hadn't saved");
++                return Self::default();
++            }
++        };
++        for (id, tries) in &rows {
++            if *tries >= TRIES {
++                error!(id, tries, "the app ended each time it got this message: leaving it out");
++                if let Err(error) = store.set_aside(*id).await {
++                    error!(%error, "couldn't set it aside");
++                }
++            }
++        }
++        rows.retain(|(_, tries)| *tries < TRIES);
++        let one_by_one = rows.iter().any(|(_, tries)| *tries > 0);
++        if let (Some(first), Some(last)) = (rows.first(), rows.last()) {
++            warn!(count = rows.len(), one_by_one, "the app ended before it saved these: handing them on again");
++            if !one_by_one {
++                if let Err(error) = store.trying(first.0, last.0).await {
++                    error!(%error, "couldn't note that they're tried again");
++                }
++            }
++        }
++        Self { rows: rows.into_iter().map(|(id, _)| id).collect(), one_by_one, before: None }
++    }
++
++    /// The next of them. None once there's no more.
++    pub(super) async fn next<S: Journal>(&mut self, store: &S) -> Option<(Content, Journaled)> {
++        if let Some(before) = self.before.take() {
++            let since = Instant::now();
++            while matches!(store.journaled(before).await, Ok(Some(_))) && since.elapsed() < SAVES_WITHIN {
++                tokio::time::sleep(LOOK_EVERY).await;
++            }
++        }
++        while let Some(id) = self.rows.pop_front() {
++            if self.one_by_one {
++                if let Err(error) = store.trying(id, id).await {
++                    error!(%error, "couldn't note that it's tried again");
++                }
++            }
++            match store.journaled(id).await {
++                Ok(Some((content, told))) => {
++                    self.before = self.one_by_one.then_some(id);
++                    return Some((content, Journaled { id, again: true, told }));
++                }
++                Ok(None) => {}
++                Err(error) => error!(%error, id, "couldn't read a message the app hadn't saved"),
++            }
++        }
++        None
++    }
++}
 diff -ruN a/presage/src/manager/contact_seen.rs b/presage/src/manager/contact_seen.rs
 --- a/presage/src/manager/contact_seen.rs
 +++ b/presage/src/manager/contact_seen.rs
@@ -339,16 +428,17 @@ diff -ruN a/presage/src/manager/linking.rs b/presage/src/manager/linking.rs
 diff -ruN a/presage/src/manager/mod.rs b/presage/src/manager/mod.rs
 --- a/presage/src/manager/mod.rs
 +++ b/presage/src/manager/mod.rs
-@@ -1,6 +1,8 @@
+@@ -1,6 +1,9 @@
  //! Signal manager and its states
  
++mod again;
  mod confirmation;
 +// sigcord: ours.
 +mod contact_seen;
  mod linking;
  mod registered;
  mod registration;
-@@ -9,6 +11,8 @@
+@@ -9,6 +12,8 @@
  use std::fmt;
  
  pub use self::confirmation::Confirmation;
@@ -360,6 +450,15 @@ diff -ruN a/presage/src/manager/mod.rs b/presage/src/manager/mod.rs
 diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.rs
 --- a/presage/src/manager/registered.rs
 +++ b/presage/src/manager/registered.rs
+@@ -18,7 +18,7 @@
+     content::{Content, ContentBody, Metadata},
+     encrypt_device_name,
+     groups_v2::{decrypt_group, GroupsManager, InMemoryCredentialsCache},
+-    messagepipe::{Incoming, MessagePipe, ServiceCredentials},
++    messagepipe::{AckHandle, Incoming, MessagePipe, ServiceCredentials},
+     prelude::{phonenumber::PhoneNumber, MessageSenderError, ProtobufMessage, ServiceError, Uuid},
+     profile_cipher::ProfileCipher,
+     proto::{
 @@ -28,7 +28,7 @@
              self, sticker_pack_operation, Content as SyncContent, StickerPackOperation,
          },
@@ -369,15 +468,23 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
      },
      protocol::{
          Aci, DeviceId, IdentityKey, IdentityKeyStore, SenderCertificate, ServiceId, ServiceIdKind,
-@@ -63,6 +63,7 @@
+@@ -63,12 +63,14 @@
  use tracing::{debug, error, info, trace, warn};
  use url::Url;
  
++use super::again::Again;
 +use super::contact_seen::{contact_seen, ContactSaved};
  use crate::model::contacts::Contact;
  use crate::model::previews;
  use crate::model::settings::Settings;
-@@ -98,6 +99,10 @@
+ use crate::model::stories::Story;
+ use crate::serde::serde_profile_key;
+-use crate::store::{ContentsStore, Sticker, StickerPack, StickerPackManifest, Store, Thread};
++use crate::store::{ContentsStore, Journaled, Sticker, StickerPack, StickerPackManifest, Store, Thread};
+ use crate::{model::groups::Group, AvatarBytes, Error, Manager};
+ use libsignal_service::master_key::StorageServiceKey;
+ use libsignal_service::proto::{manifest_record, storage_record};
+@@ -98,6 +100,10 @@
      pub(crate) unidentified_sender_certificate: Arc<Mutex<Option<SenderCertificate>>>,
      pub(crate) link_preview_client: OnceLock<reqwest::Client>,
      pub(crate) settings: Arc<RwLock<Settings>>,
@@ -388,7 +495,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
  
      pub(crate) data: Arc<RegistrationData>,
  }
-@@ -118,6 +123,8 @@
+@@ -118,6 +124,8 @@
              unidentified_sender_certificate: Default::default(),
              link_preview_client: Default::default(),
              settings: Default::default(),
@@ -397,7 +504,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
              data: Arc::new(data),
          }
      }
-@@ -236,6 +243,18 @@
+@@ -236,6 +244,37 @@
          &self.state.data
      }
  
@@ -413,14 +520,35 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
 +        &self.state.hold_messages
 +    }
 +
++    /// sigcord: for tests, connections to use in place of ones to Signal, for as long as they're
++    /// open.
++    pub async fn use_websockets(
++        &self,
++        identified: SignalWebSocket<websocket::Identified>,
++        unidentified: SignalWebSocket<websocket::Unidentified>,
++    ) {
++        self.state
++            .identified_websocket
++            .lock()
++            .await
++            .replace(identified);
++        self.state
++            .unidentified_websocket
++            .lock()
++            .await
++            .replace(unidentified);
++    }
++
      /// Returns a clone of a cached push service (with credentials).
      ///
      /// If no service is yet cached, it will create and cache one.
-@@ -712,7 +731,14 @@
+@@ -712,11 +751,43 @@
          let incoming_messages_stream = futures::stream::unfold(init, |mut state| {
              async move {
                  loop {
 -                    match state.encrypted_messages.next().await {
++                    // sigcord: first, what an earlier run took in and didn't save (again.rs).
++                    let mut again = state.again.next(&state.manager.store).await;
 +                    // sigcord: not while they're held (`hold_messages`).
 +                    let next = future::poll_fn(|cx| {
 +                        if state.manager.state.hold_messages.load(std::sync::atomic::Ordering::Relaxed) {
@@ -428,11 +556,92 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
 +                        }
 +                        state.encrypted_messages.poll_next_unpin(cx)
 +                    });
-+                    match next.await {
++                    let next = if again.is_some() {
++                        Some(Ok(Incoming::Envelope {
++                            envelope: Default::default(),
++                            ack: AckHandle::none(),
++                        }))
++                    } else {
++                        next.await
++                    };
++                    match next {
                          Some(Ok(Incoming::Envelope { envelope, ack })) => {
-                             let envelope = {
+-                            let envelope = {
++                            let journaled;
++                            let envelope = if let Some((content, place)) = again.take() {
++                                journaled = Some(place);
++                                Ok(Some(content))
++                            } else {
++                                // sigcord: what opening it writes is one transaction, and the
++                                // message is in the journal by the time its session has moved
++                                // on. If that can't be written, the envelope isn't acknowledged
++                                // and comes again.
++                                let opening = match state.manager.store.begin_envelope().await {
++                                    Ok(opening) => opening,
++                                    Err(error) => {
++                                        error!(%error, "couldn't write to the store, leaving the message with Signal");
++                                        continue;
++                                    }
++                                };
                                  // the permit is released at the end of the block (impl Drop)
-@@ -1149,6 +1175,7 @@
+-                                match envelope.parse_destination_service_id() {
++                                let opened = match envelope.parse_destination_service_id() {
+                                     None => {
+                                         warn!("Message has no destination service ID, dropping.");
+                                         continue;
+@@ -724,7 +795,7 @@
+                                     Some(ServiceId::Aci(_)) => {
+                                         state
+                                             .manager
+-                                            .new_service_cipher_aci()
++                                            .new_service_cipher_aci_on(&opening)
+                                             .open_envelope(envelope, &mut rand::rng())
+                                             .await
+                                     }
+@@ -737,17 +808,41 @@
+                                         }
+                                         state
+                                             .manager
+-                                            .new_service_cipher_pni()
++                                            .new_service_cipher_pni_on(&opening)
+                                             .open_envelope(envelope, &mut rng())
+                                             .await
+                                     }
++                                };
++                                let content = opened.as_ref().ok().and_then(|c| c.as_ref());
++                                match opening
++                                    .end_envelope(content.filter(|c| is_journaled(c)))
++                                    .await
++                                {
++                                    Ok(id) => {
++                                        journaled = id.map(|id| Journaled {
++                                            id,
++                                            again: false,
++                                            told: false,
++                                        });
++                                    }
++                                    Err(error) => {
++                                        error!(%error, "couldn't save the message, leaving it with Signal");
++                                        continue;
++                                    }
+                                 }
++                                opened
+                             };
+                             match envelope {
+                                 Ok(Some(mut content)) => {
+                                     match is_blocked(&state.manager.store, &content).await {
+                                         Ok(true) => {
+                                             debug!(sender = %content.metadata.sender.service_id_string(), "dropping message from blocked contact or group");
++                                            // sigcord: nor is it kept.
++                                            if let Some(place) = journaled {
++                                                if let Err(error) = state.manager.store.forget(place.id).await {
++                                                    warn!(%error, "couldn't forget a blocked message");
++                                                }
++                                            }
+                                             continue;
+                                         }
+                                         Ok(false) => {}
+@@ -1149,6 +1244,7 @@
                                                  save_message(
                                                      &mut state.manager.store,
                                                      &mut websocket,
@@ -440,7 +649,19 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
                                                      content.clone(),
                                                      None,
                                                  )
-@@ -1270,8 +1297,10 @@
+@@ -1161,7 +1257,10 @@
+                                     }
+ 
+                                     ack.ack();
+-                                    return Some((Received::Content(Box::new(content)), state));
++                                    if let Some(place) = &journaled {
++                                        state.manager.store.handing_on(place.id);
++                                    }
++                                    return Some((Received::Content(Box::new(content), journaled), state));
+                                 }
+                                 Ok(None) => {
+                                     debug!("empty envelope, message will be skipped!")
+@@ -1270,8 +1369,10 @@
      ///
      /// This method will automatically update the [DataMessage::expire_timer] if it is set to
      /// [None] such that the chat will keep the current expire timer. If the expire timer is set,
@@ -453,7 +674,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
      pub async fn send_message(
          &mut self,
          recipient: impl Into<ServiceId>,
-@@ -1290,7 +1319,6 @@
+@@ -1290,7 +1391,6 @@
          let mut content_body: ContentBody = message.into();
  
          self.restore_thread_timer(&thread, &mut content_body).await;
@@ -461,7 +682,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
  
          let sender_certificate = self.sender_certificate().await?;
          let unidentified_access = self
-@@ -1347,6 +1375,7 @@
+@@ -1347,6 +1447,7 @@
          save_message(
              &mut self.store,
              &mut identified_websocket,
@@ -469,7 +690,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
              content.clone(),
              Some(thread),
          )
-@@ -1404,26 +1433,6 @@
+@@ -1404,26 +1505,6 @@
          }))
      }
  
@@ -496,7 +717,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
      /// Uploads one attachment prior to linking them in a message.
      pub async fn upload_attachment(
          &self,
-@@ -1456,8 +1465,10 @@
+@@ -1456,8 +1537,10 @@
      /// Sends one message in a group (v2). The `master_key_bytes` is required to have 32 elements.
      ///
      /// This method will automatically update the [DataMessage::expire_timer] if it is set to
@@ -509,7 +730,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
      pub async fn send_message_to_group(
          &mut self,
          master_key_bytes: &[u8],
-@@ -1471,7 +1482,6 @@
+@@ -1471,7 +1554,6 @@
          let thread = Thread::Group(master_key_bytes);
  
          self.restore_thread_timer(&thread, &mut content_body).await;
@@ -517,7 +738,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
          ensure_data_message_timestamp(&mut content_body, timestamp);
  
          let mut sender = self.new_message_sender().await?;
-@@ -1557,6 +1567,7 @@
+@@ -1557,6 +1639,7 @@
          save_message(
              &mut self.store,
              &mut identified_websocket,
@@ -525,7 +746,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
              content.clone(),
              Some(thread),
          )
-@@ -1952,6 +1963,7 @@
+@@ -1952,6 +2035,7 @@
          save_message(
              &mut self.store,
              &mut identified_websocket,
@@ -533,7 +754,59 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
              content.clone(),
              None,
          )
-@@ -2623,6 +2635,7 @@
+@@ -2000,8 +2084,13 @@
+     }
+ 
+     fn new_service_cipher_aci(&self) -> ServiceCipher<S::AciStore> {
++        self.new_service_cipher_aci_on(&self.store)
++    }
++
++    // sigcord: on this copy of the store (`Journal::begin_envelope`).
++    fn new_service_cipher_aci_on(&self, store: &S) -> ServiceCipher<S::AciStore> {
+         ServiceCipher::new(
+-            self.store.aci_protocol_store(),
++            store.aci_protocol_store(),
+             self.state
+                 .service_configuration()
+                 .unidentified_sender_trust_roots,
+@@ -2012,9 +2101,9 @@
+         )
+     }
+ 
+-    fn new_service_cipher_pni(&self) -> ServiceCipher<S::PniStore> {
++    fn new_service_cipher_pni_on(&self, store: &S) -> ServiceCipher<S::PniStore> {
+         ServiceCipher::new(
+-            self.store.pni_protocol_store(),
++            store.pni_protocol_store(),
+             self.state
+                 .service_configuration()
+                 .unidentified_sender_trust_roots,
+@@ -2484,6 +2573,16 @@
+     pending_delivery_receipts: HashMap<ServiceId, Vec<u64>>,
+     pending_delivery_receipts_count: usize,
+     queue_empty: bool,
++    // sigcord: what an earlier run didn't save.
++    again: Again,
++}
++
++// sigcord: not what's worth nothing after a restart, nor what isn't handed on as content.
++fn is_journaled(content: &Content) -> bool {
++    !matches!(
++        content.body,
++        ContentBody::TypingMessage(_) | ContentBody::DecryptionErrorMessage(_)
++    )
+ }
+ 
+ // Same batch size as Signal-Android's `IncomingMessageObserver`.
+@@ -2501,6 +2600,7 @@
+             pending_delivery_receipts: HashMap::new(),
+             pending_delivery_receipts_count: 0,
+             queue_empty: false,
++            again: Again::new(&manager.store).await,
+             manager,
+         })
+     }
+@@ -2623,6 +2723,7 @@
  async fn save_message<S: Store>(
      store: &mut S,
      identified_websocket: &mut websocket::SignalWebSocket<websocket::Identified>,
@@ -541,7 +814,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
      message: Content,
      override_thread: Option<Thread>,
  ) -> Result<(), Error<S::Error>> {
-@@ -2667,17 +2680,28 @@
+@@ -2667,17 +2768,28 @@
                  // TODO: mark this contact as "created by us" maybe to know whether we should update it or not
                  // NOTE: this needs to happen in the background!
                  let store_inner = store.clone();
@@ -580,7 +853,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
                      {
                          error!(%error, "failed to upsert newly seen contact!");
                      }
-@@ -2910,59 +2934,6 @@
+@@ -2910,59 +3022,6 @@
      Ok(())
  }
  
@@ -662,6 +935,28 @@ diff -ruN a/presage/src/model/groups.rs b/presage/src/model/groups.rs
 +            announcements_only: Some(val.announcements_only),
          }
      }
+ }
+diff -ruN a/presage/src/model/messages.rs b/presage/src/model/messages.rs
+--- a/presage/src/model/messages.rs
++++ b/presage/src/model/messages.rs
+@@ -1,5 +1,7 @@
+ use libsignal_service::{prelude::Content, protocol::ServiceId};
+ 
++use crate::store::Journaled;
++
+ #[derive(Debug)]
+ pub enum Received {
+     /// when the receive loop is empty, happens when opening the websocket for the first time
+@@ -11,5 +13,9 @@
+     DecryptionError(ServiceId),
+ 
+     /// Incoming decrypted message with metadata and content
+-    Content(Box<Content>),
++    ///
++    /// sigcord: and its place in the journal, if it's in it: until the app
++    /// says it's saved (`Journal::saved`), it's handed on again at the next
++    /// start.
++    Content(Box<Content>, Option<Journaled>),
  }
 diff -ruN a/presage/src/model/previews.rs b/presage/src/model/previews.rs
 --- a/presage/src/model/previews.rs
@@ -1216,10 +1511,107 @@ diff -ruN a/presage/src/model/previews.rs b/presage/src/model/previews.rs
          assert_eq!(preview.date, None);
      }
  
+diff -ruN a/presage/src/store/journal.rs b/presage/src/store/journal.rs
+--- a/presage/src/store/journal.rs
++++ b/presage/src/store/journal.rs
+@@ -0,0 +1,82 @@
++//! sigcord: what's been decrypted and isn't saved by the app yet.
++//!
++//! Decrypting a message moves its session on, so the same envelope never
++//! opens again: from then on the plaintext is all there is. It's written here
++//! in the transaction that moves the session on, before Signal hears that we
++//! have it, and stays until the app says it has saved what became of it. See
++//! sigcord's docs/design/broken-sessions.md, "Until core has saved it".
++
++use std::future::Future;
++
++use libsignal_service::prelude::Content;
++
++use super::{StateStore, Thread};
++
++/// Handed on as often as this, alone, and the app never came to save it:
++/// it's what ends the app, and is left out.
++pub const TRIES: u32 = 3;
++
++/// A message in the journal, as handed on with it.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct Journaled {
++    /// Later ones have higher ids, whatever becomes of the database.
++    pub id: i64,
++    /// From the journal: this process, or an earlier one, didn't get to
++    /// hand it on or the app didn't get to save it.
++    pub again: bool,
++    /// An earlier process had handed it on, so its person may have been
++    /// told of it.
++    pub told: bool,
++}
++
++pub trait Journal: StateStore + Sized {
++    /// This store, for opening one envelope: all its protocol stores write
++    /// goes into one transaction, which [`Journal::end_envelope`] commits.
++    /// Dropped before that, nothing happened.
++    fn begin_envelope(&self) -> impl Future<Output = Result<Self, Self::StateStoreError>>;
++
++    /// Commits what opening it wrote, with the content in the journal. Its
++    /// id there.
++    fn end_envelope(
++        self,
++        content: Option<&Content>,
++    ) -> impl Future<Output = Result<Option<i64>, Self::StateStoreError>>;
++
++    /// What's in the journal and this process hasn't handed on, with how
++    /// often it was handed on again: in order.
++    fn unsaved(&self) -> impl Future<Output = Result<Vec<(i64, u32)>, Self::StateStoreError>>;
++
++    /// One of them (none if it's been saved since), and whether an earlier
++    /// process had handed it on.
++    fn journaled(
++        &self,
++        id: i64,
++    ) -> impl Future<Output = Result<Option<(Content, bool)>, Self::StateStoreError>>;
++
++    /// Those up to `to`, from `from`, are about to be handed on again.
++    fn trying(
++        &self,
++        from: i64,
++        to: i64,
++    ) -> impl Future<Output = Result<(), Self::StateStoreError>>;
++
++    /// It's not to be handed on again.
++    fn set_aside(&self, id: i64) -> impl Future<Output = Result<(), Self::StateStoreError>>;
++
++    /// This process hands it on now (in memory).
++    fn handing_on(&self, id: i64);
++
++    /// The app is about to get it, and may tell its person: written down
++    /// first. `copy`: where the store's own copy is, which goes at once.
++    fn told(
++        &self,
++        id: i64,
++        copy: Option<(&Thread, u64)>,
++    ) -> impl Future<Output = Result<(), Self::StateStoreError>>;
++
++    /// The app has saved everything up to this one.
++    fn saved(&self, up_to: i64) -> impl Future<Output = Result<(), Self::StateStoreError>>;
++
++    /// This one is of no use to the app.
++    fn forget(&self, id: i64) -> impl Future<Output = Result<(), Self::StateStoreError>>;
++}
 diff -ruN a/presage/src/store/mod.rs b/presage/src/store/mod.rs
 --- a/presage/src/store/mod.rs
 +++ b/presage/src/store/mod.rs
-@@ -392,14 +392,14 @@
+@@ -26,8 +26,10 @@
+ use serde::{Deserialize, Serialize};
+ use tracing::trace;
+ 
++mod journal;
+ mod stories;
+ 
++pub use journal::{Journal, Journaled, TRIES};
+ pub use stories::StoriesStore;
+ 
+ use crate::{
+@@ -392,14 +394,14 @@
          key: ProfileKey,
          profile: Profile,
          fetched_at: DateTime<Utc>,
@@ -1236,6 +1628,15 @@ diff -ruN a/presage/src/store/mod.rs b/presage/src/store/mod.rs
  
      /// When the profile by [Uuid] and [ProfileKey] was fetched.
      fn profile_fetched_at(
+@@ -474,6 +476,8 @@
+ /// The manager store trait combining all other stores into a single one
+ pub trait Store:
+     StateStore<StateStoreError = Self::Error>
++    // sigcord: what the app hasn't saved yet (journal.rs).
++    + Journal
+     + ContentsStore<ContentsStoreError = Self::Error>
+     + StoriesStore
+     + Send
 diff -ruN a/presage-store-sqlite/Cargo.toml b/presage-store-sqlite/Cargo.toml
 --- a/presage-store-sqlite/Cargo.toml
 +++ b/presage-store-sqlite/Cargo.toml
@@ -1251,7 +1652,69 @@ diff -ruN a/presage-store-sqlite/Cargo.toml b/presage-store-sqlite/Cargo.toml
 diff -ruN a/presage-store-sqlite/src/content.rs b/presage-store-sqlite/src/content.rs
 --- a/presage-store-sqlite/src/content.rs
 +++ b/presage-store-sqlite/src/content.rs
-@@ -1087,6 +1087,7 @@
+@@ -15,7 +15,7 @@
+     proto::{Verified, verified},
+     store::{ContentsStore, MessageIterationOrder, MessagesQueryParams, StickerPack, Thread},
+ };
+-use sqlx::{query, query_as, query_scalar, types::Json};
++use sqlx::{SqliteConnection, query, query_as, query_scalar, types::Json};
+ 
+ use crate::{
+     SqliteStore, SqliteStoreError,
+@@ -23,6 +23,29 @@
+     error::SqlxErrorExt,
+ };
+ 
++/// sigcord: `ContentsStore::delete_message`, within a transaction too.
++pub(crate) async fn delete_message(
++    db: &mut SqliteConnection,
++    thread: &Thread,
++    timestamp: u64,
++) -> Result<bool, SqliteStoreError> {
++    let timestamp: i64 = timestamp
++        .try_into()
++        .map_err(|_| SqliteStoreError::InvalidFormat)?;
++    let (group_master_key, recipient_id) = thread.unzip();
++    let res = query!(
++        "DELETE FROM thread_messages
++            WHERE ts = ? AND thread_id = (
++                SELECT id FROM threads WHERE group_master_key = ? OR recipient_id = ?)",
++        timestamp,
++        group_master_key,
++        recipient_id,
++    )
++    .execute(db)
++    .await?;
++    Ok(res.rows_affected() > 0)
++}
++
+ impl ContentsStore for SqliteStore {
+     type ContentsStoreError = SqliteStoreError;
+ 
+@@ -211,21 +234,7 @@
+         thread: &Thread,
+         timestamp: u64,
+     ) -> Result<bool, Self::ContentsStoreError> {
+-        let timestamp: i64 = timestamp
+-            .try_into()
+-            .map_err(|_| SqliteStoreError::InvalidFormat)?;
+-        let (group_master_key, recipient_id) = thread.unzip();
+-        let res = query!(
+-            "DELETE FROM thread_messages
+-            WHERE ts = ? AND thread_id = (
+-                SELECT id FROM threads WHERE group_master_key = ? OR recipient_id = ?)",
+-            timestamp,
+-            group_master_key,
+-            recipient_id,
+-        )
+-        .execute(&self.db)
+-        .await?;
+-        Ok(res.rows_affected() > 0)
++        delete_message(&mut *self.db.acquire().await?, thread, timestamp).await
+     }
+ 
+     async fn message(
+@@ -1087,6 +1096,7 @@
              requesting_members: vec![],
              invite_link_password: vec![],
              description: None,
@@ -1335,15 +1798,294 @@ diff -ruN a/presage-store-sqlite/src/data.rs b/presage-store-sqlite/src/data.rs
          };
          Ok((master_key, group))
      }
+diff -ruN a/presage-store-sqlite/src/journal.rs b/presage-store-sqlite/src/journal.rs
+--- a/presage-store-sqlite/src/journal.rs
++++ b/presage-store-sqlite/src/journal.rs
+@@ -0,0 +1,251 @@
++//! sigcord: what the app hasn't saved yet (presage's `store/journal.rs`),
++//! and opening an envelope in one transaction.
++//!
++//! The table is made here and not by a migration: sqlx refuses a database
++//! with a migration it doesn't know, so an older version of the app couldn't
++//! open it any more. Those let this table be.
++
++use std::ops::{Deref, DerefMut};
++use std::sync::atomic::Ordering::Relaxed;
++use std::sync::{Arc, Mutex};
++
++use chrono::Utc;
++use presage::libsignal_service::prelude::{Content, ProtobufMessage as _, Uuid};
++use presage::store::{Journal, TRIES, Thread};
++use sqlx::{Row as _, Sqlite, SqliteConnection, SqlitePool, pool::PoolConnection, query};
++
++use crate::{SqliteStore, SqliteStoreError, Writing, data::SqlMessage};
++
++/// One left out stays this long, for a version that can take it.
++const ASIDE_FOR_MS: i64 = 30 * 24 * 60 * 60 * 1000;
++
++pub(crate) async fn make(db: &SqlitePool) -> Result<(), sqlx::Error> {
++    // AUTOINCREMENT: an id isn't given twice, even with the table empty.
++    query(
++        "CREATE TABLE IF NOT EXISTS sigcord_unsaved (
++            id INTEGER PRIMARY KEY AUTOINCREMENT,
++            ts INTEGER NOT NULL,
++            server_ts INTEGER NOT NULL,
++            sender TEXT NOT NULL,
++            sender_device INTEGER NOT NULL,
++            destination TEXT NOT NULL,
++            needs_receipt INTEGER NOT NULL,
++            unidentified_sender INTEGER NOT NULL,
++            was_plaintext INTEGER NOT NULL,
++            pni_verified TEXT,
++            server_guid TEXT,
++            body BLOB NOT NULL,
++            told INTEGER NOT NULL DEFAULT 0,
++            tries INTEGER NOT NULL DEFAULT 0,
++            aside_at INTEGER
++        )",
++    )
++    .execute(db)
++    .await?;
++    query("DELETE FROM sigcord_unsaved WHERE aside_at < ?")
++        .bind(Utc::now().timestamp_millis() - ASIDE_FOR_MS)
++        .execute(db)
++        .await?;
++    Ok(())
++}
++
++pub(crate) async fn clear(db: &mut SqliteConnection) -> Result<(), sqlx::Error> {
++    query("DELETE FROM sigcord_unsaved").execute(db).await?;
++    Ok(())
++}
++
++/// Where a protocol store reads and writes: a connection of its own, or
++/// while an envelope is opened, its transaction.
++pub(crate) enum Connection<'a> {
++    Own(PoolConnection<Sqlite>),
++    Begun(Writing),
++    Envelope(Lent<'a>),
++}
++
++/// The envelope's transaction, put back when dropped.
++pub(crate) struct Lent<'a> {
++    home: &'a Mutex<Option<Writing>>,
++    writing: Option<Writing>,
++}
++
++impl Connection<'_> {
++    /// Within an envelope's, the envelope's end commits.
++    pub(crate) async fn commit(self) -> Result<(), sqlx::Error> {
++        match self {
++            Self::Begun(writing) => writing.commit().await,
++            Self::Own(_) | Self::Envelope(_) => Ok(()),
++        }
++    }
++}
++
++impl Drop for Lent<'_> {
++    fn drop(&mut self) {
++        *self.home.lock().expect("not poisoned") = self.writing.take();
++    }
++}
++
++const LENT: &str = "there until it's dropped";
++
++impl Deref for Connection<'_> {
++    type Target = SqliteConnection;
++    fn deref(&self) -> &SqliteConnection {
++        match self {
++            Self::Own(connection) => connection,
++            Self::Begun(writing) => writing,
++            Self::Envelope(lent) => lent.writing.as_ref().expect(LENT),
++        }
++    }
++}
++
++impl DerefMut for Connection<'_> {
++    fn deref_mut(&mut self) -> &mut SqliteConnection {
++        match self {
++            Self::Own(connection) => connection,
++            Self::Begun(writing) => writing,
++            Self::Envelope(lent) => lent.writing.as_mut().expect(LENT),
++        }
++    }
++}
++
++impl SqliteStore {
++    /// To read, or for one statement that writes.
++    pub(crate) async fn connection(&self) -> Result<Connection<'_>, sqlx::Error> {
++        match &self.envelope {
++            Some(envelope) => borrow(envelope),
++            None => Ok(Connection::Own(self.db.acquire().await?)),
++        }
++    }
++
++    /// `begin_write`, or the envelope's transaction.
++    pub(crate) async fn begin_connection(&self) -> Result<Connection<'_>, sqlx::Error> {
++        match &self.envelope {
++            Some(envelope) => borrow(envelope),
++            None => Ok(Connection::Begun(self.begin_write().await?)),
++        }
++    }
++}
++
++/// Opening an envelope does one thing at a time, so it's always there. A
++/// store kept beyond that must not write what nobody commits.
++fn borrow(envelope: &Mutex<Option<Writing>>) -> Result<Connection<'_>, sqlx::Error> {
++    let writing = envelope.lock().expect("not poisoned").take();
++    match writing {
++        Some(writing) => Ok(Connection::Envelope(Lent { home: envelope, writing: Some(writing) })),
++        None => Err(sqlx::Error::Protocol("the envelope's transaction is over, or in use".into())),
++    }
++}
++
++impl Journal for SqliteStore {
++    async fn begin_envelope(&self) -> Result<Self, SqliteStoreError> {
++        let writing = self.begin_write().await?;
++        Ok(Self { envelope: Some(Arc::new(Mutex::new(Some(writing)))), ..self.clone() })
++    }
++
++    async fn end_envelope(self, content: Option<&Content>) -> Result<Option<i64>, SqliteStoreError> {
++        let writing = self.envelope.as_ref().and_then(|e| e.lock().expect("not poisoned").take());
++        let Some(mut writing) = writing else { return Err(SqliteStoreError::InvalidFormat) };
++        let mut id = None;
++        if let Some(Content { metadata: m, body }) = content {
++            // By the clock: core remembers the last one it saved, and a
++            // database made anew (linking again) must not start below it.
++            id = query(
++                "INSERT INTO sigcord_unsaved (id, ts, server_ts, sender, sender_device, destination, needs_receipt,
++                    unidentified_sender, was_plaintext, pni_verified, server_guid, body)
++                VALUES (max(?1, 1 + coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'sigcord_unsaved'), 0)),
++                    ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
++                RETURNING id",
++            )
++            .bind(Utc::now().timestamp_micros())
++            .bind(m.client_timestamp.timestamp_millis())
++            .bind(m.server_timestamp.timestamp_millis())
++            .bind(m.sender.service_id_string())
++            .bind(i64::from(u32::from(m.sender_device)))
++            .bind(m.destination.service_id_string())
++            .bind(m.needs_receipt)
++            .bind(m.unidentified_sender)
++            .bind(m.was_plaintext)
++            .bind(m.pni_verified.map(|p| p.service_id_string()))
++            .bind(m.server_guid.map(|g| g.to_string()))
++            .bind(body.clone().into_proto().encode_to_vec())
++            .fetch_one(&mut *writing)
++            .await?
++            .try_get(0)?;
++        }
++        writing.commit().await?;
++        Ok(id)
++    }
++
++    async fn unsaved(&self) -> Result<Vec<(i64, u32)>, SqliteStoreError> {
++        let rows = query("SELECT id, tries FROM sigcord_unsaved WHERE id > ? AND aside_at IS NULL ORDER BY id")
++            .bind(self.handed_on.load(Relaxed))
++            .fetch_all(&self.db)
++            .await?;
++        rows.iter().map(|r| Ok((r.try_get(0)?, r.try_get(1)?))).collect()
++    }
++
++    async fn journaled(&self, id: i64) -> Result<Option<(Content, bool)>, SqliteStoreError> {
++        let Some(row) = query("SELECT * FROM sigcord_unsaved WHERE id = ?").bind(id).fetch_optional(&self.db).await? else {
++            return Ok(None);
++        };
++        let millis = |name| row.try_get::<i64, _>(name).map(|t| t.max(0) as u64);
++        let mut content: Content = SqlMessage {
++            ts: millis("ts")?,
++            server_ts: Some(millis("server_ts")?),
++            sender_service_id: row.try_get("sender")?,
++            sender_device_id: row.try_get("sender_device")?,
++            destination_service_id: row.try_get("destination")?,
++            needs_receipt: row.try_get("needs_receipt")?,
++            unidentified_sender: row.try_get("unidentified_sender")?,
++            content_body: row.try_get("body")?,
++            was_plaintext: row.try_get("was_plaintext")?,
++            pni_verified: row.try_get("pni_verified")?,
++        }
++        .try_into()?;
++        let guid: Option<String> = row.try_get("server_guid")?;
++        content.metadata.server_guid = guid.and_then(|g| Uuid::parse_str(&g).ok());
++        Ok(Some((content, row.try_get("told")?)))
++    }
++
++    async fn trying(&self, from: i64, to: i64) -> Result<(), SqliteStoreError> {
++        query("UPDATE sigcord_unsaved SET tries = tries + 1 WHERE id BETWEEN ? AND ? AND aside_at IS NULL")
++            .bind(from)
++            .bind(to)
++            .execute(&self.db)
++            .await?;
++        Ok(())
++    }
++
++    async fn set_aside(&self, id: i64) -> Result<(), SqliteStoreError> {
++        query("UPDATE sigcord_unsaved SET aside_at = ? WHERE id = ? AND tries >= ?")
++            .bind(Utc::now().timestamp_millis())
++            .bind(id)
++            .bind(TRIES)
++            .execute(&self.db)
++            .await?;
++        Ok(())
++    }
++
++    fn handing_on(&self, id: i64) {
++        self.handed_on.fetch_max(id, Relaxed);
++    }
++
++    async fn told(&self, id: i64, copy: Option<(&Thread, u64)>) -> Result<(), SqliteStoreError> {
++        let mut writing = self.begin_write().await?;
++        query("UPDATE sigcord_unsaved SET told = 1 WHERE id = ?").bind(id).execute(&mut *writing).await?;
++        if let Some((thread, ts)) = copy {
++            crate::content::delete_message(&mut writing, thread, ts).await?;
++        }
++        writing.commit().await?;
++        Ok(())
++    }
++
++    async fn saved(&self, up_to: i64) -> Result<(), SqliteStoreError> {
++        query("DELETE FROM sigcord_unsaved WHERE id <= ? AND aside_at IS NULL").bind(up_to).execute(&self.db).await?;
++        Ok(())
++    }
++
++    async fn forget(&self, id: i64) -> Result<(), SqliteStoreError> {
++        query("DELETE FROM sigcord_unsaved WHERE id = ?").bind(id).execute(&self.db).await?;
++        Ok(())
++    }
++}
 diff -ruN a/presage-store-sqlite/src/lib.rs b/presage-store-sqlite/src/lib.rs
 --- a/presage-store-sqlite/src/lib.rs
 +++ b/presage-store-sqlite/src/lib.rs
-@@ -31,14 +31,43 @@
-     pub(crate) trust_new_identities: OnNewIdentity,
- }
+@@ -1,4 +1,8 @@
+-use std::{str::FromStr, time::Duration};
++use std::{
++    str::FromStr,
++    sync::{Arc, Mutex, atomic::AtomicI64},
++    time::Duration,
++};
  
+ use presage::{
+     libsignal_service::{
+@@ -16,6 +20,7 @@
+ mod content;
+ mod data;
+ mod error;
++mod journal;
+ mod protocol;
+ mod stories;
+ 
+@@ -29,16 +34,49 @@
+ pub struct SqliteStore {
+     pub(crate) db: SqlitePool,
+     pub(crate) trust_new_identities: OnNewIdentity,
++    // sigcord: journal.rs.
++    pub(crate) handed_on: Arc<AtomicI64>,
++    pub(crate) envelope: Option<Arc<Mutex<Option<Writing>>>>,
++}
++
 +/// sigcord: a transaction that writes, and a span that lasts as long, so whoever polls
 +/// can see there is one: left unpolled, it keeps every other writer waiting.
++#[derive(Debug)]
 +pub(crate) struct Writing {
 +    // First: it lets go before the span says so.
 +    transaction: sqlx::Transaction<'static, sqlx::Sqlite>,
@@ -1368,8 +2110,8 @@ diff -ruN a/presage-store-sqlite/src/lib.rs b/presage-store-sqlite/src/lib.rs
 +    fn deref_mut(&mut self) -> &mut Self::Target {
 +        &mut self.transaction
 +    }
-+}
-+
+ }
+ 
  impl SqliteStore {
      /// Begins a transaction that writes, taking the write lock at once. A deferred transaction
      /// that reads before it writes fails with `SQLITE_BUSY`, which no busy timeout waits out,
@@ -1386,12 +2128,35 @@ diff -ruN a/presage-store-sqlite/src/lib.rs b/presage-store-sqlite/src/lib.rs
      }
  
      pub async fn open(
+@@ -82,9 +120,12 @@
+             .await?;
+ 
+         sqlx::migrate!().run(&db).await?;
++        journal::make(&db).await?;
+         Ok(Self {
+             db,
+             trust_new_identities,
++            handed_on: Default::default(),
++            envelope: None,
+         })
+     }
+ }
+@@ -196,6 +237,7 @@
+         query!("DELETE FROM sender_keys")
+             .execute(&mut *transaction)
+             .await?;
++        journal::clear(&mut transaction).await?;
+         transaction.commit().await.into_protocol_error()?;
+         Ok(())
+     }
 diff -ruN a/presage-store-sqlite/src/protocol.rs b/presage-store-sqlite/src/protocol.rs
 --- a/presage-store-sqlite/src/protocol.rs
 +++ b/presage-store-sqlite/src/protocol.rs
-@@ -53,19 +53,25 @@
+@@ -52,20 +52,27 @@
+         &self,
          address: &ProtocolAddress,
      ) -> Result<Option<SessionRecord>, SignalProtocolError> {
++        let mut db = self.store.connection().await.into_protocol_error()?;
          let device_id: u8 = address.device_id().into();
 -        let address = address.name();
 -        query!(
@@ -1404,7 +2169,8 @@ diff -ruN a/presage-store-sqlite/src/protocol.rs b/presage-store-sqlite/src/prot
              device_id,
              self.identity,
          )
-         .fetch_optional(&self.store.db)
+-        .fetch_optional(&self.store.db)
++        .fetch_optional(&mut *db)
          .await
 -        .into_protocol_error()?
 -        .map(|record| SessionRecord::deserialize(&record.record))
@@ -1421,3 +2187,241 @@ diff -ruN a/presage-store-sqlite/src/protocol.rs b/presage-store-sqlite/src/prot
      }
  
      /// Set the entry for `address` to the value of `record`.
+@@ -78,7 +85,7 @@
+         let address = address.name();
+         let record = record.serialize()?;
+ 
+-        let mut transaction = self.store.begin_write().await.into_protocol_error()?;
++        let mut transaction = self.store.begin_connection().await.into_protocol_error()?;
+ 
+         // Note: It is faster to do the update in a separate query and only insert the record if
+         // the update did not do anything.
+@@ -123,6 +130,7 @@
+         &self,
+         name: &ServiceId,
+     ) -> Result<Vec<DeviceId>, SignalProtocolError> {
++        let mut db = self.store.connection().await.into_protocol_error()?;
+         let address = name.service_id_string();
+         let device_id: u8 = (*DEFAULT_DEVICE_ID).into();
+         query_scalar!(
+@@ -132,7 +140,7 @@
+             device_id,
+             self.identity,
+         )
+-        .fetch_all(&self.store.db)
++        .fetch_all(&mut *db)
+         .await
+         .map(|device_ids| {
+             device_ids
+@@ -145,6 +153,7 @@
+ 
+     /// Remove a session record for a recipient ID + device ID tuple.
+     async fn delete_session(&self, address: &ProtocolAddress) -> Result<(), SignalProtocolError> {
++        let mut db = self.store.connection().await.into_protocol_error()?;
+         let device_id: u8 = address.device_id().into();
+         let address = address.name();
+         query!(
+@@ -153,7 +162,7 @@
+             device_id,
+             self.identity,
+         )
+-        .execute(&self.store.db)
++        .execute(&mut *db)
+         .await
+         .into_protocol_error()?;
+         Ok(())
+@@ -164,13 +173,14 @@
+     ///
+     /// Returns the number of deleted sessions.
+     async fn delete_all_sessions(&self, name: &ServiceId) -> Result<usize, SignalProtocolError> {
++        let mut db = self.store.connection().await.into_protocol_error()?;
+         let address = name.service_id_string();
+         let res = query!(
+             "DELETE FROM sessions WHERE address = ? AND identity = ?",
+             address,
+             self.identity
+         )
+-        .execute(&self.store.db)
++        .execute(&mut *db)
+         .await
+         .map_err(SqliteStoreError::from)?;
+         Ok(res.rows_affected().try_into().expect("usize overflow"))
+@@ -181,13 +191,14 @@
+ impl PreKeyStore for SqliteProtocolStore {
+     /// Look up the pre-key corresponding to `prekey_id`.
+     async fn get_pre_key(&self, prekey_id: PreKeyId) -> Result<PreKeyRecord, SignalProtocolError> {
++        let mut db = self.store.connection().await.into_protocol_error()?;
+         let id: u32 = prekey_id.into();
+         let record = query_scalar!(
+             "SELECT record FROM pre_keys WHERE id = ? AND identity = ?",
+             id,
+             self.identity
+         )
+-        .fetch_one(&self.store.db)
++        .fetch_one(&mut *db)
+         .await
+         .into_protocol_error()?;
+         PreKeyRecord::deserialize(&record)
+@@ -199,18 +210,20 @@
+         prekey_id: PreKeyId,
+         record: &PreKeyRecord,
+     ) -> Result<(), SignalProtocolError> {
+-        self.insert_pre_key(&self.store.db, prekey_id, record).await
++        let mut db = self.store.connection().await.into_protocol_error()?;
++        self.insert_pre_key(&mut *db, prekey_id, record).await
+     }
+ 
+     /// Remove the entry for `prekey_id`.
+     async fn remove_pre_key(&mut self, prekey_id: PreKeyId) -> Result<(), SignalProtocolError> {
++        let mut db = self.store.connection().await.into_protocol_error()?;
+         let id: u32 = prekey_id.into();
+         query!(
+             "DELETE FROM pre_keys WHERE id = ? AND identity = ?",
+             id,
+             self.identity
+         )
+-        .execute(&self.store.db)
++        .execute(&mut *db)
+         .await
+         .into_protocol_error()?;
+         Ok(())
+@@ -449,13 +462,14 @@
+         &self,
+         signed_prekey_id: SignedPreKeyId,
+     ) -> Result<SignedPreKeyRecord, SignalProtocolError> {
++        let mut db = self.store.connection().await.into_protocol_error()?;
+         let id: u32 = signed_prekey_id.into();
+         let bytes = query_scalar!(
+             "SELECT record FROM signed_pre_keys WHERE id = ? AND identity = ?",
+             id,
+             self.identity,
+         )
+-        .fetch_one(&self.store.db)
++        .fetch_one(&mut *db)
+         .await
+         .map_err(SqliteStoreError::from)?;
+         SignedPreKeyRecord::deserialize(&bytes)
+@@ -467,6 +481,7 @@
+         signed_prekey_id: SignedPreKeyId,
+         record: &SignedPreKeyRecord,
+     ) -> Result<(), SignalProtocolError> {
++        let mut db = self.store.connection().await.into_protocol_error()?;
+         let id: u32 = signed_prekey_id.into();
+         let bytes = record.serialize()?;
+         query!(
+@@ -477,7 +492,7 @@
+             self.identity,
+             bytes,
+         )
+-        .execute(&self.store.db)
++        .execute(&mut *db)
+         .await
+         .into_protocol_error()?;
+         Ok(())
+@@ -523,13 +538,14 @@
+         &self,
+         kyber_prekey_id: KyberPreKeyId,
+     ) -> Result<KyberPreKeyRecord, SignalProtocolError> {
++        let mut db = self.store.connection().await.into_protocol_error()?;
+         let id: u32 = kyber_prekey_id.into();
+         let bytes = query_scalar!(
+             "SELECT record FROM kyber_pre_keys WHERE id = ? AND identity = ?",
+             id,
+             self.identity,
+         )
+-        .fetch_one(&self.store.db)
++        .fetch_one(&mut *db)
+         .await
+         .into_protocol_error()?;
+         KyberPreKeyRecord::deserialize(&bytes)
+@@ -541,7 +557,8 @@
+         kyber_prekey_id: KyberPreKeyId,
+         record: &KyberPreKeyRecord,
+     ) -> Result<(), SignalProtocolError> {
+-        self.insert_kyber_pre_key(&self.store.db, kyber_prekey_id, record)
++        let mut db = self.store.connection().await.into_protocol_error()?;
++        self.insert_kyber_pre_key(&mut *db, kyber_prekey_id, record)
+             .await
+     }
+ 
+@@ -555,7 +572,7 @@
+         ec_prekey_id: SignedPreKeyId,
+         base_key: &PublicKey,
+     ) -> Result<(), SignalProtocolError> {
+-        let mut transaction = self.store.begin_write().await.into_protocol_error()?;
++        let mut transaction = self.store.begin_connection().await.into_protocol_error()?;
+ 
+         let kyber_prekey_id: u32 = kyber_prekey_id.into();
+ 
+@@ -736,9 +753,10 @@
+ impl IdentityKeyStore for SqliteProtocolStore {
+     /// Return the single specific identity the store is assumed to represent, with private key.
+     async fn get_identity_key_pair(&self) -> Result<IdentityKeyPair, SignalProtocolError> {
++        let mut db = self.store.connection().await.into_protocol_error()?;
+         let key = self.identity.identity_key_pair_key();
+         let bytes = query_scalar!("SELECT value FROM kv WHERE key = ?", key)
+-            .fetch_one(&self.store.db)
++            .fetch_one(&mut *db)
+             .await
+             .into_protocol_error()?;
+         IdentityKeyPair::try_from(&*bytes)
+@@ -774,7 +792,7 @@
+         let address = address.name();
+         let bytes = identity.serialize();
+ 
+-        let mut tx = self.store.begin_write().await.into_protocol_error()?;
++        let mut tx = self.store.begin_connection().await.into_protocol_error()?;
+ 
+         // Note: It is faster to do the update in a separate query and only insert the record if
+         // the update did not do anything.
+@@ -842,6 +860,7 @@
+         &self,
+         address: &ProtocolAddress,
+     ) -> Result<Option<IdentityKey>, SignalProtocolError> {
++        let mut db = self.store.connection().await.into_protocol_error()?;
+         let address = address.name();
+         query_scalar!(
+             "SELECT record FROM identities
+@@ -849,7 +868,7 @@
+             address,
+             self.identity,
+         )
+-        .fetch_optional(&self.store.db)
++        .fetch_optional(&mut *db)
+         .await
+         .into_protocol_error()?
+         .map(|bytes| IdentityKey::decode(&bytes))
+@@ -866,6 +885,7 @@
+         distribution_id: Uuid,
+         record: &SenderKeyRecord,
+     ) -> Result<(), SignalProtocolError> {
++        let mut db = self.store.connection().await.into_protocol_error()?;
+         let address = sender.name();
+         let device_id: u8 = sender.device_id().into();
+         let record = record.serialize()?;
+@@ -880,7 +900,7 @@
+             distribution_id,
+             record,
+         )
+-        .execute(&self.store.db)
++        .execute(&mut *db)
+         .await
+         .into_protocol_error()?;
+         Ok(())
+@@ -892,6 +912,7 @@
+         sender: &ProtocolAddress,
+         distribution_id: Uuid,
+     ) -> Result<Option<SenderKeyRecord>, SignalProtocolError> {
++        let mut db = self.store.connection().await.into_protocol_error()?;
+         let address = sender.name();
+         let device_id: u8 = sender.device_id().into();
+         query_scalar!(
+@@ -902,7 +923,7 @@
+             self.identity,
+             distribution_id,
+         )
+-        .fetch_optional(&self.store.db)
++        .fetch_optional(&mut *db)
+         .await
+         .into_protocol_error()?
+         .map(|record| SenderKeyRecord::deserialize(&record))

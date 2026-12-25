@@ -1,0 +1,321 @@
+//! What the backend keeps until core has it on disk (`BackendEvent::Kept`):
+//! when it hears it can let go, and what core makes of its copy when it
+//! comes again after the app ended. guild-presage's `unsaved_tests.rs` kills
+//! the app for real. See docs/design/broken-sessions.md, "Until core has
+//! saved it".
+
+use guild_core::backend::*;
+use guild_core::ids::*;
+use guild_core::{friend_map, Client, ClientOptions};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::mpsc;
+
+fn aci(w: u8) -> Aci {
+    Aci(format!("00000000-0000-4000-8000-00000000000{w}"))
+}
+
+fn chat() -> GroupId {
+    dm_group(&aci(1)).unwrap()
+}
+
+/// Gives what it's told to, and notes how far core says it's saved.
+struct Keeper {
+    events: tokio::sync::Mutex<mpsc::UnboundedReceiver<BackendEvent>>,
+    saved: Mutex<Vec<u64>>,
+}
+
+fn no<T>() -> BResult<T> {
+    Err(BackendError::Other("offline".into()))
+}
+
+#[async_trait::async_trait]
+impl Backend for Keeper {
+    fn me(&self) -> Aci {
+        aci(0)
+    }
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::default()
+    }
+    async fn next_event(&self) -> Option<BackendEvent> {
+        self.events.lock().await.recv().await
+    }
+    fn saved(&self, up_to: u64) {
+        self.saved.lock().unwrap().push(up_to);
+    }
+    async fn groups(&self) -> BResult<Vec<GroupInfo>> {
+        Ok(vec![])
+    }
+    async fn contacts(&self) -> BResult<Vec<Contact>> {
+        Ok(vec![])
+    }
+    async fn send(&self, _: &GroupId, _: OutgoingMessage) -> BResult<u64> {
+        no()
+    }
+    async fn react(&self, _: &GroupId, _: &MessageRef, _: &str, _: bool) -> BResult<u64> {
+        no()
+    }
+    async fn delete(&self, _: &GroupId, _: u64) -> BResult<()> {
+        no()
+    }
+    async fn create_group(&self, _: &str, _: &str, _: &[Aci]) -> BResult<GroupRef> {
+        no()
+    }
+    async fn update_group(&self, _: &GroupId, _: GroupChange) -> BResult<()> {
+        no()
+    }
+    async fn leave_group(&self, _: &GroupId) -> BResult<()> {
+        no()
+    }
+    async fn upload_sticker_pack(&self, _: StickerUpload) -> BResult<PackRef> {
+        no()
+    }
+    async fn sticker_image(&self, _: &PackRef, _: u32) -> BResult<Vec<u8>> {
+        no()
+    }
+    async fn attachment(&self, _: &str) -> BResult<Vec<u8>> {
+        no()
+    }
+}
+
+/// A client that saves on its own only after a long time.
+struct App {
+    client: Client,
+    keeper: Arc<Keeper>,
+    give: mpsc::UnboundedSender<BackendEvent>,
+}
+
+const SLOW: Duration = Duration::from_secs(3600);
+
+async fn app(dir: Option<PathBuf>, save_interval: Duration) -> App {
+    let (give, events) = mpsc::unbounded_channel();
+    let keeper = Arc::new(Keeper { events: tokio::sync::Mutex::new(events), saved: Default::default() });
+    let client = Client::start(keeper.clone(), ClientOptions { data_dir: dir, save_interval, ..Default::default() }).await;
+    App { client, keeper, give }
+}
+
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new() -> Self {
+        let d = std::env::temp_dir().join(format!("sg-saving-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&d).unwrap();
+        Dir(d)
+    }
+
+    /// What's on disk now, as a kill would leave it.
+    fn as_it_is(&self) -> Dir {
+        let to = Dir::new();
+        for f in std::fs::read_dir(&self.0).unwrap().flatten().filter(|f| f.path().is_file()) {
+            std::fs::copy(f.path(), to.0.join(f.file_name())).unwrap();
+        }
+        to
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+async fn until(what: &str, mut f: impl FnMut() -> bool) {
+    for _ in 0..1000 {
+        if f() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("never: {what}");
+}
+
+fn says(at: u64, body: &str) -> BackendEvent {
+    BackendEvent::Message { group: chat(), author: aci(1), sent_at: at, body: body.into(), quote: None, sticker: None, attachments: vec![], edit_of: None, meta: Default::default() }
+}
+
+fn kept(id: u64, events: Vec<BackendEvent>) -> BackendEvent {
+    BackendEvent::Kept { id, again: false, told: false, events }
+}
+
+/// The backend's copy, which an earlier run had.
+fn again(id: u64, told: bool, events: Vec<BackendEvent>) -> BackendEvent {
+    BackendEvent::Kept { id, again: true, told, events }
+}
+
+/// A minute ago, the same for a whole run.
+fn at() -> u64 {
+    static AT: std::sync::LazyLock<u64> = std::sync::LazyLock::new(|| now_ms() - 60_000);
+    *AT
+}
+
+impl App {
+    fn bodies(&self) -> Vec<String> {
+        self.client.messages(&chat(), 50, None).into_iter().map(|m| m.body).collect()
+    }
+    fn unread(&self) -> u32 {
+        self.client.home("", true, None).chats.iter().find(|c| c.group == chat().to_base64()).map_or(0, |c| c.unread)
+    }
+    fn saved(&self) -> Vec<u64> {
+        self.keeper.saved.lock().unwrap().clone()
+    }
+}
+
+/// Only once it's on disk, and then all of it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_backend_hears_once_its_on_disk() {
+    let d = Dir::new();
+    let a = app(Some(d.0.clone()), SLOW).await;
+    a.give.send(kept(10, vec![says(at(), "one")])).unwrap();
+    // In the state file too: people we've blocked.
+    a.give.send(kept(11, vec![BackendEvent::BlockedList { acis: vec![aci(5)] }])).unwrap();
+    until("it comes", || a.bodies() == ["one"] && a.client.blocked().contains(&aci(5))).await;
+    assert!(a.saved().is_empty(), "nothing is saved yet");
+    a.client.save_now();
+    assert_eq!(a.saved(), [11]);
+    // The app ends here, before the backend let go of them: it gives them
+    // again, and they've been taken in. The message was deleted since.
+    let d2 = d.as_it_is();
+    let b = app(Some(d2.0.clone()), SLOW).await;
+    let mut notes = b.client.notifications();
+    for e in [again(10, false, vec![says(at(), "one, once more")]), again(11, false, vec![BackendEvent::BlockedList { acis: vec![] }])] {
+        b.give.send(e).unwrap();
+    }
+    until("it's told again", || b.saved().contains(&11)).await;
+    assert_eq!(b.bodies(), ["one"]);
+    assert!(b.client.blocked().contains(&aci(5)), "an old list undid a newer one");
+    assert!(notes.try_recv().is_err());
+}
+
+/// With messages alone the state file isn't written; how far they're saved
+/// is beside them.
+#[tokio::test(flavor = "multi_thread")]
+async fn messages_alone_say_how_far_they_go() {
+    let d = Dir::new();
+    let a = app(Some(d.0.clone()), SLOW).await;
+    // The chat is made with the first one.
+    a.give.send(kept(1, vec![says(at(), "one")])).unwrap();
+    until("it comes", || a.bodies() == ["one"]).await;
+    a.client.save_now();
+    let state = std::fs::read(d.0.join("guild-state.json.z")).unwrap();
+    a.give.send(kept(2, vec![says(at() + 1, "two")])).unwrap();
+    until("it comes", || a.bodies().len() == 2).await;
+    a.client.save_now();
+    assert_eq!(std::fs::read(d.0.join("guild-state.json.z")).unwrap(), state, "the state file was written for a message");
+    assert_eq!(a.saved(), [1, 2]);
+    let d2 = d.as_it_is();
+    let b = app(Some(d2.0.clone()), SLOW).await;
+    b.give.send(again(2, false, vec![says(at() + 2, "not taken in")])).unwrap();
+    until("it's told again", || b.saved() == [2]).await;
+    assert_eq!(b.bodies(), ["one", "two"]);
+}
+
+/// What the last run may have told of is there and unread, and that's all;
+/// what it never got is news.
+#[tokio::test(flavor = "multi_thread")]
+async fn told_once() {
+    let d = Dir::new();
+    let a = app(Some(d.0.clone()), SLOW).await;
+    let mut notes = a.client.notifications();
+    let mut calls = a.client.call_signals();
+    let offer = |id| BackendEvent::CallSignal { peer: aci(1), device: 1, at: at(), to_device: None, signal: CallSignal::Offer { id, video: false, opaque: vec![] } };
+    // Someone we've written to may call.
+    a.give.send(BackendEvent::RequestAnswered { peer: aci(1), answer: RequestAnswer::Accept }).unwrap();
+    a.give.send(again(1, true, vec![says(at(), "told")])).unwrap();
+    a.give.send(again(2, true, vec![offer(7)])).unwrap();
+    a.give.send(again(3, false, vec![offer(8)])).unwrap();
+    a.give.send(again(4, false, vec![says(at() + 1, "news")])).unwrap();
+    until("they come", || a.bodies() == ["told", "news"]).await;
+    assert_eq!(a.unread(), 2);
+    until("they're saved at once", || a.saved().last() == Some(&4)).await;
+    let mut told = vec![];
+    while let Ok(n) = notes.try_recv() {
+        told.push(n.body);
+    }
+    assert_eq!(told, ["news"]);
+    let mut rang = vec![];
+    while let Ok(c) = calls.try_recv() {
+        rang.push(c.signal);
+    }
+    assert_eq!(rang, [CallSignal::Offer { id: 8, video: false, opaque: vec![] }]);
+}
+
+/// A friend's buzz comes the same way, and buzzes once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_buzz_buzzes_once() {
+    use friend_map::wire::{encode, Payload};
+    for (told, buzzes) in [(true, 0), (false, 1)] {
+        let a = app(None, SLOW).await;
+        a.client.map_enable(true).await;
+        a.give.send(BackendEvent::RequestAnswered { peer: aci(1), answer: RequestAnswer::Accept }).unwrap();
+        let mut events = a.client.map_events();
+        // A friend: they share with us.
+        for (id, p) in [(1, Payload::Ghost), (2, Payload::Buzz)] {
+            a.give.send(again(id, told, vec![BackendEvent::AppPayload { from: aci(1), device: 1, bytes: encode(&p).unwrap() }])).unwrap();
+        }
+        until("it's taken in", || a.saved().last() == Some(&2)).await;
+        let mut n = 0;
+        let mut count = || {
+            while let Ok(e) = events.try_recv() {
+                n += usize::from(matches!(e, friend_map::MapEvent::Buzz { .. }));
+            }
+            n
+        };
+        // What it calls for runs in tasks of its own.
+        if !told {
+            until("it buzzes", || count() > 0).await;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        count();
+        assert_eq!(n, buzzes, "told: {told}");
+    }
+}
+
+/// A message read just after it came is saved so at once, not at the next
+/// tick: it would come again unread.
+#[tokio::test(flavor = "multi_thread")]
+async fn reading_saves_at_once() {
+    let d = Dir::new();
+    let a = app(Some(d.0.clone()), SLOW).await;
+    a.give.send(kept(1, vec![says(at(), "one")])).unwrap();
+    until("it comes", || a.unread() == 1).await;
+    a.client.mark_read(&chat());
+    until("it's saved", || a.saved() == [1]).await;
+    let d2 = d.as_it_is();
+    let b = app(Some(d2.0.clone()), SLOW).await;
+    b.give.send(again(1, true, vec![says(at(), "one")])).unwrap();
+    until("it's told again", || b.saved() == [1]).await;
+    assert_eq!((b.bodies(), b.unread()), (vec!["one".to_string()], 0));
+}
+
+/// If a save fails, the backend keeps what was in it, and all since: core
+/// may have let go of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_save_lets_go_of_nothing() {
+    let d = Dir::new();
+    let a = app(Some(d.0.clone()), SLOW).await;
+    a.give.send(kept(1, vec![says(at(), "one")])).unwrap();
+    until("it comes", || a.bodies().len() == 1).await;
+    a.client.save_now();
+    assert_eq!(a.saved(), [1]);
+    // The state file can't be written.
+    let state = d.0.join("guild-state.json.z");
+    std::fs::remove_file(&state).unwrap();
+    std::fs::create_dir_all(state.join("in the way")).unwrap();
+    a.give.send(kept(2, vec![BackendEvent::BlockedList { acis: vec![aci(5)] }])).unwrap();
+    until("it comes", || a.client.blocked().contains(&aci(5))).await;
+    a.client.save_now();
+    std::fs::remove_dir_all(&state).unwrap();
+    a.give.send(kept(3, vec![says(at() + 1, "two")])).unwrap();
+    until("it comes", || a.bodies().len() == 2).await;
+    a.client.save_now();
+    assert_eq!(a.saved(), [1]);
+    // Next time it all comes again, and what was saved is there once.
+    let d2 = d.as_it_is();
+    let b = app(Some(d2.0.clone()), SLOW).await;
+    b.give.send(again(2, true, vec![BackendEvent::BlockedList { acis: vec![aci(5)] }])).unwrap();
+    b.give.send(again(3, true, vec![says(at() + 1, "two")])).unwrap();
+    until("they're saved", || b.saved().last() == Some(&3)).await;
+    assert_eq!(b.bodies(), ["one", "two"]);
+    assert!(b.client.blocked().contains(&aci(5)));
+}

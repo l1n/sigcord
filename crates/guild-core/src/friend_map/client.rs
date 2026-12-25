@@ -25,6 +25,7 @@ pub(super) struct MapCell {
     /// When we last saved, so a busy map writes at most every few seconds
     /// (None: on the next tick).
     saved: Mutex<Option<std::time::Instant>>,
+    saving: Mutex<()>,
     /// Said once that this backend can't carry the map.
     unsupported: std::sync::atomic::AtomicBool,
 }
@@ -58,6 +59,7 @@ impl MapCell {
             map: Mutex::new(map),
             events: broadcast::channel(256).0,
             saved: Mutex::new(Some(std::time::Instant::now())),
+            saving: Default::default(),
             unsupported: Default::default(),
         }
     }
@@ -130,20 +132,24 @@ fn details<'a>(e: &Engine, people: impl Iterator<Item = (&'a Aci, &'a str)>) -> 
         .collect()
 }
 
-/// Save the map's state if it changed.
-pub(super) fn save(c: &Client) {
-    let Some(dir) = c.inner.opts.data_dir.clone() else { return };
+/// Save the map's state if it changed. Whether it's on disk.
+pub(super) fn save(c: &Client) -> bool {
+    let Some(dir) = c.inner.opts.data_dir.clone() else { return true };
+    // One at a time: what another is still writing isn't on disk yet.
+    let _one = c.inner.map.saving.lock().unwrap_or_else(|e| e.into_inner());
     let state = {
         let mut m = c.inner.map.map.lock().unwrap();
         if !m.take_dirty() {
-            return;
+            return true;
         }
         m.state.clone()
     };
     *c.inner.map.saved.lock().unwrap() = Some(std::time::Instant::now());
-    if let Err(e) = store(&dir, &state, c.vault()) {
+    let done = store(&dir, &state, c.vault());
+    if let Err(e) = &done {
         tracing::error!("could not save the friend map: {e}");
     }
+    done.is_ok()
 }
 
 /// A friend's payload for the log: never whose, or where.
@@ -187,7 +193,7 @@ fn asks_to_talk(e: &Engine, who: &Aci) -> bool {
 /// after.
 pub(super) fn on_payload(c: &Client, e: &Engine, from: Aci, device: u32, bytes: &[u8]) {
     let Some(payload) = wire::decode(bytes) else { return };
-    let outs = if &from == e.me() {
+    let mut outs = if &from == e.me() {
         // Our other devices: which of us is the location source.
         if !payload.is_own() {
             return;
@@ -222,6 +228,10 @@ pub(super) fn on_payload(c: &Client, e: &Engine, from: Aci, device: u32, bytes: 
             }
         }
     };
+    // The last run may have told of it.
+    if e.is_quiet() {
+        outs.retain(|o| !matches!(o, Out::Event(e) if *e != MapEvent::Changed));
+    }
     if !outs.is_empty() {
         let c = c.clone();
         tokio::spawn(async move { c.map_run(outs).await });

@@ -52,6 +52,7 @@ impl SessionStore for SqliteProtocolStore {
         &self,
         address: &ProtocolAddress,
     ) -> Result<Option<SessionRecord>, SignalProtocolError> {
+        let mut db = self.store.connection().await.into_protocol_error()?;
         let device_id: u8 = address.device_id().into();
         let name = address.name();
         let record = query!(
@@ -61,7 +62,7 @@ impl SessionStore for SqliteProtocolStore {
             device_id,
             self.identity,
         )
-        .fetch_optional(&self.store.db)
+        .fetch_optional(&mut *db)
         .await
         .into_protocol_error()?;
         // sigcord: one libsignal can't read is no session, as in Signal's apps,
@@ -84,7 +85,7 @@ impl SessionStore for SqliteProtocolStore {
         let address = address.name();
         let record = record.serialize()?;
 
-        let mut transaction = self.store.begin_write().await.into_protocol_error()?;
+        let mut transaction = self.store.begin_connection().await.into_protocol_error()?;
 
         // Note: It is faster to do the update in a separate query and only insert the record if
         // the update did not do anything.
@@ -129,6 +130,7 @@ impl SessionStoreExt for SqliteProtocolStore {
         &self,
         name: &ServiceId,
     ) -> Result<Vec<DeviceId>, SignalProtocolError> {
+        let mut db = self.store.connection().await.into_protocol_error()?;
         let address = name.service_id_string();
         let device_id: u8 = (*DEFAULT_DEVICE_ID).into();
         query_scalar!(
@@ -138,7 +140,7 @@ impl SessionStoreExt for SqliteProtocolStore {
             device_id,
             self.identity,
         )
-        .fetch_all(&self.store.db)
+        .fetch_all(&mut *db)
         .await
         .map(|device_ids| {
             device_ids
@@ -151,6 +153,7 @@ impl SessionStoreExt for SqliteProtocolStore {
 
     /// Remove a session record for a recipient ID + device ID tuple.
     async fn delete_session(&self, address: &ProtocolAddress) -> Result<(), SignalProtocolError> {
+        let mut db = self.store.connection().await.into_protocol_error()?;
         let device_id: u8 = address.device_id().into();
         let address = address.name();
         query!(
@@ -159,7 +162,7 @@ impl SessionStoreExt for SqliteProtocolStore {
             device_id,
             self.identity,
         )
-        .execute(&self.store.db)
+        .execute(&mut *db)
         .await
         .into_protocol_error()?;
         Ok(())
@@ -170,13 +173,14 @@ impl SessionStoreExt for SqliteProtocolStore {
     ///
     /// Returns the number of deleted sessions.
     async fn delete_all_sessions(&self, name: &ServiceId) -> Result<usize, SignalProtocolError> {
+        let mut db = self.store.connection().await.into_protocol_error()?;
         let address = name.service_id_string();
         let res = query!(
             "DELETE FROM sessions WHERE address = ? AND identity = ?",
             address,
             self.identity
         )
-        .execute(&self.store.db)
+        .execute(&mut *db)
         .await
         .map_err(SqliteStoreError::from)?;
         Ok(res.rows_affected().try_into().expect("usize overflow"))
@@ -187,13 +191,14 @@ impl SessionStoreExt for SqliteProtocolStore {
 impl PreKeyStore for SqliteProtocolStore {
     /// Look up the pre-key corresponding to `prekey_id`.
     async fn get_pre_key(&self, prekey_id: PreKeyId) -> Result<PreKeyRecord, SignalProtocolError> {
+        let mut db = self.store.connection().await.into_protocol_error()?;
         let id: u32 = prekey_id.into();
         let record = query_scalar!(
             "SELECT record FROM pre_keys WHERE id = ? AND identity = ?",
             id,
             self.identity
         )
-        .fetch_one(&self.store.db)
+        .fetch_one(&mut *db)
         .await
         .into_protocol_error()?;
         PreKeyRecord::deserialize(&record)
@@ -205,18 +210,20 @@ impl PreKeyStore for SqliteProtocolStore {
         prekey_id: PreKeyId,
         record: &PreKeyRecord,
     ) -> Result<(), SignalProtocolError> {
-        self.insert_pre_key(&self.store.db, prekey_id, record).await
+        let mut db = self.store.connection().await.into_protocol_error()?;
+        self.insert_pre_key(&mut *db, prekey_id, record).await
     }
 
     /// Remove the entry for `prekey_id`.
     async fn remove_pre_key(&mut self, prekey_id: PreKeyId) -> Result<(), SignalProtocolError> {
+        let mut db = self.store.connection().await.into_protocol_error()?;
         let id: u32 = prekey_id.into();
         query!(
             "DELETE FROM pre_keys WHERE id = ? AND identity = ?",
             id,
             self.identity
         )
-        .execute(&self.store.db)
+        .execute(&mut *db)
         .await
         .into_protocol_error()?;
         Ok(())
@@ -455,13 +462,14 @@ impl SignedPreKeyStore for SqliteProtocolStore {
         &self,
         signed_prekey_id: SignedPreKeyId,
     ) -> Result<SignedPreKeyRecord, SignalProtocolError> {
+        let mut db = self.store.connection().await.into_protocol_error()?;
         let id: u32 = signed_prekey_id.into();
         let bytes = query_scalar!(
             "SELECT record FROM signed_pre_keys WHERE id = ? AND identity = ?",
             id,
             self.identity,
         )
-        .fetch_one(&self.store.db)
+        .fetch_one(&mut *db)
         .await
         .map_err(SqliteStoreError::from)?;
         SignedPreKeyRecord::deserialize(&bytes)
@@ -473,6 +481,7 @@ impl SignedPreKeyStore for SqliteProtocolStore {
         signed_prekey_id: SignedPreKeyId,
         record: &SignedPreKeyRecord,
     ) -> Result<(), SignalProtocolError> {
+        let mut db = self.store.connection().await.into_protocol_error()?;
         let id: u32 = signed_prekey_id.into();
         let bytes = record.serialize()?;
         query!(
@@ -483,7 +492,7 @@ impl SignedPreKeyStore for SqliteProtocolStore {
             self.identity,
             bytes,
         )
-        .execute(&self.store.db)
+        .execute(&mut *db)
         .await
         .into_protocol_error()?;
         Ok(())
@@ -529,13 +538,14 @@ impl KyberPreKeyStore for SqliteProtocolStore {
         &self,
         kyber_prekey_id: KyberPreKeyId,
     ) -> Result<KyberPreKeyRecord, SignalProtocolError> {
+        let mut db = self.store.connection().await.into_protocol_error()?;
         let id: u32 = kyber_prekey_id.into();
         let bytes = query_scalar!(
             "SELECT record FROM kyber_pre_keys WHERE id = ? AND identity = ?",
             id,
             self.identity,
         )
-        .fetch_one(&self.store.db)
+        .fetch_one(&mut *db)
         .await
         .into_protocol_error()?;
         KyberPreKeyRecord::deserialize(&bytes)
@@ -547,7 +557,8 @@ impl KyberPreKeyStore for SqliteProtocolStore {
         kyber_prekey_id: KyberPreKeyId,
         record: &KyberPreKeyRecord,
     ) -> Result<(), SignalProtocolError> {
-        self.insert_kyber_pre_key(&self.store.db, kyber_prekey_id, record)
+        let mut db = self.store.connection().await.into_protocol_error()?;
+        self.insert_kyber_pre_key(&mut *db, kyber_prekey_id, record)
             .await
     }
 
@@ -561,7 +572,7 @@ impl KyberPreKeyStore for SqliteProtocolStore {
         ec_prekey_id: SignedPreKeyId,
         base_key: &PublicKey,
     ) -> Result<(), SignalProtocolError> {
-        let mut transaction = self.store.begin_write().await.into_protocol_error()?;
+        let mut transaction = self.store.begin_connection().await.into_protocol_error()?;
 
         let kyber_prekey_id: u32 = kyber_prekey_id.into();
 
@@ -742,9 +753,10 @@ impl KyberPreKeyStoreExt for SqliteProtocolStore {
 impl IdentityKeyStore for SqliteProtocolStore {
     /// Return the single specific identity the store is assumed to represent, with private key.
     async fn get_identity_key_pair(&self) -> Result<IdentityKeyPair, SignalProtocolError> {
+        let mut db = self.store.connection().await.into_protocol_error()?;
         let key = self.identity.identity_key_pair_key();
         let bytes = query_scalar!("SELECT value FROM kv WHERE key = ?", key)
-            .fetch_one(&self.store.db)
+            .fetch_one(&mut *db)
             .await
             .into_protocol_error()?;
         IdentityKeyPair::try_from(&*bytes)
@@ -780,7 +792,7 @@ impl IdentityKeyStore for SqliteProtocolStore {
         let address = address.name();
         let bytes = identity.serialize();
 
-        let mut tx = self.store.begin_write().await.into_protocol_error()?;
+        let mut tx = self.store.begin_connection().await.into_protocol_error()?;
 
         // Note: It is faster to do the update in a separate query and only insert the record if
         // the update did not do anything.
@@ -848,6 +860,7 @@ impl IdentityKeyStore for SqliteProtocolStore {
         &self,
         address: &ProtocolAddress,
     ) -> Result<Option<IdentityKey>, SignalProtocolError> {
+        let mut db = self.store.connection().await.into_protocol_error()?;
         let address = address.name();
         query_scalar!(
             "SELECT record FROM identities
@@ -855,7 +868,7 @@ impl IdentityKeyStore for SqliteProtocolStore {
             address,
             self.identity,
         )
-        .fetch_optional(&self.store.db)
+        .fetch_optional(&mut *db)
         .await
         .into_protocol_error()?
         .map(|bytes| IdentityKey::decode(&bytes))
@@ -872,6 +885,7 @@ impl SenderKeyStore for SqliteProtocolStore {
         distribution_id: Uuid,
         record: &SenderKeyRecord,
     ) -> Result<(), SignalProtocolError> {
+        let mut db = self.store.connection().await.into_protocol_error()?;
         let address = sender.name();
         let device_id: u8 = sender.device_id().into();
         let record = record.serialize()?;
@@ -886,7 +900,7 @@ impl SenderKeyStore for SqliteProtocolStore {
             distribution_id,
             record,
         )
-        .execute(&self.store.db)
+        .execute(&mut *db)
         .await
         .into_protocol_error()?;
         Ok(())
@@ -898,6 +912,7 @@ impl SenderKeyStore for SqliteProtocolStore {
         sender: &ProtocolAddress,
         distribution_id: Uuid,
     ) -> Result<Option<SenderKeyRecord>, SignalProtocolError> {
+        let mut db = self.store.connection().await.into_protocol_error()?;
         let address = sender.name();
         let device_id: u8 = sender.device_id().into();
         query_scalar!(
@@ -908,7 +923,7 @@ impl SenderKeyStore for SqliteProtocolStore {
             self.identity,
             distribution_id,
         )
-        .fetch_optional(&self.store.db)
+        .fetch_optional(&mut *db)
         .await
         .into_protocol_error()?
         .map(|record| SenderKeyRecord::deserialize(&record))

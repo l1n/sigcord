@@ -88,6 +88,21 @@ diff -ruN a/src/configuration.rs b/src/configuration.rs
      storage_url: Url,
      cdn_urls: HashMap<u32, Url>,
      pub certificate_authorities: Vec<String>,
+diff -ruN a/src/messagepipe.rs b/src/messagepipe.rs
+--- a/src/messagepipe.rs
++++ b/src/messagepipe.rs
+@@ -42,6 +42,11 @@
+ );
+ 
+ impl AckHandle {
++    /// sigcord: for one that didn't come from the server just now.
++    pub fn none() -> Self {
++        Self(None)
++    }
++
+     /// Acknowledge this envelope: the server removes it from its queue.
+     pub fn ack(mut self) {
+         if let Some((responder, response)) = self.0.take() {
 diff -ruN a/src/sender.rs b/src/sender.rs
 --- a/src/sender.rs
 +++ b/src/sender.rs

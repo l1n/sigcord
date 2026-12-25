@@ -26,8 +26,10 @@ use libsignal_service::{
 use serde::{Deserialize, Serialize};
 use tracing::trace;
 
+mod journal;
 mod stories;
 
+pub use journal::{Journal, Journaled, TRIES};
 pub use stories::StoriesStore;
 
 use crate::{
@@ -474,6 +476,8 @@ pub trait ContentsStore: Send + Sync {
 /// The manager store trait combining all other stores into a single one
 pub trait Store:
     StateStore<StateStoreError = Self::Error>
+    // sigcord: what the app hasn't saved yet (journal.rs).
+    + Journal
     + ContentsStore<ContentsStoreError = Self::Error>
     + StoriesStore
     + Send

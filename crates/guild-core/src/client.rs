@@ -48,6 +48,7 @@ mod read_press;
 mod refusal;
 mod report_spam;
 mod reports;
+mod saving;
 mod send_rules;
 mod sending;
 mod server_read;
@@ -339,6 +340,8 @@ struct Inner {
     shutdown: tokio::sync::Notify,
     /// The backend says Signal's storage changed: read chat folders again.
     chats_changed: tokio::sync::Notify,
+    /// Save now, not at the next tick (client/saving.rs).
+    save_soon: tokio::sync::Notify,
     /// The friend map (friend_map/client.rs).
     map: friend_map_glue::MapCell,
     /// Messages with files on their way out (client/sending.rs).
@@ -518,6 +521,7 @@ impl Client {
                 last_plan: Mutex::new(HashMap::new()),
                 shutdown: tokio::sync::Notify::new(),
                 chats_changed: tokio::sync::Notify::new(),
+                save_soon: tokio::sync::Notify::new(),
                 map: friend_map_glue::MapCell::new(opts_dir.as_deref(), &vault, map_source),
                 outbox: Default::default(),
                 cdn: crate::cdn::Breaker::new(files_pause),
@@ -691,34 +695,27 @@ impl Client {
 
     async fn apply_batch(&self, batch: Vec<BackendEvent>) {
         let settle;
+        let mut again = false;
         let (changes, cmds) = {
             let mut e = self.inner.engine.lock().unwrap();
             let mut changes = vec![];
             let mut cmds = vec![];
             settle = batch.iter().any(|e| matches!(e, BackendEvent::HistoryTransfer { status } if status.ended()));
             for ev in batch {
-                if matches!(ev, BackendEvent::StorageChanged) {
-                    self.inner.chats_changed.notify_one();
-                }
-                if matches!(ev, BackendEvent::Connection { connected: true }) {
-                    self.inner.cdn.retry_now();
-                    self.repair_soon();
-                }
-                self.profile_event(&e, &ev);
-                let ev = match self.call_signal(&e, ev) {
-                    Some(ev) => ev,
-                    None => continue,
-                };
-                let (c, k) = e.handle(ev);
-                changes.extend(c);
-                cmds.extend(k);
+                again |= self.take_in(&mut e, ev, &mut changes, &mut cmds);
             }
+            self.saved_in_memory(&mut e);
             self.tell_notes(&mut e);
             (changes, cmds)
         };
         self.emit(changes);
         if settle {
             self.settle_history().await;
+        } else if again {
+            // One of these may be what ended the last run: the backend gives
+            // the next once this one is saved.
+            let c = self.clone();
+            let _ = tokio::task::spawn_blocking(move || c.flush(false)).await;
         }
         self.run(cmds).await;
     }
@@ -726,12 +723,18 @@ impl Client {
     async fn save_loop(&self) {
         let mut ticks: u32 = 0;
         loop {
-            tokio::select! {
-                _ = tokio::time::sleep(self.inner.opts.save_interval) => {}
+            let soon = tokio::select! {
+                _ = tokio::time::sleep(self.inner.opts.save_interval) => false,
+                _ = self.inner.save_soon.notified() => true,
                 _ = self.inner.shutdown.notified() => return,
-            }
+            };
             if self.stopped() {
                 return;
+            }
+            if soon {
+                let c = self.clone();
+                let _ = tokio::task::spawn_blocking(move || c.flush(false)).await;
+                continue;
             }
             // Our groups once the backend gives them, if the last read
             // failed (every 20 ticks: 30 s by default).
@@ -849,12 +852,18 @@ impl Client {
             return false;
         }
         let mut kept = true;
-        let (ops, snap) = {
+        let (ops, mut snap, up_to) = {
             let mut e = self.inner.engine.lock().unwrap();
             // What isn't in memory stays readable until it's on disk.
-            let ops = e.outbox();
+            let mut ops = e.outbox();
+            let up_to = e.to_save();
             let snap = e.take_state_dirty().then(|| e.snapshot());
-            (ops, snap)
+            // How far the backend's are saved goes last (engine/saving.rs),
+            // and is no reason to write by itself.
+            if let (Some(up_to), None, false) = (up_to, &snap, ops.is_empty()) {
+                ops.push(crate::store::StoreOp::Saved { up_to });
+            }
+            (ops, snap, up_to)
         };
         let store = self.inner.store.lock().unwrap().clone();
         if let Some(store) = &store {
@@ -865,9 +874,14 @@ impl Client {
                     self.notice(format!("Couldn't save messages: {e}"));
                 }
             }
+            tracing::trace!(kept, ops = ops.len(), "wrote messages");
             let mut e = self.inner.engine.lock().unwrap();
             e.written(&ops);
             e.trim();
+        }
+        if let Some(snap) = snap.as_mut().filter(|_| !kept) {
+            // It can't speak for messages that aren't on disk.
+            snap.saved = self.inner.engine.lock().unwrap().saved_up_to();
         }
         if let Some(snap) = snap {
             save_snapshot(dir, &snap, self.vault()).unwrap_or_else(|e| {
@@ -875,6 +889,15 @@ impl Client {
                 tracing::error!("could not save state: {e}");
                 self.notice(format!("Couldn't save local state: {e}"));
             });
+        }
+        tracing::trace!(kept, up_to, "saved");
+        // The friend map's payloads come the same way.
+        if up_to.is_some() {
+            kept &= friend_map_glue::save(self);
+        }
+        self.inner.engine.lock().unwrap().save_ended(up_to, kept);
+        if let (Some(up_to), true) = (up_to, kept) {
+            self.inner.backend.saved(up_to);
         }
         kept
     }
@@ -1023,17 +1046,8 @@ impl Client {
     /// Feed an event through the engine (public so tests and backends can
     /// inject events).
     pub async fn apply(&self, ev: BackendEvent) {
-        if matches!(ev, BackendEvent::StorageChanged) {
-            self.inner.chats_changed.notify_one();
-        }
-        let (changes, cmds) = {
-            let mut e = self.inner.engine.lock().unwrap();
-            self.profile_event(&e, &ev);
-            match self.call_signal(&e, ev) {
-                Some(ev) => e.handle(ev),
-                None => return,
-            }
-        };
+        let (mut changes, mut cmds) = (vec![], vec![]);
+        self.take_in(&mut self.inner.engine.lock().unwrap(), ev, &mut changes, &mut cmds);
         self.emit(changes);
         self.run(cmds).await;
     }
@@ -3194,6 +3208,7 @@ impl Client {
             self.tell_notes(&mut e);
             (newly, !e.is_request(group))
         };
+        self.save_what_was_read();
         self.emit(vec![Change::Servers]);
         (newly, receipts)
     }

@@ -15,13 +15,36 @@ use presage::{
     proto::{Verified, verified},
     store::{ContentsStore, MessageIterationOrder, MessagesQueryParams, StickerPack, Thread},
 };
-use sqlx::{query, query_as, query_scalar, types::Json};
+use sqlx::{SqliteConnection, query, query_as, query_scalar, types::Json};
 
 use crate::{
     SqliteStore, SqliteStoreError,
     data::{SqlContact, SqlGroup, SqlMessage, SqlProfile, SqlStickerPack},
     error::SqlxErrorExt,
 };
+
+/// sigcord: `ContentsStore::delete_message`, within a transaction too.
+pub(crate) async fn delete_message(
+    db: &mut SqliteConnection,
+    thread: &Thread,
+    timestamp: u64,
+) -> Result<bool, SqliteStoreError> {
+    let timestamp: i64 = timestamp
+        .try_into()
+        .map_err(|_| SqliteStoreError::InvalidFormat)?;
+    let (group_master_key, recipient_id) = thread.unzip();
+    let res = query!(
+        "DELETE FROM thread_messages
+            WHERE ts = ? AND thread_id = (
+                SELECT id FROM threads WHERE group_master_key = ? OR recipient_id = ?)",
+        timestamp,
+        group_master_key,
+        recipient_id,
+    )
+    .execute(db)
+    .await?;
+    Ok(res.rows_affected() > 0)
+}
 
 impl ContentsStore for SqliteStore {
     type ContentsStoreError = SqliteStoreError;
@@ -211,21 +234,7 @@ impl ContentsStore for SqliteStore {
         thread: &Thread,
         timestamp: u64,
     ) -> Result<bool, Self::ContentsStoreError> {
-        let timestamp: i64 = timestamp
-            .try_into()
-            .map_err(|_| SqliteStoreError::InvalidFormat)?;
-        let (group_master_key, recipient_id) = thread.unzip();
-        let res = query!(
-            "DELETE FROM thread_messages
-            WHERE ts = ? AND thread_id = (
-                SELECT id FROM threads WHERE group_master_key = ? OR recipient_id = ?)",
-            timestamp,
-            group_master_key,
-            recipient_id,
-        )
-        .execute(&self.db)
-        .await?;
-        Ok(res.rows_affected() > 0)
+        delete_message(&mut *self.db.acquire().await?, thread, timestamp).await
     }
 
     async fn message(

@@ -42,6 +42,11 @@ pub struct AckHandle(
 );
 
 impl AckHandle {
+    /// sigcord: for one that didn't come from the server just now.
+    pub fn none() -> Self {
+        Self(None)
+    }
+
     /// Acknowledge this envelope: the server removes it from its queue.
     pub fn ack(mut self) {
         if let Some((responder, response)) = self.0.take() {

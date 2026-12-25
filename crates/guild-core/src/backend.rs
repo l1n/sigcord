@@ -310,6 +310,20 @@ pub struct Quote {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "type")]
 pub enum BackendEvent {
+    /// What one thing from Signal came to, in order, from a backend that
+    /// keeps it until [`Backend::saved`] says its id (or a later one) is on
+    /// our disk. `again`: the app ended before it said so, and this is the
+    /// backend's copy; `told`: it had been given to that earlier run, which
+    /// may have notified of it (see docs/design/broken-sessions.md, "Until
+    /// core has saved it", and client/saving.rs).
+    Kept {
+        id: u64,
+        #[serde(default)]
+        again: bool,
+        #[serde(default)]
+        told: bool,
+        events: Vec<BackendEvent>,
+    },
     /// A message in a group. Messages we sent from another of our devices
     /// arrive here too, with `author` = us.
     Message {
@@ -957,6 +971,9 @@ pub trait Backend: Send + Sync + 'static {
     /// brought, is on core's disk: the backend may let go of what it kept
     /// to do it over.
     async fn history_settled(&self) {}
+    /// Everything given up to this [`BackendEvent::Kept`] is on our disk:
+    /// the backend may let go of its copies. Must not wait.
+    fn saved(&self, _up_to: u64) {}
     /// Whether the same data folder may come to hold another account, by
     /// linking again: that account then starts empty. A bot's folder is its
     /// account's, though `me` may change: once its PNI, now its ACI.
