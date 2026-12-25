@@ -39,6 +39,7 @@ pub mod ask;
 pub mod burst;
 mod days;
 pub mod explored;
+mod recap_art;
 pub mod extras;
 mod extras_demo;
 pub mod footprint;

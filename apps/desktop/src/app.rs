@@ -423,6 +423,8 @@ pub struct GuildApp {
     nav: keys::NavState,
     /// The NEW line, Jump to Present and jumps to a reply's original.
     jumps: unread::Jumps,
+    /// The friend map, over everything but the rail (friend_map).
+    pub map: Option<Entity<crate::friend_map::MapScreen>>,
 }
 
 pub fn now_ms_pub() -> u64 {
@@ -540,7 +542,7 @@ impl GuildApp {
             this.window_active = in_front(window);
             // Back in front: the open chat is seen again, so what came
             // while we were away is read now (as the phone's backInFront).
-            if this.window_active && !was {
+            if this.chat_in_sight() && !was {
                 if let Some(g) = this.selected_gid() {
                     this.client.read_open(&g);
                 }
@@ -687,6 +689,7 @@ impl GuildApp {
             home: Default::default(),
             nav: Default::default(),
             jumps: Default::default(),
+            map: None,
         };
         app.reload_servers();
         // Open the first real server if there is one.
@@ -795,9 +798,9 @@ impl GuildApp {
         self.forget_marker_on_act();
         // What's on screen is read, unless it was marked unread during this
         // visit (DESIGN.md, Navigation: Mark Unread). Not while the window
-        // isn't in front: the chat isn't seen then, so what comes stays
+        // isn't in front, or under the map: the chat isn't seen then, so what comes stays
         // unread, without read receipts, and notifies, as on the phone.
-        if self.window_active {
+        if self.chat_in_sight() {
             self.client.read_open(&g);
         }
     }
@@ -984,6 +987,8 @@ impl GuildApp {
 
     /// Drop what belongs to the open channel: reply, pickers, edit, files.
     fn clear_channel_state(&mut self) {
+        // Going to a chat leaves the map.
+        self.map = None;
         self.call.view = None;
         self.call.tray = None;
         self.msg_limit = older::PAGE;
@@ -1994,14 +1999,18 @@ impl Render for GuildApp {
         crate::dock::retitle(window);
         self.emoji_seq = 0;
         self.sync_emoji_search(window, cx);
+        // The friend map takes the place of all but the rail.
+        let map = self.map.clone();
         // Search results take the member list's place.
-        let thread = if self.search.is_none() { self.render_thread_panel(cx) } else { None };
-        let right = match self.render_search_panel(cx).or(thread) {
+        let thread = if map.is_none() && self.search.is_none() { self.render_thread_panel(cx) } else { None };
+        let search = if map.is_none() { self.render_search_panel(cx) } else { None };
+        let right = match search.or(thread) {
+            _ if map.is_some() => None,
             Some(p) => Some(p),
             None if self.selected_server != HOME && !self.nav.members_hidden => Some(self.render_members(cx).into_any_element()),
             None => None,
         };
-        if std::mem::take(&mut self.onboard_check) && self.selected_server != HOME {
+        if map.is_none() && std::mem::take(&mut self.onboard_check) && self.selected_server != HOME {
             self.maybe_offer_onboarding(window, cx);
         }
         if std::mem::take(&mut self.events_pending) {
@@ -2031,15 +2040,20 @@ impl Render for GuildApp {
         let call_view = self.call_view_open();
         // The chat shows the inbox under its header; with the call view in
         // its place (⌘I still works), the window's corner does.
-        let inbox = if call_view { self.render_inbox(cx) } else { None };
+        let inbox = if call_view || map.is_some() { self.render_inbox(cx) } else { None };
         let right = if call_view { None } else { right };
-        if call_view {
+        if call_view || map.is_some() {
             // No composer or message list on screen (keys.rs, spots.rs).
             self.nav.composer_live = false;
             self.nav.spots.drawn = None;
             self.jumps.present_up = false;
         }
-        let main = if call_view { self.render_call_view(window, cx) } else { self.render_chat(window, cx).into_any_element() };
+        let sidebar = map.is_none().then(|| self.render_sidebar(window, cx).into_any_element());
+        let main = match map {
+            Some(map) => self.render_map_place(map, cx),
+            None if call_view => self.render_call_view(window, cx),
+            None => self.render_chat(window, cx).into_any_element(),
+        };
         // After the chat: toasts keep above its Jump to Present.
         let toasts = self.render_toasts(window, cx);
         div()
@@ -2057,7 +2071,7 @@ impl Render for GuildApp {
             .text_color(t::text())
             .text_sm()
             .child(self.render_rail(cx))
-            .child(self.render_sidebar(window, cx))
+            .children(sidebar)
             .child(main)
             .children(right)
             .children(toasts)
@@ -2102,7 +2116,7 @@ impl GuildApp {
             .bg(t::rail())
             .overflow_y_scroll();
         for (ix, s) in self.servers.clone().into_iter().enumerate() {
-            let selected = s.id == self.selected_server;
+            let selected = self.map.is_none() && s.id == self.selected_server;
             let is_home = s.id == HOME;
             let label: AnyElement = if is_home {
                 div().child("S").into_any_element()
@@ -2231,21 +2245,26 @@ impl GuildApp {
             );
         }
         col = col.children(self.render_stories_button(cx));
-        // The friend map (off until turned on, inside).
+        // The friend map (off until turned on, inside). Again leaves it.
+        let on_map = self.map.is_some();
         col = col.child(
             div()
                 .id("friend-map")
+                .debug_selector(|| "friend-map".into())
                 .size(px(48.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(24.))
-                .bg(t::chat())
+                .rounded(px(if on_map { 16. } else { 24. }))
+                .bg(if on_map { t::green() } else { t::chat() })
                 .cursor_pointer()
                 .hover(|st| st.rounded(px(16.)).bg(t::green()))
                 .tooltip_text("Friend Map")
-                .child(tw::icon("map-pinned", px(22.)).text_color(t::green()))
-                .on_click(cx.listener(|_, _, window, cx| {
+                .child(tw::icon("map-pinned", px(22.)).text_color(if on_map { t::on_fill() } else { t::green() }))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if this.map.is_some() {
+                        return this.leave_map(cx);
+                    }
                     // After this click lets go of the app: open reads it,
                     // and reading it mid-update aborts the whole app.
                     let app = cx.entity();

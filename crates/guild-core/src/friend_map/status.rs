@@ -126,7 +126,7 @@ pub fn of(who: Option<&Aci>, life: Option<&Life>, said: &Said, r: &Reader, quiet
             (false, _) => format!("On the way to {to}"),
         };
         let short = Some(if near { "Nearly there" } else { "On the way" }.into()).filter(|_| !t.you || r.you != "you");
-        return StatusView { short, lasting: t.eta.filter(|_| !near).map(|e| format!("{} to go", words::eta(e))), ..view(if near { "arriving" } else { "on_my_way" }, line) };
+        return StatusView { short, lasting: t.eta.filter(|_| !near).map(|e| format!("· {} to go", words::eta(e))), ..view(if near { "arriving" } else { "on_my_way" }, line) };
     }
     let Some(part) = life.and_then(Life::now) else { return view("spot", "On the map".into()) };
     // With whom: the reader first.
@@ -269,7 +269,7 @@ mod tests {
         assert_eq!((gone("precise").as_deref(), gone("approximate")), (Some("Last seen at home"), None));
         let trip = |you, dm, eta| Some(TripWire { id: 1, n: if you { "" } else { "Café" }.into(), d: None, you, dm, eta, end: false, arr: false });
         let t = say("precise", trip(false, Some(2_000), Some(600)), 1);
-        assert_eq!((t.icon, t.line.as_str(), t.lasting.as_deref()), ("on_my_way", "On the way to Café", Some("about 10 min to go")));
+        assert_eq!((t.icon, t.line.as_str(), t.lasting.as_deref()), ("on_my_way", "On the way to Café", Some("· about 10 min to go")));
         assert_eq!(say("precise", trip(true, Some(2_000), None), 1).line, "On the way to you");
         let t = say("precise", trip(true, Some(120), Some(90)), 1);
         assert_eq!((t.icon, t.line.as_str(), t.lasting), ("arriving", "Nearly with you", None));

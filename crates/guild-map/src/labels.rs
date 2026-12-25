@@ -288,6 +288,10 @@ pub fn place(tiles: &[Tile], w: f32, h: f32, zoom: f32, turn: f32, keep: &[u32],
         if out.len() >= MOST {
             break;
         }
+        // A wider tile standing in has some of its neighbour's too.
+        if out.iter().any(|s: &Shown| s.id == id) {
+            continue;
+        }
         let (size, wide) = (n.size as f32, width(&n.text, n.size as f32));
         let lines = n.text.lines().count().max(1) as f32;
         let r = size * 0.62 * lines + 1.5;

@@ -14,6 +14,7 @@ pub mod draw;
 pub mod labels;
 pub mod mvt;
 pub mod palette;
+pub mod spin;
 pub mod source;
 pub mod style;
 

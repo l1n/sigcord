@@ -32,6 +32,57 @@ impl GuildApp {
         });
     }
 
+    /// The map isn't covered by the switcher or the inbox, which have the
+    /// keyboard.
+    pub(super) fn nothing_over_map(&self) -> bool {
+        self.nav.switcher.is_none() && self.nav.inbox.is_none()
+    }
+
+    /// The open chat is on screen, in front: what comes in it is read.
+    pub(super) fn chat_in_sight(&self) -> bool {
+        self.window_active && self.map.is_none()
+    }
+
+    /// The friend map is on screen, in front.
+    pub fn looking_at_map(&self) -> bool {
+        self.window_active && self.map.is_some()
+    }
+
+    /// Back to the chat the map was opened over, which is seen again.
+    pub fn leave_map(&mut self, cx: &mut Context<Self>) {
+        if self.map.take().is_none() {
+            return;
+        }
+        if let Some(g) = self.selected_gid().filter(|_| self.chat_in_sight()) {
+            self.client.read_open(&g);
+        }
+        self.notification_seen(cx);
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub fn debug_selected_group(&self) -> Option<String> {
+        self.selected_group.clone()
+    }
+
+    /// This build and account can call.
+    pub fn can_call(&self) -> bool {
+        self.call.engine.is_some()
+    }
+
+    /// Call them, staying on the map: the call's panel shows over it.
+    pub fn call_from_map(&mut self, who: Aci, cx: &mut Context<Self>) {
+        self.place_call(who, cx);
+        cx.notify();
+    }
+
+    /// The map in the chat's place, and the sidebar's: a call's panel, which
+    /// is there, comes along.
+    pub(super) fn render_map_place(&mut self, map: Entity<crate::friend_map::MapScreen>, cx: &mut Context<Self>) -> AnyElement {
+        let call = self.render_call_panel(cx).map(|p| div().absolute().top_3().right_3().w(px(240.)).rounded(px(10.)).overflow_hidden().shadow_lg().occlude().child(p));
+        div().relative().flex_1().min_w_0().h_full().child(map).children(call).into_any_element()
+    }
+
     /// The same two on their profile card and member panel.
     pub fn render_map_buttons(&self, who: &Aci, cx: &mut Context<Self>) -> Option<Div> {
         let rows = self.client.member_actions(&ServerId(self.selected_server.clone()), who).rows;

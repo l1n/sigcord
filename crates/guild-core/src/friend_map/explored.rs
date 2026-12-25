@@ -398,21 +398,33 @@ pub struct Recap {
     pub stats: Vec<Stat>,
     /// "New: 🇫🇷 France, Paris, Lyon": the names, which can be left off.
     pub names: Option<String>,
-    /// The month's new squares (zoom 15), drawn only if asked for.
-    pub cells: Vec<(u32, u32)>,
+    /// The month's new squares (zoom 15), drawn only if asked for: the
+    /// biggest patch alone, as trips apart would be two specks.
+    pub shape: Vec<(u32, u32)>,
+    /// What's drawn otherwise: [`QUILT`] pieces across and down, each what
+    /// it is (0 to 2 a quarter of a circle, 3 a circle, 4 a soft square, 5 a
+    /// dot, 6 nothing) and the corner it's turned to, clockwise from the
+    /// upper left. Made of the numbers on the card alone.
+    pub quilt: Vec<(u8, u8)>,
     pub words: RecapWords,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct RecapWords {
     pub share: &'static str,
+    /// Where there's nowhere to share it to but a file.
+    pub save: &'static str,
     pub names: &'static str,
     pub squares: &'static str,
     pub note: &'static str,
 }
 
-const RECAP_WORDS: RecapWords = RecapWords {
+/// The pieces of a month's quilt, across and down.
+pub const QUILT: usize = 8;
+
+pub const RECAP_WORDS: RecapWords = RecapWords {
     share: "Share picture",
+    save: "Save picture",
     names: "Show place names",
     squares: "Show my squares",
     note: "Whoever you share it with sees what's on it. Your squares show the shape of where you went, without a map or a scale. Off, the pattern is made from the numbers alone.",
@@ -522,7 +534,7 @@ impl FriendMap {
         let around = self.state.me.map(|m| footprint::around(cells, m.lat, m.lon)).filter(|(n, _)| *n > 0);
         ExploredView {
             title: "Explored",
-            intro: "Where you've been, uncovered square by square while the map can see your location. It stays on this phone.",
+            intro: "Where you've been, uncovered square by square while the map can see your location. It stays on this device.",
             empty: cells.is_empty().then_some("Nothing yet. Go somewhere with the friend map on, and the map uncovers behind you."),
             stats: vec![
                 Stat { value: km2(footprint::area_km2(cells)), label: format!("in {}", many(cells.len(), "square", "squares")) },
@@ -539,7 +551,7 @@ impl FriendMap {
             world: "Whole world",
             compare: self.compare_view(now, name),
             forget: "Forget where I've been",
-            forget_ask: "Your squares, places and months go from this phone, for good.",
+            forget_ask: "Your squares, places and months go from this device, for good.",
             credit: ("Places made with Natural Earth", "https://www.naturalearthdata.com/"),
         }
     }
@@ -609,7 +621,10 @@ impl FriendMap {
         if more > 0 {
             line += &format!(" and {more} more");
         }
-        Some(Recap { id, title: month_name(id), stats, names: (!line.is_empty()).then(|| format!("New: {line}")), cells: m.cells.iter().map(|k| footprint::unkey(*k)).collect(), words: RECAP_WORDS })
+        let title = month_name(id);
+        let seed = std::iter::once(title.clone()).chain(stats.iter().map(|s| format!("{} {}", s.value, s.label))).collect::<Vec<_>>().join(" ");
+        let cells: Vec<_> = m.cells.iter().map(|k| footprint::unkey(*k)).collect();
+        Some(Recap { id, title, stats, names: (!line.is_empty()).then(|| format!("New: {line}")), shape: super::recap_art::patch(&cells), quilt: super::recap_art::quilt(&seed), words: RECAP_WORDS })
     }
 
     /// Explored squares inside a box of zoom-`z` tiles, for a map at about

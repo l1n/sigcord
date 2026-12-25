@@ -23,6 +23,7 @@ fn someone_who_doesnt_share_back_can_be_buzzed(cx: &mut TestAppContext) {
     s.runtime.block_on(you.map_share(&sam, Share { mode: Some(ShareMode::Ghost), ..Default::default() })).unwrap();
     let app = s.app();
     let map = s.vcx().update(|window, cx| crate::friend_map::open(app, window, cx));
+    s.press("map-sharing");
     let said = |s: &Sweep| s.cx.read(|cx| map.read(cx).debug_said());
 
     // It says so when it didn't go, and the next may follow at once.

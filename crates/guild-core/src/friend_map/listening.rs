@@ -332,7 +332,7 @@ impl FriendMap {
             rows,
             now: self.extras.listening.now.as_ref().map(|t| if t.a.is_empty() { format!("Now: {}", t.t) } else { format!("Now: {} by {}", t.t, t.a) }),
             ask: ASK,
-            cannot: "sigcord can't see what this phone is playing, so friends can't see your music from here. You see theirs.",
+            cannot: "sigcord can't see what this device is playing, so friends can't see your music from here. You see theirs.",
         }
     }
 }

@@ -125,6 +125,10 @@ struct Styled {
     used: u64,
 }
 
+/// How many zooms out a tile may stand in for one that isn't here, names
+/// and all.
+const WIDER: u8 = 6;
+
 /// Tiles, from memory, then disk, then the network.
 pub struct Tiles {
     dir: Option<PathBuf>,
@@ -282,6 +286,23 @@ impl Tiles {
     /// The names of a tile drawn before.
     pub fn names(&self, z: u8, x: u32, y: u32) -> Option<Arc<Vec<Name>>> {
         self.mem.lock().unwrap().get(&(z, x, y)).map(|s| s.names.clone())
+    }
+
+    /// The tiles on screen with their names; for one not drawn yet, the
+    /// nearest wider one that is, as it stands in for its ground too.
+    pub fn labelled(&self, on: impl IntoIterator<Item = (u8, u32, u32, f32, f32, f32)>) -> Vec<crate::labels::Tile> {
+        let mut out: Vec<crate::labels::Tile> = vec![];
+        for (z, x, y, left, top, size) in on {
+            let Some((up, names)) = (0..=z.min(WIDER)).find_map(|up| Some((up, self.names(z - up, x >> up, y >> up)?))) else { continue };
+            let (z, wx, wy, of) = (z - up, x >> up, y >> up, |v: u32, w: u32| (v - (w << up)) as f32);
+            // Once, however many it stands in for (and once more past the
+            // date line).
+            let t = crate::labels::Tile { names, z, x: wx, y: wy, left: left - of(x, wx) * size, top: top - of(y, wy) * size, size: size * (1u32 << up) as f32 };
+            if !out.iter().any(|o| (o.z, o.x, o.y) == (t.z, t.x, t.y) && (o.left - t.left).abs() < t.size / 2.0) {
+                out.push(t);
+            }
+        }
+        out
     }
 
     /// The same, decoded (for painting in Rust).

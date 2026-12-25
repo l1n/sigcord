@@ -61,7 +61,10 @@ fn line() -> Div {
 impl GuildApp {
     /// A right-click on `server`'s icon.
     pub(super) fn open_rail_menu(&mut self, server: String, name: String, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let menu = if server == self.selected_server { RailMenu::of(server, name, &self.tree, at) } else { RailMenu::of(server.clone(), name, &self.client.channels(&server), at) };
+        // Core's as it is now: `tree` may be a moment behind, and offer to
+        // read what was just read.
+        let tree = self.client.channels(&server);
+        let menu = RailMenu::of(server, name, &tree, at);
         self.chan_menu = None;
         self.cat_menu = None;
         self.copy_menu = None;

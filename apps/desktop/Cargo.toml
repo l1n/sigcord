@@ -50,6 +50,9 @@ base64 = "0.22"
 # TIFF: pasted pictures from macOS become PNG (app/paste.rs). WebP:
 # stickers, decoded at the size they're drawn (app/stickers.rs).
 image = { version = "0.25", default-features = false, features = ["png", "tiff", "webp"] }
+# The friend map's ground, drawn into pictures off the window's thread
+# (friend_map/cells.rs). GPUI's own SVG drawing builds the same version.
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 # The screenshots make an animated emoji (APNG) to upload.
 png = { version = "0.18", optional = true }
 # The screenshots' real keys and clicks (src/real_input.rs) go to the
@@ -264,6 +267,11 @@ presage-store-sqlite = { path = "../../third_party/presage/presage-store-sqlite"
 # aside: see third_party/presage/libsignal-service/SIGCORD-PATCH.md.
 [patch."https://github.com/whisperfish/libsignal-service-rs"]
 libsignal-service = { path = "../../third_party/presage/libsignal-service" }
+
+# The friend map turns its ground pixel by pixel (its spin.rs): half a
+# second a frame unoptimised.
+[profile.dev.package.guild-map]
+opt-level = 2
 
 # Unoptimized ML-KEM can stack-overflow decrypting PQXDH prekey messages.
 [profile.dev.package.libcrux-ml-kem]

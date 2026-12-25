@@ -263,10 +263,7 @@ fn handle(s: &Arc<Session>, c: &Client, r: MapReq) -> anyhow::Result<Value> {
         MapReq::MapPick { query } => json!(c.map_pick(&query)),
         MapReq::MapNames { tiles, w, h, zoom, turn, keep, over } => {
             let all = tiles_of(s);
-            let tiles: Vec<_> = tiles
-                .into_iter()
-                .filter_map(|(z, x, y, left, top, size)| Some(guild_map::labels::Tile { names: all.as_ref()?.names(z, x, y)?, z, x, y, left, top, size }))
-                .collect();
+            let tiles = all.map(|all| all.labelled(tiles)).unwrap_or_default();
             json!(guild_map::labels::place(&tiles, w, h, zoom, turn, &keep, &over))
         }
         MapReq::MapSearch { query } => json!(guild_core::map_stage::search::search(&c.map_view(), &query, guild_core::ids::now_ms())),

@@ -410,6 +410,16 @@ impl GuildApp {
             // A field still focused but no longer on screen isn't in the
             // context stack: nothing has the keyboard then.
             let in_field = ev.context_stack.iter().any(|c| c.contains("Input"));
+            // The friend map's: Esc closes what's open on it, then it; ← →
+            // go from friend to friend.
+            let map = app.read(cx).map.clone().filter(|_| !dialog && app.read(cx).nothing_over_map());
+            if let Some((map, k)) = map.zip(crate::friend_map::key(&ev.keystroke, in_field)) {
+                cx.stop_propagation();
+                if !map.update(cx, |m, cx| m.press_key(k, in_field, window, cx)) {
+                    app.update(cx, |this, cx| this.leave_map(cx));
+                }
+                return;
+            }
             let st = app.read(cx).key_state(dialog, in_field, window, cx);
             let Some(nav) = route(&ev.keystroke, &st) else { return };
             cx.stop_propagation();
@@ -442,6 +452,17 @@ impl GuildApp {
     }
 
     pub(super) fn do_nav(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(map) = self.map.clone() {
+            match nav {
+                Nav::Search => {
+                    self.close_switcher(window, cx);
+                    return map.update(cx, |m, cx| m.focus_search(window, cx));
+                }
+                // The chat's, which isn't in sight.
+                Nav::TogglePins | Nav::ToggleMembers | Nav::Upload | Nav::Picker(_) | Nav::Page { .. } | Nav::OldestUnread | Nav::MarkChannelRead | Nav::MarkServerRead | Nav::CancelReply | Nav::EditLast | Nav::Paste | Nav::Type(_) | Nav::FocusComposer => return,
+                _ => {}
+            }
+        }
         match nav {
             Nav::ToggleSwitcher => {
                 if self.nav.switcher.is_some() {

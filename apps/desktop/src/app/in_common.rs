@@ -261,7 +261,7 @@ fn intro(ic: &InCommon, request: bool, open: Open, all: All) -> Div {
 
 impl GuildApp {
     /// Open what an entry names, closing the card it was on. Public for
-    /// the friend map, a dialog over the app.
+    /// the friend map, which it leaves.
     pub fn open_in_common(&mut self, server: Option<String>, group: Option<String>, cx: &mut Context<Self>) {
         self.user_card = None;
         match (server, group) {
@@ -270,6 +270,7 @@ impl GuildApp {
                 if server != self.selected_server {
                     self.select_server(server, cx);
                 }
+                self.leave_map(cx);
             }
             (None, None) => {}
         }

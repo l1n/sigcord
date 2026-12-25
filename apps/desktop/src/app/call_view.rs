@@ -275,6 +275,8 @@ impl GuildApp {
     }
 
     pub(super) fn open_call_view(&mut self, g: GroupId, cx: &mut Context<Self>) {
+        // It's in the chat's place, under the map.
+        self.map = None;
         self.call.view = Some(g);
         cx.notify();
     }

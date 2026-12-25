@@ -117,6 +117,10 @@ impl GuildApp {
 
     /// ⌘[ / ⌘] and the mouse's buttons.
     pub(super) fn go_history(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // Back from the map is to the chat it was opened over.
+        if back && self.map.is_some() {
+            return self.leave_map(cx);
+        }
         let (servers, client) = (&self.servers, &self.client);
         let ok = |p: &Place| place_open(servers, client, p);
         let next = if back { self.nav.history.back(ok) } else { self.nav.history.forward(ok) };

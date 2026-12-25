@@ -520,6 +520,77 @@ stands in the middle of what's left, whichever card is open. We are a face
 among the others: with a friend the two are one pin, side by side, and
 whoever we look at has us beside them, never under them.
 
+**On the desktop** (`apps/desktop/src/friend_map`). The map takes everything
+right of the server rail; it was a dialog, which made it a thing to look
+into and not a place to be. The chat it was opened over stays as it was
+underneath, and isn't read while it's covered: what comes there notifies.
+Escape closes what's open on the map, the newest first, and then the map;
+going to any chat leaves it too. One panel over the left side holds the
+friends and the search, and in their place a friend's card, sharing or
+the settings, so a face is never under two layers; the stage is told its
+width (`View::left`) and keeps whoever we follow in the middle of the rest.
+←/→ go from friend to friend, a drag with Shift turns the map, and bursts
+and asks show on the map instead of as notifications while it's in front.
+
+The ground is made of pictures (`friend_map/cells.rs`), as on the phone and
+for the same reason: drawn anew each frame, a city's streets take most of
+the time a frame has (figures below). So it's cut into squares, each drawn off that thread by tiny-skia (GPUI's own
+SVG drawing already brings it), fog and all, for the next half zoom up, and
+then only moved and made smaller. All tiles of a level are one path for each
+pass, so that a street has no seam where tiles meet. Under the squares lie a
+few from two zooms wider: a flick or a zoom out always has something to
+show. Only the first moments of a view nothing covers are still drawn in
+the window, plainly.
+
+GPUI can't turn a picture, so while the map turns, its squares are read at
+an angle into one picture of the window (`guild_map::spin`), by all cores
+and within the frame: made in the background it would trail the faces. It
+has one pixel for each of the window's, half a sharp screen's, and fewer
+still on a machine too busy to keep up. It's sharp again when it stops.
+
+The pictures hold about 1 MB each on a sharp screen: some 130 MB in a full
+window, in memory and again on the graphics card, and more only while a
+window needs it. They go when the map closes.
+
+What a frame costs the window's thread while the map moves, in ms: the
+usual one, and what 1 in 20 are over. A 1728 × 1080 window on a sharp
+screen, an M3 with other builds running, optimised code, the demo's tiles
+(`./dev shots --only '83zz*'` prints them, `SGPERF map`):
+
+| | from pictures | drawn anew |
+|---|---|---|
+| streets, panned | 1.0, 1.7 | 4.6, 5.1 |
+| streets, zoomed | 2.2, 4.4 | |
+| streets, turned | 4.1, 6.1 | 5.7, 6.4 |
+| downtown, panned | 1.1, 1.5 | 9.2, 10.1 |
+| downtown, turned | 5.0, 5.8 | 11.1, 12.1 |
+| explored, panned | 0.9, 1.7 | 10.8, 11.2 |
+
+A frame has 16.7 ms on most screens and 8.3 on a 120 Hz one. Measure with
+App Nap held off, as the shots do: with none of our windows in front, macOS
+made the same work take several times as long.
+
+A street's name is a picture of its letters, turned: GPUI has no turned
+text. Each name seen stays in its atlas, so a long look round a city costs
+memory. The browser build leaves street names out.
+
+A story, where we've been and how a friend sees us each have the map to
+themselves: with friends' pins about, it isn't clear which face is the
+story's. ←/→ and Escape are the story's while it plays, and it holds still
+while a reply is written. A month's card is one SVG, shown as it is and
+saved as a PNG, so what's seen is what's sent. A browser gives us no font to
+write on it with, so the browser build has no months. What we're listening
+to isn't sent from a computer: it has no way to know that asks nothing more
+of its owner. Friends' songs show.
+
+**Names from a wider tile** (`Tiles::labelled`). Where a tile hasn't come,
+the ground is a wider one's, and so are the names: a map with streets and no
+words looks broken, however briefly.
+
+**A card says a thing once** (`map_stage::look::rest`). What they're doing,
+how far, how fresh and a battery worth a mention stand at the top; the list
+under them has only the rest.
+
 **Words by a pin** (`map_stage::captions`). What a friend is doing is what
 the map is for, so their words move before they're dropped: under the
 photo, else over it, else to a side, wherever no other photo or words are.
@@ -560,6 +631,23 @@ A frame's time says as much about what else the machine is doing as about
 the map, so debug and profile builds also count the work (`map_meter.dart`,
 over the VM service as `ext.sigcord.map`), and can switch the pictures off
 to compare the two in one run.
+
+Compared so on an emulator on a quiet Mac (four rounds, turn about, the
+Marina's demo tiles), the two tie. Both keep 60 frames a second in every
+gesture: 16.7 ms between frames at the median, 17.3 to 17.9 at the 90th
+percentile. Of 116 gaps over 25 ms (53 with pictures, 63 without) one came
+after a slow frame; the others are pauses in the scripted touches. Pictures
+save 2 ms of building a frame in a pan, and drawing when the map only moves
+or turns. A pinch is where they cost: about 1.5 new ones a paint, and 13 of
+770 frames over 18 ms of raster, against none of 748. They keep up to
+some 95 MB. (A raster time near 16 ms is mostly waiting for the screen: the
+same gesture gave 3 in one round and 16 in the next.)
+
+Pictures stay for now: they've no more dropped frames, and stand-ins and
+fades are theirs alone. A Mac is no phone, though, and the Marina is half
+water. Next: give drawing anew the same stand-ins, and compare the two on a
+real phone, downtown. If they tie there too, the simpler one stays, and
+`map_cells.dart` goes.
 
 **Names on the map** (`guild_map::labels`). Streets along their
 straight stretches, parks, stations, museums, and close in, shops and

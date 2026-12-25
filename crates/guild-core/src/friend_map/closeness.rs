@@ -115,7 +115,7 @@ impl FriendMap {
     pub fn closest_view(&self, name: &dyn Fn(&Aci) -> String) -> ClosestView {
         ClosestView {
             title: "Closest friends",
-            intro: "Worked out on this phone from how often you meet on the map, write to each other and call. Only you see it, and nobody is told.",
+            intro: "Worked out on this device from how often you meet on the map, write to each other and call. Only you see it, and nobody is told.",
             on: !self.state.extras.closeness.off,
             switch: "Put closest friends first",
             empty: "Nobody yet. It takes a few days of meeting, writing or calling.",

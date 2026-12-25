@@ -4272,6 +4272,7 @@ dependencies = [
  "raw-window-handle",
  "roxmltree",
  "serde_json",
+ "tiny-skia",
  "tokio",
  "tracing",
  "tracing-subscriber",

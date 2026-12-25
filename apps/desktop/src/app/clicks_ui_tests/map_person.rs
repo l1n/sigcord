@@ -31,7 +31,7 @@ impl Sweep {
         let below = self.vcx().debug_bounds("map-panel").filter(|p| at.x > p.left() && at.x < p.right()).map(|p| at.y - p.center().y);
         if let Some(by) = below.filter(|by| *by > px(0.)) {
             let position = self.vcx().debug_bounds("map-panel").unwrap().center();
-            self.vcx().simulate_event(ScrollWheelEvent { position, delta: ScrollDelta::Pixels(point(px(0.), -by)), ..Default::default() });
+            self.vcx().simulate_event(ScrollEvent { position, delta: ScrollDelta::Pixels(point(px(0.), -by)), ..Default::default() });
             self.draw();
         }
         let at = self.vcx().debug_bounds(selector).unwrap().center();
@@ -127,7 +127,7 @@ fn someone_new_is_picked_from_a_search(cx: &mut TestAppContext) {
     let app = s.app();
     let map = s.vcx().update(|window, cx| crate::friend_map::open(app, window, cx));
     let picking = |s: &Sweep| s.cx.read(|cx| map.read(cx).debug_picking());
-    s.draw();
+    s.press("map-sharing");
     assert!(!s.sees("map-share-Sam 07"), "not listed: nothing is shared with them");
     s.press("map-share-someone");
     assert!(picking(&s).0.len() > 60);

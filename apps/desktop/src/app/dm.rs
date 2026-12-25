@@ -66,6 +66,7 @@ impl GuildApp {
         if self.selected_group.as_deref() != Some(group.as_str()) {
             self.select_channel(group, cx);
         } else {
+            self.leave_map(cx);
             self.note_visit();
         }
         self.user_card = None;

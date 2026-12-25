@@ -77,30 +77,15 @@ class ScratchPainter extends CustomPainter {
   bool shouldRepaint(covariant ScratchPainter old) => true;
 }
 
-/// A month's squares as a shape: no map under it, no scale beside it.
+/// A month's squares as a shape (core's biggest patch of them): no map
+/// under it, no scale beside it.
 class ShapePainter extends CustomPainter {
   ShapePainter(this.cells);
   final List<(int, int)> cells;
 
-  /// The part of a month to draw: trips apart would be two specks, so the
-  /// biggest patch alone, with what's within about 60 km of it.
-  static List<(int, int)> patch(List<(int, int)> cells) {
-    if (cells.isEmpty) return cells;
-    final bins = <(int, int), int>{};
-    for (final (x, y) in cells) {
-      bins.update((x >> 5, y >> 5), (n) => n + 1, ifAbsent: () => 1);
-    }
-    final best = bins.entries.reduce((a, b) => b.value > a.value ? b : a).key;
-    final cx = (best.$1 << 5) + 16, cy = (best.$2 << 5) + 16;
-    return [
-      for (final c in cells)
-        if ((c.$1 - cx).abs() <= 60 && (c.$2 - cy).abs() <= 60) c,
-    ];
-  }
-
   @override
   void paint(Canvas canvas, Size size) {
-    final part = patch(cells);
+    final part = cells;
     if (part.isEmpty) return;
     var (x0, y0) = part.first;
     var (x1, y1) = part.first;
@@ -133,10 +118,10 @@ class ShapePainter extends CustomPainter {
 /// The card's colours, and what's on it when our squares aren't: a quilt
 /// made from the month's numbers alone, which are on the card anyway.
 class RecapArt extends CustomPainter {
-  RecapArt(this.seed);
+  RecapArt(this.pieces);
 
-  /// The month and its numbers, in words.
-  final String seed;
+  /// Core's: what each is, and the corner it's turned to.
+  final List<(int, int)> pieces;
 
   static const ground = [Color(0xFF2B1B4D), Color(0xFF14233F)];
   static const colors = [Color(0xFFFFC46B), Color(0xFFFF6F7D), Color(0xFFB07BFF), Color(0xFF4CC9F0)];
@@ -144,24 +129,12 @@ class RecapArt extends CustomPainter {
 
   static Shader light(Rect r) => const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: colors).createShader(r);
 
-  /// The same picture for the same numbers, on every phone.
-  static int Function(int) dice(String seed) {
-    var h = 0x811C9DC5;
-    for (final c in seed.codeUnits) {
-      h = ((h ^ c) * 0x01000193) & 0xFFFFFFFF;
-    }
-    return (n) {
-      h = (h * 1103515245 + 12345) & 0x7FFFFFFF;
-      return (h >> 12) % n;
-    };
-  }
-
   @override
   void paint(Canvas canvas, Size size) {
-    const across = 8;
-    final side = size.width / across, down = (size.height / side).round();
-    final top = (size.height - down * side) / 2;
-    final roll = dice(seed);
+    // As many across as down.
+    final across = math.sqrt(pieces.length).round();
+    if (across == 0) return;
+    final side = size.width / across;
     final path = Path();
     void piece(double x, double y, int what, int turn) {
       final r = Rect.fromLTWH(x, y, side, side).deflate(side * 0.05);
@@ -182,19 +155,14 @@ class RecapArt extends CustomPainter {
       }
     }
 
-    // The right half mirrors the left.
-    for (var y = 0; y < down; y++) {
-      for (var x = 0; x < across ~/ 2; x++) {
-        final what = roll(7), turn = roll(4);
-        piece(x * side, top + y * side, what, turn);
-        piece((across - 1 - x) * side, top + y * side, what, const [1, 0, 3, 2][turn]);
-      }
+    for (final (i, (what, turn)) in pieces.indexed) {
+      piece(i % across * side, i ~/ across * side, what, turn);
     }
     canvas.drawPath(path, Paint()..shader = light(Offset.zero & size));
   }
 
   @override
-  bool shouldRepaint(covariant RecapArt old) => old.seed != seed;
+  bool shouldRepaint(covariant RecapArt old) => old.pieces != pieces;
 }
 
 class ExploredScreen extends StatefulWidget {
@@ -568,9 +536,9 @@ class _RecapScreenState extends State<RecapScreen> {
   Widget build(BuildContext context) {
     final r = widget.recap;
     final w = r['words'] as Json;
-    final cells = [for (final c in (r['cells'] as List).cast<List>()) (c[0] as int, c[1] as int)];
+    List<(int, int)> pairs(String k) => [for (final c in (r[k] as List).cast<List>()) (c[0] as int, c[1] as int)];
+    final cells = pairs('shape');
     final stats = (r['stats'] as List).cast<Json>();
-    final seed = [r['title'], for (final s in stats) '${s['value']} ${s['label']}'].join(' ');
     return Scaffold(
       appBar: AppBar(title: Text(r['title'] as String)),
       body: ListView(padding: const EdgeInsets.all(20), children: [
@@ -583,7 +551,7 @@ class _RecapScreenState extends State<RecapScreen> {
                 decoration: const BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: RecapArt.ground)),
                 padding: const EdgeInsets.all(24),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  AspectRatio(aspectRatio: 1, child: CustomPaint(painter: squares && cells.isNotEmpty ? ShapePainter(cells) : RecapArt(seed))),
+                  AspectRatio(aspectRatio: 1, child: CustomPaint(painter: squares && cells.isNotEmpty ? ShapePainter(cells) : RecapArt(pairs('quilt')))),
                   const SizedBox(height: 20),
                   Text(r['title'] as String, style: const TextStyle(color: RecapArt.paper, fontSize: 30, fontWeight: FontWeight.w800, height: 1.1)),
                   const SizedBox(height: 14),

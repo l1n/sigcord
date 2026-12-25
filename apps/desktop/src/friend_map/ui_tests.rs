@@ -1,0 +1,183 @@
+//! The map in the app's window, on the demo in a headless one: where it
+//! goes and how it's left, going from friend to friend, the search, the
+//! colours, and a message from a friend's card.
+
+use super::*;
+// gpui's glob exports its own `test`; the `#[test]` its macro writes must be
+// Rust's.
+use core::prelude::v1::test;
+
+pub(super) struct World {
+    pub runtime: tokio::runtime::Runtime,
+    pub demo: guild_core::demo::Demo,
+    pub app: Entity<GuildApp>,
+    pub map: Entity<MapScreen>,
+}
+
+pub(super) fn draw(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
+}
+
+pub(super) fn until(cx: &mut VisualTestContext, what: &str, mut f: impl FnMut(&mut VisualTestContext) -> bool) {
+    let start = Instant::now();
+    loop {
+        cx.executor().advance_clock(Duration::from_millis(50));
+        draw(cx);
+        if f(cx) {
+            return;
+        }
+        assert!(start.elapsed() < crate::test_wait::WAIT, "timed out waiting for: {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The demo's map, open in its app, with its friends on it.
+pub(super) fn open_map(cx: &mut TestAppContext) -> (World, &mut VisualTestContext) {
+    // The client runs on tokio, whose threads wake the window's tasks.
+    cx.executor().allow_parking();
+    cx.update(gpui_kit::init);
+    // The map flies in real time: a spot read on the way isn't where it
+    // comes to rest.
+    cx.update(|cx| cx.set_reduce_motion(true));
+    crate::app::notify::disable_system_notifications();
+    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(2).build().unwrap();
+    let demo = runtime.block_on(guild_core::demo::start(None, false)).unwrap();
+    let (client, rt) = (demo.you.clone(), Rt::new(runtime.handle().clone()));
+    let mut app = None;
+    let window = cx.open_window(size(px(1320.), px(840.)), |window, cx| {
+        let view = cx.new(|cx| GuildApp::new(client, rt, Default::default(), window, cx));
+        app = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
+    let app = app.unwrap();
+    draw(cx);
+    let map = cx.update(|window, cx| super::open(app.clone(), window, cx));
+    let w = World { runtime, demo, app, map };
+    until(cx, "the map", |cx| cx.debug_bounds("map-pin-Ada").is_some() || cx.debug_bounds("map-friend-Ada").is_some());
+    (w, cx)
+}
+
+pub(super) fn bounds(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
+    cx.debug_bounds(Box::leak(selector.to_string().into_boxed_str())).unwrap_or_else(|| panic!("{selector} is drawn"))
+}
+
+pub(super) fn press(cx: &mut VisualTestContext, at: Point<Pixels>, button: MouseButton, to: Point<Pixels>) {
+    let m = Modifiers::default();
+    cx.simulate_event(MouseMoveEvent { position: at, modifiers: m, pressed_button: None });
+    cx.simulate_event(MouseDownEvent { position: at, modifiers: m, button, click_count: 1, first_mouse: false });
+    if to != at {
+        cx.simulate_event(MouseMoveEvent { position: to, modifiers: m, pressed_button: Some(button) });
+    }
+    cx.simulate_event(MouseUpEvent { position: to, modifiers: m, button, click_count: 1 });
+    draw(cx);
+}
+
+pub(super) fn click(cx: &mut VisualTestContext, selector: &str) {
+    let at = bounds(cx, selector).center();
+    press(cx, at, MouseButton::Left, at);
+}
+
+pub(super) fn shows(cx: &mut VisualTestContext, selector: &'static str) -> bool {
+    draw(cx);
+    cx.debug_bounds(selector).is_some()
+}
+
+pub(super) fn keys(cx: &mut VisualTestContext, keys: &str) {
+    cx.simulate_keystrokes(keys);
+    draw(cx);
+}
+
+fn chosen(w: &World, cx: &mut VisualTestContext) -> Option<String> {
+    cx.update(|_, cx| {
+        let m = w.map.read(cx);
+        m.selected.as_ref().map(|a| m.client.display_name(a))
+    })
+}
+
+/// All but the rail's; Escape closes what's open on it, the newest first,
+/// and then the map, with the chat under it as it was.
+#[gpui_kit::test]
+fn it_fills_the_window_and_escape_leaves_it(cx: &mut TestAppContext) {
+    let (w, cx) = open_map(cx);
+    let chat = cx.update(|_, cx| w.app.read(cx).debug_selected_group());
+    let area = bounds(cx, "map-area");
+    assert_eq!((area.left(), area.top(), area.right(), area.bottom()), (px(72.), px(0.), px(1320.), px(840.)));
+    click(cx, "map-friend-Ada");
+    assert_eq!(chosen(&w, cx).as_deref(), Some("Ada"));
+    press(cx, area.origin + point(px(700.), px(700.)), MouseButton::Right, area.origin + point(px(700.), px(700.)));
+    assert!(chosen(&w, cx).is_none() && shows(cx, "map-picked"));
+    keys(cx, "escape");
+    assert!(!shows(cx, "map-picked"));
+    click(cx, "map-settings");
+    click(cx, "map-to-places");
+    assert!(shows(cx, "map-page-back"));
+    keys(cx, "escape");
+    assert!(!shows(cx, "map-page-back") && shows(cx, "map-area"));
+    keys(cx, "escape");
+    assert!(!shows(cx, "map-area"));
+    assert_eq!(cx.update(|_, cx| w.app.read(cx).debug_selected_group()), chat);
+}
+
+#[gpui_kit::test]
+fn the_arrows_go_from_friend_to_friend(cx: &mut TestAppContext) {
+    let (w, cx) = open_map(cx);
+    let names: Vec<String> = cx.update(|_, cx| w.map.read(cx).view.friends.iter().map(|f| f.name.clone()).collect());
+    keys(cx, "right");
+    assert_eq!(chosen(&w, cx).as_ref(), names.first());
+    keys(cx, "right");
+    assert_eq!(chosen(&w, cx).as_ref(), names.get(1));
+    keys(cx, "left left");
+    assert_eq!(chosen(&w, cx).as_ref(), names.last(), "round to the end");
+    // In the message box they're the text's.
+    click(cx, "map-message");
+    keys(cx, "right");
+    assert_eq!(chosen(&w, cx).as_ref(), names.last());
+}
+
+#[gpui_kit::test]
+fn a_search_finds_a_friend_and_goes_there(cx: &mut TestAppContext) {
+    let (w, cx) = open_map(cx);
+    click(cx, "map-search");
+    cx.simulate_input("gra");
+    assert!(shows(cx, "map-friend-Grace") && !shows(cx, "map-friend-Ada"));
+    keys(cx, "enter");
+    assert_eq!(chosen(&w, cx).as_deref(), Some("Grace"));
+    // They're in the middle of what the panel, and the credits along the
+    // bottom, leave free.
+    let (at, area, panel) = (bounds(cx, "map-pin-Grace").center(), bounds(cx, "map-area"), bounds(cx, "map-panel"));
+    assert!((at.x - (panel.right() + area.right()) / 2.).abs() < px(3.) && (at.y - (area.center().y - px(9.))).abs() < px(3.), "{at:?}");
+}
+
+#[gpui_kit::test]
+fn colours_are_chosen_and_the_map_stays(cx: &mut TestAppContext) {
+    let (w, cx) = open_map(cx);
+    click(cx, "map-settings");
+    click(cx, "map-colours-night");
+    assert_eq!(cx.update(|_, cx| w.map.read(cx).colours.clone()), "night");
+    assert!(shows(cx, "map-area") && shows(cx, "map-colours-night"));
+}
+
+#[gpui_kit::test]
+fn a_message_goes_from_the_card(cx: &mut TestAppContext) {
+    let (w, cx) = open_map(cx);
+    click(cx, "map-friend-Ada");
+    click(cx, "map-message");
+    cx.simulate_input("on the pier?");
+    // Half written, it waits for her while we look at someone else.
+    let ada = w.demo.bots[0].me();
+    cx.update(|_, cx| w.map.update(cx, |m, cx| m.debug_select("Grace", cx)));
+    draw(cx);
+    assert_eq!(cx.update(|_, cx| w.map.read(cx).message.read(cx).value().to_string()), "");
+    cx.update(|_, cx| w.map.update(cx, |m, cx| m.debug_select("Ada", cx)));
+    draw(cx);
+    click(cx, "map-message-send");
+    let chat = w.demo.you.open_dm(&ada).unwrap();
+    until(cx, "it's in the chat", |_| w.demo.you.messages(&chat, 5, None).last().is_some_and(|m| m.body == "on the pier?"));
+    until(cx, "and it says so", |cx| cx.debug_bounds("map-banner").is_some());
+    assert!(shows(cx, "map-area"), "still on the map");
+}

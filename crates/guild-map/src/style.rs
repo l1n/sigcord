@@ -11,7 +11,7 @@ pub const GROWTH: f32 = 1.4;
 /// What the apps paint under everything.
 pub const LAND: u32 = 0xF5F1E8FF;
 
-pub(crate) const WATER: u32 = 0x9DD0EEFF;
+pub const WATER: u32 = 0x9DD0EEFF;
 pub(crate) const WATER_TEXT: u32 = 0x2F6F99FF;
 pub(crate) const TEXT: u32 = 0x5B544DFF;
 
@@ -190,6 +190,19 @@ impl Pass {
             _ => 0.0,
         }
     }
+}
+
+/// Where a zoom-`z` tile's item comes among all there are to paint. A view
+/// of several tiles is painted item by item, not tile by tile, so that no
+/// tile's land covers the end of the next one's road.
+pub fn order(z: u8, item: &Item) -> usize {
+    PASSES
+        .iter()
+        .position(|p| {
+            let (fill, color, base) = p.look();
+            (fill, color) == (item.fill, item.color) && (fill || width_at(*p, base, z) == item.width)
+        })
+        .unwrap_or(PASSES.len())
 }
 
 fn class<'a>(layer: &'a Layer, f: &mvt::Feature) -> &'a str {
@@ -372,6 +385,15 @@ fn label(layer: &Layer, f: &mvt::Feature, scale: f64, z: u8) -> Option<Label> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn items_know_their_order() {
+        for (z, x, y) in [(14, 2619, 6331), (12, 654, 1583), (0, 0, 0)] {
+            let list = crate::Tiles::new(None, 0).draw_list(z, x, y, &crate::fixture_fetch).unwrap();
+            let at: Vec<usize> = list.items.iter().map(|i| order(z, i)).collect();
+            assert!(!at.is_empty() && at.windows(2).all(|w| w[0] < w[1]) && *at.last().unwrap() < PASSES.len(), "{z}: {at:?}");
+        }
+    }
 
     #[test]
     fn every_colour_has_a_night() {

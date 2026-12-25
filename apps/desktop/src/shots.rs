@@ -4926,7 +4926,7 @@ async fn friend_map(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl
         }
         frames(handle, cx).await;
         let _ = capture(handle, shot("83-friend-map"), cx);
-        let steps: [(&str, Box<dyn Fn(&mut crate::friend_map::MapScreen, &mut Context<crate::friend_map::MapScreen>)>); 12] = [
+        let steps: [(&str, Box<dyn Fn(&mut crate::friend_map::MapScreen, &mut Context<crate::friend_map::MapScreen>)>); 27] = [
             ("83a-friend-map-pin", Box::new(|m, cx| m.debug_select("Ada", cx))),
             ("83b-friend-map-on-my-way", Box::new(|m, cx| m.debug_select("Grace", cx))),
             // Stickers: ours, a friend's, and one being put up.
@@ -4939,13 +4939,39 @@ async fn friend_map(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl
             ("83d-friend-map-place", Box::new(|m, cx| m.debug_pick(37.80150, -122.44420, cx))),
             ("83e-friend-map-footprint", Box::new(|m, cx| m.debug_tab(crate::friend_map::Tab::Footprint, true, cx))),
             ("83f-friend-map-places", Box::new(|m, cx| m.debug_tab(crate::friend_map::Tab::Places, false, cx))),
+            ("83n-friend-map-settings", Box::new(|m, cx| m.debug_tab(crate::friend_map::Tab::Settings, false, cx))),
+            ("83o-friend-map-colours", Box::new(|m, cx| m.debug_colours("night", cx))),
+            ("83p-friend-map-turned", Box::new(|m, cx| m.debug_turn(35.0, cx))),
+            ("83q-friend-map-usual-colours", Box::new(|m, cx| (m.debug_colours(guild_map::palette::AUTO, cx), m.debug_turn(0.0, cx)).1)),
+            ("83u-friend-map-story", Box::new(|m, cx| m.debug_extra("story", cx))),
+            ("83v-friend-map-seen-as", Box::new(|m, cx| m.debug_extra("seen", cx))),
+            ("83w-friend-map-explored", Box::new(|m, cx| m.debug_extra("explored", cx))),
+            ("83x-friend-map-recap", Box::new(|m, cx| m.debug_extra("recap", cx))),
+            ("83xa-friend-map-recap-squares", Box::new(|m, cx| m.debug_extra("squares", cx))),
+            ("83y-friend-map-closest", Box::new(|m, cx| m.debug_tab(crate::friend_map::Tab::Closest, false, cx))),
+            ("83ya-friend-map-listening", Box::new(|m, cx| m.debug_tab(crate::friend_map::Tab::Listening, false, cx))),
+            ("83z-friend-map-favourites", Box::new(|m, cx| m.debug_tab(crate::friend_map::Tab::Favourites, false, cx))),
+            ("83r-friend-map-edge", Box::new(|m, cx| m.debug_go(37.8300, -122.4700, 13.0, cx))),
+            ("83s-friend-map-light", Box::new(|m, cx| m.debug_go(37.8020, -122.4460, 15.0, cx))),
+            ("83t-friend-map-light-card", Box::new(|m, cx| m.debug_select("Grace", cx))),
             ("83g-friend-map-onboarding", Box::new(|m, cx| m.debug_onboarding(true, cx))),
         ];
         for (name, step) in steps {
+            let light = name.contains("-light");
+            let _ = cx.update(|cx| crate::appearance::choose(crate::appearance::Choice::Theme(if light { crate::theme::ThemeId::Light } else { crate::theme::DEFAULT }), cx));
             let _ = cx.update_window(handle, |_, _, cx| map.update(cx, |m, cx| step(m, cx)));
+            // Another place's tiles come, and then its names.
+            if name.contains("edge") || light || name.starts_with("83v") || name.starts_with("83w") {
+                for _ in 0..if name.starts_with("83w") { 6 } else { 2 } {
+                    draw_awhile(handle, cx).await;
+                }
+            }
             settle(cx, 400).await;
             frames(handle, cx).await;
             let _ = capture(handle, shot(name), cx);
+        }
+        if only().is_none_or(|o| o.hits.iter().any(|h| h.starts_with("83zv") || h.starts_with("83zw") || h.starts_with("83zx") || h.starts_with("83zz"))) {
+            map_frames(handle, &map, shot, cx).await;
         }
         // Linux and Windows: this computer sends our location, but its
         // system gives none.
@@ -4958,10 +4984,140 @@ async fn friend_map(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl
             let _ = cx.update_window(handle, |_, _, cx| map.update(cx, |m, cx| m.debug_no_location(None, cx)));
         }
     }
-    let _ = cx.update_window(handle, |_, window, cx| {
-        use gpui_kit::component::WindowExt as _;
-        window.close_all_dialogs(cx);
+    let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.leave_map(cx)));
+}
+
+/// This thread's own CPU time so far (ms): unlike the clock, it says little
+/// of what else this machine is building.
+fn thread_ms() -> f64 {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn clock_gettime_nsec_np(clock: u32) -> u64;
+        }
+        const CLOCK_THREAD_CPUTIME_ID: u32 = 16;
+        // SAFETY: it takes a number and gives one.
+        unsafe { clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) as f64 / 1e6 }
+    }
+    #[cfg(not(target_os = "macos"))]
+    0.0
+}
+
+/// The map in a full window, and what a frame of it costs while it moves:
+/// the usual one and the slowest twentieth, as those are what's felt.
+async fn map_frames(handle: AnyWindowHandle, map: &Entity<crate::friend_map::MapScreen>, shot: &impl Fn(&str) -> PathBuf, cx: &mut AsyncApp) {
+    let was = cx.update_window(handle, |_, w, _| {
+        let was = w.viewport_size();
+        w.resize(size(px(1728.), px(1080.)));
+        was
     });
+    let _ = cx.update_window(handle, |_, _, cx| map.update(cx, |m, cx| {
+        // The states before may have left the welcome page over the map.
+        m.debug_onboarding(false, cx);
+        m.debug_go(37.8020, -122.4460, 15.0, cx)
+    }));
+    for _ in 0..3 {
+        draw_awhile(handle, cx).await;
+    }
+    // Nothing of ours is in front, and macOS slows such an app down several
+    // times over: the figures would be App Nap's.
+    #[cfg(target_os = "macos")]
+    let awake = {
+        use objc2_foundation::{ns_string, NSActivityOptions, NSProcessInfo};
+        NSProcessInfo::processInfo().beginActivityWithOptions_reason(NSActivityOptions::UserInitiated | NSActivityOptions::LatencyCritical, ns_string!("Timing the map"))
+    };
+    type Do = fn(&mut crate::friend_map::MapScreen, f64, &mut Context<crate::friend_map::MapScreen>);
+    let nothing: Do = |_, _, _| {};
+    let pan: Do = |m, way, cx| m.debug_pan(6.0 * way, 3.0 * way, cx);
+    let flick: Do = |m, way, cx| m.debug_pan(45.0 * way, 20.0 * way, cx);
+    let zoom: Do = |m, way, cx| m.debug_zoom(0.03 * way, cx);
+    let turn: Do = |m, way, cx| m.debug_turn(m.debug_bearing() + way, cx);
+    let states: [(&str, Do, Do); 15] = [
+        ("panned", nothing, pan),
+        ("panned fast", nothing, flick),
+        ("zoomed", nothing, zoom),
+        ("turned", nothing, turn),
+        ("at a slant, panned", |m, _, cx| m.debug_turn(35.0, cx), pan),
+        ("a card open, panned", |m, _, cx| (m.debug_turn(0.0, cx), m.debug_select("Ada", cx)).1, pan),
+        ("explored, panned", |m, _, cx| m.debug_extra("explored", cx), pan),
+        ("explored, zoomed", nothing, zoom),
+        ("explored, all drawn anew, panned", |m, _, cx| m.debug_anew(true, cx), pan),
+        ("all drawn anew, panned", |m, _, cx| m.debug_go(37.8020, -122.4460, 15.0, cx), pan),
+        ("all drawn anew, turned", nothing, turn),
+        // Over the city, four times the streets.
+        ("downtown, all drawn anew, panned", |m, _, cx| m.debug_go(37.7850, -122.4200, 14.0, cx), pan),
+        ("downtown, all drawn anew, turned", nothing, turn),
+        ("downtown, panned", |m, _, cx| m.debug_anew(false, cx), pan),
+        ("downtown, turned", nothing, turn),
+    ];
+    for (what, step, act) in states {
+        let _ = cx.update_window(handle, |_, _, cx| map.update(cx, |m, cx| step(m, 0.0, cx)));
+        // Every picture there, and nothing on its way.
+        for _ in 0..40 {
+            draw_awhile(handle, cx).await;
+            if cx.update(|cx| map.read(cx).debug_cells().1) == 0 {
+                break;
+            }
+        }
+        let (mut took, mut busy, mut live) = (vec![], vec![], 0);
+        for i in 0..120 {
+            // Out and back.
+            let way = if i < 60 { 1.0 } else { -1.0 };
+            let _ = cx.update_window(handle, |_, _, cx| map.update(cx, |m, cx| act(m, way, cx)));
+            let (t, c) = (Instant::now(), thread_ms());
+            let _ = cx.update_window(handle, |_, w, cx| w.draw(cx).clear(cx));
+            busy.push(thread_ms() - c);
+            took.push(t.elapsed().as_secs_f64() * 1000.0);
+            live += cx.update(|cx| map.read(cx).debug_live()) as u32;
+            settle(cx, 8).await;
+        }
+        for t in [&mut took, &mut busy] {
+            t.sort_by(f64::total_cmp);
+        }
+        let (n, _, bytes) = cx.update(|cx| map.read(cx).debug_cells());
+        perf(&format!(
+            "map 1728x1080, {what}: CPU {:.1} ms a frame, 1 in 20 over {:.1}, worst {:.1}; on the clock {:.1}, {:.1}; {live} of 120 partly drawn anew; {n} pictures, {} MB",
+            busy[60], busy[114], busy[119], took[60], took[114], bytes >> 20
+        ));
+    }
+    #[cfg(target_os = "macos")]
+    // SAFETY: the activity begun above, ended once.
+    unsafe {
+        objc2_foundation::NSProcessInfo::processInfo().endActivity(&awake)
+    };
+    // As it looks on the way, without waiting for the sharp ones.
+    let moving: [(&str, Do, usize); 3] = [
+        ("83zv-friend-map-zooming", |m, _, cx| m.debug_zoom(-0.12, cx), 10),
+        ("83zw-friend-map-flicked", |m, _, cx| m.debug_pan(120.0, 60.0, cx), 8),
+        ("83zx-friend-map-turning", |m, _, cx| m.debug_turn(m.debug_bearing() + 3.0, cx), 10),
+    ];
+    for (name, act, times) in moving {
+        let _ = cx.update_window(handle, |_, _, cx| {
+            map.update(cx, |m, cx| {
+                m.debug_anew(false, cx);
+                m.debug_turn(0.0, cx);
+                m.debug_go(37.8020, -122.4460, 15.0, cx)
+            })
+        });
+        for _ in 0..4 {
+            draw_awhile(handle, cx).await;
+        }
+        for _ in 0..times {
+            let _ = cx.update_window(handle, |_, _, cx| map.update(cx, |m, cx| act(m, 0.0, cx)));
+            let _ = cx.update_window(handle, |_, w, cx| w.draw(cx).clear(cx));
+            settle(cx, 16).await;
+        }
+        let _ = capture(handle, shot(name), cx);
+    }
+    let _ = cx.update_window(handle, |_, _, cx| map.update(cx, |m, cx| m.debug_turn(0.0, cx)));
+    // Last: a filtered run ends with its last picture.
+    let _ = cx.update_window(handle, |_, _, cx| map.update(cx, |m, cx| m.debug_go(37.8020, -122.4460, 15.0, cx)));
+    draw_awhile(handle, cx).await;
+    draw_awhile(handle, cx).await;
+    let _ = capture(handle, shot("83zz-friend-map-full"), cx);
+    if let Ok(was) = was {
+        let _ = cx.update_window(handle, |_, w, _| w.resize(was));
+    }
 }
 
 /// Profiles and photos load like any attachment: draw a few times.
@@ -5041,9 +5197,7 @@ async fn in_common(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl 
     }
     // A click on Book Club there: the map closes and the chat opens.
     let ada = BOTS.get().and_then(|b| b.first()).map(|c| c.me().0).unwrap_or_default();
-    let _ = cx.update_window(handle, |_, window, cx| {
-        use gpui_kit::component::WindowExt as _;
-        window.close_all_dialogs(cx);
+    let _ = cx.update_window(handle, |_, _, cx| {
         app.update(cx, |a, cx| a.debug_open_in_common(&ada, "group", cx))
     });
     draw_awhile(handle, cx).await;

@@ -131,7 +131,7 @@ impl GuildApp {
         self.faces.queued.contains(aci)
     }
 
-    pub(super) fn photo(&mut self, aci: &str, cx: &mut Context<Self>) -> Option<Arc<Image>> {
+    pub(crate) fn photo(&mut self, aci: &str, cx: &mut Context<Self>) -> Option<Arc<Image>> {
         let cached = self.faces.photos.get(aci).map(|(at, p)| (at.elapsed() < PHOTO_TTL, p.clone()));
         if let Some((true, p)) = cached {
             return p;

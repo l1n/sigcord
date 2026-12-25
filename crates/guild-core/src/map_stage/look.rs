@@ -1,7 +1,7 @@
 //! How a friend reads on the map: the line under their name, their battery
 //! when it matters, how far and how fresh. And the map's own words.
 
-use crate::friend_map::words::{ago, distance};
+use crate::friend_map::words::{ago, distance, Fact};
 use crate::friend_map::FriendView;
 use serde::Serialize;
 
@@ -58,6 +58,23 @@ pub fn friend(f: &FriendView, now: u64) -> Look {
         battery: f.battery.filter(|b| f.charging || *b <= LOW).map(|b| Battery { text: format!("{b}%"), low: b <= LOW && !f.charging, charging: f.charging }),
         heading: f.heading.filter(|_| !f.stale && f.speed.is_some_and(|s| s > MOVING)),
     }
+}
+
+/// Their card's lines ([`FriendView::facts`]) less what stands over them
+/// there already: their status, how far and how fresh, and the battery.
+pub fn rest(f: &FriendView, l: &Look) -> Vec<Fact> {
+    let (icon, line) = f.status.as_ref().map_or(("", String::new()), |s| (s.icon, s.line.to_lowercase()));
+    let said = |x: &Fact| match x.icon {
+        "distance" => f.distance_m.is_some(),
+        "updated" => !l.near.is_empty(),
+        "battery" | "charging" => l.battery.is_some(),
+        "place" => line.contains(&x.text.to_lowercase()),
+        "trip" => matches!(icon, "on_my_way" | "arriving"),
+        // "Roughly here" says how roughly, too.
+        "frozen" | "ghost" => icon == x.icon,
+        _ => false,
+    };
+    f.facts.iter().filter(|x| !said(x)).cloned().collect()
 }
 
 /// Who's in a gathered pin: "Ada and Grace", "Ada, Grace and 3 more".

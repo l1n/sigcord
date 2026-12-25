@@ -247,7 +247,7 @@ impl GuildApp {
     /// may be due), folded by core: what's read comes down, the rest is
     /// shown.
     pub(super) fn on_notifications(&mut self, batch: Vec<Notification>, cx: &mut Context<Self>) {
-        let open = if self.window_active { self.selected_group.clone() } else { None };
+        let open = if self.chat_in_sight() { self.selected_group.clone() } else { None };
         let folded = notify_fold::fold(&mut self.notify_fold, batch, open.as_deref(), now_ms());
         if let Some(at) = folded.wake_at {
             let wait = Duration::from_millis(at.saturating_sub(now_ms()));
@@ -388,7 +388,7 @@ impl GuildApp {
     /// phone's does (notify.dart, _seen). Read any other way, or elsewhere,
     /// it goes when core says so (`on_notifications`).
     pub(super) fn notification_seen(&self, cx: &mut Context<Self>) {
-        if let Some(g) = self.selected_group.as_ref().filter(|_| self.window_active && self.system_notify) {
+        if let Some(g) = self.selected_group.as_ref().filter(|_| self.chat_in_sight() && self.system_notify) {
             dismiss_chat(g, cx);
         }
     }

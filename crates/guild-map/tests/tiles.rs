@@ -225,3 +225,15 @@ fn the_cache_works_offline() {
     assert!(!tiles.draw_list(14, 2619, 6331, &none).unwrap().items.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Zoomed to where no tile has come yet, the wider one's names stay.
+#[test]
+fn a_wider_tile_lends_its_names() {
+    let tiles = guild_map::Tiles::new(None, 0);
+    tiles.draw(12, 654, 1582, &guild_map::fixture_fetch).unwrap();
+    let near = [(13, 1308, 3164, 0.0, 0.0, 512.0), (13, 1309, 3165, 512.0, 512.0, 512.0), (13, 40, 40, 0.0, 0.0, 512.0)];
+    let got = tiles.labelled(near);
+    assert_eq!(got.len(), 1);
+    assert_eq!((got[0].z, got[0].left, got[0].top, got[0].size), (12, 0.0, 0.0, 1024.0));
+    assert!(!guild_map::labels::place(&got, 1024.0, 1024.0, 13.2, 0.0, &[], &[]).is_empty());
+}

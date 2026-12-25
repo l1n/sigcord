@@ -236,6 +236,16 @@ async fn the_demos_friends_read_well_and_are_found() {
     assert!(grace.doing.is_some() && grace.line == grace.doing.clone().unwrap(), "{grace:?}");
     assert!(["On the way", "Nearly there"].contains(&grace.pin.as_deref().unwrap()), "{grace:?}");
     assert!(grace.near.ends_with("just now") && grace.near.contains(" away · "), "{}", grace.near);
+    // Under all that, a card has only what's left to say.
+    let icons = |name: &str| {
+        let f = v.friends.iter().find(|f| f.name == name).unwrap();
+        look::rest(f, &look::friend(f, now)).into_iter().map(|x| x.icon).collect::<Vec<_>>()
+    };
+    let (ada, grace) = (icons("Ada"), icons("Grace"));
+    assert!(ada.contains(&"battery"), "hers isn't said above: {ada:?}");
+    for said in ["distance", "updated", "charging", "trip"] {
+        assert!(!grace.contains(&said) && (said == "charging" || !ada.contains(&said)), "{said}: {ada:?} {grace:?}");
+    }
     let found = |q: &str| search::search(&v, q, now).into_iter().map(|f| f.name).collect::<Vec<_>>();
     let all = found("");
     for n in ["Ada", "Grace", "Studio", "Mountain Lake"] {

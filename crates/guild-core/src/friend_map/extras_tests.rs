@@ -301,6 +301,7 @@ fn finer_squares_places_and_months() {
     assert!(r.stats[0].value.ends_with(" km²"));
     assert_eq!(r.stats[1..].iter().map(|s| format!("{} {}", s.value, s.label)).collect::<Vec<_>>(), ["1 day on the map", "1 new country"]);
     assert_eq!(r.names.as_deref(), Some("New: 🇺🇸 United States of America, San Francisco"));
+    assert!(!r.shape.is_empty() && r.quilt.len() == 64);
     assert!(m.recap(202001).is_none());
     // Drawn: fine squares near, grouped far out, whole ones where rough.
     let at = |lat, lon, z| {

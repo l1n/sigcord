@@ -153,9 +153,12 @@ final recap = <String, dynamic>{
     {'value': '41', 'label': 'new squares'}
   ],
   'names': 'New: 🇯🇵 Japan',
-  'cells': [
+  'shape': [
     [5, 5],
     [6, 5]
+  ],
+  'quilt': [
+    for (var i = 0; i < 64; i++) [i % 7, i % 4]
   ],
   'words': {'share': 'Share picture', 'names': 'Show place names', 'squares': 'Show my squares', 'note': 'What they see'},
 };
@@ -198,12 +201,6 @@ void main() {
       red = math.max(red, px.getUint8(i * 4));
     }
     expect(red, greaterThan(60));
-  });
-
-  test('a month is drawn as its biggest patch', () {
-    final far = [for (var i = 0; i < 9; i++) (100 + i, 100), (20000, 9000)];
-    expect(ShapePainter.patch(far), hasLength(9));
-    expect(ShapePainter.patch(const []), isEmpty);
   });
 
   testWidgets('explored: names, a month, and choosing whom to compare with', (t) async {
