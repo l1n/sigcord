@@ -39,6 +39,8 @@ import 'emoji.dart';
 import 'events.dart';
 import 'follows.dart';
 import 'forms.dart';
+import 'expressions.dart' show Expression;
+import 'panel_dock.dart';
 import 'gifs.dart';
 import 'forum.dart';
 import 'inbox.dart';
@@ -54,6 +56,7 @@ import 'notify_menu.dart';
 import 'onboarding.dart';
 import 'overrides.dart';
 import 'polls.dart';
+import 'people_sheet.dart';
 import 'profiles.dart';
 import 'search.dart';
 import 'server_sheet.dart';
@@ -202,8 +205,7 @@ class _HomeScreenState extends State<HomeScreen> {
       case 'picker':
         showEmojiPicker(context, store);
       case 'stickers':
-        screenshotFlags.add('stickers');
-        showEmojiPicker(context, store, allowStickers: true);
+        PanelDock.showOn(Expression.stickers);
       case 'server-menu':
         showServerMenu(context, store);
       case 'server-settings':
@@ -333,7 +335,7 @@ class _HomeScreenState extends State<HomeScreen> {
           if (saved.isNotEmpty) await store.sendGif(saved.first['id'] as String);
           break;
         }
-        if (mounted) showGifPicker(context, store);
+        if (mounted) PanelDock.showOn(Expression.gifs);
       case 'gif-search' || 'gif-search-nokey' || 'gif-search-sent':
         final memes = store.allChannels.where((c) => c['name'] == 'memes').firstOrNull;
         if (memes != null) await store.selectChannel(memes);
@@ -343,7 +345,7 @@ class _HomeScreenState extends State<HomeScreen> {
           if (found.length > 2) await store.sendFoundGif(found[2]);
           break;
         }
-        if (mounted) showGifPicker(context, store, search: true);
+        if (mounted) PanelDock.showOn(Expression.gifs);
       case 'gif-settings':
         if (mounted) showGifSearchSettings(context, store);
       case 'discover' || 'discover-search':
@@ -1408,7 +1410,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) chatBack(scaffold.currentState, store.jumpBack);
+        if (!didPop && !PanelDock.back()) chatBack(scaffold.currentState, store.jumpBack);
       },
       child: Scaffold(
         appBar: AppBar(

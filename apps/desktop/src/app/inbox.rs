@@ -218,7 +218,7 @@ impl GuildApp {
                         div()
                             .flex()
                             .gap_3()
-                            .child(self.row_face(&m, 32., dm::avatar(&m.author, &m.author_name, 32.), cx))
+                            .child(self.row_face(&m, 32., cx))
                             .child(
                                 div()
                                     .flex_1()

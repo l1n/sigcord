@@ -9,6 +9,7 @@ import 'dart:typed_data';
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:signal_guilds/expressions.dart' show ExpressionPanel;
 import 'package:signal_guilds/emoji.dart';
 import 'package:signal_guilds/emoji_use.dart';
 import 'package:signal_guilds/messages.dart' show MessageTile;
@@ -144,10 +145,11 @@ void main() {
     final picked = <PickedEmoji?>[];
     await _picker(tester, store, picked);
     expect(store.guild.log, contains('recent_emoji'));
-    expect(find.text('FREQUENTLY USED'), findsOneWidget);
+    expect(find.text('Frequently Used'), findsOneWidget);
     expect(find.byIcon(Icons.schedule_rounded), findsOneWidget);
     expect(_emoji('🎉'), findsOneWidget);
-    await tester.tap(_emoji('🦉'));
+    // It's in its category too, further down the same scroll.
+    await tester.tap(_emoji('🦉').first);
     await tester.pumpAndSettle();
     expect(picked.single?.reaction, {'t': 'unicode', 'v': '🦉'});
   });
@@ -157,19 +159,19 @@ void main() {
     await _picker(tester, store, []);
     await tester.tap(find.byIcon(Icons.eco_outlined));
     await tester.pumpAndSettle();
-    expect(find.text('NATURE'), findsOneWidget);
-    Navigator.of(tester.element(find.byType(EmojiPickerSheet))).pop();
+    expect(find.text('Nature'), findsOneWidget);
+    Navigator.of(tester.element(find.byType(ExpressionPanel))).pop();
     await tester.pumpAndSettle();
     await _picker(tester, store, []);
-    expect(find.text('FREQUENTLY USED'), findsOneWidget);
+    expect(find.text('Frequently Used'), findsOneWidget);
   });
 
   testWidgets('nothing used yet: no Frequently Used tab, the categories', (tester) async {
     final store = _Store();
     await _picker(tester, store, []);
-    expect(find.text('FREQUENTLY USED'), findsNothing);
+    expect(find.text('Frequently Used'), findsNothing);
     expect(find.byIcon(Icons.schedule_rounded), findsNothing);
-    expect(find.text('PEOPLE'), findsOneWidget);
+    expect(find.text('People'), findsOneWidget);
   });
 
   testWidgets('search still finds every emoji, used or not', (tester) async {
@@ -177,9 +179,9 @@ void main() {
     await _picker(tester, store, []);
     await tester.enterText(find.byType(TextField), 'fire');
     await tester.pumpAndSettle();
-    expect(find.text('RESULTS'), findsOneWidget);
+    expect(find.text('Results'), findsOneWidget);
     expect(_emoji('🔥'), findsOneWidget);
-    expect(find.text('FREQUENTLY USED'), findsNothing);
+    expect(find.text('Frequently Used'), findsNothing);
   });
 
   testWidgets('search is the core’s: its order, the server only in one, and no match said', (tester) async {
@@ -214,7 +216,7 @@ void main() {
     final store = _Store();
     await _picker(tester, store, []);
     expect(find.byKey(const ValueKey('customize-reactions')), findsNothing);
-    Navigator.of(tester.element(find.byType(EmojiPickerSheet))).pop();
+    Navigator.of(tester.element(find.byType(ExpressionPanel))).pop();
     await tester.pumpAndSettle();
     await _picker(tester, store, [], forReaction: true);
     await tester.tap(find.byKey(const ValueKey('customize-reactions')));

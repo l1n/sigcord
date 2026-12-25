@@ -318,6 +318,7 @@ impl Render for NewMessage {
         for (i, p) in shown.into_iter().enumerate() {
             let app = self.app.clone();
             let (who, name, number) = (Aci(p.aci.clone()), p.name, p.number);
+            let face = if p.me { self_avatar(32.) } else { app.update(cx, |a, cx| a.face(&p.aci, &name, 32., cx)).unwrap_or_else(|_| avatar(&p.aci, &name, 32.)) };
             list = list.child(
                 div()
                     .id(("nm-row", i))
@@ -329,7 +330,7 @@ impl Render for NewMessage {
                     .rounded(px(4.))
                     .cursor_pointer()
                     .hover(|s| s.bg(t::hover_strong()))
-                    .child(if p.me { self_avatar(32.) } else { avatar(&p.aci, &name, 32.) })
+                    .child(face)
                     .child(
                         div()
                             .flex_1()

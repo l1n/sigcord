@@ -17,7 +17,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:signal_guilds/copied.dart' show appConfirmsCopy;
-import 'package:signal_guilds/emoji.dart' show EmojiPickerSheet, EmojiText;
+import 'package:signal_guilds/emoji.dart' show EmojiText;
+import 'package:signal_guilds/expressions.dart' show ExpressionPanel;
 import 'package:signal_guilds/home.dart' show HomeScreen;
 import 'package:signal_guilds/messages.dart' show MessageTile, PackImage;
 import 'package:signal_guilds/plain_group.dart' show AddPeopleScreen, GroupSettingsScreen;
@@ -30,7 +31,7 @@ import 'itest.dart';
 Finder tileOf(Json m) => find.byWidgetPredicate((w) => w is MessageTile && w.msg['sent_at'] == m['sent_at'] && w.msg['author'] == m['author']);
 
 /// The chat's composer field.
-Finder get composer => find.descendant(of: find.byType(HomeScreen), matching: find.byType(TextField)).last;
+Finder get composer => find.descendant(of: find.byKey(const ValueKey('composer-box')), matching: find.byType(TextField)).last;
 
 Future<void> typeAndSend(WidgetTester tester, String words) async {
   await tapStill(tester, composer);
@@ -111,19 +112,22 @@ void main() {
   testWidgets('the emoji picker’s search: server emoji first, then the rest', (tester) async {
     final store = await openDemo(tester);
     await openChannel(tester, store, 'general');
-    await tapStill(tester, find.byTooltip('Emoji'));
-    final sheet = find.byType(EmojiPickerSheet);
+    await tapStill(tester, find.byKey(const ValueKey('expressions')));
+    final sheet = find.byType(ExpressionPanel);
     await showsUp(tester, sheet);
+    await tapStill(tester, find.byKey(const ValueKey('expression-emoji')));
+    await tapStill(tester, find.byKey(const ValueKey('expression-search')));
     final search = find.descendant(of: sheet, matching: find.byType(TextField));
+    await showsUp(tester, search);
     Future<List> ask(String q) async => await store.guild.call('emoji.search', {'query': q, 'server': store.serverId, 'limit': 400}) as List;
-    Finder cells() => find.descendant(of: sheet, matching: find.byType(InkWell));
+    Finder cells() => find.descendant(of: find.descendant(of: sheet, matching: find.byKey(const ValueKey('section-scroll'))), matching: find.byType(InkWell));
 
     // "owl": the server's :owl_eyes: before the standard 🦉, as core ranks.
     final want = await ask('owl');
     expect((want.first as Map)['t'], 'custom');
     expect(want.any((e) => (e as Map)['emoji'] == '🦉'), isTrue);
     await tester.enterText(search, 'owl');
-    await showsUp(tester, find.descendant(of: sheet, matching: find.text('RESULTS')));
+    await showsUp(tester, find.descendant(of: sheet, matching: find.text('Results')));
     await showsUp(tester, find.descendant(of: sheet, matching: find.byTooltip(':owl:')));
     expect(find.descendant(of: cells().first, matching: find.byType(PackImage)), findsOneWidget, reason: 'a server emoji first');
     await shot(tester, 'emoji-search-owl');
@@ -143,7 +147,6 @@ void main() {
     await tester.enterText(search, 'owl');
     final owl = find.descendant(of: sheet, matching: find.byTooltip(':owl:'));
     await tapStill(tester, owl);
-    await goesAway(tester, sheet);
     await pumpUntil(tester, () => (tester.widget<TextField>(composer).controller?.text ?? '').contains('🦉'), '🦉 in the box');
     await shot(tester, 'emoji-search-picked');
     tester.widget<TextField>(composer).controller?.clear();

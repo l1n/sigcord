@@ -1076,11 +1076,7 @@ class _BansSheetState extends State<_BansSheet> {
                 child: ListView(shrinkWrap: true, children: [
                   for (final b in bans)
                     ListTile(
-                      leading: CircleAvatar(
-                        backgroundColor: avatarColor(b['aci'] as String),
-                        child: EmojiText(initialOf(b['name'] as String?),
-                            store: store, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
-                      ),
+                      leading: PersonAvatar(store: store, name: b['name'] as String? ?? '', seed: b['aci'] as String, radius: 20),
                       title: EmojiText(b['name'] as String? ?? '', store: store),
                       trailing: OutlinedButton(
                         onPressed: busy.contains(b['aci'])
@@ -1351,10 +1347,8 @@ Future<void> showTransferOwnership(BuildContext context, GuildStore store, {Json
               child: ListView(shrinkWrap: true, children: [
                 for (final m in people)
                   ListTile(
-                    leading: CircleAvatar(
-                      backgroundColor: roleColor(m['color']) ?? avatarColor(m['aci'] as String),
-                      child: EmojiText(initialOf(m['name'] as String?), store: store, style: const TextStyle(color: Colors.white)),
-                    ),
+                    leading: PersonAvatar(
+                        store: store, name: m['name'] as String? ?? '', seed: m['aci'] as String, radius: 20, color: roleColor(m['color'])),
                     title: EmojiText(m['name'] as String, store: store),
                     // Core's words for their app (the member list's client_line).
                     subtitle: Text(m['client_line'] as String? ?? '', style: TextStyle(color: Palette.muted)),
@@ -1461,9 +1455,7 @@ class _InviteSheetState extends State<_InviteSheet> {
                   itemBuilder: (ctx, i) {
                     final c = shown[i];
                     return ListTile(
-                      leading: CircleAvatar(
-                          backgroundColor: avatarColor(c['aci'] as String),
-                          child: EmojiText(initialOf(c['name'] as String?), store: store)),
+                      leading: PersonAvatar(store: store, name: c['name'] as String? ?? '', seed: c['aci'] as String, radius: 20),
                       title: EmojiText(c['label'] as String, store: store),
                       // The number tells apart people with the same name.
                       subtitle: Text(c['number'] as String? ?? 'Adds them to every open channel’s Signal group',

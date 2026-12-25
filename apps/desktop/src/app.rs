@@ -77,6 +77,7 @@ mod paste;
 mod new_group;
 mod plain_group;
 pub mod people_picker;
+mod people;
 mod pins;
 mod placeholders;
 mod playback;
@@ -3365,7 +3366,7 @@ impl GuildApp {
                     }
                 }
             }
-            files = files.children(self.viewed_mark(ix, m));
+            files = files.children(self.viewed_mark(ix, m, cx));
             files = files.children(self.render_buttons(ix, m, cx));
             if let Some(s) = m.sending.clone().filter(|_| m.view_once || m.attachments.is_empty()) {
                 files = files.child(self.render_sending_line(ix, m, &s, cx));
@@ -3407,6 +3408,14 @@ impl GuildApp {
                 .when(!mine, |d| d.bg(t::chip()).border_color(t::chip()))
                 .when(r.burst_count > 0, |d| d.border_0().h(px(23.)))
                 .tooltip_text(tip)
+                // Who reacted, as Discord's reactions list.
+                .on_mouse_down(MouseButton::Right, {
+                    let (m, label) = (m.clone(), r.label.clone());
+                    cx.listener(move |this, _, w, cx| {
+                        cx.stop_propagation();
+                        this.open_people(m.clone(), people::What::Reactions, Some(label.clone()), w, cx)
+                    })
+                })
                 .child(face)
                 .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(if mine { t::text_strong() } else { t::muted() }).child(SharedString::from(r.count.to_string())))
                 // Core's can_react: a timeout holds taking ours back too.

@@ -23,6 +23,7 @@ gets its own file and a line here.
   - [Custom emoji on a bridge (`bridge_emoji.rs`, guild-admind `bridge/emoji.rs` and `bridge/reactions.rs`)](docs/design/bridges.md#custom-emoji-on-a-bridge-bridge_emojirs-guild-admind-bridgeemojirs-and-bridgereactionsrs): a guild's emoji and stickers as the server's sticker packs, and both sides' markup in messages and reactions
   - [Fletcher's half of bridged emoji](docs/design/bridges-fletcher-emoji.md): a proposal, not built
 - [Reactions (`reactions.rs`)](docs/design/reactions-and-gifs.md#reactions-reactionsrs)
+- [Who reacted (`views/people.rs`, `app/people.rs`, `lib/people_sheet.dart`)](docs/design/reactions-and-gifs.md#who-reacted-viewspeoplers-apppeoplers-libpeople_sheetdart)
 - [Backends (`backend.rs`)](docs/design/overview.md#backends-backendrs)
 - [Calls (`BackendEvent::Call`, `guild_core::calls`, `crates/guild-calls`)](docs/design/calls.md)
 - [Vanity names and discovery (`Manifest::vanity`, `listing`, `directories`)](docs/design/vanity-and-discovery.md)
@@ -81,6 +82,7 @@ gets its own file and a line here.
 - [Staying connected (guild-presage `download.rs` and `reconnect.rs`)](docs/design/staying-connected.md) (cited as "Staying connected")
 - [Recent emoji and quick reactions (`emoji_use.rs`, `client/emoji_use.rs`, guild-ffi `emoji_use.rs`, `app/emoji_use.rs`, `lib/emoji_use.dart`)](docs/design/recent-emoji.md) (cited as "Recent emoji and quick reactions")
 - [Emoji picker search (`emoji/search.rs`, guild-ffi `emoji_search.rs`, `app/emoji_search.rs`, `lib/emoji.dart`)](docs/design/emoji-search.md)
+- [The expression panel (`picker.rs`, `client/picker.rs`, guild-ffi `picker.rs`, `lib/expressions.dart`, `lib/section_scroll.dart`, `lib/panel_dock.dart`, `lib/sticker_suggest.dart`)](docs/design/expression-panel.md) (cited as "The expression panel")
 - [Stickers (`client/stickers.rs`, `sticker_art.rs`, `views/sticker_pack.rs`, `app/stickers.rs`, `lib/sticker_panel.dart`, `lib/sticker_pack.dart`, `lib/sticker_hold.dart`)](docs/design/stickers.md) (cited as "Stickers")
 - [Making sticker packs (`sticker_maker/`, `client/sticker_maker.rs`, guild-ffi `sticker_maker.rs`, `app/sticker_maker.rs`, `lib/sticker_maker.dart`; Remove background's model in `assets/cutout/`)](docs/design/sticker-maker.md) (cited as "Making sticker packs")
 - [What official Signal sends (`special.rs`, guild-presage `mapping/special.rs`, `app/special.rs`, `lib/special.dart`)](docs/design/signal-only-content.md) (cited as "What official Signal sends")

@@ -11,6 +11,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import 'attachments.dart';
+import 'dms.dart' show PersonAvatar;
 import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -117,7 +118,9 @@ class _SharePickerState extends State<_SharePicker> {
                         final t = shown[i];
                         final kind = t['kind'] as String? ?? 'text';
                         return ListTile(
-                          leading: Icon(
+                          leading: t['peer'] is String && t['note_to_self'] != true
+                              ? PersonAvatar(store: widget.store, name: t['name'] as String? ?? '', seed: t['peer'] as String, radius: 16)
+                              : Icon(
                               t['note_to_self'] == true
                                   ? Icons.note_alt_outlined
                                   : kind == 'dm'

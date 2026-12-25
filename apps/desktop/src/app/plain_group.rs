@@ -302,7 +302,8 @@ impl GroupSettings {
         }
     }
 
-    fn person_row(&self, ix: usize, m: &GroupMemberView, chips: Vec<&'static str>, buttons: Vec<AnyElement>) -> AnyElement {
+    fn person_row(&self, ix: usize, m: &GroupMemberView, chips: Vec<&'static str>, buttons: Vec<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
+        let face = self.app.update(cx, |a, cx| a.face(&m.aci, &m.name, 28., cx));
         div()
             .id(("group-person", ix))
             .flex()
@@ -312,20 +313,7 @@ impl GroupSettings {
             .py_1()
             .rounded(px(4.))
             .hover(|s| s.bg(t::hover_strong()))
-            .child(
-                div()
-                    .size(px(28.))
-                    .flex_none()
-                    .rounded_full()
-                    .bg(t::hover_strong())
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(t::text_strong())
-                    .child(SharedString::from(initials(&m.name))),
-            )
+            .child(face)
             .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).child(tw::line(&m.name, px(16.))))
             .children(chips.into_iter().map(|c| div().px_1p5().rounded(px(3.)).bg(t::hover_strong()).text_xs().text_color(t::muted()).child(c)))
             .children(buttons)
@@ -434,7 +422,7 @@ impl Render for GroupSettings {
                         .into_any_element(),
                 );
             }
-            people = people.child(self.person_row(i, m, chips, buttons));
+            people = people.child(self.person_row(i, m, chips, buttons, cx));
         }
         let base = v.members.len();
         for (i, m) in v.invited.iter().enumerate() {
@@ -456,7 +444,7 @@ impl Render for GroupSettings {
                         .into_any_element(),
                 );
             }
-            people = people.child(self.person_row(base + i, m, vec!["Invited"], buttons));
+            people = people.child(self.person_row(base + i, m, vec!["Invited"], buttons, cx));
         }
         let mut requests = div().flex().flex_col();
         for (i, m) in v.requesting.iter().enumerate() {
@@ -471,7 +459,7 @@ impl Render for GroupSettings {
                 .into_any_element()
             };
             let buttons = vec![answer(true, ("group-approve", i), "Approve"), answer(false, ("group-deny", i), "Deny")];
-            requests = requests.child(self.person_row(base + v.invited.len() + i, m, vec![], buttons));
+            requests = requests.child(self.person_row(base + v.invited.len() + i, m, vec![], buttons, cx));
         }
 
         // The group link.

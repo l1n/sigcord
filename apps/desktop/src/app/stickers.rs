@@ -175,7 +175,7 @@ impl StickerUi {
     }
 
     pub(super) fn new(window: &mut Window, cx: &mut Context<GuildApp>) -> Self {
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search stickers by emoji or name"));
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder(guild_core::picker::WORDS.search_stickers));
         cx.subscribe_in(&query, window, |this: &mut GuildApp, _, ev: &InputEvent, _, cx| {
             if let InputEvent::Change = ev {
                 this.sticker_search(cx);

@@ -44,7 +44,7 @@ impl GifSearch {
     }
 
     pub(super) fn new(window: &mut Window, cx: &mut Context<GuildApp>) -> Self {
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search GIPHY"));
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder(guild_core::picker::WORDS.search_gifs));
         cx.subscribe_in(&query, window, |this: &mut GuildApp, _, ev: &InputEvent, _, cx| match ev {
             InputEvent::Change => this.gif_typed(cx),
             InputEvent::PressEnter { .. } => {

@@ -9,7 +9,7 @@
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:signal_guilds/emoji.dart' show EmojiPickerSheet;
+import 'package:signal_guilds/expressions.dart' show ExpressionPanel, StickerChoice;
 import 'package:signal_guilds/home.dart' show HomeScreen;
 import 'package:signal_guilds/image_viewer.dart';
 import 'package:signal_guilds/messages.dart' show MessageTile, PackImage;
@@ -37,7 +37,7 @@ Future<void> doubleTap(WidgetTester tester) async {
 }
 
 /// A sticker cell in the picker.
-final stickerCells = find.byWidgetPredicate((w) => w is GestureDetector && w.key is ValueKey<String> && (w.key as ValueKey<String>).value.startsWith('sticker '));
+final stickerCells = find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key as ValueKey<String>).value.startsWith('sticker '));
 
 void main() {
   initBinding();
@@ -144,23 +144,24 @@ void main() {
     await shot(tester, 'stickers-chat');
 
     Future<void> openPicker() async {
-      await tester.tap(find.byTooltip('Emoji'));
-      await showsUp(tester, find.byType(EmojiPickerSheet));
-      await tester.tap(find.descendant(of: find.byType(EmojiPickerSheet), matching: find.byIcon(Icons.sticky_note_2_outlined)));
+      await tester.tap(find.byKey(const ValueKey('expressions')));
+      await showsUp(tester, find.byType(ExpressionPanel));
+      await tester.tap(find.byKey(const ValueKey('expression-stickers')));
       await showsUp(tester, stickerCells);
       await pumpFor(tester, const Duration(milliseconds: 600));
     }
 
     await openPicker();
-    // A pack's page (Recents only once we've sent one).
-    expect(find.byType(StickerPanel), findsOneWidget);
+    // Under the box, with the chat still there.
+    expect(find.byType(StickerChoice), findsOneWidget);
+    expect(find.byType(MessageTile).hitTestable(), findsWidgets);
     await shot(tester, 'stickers-picker');
 
-    // Another pack's tab.
+    // Another pack, by the strip.
     await tester.tap(find.byTooltip('Doodles'));
-    final doodles = find.text('DOODLES · BY GRACE');
-    await showsUp(tester, doodles);
-    final cell = find.descendant(of: find.ancestor(of: doodles, matching: find.byType(CustomScrollView)).first, matching: stickerCells).first;
+    await showsUp(tester, find.text('Doodles'));
+    final doodle = ((await store.guild.call('sticker_shelf', {'server': store.serverId}) as List).cast<Json>().firstWhere((p) => p['title'] == 'Doodles')['pack'] as Json)['pack_id'];
+    final cell = find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key as ValueKey<String>).value.startsWith('sticker $doodle ')).hitTestable().first;
     await showsUp(tester, cell);
     final key = (tester.widget(cell).key! as ValueKey<String>).value; // "sticker <pack> <id>"
     final parts = key.split(' ');
@@ -168,7 +169,7 @@ void main() {
     await shot(tester, 'stickers-doodles');
 
     // Long-press: big until let go, and nothing sent.
-    final big = find.descendant(of: find.byType(StickerPanel), matching: find.byKey(ValueKey('lightbox $packId $stickerId')));
+    final big = find.descendant(of: find.byType(StickerChoice), matching: find.byKey(ValueKey('lightbox $packId $stickerId')));
     final hold = await tester.startGesture(tester.getCenter(cell));
     await pumpFor(tester, const Duration(milliseconds: 900));
     expect(big, findsOneWidget, reason: 'the long-pressed sticker, big');
@@ -186,11 +187,10 @@ void main() {
     Navigator.of(tester.element(find.byType(StickerManagePage))).pop();
     await goesAway(tester, find.byType(StickerManagePage));
 
-    // One tap sends it (through the outbox) and closes the sheet.
+    // One tap sends it (through the outbox); the panel stays for the next.
     bool mine(Json m) => m['is_me'] == true && (m['sticker'] as Json?)?['sticker_id'] == stickerId && ((m['sticker'] as Json)['pack'] as Json)['pack_id'] == packId;
     final before = store.messages.where(mine).length;
     await tester.tap(cell);
-    await goesAway(tester, find.byType(EmojiPickerSheet));
     await pumpUntil(tester, () => store.messages.where(mine).length > before, 'our sticker in #memes');
     // In our message's tile (Grace may have sent the same sticker).
     final ours = find.descendant(of: find.byWidgetPredicate((w) => w is MessageTile && mine(w.msg)), matching: find.byType(ChatSticker));
@@ -198,14 +198,17 @@ void main() {
     await pumpUntil(tester, () => store.messages.where(mine).every((m) => m['sending'] == null), 'our sticker to be sent');
     await shot(tester, 'stickers-sent');
 
-    // Recents now holds it.
+    // Back closes the panel; the next open has it in Recents.
+    expect(find.byType(ExpressionPanel), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await goesAway(tester, find.byType(ExpressionPanel));
     await openPicker();
     await tester.tap(find.byTooltip('Recent'));
-    await showsUp(tester, find.text('RECENT'));
+    await showsUp(tester, find.text('Recent'));
     expect(find.byKey(ValueKey('sticker $packId $stickerId')), findsWidgets);
     await shot(tester, 'stickers-recents');
-    Navigator.of(tester.element(find.byType(EmojiPickerSheet))).pop();
-    await goesAway(tester, find.byType(EmojiPickerSheet));
+    await tester.binding.handlePopRoute();
+    await goesAway(tester, find.byType(ExpressionPanel));
 
     // A sticker in the chat: a tap opens its pack, with its actions.
     await reveal(tester, ours);

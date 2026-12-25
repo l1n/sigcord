@@ -1,8 +1,9 @@
-// The sticker picker (sticker_panel.dart; DESIGN.md, Stickers): it asks
-// the core once for its shelf and Recents and opens on Recents; a pack's
-// stickers are asked for only when its page shows; a hold shows one big
+// The panel's stickers (expressions.dart; DESIGN.md, The expression panel):
+// every pack in one scroll, asked of the core once, recents first; a pack
+// never read is asked for by itself and moves nothing above it; the strip
+// follows the scroll and jumps; a hold shows one big
 // (sticker_hold.dart), sliding shows the others, letting go sends nothing,
-// and a quick drag still scrolls; one tap sends and closes; search by
+// and a quick drag still scrolls; one tap sends; search by
 // emoji or name, with a line when nothing matches; the empty state; a
 // sticker in the chat at 160, whose tap opens its pack (sticker_pack.dart)
 // with it marked and the pack view's buttons; and Manage reordering our
@@ -13,7 +14,8 @@ import 'dart:typed_data';
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:signal_guilds/emoji.dart' show showEmojiPicker;
+import 'package:signal_guilds/expressions.dart';
+import 'package:signal_guilds/section_scroll.dart';
 import 'package:signal_guilds/messages.dart' show PackImage;
 import 'package:signal_guilds/native.dart' show Guild;
 import 'package:signal_guilds/sticker_pack.dart' show StickerPackSheet, showStickerPack;
@@ -42,17 +44,32 @@ class _Guild extends Fake implements Guild {
     });
     switch (method) {
       case 'sticker_shelf':
-        if (empty) return [];
         return [
           {'pack': _ref('srv'), 'title': 'Night Birds', 'source': 'server', 'installed': false, 'cover': 0},
           {'pack': _ref('a'), 'title': 'Bouncy', 'source': 'mine', 'installed': true, 'cover': 0},
           {'pack': _ref('b'), 'title': 'Doodles', 'source': 'mine', 'installed': true, 'cover': 0},
         ];
-      case 'recent_stickers':
+      case 'sticker_sections':
         if (empty) return [];
+        List<Json> of(String id, int n) => [for (var i = 0; i < n; i++) {'pack': _ref(id), 'sticker_id': i, 'emoji': '😀'}];
+        Json sec(String id, String title, List<Json>? stickers) => {'key': id, 'kind': 'pack', 'title': title, 'pack': _ref(id), 'cover': 0, 'stickers': stickers};
         return [
-          {'pack': _ref('a'), 'sticker_id': 3, 'emoji': '😀'},
-          {'pack': _ref('b'), 'sticker_id': 1, 'emoji': '❤️'},
+          {
+            'key': 'recent',
+            'kind': 'recent',
+            'title': 'Recent',
+            'pack': null,
+            'cover': null,
+            'stickers': [
+              {'pack': _ref('a'), 'sticker_id': 3, 'emoji': '😀'},
+              {'pack': _ref('b'), 'sticker_id': 1, 'emoji': '❤️'},
+            ],
+          },
+          // Never read on this device.
+          sec('srv', 'Night Birds', null),
+          // Bouncy has enough to scroll.
+          sec('a', 'Bouncy', of('a', 200)),
+          sec('b', 'Doodles', of('b', 6)),
         ];
       case 'sticker_pack':
         return {
@@ -170,34 +187,96 @@ Future<void> _settle(WidgetTester tester) async {
 Future<void> _panel(WidgetTester tester, _Store store, {String query = '', void Function(Json)? onSend}) async {
   await tester.pumpWidget(MaterialApp(
     theme: buildTheme(),
-    home: Scaffold(body: StickerPanel(store: store, query: query, onSend: onSend ?? (_) {})),
+    home: Scaffold(body: Material(child: StickerChoice(store: store, query: query, onPick: onSend ?? (_) {}))),
   ));
   await _settle(tester);
 }
 
 void main() {
-  testWidgets('one ask for the shelf, Recents first, a pack only when its page shows', (tester) async {
+  // In Bouncy, one of its own (Recents may show the same one).
+  Finder inBouncy(int id) => find.byKey(ValueKey('sticker a $id')).last;
+  ScrollPosition at(WidgetTester tester) =>
+      tester.state<ScrollableState>(find.descendant(of: find.byKey(const ValueKey('section-scroll')), matching: find.byType(Scrollable))).position;
+  String? current(WidgetTester tester) => tester.state<SectionScrollState>(find.byType(SectionScroll)).current.value;
+
+  testWidgets('one scroll of every pack; one never read fills its own place', (tester) async {
     final store = _Store();
-    store.serverId = 'lazy';
+    store.serverId = 'one';
     await _panel(tester, store);
-    expect(store.guild.log.where((l) => l == 'sticker_shelf').length, 1);
-    expect(store.guild.log.where((l) => l == 'recent_stickers').length, 1);
-    // On Recents: its two, and the packs' covers; no pack's list yet.
-    expect(store.guild.log.where((l) => l.startsWith('sticker_pack')), isEmpty);
-    expect(find.text('RECENT'), findsOneWidget);
-    expect(store.images, containsAll(['a:3', 'b:1']));
-    // The Doodles tab (Recents, Night Birds, Bouncy, Doodles): only its list.
-    await tester.tap(find.byTooltip('Doodles'));
+    expect(store.guild.log.where((l) => l == 'sticker_sections').length, 1);
+    // Only the one not read yet is asked for.
+    expect(store.guild.log.where((l) => l.startsWith('sticker_pack')).toList(), ['sticker_pack srv']);
+    for (final title in ['Recent', 'Night Birds', 'Bouncy']) {
+      expect(find.text(title), findsOneWidget);
+    }
+    expect(find.byKey(const ValueKey('sticker srv 0')), findsOneWidget);
+    // Four or more across, whatever the pack.
+    final row = tester.getTopLeft(inBouncy(0)).dy;
+    expect(tester.getTopLeft(inBouncy(4)).dy, row);
+    // Only what's near the screen is built and fetched, not all 200.
+    expect(store.images.where((i) => i.startsWith('a:')).length, lessThan(150));
+  });
+
+  testWidgets('the strip jumps, and follows the scroll', (tester) async {
+    final store = _Store();
+    await _panel(tester, store);
+    expect(current(tester), 'recent');
+    await tester.tap(find.byKey(const ValueKey('strip b')));
     await _settle(tester);
-    expect(store.guild.log.where((l) => l.startsWith('sticker_pack')).toList(), ['sticker_pack b']);
-    expect(find.text('OTHER'), findsOneWidget);
+    expect(find.text('Doodles'), findsOneWidget);
+    expect(find.byKey(const ValueKey('sticker b 5')), findsOneWidget);
+    expect(current(tester), 'b', reason: 'the last pack, though the scroll ends before its title reaches the top');
+    await tester.tap(find.byKey(const ValueKey('strip a')));
+    await _settle(tester);
+    expect(current(tester), 'a');
+    expect(tester.getTopLeft(find.text('Bouncy')).dy, lessThan(SectionScroll.stripHeight + 20), reason: 'at the top');
+    at(tester).jumpTo(0);
+    await tester.drag(find.byKey(const ValueKey('section-scroll')), const Offset(0, 30));
+    await _settle(tester);
+    expect(current(tester), 'recent');
+  });
+
+  testWidgets('a pack’s list arriving above what’s shown moves nothing', (tester) async {
+    Widget scroll(List<ScrollSection> s) => MaterialApp(home: Scaffold(body: SectionScroll(sections: s, target: 80, least: 4)));
+    ScrollSection sec(String k, int n, {SectionState state = SectionState.ready}) =>
+        ScrollSection(key: k, title: k, icon: Text(k), count: n, state: state, cell: (_, i) => Text('$k$i'));
+    await tester.pumpWidget(scroll([sec('x', 0, state: SectionState.loading), sec('y', 300)]));
+    at(tester).jumpTo(900);
+    await tester.pump();
+    final y = find.textContaining(RegExp(r'^y\d+$')).evaluate().map((e) => (e.widget as Text).data!).toList();
+    final mid = find.text(y[y.length ~/ 2]);
+    final was = tester.getTopLeft(mid);
+    await tester.pumpWidget(scroll([sec('x', 90), sec('y', 300)]));
+    await tester.pump();
+    expect((tester.getTopLeft(mid) - was).distance, lessThan(0.01));
+    expect(at(tester).pixels, greaterThan(900));
+  });
+
+  testWidgets('it opens where it was left, though a section came above', (tester) async {
+    SectionScroll.forgetPlaces();
+    ScrollSection sec(String k, int n) => ScrollSection(key: k, title: k, icon: Text(k), count: n, cell: (_, i) => Text('$k$i'));
+    Future<void> show(List<ScrollSection> s) async {
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: SectionScroll(key: UniqueKey(), sections: s, target: 80, least: 4, place: 'p'))));
+      await tester.pump();
+    }
+
+    await show([sec('x', 40), sec('y', 300)]);
+    // At the top it stays at the top.
+    await show([sec('recent', 2), sec('x', 40), sec('y', 300)]);
+    expect(at(tester).pixels, 0);
+    at(tester).jumpTo(1200);
+    await tester.pump();
+    final was = tester.getTopLeft(find.text('y100'));
+    await show([sec('new', 20), sec('recent', 2), sec('x', 40), sec('y', 300)]);
+    expect((tester.getTopLeft(find.text('y100')) - was).distance, lessThan(0.01));
+    SectionScroll.forgetPlaces();
   });
 
   testWidgets('a hold shows it big until let go; a tap sends it', (tester) async {
     final store = _Store();
     final sent = <Json>[];
     await _panel(tester, store, onSend: sent.add);
-    final cell = find.byKey(const ValueKey('sticker a 3'));
+    final cell = find.byKey(const ValueKey('sticker a 3')).first;
     final hold = await tester.startGesture(tester.getCenter(cell));
     await tester.pump(const Duration(milliseconds: 600));
     final big = find.byKey(const ValueKey('lightbox a 3'));
@@ -217,20 +296,20 @@ void main() {
     final store = _Store();
     final sent = <Json>[];
     await _panel(tester, store, onSend: sent.add);
-    final hold = await tester.startGesture(tester.getCenter(find.byKey(const ValueKey('sticker a 3'))));
+    final hold = await tester.startGesture(tester.getCenter(find.byKey(const ValueKey('sticker a 3')).first));
     await tester.pump(const Duration(milliseconds: 600));
     expect(find.byKey(const ValueKey('lightbox a 3')), findsOneWidget);
     // Under the lightbox now, but found all the same.
-    await hold.moveTo(tester.getCenter(find.byKey(const ValueKey('sticker b 1'))));
+    await hold.moveTo(tester.getCenter(find.byKey(const ValueKey('sticker b 1')).first));
     await tester.pump();
     expect(find.byKey(const ValueKey('lightbox a 3')), findsNothing);
     expect(find.byKey(const ValueKey('lightbox b 1')), findsOneWidget);
     expect(find.descendant(of: find.byKey(const ValueKey('sticker-lightbox')), matching: find.text('Doodles')), findsOneWidget);
     // Back again, then off the grid's cells: the last one stays.
-    await hold.moveTo(tester.getCenter(find.byKey(const ValueKey('sticker a 3'))));
+    await hold.moveTo(tester.getCenter(find.byKey(const ValueKey('sticker a 3')).first));
     await tester.pump();
     expect(find.byKey(const ValueKey('lightbox a 3')), findsOneWidget);
-    await hold.moveTo(tester.getBottomRight(find.byType(StickerPanel)) - const Offset(10, 10));
+    await hold.moveTo(tester.getCenter(find.text('Recent')));
     await tester.pump();
     expect(find.byKey(const ValueKey('lightbox a 3')), findsOneWidget);
     await hold.up();
@@ -243,29 +322,20 @@ void main() {
     final store = _Store();
     final sent = <Json>[];
     await _panel(tester, store, onSend: sent.add);
-    await tester.tap(find.byTooltip('Bouncy'));
+    double y() => at(tester).pixels;
+    await tester.drag(inBouncy(12), const Offset(0, -240));
     await _settle(tester);
-    final grid = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down);
-    double at() => tester.state<ScrollableState>(grid.first).position.pixels;
-    expect(at(), 0);
-    await tester.drag(find.byKey(const ValueKey('sticker a 12')), const Offset(0, -240));
-    await _settle(tester);
-    expect(at(), greaterThan(100), reason: 'the drag scrolled');
+    expect(y(), greaterThan(100), reason: 'the drag scrolled');
     expect(find.byKey(const ValueKey('sticker-lightbox')), findsNothing);
     expect(sent, isEmpty);
     // Held first: the same drag moves the preview, not the grid.
-    final before = at();
-    final cell = find.byKey(const ValueKey('sticker a 25'));
-    final hold = await tester.startGesture(tester.getCenter(cell));
+    final before = y();
+    final hold = await tester.startGesture(tester.getCenter(inBouncy(25)));
     await tester.pump(const Duration(milliseconds: 600));
     expect(find.byKey(const ValueKey('lightbox a 25')), findsOneWidget);
-    // A row down, as a scroll back up would drag.
-    final below = tester.getCenter(find.byKey(const ValueKey('sticker a 35'))) - tester.getCenter(cell);
-    await hold.moveBy(below / 2);
+    await hold.moveTo(tester.getCenter(inBouncy(35)));
     await tester.pump();
-    await hold.moveBy(below / 2);
-    await tester.pump();
-    expect(at(), before, reason: 'a hold doesn’t scroll');
+    expect(y(), before, reason: 'a hold doesn’t scroll');
     expect(find.byKey(const ValueKey('lightbox a 35')), findsOneWidget, reason: 'the sticker under the finger shows');
     await hold.up();
     await _settle(tester);
@@ -273,22 +343,23 @@ void main() {
     expect(sent, isEmpty);
   });
 
-  testWidgets('from the emoji sheet: one tap sends and closes it', (tester) async {
+  testWidgets('choose one, tell me which: the sheet gives back a sticker or an emoji', (tester) async {
     final store = _Store();
+    PickedExpression? got;
     await tester.pumpWidget(MaterialApp(
       theme: buildTheme(),
-      home: Builder(
-          builder: (context) =>
-              Scaffold(body: TextButton(onPressed: () => showEmojiPicker(context, store, allowStickers: true), child: const Text('go')))),
+      home: Builder(builder: (context) => Scaffold(body: TextButton(onPressed: () async => got = await pickExpression(context, store), child: const Text('go')))),
     ));
     await tester.tap(find.text('go'));
-    await _settle(tester);
-    await tester.pump(const Duration(milliseconds: 400));
-    await tester.tap(find.byKey(const ValueKey('sticker b 1')));
-    await _settle(tester);
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(store.sent.single['sticker_id'], 1);
-    expect(find.byType(StickerPanel), findsNothing, reason: 'the sheet closed');
+    await tester.pumpAndSettle();
+    // Stickers first, then Emoji; GIFs only go to a chat.
+    expect(find.byKey(const ValueKey('expression-stickers')), findsOneWidget);
+    expect(find.byKey(const ValueKey('expression-gifs')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('sticker b 1')).first);
+    await tester.pumpAndSettle();
+    expect(got?.sticker, {'pack_id': 'b', 'pack_key': 'kb', 'sticker_id': 1, 'fallback': '❤️'});
+    expect(store.sent, isEmpty, reason: 'told, not sent');
+    expect(find.byType(ExpressionPanel), findsNothing);
   });
 
   testWidgets('search by emoji or name, and a line when nothing matches', (tester) async {

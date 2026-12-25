@@ -220,3 +220,49 @@ async fn sticker_images_are_kept_after_the_first_look() {
     let again = Client::start(Arc::new(w.net.link_device(&w.you_b)), opts(Some(&dir.0))).await;
     assert_eq!(again.sticker_image(&p, 0).await.unwrap(), apng);
 }
+
+/// The phone's one scroll: recents, the server's packs, ours, and last the
+/// server's emoji; a pack this device hasn't read is there without a list;
+/// and what's typed offers stickers, the ones sent lately first.
+#[tokio::test]
+async fn the_scroll_is_in_order_and_typing_offers_stickers() {
+    let dir = Dir::new("sections");
+    let w = world(&dir.0).await;
+    let theirs = pack(&w.ada, "Owl Pack", &[(Face::Eyes, "🦉")]).await;
+    w.you.add_sticker_pack(&w.sid, theirs.clone(), "Owl Pack").await.unwrap();
+    let mine = pack(&w.ada, "Moods", &[(Face::Smile, "😊"), (Face::Eyes, "🦉")]).await;
+    w.you.install_sticker_pack(&mine, true).await.unwrap();
+    for p in [&theirs, &mine] {
+        w.you.sticker_pack(p).await.unwrap();
+    }
+    w.you.start_sticker(&w.general, st(&mine, 1, "🦉")).await.unwrap();
+
+    let s = w.you.sticker_sections(Some(&w.sid)).await;
+    let titles: Vec<&str> = s.iter().map(|s| s.title.as_str()).collect();
+    assert_eq!(titles, ["Recent", "Owl Pack", "Moods", "Night Owls emoji, sent big"]);
+    assert_eq!(s[2].stickers.as_ref().map(Vec::len), Some(2));
+    // At home there's no server's.
+    let home: Vec<String> = w.you.sticker_sections(None).await.into_iter().map(|s| s.title).collect();
+    assert_eq!(home, ["Recent", "Moods"]);
+
+    let offered = |v: Vec<Sticker>| v.into_iter().map(|s| (s.pack.pack_id, s.sticker_id)).collect::<Vec<_>>();
+    let both = vec![(mine.pack_id.clone(), 1), (theirs.pack_id.clone(), 0)];
+    assert_eq!(offered(w.you.suggest_stickers(Some(&w.sid), "🦉").await), both, "each once, the last sent first");
+    assert_eq!(offered(w.you.suggest_stickers(Some(&w.sid), ":owl").await), both);
+    assert!(w.you.suggest_stickers(Some(&w.sid), "an owl 🦉").await.is_empty());
+
+    // Never read here: in its place, with no list, and nothing fetched.
+    let far = pack(&w.ada, "Far", &[(Face::Star, "⭐")]).await;
+    w.you.install_sticker_pack(&far, true).await.unwrap();
+    let s = w.you.sticker_sections(None).await;
+    assert!(s.iter().any(|s| s.title == "Far"), "{s:?}");
+
+    // What the panel opens on outlives a restart.
+    use guild_core::picker::{Choice, PanelPrefs};
+    assert_eq!(w.you.panel_prefs(), PanelPrefs::default());
+    let prefs = PanelPrefs { choice: Choice::Stickers, keyboard: 301.5, keyboard_wide: 0.0 };
+    w.you.set_panel_prefs(prefs).unwrap();
+    w.you.shutdown();
+    let again = Client::start(Arc::new(w.net.link_device(&w.you_b)), opts(Some(&dir.0))).await;
+    assert_eq!(again.panel_prefs(), prefs);
+}

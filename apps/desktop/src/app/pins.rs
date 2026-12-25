@@ -78,23 +78,7 @@ impl GuildApp {
                     .border_color(t::border())
                     .flex()
                     .gap_3()
-                    .child(self.row_face(
-                        m,
-                        32.,
-                        div()
-                            .size(px(32.))
-                            .flex_none()
-                            .rounded_full()
-                            .bg(avatar_color(&m.author))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_xs()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(t::on_fill())
-                            .child(SharedString::from(initials(&m.author_name))),
-                        cx,
-                    ))
+                    .child(self.row_face(m, 32., cx))
                     .child(
                         div()
                             .flex_1()

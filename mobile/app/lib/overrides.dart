@@ -5,6 +5,7 @@
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
+import 'dms.dart' show PersonAvatar;
 import 'emoji.dart';
 import 'pure.dart';
 import 'store.dart';
@@ -96,11 +97,7 @@ class _ChannelPermissionsScreenState extends State<ChannelPermissionsScreen> {
               ),
             for (final m in members)
               ListTile(
-                leading: CircleAvatar(
-                  radius: 16,
-                  backgroundColor: avatarColor(m['aci'] as String),
-                  child: EmojiText(initialOf(m['name'] as String?), store: store),
-                ),
+                leading: PersonAvatar(store: store, name: m['name'] as String? ?? '', seed: m['aci'] as String, radius: 16),
                 title: EmojiText(m['name'] as String? ?? '', store: store),
                 onTap: () => Navigator.pop(ctx, {'kind': 'member', 'id': m['aci'], 'name': m['name']}),
               ),

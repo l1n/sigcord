@@ -37,9 +37,11 @@ mod tests {
             count: 1,
             me,
             users: vec![],
+            people: vec![],
             burst_count: u32::from(me_burst),
             me_burst,
             burst_users: vec![],
+            burst_people: vec![],
         }
     }
 

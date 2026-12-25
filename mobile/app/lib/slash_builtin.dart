@@ -8,7 +8,7 @@
 import 'package:flutter/material.dart';
 
 import 'admin.dart' show showInvite;
-import 'gifs.dart' show showGifPicker;
+import 'expressions.dart' show showGifPicker;
 import 'mod_reason.dart' show confirmAsk;
 import 'plain_group.dart' show showAddPeople;
 import 'store.dart';
@@ -68,7 +68,7 @@ Future<bool> runSlash(BuildContext context, GuildStore store, String group, Stri
           final t = (await store.threads()).where((t) => t['id'] == open['id']).firstOrNull;
           if (t != null && context.mounted) await openThread(context, store, t);
         case 'gifs':
-          await showGifPicker(context, store, search: true, query: open['query'] as String? ?? '');
+          await showGifPicker(context, store, query: open['query'] as String? ?? '');
       }
   }
   return ok;

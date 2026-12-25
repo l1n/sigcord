@@ -8,6 +8,7 @@
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
+import 'people_sheet.dart' show showViewers;
 import 'store.dart';
 import 'theme.dart';
 
@@ -27,7 +28,9 @@ Future<void> reportPlayed(GuildStore store, Json? msg) async {
 
 /// "Played by Ada" under one of ours.
 class ViewedMark extends StatelessWidget {
-  const ViewedMark({super.key, required this.viewed});
+  const ViewedMark({super.key, required this.store, required this.msg, required this.viewed});
+  final GuildStore store;
+  final Json msg;
   final Json viewed;
 
   @override
@@ -45,7 +48,7 @@ class ViewedMark extends StatelessWidget {
         child: InkWell(
           key: const ValueKey('viewed-mark'),
           borderRadius: BorderRadius.circular(6),
-          onTap: by.length > 1 ? () => _showWho(context, verb, by) : null,
+          onTap: by.length > 1 ? () => showViewers(context, store, msg) : null,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 2),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -59,16 +62,3 @@ class ViewedMark extends StatelessWidget {
     );
   }
 }
-
-Future<void> _showWho(BuildContext context, String verb, List<String> by) => showModalBottomSheet<void>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: ListView(shrinkWrap: true, children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-            child: Text(verb, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16, color: Palette.header)),
-          ),
-          for (final name in by) ListTile(dense: true, leading: const Icon(Icons.person_outline_rounded), title: Text(name)),
-        ]),
-      ),
-    );

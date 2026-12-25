@@ -75,6 +75,7 @@ pub mod staging;
 pub mod planner;
 pub mod removals;
 pub mod person_menu;
+pub mod picker;
 pub mod plain_group;
 pub mod slash_builtin;
 pub mod typed_shortcut;

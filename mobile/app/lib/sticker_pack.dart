@@ -20,7 +20,8 @@ import 'emoji.dart' show EmojiText;
 import 'messages.dart' show PackImage;
 import 'native.dart' show NativeError;
 import 'sticker_hold.dart';
-import 'sticker_panel.dart' show forgetStickerShelf, stickerSeg;
+import 'expressions.dart' show StickerChoice;
+import 'sticker_panel.dart' show stickerSeg;
 import 'store.dart';
 import 'theme.dart';
 
@@ -111,7 +112,7 @@ class _StickerPackSheetState extends State<StickerPackSheet> {
         context,
         store.run(() async {
           final words = await store.guild.call('sticker_pack_act', {..._ask, 'action': button['action']});
-          forgetStickerShelf();
+          StickerChoice.changed();
           if (words is String) store.showNotice(words);
         }));
   }

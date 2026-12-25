@@ -4,6 +4,7 @@
 //! takes a plain message from us, Signal's own first, then each server's in
 //! the rail's order. The apps draw the rows.
 
+use crate::ids::{dm_peer, GroupId};
 use crate::views::{ChannelTree, ServerView};
 use crate::HOME;
 use serde::{Deserialize, Serialize};
@@ -25,6 +26,9 @@ pub struct ShareTarget {
     /// Note to Self: drawn with its note, as Home draws it.
     #[serde(default)]
     pub note_to_self: bool,
+    /// A 1:1 chat's other person, for their photo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer: Option<String>,
 }
 
 /// What Signal's own chats are listed under.
@@ -55,6 +59,7 @@ pub fn targets(servers: &[ServerView], tree_of: impl Fn(&str) -> ChannelTree) ->
                 server_name: if home { SIGNAL.into() } else { s.name.clone() },
                 kind: c.kind.clone(),
                 note_to_self: c.note_to_self,
+                peer: GroupId::from_base64(&c.group).ok().and_then(|g| dm_peer(&g)).map(|a| a.0),
             });
         }
     }

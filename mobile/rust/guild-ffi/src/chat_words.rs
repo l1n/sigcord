@@ -7,6 +7,8 @@
 //! chat_welcome {kind, name, note_to_self?, locked?} → {title, body}
 //! reaction_tip {users, burst_users, label, fallback?} → "Ada and Bo reacted with 🔥"
 //!   (fallback: what official Signal shows, for a custom emoji)
+//! people_list {of: {reactions: […]} | {poll} | {viewed}} → {title, tabs: [{label, reaction?, count,
+//!   spoken, rows: [{person: {aci, name, me}, reaction?, burst}]}]}: who reacted, voted, played it
 //! waiting_placeholder {view_once}    → "Add a caption"
 //! waiting_line {sizes, view_once, caption} → "2.1 MB · add a caption below, or just send"
 //! search_placeholder {server?}       → "Search Night Owls", "Search Signal"
@@ -43,6 +45,9 @@ enum Req {
         #[serde(default)]
         fallback: Option<String>,
     },
+    PeopleList {
+        of: guild_core::views::people::PeopleOf,
+    },
     WaitingPlaceholder {
         view_once: bool,
     },
@@ -68,11 +73,12 @@ enum Req {
     },
 }
 
-pub(crate) const METHODS: [&str; 10] = [
+pub(crate) const METHODS: [&str; 11] = [
     "chat_words",
     "mention_header",
     "chat_welcome",
     "reaction_tip",
+    "people_list",
     "waiting_placeholder",
     "waiting_line",
     "search_placeholder",
@@ -87,6 +93,7 @@ pub(crate) fn route(request: &str) -> Option<String> {
         Req::MentionHeader { query } => json!(chat_words::mention_header(&query)),
         Req::ChatWelcome { kind, name, note_to_self, locked } => json!(chat_words::welcome(&kind, &name, note_to_self, locked)),
         Req::ReactionTip { users, burst_users, label, fallback } => json!(chat_words::reaction_tip(&users, &burst_users, &label, fallback.as_deref())),
+        Req::PeopleList { of } => json!(guild_core::views::people::list(&of)),
         Req::WaitingPlaceholder { view_once } => json!(chat_words::waiting_placeholder(view_once)),
         Req::WaitingLine { sizes, view_once, caption } => json!(chat_words::waiting_line(&sizes, view_once, caption)),
         Req::SearchPlaceholder { server } => json!(search::placeholder(server.as_deref())),

@@ -54,6 +54,7 @@ mod server_read;
 mod share;
 mod slash_builtin;
 mod staging;
+mod picker;
 mod stickers;
 mod sticker_maker;
 mod switcher;

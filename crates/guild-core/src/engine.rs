@@ -1508,6 +1508,11 @@ impl Engine {
             .unwrap_or_else(|| format!("User {}", &who.0[..who.0.len().min(6)]))
     }
 
+    /// Someone for a list of people: whose photo and card, and their name.
+    pub(crate) fn person_ref(&self, who: &Aci, server: Option<&Manifest>) -> crate::views::PersonRef {
+        crate::views::PersonRef::new(who, self.display_name(who, server), who == &self.me)
+    }
+
     // ---------------------------------------------------------------- events
 
     /// Fold one backend event in. Returns what changed and anything to send.
@@ -4092,9 +4097,11 @@ impl Engine {
                 count: (s.users.len() + s.burst.len()) as u32,
                 me: s.me,
                 users: s.users.iter().map(|u| self.display_name(u, manifest)).collect(),
+                people: s.users.iter().map(|u| self.person_ref(u, manifest)).collect(),
                 burst_count: s.burst.len() as u32,
                 me_burst: s.me_burst,
                 burst_users: s.burst.iter().map(|u| self.display_name(u, manifest)).collect(),
+                burst_people: s.burst.iter().map(|u| self.person_ref(u, manifest)).collect(),
                 emoji: s.emoji,
             })
             .collect();
@@ -5333,6 +5340,7 @@ impl Engine {
                         me: mine[i],
                         tip: crate::poll_words::option_tip(&names),
                         voters: names,
+                        people: voted(i).map(|v| self.person_ref(&v.voter, manifest)).collect(),
                         vote: crate::poll_words::next_vote(&mine, p.allow_multiple, i),
                     }
                 })

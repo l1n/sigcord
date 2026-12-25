@@ -183,8 +183,8 @@ impl Engine {
             return None;
         }
         let kind = viewable(msg)?;
-        let mut by: Vec<String> = msg.viewed_by.iter().map(|a| self.display_name(a, manifest)).collect();
-        by.sort_by_key(|n| n.to_lowercase());
+        let mut by: Vec<_> = msg.viewed_by.iter().map(|a| self.person_ref(a, manifest)).collect();
+        by.sort_by_key(|p| p.name.to_lowercase());
         Some(crate::views::ViewedView::new(kind == Viewable::Voice, dm_peer(group).is_some(), by))
     }
 }

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import 'emoji.dart';
 import 'mod_reason.dart' show confirmAsk;
+import 'people_sheet.dart' show showVoters;
 import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -54,8 +55,20 @@ class PollCard extends StatelessWidget {
           const SizedBox(height: 4),
           Row(children: [
             Expanded(
-              child: Text('${words['tally'] ?? ''}${closed == null ? '' : ' · $closed'}',
-                  style: TextStyle(fontSize: 12.5, color: Palette.muted)),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: InkWell(
+                  key: const ValueKey('poll-votes'),
+                  borderRadius: BorderRadius.circular(6),
+                  // Who voted for what, as Signal's View Votes.
+                  onTap: voters == 0 ? null : () => showVoters(context, store, msg),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Text('${words['tally'] ?? ''}${closed == null ? '' : ' · $closed'}',
+                        style: TextStyle(fontSize: 12.5, color: voters == 0 ? Palette.muted : Palette.link)),
+                  ),
+                ),
+              ),
             ),
             if (msg['is_me'] == true && !ended)
               TextButton(

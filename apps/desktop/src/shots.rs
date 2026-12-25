@@ -3512,6 +3512,11 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 settle(cx, 1200).await;
                 frames(handle, cx).await;
                 let _ = capture(handle, shot("68a-super-reaction"), cx);
+                // Who reacted: their photos, a tab for each emoji.
+                let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |this, cx| this.debug_open_reactors(window, cx)));
+                settle(cx, 600).await;
+                let _ = capture(handle, shot("68aa-who-reacted"), cx);
+                let _ = cx.update_window(handle, |_, window, cx| gpui_kit::component::WindowExt::close_all_dialogs(window, cx));
                 // Ours lands: the burst, caught mid-flight.
                 let _ = cx.update_window(handle, |_, _, cx| app.read(cx).debug_slow_bursts(true));
                 let (you2, r2) = (you.clone(), r.clone());

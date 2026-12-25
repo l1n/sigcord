@@ -169,7 +169,7 @@ impl Client {
     }
 
     /// A pack's manifest if we've read it before (no network).
-    fn cached_pack(&self, pack: &PackRef) -> Option<StickerPackInfo> {
+    pub(super) fn cached_pack(&self, pack: &PackRef) -> Option<StickerPackInfo> {
         self.cached_blob(&format!("p:{}", pack.pack_id)).and_then(|b| serde_json::from_slice(&b).ok())
     }
 
@@ -311,7 +311,7 @@ impl Client {
         Ok(bytes)
     }
 
-    fn sticker_prefs_path(&self) -> std::path::PathBuf {
+    pub(super) fn sticker_prefs_path(&self) -> std::path::PathBuf {
         match &self.inner.opts.data_dir {
             Some(d) => d.join("stickers.json"),
             None => std::env::temp_dir().join("signal-guilds-stickers").join(format!("{}.json", self.me().0)),

@@ -100,7 +100,7 @@ mod tests {
         until("Ada has it", || ada.messages(&g, 50, None).iter().any(|m| m.sent_at == mine));
         ada.viewed(&MessageRef { group: g, author: you.clone(), sent_at: mine });
         until("ours is played", || voice(h, true).is_some_and(|m| m["sent_at"] == mine && !m["viewed"].is_null()));
-        assert_eq!(voice(h, true).unwrap()["viewed"], json!({"played": true, "label": "Played by Ada", "by": ["Ada"]}));
+        assert_eq!(voice(h, true).unwrap()["viewed"], json!({"played": true, "label": "Played by Ada", "by": ["Ada"], "people": [{"aci": ada.me(), "name": "Ada", "me": false}]}));
         stop(h);
         let _ = std::fs::remove_dir_all(&dir);
     }

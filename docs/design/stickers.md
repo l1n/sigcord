@@ -50,8 +50,9 @@ every display frame, even scrolled away.
   a window in the back, it sleeps. Reduce Motion shows the first frame. On
   phones the list builds only what's on screen, so a sticker scrolled away
   stops.
-* **The picker.** Pack tabs with covers (Recents first), a page per pack,
-  search, and Manage at the end of the tab row. Desktop shows the sticker
+* **The picker.** On phones, one scroll of every pack (DESIGN.md, The
+  expression panel). On the computer, pack tabs with covers (Recents
+  first), a page per pack, search, and Manage at the end of the tab row. Desktop shows the sticker
   under the pointer big, Discord's hover preview; phones show it big while
   held, as Signal does: press and hold, slide to see others, let go and
   nothing is sent. A quick drag still scrolls, since the hold is only

@@ -1,0 +1,385 @@
+{
+ "about": "Who reacted (All, then each emoji, super ones first), who voted for each answer, who played one of ours: each a person with an id, not only a name. The phone's list had names alone, so no photos, and two people called Sam were one.",
+ "core": "guild_core::views::people::list",
+ "pure": "people_list",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "of": {
+     "reactions": [
+      {
+       "emoji": {
+        "t": "unicode",
+        "v": "🔥"
+       },
+       "label": "🔥",
+       "custom": null,
+       "twemoji": [],
+       "fallback": "🔥",
+       "count": 3,
+       "me": true,
+       "users": [
+        "Sam",
+        "You"
+       ],
+       "people": [
+        {
+         "aci": "a1",
+         "name": "Sam",
+         "me": false
+        },
+        {
+         "aci": "me",
+         "name": "You",
+         "me": true
+        }
+       ],
+       "burst_count": 1,
+       "me_burst": false,
+       "burst_users": [
+        "Sam"
+       ],
+       "burst_people": [
+        {
+         "aci": "b2",
+         "name": "Sam",
+         "me": false
+        }
+       ]
+      },
+      {
+       "emoji": {
+        "t": "unicode",
+        "v": "👀"
+       },
+       "label": "👀",
+       "custom": null,
+       "twemoji": [],
+       "fallback": "👀",
+       "count": 1,
+       "me": false,
+       "users": [
+        "Sam"
+       ],
+       "people": [
+        {
+         "aci": "a1",
+         "name": "Sam",
+         "me": false
+        }
+       ],
+       "burst_count": 0,
+       "me_burst": false,
+       "burst_users": [],
+       "burst_people": []
+      }
+     ]
+    }
+   },
+   "out": {
+    "title": "Reactions",
+    "tabs": [
+     {
+      "label": "All",
+      "reaction": null,
+      "count": 4,
+      "spoken": "All, 4 reactions",
+      "rows": [
+       {
+        "person": {
+         "aci": "b2",
+         "name": "Sam",
+         "me": false
+        },
+        "gave": [
+         {
+          "reaction": 0,
+          "burst": true
+         }
+        ]
+       },
+       {
+        "person": {
+         "aci": "a1",
+         "name": "Sam",
+         "me": false
+        },
+        "gave": [
+         {
+          "reaction": 0,
+          "burst": false
+         },
+         {
+          "reaction": 1,
+          "burst": false
+         }
+        ]
+       },
+       {
+        "person": {
+         "aci": "me",
+         "name": "You",
+         "me": true
+        },
+        "gave": [
+         {
+          "reaction": 0,
+          "burst": false
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "label": "🔥",
+      "reaction": 0,
+      "count": 3,
+      "spoken": "🔥, 3 reactions",
+      "rows": [
+       {
+        "person": {
+         "aci": "b2",
+         "name": "Sam",
+         "me": false
+        },
+        "gave": [
+         {
+          "reaction": 0,
+          "burst": true
+         }
+        ]
+       },
+       {
+        "person": {
+         "aci": "a1",
+         "name": "Sam",
+         "me": false
+        },
+        "gave": [
+         {
+          "reaction": 0,
+          "burst": false
+         }
+        ]
+       },
+       {
+        "person": {
+         "aci": "me",
+         "name": "You",
+         "me": true
+        },
+        "gave": [
+         {
+          "reaction": 0,
+          "burst": false
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "label": "👀",
+      "reaction": 1,
+      "count": 1,
+      "spoken": "👀, 1 reaction",
+      "rows": [
+       {
+        "person": {
+         "aci": "a1",
+         "name": "Sam",
+         "me": false
+        },
+        "gave": [
+         {
+          "reaction": 1,
+          "burst": false
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "in": {
+    "of": {
+     "reactions": [
+      {
+       "emoji": {
+        "t": "unicode",
+        "v": "🔥"
+       },
+       "label": "🔥",
+       "custom": null,
+       "twemoji": [],
+       "fallback": "🔥",
+       "count": 1,
+       "me": false,
+       "users": [
+        "Sam"
+       ],
+       "people": [
+        {
+         "aci": "a1",
+         "name": "Sam",
+         "me": false
+        }
+       ],
+       "burst_count": 0,
+       "me_burst": false,
+       "burst_users": [],
+       "burst_people": []
+      }
+     ]
+    }
+   },
+   "out": {
+    "title": "Reactions",
+    "tabs": [
+     {
+      "label": "🔥",
+      "reaction": 0,
+      "count": 1,
+      "spoken": "🔥, 1 reaction",
+      "rows": [
+       {
+        "person": {
+         "aci": "a1",
+         "name": "Sam",
+         "me": false
+        },
+        "gave": [
+         {
+          "reaction": 0,
+          "burst": false
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "in": {
+    "of": {
+     "poll": {
+      "question": "Tea?",
+      "allow_multiple": false,
+      "ended": false,
+      "voters": 1,
+      "options": [
+       {
+        "text": "Yes",
+        "votes": 1,
+        "me": true,
+        "voters": [
+         "Lin"
+        ],
+        "people": [
+         {
+          "aci": "me",
+          "name": "You",
+          "me": true
+         }
+        ]
+       },
+       {
+        "text": "No",
+        "votes": 0,
+        "me": false,
+        "voters": [],
+        "people": []
+       }
+      ]
+     }
+    }
+   },
+   "out": {
+    "title": "Votes",
+    "tabs": [
+     {
+      "label": "Yes",
+      "reaction": null,
+      "count": 1,
+      "spoken": "Yes, 1 vote",
+      "rows": [
+       {
+        "person": {
+         "aci": "me",
+         "name": "You",
+         "me": true
+        },
+        "gave": []
+       }
+      ]
+     },
+     {
+      "label": "No",
+      "reaction": null,
+      "count": 0,
+      "spoken": "No, 0 votes",
+      "rows": []
+     }
+    ]
+   }
+  },
+  {
+   "in": {
+    "of": {
+     "viewed": {
+      "played": true,
+      "label": "Played by Sam and Sam",
+      "by": [
+       "Sam",
+       "Sam"
+      ],
+      "people": [
+       {
+        "aci": "a1",
+        "name": "Sam",
+        "me": false
+       },
+       {
+        "aci": "b2",
+        "name": "Sam",
+        "me": false
+       }
+      ]
+     }
+    }
+   },
+   "out": {
+    "title": "Played by",
+    "tabs": [
+     {
+      "label": "Played by",
+      "reaction": null,
+      "count": 2,
+      "spoken": "Played by",
+      "rows": [
+       {
+        "person": {
+         "aci": "a1",
+         "name": "Sam",
+         "me": false
+        },
+        "gave": []
+       },
+       {
+        "person": {
+         "aci": "b2",
+         "name": "Sam",
+         "me": false
+        },
+        "gave": []
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

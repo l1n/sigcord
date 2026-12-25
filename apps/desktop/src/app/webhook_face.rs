@@ -57,11 +57,11 @@ impl GuildApp {
     }
 
     /// A row's picture in search, the inbox or pins: a webhook or bridged
-    /// author's own (or their initial), else `face`, the host's.
-    pub(super) fn row_face(&mut self, m: &MessageView, size: f32, face: Div, cx: &mut Context<Self>) -> Div {
+    /// author's own (or their initial), else whoever wrote it.
+    pub(super) fn row_face(&mut self, m: &MessageView, size: f32, cx: &mut Context<Self>) -> Div {
         match &m.webhook {
             Some(w) => self.webhook_face(w, m.webhook_avatar.as_ref(), size, cx),
-            None => face,
+            None => self.face(&m.author, &m.author_name, size, cx),
         }
     }
 

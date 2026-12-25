@@ -318,7 +318,8 @@ impl NewGroupForm {
         let on = self.picked.iter().any(|x| x.aci == p.aci);
         let p2 = p.clone();
         let who = p.name.clone();
-        people_picker::person_row(("ng-row", i), dm::avatar(&p.aci, &p.name, 28.), &p.name, None)
+        let face = self.app.update(cx, |a, cx| a.face(&p.aci, &p.name, 28., cx)).unwrap_or_else(|_| dm::avatar(&p.aci, &p.name, 28.));
+        people_picker::person_row(("ng-row", i), face, &p.name, None)
             .debug_selector(move || format!("ng-row-{who}"))
             .when(self.introducing.is_none(), |d| {
                 d.child(

@@ -10,6 +10,8 @@ use serde::Serialize;
 
 /// The picker's tab and its heading.
 pub const FAVOURITES: &str = "Favourites";
+/// GIPHY's popular ones, before a search.
+pub const TRENDING: &str = "Trending";
 /// A GIF's star (the computer's), or the phone's row for it.
 pub const SAVE: &str = "Save to Favourites";
 /// A starred GIF's star, already saved.
@@ -18,7 +20,7 @@ pub const REMOVE: &str = "Remove from Favourites";
 /// Said once one is saved.
 pub const SAVED_NOTICE: &str = "Saved to your favourite GIFs.";
 /// Under Save in a message's actions: where it's kept.
-pub const SAVE_NOTE: &str = "Send it again from the GIF button";
+pub const SAVE_NOTE: &str = "Send it again from GIFs";
 pub const NONE_YET: &str = "No favourite GIFs yet";
 
 /// GIF search with no GIPHY key yet: what it needs, and the button to
@@ -41,7 +43,7 @@ pub fn save_label(n: usize, of: usize) -> String {
 /// computer, a long press on a phone (`touch`).
 pub fn none_yet_note(touch: bool) -> &'static str {
     if touch {
-        "Long-press a GIF someone sent, or one you find in Search, and choose Save to Favourites."
+        "Long-press a GIF someone sent, or one you find here, and choose Save to Favourites."
     } else {
         "Click the star on a GIF someone sent, or on one you find in Search, to keep it here."
     }
@@ -51,6 +53,7 @@ pub fn none_yet_note(touch: bool) -> &'static str {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Words {
     pub favourites: &'static str,
+    pub trending: &'static str,
     pub save: &'static str,
     pub saved: &'static str,
     pub remove: &'static str,
@@ -65,6 +68,7 @@ pub struct Words {
 pub fn words() -> Words {
     Words {
         favourites: FAVOURITES,
+        trending: TRENDING,
         save: SAVE,
         saved: SAVED,
         remove: REMOVE,

@@ -12,6 +12,32 @@ every add or remove. A Signal reaction that doesn't match that projection
 reactions that aren't single real emoji (`DataMessageProcessor.kt`), so the
 engine applies the same rule to everything it sends and receives.
 
+## Who reacted (`views/people.rs`, `app/people.rs`, `lib/people_sheet.dart`)
+
+A list of people is a list of people, not of names. The phone's list of who
+reacted got display names alone, so it drew each by their name: never a
+photo, the wrong colour, two people called Sam as one person twice, and
+nothing to tap. The same went for who had played a voice message, and
+several lists that did have ids drew an initial of their own instead of
+the photo.
+
+* **Core gives each as a `PersonRef`** (`aci`, `name`, "You" for us): on a
+  reaction (`people`, `burst_people`), a poll's option and a viewed mark.
+  The names stay beside them for tooltips. The apps draw every person with
+  the one avatar that knows photos (`PersonAvatar`, `GuildApp::face`).
+* **Core makes the lists** (`people_list`): for reactions "All", then each
+  emoji in the message's order, super reactions first in each. "All" has
+  each person once, with every emoji they gave at the row's end, and its
+  number still counts reactions; taking ours back is on the emoji's own
+  tab, where it's clear which goes. One emoji has no "All". A poll has a list for each answer (Signal's View Votes),
+  a viewed mark one.
+* **One view of them.** On phones a hold on a reaction opens the sheet on
+  that one, with the emoji along the top to switch; it's as tall as its
+  longest list, so switching doesn't move it. On the desktop it's a
+  right-click on the reaction, or View Reactions in the message's menu. A
+  poll's count and a viewed mark open theirs. A row opens the person's
+  card, and ours has Remove. It follows the message while it's open.
+
 ## Favourite GIFs (`Client::save_gif`)
 
 Discord's starred GIFs, without a GIF provider: `save_gif` copies a

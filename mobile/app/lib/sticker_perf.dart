@@ -12,7 +12,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
-import 'emoji.dart' show showEmojiPicker;
+import 'expressions.dart' show Expression;
+import 'panel_dock.dart';
 import 'sticker_pack.dart' show showStickerPack;
 import 'sticker_panel.dart';
 import 'store.dart';
@@ -78,9 +79,8 @@ Future<void> openStickerShot(BuildContext context, GuildStore store, String open
       await Future<void>.delayed(const Duration(seconds: 2));
       if (!context.mounted) return;
       final rss = _rssMb;
-      screenshotFlags.add('stickers');
       final f = await _frames(() async {
-        unawaited(showEmojiPicker(context, store, allowStickers: true));
+        PanelDock.showOn(Expression.stickers);
         await Future<void>.delayed(const Duration(seconds: 4));
       });
       _perf('picker opened and settled (4 s): $f; RSS ${rss.round()} -> ${_rssMb.round()} MB');

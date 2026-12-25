@@ -26,6 +26,10 @@ use serde::Serialize;
 /// A message's actions: the computer's hover bar (as tooltips) and right
 /// click menu, the phone's sheet. Discord's context menu words.
 pub const ADD_REACTION: &str = "Add Reaction";
+/// On our own row of who reacted.
+pub const REMOVE_REACTION: &str = "Remove";
+/// In a message's menu, on one with reactions (Discord's words).
+pub const VIEW_REACTIONS: &str = "View Reactions";
 pub const REPLY: &str = "Reply";
 pub const CREATE_THREAD: &str = "Create Thread";
 pub const APPS: &str = "Apps";
@@ -169,6 +173,8 @@ pub fn waiting_line(sizes: &[u64], view_once: bool, caption: bool) -> String {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Words {
     pub add_reaction: &'static str,
+    pub remove_reaction: &'static str,
+    pub view_reactions: &'static str,
     pub reply: &'static str,
     pub create_thread: &'static str,
     pub apps: &'static str,
@@ -197,11 +203,15 @@ pub struct Words {
     pub no_results: &'static str,
     pub no_results_note: &'static str,
     pub gifs: crate::gif_words::Words,
+    /// The expression panel's (picker.rs).
+    pub picker: crate::picker::Words,
 }
 
 pub fn words() -> Words {
     Words {
         add_reaction: ADD_REACTION,
+        remove_reaction: REMOVE_REACTION,
+        view_reactions: VIEW_REACTIONS,
         reply: REPLY,
         create_thread: CREATE_THREAD,
         apps: APPS,
@@ -227,6 +237,7 @@ pub fn words() -> Words {
         no_results: crate::search::NO_RESULTS,
         no_results_note: crate::search::NO_RESULTS_NOTE,
         gifs: crate::gif_words::words(),
+        picker: crate::picker::WORDS,
     }
 }
 

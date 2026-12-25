@@ -217,6 +217,9 @@ pub(crate) const NET: &[&str] = &[
     "installed_sticker_packs",
     // the installed packs, as installed_sticker_packs
     "sticker_shelf",
+    // over the same list
+    "sticker_sections",
+    "suggest_stickers",
     // edit the server's manifest, sent to the group
     "remove_sticker_pack",
     "move_sticker_pack",

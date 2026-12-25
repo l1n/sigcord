@@ -1,5 +1,5 @@
 // GIFs: favourites (Discord's starred GIFs, kept on this device) and
-// GIPHY search with the user's own API key, from the composer's GIF sheet.
+// GIPHY search with the user's own API key, in the expression panel (expressions.dart).
 
 import 'dart:async';
 import 'dart:convert';
@@ -33,76 +33,139 @@ Future<void> saveGif(GuildStore store, Json msg, {int? index}) async {
   });
 }
 
-/// The composer's GIF sheet: Favourites (tap to send, long-press to
-/// remove) and Search (GIPHY; tap to send, long-press to save).
-Future<void> showGifPicker(BuildContext context, GuildStore store, {bool search = false, String query = ''}) => showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: Palette.sidebar,
-      builder: (ctx) => FractionallySizedBox(
-        heightFactor: 0.7,
-        child: DefaultTabController(
-          length: 2,
-          initialIndex: search ? 1 : 0,
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            TabBar(
-              dividerColor: Palette.divider,
-              tabs: [
-                Tab(
-                    height: 48,
-                    child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [const Icon(Icons.star_rounded, size: 18), const SizedBox(width: 6), Text(Pure.gifWords['favourites'] as String)])),
-                const Tab(
-                    height: 48,
-                    child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [Icon(Icons.search_rounded, size: 18), SizedBox(width: 6), Text('Search')])),
-              ],
-            ),
-            Expanded(child: TabBarView(children: [GifPicker(store: store), GifSearch(store: store, query: query)])),
-          ]),
-        ),
-      ),
-    );
-
-/// The Favourites tab.
-class GifPicker extends StatefulWidget {
-  const GifPicker({super.key, required this.store});
+/// The panel's GIFs (expressions.dart): Favourites, then GIPHY's trending
+/// ones; or what [query] finds there, with the user's own key, 24 at a time
+/// as it scrolls. A tap sends; a long press removes a favourite, or saves
+/// or sends a found one.
+class GifPanel extends StatefulWidget {
+  const GifPanel({super.key, required this.store, required this.query, required this.onSent});
   final GuildStore store;
+  final String query;
+  final VoidCallback onSent;
   @override
-  State<GifPicker> createState() => _GifPickerState();
+  State<GifPanel> createState() => _GifPanelState();
 }
 
-// Not kept alive: it loads again each time it shows, so a GIF saved from
-// Search is there.
-class _GifPickerState extends State<GifPicker> {
+class _GifPanelState extends State<GifPanel> {
   GuildStore get store => widget.store;
-  List<Json>? gifs;
+  late String query = widget.query.trim();
+  final scroll = ScrollController();
+  List<Json>? saved;
+
+  /// GIPHY search is on (a key is set).
+  bool? on;
+  List<Json> found = [];
+  bool loading = false;
+  bool done = false;
   String? error;
+  Timer? _debounce;
+
+  /// Which search the results are for: an older search's late answer is
+  /// dropped.
+  int _generation = 0;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    scroll.addListener(() {
+      if (scroll.position.extentAfter < 400) _more();
+    });
+    _loadSaved();
+    _check();
   }
 
-  Future<void> _load() async {
+  @override
+  void didUpdateWidget(GifPanel old) {
+    super.didUpdateWidget(old);
+    final q = widget.query.trim();
+    if (q == query) return;
+    _debounce?.cancel();
+    if (q.isEmpty) {
+      query = q;
+      WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _restart() : null);
+      return;
+    }
+    _debounce = Timer(const Duration(milliseconds: 450), () {
+      query = q;
+      _restart();
+    });
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadSaved() async {
+    List<Json> l;
     try {
-      final l = ((await store.guild.call('gifs')) as List).cast<Json>();
-      if (mounted) setState(() => gifs = l);
+      l = ((await store.guild.call('gifs')) as List).cast<Json>();
+    } catch (_) {
+      l = const [];
+    }
+    if (mounted) setState(() => saved = l);
+  }
+
+  Future<void> _check() async {
+    bool v;
+    try {
+      v = await store.guild.call('gif_search_on') == true;
+    } catch (_) {
+      v = false;
+    }
+    if (!mounted) return;
+    setState(() => on = v);
+    if (v) _restart();
+  }
+
+  void _restart() {
+    _generation++;
+    setState(() {
+      found = [];
+      done = false;
+      error = null;
+      loading = false;
+    });
+    if (scroll.hasClients) scroll.jumpTo(0);
+    _more();
+  }
+
+  Future<void> _more() async {
+    if (loading || done || on != true) return;
+    final gen = _generation;
+    setState(() => loading = true);
+    try {
+      final page = ((await store.guild.callApart('search_gifs', {'query': query, 'offset': found.length})) as List).cast<Json>();
+      if (!mounted || gen != _generation) return;
+      setState(() {
+        final seen = {for (final g in found) g['id']};
+        found.addAll(page.where((g) => !seen.contains(g['id'])));
+        // A page shorter than core asks for is the last.
+        done = page.length < (Pure.limits['gif_page'] as int);
+        loading = false;
+      });
     } catch (e) {
-      if (mounted) setState(() => error = '$e');
+      if (!mounted || gen != _generation) return;
+      setState(() {
+        error = '$e';
+        loading = false;
+      });
     }
   }
 
-  Future<void> _send(Json g) async {
-    Navigator.pop(context);
+  Future<void> _sendSaved(Json g) async {
+    widget.onSent();
     await store.sendGif(g['id'] as String);
   }
 
-  Future<void> _remove(Json g) async {
+  Future<void> _sendFound(Json g) async {
+    widget.onSent();
+    await store.sendFoundGif(g);
+  }
+
+  Future<void> _removeSaved(Json g) async {
     final ok = await showModalBottomSheet<bool>(
       context: context,
       builder: (ctx) => SafeArea(
@@ -121,37 +184,123 @@ class _GifPickerState extends State<GifPicker> {
     } catch (e) {
       store.showNotice('$e');
     }
-    await _load();
+    await _loadSaved();
   }
+
+  Future<void> _menu(Json g) async {
+    final pick = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if ((g['title'] as String? ?? '').isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+              child: Text(g['title'] as String, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.muted)),
+            ),
+          ListTile(
+            leading: const Icon(Icons.star_outline_rounded),
+            title: Text(Pure.gifWords['save'] as String),
+            onTap: () => Navigator.pop(ctx, 'save'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.send_rounded),
+            title: const Text('Send'),
+            onTap: () => Navigator.pop(ctx, 'send'),
+          ),
+        ]),
+      ),
+    );
+    if (pick == 'send') return _sendFound(g);
+    if (pick != 'save') return;
+    try {
+      await store.guild.callApart('save_found_gif', {'gif': g});
+      store.showNotice(Pure.gifWords['saved_notice'] as String);
+    } catch (e) {
+      store.showNotice('$e');
+    }
+    await _loadSaved();
+  }
+
+  Future<void> _openSettings() async {
+    await showGifSearchSettings(context, store);
+    if (mounted) _check();
+  }
+
+  Widget _title(String text, [Widget? end]) => SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 8, 14, 6),
+          child: Row(children: [
+            Expanded(
+              child: Semantics(
+                header: true,
+                child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+              ),
+            ),
+            if (end != null) end,
+          ]),
+        ),
+      );
+
+  Widget _grid(int count, Widget Function(int) tile) => SliverPadding(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        sliver: SliverGrid.builder(
+          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 140, mainAxisSpacing: 4, crossAxisSpacing: 4),
+          itemCount: count,
+          itemBuilder: (context, i) => tile(i),
+        ),
+      );
+
+  Widget _note(IconData icon, String title, String text, [Widget? button]) => SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(32, 16, 32, 16),
+          child: Column(children: [
+            Icon(icon, size: 40, color: Palette.muted),
+            const SizedBox(height: 6),
+            Text(title, textAlign: TextAlign.center, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Palette.header)),
+            const SizedBox(height: 4),
+            Text(text, textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
+            if (button != null) ...[const SizedBox(height: 10), button],
+          ]),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
-    final list = gifs;
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (list != null && list.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
-          child: Row(children: [
-            Expanded(child: Text('Tap to send. Long-press to remove.', style: TextStyle(color: Palette.muted, fontSize: 12.5))),
-            Text('${list.length} saved', style: TextStyle(color: Palette.muted, fontSize: 12.5)),
-          ]),
-        ),
-      Expanded(
-        child: error != null
-            ? Center(child: Text(error!, style: TextStyle(color: Palette.danger)))
-            : list == null
-                ? const Center(child: CircularProgressIndicator())
-                : list.isEmpty
-                    ? const _Empty()
-                    : GridView.builder(
-                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                            maxCrossAxisExtent: 160, mainAxisSpacing: 8, crossAxisSpacing: 8),
-                        itemCount: list.length,
-                        itemBuilder: (context, i) =>
-                            _GifTile(guild: store.guild, gif: list[i], onTap: () => _send(list[i]), onLongPress: () => _remove(list[i])),
-                      ),
-      ),
+    final mine = saved;
+    // Both answers, so nothing moves once it shows.
+    if (on == null || mine == null) return const SizedBox.shrink();
+    final w = Pure.gifWords;
+    final browsing = query.isEmpty;
+    return CustomScrollView(controller: scroll, slivers: [
+      if (browsing && mine.isNotEmpty) ...[
+        _title(w['favourites'] as String),
+        _grid(mine.length, (i) => _GifTile(guild: store.guild, gif: mine[i], onTap: () => _sendSaved(mine[i]), onLongPress: () => _removeSaved(mine[i]))),
+      ],
+      if (on == false)
+        // Core's words, the computer's too.
+        _note(Icons.manage_search_rounded, w['search_off'] as String, w['search_off_note'] as String,
+            FilledButton.icon(onPressed: _openSettings, icon: const Icon(Icons.settings_rounded), label: Text(w['open_settings'] as String)))
+      else ...[
+        _title(browsing ? w['trending'] as String : Pure.pickerWords['results'] as String, const PoweredByGiphy()),
+        if (found.isEmpty && error != null)
+          _note(Icons.cloud_off_rounded, error!, '', TextButton(onPressed: _restart, child: const Text('Try again')))
+        else if (found.isEmpty && loading)
+          const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())))
+        else if (found.isEmpty)
+          SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.all(24), child: Center(child: Text('No GIFs found.', style: TextStyle(color: Palette.muted)))))
+        else
+          _grid(found.length + (loading || error != null ? 1 : 0), (i) {
+            if (i == found.length) {
+              return error != null
+                  ? IconButton(tooltip: 'Load more', icon: const Icon(Icons.refresh_rounded), onPressed: _more)
+                  : const Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)));
+            }
+            final g = found[i];
+            return _FoundGifTile(key: ValueKey(g['id']), store: store, gif: g, onTap: () => _sendFound(g), onLongPress: () => _menu(g));
+          }),
+      ],
+      if (browsing && mine.isEmpty) _note(Icons.star_outline_rounded, w['none_yet'] as String, Pure.gifsNoneYetNote()),
+      const SliverToBoxAdapter(child: SizedBox(height: 12)),
     ]);
   }
 }
@@ -227,28 +376,6 @@ class _GifTile extends StatelessWidget {
   }
 }
 
-class _Empty extends StatelessWidget {
-  const _Empty();
-  @override
-  Widget build(BuildContext context) => Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 32),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(Icons.gif_box_outlined, size: 48, color: Palette.muted),
-            const SizedBox(height: 10),
-            // Core's words, the computer's too (its own way to save).
-            Text(Pure.gifWords['none_yet'] as String, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Palette.header)),
-            const SizedBox(height: 6),
-            Text(
-              Pure.gifsNoneYetNote(),
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Palette.muted),
-            ),
-          ]),
-        ),
-      );
-}
-
 /// GIPHY's previews, by address, for this run (the newest 160).
 final _previews = <String, Future<Uint8List?>>{};
 
@@ -265,252 +392,6 @@ Future<Uint8List?> gifPreviewBytes(GuildStore store, String url) {
       return null;
     }
   }();
-}
-
-/// The Search tab: GIPHY with the user's own key (trending when the box is
-/// empty), 24 at a time as the grid scrolls.
-class GifSearch extends StatefulWidget {
-  const GifSearch({super.key, required this.store, this.query = ''});
-  final GuildStore store;
-
-  /// What to search for at once (/giphy's words).
-  final String query;
-  @override
-  State<GifSearch> createState() => _GifSearchState();
-}
-
-class _GifSearchState extends State<GifSearch> with AutomaticKeepAliveClientMixin {
-  @override
-  bool get wantKeepAlive => true;
-
-  GuildStore get store => widget.store;
-  final query = TextEditingController();
-  final scroll = ScrollController();
-  bool? on;
-  List<Json> found = [];
-  bool loading = false;
-  bool done = false;
-  String? error;
-  Timer? _debounce;
-
-  /// Which search the results are for: an older search's late answer is
-  /// dropped.
-  int _generation = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    query.text = widget.query;
-    scroll.addListener(() {
-      if (scroll.position.extentAfter < 400) _more();
-    });
-    _check();
-  }
-
-  @override
-  void dispose() {
-    _debounce?.cancel();
-    query.dispose();
-    scroll.dispose();
-    super.dispose();
-  }
-
-  Future<void> _check() async {
-    bool v;
-    try {
-      v = await store.guild.call('gif_search_on') == true;
-    } catch (_) {
-      v = false;
-    }
-    if (!mounted) return;
-    setState(() => on = v);
-    if (v) _restart();
-  }
-
-  void _changed(String _) {
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 450), _restart);
-  }
-
-  void _restart() {
-    _generation++;
-    setState(() {
-      found = [];
-      done = false;
-      error = null;
-      loading = false;
-    });
-    _more();
-  }
-
-  Future<void> _more() async {
-    if (loading || done || on != true) return;
-    final gen = _generation;
-    setState(() => loading = true);
-    try {
-      final page =
-          ((await store.guild.callApart('search_gifs', {'query': query.text.trim(), 'offset': found.length})) as List).cast<Json>();
-      if (!mounted || gen != _generation) return;
-      setState(() {
-        final seen = {for (final g in found) g['id']};
-        found.addAll(page.where((g) => !seen.contains(g['id'])));
-        // A page shorter than core asks for is the last.
-        done = page.length < (Pure.limits['gif_page'] as int);
-        loading = false;
-      });
-    } catch (e) {
-      if (!mounted || gen != _generation) return;
-      setState(() {
-        error = '$e';
-        loading = false;
-      });
-    }
-  }
-
-  Future<void> _send(Json g) async {
-    Navigator.pop(context);
-    await store.sendFoundGif(g);
-  }
-
-  Future<void> _menu(Json g) async {
-    final pick = await showModalBottomSheet<String>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          if ((g['title'] as String? ?? '').isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
-              child: Text(g['title'] as String, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.muted)),
-            ),
-          ListTile(
-            leading: const Icon(Icons.star_outline_rounded),
-            title: Text(Pure.gifWords['save'] as String),
-            onTap: () => Navigator.pop(ctx, 'save'),
-          ),
-          ListTile(
-            leading: const Icon(Icons.send_rounded),
-            title: const Text('Send'),
-            onTap: () => Navigator.pop(ctx, 'send'),
-          ),
-        ]),
-      ),
-    );
-    if (pick == 'send') return _send(g);
-    if (pick != 'save') return;
-    try {
-      await store.guild.callApart('save_found_gif', {'gif': g});
-      store.showNotice(Pure.gifWords['saved_notice'] as String);
-    } catch (e) {
-      store.showNotice('$e');
-    }
-  }
-
-  Future<void> _openSettings() async {
-    await showGifSearchSettings(context, store);
-    if (mounted) _check();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    super.build(context);
-    if (on == null) return const Center(child: CircularProgressIndicator());
-    if (on == false) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 32),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(Icons.manage_search_rounded, size: 48, color: Palette.muted),
-            const SizedBox(height: 10),
-            // Core's words, the computer's too.
-            Text(Pure.gifWords['search_off'] as String, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Palette.header)),
-            const SizedBox(height: 6),
-            Text(
-              Pure.gifWords['search_off_note'] as String,
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Palette.muted),
-            ),
-            const SizedBox(height: 14),
-            FilledButton.icon(
-                onPressed: _openSettings, icon: const Icon(Icons.settings_rounded), label: Text(Pure.gifWords['open_settings'] as String)),
-          ]),
-        ),
-      );
-    }
-    final empty = query.text.trim().isEmpty;
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-        child: TextField(
-          controller: query,
-          textInputAction: TextInputAction.search,
-          decoration: InputDecoration(
-            isDense: true,
-            hintText: 'Search GIPHY',
-            prefixIcon: const Icon(Icons.search_rounded),
-            suffixIcon: empty
-                ? null
-                : IconButton(
-                    tooltip: 'Clear',
-                    icon: const Icon(Icons.close_rounded),
-                    onPressed: () {
-                      query.clear();
-                      _restart();
-                    },
-                  ),
-          ),
-          onChanged: _changed,
-          onSubmitted: (_) {
-            _debounce?.cancel();
-            _restart();
-          },
-        ),
-      ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-        child: Row(children: [
-          Expanded(
-            child: Text(empty ? 'Trending · tap to send, long-press to save' : 'Tap to send. Long-press to save.',
-                style: TextStyle(color: Palette.muted, fontSize: 12.5, fontWeight: FontWeight.w600)),
-          ),
-          const PoweredByGiphy(),
-        ]),
-      ),
-      Expanded(
-        child: error != null && found.isEmpty
-            ? Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    Text(error!, textAlign: TextAlign.center, style: TextStyle(color: Palette.danger)),
-                    const SizedBox(height: 10),
-                    TextButton(onPressed: _restart, child: const Text('Try again')),
-                  ]),
-                ),
-              )
-            : found.isEmpty && loading
-                ? const Center(child: CircularProgressIndicator())
-                : found.isEmpty
-                    ? Center(child: Text('No GIFs found.', style: TextStyle(color: Palette.muted)))
-                    : GridView.builder(
-                        controller: scroll,
-                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                            maxCrossAxisExtent: 140, mainAxisSpacing: 6, crossAxisSpacing: 6),
-                        itemCount: found.length + (loading || error != null ? 1 : 0),
-                        itemBuilder: (context, i) {
-                          if (i == found.length) {
-                            return error != null
-                                ? IconButton(tooltip: 'Load more', icon: const Icon(Icons.refresh_rounded), onPressed: _more)
-                                : const Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)));
-                          }
-                          final g = found[i];
-                          return _FoundGifTile(
-                              key: ValueKey(g['id']), store: store, gif: g, onTap: () => _send(g), onLongPress: () => _menu(g));
-                        },
-                      ),
-      ),
-    ]);
-  }
 }
 
 /// GIPHY's attribution, which its terms ask for.

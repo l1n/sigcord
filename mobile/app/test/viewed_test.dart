@@ -29,6 +29,17 @@ class _Store extends Fake implements GuildStore {
   @override
   final Guild guild;
   final notices = <String>[];
+  final listeners = ChangeNotifier();
+  @override
+  void addListener(VoidCallback l) => listeners.addListener(l);
+  @override
+  void removeListener(VoidCallback l) => listeners.removeListener(l);
+  @override
+  List<Json> messages = [];
+  @override
+  List<Json>? segmentsOf(String text) => null;
+  @override
+  Future<Uint8List?> avatarOf(String aci) async => null;
   @override
   void showNotice(String text) => notices.add(text);
   @override
@@ -60,7 +71,7 @@ void main() {
   });
 
   testWidgets('a 1:1 mark reads Played, and doesn’t open', (tester) async {
-    await _show(tester, const ViewedMark(viewed: {'played': true, 'label': 'Played', 'by': ['Ada']}));
+    await _show(tester, ViewedMark(store: _Store(_Guild()), msg: const {}, viewed: const {'played': true, 'label': 'Played', 'by': ['Ada']}));
     expect(find.text('Played'), findsOneWidget);
     expect(find.byIcon(Icons.headphones_rounded), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('viewed-mark')));
@@ -69,19 +80,15 @@ void main() {
   });
 
   testWidgets('a group’s mark says who; a tap lists everyone', (tester) async {
-    await _show(
-        tester,
-        const ViewedMark(viewed: {
-          'played': false,
-          'label': 'Viewed by Ada and 2 others',
-          'by': ['Ada', 'Bo', 'Cy']
-        }));
+    final people = [for (final n in ['Ada', 'Bo', 'Cy']) {'aci': n.toLowerCase(), 'name': n, 'me': false}];
+    final viewed = {'played': false, 'label': 'Viewed by Ada and 2 others', 'by': ['Ada', 'Bo', 'Cy'], 'people': people};
+    await _show(tester, ViewedMark(store: _Store(_Guild()), msg: {'viewed': viewed}, viewed: viewed));
     expect(find.text('Viewed by Ada and 2 others'), findsOneWidget);
     expect(find.byIcon(Icons.visibility_outlined), findsOneWidget);
     expect(find.bySemanticsLabel('Viewed by Ada, Bo, Cy'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('viewed-mark')));
     await tester.pumpAndSettle();
-    expect(find.text('Viewed by'), findsOneWidget);
+    expect(find.text('Viewed by · 3'), findsOneWidget);
     for (final n in ['Ada', 'Bo', 'Cy']) {
       expect(find.widgetWithText(ListTile, n), findsOneWidget);
     }

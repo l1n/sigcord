@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'activities.dart' show ActivityCard;
-import 'admin.dart' show showMemberSheet;
 import 'attachments.dart';
 import 'call_ui.dart';
 import 'calls.dart' show isCallChannel;
@@ -21,6 +20,9 @@ import 'sticker_panel.dart' show ChatSticker;
 import 'automod.dart';
 import 'dms.dart';
 import 'gifs.dart';
+import 'panel_dock.dart';
+import 'expressions.dart';
+import 'sticker_suggest.dart';
 import 'emoji.dart';
 import 'in_common.dart';
 import 'emoji_use.dart' show quickReactionsOf;
@@ -33,7 +35,7 @@ import 'notice_lift.dart';
 import 'onboarding.dart';
 import 'paste.dart';
 import 'polls.dart';
-import 'profiles.dart';
+import 'people_sheet.dart';
 import 'quick_react.dart';
 import 'reports.dart';
 import 'rich.dart';
@@ -170,6 +172,8 @@ class _ChannelViewState extends State<ChannelView> {
     });
   }
 
+  bool get _panelOpen => _dock.currentState?.open ?? false;
+
   void _onText() => setState(() {});
 
   String? _group;
@@ -184,6 +188,7 @@ class _ChannelViewState extends State<ChannelView> {
       _clearPending();
       _notice.clear();
       text.forgetMentions();
+      if (_panelOpen) WidgetsBinding.instance.addPostFrameCallback((_) => _dock.currentState?.close(now: true));
     }
     _takeShareDraft();
   }
@@ -372,7 +377,7 @@ class _ChannelViewState extends State<ChannelView> {
       // Core's words, the computer's too: "Message #general", "Message @Ada".
       hint = Pure.composerPlaceholder(ch['kind'] as String?, ch['name'] as String?, noteToSelf: ch['note_to_self'] == true);
     }
-    return Column(children: [
+    final messages = Column(children: [
       if (ch['safety_changed'] == true) SafetyBanner(store: store, ch: ch),
       if (isCallChannel(ch['kind'] as String?)) VoiceJoinBar(store: store, ch: ch),
       Expanded(
@@ -432,6 +437,8 @@ class _ChannelViewState extends State<ChannelView> {
           ),
         ),
       ),
+    ]);
+    final composer = Column(mainAxisSize: MainAxisSize.min, children: [
       // Where the messages end: notices rest above what's under them
       // (notice_lift.dart), as the desktop's toasts do.
       const NoticeClear.composerTop(),
@@ -514,6 +521,15 @@ class _ChannelViewState extends State<ChannelView> {
             ]),
           ),
         ComposerListsView(lists: _lists),
+        if (canSend && editing == null && pending.isEmpty && !_panelOpen)
+          StickerSuggestions(
+            store: store,
+            text: text,
+            onSend: (s) {
+              text.clear();
+              _sendSticker(s);
+            },
+          ),
         SafeArea(
           top: false,
           child: Padding(
@@ -525,18 +541,15 @@ class _ChannelViewState extends State<ChannelView> {
                   onPressed: staging ? () => _attach(context, poll: canSend) : null,
                   icon: Icon(Icons.add_circle_rounded, color: Palette.muted),
                 ),
+              // One button for emoji, GIFs and stickers, always the same one:
+              // it opens on what was used last, and is the keyboard's while
+              // the panel's open.
               if (_recording == null)
                 IconButton(
-                  tooltip: 'Emoji',
-                  onPressed: canSend ? () => _pickEmoji(context) : null,
-                  icon: Icon(Icons.emoji_emotions_outlined, color: Palette.muted),
-                ),
-              if (editing == null && _recording == null && pending.isEmpty)
-                IconButton(
-                  tooltip: 'GIFs',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: canSend ? () => showGifPicker(context, store) : null,
-                  icon: Icon(Icons.gif_box_outlined, color: Palette.muted),
+                  key: const ValueKey('expressions'),
+                  tooltip: Pure.pickerWords[_panelOpen ? 'keyboard' : 'open'] as String,
+                  onPressed: canSend || editing != null ? () => _dock.currentState?.toggle() : null,
+                  icon: Icon(_panelOpen ? Icons.keyboard_outlined : Icons.emoji_emotions_outlined, color: Palette.muted),
                 ),
               Expanded(
                 // Keyed: the buttons beside it come and go (editing takes some
@@ -606,18 +619,66 @@ class _ChannelViewState extends State<ChannelView> {
         ),
       ],
     ]);
+    // The box shows (none of the bars above).
+    final boxed = !blocked && !request && !mustAgree && !(!store.isHome && store.tree?['must_onboard'] == true) && timedOut == null;
+    return PanelDock(
+      key: _dock,
+      store: store,
+      focus: focus,
+      enabled: boxed,
+      onChanged: () => setState(() {}),
+      messages: messages,
+      composer: composer,
+      panel: (context) => ExpressionPanel(
+        store: store,
+        docked: true,
+        // An edit carries text only; a GIF goes by itself, not with files.
+        choices: editing != null
+            ? const [Expression.emoji]
+            : pending.isNotEmpty
+                ? const [Expression.emoji, Expression.stickers]
+                : Expression.values,
+        initial: _dock.currentState?.choice,
+        onChoice: (c) => _dock.currentState?.chose(c),
+        onSearching: (on) => _dock.currentState?.searching(on),
+        onEmoji: _insertEmoji,
+        onBackspace: _backspace,
+        onSticker: _sendSticker,
+      ),
+    );
   }
 
-  Future<void> _pickEmoji(BuildContext context) async {
-    final e = await showEmojiPicker(context, store, allowStickers: true);
-    if (e == null) return;
-    // Standard emoji go in as the character itself; custom ones as :name:.
-    final picked = e.insertText;
+  /// The panel under the box (panel_dock.dart).
+  final _dock = GlobalKey<PanelDockState>();
+
+  /// A standard emoji goes in as the character itself, so several can
+  /// follow each other; a custom one as :name:.
+  void _insertEmoji(PickedEmoji e) {
+    final picked = e.custom != null ? '${e.insertText} ' : e.insertText;
     final sel = text.selection;
     final at = sel.isValid ? sel.start : text.text.length;
-    final t = text.text.replaceRange(at, sel.isValid ? sel.end : at, '$picked ');
-    text.value = TextEditingValue(text: t, selection: TextSelection.collapsed(offset: at + picked.length + 1));
+    final t = text.text.replaceRange(at, sel.isValid ? sel.end : at, picked);
+    text.value = TextEditingValue(text: t, selection: TextSelection.collapsed(offset: at + picked.length));
+    store.typed();
   }
+
+  /// The panel's ⌫: the selection, a custom emoji whole, or one character.
+  void _backspace() {
+    final sel = text.selection;
+    final end = sel.isValid ? sel.end : text.text.length;
+    var from = sel.isValid ? sel.start : end;
+    if (from == end) {
+      if (end == 0) return;
+      final before = text.text.substring(0, end);
+      final custom = RegExp(r':(\w+): ?$').firstMatch(before);
+      from = custom != null && store.emoji.any((e) => e['name'] == custom[1]) ? custom.start : before.characters.skipLast(1).toString().length;
+    }
+    text.value = TextEditingValue(text: text.text.replaceRange(from, end, ''), selection: TextSelection.collapsed(offset: from));
+  }
+
+  /// One tap sends it; the panel stays for the next.
+  void _sendSticker(Json sticker) => store.sendSticker(sticker);
+
 }
 
 class _ChannelIntro extends StatelessWidget {
@@ -721,13 +782,35 @@ class PackImage extends StatelessWidget {
       required this.packKey,
       required this.stickerId,
       required this.size,
-      this.fallback});
+      this.fallback,
+      this.placeholder = false,
+      this.still = false});
   final GuildStore store;
   final String packId;
   final String packKey;
   final int stickerId;
   final double size;
   final String? fallback;
+
+  /// A faint round shape until the picture's drawn (the panel's grid,
+  /// where a gap looks broken); blank otherwise.
+  final bool placeholder;
+
+  /// Its first frame only.
+  final bool still;
+
+  static Widget shape(double size) => SizedBox(
+        width: size,
+        height: size,
+        child: Padding(
+          padding: EdgeInsets.all(size * 0.08),
+          child: DecoratedBox(decoration: BoxDecoration(color: Palette.hoverStrong, shape: BoxShape.circle)),
+        ),
+      );
+
+  /// The bytes of a load that's done, so a picture we have is drawn in the
+  /// first frame (a FutureBuilder's first is always empty).
+  static final _loaded = Expando<Uint8List>();
 
   factory PackImage.segment(GuildStore store, Map<String, dynamic> seg, double size) => PackImage(
         store: store,
@@ -740,15 +823,19 @@ class PackImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final load = store.image(packId, packKey, stickerId);
     return FutureBuilder<Uint8List?>(
       key: ValueKey((packId, stickerId)),
-      future: store.image(packId, packKey, stickerId),
+      future: load,
+      initialData: _loaded[load],
       builder: (context, snap) {
         final b = snap.data;
+        if (b != null) _loaded[load] = b;
         if (b == null) {
           // Blank while loading; if the image can't be had, the standard
           // emoji it falls back to (as Twemoji, like everything else).
           final failed = snap.connectionState == ConnectionState.done && fallback != null && fallback!.isNotEmpty;
+          if (!failed && placeholder) return shape(size);
           return SizedBox(
             width: size,
             height: size,
@@ -759,13 +846,14 @@ class PackImage extends StatelessWidget {
         // Animated emoji (APNG / WebP) play, unless the system asks for
         // less motion: then their first frame. Decoded to fit the size
         // drawn, never stretched (DESIGN.md, Stickers).
-        if (MediaQuery.disableAnimationsOf(context)) return _Still(bytes: b, size: size, px: px);
+        if (still || MediaQuery.disableAnimationsOf(context)) return _Still(bytes: b, size: size, px: px, waiting: placeholder ? shape(size) : null);
         return Image(
             image: ResizeImage(MemoryImage(b), width: px, height: px, policy: ResizeImagePolicy.fit),
             width: size,
             height: size,
             fit: BoxFit.contain,
             gaplessPlayback: true,
+            frameBuilder: placeholder ? (_, child, frame, now) => frame == null && !now ? shape(size) : child : null,
             filterQuality: FilterQuality.medium);
       },
     );
@@ -807,7 +895,8 @@ class ImportedDivider extends StatelessWidget {
 
 /// An image's first frame only.
 class _Still extends StatefulWidget {
-  const _Still({required this.bytes, required this.size, required this.px});
+  const _Still({required this.bytes, required this.size, required this.px, this.waiting});
+  final Widget? waiting;
   final Uint8List bytes;
   final double size;
   final int px;
@@ -816,14 +905,19 @@ class _Still extends StatefulWidget {
 }
 
 class _StillState extends State<_Still> {
-  ui.Image? image;
+  /// Those decoded, by size, as long as their bytes are kept: shown again
+  /// in the first frame.
+  static final _done = Expando<Map<int, ui.Image>>();
+  late ui.Image? image = _done[widget.bytes]?[widget.px]?.clone();
 
   @override
   void initState() {
     super.initState();
+    if (image != null) return;
     ui.instantiateImageCodec(widget.bytes, targetWidth: widget.px).then((c) async {
       final f = await c.getNextFrame();
       c.dispose();
+      (_done[widget.bytes] ??= {}).putIfAbsent(widget.px, () => f.image.clone());
       if (mounted) {
         setState(() => image = f.image);
       } else {
@@ -840,7 +934,7 @@ class _StillState extends State<_Still> {
 
   @override
   Widget build(BuildContext context) =>
-      SizedBox(width: widget.size, height: widget.size, child: image == null ? null : RawImage(image: image, fit: BoxFit.contain));
+      SizedBox(width: widget.size, height: widget.size, child: image == null ? widget.waiting : RawImage(image: image, fit: BoxFit.contain));
 }
 
 /// A call, as Signal shows it in the chat: a centred line with a phone
@@ -998,14 +1092,7 @@ class MessageTile extends StatelessWidget {
     final onlyEmoji = msg['jumbo'] == true;
     final actions = messageActions(msg);
 
-    void openMember(String aci) {
-      final m = store.isHome ? null : store.memberList.where((x) => x['aci'] == aci).firstOrNull;
-      if (m != null) {
-        showMemberSheet(context, store, m);
-      } else {
-        showProfile(context, store, aci);
-      }
-    }
+    void openMember(String aci) => openPerson(context, store, aci);
 
     void openProfile(String aci) => openMember(aci);
 
@@ -1045,7 +1132,7 @@ class MessageTile extends StatelessWidget {
         ),
       for (final a in files) SendingOver(msg: msg, actions: sendingActions, child: AttachmentView(store: store, a: a, msg: msg)),
       // Ours, opened or played: "Viewed" / "Played by Ada" (viewed.dart).
-      if (viewedOf(msg) case final v? when !deleted) ViewedMark(viewed: v),
+      if (viewedOf(msg) case final v? when !deleted) ViewedMark(store: store, msg: msg, viewed: v),
       if (sending && files.isEmpty) SendingLine(msg: msg, actions: sendingActions),
       for (final p in previews) LinkPreviewCard(store: store, p: p),
       if (((msg['buttons'] as List?) ?? const []).isNotEmpty && !deleted) BotButtons(store: store, msg: msg),
@@ -1445,7 +1532,6 @@ class _ReactionChipState extends State<ReactionChip> with SingleTickerProviderSt
     final store = widget.store;
     final r = widget.r;
     final me = r['me'] == true || r['me_burst'] == true;
-    final custom = r['custom'] as Map<String, dynamic>?;
     final glow = bursts > 0;
     final still = MediaQuery.disableAnimationsOf(context);
     return Tooltip(
@@ -1482,12 +1568,7 @@ class _ReactionChipState extends State<ReactionChip> with SingleTickerProviderSt
             );
           },
           child: Row(mainAxisSize: MainAxisSize.min, children: [
-            if (custom != null)
-              PackImage.segment(store, custom, 18)
-            else if ((r['twemoji'] as List?)?.isNotEmpty == true)
-              TwemojiImage(files: r['twemoji'] as List, size: 18, text: r['label'] as String?)
-            else
-              EmojiGlyph(r['label'] as String, store: store, size: 18),
+            ReactionGlyph(store: store, r: r, size: 18),
             if (glow) ...[
               const SizedBox(width: 3),
               const Icon(Icons.auto_awesome_rounded, size: 12, color: superGlow),
@@ -1503,66 +1584,6 @@ class _ReactionChipState extends State<ReactionChip> with SingleTickerProviderSt
       ),
     );
   }
-}
-
-/// Who reacted with [r]: super reactions first, on their own.
-Future<void> showReactors(BuildContext context, GuildStore store, Json msg, Json r) async {
-  final users = ((r['users'] as List?) ?? []).cast<String>();
-  final burstUsers = ((r['burst_users'] as List?) ?? []).cast<String>();
-  final custom = r['custom'] as Json?;
-  Widget glyph(double size) => custom != null
-      ? PackImage.segment(store, custom, size)
-      : (r['twemoji'] as List?)?.isNotEmpty == true
-          ? TwemojiImage(files: r['twemoji'] as List, size: size, text: r['label'] as String?)
-          : EmojiGlyph(r['label'] as String, store: store, size: size);
-  Widget section(String title, List<String> names, {bool glow = false}) =>
-      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
-          child: Row(children: [
-            if (glow) ...[const Icon(Icons.auto_awesome_rounded, size: 14, color: superGlow), const SizedBox(width: 6)],
-            Text('$title — ${names.length}',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: glow ? superGlow : Palette.muted)),
-          ]),
-        ),
-        for (final n in names)
-          ListTile(
-            dense: true,
-            leading: PersonAvatar(store: store, name: n, seed: n, radius: 16),
-            title: EmojiText(n, store: store),
-          ),
-      ]);
-  await showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    builder: (ctx) => SafeArea(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.7),
-        child: ListView(shrinkWrap: true, children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-            child: Row(children: [
-              glyph(28),
-              const SizedBox(width: 10),
-              Text('${r['count']}', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
-              const Spacer(),
-              if (r['me_burst'] == true)
-                TextButton.icon(
-                  onPressed: () {
-                    Navigator.pop(ctx);
-                    store.react(msg, r['emoji'] as Json, false, burst: true);
-                  },
-                  icon: const Icon(Icons.close_rounded, size: 18),
-                  label: const Text('Remove my super reaction'),
-                ),
-            ]),
-          ),
-          if (burstUsers.isNotEmpty) section('SUPER REACTIONS', burstUsers, glow: true),
-          if (users.isNotEmpty) section('REACTIONS', users),
-        ]),
-      ),
-    ),
-  );
 }
 
 /// Under a bot's answer only we can see (Discord's ephemeral reply): say

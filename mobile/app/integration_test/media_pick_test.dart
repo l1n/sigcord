@@ -14,7 +14,7 @@ import 'dart:io';
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:signal_guilds/emoji.dart' show EmojiPickerSheet;
+import 'package:signal_guilds/expressions.dart' show ExpressionPanel;
 import 'package:signal_guilds/plain_group.dart' show GroupSettingsScreen, showGroupSettings;
 import 'package:signal_guilds/home.dart' show HomeScreen;
 import 'package:signal_guilds/pure.dart';
@@ -145,9 +145,9 @@ void main() {
     await openChannel(tester, store, 'general');
 
     // The sticker picker's Manage, then Create sticker pack.
-    await tapStill(tester, find.byTooltip('Emoji'));
-    await showsUp(tester, find.byType(EmojiPickerSheet));
-    await tapStill(tester, find.descendant(of: find.byType(EmojiPickerSheet), matching: find.byIcon(Icons.sticky_note_2_outlined)));
+    await tapStill(tester, find.byKey(const ValueKey('expressions')));
+    await showsUp(tester, find.byType(ExpressionPanel));
+    await tapStill(tester, find.byKey(const ValueKey('expression-stickers')));
     await showsUp(tester, find.byTooltip('Manage sticker packs'));
     await pumpFor(tester, const Duration(milliseconds: 500));
     await tapStill(tester, find.byTooltip('Manage sticker packs'));
@@ -184,7 +184,7 @@ void main() {
     await pumpFor(tester, const Duration(seconds: 1));
     await shot(tester, 'maker-cutout');
     await tapStill(tester, find.byKey(const ValueKey('maker add emoji')));
-    final sheet = find.byType(EmojiPickerSheet);
+    final sheet = find.byType(ExpressionPanel);
     await showsUp(tester, sheet);
     await tester.enterText(find.descendant(of: sheet, matching: find.byType(TextField)), 'owl');
     final owl = find.descendant(of: sheet, matching: find.byTooltip(':owl:'));
@@ -233,7 +233,8 @@ void main() {
     await tapStill(tester, find.byKey(const ValueKey('group-photo')));
     askPick('photo');
     final settings = find.byType(GroupSettingsScreen);
-    final pictured = find.descendant(of: settings, matching: find.byWidgetPredicate((w) => w is CircleAvatar && w.backgroundImage != null));
+    // The group's own, the big one: people have photos here too.
+    final pictured = find.descendant(of: settings, matching: find.byWidgetPredicate((w) => w is CircleAvatar && w.radius == 44 && w.backgroundImage != null));
     await showsUp(tester, pictured, timeout: pickWait);
     expect(((await view())['photo'] as String?) ?? '', isNotEmpty);
     await showsUp(tester, find.byKey(const ValueKey('group-photo-remove')));

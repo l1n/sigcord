@@ -877,6 +877,7 @@ class Pure {
   static Map<String, dynamic>? _chatWords;
 
   /// The GIF favourites' words, from [chatWords].
+  static Map<String, dynamic> get pickerWords => chatWords['picker'] as Map<String, dynamic>;
   static Map<String, dynamic> get gifWords => (chatWords['gifs'] as Map).cast<String, dynamic>();
 
   /// "MEMBERS AND ROLES", or "MATCHING @AD" for what's typed after "@".
@@ -894,6 +895,11 @@ class Pure {
         'label': r['label'] ?? '',
         'fallback': r['custom'] != null ? r['fallback'] : null,
       }) as String;
+
+  /// Who reacted ({reactions}), voted ({poll}) or played it ({viewed}):
+  /// {title, tabs: [{label, reaction?, count, spoken, rows}]}
+  /// (people_sheet.dart).
+  static Map<String, dynamic> peopleList(Map<String, dynamic> of) => (call('people_list', {'of': of}) as Map).cast<String, dynamic>();
 
   /// The composer's placeholder while files wait above it for a new message.
   static String waitingPlaceholder(bool viewOnce) => call('waiting_placeholder', {'view_once': viewOnce}) as String;

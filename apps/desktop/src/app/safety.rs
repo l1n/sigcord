@@ -376,6 +376,7 @@ impl Render for UserSettings {
         let mut list = div().flex().flex_col().gap_0p5().pt_2();
         for (i, (who, name)) in blocked.iter().cloned().enumerate() {
             let app = self.app.clone();
+            let face = app.update(cx, |a, cx| a.face(&who.0, &name, 32., cx));
             list = list.child(
                 div()
                     .h(px(48.))
@@ -385,7 +386,7 @@ impl Render for UserSettings {
                     .gap_3()
                     .rounded(px(4.))
                     .hover(|s| s.bg(t::hover_strong()))
-                    .child(dm::avatar(&who.0, &name, 32.))
+                    .child(face)
                     .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).child(tw::line(&name, px(16.))))
                     .child(Button::new(("unblock", i)).small().label(guild_core::dm_words::UNBLOCK).on_click(move |_, w, cx| {
                         let who = who.clone();

@@ -15,6 +15,7 @@ import 'package:flutter/services.dart';
 
 import 'attachments.dart' show NativeFiles;
 import 'copied.dart';
+import 'dms.dart' show PersonAvatar;
 import 'mod_reason.dart' show confirmAsk;
 import 'native.dart' show NativeError;
 import 'pure.dart';
@@ -284,11 +285,7 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
     final tags = [if (m['me'] == true) 'You', if (m['admin'] == true) 'Admin', if (tag != null) tag];
     return ListTile(
       key: ValueKey('person-${m['aci']}'),
-      leading: CircleAvatar(
-        radius: 18,
-        backgroundColor: avatarColor(m['aci'] as String? ?? name),
-        child: Text(name.isEmpty ? '?' : name.characters.first.toUpperCase(), style: const TextStyle(color: Colors.white)),
-      ),
+      leading: PersonAvatar(store: store, name: name, seed: m['aci'] as String? ?? '', radius: 18),
       title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: tags.isEmpty ? null : Text(tags.join(' · '), style: TextStyle(color: Palette.muted, fontSize: 12.5)),
       trailing: trailing,
@@ -544,12 +541,7 @@ class _AddPeopleScreenState extends State<AddPeopleScreen> {
                       for (final c in list)
                         ListTile(
                           key: ValueKey('candidate-${c['aci']}'),
-                          leading: CircleAvatar(
-                            radius: 18,
-                            backgroundColor: avatarColor(c['aci'] as String? ?? ''),
-                            child: Text((c['label'] as String? ?? '?').isEmpty ? '?' : (c['label'] as String).characters.first.toUpperCase(),
-                                style: const TextStyle(color: Colors.white)),
-                          ),
+                          leading: PersonAvatar(store: store, name: c['label'] as String? ?? '', seed: c['aci'] as String? ?? '', radius: 18),
                           title: Text(c['label'] as String? ?? ''),
                           subtitle: c['number'] == null ? null : Text(c['number'] as String),
                           trailing: added.contains(c['aci'])

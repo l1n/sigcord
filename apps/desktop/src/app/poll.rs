@@ -119,7 +119,19 @@ impl GuildApp {
                     .gap_2()
                     .text_xs()
                     .text_color(t::muted())
-                    .child(SharedString::from(words.tally.clone()))
+                    .child(
+                        div()
+                            .id(("poll-votes", ix))
+                            .child(SharedString::from(words.tally.clone()))
+                            // Who voted for what, as Signal's View Votes.
+                            .when(poll.voters > 0, |d| {
+                                let m = m.clone();
+                                d.cursor_pointer()
+                                    .text_color(t::link())
+                                    .hover(|s| s.underline())
+                                    .on_click(cx.listener(move |this, _, w, cx| this.open_people(m.clone(), people::What::Votes, None, w, cx)))
+                            }),
+                    )
                     .when_some(words.closed.clone(), |d, closed| {
                         d.child("•").child(
                             div()

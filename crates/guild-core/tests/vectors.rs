@@ -171,6 +171,7 @@ fn run(name: &str, i: &Value) -> Option<Value> {
             let names = |k: &str| -> Vec<String> { serde_json::from_value(i[k].clone()).unwrap() };
             json!(guild_core::chat_words::reaction_tip(&names("users"), &names("burst_users"), s("label"), i["fallback"].as_str()))
         }
+        "people_list" => json!(guild_core::views::people::list(&serde_json::from_value(i["of"].clone()).unwrap())),
         "waiting_placeholder" => json!(guild_core::chat_words::waiting_placeholder(b("view_once"))),
         "waiting_line" => json!(guild_core::chat_words::waiting_line(&serde_json::from_value::<Vec<u64>>(i["sizes"].clone()).unwrap(), b("view_once"), b("caption"))),
         "search_placeholder" => json!(guild_core::search::placeholder(i["server"].as_str())),

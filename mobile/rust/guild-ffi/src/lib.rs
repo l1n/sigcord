@@ -44,6 +44,7 @@ mod mention;
 mod message_view;
 mod move_demo;
 mod my_profile;
+mod picker;
 mod plain_group;
 mod pure;
 mod read_elsewhere;
@@ -464,6 +465,11 @@ enum Req {
     // Stickers: stickers.rs.
     StartSticker { group: String, pack_id: String, pack_key: String, sticker_id: u32, #[serde(default)] emoji: String },
     StickerShelf { #[serde(default)] server: Option<String> },
+    // The expression panel: picker.rs.
+    StickerSections { #[serde(default)] server: Option<String> },
+    SuggestStickers { #[serde(default)] server: Option<String>, text: String },
+    PanelPrefs,
+    SetPanelPrefs { prefs: guild_core::picker::PanelPrefs },
     RecentStickers,
     SearchStickers { #[serde(default)] server: Option<String>, query: String },
     SetStickerOrder { packs: Vec<String> },
@@ -1409,6 +1415,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         r @ Req::PlayFile { .. } => play::handle(s, &c, r)?,
         r @ (Req::StartText { .. } | Req::StartInThread { .. } | Req::StartAttachmentInThread { .. } | Req::SendAttachments { .. } | Req::StartAttachmentsInThread { .. } | Req::SendOutcome { .. } | Req::DemoSendTrouble { .. } | Req::DemoChat { .. } | Req::StartPost { .. } | Req::StartMediaPost { .. }) => sending::handle(s, &c, r)?,
         r @ (Req::Inbox { .. } | Req::MarkInboxRead) => inbox::handle(s, &c, r)?,
+        r @ (Req::StickerSections { .. } | Req::SuggestStickers { .. } | Req::PanelPrefs | Req::SetPanelPrefs { .. }) => picker::handle(s, &c, r)?,
         r @ (Req::StartSticker { .. }
         | Req::StickerShelf { .. }
         | Req::RecentStickers

@@ -223,7 +223,7 @@ async fn receipts_count_from_the_chat_early_ones_wait_and_one_to_one_reads_playe
     until("Ada has it", || has(&w.ada, &theirs, one)).await;
     w.ada.viewed(&MessageRef { group: theirs, author: w.you.me(), sent_at: one });
     until("ours is played", || viewed(&w.you, &dm, one).is_some()).await;
-    assert_eq!(viewed(&w.you, &dm, one).unwrap(), ViewedView { played: true, label: "Played".into(), by: vec!["Ada".into()] });
+    assert_eq!(viewed(&w.you, &dm, one).unwrap(), ViewedView { played: true, label: "Played".into(), by: vec!["Ada".into()], people: vec![guild_core::views::PersonRef::new(&w.ada.me(), "Ada".into(), false)] });
 }
 
 /// A message request gets no receipt (as no read receipt), though our

@@ -212,7 +212,7 @@ impl GuildApp {
                     .gap_3()
                     .cursor_pointer()
                     .hover(|s| s.bg(t::hover_strong()))
-                    .child(self.row_face(&m, 36., dm::avatar(&m.author, &m.author_name, 36.), cx))
+                    .child(self.row_face(&m, 36., cx))
                     .child(
                         div()
                             .flex_1()

@@ -23,6 +23,8 @@ pub(super) struct CopyMenu {
     /// A message's menu: Mark Unread first, where its `can_mark_unread`
     /// says (mark_unread.rs).
     pub mark_unread: Option<MessageRef>,
+    /// A message's menu, on one with reactions: View Reactions (people.rs).
+    pub reactions: Option<MessageRef>,
 }
 
 fn line() -> Div {
@@ -92,7 +94,7 @@ impl GuildApp {
         self.chan_menu = None;
         self.cat_menu = None;
         self.member_menu = None;
-        self.copy_menu = Some(CopyMenu { title, items, at, mark_unread: None });
+        self.copy_menu = Some(CopyMenu { title, items, at, mark_unread: None, reactions: None });
         cx.notify();
     }
 
@@ -100,14 +102,15 @@ impl GuildApp {
     /// `can_mark_unread`), then its text and ids.
     pub(super) fn open_message_menu(&mut self, m: &MessageRef, mark_unread: bool, at: Point<Pixels>, cx: &mut Context<Self>) {
         let target = CopyTarget::Message { group: m.group.to_base64(), author: m.author.0.clone(), sent_at: m.sent_at };
-        if !mark_unread {
-            return self.open_copy_menu(None, target, at, cx);
-        }
         let items = self.client.copy_items(&target);
+        let reactions = self.messages.iter().any(|x| x.sent_at == m.sent_at && x.author == m.author.0 && !x.reactions.is_empty()).then(|| m.clone());
+        if !mark_unread && reactions.is_none() && items.is_empty() {
+            return;
+        }
         self.chan_menu = None;
         self.cat_menu = None;
         self.member_menu = None;
-        self.copy_menu = Some(CopyMenu { title: None, items, at, mark_unread: Some(m.clone()) });
+        self.copy_menu = Some(CopyMenu { title: None, items, at, mark_unread: mark_unread.then(|| m.clone()), reactions });
         cx.notify();
     }
 
@@ -121,12 +124,12 @@ impl GuildApp {
     pub(super) fn render_copy_menu(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.copy_menu.clone()?;
         let rows = self.copy_item_rows("copy-menu-item", menu.items.clone(), cx);
-        let mark_unread = menu.mark_unread.clone().map(|r| {
-            let row = self.mark_unread_row(r, cx);
-            // A line between it and what's copied.
-            let after = (!rows.is_empty()).then(|| line().into_any_element());
-            std::iter::once(row).chain(after)
-        });
+        let mut mark_unread: Vec<AnyElement> = menu.mark_unread.clone().map(|r| self.mark_unread_row(r, cx)).into_iter().collect();
+        mark_unread.extend(menu.reactions.clone().and_then(|r| self.view_reactions_row(&r, cx)));
+        // A line between them and what's copied.
+        if !mark_unread.is_empty() && !rows.is_empty() {
+            mark_unread.push(line().into_any_element());
+        }
         let panel = div()
             .id("copy-menu")
             .occlude()
@@ -147,7 +150,7 @@ impl GuildApp {
                 cx.notify();
             }))
             .children(menu.title.as_deref().map(|t| div().px_2().pt_1().pb_1().text_xs().text_color(t::faint()).child(tw::line(t, px(14.)))))
-            .children(mark_unread.into_iter().flatten())
+            .children(mark_unread)
             .children(rows);
         Some(deferred(anchored().position(menu.at).snap_to_window_with_margin(px(8.)).child(panel)).with_priority(2).into_any_element())
     }

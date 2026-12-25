@@ -8,8 +8,10 @@ use serde::{Deserialize, Serialize};
 
 pub mod chat_flags;
 pub mod message;
+pub mod people;
 pub mod sticker_pack;
 pub use message::MessageActions;
+pub use people::PersonRef;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ServerView {
@@ -737,6 +739,9 @@ pub struct PollOptionView {
     /// We voted for it.
     pub me: bool,
     pub voters: Vec<String>,
+    /// The same people, for the list of votes.
+    #[serde(default)]
+    pub people: Vec<PersonRef>,
     /// Our vote once it's tapped (crate::poll_words::next_vote).
     #[serde(default)]
     pub vote: Vec<u32>,
@@ -797,10 +802,14 @@ pub struct ViewedView {
     pub label: String,
     /// Everyone who has, by name (Signal's message details list them).
     pub by: Vec<String>,
+    /// The same people, for the list of them.
+    #[serde(default)]
+    pub people: Vec<PersonRef>,
 }
 
 impl ViewedView {
-    pub fn new(played: bool, one_to_one: bool, by: Vec<String>) -> Self {
+    pub fn new(played: bool, one_to_one: bool, people: Vec<PersonRef>) -> Self {
+        let by: Vec<String> = people.iter().map(|p| p.name.clone()).collect();
         let verb = if played { "Played" } else { "Viewed" };
         let label = match (one_to_one, by.as_slice()) {
             (true, _) | (_, []) => verb.to_string(),
@@ -808,7 +817,7 @@ impl ViewedView {
             (false, [a, b]) => format!("{verb} by {a} and {b}"),
             (false, [a, rest @ ..]) => format!("{verb} by {a} and {} others", rest.len()),
         };
-        ViewedView { played, label, by }
+        ViewedView { played, label, by, people }
     }
 }
 
@@ -851,7 +860,11 @@ pub struct ReactionView {
     /// Everyone's, super reactions included (as Discord counts).
     pub count: u32,
     pub me: bool,
+    /// Their names, for the tooltip.
     pub users: Vec<String>,
+    /// The same people, for the list of who reacted.
+    #[serde(default)]
+    pub people: Vec<PersonRef>,
     /// Super reactions: how many, whether ours is one, and whose.
     #[serde(default)]
     pub burst_count: u32,
@@ -859,6 +872,8 @@ pub struct ReactionView {
     pub me_burst: bool,
     #[serde(default)]
     pub burst_users: Vec<String>,
+    #[serde(default)]
+    pub burst_people: Vec<PersonRef>,
 }
 
 /// A scheduled event, for a server's Events list.

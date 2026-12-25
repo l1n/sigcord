@@ -34,15 +34,42 @@
     "no_results_note": "Try other words, or fewer filters.",
     "gifs": {
      "favourites": "Favourites",
+     "trending": "Trending",
      "save": "Save to Favourites",
      "saved": "In your favourite GIFs",
      "remove": "Remove from Favourites",
      "saved_notice": "Saved to your favourite GIFs.",
-     "save_note": "Send it again from the GIF button",
+     "save_note": "Send it again from GIFs",
      "none_yet": "No favourite GIFs yet",
      "search_off": "Search GIFs with GIPHY",
      "search_off_note": "GIF search uses your own free GIPHY API key. Get one at developers.giphy.com, then add it in settings.",
      "open_settings": "Open Settings"
+    },
+    "remove_reaction": "Remove",
+    "view_reactions": "View Reactions",
+    "picker": {
+     "open": "Emoji, GIFs and stickers",
+     "keyboard": "Keyboard",
+     "emoji": "Emoji",
+     "gifs": "GIFs",
+     "stickers": "Stickers",
+     "search_emoji": "Search emoji",
+     "search_gifs": "Search GIPHY",
+     "search_stickers": "Search stickers by emoji or name",
+     "clear_search": "Clear search",
+     "recent": "Recent",
+     "frequent": "Frequently Used",
+     "results": "Results",
+     "no_emoji": "No emoji match that search.",
+     "no_stickers": "No stickers match that. Try an emoji, or a word like “heart”.",
+     "add_pack": "Add a pack",
+     "make_sticker": "Make a sticker",
+     "manage": "Manage sticker packs",
+     "none_yet": "No stickers yet",
+     "none_yet_note": "Sticker packs you install in Signal show here. Tap a sticker someone sent to add its pack.",
+     "pack_failed": "Couldn’t load this pack. Tap to try again.",
+     "taller": "Show more",
+     "shorter": "Show less"
     }
    }
   }

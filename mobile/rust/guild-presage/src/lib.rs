@@ -240,6 +240,17 @@ async fn close_opened() {
     }
 }
 
+/// Run `f` on a LocalSet, then drop all it left running, so that's gone
+/// before the database is let go. Dropped inside the runtime: a query cut off
+/// midway gives its connection back by spawning a task, which panics outside
+/// one, and then the database isn't closed.
+fn run_to_end(rt: &tokio::runtime::Runtime, f: impl std::future::Future<Output = ()>) {
+    let local = tokio::task::LocalSet::new();
+    local.block_on(rt, f);
+    let _in_runtime = rt.enter();
+    drop(local);
+}
+
 /// Run `f` on a dedicated thread with a current-thread runtime and LocalSet,
 /// once the thread has the database at `db` to itself (claim.rs); `f` is
 /// told if it hasn't. The claim, and with it the database's session lock,
@@ -268,10 +279,7 @@ where
                 }
                 Err(e) => (None, Err(e)),
             };
-            let local = tokio::task::LocalSet::new();
-            local.block_on(&rt, f(claimed));
-            // All it ran is gone before the database is let go.
-            drop(local);
+            run_to_end(&rt, f(claimed));
             rt.block_on(close_opened());
             drop(rt);
             drop(claim);
@@ -1811,6 +1819,37 @@ async fn send(mut m: Mgr, st: &State, g: GroupId, msg: OutgoingMessage, progress
     progress.commit()?;
     deliver(&mut m, &to, dm, ts).await?;
     Ok(sent)
+}
+
+#[cfg(test)]
+mod end_tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// Work cut off as the thread ends still has the runtime when it's
+    /// dropped: sqlx gives a connection back by spawning.
+    #[test]
+    fn what_was_left_running_is_dropped_inside_the_runtime() {
+        struct Cut(Arc<AtomicBool>);
+        impl Drop for Cut {
+            fn drop(&mut self) {
+                self.0.store(tokio::runtime::Handle::try_current().is_ok(), Ordering::SeqCst);
+            }
+        }
+        let inside = Arc::new(AtomicBool::new(false));
+        let cut = Cut(inside.clone());
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        run_to_end(&rt, async move {
+            tokio::task::spawn_local(async move {
+                let _cut = cut;
+                std::future::pending::<()>().await;
+            });
+            tokio::task::yield_now().await;
+        });
+        assert_eq!(Arc::strong_count(&inside), 1, "dropped by the time it returns");
+        assert!(inside.load(Ordering::SeqCst), "dropped outside the runtime");
+    }
 }
 
 #[cfg(test)]

@@ -56,7 +56,7 @@ enum Arrow {
 
 impl EmojiSearch {
     pub(super) fn new(window: &mut Window, cx: &mut Context<GuildApp>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Find the perfect emoji"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(guild_core::picker::WORDS.search_emoji));
         cx.subscribe_in(&input, window, |this: &mut GuildApp, _, ev: &InputEvent, _, cx| {
             if let InputEvent::Change = ev {
                 this.emoji_search.highlight = 0;

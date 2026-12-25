@@ -125,20 +125,22 @@ for f in "${files[@]}"; do
      while IFS= read -r line; do
        printf '%s\n' "$line" >> "$log"
        case "$line" in
+         # adb shell reads stdin, here the rest of the test's lines (a failure's
+         # reason went missing): so none of these get it.
          *"SGITEST shot "*)
            shot="${line##*SGITEST shot }"; shot="${shot//[^A-Za-z0-9_-]/}"
            png="$out/itest-$plat-$shot.png"
-           take_shot "$png" && echo "  shot $png"; shot_taken 2>> "$log" ;;
+           take_shot "$png" < /dev/null && echo "  shot $png"; shot_taken < /dev/null 2>> "$log" ;;
          # Android's microphone allowed for a call's test, which waits for
          # the file that says so (iOS's opens no microphone).
          *"SGITEST mic"*)
            pkg="${SG_APP_ID:-org.signalguilds.signal_guilds}"
-           "$SG_ADB" -s "$device" shell "pm grant $pkg android.permission.RECORD_AUDIO && run-as $pkg touch code_cache/sg-itest-mic" >> "$log" 2>&1 && echo "  microphone allowed" ;;
+           "$SG_ADB" -s "$device" shell "pm grant $pkg android.permission.RECORD_AUDIO && run-as $pkg touch code_cache/sg-itest-mic" < /dev/null >> "$log" 2>&1 && echo "  microphone allowed" ;;
          # The system's photo picker, which the test can't reach (itest-pick.sh).
          *"SGITEST media"*|*"SGITEST pick "*)
            act="${line##*SGITEST }"; act="${act//[^a-z ]/}"
            # shellcheck disable=SC2086 # "pick photo": two words
-           if "$root/scripts/itest-pick.sh" "$plat" "$device" $act >> "$log" 2>&1; then echo "  $act"; else echo "  ✗ $act (see $log)"; fi ;;
+           if "$root/scripts/itest-pick.sh" "$plat" "$device" $act < /dev/null >> "$log" 2>&1; then echo "  $act"; else echo "  ✗ $act (see $log)"; fi ;;
          [0-9][0-9]:[0-9][0-9]\ +*) echo "  $line" ;;
        esac
      done; then
