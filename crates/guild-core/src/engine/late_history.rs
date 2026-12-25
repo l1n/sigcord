@@ -1,5 +1,5 @@
 //! A phone's history arriving, perhaps late: resumed after a restart,
-//! brought by linking again, or (one day) read from Signal's own backup.
+//! brought by linking again, or read from Signal's own backup.
 //! The rules are here, not with whoever reads it, so every source keeps
 //! them (docs/design/scale-and-storage.md, History transfer when linking):
 //! this device has lived on since the history was written, so it adds what's
@@ -10,13 +10,18 @@
 //!   unread here stays so.
 //! - Messages here already are left as they are (`add_old`), and ones that
 //!   changed before their copy came (deleted, edited, unpinned) take that
-//!   change. Those are saved while a history is on its way, as the app may
-//!   be closed meanwhile.
+//!   change. Those are saved for good, as a backup may be imported any time
+//!   later.
 //! - A chat deleted here stays deleted: only what's newer comes.
 //! - Someone the phone had accepted is accepted, unless blocked or their
 //!   chat deleted here since.
 
 use super::*;
+
+/// At most this many early changes are held, but for deletes: those undo
+/// what someone wanted gone, so more of them, and never dropped for others.
+const EARLY_MAX: usize = 2000;
+const EARLY_DELETES: usize = 10_000;
 
 /// Kept about histories on their way.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -27,8 +32,13 @@ pub struct Late {
     /// 1:1 chats deleted here, and when (ms): nothing from before returns.
     #[serde(default)]
     cleared: BTreeMap<GroupId, u64>,
-    /// Changes to messages we don't have yet; only in a save, and only
-    /// while `running`.
+    /// Signal's own backup is being imported (engine/backup_import.rs).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) importing: bool,
+    /// Messages added since that began.
+    #[serde(skip)]
+    pub(super) added: u64,
+    /// Changes to messages we don't have yet; only in a save.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     patches: Vec<(MessageRef, Patch)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -38,11 +48,36 @@ pub struct Late {
 impl Engine {
     pub(super) fn save_late(&self) -> Late {
         let mut l = self.late.clone();
-        if l.running {
-            l.patches = self.early_patches.iter().map(|(r, p)| (r.clone(), p.clone())).collect();
-            l.unpins = self.early_unpins.0.iter().cloned().collect();
-        }
+        // An edit's text in a chat whose messages disappear isn't kept for
+        // good: the message it's for may be gone, and no sweep finds it.
+        let keep = |(r, p): &(&MessageRef, &Patch)| l.running || **p == Patch::Delete || self.groups.get(&r.group).is_none_or(|g| g.disappearing_timer.is_none());
+        l.patches = self.early_patches.iter().filter(keep).map(|(r, p)| (r.clone(), p.clone())).collect();
+        l.unpins = self.early_unpins.0.iter().cloned().collect();
         l
+    }
+
+    /// Keep a delete or edit of a message we don't have, for when it comes
+    /// (see `early_patches`). A delete stays a delete; a later edit wins.
+    pub(super) fn patch_early(&mut self, r: MessageRef, p: Patch) {
+        let deletes = self.early_patches.values().filter(|p| **p == Patch::Delete).count();
+        if p != Patch::Delete && self.early_patches.len() - deletes >= EARLY_MAX {
+            self.early_patches.retain(|_, p| *p == Patch::Delete);
+        }
+        if p == Patch::Delete && deletes >= EARLY_DELETES {
+            // The oldest tenth go.
+            let mut times: Vec<u64> = self.early_patches.iter().filter(|(_, p)| **p == Patch::Delete).map(|(r, _)| r.sent_at).collect();
+            times.sort_unstable();
+            let to = times[EARLY_DELETES / 10];
+            self.early_patches.retain(|r, p| *p != Patch::Delete || r.sent_at > to);
+        }
+        if self.early_patches.get(&r) != Some(&Patch::Delete) {
+            self.early_patches.insert(r, p);
+            self.state_dirty = true;
+        }
+    }
+
+    pub(super) fn was_cleared(&self, g: &GroupId) -> bool {
+        self.late.cleared.contains_key(g)
     }
 
     pub(super) fn restore_late(&mut self, mut l: Late) {
@@ -110,6 +145,7 @@ impl Engine {
             }
         }
         let added = self.add_old(g, items.into_iter(), None);
+        self.late.added += added as u64;
         if let Some(peer) = peer.filter(|p| added > 0 && wrote && p != &self.me && !self.blocked.contains(p)) {
             self.accepted.insert(peer);
         }

@@ -421,6 +421,9 @@ pub enum BackendEvent {
     /// A 1:1 chat's disappearing timer was changed (by either side).
     /// Groups' timers come with [`BackendEvent::GroupUpdated`].
     DmTimer { group: GroupId, author: Aci, timer: Option<u32> },
+    /// A 1:1 chat's timer as a phone's history or backup had it, newer
+    /// than what we knew; it brings back no chat deleted here.
+    TimerBefore { peer: Aci, timer: Option<u32> },
     /// We answered a message request on another device.
     RequestAnswered { peer: Aci, answer: RequestAnswer },
     /// A phone's history says it had accepted this person, as of when it
@@ -971,6 +974,12 @@ pub trait Backend: Send + Sync + 'static {
     /// brought, is on core's disk: the backend may let go of what it kept
     /// to do it over.
     async fn history_settled(&self) {}
+    /// Look at a Signal backup in this folder (backup_import.rs), and check
+    /// that its key fits (`None`: the one we have from linking), that it's
+    /// ours and that its messages are whole. Changes nothing.
+    async fn open_backup(&self, _: std::sync::Arc<dyn crate::backup_import::Folder>, _key: Option<crate::backup_import::RecoveryKey>, _: crate::backup_import::Stop) -> Result<std::sync::Arc<dyn crate::backup_import::OpenBackup>, crate::backup_import::Refusal> {
+        Err(crate::backup_import::Refusal::Unsupported)
+    }
     /// Everything given up to this [`BackendEvent::Kept`] is on our disk:
     /// the backend may let go of its copies. Must not wait.
     fn saved(&self, _up_to: u64) {}

@@ -25,6 +25,12 @@ const ACTIVITY: TableDefinition<&[u8], &[u8]> = TableDefinition::new("activity")
 /// key → bytes, and key → (size, last used) for eviction.
 const BLOBS: TableDefinition<&str, &[u8]> = TableDefinition::new("blobs");
 const BLOB_META: TableDefinition<&str, (u64, u64)> = TableDefinition::new("blob_meta");
+/// Attachments' files from Signal's own backup (backup_import.rs), by
+/// attachment id. Nobody else has them any more, so they aren't a cache:
+/// they stay as long as a message has them.
+const KEPT: TableDefinition<&str, &[u8]> = TableDefinition::new("kept");
+/// Which messages those are of: (attachment id, group, sent_at, author) → ().
+const KEPT_FOR: TableDefinition<(&str, &[u8], u64, &str), ()> = TableDefinition::new("kept_for");
 /// Disappearing messages whose timer has started: (expires at ms, group,
 /// sent_at, author) → (). Ordered by deadline, so a sweep reads only what
 /// is due.
@@ -109,6 +115,9 @@ pub enum Patch {
     OnceViewed,
     /// Someone viewed or played it (see DESIGN.md, Viewed receipts).
     Viewed(crate::ids::Aci),
+    /// Its file at this place (`backup_import::files_of`) is kept here now,
+    /// under this id.
+    FileId { place: usize, id: String },
 }
 
 impl Patch {
@@ -144,6 +153,11 @@ impl Patch {
             Patch::Viewed(by) => {
                 if let Err(i) = m.viewed_by.binary_search(by) {
                     m.viewed_by.insert(i, by.clone());
+                }
+            }
+            Patch::FileId { place, id } => {
+                if let Some(a) = crate::backup_import::file_at_mut(m, *place) {
+                    a.id = id.clone();
                 }
             }
             Patch::Vote { voter, count, options } => {
@@ -221,6 +235,35 @@ fn err(e: impl std::fmt::Display) -> StoreError {
     StoreError(e.to_string())
 }
 
+/// The files from Signal's backups, in one write.
+struct Kept<'t> {
+    files: redb::Table<'t, &'static str, &'static [u8]>,
+    of: redb::Table<'t, (&'static str, &'static [u8], u64, &'static str), ()>,
+}
+
+impl Kept<'_> {
+    /// `r` has no files any more; `m` is what it was.
+    fn let_go(&mut self, r: &MessageRef, m: &StoredMessage) -> Result<(), StoreError> {
+        for a in crate::backup_import::files_of(&m.attachments, &m.previews, m.special.as_ref()) {
+            self.drop_one(&a.id, r)?;
+        }
+        Ok(())
+    }
+
+    /// The file goes with the last message that has it.
+    fn drop_one(&mut self, id: &str, r: &MessageRef) -> Result<(), StoreError> {
+        if self.of.remove((id, &r.group.0[..], r.sent_at, r.author.0.as_str())).map_err(err)?.is_none() {
+            return Ok(());
+        }
+        let first: (&str, &[u8], u64, &str) = (id, &[], 0, "");
+        let more = self.of.range(first..).map_err(err)?.next().transpose().map_err(err)?.is_some_and(|(k, _)| k.value().0 == id);
+        if !more {
+            self.files.remove(id).map_err(err)?;
+        }
+        Ok(())
+    }
+}
+
 pub struct Store {
     db: Database,
     /// Bytes in BLOBS, counted at open.
@@ -266,7 +309,7 @@ impl Store {
                 }
             })*};
         }
-        copy!(MESSAGES, REACTIONS, ACTIVITY, BLOBS, BLOB_META, EXPIRY, UNSTARTED, ERASED, BY_KEY, DONE, LINK_PASSKEYS, CALL_LINKS);
+        copy!(MESSAGES, REACTIONS, ACTIVITY, BLOBS, BLOB_META, KEPT, KEPT_FOR, EXPIRY, UNSTARTED, ERASED, BY_KEY, DONE, LINK_PASSKEYS, CALL_LINKS);
         w.commit().map_err(err)?;
         Ok(())
     }
@@ -286,6 +329,8 @@ impl Store {
             w.open_table(ACTIVITY).map_err(err)?;
             w.open_table(BLOBS).map_err(err)?;
             w.open_table(BLOB_META).map_err(err)?;
+            w.open_table(KEPT).map_err(err)?;
+            w.open_table(KEPT_FOR).map_err(err)?;
             w.open_table(EXPIRY).map_err(err)?;
             w.open_table(UNSTARTED).map_err(err)?;
             w.open_table(ERASED).map_err(err)?;
@@ -323,6 +368,7 @@ impl Store {
             let mut erased = w.open_table(ERASED).map_err(err)?;
             let mut blobs = w.open_table(BLOBS).map_err(err)?;
             let mut blob_meta = w.open_table(BLOB_META).map_err(err)?;
+            let mut kept = Kept { files: w.open_table(KEPT).map_err(err)?, of: w.open_table(KEPT_FOR).map_err(err)? };
             let mut by_key = w.open_table(BY_KEY).map_err(err)?;
             let mut saved = w.open_table(SAVED).map_err(err)?;
             for op in ops {
@@ -330,7 +376,11 @@ impl Store {
                     StoreOp::Message { group, msg } => {
                         let v = serde_json::to_vec(msg).map_err(err)?;
                         let k = (&group.0[..], msg.sent_at, msg.author.0.as_str());
-                        msgs.insert(k, &v[..]).map_err(err)?;
+                        let old = msgs.insert(k, &v[..]).map_err(err)?;
+                        // Deleted, so its files go too.
+                        if let Some(old) = old.filter(|_| msg.deleted).and_then(|v| serde_json::from_slice::<StoredMessage>(v.value()).ok()) {
+                            kept.let_go(&MessageRef { group: *group, author: msg.author.clone(), sent_at: msg.sent_at }, &old)?;
+                        }
                         by_key.insert((msg.sent_at, msg.author.0.as_str()), &group.0[..]).map_err(err)?;
                         match (msg.expires_in, msg.expire_at()) {
                             (Some(_), None) => {
@@ -352,6 +402,7 @@ impl Store {
                         erased.insert(k, ()).map_err(err)?;
                         by_key.remove((target.sent_at, target.author.0.as_str())).map_err(err)?;
                         if let Some(m) = old {
+                            kept.let_go(target, &m)?;
                             if let Some(at) = m.expire_at() {
                                 expiry.remove((at, &target.group.0[..], target.sent_at, target.author.0.as_str())).map_err(err)?;
                             }
@@ -420,6 +471,40 @@ impl Store {
             })();
         }
         Some(bytes)
+    }
+
+    /// An attachment's file from Signal's own backup.
+    pub fn kept(&self, id: &str) -> Option<Vec<u8>> {
+        let r = self.db.begin_read().ok()?;
+        let t = r.open_table(KEPT).ok()?;
+        let v = t.get(id).ok()??.value().to_vec();
+        Some(v)
+    }
+
+    pub fn has_kept(&self, id: &str) -> bool {
+        let look = || Some(self.db.begin_read().ok()?.open_table(KEPT).ok()?.get(id).ok()?.is_some());
+        look().unwrap_or(false)
+    }
+
+    /// Keep one for a message (`None`: it's here already, for another),
+    /// durable with the next durable write.
+    pub fn keep(&self, id: &str, of: &MessageRef, bytes: Option<&[u8]>) -> Result<(), StoreError> {
+        let mut w = self.db.begin_write().map_err(err)?;
+        w.set_durability(Durability::None).map_err(err)?;
+        {
+            if let Some(b) = bytes {
+                w.open_table(KEPT).map_err(err)?.insert(id, b).map_err(err)?;
+            }
+            w.open_table(KEPT_FOR).map_err(err)?.insert((id, &of.group.0[..], of.sent_at, of.author.0.as_str()), ()).map_err(err)?;
+        }
+        w.commit().map_err(err)
+    }
+
+    /// A message went while its file was being kept.
+    pub fn unkeep(&self, id: &str, of: &MessageRef) -> Result<(), StoreError> {
+        let w = self.db.begin_write().map_err(err)?;
+        Kept { files: w.open_table(KEPT).map_err(err)?, of: w.open_table(KEPT_FOR).map_err(err)? }.drop_one(id, of)?;
+        w.commit().map_err(err)
     }
 
     /// Cache a download, evicting the least recently used ones beyond

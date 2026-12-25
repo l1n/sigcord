@@ -28,7 +28,7 @@ PRIVATE BY DESIGN
 
 You need a Signal account on your phone. sigcord shows a code; scan it in Signal under Settings › Linked devices.
 
-Source code: SOURCE_URL
-Privacy policy: PRIVACY_POLICY_URL
+Source code: https://github.com/l1n/sigcord
+Privacy policy: https://noblejury.com/sigcord/privacy/
 
 sigcord is an independent project. It isn't affiliated with, endorsed by or sponsored by Signal Messenger LLC or the Signal Technology Foundation. "Signal" is their trademark, used here only to say what sigcord works with.

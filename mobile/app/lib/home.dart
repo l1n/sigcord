@@ -18,6 +18,7 @@ import 'history_card.dart';
 import 'image_viewer.dart' show viewAttachment;
 import 'audit.dart';
 import 'automod.dart';
+import 'backup_import.dart';
 import 'backups.dart';
 import 'call_links.dart';
 import 'call_ui.dart';
@@ -1565,7 +1566,7 @@ class _HomeScreenState extends State<HomeScreen> {
         body: Column(children: [
           UpdateBanner(updates: store.updates, backup: (c) => showCreateBackup(c, store), me: store.me, demo: store.demo),
           InCallBar(store: store),
-          HistoryCard(call: store.guild.call, changes: store.guild.changes, onLinkAgain: () => linkAgain(store)),
+          HistoryCard(call: store.guild.call, changes: store.guild.changes, onLinkAgain: () => linkAgain(store), onImport: () => showBackupImport(context, store.guild.call)),
           Expanded(child: NestFrame(color: Palette.chat, margin: const EdgeInsets.fromLTRB(6, 0, 6, 6), child: _body(ch))),
         ]),
       ),
@@ -1921,7 +1922,7 @@ class _ChannelListState extends State<ChannelList> {
             ),
           ),
           Expanded(child: _list(context, cats)),
-          _SelfBar(store: store),
+          _SelfBar(store: store, onPicked: onPicked),
         ]),
       ),
     );
@@ -2239,8 +2240,11 @@ class _ChannelRow extends StatelessWidget {
 }
 
 class _SelfBar extends StatelessWidget {
-  const _SelfBar({required this.store});
+  const _SelfBar({required this.store, required this.onPicked});
   final GuildStore store;
+
+  /// Closes the drawer.
+  final VoidCallback onPicked;
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -2362,6 +2366,14 @@ class _SelfBar extends StatelessWidget {
                   onTap: () {
                     Navigator.pop(ctx);
                     showCreateBackup(context, store);
+                  },
+                ),
+                BackupImportTile(
+                  call: store.guild.call,
+                  onTap: () async {
+                    Navigator.pop(ctx);
+                    // Settings opens from the drawer, which would cover the card.
+                    if (await showBackupImport(context, store.guild.call) == true) onPicked();
                   },
                 ),
                 ListTile(

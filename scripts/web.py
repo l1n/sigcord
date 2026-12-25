@@ -124,6 +124,9 @@ def page(out):
     for name, value in (("SIZE", str(round(download / 1e6))), ("SIZES", html.escape(json.dumps(sizes))), ("DESKTOP", desktop), ("SOURCE", source)):
         said = said.replace("{{" + name + "}}", value)
     (out / "index.html").write_text(said)
+    # The privacy policy, at privacy/: Google Play's listing points there.
+    (out / "privacy").mkdir(exist_ok=True)
+    run(sys.executable, "-I", ROOT / "scripts/privacy_page.py", out / "privacy/index.html")
 
 
 def squeeze(raw):
@@ -202,7 +205,7 @@ def main(args):
             build("--quick" in rest)
         case ["page"]:
             page(OUT)
-            for p in OUT.glob("*.gz"):
+            for p in OUT.rglob("*.gz"):
                 p.write_bytes(squeeze(p.with_suffix("").read_bytes()))
         case ["serve"]:
             serve(8137)

@@ -32,18 +32,20 @@ Map<String, dynamic> _card(String title, String detail, {double? fraction, bool 
 final downloading = _card('Downloading your older messages', '41.9 MB of 100 MB.', fraction: 0.41, percent: '41%');
 final waiting = _card('Waiting for your phone', 'It is getting your messages ready. Keep Signal open on it.', busy: true);
 final failed = _card('Couldn’t get your older messages', 'Your phone’s copy is gone. To get them, link again and choose Transfer on your phone.',
-    failed: true, buttons: [['link_again', 'Link Again'], ['dismiss', 'Dismiss']]);
+    failed: true, buttons: [['link_again', 'Link Again'], ['import_backup', 'Import Backup'], ['dismiss', 'Dismiss']]);
 
 void main() {
   late StreamController<Map<String, dynamic>> changes;
   late List<String> calls;
   Map<String, dynamic>? card;
   var linked = 0;
+  var imports = 0;
 
   Future<void> open(WidgetTester t, {String theme = 'ash', double text = 1}) async {
     changes = StreamController.broadcast(sync: true);
     calls = [];
     linked = 0;
+    imports = 0;
     Appearance.instance.choose(theme);
     addTearDown(() => Appearance.instance.load(null));
     t.view.physicalSize = const Size(360, 640);
@@ -70,6 +72,7 @@ void main() {
                 return null;
               },
               changes: changes.stream,
+              onImport: () => imports++,
               onLinkAgain: () async => linked++,
             ),
             const Expanded(child: SizedBox()),
@@ -124,6 +127,21 @@ void main() {
       });
     }
   }
+
+  testWidgets('a backup is imported from it, and stopped', (t) async {
+    card = failed;
+    await open(t);
+    await t.tap(find.text('Import Backup'));
+    await t.pump();
+    expect((imports, calls.contains('history_card_dismiss')), (1, false));
+    card = _card('Adding', 'From your backup.', fraction: 0.4, percent: '40%', buttons: [['stop_import', 'Stop']]);
+    await t.pumpWidget(const SizedBox());
+    await open(t);
+    await t.tap(find.text('Stop'));
+    await t.pump();
+    expect(calls, contains('stop_import'));
+    expect(calls, isNot(contains('history_card_dismiss')));
+  });
 
   testWidgets('large text with the keyboard up still fits', (t) async {
     card = failed;

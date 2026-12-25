@@ -153,6 +153,8 @@ enum Cmd {
     /// Someone takes events now: connect and receive.
     Listen,
     LinkAgain(Reply<()>),
+    /// About importing a Signal backup.
+    Backup(transfer::backup::Ask),
     Groups(Reply<Vec<GroupInfo>>),
     Contacts(Reply<Vec<Contact>>),
     Send(GroupId, OutgoingMessage, guild_core::outbox::SendProgress, Reply<Sent>),
@@ -476,6 +478,10 @@ impl Backend for PresageBackend {
 
     async fn link_again(&self) -> BResult<()> {
         self.call(Cmd::LinkAgain).await
+    }
+
+    async fn open_backup(&self, folder: std::sync::Arc<dyn guild_core::backup_import::Folder>, key: Option<guild_core::backup_import::RecoveryKey>, stop: guild_core::backup_import::Stop) -> Result<std::sync::Arc<dyn guild_core::backup_import::OpenBackup>, guild_core::backup_import::Refusal> {
+        transfer::backup::open_folder(&self.tx, folder, key, stop).await
     }
 
     async fn history_settled(&self) {
@@ -1251,6 +1257,7 @@ async fn handle(m: Mgr, cmd: Cmd, ev: mpsc::UnboundedSender<BackendEvent>, st: R
     match cmd {
         // `run_actor`'s.
         Cmd::HistorySettled | Cmd::Saved(_) | Cmd::Listen | Cmd::LinkAgain(_) => {}
+        Cmd::Backup(ask) => transfer::backup::answer(&m, ask).await,
         Cmd::Groups(r) => {
             let _ = r.send(list_groups(&m, &st).await);
         }

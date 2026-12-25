@@ -39,6 +39,7 @@
 		534841524500000000000012 /* ShareInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 534841524500000000000002 /* ShareInbox.swift */; };
 		534841524500000000000013 /* ShareInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 534841524500000000000002 /* ShareInbox.swift */; };
 		534841524500000000000014 /* ShareIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = 534841524500000000000007 /* ShareIn.swift */; };
+		424B5550464F000000000014 /* BackupFolder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 424B5550464F000000000007 /* BackupFolder.swift */; };
 		534841524500000000000015 /* Share.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 534841524500000000000006 /* Share.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		534655544C53000000000011 /* SignalTls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 534655544C53000000000001 /* SignalTls.swift */; };
 		534655544C53000000000012 /* signal-root-ca-2022-01-26.pem in Resources */ = {isa = PBXBuildFile; fileRef = 534655544C53000000000002 /* signal-root-ca-2022-01-26.pem */; };
@@ -157,6 +158,7 @@
 		534841524500000000000005 /* Share.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Share.xcconfig; sourceTree = "<group>"; };
 		534841524500000000000006 /* Share.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = Share.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		534841524500000000000007 /* ShareIn.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ShareIn.swift; sourceTree = "<group>"; };
+		424B5550464F000000000007 /* BackupFolder.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = BackupFolder.swift; sourceTree = "<group>"; };
 		534655544C53000000000001 /* SignalTls.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SignalTls.swift; sourceTree = "<group>"; };
 		534655544C53000000000002 /* signal-root-ca-2022-01-26.pem */ = {isa = PBXFileReference; lastKnownFileType = text; name = "signal-root-ca-2022-01-26.pem"; path = "../../../crates/guild-calls/certs/signal/signal-root-ca-2022-01-26.pem"; sourceTree = SOURCE_ROOT; };
 		534655544C53000000000003 /* signal-root-ca-2026-06-16.pem */ = {isa = PBXFileReference; lastKnownFileType = text; name = "signal-root-ca-2026-06-16.pem"; path = "../../../crates/guild-calls/certs/signal/signal-root-ca-2026-06-16.pem"; sourceTree = SOURCE_ROOT; };
@@ -277,6 +279,7 @@
 				7E0E0A502F0A000100C0FFEE /* ViewOnce.swift */,
 				7E0E0A522F0A000100C0FFEE /* Player.swift */,
 				534841524500000000000007 /* ShareIn.swift */,
+				424B5550464F000000000007 /* BackupFolder.swift */,
 				4D4150574447540000000007 /* MapWidgets.swift */,
 				534655544C53000000000001 /* SignalTls.swift */,
 				534655544C53000000000002 /* signal-root-ca-2022-01-26.pem */,
@@ -590,6 +593,7 @@
 				7E0E0A532F0A000100C0FFEE /* Player.swift in Sources */,
 				5A6C0E212F0A000100C0FFEE /* ScreenWire.swift in Sources */,
 				534841524500000000000014 /* ShareIn.swift in Sources */,
+				424B5550464F000000000014 /* BackupFolder.swift in Sources */,
 				4D4150574447540000000014 /* MapWidgets.swift in Sources */,
 				4D4150574447540000000013 /* WidgetCopy.swift in Sources */,
 				534655544C53000000000011 /* SignalTls.swift in Sources */,

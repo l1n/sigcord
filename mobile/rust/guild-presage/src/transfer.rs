@@ -32,7 +32,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
-use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -63,6 +63,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::{mapping, Mgr};
 
+pub(crate) mod backup;
 pub(crate) mod run;
 #[cfg(test)]
 mod resume_tests;
@@ -73,7 +74,8 @@ const WAIT_MS: u64 = 60 * 60 * 1000;
 /// Messages go to the client this many at a time.
 const BATCH: usize = 500;
 const MAX_ARCHIVE: u64 = 4 << 30;
-const MAX_FRAME: u64 = 16 << 20;
+/// Android writes them up to this.
+const MAX_FRAME: u64 = 25 << 20;
 /// A backup with forward secrecy starts so; a transfer's never does.
 const FORWARD_SECRECY_MAGIC: &[u8; 8] = b"SBACKUP\x01";
 const MAC_LEN: u64 = 32;
@@ -95,9 +97,13 @@ impl ArchiveKeys {
     pub fn new(backup_key: [u8; 32], aci: Uuid) -> Self {
         let key: BackupKey = BackupKey(backup_key);
         let id = key.derive_backup_id(&LAci::from(aci));
+        Self::of_id(&key, &id.0)
+    }
+
+    fn of_id(key: &BackupKey, id: &[u8; 16]) -> Self {
         let mut both = [0u8; 64];
         Hkdf::<Sha256>::new(None, &key.0)
-            .expand_multi_info(&[b"20241007_SIGNAL_BACKUP_ENCRYPT_MESSAGE_BACKUP:".as_slice(), &id.0], &mut both)
+            .expand_multi_info(&[b"20241007_SIGNAL_BACKUP_ENCRYPT_MESSAGE_BACKUP:".as_slice(), id], &mut both)
             .expect("64 bytes is a valid HKDF-SHA256 length");
         let (mac, aes) = both.split_at(32);
         ArchiveKeys { mac: mac.try_into().expect("32"), aes: aes.try_into().expect("32") }
@@ -111,29 +117,55 @@ fn invalid(what: &str) -> io::Error {
 /// Check the archive's MAC, then read its frames.
 pub fn open(path: &Path, keys: &ArchiveKeys) -> anyhow::Result<Frames<impl Read>> {
     let len = std::fs::metadata(path)?.len();
-    ensure!(len >= 16 + 16 + MAC_LEN, "the archive is too short");
-    let mut f = BufReader::new(File::open(path)?);
-    let mut head = [0u8; 8];
-    f.read_exact(&mut head)?;
-    ensure!(&head != FORWARD_SECRECY_MAGIC, "the archive uses forward secrecy, which a transfer never does");
-    f.seek(SeekFrom::Start(0))?;
+    match verify(&mut BufReader::new(File::open(path)?), len, keys, &|| false)? {
+        Verdict::Good => {}
+        Verdict::ForwardSecret => bail!("the archive uses forward secrecy, which a transfer never does"),
+        Verdict::Bad | Verdict::Stopped => bail!("the archive doesn't match its key (a wrong key, or it's damaged)"),
+    }
+    Ok(frames(BufReader::new(File::open(path)?).take(len - MAC_LEN), len, keys)?)
+}
+
+#[derive(Debug, PartialEq)]
+enum Verdict {
+    Good,
+    Bad,
+    ForwardSecret,
+    Stopped,
+}
+
+/// Whether an archive of `len` bytes is whole and under these keys.
+fn verify(r: &mut impl Read, len: u64, keys: &ArchiveKeys, stop: &dyn Fn() -> bool) -> io::Result<Verdict> {
+    if len < 16 + 16 + MAC_LEN {
+        return Err(invalid("the archive is too short"));
+    }
     let mut mac = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(&keys.mac).expect("HMAC takes any key length");
-    {
-        let mut body = (&mut f).take(len - MAC_LEN);
-        let mut buf = vec![0u8; 64 << 10];
-        loop {
-            let n = body.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            mac.update(&buf[..n]);
+    let mut head = [0u8; 8];
+    r.read_exact(&mut head)?;
+    if &head == FORWARD_SECRECY_MAGIC {
+        return Ok(Verdict::ForwardSecret);
+    }
+    mac.update(&head);
+    let mut left = len - MAC_LEN - 8;
+    let mut buf = vec![0u8; 64 << 10];
+    while left > 0 {
+        if stop() {
+            return Ok(Verdict::Stopped);
         }
+        let n = buf.len().min(usize::try_from(left).unwrap_or(usize::MAX));
+        r.read_exact(&mut buf[..n])?;
+        mac.update(&buf[..n]);
+        left -= n as u64;
     }
     let mut tag = [0u8; MAC_LEN as usize];
-    f.read_exact(&mut tag)?;
-    mac.verify_slice(&tag).map_err(|_| anyhow!("the archive doesn't match its key (a wrong key, or it's damaged)"))?;
+    r.read_exact(&mut tag)?;
+    Ok(if mac.verify_slice(&tag).is_ok() { Verdict::Good } else { Verdict::Bad })
+}
+
+/// The frames of a checked archive of `len` bytes, `r` being all of it but
+/// the MAC.
+fn frames<R: Read>(r: R, len: u64, keys: &ArchiveKeys) -> io::Result<Frames<impl Read + use<R>>> {
     let read = Arc::new(AtomicU64::new(0));
-    let mut body = Counted { r: BufReader::new(File::open(path)?).take(len - MAC_LEN), n: read.clone() };
+    let mut body = Counted { r, n: read.clone() };
     let mut iv = [0u8; 16];
     body.read_exact(&mut iv)?;
     let plain = CbcReader::new(body, &keys.aes, iv);
@@ -748,6 +780,9 @@ mod pb {
         pub transit_cdn_key: Option<String>,
         #[prost(uint32, optional, tag = "5")]
         pub transit_cdn_number: Option<u32>,
+        /// In an on-device backup (transfer/backup.rs): opens its file there.
+        #[prost(bytes = "vec", optional, tag = "9")]
+        pub local_key: Option<Vec<u8>>,
         /// Set when the phone had downloaded the file (the usual case);
         /// else `encrypted_digest`, the sender's.
         #[prost(bytes = "vec", optional, tag = "10")]
@@ -814,6 +849,8 @@ pub struct Imported {
     /// See [`Importer::people`].
     pub people: Vec<Person>,
     pub skipped: Skipped,
+    /// An on-device backup's.
+    pub(crate) files: Vec<backup::LocalFile>,
 }
 
 /// What the phone knew of someone: their profile key (for their name,
@@ -866,6 +903,8 @@ pub struct Importer {
     /// 1:1 chats by the archive's chat id.
     dms: HashMap<u64, DmChat>,
     pub skipped: Skipped,
+    /// An on-device backup's files.
+    locals: Option<backup::Locals>,
 }
 
 impl Importer {
@@ -881,6 +920,7 @@ impl Importer {
             people: vec![],
             dms: HashMap::new(),
             skipped: Skipped::default(),
+            locals: None,
         }
     }
 
@@ -956,8 +996,16 @@ impl Importer {
             d.items += 1;
         }
         match self.item(it) {
-            Ok(m) => Ok(Some(m)),
+            Ok((g, m)) => {
+                if let Some(l) = &mut self.locals {
+                    l.kept(g, &m);
+                }
+                Ok(Some((g, m)))
+            }
             Err(why) => {
+                if let Some(l) = &mut self.locals {
+                    l.skipped();
+                }
                 let s = &mut self.skipped;
                 *match why {
                     Skip::NumberOnly => &mut s.number_only,
@@ -969,6 +1017,14 @@ impl Importer {
                 Ok(None)
             }
         }
+    }
+
+    fn attachment(&mut self, p: Option<&pb::FilePointer>, flag: i32, n: usize) -> Attachment {
+        let mut a = attachment(p, flag, n);
+        if let Some(l) = &mut self.locals {
+            l.note(p, n, &mut a);
+        }
+        a
     }
 
     fn person(&self, id: u64) -> Option<Aci> {
@@ -998,10 +1054,11 @@ impl Importer {
         let mut reactions = vec![];
         if let Some(m) = it.standard_message {
             let text = m.text.unwrap_or_default();
-            item.attachments = m.attachments.iter().enumerate().map(|(n, a)| attachment(a.pointer.as_ref(), a.flag, n)).collect();
+            item.attachments = m.attachments.iter().enumerate().map(|(n, a)| self.attachment(a.pointer.as_ref(), a.flag, n)).collect();
             // A long message's whole text is a file, as on a live one.
             if let Some(p) = &m.long_text {
-                item.attachments.push(attachment(Some(p), 0, item.attachments.len()));
+                let n = item.attachments.len();
+                item.attachments.push(self.attachment(Some(p), 0, n));
             }
             item.quote = m.quote.and_then(|q| self.quote(q));
             if text.body.is_empty() && item.attachments.is_empty() && item.quote.is_none() {
@@ -1009,7 +1066,7 @@ impl Importer {
             }
             item.ranges = ranges(&text.body_ranges);
             item.body = text.body;
-            item.previews = m.link_preview.iter().filter_map(preview).collect();
+            item.previews = m.link_preview.iter().filter_map(|p| self.preview(p)).collect();
             reactions = m.reactions;
         } else if let Some(m) = it.sticker_message {
             let s = m.sticker.ok_or(Skip::Unknown)?;
@@ -1028,7 +1085,7 @@ impl Importer {
             reactions = std::mem::take(&mut p.reactions);
             item.poll = Some(self.poll(p));
         } else if let Some(c) = it.contact_message {
-            item.special = Some(Special::Contact { cards: vec![contact_card(c.contact.unwrap_or_default())] });
+            item.special = Some(Special::Contact { cards: vec![self.contact_card(c.contact.unwrap_or_default())] });
             reactions = c.reactions;
         } else if let Some(p) = it.payment_notification {
             item.special = Some(Special::Payment { what: PaymentKind::Payment, amount: p.amount_mob.unwrap_or_default(), note: p.note.unwrap_or_default() });
@@ -1043,7 +1100,7 @@ impl Importer {
                 let text = t.text.unwrap_or_default();
                 item.ranges = ranges(&text.body_ranges);
                 item.body = text.body;
-                item.attachments = t.long_text.iter().map(|p| attachment(Some(p), 0, 0)).collect();
+                item.attachments = t.long_text.iter().map(|p| self.attachment(Some(p), 0, 0)).collect();
                 item.special = Some(Special::StoryReply { author: story, sent_at: None });
             } else {
                 let emoji = r.emoji.filter(|e| !e.is_empty()).ok_or(Skip::Unknown)?;
@@ -1144,18 +1201,56 @@ impl Importer {
         let by = c.started_call_recipient_id.or(c.ringer_recipient_id).and_then(|id| self.person(id)).or_else(|| author.cloned())?;
         Some((by, CallInfo { id: c.call_id.unwrap_or_default(), group: true, state: "started".into(), ..Default::default() }))
     }
-}
 
-/// A link preview, as the live path keeps one. Its image comes only if the
-/// phone sent it: one it didn't could only fail to load.
-fn preview(p: &pb::LinkPreview) -> Option<LinkPreview> {
-    let image = p.image.as_ref().map(|f| attachment(Some(f), 0, 0)).filter(|a| !a.id.starts_with(GONE));
-    Some(LinkPreview {
-        url: Some(p.url.clone()).filter(|u| !u.is_empty())?,
-        title: p.title.clone().unwrap_or_default(),
-        description: p.description.clone().unwrap_or_default(),
-        image,
-    })
+    /// A link preview, as the live path keeps one. Its image comes only if the
+    /// phone sent it: one it didn't could only fail to load.
+    fn preview(&mut self, p: &pb::LinkPreview) -> Option<LinkPreview> {
+        let image = p.image.as_ref().map(|f| self.attachment(Some(f), 0, 0)).filter(|a| !a.id.starts_with(GONE));
+        Some(LinkPreview {
+            url: Some(p.url.clone()).filter(|u| !u.is_empty())?,
+            title: p.title.clone().unwrap_or_default(),
+            description: p.description.clone().unwrap_or_default(),
+            image,
+        })
+    }
+
+    /// A shared contact, by way of the live message's form: the two differ
+    /// only in numbering. Its photo comes only if the phone sent it.
+    fn contact_card(&mut self, c: pb::ContactAttachment) -> ContactCard {
+        use presage::proto::data_message::{contact, Contact};
+        let kind = |k: i32| Some(k).filter(|k| *k > 0);
+        let avatar = c.avatar.as_ref().map(|f| self.attachment(Some(f), 0, 0)).filter(|a| !a.id.starts_with(GONE));
+        let live = Contact {
+            name: c.name.map(|n| contact::Name {
+                given_name: Some(n.given_name),
+                family_name: Some(n.family_name),
+                prefix: Some(n.prefix),
+                suffix: Some(n.suffix),
+                middle_name: Some(n.middle_name),
+                nickname: Some(n.nickname),
+            }),
+            number: c.number.into_iter().map(|p| contact::Phone { value: Some(p.value), r#type: kind(p.kind), label: Some(p.label) }).collect(),
+            email: c.email.into_iter().map(|p| contact::Email { value: Some(p.value), r#type: kind(p.kind), label: Some(p.label) }).collect(),
+            address: c
+                .address
+                .into_iter()
+                .map(|a| contact::PostalAddress {
+                    r#type: kind(a.kind),
+                    label: Some(a.label),
+                    street: Some(a.street),
+                    pobox: Some(a.pobox),
+                    neighborhood: Some(a.neighborhood),
+                    city: Some(a.city),
+                    region: Some(a.region),
+                    postcode: Some(a.postcode),
+                    country: Some(a.country),
+                })
+                .collect(),
+            avatar: None,
+            organization: Some(c.organization),
+        };
+        ContactCard { avatar, ..mapping::contact_card(&live) }
+    }
 }
 
 /// Chat updates that are messages someone sent, which the live path shows.
@@ -1167,44 +1262,6 @@ fn sent_update(u: &pb::ChatUpdateMessage) -> Option<Special> {
         12 => Some(Special::Unsupported),
         _ => None,
     }
-}
-
-/// A shared contact, by way of the live message's form: the two differ
-/// only in numbering. Its photo comes only if the phone sent it.
-fn contact_card(c: pb::ContactAttachment) -> ContactCard {
-    use presage::proto::data_message::{contact, Contact};
-    let kind = |k: i32| Some(k).filter(|k| *k > 0);
-    let avatar = c.avatar.as_ref().map(|f| attachment(Some(f), 0, 0)).filter(|a| !a.id.starts_with(GONE));
-    let live = Contact {
-        name: c.name.map(|n| contact::Name {
-            given_name: Some(n.given_name),
-            family_name: Some(n.family_name),
-            prefix: Some(n.prefix),
-            suffix: Some(n.suffix),
-            middle_name: Some(n.middle_name),
-            nickname: Some(n.nickname),
-        }),
-        number: c.number.into_iter().map(|p| contact::Phone { value: Some(p.value), r#type: kind(p.kind), label: Some(p.label) }).collect(),
-        email: c.email.into_iter().map(|p| contact::Email { value: Some(p.value), r#type: kind(p.kind), label: Some(p.label) }).collect(),
-        address: c
-            .address
-            .into_iter()
-            .map(|a| contact::PostalAddress {
-                r#type: kind(a.kind),
-                label: Some(a.label),
-                street: Some(a.street),
-                pobox: Some(a.pobox),
-                neighborhood: Some(a.neighborhood),
-                city: Some(a.city),
-                region: Some(a.region),
-                postcode: Some(a.postcode),
-                country: Some(a.country),
-            })
-            .collect(),
-        avatar: None,
-        organization: Some(c.organization),
-    };
-    ContactCard { avatar, ..mapping::contact_card(&live) }
 }
 
 fn ranges(rs: &[pb::BodyRange]) -> Vec<rich::BodyRange> {
@@ -1234,7 +1291,7 @@ const TRANSIT: &str = "transfer-file:";
 /// A file the phone didn't send (gone from the transit tier, or never
 /// uploaded): `GONE` ‖ its place in the message ‖ ":" ‖ pointer id,
 /// without a key.
-const GONE: &str = "transfer-gone:";
+const GONE: &str = guild_core::backup_import::NEVER_CAME;
 
 /// An attachment, as a pointer like a live message's. It downloads while
 /// the phone's transit-tier upload lasts (Signal keeps those for weeks);
@@ -1287,6 +1344,10 @@ pub(crate) async fn attachment_file(m: &Mgr, id: &str) -> Option<anyhow::Result<
     if id.starts_with(GONE) {
         return Some(Err(anyhow!("your phone didn't send this file with your history (it's still on your phone)")));
     }
+    // Core gives those it copied; this one it couldn't.
+    if backup::is_local(id) {
+        return Some(Err(anyhow!("this file wasn't in your Signal backup")));
+    }
     let rest = id.strip_prefix(TRANSIT)?;
     Some(
         async {
@@ -1316,9 +1377,16 @@ fn open_file(mut data: Vec<u8>, key: [u8; 64], size: u32, hash: &[u8]) -> anyhow
 /// Read a checked archive's frames, sending what we keep to `ev` in
 /// batches, with how far it is among them. `now`: disappearing messages whose time is up by then are
 /// left out.
-pub fn import(mut frames: Frames<impl Read>, me: Aci, now: u64, ev: &UnboundedSender<BackendEvent>) -> anyhow::Result<Imported> {
+pub fn import(frames: Frames<impl Read>, me: Aci, now: u64, ev: &UnboundedSender<BackendEvent>) -> anyhow::Result<Imported> {
+    import_as("history transfer", frames, me, now, ev, &|| false, false)
+}
+
+/// The same for what the log calls `what`, until `stop`; with `files`, those
+/// an on-device backup has too.
+fn import_as(what: &str, mut frames: Frames<impl Read>, me: Aci, now: u64, ev: &UnboundedSender<BackendEvent>, stop: &dyn Fn() -> bool, files: bool) -> anyhow::Result<Imported> {
     frames.next_bytes()?.context("the archive is empty")?; // BackupInfo
     let mut imp = Importer::new(me, now);
+    imp.locals = files.then(Default::default);
     let mut batch: HashMap<GroupId, Vec<HistoryItem>> = HashMap::new();
     let mut kept_in: HashSet<GroupId> = HashSet::new();
     let (mut held, mut total) = (0, 0u64);
@@ -1337,7 +1405,7 @@ pub fn import(mut frames: Frames<impl Read>, me: Aci, now: u64, ev: &UnboundedSe
             let _ = ev.send(BackendEvent::HistoryTransfer { status: TransferStatus::Adding { done: at, total: frames.total } });
         }
         // Nobody to take them: the account was closed.
-        ensure!(!ev.is_closed(), "stopped part way");
+        ensure!(!ev.is_closed() && !stop(), "stopped part way");
         match imp.frame(&b) {
             Ok(Some((g, item))) => {
                 kept_in.insert(g);
@@ -1367,7 +1435,7 @@ pub fn import(mut frames: Frames<impl Read>, me: Aci, now: u64, ev: &UnboundedSe
     // Counts only, never what's in them.
     let skipped = std::mem::take(&mut imp.skipped);
     if skipped.unreadable > 0 {
-        tracing::warn!("history transfer: skipped {} frames we couldn't read", skipped.unreadable);
+        tracing::warn!("{what}: skipped {} frames we couldn't read", skipped.unreadable);
     }
     tracing::info!(
         messages = total,
@@ -1375,9 +1443,9 @@ pub fn import(mut frames: Frames<impl Read>, me: Aci, now: u64, ev: &UnboundedSe
         dms = dms.len(),
         dms_without_messages = empty.len(),
         people = imp.people.len(),
-        "history transfer: read; left out: {skipped:?}"
+        "{what}: read; left out: {skipped:?}"
     );
-    Ok(Imported { messages: total, dms: dms.len() as u64, timers: std::mem::take(&mut imp.timers), people: std::mem::take(&mut imp.people), skipped })
+    Ok(Imported { messages: total, dms: dms.len() as u64, timers: std::mem::take(&mut imp.timers), people: std::mem::take(&mut imp.people), skipped, files: imp.locals.map(|mut l| l.take()).unwrap_or_default() })
 }
 
 /// What the phone knew of the people in our chats, where presage knows

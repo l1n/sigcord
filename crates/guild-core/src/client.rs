@@ -28,6 +28,7 @@ mod debug_log;
 mod delete_server;
 mod edits;
 mod emoji_use;
+mod backup_import;
 mod fetch_later;
 mod group_failed;
 mod in_common;
@@ -295,6 +296,8 @@ struct Inner {
     flushing: Mutex<()>,
     stopped: std::sync::atomic::AtomicBool,
     reconciling: Mutex<HashMap<ServerId, bool>>,
+    /// Stops the backup import under way, if one is.
+    importing: Mutex<Option<crate::backup_import::Stop>>,
     /// Asked to reconcile while that runs: one waiting for the owner's
     /// client looks whether it still should.
     reconcile_asked: tokio::sync::Notify,
@@ -497,6 +500,7 @@ impl Client {
                 flushing: Mutex::new(()),
                 stopped: Default::default(),
                 reconciling: Mutex::new(HashMap::new()),
+                importing: Default::default(),
                 reconcile_asked: tokio::sync::Notify::new(),
                 repairs: Mutex::default(),
                 deleting: Mutex::default(),
@@ -642,6 +646,7 @@ impl Client {
 
     pub fn shutdown(&self) {
         self.inner.stopped.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.stop_import();
         self.inner.shutdown.notify_waiters();
         self.save_now();
         friend_map_glue::save(self);
@@ -2658,6 +2663,9 @@ impl Client {
         }
         let blob_key = format!("a:{id}");
         if let Some(b) = self.cached_blob(&blob_key) {
+            return Ok(b);
+        }
+        if let Some(b) = self.kept_file(id) {
             return Ok(b);
         }
         let b = self.inner.cdn.fetch("attachment", self.inner.backend.attachment(id)).await?;

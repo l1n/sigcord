@@ -35,6 +35,7 @@ gets its own file and a line here.
 - [Our own profile (`my_profile.rs`, `Backend::set_profile`)](docs/design/own-profile.md)
 - [Friend map (`guild_core::friend_map`, `crates/guild-map`)](docs/design/friend-map.md)
 - [Scale and storage (`store.rs`, `engine.rs`, `planner.rs`)](docs/design/scale-and-storage.md)
+- [Importing Signal's own backup (`backup_import.rs`, `transfer/backup.rs`)](docs/design/signal-backup-import.md)
 - [Encryption at rest (`at_rest`, `crates/guild-keystore`)](docs/design/encryption-at-rest.md): what we keep on a device, encrypted; built, switched off
 - [Broken sessions and retry receipts (guild-presage `session_lock.rs`, `retry.rs`, `send_log.rs`, `tap.rs`, `sessions_tests.rs`)](docs/design/broken-sessions.md) (cited as "Broken sessions and retry receipts")
 - [Android updates through a Signal group (`lib/updates.dart`, `Updater.kt`)](docs/design/updates.md#android-updates-through-a-signal-group-libupdatesdart-updaterkt) (cited as "Updates")

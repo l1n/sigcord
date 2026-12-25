@@ -46,6 +46,7 @@ object Native {
         // Before Dart (and the Signal connection) starts.
         Tls.init(app)
         Keys.init()
+        BackupFolder.init(app)
         val e = FlutterEngine(app)
         val messenger = e.dartExecutor.binaryMessenger
         notify = Notify(app, MethodChannel(messenger, "signal_guilds/notify"))

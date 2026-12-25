@@ -65,11 +65,18 @@ directly, which sees your device's IP address and what's described:
   OpenFreeMap (<https://openfreemap.org>), which sees which areas of the
   map are loaded. Your location goes only to the friends you choose,
   end-to-end encrypted through Signal, for the time you choose.
+  With it go your battery level and, if they see your precise location,
+  your speed and heading.
 * **Weather on the friend map**, only if you turn it on for a friend: a
   point near you, rounded to about 10 km, goes to Open-Meteo
   (<https://open-meteo.com>) about every half hour, and when you move.
 * **Link previews**: when you send a link, sigcord fetches that page to
   show a preview, as Signal does, so that website sees the request.
+
+**What you're listening to** goes to no service: on Android, if you turn
+it on for a friend who sees your precise location, sigcord sends them the
+title and artist of what your music app is playing, end-to-end encrypted
+through Signal.
 
 sigcord installed from outside Google Play also joins an "updates" group
 in Signal, to receive new versions; the version from Google Play doesn't.
@@ -83,6 +90,9 @@ in Signal, to receive new versions; the version from Google Play doesn't.
   only if you allow it ("Allow all the time"), while sharing, with a
   "Sharing your location" notification showing.
 * **Notifications**: new messages and calls.
+* **Notification access** (Android), only if you share what you're
+  listening to: it's how Android lets an app see what's playing. sigcord
+  uses it for that alone, and doesn't read your notifications.
 * **Running in the background** ("Stay connected", on Android): keeps the
   encrypted connection to Signal so messages and calls arrive; you can
   turn it off.

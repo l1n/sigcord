@@ -156,12 +156,11 @@ android {
         direct {
             dimension = "store"
             manifestPlaceholders.put("sgAppSigner", appSigner)
-            // Release: the app signing key once there is one (else the
-            // debug key, as before). SG_SIGN=debug keeps the debug key, for
-            // the last debug-signed build: the bridge, in the old package,
-            // that knows the new key (./dev apk bridge;
-            // docs/release/google-play.md, "Moving testers").
-            signingConfig = appKey && System.getenv("SG_SIGN") != "debug" ? signingConfigs.app : signingConfigs.debug
+            // Release: app.sigcord has the app signing key, once there is
+            // one. The old package always has the debug key: installs of it
+            // do, and take no update signed with another
+            // (docs/release/google-play.md, "Moving testers").
+            signingConfig = appKey && appId == "app.sigcord" && System.getenv("SG_SIGN") != "debug" ? signingConfigs.app : signingConfigs.debug
         }
         play {
             dimension = "store"

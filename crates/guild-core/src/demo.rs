@@ -16,6 +16,7 @@ use std::time::Duration;
 pub mod chats;
 pub mod clips;
 pub mod faces;
+pub mod old_backup;
 pub mod reports;
 pub mod stories;
 
@@ -70,6 +71,7 @@ pub async fn start(data_dir: Option<PathBuf>, live: bool) -> anyhow::Result<Demo
     )
     .await;
     serve_demo_gifs(&net);
+    old_backup::put(&net, &you_b, &you.me(), &grace_b.me(), draw_emoji(256, 0x8E6E53, Face::Eyes));
     let ada = Client::start(Arc::new(ada_b.clone()), fast.clone()).await;
     let grace = Client::start(Arc::new(grace_b.clone()), fast).await;
 

@@ -15,12 +15,18 @@ impl GuildApp {
             let what = b.what;
             let (id, primary) = match what {
                 Do::LinkAgain => ("history-link-again", true),
+                Do::ImportBackup => ("history-import", false),
+                Do::StopImport => ("history-import-stop", false),
                 Do::Dismiss => ("history-dismiss", false),
             };
             let b = Button::new(id).small().label(b.label);
             if primary { b.primary() } else { b.ghost() }.on_click(cx.listener(move |this, _, w, cx| match what {
                 Do::Dismiss => this.client.dismiss_history_card(),
                 Do::LinkAgain => this.link_again(w, cx),
+                Do::ImportBackup => {
+                    crate::backup_import::open(this.client.clone(), this.rt.clone(), w, cx);
+                }
+                Do::StopImport => this.client.stop_import(),
             }))
         };
         let buttons: Vec<_> = buttons.iter().map(press).collect();

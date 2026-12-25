@@ -91,7 +91,8 @@ environment (`SG_APP_*`, `SG_UPLOAD_*`). What signs what:
 | Build | Signed with |
 |---|---|
 | direct debug and profile (tests, `./dev itest`) | debug key, as before |
-| direct release | app signing key; the debug key if there's none yet, or with `SG_SIGN=debug` (the bridge build, below) |
+| direct release, `app.sigcord` | app signing key; the debug key if there's none yet, or with `SG_SIGN=debug` |
+| direct release, the old package (the default until the move, and the bridge) | debug key always: its installs take no update signed with another |
 | play debug and profile | debug key |
 | play release (`./dev aab`, `./dev apk release play`) | upload key; without one the debug key, which `./dev aab` refuses |
 
@@ -616,7 +617,8 @@ tiles as approximate; if you'd rather not argue that, also tick Precise
 location as collected (not shared, optional, app functionality) for
 OpenFreeMap.
 
-Not declared: messages, media, contacts,
+Not declared: what a friend is shown of our music (title and artist, end to
+end encrypted, off until turned on for them), messages, media, contacts,
 phone number (never sent: linking uses the device's own credentials),
 device IDs (none: no ads, analytics or crash SDK), and link previews
 (fetched from the site the user is linking to, like Signal does).
@@ -694,8 +696,10 @@ patch), free, from a place named next to the download.
    demo for reviewers and the background location disclosure are done).
    Then `./dev test-all`.
 7. **Publish the source** and put its URL in the listing and the app.
-8. **Privacy policy** at a public URL (`docs/privacy.md` on the
-   repository's GitHub Pages; `play-listing/README.md`).
+8. **Privacy policy**: done, at <https://noblejury.com/sigcord/privacy/>.
+   `./dev web build` makes the page from `docs/privacy.md`
+   (`scripts/privacy_page.py`). When the policy changes, set
+   `privacy_effective` in `docs/_config.yml` and upload it again.
 9. **Create the app** in Play Console: name "sigcord", app (not game),
    free, the declarations (developer program policies, US export laws).
 10. **App signing, our own key**: Test and release › App integrity › App

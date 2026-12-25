@@ -25,6 +25,8 @@ pub(crate) struct Offline {
     /// Who it links to, and the key the phone sends.
     pub aci: Uuid,
     pub key: Option<[u8; 32]>,
+    /// The account's entropy pool, if the phone sends that.
+    pub pool: Option<String>,
 }
 
 static HERE: LazyLock<Mutex<HashMap<PathBuf, Offline>>> = LazyLock::new(Default::default);
@@ -61,7 +63,7 @@ pub(crate) async fn link(
         pni_private_key: p.private_key,
         pni_public_key: IdentityKey::new(p.public_key),
         profile_key: ProfileKey::create([5; 32]),
-        account_entropy_pool: None,
+        account_entropy_pool: o.pool.map(|p| p.parse().expect("a pool")),
         ephemeral_backup_key: o.key,
         read_receipts: Some(true),
     };

@@ -66,6 +66,7 @@ mod play;
 mod view_once;
 mod viewed;
 mod stopping;
+mod backup_import;
 mod history_card;
 mod linking;
 mod areas;
@@ -2780,6 +2781,9 @@ pub fn call(h: u64, request: &str) -> String {
         return out;
     }
     if let Some(out) = switcher::route(&s, request) {
+        return out;
+    }
+    if let Some(out) = backup_import::route(&s, request) {
         return out;
     }
     if let Some(out) = history_card::route(&s, request) {

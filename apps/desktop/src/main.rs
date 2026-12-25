@@ -57,6 +57,7 @@ mod real_input;
 mod shots;
 mod sound;
 mod backup;
+mod backup_import;
 mod templates;
 mod webhooks;
 #[cfg(not(target_os = "macos"))]

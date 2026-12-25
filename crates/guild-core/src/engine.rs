@@ -44,6 +44,7 @@ mod erased;
 mod from_phone;
 mod read_notes;
 mod late_history;
+mod backup_import;
 mod elsewhere;
 mod names;
 mod removals;
@@ -671,10 +672,9 @@ pub struct Engine {
     /// Disappearing messages erased, with no store (with one, the store
     /// keeps them): a copy that comes again stays gone (engine/erased.rs).
     erased: BTreeSet<MessageRef>,
-    /// Deletes and edits of messages we don't have (saved only while a
-    /// phone's history is on its way, engine/late_history.rs): the
-    /// phone's history transfer brings its copy of a message after the
-    /// live delete or edit of it.
+    /// Deletes and edits of messages we don't have (engine/late_history.rs):
+    /// a phone's history, or a backup, brings its copy of a message after
+    /// the live delete or edit of it.
     early_patches: HashMap<MessageRef, Patch>,
     late: late_history::Late,
     saving: saving::Saving,
@@ -859,6 +859,7 @@ impl Engine {
         self.restore_late(s.late);
         self.saved_before(s.saved);
         self.progress = s.progress;
+        self.import_cut_short();
         self.heard = s.heard;
         self.servers.retain(|sid, _| !self.deleted.contains_key(sid));
         self.clients_from_save();
@@ -1609,6 +1610,9 @@ impl Engine {
                     }
                     changes.push(Change::Channels { server: HOME.into() });
                 }
+            }
+            BackendEvent::TimerBefore { peer, timer } => {
+                changes.extend(self.timer_before(&peer, timer));
             }
             BackendEvent::RequestAnswered { peer, answer } => {
                 changes.extend(self.answer_request(&peer, answer));
@@ -4549,18 +4553,6 @@ impl Engine {
         }
         self.state_dirty = true;
         vec![Change::Messages { group: g }]
-    }
-
-    /// Keep a delete or edit of a message we don't have, for when it comes
-    /// (see `early_patches`). A delete stays a delete; a later edit wins.
-    fn patch_early(&mut self, r: MessageRef, p: Patch) {
-        if self.early_patches.len() >= 2000 {
-            self.early_patches.clear();
-        }
-        if self.early_patches.get(&r) != Some(&Patch::Delete) {
-            self.early_patches.insert(r, p);
-            self.state_dirty |= self.late.running;
-        }
     }
 
     /// Older messages we didn't have, in their places. `imported`: whose

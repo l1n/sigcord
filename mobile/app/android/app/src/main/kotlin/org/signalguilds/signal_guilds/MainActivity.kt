@@ -124,6 +124,7 @@ class MainActivity : FlutterActivity() {
                     call.argument<Int>("max") ?: 1,
                     result,
                 )
+                "pickFolder" -> BackupFolder.pick(this, result)
                 "openUrl" -> result.success(openUrl(call.argument<String>("url") ?: ""))
                 // Text (an invite link) to the share sheet.
                 "shareText" -> {

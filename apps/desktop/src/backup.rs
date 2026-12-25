@@ -189,8 +189,12 @@ pub fn settings_section(app: Entity<GuildApp>) -> Div {
                             "Your servers, messages and settings on this computer, in one encrypted file. Restore it when you link a new install. Your Signal chats and contacts come back from your phone.",
                         )),
                 )
-                .child(div().flex_none().child(Button::new("backup-create").label("Create backup…").on_click(move |_, w, cx| create(app.clone(), w, cx)))),
+                .child(div().flex_none().child(Button::new("backup-create").label("Create backup…").on_click({
+                    let app = app.clone();
+                    move |_, w, cx| create(app.clone(), w, cx)
+                }))),
         )
+        .children(crate::backup_import::settings_row(app))
 }
 
 // ------------------------------------------------------------- restoring

@@ -18,6 +18,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 
+mod backup;
+pub use backup::MadeUpBackup;
+
 struct Device {
     queue: Mutex<VecDeque<BackendEvent>>,
     notify: Notify,
@@ -155,6 +158,8 @@ struct Net {
     /// a reaction, a delete, a vote, a pin), refused or not: (who, the
     /// chat, what). For tests that something core refused never got here.
     chat_attempts: Vec<(Aci, GroupId, &'static str)>,
+    /// Each account's own Signal backup (mock/backup.rs).
+    signal_backups: HashMap<Aci, MadeUpBackup>,
 }
 
 /// The longest a write held by `race_group_changes` waits for the others.
@@ -1211,6 +1216,10 @@ impl Backend for MockBackend {
 
     fn keeps_sent_at(&self) -> bool {
         true
+    }
+
+    async fn open_backup(&self, folder: Arc<dyn crate::backup_import::Folder>, key: Option<crate::backup_import::RecoveryKey>, stop: crate::backup_import::Stop) -> Result<Arc<dyn crate::backup_import::OpenBackup>, crate::backup_import::Refusal> {
+        backup::open(self, folder, key, stop).await
     }
 
     async fn next_event(&self) -> Option<BackendEvent> {

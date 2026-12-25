@@ -6904,6 +6904,7 @@ async fn emoji_lists(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &imp
 /// The card for older messages coming in (app/history_card.rs), its stages
 /// made up, in the dark theme and the light.
 async fn history_card_shown(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl Fn(&str) -> PathBuf, cx: &mut AsyncApp) {
+    use gpui_kit::component::WindowExt as _;
     use guild_core::backend::TransferStatus as T;
     use guild_core::history_progress::Progress;
     let Ok(you) = cx.update_window(handle, |_, _, cx| app.read(cx).client.clone()) else { return };
@@ -6933,4 +6934,51 @@ async fn history_card_shown(handle: AnyWindowHandle, app: &Entity<GuildApp>, sho
     let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.link_again(window, cx)));
     frames(handle, cx).await;
     let _ = capture(handle, shot("98j-history-link-again"), cx);
+    let _ = cx.update_window(handle, |_, window, cx| window.close_all_dialogs(cx));
+    backup_import_shown(handle, app, shot, cx).await;
+}
+
+/// Importing Signal's own backup (backup_import.rs): the row, the screen,
+/// its key and its refusals, then the card while it goes on and at its end.
+async fn backup_import_shown(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl Fn(&str) -> PathBuf, cx: &mut AsyncApp) {
+    use gpui_kit::component::WindowExt as _;
+    use guild_core::backup_import::Refusal;
+    use guild_core::history_progress::{Progress, Stage};
+    let Ok((you, rt)) = cx.update_window(handle, |_, _, cx| (app.read(cx).client.clone(), app.read(cx).rt.clone())) else { return };
+    you.dismiss_history_card();
+    let dir = std::env::temp_dir().join(format!("sg-shots-import-{}", std::process::id()));
+    let snap = dir.join("SignalBackups/signal-backup-2026-12-20-08-00-00");
+    let _ = std::fs::create_dir_all(&snap);
+    for f in ["main", "metadata"] {
+        let _ = std::fs::write(snap.join(f), "made up");
+    }
+    let Ok(view) = cx.update_window(handle, |_, window, cx| crate::backup_import::open(you.clone(), rt, window, cx)) else { return };
+    settle(cx, 300).await;
+    frames(handle, cx).await;
+    let _ = capture(handle, shot("98k-import"), cx);
+    for (name, folder) in [("98l-import-one-snapshot", &snap), ("98m-import-key", &dir)] {
+        let _ = cx.update_window(handle, |_, window, cx| view.update(cx, |v, cx| v.chosen(folder.clone(), window, cx)));
+        settle(cx, 600).await;
+        frames(handle, cx).await;
+        let _ = capture(handle, shot(name), cx);
+    }
+    let _ = cx.update(|cx| crate::appearance::choose(crate::appearance::Choice::Theme(crate::theme::ThemeId::Light), cx));
+    frames(handle, cx).await;
+    let _ = capture(handle, shot("98n-import-key-light"), cx);
+    let _ = cx.update(|cx| crate::appearance::choose(crate::appearance::Choice::Theme(crate::theme::DEFAULT), cx));
+    let _ = cx.update_window(handle, |_, window, cx| window.close_all_dialogs(cx));
+    let states = [
+        ("98o-import-adding", Stage::Importing { done: 42, total: 100 }),
+        ("98p-import-files", Stage::CopyingFiles { done: 310_000_000, total: 1_400_000_000 }),
+        ("98q-import-done", Stage::Imported { messages: 12_345, files: 678, missing: 2 }),
+        ("98r-import-stopped", Stage::ImportStopped(Refusal::Interrupted.into())),
+    ];
+    for (name, stage) in states {
+        you.debug_history_card(Progress::made_up(Some(stage), false, false));
+        settle(cx, 300).await;
+        frames(handle, cx).await;
+        let _ = capture(handle, shot(name), cx);
+    }
+    you.dismiss_history_card();
+    let _ = std::fs::remove_dir_all(&dir);
 }

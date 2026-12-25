@@ -12,12 +12,15 @@ import 'admin.dart' show confirm;
 import 'theme.dart';
 
 class HistoryCard extends StatefulWidget {
-  const HistoryCard({super.key, required this.call, required this.changes, required this.onLinkAgain});
+  const HistoryCard({super.key, required this.call, required this.changes, required this.onLinkAgain, this.onImport});
   final Future<dynamic> Function(String method, [Map<String, dynamic> args]) call;
   final Stream<Map<String, dynamic>> changes;
 
   /// Unlinked and ready to link: stop, and start over.
   final Future<void> Function() onLinkAgain;
+
+  /// Open the import screen (backup_import.dart).
+  final VoidCallback? onImport;
 
   @override
   State<HistoryCard> createState() => _HistoryCardState();
@@ -60,6 +63,11 @@ class _HistoryCardState extends State<HistoryCard> with WidgetsBindingObserver {
   }
 
   Future<void> _press(String what) async {
+    if (what == 'import_backup') return widget.onImport?.call();
+    if (what == 'stop_import') {
+      await widget.call('stop_import').catchError((_) => null);
+      return;
+    }
     if (what != 'link_again') {
       await widget.call('history_card_dismiss').catchError((_) => null);
       return;

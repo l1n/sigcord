@@ -86,6 +86,7 @@ pub mod report;
 pub mod audit;
 pub mod automod;
 pub mod backup;
+pub mod backup_import;
 pub mod bridge;
 pub mod bridge_emoji;
 pub mod history;

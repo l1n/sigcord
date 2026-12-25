@@ -183,6 +183,9 @@ final class FilesChannel: NSObject, UIDocumentPickerDelegate, UIDocumentInteract
       pick(
         images: args["images"] as? Bool ?? false, media: args["media"] as? Bool ?? false,
         multiple: args["multiple"] as? Bool ?? false, max: args["max"] as? Int ?? 1, result)
+    case "pickFolder":
+      guard let top = top else { return result(nil) }
+      BackupFolder.shared.pick(on: top, result)
     case "open", "share":
       guard let path = args["path"] as? String, let url = shared(path) else {
         result(FlutterError(code: "not_shared", message: "Only files in the app's shared cache can be opened", details: nil))

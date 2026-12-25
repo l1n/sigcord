@@ -53,6 +53,8 @@ pub(crate) const FILES: &[&str] = &[
     // the demo's bots post four files at each start, each taking the demo's
     // upload time: on the local worker, every call waited behind them
     "demo_attachments",
+    // reads a Signal backup's messages through to check them
+    "import_backup",
 ];
 
 pub(crate) const NET: &[&str] = &[
@@ -274,6 +276,7 @@ const LOCAL: &[(&str, &str)] = &[
 /// Methods answered outside the request enums, by name.
 #[cfg(test)]
 const BY_NAME: &[&str] = &[
+    "import_backup",
     "link_again",
     "answer_challenge",
     "debug_log_send",

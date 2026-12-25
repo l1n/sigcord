@@ -7,6 +7,7 @@
 //! [`Stage::Failed`] as text, which only `TransferStatus` writes.
 
 use crate::backend::TransferStatus;
+use crate::backup_import::Refusal;
 use crate::fmt::size_text;
 use serde::{Deserialize, Serialize};
 
@@ -26,11 +27,31 @@ pub enum Stage {
     Done { messages: u64 },
     /// Over, without the messages: why, and what to do.
     Failed { title: String, detail: String },
+    /// Signal's own backup (backup_import.rs): bytes read of its messages.
+    Importing { done: u64, total: u64 },
+    /// Its messages are in; bytes of their files.
+    CopyingFiles { done: u64, total: u64 },
+    /// `missing`: files it should have had.
+    Imported { messages: u64, files: u64, missing: u64 },
+    /// It stopped before the end, perhaps because it was asked to.
+    ImportStopped(Why),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Why {
+    pub title: String,
+    pub detail: String,
+}
+
+impl From<Refusal> for Why {
+    fn from(r: Refusal) -> Why {
+        Why { title: r.title().into(), detail: r.detail() }
+    }
 }
 
 impl Stage {
     pub fn ended(&self) -> bool {
-        matches!(self, Stage::Done { .. } | Stage::Failed { .. })
+        matches!(self, Stage::Done { .. } | Stage::Failed { .. } | Stage::Imported { .. } | Stage::ImportStopped(_))
     }
 }
 
@@ -62,6 +83,10 @@ pub enum Do {
     /// Unlink, and show a code to link with; asked about first
     /// (`asks::link_again_confirm`).
     LinkAgain,
+    /// Open the import screen (`backup_import::WORDS`).
+    ImportBackup,
+    /// Stop the import under way.
+    StopImport,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -91,6 +116,9 @@ pub struct Card {
 
 const DISMISS: Button = Button { what: Do::Dismiss, label: "Dismiss" };
 const RELINK: Button = Button { what: Do::LinkAgain, label: "Link Again" };
+const IMPORT: Button = Button { what: Do::ImportBackup, label: "Import Backup" };
+const IMPORT_AGAIN: Button = Button { what: Do::ImportBackup, label: "Import Again" };
+const STOP: Button = Button { what: Do::StopImport, label: "Stop" };
 
 /// Kept by the engine.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -183,7 +211,29 @@ impl Progress {
                 &if *messages == 1 { "1 message was added.".into() } else { format!("{} messages were added.", thousands(*messages)) },
                 false,
             ),
-            Some(Stage::Failed { title, detail }) => over(title, detail, true),
+            // A backup is the other way to them.
+            Some(Stage::Failed { title, detail }) => Card { buttons: vec![RELINK, IMPORT, DISMISS], ..over(title, detail, true) },
+            Some(Stage::Importing { done, total }) => {
+                Card { buttons: vec![STOP], ..part("Adding your older messages", "From your Signal backup. They appear in your chats as they come, and you can use sigcord meanwhile.".into(), *done, *total) }
+            }
+            Some(Stage::CopyingFiles { done, total }) => Card {
+                buttons: vec![STOP],
+                ..part("Copying photos and files", format!("Your older messages are here. {} of {} copied from your Signal backup.", size_text(*done.min(total)), size_text(*total)), *done, *total)
+            },
+            Some(Stage::Imported { messages, files, missing }) => {
+                let count = |n: u64, one: &str, many: &str| if n == 1 { format!("1 {one}") } else { format!("{} {many}", thousands(n)) };
+                let mut s = match (*messages, *files) {
+                    (0, 0) => "Everything in the backup was here already.".into(),
+                    (m, 0) => format!("{} added.", count(m, "message was", "messages were")),
+                    (0, f) => format!("{} added.", count(f, "photo or file was", "photos and files were")),
+                    (m, f) => format!("{} and {} were added.", count(m, "message", "messages"), count(f, "photo or file", "photos and files")),
+                };
+                if *missing > 0 {
+                    s += &format!(" {} in the backup folder, or couldn’t be read.", count(*missing, "file wasn’t", "files weren’t"));
+                }
+                over("Your Signal backup is imported", &s, false)
+            }
+            Some(Stage::ImportStopped(w)) => Card { buttons: vec![IMPORT_AGAIN, DISMISS], ..over(&w.title, &w.detail, true) },
         })
     }
 }
@@ -288,7 +338,7 @@ mod tests {
             let mut p = at(s);
             let c = card(&p);
             assert!(c.failed && c.detail.contains("link again"), "{c:?}");
-            assert_eq!(c.buttons.iter().map(|b| b.label).collect::<Vec<_>>(), ["Link Again", "Dismiss"]);
+            assert_eq!(c.buttons.iter().map(|b| b.label).collect::<Vec<_>>(), ["Link Again", "Import Backup", "Dismiss"]);
             // Still there when opened again.
             p = serde_json::from_str(&serde_json::to_string(&p.saved()).unwrap()).unwrap();
             assert_eq!(card(&p), c);
@@ -317,6 +367,26 @@ mod tests {
         assert!(!p.news(1001));
         assert!(p.news(1300), "what was held back comes with the next look");
         assert!(!p.news(9000), "nothing new");
+    }
+
+    #[test]
+    fn an_import_can_be_stopped_and_done_again() {
+        let at = |s: Stage| card(&Progress { stage: Some(s), ..Default::default() });
+        let labels = |c: &Card| c.buttons.iter().map(|b| b.label).collect::<Vec<_>>();
+        for s in [Stage::Importing { done: 1, total: 2 }, Stage::CopyingFiles { done: 1, total: 2 }] {
+            let c = at(s);
+            assert_eq!((c.percent.as_deref(), labels(&c)), (Some("50%"), vec!["Stop"]));
+        }
+        let c = at(Stage::ImportStopped(Refusal::Interrupted.into()));
+        assert_eq!((c.failed, labels(&c)), (true, vec!["Import Again", "Dismiss"]));
+        for (messages, files, missing, want) in [
+            (0, 0, 0, "Everything in the backup was here already."),
+            (1, 0, 0, "1 message was added."),
+            (1234, 1, 0, "1,234 messages and 1 photo or file were added."),
+            (0, 3, 1, "3 photos and files were added. 1 file wasn’t in the backup folder, or couldn’t be read."),
+        ] {
+            assert_eq!(at(Stage::Imported { messages, files, missing }).detail, want);
+        }
     }
 
     #[test]

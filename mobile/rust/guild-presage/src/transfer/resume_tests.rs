@@ -121,7 +121,7 @@ fn rig() -> Rig {
     let (server, phone) = serve();
     let aci = Uuid::from_u128(0x4000_8000_0000_0000_0000);
     let scanned = Arc::new(tokio::sync::Notify::new());
-    offline::put(&db, Offline { server, scanned: scanned.clone(), aci, key: Some(KEY) });
+    offline::put(&db, Offline { server, scanned: scanned.clone(), aci, key: Some(KEY), pool: None });
     phone.lock().unwrap().archive = seal(FRAMES, &ArchiveKeys::new(KEY, aci), [3; 16]);
     Rig { dir, db, aci, phone, scanned, vault: Vault::plain() }
 }

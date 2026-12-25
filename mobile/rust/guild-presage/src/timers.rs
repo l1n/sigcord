@@ -11,7 +11,7 @@
 
 use crate::Mgr;
 use guild_core::backend::BackendEvent;
-use guild_core::ids::{dm_group, Aci};
+use guild_core::ids::Aci;
 use presage::libsignal_service::protocol::ServiceId;
 use presage::store::ContentsStore;
 use tokio::sync::mpsc::UnboundedSender;
@@ -41,7 +41,7 @@ pub(crate) async fn forget_unknown(m: &Mgr) {
     }
 }
 
-/// The phone's own timers (from the history it sent), where newer than
+/// The phone's own timers (from the history it sent, or a backup), where newer than
 /// what presage has. Shown in the app too.
 pub(crate) async fn from_phone(m: &Mgr, ev: &UnboundedSender<BackendEvent>, timers: Vec<(Aci, u32, u32)>) {
     let mut s = m.store().clone();
@@ -49,7 +49,8 @@ pub(crate) async fn from_phone(m: &Mgr, ev: &UnboundedSender<BackendEvent>, time
         let Some(uuid) = crate::mapping::uuid_of(&aci) else { continue };
         let id = ServiceId::Aci(uuid.into());
         let Ok(Some(mut c)) = s.contact_by_id(&id).await else { continue };
-        if version < c.expire_timer_version {
+        // The same version with another time: ours was heard live, later.
+        if version < c.expire_timer_version || (version == c.expire_timer_version && secs != c.expire_timer) {
             continue;
         }
         c.expire_timer = secs;
@@ -58,8 +59,6 @@ pub(crate) async fn from_phone(m: &Mgr, ev: &UnboundedSender<BackendEvent>, time
             tracing::warn!("could not keep a 1:1 timer from the phone: {e}");
             continue;
         }
-        if let Some(group) = dm_group(&aci) {
-            let _ = ev.send(BackendEvent::DmTimer { group, author: aci, timer: (secs > 0).then_some(secs) });
-        }
+        let _ = ev.send(BackendEvent::TimerBefore { peer: aci, timer: (secs > 0).then_some(secs) });
     }
 }

@@ -8,8 +8,8 @@ use super::*;
 /// At most this many early unpins are held.
 const EARLY_MAX: usize = 2000;
 
-/// Messages unpinned before the phone's copy of them came (saved only
-/// while a transfer is under way, as `early_patches`).
+/// Messages unpinned before the phone's copy of them came (saved, as
+/// `early_patches`).
 #[derive(Default)]
 pub(super) struct EarlyUnpins(pub(super) HashSet<MessageRef>);
 
@@ -23,7 +23,7 @@ impl Engine {
                 self.early_unpins.0.clear();
             }
             self.early_unpins.0.insert(target.clone());
-            self.state_dirty |= self.late.running;
+            self.state_dirty = true;
         }
     }
 

@@ -243,7 +243,7 @@
   an app's answers for you alone. Live messages keep coming while the
   phone packs its archive, so a live delete, edit, unpin or viewed receipt
   can come before the phone's copy of its message: the engine keeps it
-  (`early_patches` and the like, saved while a transfer is under way) and
+  (`early_patches` and the like, saved, as a backup may be imported any time later) and
   applies it when the copy lands. A transfer may also land long after it
   was packed (resumed, or by linking again over what's here), so
   `engine/late_history.rs` has one rule for any source of these frames: it

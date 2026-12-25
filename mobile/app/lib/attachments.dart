@@ -96,6 +96,10 @@ class NativeFiles {
     }
   }
 
+  /// A folder, to read where it is (backup_import.dart): its path, or on
+  /// Android its address. Null if none was chosen.
+  static Future<String?> pickFolder() => _ch.invokeMethod<String>('pickFolder');
+
   static String? _temp;
 
   /// A cache directory the open and share actions can hand files out from.
