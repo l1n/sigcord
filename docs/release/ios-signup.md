@@ -132,6 +132,8 @@ the sign-ups with personal links? See Moving to the open link, at the end.
   has it can sign up an iPhone, and each new one spends a place for good.
 * Each new iPhone triggers one build. An iPhone already in the last
   build just gets "Install sigcord" on its page.
+* Each release (`./dev release-all --yes`) ends with a new build for the
+  iPhones that have one: `./dev ios-adhoc sync --release` by hand.
 * A tester who lost their page signs up again from the open link: it
   costs nothing and lands on the same page.
 * A failed build is retried after an hour, and you're told once. Run

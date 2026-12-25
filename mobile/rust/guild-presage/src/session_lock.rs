@@ -21,6 +21,18 @@
 //! (delivery receipts, answers to sync requests) are kept in a `LocalSet`
 //! of ours, run only between envelopes and under the lock.
 //!
+//! Who holds this lock mustn't wait for someone who needs it to go on. The
+//! stream writes between envelopes too (new pre-keys, just after linking; a
+//! contact list), and while a send has the lock nobody polls the stream: a
+//! transaction it had begun would stay open, and the send would wait for the
+//! database until SQLite gave up ("database is locked", 30 s later; seen
+//! 2026-12-24, in a browser, but nothing about it is a browser's). presage's
+//! spawned tasks, run under the lock instead of the stream, waited the same
+//! way: receipts failed so on the user's Mac. So the stream keeps the lock,
+//! and is polled, until it isn't writing. What it has to hand on doesn't wait
+//! for that, as it's already told Signal it has it: the caller works on it
+//! while [`Serialized::settle`] ends the write.
+//!
 //! The lock is the database's (claim.rs), not the thread's: the presage
 //! thread is handed it when it claims its database.
 
@@ -35,6 +47,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use tokio::sync::{Mutex, OwnedMutexGuard};
@@ -108,10 +121,16 @@ pub(crate) enum Got<T> {
 }
 
 /// presage's receive stream, taking turns with sends (see the module's
-/// comment).
+/// comment). While its caller works on what it was handed, it must also run
+/// [`Serialized::settle`].
 pub(crate) struct Serialized<S: Stream> {
     inner: Pin<Box<S>>,
     failed: VecDeque<Seen>,
+    /// What came while it settled. presage's gives nothing then (`held`).
+    ready: VecDeque<(S::Item, Seen)>,
+    /// Set while presage is to take in nothing new: what it has taken in, it
+    /// has told Signal it has, and nobody could get it again.
+    held: Arc<AtomicBool>,
     tap: tracing::Dispatch,
     lock: Arc<Mutex<()>>,
     guard: Option<OwnedMutexGuard<()>>,
@@ -120,14 +139,31 @@ pub(crate) struct Serialized<S: Stream> {
     done: bool,
 }
 
-pub(crate) fn serialized<S: Stream>(stream: S) -> Serialized<S> {
-    Serialized { inner: Box::pin(stream), failed: VecDeque::new(), tap: tap::dispatch(), lock: lock(), guard: None, waiting: None, spawned: LocalSet::new(), done: false }
+/// `held`: presage's `hold_messages`.
+pub(crate) fn serialized<S: Stream>(stream: S, held: Arc<AtomicBool>) -> Serialized<S> {
+    held.store(false, Relaxed);
+    Serialized { inner: Box::pin(stream), failed: VecDeque::new(), ready: VecDeque::new(), held, tap: tap::dispatch(), lock: lock(), guard: None, waiting: None, spawned: LocalSet::new(), done: false }
 }
+
+/// presage has begun something that only polling its stream ends, and that
+/// others wait for.
+fn busy() -> bool {
+    tap::in_envelope() || tap::writing()
+}
+
+// Its stream is pinned where it is, and its items never are.
+impl<S: Stream> Unpin for Serialized<S> {}
 
 impl<S: Stream> Serialized<S> {
     /// presage's own tasks, run until they're done or waiting.
     fn run_spawned(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         Pin::new(&mut self.spawned).poll(cx)
+    }
+
+    fn poll_presage(&mut self, cx: &mut Context<'_>) -> Poll<Option<S::Item>> {
+        let _here = self.spawned.enter();
+        let inner = &mut self.inner;
+        tracing::dispatcher::with_default(&self.tap, || inner.as_mut().poll_next(cx))
     }
 
     /// An envelope that failed, if there's one to hand on (between envelopes).
@@ -138,6 +174,39 @@ impl<S: Stream> Serialized<S> {
         self.failed.extend(tap::take_failed());
         self.failed.pop_front()
     }
+
+    /// Handed on at once, whatever else presage is doing: it's nowhere else
+    /// any more. The lock is let go first, as what the caller does with it
+    /// may need it, unless presage is writing: then `settle` lets go.
+    fn hand_on(&mut self, got: Got<S::Item>) -> Poll<Option<Got<S::Item>>> {
+        if tap::writing() {
+            self.held.store(true, Relaxed);
+        } else {
+            self.guard = None;
+        }
+        Poll::Ready(Some(got))
+    }
+
+    /// Lets presage finish what it was writing when it handed the last one
+    /// on: beside whatever the caller does with that, which may write too.
+    pub(crate) async fn settle(&mut self) {
+        std::future::poll_fn(|cx| {
+            while tap::writing() && !self.done {
+                match self.poll_presage(cx) {
+                    Poll::Ready(Some(item)) => self.ready.push_back((item, tap::take())),
+                    Poll::Ready(None) => self.done = true,
+                    Poll::Pending if tap::writing() => return Poll::Pending,
+                    Poll::Pending => {}
+                }
+            }
+            self.held.store(false, Relaxed);
+            if !tap::in_envelope() {
+                self.guard = None;
+            }
+            Poll::Ready(())
+        })
+        .await
+    }
 }
 
 impl<S: Stream> Stream for Serialized<S> {
@@ -146,8 +215,10 @@ impl<S: Stream> Stream for Serialized<S> {
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let this = &mut *self;
         if let Some(f) = this.next_failed() {
-            this.guard = None;
-            return Poll::Ready(Some(Got::Failed(f)));
+            return this.hand_on(Got::Failed(f));
+        }
+        if let Some((item, seen)) = this.ready.pop_front() {
+            return this.hand_on(Got::Item(item, seen));
         }
         if this.guard.is_none() {
             let w = this.waiting.get_or_insert_with(|| Box::pin(this.lock.clone().lock_owned()));
@@ -159,26 +230,20 @@ impl<S: Stream> Stream for Serialized<S> {
                 Poll::Pending => return Poll::Pending,
             }
         }
-        // Between envelopes, presage's receipts and answers go first.
-        if !tap::in_envelope() && this.run_spawned(cx).is_pending() {
+        // Between envelopes, presage's receipts and answers go first. Not
+        // while it writes: they'd wait for that, and it for them.
+        if !busy() && this.run_spawned(cx).is_pending() {
             return Poll::Pending;
         }
         if this.done {
             this.guard = None;
             return Poll::Ready(None);
         }
-        let polled = {
-            let _here = this.spawned.enter();
-            let inner = &mut this.inner;
-            tracing::dispatcher::with_default(&this.tap, || inner.as_mut().poll_next(cx))
-        };
-        match polled {
-            Poll::Ready(Some(item)) => {
-                // Let go before handing it on: what the caller does with it
-                // may need the lock. presage's new tasks wait for our next poll.
-                this.guard = None;
-                Poll::Ready(Some(Got::Item(item, tap::take())))
-            }
+        // The caller is back for more.
+        this.held.store(false, Relaxed);
+        match this.poll_presage(cx) {
+            // presage's new tasks wait for our next poll.
+            Poll::Ready(Some(item)) => this.hand_on(Got::Item(item, tap::take())),
             Poll::Ready(None) => {
                 this.done = true;
                 if this.run_spawned(cx).is_pending() {
@@ -191,15 +256,15 @@ impl<S: Stream> Stream for Serialized<S> {
                 }
             }
             Poll::Pending => {
-                if !tap::in_envelope() {
+                if !busy() {
                     if this.run_spawned(cx).is_pending() {
                         return Poll::Pending;
                     }
                     // Waiting for the network: the sessions are free.
                     this.guard = None;
-                    if let Some(f) = this.next_failed() {
-                        return Poll::Ready(Some(Got::Failed(f)));
-                    }
+                }
+                if let Some(f) = this.next_failed() {
+                    return this.hand_on(Got::Failed(f));
                 }
                 Poll::Pending
             }
@@ -395,7 +460,7 @@ mod tests {
                     theirs.push(friend.encrypt(&us.addr, text.as_bytes()).await.unwrap());
                 }
                 let sent = Rc::new(RefCell::new(vec![]));
-                let stream = serialized(presage_like(us.clone(), friend.clone(), theirs, sent.clone(), trace.clone()));
+                let stream = serialized(presage_like(us.clone(), friend.clone(), theirs, sent.clone(), trace.clone()), Arc::default());
                 let ours: Vec<_> = (0..3)
                     .map(|i| {
                         let (us, to, trace) = (us.clone(), friend.addr.clone(), trace.clone());
@@ -438,5 +503,165 @@ mod tests {
                 assert_eq!(us.decrypt(&friend.addr, &last).await.unwrap(), b"four");
             })
             .await;
+    }
+
+    async fn a_store(name: &str) -> (std::path::PathBuf, SqliteStore) {
+        let dir = std::env::temp_dir().join(format!("sg-{name}-{}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = SqliteStore::open(&format!("sqlite://{}", dir.join("store.db").display()), presage_store_sqlite::OnNewIdentity::Trust).await.unwrap();
+        (dir, store)
+    }
+
+    /// So many transactions that write, one after the other.
+    fn writes(store: &SqliteStore, times: usize) -> impl Future<Output = ()> + 'static {
+        use presage::store::ContentsStore as _;
+        let mut store = store.clone();
+        async move {
+            for _ in 0..times {
+                store.clear_profiles().await.unwrap();
+            }
+        }
+    }
+
+    /// Well under the 30 s SQLite waits before it says "locked".
+    async fn soon<T>(f: impl Future<Output = T>) -> T {
+        let set = LocalSet::new();
+        tokio::time::timeout(std::time::Duration::from_secs(20), set.run_until(f)).await.expect("a writer waited for one nobody polled")
+    }
+
+    async fn end(dir: std::path::PathBuf, store: SqliteStore) {
+        Store::close(&store).await.unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// presage's stream writes to the database between envelopes too (each
+    /// message it hands on, new pre-keys). While a send has the lock nobody
+    /// polls the stream: were it left with a transaction open, the send
+    /// would wait for that, and it for the send. So would its own caller,
+    /// who writes as well for each item.
+    #[tokio::test]
+    async fn the_stream_is_never_left_in_the_middle_of_a_write() {
+        let (dir, store) = a_store("midwrite").await;
+        let got = soon(async {
+            // Two parts of one stream, as presage's: messages, and its own
+            // work beside them.
+            let messages = futures::stream::iter(0..20).then(|n| {
+                let w = writes(&store, 1);
+                async move {
+                    w.await;
+                    n
+                }
+            });
+            let work = futures::stream::once(writes(&store, 60)).filter_map(|()| async { None });
+            let sends = spawn_local({
+                let w: Vec<_> = (0..60).map(|_| writes(&store, 1)).collect();
+                async move {
+                    for w in w {
+                        let _turn = hold().await;
+                        w.await;
+                    }
+                }
+            });
+            let mut stream = serialized(futures::stream::select(messages, work), Arc::default());
+            let mut got = vec![];
+            while let Some(g) = stream.next().await {
+                if let Got::Item(n, _) = g {
+                    got.push(n);
+                }
+                futures::join!(writes(&store, 1), stream.settle());
+            }
+            sends.await.unwrap();
+            got
+        })
+        .await;
+        assert_eq!(got, (0..20).collect::<Vec<_>>());
+        end(dir, store).await;
+    }
+
+    /// The same between presage and its own tasks, with no send about: a
+    /// delivery receipt writes its session, and it's run under the lock in
+    /// the stream's place. On the user's Mac receipts failed with "database
+    /// is locked", 30 s on.
+    #[tokio::test]
+    async fn a_receipt_doesnt_wait_for_a_write_the_stream_has_open() {
+        use sqlx::Connection as _;
+        let (dir, store) = a_store("receipt").await;
+        let sent = Rc::new(std::cell::Cell::new(false));
+        let url = format!("sqlite://{}", dir.join("store.db").display());
+        soon(async {
+            let begun = Rc::new(tokio::sync::Notify::new());
+            // A write the stream is in the middle of, for as long as it takes.
+            let work = futures::stream::once({
+                let begun = begun.clone();
+                async move {
+                    let _span = tracing::info_span!(target: "presage_store_sqlite", "write_transaction");
+                    let mut c = sqlx::SqliteConnection::connect(&url).await.unwrap();
+                    sqlx::raw_sql("BEGIN IMMEDIATE").execute(&mut c).await.unwrap();
+                    begun.notify_one();
+                    for _ in 0..50 {
+                        yield_now().await;
+                    }
+                    sqlx::raw_sql("COMMIT").execute(&mut c).await.unwrap();
+                    c.close().await.unwrap();
+                }
+            })
+            .filter_map(|()| async { None });
+            let messages = futures::stream::once({
+                let (receipt, sent) = (writes(&store, 1), sent.clone());
+                async move {
+                    begun.notified().await;
+                    spawn_local(async move {
+                        receipt.await;
+                        sent.set(true);
+                    });
+                }
+            });
+            let mut stream = serialized(futures::stream::select(messages, work), Arc::default());
+            assert!(matches!(stream.next().await, Some(Got::Item(..))));
+            assert!(tap::writing() && !sent.get(), "handed on after the write");
+            // Nothing else runs beside it: `settle` isn't what saves this.
+            assert!(stream.next().await.is_none());
+        })
+        .await;
+        assert!(sent.get());
+        end(dir, store).await;
+    }
+
+    /// presage tells Signal it has a message before it hands it on, so one
+    /// that waited here would be lost if the app closed just then. While
+    /// presage writes something else, the message is handed on at once, and
+    /// no other is taken in until the caller is back for it.
+    #[tokio::test]
+    async fn nothing_taken_in_waits_for_a_write() {
+        let (dir, store) = a_store("held").await;
+        soon(async {
+            let held = Arc::new(AtomicBool::new(false));
+            let taken = Rc::new(RefCell::new(0));
+            let (gate, count) = (held.clone(), taken.clone());
+            // As presage's: held, it takes in nothing.
+            let messages = futures::stream::poll_fn(move |_| {
+                if gate.load(Relaxed) {
+                    return Poll::Pending;
+                }
+                *count.borrow_mut() += 1;
+                Poll::Ready((*count.borrow() <= 10).then_some(()))
+            });
+            let work = futures::stream::once(writes(&store, 40)).filter_map(|()| async { None });
+            let mut stream = serialized(futures::stream::select(messages, work), held.clone());
+            let (mut got, mut mid_write) = (0, 0);
+            while let Some(g) = stream.next().await {
+                assert!(matches!(g, Got::Item(..)));
+                got += 1;
+                mid_write += usize::from(tap::writing());
+                assert_eq!(*taken.borrow(), got, "taken in, and not handed on");
+                futures::join!(writes(&store, 1), stream.settle());
+                assert!(!tap::writing() && !held.load(Relaxed));
+                assert_eq!((*taken.borrow(), stream.ready.len()), (got, 0), "took one in while it settled");
+            }
+            assert_eq!(got, 10);
+            assert!(mid_write > 0, "never handed one on in the middle of a write");
+        })
+        .await;
+        end(dir, store).await;
     }
 }

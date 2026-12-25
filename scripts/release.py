@@ -4,7 +4,9 @@
   then side by side: mac-build
                      demo itest, apk, smoke, update itest   (emulator 1)
                      bot test                               (after the apk)
-  then, with --yes:  publish the Mac app, let in who waits, publish the APK
+  then, with --yes:  publish the Mac app, let in who waits, publish the APK,
+                     build and publish for the iPhones signed up (if
+                     .dev.local has the team that signs for them)
 
 Nothing is published before every check has passed, and without --yes
 nothing is at all: this stops there, and says so.
@@ -201,6 +203,17 @@ class Release:
         if not re.search(r"\b0 failed", self.run("bot-test", self.dev, "bot", "test").splitlines()[-1]):
             raise Failed("its last line doesn't say 0 failed")
 
+    def iphone(self):
+        out = self.run("publish-iphone", self.dev, "ios-adhoc", "sync", "--release")
+        if "✗" in out:
+            raise Failed(next(l for l in out.splitlines() if "✗" in l))
+
+    def setting(self, name):
+        """One of .dev.local's, or ""."""
+        conf = os.path.join(self.root, ".dev.local")
+        return subprocess.run(["bash", "-c", '[ ! -f "$1" ] || . "$1" >/dev/null; echo "${!2:-}"', "-", conf, name],
+                              capture_output=True, text=True).stdout.strip()
+
     def publish(self, log, *args):
         out = self.run(log, self.dev, *args, "--yes")
         if "✗" in out:
@@ -262,9 +275,7 @@ class Release:
             if cmd := os.environ.get("SG_RELEASE_ONLINE"):
                 return subprocess.run(shlex.split(cmd)).returncode == 0
             # The bot's own setting (scripts/bot.sh); without one it's here.
-            conf = os.path.join(self.root, ".dev.local")
-            host = subprocess.run(["bash", "-c", '[ ! -f "$1" ] || . "$1" >/dev/null; echo "${SG_BOT_REMOTE:-}"', "-", conf],
-                                  capture_output=True, text=True).stdout.strip().rpartition("@")[2]
+            host = self.setting("SG_BOT_REMOTE").rpartition("@")[2]
             return not host or subprocess.run(["/usr/bin/nc", "-z", "-G", "5", host, "22"], capture_output=True).returncode == 0
 
         until, said = time.time() + self.wait * 60, False
@@ -315,6 +326,12 @@ class Release:
             if not self.done(name):
                 self.ready()
             self.step(name, lambda: self.publish(log, *args), sends=True)
+        # Last, since it builds, signs and sends in one go: whatever it meets,
+        # everyone else has the release.
+        if self.setting("SG_IOS_TEAM") and self.setting("SG_IOS_OTA_REMOTE"):
+            if not self.done("publish iphone"):
+                self.ready()
+            self.step("publish iphone", self.iphone, sends=True)
         self.say("✓ released")
 
 

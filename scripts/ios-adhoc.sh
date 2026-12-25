@@ -19,11 +19,13 @@
 #   ios-adhoc ota [IPA]  (re)write build/out/ios-ota/ for IPA (default: the newest
 #                        in build/out), e.g. after SG_IOS_OTA_URL changes
 #   ios-adhoc inspect [IPA]  an IPA's profiles (devices, expiry) and entitlements
-#   ios-adhoc sync [--dry-run] [--force]  iPhone sign-ups from the bot's server:
+#   ios-adhoc sync [--dry-run] [--force] [--release]  iPhone sign-ups from the bot's server:
 #                        register them at Apple (SG_IOS_ASC_KEY), build if one
 #                        isn't in the last build, upload its install page
 #                        (SG_IOS_OTA_REMOTE) and have the bot tell the testers
-#                        (docs/release/ios-signup.md). It runs its own copy of
+#                        (docs/release/ios-signup.md). --release: a new
+#                        version for the iPhones that have the last one
+#                        (./dev release-all --yes does it). It runs its own copy of
 #                        guild-admind (build/ios-sync), renewed from target/ when
 #                        a build there (./dev test-all) left a newer one
 #   ios-adhoc sync rebuild  that copy built now from HEAD's Rust, in a folder of

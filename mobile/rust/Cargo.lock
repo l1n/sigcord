@@ -1377,14 +1377,17 @@ dependencies = [
  "anyhow",
  "async-trait",
  "base64 0.22.1",
+ "bytes",
  "chrono",
  "flate2",
  "futures",
  "guild-core",
  "guild-map",
+ "h2",
  "hex",
  "hkdf",
  "hmac",
+ "http",
  "libsqlite3-sys",
  "log",
  "presage",
@@ -1394,6 +1397,7 @@ dependencies = [
  "qrcode",
  "rand 0.9.5",
  "reqwest",
+ "reqwest-websocket",
  "rustls",
  "serde_json",
  "sha2",
@@ -2345,7 +2349,6 @@ dependencies = [
 [[package]]
 name = "libsignal-service"
 version = "0.1.0"
-source = "git+https://github.com/whisperfish/libsignal-service-rs?rev=e4b545d588102fb21782c88cfef8e2e9f29d45d4#e4b545d588102fb21782c88cfef8e2e9f29d45d4"
 dependencies = [
  "aes",
  "aes-gcm",

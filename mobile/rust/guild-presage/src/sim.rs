@@ -240,31 +240,7 @@ impl Device {
 
     /// Fresh prekeys, as the server would hand them out for this device.
     pub async fn bundle(&self) -> PreKeyBundle {
-        let mut rng = rand::rng();
-        let ids = self.store.get_identity_key_pair().await.unwrap();
-        let mut s = self.store.clone();
-        let n: u32 = rand::random::<u32>() % 100_000 + 1;
-        let pre = KeyPair::generate(&mut rng);
-        let signed = KeyPair::generate(&mut rng);
-        let sig = ids.private_key().calculate_signature(&signed.public_key.serialize(), &mut rng).unwrap();
-        let kyber = KyberPreKeyRecord::generate(kem::KeyType::Kyber1024, n.into(), ids.private_key()).unwrap();
-        let at = Timestamp::from_epoch_millis(guild_core::ids::now_ms());
-        s.save_pre_key(n.into(), &PreKeyRecord::new(n.into(), &pre)).await.unwrap();
-        s.save_signed_pre_key(n.into(), &SignedPreKeyRecord::new(n.into(), at, &signed, &sig)).await.unwrap();
-        s.save_kyber_pre_key(n.into(), &kyber).await.unwrap();
-        PreKeyBundle::new(
-            self.registration_id,
-            self.addr.device_id(),
-            Some((n.into(), pre.public_key)),
-            n.into(),
-            signed.public_key,
-            sig.to_vec(),
-            n.into(),
-            kyber.public_key().unwrap(),
-            kyber.signature().unwrap(),
-            *ids.identity_key(),
-        )
-        .unwrap()
+        bundle_of(&self.store, self.registration_id, self.addr.device_id()).await
     }
 
     /// Start a session with `other` from its prekeys (we're the one to write first).
@@ -302,4 +278,36 @@ impl Device {
         let r = sealed_sender_decrypt(payload, root, at, None, self.aci.to_string(), self.addr.device_id(), &mut s.clone(), &mut s.clone(), &mut s.clone(), &s.clone(), &mut s.clone()).await?;
         Ok((r.sender_uuid, u32::from(r.device_id), r.message))
     }
+}
+
+/// Fresh prekeys for the device with this store, kept in it.
+pub(crate) async fn bundle_of<S>(store: &S, registration_id: u32, device: DeviceId) -> PreKeyBundle
+where
+    S: IdentityKeyStore + PreKeyStore + SignedPreKeyStore + KyberPreKeyStore + Clone,
+{
+    let mut rng = rand::rng();
+    let ids = store.get_identity_key_pair().await.unwrap();
+    let mut s = store.clone();
+    let n: u32 = rand::random::<u32>() % 100_000 + 1;
+    let pre = KeyPair::generate(&mut rng);
+    let signed = KeyPair::generate(&mut rng);
+    let sig = ids.private_key().calculate_signature(&signed.public_key.serialize(), &mut rng).unwrap();
+    let kyber = KyberPreKeyRecord::generate(kem::KeyType::Kyber1024, n.into(), ids.private_key()).unwrap();
+    let at = Timestamp::from_epoch_millis(guild_core::ids::now_ms());
+    s.save_pre_key(n.into(), &PreKeyRecord::new(n.into(), &pre)).await.unwrap();
+    s.save_signed_pre_key(n.into(), &SignedPreKeyRecord::new(n.into(), at, &signed, &sig)).await.unwrap();
+    s.save_kyber_pre_key(n.into(), &kyber).await.unwrap();
+    PreKeyBundle::new(
+        registration_id,
+        device,
+        Some((n.into(), pre.public_key)),
+        n.into(),
+        signed.public_key,
+        sig.to_vec(),
+        n.into(),
+        kyber.public_key().unwrap(),
+        kyber.signature().unwrap(),
+        *ids.identity_key(),
+    )
+    .unwrap()
 }

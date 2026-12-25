@@ -1,4 +1,4 @@
-## Broken sessions and retry receipts (guild-presage `session_lock.rs`, `retry.rs`, `send_log.rs`, `tap.rs`)
+## Broken sessions and retry receipts (guild-presage `session_lock.rs`, `retry.rs`, `send_log.rs`, `tap.rs`, `sessions_tests.rs`)
 
 Every 1:1 copy of a message is encrypted on a libsignal session per device
 pair. If one side's session state goes out of step with the other's, what
@@ -61,8 +61,7 @@ one failure made more. Now we do what Signal's apps do:
 - We couldn't decrypt theirs. We send its device a retry request (its
   timestamp, ratchet key and device, as a plaintext message to all their
   devices, as Signal does), archive our session with that device and start
-  a new one from its prekeys with a NullMessage (libsignal-service would
-  otherwise delete the archived state when it finds no current one). Their
+  a new one from its prekeys with a NullMessage. Their
   next message then comes on the new session even when we couldn't name the
   ratchet key, which libsignal logs only for some failures. A duplicate
   ("old counter") is ignored: we have it.
@@ -84,13 +83,45 @@ distribution message.
 **Devices that changed.** When the server says a person has a device we
 didn't send to (missing), one that's gone (extra) or one registered again
 (stale), we fix our sessions and go again, in retry.rs and stories.rs alike
-(`devices_changed`). A stale device's session is archived, as Signal's apps
-do, so what it sent before still decrypts; stories.rs used to delete it. A
-gone device's session is deleted, as libsignal-service does. Signal's apps
-archive that one too, but they send only to devices with a current
-session; presage's sender sends to every device with a session record,
-would find the archived one unusable, fetch prekeys for a device that no
-longer exists and fail the whole send.
+(`devices_changed`). A stale or gone device's session is archived, as
+Signal's apps do, so what it sent before still decrypts.
+
+**Sessions set aside** (`third_party/presage/libsignal-service`,
+`sessions_tests.rs`). A session record can hold archived sessions and no
+active one: we archive one ourselves (above), and libsignal does when the
+two sides keep missing each other. If both start a session at once and
+their messages keep crossing, then after more than five changes of
+direction it sets ours aside, and goes on reading theirs with an archived
+one. libsignal-service lost messages in that state, in two ways, found by a
+test that has sixty waiting when we link:
+
+- Reading. It opened an unsealed message on the archived session, then
+  asked the record for its active session's version, to strip the padding
+  by, and dropped the message as "session not found". The ratchet had
+  moved, so it never opened again. Signal's apps just strip the padding
+  (Signal-Android's `SignalServiceCipher`, Signal-Desktop's
+  `MessageReceiver`), as libsignal-service did for sealed ones. So do we.
+- Writing. With no active session it deleted the record ("potential session
+  corruption") to start again, and with it what opens the messages on their
+  way. Signal-Android (`SignalServiceMessageSender`) starts a new session in
+  the same record. So do we. And it deleted a stale or gone device's record,
+  where Signal's apps archive it.
+
+The deletion did two things we still need. A damaged session, which
+libsignal reads but can't write with, was gone after one send: now the new
+session takes its place at once, and the damaged one is among the archived,
+of which libsignal keeps the last three. (Should the new one be no use either,
+the deletion is still there.) And a device that's been unlinked was
+forgotten: libsignal-service writes to every device with a record, fetched
+keys for one that has none, and failed the whole send. Signal's apps write
+only to devices with an active session, and the server names any that are
+missing. So do we, in libsignal-service, retry.rs and stories.rs
+(`get_usable_sub_devices`).
+
+Not covered: a record libsignal can't read at all fails every send to that
+device and every message from it, as before. Signal's apps take it for no
+session (`SessionTable.load`, `loadSession`); ours is
+presage-store-sqlite's `load_session`.
 
 **The send log** (`send_log.rs`). What we sent in the last day, as it went
 out (presage hands back the text a long message was cut from; it's cut

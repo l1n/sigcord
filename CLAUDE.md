@@ -24,7 +24,9 @@ Android and iOS. Next read `DESIGN.md` (an index of the design notes) and
   `third_party/ringrtc-android` and `third_party/ringrtc-ios` build the
   phones' RingRTC from that copy.
 - `third_party/presage`: presage (and its SQLite store), vendored with our
-  patch. Read its `SIGCORD-PATCH.md` before changing anything there.
+  patch. Read its `SIGCORD-PATCH.md` before changing anything there. In it,
+  `libsignal-service/`, vendored with a patch (and a `SIGCORD-PATCH.md`) of
+  its own.
 - `third_party/libsqlite3-sys`: SQLCipher for presage's store, vendored with
   our patch: it frees nothing at exit, which crashed databases still
   closing.

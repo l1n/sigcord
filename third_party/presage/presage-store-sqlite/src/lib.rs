@@ -31,14 +31,43 @@ pub struct SqliteStore {
     pub(crate) trust_new_identities: OnNewIdentity,
 }
 
+/// sigcord: a transaction that writes, and a span that lasts as long, so whoever polls
+/// can see there is one: left unpolled, it keeps every other writer waiting.
+pub(crate) struct Writing {
+    // First: it lets go before the span says so.
+    transaction: sqlx::Transaction<'static, sqlx::Sqlite>,
+    _span: tracing::Span,
+}
+
+impl Writing {
+    pub(crate) async fn commit(self) -> Result<(), sqlx::Error> {
+        let Self { transaction, _span } = self;
+        transaction.commit().await
+    }
+}
+
+impl std::ops::Deref for Writing {
+    type Target = sqlx::SqliteConnection;
+    fn deref(&self) -> &Self::Target {
+        &self.transaction
+    }
+}
+
+impl std::ops::DerefMut for Writing {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.transaction
+    }
+}
+
 impl SqliteStore {
     /// Begins a transaction that writes, taking the write lock at once. A deferred transaction
     /// that reads before it writes fails with `SQLITE_BUSY`, which no busy timeout waits out,
     /// when another connection to the database writes in between.
-    pub(crate) async fn begin_write(
-        &self,
-    ) -> Result<sqlx::Transaction<'static, sqlx::Sqlite>, sqlx::Error> {
-        self.db.begin_with("BEGIN IMMEDIATE").await
+    pub(crate) async fn begin_write(&self) -> Result<Writing, sqlx::Error> {
+        // Before it's asked for: it can be ours while nobody polls this.
+        let span = tracing::info_span!("write_transaction");
+        let transaction = self.db.begin_with("BEGIN IMMEDIATE").await?;
+        Ok(Writing { transaction, _span: span })
     }
 
     pub async fn open(

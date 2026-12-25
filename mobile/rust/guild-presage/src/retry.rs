@@ -170,35 +170,16 @@ fn address(to: &ServiceId, device: u32) -> BResult<ProtocolAddress> {
     Ok(ProtocolAddress::new(to.service_id_string(), d))
 }
 
-/// Archive one device's session, if it has a current one.
-async fn archive_session<S: SessionStore>(store: &mut S, to: &ServiceId, device: u32) -> BResult<bool> {
-    let addr = address(to, device)?;
-    let Some(mut record) = store.load_session(&addr).await.map_err(other)? else { return Ok(false) };
-    if record.session_version().is_err() {
-        return Ok(false);
-    }
-    record.archive_current_state().map_err(other)?;
-    store.store_session(&addr, &record).await.map_err(other)?;
-    Ok(true)
-}
-
-/// The server says some of a person's devices are gone (`extra`) or were
-/// registered again (`stale`); see DESIGN.md, Broken sessions and retry
-/// receipts. A stale device's session is archived, as Signal's apps do:
-/// its old states still decrypt what that device sent before. A gone
-/// device's is deleted, as libsignal-service does. Signal's apps archive
-/// that one too, but they never send to a device with no current session;
-/// presage's sender would (it lists every device with a session record),
-/// delete the record it can't encrypt with, fetch prekeys for a device
-/// that no longer exists, and fail the whole send.
-pub(crate) async fn devices_changed<S: SessionStore + SessionStoreExt>(store: &mut S, to: &ServiceId, extra: &[u32], stale: &[u32]) -> BResult<()> {
-    for d in extra {
+/// The server says some of a person's devices are gone or were registered
+/// again; see DESIGN.md, Broken sessions and retry receipts. Their sessions
+/// are archived, as Signal's apps do: the old states still decrypt what the
+/// device sent before, and no one writes to a device with no current session
+/// until the server names it.
+pub(crate) async fn devices_changed<S: SessionStoreExt>(store: &mut S, to: &ServiceId, devices: impl IntoIterator<Item = &u32>) -> BResult<()> {
+    for d in devices {
         if let Ok(a) = address(to, *d) {
-            let _ = store.delete_session(&a).await;
+            store.archive_session(&a).await.map_err(other)?;
         }
-    }
-    for d in stale {
-        archive_session(store, to, *d).await?;
     }
     Ok(())
 }
@@ -208,16 +189,25 @@ impl<S: SessionStore + IdentityKeyStore + SessionStoreExt + Clone, W: Wire> Ctx<
         address(&ServiceId::Aci(self.me.into()), self.device)
     }
 
-    /// Their devices we know of: device 1 and every one we've a session with.
+    /// Their devices we know of: device 1 and every one we've a session to
+    /// write on with.
     async fn devices(&self, to: &ServiceId) -> BResult<BTreeSet<u32>> {
-        let mut d: BTreeSet<u32> = self.store.get_sub_device_sessions(to).await.map_err(other)?.into_iter().map(u32::from).collect();
+        let mut d: BTreeSet<u32> = self.store.get_usable_sub_devices(to).await.map_err(other)?.into_iter().map(u32::from).collect();
         d.insert(1);
         Ok(d)
     }
 
-    /// Archive one device's session, if it has a current one.
-    async fn archive(&mut self, to: &ServiceId, device: u32) -> BResult<bool> {
-        archive_session(&mut self.store, to, device).await
+    /// Archive one device's session, if it has a current one, and start a new
+    /// one at once: the device just wrote to us, so it's there. If that
+    /// fails, no one writes to it until the server names it.
+    async fn renew(&mut self, to: &ServiceId, device: u32) -> BResult<bool> {
+        let had = self.store.archive_session(&address(to, device)?).await.map_err(other)?;
+        if had {
+            if let Err(e) = self.fresh(to, device).await {
+                tracing::debug!(device, "retry: no new session yet: {e}");
+            }
+        }
+        Ok(had)
     }
 
     /// A new session with one device, from its prekeys (keeping what's archived).
@@ -305,7 +295,7 @@ impl<S: SessionStore + IdentityKeyStore + SessionStoreExt + Clone, W: Wire> Ctx<
                 Posted::Mismatched { missing, extra, stale } => {
                     tracing::debug!(missing = missing.len(), extra = extra.len(), stale = stale.len(), "retry: their devices changed");
                     // A re-registered device's session is started again.
-                    devices_changed(&mut self.store, &to, &extra, &stale).await?;
+                    devices_changed(&mut self.store, &to, extra.iter().chain(&stale)).await?;
                     for d in extra {
                         also.remove(&d);
                     }
@@ -351,7 +341,7 @@ impl<S: SessionStore + IdentityKeyStore + SessionStoreExt + Clone, W: Wire> Ctx<
                 None => true,
             };
             if ours && limits.once(Key::Archive(who, d), ARCHIVE_EVERY, now) {
-                archived = self.archive(from, d).await?;
+                archived = self.renew(from, d).await?;
             }
         }
         let d = device.unwrap_or(0);
@@ -391,14 +381,12 @@ impl<S: SessionStore + IdentityKeyStore + SessionStoreExt + Clone, W: Wire> Ctx<
         let plain = PlaintextContent::from(dem);
         self.deliver(who, Payload::Plain(plain.serialized()), now, Carry::Urgent, false).await?;
         let mut archived = false;
-        if limits.once(Key::Archive(who, device), ARCHIVE_EVERY, now) && self.archive(&from, device).await? {
+        if limits.once(Key::Archive(who, device), ARCHIVE_EVERY, now) && self.renew(&from, device).await? {
             archived = true;
-            // Start the new session now, with a NullMessage (made from the
-            // device's prekeys, so libsignal-service won't delete the
-            // archived state to make its own). Their next message comes on
-            // it even if their app can't tell which session our request
-            // meant: without libsignal's failure line we can't name the
-            // ratchet key.
+            // Tell them of the new session now, with a NullMessage. Their next
+            // message comes on it even if their app can't tell which session
+            // our request meant: without libsignal's failure line we can't
+            // name the ratchet key.
             let null = ContentBody::NullMessage(NullMessage { padding: Some(rand::random::<[u8; 16]>().to_vec()) });
             if let Err(e) = self.deliver(who, Payload::Content(&null.into_proto().encode_to_vec()), now, Carry::Quiet, false).await {
                 tracing::debug!(device, "retry: no new session yet: {e}");
@@ -1040,22 +1028,25 @@ mod tests {
     }
 
     /// The server says a device was registered again (stale) or is gone
-    /// (extra). The stale one's session is archived, so what it sent
-    /// before still decrypts; deleting it, as stories.rs did, lost that.
-    /// The gone one's is deleted (see `devices_changed`).
+    /// (extra). Their sessions are archived, so what they sent before still
+    /// decrypts; deleting them, as stories.rs did, lost that. And we don't
+    /// write to them until the server names them.
     #[tokio::test]
-    async fn a_stale_device_is_archived_and_a_gone_one_deleted() {
+    async fn a_stale_device_and_a_gone_one_are_archived() {
         let w = world().await;
         let f5 = w.friend[0].sibling(5);
         w.us.start_session(&f5).await;
         exchange(&w.us, &f5).await;
         let in_flight = w.friend[1].encrypt(&w.us.addr, b"sent before").await.unwrap();
-        devices_changed(&mut w.us.store.clone(), &w.friend_id(), &[5], &[2]).await.unwrap();
-        assert!(w.us.store.session(&f5.addr).is_none(), "the gone device's session is still there");
-        let archived = w.us.store.session(&w.friend[1].addr).expect("the stale device's session was deleted");
-        let usable = archived.has_usable_sender_chain(SystemTime::now(), presage::libsignal_service::protocol::SessionUsabilityRequirements::NotStale);
-        assert!(!usable.unwrap_or(false), "not archived");
+        let from_gone = f5.encrypt(&w.us.addr, b"before it was unlinked").await.unwrap();
+        devices_changed(&mut w.us.store.clone(), &w.friend_id(), &[5, 2]).await.unwrap();
+        for d in [&f5, &w.friend[1]] {
+            assert!(w.us.store.session(&d.addr).is_some(), "deleted");
+            assert!(!w.us.store.has_usable_session(&d.addr).await.unwrap(), "not archived");
+        }
+        assert_eq!(w.cx.devices(&w.friend_id()).await.unwrap(), [1].into());
         assert_eq!(w.us.decrypt(&w.friend[1].addr, &in_flight).await.unwrap(), b"sent before");
+        assert_eq!(w.us.decrypt(&f5.addr, &from_gone).await.unwrap(), b"before it was unlinked");
         let again = w.friend[1].encrypt(&w.us.addr, b"sent before").await.unwrap();
         w.us.store.delete_session(&w.friend[1].addr).await.unwrap();
         assert!(w.us.decrypt(&w.friend[1].addr, &again).await.is_err());

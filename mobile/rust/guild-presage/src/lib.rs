@@ -54,10 +54,13 @@ mod offline;
 #[cfg(test)]
 mod props;
 #[cfg(test)]
+mod sessions_tests;
+#[cfg(test)]
 mod sim;
 
 use async_trait::async_trait;
 use futures::StreamExt;
+use std::ops::ControlFlow;
 use guild_core::at_rest::Vault;
 use guild_core::backend::*;
 use guild_core::ids::{now_ms, Aci, GroupId, GroupRef, MessageRef, PackRef};
@@ -939,112 +942,120 @@ async fn receive_loop(cur: Rc<RefCell<Mgr>>, ev: mpsc::UnboundedSender<BackendEv
             Ok(stream) => {
                 refusals = 0;
                 // Taking turns with sends (session_lock.rs).
-                let stream = session_lock::serialized(stream);
-                futures::pin_mut!(stream);
+                let mut stream = session_lock::serialized(stream, m.hold_messages().clone());
                 while let Some(got) = stream.next().await {
-                    let (item, seen) = match got {
-                        session_lock::Got::Item(item, seen) => (item, seen),
-                        session_lock::Got::Failed(seen) => {
-                            // We couldn't decrypt theirs: ask them to send it again.
-                            tokio::task::spawn_local(retry::on_failure(m.clone(), st.retry.clone(), seen));
-                            continue;
-                        }
-                    };
-                    match item {
-                        Received::QueueEmpty => {
-                            retry.through();
-                            through = true;
-                            purge_presage_messages(&m).await;
-                            if let Some(t) = down_since.take() {
-                                tracing::info!(down_for_s = t.elapsed().as_secs(), "reconnected to Signal");
+                    let handling = async {
+                        let (item, seen) = match got {
+                            session_lock::Got::Item(item, seen) => (item, seen),
+                            session_lock::Got::Failed(seen) => {
+                                // We couldn't decrypt theirs: ask them to send it again.
+                                tokio::task::spawn_local(retry::on_failure(m.clone(), st.retry.clone(), seen));
+                                return ControlFlow::Continue(());
                             }
-                            if ev.send(BackendEvent::Connection { connected: true }).is_err() {
-                                return;
+                        };
+                        match item {
+                            Received::QueueEmpty => {
+                                retry.through();
+                                through = true;
+                                purge_presage_messages(&m).await;
+                                if let Some(t) = down_since.take() {
+                                    tracing::info!(down_for_s = t.elapsed().as_secs(), "reconnected to Signal");
+                                }
+                                if ev.send(BackendEvent::Connection { connected: true }).is_err() {
+                                    return ControlFlow::Break(());
+                                }
+                                st.names.connected();
+                                emit_store(&m, &ev, &st).await;
                             }
-                            st.names.connected();
-                            emit_store(&m, &ev, &st).await;
-                        }
-                        Received::DecryptionError(sender) => {
-                            // They couldn't decrypt ours and asked again (a
-                            // sealed one of theirs we couldn't open came as
-                            // Got::Failed too).
-                            if seen.retry.is_some() {
-                                tokio::task::spawn_local(retry::on_request(m.clone(), st.retry.clone(), sender, seen));
-                            }
-                        }
-                        Received::Content(c) => {
-                            let sender = mapping::aci_of(c.metadata.sender.raw_uuid());
-                            let ts = c.metadata.client_timestamp.timestamp_millis().max(0) as u64;
-                            // presage has saved its own copy; ours is the one the
-                            // app uses (and expires). Don't keep a second.
-                            if let Ok(thread) = presage::store::Thread::try_from(&*c) {
-                                let mut s = m.store().clone();
-                                if let Err(e) = s.delete_message(&thread, ts).await {
-                                    tracing::debug!("could not drop presage's copy of a message: {e}");
+                            Received::DecryptionError(sender) => {
+                                // They couldn't decrypt ours and asked again (a
+                                // sealed one of theirs we couldn't open came as
+                                // Got::Failed too).
+                                if seen.retry.is_some() {
+                                    tokio::task::spawn_local(retry::on_request(m.clone(), st.retry.clone(), sender, seen));
                                 }
                             }
-                            let sender_uuid = c.metadata.sender.raw_uuid();
-                            if sender != me {
-                                report_identity(&m, &ev, &st, sender_uuid).await;
-                                spam_token::opened(sender_uuid, c.metadata.server_guid);
-                            }
-                            // Our apps' own payloads (the friend map), in
-                            // NullMessages or (from our other devices) bare
-                            // sync messages; Signal's own are ignored.
-                            if let Some(e) = app_payload::event_of(&me, &sender, u32::from(c.metadata.sender_device), &c.body) {
-                                if ev.send(e).is_err() {
-                                    return;
+                            Received::Content(c) => {
+                                let sender = mapping::aci_of(c.metadata.sender.raw_uuid());
+                                let ts = c.metadata.client_timestamp.timestamp_millis().max(0) as u64;
+                                // presage has saved its own copy; ours is the one the
+                                // app uses (and expires). Don't keep a second.
+                                if let Ok(thread) = presage::store::Thread::try_from(&*c) {
+                                    let mut s = m.store().clone();
+                                    if let Err(e) = s.delete_message(&thread, ts).await {
+                                        tracing::debug!("could not drop presage's copy of a message: {e}");
+                                    }
                                 }
-                            }
-                            // Call signaling, for a calling engine, with the
-                            // device it came from.
-                            if let ContentBody::CallMessage(cm) = &c.body {
-                                for e in mapping::call_signals(&sender, u32::from(c.metadata.sender_device), ts, cm) {
+                                let sender_uuid = c.metadata.sender.raw_uuid();
+                                if sender != me {
+                                    report_identity(&m, &ev, &st, sender_uuid).await;
+                                    spam_token::opened(sender_uuid, c.metadata.server_guid);
+                                }
+                                // Our apps' own payloads (the friend map), in
+                                // NullMessages or (from our other devices) bare
+                                // sync messages; Signal's own are ignored.
+                                if let Some(e) = app_payload::event_of(&me, &sender, u32::from(c.metadata.sender_device), &c.body) {
                                     if ev.send(e).is_err() {
-                                        return;
+                                        return ControlFlow::Break(());
+                                    }
+                                }
+                                // Call signaling, for a calling engine, with the
+                                // device it came from.
+                                if let ContentBody::CallMessage(cm) = &c.body {
+                                    for e in mapping::call_signals(&sender, u32::from(c.metadata.sender_device), ts, cm) {
+                                        if ev.send(e).is_err() {
+                                            return ControlFlow::Break(());
+                                        }
+                                    }
+                                }
+                                // presage has already stored any group change:
+                                // pass it on first, so the message is taken by
+                                // the group as it now is (an announcement-only
+                                // group's rule; see DESIGN.md, Announcement-only
+                                // groups).
+                                if let Some(mk) = mapping::data_message_of(&c.body).and_then(mapping::master_key_of) {
+                                    emit_group(&m, &ev, &st, mk).await;
+                                    names::spoke(&m, &ev, &st, mk, sender_uuid).await;
+                                }
+                                for mut e in mapping::map_content(&me, sender, ts, &c.body) {
+                                    report_spam::stamp(&mut e, &me, c.metadata.server_guid);
+                                    match &e {
+                                        BackendEvent::BlockedList { acis } => apply_blocked_list(&m, acis).await,
+                                        BackendEvent::RequestAnswered { peer, answer } => apply_answer(&m, peer, *answer).await,
+                                        // With read receipts off, Signal's apps ignore viewed ones too.
+                                        BackendEvent::Viewed { .. } if !m.settings().read_receipts => continue,
+                                        _ => {}
+                                    }
+                                    if ev.send(e).is_err() {
+                                        return ControlFlow::Break(());
+                                    }
+                                }
+                                if let ContentBody::SynchronizeMessage(s) = &c.body {
+                                    if !matches!(s.content, Some(SyncContent::Sent(_))) {
+                                        // contacts, storage manifest changes, ...
+                                        emit_store(&m, &ev, &st).await;
+                                    }
+                                }
+                                // The client reads chat folders and pins again.
+                                if chats::storage_changed(&c.body) && ev.send(BackendEvent::StorageChanged).is_err() {
+                                    return ControlFlow::Break(());
+                                }
+                                // Another of our devices changed our profile.
+                                if mapping::aci_of(sender_uuid) == me && profile::local_profile_changed(&c.body) {
+                                    profile::forget_own(&m).await;
+                                    if ev.send(BackendEvent::ProfileChanged { who: me.clone() }).is_err() {
+                                        return ControlFlow::Break(());
                                     }
                                 }
                             }
-                            // presage has already stored any group change:
-                            // pass it on first, so the message is taken by
-                            // the group as it now is (an announcement-only
-                            // group's rule; see DESIGN.md, Announcement-only
-                            // groups).
-                            if let Some(mk) = mapping::data_message_of(&c.body).and_then(mapping::master_key_of) {
-                                emit_group(&m, &ev, &st, mk).await;
-                                names::spoke(&m, &ev, &st, mk, sender_uuid).await;
-                            }
-                            for mut e in mapping::map_content(&me, sender, ts, &c.body) {
-                                report_spam::stamp(&mut e, &me, c.metadata.server_guid);
-                                match &e {
-                                    BackendEvent::BlockedList { acis } => apply_blocked_list(&m, acis).await,
-                                    BackendEvent::RequestAnswered { peer, answer } => apply_answer(&m, peer, *answer).await,
-                                    // With read receipts off, Signal's apps ignore viewed ones too.
-                                    BackendEvent::Viewed { .. } if !m.settings().read_receipts => continue,
-                                    _ => {}
-                                }
-                                if ev.send(e).is_err() {
-                                    return;
-                                }
-                            }
-                            if let ContentBody::SynchronizeMessage(s) = &c.body {
-                                if !matches!(s.content, Some(SyncContent::Sent(_))) {
-                                    // contacts, storage manifest changes, ...
-                                    emit_store(&m, &ev, &st).await;
-                                }
-                            }
-                            // The client reads chat folders and pins again.
-                            if chats::storage_changed(&c.body) && ev.send(BackendEvent::StorageChanged).is_err() {
-                                return;
-                            }
-                            // Another of our devices changed our profile.
-                            if mapping::aci_of(sender_uuid) == me && profile::local_profile_changed(&c.body) {
-                                profile::forget_own(&m).await;
-                                if ev.send(BackendEvent::ProfileChanged { who: me.clone() }).is_err() {
-                                    return;
-                                }
-                            }
                         }
+                        ControlFlow::Continue(())
+                    };
+                    // presage may be in the middle of a write, which what
+                    // we do here would wait for.
+                    let (flow, ()) = futures::join!(handling, stream.settle());
+                    if flow.is_break() {
+                        return;
                     }
                 }
                 let since = *down_since.get_or_insert_with(Instant::now);

@@ -286,7 +286,7 @@ impl<S: SessionStore + IdentityKeyStore + SessionStoreExt + Clone> Sender<S> {
     /// Story copies for each of a person's devices we know of, making a
     /// session first where we have none.
     async fn bundle(&mut self, to: &ServiceId, content: &[u8], ts: u64) -> BResult<IndividualRecipientMessageBundle> {
-        let mut devices: BTreeSet<DeviceId> = self.store.get_sub_device_sessions(to).await.map_err(other)?.into_iter().collect();
+        let mut devices: BTreeSet<DeviceId> = self.store.get_usable_sub_devices(to).await.map_err(other)?.into_iter().collect();
         devices.insert(DeviceId::new(DEVICE_1).map_err(other)?);
         let mut messages = std::collections::HashMap::new();
         for d in devices {
@@ -356,7 +356,7 @@ impl<S: SessionStore + IdentityKeyStore + SessionStoreExt + Clone> Sender<S> {
                 }
                 Some(Response::MismatchedDevices(md)) => {
                     tracing::debug!(missing = md.missing_devices.len(), extra = md.extra_devices.len(), stale = md.stale_devices.len(), "story: devices changed");
-                    crate::retry::devices_changed(&mut self.store, &dest, &md.extra_devices, &md.stale_devices).await?;
+                    crate::retry::devices_changed(&mut self.store, &dest, md.extra_devices.iter().chain(&md.stale_devices)).await?;
                     for d in md.missing_devices.iter().chain(&md.stale_devices) {
                         let d = u8::try_from(*d).map_err(other).and_then(|d| DeviceId::new(d).map_err(other))?;
                         self.new_session(&dest, d).await?;

@@ -58,6 +58,10 @@ pub struct Settings {
     pub dry_run: bool,
     /// Build now even if the last one failed a moment ago.
     pub force: bool,
+    /// A new version is out: build it for the iPhones that have the last
+    /// one, whoever else waits. Without it they only got newer ones when
+    /// somebody signed up.
+    pub release: bool,
 }
 
 /// What this Mac remembers between runs (`state.json` in the sync's home).
@@ -143,8 +147,9 @@ pub async fn sync(w: &mut dyn World, s: &Settings, local: &mut Local, now: u64) 
     let pull = w.ctl(pull_request(s, local)).await?;
     let mut list: Vec<Pending> = serde_json::from_value(pull.get("entries").cloned().unwrap_or(json!([]))).map_err(|e| format!("the server's list: {e}"))?;
     let counted = !pull.get("apple_used").is_none_or(Value::is_null);
-    if list.is_empty() && counted {
-        println!("nothing waiting");
+    let renew = s.release && local.uploaded.as_ref().is_some_and(|u| !u.udids.is_empty());
+    if list.is_empty() && counted && !renew {
+        println!("{}", if s.release { "no iPhone has a build yet, and nobody waits for one" } else { "nothing waiting" });
         return Ok(());
     }
 
@@ -217,17 +222,20 @@ pub async fn sync(w: &mut dyn World, s: &Settings, local: &mut Local, now: u64) 
     }
 
     let ready: Vec<&Pending> = list.iter().filter(|p| p.stage == "registered" || p.stage == "known").collect();
-    if ready.is_empty() {
+    if ready.is_empty() && !renew {
         return Ok(());
     }
     if s.dry_run {
+        if renew {
+            println!("would build this version, upload it and post its notice in the update group");
+        }
         println!("would build (if needed) and send the link to {} tester(s)", ready.len());
         return Ok(());
     }
     let page = format!("{}/index.html", s.ota_url);
     // The last build put up has them all: just tell (and post its notice
     // if that didn't happen).
-    if let Some(up) = local.uploaded.clone() {
+    if let Some(up) = local.uploaded.clone().filter(|_| !renew) {
         if ready.iter().all(|p| up.udids.contains(&p.udid)) {
             let ids: Vec<u64> = ready.iter().map(|p| p.id).collect();
             release(w, &up, &page, &ids).await?;
@@ -238,7 +246,7 @@ pub async fn sync(w: &mut dyn World, s: &Settings, local: &mut Local, now: u64) 
         }
     }
     let missing: Vec<&&Pending> = ready.iter().filter(|p| !local.uploaded.as_ref().is_some_and(|u| u.udids.contains(&p.udid))).collect();
-    if !s.force && missing.iter().all(|p| local.left_out.contains(&p.udid)) {
+    if !s.force && !renew && missing.iter().all(|p| local.left_out.contains(&p.udid)) {
         println!("{} signed-up iPhone(s) were left out of the last build; check them at Apple, then --force", missing.len());
         // Those in it still get their link.
         if let Some(up) = local.uploaded.clone() {
@@ -250,12 +258,12 @@ pub async fn sync(w: &mut dyn World, s: &Settings, local: &mut Local, now: u64) 
         return Ok(());
     }
     if let Some(t) = local.build_failed_at {
-        if now < t + s.retry_secs && !s.force {
+        if now < t + s.retry_secs && !s.force && !renew {
             println!("the last build failed; trying again after {} min (or --force)", (t + s.retry_secs - now).div_ceil(60));
             return Ok(());
         }
     }
-    println!("building for {} signed-up iPhone(s)...", ready.len());
+    println!("building{} for {} signed-up iPhone(s)...", if renew { " the new version, and" } else { "" }, ready.len());
     let ipa = match w.build().await {
         Ok(i) => i,
         Err(e) => {
@@ -391,21 +399,22 @@ async fn check() -> i32 {
     }
 }
 
-/// `guild-admind ios-sync [--dry-run] [--force]`, or `ios-sync check`; its
-/// settings from the environment (scripts/ios-adhoc.sh passes .dev.local's).
+/// `guild-admind ios-sync [--dry-run] [--force] [--release]`, or `ios-sync
+/// check`; its settings from the environment (scripts/ios-adhoc.sh passes .dev.local's).
 /// Exit 0 when done (or nothing to do), 1 when something failed, 2 for a
 /// usage or settings problem, 3 when another sync is running.
 pub async fn cli(args: &[String]) -> i32 {
     if args.first().map(String::as_str) == Some("check") && args.len() == 1 {
         return check().await;
     }
-    let (mut dry_run, mut force) = (false, false);
+    let (mut dry_run, mut force, mut release) = (false, false, false);
     for a in args {
         match a.as_str() {
             "--dry-run" => dry_run = true,
             "--force" => force = true,
+            "--release" => release = true,
             _ => {
-                eprintln!("usage: guild-admind ios-sync [--dry-run] [--force] | ios-sync check");
+                eprintln!("usage: guild-admind ios-sync [--dry-run] [--force] [--release] | ios-sync check");
                 return 2;
             }
         }
@@ -425,6 +434,7 @@ pub async fn cli(args: &[String]) -> i32 {
         retry_secs: 3600,
         dry_run,
         force,
+        release,
     };
     if !crate::devbot::signup::https_url(&s.ota_url) {
         eprintln!("✗ ios-sync: SG_IOS_OTA_URL: the install page's https address (.dev.local)");
@@ -446,7 +456,9 @@ pub async fn cli(args: &[String]) -> i32 {
             return 2;
         }
     };
-    if lock.try_lock().is_err() {
+    // A release waits its turn: launchd's run is mostly seconds long.
+    let busy = if s.release { lock.lock().is_err() } else { lock.try_lock().is_err() };
+    if busy {
         println!("another ios-sync is running; not starting a second");
         return 3;
     }

@@ -90,6 +90,21 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.release("--yes")[0], 0)
         self.assertEqual(self.calls, [])
 
+    def test_iphones_come_last_and_only_where_they_are_set_up(self):
+        self.write(".gitignore", "build\ntarget-signal\n.dev.local\n")
+        self.commit()
+        self.write(".dev.local", "SG_IOS_TEAM=T\nSG_IOS_OTA_REMOTE=x\n")
+        self.assertEqual(self.release()[0], 0)
+        self.assertNotIn("ios-adhoc sync --release", self.calls)
+        self.write("build/do/ios_adhoc_sync", "echo '✗ the build failed'; exit 1")
+        rc, out = self.release("--yes")
+        self.assertEqual((rc, self.calls[-1]), (1, "ios-adhoc sync --release"), out)
+        self.assertEqual(self.sent(), ["publish --mac", "bot approve all --yes", "publish"])
+        # Mended, only that is left.
+        os.remove(self.path("build/do/ios_adhoc_sync"))
+        rc, out = self.release("--yes")
+        self.assertEqual((rc, self.calls), (0, ["ios-adhoc sync --release"]), out)
+
     def test_each_check_stops_it_before_anything_is_sent(self):
         for step in ("test_all", "mac_build", "itest_android_integration", "apk_release", "emu___install", "itest_android_update", "bot_test"):
             with self.subTest(step):

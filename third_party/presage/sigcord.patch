@@ -377,24 +377,27 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
  use crate::model::contacts::Contact;
  use crate::model::previews;
  use crate::model::settings::Settings;
-@@ -98,6 +99,8 @@
+@@ -98,6 +99,10 @@
      pub(crate) unidentified_sender_certificate: Arc<Mutex<Option<SenderCertificate>>>,
      pub(crate) link_preview_client: OnceLock<reqwest::Client>,
      pub(crate) settings: Arc<RwLock<Settings>>,
 +    // sigcord: told of contacts saved in the background (contact_seen.rs).
 +    pub(crate) contact_saved: ContactSaved,
++    // sigcord: no new envelope is taken in while it's set (`hold_messages`).
++    pub(crate) hold_messages: Arc<std::sync::atomic::AtomicBool>,
  
      pub(crate) data: Arc<RegistrationData>,
  }
-@@ -118,6 +121,7 @@
+@@ -118,6 +123,8 @@
              unidentified_sender_certificate: Default::default(),
              link_preview_client: Default::default(),
              settings: Default::default(),
 +            contact_saved: Default::default(),
++            hold_messages: Default::default(),
              data: Arc::new(data),
          }
      }
-@@ -236,6 +240,11 @@
+@@ -236,6 +243,18 @@
          &self.state.data
      }
  
@@ -403,10 +406,33 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
 +        &self.state.contact_saved
 +    }
 +
++    /// sigcord: while it's set, `receive_messages`' stream goes on with its
++    /// own work (new pre-keys) and takes in nothing from Signal. Whoever
++    /// clears it polls the stream again.
++    pub fn hold_messages(&self) -> &Arc<std::sync::atomic::AtomicBool> {
++        &self.state.hold_messages
++    }
++
      /// Returns a clone of a cached push service (with credentials).
      ///
      /// If no service is yet cached, it will create and cache one.
-@@ -1149,6 +1158,7 @@
+@@ -712,7 +731,14 @@
+         let incoming_messages_stream = futures::stream::unfold(init, |mut state| {
+             async move {
+                 loop {
+-                    match state.encrypted_messages.next().await {
++                    // sigcord: not while they're held (`hold_messages`).
++                    let next = future::poll_fn(|cx| {
++                        if state.manager.state.hold_messages.load(std::sync::atomic::Ordering::Relaxed) {
++                            return std::task::Poll::Pending;
++                        }
++                        state.encrypted_messages.poll_next_unpin(cx)
++                    });
++                    match next.await {
+                         Some(Ok(Incoming::Envelope { envelope, ack })) => {
+                             let envelope = {
+                                 // the permit is released at the end of the block (impl Drop)
+@@ -1149,6 +1175,7 @@
                                                  save_message(
                                                      &mut state.manager.store,
                                                      &mut websocket,
@@ -414,7 +440,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
                                                      content.clone(),
                                                      None,
                                                  )
-@@ -1270,8 +1280,10 @@
+@@ -1270,8 +1297,10 @@
      ///
      /// This method will automatically update the [DataMessage::expire_timer] if it is set to
      /// [None] such that the chat will keep the current expire timer. If the expire timer is set,
@@ -427,7 +453,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
      pub async fn send_message(
          &mut self,
          recipient: impl Into<ServiceId>,
-@@ -1290,7 +1302,6 @@
+@@ -1290,7 +1319,6 @@
          let mut content_body: ContentBody = message.into();
  
          self.restore_thread_timer(&thread, &mut content_body).await;
@@ -435,7 +461,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
  
          let sender_certificate = self.sender_certificate().await?;
          let unidentified_access = self
-@@ -1347,6 +1358,7 @@
+@@ -1347,6 +1375,7 @@
          save_message(
              &mut self.store,
              &mut identified_websocket,
@@ -443,7 +469,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
              content.clone(),
              Some(thread),
          )
-@@ -1404,26 +1416,6 @@
+@@ -1404,26 +1433,6 @@
          }))
      }
  
@@ -470,7 +496,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
      /// Uploads one attachment prior to linking them in a message.
      pub async fn upload_attachment(
          &self,
-@@ -1456,8 +1448,10 @@
+@@ -1456,8 +1465,10 @@
      /// Sends one message in a group (v2). The `master_key_bytes` is required to have 32 elements.
      ///
      /// This method will automatically update the [DataMessage::expire_timer] if it is set to
@@ -483,7 +509,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
      pub async fn send_message_to_group(
          &mut self,
          master_key_bytes: &[u8],
-@@ -1471,7 +1465,6 @@
+@@ -1471,7 +1482,6 @@
          let thread = Thread::Group(master_key_bytes);
  
          self.restore_thread_timer(&thread, &mut content_body).await;
@@ -491,7 +517,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
          ensure_data_message_timestamp(&mut content_body, timestamp);
  
          let mut sender = self.new_message_sender().await?;
-@@ -1557,6 +1550,7 @@
+@@ -1557,6 +1567,7 @@
          save_message(
              &mut self.store,
              &mut identified_websocket,
@@ -499,7 +525,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
              content.clone(),
              Some(thread),
          )
-@@ -1952,6 +1946,7 @@
+@@ -1952,6 +1963,7 @@
          save_message(
              &mut self.store,
              &mut identified_websocket,
@@ -507,7 +533,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
              content.clone(),
              None,
          )
-@@ -2623,6 +2618,7 @@
+@@ -2623,6 +2635,7 @@
  async fn save_message<S: Store>(
      store: &mut S,
      identified_websocket: &mut websocket::SignalWebSocket<websocket::Identified>,
@@ -515,7 +541,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
      message: Content,
      override_thread: Option<Thread>,
  ) -> Result<(), Error<S::Error>> {
-@@ -2667,17 +2663,28 @@
+@@ -2667,17 +2680,28 @@
                  // TODO: mark this contact as "created by us" maybe to know whether we should update it or not
                  // NOTE: this needs to happen in the background!
                  let store_inner = store.clone();
@@ -554,7 +580,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
                      {
                          error!(%error, "failed to upsert newly seen contact!");
                      }
-@@ -2910,59 +2917,6 @@
+@@ -2910,59 +2934,6 @@
      Ok(())
  }
  
@@ -1309,3 +1335,54 @@ diff -ruN a/presage-store-sqlite/src/data.rs b/presage-store-sqlite/src/data.rs
          };
          Ok((master_key, group))
      }
+diff -ruN a/presage-store-sqlite/src/lib.rs b/presage-store-sqlite/src/lib.rs
+--- a/presage-store-sqlite/src/lib.rs
++++ b/presage-store-sqlite/src/lib.rs
+@@ -31,14 +31,43 @@
+     pub(crate) trust_new_identities: OnNewIdentity,
+ }
+ 
++/// sigcord: a transaction that writes, and a span that lasts as long, so whoever polls
++/// can see there is one: left unpolled, it keeps every other writer waiting.
++pub(crate) struct Writing {
++    // First: it lets go before the span says so.
++    transaction: sqlx::Transaction<'static, sqlx::Sqlite>,
++    _span: tracing::Span,
++}
++
++impl Writing {
++    pub(crate) async fn commit(self) -> Result<(), sqlx::Error> {
++        let Self { transaction, _span } = self;
++        transaction.commit().await
++    }
++}
++
++impl std::ops::Deref for Writing {
++    type Target = sqlx::SqliteConnection;
++    fn deref(&self) -> &Self::Target {
++        &self.transaction
++    }
++}
++
++impl std::ops::DerefMut for Writing {
++    fn deref_mut(&mut self) -> &mut Self::Target {
++        &mut self.transaction
++    }
++}
++
+ impl SqliteStore {
+     /// Begins a transaction that writes, taking the write lock at once. A deferred transaction
+     /// that reads before it writes fails with `SQLITE_BUSY`, which no busy timeout waits out,
+     /// when another connection to the database writes in between.
+-    pub(crate) async fn begin_write(
+-        &self,
+-    ) -> Result<sqlx::Transaction<'static, sqlx::Sqlite>, sqlx::Error> {
+-        self.db.begin_with("BEGIN IMMEDIATE").await
++    pub(crate) async fn begin_write(&self) -> Result<Writing, sqlx::Error> {
++        // Before it's asked for: it can be ours while nobody polls this.
++        let span = tracing::info_span!("write_transaction");
++        let transaction = self.db.begin_with("BEGIN IMMEDIATE").await?;
++        Ok(Writing { transaction, _span: span })
+     }
+ 
+     pub async fn open(

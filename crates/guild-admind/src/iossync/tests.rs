@@ -300,13 +300,61 @@ impl Fake {
 }
 
 fn settings() -> Settings {
-    Settings { stop: 20, daily_cap: 2, ota_url: OTA.into(), retry_secs: 3600, dry_run: false, force: false }
+    Settings { stop: 20, daily_cap: 2, ota_url: OTA.into(), retry_secs: 3600, dry_run: false, force: false, release: false }
 }
 
 fn tmp() -> PathBuf {
     let d = std::env::temp_dir().join(format!("sg-iossync-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&d).unwrap();
     d
+}
+
+/// The iPhones that have a build get each release, with nobody new waiting.
+#[tokio::test]
+async fn a_release_reaches_the_iphones_that_have_the_last_one() {
+    let dir = tmp();
+    let clock = Arc::new(AtomicU64::new(T0));
+    let mut w = Fake::new(&dir, clock.clone(), &[u(100)]);
+    let mut local = Local::default();
+    let release = Settings { release: true, ..settings() };
+
+    // Nobody has one yet: nothing is built or posted.
+    sync(&mut w, &release, &mut local, T0).await.unwrap();
+    assert_eq!((w.builds, w.sent().len()), (0, 0));
+
+    w.sign_up(&u(1), T0);
+    sync(&mut w, &settings(), &mut local, T0 + 60).await.unwrap();
+    let first = local.uploaded.clone().unwrap().build;
+    w.sent();
+    w.ops.clear();
+
+    // Asked what it would do, it does nothing.
+    sync(&mut w, &Settings { dry_run: true, ..release.clone() }, &mut local, T0 + 90).await.unwrap();
+    assert_eq!((w.builds, w.ops.clone()), (1, vec!["signup-pull".to_string()]));
+    w.ops.clear();
+
+    // Even after a build that failed a moment ago.
+    local.build_failed_at = Some(T0 + 100);
+    sync(&mut w, &release, &mut local, T0 + 120).await.unwrap();
+    assert_eq!(w.ops, ["signup-pull", "signup-release"]);
+    assert_eq!((w.builds, w.uploads), (2, 2));
+    let up = local.uploaded.clone().unwrap();
+    assert!(up.announced && up.build != first && up.udids.contains(&u(1)));
+    let sent = w.sent();
+    assert_eq!(sent.iter().map(|(to, _)| to.as_str()).collect::<Vec<_>>(), ["group", NOTES]);
+    assert_eq!(sent[0].1, format!("sigcord update ios 1.0.0 ({})\n{OTA}/index.html", up.build));
+
+    // A plain run after it has nothing to do.
+    w.ops.clear();
+    sync(&mut w, &settings(), &mut local, T0 + 180).await.unwrap();
+    assert_eq!((w.builds, w.ops.clone()), (2, vec!["signup-pull".to_string()]));
+
+    // Somebody new waits at a release: one build has them both.
+    w.sign_up(&u(2), T0 + 200);
+    w.sent();
+    sync(&mut w, &release, &mut local, T0 + 240).await.unwrap();
+    assert_eq!((w.builds, w.stage(&u(2))), (3, Stage::Told));
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[tokio::test]

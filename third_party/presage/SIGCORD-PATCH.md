@@ -18,7 +18,9 @@ presage-store-sqlite = { path = "../../third_party/presage/presage-store-sqlite"
 
 ## What's here
 
-Only the two crates guild-presage uses, in upstream's layout: `presage/`
+`libsignal-service/` is another project's, with its own
+`SIGCORD-PATCH.md` and patch. The rest is only the two crates
+guild-presage uses, in upstream's layout: `presage/`
 and `presage-store-sqlite/` (with its `migrations/` and sqlx's offline
 query data in `.sqlx/`), and upstream's `LICENSE.md`. Left out:
 `presage-cli`, upstream's workspace `Cargo.toml` and `Cargo.lock` (ours pin
@@ -121,6 +123,18 @@ docs/design/link-cards.md.
   `send_message_to_group` no longer make a preview themselves
   (`fetch_link_previews` is gone): guild-presage's `link_cards.rs` does.
 
+**Writes that can be seen.** `presage-store-sqlite/src/lib.rs`: each
+transaction that writes comes with a `write_transaction` span, open from
+before it's asked for until it's over. presage writes inside its receive
+stream; guild-presage must not leave that stream unpolled in the middle of
+one, or whoever writes next waits for it until SQLite gives up
+(`session_lock.rs`).
+
+**Holding messages back.** `presage/src/manager/registered.rs`: while
+`Manager::hold_messages` is set, the receive stream goes on with its own
+work and takes in no envelope. presage tells Signal it has a message before
+it hands it on, so one taken in while the caller is busy could be lost.
+
 ## Updating presage
 
 1. Check whether upstream now keeps `announcements_only` itself. If it
@@ -134,12 +148,16 @@ docs/design/link-cards.md.
 3. Apply the patch: `patch -p1 < sigcord.patch` in the new copy. Redo any
    rejected hunks by hand, keeping the `sigcord:` markers.
 4. Regenerate `sigcord.patch` against the pristine copy, leaving out this
-   file and the patch itself, and strip the timestamps:
+   file, the patch itself and `libsignal-service/`, and strip the
+   timestamps:
 
    ```
    diff -ruN a b > sigcord.patch    # a = pristine upstream, b = this directory
    ```
 
-5. Update the commit at the top of this file, run `cargo update -p presage
+5. If the new presage names another libsignal-service rev, vendor that one
+   too (`libsignal-service/SIGCORD-PATCH.md`): the `[patch]` keeps ours in
+   use whatever rev presage asks for.
+6. Update the commit at the top of this file, run `cargo update -p presage
    -p presage-store-sqlite` in `mobile/rust` and `apps/desktop`, then
    `./dev test-all`.

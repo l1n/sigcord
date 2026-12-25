@@ -250,10 +250,10 @@ fn cut_long_text(d: &mut presage::proto::DataMessage) {
 }
 
 /// The devices of `who` we'd have sent to: device 1 and every other we
-/// have a session with (as libsignal-service sends), less our own.
+/// have a session to write on with (as libsignal-service sends), less our own.
 async fn devices(m: &Mgr, who: Uuid, me: Uuid, my_device: u32) -> Vec<u32> {
     let store = m.store().aci_protocol_store();
-    let mut d: Vec<u32> = store.get_sub_device_sessions(&ServiceId::Aci(who.into())).await.unwrap_or_default().into_iter().map(u32::from).collect();
+    let mut d: Vec<u32> = store.get_usable_sub_devices(&ServiceId::Aci(who.into())).await.unwrap_or_default().into_iter().map(u32::from).collect();
     d.push(1);
     if who == me {
         d.retain(|x| *x != my_device);

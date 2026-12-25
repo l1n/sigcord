@@ -18,11 +18,12 @@
 //! works the same with any log settings.
 
 use std::cell::{Cell, RefCell};
+use std::sync::OnceLock;
 use tracing::callsite::Identifier;
 use tracing::field::{Field, Visit};
 use tracing::level_filters::LevelFilter;
 use tracing::span::{Attributes, Id, Record};
-use tracing::subscriber::{Interest, Subscriber};
+use tracing::subscriber::{Interest, NoSubscriber, Subscriber};
 use tracing::{Dispatch, Event, Level, Metadata};
 
 /// A retry receipt as presage logs it (`DecryptionErrorMessage`'s fields).
@@ -67,7 +68,7 @@ thread_local! {
     static SEEN: RefCell<Seen> = RefCell::new(Seen::default());
     /// Envelopes being opened: span id and, for our own ids, how many
     /// handles to it are alive.
-    static OPEN: RefCell<Vec<(u64, usize)>> = const { RefCell::new(Vec::new()) };
+    static OPEN: RefCell<Vec<Open>> = const { RefCell::new(Vec::new()) };
     /// What the app's subscriber said about the callsite just asked about.
     static INNER_ON: RefCell<Option<(Identifier, bool)>> = const { RefCell::new(None) };
     static NEXT: Cell<u64> = const { Cell::new(1) };
@@ -75,6 +76,14 @@ thread_local! {
     /// (only a sealed one with a known sender comes back as an error), so
     /// session_lock.rs hands these on by themselves.
     static FAILED: RefCell<Vec<Seen>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A span that's open: its id, how many handles on it are ours to count, and
+/// whether it's a write or an envelope.
+struct Open {
+    id: u64,
+    handles: usize,
+    write: bool,
 }
 
 /// The envelopes presage couldn't open since last asked.
@@ -90,6 +99,16 @@ fn ours_id(id: &Id) -> bool {
     id.into_u64() & OURS == OURS
 }
 
+/// presage's store has a transaction that writes, or is asking for one.
+fn write_span(m: &Metadata<'_>) -> bool {
+    m.is_span() && m.name() == "write_transaction" && m.target().starts_with("presage_store_sqlite")
+}
+
+/// A span we follow until it closes.
+fn followed(m: &Metadata<'_>) -> bool {
+    envelope_span(m) || write_span(m)
+}
+
 fn envelope_span(m: &Metadata<'_>) -> bool {
     m.is_span() && m.name() == "open_envelope" && m.target().starts_with("libsignal_service")
 }
@@ -101,7 +120,13 @@ fn noted_event(m: &Metadata<'_>) -> bool {
 /// Whether presage is in the middle of opening an envelope (between
 /// loading a session and storing it back).
 pub(crate) fn in_envelope() -> bool {
-    OPEN.with(|o| !o.borrow().is_empty())
+    OPEN.with(|o| o.borrow().iter().any(|s| !s.write))
+}
+
+/// Whether presage's stream is in the middle of writing to the database,
+/// which everyone else who writes then waits for.
+pub(crate) fn writing() -> bool {
+    OPEN.with(|o| o.borrow().iter().any(|s| s.write))
 }
 
 /// What was noted since the last call.
@@ -113,7 +138,37 @@ pub(crate) fn take() -> Seen {
 pub(crate) fn dispatch() -> Dispatch {
     let inner = tracing::dispatcher::get_default(Dispatch::clone);
     let max = LevelFilter::current().max(LevelFilter::INFO);
+    if inner.is::<NoSubscriber>() {
+        static BESIDE: OnceLock<Dispatch> = OnceLock::new();
+        BESIDE.get_or_init(|| Dispatch::new(Silent));
+    }
     Dispatch::new(Tap { inner, max })
+}
+
+/// Wants nothing, and is there so that a tap isn't the only subscriber.
+/// While there's just one, tracing asks only the current thread's default
+/// about a new span or line: one first met outside the tap (our own write to
+/// the database, not the stream's) would be off for good, also inside it.
+struct Silent;
+
+impl Subscriber for Silent {
+    fn register_callsite(&self, _: &'static Metadata<'static>) -> Interest {
+        Interest::never()
+    }
+    fn enabled(&self, _: &Metadata<'_>) -> bool {
+        false
+    }
+    fn max_level_hint(&self) -> Option<LevelFilter> {
+        Some(LevelFilter::OFF)
+    }
+    fn new_span(&self, _: &Attributes<'_>) -> Id {
+        Id::from_u64(1)
+    }
+    fn record(&self, _: &Id, _: &Record<'_>) {}
+    fn record_follows_from(&self, _: &Id, _: &Id) {}
+    fn event(&self, _: &Event<'_>) {}
+    fn enter(&self, _: &Id) {}
+    fn exit(&self, _: &Id) {}
 }
 
 pub(crate) struct Tap {
@@ -130,7 +185,7 @@ impl Tap {
 impl Subscriber for Tap {
     fn register_callsite(&self, m: &'static Metadata<'static>) -> Interest {
         let inner = self.inner.register_callsite(m);
-        if envelope_span(m) || noted_event(m) {
+        if followed(m) || noted_event(m) {
             Interest::sometimes()
         } else {
             inner
@@ -139,7 +194,7 @@ impl Subscriber for Tap {
 
     fn enabled(&self, m: &Metadata<'_>) -> bool {
         let on = self.inner.enabled(m);
-        if envelope_span(m) || noted_event(m) {
+        if followed(m) || noted_event(m) {
             INNER_ON.with(|c| *c.borrow_mut() = Some((m.callsite(), on)));
             return true;
         }
@@ -152,14 +207,17 @@ impl Subscriber for Tap {
 
     fn new_span(&self, a: &Attributes<'_>) -> Id {
         let m = a.metadata();
-        if !envelope_span(m) {
+        if !followed(m) {
             return self.inner.new_span(a);
         }
-        // A new envelope: whatever was noted before belongs to an earlier one.
-        let mut v = Notes::default();
-        a.record(&mut v);
-        let (sent_at, source_device) = v.envelope.as_deref().map(parse_envelope).unwrap_or_default();
-        SEEN.with(|s| *s.borrow_mut() = Seen { sent_at, source_device, ..Default::default() });
+        let write = write_span(m);
+        if !write {
+            // A new envelope: whatever was noted before belongs to an earlier one.
+            let mut v = Notes::default();
+            a.record(&mut v);
+            let (sent_at, source_device) = v.envelope.as_deref().map(parse_envelope).unwrap_or_default();
+            SEEN.with(|s| *s.borrow_mut() = Seen { sent_at, source_device, ..Default::default() });
+        }
         let id = if Tap::inner_said(m).unwrap_or(true) {
             self.inner.new_span(a)
         } else {
@@ -170,7 +228,7 @@ impl Subscriber for Tap {
             });
             Id::from_u64(OURS | n.max(1))
         };
-        OPEN.with(|o| o.borrow_mut().push((id.into_u64(), 1)));
+        OPEN.with(|o| o.borrow_mut().push(Open { id: id.into_u64(), handles: 1, write }));
         id
     }
 
@@ -214,7 +272,7 @@ impl Subscriber for Tap {
     fn clone_span(&self, id: &Id) -> Id {
         if ours_id(id) {
             let raw = id.into_u64();
-            OPEN.with(|o| o.borrow_mut().iter_mut().filter(|(i, _)| *i == raw).for_each(|(_, n)| *n += 1));
+            OPEN.with(|o| o.borrow_mut().iter_mut().filter(|s| s.id == raw).for_each(|s| s.handles += 1));
             return id.clone();
         }
         self.inner.clone_span(id)
@@ -225,10 +283,10 @@ impl Subscriber for Tap {
         let closed = if ours_id(&id) {
             OPEN.with(|o| {
                 let mut o = o.borrow_mut();
-                match o.iter_mut().find(|(i, _)| *i == raw) {
-                    Some((_, n)) => {
-                        *n = n.saturating_sub(1);
-                        *n == 0
+                match o.iter_mut().find(|s| s.id == raw) {
+                    Some(s) => {
+                        s.handles = s.handles.saturating_sub(1);
+                        s.handles == 0
                     }
                     None => true,
                 }
@@ -237,7 +295,7 @@ impl Subscriber for Tap {
             self.inner.try_close(id)
         };
         if closed {
-            OPEN.with(|o| o.borrow_mut().retain(|(i, _)| *i != raw));
+            OPEN.with(|o| o.borrow_mut().retain(|s| s.id != raw));
         }
         closed
     }
@@ -465,6 +523,33 @@ mod tests {
         let seen = take();
         assert_eq!(seen.failed_from, Some((friend.addr.name().to_string(), 1)));
         assert_eq!(seen.ratchet_key, Some(m.sender_ratchet_key().serialize().to_vec()));
+    }
+
+    /// The store's own transactions, by the name it gives them.
+    #[tokio::test]
+    async fn a_write_is_seen_until_its_over() {
+        use std::future::Future as _;
+        use presage::store::ContentsStore as _;
+        let dir = std::env::temp_dir().join(format!("sg-tap-write-{}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let url = format!("sqlite://{}", dir.join("store.db").display());
+        let mut store = presage_store_sqlite::SqliteStore::open(&url, presage_store_sqlite::OnNewIdentity::Trust).await.unwrap();
+        let tap = dispatch();
+        let mut seen = false;
+        {
+            let mut write = std::pin::pin!(store.clear_profiles());
+            std::future::poll_fn(|cx| {
+                let r = tracing::dispatcher::with_default(&tap, || write.as_mut().poll(cx));
+                assert!(!in_envelope());
+                seen |= r.is_pending() && writing();
+                r
+            })
+            .await
+            .unwrap();
+        }
+        assert!(seen && !writing());
+        presage::store::Store::close(&store).await.unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Everything else goes to the app's subscriber as before.

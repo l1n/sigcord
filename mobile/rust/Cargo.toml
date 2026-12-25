@@ -20,6 +20,11 @@ libsqlite3-sys = { path = "../../third_party/libsqlite3-sys" }
 presage = { path = "../../third_party/presage/presage" }
 presage-store-sqlite = { path = "../../third_party/presage/presage-store-sqlite" }
 
+# And the libsignal-service under it, so no message is lost to a session set
+# aside: see third_party/presage/libsignal-service/SIGCORD-PATCH.md.
+[patch."https://github.com/whisperfish/libsignal-service-rs"]
+libsignal-service = { path = "../../third_party/presage/libsignal-service" }
+
 # Debug builds keep only line tables for our code (backtraces still name
 # the file and line) and no debug info for dependencies: full debug info
 # made each build copy several GB of objects on macOS (./dev prune).

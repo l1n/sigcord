@@ -11,3 +11,7 @@ GeneratedPluginRegistrant.java
 key.properties
 **/*.keystore
 **/*.jks
+
+# Kotlin's compile sessions: there for seconds, long enough for release-all
+# to say the checkout has changes.
+/.kotlin/

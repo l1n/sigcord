@@ -101,6 +101,8 @@ pub struct Registered {
     pub(crate) settings: Arc<RwLock<Settings>>,
     // sigcord: told of contacts saved in the background (contact_seen.rs).
     pub(crate) contact_saved: ContactSaved,
+    // sigcord: no new envelope is taken in while it's set (`hold_messages`).
+    pub(crate) hold_messages: Arc<std::sync::atomic::AtomicBool>,
 
     pub(crate) data: Arc<RegistrationData>,
 }
@@ -122,6 +124,7 @@ impl Registered {
             link_preview_client: Default::default(),
             settings: Default::default(),
             contact_saved: Default::default(),
+            hold_messages: Default::default(),
             data: Arc::new(data),
         }
     }
@@ -243,6 +246,13 @@ impl<S: Store> Manager<S, Registered> {
     /// sigcord: whom to tell of contacts saved in the background.
     pub fn contact_saved(&self) -> &ContactSaved {
         &self.state.contact_saved
+    }
+
+    /// sigcord: while it's set, `receive_messages`' stream goes on with its
+    /// own work (new pre-keys) and takes in nothing from Signal. Whoever
+    /// clears it polls the stream again.
+    pub fn hold_messages(&self) -> &Arc<std::sync::atomic::AtomicBool> {
+        &self.state.hold_messages
     }
 
     /// Returns a clone of a cached push service (with credentials).
@@ -721,7 +731,14 @@ impl<S: Store> Manager<S, Registered> {
         let incoming_messages_stream = futures::stream::unfold(init, |mut state| {
             async move {
                 loop {
-                    match state.encrypted_messages.next().await {
+                    // sigcord: not while they're held (`hold_messages`).
+                    let next = future::poll_fn(|cx| {
+                        if state.manager.state.hold_messages.load(std::sync::atomic::Ordering::Relaxed) {
+                            return std::task::Poll::Pending;
+                        }
+                        state.encrypted_messages.poll_next_unpin(cx)
+                    });
+                    match next.await {
                         Some(Ok(Incoming::Envelope { envelope, ack })) => {
                             let envelope = {
                                 // the permit is released at the end of the block (impl Drop)

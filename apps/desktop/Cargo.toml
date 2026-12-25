@@ -260,6 +260,11 @@ ringrtc = { path = "../../third_party/ringrtc/src/rust" }
 presage = { path = "../../third_party/presage/presage" }
 presage-store-sqlite = { path = "../../third_party/presage/presage-store-sqlite" }
 
+# And the libsignal-service under it, so no message is lost to a session set
+# aside: see third_party/presage/libsignal-service/SIGCORD-PATCH.md.
+[patch."https://github.com/whisperfish/libsignal-service-rs"]
+libsignal-service = { path = "../../third_party/presage/libsignal-service" }
+
 # Unoptimized ML-KEM can stack-overflow decrypting PQXDH prekey messages.
 [profile.dev.package.libcrux-ml-kem]
 opt-level = 3
