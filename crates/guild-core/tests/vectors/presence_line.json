@@ -1,5 +1,5 @@
 {
- "about": "The line under our own name and our avatar's dot: Not connected, else our custom status (shown and sent with sharing off too, until it runs out), else our state when shared (our offline is Invisible), else Connected to Signal; Do Not Disturb holds back notifications only while shared.",
+ "about": "The line under our own name and our avatar's dot: Not connected, else our custom status (shown and sent with sharing off too, until it runs out), else our state when shared (our offline is Invisible), else Connected to Signal, or on the demo's made-up network (demo) that it's a demo; Do Not Disturb holds back notifications only while shared.",
  "core": "guild_core::presence::my_view",
  "pure": null,
  "dart": null,
@@ -160,6 +160,24 @@
    "out": {
     "line": "Connected to Signal",
     "line_kind": "connected",
+    "dot": "",
+    "status_line": null,
+    "dnd": false
+   }
+  },
+  {
+   "in": {
+    "presence": {
+     "share": false,
+     "state": "online"
+    },
+    "now": 1797822000000,
+    "connected": true,
+    "demo": true
+   },
+   "out": {
+    "line": "Demo: nothing sent",
+    "line_kind": "demo",
     "dot": "",
     "status_line": null,
     "dnd": false

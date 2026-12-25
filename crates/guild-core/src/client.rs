@@ -302,7 +302,7 @@ struct Inner {
     /// Bots' forms for us (see [`Client::modal_requests`]).
     modal_requests: broadcast::Sender<crate::views::ModalView>,
     /// Call signaling for a calling engine (see [`Client::call_signals`]).
-    call_signals: broadcast::Sender<CallSignalEvent>,
+    call_signals: crate::feed::Feed<CallSignalEvent>,
     sticker_cache: Mutex<stickers::ByteLru>,
     /// Recent stickers and our packs' order (stickers.json), loaded when first asked for.
     sticker_prefs: Mutex<Option<stickers::Prefs>>,
@@ -434,6 +434,7 @@ impl Client {
     pub async fn start(backend: Arc<dyn Backend>, opts: ClientOptions) -> Client {
         let mut engine = Engine::new(backend.me());
         engine.set_device(device_id(opts.data_dir.as_deref()));
+        engine.set_made_up(backend.made_up());
         let mut store = None;
         if let Some(dir) = &opts.data_dir {
             match load_snapshot(dir, &opts.vault) {
@@ -477,7 +478,7 @@ impl Client {
                 interactions: broadcast::channel(256).0,
                 app_invites: broadcast::channel(64).0,
                 modal_requests: broadcast::channel(64).0,
-                call_signals: broadcast::channel(256).0,
+                call_signals: Default::default(),
                 sticker_cache: Mutex::new(stickers::ByteLru::new()),
                 sticker_prefs: Mutex::new(None),
                 emoji_use: Mutex::new(None),
@@ -1026,7 +1027,7 @@ impl Client {
                 let offer = matches!(signal, crate::backend::CallSignal::Offer { .. });
                 let request = offer && crate::ids::dm_group(&peer).is_some_and(|g| e.is_request(&g));
                 if !e.is_blocked(&peer) && !request {
-                    let _ = self.inner.call_signals.send(CallSignalEvent { peer, device, at, to_device, signal });
+                    self.inner.call_signals.send(CallSignalEvent { peer, device, at, to_device, signal });
                 }
                 None
             }
@@ -1051,8 +1052,9 @@ impl Client {
     }
 
     /// Call signaling as it arrives, for a calling engine (RingRTC). Nothing
-    /// in this crate places or takes calls.
-    pub fn call_signals(&self) -> broadcast::Receiver<CallSignalEvent> {
+    /// in this crate places or takes calls. None is lost, however far
+    /// behind the engine is (`feed`).
+    pub fn call_signals(&self) -> tokio::sync::mpsc::UnboundedReceiver<CallSignalEvent> {
         self.inner.call_signals.subscribe()
     }
 

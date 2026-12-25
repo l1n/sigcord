@@ -1757,6 +1757,18 @@ impl Backend for Offline {
     }
 }
 
+/// Our own line on the demo's network says it's a demo; any other
+/// backend's keeps saying it's Signal.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_demo_says_nothing_is_sent() {
+    let demo = guild_core::demo::start(None, false).await.unwrap();
+    let v = demo.you.my_presence_view();
+    assert_eq!((v.line.as_str(), v.line_kind.as_str()), ("Demo: nothing sent", "demo"));
+    let real = Client::start(Arc::new(Offline(Aci::new("someone"))), ClientOptions::default()).await;
+    let v = real.my_presence_view();
+    assert_eq!((v.line.as_str(), v.line_kind.as_str()), ("Connected to Signal", "connected"));
+}
+
 /// Everything already seen stays readable with no network after a restart:
 /// history beyond the in-memory window, reactions, custom emoji images and
 /// attachments.
@@ -5151,7 +5163,7 @@ async fn demo_calls_act_it_out() {
     let mut calls = DemoCalls::new(w.mobile.clone());
     calls.answer_after = Duration::from_millis(50);
     let mut ev = calls.events();
-    async fn phase(ev: &mut tokio::sync::broadcast::Receiver<CallEvent>) -> CallPhase {
+    async fn phase(ev: &mut tokio::sync::mpsc::UnboundedReceiver<CallEvent>) -> CallPhase {
         loop {
             if let CallEvent::Phase { phase, .. } = tokio::time::timeout(WAIT, ev.recv()).await.unwrap().unwrap() {
                 return phase;
@@ -5228,8 +5240,8 @@ async fn demo_group_calls() {
     calls.seat(&g, &w.ada.me());
     assert_eq!(calls.peek_group(&g).await.unwrap(), vec![w.ada.me()]);
     let mut ev = calls.events();
-    calls.join_group(&g, false).await.unwrap();
-    assert!(calls.join_group(&g, false).await.is_err());
+    calls.join_group(&g).await.unwrap();
+    assert!(calls.join_group(&g).await.is_err());
     let mut phases = vec![];
     while phases.last() != Some(&GroupCallPhase::Joined) {
         if let CallEvent::Group { phase, .. } = ev.recv().await.unwrap() {
@@ -5238,7 +5250,7 @@ async fn demo_group_calls() {
     }
     assert_eq!(phases, [GroupCallPhase::Connecting, GroupCallPhase::Joining, GroupCallPhase::Joined]);
     // Ada was already sitting in it.
-    async fn people(ev: &mut tokio::sync::broadcast::Receiver<CallEvent>) -> Vec<CallPerson> {
+    async fn people(ev: &mut tokio::sync::mpsc::UnboundedReceiver<CallEvent>) -> Vec<CallPerson> {
         loop {
             if let CallEvent::GroupPeople { people, .. } = ev.recv().await.unwrap() {
                 break people;
@@ -5275,7 +5287,7 @@ async fn demo_group_calls() {
             break;
         }
     }
-    calls.join_group(&g, false).await.unwrap();
+    calls.join_group(&g).await.unwrap();
 }
 
 /// Demo mode's call links: made, read back, joined as a group call under
@@ -5354,7 +5366,7 @@ async fn stage_channels() {
     let room = view(&w.owner).group;
     let group = GroupId::from_base64(&room).unwrap();
     let mut ev = calls.events();
-    calls.join_group(&group, false).await.unwrap();
+    calls.join_group(&group).await.unwrap();
     calls.group_join_by(&w.mobile.me(), false);
     calls.group_hand_by(&w.mobile.me(), true);
     calls.raise_hand(true);
@@ -5398,7 +5410,10 @@ async fn stage_calls_follow_core() {
     async fn act(calls: &DemoCalls, actions: Vec<CallAction>, said: &mut Vec<CallAction>) {
         for a in actions {
             match &a {
-                CallAction::Join { group, muted } => calls.join_group(group, *muted).await.unwrap(),
+                CallAction::Join { group, muted } => {
+                    calls.begin(*muted);
+                    calls.join_group(group).await.unwrap()
+                }
                 CallAction::SetMuted { muted } => calls.set_muted(*muted),
                 CallAction::Leave => calls.leave_group(),
                 _ => {}
@@ -5485,7 +5500,10 @@ async fn direct_calls_follow_core() {
                 CallAction::Accept { call } => calls.accept(*call),
                 CallAction::Hangup => calls.hangup(),
                 CallAction::Busy { peer, call } => calls.busy(peer, *call),
-                CallAction::Join { group, muted } => calls.join_group(group, *muted).await.unwrap(),
+                CallAction::Join { group, muted } => {
+                    calls.begin(*muted);
+                    calls.join_group(group).await.unwrap()
+                }
                 CallAction::Leave => calls.leave_group(),
                 _ => {}
             }
@@ -5494,7 +5512,7 @@ async fn direct_calls_follow_core() {
         back
     }
     // The engine's events until `done` (each through core, as the apps do).
-    async fn until_state(s: &mut GroupCallState, ev: &mut tokio::sync::broadcast::Receiver<CallEvent>, calls: &DemoCalls, around: &Around, said: &mut Vec<CallAction>, done: impl Fn(&GroupCallState) -> bool) {
+    async fn until_state(s: &mut GroupCallState, ev: &mut tokio::sync::mpsc::UnboundedReceiver<CallEvent>, calls: &DemoCalls, around: &Around, said: &mut Vec<CallAction>, done: impl Fn(&GroupCallState) -> bool) {
         while !done(s) {
             let e = tokio::time::timeout(WAIT, ev.recv()).await.unwrap().unwrap();
             let out = s.on_event(&e, around, guild_core::ids::now_ms());
@@ -5581,7 +5599,7 @@ async fn speaking() {
     let calls = DemoCalls::new(w.mobile.clone());
     let g = general(&w);
     let mut ev = calls.events();
-    calls.join_group(&g, false).await.unwrap();
+    calls.join_group(&g).await.unwrap();
     calls.group_speaking_by(&w.ada.me(), true);
     calls.group_speaking_by(&w.ada.me(), false);
     let mut seen = vec![];
@@ -5606,7 +5624,7 @@ async fn demo_deafen() {
 
     let g = general(&w);
     let mut ev = calls.events();
-    calls.join_group(&g, false).await.unwrap();
+    calls.join_group(&g).await.unwrap();
     // As an app does: one MuteState, the engine told what changed.
     let mut ours = MuteState::default();
     let before = ours;
@@ -5624,9 +5642,10 @@ async fn demo_deafen() {
         }
     }
     calls.leave_group();
-    assert!(!calls.deafened(), "a call's over: the next one starts heard");
-    calls.join_group(&g, false).await.unwrap();
-    assert!(!calls.deafened());
+    assert!(!calls.deafened(), "a call's over");
+    calls.begin(false);
+    calls.join_group(&g).await.unwrap();
+    assert!(!calls.deafened(), "the next one starts heard");
 }
 
 // ------------------------------------------------------ plain Signal chats
@@ -6710,12 +6729,12 @@ async fn a_call_turned_away_busy_is_missed_at_once() {
     calls.ring(&cy.me());
     until("Cy's call, missed", || missed(&cy) == 1).await;
     calls.hangup();
-    calls.join_group(&GroupId([9; 32]), false).await.unwrap();
+    calls.join_group(&GroupId([9; 32])).await.unwrap();
     let id = calls.ring(&cy.me());
     calls.busy(&cy.me(), id);
     until("and again", || missed(&cy) == 2).await;
     let mut ended = false;
-    while let Ok(Ok(e)) = tokio::time::timeout(Duration::from_millis(200), ev.recv()).await {
+    while let Ok(Some(e)) = tokio::time::timeout(Duration::from_millis(200), ev.recv()).await {
         ended |= matches!(e, CallEvent::Phase { call, phase: CallPhase::Ended(ref r), .. } if call == id && r == "AppDroppedCall");
     }
     assert!(ended, "the demo drops it, as RingRTC does");

@@ -37,8 +37,9 @@ pub(crate) fn chip(id: impl Into<ElementId>, text: impl Into<SharedString>, on: 
 
 /// Enter does nothing to a dialog itself. The component library has it
 /// close one as OK would, but our dialogs act by their own buttons: it threw
-/// away what was typed. A box that wants Enter hears `PressEnter`, and a
-/// button with the focus is still pressed by it.
+/// away what was typed. A box that wants Enter hears `PressEnter` (a
+/// dialog of one box through [`Submit`]), and a button with the focus is
+/// still pressed by it.
 pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("enter", NoAction, Some("Dialog"))]);
 }
@@ -54,6 +55,71 @@ pub(crate) fn footer(ok: &'static str, on_ok: impl Fn(&mut Window, &mut App) + '
             on_ok(w, cx);
             w.close_dialog(cx);
         }))
+}
+
+/// What a dialog's main button does, for the button and for Enter in the
+/// dialog's box alike: Discord's Enter submits a dialog whose only text
+/// box is one line. Not one with a red button, nor a form of several
+/// boxes, where Enter is too easily pressed on the way.
+#[derive(Clone)]
+pub(crate) struct Submit {
+    ready: Rc<dyn Fn(&App) -> bool>,
+    go: Rc<dyn Fn(&mut Window, &mut App)>,
+}
+
+impl Submit {
+    pub(crate) fn new(go: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        Submit { ready: Rc::new(|_| true), go: Rc::new(go) }
+    }
+
+    /// Does `go`, then closes the dialog.
+    pub(crate) fn closing(go: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        Self::new(move |w, cx| {
+            go(w, cx);
+            w.close_dialog(cx);
+        })
+    }
+
+    /// Only while `ready`: the button is disabled else, and Enter does
+    /// nothing.
+    pub(crate) fn when(self, ready: impl Fn(&App) -> bool + 'static) -> Self {
+        Submit { ready: Rc::new(ready), ..self }
+    }
+
+    fn press(&self, window: &mut Window, cx: &mut App) {
+        if (self.ready)(cx) {
+            (self.go)(window, cx)
+        }
+    }
+
+    /// `button`, doing this.
+    pub(crate) fn on(&self, button: Button, cx: &App) -> Button {
+        let me = self.clone();
+        button.disabled(!(self.ready)(cx)).on_click(move |_, w, cx| me.press(w, cx))
+    }
+
+    /// Enter in `field` presses it, while what this returns is kept (by the
+    /// dialog's builder, so it goes with the dialog). The Enter that ends
+    /// an input method's composition is the input method's.
+    pub(crate) fn on_enter(&self, field: &Entity<InputState>, window: &mut Window, cx: &mut App) -> Subscription {
+        let me = self.clone();
+        window.subscribe(field, cx, move |field, ev: &InputEvent, w, cx| {
+            if matches!(ev, InputEvent::PressEnter { .. }) && !field.read(cx).is_composing() {
+                me.press(w, cx)
+            }
+        })
+    }
+
+    /// Cancel, and the button, called `ok`.
+    pub(crate) fn footer(&self, ok: impl Into<SharedString>, cx: &App) -> Div {
+        div()
+            .flex()
+            .justify_end()
+            .gap_2()
+            .pt_3()
+            .child(Button::new("cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx)))
+            .child(self.on(Button::new("ok").primary().label(ok.into()), cx))
+    }
 }
 
 /// Cancel plus the button that does it: red (`danger`) for things that
@@ -684,13 +750,15 @@ pub fn confirm_delete_channel(app: Entity<GuildApp>, sid: ServerId, cid: Channel
 pub fn open_create_category(app: Entity<GuildApp>, this: &mut GuildApp, window: &mut Window, cx: &mut Context<GuildApp>) {
     let Some(sid) = this.server_id() else { return };
     let name = input(window, cx, "Category name", "");
-    window.open_dialog(cx, move |d, _, _| {
-        let (name2, app2, sid2) = (name.clone(), app.clone(), sid.clone());
-        d.title(guild_core::menu_words::CREATE_CATEGORY).w(px(400.)).child(label(guild_core::menu_words::CATEGORY_NAME.to_uppercase())).child(Input::new(&name)).footer(footer("Create", move |_, cx| {
-            let n = value(&name2, cx);
-            let sid = sid2.clone();
-            app2.update(cx, |a, cx| a.run(cx, move |c| async move { c.create_category(&sid, &n).await.map(|_| ()) }));
-        }))
+    let name2 = name.clone();
+    let submit = Submit::closing(move |_, cx| {
+        let (n, sid) = (value(&name2, cx), sid.clone());
+        app.update(cx, |a, cx| a.run(cx, move |c| async move { c.create_category(&sid, &n).await.map(|_| ()) }));
+    });
+    let enter = submit.on_enter(&name, window, cx);
+    window.open_dialog(cx, move |d, _, cx| {
+        let _ = &enter;
+        d.title(guild_core::menu_words::CREATE_CATEGORY).w(px(400.)).child(label(guild_core::menu_words::CATEGORY_NAME.to_uppercase())).child(Input::new(&name)).footer(submit.footer("Create", cx))
     });
 }
 
@@ -1153,22 +1221,25 @@ pub fn open_nickname(app: Entity<GuildApp>, this: &mut GuildApp, who: Aci, windo
             s
         })
     };
-    window.open_dialog(cx, move |d, _, _| {
-        let (nick2, app2, sid2, who2) = (nick.clone(), app.clone(), sid.clone(), who.clone());
+    let nick2 = nick.clone();
+    let submit = Submit::closing(move |_, cx| {
+        let n = value(&nick2, cx);
+        let nickname = (!n.is_empty()).then_some(n);
+        let (sid, who) = (sid.clone(), who.clone());
+        app.update(cx, |a, cx| {
+            a.run(cx, move |c| async move { c.set_member_nickname(&sid, &who, nickname).await })
+        });
+    });
+    let enter = submit.on_enter(&nick, window, cx);
+    window.open_dialog(cx, move |d, _, cx| {
+        let _ = &enter;
         d.title(form.title.clone())
             .w(px(420.))
             .child(div().text_xs().text_color(t::muted()).child(SharedString::from(form.body.clone())))
             .child(label(form.label.to_uppercase()))
             .child(Input::new(&nick))
             .child(div().pt_1().text_xs().text_color(t::faint()).child(SharedString::from(form.hint.clone())))
-            .footer(footer("Save", move |_, cx| {
-                let n = value(&nick2, cx);
-                let nickname = (!n.is_empty()).then_some(n);
-                let (sid, who) = (sid2.clone(), who2.clone());
-                app2.update(cx, |a, cx| {
-                    a.run(cx, move |c| async move { c.set_member_nickname(&sid, &who, nickname).await })
-                });
-            }))
+            .footer(submit.footer("Save", cx))
     });
 }
 

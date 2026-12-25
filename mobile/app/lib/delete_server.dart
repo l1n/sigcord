@@ -87,7 +87,7 @@ class _TypeToConfirmState extends State<_TypeToConfirm> {
             onChanged: (_) {
               if (_wrong) setState(() => _wrong = false);
             },
-            onSubmitted: (_) => _press(),
+            // No onSubmitted: a red button wants pressing, as the computer's.
           ),
         ]),
       ),

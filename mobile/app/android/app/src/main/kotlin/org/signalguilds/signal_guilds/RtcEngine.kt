@@ -109,9 +109,15 @@ class RtcEngine(
         var relays: JSONArray? = null
         var video = false
 
+        /** We answered it. */
+        var accepted = false
+
         /** It connected; our microphone's sound was seen going out (logged once). */
         var connected = false
         var heardMic = false
+
+        /** Placed or answered (core's DirectLive::ours): else it only rings us, and gives way to a call we start. */
+        val ours get() = outgoing || accepted || connected
     }
 
     private var direct: Direct? = null
@@ -145,11 +151,10 @@ class RtcEngine(
 
     /**
      * Deafened: nothing of the call plays, through our RingRTC's Deafen
-     * (third_party/ringrtc/SIGCORD-PATCH.md), as on desktop. Kept through a
-     * call's setup, since RingRTC makes the call a moment after we ask, and
-     * given to the call once it's there. Each call starts heard: the app
-     * undeafens before asking for one (lib/calls.dart), and an incoming
-     * call or a call's end clears it.
+     * (third_party/ringrtc/SIGCORD-PATCH.md), as on desktop. Kept, as
+     * [muted] is, through a call's setup, since RingRTC makes the call a
+     * moment after we ask, and given to the call once it's there: only
+     * [begin] starts them afresh.
      */
     private var deafened = false
 
@@ -185,13 +190,41 @@ class RtcEngine(
     /** Call [peer] (voice). [device] is our device id. */
     fun place(peer: String, device: Int, relays: JSONArray?) = rtc.execute {
         val m = manager ?: return@execute phase(peer, "0", "rejected", reason = "NotStarted")
-        if (direct != null || group != null) return@execute phase(peer, "0", "rejected", reason = "AlreadyInCall")
+        if (direct?.ours == true || group != null) return@execute phase(peer, "0", "rejected", reason = "AlreadyInCall")
+        giveWay()
         direct = Direct(peer, true, device).also { it.relays = relays }
-        muted = false
         guard { m.call(Peer(peer), CallManager.CallMediaType.AUDIO_CALL, device) }
     }
 
+    /**
+     * The call only ringing us gives way to one of ours. Core sends its
+     * busy if it has heard of the call (it rang); otherwise we do, as in
+     * onStartCall. Never the group call's or placed call's end: RingRTC's
+     * word that this one ended no longer finds it in [direct].
+     */
+    private fun giveWay() {
+        val d = direct?.takeIf { !it.ours } ?: return
+        direct = null
+        video.callEnded()
+        val id = d.id ?: return
+        if (idString(id) !in rang) sendBusy(Peer(d.peer), id)
+        guard { manager?.drop(id) }
+    }
+
+    /** Let go of a call core has turned away busy, telling them nothing. */
+    fun drop(call: String) = rtc.execute {
+        val id = idOf(call)
+        val d = direct?.takeIf { it.id == id }
+        if (d?.ours == true) return@execute
+        if (d != null) {
+            direct = null
+            video.callEnded()
+        }
+        guard { manager?.drop(id) }
+    }
+
     fun accept(call: String) = rtc.execute {
+        direct?.takeIf { it.id == idOf(call) }?.accepted = true
         if (call !in rang) {
             acceptWhenRinging = call
             return@execute
@@ -209,6 +242,19 @@ class RtcEngine(
     fun react(value: String) = rtc.execute {
         group?.let { g -> guard { g.call.react(value) } }
     }
+
+    /**
+     * The app starts a call of ours, or answers one: heard, and [startMuted]
+     * or not, however the last ended. Before it asks for the microphone or
+     * anything else, so a [mute] or [deafen] since then holds.
+     */
+    fun begin(startMuted: Boolean) = rtc.execute {
+        muted = startMuted
+        deafened = false
+    }
+
+    /** Whether the group call has our microphone off, as the others see it (the self-test). */
+    val mutedInGroup: Boolean? get() = group?.call?.localDeviceState?.audioMuted
 
     fun mute(on: Boolean) = rtc.execute {
         muted = on
@@ -310,25 +356,25 @@ class RtcEngine(
      * Join [groupB64]'s call on the SFU at [sfu], with `group_call_auth`'s
      * answer ({proof, members:[{aci,id}]}).
      */
-    fun joinGroup(groupB64: String, sfu: String, auth: JSONObject, startMuted: Boolean = false) = rtc.execute {
+    fun joinGroup(groupB64: String, sfu: String, auth: JSONObject) = rtc.execute {
         val m = manager ?: return@execute groupPhase(groupB64, "ended", "NotStarted")
-        if (direct != null || group != null) return@execute groupPhase(groupB64, "ended", "AlreadyInCall")
+        if (direct?.ours == true || group != null) return@execute groupPhase(groupB64, "ended", "AlreadyInCall")
+        giveWay()
         val gc = m.createGroupCall(unb64(groupB64), sfu, ByteArray(0), LEVELS_EVERY_MS, null, null, groupObserver)
             ?: return@execute groupPhase(groupB64, "ended", "InternalFailure")
         val g = Group(groupB64, gc).also { it.auth = auth }
-        enter(g, startMuted) { applyAuth(gc, auth) }
+        enter(g) { applyAuth(gc, auth) }
     }
 
-    private fun enter(g: Group, startMuted: Boolean, before: () -> Unit) {
+    private fun enter(g: Group, before: () -> Unit) {
         group = g
-        muted = startMuted
         groupPhase(g.id, "connecting")
         guard {
             // Our preview comes straight from the capturer (Video.kt).
             g.call.setOutgoingVideoSource(NoVideo, video.camera)
             g.call.setOutgoingVideoMuted(!sending, screenShare)
-            g.call.setOutgoingAudioMuted(startMuted)
-            // Deafened while the app set the call up: silent from the start.
+            // Muted or deafened while the app set the call up: silent from the start.
+            g.call.setOutgoingAudioMuted(muted)
             if (deafened) g.call.setDeafened(true)
             before()
             g.call.connect()
@@ -484,18 +530,19 @@ class RtcEngine(
         }
 
     /** Join [link]'s call ([admin]: its passkey, if it's ours). */
-    fun joinLink(sfu: String, link: String, auth: JSONObject, admin: String?, startMuted: Boolean = false) = rtc.execute {
+    fun joinLink(sfu: String, link: String, auth: JSONObject, admin: String?) = rtc.execute {
         val key = rootKey(link)
         val room = b64(key.deriveRoomId())
         val m = manager ?: return@execute groupPhase(room, "ended", "NotStarted")
-        if (direct != null || group != null) return@execute groupPhase(room, "ended", "AlreadyInCall")
+        if (direct?.ours == true || group != null) return@execute groupPhase(room, "ended", "AlreadyInCall")
+        giveWay()
         val gc = try {
             m.createCallLinkCall(sfu, bytes(auth, "endorsement_public_key"), bytes(auth, "presentation"), key, admin?.let(::unb64), ByteArray(0), LEVELS_EVERY_MS, null, null, groupObserver)
         } catch (e: Exception) {
             DebugLog.w(TAG, "call link", e)
             null
         } ?: return@execute groupPhase(room, "ended", "InternalFailure")
-        enter(Group(room, gc, link = true, admin = admin != null), startMuted) {}
+        enter(Group(room, gc, link = true, admin = admin != null)) {}
     }
 
     /** Let [aci] into the call on our link, or refuse them. */
@@ -548,7 +595,6 @@ class RtcEngine(
             g.call.disconnect()
         }
         group = null
-        deafened = false
         groupPhase(g.id, "left")
     }
 
@@ -598,6 +644,17 @@ class RtcEngine(
         out.send(j)
     }
 
+    /** A call we turn away, before it has rung here. */
+    private fun sendBusy(remote: Remote, id: CallId) = send(remote, null, id, JSONObject().put("kind", "busy").put("id", idString(id)))
+
+    /**
+     * The call RingRTC means, if it's still ours: an incoming one by its
+     * offer's id, since one from the same person may have given way to the
+     * call we placed to them.
+     */
+    private fun directOf(remote: Peer) =
+        direct?.takeIf { it.peer == remote.aci && if (remote.offer == null) it.outgoing else it.id?.let(::idString) == remote.offer }
+
     private val observer = object : CallManager.Observer {
         override fun onStartCall(remote: Remote?, callId: CallId?, isOutgoing: Boolean?, type: CallManager.CallMediaType?) = rtc.execute {
             val peer = (remote as Peer).aci
@@ -615,26 +672,27 @@ class RtcEngine(
                 offerRelays.clear()
                 if (direct != null || group != null) {
                     // Busy with another call (RingRTC knows only its own 1:1).
-                    send(remote, null, id, JSONObject().put("kind", "busy").put("id", idString(id)))
+                    sendBusy(remote, id)
                     return@execute guard { manager?.drop(id) }
                 }
                 direct = Direct(peer, false, 1).also {
                     it.id = id
                     it.relays = relays
                     it.video = type == CallManager.CallMediaType.VIDEO_CALL
+                    it.accepted = acceptWhenRinging == idString(id)
                 }
-                muted = false
-                deafened = false
                 proceed(id, relays)
             }
         }
 
         override fun onCallEvent(remote: Remote?, event: CallManager.CallEvent?) = rtc.execute {
             val peer = (remote as Peer).aci
-            val d = direct?.takeIf { it.peer == peer }
-            val id = d?.id?.let(::idString) ?: "0"
+            val d = directOf(remote)
+            val id = d?.id?.let(::idString) ?: remote.offer ?: "0"
             when (event) {
                 CallManager.CallEvent.LOCAL_RINGING -> {
+                    // It has given way to a call of ours.
+                    if (d == null) return@execute
                     rang.add(id)
                     phase(peer, id, "incoming", video = d?.video ?: false)
                     if (acceptWhenRinging == id) {
@@ -660,18 +718,17 @@ class RtcEngine(
                 // said with the offer's own id, never the call we have
                 // (an expired re-send from the same person once ended a
                 // real ring), and not at all without one.
-                else -> (remote as Peer).offer?.let { phase(peer, it, "rejected", reason = camel(event)) }
+                else -> remote.offer?.let { phase(peer, it, "rejected", reason = camel(event)) }
             }
         }
 
         override fun onCallEnded(remote: Remote?, reason: CallManager.CallEndReason, summary: CallSummary) = rtc.execute {
             val peer = (remote as Peer).aci
-            val d = direct?.takeIf { it.peer == peer }
-            val id = d?.id?.let(::idString) ?: "0"
+            val d = directOf(remote)
+            val id = d?.id?.let(::idString) ?: remote.offer ?: "0"
             if (d != null) {
                 if (d.connected && !d.heardMic) DebugLog.w(TAG, "1:1 call ended: no sound from our microphone went out (muted: $muted)")
                 direct = null
-                deafened = false
                 video.callEnded()
                 sending = false
                 screenShare = false
@@ -829,7 +886,6 @@ class RtcEngine(
             val g = group?.takeIf { it.call === gc }
             if (g != null) {
                 group = null
-                deafened = false
                 g.speakCheck++
                 dropVideo(g)
                 groupPhase(g.id, "ended", camel(reason))

@@ -11,9 +11,9 @@ import WebRTC
 /// strings.
 ///
 /// Methods: available, init {self}, place {peer, device, relays}, accept
-/// {call}, hangup, mute {muted}, canDeafen → bool, deafen {on}, speaker
-/// {on}, received {json}, sent {call, ok}, joinGroup {group, sfu, auth,
-/// muted}, groupAuth {group, auth}, react {value}, raiseHand {on},
+/// {call}, hangup, begin {muted}, mute {muted}, canDeafen → bool, deafen {on}, speaker
+/// {on}, received {json}, sent {call, ok}, joinGroup {group, sfu,
+/// auth}, groupAuth {group, auth}, react {value}, raiseHand {on},
 /// remoteMute {aci}, peekGroup {sfu, auth} → [aci],
 /// ring_group, decline_ring {group, ring}, alert {on}, quiet {on} (Do Not
 /// Disturb: nothing rings), micPermission → bool,
@@ -21,7 +21,7 @@ import WebRTC
 /// Call links: linkKeys {link} → {root_key, room_id}; newLink → {link,
 /// root_key, room_id, admin}; readLink {sfu, link, presentation} → state;
 /// createLink {sfu, link, admin, name, create, auth} → state; joinLink {sfu,
-/// link, auth, admin?, muted} (a state: {link, name, approval, revoked,
+/// link, auth, admin?} (a state: {link, name, approval, revoked,
 /// expires_at, room}). Core keeps our links' admin passkeys; oldLinkKeys →
 /// {room: admin} and dropOldLinkKeys {keys} move an earlier build's there
 /// (call_link_keys.dart).
@@ -125,9 +125,15 @@ final class CallsChannel: NSObject, FlutterStreamHandler {
     case "accept":
       try engineOrThrow().accept(str("call"))
       result(nil)
+    case "drop":
+      engine?.drop(try str("call"))
+      result(nil)
     case "hangup":
       engine?.hangup()
       audio.alert(false)
+      result(nil)
+    case "begin":
+      engine?.begin(muted: flag("muted"))
       result(nil)
     case "mute":
       engine?.mute(flag("muted"))
@@ -146,7 +152,7 @@ final class CallsChannel: NSObject, FlutterStreamHandler {
       engine?.sent(call: args["call"] as? String, ok: flag("ok"))
       result(nil)
     case "joinGroup":
-      try engineOrThrow().joinGroup(str("group"), sfu: str("sfu"), auth: json("auth"), startMuted: flag("muted"))
+      try engineOrThrow().joinGroup(str("group"), sfu: str("sfu"), auth: json("auth"))
       result(nil)
     case "raiseHand":
       engine?.raiseHand(flag("on"))
@@ -188,7 +194,7 @@ final class CallsChannel: NSObject, FlutterStreamHandler {
       let e = try engineOrThrow()
       let link = try str("link")
       guard let room = try e.linkKeys(link)["room_id"] as? String else { throw CallsError("not a call link") }
-      e.joinLink(sfu: try str("sfu"), link: link, auth: try json("auth"), admin: args["admin"] as? String, startMuted: flag("muted"))
+      e.joinLink(sfu: try str("sfu"), link: link, auth: try json("auth"), admin: args["admin"] as? String)
       result(room)
     case "oldLinkKeys":
       result(J.string(OldLinkKeys.all()))

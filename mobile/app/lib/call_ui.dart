@@ -187,17 +187,16 @@ Future<void> joinCallLink(BuildContext context, GuildStore store, String link, S
     showCallScreen(context, store);
     return;
   }
-  if (calls.active) {
-    store.showNotice('You’re already in a call.');
-    return;
-  }
   if (!calls.service.available) {
     store.showNotice(calls.service.unavailable);
     return;
   }
   try {
+    // In a call already, core says why not (a 1:1 call only ringing us
+    // doesn't count: it's declined).
+    final busy = calls.busy;
     final done = calls.joinLink(link, title: title);
-    showCallScreen(context, store);
+    if (!busy) showCallScreen(context, store);
     await done;
   } catch (e) {
     store.showNotice('$e');

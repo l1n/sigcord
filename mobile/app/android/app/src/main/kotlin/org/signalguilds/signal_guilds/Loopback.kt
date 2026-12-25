@@ -18,7 +18,10 @@ import java.util.UUID
  * signaling straight into the other in the bridge's JSON, as Dart would pass
  * it on. A calls B; B answers at once, before its RingRTC has rung (so the
  * glue must hold the answer until it rings, or RingRTC drops it); both
- * connect, and then, each step waiting for the one before to show:
+ * connect. A muted and deafened as the call was being placed, as while the
+ * app asks for the microphone: from its first moment B hears nothing of A
+ * and is told, and A plays nothing, until A undoes both. B's engine was left
+ * muted, as by a call before, and answering starts it afresh. Then, each step waiting for the one before to show:
  *  - each hears the other (debug builds: LoopbackSound.kt's made-up tones,
  *    in place of the microphones' sound);
  *  - A turns on video, a test pattern of red, green, blue and white quarters
@@ -47,6 +50,7 @@ object Loopback {
         val main = Handler(Looper.getMainLooper())
         val lock = Any()
         val t0 = System.currentTimeMillis()
+        val began = SystemClock.elapsedRealtime()
         val steps = JSONArray()
         val rnd = SecureRandom()
         val a = UUID.randomUUID().toString()
@@ -139,6 +143,7 @@ object Loopback {
             val sig = s.getJSONObject("signal")
             if (to === eb && sig.optString("kind") == "offer") {
                 synchronized(lock) { steps.put("${System.currentTimeMillis() - t0}ms B accepts before ringing") }
+                eb.begin(false)
                 eb.accept(sig.getString("id"))
             }
         }
@@ -150,7 +155,20 @@ object Loopback {
         }
 
         val script = LoopbackSteps(::note)
-        script.step("both connected") { aConnected && bConnected }
+        script.step("both connected, B told A's muted") { aConnected && bConnected && muteHeard }
+        if (sound != null) {
+            // All of the call so far: not a moment of A's sound.
+            var since = 0L
+            script.step("A muted and deafened from the start: B plays, but nothing of A's; A plays nothing", { since = SystemClock.elapsedRealtime() }) {
+                val h = sound.heard(SystemClock.elapsedRealtime() - began)
+                h.size == 1 && h.values.single().isEmpty() && SystemClock.elapsedRealtime() - since > 2 * HEARD_MS
+            }
+        }
+        script.step("A unmutes and undeafens", {
+            muteHeard = false
+            ea.mute(false)
+            ea.deafen(false)
+        }) { true }
         if (sound != null) script.step("each hears the other") { bothHear() }
         script.step("A's video at B", { ea.setVideo(true, false) }) { videoHeard && frames >= 10 && colorsOk }
         script.step("A's screen share said", { ea.setVideo(true, true) }) { sharing == true }
@@ -275,6 +293,10 @@ object Loopback {
             done(JSONObject().put("ok", false).put("why", "RingRTC didn't start: $e"))
             return
         }
+        eb.mute(true)
+        ea.begin(false)
+        ea.mute(true)
+        ea.deafen(true)
         ea.place(b, 1, null)
         script.run { missing -> finish(if (missing == null) PASSED else "never: $missing") }
     }

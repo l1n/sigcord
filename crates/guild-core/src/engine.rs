@@ -663,6 +663,8 @@ pub struct Engine {
     /// Connected to Signal, as the backend last said (the apps take it as
     /// connected until told otherwise, so this does too).
     connected: bool,
+    /// Our backend is the demo's made-up network ([`crate::backend::Backend::made_up`]).
+    made_up: bool,
     clock: u64,
 }
 
@@ -746,6 +748,7 @@ impl Engine {
             state_dirty: false,
             reassembler: Reassembler::default(),
             connected: true,
+            made_up: false,
             clock: 0,
         }
     }
@@ -4621,7 +4624,7 @@ impl Engine {
 
     /// Our own presence as the apps show it (see presence.rs's `my_view`).
     pub fn my_presence_view(&self) -> crate::presence::MyPresenceView {
-        crate::presence::my_view(&self.my_presence, self.wall(), self.connected)
+        crate::presence::my_view(&self.my_presence, self.wall(), self.connected, self.made_up)
     }
 
     /// Change our presence choices, then tell every server if that's news
@@ -5050,6 +5053,10 @@ impl Engine {
         let (head, _) = rest.split_once('\n').unwrap_or((rest, ""));
         let bridged = m.bridges.iter().any(|b| &b.host == author);
         (bridged || m.webhooks.iter().any(|w| w.channel == ch.id && &w.host == author)).then(|| head.to_string())
+    }
+
+    pub(crate) fn set_made_up(&mut self, made_up: bool) {
+        self.made_up = made_up;
     }
 
     pub fn set_device(&mut self, id: String) {

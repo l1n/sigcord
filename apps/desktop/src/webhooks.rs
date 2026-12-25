@@ -7,7 +7,7 @@ use crate::theme as t;
 use crate::twemoji as tw;
 use gpui_kit::component::button::*;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
+use gpui_kit::component::{Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use guild_core::views::{WebhookHostView, WebhookView};
@@ -115,11 +115,12 @@ pub fn open_new(app: Entity<GuildApp>, sid: ServerId, channels: Vec<(ChannelId, 
         });
         NewWebhook { app, sid, name: name.clone(), channels, hosts, channel: 0, host: 0, step: Step::Editing(None), _sub: sub }
     });
-    let f = form.clone();
+    let (f, f2, f3) = (form.clone(), form.clone(), form.clone());
+    let submit = crate::forms::Submit::new(move |w, cx| f2.update(cx, |f, cx| f.create(w, cx))).when(move |cx| f3.read(cx).ready(cx));
+    let enter = submit.on_enter(&name, window, cx);
     window.open_dialog(cx, move |d, _, cx| {
+        let _ = &enter;
         let made = matches!(f.read(cx).step, Step::Made { .. });
-        let ready = f.read(cx).ready(cx);
-        let f2 = f.clone();
         let footer = if made {
             div().flex().justify_end().pt_3().child(Button::new("webhook-done").primary().label("Done").on_click(|_, w, cx| w.close_dialog(cx)))
         } else {
@@ -129,7 +130,7 @@ pub fn open_new(app: Entity<GuildApp>, sid: ServerId, channels: Vec<(ChannelId, 
                 .gap_2()
                 .pt_3()
                 .child(Button::new("webhook-cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx)))
-                .child(Button::new("webhook-create").primary().label("Create Webhook").disabled(!ready).on_click(move |_, w, cx| f2.update(cx, |f, cx| f.create(w, cx))))
+                .child(submit.on(Button::new("webhook-create").primary().label("Create Webhook"), cx))
         };
         d.title(if made { "Webhook Ready" } else { "New Webhook" }).w(px(500.)).child(f.clone()).footer(footer)
     });
@@ -169,6 +170,12 @@ impl NewWebhook {
             });
         })
         .detach();
+    }
+
+    /// Create Webhook hasn't been pressed yet.
+    #[cfg(test)]
+    pub fn untouched(&self) -> bool {
+        matches!(self.step, Step::Editing(None))
     }
 
     /// The URL just made (the shots post to it).

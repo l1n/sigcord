@@ -22,6 +22,16 @@ impl GuildApp {
         cx.notify();
     }
 
+    /// Whether a call link's call can be joined now; if not, core's reason
+    /// shows. A 1:1 call only ringing us is declined.
+    pub(super) fn may_join_link(&mut self, cx: &mut Context<Self>) -> bool {
+        let around = self.call_around();
+        let actions = self.call.state.on_input(CallInput::JoinLink, &around, guild_core::ids::now_ms());
+        let may = !actions.iter().any(|a| matches!(a, CallAction::Note { .. }));
+        self.do_call_actions(actions, cx);
+        may
+    }
+
     /// What the engine said, about a call or a ring.
     pub(super) fn group_event(&mut self, ev: &CallEvent, cx: &mut Context<Self>) {
         self.call.state.me = self.client.me();
@@ -52,8 +62,11 @@ impl GuildApp {
 
     fn do_call_actions(&mut self, actions: Vec<CallAction>, cx: &mut Context<Self>) {
         for a in actions {
+            if let Some(muted) = a.begins() {
+                self.engine_do(|e| e.begin(muted));
+            }
             match a {
-                CallAction::Join { group, muted } => self.engine_join(group, muted, cx),
+                CallAction::Join { group, .. } => self.engine_join(group, cx),
                 CallAction::Leave => self.engine_do(|e| e.leave_group()),
                 CallAction::SetMuted { muted } => self.engine_do(|e| e.set_muted(muted)),
                 CallAction::SetDeafened { deafened } => self.engine_do(|e| e.set_deafened(deafened)),
@@ -97,11 +110,11 @@ impl GuildApp {
         self.ring_notes_follow(cx);
     }
 
-    /// Ask the engine into `group`'s call, the microphone off if `muted`.
-    fn engine_join(&mut self, g: GroupId, muted: bool, cx: &mut Context<Self>) {
+    /// Ask the engine into `group`'s call.
+    fn engine_join(&mut self, g: GroupId, cx: &mut Context<Self>) {
         let Some(engine) = self.call.engine.clone() else { return };
         self.call.group_ended = None;
-        let h = self.rt.spawn(async move { engine.join_group(&g, muted).await });
+        let h = self.rt.spawn(async move { engine.join_group(&g).await });
         cx.spawn(async move |this, cx| {
             let err = match h.await {
                 Ok(Ok(())) => None,

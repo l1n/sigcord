@@ -12,14 +12,14 @@ use support::{until, WAIT};
 use guild_calls::{CallControl, CallEvent, CallOptions, CallPhase, Calls};
 use guild_core::client::{Client, ClientOptions};
 use guild_core::mock::MockNetwork;
-use tokio::sync::broadcast;
+use tokio::sync::mpsc;
 
 fn opts() -> CallOptions {
     // No relays on the mock, so straight over this machine; no devices.
     CallOptions { relay_only: false, default_devices: false, ..Default::default() }
 }
 
-async fn next_phase(rx: &mut broadcast::Receiver<CallEvent>, want: fn(&CallPhase) -> bool) -> (u64, CallPhase) {
+async fn next_phase(rx: &mut mpsc::UnboundedReceiver<CallEvent>, want: fn(&CallPhase) -> bool) -> (u64, CallPhase) {
     let wait = async {
         loop {
             if let CallEvent::Phase { call, phase, .. } = rx.recv().await.unwrap() {
@@ -63,7 +63,35 @@ async fn ring_and_decline() {
     next_phase(&mut bo_ev, |p| matches!(p, CallPhase::Ended(_))).await;
 }
 
-async fn remote_audio(rx: &mut broadcast::Receiver<CallEvent>) -> bool {
+/// Bo's call only rings Ada: calling Cy drops it, and Ada's own goes on
+/// (RingRTC, with one 1:1 call at a time, refused hers).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_ring_gives_way_to_a_call_we_place() {
+    let net = MockNetwork::new();
+    let co = || ClientOptions { data_dir: None, ..Default::default() };
+    let ada = Client::start(Arc::new(net.account("Ada")), co()).await;
+    let bo = Client::start(Arc::new(net.account("Bo")), co()).await;
+    let cy = Client::start(Arc::new(net.account("Cy")), co()).await;
+    for (whose, caller) in [(&ada, &bo), (&cy, &ada)] {
+        let dm = guild_core::ids::dm_group(&caller.me()).unwrap();
+        whose.answer_request(&dm, guild_core::backend::RequestAnswer::Accept).await.unwrap();
+    }
+    let calls = |c: &Client| Calls::start(c.clone(), opts()).unwrap();
+    let (ada_calls, bo_calls, cy_calls) = (calls(&ada), calls(&bo), calls(&cy));
+    let (mut ada_ev, mut cy_ev) = (ada_calls.events(), cy_calls.events());
+
+    let bos = bo_calls.place(&ada.me()).await.unwrap();
+    next_phase(&mut ada_ev, |p| matches!(p, CallPhase::Incoming { .. })).await;
+    let adas = ada_calls.place(&cy.me()).await.unwrap();
+    assert_eq!(next_phase(&mut ada_ev, |p| matches!(p, CallPhase::Ended(_))).await, (bos, CallPhase::Ended("AppDroppedCall".into())));
+    assert_eq!(next_phase(&mut ada_ev, |p| matches!(p, CallPhase::Outgoing { .. })).await.0, adas);
+    assert_eq!(next_phase(&mut cy_ev, |p| matches!(p, CallPhase::Incoming { .. })).await.0, adas);
+    ada_calls.hangup();
+    next_phase(&mut ada_ev, |p| matches!(p, CallPhase::Ended(_))).await;
+    bo_calls.hangup();
+}
+
+async fn remote_audio(rx: &mut mpsc::UnboundedReceiver<CallEvent>) -> bool {
     let wait = async {
         loop {
             if let CallEvent::RemoteAudio { on, .. } = rx.recv().await.unwrap() {
@@ -72,6 +100,40 @@ async fn remote_audio(rx: &mut broadcast::Receiver<CallEvent>) -> bool {
         }
     };
     tokio::time::timeout(WAIT, wait).await.expect("remote audio state in time")
+}
+
+/// Muted as the call is being placed: they're told as it connects. The next
+/// call starts with the microphone on: the first they hear of it is that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn muted_while_placing_holds_and_ends_with_the_call() {
+    let net = MockNetwork::new();
+    let co = || ClientOptions { data_dir: None, ..Default::default() };
+    let ada = Client::start(Arc::new(net.account("Ada")), co()).await;
+    let bo = Client::start(Arc::new(net.account("Bo")), co()).await;
+    let dm = guild_core::ids::dm_group(&ada.me()).unwrap();
+    bo.answer_request(&dm, guild_core::backend::RequestAnswer::Accept).await.unwrap();
+    let ada_calls = Calls::start(ada.clone(), opts()).unwrap();
+    let bo_calls = Calls::start(bo.clone(), opts()).unwrap();
+    for mute_early in [true, false] {
+        let (mut ada_ev, mut bo_ev, mut bo_heard) = (ada_calls.events(), bo_calls.events(), bo_calls.events());
+        ada_calls.begin(false);
+        if mute_early {
+            ada_calls.set_muted(true);
+        }
+        ada_calls.place(&bo.me()).await.unwrap();
+        let (id, _) = next_phase(&mut bo_ev, |p| matches!(p, CallPhase::Incoming { .. })).await;
+        bo_calls.begin(false);
+        bo_calls.accept(id);
+        next_phase(&mut ada_ev, |p| *p == CallPhase::Connected).await;
+        next_phase(&mut bo_ev, |p| *p == CallPhase::Connected).await;
+        if !mute_early {
+            ada_calls.set_muted(false);
+        }
+        assert_eq!(remote_audio(&mut bo_heard).await, !mute_early);
+        ada_calls.hangup();
+        next_phase(&mut ada_ev, |p| *p == CallPhase::Concluded).await;
+        next_phase(&mut bo_ev, |p| *p == CallPhase::Concluded).await;
+    }
 }
 
 /// Answered: both sides connect; muting is passed on; hanging up ends it.
@@ -252,8 +314,8 @@ async fn group_call_asks_the_call_server() {
     let calls = Calls::start(ada.clone(), CallOptions { sfu_url, ..opts() }).unwrap();
     let mut ev = calls.events();
 
-    calls.join_group(&group, false).await.unwrap();
-    assert!(calls.join_group(&group, false).await.is_err(), "one group call at a time");
+    calls.join_group(&group).await.unwrap();
+    assert!(calls.join_group(&group).await.is_err(), "one group call at a time");
     let bo = Client::start(Arc::new(net.account("Bo")), co()).await;
     assert!(calls.place(&bo.me()).await.unwrap_err().contains("already"), "no 1:1 call during a group call");
     let ended = tokio::time::timeout(WAIT, async {
@@ -280,7 +342,7 @@ async fn group_call_asks_the_call_server() {
 
     // Over, so joining again is allowed.
     tokio::time::sleep(Duration::from_millis(200)).await;
-    calls.join_group(&group, false).await.unwrap();
+    calls.join_group(&group).await.unwrap();
     calls.leave_group();
 }
 

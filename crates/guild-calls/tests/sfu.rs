@@ -39,7 +39,7 @@ fn logs() -> Arc<Mutex<Vec<u8>>> {
             }
         }
         let kept = Arc::new(Mutex::new(Vec::new()));
-        env_logger::Builder::new().parse_filters("info").target(env_logger::Target::Pipe(Box::new(Keep(kept.clone())))).init();
+        env_logger::Builder::new().parse_filters("info,ringrtc::core::group_call=debug").target(env_logger::Target::Pipe(Box::new(Keep(kept.clone())))).init();
         kept
     })
     .clone()
@@ -102,7 +102,7 @@ async fn ada_and_a_voice_channel(net: &MockNetwork) -> (Client, GroupId) {
 }
 
 /// The group call's phases, as the engine says them, up to its end.
-async fn phases_to_the_end(ev: &mut tokio::sync::broadcast::Receiver<CallEvent>, group: GroupId) -> Vec<GroupCallPhase> {
+async fn phases_to_the_end(ev: &mut tokio::sync::mpsc::UnboundedReceiver<CallEvent>, group: GroupId) -> Vec<GroupCallPhase> {
     let mut seen = vec![];
     tokio::time::timeout(WAIT, async {
         loop {
@@ -147,7 +147,7 @@ async fn a_peek_and_a_join_say_who_we_are() {
     // Joining: RingRTC looks at who's there as it connects (a GET, as the
     // peek), and joins (a PUT). Both say who we are.
     let mut ev = calls.events();
-    calls.join_group(&group, false).await.unwrap();
+    calls.join_group(&group).await.unwrap();
     phases_to_the_end(&mut ev, group).await;
     let asked = all_heard(&heard);
     for (line, headers, _) in &asked {
@@ -189,7 +189,7 @@ async fn a_refused_join_ends_once_and_says_why() {
         // As the app does: core says join, the engine joins, its events go back.
         let out = state.on_input(CallInput::Join { group, stage: None, ring: false }, &around, 1_000);
         assert_eq!(out, vec![CallAction::Join { group, muted: false }]);
-        calls.join_group(&group, false).await.unwrap();
+        calls.join_group(&group).await.unwrap();
         let phases = phases_to_the_end(&mut ev, group).await;
         let code = &status[..3];
         assert_eq!(phases.last(), Some(&GroupCallPhase::Ended(format!("SfuClientFailedToJoin/{code}"))), "{phases:?}");
@@ -211,6 +211,31 @@ async fn a_refused_join_ends_once_and_says_why() {
     }
 }
 
+/// Muted while Signal's group server is still being asked: RingRTC's client
+/// for the call is muted from its start. (Nothing else here mutes one.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn muted_while_joining_starts_muted() {
+    logs();
+    let net = MockNetwork::new();
+    let (ada, group) = ada_and_a_voice_channel(&net).await;
+    net.set_call_auth_delay(Duration::from_millis(300));
+    let (url, _heard) = fake_sfu("400 Bad Request");
+    let calls = Arc::new(Calls::start(ada.clone(), opts(url)).unwrap());
+    let mut ev = calls.events();
+    calls.begin(false);
+    let joining = tokio::spawn({
+        let calls = calls.clone();
+        async move { calls.join_group(&group).await }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!joining.is_finished());
+    calls.set_muted(true);
+    joining.await.unwrap().unwrap();
+    phases_to_the_end(&mut ev, group).await;
+    let log = logged();
+    assert!(log.lines().any(|l| l.contains("(outer)::set_audio_muted") && l.contains("muted: true")));
+}
+
 /// RingRTC asks for the group's token and members as it connects and joins;
 /// Signal's group server can answer after the call server has already
 /// turned the join away. Nothing then reaches the ended client (RingRTC's
@@ -224,7 +249,7 @@ async fn nothing_reaches_an_ended_call() {
     let (url, heard) = fake_sfu("400 Bad Request");
     let calls = Calls::start(ada.clone(), opts(url)).unwrap();
     let mut ev = calls.events();
-    calls.join_group(&group, false).await.unwrap();
+    calls.join_group(&group).await.unwrap();
     phases_to_the_end(&mut ev, group).await;
     assert!(!all_heard(&heard).is_empty());
     // The app's buttons after the end: nothing to act on.
@@ -238,6 +263,6 @@ async fn nothing_reaches_an_ended_call() {
     let stray: Vec<_> = log.lines().filter(|l| l.contains("Group Client not found")).collect();
     assert!(stray.is_empty(), "{stray:#?}");
     // And the next join can go ahead (core decides when).
-    calls.join_group(&group, false).await.unwrap();
+    calls.join_group(&group).await.unwrap();
     phases_to_the_end(&mut ev, group).await;
 }

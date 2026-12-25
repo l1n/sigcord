@@ -206,7 +206,7 @@ class _LinksSheetState extends State<_LinksSheet> {
           const SizedBox(height: 4),
           Text(_w('about'), style: TextStyle(color: Palette.muted)),
           const SizedBox(height: 14),
-          TextField(controller: _name, decoration: InputDecoration(labelText: _w('name'))),
+          TextField(controller: _name, decoration: InputDecoration(labelText: _w('name')), onSubmitted: (_) => _create()),
           const SizedBox(height: 10),
           FilledButton.icon(
             style: FilledButton.styleFrom(minimumSize: const Size(0, 46)),
@@ -218,6 +218,7 @@ class _LinksSheetState extends State<_LinksSheet> {
           TextField(
             controller: _paste,
             decoration: InputDecoration(labelText: _w('join_with'), hintText: 'https://signal.link/call/#key=…'),
+            onSubmitted: (_) => _open(),
           ),
           const SizedBox(height: 10),
           OutlinedButton.icon(

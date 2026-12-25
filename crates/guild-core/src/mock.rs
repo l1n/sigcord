@@ -1177,6 +1177,10 @@ impl Backend for MockBackend {
         self.relinks
     }
 
+    fn made_up(&self) -> bool {
+        true
+    }
+
     fn keeps_sent_at(&self) -> bool {
         true
     }

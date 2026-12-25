@@ -739,6 +739,19 @@ void main() {
     c.dispose();
   });
 
+  test('a call link while a 1:1 call only rings us: declined, and joined', () async {
+    final f = FakeCalls();
+    final c = CallController(f);
+    f.send({'event': 'phase', 'peer': 'grace', 'call': '7', 'phase': 'incoming', 'video': false});
+    expect(c.ringingUs, isTrue);
+    await c.joinLink('https://signal.link/call/#key=abcd');
+    expect((c.group, c.inDirect), (room1, false));
+    expect(f.asked, ['hangup', 'link https://signal.link/call/#key=abcd']);
+    // In it: another link says to leave first.
+    await expectLater(c.joinLink('https://signal.link/call/#key=efgh'), throwsA(predicate((e) => '$e' == "Leave the call you're in first.")));
+    c.dispose();
+  });
+
   test('no calls here: says why', () async {
     final c = CallController(const UnavailableCallService('Calls on iPhone are coming soon.'));
     await expectLater(c.call('grace'), throwsA(predicate((e) => '$e' == 'Calls on iPhone are coming soon.')));

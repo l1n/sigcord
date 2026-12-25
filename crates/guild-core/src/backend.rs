@@ -941,6 +941,11 @@ pub trait Backend: Send + Sync + 'static {
     fn may_change_account(&self) -> bool {
         false
     }
+    /// The demo's made-up network: nothing leaves this device, and our own
+    /// line says so rather than "Connected to Signal".
+    fn made_up(&self) -> bool {
+        false
+    }
     /// Get ready to link anew: unlink from Signal if it can be done now,
     /// and have the next start show a code, everything else kept.
     async fn link_again(&self) -> BResult<()> {

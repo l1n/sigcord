@@ -214,10 +214,7 @@ impl Render for ChannelPerms {
                     cx.notify()
                 })));
             }
-            m.on_mouse_down_out(cx.listener(|f, _, _, cx| {
-                f.picking = false;
-                cx.notify()
-            }))
+            m
         });
         div()
             .flex()
@@ -225,31 +222,44 @@ impl Render for ChannelPerms {
             .child(div().text_xs().text_color(t::faint()).child(
                 "Change what @everyone, a role or one member may do here. ✗ denies, / follows their server roles, ✓ allows. A member's own entry wins over their roles', and roles' over @everyone. Who can see the channel is set in Overview.",
             ))
+            // A press outside closes the list. Its button counts as inside:
+            // closed by the press, the click would open it again.
             .child(
                 div().pt_2().child(
                     div()
-                        .id("ovr-add")
-                        .debug_selector(|| "ovr-add".into())
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .w(px(200.))
-                        .px_2()
-                        .py_1()
-                        .rounded(px(4.))
-                        .border_1()
-                        .border_color(t::border())
-                        .cursor_pointer()
-                        .text_sm()
-                        .text_color(t::text())
-                        .hover(|s| s.bg(t::hover_strong()))
-                        .child(tw::icon("plus", px(14.)).text_color(t::muted()))
-                        .child("Add role or member")
-                        .on_click(cx.listener(|f, _, _, cx| {
-                            f.picking = !f.picking;
-                            cx.notify()
-                        })),
-                ).children(menu),
+                        .w(px(260.))
+                        .when(self.picking, |d| {
+                            d.on_mouse_down_out(cx.listener(|f, _, _, cx| {
+                                f.picking = false;
+                                cx.notify()
+                            }))
+                        })
+                        .child(
+                            div()
+                                .id("ovr-add")
+                                .debug_selector(|| "ovr-add".into())
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .w(px(200.))
+                                .px_2()
+                                .py_1()
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(t::border())
+                                .cursor_pointer()
+                                .text_sm()
+                                .text_color(t::text())
+                                .hover(|s| s.bg(t::hover_strong()))
+                                .child(tw::icon("plus", px(14.)).text_color(t::muted()))
+                                .child("Add role or member")
+                                .on_click(cx.listener(|f, _, _, cx| {
+                                    f.picking = !f.picking;
+                                    cx.notify()
+                                })),
+                        )
+                        .children(menu),
+                ),
             )
             .child(cards)
     }

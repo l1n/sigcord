@@ -556,25 +556,23 @@ fn prompt_name(window: &mut Window, cx: &mut App, form: guild_core::thread_words
         s
     });
     let name = field.clone();
-    let on_ok = std::rc::Rc::new(on_ok);
-    window.open_dialog(cx, move |d, _, _| {
-        let (f2, ok2) = (field.clone(), on_ok.clone());
+    let typed = field.clone();
+    let submit = crate::forms::Submit::new(move |w, cx| {
+        let name = crate::forms::value(&typed, cx);
+        if name.is_empty() {
+            return;
+        }
+        w.close_dialog(cx);
+        on_ok(name, w, cx);
+    });
+    let enter = submit.on_enter(&field, window, cx);
+    window.open_dialog(cx, move |d, _, cx| {
+        let _ = &enter;
         d.title(SharedString::from(form.title.clone()))
             .w(px(440.))
             .when(!form.note.is_empty(), |d| d.child(div().pb_2().text_sm().text_color(t::muted()).child(SharedString::from(form.note.clone()))))
             .child(Input::new(&field))
-            .footer(
-                div().flex().justify_end().gap_2().pt_3().child(Button::new("prompt-cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx))).child(
-                    Button::new("prompt-ok").primary().label(SharedString::from(form.action.clone())).on_click(move |_, w, cx| {
-                        let name = crate::forms::value(&f2, cx);
-                        if name.is_empty() {
-                            return;
-                        }
-                        w.close_dialog(cx);
-                        ok2(name, w, cx);
-                    }),
-                ),
-            )
+            .footer(submit.footer(form.action.clone(), cx))
     });
     // After it opened: it remembers what had the focus before.
     name.update(cx, |s, cx| s.focus(window, cx));

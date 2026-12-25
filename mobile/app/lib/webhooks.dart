@@ -198,10 +198,33 @@ class _NewWebhookState extends State<_NewWebhook> {
     host = widget.hosts.firstOrNull?['aci'] as String?;
   }
 
+  bool get _ready => name.text.trim().isNotEmpty && channel != null && host != null && !busy;
+
+  /// Create webhook, and the keyboard's Done.
+  Future<void> _create() async {
+    if (!_ready) return;
+    setState(() => busy = true);
+    Json? made;
+    await widget.store.run(() async {
+      made = await widget.store.guild.call('create_webhook', {
+        'server': widget.server,
+        'channel': channel,
+        'name': name.text.trim(),
+        'host': host,
+      }) as Json;
+    });
+    if (!mounted) return;
+    if (made != null) {
+      Navigator.pop(context, made);
+    } else {
+      setState(() => busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = widget.store;
-    final ok = name.text.trim().isNotEmpty && channel != null && host != null && !busy;
+    final ok = _ready;
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: SafeArea(
@@ -216,6 +239,7 @@ class _NewWebhookState extends State<_NewWebhook> {
               maxLength: Pure.limits['webhook_name'] as int,
               decoration: const InputDecoration(labelText: 'Name', hintText: 'Builds', counterText: ''),
               onChanged: (_) => setState(() {}),
+              onSubmitted: (_) => _create(),
             ),
             const SizedBox(height: 10),
             DropdownButtonFormField<String>(
@@ -247,26 +271,7 @@ class _NewWebhookState extends State<_NewWebhook> {
               ),
             const SizedBox(height: 16),
             FilledButton(
-              onPressed: !ok
-                  ? null
-                  : () async {
-                      setState(() => busy = true);
-                      Json? made;
-                      await store.run(() async {
-                        made = await store.guild.call('create_webhook', {
-                          'server': widget.server,
-                          'channel': channel,
-                          'name': name.text.trim(),
-                          'host': host,
-                        }) as Json;
-                      });
-                      if (!context.mounted) return;
-                      if (made != null) {
-                        Navigator.pop(context, made);
-                      } else {
-                        setState(() => busy = false);
-                      }
-                    },
+              onPressed: ok ? _create : null,
               child: const Text('Create webhook'),
             ),
           ]),

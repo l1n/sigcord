@@ -33,9 +33,9 @@ import org.json.JSONObject
  * with SignalRingRTC): JSON travels as strings.
  *
  * Methods: available, init {self}, place {peer, device, relays}, accept
- * {call}, hangup, mute {muted}, canDeafen → bool, deafen {on} (see there),
+ * {call}, hangup, begin {muted}, mute {muted}, canDeafen → bool, deafen {on} (see there),
  * speaker {on}, received {json}, sent {call, ok}, joinGroup {group, sfu,
- * auth, muted}, groupAuth {group, auth}, react {value}, raiseHand {on},
+ * auth}, groupAuth {group, auth}, react {value}, raiseHand {on},
  * remoteMute {aci}, peekGroup {sfu, auth} → [aci],
  * ring_group, decline_ring {group, ring}, alert {on}, quiet {on} (Do Not
  * Disturb: nothing rings), micPermission → bool,
@@ -44,7 +44,7 @@ import org.json.JSONObject
  * root_key, room_id, admin}; askLink {sfu, link, presentation, admin?,
  * change?} → {info: state}, {deleted} or {fail: {status}}; createLink {sfu,
  * link, admin, name, create, auth} → the same; joinLink {sfu,
- * link, auth, admin?, muted} (a state: {link, name, approval, revoked,
+ * link, auth, admin?} (a state: {link, name, approval, revoked,
  * expires_at, room}). Core keeps our links' admin passkeys; oldLinkKeys →
  * {room: admin} and dropOldLinkKeys {keys} move an earlier build's there
  * (call_link_keys.dart).
@@ -129,9 +129,17 @@ class Calls(private val app: Context, channel: MethodChannel, events: EventChann
                 engine().accept(str("call"))
                 result.success(null)
             }
+            "drop" -> {
+                engine?.drop(str("call"))
+                result.success(null)
+            }
             "hangup" -> {
                 engine?.hangup()
                 audio.alert(false)
+                result.success(null)
+            }
+            "begin" -> {
+                engine?.begin(call.argument<Boolean>("muted") == true)
                 result.success(null)
             }
             "mute" -> {
@@ -158,7 +166,7 @@ class Calls(private val app: Context, channel: MethodChannel, events: EventChann
             }
             "joinGroup" -> {
                 title = call.argument<String>("title") ?: "Group call"
-                engine().joinGroup(str("group"), str("sfu"), json("auth"), call.argument<Boolean>("muted") == true)
+                engine().joinGroup(str("group"), str("sfu"), json("auth"))
                 result.success(null)
             }
             "raiseHand" -> {
@@ -201,7 +209,7 @@ class Calls(private val app: Context, channel: MethodChannel, events: EventChann
                 title = call.argument<String>("title") ?: "Call link"
                 val link = str("link")
                 val room = engine().linkKeys(link).getString("room_id")
-                engine().joinLink(str("sfu"), link, json("auth"), call.argument<String>("admin"), call.argument<Boolean>("muted") == true)
+                engine().joinLink(str("sfu"), link, json("auth"), call.argument<String>("admin"))
                 result.success(room)
             }
             "oldLinkKeys" -> result.success(JSONObject(oldLinkKeys().all.filterValues { it is String }).toString())

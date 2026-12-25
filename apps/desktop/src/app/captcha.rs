@@ -80,6 +80,17 @@ impl VerifyView {
         .detach();
     }
 
+    /// The pasted link can go: its Submit isn't disabled.
+    fn ready(&self, cx: &App) -> bool {
+        !self.busy && !self.paste.read(cx).value().trim().is_empty()
+    }
+
+    /// Submit, and Enter in the box.
+    fn submit(&mut self, cx: &mut Context<Self>) {
+        let link = self.paste.read(cx).value().trim().to_string();
+        self.answer(link, cx);
+    }
+
     fn done(&self) -> bool {
         self.status.as_ref().is_some_and(|(_, err)| !err)
     }
@@ -119,7 +130,6 @@ impl Render for VerifyView {
                 "The demo makes this check up and sends nothing anywhere. On real Signal, Signal's captcha opens in your browser.",
             ));
         } else {
-            let typed = self.paste.read(cx).value().trim().to_string();
             body = body
                 .child(
                     div().flex().items_center().gap_2().child(
@@ -138,10 +148,7 @@ impl Render for VerifyView {
                         .flex()
                         .gap_2()
                         .child(div().flex_1().min_w(px(0.)).child(Input::new(&self.paste)))
-                        .child(Button::new("verify-submit").label("Submit").disabled(self.busy || typed.is_empty()).on_click(cx.listener(|v, _, _, cx| {
-                            let link = v.paste.read(cx).value().trim().to_string();
-                            v.answer(link, cx);
-                        }))),
+                        .child(Button::new("verify-submit").label("Submit").disabled(!self.ready(cx)).on_click(cx.listener(|v, _, _, cx| v.submit(cx)))),
                 );
         }
         body.when(self.busy, |d| d.child(div().flex().items_center().gap_2().text_sm().text_color(t::muted()).child(crate::invites::spinner()).child("Checking with Signal…")))
@@ -159,7 +166,12 @@ impl GuildApp {
 
     fn open_verify_as(&mut self, demo: bool, window: &mut Window, cx: &mut Context<Self>) {
         let view = cx.new(|cx| VerifyView::new(self.client.clone(), self.rt.clone(), demo, window, cx));
+        let (v, v2) = (view.clone(), view.clone());
+        let submit = crate::forms::Submit::new(move |_, cx| v.update(cx, |v, cx| v.submit(cx))).when(move |cx| v2.read(cx).ready(cx));
+        let paste = view.read(cx).paste.clone();
+        let enter = submit.on_enter(&paste, window, cx);
         window.open_dialog(cx, move |d, _, cx| {
+            let _ = &enter;
             let done = view.read(cx).done();
             let close = if done { Button::new("verify-close").primary().label("Done") } else { Button::new("verify-close").ghost().label("Not Now") };
             d.title("Verify You're Human")

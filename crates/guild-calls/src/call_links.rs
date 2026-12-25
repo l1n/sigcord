@@ -146,7 +146,7 @@ impl Glue {
             let Some(group) = g.by_client.get(&cid).cloned() else { return };
             (group, g.asking.clone())
         };
-        let _ = self.events.send(CallEvent::JoinRequests { group, who });
+        self.events.send(CallEvent::JoinRequests { group, who });
     }
 
     pub(crate) fn answer_asking(&self, who: &Aci, let_in: bool) {

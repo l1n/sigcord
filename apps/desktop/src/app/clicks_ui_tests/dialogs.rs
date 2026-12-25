@@ -7,7 +7,7 @@ use gpui_kit::component::WindowExt as _;
 
 impl Sweep {
     /// Let a dialog finish coming in, or going.
-    fn settle(&self) {
+    pub(super) fn settle(&self) {
         for _ in 0..6 {
             self.cx.executor().advance_clock(Duration::from_millis(150));
             self.draw();
@@ -163,4 +163,35 @@ fn the_add_role_or_member_list_is_not_under_the_cards(cx: &mut TestAppContext) {
     s.settle();
     let (menu, cards) = (s.vcx().debug_bounds("ovr-menu").expect("the list"), s.vcx().debug_bounds("ovr-cards").expect("the cards"));
     assert!(menu.bottom() <= cards.top(), "the list {menu:?} runs under the cards {cards:?}");
+}
+
+/// Pressed while its list is open, "Add role or member" closes it: the
+/// press outside the list closed it, and the click then opened it again.
+/// A press anywhere else still closes it, and one in it picks.
+#[gpui_kit::test]
+fn add_role_or_member_closes_its_open_list(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    s.update(|a, w, cx| {
+        let id = a.current_channel().map(|c| c.id.clone()).unwrap();
+        crate::forms::open_channel_settings_page(cx.entity(), a, id, true, w, cx);
+    });
+    s.settle();
+    let add = s.vcx().debug_bounds("ovr-add").expect("Add role or member");
+    let press_at = |s: &mut Sweep, at: Point<Pixels>| {
+        s.click(Scene::ChannelSettings, at);
+        s.settle();
+        s.vcx().debug_bounds("ovr-menu")
+    };
+    assert!(press_at(&mut s, add.center()).is_some(), "open");
+    assert!(press_at(&mut s, add.center()).is_none(), "its button closes it");
+    let menu = press_at(&mut s, add.center()).expect("open again");
+    let cards = s.vcx().debug_bounds("ovr-cards").expect("the cards");
+    // Beside the list, over nothing.
+    assert!(press_at(&mut s, point(menu.right() + px(40.), menu.center().y)).is_none(), "a press outside closes it");
+    let menu = press_at(&mut s, add.center()).expect("and it opens again");
+    // The first role: under the ROLES heading.
+    assert!(press_at(&mut s, point(menu.center().x, menu.top() + px(42.))).is_none(), "a pick closes it");
+    let now = s.vcx().debug_bounds("ovr-cards").expect("the cards");
+    assert!(now.size.height > cards.size.height, "and adds its card");
 }

@@ -18,7 +18,7 @@ struct Engine {
 }
 
 impl CallControl for Engine {
-    fn events(&self) -> tokio::sync::broadcast::Receiver<CallEvent> {
+    fn events(&self) -> tokio::sync::mpsc::UnboundedReceiver<CallEvent> {
         self.demo.events()
     }
     fn place<'a, 'b, 'c>(&'a self, peer: &'b Aci) -> Pin<Box<dyn Future<Output = Result<u64, String>> + Send + 'c>>
@@ -28,6 +28,9 @@ impl CallControl for Engine {
         Self: 'c,
     {
         self.demo.place(peer)
+    }
+    fn begin(&self, muted: bool) {
+        self.demo.begin(muted)
     }
     fn accept(&self, call: u64) {
         self.demo.accept(call)

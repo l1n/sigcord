@@ -290,7 +290,7 @@ fn run(name: &str, i: &Value) -> Option<Value> {
         }
         "presence_line" => {
             let p: guild_core::presence::MyPresence = serde_json::from_value(i["presence"].clone()).unwrap();
-            let v = guild_core::presence::my_view(&p, u("now"), b("connected"));
+            let v = guild_core::presence::my_view(&p, u("now"), b("connected"), i["demo"].as_bool().unwrap_or(false));
             json!({"line": v.line, "line_kind": v.line_kind, "dot": v.dot, "status_line": v.status_line, "dnd": v.dnd})
         }
         "status_line" => json!(guild_core::presence::status_line(i["text"].as_str(), i["emoji"].as_str())),

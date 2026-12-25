@@ -199,10 +199,11 @@ pub struct MyPresenceView {
     /// It as one line ("🦉 on owl watch").
     pub status_line: Option<String>,
     /// The line under our name: "Not connected", else the custom status,
-    /// else our state when shared, else "Connected to Signal".
+    /// else our state when shared, else "Connected to Signal", or on the
+    /// demo's made-up network [`DEMO_LINE`].
     pub line: String,
     /// Which of those it is, for its colour: "disconnected", "status",
-    /// "state" or "connected".
+    /// "state", "connected" or "demo".
     pub line_kind: String,
     /// Do Not Disturb holds back our notifications.
     pub dnd: bool,
@@ -213,8 +214,13 @@ pub struct MyPresenceView {
     pub clear_after: Vec<String>,
 }
 
-/// Our presence as of `now` (ms), `connected` to Signal or not.
-pub fn my_view(p: &MyPresence, now: u64, connected: bool) -> MyPresenceView {
+/// The line under our name on the demo's made-up network, where
+/// "Connected to Signal" isn't so. Short: the desktop gives it 136 px.
+pub const DEMO_LINE: &str = "Demo: nothing sent";
+
+/// Our presence as of `now` (ms), `connected` to Signal or not, or on a
+/// `made_up` network ([`crate::backend::Backend::made_up`]).
+pub fn my_view(p: &MyPresence, now: u64, connected: bool, made_up: bool) -> MyPresenceView {
     let live = p.until.is_none_or(|u| now < u);
     let text = p.text.clone().filter(|_| live);
     let emoji = p.emoji.clone().filter(|_| live);
@@ -227,6 +233,8 @@ pub fn my_view(p: &MyPresence, now: u64, connected: bool) -> MyPresenceView {
         (s.clone(), "status")
     } else if p.share {
         (state_label.clone(), "state")
+    } else if made_up {
+        (DEMO_LINE.to_string(), "demo")
     } else {
         ("Connected to Signal".to_string(), "connected")
     };
@@ -257,30 +265,41 @@ mod tests {
     #[test]
     fn our_own_line_and_dot() {
         let mut p = MyPresence::default();
-        let v = my_view(&p, 0, true);
+        let v = my_view(&p, 0, true, false);
         assert_eq!((v.line.as_str(), v.line_kind.as_str(), v.dot.as_str(), v.dnd), ("Connected to Signal", "connected", "", false));
-        assert_eq!(my_view(&p, 0, false).line, "Not connected");
+        assert_eq!(my_view(&p, 0, false, false).line, "Not connected");
         // A status shows, and is ours to edit, with sharing off: it's sent anyway.
         (p.text, p.emoji, p.until) = (Some("on owl watch".into()), Some("🦉".into()), Some(1000));
-        let v = my_view(&p, 999, true);
+        let v = my_view(&p, 999, true, false);
         assert_eq!((v.line.as_str(), v.line_kind.as_str(), v.until), ("🦉 on owl watch", "status", Some(1000)));
-        let v = my_view(&p, 1000, true);
+        let v = my_view(&p, 1000, true, false);
         assert_eq!((v.text.as_deref(), v.status_line.as_deref(), v.until, v.line.as_str()), (None, None, None, "Connected to Signal"), "expired");
         p.until = None;
         p.share = true;
         p.state = PresenceState::Dnd;
-        let v = my_view(&p, 5000, true);
+        let v = my_view(&p, 5000, true, false);
         assert_eq!((v.dot.as_str(), v.dnd, v.state_label.as_str()), ("dnd", true, "Do Not Disturb"));
         p.text = None;
         p.emoji = None;
         p.state = PresenceState::Offline;
-        let v = my_view(&p, 5000, true);
+        let v = my_view(&p, 5000, true, false);
         assert_eq!((v.line.as_str(), v.line_kind.as_str(), v.dot.as_str()), ("Invisible", "state", "offline"));
         assert_eq!(v.choices.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["Online", "Idle", "Do Not Disturb", "Invisible"]);
         // Do Not Disturb left on when sharing went off: not in force.
         p.state = PresenceState::Dnd;
         p.share = false;
-        assert!(!p.do_not_disturb() && !my_view(&p, 0, true).dnd);
+        assert!(!p.do_not_disturb() && !my_view(&p, 0, true, false).dnd);
+    }
+
+    #[test]
+    fn the_demo_says_it_is_one() {
+        let mut p = MyPresence::default();
+        let v = my_view(&p, 0, true, true);
+        assert_eq!((v.line.as_str(), v.line_kind.as_str(), v.dot.as_str()), (DEMO_LINE, "demo", ""));
+        // What we chose to show still shows, and so does being cut off.
+        assert_eq!(my_view(&p, 0, false, true).line, "Not connected");
+        p.share = true;
+        assert_eq!(my_view(&p, 0, true, true).line, "Online");
     }
 
     #[test]

@@ -7,7 +7,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.webrtc.VideoSink
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * A group call as far as it goes without Signal's call server, as
@@ -17,10 +19,17 @@ import java.util.UUID
  * mute, video, a share, hands and reactions (which travel through it) isn't
  * checked, only that asking for each goes through.
  *
+ * First C calls A, who joins the group's call while it rings: the join goes
+ * ahead and C's call is let go, as when a call comes in while the app asks
+ * for the microphone or the group's credentials. A muted and deafened before
+ * that ring, and joins so. C hears busy, then, and at
+ * once when calling again during the group call.
+ *
  * Both join; each sees the other (their ACI, from the server's hidden id);
  * their media keys go to each other as call messages; their speakers run,
  * and stop while deafened (debug builds); every button is pressed; A
- * leaves, then B. Then a join the server refuses ends saying so.
+ * leaves, then B. Then a join the server refuses ends saying so, and A
+ * calls B while C's call rings.
  */
 object GroupLoopback {
     private const val TAG = "SGLoopback"
@@ -48,6 +57,24 @@ object GroupLoopback {
             @Volatile var people = emptyList<String>()
             @Volatile var keysCame = 0
             lateinit var other: Side
+            val key = ByteArray(32).also(SecureRandom()::nextBytes)
+            /** The 1:1 calls: how each person's stands, and its id. */
+            val calls = ConcurrentHashMap<String, String>()
+            val ids = ConcurrentHashMap<String, String>()
+            lateinit var byAci: (String) -> Side
+
+            /** What the app does once core says a call is busy (lib/calls.dart, busy). */
+            fun turnAway(who: Side) {
+                val id = ids.getValue(who.aci)
+                engine.drop(id)
+                signal(who, JSONObject().put("kind", "busy").put("id", id))
+            }
+
+            private fun signal(to: Side, signal: JSONObject) = to.engine.received(
+                JSONObject().put("peer", aci).put("device", 1).put("at", System.currentTimeMillis()).put("signal", signal)
+                    .put("keys", JSONObject().put("ours", RtcEngine.b64(to.key)).put("theirs", RtcEngine.b64(key)).put("device", 1)),
+            )
+
             val camera = LocalVideo(context, VideoSink {}).apply { kind = LocalVideo.Kind.PATTERN; patternStyle = "screen" }
             val engine: RtcEngine = RtcEngine(context, aci, object : RtcEngine.Out {
                 override fun event(e: JSONObject) {
@@ -56,6 +83,13 @@ object GroupLoopback {
                             phase = e.optString("phase")
                             reason = if (e.has("reason")) e.optString("reason") else null
                             note("$name $phase${reason?.let { "($it)" } ?: ""}")
+                        }
+                        "phase" -> if (e.optString("phase") != "concluded") {
+                            val who = e.getString("peer")
+                            val how = e.optString("phase") + (if (e.has("reason")) "(${e.optString("reason")})" else "")
+                            if (e.getString("call") != "0") ids[who] = e.getString("call")
+                            calls[who] = how
+                            note("$name with ${byAci(who).name}: $how")
                         }
                         "group_people" -> {
                             val p = e.getJSONArray("people")
@@ -72,6 +106,9 @@ object GroupLoopback {
                         other.engine.received(
                             JSONObject().put("peer", aci).put("device", 1).put("at", System.currentTimeMillis()).put("signal", signal),
                         )
+                    } else if (signal != null) {
+                        signal(byAci(s.getString("peer")), signal)
+                        engine.sent(s.optString("call", "").ifEmpty { null }, true)
                     }
                 }
             }, hideIp = false, video = object : RtcEngine.Video {
@@ -83,17 +120,39 @@ object GroupLoopback {
 
         val a = Side("A")
         val b = Side("B")
+        val c = Side("C")
         a.other = b
         b.other = a
+        c.other = a
+        for (s in listOf(a, b, c)) s.byAci = { aci -> listOf(a, b, c).first { it.aci == aci } }
         fun auth(s: Side) = JSONObject().put("proof", RtcEngine.b64("${s.aci}:made-up".toByteArray())).put(
             "members", JSONArray(listOf(a, b).map { JSONObject().put("aci", it.aci).put("id", RtcEngine.b64(it.hidden)) }),
         )
 
         val script = LoopbackSteps(::note)
-        script.step("A joined", { a.engine.joinGroup(group, SFU, auth(a)) }) { a.phase == "joined" }
+        script.step("A muted and deafened as it asks to join; C's call rings it", {
+            a.engine.begin(false)
+            a.engine.mute(true)
+            a.engine.deafen(true)
+            c.engine.place(a.aci, 1, null)
+        }) { a.calls[c.aci] == "incoming" }
+        script.step("A joined, letting it go", { a.engine.joinGroup(group, SFU, auth(a)) }) { a.phase == "joined" && a.calls[c.aci] == "ended(AppDroppedCall)" }
+        script.step("A in it muted") { a.engine.mutedInGroup == true }
+        script.step("C hears busy", { a.turnAway(c) }) { c.calls[a.aci] == "ended(RemoteBusy)" && a.phase == "joined" }
+        script.step("C calls again: busy at once", {
+            c.calls.clear()
+            c.engine.place(a.aci, 1, null)
+        }) { c.calls[a.aci] == "ended(RemoteBusy)" && a.phase == "joined" }
         script.step("B joined", { b.engine.joinGroup(group, SFU, auth(b)) }) { b.phase == "joined" }
         script.step("each sees the other") { a.people == listOf(b.aci) && b.people == listOf(a.aci) }
         script.step("media keys both ways") { a.keysCame > 0 && b.keysCame > 0 }
+        if (sound != null) {
+            script.step("B's speaker runs, A's never has") { sound.heard(60_000).size == 1 }
+        }
+        script.step("A unmutes and undeafens", {
+            a.engine.mute(false)
+            a.engine.deafen(false)
+        }) { a.engine.mutedInGroup == false }
         if (sound != null) {
             script.step("both speakers run") { sound.heard(500).size == 2 }
             script.step("A deafened: its speaker stops", { a.engine.deafen(true) }) { sound.heard(500).size == 1 }
@@ -122,13 +181,23 @@ object GroupLoopback {
         script.step("B left", { b.engine.hangup() }) { b.phase == "left" }
         script.step("a refused join says so", {
             server.refuse = 403
+            a.engine.begin(false)
             a.engine.joinGroup(group, SFU, auth(a))
         }) { a.phase == "ended" && a.reason?.startsWith("SfuClientFailedToJoin") == true }
+        script.step("C's call rings A again", { c.engine.place(a.aci, 1, null) }) { a.calls[c.aci] == "incoming" }
+        script.step("A calls B instead", { a.engine.place(b.aci, 1, null) }) { b.calls[a.aci] == "incoming" && a.calls[c.aci] == "ended(AppDroppedCall)" }
+        script.step("C hears busy, A's call goes on", { a.turnAway(c) }) { c.calls[a.aci] == "ended(RemoteBusy)" && a.calls[b.aci] == "ringing" }
+        script.step("B's call dropped: it rings no more", {
+            b.turnAway(a)
+        }) { a.calls[b.aci] == "ended(RemoteBusy)" && b.calls[a.aci] == "ended(AppDroppedCall)" }
+        script.step("C calls B", { c.engine.place(b.aci, 1, null) }) { b.calls[c.aci] == "incoming" }
+        script.step("C hangs up", { c.engine.hangup() }) { b.calls[c.aci] == "ended(RemoteHangup)" }
 
         try {
             sound?.start()
             a.engine.start()
             b.engine.start()
+            c.engine.start()
         } catch (e: Throwable) {
             DebugLog.e(TAG, "couldn't start RingRTC", e)
             return done(JSONObject().put("ok", false).put("why", "RingRTC didn't start: $e"))
@@ -142,6 +211,7 @@ object GroupLoopback {
                 sound?.stop()
                 a.engine.close()
                 b.engine.close()
+                c.engine.close()
                 done(r)
             }, 1000)
         }

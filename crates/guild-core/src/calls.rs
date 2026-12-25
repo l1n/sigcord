@@ -5,10 +5,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use tokio::sync::broadcast;
+use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::backend::{BackendEvent, CallUpdate};
 use crate::client::Client;
+use crate::feed::Feed;
 use crate::ids::{self, Aci, GroupId};
 
 pub mod call_log;
@@ -257,7 +258,16 @@ pub fn stage_to_mute(speakers: &[String], people: &[CallPerson]) -> Vec<Aci> {
 /// thread; the engines keep their own runtime handle.
 #[async_trait]
 pub trait CallControl: Send + Sync {
-    fn events(&self) -> broadcast::Receiver<CallEvent>;
+    /// What happens in calls, from now on. None is lost, however far behind
+    /// the listener is (`feed`): a missed end would leave a call up.
+    fn events(&self) -> UnboundedReceiver<CallEvent>;
+    /// A call of ours begins (`CallAction::begins`), before `place`,
+    /// `accept` or a join: it starts heard, with the microphone off
+    /// (`muted`) or on, whatever the last one left. The engine keeps that,
+    /// and each `set_muted` and `set_deafened` since, until it has the
+    /// call, which then starts so: no sound goes out while the app says
+    /// muted.
+    fn begin(&self, muted: bool);
     /// Call `peer` (voice). Their phone and other devices ring.
     async fn place(&self, peer: &Aci) -> Result<u64, String>;
     /// Answer an incoming call.
@@ -276,11 +286,10 @@ pub trait CallControl: Send + Sync {
     }
     /// Hear nothing of the call (everyone in it), or hear it again. Only
     /// what we hear: the apps turn the microphone off with `set_muted`, as
-    /// their [`MuteState`] says. Each call starts heard.
+    /// their [`MuteState`] says.
     fn set_deafened(&self, _deafened: bool) {}
-    /// Join `group`'s call, starting one if nobody's in it, with the
-    /// microphone off (`muted`: a stage's audience) or on from the start.
-    async fn join_group(&self, _group: &GroupId, _muted: bool) -> Result<(), String> {
+    /// Join `group`'s call, starting one if nobody's in it.
+    async fn join_group(&self, _group: &GroupId) -> Result<(), String> {
         Err("Group calls aren't supported here.".into())
     }
     /// Leave the group call we're in.
@@ -358,7 +367,7 @@ pub async fn log_busy(client: &Client, peer: &Aci, call: u64, at: u64) {
 pub struct DemoCalls {
     client: Client,
     rt: tokio::runtime::Handle,
-    events: broadcast::Sender<CallEvent>,
+    events: Feed<CallEvent>,
     /// The call now: who, its id, when, ours or theirs, answered.
     now: Arc<Mutex<Option<DemoCall>>>,
     /// The group call we're in, and who else is.
@@ -376,9 +385,8 @@ pub struct DemoCalls {
     speaking: Arc<Mutex<Vec<Aci>>>,
     /// We've deafened (there's no sound to silence: only the flag).
     deafened: Arc<std::sync::atomic::AtomicBool>,
-    /// Our microphone would be on in the group call (there's none: only
-    /// the flag, for tests).
-    mic: Arc<std::sync::atomic::AtomicBool>,
+    /// Our microphone is off (there's none: only the flag, for tests).
+    muted: Arc<std::sync::atomic::AtomicBool>,
     /// How long they take to answer.
     pub answer_after: Duration,
 }
@@ -400,7 +408,7 @@ impl DemoCalls {
         DemoCalls {
             client,
             rt,
-            events: broadcast::channel(64).0,
+            events: Feed::default(),
             now: Arc::default(),
             group: Arc::default(),
             seats: Arc::default(),
@@ -410,13 +418,13 @@ impl DemoCalls {
             hands: Arc::default(),
             speaking: Arc::default(),
             deafened: Arc::default(),
-            mic: Arc::default(),
+            muted: Arc::default(),
             answer_after: Duration::from_secs(3),
         }
     }
 
     fn phase(&self, peer: &Aci, call: u64, phase: CallPhase) {
-        let _ = self.events.send(CallEvent::Phase { peer: peer.clone(), call, phase });
+        self.events.send(CallEvent::Phase { peer: peer.clone(), call, phase });
     }
 
     fn fresh_id(&self) -> u64 {
@@ -454,7 +462,6 @@ impl DemoCalls {
     /// `RemoteHangupAccepted` (another of our devices answered), and so on.
     pub fn remote_end(&self, reason: &str) {
         let Some(c) = self.now.lock().unwrap().take() else { return };
-        self.hear_again();
         self.phase(&c.peer, c.id, CallPhase::Ended(reason.into()));
         self.phase(&c.peer, c.id, CallPhase::Concluded);
         let (client, reason) = (self.client.clone(), reason.to_string());
@@ -500,7 +507,7 @@ impl DemoCalls {
             Some(p) => p.muted = muted,
             None => people.push(CallPerson { who: who.clone(), muted, demux: demo_demux(who), ..Default::default() }),
         }
-        let _ = self.events.send(CallEvent::GroupPeople { group: group.clone(), people: people.clone() });
+        self.events.send(CallEvent::GroupPeople { group: group.clone(), people: people.clone() });
     }
 
     /// Someone in the group call we're in turns their camera (or, with
@@ -513,7 +520,7 @@ impl DemoCalls {
             p.video = video;
             p.presenting = video && presenting;
             let demux = p.demux;
-            let _ = self.events.send(CallEvent::GroupPeople { group: group.clone(), people: people.clone() });
+            self.events.send(CallEvent::GroupPeople { group: group.clone(), people: people.clone() });
             demux
         };
         self.play(VideoFrom::Device(demux), video, presenting);
@@ -522,7 +529,7 @@ impl DemoCalls {
     /// Someone in the group call we're in reacts.
     pub fn group_react_by(&self, who: &Aci, value: &str) {
         if let Some((group, _)) = self.group.lock().unwrap().as_ref() {
-            let _ = self.events.send(CallEvent::Reactions { group: group.clone(), reactions: vec![(who.clone(), value.into())] });
+            self.events.send(CallEvent::Reactions { group: group.clone(), reactions: vec![(who.clone(), value.into())] });
         }
     }
 
@@ -537,7 +544,7 @@ impl DemoCalls {
             }
             h.clone()
         };
-        let _ = self.events.send(CallEvent::RaisedHands { group, hands });
+        self.events.send(CallEvent::RaisedHands { group, hands });
     }
 
     /// Someone in the group call we're in (or we) starts or stops talking.
@@ -552,29 +559,29 @@ impl DemoCalls {
             }
             s.clone()
         };
-        let _ = self.events.send(CallEvent::Speaking { group, who });
+        self.events.send(CallEvent::Speaking { group, who });
     }
 
     /// `from` starts `group`'s call (so is in it) and rings us.
     pub fn ring_from(&self, group: &GroupId, from: &Aci) -> i64 {
         self.seat(group, from);
         let ring = (uuid::Uuid::new_v4().as_u64_pair().0 >> 1) as i64;
-        let _ = self.events.send(CallEvent::GroupRing { group: group.clone(), ring, from: from.clone(), update: RingUpdate::Requested });
+        self.events.send(CallEvent::GroupRing { group: group.clone(), ring, from: from.clone(), update: RingUpdate::Requested });
         ring
     }
 
     /// Someone in the group call we're in asks us to mute.
     pub fn group_mute_me_by(&self, by: &Aci) {
         if let Some((group, _)) = self.group.lock().unwrap().as_ref() {
-            let _ = self.events.send(CallEvent::MutedBy { group: group.clone(), by: by.clone() });
+            self.events.send(CallEvent::MutedBy { group: group.clone(), by: by.clone() });
         }
     }
 
     /// Whom we're calling turns their camera (or screen share) on or off.
     pub fn remote_video(&self, on: bool, screen: bool) {
         let Some(c) = self.now.lock().unwrap().clone() else { return };
-        let _ = self.events.send(CallEvent::RemoteVideo { peer: c.peer.clone(), on });
-        let _ = self.events.send(CallEvent::RemoteSharingScreen { peer: c.peer.clone(), on: on && screen });
+        self.events.send(CallEvent::RemoteVideo { peer: c.peer.clone(), on });
+        self.events.send(CallEvent::RemoteSharingScreen { peer: c.peer.clone(), on: on && screen });
         self.play(VideoFrom::Peer(c.peer), on, screen);
     }
 
@@ -617,8 +624,7 @@ impl DemoCalls {
     }
 
     /// Into `group`'s call, or (`waiting`) to its door.
-    fn enter(&self, group: &GroupId, muted: bool, waiting: bool) {
-        self.mic.store(!muted, std::sync::atomic::Ordering::Relaxed);
+    fn enter(&self, group: &GroupId, waiting: bool) {
         // Whoever's sitting in it (see `seat`) is there when we arrive.
         let me = self.client.me();
         let people: Vec<CallPerson> = self.seats.lock().unwrap().get(group).into_iter().flatten()
@@ -627,7 +633,7 @@ impl DemoCalls {
             .collect();
         *self.group.lock().unwrap() = Some((group.clone(), people.clone()));
         let send = |phase| {
-            let _ = self.events.send(CallEvent::Group { group: group.clone(), phase });
+            self.events.send(CallEvent::Group { group: group.clone(), phase });
         };
         send(GroupCallPhase::Connecting);
         send(GroupCallPhase::Joining);
@@ -636,36 +642,37 @@ impl DemoCalls {
             return;
         }
         send(GroupCallPhase::Joined);
-        let _ = self.events.send(CallEvent::GroupPeople { group: group.clone(), people });
+        self.events.send(CallEvent::GroupPeople { group: group.clone(), people });
     }
 
-    /// Whether we're deafened (the app said so last).
+    /// Whether we're deafened in the call we're in.
     pub fn deafened(&self) -> bool {
-        self.deafened.load(std::sync::atomic::Ordering::Relaxed)
+        let live = self.now.lock().unwrap().is_some() || self.group.lock().unwrap().is_some();
+        live && self.deafened.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Whether our microphone would be on in the group call we're in.
     pub fn mic_on(&self) -> bool {
-        self.mic.load(std::sync::atomic::Ordering::Relaxed)
-    }
-
-    /// A call's over: the next one starts heard.
-    fn hear_again(&self) {
-        self.deafened.store(false, std::sync::atomic::Ordering::Relaxed);
+        self.group.lock().unwrap().is_some() && !self.muted.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// They mute or unmute.
     pub fn remote_muted(&self, muted: bool) {
         if let Some(c) = self.now.lock().unwrap().clone() {
-            let _ = self.events.send(CallEvent::RemoteAudio { peer: c.peer, on: !muted });
+            self.events.send(CallEvent::RemoteAudio { peer: c.peer, on: !muted });
         }
     }
 }
 
 #[async_trait]
 impl CallControl for DemoCalls {
-    fn events(&self) -> broadcast::Receiver<CallEvent> {
+    fn events(&self) -> UnboundedReceiver<CallEvent> {
         self.events.subscribe()
+    }
+
+    fn begin(&self, muted: bool) {
+        self.set_muted(muted);
+        self.set_deafened(false);
     }
 
     async fn place(&self, peer: &Aci) -> Result<u64, String> {
@@ -682,12 +689,12 @@ impl CallControl for DemoCalls {
             if now.lock().unwrap().as_ref().map(|c| c.id) != Some(id) {
                 return;
             }
-            let _ = events.send(CallEvent::Phase { peer: peer.clone(), call: id, phase: CallPhase::Ringing });
+            events.send(CallEvent::Phase { peer: peer.clone(), call: id, phase: CallPhase::Ringing });
             tokio::time::sleep(wait).await;
             let mut g = now.lock().unwrap();
             if let Some(c) = g.as_mut().filter(|c| c.id == id) {
                 c.connected = true;
-                let _ = events.send(CallEvent::Phase { peer, call: id, phase: CallPhase::Connected });
+                events.send(CallEvent::Phase { peer, call: id, phase: CallPhase::Connected });
             }
         });
         Ok(id)
@@ -697,7 +704,7 @@ impl CallControl for DemoCalls {
         let mut g = self.now.lock().unwrap();
         if let Some(c) = g.as_mut().filter(|c| c.id == call && !c.outgoing) {
             c.connected = true;
-            let _ = self.events.send(CallEvent::Phase { peer: c.peer.clone(), call, phase: CallPhase::Connected });
+            self.events.send(CallEvent::Phase { peer: c.peer.clone(), call, phase: CallPhase::Connected });
         }
     }
 
@@ -711,7 +718,6 @@ impl CallControl for DemoCalls {
 
     fn hangup(&self) {
         let Some(c) = self.now.lock().unwrap().take() else { return };
-        self.hear_again();
         self.phase(&c.peer, c.id, CallPhase::Ended("LocalHangup".into()));
         self.phase(&c.peer, c.id, CallPhase::Concluded);
         let client = self.client.clone();
@@ -721,8 +727,7 @@ impl CallControl for DemoCalls {
     }
 
     fn set_muted(&self, muted: bool) {
-        let live = self.group.lock().unwrap().is_some();
-        self.mic.store(!muted && live, std::sync::atomic::Ordering::Relaxed);
+        self.muted.store(muted, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// The demo plays no call audio, so there's nothing to silence; the
@@ -733,27 +738,24 @@ impl CallControl for DemoCalls {
     }
 
     fn set_deafened(&self, deafened: bool) {
-        let live = self.now.lock().unwrap().is_some() || self.group.lock().unwrap().is_some();
-        self.deafened.store(deafened && live, std::sync::atomic::Ordering::Relaxed);
+        self.deafened.store(deafened, std::sync::atomic::Ordering::Relaxed);
     }
 
-    async fn join_group(&self, group: &GroupId, muted: bool) -> Result<(), String> {
+    async fn join_group(&self, group: &GroupId) -> Result<(), String> {
         if self.taken() {
             return Err(words::ALREADY_IN_CALL.into());
         }
-        self.enter(group, muted, false);
+        self.enter(group, false);
         Ok(())
     }
 
     fn leave_group(&self) {
         if let Some((group, _)) = self.group.lock().unwrap().take() {
-            self.hear_again();
-            self.mic.store(false, std::sync::atomic::Ordering::Relaxed);
             self.playing.lock().unwrap().retain(|f| !matches!(f, VideoFrom::Device(_)));
             self.hands.lock().unwrap().clear();
             self.speaking.lock().unwrap().clear();
             self.links.lock().unwrap().asking.clear();
-            let _ = self.events.send(CallEvent::Group { group, phase: GroupCallPhase::Left });
+            self.events.send(CallEvent::Group { group, phase: GroupCallPhase::Left });
         }
     }
 
@@ -771,7 +773,7 @@ impl CallControl for DemoCalls {
 
     fn decline_ring(&self, group: &GroupId, ring: i64) {
         let me = self.client.me();
-        let _ = self.events.send(CallEvent::GroupRing { group: group.clone(), ring, from: me, update: RingUpdate::DeclinedElsewhere });
+        self.events.send(CallEvent::GroupRing { group: group.clone(), ring, from: me, update: RingUpdate::DeclinedElsewhere });
     }
 
     fn raise_hand(&self, raise: bool) {
@@ -789,7 +791,7 @@ impl CallControl for DemoCalls {
             changed = true;
         }
         if changed {
-            let _ = self.events.send(CallEvent::GroupPeople { group: group.clone(), people: people.clone() });
+            self.events.send(CallEvent::GroupPeople { group: group.clone(), people: people.clone() });
         }
     }
 

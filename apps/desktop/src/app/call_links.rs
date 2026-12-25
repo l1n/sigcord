@@ -505,13 +505,8 @@ impl GuildApp {
     /// Whether it's under way.
     pub(super) fn join_call_link(&mut self, link: String, known: Option<CallLinkInfo>, cx: &mut Context<Self>) -> bool {
         let Some(engine) = self.call.engine.clone() else { return false };
-        if let Some(l) = &self.call.state.direct.live {
-            let name = self.client.display_name(&l.peer);
-            self.show_call_note(format!("You're in a call with {name}. Hang up first."), cx);
-            return false;
-        }
-        if self.call.state.live.is_some() {
-            self.show_call_note("Leave the call you're in first.", cx);
+        // Core says why not, or declines a 1:1 call only ringing us.
+        if !self.may_join_link(cx) {
             return false;
         }
         self.call.group_ended = None;
@@ -519,6 +514,7 @@ impl GuildApp {
             self.call.links.insert(info.room.clone(), info);
         }
         let l2 = link.clone();
+        self.engine_do(|e| e.begin(false));
         let h = self.rt.spawn(async move { engine.join_call_link(&l2).await });
         cx.spawn(async move |this, cx| {
             let r = h.await.map_err(|e| e.to_string()).and_then(|r| r);

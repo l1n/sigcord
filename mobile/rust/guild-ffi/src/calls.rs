@@ -224,15 +224,9 @@ pub(crate) fn forward_signals(s: &Session, client: &Client) {
     let tx = s.tx.clone();
     let mut sub = client.call_signals();
     s.rt.spawn(async move {
-        loop {
-            match sub.recv().await {
-                Ok(e) => {
-                    if tx.send(signal_event_json(&e).to_string()).is_err() {
-                        break;
-                    }
-                }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(_) => break,
+        while let Some(e) = sub.recv().await {
+            if tx.send(signal_event_json(&e).to_string()).is_err() {
+                break;
             }
         }
     });
@@ -255,15 +249,9 @@ fn demo_calls(s: &Arc<Session>, c: &Client) -> anyhow::Result<Arc<DemoCalls>> {
     let tx = s.tx.clone();
     let mut ev = d.events();
     s.rt.spawn(async move {
-        loop {
-            match ev.recv().await {
-                Ok(e) => {
-                    if tx.send(event_json(&e).to_string()).is_err() {
-                        break;
-                    }
-                }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(_) => break,
+        while let Some(e) = ev.recv().await {
+            if tx.send(event_json(&e).to_string()).is_err() {
+                break;
             }
         }
     });
@@ -347,11 +335,14 @@ pub(crate) fn handle(s: &Arc<Session>, c: &Client, req: Req) -> anyhow::Result<V
         }
         Req::CallPlace { peer } => {
             let d = demo_calls(s, c)?;
+            d.begin(false);
             let id = rt.block_on(d.place(&Aci(peer))).map_err(anyhow::Error::msg)?;
             json!(id.to_string())
         }
         Req::CallAccept { call } => {
-            demo_calls(s, c)?.accept(call_id(&call)?);
+            let d = demo_calls(s, c)?;
+            d.begin(false);
+            d.accept(call_id(&call)?);
             Value::Null
         }
         Req::CallHangup => {
@@ -368,7 +359,8 @@ pub(crate) fn handle(s: &Arc<Session>, c: &Client, req: Req) -> anyhow::Result<V
         }
         Req::CallJoinGroup { group, muted } => {
             let d = demo_calls(s, c)?;
-            rt.block_on(d.join_group(&group_id(&group)?, muted)).map_err(anyhow::Error::msg)?;
+            d.begin(muted);
+            rt.block_on(d.join_group(&group_id(&group)?)).map_err(anyhow::Error::msg)?;
             Value::Null
         }
         Req::CallLeaveGroup => {
@@ -426,7 +418,9 @@ pub(crate) fn handle(s: &Arc<Session>, c: &Client, req: Req) -> anyhow::Result<V
             Value::Null
         }
         Req::CallLinkJoin { link } => {
-            json!(rt.block_on(demo_calls(s, c)?.join_call_link(&link)).map_err(anyhow::Error::msg)?.to_base64())
+            let d = demo_calls(s, c)?;
+            d.begin(false);
+            json!(rt.block_on(d.join_call_link(&link)).map_err(anyhow::Error::msg)?.to_base64())
         }
         Req::Soundboard => json!(guild_core::soundboard::SOUNDS.iter().map(|s| json!({"emoji": s.emoji, "name": s.name})).collect::<Vec<_>>()),
         Req::SoundWav { emoji } => {

@@ -43,6 +43,7 @@ pub mod desktop_os;
 pub mod emoji;
 pub mod emoji_use;
 pub mod engine;
+pub mod feed;
 pub mod file_types;
 pub mod files;
 pub mod fmt;

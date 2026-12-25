@@ -258,7 +258,11 @@ Future<void> _createCategory(BuildContext context, GuildStore store) async {
     context: context,
     builder: (ctx) => AlertDialog(
       title: Text(Pure.menuWords['create_category'] as String),
-      content: TextField(controller: name, autofocus: true, decoration: InputDecoration(labelText: Pure.menuWords['category_name'] as String)),
+      content: TextField(
+          controller: name,
+          autofocus: true,
+          decoration: InputDecoration(labelText: Pure.menuWords['category_name'] as String),
+          onSubmitted: (_) => Navigator.pop(ctx, true)),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
         FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Create')),
@@ -321,7 +325,11 @@ Future<void> showCategorySheet(BuildContext context, GuildStore store, Json cat)
         context: context,
         builder: (ctx) => AlertDialog(
           title: Text(Pure.menuWords['edit_category'] as String),
-          content: TextField(controller: name, autofocus: true, decoration: InputDecoration(labelText: Pure.menuWords['category_name'] as String)),
+          content: TextField(
+              controller: name,
+              autofocus: true,
+              decoration: InputDecoration(labelText: Pure.menuWords['category_name'] as String),
+              onSubmitted: (_) => Navigator.pop(ctx, true)),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
             FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
@@ -1719,6 +1727,7 @@ Future<void> _nickname(BuildContext context, GuildStore store, String aci, Json?
           maxLength: Pure.limits['nickname'] as int,
           decoration: InputDecoration(
               labelText: form['label'] as String?, hintText: form['placeholder'] as String?, helperText: form['hint'] as String?, helperMaxLines: 2),
+          onSubmitted: (v) => Navigator.pop(ctx, v),
         ),
       ]),
       actions: [

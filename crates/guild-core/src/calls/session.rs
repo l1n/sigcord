@@ -41,6 +41,10 @@ pub const LISTENER_SCREEN: &str = "Only speakers share their screen on a stage."
 /// Joining a group's call while a 1:1 call holds the microphone.
 pub const HANG_UP_FIRST: &str = "You're in a call. Hang up first.";
 
+/// Joining a call link from a group call (it doesn't switch: a link opens
+/// its own screen first).
+pub const LEAVE_FIRST: &str = "Leave the call you're in first.";
+
 /// A stage, as the call's group's channel has it now.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stage {
@@ -135,6 +139,10 @@ pub enum CallInput {
         #[serde(default)]
         ring: bool,
     },
+    /// Join a call link's call, asked for before its room is known. A
+    /// `Note` says why not; otherwise the app joins it, and says
+    /// `Joining` once it knows the room.
+    JoinLink,
     /// A call the app joins itself (a call link's, under its room): in
     /// it, connecting, with the microphone on.
     Joining { group: GroupId },
@@ -227,6 +235,20 @@ pub enum CallAction {
     IncomingCall { peer: Aci, video: bool },
     /// Our 1:1 call is over: our video goes off.
     DirectOver { peer: Aci },
+}
+
+impl CallAction {
+    /// This starts a call of ours: whether its microphone starts off. The
+    /// app tells the engine (`CallControl::begin`) before anything else,
+    /// so a Mute or Deafen pressed while the call is being set up comes
+    /// after, and holds.
+    pub fn begins(&self) -> Option<bool> {
+        match self {
+            CallAction::Join { muted, .. } => Some(*muted),
+            CallAction::Place { .. } | CallAction::Accept { .. } => Some(false),
+            _ => None,
+        }
+    }
 }
 
 /// The card on top: a 1:1 call ringing us goes before a group's ring.
@@ -477,9 +499,19 @@ impl GroupCallState {
         let mut out = vec![];
         match input {
             CallInput::Join { group, stage, ring } => self.join(group, stage, ring, around, now, &mut out),
+            CallInput::JoinLink => {
+                if around.direct || self.direct.holds_mic() {
+                    out.push(CallAction::Note { text: HANG_UP_FIRST.into() });
+                } else if self.live.is_some() || self.switch_to.is_some() {
+                    out.push(CallAction::Note { text: LEAVE_FIRST.into() });
+                } else {
+                    self.decline_direct(now, &mut out);
+                }
+            }
             CallInput::Joining { group } => {
                 if self.live.is_none() && !around.direct && !self.direct.holds_mic() {
                     self.clear();
+                    self.decline_direct(now, &mut out);
                     self.live = Some(GroupLive { group, phase: GroupCallPhase::Connecting, people: vec![], mute: MuteState::default() });
                 }
             }
@@ -640,6 +672,8 @@ impl GroupCallState {
                         Some(_) => return out,
                         // Joined from elsewhere (a call link's room): as the stage says.
                         None => {
+                            self.direct.give_way(now, &mut out);
+                            self.quiet_if_done(&mut out);
                             let muted = self.stage.as_ref().is_some_and(|s| !s.speakers.contains(&self.me));
                             self.live = Some(GroupLive { group: *group, phase: phase.clone(), people: vec![], mute: MuteState::new(muted) })
                         }
@@ -761,9 +795,7 @@ impl GroupCallState {
             }
         }
         // A 1:1 call ringing us: joining instead declines it.
-        if self.direct.live.as_ref().is_some_and(|l| l.ringing_us()) {
-            self.direct.hangup(now, out);
-        }
+        self.decline_direct(now, out);
         self.rings.retain(|r| r.group != group);
         self.quiet_if_done(out);
         match &self.live {
@@ -784,6 +816,14 @@ impl GroupCallState {
                 self.ring_on_join = ring.then_some(group);
                 out.push(CallAction::Join { group, muted });
             }
+        }
+    }
+
+    /// A 1:1 call ringing us gives way to the call we're joining.
+    fn decline_direct(&mut self, now: u64, out: &mut Vec<CallAction>) {
+        if self.direct.live.as_ref().is_some_and(|l| l.ringing_us()) {
+            self.direct.hangup(now, out);
+            self.quiet_if_done(out);
         }
     }
 
@@ -916,6 +956,17 @@ mod tests {
         let mut out = s.on_input(CallInput::Join { group, stage: st, ring: false }, &none(), 0);
         out.extend(s.on_event(&CallEvent::Group { group, phase: GroupCallPhase::Joined }, &none(), 0));
         out
+    }
+
+    /// Which actions start a call of ours, and with the microphone off.
+    #[test]
+    fn what_begins_a_call() {
+        let call = 7;
+        assert_eq!(CallAction::Join { group: g(1), muted: true }.begins(), Some(true));
+        assert_eq!(CallAction::Join { group: g(1), muted: false }.begins(), Some(false));
+        assert_eq!(CallAction::Accept { call }.begins(), Some(false));
+        assert_eq!(CallAction::SetMuted { muted: true }.begins(), None);
+        assert_eq!(CallAction::Hangup.begins(), None);
     }
 
     #[test]

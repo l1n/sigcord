@@ -67,9 +67,9 @@ impl Default for Faces {
 
 /// The line under our name in the user panel, as core words it
 /// (presence::my_view): red when not connected, green when connected and
-/// sharing nothing, else our custom status or state.
+/// sharing nothing, else our custom status or state, or that it's a demo.
 pub(super) fn self_line(view: &MyPresenceView) -> AnyElement {
-    let line = div().flex().items_center().gap_1().min_w(px(0.)).text_xs();
+    let line = div().debug_selector(|| "self-line".into()).flex().items_center().gap_1().min_w(px(0.)).text_xs();
     match view.line_kind.as_str() {
         "disconnected" => line.text_color(t::danger()).child(view.line.clone()).into_any_element(),
         "connected" => line.text_color(t::green()).child(view.line.clone()).into_any_element(),

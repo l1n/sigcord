@@ -237,6 +237,15 @@ impl DirectCall {
         }
     }
 
+    /// We're in a group call already, by the engine's word: a call ringing
+    /// us is turned away busy. Not `hangup`, which on the phones would
+    /// leave the group call.
+    pub(super) fn give_way(&mut self, now: u64, out: &mut Vec<CallAction>) {
+        let Some(l) = self.live.take_if(|l| l.ringing_us()) else { return };
+        out.push(CallAction::Busy { peer: l.peer.clone(), call: l.call });
+        self.end(l, CallPhase::Ended("LocalHangup".into()), now, out);
+    }
+
     /// Mute or Deafen, on a call that's ours (placed or answered).
     pub(super) fn change_mute(&mut self, f: impl FnOnce(&mut MuteState), out: &mut Vec<CallAction>) {
         let Some(l) = self.live.as_mut().filter(|l| l.ours()) else { return };
@@ -501,6 +510,32 @@ mod tests {
         // And a group call while a 1:1 call has us.
         assert_eq!(s.on_input(CallInput::Join { group: GroupId([1; 32]), stage: None, ring: false }, &none(), 2), vec![CallAction::Note { text: HANG_UP_FIRST.into() }]);
         assert!(s.on_input(CallInput::Joining { group: GroupId([1; 32]) }, &none(), 2).is_empty() && !s.in_call());
+    }
+
+    #[test]
+    fn a_call_links_call_as_a_groups() {
+        let g = GroupId([1; 32]);
+        let note = |t: &str| vec![CallAction::Note { text: t.into() }];
+        // Only ringing us: declined, before the room is known or once it is.
+        for joining in [CallInput::JoinLink, CallInput::Joining { group: g }] {
+            let mut s = GroupCallState::new(aci("me"));
+            phase(&mut s, "ada", 5, CallPhase::Incoming { video: false }, 0);
+            let out = s.on_input(joining, &none(), 10);
+            assert_eq!(out, vec![CallAction::Hangup, CallAction::DirectOver { peer: aci("ada") }, CallAction::StopRinging]);
+            assert!(s.direct.live.is_none());
+        }
+        // Or by the engine's word that we're in it, however that came first.
+        let mut s = GroupCallState::new(aci("me"));
+        phase(&mut s, "ada", 5, CallPhase::Incoming { video: false }, 0);
+        let out = s.on_event(&CallEvent::Group { group: g, phase: GroupCallPhase::Connecting }, &none(), 10);
+        assert_eq!(out, vec![CallAction::Busy { peer: aci("ada"), call: 5 }, CallAction::DirectOver { peer: aci("ada") }, CallAction::StopRinging]);
+        assert!(s.in_group(&g) && s.direct.live.is_none());
+        assert_eq!(s.on_input(CallInput::JoinLink, &none(), 20), note(super::super::session::LEAVE_FIRST));
+        // Ours: it stays.
+        let mut s = GroupCallState::new(aci("me"));
+        s.on_input(CallInput::Place { peer: aci("ada") }, &none(), 0);
+        assert_eq!(s.on_input(CallInput::JoinLink, &none(), 10), note(HANG_UP_FIRST));
+        assert!(s.direct.holds_mic());
     }
 
     #[test]

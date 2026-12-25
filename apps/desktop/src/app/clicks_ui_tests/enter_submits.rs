@@ -1,0 +1,228 @@
+//! Enter in a dialog with one one-line box presses its main button, as in
+//! Discord (`forms::Submit`): not a red one, not one that's disabled, not
+//! in a form of several boxes, and not the Enter that ends an input
+//! method's composition.
+
+use super::*;
+use gpui_kit::component::input::AnyInputState;
+use gpui_kit::component::WindowExt as _;
+use guild_core::modal::ModalField;
+use guild_core::views::{ModalView, WebhookHostView};
+
+fn create_thread(a: &mut GuildApp, w: &mut Window, cx: &mut Context<GuildApp>) {
+    let root = a.debug_ref_containing("").expect("a message");
+    a.prompt_create_thread(root, "", w, cx)
+}
+
+fn create_category(a: &mut GuildApp, w: &mut Window, cx: &mut Context<GuildApp>) {
+    crate::forms::open_create_category(cx.entity(), a, w, cx)
+}
+
+impl Sweep {
+    /// Open a dialog and let it come in, its box focused.
+    fn ask(&self, open: impl FnOnce(&mut GuildApp, &mut Window, &mut Context<GuildApp>)) {
+        self.update(open);
+        self.settle();
+        assert!(self.asking(), "it opened");
+        self.focused_box();
+    }
+
+    /// The box with the focus: a dialog's own.
+    fn focused_box(&self) -> Entity<InputState> {
+        let found = self.vcx().update(|w, cx| w.focused_input(cx));
+        let Some(AnyInputState::Input(e)) = found else { panic!("the dialog's box has the focus") };
+        assert_ne!(e.entity_id(), self.cx.read(|cx| self.app().read(cx).composer.entity_id()), "not the composer");
+        e
+    }
+
+    fn type_text(&self, text: &str) {
+        self.vcx().simulate_input(text);
+        self.draw();
+    }
+
+    fn enter(&self) {
+        self.key("enter");
+        self.settle();
+    }
+
+    fn has_category(&self, name: &str) -> bool {
+        self.cx.read(|cx| self.app().read(cx).tree.categories.iter().any(|c| c.name == name))
+    }
+}
+
+#[gpui_kit::test]
+fn enter_submits_a_name(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    s.ask(create_category);
+    s.type_text("Stargazing");
+    s.enter();
+    assert!(!s.asking(), "Create Category closed");
+    s.until("the category", |a| a.tree.categories.iter().any(|c| c.name == "Stargazing"));
+
+    let menu = s.cx.read(|cx| {
+        let c = s.app().read(cx).tree.categories.iter().find(|c| c.name == "Stargazing").cloned().unwrap();
+        categories::CatMenu { id: c.id.unwrap(), name: c.name, channels: 0, at: Default::default(), page: None }
+    });
+    s.ask(|a, w, cx| a.open_rename_category(&menu, w, cx));
+    s.key("end");
+    s.type_text(" club");
+    s.enter();
+    assert!(!s.asking(), "Edit Category closed");
+    s.until("its new name", |a| a.tree.categories.iter().any(|c| c.name == "Stargazing club"));
+
+    let me = s.demo.you.me();
+    s.ask(|a, w, cx| crate::forms::open_nickname(cx.entity(), a, me.clone(), w, cx));
+    s.key("cmd-a");
+    s.type_text("Night Heron");
+    s.enter();
+    assert!(!s.asking(), "the nickname's dialog closed");
+    let me = me.0;
+    s.until("the nickname", |a| a.members.sections.iter().flat_map(|s| s.members.iter()).any(|m| m.aci == me && m.name == "Night Heron"));
+
+    s.ask(create_thread);
+    s.key("cmd-a");
+    s.type_text("Roof tonight");
+    s.enter();
+    assert!(!s.asking(), "Create Thread closed");
+    s.until("the thread, open", |a| a.thread.as_ref().and_then(|t| t.view.as_ref()).is_some_and(|v| v.name == "Roof tonight"));
+}
+
+/// Where the button does nothing, or is disabled, Enter does nothing too,
+/// and what was typed stays.
+#[gpui_kit::test]
+fn enter_waits_for_the_button(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    s.ask(create_thread);
+    s.key("cmd-a");
+    s.type_text("  ");
+    s.enter();
+    assert!(s.asking(), "a thread needs a name");
+    s.vcx().update(|w, cx| w.close_dialog(cx));
+    s.settle();
+
+    // New Webhook: its button is disabled until there's a name.
+    let (app, sid) = (s.app(), s.demo.server.clone());
+    let channels = s.cx.read(|cx| {
+        let c = app.read(cx).current_channel().unwrap();
+        vec![(guild_core::ChannelId(c.id.clone()), c.name.clone())]
+    });
+    let hosts = vec![WebhookHostView { aci: s.demo.you.me().0, name: "You".into(), base_url: "https://hooks.example".into() }];
+    let form = s.vcx().update(|w, cx| crate::webhooks::open_new(app, sid, channels, hosts, w, cx));
+    s.settle();
+    s.enter();
+    let untouched = |s: &Sweep| s.cx.read(|cx| form.read(cx).untouched());
+    assert!(untouched(&s), "no name yet");
+    s.type_text("Build Bot");
+    s.enter();
+    assert!(!untouched(&s), "Enter pressed Create Webhook");
+}
+
+/// A bot's form with one short box submits by Enter; with two it doesn't.
+#[gpui_kit::test]
+fn enter_submits_a_bots_form_of_one_box(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    let field = |id: &str, long: bool| ModalField { id: id.into(), label: id.into(), long, ..Default::default() };
+    // Core knows no such form, so a Submit pressed says so under the boxes.
+    for (fields, submits) in [(vec![field("a", false)], true), (vec![field("a", false), field("b", false)], false), (vec![field("a", false), field("b", true)], false)] {
+        let form = s.update(|a, w, cx| a.open_form(ModalView { id: "gone".into(), title: "Feedback".into(), fields, ..Default::default() }, w, cx));
+        s.settle();
+        // Its first box.
+        s.vcx().update(|w, cx| form.read(cx).first_line().expect("a short box").update(cx, |i, cx| i.focus(w, cx)));
+        s.draw();
+        s.type_text("fine");
+        s.enter();
+        if submits {
+            let start = Instant::now();
+            while s.cx.read(|cx| form.read(cx).error_text()).is_none() && s.asking() {
+                assert!(start.elapsed() < crate::test_wait::WAIT, "Enter pressed nothing");
+                s.settle();
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        } else {
+            assert!(s.asking() && s.cx.read(|cx| form.read(cx).error_text()).is_none(), "several boxes: Enter leaves it alone");
+        }
+        s.vcx().update(|w, cx| w.close_dialog(cx));
+        s.settle();
+    }
+}
+
+/// Verify's box for the check's answer.
+#[gpui_kit::test]
+fn enter_submits_the_checks_answer(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    let me = s.demo.you.me();
+    s.demo.network.demand_challenge(&me);
+    s.update(|a, w, cx| a.debug_send_text("is the roof open tonight?", w, cx));
+    s.until("held up by the check", |a| a.client.challenge().is_some());
+    let answer = guild_core::challenge::DEMO_ANSWER;
+    s.update(|a, w, cx| a.debug_open_verify_as_signal(w, cx));
+    s.settle();
+    // Tab from its first button to its box.
+    for _ in 0..6 {
+        if s.vcx().update(|w, cx| w.has_focused_input(cx)) {
+            break;
+        }
+        s.key("tab");
+    }
+    s.focused_box();
+    s.type_text(answer);
+    s.enter();
+    let network = s.demo.network.clone();
+    s.until("the answer taken", |_| !network.challenged(&me));
+}
+
+/// Deleting and removing want their button pressed.
+#[gpui_kit::test]
+fn enter_never_presses_a_red_button(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    let typed = s.update(|a, w, cx| a.confirm_delete_server(w, cx)).expect("our server");
+    s.settle();
+    let name = s.cx.read(|cx| s.app().read(cx).server_name());
+    s.vcx().update(|w, cx| typed.input.update(cx, |i, cx| i.focus(w, cx)));
+    s.draw();
+    s.type_text(&name);
+    s.enter();
+    assert!(s.asking(), "Delete Server waits for its button");
+    s.vcx().update(|w, cx| w.close_dialog(cx));
+    s.settle();
+
+    let ada = s.demo.bots[0].me();
+    let kick = s.demo.you.member_actions(&s.demo.server, &ada).kick_confirm.expect("we may kick her");
+    let pressed = Rc::new(Cell::new(false));
+    let (p, w) = (pressed.clone(), s.window.unwrap());
+    let reason = s.cx.update_window(w, |_, w, cx| crate::forms::confirm_with_reason(w, cx, kick, move |_, _, _| p.set(true))).unwrap().expect("its Reason");
+    s.settle();
+    s.vcx().update(|w, cx| reason.update(cx, |i, cx| i.focus(w, cx)));
+    s.draw();
+    s.type_text("spam");
+    s.enter();
+    assert!(s.asking() && !pressed.get(), "Kick waits for its button");
+}
+
+/// Japanese: the Enter that takes the composed text is the input
+/// method's; the next one submits.
+#[gpui_kit::test]
+fn enter_that_ends_a_composition_submits_nothing(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    s.ask(create_category);
+    let field = s.focused_box();
+    s.vcx().update(|w, cx| field.update(cx, |f, cx| f.replace_and_mark_text_in_range(None, "ほしぞら", None, w, cx)));
+    s.draw();
+    // The key press alone, as a platform may pass it on mid-composition
+    // (`key` would type it into the box after).
+    s.vcx().simulate_event(KeyDownEvent { keystroke: Keystroke::parse("enter").unwrap(), is_held: false, prefer_character_input: false });
+    s.settle();
+    assert!(s.asking(), "still composing");
+    s.vcx().update(|w, cx| field.update(cx, |f, cx| f.replace_text_in_range(None, "星空", w, cx)));
+    s.draw();
+    assert!(!s.has_category("星空"));
+    s.enter();
+    assert!(!s.asking());
+    s.until("the category", |a| a.tree.categories.iter().any(|c| c.name == "星空"));
+}

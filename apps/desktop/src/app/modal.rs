@@ -5,7 +5,7 @@
 use super::*;
 use gpui_kit::component::input::{Input, InputEvent, Textarea, TextareaState};
 use gpui_kit::component::button::*;
-use gpui_kit::component::{Disableable as _, WindowExt as _};
+use gpui_kit::component::WindowExt as _;
 use guild_core::modal::ModalField;
 use guild_core::views::ModalView;
 use std::collections::BTreeMap;
@@ -118,6 +118,20 @@ impl BotForm {
     }
 }
 
+#[cfg(test)]
+impl BotForm {
+    /// Its first box, if that's a one-line one.
+    pub(super) fn first_line(&self) -> Option<Entity<InputState>> {
+        match self.fields.first() {
+            Some(Field::Line(e)) => Some(e.clone()),
+            _ => None,
+        }
+    }
+    pub(super) fn error_text(&self) -> Option<String> {
+        self.error.clone()
+    }
+}
+
 /// Core's reasons are lower-case fragments; show them as a sentence.
 fn sentence(s: &str) -> String {
     let mut c = s.chars();
@@ -219,10 +233,18 @@ impl GuildApp {
         let (client, rt) = (self.client.clone(), self.rt.clone());
         let form = cx.new(|cx| BotForm::new(view, client, rt, window, cx));
         self.last_form = Some(form.downgrade());
-        let f = form.clone();
+        let (f, f3, f4) = (form.clone(), form.clone(), form.clone());
+        let submit = crate::forms::Submit::new(move |w, cx| f3.update(cx, |f, cx| f.submit(w, cx))).when(move |cx| !f4.read(cx).sending);
+        // Enter submits a form of one short box.
+        let only = match &form.read(cx).fields[..] {
+            [Field::Line(e)] => Some(e.clone()),
+            _ => None,
+        };
+        let enter = only.map(|e| submit.on_enter(&e, window, cx));
         window.open_dialog(cx, move |d, _, cx| {
+            let _ = &enter;
             let sending = f.read(cx).sending;
-            let (f2, f3) = (f.clone(), f.clone());
+            let f2 = f.clone();
             d.title(SharedString::from(title.clone())).w(px(480.)).child(f.clone()).footer(
                 div()
                     .flex()
@@ -236,7 +258,7 @@ impl GuildApp {
                         rt.spawn(async move { c.submit_modal(&id, None).await });
                         w.close_dialog(cx)
                     }))
-                    .child(Button::new("form-submit").primary().label(if sending { "Sending…" } else { "Submit" }).disabled(sending).on_click(move |_, w, cx| f3.update(cx, |f, cx| f.submit(w, cx)))),
+                    .child(submit.on(Button::new("form-submit").primary().label(if sending { "Sending…" } else { "Submit" }), cx)),
             )
         });
         form

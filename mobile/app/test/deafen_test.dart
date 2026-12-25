@@ -102,6 +102,12 @@ Future<(RingRtcCallService, _Guild, List<String>)> _ringRtc(WidgetTester tester,
         return canDeafen;
       case 'micPermission':
         return true;
+      case 'begin':
+        asked.add('begin ${args!['muted']}');
+      case 'accept':
+        asked.add('accept');
+      case 'mute':
+        asked.add('mute ${args!['on'] ?? args['muted']}');
       case 'deafen':
         asked.add('deafen ${args!['on']}');
       case 'joinGroup':
@@ -302,16 +308,25 @@ void main() {
     c.dispose();
   });
 
-  testWidgets('RingRTC: each call we start starts heard, and a Deafen during its set-up holds', (tester) async {
+  testWidgets('RingRTC: each call we start starts afresh, and a Mute or Deafen during its set-up holds', (tester) async {
     final (s, g, asked) = await _ringRtc(tester);
     expect(s.canDeafen, isTrue);
     final joining = s.joinGroup('g1');
     await tester.pump();
     // Pressed while the call's credentials are on their way.
+    await s.setMuted(true);
     await s.setDeafened(true);
     g.auth.complete({'sfu_url': 'https://sfu.example', 'members': <Object>[]});
     await joining;
-    expect(asked, ['deafen false', 'deafen true', 'joinGroup g1'], reason: 'the native side keeps it for the call it makes');
+    expect(asked, ['begin false', 'mute true', 'deafen true', 'joinGroup g1'], reason: 'the native side keeps it for the call it makes');
+  });
+
+  testWidgets('RingRTC: answering starts afresh; the audience joins muted', (tester) async {
+    final (s, g, asked) = await _ringRtc(tester);
+    await s.accept('7');
+    g.auth.complete({'sfu_url': 'https://sfu.example', 'members': <Object>[]});
+    await s.joinGroup('g1', muted: true);
+    expect(asked, ['begin false', 'accept', 'begin true', 'joinGroup g1']);
   });
 
   testWidgets('RingRTC without Deafen: nothing said of it', (tester) async {
@@ -319,7 +334,7 @@ void main() {
     expect(s.canDeafen, isFalse);
     g.auth.complete({'sfu_url': 'https://sfu.example', 'members': <Object>[]});
     await s.joinGroup('g1');
-    expect(asked, ['joinGroup g1']);
+    expect(asked, ['begin false', 'joinGroup g1']);
   });
 
   testWidgets('no Deafen where the engine can\'t silence a call', (tester) async {

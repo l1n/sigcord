@@ -114,17 +114,19 @@ impl GuildApp {
         Some(deferred(anchored().position(menu.at).snap_to_window_with_margin(px(8.)).child(panel)).with_priority(2).into_any_element())
     }
 
-    fn open_rename_category(&mut self, menu: &CatMenu, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_rename_category(&mut self, menu: &CatMenu, window: &mut Window, cx: &mut Context<Self>) {
         let Some(sid) = self.server_id() else { return };
         let name = forms::input(window, cx, "Category name", &menu.name);
         let (app, id) = (cx.entity(), CategoryId(menu.id.clone()));
-        window.open_dialog(cx, move |d, _, _| {
-            let (name2, app2, sid2, id2) = (name.clone(), app.clone(), sid.clone(), id.clone());
-            d.title(guild_core::menu_words::EDIT_CATEGORY).w(px(400.)).child(forms::label(guild_core::menu_words::CATEGORY_NAME.to_uppercase())).child(Input::new(&name)).footer(forms::footer("Save", move |_, cx| {
-                let n = forms::value(&name2, cx);
-                let (sid, id) = (sid2.clone(), id2.clone());
-                app2.update(cx, |a, cx| a.run(cx, move |c| async move { c.rename_category(&sid, &id, &n).await }));
-            }))
+        let name2 = name.clone();
+        let submit = forms::Submit::closing(move |_, cx| {
+            let (n, sid, id) = (forms::value(&name2, cx), sid.clone(), id.clone());
+            app.update(cx, |a, cx| a.run(cx, move |c| async move { c.rename_category(&sid, &id, &n).await }));
+        });
+        let enter = submit.on_enter(&name, window, cx);
+        window.open_dialog(cx, move |d, _, cx| {
+            let _ = &enter;
+            d.title(guild_core::menu_words::EDIT_CATEGORY).w(px(400.)).child(forms::label(guild_core::menu_words::CATEGORY_NAME.to_uppercase())).child(Input::new(&name)).footer(submit.footer("Save", cx))
         });
     }
 

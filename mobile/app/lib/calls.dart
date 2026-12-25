@@ -513,13 +513,11 @@ class RingRtcCallService extends CallService {
   @override
   Future<void> setDeafened(bool deafened) => NativeCalls.invoke('deafen', {'on': deafened});
 
-  /// A call of ours is starting: it starts heard (the last may have ended
-  /// deafened, or failed before the native side heard of it). Said first,
-  /// so a Deafen pressed while we fetch keys or credentials, before the
-  /// native side hears of the call, holds; as desktop's guild-calls does.
-  Future<void> _hearAgain() async {
-    if (_canDeafen) await NativeCalls.invoke('deafen', {'on': false});
-  }
+  /// A call of ours is starting: heard, and with the microphone off only
+  /// if [muted], however the last one ended. Said first of all: the native
+  /// side keeps it, and any Mute or Deafen pressed while we ask for the
+  /// microphone or fetch keys, and starts the call so.
+  Future<void> _begin({bool muted = false}) => NativeCalls.invoke('begin', {'muted': muted});
 
   Future<Map<String, dynamic>> _keys(String peer) async {
     final k = await guild.callApart('call_keys', {'peer': peer}) as Map<String, dynamic>;
@@ -631,7 +629,7 @@ class RingRtcCallService extends CallService {
 
   @override
   Future<void> place(String peer, {String? title}) async {
-    await _hearAgain();
+    await _begin();
     await _mic();
     final k = await _keys(peer);
     final relays = await _relays();
@@ -640,6 +638,7 @@ class RingRtcCallService extends CallService {
 
   @override
   Future<void> accept(String call, {String? title}) async {
+    await _begin();
     await _mic();
     await NativeCalls.invoke('accept', {'call': call, 'title': title});
   }
@@ -650,19 +649,24 @@ class RingRtcCallService extends CallService {
   /// The busy the native engine sends for a call coming in during one of
   /// its own, sent here instead, in order with its other signals; through
   /// the bridge, so core writes the missed line as it goes
-  /// (calls::log_busy). Not the plugin's hangup, which would leave the
-  /// group call we're in, or end the call we have.
+  /// (calls::log_busy). The engine drops that call, and says nothing of it
+  /// to them. Not the plugin's hangup, which would leave the group call
+  /// we're in, or end the call we have.
   @override
-  Future<void> busy(String peer, String call) => _out = _out.then((_) async {
-        try {
-          await guild.callApart('call_signal_send', {
-            'peer': peer,
-            'signal': {'kind': 'busy', 'id': call},
-          });
-        } catch (e) {
-          debugPrint('call $call: busy not sent: $e');
-        }
-      });
+  Future<void> busy(String peer, String call) async {
+    final dropped = NativeCalls.invoke('drop', {'call': call});
+    await (_out = _out.then((_) async {
+      try {
+        await guild.callApart('call_signal_send', {
+          'peer': peer,
+          'signal': {'kind': 'busy', 'id': call},
+        });
+      } catch (e) {
+        debugPrint('call $call: busy not sent: $e');
+      }
+    }));
+    await dropped;
+  }
 
   @override
   Future<void> setMuted(bool muted) => NativeCalls.invoke('mute', {'muted': muted});
@@ -672,10 +676,10 @@ class RingRtcCallService extends CallService {
 
   @override
   Future<void> joinGroup(String group, {String? title, bool muted = false}) async {
-    await _hearAgain();
+    await _begin(muted: muted);
     await _mic();
     final a = await _auth(group);
-    await NativeCalls.invoke('joinGroup', {'group': group, 'sfu': a['sfu_url'], 'auth': jsonEncode(a), 'title': title, 'muted': muted});
+    await NativeCalls.invoke('joinGroup', {'group': group, 'sfu': a['sfu_url'], 'auth': jsonEncode(a), 'title': title});
   }
 
   @override
@@ -777,12 +781,12 @@ class RingRtcCallService extends CallService {
 
   @override
   Future<void> joinLink(String link, {String? title, bool muted = false}) async {
-    await _hearAgain();
+    await _begin(muted: muted);
     await _mic();
     final keys = await _json('linkKeys', {'link': link});
     final auth = await _linkAuth(keys['root_key'] as String);
     final admin = await _linkKeys.of(keys['room_id'] as String);
-    await NativeCalls.invoke('joinLink', {'sfu': _sfu, 'link': link, 'auth': jsonEncode(auth), 'admin': admin, 'title': title, 'muted': muted});
+    await NativeCalls.invoke('joinLink', {'sfu': _sfu, 'link': link, 'auth': jsonEncode(auth), 'admin': admin, 'title': title});
   }
 
   @override
@@ -1087,6 +1091,8 @@ class CallController extends ChangeNotifier {
   bool get inDirect => _direct != null;
   bool get inGroup => group != null && groupPhase.isNotEmpty;
   bool get active => inDirect || inGroup;
+  /// A call has us (one only ringing us doesn't).
+  bool get busy => _view['busy'] == true;
   bool get ringingUs => _direct?['ringing_us'] == true;
 
   /// A screen to show: a call, or one that just ended.
@@ -1174,11 +1180,6 @@ class CallController extends ChangeNotifier {
     if (key == _requested || !inGroup) return;
     _requested = key;
     service.requestVideo(requests, activeSpeakerHeight).catchError((Object _) {});
-  }
-
-  void _busy() {
-    if (active) throw const CallError('You’re already in a call.');
-    if (!service.available) throw CallError(service.unavailable);
   }
 
   /// Call [peer] (voice). Not while another call has us (the call state
@@ -1418,7 +1419,10 @@ class CallController extends ChangeNotifier {
 
   /// Join a call link's call (its room's events come as a group call's).
   Future<void> joinLink(String link, {String? title}) async {
-    _busy();
+    if (!service.available) throw CallError(service.unavailable);
+    // Core says why not, or declines a 1:1 call only ringing us.
+    final said = _step(input: {'input': 'join_link'}, awaited: true);
+    if (said.isNotEmpty) throw CallError(said.first);
     final room = await service.linkRoom(link);
     _reset();
     this.title = title;

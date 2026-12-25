@@ -100,7 +100,8 @@ Future<void> startThread(BuildContext context, GuildStore store, Json msg) async
             maxLength: f['max'] as int,
             decoration: InputDecoration(labelText: f['hint'] as String),
             onChanged: (_) => set(() {}),
-            onSubmitted: (_) => Navigator.pop(ctx, true),
+            // As its button, which is off with no name.
+            onSubmitted: (v) => v.trim().isEmpty ? null : Navigator.pop(ctx, true),
           ),
         ]),
         actions: [

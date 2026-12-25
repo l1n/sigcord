@@ -100,11 +100,13 @@ void main() {
     final messenger = tester.binding.defaultBinaryMessenger;
     MockStreamHandlerEventSink? native;
     final plugin = <String>[];
+    final dropped = <Object?>[];
     messenger.setMockStreamHandler(const EventChannel('signal_guilds/calls/events'), MockStreamHandler.inline(onListen: (_, sink) {
       native = sink;
     }));
     messenger.setMockMethodCallHandler(const MethodChannel('signal_guilds/calls'), (call) async {
       plugin.add(call.method);
+      if (call.method == 'drop') dropped.add((call.arguments as Map)['call']);
       return switch (call.method) {
         'canDeafen' => false,
         'micPermission' => true,
@@ -137,6 +139,7 @@ void main() {
         'signal': {'kind': 'busy', 'id': rung},
       }
     ], reason: 'the busy goes through the bridge, where core logs the missed call');
+    expect(dropped, [rung], reason: 'the engine lets it go, or it would refuse the next call');
     expect(plugin, isNot(contains('hangup')), reason: 'the plugin’s hangup would leave the group call');
     expect((c.inGroup, c.inDirect, c.ringingUs), (true, false, false));
   });

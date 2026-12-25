@@ -70,6 +70,12 @@ class _Guild extends Fake implements Guild {
 class _Service extends FakeCalls {
   Json? next;
   @override
+  Future<Json> createLink(String name) {
+    asked.add('make $name');
+    return super.createLink(name);
+  }
+
+  @override
   Future<Json> askLink(String link, {String? admin, Json? change}) async {
     asked.add('ask ${change?['change']} with ${admin ?? 'no key'}');
     final n = next;
@@ -183,6 +189,22 @@ void main() {
     await t.tap(find.text('Remove from the list'));
     await t.pumpAndSettle();
     expect(guild.links.map((l) => l['title']), ['Chess club']);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the keyboard’s Done makes a link, and opens a pasted one', (t) async {
+    await open(t, (c) => showCallLinks(c, store));
+    await t.enterText(find.byType(TextField).first, 'Standup');
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await t.pumpAndSettle();
+    expect(service.asked, ['make Standup']);
+    await t.pumpWidget(const SizedBox());
+
+    await open(t, (c) => showCallLinks(c, store));
+    await t.enterText(find.byType(TextField).last, 'https://signal.link/call/#key=bcdf-ghkm-npqr-stxz-bcdf-ghkm-npqr-stxz');
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await t.pumpAndSettle();
+    expect(find.text('Join call'), findsOneWidget, reason: 'the link’s own sheet');
     await t.pumpWidget(const SizedBox());
   });
 

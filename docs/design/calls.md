@@ -228,7 +228,18 @@ devices do hear the caller's hang-up. A group's ring
 during a 1:1 call doesn't show (RingRTC answers it busy). Placing a call
 while in one is refused ("You're already in a call."), and joining a
 group call from a 1:1 call says to hang up first; joining one while a
-1:1 call only rings us declines it. Mute and Deafen are a 1:1 call's
+1:1 call only rings us declines it, a call link's too
+(`CallInput::JoinLink`). An engine lets a call that only rings us give way
+the same way: it may have come in while the app asked for the microphone
+or the group's credentials, and core turns it away busy as the engine
+says it rings, so `busy` also drops it in the engine. The phones' engines
+once kept it, and refused the join as "already in a call". Muting or
+deafening in that same wait holds, from the call's first sound: the app
+tells the engine a call begins (`CallControl::begin`, with the microphone
+off for a stage's audience) before it asks for anything, and the engine
+keeps that and every Mute and Deafen after it, and starts the call so.
+Only `begin` starts them afresh: not a call's end, nor another ringing. Call events and signaling go through
+`guild_core::feed`, which never drops one. Mute and Deafen are a 1:1 call's
 once we've placed or answered it. Why it ended stays 2 s, or 5 s for
 bad news (missed, no answer, busy, failed), on both apps. The words are
 core's (`calls::words`): the status ("Calling…", "Ringing…",

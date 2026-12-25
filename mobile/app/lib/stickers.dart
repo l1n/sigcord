@@ -60,6 +60,7 @@ Future<void> showAddStickerPack(BuildContext context, GuildStore store, String p
             controller: title,
             maxLength: 100,
             decoration: const InputDecoration(labelText: 'Name in the sticker picker'),
+            onSubmitted: (_) => Navigator.pop(ctx, true),
           ),
           Text('Everyone here gets it in their sticker picker. It stays the pack’s owner’s: they can’t be stopped from changing it.',
               style: TextStyle(fontSize: 12.5, color: Palette.muted)),
@@ -118,6 +119,7 @@ class _StickerPacksSectionState extends State<StickerPacksSection> {
             hintText: 'https://signal.art/addstickers/#pack_id=…',
             helperText: 'From the pack’s share button in Signal, or signal.art',
           ),
+          onSubmitted: (v) => Navigator.pop(ctx, v),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),

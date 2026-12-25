@@ -187,7 +187,7 @@ async fn waiting_and_asking() {
     }));
     let on_ada = Calls::start(ada.clone(), opts.clone()).unwrap();
     let link = on_ada.create_call_link("").await.unwrap();
-    async fn until<T>(ev: &mut tokio::sync::broadcast::Receiver<CallEvent>, mut f: impl FnMut(&CallEvent) -> Option<T>) -> T {
+    async fn until<T>(ev: &mut tokio::sync::mpsc::UnboundedReceiver<CallEvent>, mut f: impl FnMut(&CallEvent) -> Option<T>) -> T {
         tokio::time::timeout(WAIT, async {
             loop {
                 if let Some(t) = f(&ev.recv().await.unwrap()) {

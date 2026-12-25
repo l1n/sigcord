@@ -80,7 +80,7 @@ impl DemoCalls {
 
     fn say_asking(&self, who: Vec<Aci>) {
         if let Some((group, _)) = self.group.lock().unwrap().as_ref() {
-            let _ = self.events.send(CallEvent::JoinRequests { group: *group, who });
+            self.events.send(CallEvent::JoinRequests { group: *group, who });
         }
     }
 
@@ -101,7 +101,7 @@ impl DemoCalls {
         let mut g = self.group.lock().unwrap();
         let Some((group, people)) = g.as_mut() else { return };
         people.retain(|p| p.who != *who);
-        let _ = self.events.send(CallEvent::GroupPeople { group: *group, people: people.clone() });
+        self.events.send(CallEvent::GroupPeople { group: *group, people: people.clone() });
     }
 
     pub(super) fn make_link(&self, name: &str) -> Result<CallLinkInfo, String> {
@@ -162,7 +162,7 @@ impl DemoCalls {
             let approval = l.links.get(&room).is_some_and(|(i, _)| i.approval);
             (approval && !ours, if approval && ours { l.regulars.clone() } else { vec![] })
         };
-        self.enter(&room, false, waits);
+        self.enter(&room, waits);
         if ours {
             self.say_asking(vec![]);
         }
@@ -173,8 +173,8 @@ impl DemoCalls {
             if waits {
                 tokio::time::sleep(wait).await;
                 if still(&group) {
-                    let _ = events.send(CallEvent::Group { group: room, phase: GroupCallPhase::Joined });
-                    let _ = events.send(CallEvent::GroupPeople { group: room, people: vec![] });
+                    events.send(CallEvent::Group { group: room, phase: GroupCallPhase::Joined });
+                    events.send(CallEvent::GroupPeople { group: room, people: vec![] });
                 }
             }
             for who in regulars {
@@ -187,7 +187,7 @@ impl DemoCalls {
                     l.asking.push(who);
                     l.asking.clone()
                 };
-                let _ = events.send(CallEvent::JoinRequests { group: room, who: asking });
+                events.send(CallEvent::JoinRequests { group: room, who: asking });
             }
         });
         Ok(room)

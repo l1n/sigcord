@@ -90,6 +90,7 @@ enum Loopback {
         // B answers the moment the offer is in: before it rings.
         if to === eb, sig["kind"] as? String == "offer", let id = sig["id"] as? String {
           note("B accepts before ringing")
+          eb.begin(muted: false)
           eb.accept(id)
         }
       }
@@ -155,7 +156,22 @@ enum Loopback {
     func bothHear() -> Bool { soundA.heard(heardFor) == [MadeUpSound.tones[1]] && soundB.heard(heardFor) == [MadeUpSound.tones[0]] }
 
     let script = LoopbackSteps { note($0) }
-    script.step("both connected") { aConnected && bConnected }
+    // A muted and deafened as the call was being placed, as while the app asks
+    // for the microphone. All of the call so far: not a moment of A's sound.
+    script.step("both connected, B told A's muted") { aConnected && bConnected && muteHeard }
+    var since = Date()
+    script.step("A muted and deafened from the start: B plays, but nothing of A's; A plays nothing", { since = Date() }) {
+      let all = Date().timeIntervalSince(t0)
+      return soundB.heard(all) == [] && soundA.heard(all) == nil && Date().timeIntervalSince(since) > 2 * heardFor
+    }
+    script.step(
+      "A unmutes and undeafens",
+      {
+        muteHeard = false
+        ea.mute(false)
+        ea.deafen(false)
+      }
+    ) { true }
     script.step("each hears the other") { bothHear() }
     script.step(
       "A's screen at B, said to be one",
@@ -192,6 +208,11 @@ enum Loopback {
       running = false
       return done(["ok": false, "why": "RingRTC didn't start"])
     }
+    // As a call before left it: answering starts B afresh.
+    eb.mute(true)
+    ea.begin(muted: false)
+    ea.mute(true)
+    ea.deafen(true)
     ea.place(peer: b, device: 1, relays: nil)
     Task { @MainActor in
       let missing = await script.run()

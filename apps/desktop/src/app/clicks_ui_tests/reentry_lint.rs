@@ -41,7 +41,8 @@ const ALLOWED: &[(&str, &str, &str)] = &[
 /// calls it as it draws).
 fn runs_later(callee: &str) -> bool {
     // `confirm` is forms.rs's: its `on_ok` runs when OK is clicked.
-    const PREFIXES: &[&str] = &["on_", "capture_", "observe", "subscribe", "spawn", "defer", "listener", "open_dialog", "open_sheet", "after", "timer", "confirm"];
+    // So is `closing` (`Submit::closing`): at the button's press or Enter.
+    const PREFIXES: &[&str] = &["on_", "capture_", "observe", "subscribe", "spawn", "defer", "listener", "open_dialog", "open_sheet", "after", "timer", "confirm", "closing"];
     PREFIXES.iter().any(|p| callee.starts_with(p))
 }
 

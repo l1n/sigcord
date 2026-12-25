@@ -100,21 +100,7 @@ impl GuildApp {
     /// Follow the engine's events (from tokio) on the UI thread.
     pub(super) fn watch_calls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(engine) = self.call.engine.clone() else { return };
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<CallEvent>();
-        let mut sub = engine.events();
-        self.rt.spawn(async move {
-            loop {
-                match sub.recv().await {
-                    Ok(ev) => {
-                        if tx.send(ev).is_err() {
-                            break;
-                        }
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(_) => break,
-                }
-            }
-        });
+        let mut rx = engine.events();
         cx.spawn_in(window, async move |this, cx| {
             while let Some(ev) = rx.recv().await {
                 if this.update(cx, |app, cx| app.on_call_event(ev, cx)).is_err() {

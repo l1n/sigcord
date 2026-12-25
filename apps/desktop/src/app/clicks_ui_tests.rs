@@ -28,6 +28,7 @@ mod chat_words;
 mod core_rules;
 mod dialogs;
 mod dm_words;
+mod enter_submits;
 mod event_notes;
 mod names;
 mod new_group;

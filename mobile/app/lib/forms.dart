@@ -70,6 +70,7 @@ class _BotFormSheetState extends State<BotFormSheet> {
   }
 
   Future<void> _submit() async {
+    if (_sending) return;
     setState(() {
       _sending = true;
       _error = null;
@@ -166,6 +167,8 @@ class _BotFormSheetState extends State<BotFormSheet> {
     final required = field['required'] == true;
     final max = (field['max'] as int?) ?? 0;
     final placeholder = field['placeholder'] as String? ?? '';
+    // A form of one short box is submitted from the keyboard.
+    final only = !long && fields.length == 1;
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -184,7 +187,12 @@ class _BotFormSheetState extends State<BotFormSheet> {
           maxLength: max > 0 ? max : null,
           inputFormatters: [if (max == 0) LengthLimitingTextInputFormatter(formMaxChars)],
           keyboardType: long ? TextInputType.multiline : TextInputType.text,
-          textInputAction: long ? TextInputAction.newline : TextInputAction.next,
+          textInputAction: long
+              ? TextInputAction.newline
+              : only
+                  ? TextInputAction.send
+                  : TextInputAction.next,
+          onSubmitted: only ? (_) => _submit() : null,
           decoration: InputDecoration(
             hintText: placeholder.isEmpty ? null : placeholder,
             filled: true,

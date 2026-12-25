@@ -50,3 +50,19 @@ fn a_group_chats_call_button_says_cores_words(cx: &mut TestAppContext) {
     assert!(s.vcx().debug_bounds(sel(format!("call-button-{}", b.label))).is_some(), "core's label");
     assert!(s.vcx().debug_bounds("call-button-Start call").is_none(), "not the desktop's own");
 }
+
+/// The made-up network never says it's Signal, and its line fits: a
+/// longer one is cut off at the user panel's buttons.
+#[gpui_kit::test]
+fn the_demos_own_line_fits_the_user_panel(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    let line = s.demo.you.my_presence_view().line;
+    assert_eq!(line, guild_core::presence::DEMO_LINE);
+    let room = s.vcx().debug_bounds("self-line").expect("the line under our name").size.width;
+    let words = s.vcx().update(|w, _| {
+        let run = w.text_style().to_run(line.len());
+        w.text_system().shape_line(line.into(), px(12.), &[run], None).width
+    });
+    assert!(words <= room + px(1.), "{words} of words in {room}");
+}

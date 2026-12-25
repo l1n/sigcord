@@ -19,6 +19,7 @@ use guild_core::backend::{CallKeys, CallSignal, GroupCallAuth, HangupKind};
 use guild_core::calls::links::{LinkChange, LinkFail};
 use guild_core::calls::{CallLinkInfo, CallPerson, GroupCallPhase, PixelFormat, RingUpdate, VideoFrom, VideoSink};
 use guild_core::client::{CallSignalEvent, Client};
+use guild_core::feed::Feed;
 use guild_core::ids::{Aci, GroupId};
 use ringrtc::common::actor::{Actor, Stopper};
 use ringrtc::common::{CallConfig, CallEndReason, CallId, CallMediaType, DeviceId, Result as RResult};
@@ -33,7 +34,7 @@ use ringrtc::webrtc::peer_connection::AudioLevel;
 use ringrtc::webrtc::peer_connection_factory::{self as pcf, IceServer, IceServers, PeerConnectionFactory};
 use ringrtc::webrtc::peer_connection_observer::NetworkRoute;
 use tokio::runtime::Handle;
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::mpsc;
 
 pub use call_links::CALL_LINK_PREFIX;
 use call_links::{root_key_of, room_of};
@@ -77,13 +78,33 @@ struct Engine {
     /// The app's last word on Deafen, for the call we're starting: RingRTC
     /// makes the call (or group client) a moment later, and gets it then.
     deafened: bool,
+    /// And on Mute.
+    muted: bool,
+}
+
+impl Engine {
+    /// The microphone off or on, for the call we're in or starting.
+    fn mute(&mut self, muted: bool) {
+        self.muted = muted;
+        self.media.outgoing_audio_track.set_enabled(!muted);
+    }
+
+    /// Tell the other side of a 1:1 call, once it's connected.
+    fn say_muted(&mut self) {
+        if let Ok(mut c) = self.cm.active_connection() {
+            let status = signaling::SenderStatus { audio_enabled: Some(!self.muted), ..Default::default() };
+            if let Err(err) = c.update_sender_status(status) {
+                tracing::warn!("could not tell them we're muted: {err}");
+            }
+        }
+    }
 }
 
 /// What RingRTC calls back into (from its threads) and we drive it with.
 #[derive(Clone)]
 struct Glue {
     actor: Actor<Engine>,
-    events: broadcast::Sender<CallEvent>,
+    events: Feed<CallEvent>,
     client: Client,
     rt: Handle,
     out: mpsc::UnboundedSender<Outgoing>,
@@ -131,11 +152,20 @@ struct Live {
     peer: Aci,
     at: u64,
     outgoing: bool,
+    accepted: bool,
     connected: bool,
     /// RingRTC takes an answer only once the call rings: one that came
     /// sooner waits here.
     ringing: bool,
     accept_when_ringing: bool,
+}
+
+impl Live {
+    /// Placed or answered, as core's `DirectLive::ours`: one only ringing
+    /// us gives way to a call we start.
+    fn ours(&self) -> bool {
+        self.outgoing || self.accepted || self.connected
+    }
 }
 
 struct Outgoing {
@@ -150,7 +180,7 @@ impl Calls {
     /// Start calls for `client`. Call from inside a tokio runtime.
     pub fn start(client: Client, opts: CallOptions) -> anyhow::Result<Calls> {
         let rt = Handle::current();
-        let events = broadcast::channel(256).0;
+        let events = Feed::default();
         // Windows' sockets want starting once per program, which WebRTC leaves
         // to it: unstarted, it finds no network and a call never connects.
         // Rust does it at a program's first socket, so here's one.
@@ -191,6 +221,7 @@ impl Calls {
                 config: CallConfig::default(),
                 sfu_url,
                 deafened: false,
+                muted: false,
             })
         })?;
         let glue = Glue { actor, events, client, rt: rt.clone(), out, relay_only: opts.relay_only, live, groups, me, peeks, auth, sink };
@@ -203,8 +234,15 @@ impl Calls {
 
 #[async_trait::async_trait]
 impl CallControl for Calls {
-    fn events(&self) -> broadcast::Receiver<CallEvent> {
+    fn events(&self) -> mpsc::UnboundedReceiver<CallEvent> {
         self.glue.events.subscribe()
+    }
+
+    fn begin(&self, muted: bool) {
+        self.glue.actor.send(move |e| {
+            e.deafened = false;
+            e.mute(muted);
+        });
     }
 
     /// Call `peer` (voice for now). Their phone and other devices ring.
@@ -213,11 +251,19 @@ impl CallControl for Calls {
         if self.glue.groups.lock().unwrap().in_call.is_some() {
             return Err(guild_core::calls::words::ALREADY_IN_CALL.into());
         }
-        self.glue.hear_again();
         let keys = self.glue.client.call_keys(peer).await.map_err(|e| e.to_string())?;
         let call = CallId::random();
         let peer = peer.0.clone();
-        self.glue.actor.send(move |e| e.cm.create_outgoing_call(peer, call, CallMediaType::Audio, keys.device));
+        // One that began ringing us meanwhile gives way (core says it's
+        // busy), or RingRTC, with one 1:1 call at a time, refuses ours.
+        let live = self.glue.live.clone();
+        self.glue.actor.send(move |e| {
+            let ringing: Vec<u64> = live.lock().unwrap().iter().filter(|(_, l)| !l.ours()).map(|(id, _)| *id).collect();
+            for id in ringing {
+                let _ = e.cm.drop_call(CallId::new(id));
+            }
+            e.cm.create_outgoing_call(peer, call, CallMediaType::Audio, keys.device)
+        });
         Ok(call.as_u64())
     }
 
@@ -225,11 +271,14 @@ impl CallControl for Calls {
         {
             let mut live = self.glue.live.lock().unwrap();
             match live.get_mut(&call) {
-                Some(l) if !l.ringing => {
-                    l.accept_when_ringing = true;
-                    return;
+                Some(l) => {
+                    l.accepted = true;
+                    if !l.ringing {
+                        l.accept_when_ringing = true;
+                        return;
+                    }
                 }
-                _ => {}
+                None => {}
             }
         }
         self.glue.actor.send(move |e| e.cm.accept_call(CallId::new(call)));
@@ -277,33 +326,31 @@ impl CallControl for Calls {
     }
 
     fn set_muted(&self, muted: bool) {
-        let group = self.glue.groups.lock().unwrap().current;
         let groups = self.glue.groups.clone();
         self.glue.actor.send(move |e| {
-            e.media.outgoing_audio_track.set_enabled(!muted);
-            if let Some(cid) = group.filter(|cid| groups.lock().unwrap().by_client.contains_key(cid)) {
+            e.mute(muted);
+            // Read here, not before: a join already queued sets it.
+            let group = {
+                let g = groups.lock().unwrap();
+                g.current.filter(|cid| g.by_client.contains_key(cid))
+            };
+            if let Some(cid) = group {
                 e.cm.set_outgoing_audio_muted(cid, muted);
             }
-            if let Ok(mut c) = e.cm.active_connection() {
-                let status = signaling::SenderStatus { audio_enabled: Some(!muted), ..Default::default() };
-                if let Err(err) = c.update_sender_status(status) {
-                    tracing::warn!("could not tell them we're muted: {err}");
-                }
-            }
+            e.say_muted();
         });
     }
 
-    async fn join_group(&self, group: &GroupId, muted: bool) -> Result<(), String> {
+    async fn join_group(&self, group: &GroupId) -> Result<(), String> {
         {
             let mut g = self.glue.groups.lock().unwrap();
             // One call at a time (a 1:1 call only ringing us doesn't count).
-            let in_one = self.glue.live.lock().unwrap().values().any(|l| l.outgoing || l.connected);
+            let in_one = self.glue.live.lock().unwrap().values().any(Live::ours);
             if g.in_call.is_some() || in_one {
                 return Err(guild_core::calls::words::ALREADY_IN_CALL.into());
             }
             g.in_call = Some(group.clone());
         }
-        self.glue.hear_again();
         let auth = match self.glue.auth_for(group).await {
             Ok(a) => a,
             Err(e) => {
@@ -335,10 +382,10 @@ impl CallControl for Calls {
                         g.current = Some(cid);
                         g.join_status = None;
                     }
-                    // A stage's audience joins muted: the microphone is
-                    // never on, and the others see us muted from the start.
-                    e.media.outgoing_audio_track.set_enabled(!muted);
-                    e.cm.set_outgoing_audio_muted(cid, muted);
+                    // Muted already (a stage's audience, or Mute pressed
+                    // meanwhile): the microphone is never on, and the
+                    // others see us muted from the start.
+                    e.cm.set_outgoing_audio_muted(cid, e.muted);
                     e.cm.set_deafened(cid, e.deafened);
                     e.cm.set_membership_proof(cid, auth.proof.clone());
                     e.cm.set_group_members(cid, group_members(&auth));
@@ -470,13 +517,12 @@ impl CallControl for Calls {
         let room = room_of(&key);
         {
             let mut g = self.glue.groups.lock().unwrap();
-            let in_one = self.glue.live.lock().unwrap().values().any(|l| l.outgoing || l.connected);
+            let in_one = self.glue.live.lock().unwrap().values().any(Live::ours);
             if g.in_call.is_some() || in_one {
                 return Err(guild_core::calls::words::ALREADY_IN_CALL.into());
             }
             g.in_call = Some(room.clone());
         }
-        self.glue.hear_again();
         let auth = match self.glue.client.call_link_auth(key.as_slice()).await {
             Ok(a) => a,
             Err(e) => {
@@ -518,7 +564,7 @@ impl CallControl for Calls {
                         g.current = Some(cid);
                         g.join_status = None;
                     }
-                    e.media.outgoing_audio_track.set_enabled(true);
+                    e.cm.set_outgoing_audio_muted(cid, e.muted);
                     e.cm.set_deafened(cid, e.deafened);
                     e.cm.connect(cid);
                     e.cm.join(cid);
@@ -648,17 +694,9 @@ async fn send_in_order(glue: Glue, mut rx: mpsc::UnboundedReceiver<Outgoing>) {
 }
 
 /// Signaling coming in, to RingRTC with both identity keys.
-async fn receive(glue: Glue, mut rx: broadcast::Receiver<CallSignalEvent>) {
+async fn receive(glue: Glue, mut rx: mpsc::UnboundedReceiver<CallSignalEvent>) {
     let mut keys: HashMap<Aci, CallKeys> = HashMap::new();
-    loop {
-        let ev = match rx.recv().await {
-            Ok(ev) => ev,
-            Err(broadcast::error::RecvError::Lagged(n)) => {
-                tracing::warn!("missed {n} call signaling messages");
-                continue;
-            }
-            Err(broadcast::error::RecvError::Closed) => return,
-        };
+    while let Some(ev) = rx.recv().await {
         // Fresh keys with each offer and answer (they could have changed).
         let fresh = matches!(ev.signal, CallSignal::Offer { .. } | CallSignal::Answer { .. });
         if fresh || !keys.contains_key(&ev.peer) {
@@ -681,12 +719,6 @@ async fn receive(glue: Glue, mut rx: broadcast::Receiver<CallSignalEvent>) {
 }
 
 impl Glue {
-    /// A call of ours is starting: it starts heard (the one before may have
-    /// ended deafened).
-    fn hear_again(&self) {
-        self.actor.send(|e| e.deafened = false);
-    }
-
     fn deliver(&self, ev: CallSignalEvent, k: CallKeys) {
         let peer = ev.peer.0;
         let from: DeviceId = ev.device;
@@ -752,7 +784,7 @@ impl Glue {
         match phase {
             CallPhase::Incoming { .. } | CallPhase::Outgoing { .. } => {
                 let outgoing = matches!(phase, CallPhase::Outgoing { .. });
-                live.insert(call, Live { peer: peer.clone(), at: now_ms(), outgoing, connected: false, ringing: false, accept_when_ringing: false });
+                live.insert(call, Live { peer: peer.clone(), at: now_ms(), outgoing, accepted: false, connected: false, ringing: false, accept_when_ringing: false });
             }
             CallPhase::Ringing => {
                 if let Some(l) = live.get_mut(&call) {
@@ -765,6 +797,12 @@ impl Glue {
             CallPhase::Connected => {
                 if let Some(l) = live.get_mut(&call) {
                     l.connected = true;
+                    // Muted before there was anyone to tell.
+                    self.actor.send(|e| {
+                        if e.muted {
+                            e.say_muted();
+                        }
+                    });
                 }
             }
             CallPhase::Ended(reason) => {
@@ -913,22 +951,22 @@ impl CallStateHandler for Glue {
         };
         let peer = Aci(remote_peer_id.to_string());
         self.keep_track(&peer, call_id.as_u64(), &phase);
-        let _ = self.events.send(CallEvent::Phase { peer, call: call_id.as_u64(), phase });
+        self.events.send(CallEvent::Phase { peer, call: call_id.as_u64(), phase });
         Ok(())
     }
 
     fn handle_remote_audio_state(&self, remote_peer_id: &str, enabled: bool) -> RResult<()> {
-        let _ = self.events.send(CallEvent::RemoteAudio { peer: Aci(remote_peer_id.to_string()), on: enabled });
+        self.events.send(CallEvent::RemoteAudio { peer: Aci(remote_peer_id.to_string()), on: enabled });
         Ok(())
     }
 
     fn handle_remote_video_state(&self, remote_peer_id: &str, enabled: bool) -> RResult<()> {
-        let _ = self.events.send(CallEvent::RemoteVideo { peer: Aci(remote_peer_id.to_string()), on: enabled });
+        self.events.send(CallEvent::RemoteVideo { peer: Aci(remote_peer_id.to_string()), on: enabled });
         Ok(())
     }
 
     fn handle_remote_sharing_screen(&self, remote_peer_id: &str, enabled: bool) -> RResult<()> {
-        let _ = self.events.send(CallEvent::RemoteSharingScreen { peer: Aci(remote_peer_id.to_string()), on: enabled });
+        self.events.send(CallEvent::RemoteSharingScreen { peer: Aci(remote_peer_id.to_string()), on: enabled });
         Ok(())
     }
 
@@ -974,7 +1012,7 @@ impl Glue {
     }
 
     fn group_phase(&self, group: &GroupId, phase: GroupCallPhase) {
-        let _ = self.events.send(CallEvent::Group { group: group.clone(), phase });
+        self.events.send(CallEvent::Group { group: group.clone(), phase });
     }
 
     fn group_of(&self, cid: group_call::ClientId) -> Option<GroupId> {
@@ -1090,7 +1128,7 @@ impl GroupUpdateHandler for Glue {
                 // One entry each, however many devices they're on.
                 let people = guild_core::calls::people_of(&devices_now, &self.me);
                 self.with_client(cid, move |e| e.cm.request_video(cid, wants, 0));
-                let _ = self.events.send(CallEvent::GroupPeople { group, people });
+                self.events.send(CallEvent::GroupPeople { group, people });
             }
             GroupUpdate::PeekChanged { client_id, peek_info } => {
                 self.asking(client_id, Some(peek_info.unique_pending_users().into_iter().filter_map(|u| aci_of_bytes(u)).collect()));
@@ -1122,7 +1160,7 @@ impl GroupUpdateHandler for Glue {
                     reactions.into_iter().filter_map(|r| Some((g.devices.get(&r.demux_id)?.clone(), r.value))).collect::<Vec<_>>()
                 };
                 if !reactions.is_empty() {
-                    let _ = self.events.send(CallEvent::Reactions { group, reactions });
+                    self.events.send(CallEvent::Reactions { group, reactions });
                 }
             }
             GroupUpdate::Ring { group_id, ring_id, sender_id, update } => {
@@ -1136,7 +1174,7 @@ impl GroupUpdateHandler for Glue {
                     R::BusyLocally | R::BusyOnAnotherDevice => RingUpdate::Busy,
                     R::CancelledByRinger => RingUpdate::Cancelled,
                 };
-                let _ = self.events.send(CallEvent::GroupRing { group: GroupId(id), ring: ring_id.into(), from, update });
+                self.events.send(CallEvent::GroupRing { group: GroupId(id), ring: ring_id.into(), from, update });
             }
             GroupUpdate::AudioLevels(cid, local, levels) => {
                 let Some(group) = self.group_of(cid) else { return Ok(()) };
@@ -1160,7 +1198,7 @@ impl GroupUpdateHandler for Glue {
                     })
                 };
                 if let Some(who) = changed {
-                    let _ = self.events.send(CallEvent::Speaking { group, who });
+                    self.events.send(CallEvent::Speaking { group, who });
                 }
             }
             GroupUpdate::RaisedHands(cid, demuxes) => {
@@ -1175,19 +1213,19 @@ impl GroupUpdateHandler for Glue {
                     }
                     out
                 };
-                let _ = self.events.send(CallEvent::RaisedHands { group, hands });
+                self.events.send(CallEvent::RaisedHands { group, hands });
             }
             // Asked to mute (as Signal's apps do, we do): mute, and say who.
             GroupUpdate::RemoteMute { client_id, mute_source } => {
                 let Some(group) = self.group_of(client_id) else { return Ok(()) };
                 let by = self.groups.lock().unwrap().devices.get(&mute_source).cloned();
                 self.actor.send(move |e| {
-                    e.media.outgoing_audio_track.set_enabled(false);
+                    e.mute(true);
                     // Says who muted us, so the others' apps can show it.
                     e.cm.set_outgoing_audio_muted_remotely(client_id, mute_source);
                 });
                 if let Some(by) = by {
-                    let _ = self.events.send(CallEvent::MutedBy { group, by });
+                    self.events.send(CallEvent::MutedBy { group, by });
                 }
             }
             // Gone from `by_client` before RingRTC lets go of it, so nothing

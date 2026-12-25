@@ -95,9 +95,14 @@ final class RtcEngine: CallManagerDelegate, HTTPDelegate, GroupCallDelegate {
     var video = false
     /// RingRTC has its media (proceed done): audio can be switched.
     var proceeded = false
+    /// We answered it.
+    var accepted = false
     var connected = false
     /// Our microphone's sound has gone out (said once in the log).
     var heardMic = false
+    /// Placed or answered (core's DirectLive::ours): else it only rings
+    /// us, and gives way to a call we start.
+    var ours: Bool { outgoing || accepted || connected }
     init(peer: String, outgoing: Bool) {
       self.peer = peer
       self.outgoing = outgoing
@@ -140,10 +145,9 @@ final class RtcEngine: CallManagerDelegate, HTTPDelegate, GroupCallDelegate {
   private var muted = false
 
   /// Deafened: nothing of the call plays, through our RingRTC's Deafen
-  /// (their levels still come, so who's talking still shows). Kept for a call
-  /// RingRTC hasn't made yet. Each call starts heard: Dart undeafens before
-  /// asking for one (lib/calls.dart), and an incoming call or a call's end
-  /// clears it.
+  /// (their levels still come, so who's talking still shows). Kept, as
+  /// `muted` is, for a call RingRTC hasn't made yet: only `begin` starts them
+  /// afresh.
   private var deafened = false
 
   /// The self-test's (Loopback.swift): what answers for the call server, what
@@ -214,17 +218,42 @@ final class RtcEngine: CallManagerDelegate, HTTPDelegate, GroupCallDelegate {
   func place(peer: String, device: UInt32, relays: [[String: Any]]?) {
     let peer = peer.lowercased()
     guard let m = manager else { return phase(peer, "0", "rejected", reason: "NotStarted") }
-    if direct != nil || group != nil { return phase(peer, "0", "rejected", reason: "AlreadyInCall") }
+    if direct?.ours == true || group != nil { return phase(peer, "0", "rejected", reason: "AlreadyInCall") }
     guard let uuid = UUID(uuidString: peer) else { return phase(peer, "0", "rejected", reason: "InternalFailure") }
+    giveWay()
     let d = Direct(peer: peer, outgoing: true)
     d.relays = relays
     direct = d
-    muted = false
     videoOn = false
     attempt("place") { try m.placeCall(call: RtcPeer(peer), remoteUuid: uuid, callMediaType: .audioCall, localDevice: device) }
   }
 
+  /// The call only ringing us gives way to one of ours. Core sends its busy
+  /// if it has heard of the call (it rang); otherwise we do, as in
+  /// shouldStartCall. Never the group call's or placed call's end: RingRTC's
+  /// word that this one ended no longer finds it in `direct`.
+  private func giveWay() {
+    guard let d = direct, !d.ours else { return }
+    direct = nil
+    dropPeerTrack()
+    guard let id = d.id else { return }
+    if !rang.contains(String(id)) { sendBusy(d.peer, id) }
+    manager?.drop(callId: id)
+  }
+
+  /// Let go of a call core has turned away busy, telling them nothing.
+  func drop(_ call: String) {
+    guard let id = UInt64(call) else { return }
+    if let d = direct, d.id == id {
+      if d.ours { return }
+      direct = nil
+      dropPeerTrack()
+    }
+    manager?.drop(callId: id)
+  }
+
   func accept(_ call: String) {
+    if let d = direct, let id = d.id, String(id) == call { d.accepted = true }
     if !rang.contains(call) {
       acceptWhenRinging = call
       return
@@ -248,6 +277,18 @@ final class RtcEngine: CallManagerDelegate, HTTPDelegate, GroupCallDelegate {
     deafened = on
     if let g = group { g.call.setDeafened(on) } else if direct != nil { manager?.setDeafened(on) }
   }
+
+  /// The app starts a call of ours, or answers one: heard, and muted or
+  /// not, however the last ended. Before it asks for the microphone or
+  /// anything else, so a `mute` or `deafen` since then holds.
+  func begin(muted: Bool) {
+    self.muted = muted
+    deafened = false
+  }
+
+  /// Whether the group call has our microphone off, as the others see it (the
+  /// self-test).
+  var mutedInGroup: Bool? { group?.call.isOutgoingAudioMuted }
 
   func mute(_ on: Bool) {
     muted = on
@@ -515,9 +556,10 @@ final class RtcEngine: CallManagerDelegate, HTTPDelegate, GroupCallDelegate {
 
   /// Join `groupB64`'s call on the SFU at `sfu`, with `group_call_auth`'s
   /// answer ({proof, members:[{aci,id}]}).
-  func joinGroup(_ groupB64: String, sfu: String, auth: [String: Any], startMuted: Bool = false) {
+  func joinGroup(_ groupB64: String, sfu: String, auth: [String: Any]) {
     guard let m = manager else { return groupPhase(groupB64, "ended", reason: "NotStarted") }
-    if direct != nil || group != nil { return groupPhase(groupB64, "ended", reason: "AlreadyInCall") }
+    if direct?.ours == true || group != nil { return groupPhase(groupB64, "ended", reason: "AlreadyInCall") }
+    giveWay()
     guard let gid = RtcEngine.unb64(groupB64),
       let gc = m.createGroupCall(
         groupId: gid, sfuUrl: sfu, hkdfExtraInfo: Data(), audioLevelsIntervalMillis: RtcEngine.levelsEveryMs,
@@ -525,22 +567,20 @@ final class RtcEngine: CallManagerDelegate, HTTPDelegate, GroupCallDelegate {
     else { return groupPhase(groupB64, "ended", reason: "InternalFailure") }
     let g = Group(id: groupB64, call: gc)
     g.auth = auth
-    enter(g, startMuted) { self.applyAuth(gc, auth) }
+    enter(g) { self.applyAuth(gc, auth) }
   }
 
-  private func enter(_ g: Group, _ startMuted: Bool, then: () -> Void) {
+  private func enter(_ g: Group, then: () -> Void) {
     g.call.delegate = self
     group = g
-    muted = startMuted
     groupPhase(g.id, "connecting")
     videoOn = false
     g.call.isOutgoingVideoMuted = true
-    g.call.isOutgoingAudioMuted = startMuted
+    g.call.isOutgoingAudioMuted = muted
     // On iOS the call's RingRTC client comes with connect(): the
     // credentials go to it after that, before joining.
     guard g.call.connect() else {
       group = nil
-      deafened = false
       return groupPhase(g.id, "ended", reason: "InternalFailure")
     }
     // Deafened while the app set the call up: silent from the start.
@@ -594,7 +634,6 @@ final class RtcEngine: CallManagerDelegate, HTTPDelegate, GroupCallDelegate {
     g.call.leave()
     g.call.disconnect()
     group = nil
-    deafened = false
     endVideo()
     groupPhase(g.id, "left")
   }
@@ -721,11 +760,12 @@ final class RtcEngine: CallManagerDelegate, HTTPDelegate, GroupCallDelegate {
   }
 
   /// Join `link`'s call (`admin`: its passkey, if it's ours).
-  func joinLink(sfu: String, link: String, auth: [String: Any], admin: String?, startMuted: Bool = false) {
+  func joinLink(sfu: String, link: String, auth: [String: Any], admin: String?) {
     guard let key = try? RtcEngine.rootKey(link) else { return }
     let room = RtcEngine.b64(key.deriveRoomId())
     guard let m = manager else { return groupPhase(room, "ended", reason: "NotStarted") }
-    if direct != nil || group != nil { return groupPhase(room, "ended", reason: "AlreadyInCall") }
+    if direct?.ours == true || group != nil { return groupPhase(room, "ended", reason: "AlreadyInCall") }
+    giveWay()
     guard let endorsement = (auth["endorsement_public_key"] as? String).flatMap(RtcEngine.unb64),
       let presentation = (auth["presentation"] as? String).flatMap(RtcEngine.unb64),
       let gc = m.createCallLinkCall(
@@ -733,7 +773,7 @@ final class RtcEngine: CallManagerDelegate, HTTPDelegate, GroupCallDelegate {
         adminPasskey: admin.flatMap(RtcEngine.unb64), hkdfExtraInfo: Data(), audioLevelsIntervalMillis: RtcEngine.levelsEveryMs,
         videoCaptureController: camera)
     else { return groupPhase(room, "ended", reason: "InternalFailure") }
-    enter(Group(id: room, call: gc, link: true, admin: admin != nil), startMuted) {}
+    enter(Group(id: room, call: gc, link: true, admin: admin != nil)) {}
   }
 
   /// Let `aci` into the call on our link, or refuse them.
@@ -813,11 +853,18 @@ final class RtcEngine: CallManagerDelegate, HTTPDelegate, GroupCallDelegate {
     out.send(j)
   }
 
-  /// The 1:1 call RingRTC means: ours if it's with `peer` (and this call).
-  private func directFor(_ peer: String, _ callId: UInt64? = nil) -> Direct? {
-    guard let d = direct, d.peer == peer else { return nil }
-    if let c = callId, let id = d.id, id != c { return nil }
-    return d
+  /// A call we turn away, before it has rung here.
+  private func sendBusy(_ peer: String, _ id: UInt64) {
+    send(peer, toDevice: nil, id: id, signal: ["kind": "busy", "id": String(id)])
+  }
+
+  /// The call RingRTC means, if it's still ours: an incoming one by its
+  /// offer's id, since one from the same person may have given way to the
+  /// call we placed to them.
+  private func directFor(_ call: RtcPeer) -> Direct? {
+    guard let d = direct, d.peer == call.aci else { return nil }
+    guard let offer = call.offer else { return d.outgoing ? d : nil }
+    return d.id.map { String($0) } == offer ? d : nil
   }
 
   // MARK: CallManagerDelegate
@@ -840,16 +887,15 @@ final class RtcEngine: CallManagerDelegate, HTTPDelegate, GroupCallDelegate {
       offerRelays.removeAll()
       if direct != nil || group != nil {
         // Busy with another call (RingRTC knows only its own 1:1).
-        send(peer, toDevice: nil, id: callId, signal: ["kind": "busy", "id": id])
+        sendBusy(peer, callId)
         return callManager.drop(callId: callId)
       }
       let d = Direct(peer: peer, outgoing: false)
       d.id = callId
       d.relays = relays
       d.video = callMediaType == .videoCall
+      d.accepted = acceptWhenRinging == id
       direct = d
-      muted = false
-      deafened = false
       videoOn = false
       proceed(callId, relays)
     }
@@ -860,12 +906,11 @@ final class RtcEngine: CallManagerDelegate, HTTPDelegate, GroupCallDelegate {
     summary: CallSummary
   ) {
     let peer = call.aci
-    let d = directFor(peer, callId)
-    let id = d?.id.map { String($0) } ?? "0"
+    let d = directFor(call)
+    let id = d?.id.map { String($0) } ?? call.offer ?? "0"
     if let d = d {
       if d.connected && !d.heardMic { DebugLog.w(RtcEngine.tag, "1:1 call ended: no sound from our microphone went out (muted: \(muted))") }
       direct = nil
-      deafened = false
       endVideo()
     }
     rang.remove(id)
@@ -875,10 +920,12 @@ final class RtcEngine: CallManagerDelegate, HTTPDelegate, GroupCallDelegate {
 
   func callManager(_ callManager: CallManager<RtcPeer, RtcEngine>, onEvent call: RtcPeer, event: CallManagerEvent) {
     let peer = call.aci
-    let d = directFor(peer)
-    let id = d?.id.map { String($0) } ?? "0"
+    let d = directFor(call)
+    let id = d?.id.map { String($0) } ?? call.offer ?? "0"
     switch event {
     case .ringingLocal:
+      // It has given way to a call of ours.
+      if d == nil { return }
       rang.insert(id)
       phase(peer, id, "incoming", video: d?.video ?? false)
       if acceptWhenRinging == id, let c = UInt64(id) {
@@ -1010,7 +1057,7 @@ final class RtcEngine: CallManagerDelegate, HTTPDelegate, GroupCallDelegate {
 
   /// The 1:1 call's remote video: to the "peer" hub.
   func callManager(_ callManager: CallManager<RtcPeer, RtcEngine>, onAddRemoteVideoTrack call: RtcPeer, track: RTCVideoTrack) {
-    guard let v = video, directFor(call.aci) != nil else { return }
+    guard let v = video, directFor(call) != nil else { return }
     dropPeerTrack()
     track.add(v.hub("peer"))
     peerTrack = track
@@ -1158,7 +1205,6 @@ final class RtcEngine: CallManagerDelegate, HTTPDelegate, GroupCallDelegate {
   func groupCall(onEnded groupCall: GroupCall, reason: CallEndReason, summary: CallSummary) {
     guard let g = group, g.call === groupCall else { return }
     group = nil
-    deafened = false
     g.speakCheck += 1
     endVideo()
     groupPhase(g.id, "ended", reason: RtcEngine.camel(reason))

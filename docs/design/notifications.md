@@ -192,8 +192,10 @@ back, the phone as a sheet. The lengths are Discord's six: it added For
 - The line under our name and our avatar's dot are core's, on both apps:
   "Not connected" (red), else our custom status, else our state when we
   share it ("Invisible" for our offline), else "Connected to Signal"
-  (green). The dot shows only when we share; there's nothing else to show.
-  The phone used to say "admin backend · tap to set a status".
+  (green), or on the demo's made-up network (`Backend::made_up`) "Demo:
+  nothing sent" (grey). The dot shows only when we share; there's
+  nothing else to show. The phone used to say "admin backend · tap to set
+  a status".
 - A custom status is shown and sent with sharing off too (the desktop
   always did; the phone greyed it out). It disappears at `until` without a
   restart: `my_view` drops one that ran out, and the phone asks again then.
