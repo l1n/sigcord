@@ -14,16 +14,23 @@
 //!            until?: ms, frozen?: [lat,lon], place_names?, weather?}
 //! map_fix {lat, lon, acc?, at, speed?, heading?, battery?, charging?}
 //! map_capture                    → "off"|"foreground"|"background"|"live"
-//! map_watch {aci, on}            map_buzz {aci}
+//! map_watch {aci, on}            map_buzz {aci} → "Buzzed Ada"
+//! map_pick {query?}              → [{aci, name, detail?, line?}] (Share with
+//!                                   someone…: friend_map/person.rs)
 //! map_start_trip {dest: {kind:"place",name,lat,lon}|{kind:"friend",aci}, to:[aci]}
 //! map_end_trip
 //! map_add_place {name, kind:"home"|"work"|"custom", lat, lon} → id
 //! map_remove_place {id}          map_visits {limit?}   map_clear_visits
 //! map_clear_footprint            map_footprint {x0,y0,x1,y1} → [[x,y]] (zoom 15)
+//! map_sticker_shelf {query?}     → [{title, art: [{emoji, files, sticker?}]}]
+//! map_place_sticker {at: {spot: [lat,lon]}|{friend: aci},
+//!                    art: {emoji}|{sticker}, to: [aci], size?} → id
+//! map_move_sticker {id, lat, lon} map_size_sticker {id, size}
+//! map_remove_sticker {id}        map_hide_sticker {from, id}
 //! ```
 //!
 //! Moments come with the changes as `{"type":"map","event":"buzz"|"bump"|
-//! "watching"|"arrived"|"friend_arrived", ...}` (with the friend's `name`,
+//! "watching"|"arrived"|"friend_arrived"|"sticker", ...}` (with the friend's `name`,
 //! an arrival's `place`, and core's words for one worth a notification,
 //! `title` and `body`). A friend in the view carries their card's lines,
 //! `facts: [{icon, text}]` (guild_core::friend_map::words). Map tiles, styled into draw lists
@@ -33,6 +40,7 @@
 
 use super::{Config, Session};
 use guild_core::friend_map::places::PlaceKind;
+use guild_core::friend_map::stickers::{Art, At};
 use guild_core::friend_map::trip::TripDest;
 use guild_core::friend_map::{Fix, MapEvent, Share, ShareMode};
 use guild_core::{Aci, Client};
@@ -68,6 +76,10 @@ enum MapReq {
     MapSource { on: bool },
     MapWatch { aci: String, on: bool },
     MapBuzz { aci: String },
+    MapPick {
+        #[serde(default)]
+        query: String,
+    },
     MapStartTrip { dest: Dest, to: Vec<String> },
     MapEndTrip,
     MapAddPlace { name: String, kind: String, lat: f64, lon: f64 },
@@ -79,6 +91,26 @@ enum MapReq {
     MapClearVisits,
     MapClearFootprint,
     MapFootprint { x0: u32, y0: u32, x1: u32, y1: u32 },
+    MapStickerShelf {
+        #[serde(default)]
+        query: String,
+    },
+    MapPlaceSticker {
+        at: At,
+        art: Art,
+        #[serde(default)]
+        to: BTreeSet<Aci>,
+        #[serde(default = "usual_size")]
+        size: u16,
+    },
+    MapMoveSticker { id: u32, lat: f64, lon: f64 },
+    MapSizeSticker { id: u32, size: u16 },
+    MapRemoveSticker { id: u32 },
+    MapHideSticker { from: Aci, id: u32 },
+}
+
+fn usual_size() -> u16 {
+    100
 }
 
 #[derive(Deserialize)]
@@ -135,10 +167,8 @@ fn handle(s: &Arc<Session>, c: &Client, r: MapReq) -> anyhow::Result<Value> {
             rt.block_on(c.map_watch(&Aci(aci), on));
             Value::Null
         }
-        MapReq::MapBuzz { aci } => {
-            rt.block_on(c.map_buzz(&Aci(aci)))?;
-            Value::Null
-        }
+        MapReq::MapBuzz { aci } => json!(rt.block_on(c.map_buzz(&Aci(aci)))?),
+        MapReq::MapPick { query } => json!(c.map_pick(&query)),
         MapReq::MapStartTrip { dest, to } => {
             let dest = match dest {
                 Dest::Place { name, lat, lon } => TripDest::Place { name, lat, lon },
@@ -174,6 +204,27 @@ fn handle(s: &Arc<Session>, c: &Client, r: MapReq) -> anyhow::Result<Value> {
             // A screenful, not the world.
             anyhow::ensure!(x1 >= x0 && y1 >= y0 && (x1 - x0) as u64 * (y1 - y0) as u64 <= 400_000, "too big an area");
             json!(c.map_footprint(x0, y0, x1, y1))
+        }
+        MapReq::MapStickerShelf { query } => {
+            anyhow::ensure!(query.len() <= 200, "the search is too long: make it shorter");
+            json!(rt.block_on(c.map_sticker_shelf(&query)))
+        }
+        MapReq::MapPlaceSticker { at, art, to, size } => json!(rt.block_on(c.map_place_sticker(at, art, to, size))?),
+        MapReq::MapMoveSticker { id, lat, lon } => {
+            rt.block_on(c.map_move_sticker(id, lat, lon))?;
+            Value::Null
+        }
+        MapReq::MapSizeSticker { id, size } => {
+            rt.block_on(c.map_size_sticker(id, size))?;
+            Value::Null
+        }
+        MapReq::MapRemoveSticker { id } => {
+            rt.block_on(c.map_remove_sticker(id))?;
+            Value::Null
+        }
+        MapReq::MapHideSticker { from, id } => {
+            c.map_hide_sticker(&from, id);
+            Value::Null
         }
     })
 }
@@ -224,18 +275,17 @@ fn event_json(c: &Client, e: &MapEvent) -> Value {
         v["place"] = place;
     }
     let who = match e {
-        MapEvent::Buzz { from } => Some(from),
+        MapEvent::Buzz { from } | MapEvent::Sticker { from, .. } => Some(from),
         MapEvent::Bump { with, .. } => Some(with),
         MapEvent::Watching { by } => Some(by),
         MapEvent::FriendArrived { who, .. } => Some(who),
         _ => None,
     };
-    let name_of = |a: &guild_core::Aci| c.map_view().friends.into_iter().find(|f| &f.aci == a).map(|f| f.name).unwrap_or_else(|| "A friend".into());
     if let Some(a) = who {
-        v["name"] = json!(name_of(a));
+        v["name"] = json!(c.display_name(a));
     }
     // Core's words for it, as the desktop's toast says it.
-    if let Some((title, body)) = guild_core::friend_map::words::moment(e, name_of) {
+    if let Some((title, body)) = c.map_moment(e) {
         v["title"] = json!(title);
         v["body"] = json!(body);
     }
@@ -337,8 +387,12 @@ mod tests {
         };
         let v = event_json(&c, &MapEvent::Arrived { name: "Cafe".into() });
         assert_eq!((v["type"].as_str(), v["title"].as_str(), v["body"].as_str()), (Some("map"), Some("You've arrived"), Some("Your On My Way to Cafe has ended")));
-        let v = event_json(&c, &MapEvent::FriendArrived { who: guild_core::Aci("nobody".into()), name: String::new() });
-        assert_eq!((v["title"].as_str(), v["body"].as_str()), (Some("A friend has arrived"), Some("They're with you")));
+        // By name, though Linus isn't sharing with us.
+        let linus = s.rt.block_on(c.contacts()).into_iter().find(|p| p.name == "Linus").unwrap().aci;
+        let v = event_json(&c, &MapEvent::FriendArrived { who: linus.clone(), name: String::new() });
+        assert_eq!((v["title"].as_str(), v["body"].as_str()), (Some("Linus has arrived"), Some("They're with you")));
+        let v = event_json(&c, &MapEvent::Buzz { from: linus });
+        assert_eq!((v["title"].as_str(), v["name"].as_str()), (Some("Linus buzzed you"), Some("Linus")));
         assert!(event_json(&c, &MapEvent::Watching { by: guild_core::Aci("nobody".into()) }).get("title").is_none());
     }
 
@@ -387,6 +441,7 @@ mod tests {
         let v = ok(h, json!({"method": "map_view"}));
         let share = v["view"]["shares"].as_array().unwrap().iter().find(|s| s["aci"] == ada.as_str()).unwrap().clone();
         assert_eq!((share["mode"].as_str(), share["weather"].as_bool()), (Some("approximate"), Some(true)));
+        assert_eq!(share["can_buzz"], false, "Ada shares back: her card has Buzz");
         assert!(call(h, json!({"method": "map_share", "aci": ada, "mode": "sideways"}))["err"].as_str().unwrap().contains("unknown mode"));
 
         let id = ok(h, json!({"method": "map_add_place", "name": "Cafe", "kind": "custom", "lat": 37.80, "lon": -122.44}));
@@ -394,10 +449,39 @@ mod tests {
         ok(h, json!({"method": "map_remove_place", "id": id}));
         assert!(ok(h, json!({"method": "map_visits", "limit": 5})).is_array());
         assert!(call(h, json!({"method": "map_footprint", "x0": 0, "y0": 0, "x1": 32767, "y1": 32767}))["err"].is_string());
-        ok(h, json!({"method": "map_buzz", "aci": ada}));
+        assert_eq!(ok(h, json!({"method": "map_buzz", "aci": ada})), "Buzzed Ada");
+        // Share with someone…, and the same on her menu.
+        assert_eq!(v["view"]["pick_words"]["open"], "Share with someone…");
+        let found = ok(h, json!({"method": "map_pick", "query": "ada"}));
+        assert_eq!((found[0]["aci"].as_str(), found[0]["line"].as_str()), (Some(ada.as_str()), Some("+1 555 010 0101 · Sharing: Approximate")), "{found}");
+        assert!(ok(h, json!({"method": "map_pick"})).as_array().unwrap().len() > 1);
+        let menu = ok(h, json!({"method": "member_actions", "server": "home", "member": ada}));
+        let labels: Vec<&str> = menu["rows"].as_array().unwrap().iter().map(|r| r["label"].as_str().unwrap()).collect();
+        assert!(labels.contains(&"Buzz") && labels.contains(&"Sharing Location: Approximate…"), "{labels:?}");
         ok(h, json!({"method": "map_start_trip", "dest": {"kind": "friend", "aci": ada}, "to": [ada]}));
         assert!(ok(h, json!({"method": "map_view"}))["view"]["trip"]["name"] == "Ada");
         ok(h, json!({"method": "map_end_trip"}));
+        // Stickers: the friends' for us, and ours put up, moved and down.
+        let stickers = || ok(h, json!({"method": "map_view"}))["view"]["stickers"].as_array().cloned().unwrap();
+        let start = std::time::Instant::now();
+        while stickers().iter().filter(|s| s["mine"] == false).count() < 2 {
+            assert!(start.elapsed() < crate::test_wait::WAIT, "{:?}", stickers());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let shelf = ok(h, json!({"method": "map_sticker_shelf", "query": "owl"}));
+        let art = shelf[0]["art"][0].clone();
+        assert!(art["emoji"] == "🦉" && art["files"][0].is_string(), "{shelf}");
+        let id = ok(h, json!({"method": "map_place_sticker", "at": {"spot": [37.801234567, -122.44]}, "art": {"emoji": art["emoji"]}, "to": [ada]}));
+        ok(h, json!({"method": "map_move_sticker", "id": id, "lat": 37.80, "lon": -122.45}));
+        ok(h, json!({"method": "map_size_sticker", "id": id, "size": 160}));
+        let up = stickers().into_iter().find(|s| s["id"] == id).unwrap();
+        assert_eq!((up["lon"].as_f64(), up["title"].as_str(), up["movable"].as_bool()), (Some(-122.45), Some("For Ada"), Some(true)));
+        ok(h, json!({"method": "map_remove_sticker", "id": id}));
+        assert!(stickers().iter().all(|s| s["id"] != id));
+        let theirs = stickers().into_iter().find(|s| s["from"] == ada.as_str()).unwrap();
+        ok(h, json!({"method": "map_hide_sticker", "from": ada, "id": theirs["id"]}));
+        assert!(stickers().iter().all(|s| s["from"] != ada.as_str()));
+        assert!(call(h, json!({"method": "map_place_sticker", "at": {"friend": ada}, "art": {"emoji": "not one"}}))["err"].is_string());
         // Unknown map methods are the map's errors, not lib.rs's.
         assert!(call(h, json!({"method": "map_nonsense"}))["err"].as_str().unwrap().contains("bad request"));
 

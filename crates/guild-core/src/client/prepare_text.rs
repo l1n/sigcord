@@ -36,6 +36,18 @@ impl Client {
     }
 }
 
+/// A forum post as typed: its title, then its text, less blank lines
+/// around it (its first line may be indented on purpose).
+pub(super) fn post_source(title: &str, body: &str) -> String {
+    let body = body.trim_end();
+    let blank = body.len() - body.trim_start().len();
+    let from = body[..blank].rfind('\n').map_or(0, |i| i + 1);
+    match &body[from..] {
+        "" => format!("**{title}**"),
+        body => format!("**{title}**\n{body}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,6 +116,13 @@ mod tests {
         assert!(blocked(ada.prepare_text(&g, "look :eggplant:", false)), "typed as its shortcode");
         assert!(blocked(ada.prepare_text(&g, ":eggplant:", true)), "as a caption");
         assert!(ada.prepare_text(&g, "look :peach:", false).is_ok());
+    }
+
+    #[test]
+    fn a_posts_text_keeps_its_lines() {
+        assert_eq!(post_source("T", " \n "), "**T**");
+        assert_eq!(post_source("T", "one"), "**T**\none");
+        assert_eq!(post_source("T", "\n \n    code\n\n  more \n"), "**T**\n    code\n\n  more");
     }
 
     #[tokio::test]

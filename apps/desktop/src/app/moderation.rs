@@ -286,6 +286,16 @@ impl GuildApp {
                         }))
                         .into_any_element(),
                 ),
+                "buzz" => items.push(
+                    item("mm-buzz")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.member_menu = None;
+                            this.buzz_person(w2.clone(), cx);
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                ),
+                "share_location" => items.push(item("mm-share-location").on_click(cx.listener(move |this, _, w, cx| this.share_location_with(w2.clone(), w, cx))).into_any_element()),
                 "apps" => self.member_app_items(&who, &mut items, cx),
                 "nickname" => items.push(
                     item("mm-nickname")

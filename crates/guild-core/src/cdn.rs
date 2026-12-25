@@ -90,7 +90,7 @@ impl Breaker {
     }
 }
 
-fn kind(e: &BackendError) -> &'static str {
+pub(crate) fn kind(e: &BackendError) -> &'static str {
     match e {
         BackendError::Unreachable => "timed out",
         BackendError::Other(_) => "network error",

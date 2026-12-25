@@ -4906,10 +4906,16 @@ async fn friend_map(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl
         }
         frames(handle, cx).await;
         let _ = capture(handle, shot("83-friend-map"), cx);
-        let steps: [(&str, Box<dyn Fn(&mut crate::friend_map::MapScreen, &mut Context<crate::friend_map::MapScreen>)>); 7] = [
+        let steps: [(&str, Box<dyn Fn(&mut crate::friend_map::MapScreen, &mut Context<crate::friend_map::MapScreen>)>); 12] = [
             ("83a-friend-map-pin", Box::new(|m, cx| m.debug_select("Ada", cx))),
             ("83b-friend-map-on-my-way", Box::new(|m, cx| m.debug_select("Grace", cx))),
+            // Stickers: ours, a friend's, and one being put up.
+            ("83i-friend-map-sticker", Box::new(|m, cx| m.debug_open_sticker(true, cx))),
+            ("83j-friend-map-sticker-friend", Box::new(|m, cx| m.debug_open_sticker(false, cx))),
+            ("83k-friend-map-sticker-put", Box::new(|m, cx| m.debug_put_sticker(37.80150, -122.44420, cx))),
+            ("83l-friend-map-sticker-chosen", Box::new(|m, cx| m.debug_choose_art(cx))),
             ("83c-friend-map-sharing", Box::new(|m, cx| m.debug_edit_share("Grace", cx))),
+            ("83m-friend-map-share-picker", Box::new(|m, cx| m.debug_share_picker(cx))),
             ("83d-friend-map-place", Box::new(|m, cx| m.debug_pick(37.80150, -122.44420, cx))),
             ("83e-friend-map-footprint", Box::new(|m, cx| m.debug_tab(crate::friend_map::Tab::Footprint, true, cx))),
             ("83f-friend-map-places", Box::new(|m, cx| m.debug_tab(crate::friend_map::Tab::Places, false, cx))),
@@ -5022,6 +5028,33 @@ async fn in_common(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl 
     });
     draw_awhile(handle, cx).await;
     let _ = capture(handle, shot("86f-in-common-opened"), cx);
+    // Many groups with Ada: a few on her card, then all of them, searched.
+    let client = cx.update(|cx| app.read(cx).client.clone());
+    let _ = rt
+        .spawn(async move {
+            for i in 1..=69 {
+                let ask = guild_core::new_group::NewGroupAsk { key: format!("many-{i}"), title: format!("Owl walk {i}"), photo: None, members: vec![ada.clone()], message: None, existing: None };
+                if let Err(e) = client.create_plain_group(&ask).await {
+                    tracing::error!("shot step many groups failed: {e}");
+                }
+            }
+        })
+        .await;
+    settle(cx, 400).await;
+    let _ = cx.update_window(handle, |_, _, cx| {
+        app.update(cx, |a, cx| {
+            if let Some(s) = a.client.servers().into_iter().find(|s| s.name.starts_with("Night Owls")) {
+                a.select_server(s.id, cx);
+            }
+            a.debug_show_user("Ada", cx);
+        })
+    });
+    draw_awhile(handle, cx).await;
+    let _ = capture(handle, shot("86g-in-common-many"), cx);
+    let who = BOTS.get().and_then(|b| b.first()).map(|c| c.me()).unwrap_or_default();
+    let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_in_common_all(&who, window, cx)));
+    draw_awhile(handle, cx).await;
+    let _ = capture(handle, shot("86h-in-common-all"), cx);
 }
 
 /// Reporting (app/reports.rs), on the demo's two reports from Grace: the

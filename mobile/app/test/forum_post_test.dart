@@ -12,6 +12,7 @@ import 'dart:typed_data';
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:signal_guilds/enter_key.dart';
 import 'package:signal_guilds/forum.dart' show ForumView;
 import 'package:signal_guilds/native.dart' show Guild;
 import 'package:signal_guilds/sending.dart';
@@ -47,6 +48,8 @@ class _Guild extends Fake implements Guild {
 }
 
 class _Store extends Fake implements GuildStore {
+  @override
+  late final enterKey = EnterKey((_, [__ = const {}]) async => false, () {});
   @override
   final _Guild guild = _Guild();
   @override

@@ -15,6 +15,7 @@ import 'background.dart';
 import 'calls.dart';
 import 'chat_folders.dart';
 import 'emoji.dart' show maybeHasEmoji;
+import 'enter_key.dart';
 import 'jump.dart' show ScrollSpots, actedSince;
 import 'lock_call.dart';
 import 'native.dart';
@@ -53,6 +54,9 @@ class GuildStore extends ChangeNotifier {
 
   /// Home's plain chats: Signal's folders, pins and archive (chat_folders.dart).
   late final HomeChats homeChats = HomeChats(guild.call, notifyListeners, () => group);
+
+  /// What Enter does in a message box (enter_key.dart).
+  late final EnterKey enterKey = EnterKey(guild.call, notifyListeners);
 
   /// Android updates from the update group (updates.dart; core watches it
   /// and keeps it out of every list).
@@ -1172,9 +1176,15 @@ class GuildStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Whether [text] is what [msg] already says: nothing to send.
+  static bool unchanged(Json msg, String text) {
+    final source = msg['source'] as String? ?? '';
+    return text.trimRight() == (source.isEmpty ? msg['body'] as String? ?? '' : source).trimRight();
+  }
+
   Future<void> editMessage(Json msg, String text) => run(() async {
         editing = null;
-        if (text.trim().isEmpty || text.trimRight() == (msg['source'] as String? ?? msg['body'])) {
+        if (text.trim().isEmpty || unchanged(msg, text)) {
           notifyListeners();
           return;
         }

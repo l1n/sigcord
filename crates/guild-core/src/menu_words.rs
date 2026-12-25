@@ -106,15 +106,36 @@ pub fn nickname_form(me: bool, server: &str, signal_name: &str, current: Option<
     }
 }
 
+/// Someone who syncs, but whom we haven't seen run sigcord: they may just
+/// not have checked in, so it doesn't say they use the Signal app.
+const NOT_STARTED: &str = "Hasn’t started sigcord yet";
+
 /// Which app someone uses, on their card and when picking whom to hand
 /// the server to: the computer's three, in Signal's words for its own app.
+/// [`sub_line`] says the same in the member list.
 pub fn client_line(uses_client: bool, syncs: bool) -> &'static str {
     if uses_client {
         "Uses sigcord"
     } else if syncs {
-        "Hasn’t started sigcord yet"
+        NOT_STARTED
     } else {
         "Uses the regular Signal app"
+    }
+}
+
+/// The line under someone's name in the member list: their top role, and
+/// [`client_line`] in short.
+pub fn sub_line(role: Option<&str>, uses_client: bool, syncs: bool) -> String {
+    let app = if uses_client {
+        "sigcord"
+    } else if syncs {
+        NOT_STARTED
+    } else {
+        "Signal app"
+    };
+    match role {
+        Some(r) => format!("{r} · {app}"),
+        None => app.into(),
     }
 }
 
@@ -198,6 +219,11 @@ mod tests {
         assert_eq!(client_line(true, true), "Uses sigcord");
         assert_eq!(client_line(false, true), "Hasn’t started sigcord yet");
         assert_eq!(client_line(false, false), "Uses the regular Signal app");
+        assert_eq!(sub_line(None, true, true), "sigcord");
+        assert_eq!(sub_line(None, false, true), client_line(false, true));
+        assert_eq!(sub_line(None, false, false), "Signal app");
+        assert_eq!(sub_line(Some("Moderator"), true, false), "Moderator · sigcord");
+        assert_eq!(sub_line(Some("Moderator"), false, true), "Moderator · Hasn’t started sigcord yet");
     }
 
     #[test]

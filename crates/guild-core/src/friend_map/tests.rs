@@ -271,7 +271,7 @@ fn caps_hold_whatever_the_load() {
         m.set_share(f, share(ShareMode::Precise), T0).unwrap();
     }
     let caps = m.timings.caps;
-    let mut log: Vec<(u64, Aci)> = vec![];
+    let mut log: Vec<(u64, Aci, bool)> = vec![];
     // Ten minutes of everyone watching, a fix every second, and buzzing.
     for s in 1..=600u64 {
         let t = T0 + s * S;
@@ -286,17 +286,19 @@ fn caps_hold_whatever_the_load() {
             out.extend(o);
         }
         for o in out {
-            if let Out::Send { to, .. } = o {
-                log.push((t, to));
+            if let Out::Send { to, payload } = o {
+                log.push((t, to, payload == Payload::Buzz));
             }
         }
     }
-    for (i, (t, _)) in log.iter().enumerate() {
-        let minute = log[..=i].iter().filter(|(x, _)| t - x < MIN).count();
+    // Hard in all, buzzes and all; a friend's holds what goes by itself.
+    assert!(log.iter().filter(|(.., buzz)| *buzz).count() >= 20, "buzzes go regardless");
+    for (i, (t, ..)) in log.iter().enumerate() {
+        let minute = log[..=i].iter().filter(|(x, ..)| t - x < MIN).count();
         assert!(minute <= caps.all_minute, "{minute} in a minute");
     }
     for f in &friends {
-        let mine: Vec<u64> = log.iter().filter(|(_, to)| to == f).map(|(t, _)| *t).collect();
+        let mine: Vec<u64> = log.iter().filter(|(_, to, buzz)| to == f && !buzz).map(|(t, ..)| *t).collect();
         for (i, t) in mine.iter().enumerate() {
             assert!(mine[..=i].iter().filter(|x| t - **x < MIN).count() <= caps.per_friend_minute);
         }
@@ -318,6 +320,252 @@ fn buzzing_is_rate_limited_both_ways() {
     assert_eq!(events(&m.receive(&bea, 1, Payload::Buzz, T0, true)), vec![MapEvent::Buzz { from: bea.clone() }]);
     assert!(events(&m.receive(&bea, 2, Payload::Buzz, T0 + S, true)).is_empty(), "their other device, a second later");
     assert_eq!(events(&m.receive(&bea, 1, Payload::Buzz, T0 + 11 * S, true)).len(), 1);
+}
+
+/// Everyone core lets us buzz has one place to do it from: their card in
+/// `friends`, or, if they don't share back, their row in `shares`.
+#[test]
+fn whoever_we_may_buzz_has_a_button() {
+    let (bea, cy, dot, eve) = (a("bea"), a("cy"), a("dot"), a("eve"));
+    let ghost = Payload::Ghost { bt: None };
+    let rows = |m: &FriendMap, t: u64| m.view(t, &|a| a.0.clone()).shares.into_iter().filter(|s| s.can_buzz).map(|s| s.aci).collect::<Vec<_>>();
+    let mut m = on();
+    m.fix(fix(37.77, -122.45, T0), T0);
+    m.set_share(&bea, share(ShareMode::Precise), T0).unwrap();
+    m.set_share(&cy, Share { until: Some(T0 + MIN), ..share(ShareMode::Ghost) }, T0).unwrap();
+    m.set_share(&dot, share(ShareMode::Precise), T0).unwrap();
+    m.receive(&dot, 1, ghost.clone(), T0, true);
+    m.receive(&eve, 1, ghost.clone(), T0, true);
+    assert_eq!(rows(&m, T0), [bea.clone(), cy.clone()], "dot and eve have cards");
+    assert_eq!(rows(&m, T0 + 2 * MIN), [bea.clone()], "cy's share ran out");
+    // Once they share back it's on their card, and back here when they stop.
+    m.receive(&bea, 1, ghost, T0 + S, true);
+    assert_eq!(rows(&m, T0 + S), [cy.clone()]);
+    m.receive(&bea, 1, Payload::Stop, T0 + 2 * S, true);
+    assert_eq!(rows(&m, T0 + 2 * S), [bea.clone(), cy.clone()]);
+    // A trip shares with someone we've no share with.
+    let fay = a("fay");
+    m.start_trip(TripDest::Place { lat: 37.9, lon: -122.4, name: "Cafe".into() }, [fay.clone()].into(), T0 + 3 * S).unwrap();
+    assert_eq!(rows(&m, T0 + 3 * S), [bea.clone(), cy, fay.clone()]);
+    m.end_trip(T0 + 4 * S);
+    assert!(m.view(T0 + 4 * S, &|a| a.0.clone()).shares.iter().all(|s| s.aci != fay));
+    // Each says what `buzz` would.
+    for f in [&bea, &dot, &eve, &fay, &a("gus")] {
+        let v = m.view(T0 + 5 * S, &|a| a.0.clone());
+        let button = v.friends.iter().any(|x| &x.aci == f) || v.shares.iter().any(|x| &x.aci == f && x.can_buzz);
+        assert_eq!(button, m.buzz(f, T0 + 5 * S).is_ok(), "{f:?}");
+    }
+    m.set_enabled(false, T0 + 6 * S);
+    assert!(rows(&m, T0 + 6 * S).is_empty(), "the map is off");
+}
+
+/// A friend looking at our pin has us send live, while we look at theirs
+/// (as we do to press Buzz): minutes of it, a fix a second. `each` acts
+/// after each second. What went out, by when.
+fn watched(m: &mut FriendMap, bea: &Aci, minutes: u64, mut each: impl FnMut(&mut FriendMap, u64, u64) -> Vec<Out>) -> Vec<(u64, Payload)> {
+    m.fix(fix(37.77, -122.45, T0), T0);
+    m.set_share(bea, share(ShareMode::Precise), T0).unwrap();
+    m.receive(bea, 1, Payload::Ghost { bt: None }, T0, true);
+    m.watch(bea, true, T0);
+    let mut log = vec![];
+    for s in 1..=minutes * 60 {
+        let t = T0 + s * S;
+        let mut out = vec![];
+        if s % 30 == 1 {
+            out.extend(m.receive(bea, 1, Payload::Watch { on: true }, t, true));
+        }
+        out.extend(m.fix(fix(37.77 + s as f64 * 0.00001, -122.45, t), t));
+        out.extend(each(m, s, t));
+        log.extend(sent_to(&out, bea).into_iter().map(|p| (s, p)));
+    }
+    log
+}
+
+/// They couldn't buzz a friend who had their pin open: the locations sent
+/// live, and our own "watching", had used the caps up.
+#[test]
+fn a_buzz_never_waits_behind_locations() {
+    let bea = a("bea");
+    let mut m = on();
+    let mut refused = vec![];
+    let mut tries = 0;
+    watched(&mut m, &bea, 60, |m, s, t| {
+        // A few in the first minutes, then now and then, to an hour.
+        if !(s < 60 && s % 12 == 0 || s % 300 == 59) {
+            return vec![];
+        }
+        tries += 1;
+        m.buzz(&bea, t).unwrap_or_else(|e| {
+            refused.push((s, e));
+            vec![]
+        })
+    });
+    assert!(refused.is_empty(), "{} of {tries} refused: {refused:?}", refused.len());
+}
+
+/// Nor does a trip setting out, a change of what we share, or its end.
+#[test]
+fn a_trip_never_waits_behind_locations() {
+    let bea = a("bea");
+    let mut m = on();
+    let cafe = || TripDest::Place { name: "Cafe".into(), lat: 38.5, lon: -122.45 };
+    let log = watched(&mut m, &bea, 45, |m, s, t| match s {
+        2400 => m.start_trip(cafe(), [bea.clone()].into(), t).unwrap(),
+        2460 => m.end_trip(t),
+        2520 => m.set_share(&bea, share(ShareMode::Ghost), t).unwrap(),
+        2580 => m.set_share(&bea, Share::default(), t).unwrap(),
+        _ => vec![],
+    });
+    let at = |s: u64| log.iter().filter(|(x, _)| *x == s).map(|(_, p)| p.clone()).collect::<Vec<_>>();
+    assert!(at(2400).iter().any(|p| matches!(p, Payload::Loc(l) if l.tr.is_some())), "its start: {:?}", at(2400));
+    assert!(at(2460).iter().any(|p| matches!(p, Payload::Loc(l) if l.tr.as_ref().is_some_and(|t| t.end))), "its end: {:?}", at(2460));
+    assert!(at(2520).iter().any(|p| matches!(p, Payload::Ghost { .. })), "a ghost now: {:?}", at(2520));
+    assert!(at(2580).contains(&Payload::Stop), "stopped: {:?}", at(2580));
+}
+
+fn went(m: &FriendMap, t: u64) -> Option<String> {
+    m.view(t, &|a| a.0.clone()).shares[0].went.clone()
+}
+
+/// The first location that failed counted as sent: the next went out 15
+/// minutes later, and nothing said so.
+#[test]
+fn a_location_that_failed_is_tried_again() {
+    let bea = a("bea");
+    for mode in [ShareMode::Precise, ShareMode::Approximate, ShareMode::Frozen, ShareMode::Ghost] {
+        let mut m = on();
+        m.fix(fix(37.77, -122.45, T0), T0);
+        let p = sent_to(&m.set_share(&bea, share(mode), T0).unwrap(), &bea).pop().unwrap();
+        m.sent(&bea, &p, T0, false);
+        assert_eq!(went(&m, T0).as_deref(), Some("Hasn't gone through yet: trying again"));
+        // Failing on for an hour: 15 s, 30 s, a minute... to 15 minutes.
+        let mut tries = vec![];
+        for s in 1..=3600 {
+            for p in sent_to(&m.tick(T0 + s * S), &bea) {
+                m.sent(&bea, &p, T0 + s * S, false);
+                tries.push(s);
+            }
+        }
+        assert_eq!(tries, [15, 45, 105, 225, 465, 945, 1845, 2745], "{mode:?}");
+        // A change is the person's, so it goes at once; and this one arrives.
+        let t = T0 + 3601 * S;
+        let p = sent_to(&m.set_share(&bea, Share { weather: true, ..share(mode) }, t).unwrap(), &bea).pop().unwrap();
+        m.sent(&bea, &p, t, true);
+        assert_eq!(went(&m, t).as_deref(), Some("Sent just now"));
+        assert!(sent_to(&m.tick(t + MIN), &bea).is_empty(), "back to heartbeats");
+        assert_eq!(sent_to(&m.tick(t + 15 * MIN), &bea).len(), 1);
+    }
+}
+
+/// A stop that failed would have left us on their map for good.
+#[test]
+fn a_stop_that_failed_is_tried_again() {
+    let bea = a("bea");
+    let mut m = on();
+    m.set_share(&bea, share(ShareMode::Ghost), T0).unwrap();
+    assert_eq!(sent_to(&m.set_enabled(false, T0), &bea), [Payload::Stop]);
+    m.sent(&bea, &Payload::Stop, T0, false);
+    assert!(sent_to(&m.tick(T0 + 14 * S), &bea).is_empty());
+    assert_eq!(sent_to(&m.tick(T0 + 15 * S), &bea), [Payload::Stop]);
+    m.sent(&bea, &Payload::Stop, T0 + 15 * S, true);
+    assert!(m.tick(T0 + MIN).is_empty());
+}
+
+/// Someone who turns their map on (or off and on) has nothing of ours.
+#[test]
+fn a_friend_just_on_the_map_gets_our_location() {
+    let bea = a("bea");
+    let mut m = on();
+    m.fix(fix(37.77, -122.45, T0), T0);
+    m.set_share(&bea, share(ShareMode::Precise), T0).unwrap();
+    let ghost = Payload::Ghost { bt: None };
+    assert_eq!(locs(&m.receive(&bea, 1, ghost.clone(), T0 + MIN, true), &bea).len(), 1);
+    assert!(locs(&m.receive(&bea, 1, ghost.clone(), T0 + 2 * MIN, true), &bea).is_empty(), "only the first");
+    m.receive(&bea, 1, Payload::Stop, T0 + 3 * MIN, true);
+    assert_eq!(locs(&m.receive(&bea, 1, ghost, T0 + 4 * MIN, true), &bea).len(), 1);
+}
+
+/// Approximate and frozen locations say only the minute, so one after a
+/// precise one looked older and was dropped: the precise one stayed.
+#[test]
+fn coarser_after_precise_counts() {
+    let (ada, bea) = (a("ada"), a("bea"));
+    let t = T0 + 30 * S;
+    let (mut m, mut b) = (on(), on());
+    m.fix(fix(37.77123, -122.45678, t), t);
+    for (i, mode) in [ShareMode::Precise, ShareMode::Approximate, ShareMode::Precise, ShareMode::Frozen].into_iter().enumerate() {
+        let now = t + i as u64;
+        for p in sent_to(&m.set_share(&bea, share(mode), now).unwrap(), &bea) {
+            b.receive(&ada, 1, p, now, true);
+        }
+        assert_eq!(b.view(now, &|a| a.0.clone()).friends[0].mode, mode.as_str());
+    }
+}
+
+/// One fix from a clock ahead of ours stopped every later one.
+#[test]
+fn a_clock_that_was_ahead_doesnt_stop_us() {
+    let bea = a("bea");
+    let mut m = on();
+    m.state.me = Some(fix(1.0, 1.0, T0 + 1000 * MIN));
+    m.set_share(&bea, share(ShareMode::Precise), T0).unwrap();
+    m.fix(fix(37.77, -122.45, T0 + 5000 * MIN), T0);
+    assert_eq!(m.state.me.map(|f| (f.lat, f.at)), Some((37.77, T0)));
+    m.fix(fix(37.78, -122.45, T0 + S), T0 + S);
+    assert_eq!(m.state.me.map(|f| f.lat), Some(37.78));
+}
+
+/// The old source, asleep since, hands over late: what was chosen here
+/// meanwhile stands (it was wiped, and those friends told we'd stopped).
+#[test]
+fn a_late_handoff_undoes_nothing() {
+    let (bea, cy, dot) = (a("bea"), a("cy"), a("dot"));
+    let mut m = FriendMap::new(MapState::default(), Timings::default());
+    m.state.shares.insert(dot.clone(), share(ShareMode::Precise));
+    m.set_enabled(true, T0);
+    m.set_share(&bea, share(ShareMode::Ghost), T0 + S).unwrap();
+    m.set_share(&cy, Share::default(), T0 + S).unwrap();
+    let old = [(cy.clone(), share(ShareMode::Precise)), (a("eve"), share(ShareMode::Ghost))];
+    m.receive_own(Payload::Handoff { at: T0, shares: old.into(), trip: None }, T0 + MIN);
+    assert_eq!(m.state.shares.keys().cloned().collect::<Vec<_>>(), [bea, a("eve")], "Dot's was from before, so the old source's word counts");
+    // Stopping before we sent Eve anything still tells her: the old source did.
+    assert!(sent_to(&m.set_enabled(false, T0 + MIN), &a("eve")).contains(&Payload::Stop));
+}
+
+/// A device whose map was off when another became the source took our
+/// location back once turned on, though nobody chose it.
+#[test]
+fn a_claim_counts_while_the_map_is_off() {
+    let mut mac = on();
+    mac.set_enabled(false, T0 + S);
+    assert!(mac.receive_own(Payload::Claim { at: T0 + MIN }, T0 + MIN).is_empty());
+    assert!(own(&mac.set_enabled(true, T0 + 2 * MIN)).is_empty() && !mac.is_source());
+}
+
+#[test]
+fn a_buzz_that_failed_doesnt_hold_up_the_next() {
+    let bea = a("bea");
+    let mut m = on();
+    m.set_share(&bea, share(ShareMode::Ghost), T0).unwrap();
+    m.buzz(&bea, T0).unwrap();
+    m.buzz_failed(&bea, T0);
+    m.buzz(&bea, T0 + S).unwrap();
+    assert!(m.buzz(&bea, T0 + 2 * S).is_err(), "that one went");
+}
+
+/// A phone that slept hears hours of a friend's locations at once: past
+/// the inbound limit, the buzz among them still shows.
+#[test]
+fn a_buzz_shows_after_a_long_sleep() {
+    let bea = a("bea");
+    let mut m = on();
+    for _ in 0..m.timings.inbound_per_minute + 5 {
+        m.receive(&bea, 1, Payload::Ghost { bt: None }, T0, true);
+    }
+    assert_eq!(events(&m.receive(&bea, 1, Payload::Buzz, T0, true)), vec![MapEvent::Buzz { from: bea.clone() }]);
+    assert!(events(&m.receive(&bea, 1, Payload::Buzz, T0 + S, true)).is_empty(), "still one per gap");
+    m.receive(&bea, 1, Payload::Stop, T0 + S, true);
+    assert!(m.view(T0 + S, &|a| a.0.clone()).friends.is_empty(), "and a stop counts");
 }
 
 #[test]
@@ -544,4 +792,41 @@ fn weather_backs_off_while_it_fails() {
     // Once it comes, back to the usual.
     m.set_weather(crate::friend_map::wire::Weather { t: 12.0, c: 3 }, 37.8, -122.5, t);
     assert_eq!(m.weather_fails, 0);
+}
+
+#[test]
+fn blocking_someone_ends_sharing_with_them() {
+    let (bea, cal) = (a("bea"), a("cal"));
+    let mut m = on();
+    m.default_source = true;
+    m.fix(fix(37.77, -122.45, T0), T0);
+    m.set_share(&bea, share(ShareMode::Precise), T0).unwrap();
+    m.set_share(&cal, share(ShareMode::Precise), T0).unwrap();
+    m.tick(T0 + S);
+    assert!(m.drop_blocked(&[a("dee")], T0 + 2 * S).is_empty(), "nobody of ours: nothing to do");
+    let out = m.drop_blocked(&[bea.clone()], T0 + 2 * S);
+    assert_eq!(sent_to(&out, &bea), vec![Payload::Stop], "told once that we stopped, with no location");
+    assert_eq!(m.mode_for(&bea, T0 + 2 * S), None);
+    assert_eq!(m.mode_for(&cal, T0 + 2 * S), Some(ShareMode::Precise), "others keep theirs");
+    let later = T0 + 30 * MIN;
+    let mut out = m.fix(fix(37.80, -122.40, later), later);
+    out.extend(m.drop_blocked(&[bea.clone()], later));
+    out.extend(m.tick(later + S));
+    assert!(sent_to(&out, &bea).is_empty(), "and nothing after: {out:?}");
+    assert!(!locs(&out, &cal).is_empty());
+}
+
+#[test]
+fn blocking_someone_takes_them_off_a_trip() {
+    let (bea, cal) = (a("bea"), a("cal"));
+    let mut m = on();
+    m.default_source = true;
+    m.fix(fix(37.77, -122.45, T0), T0);
+    m.start_trip(TripDest::Place { name: "Park".into(), lat: 37.8, lon: -122.4 }, [bea.clone(), cal.clone()].into(), T0).unwrap();
+    m.tick(T0 + S);
+    let out = m.drop_blocked(&[bea.clone()], T0 + 2 * S);
+    assert_eq!(sent_to(&out, &bea), vec![Payload::Stop]);
+    assert!(m.state.trip.is_some(), "the trip goes on for the other");
+    m.drop_blocked(&[cal.clone()], T0 + 3 * S);
+    assert!(m.state.trip.is_none(), "nobody left to see it");
 }

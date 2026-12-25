@@ -101,6 +101,7 @@ impl Engine {
             self.notify.remove(&g.to_base64());
             self.typing.remove(g);
             self.asked_unknown.remove(g);
+            self.heard.remove(g);
             self.history_last_ask.remove(g);
             changes.push(Change::Messages { group: *g });
         }

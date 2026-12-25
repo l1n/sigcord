@@ -230,6 +230,8 @@ class StoryComposerState extends State<StoryComposer> {
           child: TextField(
             key: const ValueKey('story-caption'),
             controller: caption,
+            minLines: 1,
+            maxLines: 4,
             style: const TextStyle(color: Colors.white),
             decoration: InputDecoration(
               hintText: _w['caption_hint'] as String,

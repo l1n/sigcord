@@ -16,7 +16,7 @@ pub(super) struct OpenThread {
     pub view: Option<ThreadView>,
     /// The root first, then the thread oldest first.
     pub messages: Vec<MessageView>,
-    pub composer: Entity<InputState>,
+    pub composer: Entity<MessageBox>,
     /// Replying to a message in the thread (else the root).
     pub reply: Option<(MessageRef, String)>,
     pub scroll: ScrollHandle,
@@ -33,10 +33,14 @@ impl GuildApp {
         }
         self.client.note_visit(&id);
         // Its placeholder is core's, once its view is in (placeholders.rs).
-        let composer = cx.new(|cx| InputState::new(window, cx));
-        cx.subscribe_in(&composer, window, |this: &mut Self, _, ev: &InputEvent, window, cx| {
+        let composer = message_box::new("", window, cx);
+        cx.subscribe_in(&composer, window, |this: &mut Self, input, ev: &InputEvent, window, cx| {
             match ev {
-                InputEvent::PressEnter { shift: false, .. } if !this.pick_in_list(true, window, cx) => this.send_in_thread(window, cx),
+                ev if message_box::sends(input, ev, cx) => {
+                    if !this.pick_in_list(true, window, cx) {
+                        this.send_in_thread(window, cx)
+                    }
+                }
                 InputEvent::Change => this.update_lists(true, cx),
                 _ => {}
             }
@@ -127,7 +131,7 @@ impl GuildApp {
     pub fn debug_send_in_thread(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(t) = self.thread.as_ref() else { return };
         let content = self.source_to_content(text);
-        t.composer.clone().update(cx, |s, cx| s.set_value(content, window, cx));
+        message_box::put(&t.composer.clone(), content, window, cx);
         self.send_in_thread(window, cx);
     }
 
@@ -518,10 +522,10 @@ impl GuildApp {
                     )
                 })
                 // Pasted files and pictures wait above it, as in the channel.
-                .child(div().rounded(px(8.)).bg(t::input_bg()).children(files).children(voice_bar).child(div().debug_selector(|| "thread-composer".into()).flex().when(recording, |d| d.hidden()).items_center().gap_1().pl_3().pr_1().py_1().child(self.with_list_keys(div().flex_1().min_w(px(0.)).py_1(), true, cx).child(mention_input(&composer).on_paste({
+                .child(div().rounded(px(8.)).bg(t::input_bg()).children(files).children(voice_bar).child(div().debug_selector(|| "thread-composer".into()).flex().when(recording, |d| d.hidden()).items_start().gap_1().pl_3().pr_1().py_1().child(self.with_list_keys(div().flex_1().min_w(px(0.)).py_1(), true, cx).child(message_box::frame(message_box::draw(&composer).on_paste({
                     let me = cx.entity().downgrade();
                     move |item, _, cx| me.update(cx, |a, cx| a.paste_from_clipboard(paste::Stage::Thread, item, cx)).unwrap_or(false)
-                }))).child(mic)))
+                })))).child(div().mt(px(6.)).child(mic))))
                 .into_any_element()
         };
         Some(

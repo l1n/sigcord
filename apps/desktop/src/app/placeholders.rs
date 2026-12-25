@@ -27,7 +27,7 @@ impl GuildApp {
 }
 
 /// `want` on `input`, if it says something else (a change redraws it).
-fn set(input: &Entity<InputState>, want: String, window: &mut Window, cx: &mut App) {
+fn set(input: &Entity<MessageBox>, want: String, window: &mut Window, cx: &mut App) {
     if input.read(cx).presentation().placeholder().as_ref() != want.as_str() {
         input.update(cx, |s, cx| s.set_placeholder(want, window, cx));
     }

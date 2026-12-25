@@ -175,6 +175,9 @@ pub struct Words {
     pub pin_message: &'static str,
     pub unpin_message: &'static str,
     pub edit_message: &'static str,
+    /// The phone's setting (engine/enter_key.rs).
+    pub enter_sends: &'static str,
+    pub enter_sends_note: &'static str,
     pub delete_message: &'static str,
     pub report_message: &'static str,
     pub pin_note: &'static str,
@@ -205,6 +208,8 @@ pub fn words() -> Words {
         pin_message: PIN_MESSAGE,
         unpin_message: UNPIN_MESSAGE,
         edit_message: EDIT_MESSAGE,
+        enter_sends: crate::engine::enter_key::TITLE,
+        enter_sends_note: crate::engine::enter_key::NOTE,
         delete_message: DELETE_MESSAGE,
         report_message: REPORT_MESSAGE,
         pin_note: PIN_NOTE,

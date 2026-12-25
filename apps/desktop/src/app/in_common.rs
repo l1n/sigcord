@@ -3,14 +3,87 @@
 //! On the profile card and the member panel, the friend map's card (the
 //! summary first, the list on a click), and at the top of a 1:1 chat
 //! (Signal's "Member of …"). Each entry opens its server, channel or group.
+//! Those show core's few, then "Show all 71", which opens the whole list
+//! with a search ([`show_all`]).
 
 use super::*;
+use gpui_kit::component::input::Input;
+use gpui_kit::component::WindowExt as _;
 use guild_core::engine::in_common::InCommon;
 use std::rc::Rc;
 
 /// What a click on an entry opens: (server, its chat). A plain group has
 /// no server; a server whose channels we don't share opens on its own.
 pub type Open = Rc<dyn Fn(Option<String>, Option<String>, &mut Window, &mut App)>;
+
+/// Opens the whole list.
+pub type All = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// The whole list's dialog, for `who`: core's words, order and search. A
+/// click on an entry closes it, and any dialog under it (the friend map).
+pub fn show_all(app: WeakEntity<GuildApp>, client: Client, who: Aci) -> All {
+    Rc::new(move |window, cx| {
+        let ic = client.groups_in_common(&who);
+        let Some(words) = ic.search else { return };
+        let _ = app.update(cx, |a, cx| {
+            a.user_card = None;
+            cx.notify();
+        });
+        let search = forms::input(window, cx, words.placeholder, "");
+        let app = app.clone();
+        let open: Open = Rc::new(move |server, group, window, cx| {
+            window.close_all_dialogs(cx);
+            let _ = app.update(cx, |a, cx| a.open_in_common(server, group, cx));
+        });
+        let (client, who) = (client.clone(), who.clone());
+        let list = cx.new(|cx| {
+            let sub = cx.subscribe(&search, |_: &mut AllInCommon, _, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    cx.notify();
+                }
+            });
+            AllInCommon { client, who, search: search.clone(), open, _sub: sub }
+        });
+        window.open_dialog(cx, move |d, _, _| d.title(SharedString::from(ic.summary.clone())).w(px(460.)).child(list.clone()));
+        search.update(cx, |s, cx| s.focus(window, cx));
+    })
+}
+
+struct AllInCommon {
+    client: Client,
+    who: Aci,
+    search: Entity<InputState>,
+    open: Open,
+    _sub: Subscription,
+}
+
+impl Render for AllInCommon {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let all = self.client.groups_in_common(&self.who);
+        let found = all.matching(self.search.read(cx).value().as_ref());
+        let empty = (found.count() == 0).then(|| all.search.map(|w| w.empty)).flatten();
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(Input::new(&self.search))
+            .child(
+                div()
+                    .id("in-common-all")
+                    .debug_selector(|| "in-common-all".into())
+                    .h(px(420.))
+                    .overflow_y_scroll()
+                    .children(empty.map(|e| div().py_6().flex().justify_center().text_color(t::muted()).child(SharedString::from(e))))
+                    .child(list(&found, self.open.clone(), None)),
+            )
+    }
+}
+
+/// "Show all 71", or a server's "+9 more": the way to the whole list.
+fn more(d: Stateful<Div>, label: &str, all: &All) -> Stateful<Div> {
+    let all = all.clone();
+    d.cursor_pointer().text_color(t::link()).hover(|s| s.underline()).child(SharedString::from(label.to_string())).on_click(move |_, w, cx| all(w, cx))
+}
 
 /// A channel kind's icon (a channel editor key): core's, as the channel
 /// list draws it.
@@ -51,14 +124,17 @@ pub fn summary(id: &'static str, ic: &InCommon, open: bool) -> Stateful<Div> {
 }
 
 /// Each server (with the channels we share under it, as chips) and each
-/// plain group, every one a link.
-pub fn list(ic: &InCommon, open: Open) -> Div {
+/// plain group, every one a link. With `all`, a card's: core's few, and
+/// the ways to the rest.
+pub fn list(ic: &InCommon, open: Open, all: Option<All>) -> Div {
+    let few = |n: usize| if all.is_some() { n } else { usize::MAX };
     let mut col = div().flex().flex_col().gap_1();
-    for (i, s) in ic.servers.iter().enumerate() {
+    for (i, s) in ic.servers.iter().take(few(ic.few_servers)).enumerate() {
         let (sid, first) = server_target(s);
         let o = open.clone();
         let head = div()
             .id(("in-common-server", i))
+            .debug_selector(move || format!("in-common-server-{i}"))
             .flex()
             .items_center()
             .gap_2()
@@ -72,7 +148,7 @@ pub fn list(ic: &InCommon, open: Open) -> Div {
             .children(s.nickname.as_deref().map(|n| div().min_w(px(0.)).text_xs().text_color(t::muted()).child(tw::line(&format!("as {n}"), px(14.)))))
             .on_click(move |_, w, cx| o(sid.clone(), first.clone(), w, cx));
         let mut chips = div().flex().flex_wrap().gap_1().pl(px(32.));
-        for (j, c) in s.channels.iter().enumerate() {
+        for (j, c) in s.channels.iter().take(few(s.few_channels)).enumerate() {
             let (sid, group, o) = (s.id.clone(), c.group.clone(), open.clone());
             chips = chips.child(
                 div()
@@ -93,13 +169,17 @@ pub fn list(ic: &InCommon, open: Open) -> Div {
                     .on_click(move |_, w, cx| o(Some(sid.clone()), Some(group.clone()), w, cx)),
             );
         }
+        if let (Some(all), Some(label)) = (&all, &s.more_channels) {
+            chips = chips.child(more(div().id(("in-common-more", i)).debug_selector(move || format!("in-common-more-{i}")).px_1p5().py_0p5().text_xs(), label, all));
+        }
         col = col.child(head).when(!s.channels.is_empty(), |d| d.child(chips));
     }
-    for (i, g) in ic.groups.iter().enumerate() {
+    for (i, g) in ic.groups.iter().take(few(ic.few_groups)).enumerate() {
         let (group, o) = (g.group.clone(), open.clone());
         col = col.child(
             div()
                 .id(("in-common-group", i))
+                .debug_selector(move || format!("in-common-group-{i}"))
                 .flex()
                 .items_center()
                 .gap_2()
@@ -113,12 +193,15 @@ pub fn list(ic: &InCommon, open: Open) -> Div {
                 .on_click(move |_, w, cx| o(None, Some(group.clone()), w, cx)),
         );
     }
+    if let (Some(all), Some(label)) = (&all, &ic.show_all) {
+        col = col.child(more(div().id("in-common-show-all").debug_selector(|| "in-common-show-all".into()).px_1().py_0p5().text_sm(), label, all));
+    }
     col
 }
 
 /// Signal's line at the top of a 1:1 chat ("Member of Night Owls and Book
-/// Club", or none in common), with each place as a chip to open it.
-fn intro(ic: &InCommon, request: bool, open: Open) -> Div {
+/// Club", or none in common), with core's few of them as chips to open.
+fn intro(ic: &InCommon, request: bool, open: Open, all: All) -> Div {
     // Signal's caution under a stranger's request: core's (InCommon::caution).
     let caution = ic.caution(request);
     let line = match (&ic.member_of, caution) {
@@ -145,13 +228,16 @@ fn intro(ic: &InCommon, request: bool, open: Open) -> Div {
             .child(tw::line(name, px(16.)))
             .on_click(move |_, w, cx| open(server.clone(), group.clone(), w, cx))
     };
-    for (i, s) in ic.servers.iter().enumerate() {
+    for (i, s) in ic.servers.iter().take(ic.few_servers).enumerate() {
         let (sid, first) = server_target(s);
         chips = chips.child(chip(("in-common-intro-server", i).into(), badge(s.icon_emoji.as_deref(), &s.name, 16.).into_any_element(), &s.name, sid, first, open.clone()));
     }
-    for (i, g) in ic.groups.iter().enumerate() {
+    for (i, g) in ic.groups.iter().take(ic.few_groups).enumerate() {
         let lead = tw::icon("users", px(12.)).text_color(t::muted()).into_any_element();
         chips = chips.child(chip(("in-common-intro-group", i).into(), lead, &g.name, None, Some(g.group.clone()), open.clone()));
+    }
+    if let Some(label) = &ic.show_all {
+        chips = chips.child(more(div().id("in-common-intro-all").debug_selector(|| "in-common-intro-all".into()).px_2().py_0p5().text_sm(), label, &all));
     }
     let warn = caution.is_some();
     let color = if warn { t::warning() } else { t::muted() };
@@ -216,6 +302,7 @@ impl GuildApp {
             cx.notify();
         }));
         let opener = self.in_common_opener(cx);
+        let all = show_all(cx.entity().downgrade(), self.client.clone(), who);
         Some(
             div()
                 .flex()
@@ -223,7 +310,7 @@ impl GuildApp {
                 .gap_1()
                 .child(div().pt_2().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("IN COMMON"))
                 .child(head)
-                .when(open, |d| d.child(list(&ic, opener)))
+                .when(open, |d| d.child(list(&ic, opener, Some(all))))
                 .into_any_element(),
         )
     }
@@ -236,7 +323,8 @@ impl GuildApp {
         }
         let peer = dm::dm_peer(&ch.group).filter(|p| p != &self.client.me())?;
         let ic = self.client.groups_in_common(&peer);
-        Some(intro(&ic, ch.request, self.in_common_opener(cx)).into_any_element())
+        let all = show_all(cx.entity().downgrade(), self.client.clone(), peer);
+        Some(intro(&ic, ch.request, self.in_common_opener(cx), all).into_any_element())
     }
 
     #[allow(dead_code)]
@@ -252,6 +340,14 @@ impl GuildApp {
         if let Some(who) = who {
             self.open_dm(who, cx);
         }
+    }
+
+    /// For screenshots: everything in common with `who`, as Show All opens it.
+    #[allow(dead_code)]
+    pub fn debug_in_common_all(&mut self, who: &Aci, window: &mut Window, cx: &mut Context<Self>) {
+        let open = show_all(cx.entity().downgrade(), self.client.clone(), who.clone());
+        // It updates the app, which is being updated now.
+        window.defer(cx, move |window, cx| open(window, cx));
     }
 
     /// The shots: open what someone's first entry of this kind names, as a

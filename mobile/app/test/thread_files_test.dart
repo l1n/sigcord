@@ -17,6 +17,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:signal_guilds/attachments.dart' show PendingAttachment;
 import 'package:signal_guilds/composer_notice.dart';
+import 'package:signal_guilds/enter_key.dart';
 import 'package:signal_guilds/native.dart' show Guild;
 import 'package:signal_guilds/notice_lift.dart' show NoticeClear;
 import 'package:signal_guilds/paste.dart' show ClipboardPictures;
@@ -55,6 +56,8 @@ class _Guild extends Fake implements Guild {
 /// No showNotice here: a Fake throws for it, so a notice that went to the
 /// SnackBar instead of the composer's line fails the test.
 class _Store extends Fake implements GuildStore {
+  @override
+  late final enterKey = EnterKey((_, [__ = const {}]) async => false, () {});
   @override
   final _Guild guild = _Guild();
   @override
@@ -199,6 +202,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('thread-editing')), findsOneWidget);
     expect(box(tester), 'which owl?');
+    expect(tester.widget<TextField>(field()).focusNode!.hasFocus, isTrue);
+    expect(tester.testTextInput.isVisible, isTrue, reason: 'ready to type, with no tap on the box');
   }
 
   /// Paste image from the field's menu, then wait [until] what it brings.

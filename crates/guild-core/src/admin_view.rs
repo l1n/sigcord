@@ -162,6 +162,12 @@ pub struct MemberActions {
     pub invite_to: Vec<crate::person_menu::InviteServer>,
     #[serde(default)]
     pub blocked: bool,
+    /// The friend map's rows (friend_map/person.rs): Buzz, and Share
+    /// Location's words when we may share with them.
+    #[serde(default)]
+    pub buzz: bool,
+    #[serde(default)]
+    pub share_location: Option<String>,
     #[serde(default)]
     pub rows: Vec<crate::person_menu::PersonRow>,
     /// The roles their card shows: theirs, and any we could give them.
@@ -261,6 +267,8 @@ pub fn member_actions(m: &Manifest, me: &Aci, who: &Aci, name: &str, now: u64) -
         introduce: false,
         invite_to: vec![],
         blocked: false,
+        buzz: false,
+        share_location: None,
         rows: vec![],
         roles,
         kick_confirm: kick.then(|| kick_confirm(name, &m.name)),

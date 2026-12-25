@@ -23,6 +23,7 @@ mod claim;
 mod conflict;
 mod download;
 mod group_send;
+mod link_cards;
 pub mod mapping;
 mod names;
 mod new_group;
@@ -1712,6 +1713,10 @@ async fn send(mut m: Mgr, st: &State, g: GroupId, msg: OutgoingMessage, progress
         Dest::Group(_) => msg.expire_timer,
         Dest::Peer(_) => None,
     };
+    // Made here for our own copy to have it too. A text doesn't wait long
+    // for it: its picture uploads to Signal's file servers, which a
+    // messaging-only network blocks (cdn.rs).
+    let card = link_cards::card(&m, &msg).await;
     if let Some(orig) = msg.edit_of {
         // presage only sets the group context on plain data messages, so an
         // edit carries its own.
@@ -1726,11 +1731,14 @@ async fn send(mut m: Mgr, st: &State, g: GroupId, msg: OutgoingMessage, progress
             timestamp: Some(ts),
             expire_timer: timer,
             group_v2,
+            // An edit is the whole message again: without it, the card goes.
+            preview: card.into_iter().collect(),
             ..Default::default()
         };
+        let previews = dm.preview.iter().filter_map(mapping::preview_of).collect();
         let edit = EditMessage { target_sent_timestamp: Some(orig), data_message: Some(dm) };
         deliver(&mut m, &to, ContentBody::EditMessage(edit), ts).await?;
-        return Ok(Sent { sent_at: orig, ..Default::default() });
+        return Ok(Sent { sent_at: orig, previews, ..Default::default() });
     }
     let mut dm = DataMessage {
         body: (!msg.body.is_empty()).then(|| msg.body.clone()),
@@ -1739,19 +1747,7 @@ async fn send(mut m: Mgr, st: &State, g: GroupId, msg: OutgoingMessage, progress
     };
     dm.expire_timer = timer;
     dm.is_view_once = msg.view_once.then_some(true);
-    // A link preview, if the account has them on (the phone's setting, as
-    // linked). presage would add one anyway; made here, our copy has it.
-    // A text doesn't wait long for it: its image uploads to Signal's file
-    // servers, which a messaging-only network blocks (cdn.rs).
-    if m.settings().link_previews && !msg.body.is_empty() {
-        match tokio::time::timeout(cdn::PREVIEW, m.link_preview(&msg.body)).await {
-            Ok(Ok(Some(p))) => dm.preview.push(p),
-            Ok(Ok(None)) => {}
-            // Not the error: it quotes the link, from the message.
-            Ok(Err(_)) => tracing::debug!("no link preview"),
-            Err(_) => tracing::info!("no link preview: timed out"),
-        }
-    }
+    dm.preview.extend(card);
     if let Some(p) = &msg.poll {
         dm.poll_create = Some(data_message::PollCreate {
             question: Some(p.question.clone()),

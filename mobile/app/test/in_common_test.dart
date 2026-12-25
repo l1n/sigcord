@@ -38,6 +38,22 @@ Json adaInCommon() => {
       'member_of': 'Member of Night Owls and Book Club',
     };
 
+/// Someone who shares [n] plain groups with us, as core answers: more than
+/// five rows and it's the first four, then "Show all".
+Json groupsInCommon(int n, [String? query]) => {
+      'servers': [],
+      'groups': [
+        for (var i = 0; i < n; i++)
+          if (query == null || 'Group $i'.toLowerCase().contains(query.toLowerCase())) {'group': 'g$i', 'name': 'Group $i'}
+      ],
+      'few_servers': 0,
+      'few_groups': n > 5 ? 4 : n,
+      if (n > 5) 'show_all': 'Show all $n',
+      'search': {'placeholder': 'Search servers and groups', 'empty': 'Nothing in common by that name.'},
+      'summary': '$n groups in common',
+      'member_of': 'Member of Group 0 and more',
+    };
+
 const nothing = {'servers': [], 'groups': [], 'summary': 'No servers or groups in common'};
 
 /// The core's answer for someone we share nothing with: asked for a
@@ -130,6 +146,79 @@ void main() {
     expect(find.text('Book Club'), findsNothing);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 7));
+  });
+
+  for (final n in [0, 1, 5, 100]) {
+    for (final look in InCommonLook.values) {
+      testWidgets('$n in common, ${look.name}: a few, then the way to all of them', (tester) async {
+        final opened = <(String?, String?)>[];
+        await tester.pumpWidget(MaterialApp(
+            home: Scaffold(
+                body: Column(children: [
+          InCommonView(
+              call: (m, p) async => n == 0 ? strangerInCommon(p) : groupsInCommon(n, p['query'] as String?),
+              aci: 'ada',
+              look: look,
+              request: true,
+              onOpen: (g, s) => opened.add((g, s))),
+        ]))));
+        await tester.pumpAndSettle();
+        if (n > 0 && look != InCommonLook.list) {
+          await tester.tap(find.byKey(const ValueKey('in-common-row')));
+          await tester.pumpAndSettle();
+        }
+        Finder groups() => find.byWidgetPredicate((w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('in-common-group-'));
+        final all = find.text('Show all $n');
+        expect(groups(), findsNWidgets(n > 5 ? 4 : n));
+        expect(all, n > 5 ? findsOneWidget : findsNothing);
+        // The caution is for nothing in common, never for a long list.
+        expect(find.text('Review requests carefully.'), n == 0 && look != InCommonLook.compact ? findsOneWidget : findsNothing);
+        if (n <= 5) return;
+        await tester.tap(all);
+        await tester.pumpAndSettle();
+        final search = find.byKey(const ValueKey('in-common-search'));
+        // A search waits for a pause in the typing.
+        await tester.enterText(search, 'zz');
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pumpAndSettle();
+        expect(find.text('Nothing in common by that name.'), findsOneWidget);
+        await tester.enterText(search, 'group 97');
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Group 97'));
+        await tester.pumpAndSettle();
+        expect(opened, [('g97', null)]);
+        expect(search, findsNothing, reason: 'the list closed');
+      });
+    }
+  }
+
+  testWidgets('the short card: Show all is in sight under a server full of channels', (tester) async {
+    Future<dynamic> call(String m, Map<String, dynamic> p) async => {
+          'servers': [
+            for (var s = 0; s < 4; s++)
+              {
+                'id': 's$s',
+                'name': 'Server $s',
+                'few_channels': 5,
+                'more_channels': '+9 more',
+                'channels': [for (var c = 0; c < 14; c++) {'group': 's$s-c$c', 'name': 'c$c', 'kind': 'text'}],
+              }
+          ],
+          'groups': [for (var g = 0; g < 67; g++) {'group': 'g$g', 'name': 'Group $g'}],
+          'few_servers': 4,
+          'few_groups': 0,
+          'show_all': 'Show all 71',
+          'summary': '4 servers and 67 groups in common',
+          'search': {'placeholder': 'Search', 'empty': 'None'},
+        };
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(body: InCommonView(call: call, aci: 'ada', look: InCommonLook.compact, onOpen: (_, __) {}))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('in-common-row')));
+    await tester.pumpAndSettle();
+    expect(find.text('Show all 71').hitTestable(), findsOneWidget);
+    expect(tester.getSize(find.byKey(const ValueKey('in-common'))).height, lessThan(340));
   });
 
   testWidgets('nothing for ourselves, and nothing when the core fails', (tester) async {

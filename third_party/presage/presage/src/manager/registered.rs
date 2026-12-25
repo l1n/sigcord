@@ -1280,8 +1280,10 @@ impl<S: Store> Manager<S, Registered> {
     ///
     /// This method will automatically update the [DataMessage::expire_timer] if it is set to
     /// [None] such that the chat will keep the current expire timer. If the expire timer is set,
-    /// it will be used as is, and the expire timer version will be incremented. It will also
-    /// potentially attach link previews. The actually sent message is returned.
+    /// it will be used as is, and the expire timer version will be incremented. The actually
+    /// sent message is returned.
+    ///
+    /// sigcord: it makes no link preview: the caller does (guild-presage's `link_cards.rs`).
     pub async fn send_message(
         &mut self,
         recipient: impl Into<ServiceId>,
@@ -1300,7 +1302,6 @@ impl<S: Store> Manager<S, Registered> {
         let mut content_body: ContentBody = message.into();
 
         self.restore_thread_timer(&thread, &mut content_body).await;
-        self.fetch_link_previews(&mut content_body).await;
 
         let sender_certificate = self.sender_certificate().await?;
         let unidentified_access = self
@@ -1415,26 +1416,6 @@ impl<S: Store> Manager<S, Registered> {
         }))
     }
 
-    /// Sets a preview of the first link of a data message that has no preview yet.
-    async fn fetch_link_previews(&self, content_body: &mut ContentBody) {
-        if !self.settings().link_previews {
-            return;
-        }
-        let ContentBody::DataMessage(message) = content_body else {
-            return;
-        };
-        if !message.preview.is_empty() {
-            return;
-        }
-        let Some(body) = message.body.as_deref() else {
-            return;
-        };
-        match self.link_preview(body).await {
-            Ok(preview) => message.preview.extend(preview),
-            Err(error) => warn!(%error, "failed to build link preview, sending without"),
-        }
-    }
-
     /// Uploads one attachment prior to linking them in a message.
     pub async fn upload_attachment(
         &self,
@@ -1467,8 +1448,10 @@ impl<S: Store> Manager<S, Registered> {
     /// Sends one message in a group (v2). The `master_key_bytes` is required to have 32 elements.
     ///
     /// This method will automatically update the [DataMessage::expire_timer] if it is set to
-    /// [None] such that the chat will keep the current expire timer, as well as potentially attach
-    /// link previews. The actually sent message is returned.
+    /// [None] such that the chat will keep the current expire timer. The actually sent message is
+    /// returned.
+    ///
+    /// sigcord: it makes no link preview: the caller does (guild-presage's `link_cards.rs`).
     pub async fn send_message_to_group(
         &mut self,
         master_key_bytes: &[u8],
@@ -1482,7 +1465,6 @@ impl<S: Store> Manager<S, Registered> {
         let thread = Thread::Group(master_key_bytes);
 
         self.restore_thread_timer(&thread, &mut content_body).await;
-        self.fetch_link_previews(&mut content_body).await;
         ensure_data_message_timestamp(&mut content_body, timestamp);
 
         let mut sender = self.new_message_sender().await?;

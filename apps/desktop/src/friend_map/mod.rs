@@ -19,8 +19,9 @@ mod location_windows;
 #[cfg(windows)]
 use location_windows as location;
 mod paint;
+mod stickers;
 
-use crate::app::GuildApp;
+use crate::app::{people_picker, GuildApp};
 use crate::bridge::Rt;
 use crate::theme as t;
 use crate::twemoji as tw;
@@ -31,10 +32,12 @@ use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use guild_core::friend_map::no_location::NoLocation;
+use guild_core::friend_map::person::Pick;
 use guild_core::friend_map::places::PlaceKind;
+use guild_core::friend_map::stickers::At;
 use guild_core::friend_map::trip::TripDest;
 use guild_core::friend_map::words::{self, distance, eta};
-use guild_core::friend_map::{FriendView, MapEvent, MapView, Person, Share, ShareMode};
+use guild_core::friend_map::{FriendView, MapEvent, MapView, Person, Share, ShareMode, ShareView};
 use guild_core::{Aci, Client};
 use guild_map::{DrawList, Tiles};
 use std::cell::Cell;
@@ -69,13 +72,6 @@ fn tiles() -> Arc<Tiles> {
 
 fn tiles_trouble() -> Option<guild_map::Trouble> {
     tiles().trouble()
-}
-
-/// A real account's Mac: a phone sends our location unless this Mac is
-/// chosen. Set as the client starts, before the map's first tick. (The
-/// demo has no phone, so there the Mac is the source.)
-pub fn not_the_source_by_default(client: &Client) {
-    client.map_set_default_source(false);
 }
 
 /// Why this computer gives no location, while we'd send it: said where the
@@ -123,8 +119,7 @@ pub fn start(app: Entity<GuildApp>, client: Client, rt: Rt, real: bool, cx: &mut
 
 /// A moment worth a toast, in core's words (the phone's notification's).
 fn moment(c: &Client, e: &MapEvent) -> Option<(String, String)> {
-    let name = |a: &Aci| c.map_view().friends.into_iter().find(|f| &f.aci == a).map(|f| f.name).unwrap_or_else(|| "A friend".into());
-    words::moment(e, name)
+    c.map_moment(e)
 }
 
 /// Feed the system's fixes to the map, capturing as much as it asks for.
@@ -168,10 +163,23 @@ pub fn open(app: Entity<GuildApp>, window: &mut Window, cx: &mut App) -> Entity<
     let rt = app.read(cx).rt.clone();
     let place_name = cx.new(|cx| InputState::new(window, cx).placeholder("Name this place"));
     let weak = app.downgrade();
-    let view = cx.new(|cx| MapScreen::new(client, rt, place_name, weak, cx));
+    let find_sticker = cx.new(|cx| InputState::new(window, cx).placeholder(guild_core::friend_map::stickers::editor(None).search));
+    let find_person = cx.new(|cx| InputState::new(window, cx).placeholder(guild_core::friend_map::person::PICK_WORDS.search));
+    let view = cx.new(|cx| MapScreen::new(client, rt, place_name, find_sticker, find_person, weak, cx));
     let v = view.clone();
     window.open_dialog(cx, move |d, _, _| d.title("Friend Map").w(px(1180.)).child(v.clone()));
     view
+}
+
+/// The map, at what we share with `who` (their menu's Share Location).
+/// Off, it asks to be turned on first; sent from another of our devices, it
+/// says so first.
+pub fn open_share(app: Entity<GuildApp>, who: Aci, window: &mut Window, cx: &mut App) -> Entity<MapScreen> {
+    let map = open(app, window, cx);
+    map.update(cx, |s, cx| {
+        s.share_with(&who, cx);
+    });
+    map
 }
 
 enum Slot {
@@ -207,7 +215,17 @@ pub struct MapScreen {
     /// On My Way being set up: where to, and who to tell.
     trip_pick: Option<(TripDest, BTreeSet<Aci>)>,
     tab: Tab,
-    editing: Option<Aci>,
+    /// Whose share settings are open.
+    editing: Option<Pick>,
+    /// They were just picked, not opened from the list: at its top.
+    fresh: bool,
+    /// Opened for sharing, or picking whom to: "You share with" comes
+    /// first in the panel, scrolled to its top.
+    share_first: bool,
+    panel_scroll: ScrollHandle,
+    /// "Share with someone…" is open, and whom its search finds.
+    picks: Option<Vec<Pick>>,
+    find_person: Entity<InputState>,
     fog: bool,
     centred: bool,
     photos: HashMap<String, Option<Arc<Image>>>,
@@ -220,10 +238,23 @@ pub struct MapScreen {
     app: WeakEntity<GuildApp>,
     /// The selected friend's groups in common are listed, not just counted.
     in_common_open: bool,
+    stickers: stickers::State,
 }
 
 impl MapScreen {
-    fn new(client: Client, rt: Rt, place_name: Entity<InputState>, app: WeakEntity<GuildApp>, cx: &mut Context<Self>) -> Self {
+    fn new(client: Client, rt: Rt, place_name: Entity<InputState>, find_sticker: Entity<InputState>, find_person: Entity<InputState>, app: WeakEntity<GuildApp>, cx: &mut Context<Self>) -> Self {
+        cx.subscribe(&find_sticker, |s, _, e: &gpui_kit::component::input::InputEvent, cx| {
+            if matches!(e, gpui_kit::component::input::InputEvent::Change) {
+                s.load_shelves(cx);
+            }
+        })
+        .detach();
+        cx.subscribe(&find_person, |s, _, e: &gpui_kit::component::input::InputEvent, cx| {
+            if matches!(e, gpui_kit::component::input::InputEvent::Change) && s.picks.is_some() {
+                s.find_people(cx);
+            }
+        })
+        .detach();
         OPEN.store(true, Ordering::SeqCst);
         let view = client.map_view();
         let people = client.map_people();
@@ -293,6 +324,11 @@ impl MapScreen {
             trip_pick: None,
             tab: Tab::Friends,
             editing: None,
+            fresh: false,
+            share_first: false,
+            panel_scroll: ScrollHandle::new(),
+            picks: None,
+            find_person,
             fog: false,
             centred: false,
             photos: HashMap::new(),
@@ -302,6 +338,7 @@ impl MapScreen {
             onboarding: false,
             app,
             in_common_open: false,
+            stickers: stickers::State::new(find_sticker),
         }
     }
 
@@ -364,6 +401,7 @@ impl MapScreen {
         });
         self.selected = who;
         self.picked = None;
+        self.stickers.close();
         self.in_common_open = false;
         cx.notify();
     }
@@ -384,7 +422,43 @@ impl MapScreen {
 
     fn buzz(&mut self, who: Aci, cx: &mut Context<Self>) {
         let c = self.client.clone();
-        self.run(cx, async move { c.map_buzz(&who).await }, |s, _| s.banner = Some(("Buzzed".into(), Instant::now())));
+        (self.said, self.banner) = (None, None);
+        self.run(cx, async move { c.map_buzz(&who).await }, |s, said| s.banner = Some((said, Instant::now())));
+    }
+
+    /// Whom core finds for what's typed in "Share with someone…".
+    fn find_people(&mut self, cx: &mut Context<Self>) {
+        self.picks = Some(self.client.map_pick(self.find_person.read(cx).value().as_ref()));
+        cx.notify();
+    }
+
+    fn sharing_first(&mut self) {
+        self.share_first = true;
+        self.panel_scroll.set_offset(point(px(0.), px(0.)));
+    }
+
+    /// Open `who`'s share settings, whether or not we share with them.
+    fn share_with(&mut self, who: &Aci, cx: &mut Context<Self>) {
+        let known = self.client.map_pick("").into_iter().find(|p| &p.aci == who);
+        let p = known.unwrap_or_else(|| Pick { aci: who.clone(), name: self.client.display_name(who), detail: None, line: None });
+        self.tab = Tab::Friends;
+        (self.editing, self.fresh, self.picks) = (Some(p), true, None);
+        self.sharing_first();
+        cx.notify();
+    }
+
+    /// Buzz, beside someone we share with who has no card to have it on.
+    fn buzz_beside(&self, i: usize, p: &ShareView, cx: &mut Context<Self>) -> Option<Div> {
+        if !p.can_buzz {
+            return None;
+        }
+        let (aci, name) = (p.aci.clone(), p.name.clone());
+        let button = Button::new(("map-buzz-share", i)).xsmall().outline().label("Buzz").on_click(cx.listener(move |s, _, _, cx| {
+            // Not the row under it, which opens the share's settings.
+            cx.stop_propagation();
+            s.buzz(aci.clone(), cx);
+        }));
+        Some(div().flex_none().debug_selector(move || format!("map-buzz-{name}")).child(button))
     }
 
     fn start_trip(&mut self, cx: &mut Context<Self>) {
@@ -553,6 +627,9 @@ impl MapScreen {
     }
 
     fn mouse_move(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if self.drag_sticker(e, cx) {
+            return;
+        }
         let Some(last) = self.drag else { return };
         if e.pressed_button != Some(MouseButton::Left) {
             self.drag = None;
@@ -569,13 +646,14 @@ impl MapScreen {
     }
 
     fn mouse_up(&mut self, cx: &mut Context<Self>) {
-        if self.drag.take().is_none() {
+        if self.drop_sticker(cx) || self.drag.take().is_none() {
             return;
         }
         if self.moved < 4.0 {
             // A click on the map, not a drag: close what's open.
             self.select(None, cx);
             self.picked = None;
+            self.stickers.close();
         } else {
             let f = self.track.fling(self.now());
             if f.vx.hypot(f.vy) > 50.0 {
@@ -590,6 +668,7 @@ impl MapScreen {
         let (w, h) = self.size();
         self.picked = Some(self.camera.from_screen(x, y, w, h));
         self.select(None, cx);
+        self.stickers.close();
         self.picked = Some(self.camera.from_screen(x, y, w, h));
         cx.notify();
     }
@@ -670,8 +749,41 @@ impl MapScreen {
 
     pub fn debug_edit_share(&mut self, name: &str, cx: &mut Context<Self>) {
         self.tab = Tab::Friends;
-        self.editing = self.people.iter().find(|p| p.name == name).map(|p| p.aci.clone());
-        cx.notify();
+        if let Some(p) = self.client.map_pick("").into_iter().find(|p| p.name == name) {
+            self.share_with(&p.aci, cx);
+        }
+    }
+
+    /// "Share with someone…", open.
+    pub fn debug_share_picker(&mut self, cx: &mut Context<Self>) {
+        self.find_people(cx);
+        self.sharing_first();
+    }
+
+    /// Whom "Share with someone…" lists now, and whose settings are open.
+    #[cfg(test)]
+    pub fn debug_picking(&self) -> (Vec<Pick>, Option<Aci>) {
+        (self.picks.clone().unwrap_or_default(), self.editing.as_ref().map(|e| e.aci.clone()))
+    }
+
+    /// Type in the picker's search.
+    #[cfg(test)]
+    pub fn debug_find(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.find_person.update(cx, |i, cx| i.set_value(query.to_string(), window, cx));
+        self.find_people(cx);
+    }
+
+    /// The banner, and what the panel says.
+    #[cfg(test)]
+    pub fn debug_said(&self) -> (Option<String>, Option<String>) {
+        (self.banner.as_ref().map(|b| b.0.clone()), self.said.as_ref().map(|s| s.0.clone()))
+    }
+
+    /// Whether someone's share settings are open, and whether this device
+    /// sends our location.
+    #[cfg(test)]
+    pub fn debug_sharing(&self) -> (bool, bool) {
+        (self.editing.is_some(), self.view.source)
     }
 
     pub fn debug_pick(&mut self, lat: f64, lon: f64, cx: &mut Context<Self>) {
@@ -743,8 +855,8 @@ fn alpha(c: Rgba, a: f32) -> Rgba {
     Rgba { a, ..c }
 }
 
-fn section(text: &'static str) -> Div {
-    div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(text)
+fn section(text: impl Into<SharedString>) -> Div {
+    div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(text.into())
 }
 
 /// Whose data we show, linked to them, as their licences ask.
@@ -855,6 +967,7 @@ impl MapScreen {
             .flex_none()
             .h_full()
             .overflow_y_scroll()
+            .track_scroll(&self.panel_scroll)
             .flex()
             .flex_col()
             .child(tabs)
@@ -888,6 +1001,10 @@ impl MapScreen {
         }
         if let Some((dest, to)) = self.trip_pick.clone() {
             col = col.child(self.render_trip_pick(dest, to, cx));
+        }
+        col = col.children(self.render_putting(cx));
+        if self.share_first {
+            col = col.child(self.render_sharing(cx));
         }
         for w in self.view.watchers.clone() {
             col = col.child(div().pt_2().flex().items_center().gap_2().child(tw::icon("eye", px(14.)).text_color(t::green())).child(note(format!("{} is looking at your location now", w.name))));
@@ -936,7 +1053,18 @@ impl MapScreen {
                     })),
             );
         }
-        col = col.child(section("YOU SHARE WITH"));
+        col = col.children(self.render_sticker_list(cx));
+        if !self.share_first {
+            col = col.child(self.render_sharing(cx));
+        }
+        let off = Button::new("map-turn-off").ghost().small().label("Turn Off the Friend Map").on_click(cx.listener(|s, _, _, cx| s.enable(false, cx)));
+        col.child(div().pt_4().child(off)).when(self.view.source, |d| d.child(note("Turning it off stops all sharing and tells your friends' maps.")))
+    }
+
+    /// Whom we share with, and what; and choosing someone else to.
+    fn render_sharing(&mut self, cx: &mut Context<Self>) -> Div {
+        let pick_words = self.view.pick_words.clone();
+        let mut col = div().flex().flex_col().child(section(pick_words.section.to_uppercase()));
         // Only one of our devices sends our location: a phone, unless this
         // Mac is chosen.
         if !self.view.source {
@@ -947,6 +1075,14 @@ impl MapScreen {
             let gap = if DEMO.load(Ordering::SeqCst) { None } else { os.missing(guild_core::desktop_os::Feature::Location) };
             let this = os.this_one();
             let this_cap = format!("{}{}", this[..1].to_uppercase(), &this[1..]);
+            // Whom this device knows we share with may still be buzzed.
+            let mut rows = vec![];
+            for (i, p) in self.view.shares.clone().into_iter().enumerate() {
+                if let Some(buzz) = self.buzz_beside(i, &p, cx) {
+                    let face = self.face(&p.aci, &p.name, 24.0, cx);
+                    rows.push(div().flex().items_center().gap_2().py_1().px_1().child(face).child(div().flex_1().min_w_0().truncate().text_color(t::text_strong()).child(SharedString::from(p.name.clone()))).child(buzz));
+                }
+            }
             return col
                 .child(
                     div()
@@ -965,7 +1101,7 @@ impl MapScreen {
                                 .child(note(format!("Your phone then stops, and {this} carries on with the same friends.")))
                         }),
                 )
-                .child(div().pt_4().child(Button::new("map-turn-off").ghost().small().label("Turn Off the Friend Map").on_click(cx.listener(|s, _, _, cx| s.enable(false, cx)))));
+                .children(rows);
         }
         // Why nothing's sent, if so: our phone has stopped, so it must be
         // said. (The demo's location is made up; only its shot has one.)
@@ -986,23 +1122,63 @@ impl MapScreen {
                     .child(Button::new("map-source-off").small().ghost().label("Stop").on_click(cx.listener(|s, _, _, cx| s.set_source(false, cx)))),
             );
         }
-        if self.people.is_empty() {
-            col = col.child(note("Friends you have a 1:1 chat with can be added here."));
+        // Someone else: the people picker, in this panel, in the place
+        // of the list while it's open.
+        let toggle = Button::new("map-share-someone").small().outline().label(pick_words.open).on_click(cx.listener(|s, _, window, cx| {
+            if s.picks.take().is_none() {
+                s.find_person.update(cx, |i, cx| {
+                    i.set_value("", window, cx);
+                    i.focus(window, cx);
+                });
+                s.find_people(cx);
+                s.sharing_first();
+            }
+            cx.notify();
+        }));
+        let someone = div().debug_selector(|| "map-share-someone".into()).child(toggle);
+        if let Some(picks) = self.picks.clone() {
+            let empty = picks.is_empty().then_some(pick_words.empty);
+            let mut rows = vec![];
+            for (i, p) in picks.into_iter().enumerate() {
+                let face = self.face(&p.aci, &p.name, 28.0, cx);
+                rows.push(
+                    people_picker::person_row(("map-pick", i), face, &p.name, p.line.as_deref())
+                        .debug_selector(move || format!("map-pick-{i}"))
+                        .on_click(cx.listener(move |s, _, _, cx| s.share_with(&p.aci, cx)))
+                        .into_any_element(),
+                );
+            }
+            return col.child(div().flex().child(someone)).child(people_picker::picker("map-picks", &self.find_person, rows, empty).pt_2());
         }
-        for (i, p) in self.people.clone().into_iter().enumerate() {
-            let share = self.view.shares.iter().find(|s| s.aci == p.aci).cloned();
-            let mode = share.as_ref().map(|s| s.mode.clone()).unwrap_or_else(|| "off".into());
-            let on = mode != "off";
+        // Those they get something from now, and whose settings are open.
+        let mut rows: Vec<(Pick, Option<ShareView>)> = self.view.shares.iter().filter(|s| s.on).map(|s| (Pick { aci: s.aci.clone(), name: s.name.clone(), detail: s.detail.clone(), line: None }, Some(s.clone()))).collect();
+        if let Some(p) = &self.editing {
+            let listed = rows.iter().position(|(r, _)| r.aci == p.aci);
+            if self.fresh || listed.is_none() {
+                let row = listed.map(|i| rows.remove(i)).unwrap_or_else(|| (p.clone(), None));
+                let name = row.0.name.to_lowercase();
+                let at = if self.fresh { 0 } else { rows.iter().position(|(r, _)| r.name.to_lowercase() > name).unwrap_or(rows.len()) };
+                rows.insert(at, row);
+            }
+        }
+        if rows.is_empty() {
+            col = col.child(note(pick_words.nobody));
+        }
+        for (i, (p, share)) in rows.into_iter().enumerate() {
+            let on = share.is_some();
             let label = match &share {
-                Some(s) => words::share_label(&mode, s.until, guild_core::ids::now_ms()),
+                Some(s) => words::share_label(&s.mode, s.until, guild_core::ids::now_ms()),
                 None => words::share_label("off", None, 0),
             };
-            let open = self.editing.as_ref() == Some(&p.aci);
-            let aci = p.aci.clone();
+            let open = self.editing.as_ref().is_some_and(|e| e.aci == p.aci);
+            let who = p.clone();
             let face = self.face(&p.aci, &p.name, 24.0, cx);
+            let buzz = share.as_ref().and_then(|s| self.buzz_beside(i, s, cx));
+            let name = p.name.clone();
             col = col.child(
                 div()
                     .id(("map-share", i))
+                    .debug_selector(move || format!("map-share-{name}"))
                     .flex()
                     .items_center()
                     .gap_2()
@@ -1013,23 +1189,31 @@ impl MapScreen {
                     .hover(|s| s.bg(t::hover_strong()))
                     .when(open, |d| d.bg(t::selected()))
                     .child(face)
-                    .child(div().flex_1().min_w_0().truncate().text_color(t::text_strong()).child(SharedString::from(p.name.clone())))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().truncate().text_color(t::text_strong()).child(SharedString::from(p.name.clone())))
+                            .children(p.detail.clone().map(|d| note(d).truncate()))
+                            .children(share.as_ref().and_then(|s| s.went.clone()).map(|w| div().debug_selector(|| "map-share-went".into()).child(note(w)))),
+                    )
                     .child(div().text_xs().text_color(if on { t::green() } else { t::faint() }).child(SharedString::from(label)))
+                    .children(buzz)
                     .on_click(cx.listener(move |s, _, _, cx| {
-                        s.editing = if s.editing.as_ref() == Some(&aci) { None } else { Some(aci.clone()) };
+                        let shut = s.editing.as_ref().is_some_and(|e| e.aci == who.aci);
+                        (s.editing, s.fresh) = ((!shut).then(|| who.clone()), false);
                         cx.notify();
                     })),
             );
             if open {
-                col = col.child(self.render_share_editor(&p, cx));
+                col = col.child(self.render_share_editor(&p.aci, cx));
             }
         }
-        col.child(div().pt_4().child(Button::new("map-turn-off").ghost().small().label("Turn Off the Friend Map").on_click(cx.listener(|s, _, _, cx| s.enable(false, cx)))))
-            .child(note("Turning it off stops all sharing and tells your friends' maps."))
+        col.child(div().pt_2().flex().child(someone))
     }
 
-    fn render_share_editor(&mut self, p: &Person, cx: &mut Context<Self>) -> Div {
-        let share = self.share_of(&p.aci);
+    fn render_share_editor(&mut self, who: &Aci, cx: &mut Context<Self>) -> Div {
+        let share = self.share_of(who);
         let mode = share.mode;
         let me = self.view.me.as_ref().map(|m| (m.lat, m.lon));
         // Core's editor: the modes, what each shows, how long, the extras
@@ -1039,7 +1223,7 @@ impl MapScreen {
         let e = guild_core::friend_map::share_editor::editor(mode.map_or("off", |m| m.as_str()), share.until, now, me.is_some(), &probes);
         let mut modes = div().flex().flex_wrap().gap_1();
         for (i, choice) in e.modes.iter().enumerate() {
-            let (aci, base) = (p.aci.clone(), share.clone());
+            let (aci, base) = (who.clone(), share.clone());
             let m = match choice.mode.as_str() {
                 "precise" => Some(ShareMode::Precise),
                 "approximate" => Some(ShareMode::Approximate),
@@ -1065,7 +1249,7 @@ impl MapScreen {
         if !e.how_long.is_empty() {
             let mut how_long = div().flex().gap_1();
             for (i, h) in e.how_long.iter().enumerate() {
-                let (aci, base, until) = (p.aci.clone(), share.clone(), h.until);
+                let (aci, base, until) = (who.clone(), share.clone(), h.until);
                 how_long = how_long.child(
                     Button::new(("map-until", i))
                         .small()
@@ -1078,7 +1262,7 @@ impl MapScreen {
                 );
             }
             col = col.child(how_long);
-            let (a1, a2) = (p.aci.clone(), p.aci.clone());
+            let (a1, a2) = (who.clone(), who.clone());
             let (s1, s2) = (share.clone(), share.clone());
             col = col
                 .child(
@@ -1327,8 +1511,9 @@ impl MapScreen {
         .absolute()
         .size_full();
 
+        let stickers = self.render_stickers(w, h, cx);
         let pins = self.render_pins(w, h, cx);
-        let card = self.render_card(cx);
+        let card = self.render_card(cx).or_else(|| self.render_sticker_card(cx));
         let picked = self.render_picked(window, cx);
         let banner = self.banner.as_ref().map(|(text, _)| {
             div().absolute().top_3().left_0().right_0().flex().justify_center().child(div().px_4().py_2().rounded(px(18.)).bg(alpha(t::menu(), 0.95)).text_color(t::text_strong()).text_sm().child(SharedString::from(text.clone())))
@@ -1377,6 +1562,7 @@ impl MapScreen {
 
         div()
             .id("map-area")
+            .debug_selector(|| "map-area".into())
             .relative()
             .flex_1()
             .h_full()
@@ -1392,6 +1578,7 @@ impl MapScreen {
             .on_pinch(cx.listener(|s, e: &PinchEvent, _, cx| s.pinch(e, cx)))
             .child(canvas)
             .children(labels)
+            .children(stickers)
             .children(pins)
             .children(banner)
             .child(controls)
@@ -1476,6 +1663,7 @@ impl MapScreen {
         }
         let common = self.render_in_common(&f.aci, cx);
         let (a1, a2, name) = (f.aci.clone(), f.aci.clone(), f.name.clone());
+        let (a3, name3) = (f.aci.clone(), f.name.clone());
         Some(
             div()
                 .id("map-card")
@@ -1512,7 +1700,8 @@ impl MapScreen {
                             s.trip_pick = Some((TripDest::Friend { aci: a2.clone(), name: name.clone() }, to));
                             s.tab = Tab::Friends;
                             cx.notify();
-                        }))),
+                        })))
+                        .child(Button::new("map-sticker-friend").small().outline().label(self.view.sticker_words.friend).on_click(cx.listener(move |s, _, _, cx| s.put_sticker(At::Friend(a3.clone()), Some(name3.clone()), cx)))),
                 ),
         )
     }
@@ -1525,6 +1714,7 @@ impl MapScreen {
         let ic = self.client.groups_in_common(who);
         let open = self.in_common_open && ic.count() > 0;
         let app = self.app.clone();
+        let all = in_common::show_all(app.clone(), self.client.clone(), who.clone());
         let opener: in_common::Open = Rc::new(move |server, group, window, cx| {
             window.close_dialog(cx);
             let _ = app.update(cx, |a, cx| a.open_in_common(server.clone(), group.clone(), cx));
@@ -1537,7 +1727,7 @@ impl MapScreen {
                 s.in_common_open = !s.in_common_open;
                 cx.notify();
             })))
-            .when(open, |d| d.child(div().max_h(px(220.)).child(in_common::list(&ic, opener))))
+            .when(open, |d| d.child(div().max_h(px(220.)).child(in_common::list(&ic, opener, Some(all)))))
     }
 
     fn render_picked(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
@@ -1552,7 +1742,7 @@ impl MapScreen {
                 .id("map-picked")
                 .absolute()
                 .left(px((x as f32 - 130.).max(8.)))
-                .top(px((y as f32 + 12.).min(h as f32 - 170.).max(8.)))
+                .top(px((y as f32 + 12.).min(h as f32 - 206.).max(8.)))
                 .w(px(260.))
                 .p_3()
                 .rounded(px(10.))
@@ -1569,6 +1759,7 @@ impl MapScreen {
                     s.tab = Tab::Friends;
                     cx.notify();
                 })))
+                .child(div().debug_selector(|| "map-picked-sticker".into()).child(Button::new("map-picked-sticker").w_full().small().outline().label(self.view.sticker_words.here).on_click(cx.listener(move |s, _, _, cx| s.put_sticker(At::Spot(lat, lon), None, cx)))))
                 .child(Input::new(&self.place_name).small())
                 .child(
                     div()

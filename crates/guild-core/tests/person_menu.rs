@@ -82,6 +82,67 @@ async fn whose_menu_has_what_and_who_can_be_invited_where() {
     assert!(a.invite_to.is_empty());
 }
 
+/// Buzz and Share Location, as the friend map has it; and whom the map's
+/// picker offers, two of one name told apart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_friend_map_on_a_person() {
+    use guild_core::friend_map::{Share, ShareMode};
+    let net = MockNetwork::new();
+    let (you_b, ada_b, sam_b, sam2_b) = (net.account("You"), net.account("Ada"), net.account("Sam"), net.account("Sam"));
+    net.set_number(&ada_b, "+1 555 010 0101");
+    net.set_number(&sam_b, "+1 555 010 0102");
+    let (you, ada) = (client(&you_b).await, client(&ada_b).await);
+    let bo = net.account("Bo").me();
+    let home = ServerId(HOME.into());
+    let map_rows = |who: &Aci| {
+        let rows = you.member_actions(&home, who).rows;
+        rows.into_iter().filter(|r| ["buzz", "share_location"].contains(&r.key.as_str())).map(|r| r.label).collect::<Vec<_>>()
+    };
+    let share = |mode| Share { mode: Some(mode), ..Default::default() };
+    until("their numbers", || !map_rows(&ada.me()).is_empty()).await;
+
+    // The map's off: Share Location is offered (it leads to turning it on),
+    // Buzz isn't. Neither for ourselves, or a stranger.
+    assert!(!you.map_view().enabled);
+    assert_eq!(map_rows(&ada.me()), ["Share Location…"]);
+    assert!(map_rows(&you.me()).is_empty() && map_rows(&bo).is_empty());
+    assert!(!you.map_view().enabled, "asking turned nothing on");
+
+    you.map_enable(true).await;
+    assert_eq!(map_rows(&ada.me()), ["Share Location…"], "not on the map yet");
+    assert!(you.map_buzz(&ada.me()).await.is_err());
+    you.map_share(&ada.me(), share(ShareMode::Precise)).await.unwrap();
+    assert_eq!(map_rows(&ada.me()), ["Buzz", "Sharing Location: Precise…"]);
+    assert_eq!(you.map_buzz(&ada.me()).await.unwrap(), "Buzzed Ada");
+    assert!(you.map_buzz(&ada.me()).await.is_err(), "the usual gap");
+    // Another of our devices sends it: the same rows.
+    you.map_set_source(false).await;
+    assert_eq!(map_rows(&ada.me()), ["Buzz", "Sharing Location: Precise…"]);
+    you.map_set_source(true).await;
+
+    // The picker: a chat we have open first, then contacts; not a stranger.
+    you.open_dm(&sam_b.me()).unwrap();
+    you.open_dm(&sam2_b.me()).unwrap();
+    you.answer_request(&dm_group(&sam2_b.me()).unwrap(), guild_core::backend::RequestAnswer::Accept).await.unwrap();
+    you_b.create_group("Family", "", &[sam2_b.me()]).await.unwrap();
+    until("the group with Sam", || you.groups_in_common(&sam2_b.me()).count() == 1).await;
+    let pick = |q: &str| you.map_pick(q).into_iter().map(|p| (p.aci, p.name, p.line.unwrap_or_default())).collect::<Vec<_>>();
+    let all = pick("");
+    assert_eq!(all.len(), 3, "{all:?}");
+    assert!(all.contains(&(ada.me(), "Ada".into(), "+1 555 010 0101 · Sharing: Precise".into())), "{all:?}");
+    assert!(all.contains(&(sam_b.me(), "Sam".into(), "+1 555 010 0102".into())), "{all:?}");
+    assert!(all.contains(&(sam2_b.me(), "Sam".into(), "Member of Family".into())), "{all:?}");
+    assert_eq!(pick("SAM").len(), 2);
+    assert_eq!(pick("0102").len(), 1);
+    assert!(pick("bo").is_empty());
+    let v = you.map_view();
+    assert_eq!((v.shares[0].on, v.shares[0].detail.as_deref()), (true, Some("+1 555 010 0101")));
+
+    // Blocked: neither row, and not in the picker.
+    you.set_blocked(&ada.me(), true).await.unwrap();
+    assert!(map_rows(&ada.me()).is_empty() && pick("ada").is_empty());
+}
+
 /// The answer to an invite says what Signal made of it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_invites_answer_is_what_signal_did() {

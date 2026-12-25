@@ -30,6 +30,8 @@ mod dialogs;
 mod dm_words;
 mod enter_submits;
 mod event_notes;
+mod map_buzz;
+mod map_person;
 mod names;
 mod new_group;
 mod person_menu;
@@ -39,6 +41,7 @@ mod removing;
 mod ring_notes;
 mod screen_words;
 mod seen_notes;
+mod several_lines;
 mod typed_shortcut;
 
 use super::*;

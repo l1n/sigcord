@@ -155,6 +155,7 @@ class _ChannelViewState extends State<ChannelView> {
     super.initState();
     _group = store.group;
     text.addListener(_onText);
+    focus.onKeyEvent = store.enterKey.keys(text, _enter);
     _lists.addListener(_onText);
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
       final s = store.slowUntil;
@@ -215,6 +216,14 @@ class _ChannelViewState extends State<ChannelView> {
     focus.dispose();
     super.dispose();
   }
+
+  /// Enter, as the Send button: slowmode's wait holds it.
+  void _enter() {
+    if (_canSend || store.editing != null) _send();
+  }
+
+  /// Send is free (the last frame's).
+  bool _canSend = false;
 
   String? _editingKey;
 
@@ -317,6 +326,7 @@ class _ChannelViewState extends State<ChannelView> {
     final slow = store.slowUntil;
     final slowLeft = slow == null ? 0 : (slow.difference(DateTime.now()).inMilliseconds / 1000).ceil();
     final canSend = ch['can_send'] == true && timedOut == null && !request && !blocked && slowLeft <= 0;
+    _canSend = canSend;
     final editing = store.editing;
     final ready = text.text.trim().isNotEmpty || (pending.isNotEmpty && editing == null);
     // Files may wait above the box wherever core lets them (paste.dart's
@@ -529,6 +539,10 @@ class _ChannelViewState extends State<ChannelView> {
                   icon: Icon(Icons.gif_box_outlined, color: Palette.muted),
                 ),
               Expanded(
+                // Keyed: the buttons beside it come and go (editing takes some
+                // away), and a box made anew would lose its focus, and the
+                // keyboard with it.
+                key: const ValueKey('composer-box'),
                 child: _recording != null
                     ? _RecordingBar(elapsed: _recording!, cancelling: _cancelling)
                     : Actions(
@@ -550,11 +564,11 @@ class _ChannelViewState extends State<ChannelView> {
                           readOnly: pending.isNotEmpty && _viewOnce && editing == null,
                           minLines: 1,
                           maxLines: 5,
-                          textInputAction: TextInputAction.send,
-                          // As the Send button: slowmode's wait holds it.
-                          onSubmitted: (_) {
-                            if (canSend || editing != null) _send();
-                          },
+                          keyboardType: TextInputType.multiline,
+                          textInputAction: store.enterKey.action,
+                          // The keyboard stays for the next one.
+                          onEditingComplete: text.clearComposing,
+                          onSubmitted: (_) => _enter(),
                           onChanged: (_) => store.typed(),
                           decoration: InputDecoration(
                             isDense: true,

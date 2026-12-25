@@ -97,6 +97,14 @@ person's; the rest of the message keeps its own.
   does what the server's Invite dialog does with its box as it opens
   (they're added to the sync group too), at once: the dialog doesn't ask
   either. With no such server, no row.
+* **Buzz and Share Location** (`friend_map/person.rs`), there and on the
+  profile card. Buzz when the friend map is on and they're on it, by its
+  limits and in its words. Share Location for anyone the map may share
+  with: not ourselves, someone blocked, or a stranger, whose app would
+  ignore ours. It only opens the map's settings for them, so nothing is
+  shared until a mode is chosen there. A map that's off asks to be turned
+  on first, and one another device sends for offers to take over first.
+  The map's own card has Buzz already, and gets neither.
 * **It answers.** `Client::invite_told`, behind both, waits a moment for
   the server's Signal groups and says what they made of it: invited, asked
   by Signal first (pending), not let in yet (no profile key known for them:

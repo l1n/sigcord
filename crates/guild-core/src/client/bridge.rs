@@ -202,9 +202,7 @@ impl Client {
     /// Edit a bridged post (live or copied): `name` heads it again.
     pub async fn bridge_edit(&self, group: &GroupId, sent_at: u64, name: &str, text: &str) -> CResult<()> {
         self.bridged_here(group)?;
-        let msg = self.with_timer(group, OutgoingMessage { body: crate::bridge::body(name, text), edit_of: Some(sent_at), ..Default::default() });
-        self.inner.backend.send(group, msg.clone()).await?;
-        let ch = self.inner.engine.lock().unwrap().record_sent(*group, sent_at, &msg);
+        let ch = self.send_edit(group, sent_at, OutgoingMessage { body: crate::bridge::body(name, text), ..Default::default() }).await?;
         self.emit(ch);
         Ok(())
     }

@@ -4,6 +4,7 @@ use regex::Regex;
 use reqwest::header::CONTENT_TYPE;
 use reqwest::IntoUrl;
 use scraper::{Html, Selector};
+use std::collections::HashMap;
 use std::str::FromStr;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -12,6 +13,8 @@ use url::{Host, Url};
 // same limits as Signal-Android
 const MAX_HTML_SIZE: usize = 2 * 1024 * 1024;
 const MAX_IMAGE_SIZE: usize = 2 * 1024 * 1024;
+
+const TIMEOUT: Duration = Duration::from_secs(10);
 
 // Signal clients don't preview links to these
 const RESERVED_DOMAINS: &[&str] = &[
@@ -51,6 +54,9 @@ pub enum Error {
     RedirectError,
     #[error("The url can't be previewed")]
     NotPreviewableError,
+    // sigcord: see `fetch_page`
+    #[error("The page took too long")]
+    TimeoutError,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -63,13 +69,15 @@ pub struct PreviewContent {
     pub image_content_type: Option<String>,
     pub description: Option<String>,
     pub date: Option<u64>,
+    /// sigcord: the page's picture, still to fetch (`fetch_image_from_url`).
+    pub image_url: Option<Url>,
 }
 
 /// Client for fetching previews: https only, no internal hosts, and a timeout.
 pub fn client_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .user_agent("WhatsApp/2")
-        .timeout(Duration::from_secs(10))
+        .timeout(TIMEOUT)
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             if attempt.previous().len() >= 10 {
                 attempt.error("too many redirects")
@@ -98,6 +106,24 @@ pub async fn generate_preview_from_url<T: IntoUrl + AsRef<str>>(
     url: T,
     client: &reqwest::Client,
 ) -> Result<PreviewContent, Error> {
+    let mut preview = fetch_page(url, client, tokio::time::Instant::now() + TIMEOUT).await?;
+    if let Some(image_url) = preview.image_url.take() {
+        if let Ok((bytes, content_type)) = fetch_image_from_url(image_url, client).await {
+            preview.image = Some(bytes);
+            preview.image_content_type = Some(content_type);
+        }
+    }
+    Ok(preview)
+}
+
+/// sigcord: the preview but for the page's picture, whose address is left in `image_url`, so
+/// that a slow picture doesn't cost the title and text. At `by`, what came of the page is what
+/// there is: a page's tags are at its start.
+pub async fn fetch_page<T: IntoUrl + AsRef<str>>(
+    url: T,
+    client: &reqwest::Client,
+    by: tokio::time::Instant,
+) -> Result<PreviewContent, Error> {
     // receivers drop the preview if its url is not exactly as in the message body
     let link = url.as_ref().to_owned();
     let url = url.into_url()?;
@@ -105,158 +131,189 @@ pub async fn generate_preview_from_url<T: IntoUrl + AsRef<str>>(
         return Err(Error::NotPreviewableError);
     }
 
-    let mut preview: PreviewContent = {
-        let mut response = client.get(url.clone()).send().await?.error_for_status()?;
-        // the client stopped at a redirect to an invalid url
-        if response.status().is_redirection() {
-            return Err(Error::RedirectError);
-        }
+    let response = tokio::time::timeout_at(by, client.get(url.clone()).send())
+        .await
+        .map_err(|_| Error::TimeoutError)??
+        .error_for_status()?;
+    // the client stopped at a redirect to an invalid url
+    if response.status().is_redirection() {
+        return Err(Error::RedirectError);
+    }
 
-        let headers = &response.headers();
-
-        match headers.get(CONTENT_TYPE) {
-            None => return Err(Error::MissingContentTypeHeadersError),
-            Some(content_type) => {
-                let content_type = content_type.to_str()?;
-                let content_type = Mime::from_str(content_type)?;
-                match (content_type.type_(), content_type.subtype()) {
-                    (mime::TEXT, mime::HTML) => {
-                        let mut html = Vec::new();
-                        while let Some(chunk) = response.chunk().await? {
-                            if html.len() + chunk.len() > MAX_HTML_SIZE {
-                                return Err(Error::HtmlTooLargeError);
-                            }
-                            html.extend_from_slice(&chunk);
-                        }
-                        let html = String::from_utf8_lossy(&html);
-                        fetch_preview_from_html(&html, &url, client).await
-                    }
-                    (mime::IMAGE, _) => {
-                        // like Signal-Android, use the file name as title
-                        let title = response
-                            .url()
-                            .path_segments()
-                            .and_then(|mut segments| segments.next_back())
-                            .filter(|name| !name.is_empty())
-                            .map(|name| {
-                                percent_encoding::percent_decode_str(name)
-                                    .decode_utf8_lossy()
-                                    .into_owned()
-                            });
-                        let (image, image_content_type) =
-                            match fetch_image_from_response(response).await {
-                                Ok((bytes, content_type)) => (Some(bytes), Some(content_type)),
-                                Err(_) => (None, None),
-                            };
-                        PreviewContent {
-                            url: None,
-                            title,
-                            image,
-                            image_content_type,
-                            description: None,
-                            date: None,
-                        }
-                    }
-                    _ => return Err(Error::UnsupportedMimeTypeError(content_type.to_string())),
-                }
+    let content_type = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .ok_or(Error::MissingContentTypeHeadersError)?;
+    let content_type = Mime::from_str(content_type.to_str()?)?;
+    let mut preview = match (content_type.type_(), content_type.subtype().as_str()) {
+        (mime::TEXT, "html") | (mime::APPLICATION, "xhtml") => read_page(response, by).await?,
+        (mime::IMAGE, _) => {
+            // like Signal-Android, use the file name as title
+            let title = response
+                .url()
+                .path_segments()
+                .and_then(|mut segments| segments.next_back())
+                .filter(|name| !name.is_empty())
+                .map(|name| {
+                    percent_encoding::percent_decode_str(name)
+                        .decode_utf8_lossy()
+                        .into_owned()
+                });
+            let image = tokio::time::timeout_at(by, fetch_image_from_response(response)).await;
+            let (image, image_content_type) = match image {
+                Ok(Ok((bytes, content_type))) => (Some(bytes), Some(content_type)),
+                _ => (None, None),
+            };
+            PreviewContent {
+                url: None,
+                title,
+                image,
+                image_content_type,
+                description: None,
+                date: None,
+                image_url: None,
             }
         }
+        _ => return Err(Error::UnsupportedMimeTypeError(content_type.to_string())),
     };
 
     if preview.title.as_deref().is_none_or(str::is_empty) {
-        return Err(Error::MissingTitleError);
+        // sigcord: receivers drop a preview without a title. A page with something else to show
+        // is titled by its site; one with nothing gets no card.
+        let something =
+            preview.description.is_some() || preview.image.is_some() || preview.image_url.is_some();
+        let site = url.host_str().filter(|_| something);
+        let site = site.ok_or(Error::MissingTitleError)?;
+        preview.title = Some(site.strip_prefix("www.").unwrap_or(site).to_owned());
     }
     preview.url = Some(link);
     Ok(preview)
 }
 
+/// sigcord: reads a page no further than it needs to: to the end of its head if that has a title
+/// and a picture, and otherwise to the end, the size limit, `by` or a dropped connection. Cut
+/// short, a page still counts if its title came.
+async fn read_page(
+    mut response: reqwest::Response,
+    by: tokio::time::Instant,
+) -> Result<PreviewContent, Error> {
+    const HEAD_END: &[u8] = b"</head";
+    // relative links are relative to where redirects led
+    let url = response.url().clone();
+    let mut html = Vec::new();
+    let mut in_head = true;
+    let cut = loop {
+        let chunk = match tokio::time::timeout_at(by, response.chunk()).await {
+            Ok(Ok(Some(chunk))) => chunk,
+            Ok(Ok(None)) => break None,
+            Ok(Err(error)) => break Some(error.into()),
+            Err(_) => break Some(Error::TimeoutError),
+        };
+        // the tag may straddle two chunks
+        let from = html.len().saturating_sub(HEAD_END.len() - 1);
+        let room = MAX_HTML_SIZE - html.len();
+        html.extend_from_slice(&chunk[..chunk.len().min(room)]);
+        if in_head
+            && html[from..]
+                .windows(HEAD_END.len())
+                .any(|w| w.eq_ignore_ascii_case(HEAD_END))
+        {
+            in_head = false;
+            let preview = preview_from_html(&String::from_utf8_lossy(&html), &url);
+            if preview.title.is_some() && preview.image_url.is_some() {
+                return Ok(preview);
+            }
+        }
+        if chunk.len() > room {
+            break Some(Error::HtmlTooLargeError);
+        }
+    };
+    let Some(error) = cut else {
+        return Ok(preview_from_html(&String::from_utf8_lossy(&html), &url));
+    };
+    // whole tags only: not half a title
+    let end = html.iter().rposition(|b| *b == b'>').map_or(0, |i| i + 1);
+    let preview = preview_from_html(&String::from_utf8_lossy(&html[..end]), &url);
+    if preview.title.is_some() {
+        Ok(preview)
+    } else {
+        Err(error)
+    }
+}
+
 /// The function builds a Preview primarily from the html's OG tags.
-/// If some of these are unavailable, it resorts to other tags to fill the preview's fields.
-/// The title is taken from the <title> tag (if available).
-/// The description is taken from the  <meta name="description"> tag (if available).
-pub async fn fetch_preview_from_html(
-    html_doc: &str,
-    url: &Url,
-    client: &reqwest::Client,
-) -> PreviewContent {
+/// If some of these are unavailable, it resorts to other tags to fill the preview's fields:
+/// Twitter's, then the <title> tag and <meta name="description">.
+///
+/// sigcord: fetches nothing (the picture's address goes in `image_url`), and takes a tag whether
+/// it's named by `property` or `name`, as sites use both.
+pub fn preview_from_html(html_doc: &str, url: &Url) -> PreviewContent {
     let document = Html::parse_document(html_doc);
     let selector = Selector::parse("meta").unwrap();
-    let mut preview = PreviewContent {
-        url: None,
-        title: None,
-        image: None,
-        image_content_type: None,
-        description: None,
-        date: None,
+
+    // what each tag says, in the page's order, without the empty ones
+    let mut tags: HashMap<String, Vec<String>> = HashMap::new();
+    for element in document.select(&selector) {
+        let content = element.value().attr("content").unwrap_or("").trim();
+        if content.is_empty() {
+            continue;
+        }
+        for attr in ["property", "name"] {
+            if let Some(key) = element.value().attr(attr) {
+                tags.entry(key.trim().to_ascii_lowercase())
+                    .or_default()
+                    .push(content.to_owned());
+            }
+        }
+    }
+    let tags = &tags;
+    let all = |keys: &'static [&'static str]| {
+        keys.iter()
+            .filter_map(move |key| tags.get(*key))
+            .flatten()
+            .map(String::as_str)
     };
 
+    // in case there's no such tag, get the value from <title>
+    let title = all(&["og:title", "twitter:title"])
+        .next()
+        .map(str::to_owned)
+        .or_else(|| {
+            let selector = Selector::parse("title").unwrap();
+            document
+                .select(&selector)
+                .next()
+                .map(|x| x.text().collect::<String>().trim().to_owned())
+                .filter(|title| !title.is_empty())
+        });
+    let description = all(&["og:description", "twitter:description", "description"]).next();
+    // the first that can be fetched; it may be relative to the page
+    let image_url = all(&[
+        "og:image",
+        "og:image:url",
+        "og:image:secure_url",
+        "twitter:image",
+        "twitter:image:src",
+    ])
+    .find_map(|image| url.join(image).ok().filter(is_previewable));
     // like Signal-Android, the first date found in this order
-    let date_properties = [
+    let date = all(&[
         "og:published_time",
         "article:published_time",
         "og:modified_time",
         "article:modified_time",
-    ];
-    let mut dates = [None; 4];
+    ])
+    .find_map(timestamp_from_iso);
 
-    for element in document.select(&selector) {
-        // get description from <meta name="description">
-        let name = element
-            .value()
-            .attr("name")
-            .unwrap_or("")
-            .trim()
-            .to_string();
-
-        if (name == "description") && (preview.description.is_none()) {
-            if let Some(c) = element.value().attr("content") {
-                preview.description = Some(c.to_string())
-            }
-        }
-
-        // get fields from <meta property="og:"
-        let property = element
-            .value()
-            .attr("property")
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        if let Some(i) = date_properties.iter().position(|p| *p == property) {
-            dates[i] = timestamp_from_iso(element.value().attr("content").unwrap_or(""));
-        }
-        if let Some(capture) = property.strip_prefix("og:") {
-            let field = capture.trim();
-            let content = element.value().attr("content").unwrap_or("").to_string();
-            match field {
-                "title" => preview.title = Some(content),
-                "image" if preview.image.is_none() => {
-                    // og:image may be relative to the page
-                    let image_url = url.join(&content).ok().filter(is_previewable);
-                    if let Some(image_url) = image_url {
-                        if let Ok((bytes, content_type)) =
-                            fetch_image_from_url(image_url, client).await
-                        {
-                            preview.image = Some(bytes);
-                            preview.image_content_type = Some(content_type);
-                        }
-                    }
-                }
-                "description" => preview.description = Some(content),
-                _ => (),
-            }
-        }
+    PreviewContent {
+        url: None,
+        title,
+        image: None,
+        image_content_type: None,
+        description: description.map(str::to_owned),
+        date,
+        image_url,
     }
-    preview.date = dates.into_iter().flatten().next();
-
-    // in case no og:title was found, get the value from <title>
-    if preview.title.is_none() | (preview.title == Some("".to_string())) {
-        let selector = Selector::parse("title").unwrap();
-        let title = document
-            .select(&selector)
-            .next()
-            .map(|x| x.text().collect::<String>().trim().to_owned());
-        preview.title = title;
-    }
-    preview
 }
 
 // Characters that end a link, as in Signal-Android's `Linkifier`
@@ -366,7 +423,7 @@ pub fn build_preview_image(content: &PreviewContent) -> Option<(AttachmentSpec, 
     ))
 }
 
-async fn fetch_image_from_url<T: IntoUrl>(
+pub async fn fetch_image_from_url<T: IntoUrl>(
     url: T,
     client: &reqwest::Client,
 ) -> Result<(Vec<u8>, String), Error> {
@@ -376,19 +433,13 @@ async fn fetch_image_from_url<T: IntoUrl>(
 }
 
 /// Fetches the body of `response`, returning its bytes along with the detected image MIME
-/// (e.g. `image/jpeg`), preferring the response's own `Content-Type` header and falling
-/// back to sniffing the file signature when that header is missing or not an image type.
+/// (e.g. `image/jpeg`).
+///
+/// sigcord: by its signature alone, not the `Content-Type` header, which can name a type no
+/// Signal app draws (SVG) or be wrong: a card without a picture beats one with a hole.
 async fn fetch_image_from_response(
     mut response: reqwest::Response,
 ) -> Result<(Vec<u8>, String), Error> {
-    let header_content_type = response
-        .headers()
-        .get(CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| Mime::from_str(value).ok())
-        .filter(|mime| mime.type_() == mime::IMAGE)
-        .map(|mime| mime.essence_str().to_string());
-
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await? {
         if bytes.len() + chunk.len() > MAX_IMAGE_SIZE {
@@ -397,13 +448,8 @@ async fn fetch_image_from_response(
         bytes.extend_from_slice(&chunk);
     }
 
-    let Some(content_type) =
-        header_content_type.or_else(|| sniff_image_mime_type(&bytes).map(str::to_string))
-    else {
-        return Err(Error::NonImageBytesError);
-    };
-
-    Ok((bytes, content_type))
+    let content_type = sniff_image_mime_type(&bytes).ok_or(Error::NonImageBytesError)?;
+    Ok((bytes, content_type.to_owned()))
 }
 
 fn timestamp_from_iso(datetime_str: &str) -> Option<u64> {
@@ -479,8 +525,8 @@ mod tests {
         assert_eq!(sniff_image_mime_type(b"not an image"), None);
     }
 
-    #[tokio::test]
-    async fn test_fetch_preview_from_html_uses_og_tags() {
+    #[test]
+    fn test_fetch_preview_from_html_uses_og_tags() {
         let html = r#"
             <html><head>
                 <meta property="og:title" content="Example title">
@@ -488,26 +534,24 @@ mod tests {
                 <title>Fallback title</title>
             </head></html>
         "#;
-        let client = reqwest::Client::new();
         let url = Url::parse("https://signal.org").unwrap();
-        let preview = fetch_preview_from_html(html, &url, &client).await;
+        let preview = preview_from_html(html, &url);
 
         assert_eq!(preview.title.as_deref(), Some("Example title"));
         assert_eq!(preview.description.as_deref(), Some("Example description"));
-        assert!(preview.image.is_none());
+        assert!(preview.image_url.is_none());
     }
 
-    #[tokio::test]
-    async fn test_fetch_preview_from_html_falls_back_to_title_tag() {
+    #[test]
+    fn test_fetch_preview_from_html_falls_back_to_title_tag() {
         let html = r#"
             <html><head>
                 <meta name="description" content="Meta description">
                 <title>  Fallback title  </title>
             </head></html>
         "#;
-        let client = reqwest::Client::new();
         let url = Url::parse("https://signal.org").unwrap();
-        let preview = fetch_preview_from_html(html, &url, &client).await;
+        let preview = preview_from_html(html, &url);
 
         assert_eq!(preview.title.as_deref(), Some("Fallback title"));
         assert_eq!(preview.description.as_deref(), Some("Meta description"));
@@ -753,33 +797,33 @@ mod signal_compat {
 
     // html parsing
 
-    #[tokio::test]
-    async fn title_entities_are_decoded() {
+    #[test]
+    fn title_entities_are_decoded() {
         let html = "<html><head><title>Signal &amp; you</title></head></html>";
         let url = Url::parse("https://signal.org").unwrap();
-        let preview = fetch_preview_from_html(html, &url, &client()).await;
+        let preview = preview_from_html(html, &url);
         assert_eq!(preview.title.as_deref(), Some("Signal & you"));
     }
 
-    #[tokio::test]
-    async fn date_is_article_published_time_in_millis() {
+    #[test]
+    fn date_is_article_published_time_in_millis() {
         let html = r#"<html><head>
             <meta property="og:title" content="t">
             <meta property="article:published_time" content="2024-01-01T00:00:00Z">
         </head></html>"#;
         let url = Url::parse("https://signal.org").unwrap();
-        let preview = fetch_preview_from_html(html, &url, &client()).await;
+        let preview = preview_from_html(html, &url);
         assert_eq!(preview.date, Some(1_704_067_200_000));
     }
 
-    #[tokio::test]
-    async fn date_prefers_published_over_modified() {
+    #[test]
+    fn date_prefers_published_over_modified() {
         let html = r#"<html><head>
             <meta property="article:modified_time" content="2024-02-01T00:00:00Z">
             <meta property="og:published_time" content="2024-01-01T00:00:00Z">
         </head></html>"#;
         let url = Url::parse("https://signal.org").unwrap();
-        let preview = fetch_preview_from_html(html, &url, &client()).await;
+        let preview = preview_from_html(html, &url);
         assert_eq!(preview.date, Some(1_704_067_200_000));
     }
 
@@ -880,8 +924,8 @@ mod signal_compat {
 
     #[tokio::test]
     async fn large_page_is_rejected() {
-        // Signal-Android gives up on pages over 2 MB
-        let mut html = b"<title>t</title>".to_vec();
+        // Signal-Android gives up on pages over 2 MB; sigcord only if their start has no title
+        let mut html = b"<p>".to_vec();
         html.resize(3 * 1024 * 1024, b' ');
         let (base, _) = serve(vec![Route::new("/page", "text/html", html)]);
         let result = generate_preview_from_url(format!("{base}/page"), &client()).await;
@@ -964,11 +1008,11 @@ mod signal_compat {
         assert!(requests.lock().unwrap().is_empty());
     }
 
-    #[tokio::test]
-    async fn dates_before_1970_are_ignored() {
+    #[test]
+    fn dates_before_1970_are_ignored() {
         let html = r#"<meta property="article:published_time" content="1969-01-01T00:00:00Z">"#;
         let url = Url::parse("https://signal.org").unwrap();
-        let preview = fetch_preview_from_html(html, &url, &client()).await;
+        let preview = preview_from_html(html, &url);
         assert_eq!(preview.date, None);
     }
 

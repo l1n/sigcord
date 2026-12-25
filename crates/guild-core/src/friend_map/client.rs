@@ -45,9 +45,11 @@ fn store(dir: &std::path::Path, state: &MapState, vault: &Vault) -> std::io::Res
 }
 
 impl MapCell {
-    pub(super) fn new(dir: Option<&std::path::Path>, vault: &Vault) -> MapCell {
+    pub(super) fn new(dir: Option<&std::path::Path>, vault: &Vault, source: bool) -> MapCell {
+        let mut map = FriendMap::new(load(dir, vault), Timings::default());
+        map.default_source = source;
         MapCell {
-            map: Mutex::new(FriendMap::new(load(dir, vault), Timings::default())),
+            map: Mutex::new(map),
             events: broadcast::channel(256).0,
             saved: Mutex::new(Some(std::time::Instant::now())),
             unsupported: Default::default(),
@@ -68,7 +70,16 @@ pub(super) fn spawn(c: &Client) {
             if c.stopped() {
                 return;
             }
-            let outs = c.inner.map.map.lock().unwrap().tick(now_ms());
+            // However the block came (here, or the phone's list), before
+            // anything due is worked out.
+            let blocked = c.inner.engine.lock().unwrap().blocked_list();
+            let outs = {
+                let mut m = c.inner.map.map.lock().unwrap();
+                let now = now_ms();
+                let mut outs = m.drop_blocked(&blocked, now);
+                outs.extend(m.tick(now));
+                outs
+            };
             c.map_run(outs).await;
             let due = c.inner.map.saved.lock().unwrap().is_none_or(|t| t.elapsed() >= Duration::from_secs(5));
             if due {
@@ -77,6 +88,28 @@ pub(super) fn spawn(c: &Client) {
             }
         }
     });
+}
+
+fn numbers(e: &Engine) -> HashMap<&Aci, &str> {
+    e.contact_list().filter_map(|c| Some((&c.aci, c.number.as_deref()?.trim())).filter(|(_, n)| !n.is_empty())).collect()
+}
+
+/// The line that tells each of `people` apart (see `person.rs`): their
+/// number, as New Message shows; without one, the groups we're both in, for
+/// those someone else on the list could be taken for.
+fn details<'a>(e: &Engine, people: impl Iterator<Item = (&'a Aci, &'a str)>) -> Vec<Option<String>> {
+    let people: Vec<(&Aci, &str)> = people.collect();
+    let alike = fm::person::alike(&people.iter().map(|(_, n)| *n).collect::<Vec<_>>());
+    let numbers = numbers(e);
+    people
+        .iter()
+        .zip(alike)
+        .map(|((a, name), alike)| match numbers.get(a) {
+            Some(n) => Some(n.to_string()).filter(|n| n != name),
+            None if alike => e.groups_in_common(a).member_of,
+            None => None,
+        })
+        .collect()
 }
 
 /// Save the map's state if it changed.
@@ -93,6 +126,31 @@ pub(super) fn save(c: &Client) {
     if let Err(e) = store(&dir, &state, c.vault()) {
         tracing::error!("could not save the friend map: {e}");
     }
+}
+
+/// A friend's payload for the log: never whose, or where.
+fn what(p: &wire::Payload) -> &'static str {
+    match p {
+        wire::Payload::Loc(l) => match l.m {
+            wire::WireMode::Precise => "a precise location",
+            wire::WireMode::Approximate => "an approximate location",
+            wire::WireMode::Frozen => "a frozen location",
+        },
+        wire::Payload::Ghost { .. } => "a ghost",
+        wire::Payload::Stop => "a stop",
+        wire::Payload::Watch { .. } => "a watching",
+        wire::Payload::Buzz => "a buzz",
+        wire::Payload::Claim { .. } => "a claim",
+        wire::Payload::Handoff { .. } => "a handoff",
+        wire::Payload::Sticker(_) => "a sticker",
+        wire::Payload::Unstick { .. } => "a sticker taken down",
+        wire::Payload::OwnSticker(_) => "a sticker for our own devices",
+    }
+}
+
+/// Sent every few seconds while someone looks: too many for the log.
+fn often(p: &wire::Payload) -> bool {
+    matches!(p, wire::Payload::Watch { .. }) || matches!(p, wire::Payload::Loc(l) if l.lv)
 }
 
 /// A payload from Signal: handled here, under the engine's lock (so
@@ -117,7 +175,20 @@ pub(super) fn on_payload(c: &Client, e: &Engine, from: Aci, device: u32, bytes: 
         let known = m.state.shares.contains_key(&from) || m.state.heard.contains_key(&from);
         let request = dm_group(&from).is_none_or(|g| e.is_request(&g));
         let trusted = !e.is_blocked(&from) && (known || !request);
-        m.receive(&from, device, payload, now_ms(), trusted)
+        let now = now_ms();
+        let (what, often) = (what(&payload), often(&payload));
+        match m.take_in(&from, device, payload, now, trusted) {
+            Ok(outs) => {
+                if !often {
+                    tracing::info!("friend map: {what} came in");
+                }
+                outs
+            }
+            Err(why) => {
+                tracing::info!("friend map: ignored {what}: {why}");
+                vec![]
+            }
+        }
     };
     if !outs.is_empty() {
         let c = c.clone();
@@ -127,6 +198,7 @@ pub(super) fn on_payload(c: &Client, e: &Engine, from: Aci, device: u32, bytes: 
 
 impl Client {
     async fn map_run(&self, outs: Vec<Out>) {
+        let mut went: std::collections::BTreeMap<&str, usize> = Default::default();
         for o in outs {
             match o {
                 Out::Event(e) => {
@@ -138,21 +210,19 @@ impl Client {
                         Out::Own(payload) => (self.me(), payload),
                         _ => unreachable!(),
                     };
-                    let bytes = match wire::encode(&payload) {
-                        Ok(b) => b,
-                        Err(e) => {
-                            tracing::warn!("friend map: {e}");
-                            continue;
-                        }
-                    };
-                    match self.inner.backend.send_app_payload(&to, bytes).await {
+                    // Someone blocked is only ever told that we stopped.
+                    if !matches!(payload, wire::Payload::Stop | wire::Payload::Unstick { .. }) && self.inner.engine.lock().unwrap().is_blocked(&to) {
+                        continue;
+                    }
+                    let sent = self.map_send(&to, &payload).await;
+                    if payload.is_own() {
+                        continue;
+                    }
+                    self.inner.map.map.lock().unwrap().sent(&to, &payload, now_ms(), sent.is_ok());
+                    match sent {
+                        Ok(()) if !often(&payload) => *went.entry(what(&payload)).or_default() += 1,
                         Ok(()) => {}
-                        Err(BackendError::Unsupported(what)) => {
-                            if !self.inner.map.unsupported.swap(true, std::sync::atomic::Ordering::SeqCst) {
-                                self.notice(format!("This Signal backend can't carry the friend map ({what})."));
-                            }
-                        }
-                        Err(e) => tracing::debug!("friend map: could not send: {e}"),
+                        Err(e) => tracing::info!("friend map: {} wasn't sent: {}", what(&payload), crate::cdn::kind(&e)),
                     }
                 }
                 Out::Weather { lat, lon } => {
@@ -161,6 +231,27 @@ impl Client {
                 }
             }
         }
+        for (what, n) in went {
+            tracing::info!("friend map: {what} was sent to {n}");
+        }
+    }
+
+    async fn map_send(&self, to: &Aci, payload: &wire::Payload) -> Result<(), BackendError> {
+        let bytes = wire::encode(payload).map_err(|e| {
+            tracing::warn!("friend map: {e}");
+            BackendError::Other(e)
+        })?;
+        let sent = self.inner.backend.send_app_payload(to, bytes).await;
+        match &sent {
+            Ok(()) => {}
+            Err(BackendError::Unsupported(what)) => {
+                if !self.inner.map.unsupported.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    self.notice(format!("This Signal backend can't carry the friend map ({what})."));
+                }
+            }
+            Err(e) => tracing::debug!("friend map: could not send: {e}"),
+        }
+        sent
     }
 
     async fn fetch_weather(&self, lat: f64, lon: f64) {
@@ -224,11 +315,64 @@ impl Client {
         out
     }
 
+    /// Whether the map may share with `who`: those it lists, and contacts
+    /// whose 1:1 chat isn't open yet. Not ourselves, nor anyone blocked,
+    /// nor a stranger, whose app would ignore ours ([`on_payload`]).
+    fn map_may_share(&self, e: &Engine, m: &FriendMap, who: &Aci) -> bool {
+        let known = m.state.shares.contains_key(who) || m.state.heard.contains_key(who);
+        who != e.me() && !e.is_blocked(who) && (known || dm_group(who).is_some_and(|g| !e.is_request(&g)))
+    }
+
+    /// The map's rows in `who`'s menu: whether they can be buzzed, and
+    /// Share Location's words when we may share with them.
+    pub(super) fn map_person_rows(&self, e: &Engine, who: &Aci) -> (bool, Option<String>) {
+        let m = self.inner.map.map.lock().unwrap();
+        let now = now_ms();
+        let buzz = who != e.me() && !e.is_blocked(who) && m.can_buzz(who, now);
+        (buzz, self.map_may_share(e, &m, who).then(|| m.share_row(who, now)))
+    }
+
+    /// Whom "Share with someone…" offers for `query` (New Message's search,
+    /// a name or a number): [`Client::map_people`]'s, in its order, then our
+    /// other contacts A to Z.
+    pub fn map_pick(&self, query: &str) -> Vec<fm::person::Pick> {
+        let mut all: Vec<(Aci, String)> = self.map_people().into_iter().map(|p| (p.aci, p.name)).collect();
+        let e = self.inner.engine.lock().unwrap();
+        let m = self.inner.map.map.lock().unwrap();
+        let listed: HashSet<Aci> = all.iter().map(|(a, _)| a.clone()).collect();
+        let mut rest: Vec<(Aci, String)> = e
+            .contact_list()
+            .filter(|c| !listed.contains(&c.aci) && self.map_may_share(&e, &m, &c.aci))
+            .map(|c| (c.aci.clone(), e.display_name(&c.aci, None)))
+            .collect();
+        rest.sort_by_cached_key(|(a, name)| (name.to_lowercase(), a.clone()));
+        all.extend(rest);
+        let details = details(&e, all.iter().map(|(a, name)| (a, name.as_str())));
+        let numbers = numbers(&e);
+        let now = now_ms();
+        all.into_iter()
+            .zip(details)
+            .filter(|((a, name), _)| crate::new_message::finds(query, &[name, numbers.get(a).copied().unwrap_or("")]))
+            .map(|((aci, name), detail)| {
+                let sharing = m.share_line(&aci, now);
+                let line: Vec<String> = detail.iter().cloned().chain(sharing).collect();
+                fm::person::Pick { aci, name, detail, line: (!line.is_empty()).then(|| line.join(" · ")) }
+            })
+            .collect()
+    }
+
     /// Everything the map screen shows.
     pub fn map_view(&self) -> MapView {
         let e = self.inner.engine.lock().unwrap();
         let m = self.inner.map.map.lock().unwrap();
-        m.view(now_ms(), &|a| e.display_name(a, None))
+        let mut v = m.view(now_ms(), &|a| e.display_name(a, None));
+        v.stickers.retain(|s| s.from.as_ref().is_none_or(|a| !e.is_blocked(a)));
+        v.sticker_friends.retain(|p| !e.is_blocked(&p.aci));
+        let details = details(&e, v.shares.iter().map(|s| (&s.aci, s.name.as_str())));
+        for (s, d) in v.shares.iter_mut().zip(details) {
+            s.detail = d;
+        }
+        v
     }
 
     /// How much location the app should capture now. Tests never
@@ -266,6 +410,9 @@ impl Client {
         if friend == &self.me() {
             return Err(ClientError::Invalid("that's you".into()));
         }
+        if share.mode.is_some() && self.inner.engine.lock().unwrap().is_blocked(friend) {
+            return Err(ClientError::Invalid("you've blocked them".into()));
+        }
         let outs = self.inner.map.map.lock().unwrap().set_share(friend, share, now_ms()).map_err(ClientError::Invalid)?;
         self.map_run(outs).await;
         self.map_save_soon();
@@ -285,10 +432,126 @@ impl Client {
         self.map_run(outs).await;
     }
 
-    pub async fn map_buzz(&self, friend: &Aci) -> CResult<()> {
-        let outs = self.inner.map.map.lock().unwrap().buzz(friend, now_ms()).map_err(ClientError::Invalid)?;
-        self.map_run(outs).await;
+    /// Buzz a friend, answering once it's gone (or hasn't, in core's words:
+    /// then the next may follow at once). What to say, once it's gone.
+    pub async fn map_buzz(&self, friend: &Aci) -> CResult<String> {
+        let at = now_ms();
+        let outs = self.inner.map.map.lock().unwrap().buzz(friend, at).map_err(|why| {
+            tracing::info!("friend map: a buzz wasn't sent: {why}");
+            ClientError::Invalid(why)
+        })?;
+        for o in outs {
+            let Out::Send { to, payload } = o else { continue };
+            if let Err(e) = self.map_send(&to, &payload).await {
+                tracing::info!("friend map: a buzz wasn't sent: {}", crate::cdn::kind(&e));
+                self.inner.map.map.lock().unwrap().buzz_failed(friend, at);
+                return Err(ClientError::Invalid(fm::words::buzz_failed(&self.display_name(friend), &e)));
+            }
+        }
+        tracing::info!("friend map: a buzz was sent");
+        Ok(fm::words::buzzed(&self.display_name(friend)))
+    }
+
+    /// A moment worth a notification, in words ([`fm::words::moment`]), with
+    /// the name the person has everywhere, whether or not they share with us.
+    /// None under Do Not Disturb too: no notification and no vibration, on
+    /// every app (the map itself still shows it).
+    pub fn map_moment(&self, e: &MapEvent) -> Option<(String, String)> {
+        let words = fm::words::moment(e, |a| self.display_name(a))?;
+        if self.my_presence().do_not_disturb() {
+            tracing::info!("friend map: a moment's notification held back: Do Not Disturb");
+            return None;
+        }
+        Some(words)
+    }
+
+    /// Put a sticker up (friend_map::stickers). A pack's must be one of
+    /// ours in Signal, as in a 1:1 chat: a server's own pack isn't handed
+    /// to someone outside it by a tap on the map.
+    pub async fn map_place_sticker(&self, at: fm::stickers::At, art: fm::stickers::Art, to: BTreeSet<Aci>, size: u16) -> CResult<u32> {
+        if let fm::stickers::Art::Sticker(s) = &art {
+            if !self.installed_sticker_packs().await.iter().any(|p| p.pack == s.pack) {
+                return Err(ClientError::Invalid("add its pack to your stickers first".into()));
+            }
+        }
+        let (id, outs) = {
+            let e = self.inner.engine.lock().unwrap();
+            let aimed = if let fm::stickers::At::Friend(f) = &at { Some(f) } else { None };
+            if to.iter().chain(aimed).any(|a| e.is_blocked(a)) {
+                return Err(ClientError::Invalid("you've blocked them".into()));
+            }
+            self.inner.map.map.lock().unwrap().place_sticker(at, art, to, size, now_ms()).map_err(ClientError::Invalid)?
+        };
+        self.map_sticker_done(outs).await;
+        Ok(id)
+    }
+
+    /// Move one of ours at a spot to another.
+    pub async fn map_move_sticker(&self, id: u32, lat: f64, lon: f64) -> CResult<()> {
+        let outs = self.inner.map.map.lock().unwrap().move_sticker(id, lat, lon, now_ms()).map_err(ClientError::Invalid)?;
+        self.map_sticker_done(outs).await;
         Ok(())
+    }
+
+    pub async fn map_size_sticker(&self, id: u32, size: u16) -> CResult<()> {
+        let outs = self.inner.map.map.lock().unwrap().size_sticker(id, size, now_ms()).map_err(ClientError::Invalid)?;
+        self.map_sticker_done(outs).await;
+        Ok(())
+    }
+
+    /// Take one of ours down, on their maps too.
+    pub async fn map_remove_sticker(&self, id: u32) -> CResult<()> {
+        let outs = self.inner.map.map.lock().unwrap().remove_sticker(id, now_ms()).map_err(ClientError::Invalid)?;
+        self.map_sticker_done(outs).await;
+        Ok(())
+    }
+
+    /// Take a friend's off our map (they aren't told).
+    pub fn map_hide_sticker(&self, from: &Aci, id: u32) {
+        let outs = self.inner.map.map.lock().unwrap().hide_sticker(from, id);
+        self.map_events_only(outs);
+        self.map_save_soon();
+    }
+
+    async fn map_sticker_done(&self, outs: Vec<Out>) {
+        self.map_run(outs).await;
+        self.map_save_soon();
+    }
+
+    /// What a sticker can be: the emoji (ours most used first), the
+    /// stickers we sent last, then our packs; with a `query`, what it finds
+    /// among them. Reads packs' lists (kept once read), never their
+    /// pictures.
+    pub async fn map_sticker_shelf(&self, query: &str) -> Vec<fm::stickers::Shelf> {
+        use crate::emoji::{cached_catalog, search, Found, Segment};
+        use fm::stickers::{Shelf, ShelfArt, SHELF_EMOJI};
+        let emoji = |e: &str| ShelfArt { emoji: e.to_string(), files: crate::emoji::twemoji_files(e), sticker: None };
+        let of = |s: Sticker| ShelfArt { emoji: s.emoji.clone(), files: vec![], sticker: Some(s) };
+        if !query.trim().is_empty() {
+            let found = search(query, &[], cached_catalog(), SHELF_EMOJI);
+            let art = found.into_iter().filter_map(|f| if let Found::Standard(c) = f { Some(emoji(&c.emoji)) } else { None }).collect();
+            let stickers = self.search_stickers(None, query).await.into_iter().map(of).collect();
+            return [("Emoji", art), ("Stickers", stickers)].into_iter().filter(|(_, a): &(_, Vec<ShelfArt>)| !a.is_empty()).map(|(t, art)| Shelf { title: t.into(), art }).collect();
+        }
+        let used = self.recent_emoji(16, None).into_iter().filter_map(|r| match r.segment() {
+            Segment::Emoji { text, .. } => Some(text),
+            _ => None,
+        });
+        let mut seen = std::collections::HashSet::new();
+        let art = used.chain(cached_catalog().iter().map(|c| c.emoji.clone())).filter(|e| seen.insert(e.clone())).take(SHELF_EMOJI).map(|e| emoji(&e)).collect();
+        let mut out = vec![Shelf { title: "Emoji".into(), art }];
+        let packs = self.sticker_shelf(None).await;
+        let recent: Vec<ShelfArt> = self.recent_stickers().into_iter().filter(|s| packs.iter().any(|p| p.pack == s.pack)).map(of).collect();
+        if !recent.is_empty() {
+            out.push(Shelf { title: "Recent".into(), art: recent });
+        }
+        for p in packs {
+            // One that can't be read now is left out, as in the picker's search.
+            let Ok(info) = self.sticker_pack(&p.pack).await else { continue };
+            let art = info.stickers.iter().map(|s| of(Sticker { pack: p.pack.clone(), sticker_id: s.id, emoji: s.emoji.clone() })).collect();
+            out.push(Shelf { title: p.title, art });
+        }
+        out
     }
 
     /// "On my way" to a place or a friend, live for `to` (and the friend).

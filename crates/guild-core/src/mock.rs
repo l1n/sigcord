@@ -69,6 +69,8 @@ struct Net {
     /// How long a group call token takes (Signal's group server can be
     /// slower than its call server; see `set_call_auth_delay`).
     call_auth_delay: std::time::Duration,
+    /// Whose app payloads fail (see `set_payloads_fail`).
+    failing_payloads: BTreeSet<Aci>,
     /// How many of the next uploads fail halfway (see `fail_uploads`).
     failing_uploads: u32,
     /// How Signal's file servers behave for each account (`block_files`).
@@ -528,6 +530,17 @@ impl MockNetwork {
     /// Make `who`'s next `n` texts through the outbox fail.
     pub fn fail_sends(&self, who: &Aci, n: u32) {
         self.trouble_sends(who, &vec![(std::time::Duration::ZERO, true); n as usize]);
+    }
+
+    /// Whether `who`'s app payloads (the friend map's) fail to send, as with
+    /// no connection.
+    pub fn set_payloads_fail(&self, who: &Aci, on: bool) {
+        let mut n = self.net.lock().unwrap();
+        if on {
+            n.failing_payloads.insert(who.clone());
+        } else {
+            n.failing_payloads.remove(who);
+        }
     }
 
     /// Have Signal want a spam check from `who`: their messages through
@@ -1006,13 +1019,13 @@ impl MockBackend {
             .body
             .split_whitespace()
             .find(|w| w.starts_with("https://"))
-            .filter(|_| msg.edit_of.is_none())
-            .map(|url| LinkPreview {
+            // An edit that keeps its link keeps its card, as guild-presage's.
+            .map(|url| msg.previews.iter().find(|p| p.url == url).cloned().unwrap_or_else(|| LinkPreview {
                 url: url.to_string(),
                 title: url.trim_start_matches("https://").split('/').next().unwrap_or_default().to_string(),
                 description: "A page on the web".into(),
                 image: None,
-            })
+            }))
             .into_iter()
             .collect();
         let ev = BackendEvent::Message {
@@ -1612,6 +1625,9 @@ impl Backend for MockBackend {
             return Err(BackendError::Other("not an app payload".into()));
         }
         let mut n = self.net.net.lock().unwrap();
+        if n.failing_payloads.contains(&self.me) {
+            return Err(BackendError::Other("connection reset".into()));
+        }
         if !n.accounts.contains_key(to) {
             return Err(BackendError::NotFound("no such account".into()));
         }

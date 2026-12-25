@@ -3,7 +3,6 @@
 // it. Whom it offers, its words, the suggested name and message, and
 // making it once are core's (guild_core::new_group), the computer's too.
 
-import 'dart:async';
 import 'dart:io';
 
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
@@ -13,6 +12,7 @@ import 'attachments.dart' show NativeFiles;
 import 'dms.dart' show PersonAvatar;
 import 'emoji.dart' show EmojiText;
 import 'native.dart' show NativeError;
+import 'people_picker.dart';
 import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -68,7 +68,6 @@ class _NewGroupScreenState extends State<NewGroupScreen> {
   bool busy = false;
   int _ask = 0;
   int _existingAsk = 0;
-  Timer? _debounce;
 
   List<String> get _without => [if (widget.introducing != null) widget.introducing!];
 
@@ -85,7 +84,6 @@ class _NewGroupScreenState extends State<NewGroupScreen> {
 
   @override
   void dispose() {
-    _debounce?.cancel();
     for (final c in [search, username, name, message]) {
       c.dispose();
     }
@@ -270,15 +268,7 @@ class _NewGroupScreenState extends State<NewGroupScreen> {
     return [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-        child: TextField(
-          key: const ValueKey('new-group-search'),
-          controller: search,
-          decoration: InputDecoration(hintText: w['search'] as String, prefixIcon: const Icon(Icons.search), isDense: true),
-          onChanged: (_) {
-            _debounce?.cancel();
-            _debounce = Timer(const Duration(milliseconds: 150), _load);
-          },
-        ),
+        child: PeopleSearch(field: const ValueKey('new-group-search'), controller: search, hint: w['search'] as String, onSearch: (_) => _load()),
       ),
       _label(nm['not_in_contacts'] as String),
       Padding(
@@ -316,10 +306,10 @@ class _NewGroupScreenState extends State<NewGroupScreen> {
           child: Text(w['empty'] as String, textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
         ),
       for (final p in list ?? const <Json>[])
-        ListTile(
+        PersonTile(
           key: ValueKey('new-group-${p['aci']}'),
-          leading: PersonAvatar(store: store, name: p['name'] as String, seed: p['aci'] as String, radius: 18),
-          title: EmojiText(p['name'] as String, store: store),
+          face: PersonAvatar(store: store, name: p['name'] as String, seed: p['aci'] as String, radius: 18),
+          name: EmojiText(p['name'] as String, store: store),
           trailing: widget.introducing != null
               ? null
               : _picked.contains(p['aci'])

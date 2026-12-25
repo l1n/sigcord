@@ -4,15 +4,20 @@
 //! holds, so it's quick and sends nothing.
 //!
 //! ```text
-//! groups_in_common {member, request?} →
+//! groups_in_common {member, request?, query?} →
 //!   {servers: [{id, name, icon_emoji?, nickname?,
-//!               channels: [{id, group, name, kind}]}],
+//!               channels: [{id, group, name, kind}],
+//!               few_channels, more_channels?: "+9 more"}],
 //!    groups: [{group, name}],
+//!    few_servers, few_groups, show_all?: "Show all 71" (what a card
+//!    draws: that many of each, then the row),
+//!    search?: {placeholder, empty},
 //!    summary: "1 server and 1 group in common",
 //!    member_of?: "Member of Night Owls and Book Club",
 //!    caution?: "Review requests carefully."}
 //!   (request: the chat it's shown for is a message request; caution
-//!   then comes when there's nothing in common, InCommon::caution)
+//!   then comes when there's nothing in common, InCommon::caution;
+//!   query: only the servers and groups it finds, InCommon::matching)
 //! ```
 
 use super::{parse_aci, Req};
@@ -21,10 +26,14 @@ use serde_json::Value;
 
 pub(crate) fn handle(c: &Client, req: Req) -> anyhow::Result<Value> {
     Ok(match req {
-        Req::GroupsInCommon { member, request } => {
-            let ic = c.groups_in_common(&parse_aci(&member)?);
+        Req::GroupsInCommon { member, request, query } => {
+            let mut ic = c.groups_in_common(&parse_aci(&member)?);
+            let caution = ic.caution(request);
+            if let Some(q) = query {
+                ic = ic.matching(&q);
+            }
             let mut v = serde_json::to_value(&ic)?;
-            if let Some(caution) = ic.caution(request) {
+            if let Some(caution) = caution {
                 v["caution"] = caution.into();
             }
             v
@@ -69,6 +78,11 @@ mod tests {
         let chans: Vec<&str> = ada["servers"][0]["channels"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
         assert!(chans.contains(&"general") && chans.contains(&"mod-chat") && !chans.contains(&"night-shift"), "{chans:?}");
         assert!(ada["groups"][0]["group"].as_str().is_some_and(|g| !g.is_empty()));
+        // The whole list's search.
+        let found = ok(h, json!({"method": "groups_in_common", "member": aci("Ada"), "query": "book", "request": true}));
+        assert_eq!((found["servers"].as_array().unwrap().len(), found["groups"].as_array().unwrap().len()), (0, 1), "{found}");
+        let none = ok(h, json!({"method": "groups_in_common", "member": aci("Ada"), "query": "zz", "request": true}));
+        assert!(none["groups"] == json!([]) && none.get("caution").is_none(), "a search that finds nothing isn't nothing in common: {none}");
         // A request's caution, only with nothing in common.
         assert!(ada.get("caution").is_none());
         let asked = ok(h, json!({"method": "groups_in_common", "member": aci("Ada"), "request": true}));

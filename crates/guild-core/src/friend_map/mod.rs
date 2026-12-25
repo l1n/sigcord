@@ -22,6 +22,8 @@
 //! * Visits, named places, the footprint and our own track stay on this
 //!   device. Friends see a place's name only if we named it and chose to
 //!   share place names with them.
+//! * Stickers ([`stickers`]): put at a spot for chosen friends, or by a
+//!   friend's pin for them alone, for a day. Never with our location.
 //!
 //! [`FriendMap`] is the synchronous state machine: time comes in as an
 //! argument and what to send comes out as [`Out`], so it's tested without a
@@ -31,9 +33,11 @@ pub mod demo;
 pub mod footprint;
 pub mod geo;
 pub mod no_location;
+pub mod person;
 pub mod places;
 pub mod rate;
 pub mod share_editor;
+pub mod stickers;
 pub mod trip;
 pub mod weather;
 pub mod wire;
@@ -73,6 +77,11 @@ pub struct Timings {
     pub fresh_ms: u64,
     pub buzz_gap_ms: u64,
     pub buzz_per_hour: usize,
+    /// A location (or a stop) that didn't send is tried again after this
+    /// long, then twice that, and so on, to [`RETRY_MAX_MS`].
+    pub retry_ms: u64,
+    /// A sticker's changes go out at most this often, the last one last.
+    pub sticker_every_ms: u64,
     pub weather_ms: u64,
     /// How often the client checks what's due.
     pub tick_ms: u64,
@@ -80,6 +89,8 @@ pub struct Timings {
     /// Payloads taken from one friend a minute (more are dropped).
     pub inbound_per_minute: usize,
 }
+
+const RETRY_MAX_MS: u64 = 15 * 60_000;
 
 impl Default for Timings {
     fn default() -> Self {
@@ -98,6 +109,8 @@ impl Default for Timings {
             fresh_ms: 20 * 60_000,
             buzz_gap_ms: 10_000,
             buzz_per_hour: 20,
+            retry_ms: 15_000,
+            sticker_every_ms: 3_000,
             weather_ms: 30 * 60_000,
             tick_ms: 1_000,
             caps: rate::Caps::default(),
@@ -237,6 +250,15 @@ pub struct MapState {
     /// When this device last became the source (ms): the newest claim wins.
     #[serde(default)]
     pub source_at: u64,
+    /// Whose share was chosen here since then: what the old source hands
+    /// over, maybe much later, doesn't undo it.
+    #[serde(default)]
+    pub chosen: BTreeSet<Aci>,
+    /// When a location (or a ghost) last went to each friend.
+    #[serde(default)]
+    pub went: BTreeMap<Aci, u64>,
+    #[serde(default)]
+    pub stickers: stickers::Stickers,
 }
 
 /// Something for the client to do.
@@ -262,6 +284,8 @@ pub enum MapEvent {
     Bump { with: Aci, count: u32 },
     /// A friend started looking at our pin.
     Watching { by: Aci },
+    /// A friend put a sticker up for us (moving it says nothing).
+    Sticker { from: Aci, emoji: String, by_pin: bool },
     /// We arrived where our trip was going.
     Arrived { name: String },
     /// A friend's trip arrived.
@@ -334,6 +358,15 @@ struct SentMark {
     weather: bool,
 }
 
+/// Sends to a friend that fail: how many in a row, when to try again, and
+/// whether the last was a stop.
+#[derive(Clone, Copy, Debug)]
+struct Failing {
+    times: u32,
+    next: u64,
+    stop: bool,
+}
+
 pub struct FriendMap {
     pub state: MapState,
     pub timings: Timings,
@@ -345,6 +378,7 @@ pub struct FriendMap {
     /// Friends we're watching, and when we last said so (0: say it now).
     watching: HashMap<Aci, u64>,
     sent: HashMap<Aci, SentMark>,
+    failing: HashMap<Aci, Failing>,
     limiter: rate::Limiter,
     inbound: rate::Limiter,
     /// Co-presence: near since; together (counted, until apart).
@@ -359,6 +393,7 @@ pub struct FriendMap {
     weather_fails: u32,
     pruned: u64,
     dirty: bool,
+    sticker_memory: stickers::Memory,
 }
 
 /// Round to about a metre.
@@ -375,6 +410,7 @@ impl FriendMap {
             watchers: HashMap::new(),
             watching: HashMap::new(),
             sent: HashMap::new(),
+            failing: HashMap::new(),
             limiter: Default::default(),
             inbound: Default::default(),
             near: HashMap::new(),
@@ -387,6 +423,7 @@ impl FriendMap {
             weather_fails: 0,
             pruned: 0,
             dirty: false,
+            sticker_memory: Default::default(),
         }
     }
 
@@ -484,6 +521,7 @@ impl FriendMap {
             self.state.heard.clear();
             self.near.clear();
             self.together.clear();
+            self.stickers_off(now, &mut out);
         }
         self.changed(&mut out);
         self.run(now, &mut out);
@@ -513,6 +551,7 @@ impl FriendMap {
 
     fn claim(&mut self, now: u64, out: &mut Vec<Out>) {
         self.state.source_at = now;
+        self.state.chosen.clear();
         out.push(Out::Own(Payload::Claim { at: now }));
     }
 
@@ -520,6 +559,14 @@ impl FriendMap {
     pub fn receive_own(&mut self, payload: Payload, now: u64) -> Vec<Out> {
         let mut out = vec![];
         if !self.state.enabled {
+            // The map is off here, but turned on again it mustn't take our
+            // location back from the device that has it now.
+            if let Payload::Claim { at } = payload {
+                if self.is_source() && at >= self.state.source_at {
+                    self.state.source = Some(false);
+                    self.dirty = true;
+                }
+            }
             return out;
         }
         match payload {
@@ -537,6 +584,15 @@ impl FriendMap {
             }
             // The answer to our claim: share as the old source did.
             Payload::Handoff { at, shares, trip } if self.is_source() && at == self.state.source_at => {
+                let mut shares = shares;
+                for a in &self.state.chosen {
+                    match self.state.shares.get(a) {
+                        Some(s) => shares.insert(a.clone(), s.clone()),
+                        None => shares.remove(a),
+                    };
+                }
+                // The old source told them, so stopping is ours to say.
+                self.state.told.extend(shares.iter().filter(|(_, s)| s.mode.is_some()).map(|(a, _)| a.clone()));
                 self.state.shares = shares;
                 if self.state.trip.is_none() {
                     self.state.trip = trip;
@@ -544,6 +600,7 @@ impl FriendMap {
                 self.changed(&mut out);
                 self.run(now, &mut out);
             }
+            Payload::OwnSticker(m) => self.receive_own_sticker(m, now, &mut out),
             _ => {}
         }
         out
@@ -563,6 +620,7 @@ impl FriendMap {
             share.frozen = self.state.me.map(|m| (m.lat, m.lon));
         }
         let mut out = vec![];
+        self.state.chosen.insert(friend.clone());
         if share == Share::default() {
             self.state.shares.remove(friend);
         } else {
@@ -574,6 +632,33 @@ impl FriendMap {
         self.changed(&mut out);
         self.run(now, &mut out);
         Ok(out)
+    }
+
+    /// People we've blocked get nothing more from our map and leave it: the
+    /// share goes (unblocking doesn't bring it back), they're off a trip,
+    /// and their pin is forgotten. They're told we stopped, as when a share
+    /// is turned off, so our last location doesn't stay on their map.
+    pub fn drop_blocked(&mut self, blocked: &[Aci], now: u64) -> Vec<Out> {
+        let mut out = vec![];
+        let mut any = false;
+        for who in blocked {
+            any |= self.state.shares.remove(who).is_some();
+            any |= self.state.heard.remove(who).is_some();
+            any |= self.watchers.remove(who).is_some();
+            any |= self.watching.remove(who).is_some();
+            let Some(t) = self.state.trip.as_mut() else { continue };
+            let theirs = matches!(&t.dest, TripDest::Friend { aci, .. } if aci == who);
+            let was = t.to.remove(who);
+            any |= theirs || was;
+            if theirs || (was && t.to.is_empty()) {
+                self.finish_trip(now, false, &mut out);
+            }
+        }
+        if any {
+            self.changed(&mut out);
+            self.run(now, &mut out);
+        }
+        out
     }
 
     /// Start (or stop) looking at a friend's pin.
@@ -612,11 +697,18 @@ impl FriendMap {
         if q.len() >= t.buzz_per_hour {
             return Err("that's a lot of buzzing: try again later".into());
         }
-        if !self.limiter.allow(friend, now, &t.caps) {
-            return Err("too many updates to them just now: try again in a minute".into());
+        if !self.limiter.allow_act(now, &t.caps) {
+            return Err("too many updates to your friends just now: try again in a minute".into());
         }
         q.push_back(now);
         Ok(vec![Out::Send { to: friend.clone(), payload: Payload::Buzz }])
+    }
+
+    /// The buzz from `at` never went: it doesn't hold up the next.
+    pub fn buzz_failed(&mut self, friend: &Aci, at: u64) {
+        if let Some(q) = self.buzzes.get_mut(friend) {
+            q.retain(|x| *x != at);
+        }
     }
 
     /// Start "On my way" to a place or a friend, shared live with `to`
@@ -754,8 +846,10 @@ impl FriendMap {
         if !self.state.enabled || !geo::valid(f.lat, f.lon) {
             return out;
         }
-        // Platforms sometimes hand back an old cached fix; never go back.
-        if self.state.me.is_some_and(|m| m.at > f.at) {
+        // Platforms sometimes hand back an old cached fix; never go back,
+        // unless the last came from a clock ahead of ours.
+        let f = Fix { at: f.at.min(now), ..f };
+        if self.state.me.is_some_and(|m| m.at > f.at && m.at <= now) {
             return out;
         }
         let prev = self.state.me.map(|m| (m.lat, m.lon, m.at));
@@ -792,22 +886,66 @@ impl FriendMap {
         self.weather_fails = self.weather_fails.saturating_add(1);
     }
 
+    /// How a send to a friend went. One that failed doesn't count: it's
+    /// tried again, less often each time.
+    pub fn sent(&mut self, to: &Aci, payload: &Payload, now: u64, ok: bool) {
+        let stop = matches!(payload, Payload::Stop);
+        if !stop && !matches!(payload, Payload::Loc(_) | Payload::Ghost { .. }) {
+            return;
+        }
+        self.dirty = true;
+        if ok {
+            self.failing.remove(to);
+            if stop {
+                self.state.went.remove(to);
+            } else {
+                self.state.went.insert(to.clone(), now);
+            }
+            return;
+        }
+        let times = self.failing.get(to).filter(|f| f.stop == stop).map_or(0, |f| f.times) + 1;
+        self.failing.insert(to.clone(), Failing { times, next: now + self.retry_wait(times), stop });
+        if stop {
+            self.state.told.insert(to.clone());
+        }
+    }
+
+    fn retry_wait(&self, times: u32) -> u64 {
+        (self.timings.retry_ms << (times - 1).min(10)).min(RETRY_MAX_MS)
+    }
+
+    /// A payload from a friend, or nothing if it's ignored ([`Self::take_in`]).
+    #[cfg(test)]
+    fn receive(&mut self, from: &Aci, device: u32, payload: Payload, now: u64, trusted: bool) -> Vec<Out> {
+        self.take_in(from, device, payload, now, trusted).unwrap_or_default()
+    }
+
     /// A payload from a friend. `trusted`: not blocked, and someone we
-    /// talk to or share with (strangers' payloads are dropped).
-    pub fn receive(&mut self, from: &Aci, device: u32, payload: Payload, now: u64, trusted: bool) -> Vec<Out> {
+    /// talk to or share with (strangers' payloads are dropped). Why it's
+    /// ignored, if it is, names nobody: it's for the log.
+    pub fn take_in(&mut self, from: &Aci, device: u32, payload: Payload, now: u64, trusted: bool) -> Result<Vec<Out>, &'static str> {
         let mut out = vec![];
-        if !self.state.enabled || !trusted {
-            return out;
+        if !self.state.enabled {
+            return Err("the map is off here");
         }
-        let caps = rate::Caps { per_friend_minute: self.timings.inbound_per_minute, per_friend_hour: usize::MAX, all_minute: usize::MAX, all_hour: usize::MAX };
-        if !self.inbound.allow(from, now, &caps) {
-            return out;
+        if !trusted {
+            return Err("from someone blocked, or a message request");
         }
+        let caps = rate::Caps { per_friend_minute: self.timings.inbound_per_minute, per_friend_hour: usize::MAX, all_minute: usize::MAX, all_hour: usize::MAX, acts_minute: 0, acts_hour: 0 };
+        // A phone that slept gets hours of locations at once: the buzz
+        // among them must show (it has a limit of its own), and a Stop
+        // must count.
+        if !matches!(payload, Payload::Buzz | Payload::Stop) && !self.inbound.allow(from, now, &caps) {
+            return Err("too many from them at once");
+        }
+        let new = !self.state.heard.contains_key(from);
         match payload {
             Payload::Loc(loc) => {
                 // Another of their devices may share too: keep the newest.
-                if self.state.heard.get(from).and_then(|h| h.loc.as_ref()).is_some_and(|l| l.at > loc.at) {
-                    return out;
+                // One device's come in order, though a time may go back:
+                // approximate and frozen ones say only the minute.
+                if self.state.heard.get(from).is_some_and(|h| h.device != device && h.loc.as_ref().is_some_and(|l| l.at.min(now) > loc.at)) {
+                    return Err("older than their other device's");
                 }
                 let before = self.state.heard.get(from).and_then(|h| h.loc.as_ref()).and_then(|l| l.tr.clone());
                 if let Some(tr) = &loc.tr {
@@ -825,7 +963,7 @@ impl FriendMap {
             }
             Payload::Stop => {
                 if self.state.heard.remove(from).is_none() {
-                    return out;
+                    return Err("nothing of theirs is on the map");
                 }
                 self.watching.remove(from);
                 self.near.remove(from);
@@ -834,30 +972,49 @@ impl FriendMap {
             Payload::Watch { on } => {
                 // Only someone we share precisely with can make us go live.
                 if self.mode_for(from, now) != Some(ShareMode::Precise) {
-                    return out;
+                    return Err("this device doesn't send them a precise location");
                 }
                 if on {
                     if self.watchers.insert(from.clone(), now + self.timings.watch_lapse_ms).is_none_or(|u| u <= now) {
                         out.push(Out::Event(MapEvent::Watching { by: from.clone() }));
                     }
                 } else if self.watchers.remove(from).is_none() {
-                    return out;
+                    return Ok(out);
                 }
             }
             Payload::Buzz => {
-                if !self.is_friend(from, now) || self.buzzed_by.get(from).is_some_and(|t| now.saturating_sub(*t) < self.timings.buzz_gap_ms) {
-                    return out;
+                if !self.is_friend(from, now) {
+                    return Err("not from a friend this device knows on the map");
+                }
+                if self.buzzed_by.get(from).is_some_and(|t| now.saturating_sub(*t) < self.timings.buzz_gap_ms) {
+                    return Err("too soon after their last");
                 }
                 self.buzzed_by.insert(from.clone(), now);
                 out.push(Out::Event(MapEvent::Buzz { from: from.clone() }));
-                return out;
+                return Ok(out);
+            }
+            Payload::Sticker(s) => {
+                self.receive_sticker(from, s, now, &mut out);
+                return Ok(out);
+            }
+            Payload::Unstick { id } => {
+                self.receive_unstick(from, id, &mut out);
+                return Ok(out);
             }
             // Only our own devices send these (receive_own).
-            Payload::Claim { .. } | Payload::Handoff { .. } => return out,
+            Payload::Claim { .. } | Payload::Handoff { .. } | Payload::OwnSticker(_) => return Err("only our own devices send it"),
+        }
+        // They've just turned their map on, or started to share: what we
+        // sent before may be gone there, so they get ours now, not at the
+        // next heartbeat.
+        if new && self.state.heard.contains_key(from) {
+            if let Some(s) = self.sent.get_mut(from) {
+                s.at = 0;
+            }
         }
         self.changed(&mut out);
         self.run(now, &mut out);
-        out
+        Ok(out)
     }
 
     // -------------------------------------------------------------- work
@@ -885,7 +1042,7 @@ impl FriendMap {
             return;
         }
         // Tell whoever no longer gets anything that we stopped.
-        let stop: Vec<Aci> = self.state.told.iter().filter(|f| self.mode_for(f, now).is_none()).cloned().collect();
+        let stop: Vec<Aci> = self.state.told.iter().filter(|f| self.mode_for(f, now).is_none() && !self.failing.get(*f).is_some_and(|x| x.stop && now < x.next)).cloned().collect();
         for f in stop {
             self.limiter.note(&f, now);
             self.state.told.remove(&f);
@@ -909,11 +1066,25 @@ impl FriendMap {
             let live = mode == ShareMode::Precise && self.watchers.get(&f).is_some_and(|u| *u > now);
             let trip = self.state.trip.clone().filter(|tr| tr.to.contains(&f));
             let Some(p) = self.payload_for(&f, mode, &share, now, live, trip.as_ref()) else { continue };
-            if !self.due(&f, mode, &share, &p, live, now) {
+            // The first since they chose to share, changed what they share
+            // or set out is the person's doing.
+            let act = self.sent.get(&f).is_none_or(|l| l.mode != mode || l.share != share || l.trip.map(|x| x.0) != trip.as_ref().map(|x| x.id));
+            // After a failure, the next is a try of its own, once its wait
+            // is up; else when there's news.
+            let due = match self.failing.get(&f) {
+                Some(x) => now >= x.next,
+                None => self.due(&f, mode, &share, &p, live, now),
+            };
+            if !act && !due {
                 continue;
             }
-            if !self.limiter.allow(&f, now, &t.caps) {
+            if !(if act { self.limiter.allow_act(now, &t.caps) } else { self.limiter.allow(&f, now, &t.caps) }) {
                 continue;
+            }
+            // Not again while this one is on its way.
+            if let Some(times) = self.failing.get(&f).map(|x| x.times) {
+                let next = now + self.retry_wait(times);
+                self.failing.insert(f.clone(), Failing { times, next, stop: false });
             }
             let (pos, fix_at, place, tr, weather) = match &p {
                 Payload::Loc(l) => (Some((l.la, l.lo)), l.at, l.pl.clone(), l.tr.as_ref().map(|x| (x.id, x.dm, x.end, x.arr)), l.wx.is_some()),
@@ -933,6 +1104,7 @@ impl FriendMap {
                 out.push(Out::Send { to: f, payload: Payload::Watch { on: true } });
             }
         }
+        self.stickers_due(now, out);
         self.copresence(now, out);
         if places::on_fix(&mut self.dwell, &mut self.state.visits, &self.state.places, None, now).is_some() {
             self.changed(out);
@@ -1234,18 +1406,26 @@ impl FriendMap {
             })
             .collect();
         friends.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.aci.cmp(&b.aci)));
+        // A trip shares with people we otherwise don't share with.
+        let unshared = Share::default();
+        let on_trip = s.trip.iter().flat_map(|t| &t.to).filter(|a| !s.shares.contains_key(*a)).map(|a| (a, &unshared));
         let mut shares: Vec<ShareView> = s
             .shares
             .iter()
+            .chain(on_trip)
             .map(|(a, sh)| ShareView {
                 aci: a.clone(),
                 name: name(a),
+                detail: None,
+                on: self.chosen_mode(a, now).is_some(),
                 mode: sh.mode.filter(|_| sh.until.is_none_or(|u| now < u)).map_or("off", |m| m.as_str()).into(),
                 until: sh.until,
                 frozen: sh.frozen,
                 place_names: sh.place_names,
                 weather: sh.weather,
                 on_trip: self.trip_to(a),
+                went: self.mode_for(a, now).map(|m| words::went(s.went.get(a).copied(), self.failing.contains_key(a), s.me.is_some() || matches!(m, ShareMode::Ghost | ShareMode::Frozen), now)),
+                can_buzz: self.is_friend(a, now) && !s.heard.contains_key(a),
             })
             .collect();
         shares.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
@@ -1290,6 +1470,10 @@ impl FriendMap {
             watchers,
             trip,
             places: s.places.clone(),
+            stickers: self.sticker_views(now, name),
+            sticker_words: stickers::WORDS,
+            sticker_friends: self.sticker_friends(now, name),
+            pick_words: person::PICK_WORDS,
             footprint: FootprintView {
                 cells: s.footprint.len(),
                 km2: (footprint::area_km2(&s.footprint) * 10.0).round() / 10.0,
@@ -1379,14 +1563,25 @@ pub struct FriendView {
 pub struct ShareView {
     pub aci: Aci,
     pub name: String,
+    /// What tells them from someone of the same name ([`person::Pick`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
     /// "off" or a [`ShareMode`] name.
     pub mode: String,
+    /// They get something now: they're listed under "You share with".
+    pub on: bool,
     pub until: Option<u64>,
     pub frozen: Option<(f64, f64)>,
     pub place_names: bool,
     pub weather: bool,
     /// They see our trip (so our location) for now, whatever the mode.
     pub on_trip: bool,
+    /// Whether our location gets to them, in words ([`words::went`]); None
+    /// if this device sends them none.
+    pub went: Option<String>,
+    /// They don't share back, so they've no card in `friends` with a Buzz
+    /// button: it goes here.
+    pub can_buzz: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1436,8 +1631,16 @@ pub struct MapView {
     pub watchers: Vec<Person>,
     pub trip: Option<TripView>,
     pub places: Vec<Place>,
+    /// Ours, then friends' for us.
+    pub stickers: Vec<stickers::StickerView>,
+    pub sticker_words: stickers::Words,
+    /// Who a sticker can be for.
+    pub sticker_friends: Vec<Person>,
+    pub pick_words: person::PickWords,
     pub footprint: FootprintView,
 }
 
+#[cfg(test)]
+mod sticker_tests;
 #[cfg(test)]
 mod tests;

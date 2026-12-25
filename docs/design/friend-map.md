@@ -21,7 +21,10 @@ Location from This Mac"). The others send nothing, capture nothing, and
 show who we share with as chosen on the source. Choosing a device sends
 `Claim { at }` to our own other devices; the newest claim wins. The old
 source stops without telling friends (the new one carries on) and hands
-over its shares and any On My Way trip (`Handoff`). These go to
+over its shares and any On My Way trip (`Handoff`); whoever was chosen on
+the new one since (`MapState::chosen`) stays as chosen, as an old source
+that was asleep answers late. A claim counts on a device whose map is off,
+so turning it on doesn't take the location back. These go to
 ourselves, which a NullMessage can't (libsignal-service turns what we
 send ourselves into sync messages), so presage sends them in the padding
 of a sync message with nothing else in it; Signal's apps have nothing in
@@ -39,8 +42,25 @@ The cost: libsignal-service sends every message as `urgent`, so each
 payload wakes the friend's phones, their official Signal app included,
 which decrypts it and throws it away. That's why the rates below are low.
 
+**Choosing whom** (`person.rs`, `Client::map_pick`): "You share with" lists
+only those who get something. "Share with someone…" opens the app's people
+picker, New Message's search over the people we've a 1:1 chat with, most
+recent first, then our other contacts. The list of everyone it replaced was
+long, and it was easy to pick the wrong one of two people with one name. So
+each row, there and in the list and settings, has their photo and their
+number; without a number, the groups we're both in, if someone else listed
+has the same first name.
+
 **Rates** (`Timings`, `rate::Caps`):
 
+* A location that didn't send doesn't count: it's tried again after 15 s,
+  then 30 s, and so on to 15 minutes, and so is a "Stop" (which would
+  otherwise leave us on their map). Each row of "You share with" says when
+  one last went, or that none has (`words::went`): sent is all we know, as
+  nothing comes back.
+* A friend we'd nothing from who now shares with us has just turned their
+  map on, perhaps after off (which forgets everyone): they get our location
+  at once. One who doesn't share back waits for the heartbeat.
 * A heartbeat every 15 minutes. A move of 200 m (at most once a minute)
   or a change of settings sends at once. Approximate locations go out at
   most every 5 minutes, on their own schedule, so crossing into a new cell
@@ -48,11 +68,22 @@ which decrypts it and throws it away. That's why the rates below are low.
 * Live: one location every 5 s to a friend while they look at our pin.
   Their "watching" is renewed every 30 s and lapses after 60 s without
   renewal, so a closed app stops it.
-* A buzz needs 10 s between buzzes, and at most 20 go out an hour.
+* A buzz needs 10 s between buzzes, and at most 20 go out an hour. One
+  that didn't send says so (`map_buzz` answers once it's gone) and doesn't
+  count. While someone looks at our pin, locations fill a friend's caps,
+  so a buzz isn't held to those, nor is setting out on a trip or a change
+  of what we share. Whoever is on our map may buzz us, so Buzz is on a friend's card,
+  and for someone we share with who doesn't share back, who has no card,
+  beside their name in "You share with" (`ShareView::can_buzz`).
+* The debug log says, without who, when a buzz was sent, or why not, and
+  when one came in, was ignored and why, and was shown or held back. So it
+  does for locations, but for live ones: which kind, to how many.
 * Hard caps on everything sent: 15 a minute and 400 an hour to one friend,
-  60 a minute and 1200 an hour in all. "Stop" and a trip's arrival get
+  60 a minute and 1200 an hour in all, of which 12 and 100 are kept for
+  what the person does. "Stop" and a trip's arrival get
   through regardless. Inbound, at most 30 a minute are taken from one
-  friend; the rest are dropped. At 12 a minute, live sharing to one friend
+  friend; the rest are dropped, but for a buzz or a "Stop" (a phone
+  that slept hears hours of locations at once, and those among them count). At 12 a minute, live sharing to one friend
   hits the hourly cap after about 33 minutes of watching, and then falls
   back to the heartbeat.
 
@@ -84,6 +115,44 @@ which decrypts it and throws it away. That's why the rates below are low.
   same questions a linked account gets (so it can be tried, and reviewed
   for Google Play). Then the phone's location goes to its made-up friends,
   on the mock network: it never leaves the phone. Tests never read one.
+
+**Stickers** (`friend_map::stickers`). A sticker is put at a spot, for the
+friends ticked (nobody is to begin with), or by one friend's pin, for them
+alone. Its maker drags it, picks one of three sizes or takes it down, and
+it's gone after a day; a friend can hide it on their own map. (Bump's go to
+one friend at a time, from their pin, as a burst; we found no sign there of
+one left at a spot. A burst is a run of pushes, which our rates are there
+to avoid, so ours stay put instead.)
+
+* **What's sent** is its name, never a picture: an emoji, or a Signal
+  pack's sticker by the pack's id and key, which the friend's app fetches
+  from Signal as for one in a chat. So keeping a friend's is the pack view's
+  "Add to my stickers". Only packs installed in our own Signal are offered:
+  sending a key hands over the whole pack, and a server's own isn't ours to
+  hand out with a tap. Three more payloads: `st` (new or changed; the
+  highest `v` wins), `sx` (down) and `so` (the whole of it, to our own
+  devices). Builds before them read an unknown `t` as nothing.
+* **A spot gives itself away**, so the editor says who sees it and how
+  exactly. It's rounded to 4 decimals (about 11 m) before it's kept: what
+  its maker sees is what's sent, and the receiver rounds again. One by a pin
+  carries no place; each map draws it by the pin it has, or only lists it
+  while there's none. Neither ever carries, or starts looking up, where we
+  are. Friends aren't told who else a sticker is for.
+* **Who may**: friends on our map, either way round, as for a buzz.
+  Strangers, message requests and blocked people can't, and a blocked
+  person's go from the view at once. When someone leaves our map theirs go
+  too, and turning the map off takes
+  ours down on every map (on a device that isn't the source, only there).
+* **Limits**: 20 up at once and 20 new an hour; 20 friends each; from
+  friends, 20 kept each and 200 in all. A drag's changes go out every 3 s
+  at most, the last one last, under the same caps as everything else.
+  Taking one down isn't held back. A notice is for a new one only, at most
+  every 10 s and 20 an hour per friend. The day runs from when it was put
+  up, by the receiver's clock if the sender's is ahead, and no change
+  extends it.
+* Our devices tell each other, and the one it's changed on tells friends.
+  One switched off meanwhile gets the message when it's back, as Signal
+  keeps them.
 
 **Tile pipeline** (`crates/guild-map`). OpenFreeMap's vector tiles,
 OpenMapTiles schema: the "liberty" style JSON gives the TileJSON, which

@@ -25,6 +25,8 @@ impl Client {
         a.blocked = e.is_blocked(who);
         a.introduce = e.can_introduce(who);
         a.invite_to = e.invite_servers(who);
+        // The engine's lock, then the map's: the order everywhere.
+        (a.buzz, a.share_location) = self.map_person_rows(&e, who);
         a.rows = crate::person_menu::rows(&a, e.manifest(server).is_some());
         a
     }

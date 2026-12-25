@@ -318,20 +318,8 @@ impl NewGroupForm {
         let on = self.picked.iter().any(|x| x.aci == p.aci);
         let p2 = p.clone();
         let who = p.name.clone();
-        div()
-            .id(("ng-row", i))
+        people_picker::person_row(("ng-row", i), dm::avatar(&p.aci, &p.name, 28.), &p.name, None)
             .debug_selector(move || format!("ng-row-{who}"))
-            .h(px(40.))
-            .px_2()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_3()
-            .rounded(px(4.))
-            .cursor_pointer()
-            .hover(|s| s.bg(t::hover_strong()))
-            .child(dm::avatar(&p.aci, &p.name, 28.))
-            .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).font_weight(FontWeight::MEDIUM).child(tw::line(&p.name, px(16.))))
             .when(self.introducing.is_none(), |d| {
                 d.child(
                     div()
@@ -350,19 +338,8 @@ impl NewGroupForm {
     /// The search, core's people, and the username box.
     fn render_picker(&self, cx: &mut Context<Self>) -> Div {
         let nm = guild_core::new_message::words();
-        let mut list = div().id("ng-list").max_h(px(240.)).overflow_y_scroll().flex().flex_col().gap_0p5();
-        if self.loaded && self.people.is_empty() {
-            list = list.child(div().py_6().flex().justify_center().text_color(t::muted()).child(words().empty));
-        }
-        for (i, p) in self.people.iter().enumerate() {
-            list = list.child(self.person_row(i, p, cx));
-        }
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(Input::new(&self.search))
-            .child(list)
+        let rows = self.people.iter().enumerate().map(|(i, p)| self.person_row(i, p, cx)).collect();
+        people_picker::picker("ng-list", &self.search, rows, (self.loaded && self.people.is_empty()).then_some(words().empty))
             .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(nm.not_in_contacts.to_uppercase()))
             .child(
                 div().flex().items_center().gap_2().child(div().flex_1().min_w(px(0.)).child(Input::new(&self.username))).child(

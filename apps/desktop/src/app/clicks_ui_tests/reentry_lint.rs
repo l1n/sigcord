@@ -30,6 +30,7 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     ("discovery.rs", "new", "`InvitesPage::new` and `DiscoveryPage::new`, made as Server Settings draws those pages (settings.rs): the settings form's update."),
     ("backup.rs", "start", "From `create`'s task once the save prompt answers (and from the shots): never inside the app's update."),
     ("friend_map/mod.rs", "open", "The rail's Friend Map button defers it (`window.defer`, app.rs): reading here from the click aborted the app. The shots call it between updates."),
+    ("app/in_common.rs", "show_all", "Only in the closure it returns, which the rows' plain `on_click`s call, not a view's listener: nothing is being updated then."),
     ("updates/banner.rs", "start", "Once, from main's task after the window opens (main.rs)."),
     ("updates/banner.rs", "put_back", "Once, from main's task after the window opens (main.rs)."),
     ("updates/banner.rs", "snapshot", "From the banner's own Restart button (the banner's update) and its tasks (the half-minute install check), never the app's update."),

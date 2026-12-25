@@ -14,11 +14,14 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import 'attachments.dart' show NativeFiles;
+import 'debug_log.dart' show NativeLog;
 import 'in_common.dart';
 import 'location_disclosure.dart';
 import 'map_draw.dart';
 import 'map_native.dart';
+import 'map_stickers.dart';
 import 'notify.dart' show NativeNotify;
+import 'people_picker.dart';
 import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -112,7 +115,9 @@ class FriendMapHub {
       final title = e['title'] as String?;
       if (title == null) return;
       if (e['event'] == 'buzz') Whereabouts.vibrate();
-      NativeNotify.show(id: 0x6d6170 + (e['event'] as String).hashCode % 64, title: title, body: e['body'] as String? ?? '');
+      NativeNotify.show(id: 0x6d6170 + (e['event'] as String).hashCode % 64, title: title, body: e['body'] as String? ?? '')
+          .then((_) => NativeLog.log(3, 'map', "a moment's notification handed to the system (${e['event']})"),
+              onError: (Object _) => NativeLog.log(3, 'map', "a moment's notification failed (${e['event']})"));
     });
     Whereabouts.onFix((fix) => source.call('map_fix', fix).catchError((_) => null));
     Future<void> tick() async {
@@ -171,11 +176,12 @@ Color ringColor(Json f) {
   };
 }
 
-Future<void> showFriendMap(BuildContext context, GuildStore store, {String open = ''}) =>
+Future<void> showFriendMap(BuildContext context, GuildStore store, {String open = '', Json? shareWith}) =>
     Navigator.of(context).push(MaterialPageRoute(
         builder: (ctx) => FriendMapScreen(
             source: StoreMapSource(store),
             open: open,
+            shareWith: shareWith,
             // A server or group in common: leave the map for it.
             onOpen: (group, server) {
               Navigator.pop(ctx);
@@ -185,14 +191,19 @@ Future<void> showFriendMap(BuildContext context, GuildStore store, {String open 
 // ------------------------------------------------------------------ screen
 
 class FriendMapScreen extends StatefulWidget {
-  const FriendMapScreen({super.key, required this.source, this.open = '', this.onOpen});
+  const FriendMapScreen({super.key, required this.source, this.open = '', this.shareWith, this.onOpen});
   final MapSource source;
 
   /// Opens a server or group in common from a friend's card.
   final OpenPlace? onOpen;
 
+  /// Whose share settings to open (their menu's Share Location): `aci` and
+  /// `name`. A map that's off asks to be turned on first; one another
+  /// device sends for says so first.
+  final Json? shareWith;
+
   /// A screenshot state: "friend-map-pin", "-share", "-places",
-  /// "-footprint", "-onboarding".
+  /// "-footprint", "-onboarding", "-sticker", "-sticker-put".
   final String open;
 
   @override
@@ -226,6 +237,12 @@ class _FriendMapScreenState extends State<FriendMapScreen> with SingleTickerProv
   Duration _last = Duration.zero;
   double _scaleStart = 1, _zoomStart = 15;
   bool showOnboarding = false;
+  /// The sticker whose card is open: (whose, id).
+  (String?, int)? _sticker;
+  /// One of ours being dragged, and where it's held.
+  (int, double, double)? _held;
+  /// [FriendMapScreen.shareWith], until their settings have opened.
+  late Json? _shareWith = widget.shareWith;
   // Outlives rebuilds (the view refreshes every 2 s).
   final _placeName = TextEditingController();
   // The map's night colours, for dark themes (from map_look).
@@ -246,7 +263,10 @@ class _FriendMapScreenState extends State<FriendMapScreen> with SingleTickerProv
       final pairs = ((r as Map)['night'] as List).cast<List>();
       if (mounted) setState(() => _night = {for (final p in pairs) p[0] as int: p[1] as int});
     }).catchError((_) {});
-    _reload().then((_) => _openState());
+    _reload().then((_) {
+      _openState();
+      _openShare();
+    });
   }
 
   @override
@@ -270,8 +290,13 @@ class _FriendMapScreenState extends State<FriendMapScreen> with SingleTickerProv
         final ada = friends.where((f) => f['name'] == 'Ada').firstOrNull;
         if (ada != null) _select(ada);
       case 'friend-map-share':
-        final grace = people.where((p) => p['name'] == 'Grace').firstOrNull;
-        if (grace != null) _editShare(grace);
+        final grace = (await _pick('Grace')).firstOrNull;
+        if (grace != null && mounted) _editShare(grace);
+      case 'friend-map-sticker':
+        final mine = _stickers.where((s) => s['movable'] == true).firstOrNull;
+        if (mine != null) _openSticker(mine);
+      case 'friend-map-sticker-put':
+        _putSticker({'spot': [cam.lat, cam.lon]}, null);
       case 'friend-map-places':
         _placesSheet();
       case 'friend-map-footprint':
@@ -279,6 +304,39 @@ class _FriendMapScreenState extends State<FriendMapScreen> with SingleTickerProv
         _footprintSheet();
     }
   }
+
+  /// Whom core offers to share with, for what's typed.
+  Future<List<Json>> _pick(String query) async => ((await src.call('map_pick', {'query': query})) as List? ?? const []).cast<Json>();
+
+  /// The settings asked for on opening, once the map is on and this phone
+  /// is the one that shares.
+  Future<void> _openShare() async {
+    final who = _shareWith, v = view;
+    if (who == null || !mounted || v == null || v['enabled'] != true) return;
+    if (v['source'] != true) return _sharingSheet();
+    _shareWith = null;
+    var person = who;
+    try {
+      person = (await _pick('')).where((p) => p['aci'] == who['aci']).firstOrNull ?? who;
+    } catch (_) {}
+    if (mounted) _editShare(person);
+  }
+
+  /// "Share with someone…": the people picker, then the settings for one.
+  Future<void> _shareWithSomeone() async {
+    final w = _pickWords;
+    final p = await pickPerson(
+      context,
+      title: w['open'] as String? ?? '',
+      hint: w['search'] as String? ?? '',
+      empty: w['empty'] as String? ?? '',
+      find: _pick,
+      face: (p) => _face(p['aci'] as String, p['name'] as String? ?? '', 36),
+    );
+    if (p != null && mounted) _editShare(p);
+  }
+
+  Json get _pickWords => (view?['pick_words'] as Map?)?.cast<String, dynamic>() ?? const {};
 
   Future<void> _reload() async {
     try {
@@ -311,14 +369,41 @@ class _FriendMapScreenState extends State<FriendMapScreen> with SingleTickerProv
     });
   }
 
-  Future<void> _run(String method, [Map<String, dynamic> params = const {}]) async {
+  /// Whether it worked; if not, it's said why.
+  Future<bool> _run(String method, [Map<String, dynamic> params = const {}]) async {
+    var ok = true;
     try {
       await src.call(method, params);
     } catch (e) {
+      ok = false;
       if (mounted) _say('$e');
     }
     await _reload();
+    return ok;
   }
+
+  Future<void> _buzz(String aci) async {
+    String said;
+    try {
+      said = await src.call('map_buzz', {'aci': aci}) as String? ?? '';
+    } catch (e) {
+      said = '$e';
+    }
+    if (mounted) _say(said);
+    await _reload();
+  }
+
+  /// Buzz, beside someone we share with who has no card to have it on
+  /// (core's `can_buzz`). It closes the sheet, which covers the answer.
+  Widget? _buzzBeside(BuildContext sheet, Json? share) => share?['can_buzz'] != true
+      ? null
+      : TextButton(
+          onPressed: () {
+            Navigator.pop(sheet);
+            _buzz(share!['aci'] as String);
+          },
+          child: const Text('Buzz'),
+        );
 
   // ---------------------------------------------------------------- tiles
 
@@ -453,6 +538,7 @@ class _FriendMapScreenState extends State<FriendMapScreen> with SingleTickerProv
     setState(() {
       selected = aci;
       picked = null;
+      _sticker = null;
     });
     if (f != null && f['lat'] != null) _centre((f['lat'] as num).toDouble(), (f['lon'] as num).toDouble());
   }
@@ -537,6 +623,7 @@ class _FriendMapScreenState extends State<FriendMapScreen> with SingleTickerProv
         onPressed: () async {
           if (!enabled) await _run('map_enable', {'on': true});
           setState(() => showOnboarding = false);
+          _openShare();
         },
         child: Text(enabled ? 'Continue' : 'Turn on the friend map'),
       ),
@@ -590,10 +677,13 @@ class _FriendMapScreenState extends State<FriendMapScreen> with SingleTickerProv
           child: Semantics(
             container: true,
             label: 'Your location',
-            child: Container(
-                width: 18,
-                height: 18,
-                decoration: BoxDecoration(color: Palette.accent, shape: BoxShape.circle, border: Border.all(color: Palette.onAccent, width: 3))),
+            // Not for touching: a sticker under it still is.
+            child: IgnorePointer(
+              child: Container(
+                  width: 18,
+                  height: 18,
+                  decoration: BoxDecoration(color: Palette.accent, shape: BoxShape.circle, border: Border.all(color: Palette.onAccent, width: 3))),
+            ),
           ),
         ));
       }
@@ -614,14 +704,18 @@ class _FriendMapScreenState extends State<FriendMapScreen> with SingleTickerProv
             onTap: () => setState(() {
               _select(null);
               picked = null;
+              _sticker = null;
             }),
             onLongPressStart: (d) => setState(() {
               _select(null);
+              _sticker = null;
               picked = cam.fromScreen(d.localPosition, s);
             }),
             child: CustomPaint(painter: painter, size: s),
           ),
         ),
+        for (final s in _stickers)
+          if (_stickerOnMap(s, size) case final w?) w,
         ...pins,
         Positioned(
           top: 12,
@@ -664,6 +758,13 @@ class _FriendMapScreenState extends State<FriendMapScreen> with SingleTickerProv
           ),
         if (selected != null) ...[_card(friends.where((f) => f['aci'] == selected).firstOrNull)],
         if (picked != null) _pickedCard(picked!),
+        if (_opened case final s?)
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: 24,
+            child: MapStickerCard(src: src, s: s, run: _run, onClose: () => setState(() => _sticker = null)),
+          ),
         if (v['capture'] == 'live')
           // Above the attribution, which can be as wide as a phone.
           Positioned(
@@ -746,6 +847,89 @@ class _FriendMapScreenState extends State<FriendMapScreen> with SingleTickerProv
     );
   }
 
+  // -------------------------------------------------------------- stickers
+
+  List<Json> get _stickers => ((view?['stickers'] as List?) ?? const []).cast<Json>();
+  Json get _stickerWords => (view?['sticker_words'] as Json?) ?? const {};
+  Json? get _opened => _sticker == null ? null : _stickers.where((s) => (s['from'], s['id']) == _sticker).firstOrNull;
+
+  void _openSticker(Json s) {
+    _select(null);
+    setState(() {
+      picked = null;
+      _sticker = (s['from'] as String?, s['id'] as int);
+    });
+  }
+
+  void _putSticker(Json at, String? pin) =>
+      showPutSticker(context, src: src, at: at, pin: pin, friends: ((view?['sticker_friends'] as List?) ?? const []).cast<Json>(), run: _run);
+
+  /// A tap opens its card; a drag moves one of ours at a spot.
+  Widget? _stickerOnMap(Json s, Size size) {
+    final held = _held != null && s['from'] == null && _held!.$1 == s['id'] ? (_held!.$2, _held!.$3) : null;
+    if (held == null && s['lat'] == null) return null;
+    final (lat, lon) = held ?? ((s['lat'] as num).toDouble(), (s['lon'] as num).toDouble());
+    final px = (s['px'] as num).toDouble(), half = px / 2;
+    final at = cam.toScreen(lat, lon, size);
+    final p = at + Offset((s['dx'] as num).toDouble(), (s['dy'] as num).toDouble());
+    if (p.dx < -half || p.dy < -half || p.dx > size.width + half || p.dy > size.height + half) return null;
+    final movable = s['movable'] == true;
+    final id = s['id'] as int;
+    return Positioned(
+      key: ValueKey('map-sticker-${s['from'] ?? 'me'}-$id'),
+      left: p.dx - half - 2,
+      top: p.dy - half - 2,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _openSticker(s),
+        onPanUpdate: !movable
+            ? null
+            : (d) => setState(() {
+                  final from = _held?.$1 == id ? (_held!.$2, _held!.$3) : (lat, lon);
+                  final (la, lo) = cam.fromScreen(cam.toScreen(from.$1, from.$2, size) + d.delta, size);
+                  _held = (id, la, lo);
+                }),
+        onPanEnd: !movable
+            ? null
+            : (_) async {
+                final h = _held;
+                if (h == null) return;
+                await _run('map_move_sticker', {'id': id, 'lat': h.$2, 'lon': h.$3});
+                if (mounted && _held == h) setState(() => _held = null);
+              },
+        child: Container(
+          decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(10), border: Border.all(width: 2, color: (s['from'], id) == _sticker ? Palette.accent : Colors.transparent)),
+          child: MapStickerFace(src: src, s: s, size: px),
+        ),
+      ),
+    );
+  }
+
+  /// All of them, with those whose pin isn't on the map.
+  void _stickersSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(16), children: [
+          Text(_stickerWords['section'] as String? ?? '', style: TextStyle(color: Palette.header, fontSize: 16, fontWeight: FontWeight.bold)),
+          for (final s in _stickers)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: MapStickerFace(src: src, s: s, size: 32),
+              title: Text(s['title'] as String, style: TextStyle(color: Palette.text)),
+              subtitle: Text(s['detail'] as String, style: TextStyle(color: Palette.muted, fontSize: 12)),
+              onTap: () {
+                Navigator.pop(ctx);
+                if (s['lat'] != null) _centre((s['lat'] as num).toDouble(), (s['lon'] as num).toDouble());
+                _openSticker(s);
+              },
+            ),
+        ]),
+      ),
+    );
+  }
+
   Widget _card(Json? f) {
     if (f == null) return const SizedBox.shrink();
     // Core's lines for the card (as the desktop's); the icons are ours.
@@ -799,7 +983,7 @@ class _FriendMapScreenState extends State<FriendMapScreen> with SingleTickerProv
             const SizedBox(height: 8),
             Row(children: [
               FilledButton.icon(
-                onPressed: () => _run('map_buzz', {'aci': f['aci']}).then((_) => _say('Buzzed')),
+                onPressed: () => _buzz(f['aci'] as String),
                 icon: const Icon(Icons.vibration, size: 18),
                 label: const Text('Buzz'),
               ),
@@ -808,6 +992,13 @@ class _FriendMapScreenState extends State<FriendMapScreen> with SingleTickerProv
                 onPressed: () => _tripSheet({'kind': 'friend', 'aci': f['aci']}, f['name'] as String? ?? '', {f['aci'] as String}),
                 icon: const Icon(Icons.navigation_outlined, size: 18),
                 label: const Text('On my way'),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: OutlinedButton(
+                  onPressed: () => _putSticker({'friend': f['aci']}, f['name'] as String? ?? ''),
+                  child: Text(_stickerWords['friend'] as String? ?? '', overflow: TextOverflow.ellipsis),
+                ),
               ),
             ]),
           ]),
@@ -851,6 +1042,15 @@ class _FriendMapScreenState extends State<FriendMapScreen> with SingleTickerProv
               },
               icon: const Icon(Icons.navigation_outlined, size: 18),
               label: const Text('On my way here'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () {
+                setState(() => picked = null);
+                _putSticker({'spot': [lat, lon]}, null);
+              },
+              icon: const Icon(Icons.emoji_emotions_outlined, size: 18),
+              label: Text(_stickerWords['here'] as String? ?? ''),
             ),
             const SizedBox(height: 8),
             TextField(controller: name, decoration: const InputDecoration(hintText: 'Name this place', isDense: true)),
@@ -917,6 +1117,17 @@ class _FriendMapScreenState extends State<FriendMapScreen> with SingleTickerProv
                       ]),
                     ),
                   ),
+                if (_stickers.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: InkWell(
+                      onTap: _stickersSheet,
+                      child: Column(children: [
+                        CircleAvatar(radius: 20, backgroundColor: Palette.input, child: MapStickerFace(src: src, s: _stickers.first, size: 22)),
+                        Text(_stickerWords['section'] as String? ?? '', style: TextStyle(color: Palette.text, fontSize: 11)),
+                      ]),
+                    ),
+                  ),
                 Padding(
                   padding: const EdgeInsets.only(right: 12),
                   child: InkWell(
@@ -945,13 +1156,14 @@ class _FriendMapScreenState extends State<FriendMapScreen> with SingleTickerProv
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(builder: (ctx, set) {
         final shares = ((view?['shares'] as List?) ?? []).cast<Json>();
+        final words = _pickWords;
         // Only one of our devices sends our location (by default a phone).
         final here = view?['source'] == true;
         return SafeArea(
           child: ConstrainedBox(
             constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.7),
             child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(16), children: [
-              Text('You share with', style: TextStyle(color: Palette.header, fontSize: 16, fontWeight: FontWeight.bold)),
+              Text(words['section'] as String? ?? '', style: TextStyle(color: Palette.header, fontSize: 16, fontWeight: FontWeight.bold)),
               const SizedBox(height: 4),
               Text('Each friend separately. Turning the map off stops all of it and tells their maps.', style: TextStyle(color: Palette.muted, fontSize: 12)),
               if (!here) ...[
@@ -970,30 +1182,64 @@ class _FriendMapScreenState extends State<FriendMapScreen> with SingleTickerProv
                       onPressed: () async {
                         if (!await _locationFirst()) return;
                         await _run('map_source', {'on': true});
+                        if (_shareWith != null && ctx.mounted) {
+                          Navigator.pop(ctx);
+                          return _openShare();
+                        }
                         set(() {});
                       },
                       child: const Text('Share my location from this phone'),
                     ),
                   ]),
                 ),
+                // Whom this device knows we share with may still be buzzed.
+                for (final p in shares)
+                  if (_buzzBeside(ctx, p) case final buzz?)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: _face(p['aci'] as String, p['name'] as String? ?? '', 36),
+                      title: Text(p['name'] as String? ?? '', style: TextStyle(color: Palette.header)),
+                      trailing: buzz,
+                    ),
               ],
-              if (here && people.isEmpty)
-                Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Text('Friends you have a 1:1 chat with can be added here.', style: TextStyle(color: Palette.muted))),
+              if (here && !shares.any((s) => s['on'] == true))
+                Padding(padding: const EdgeInsets.only(top: 12), child: Text(words['nobody'] as String? ?? '', style: TextStyle(color: Palette.muted))),
               if (here)
-                for (final p in people)
+                for (final p in shares.where((s) => s['on'] == true))
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     leading: _face(p['aci'] as String, p['name'] as String? ?? '', 36),
                     title: Text(p['name'] as String? ?? '', style: TextStyle(color: Palette.header)),
-                    trailing: Text(_sharing(shares.where((s) => s['aci'] == p['aci']).firstOrNull),
-                        style: TextStyle(color: shares.any((s) => s['aci'] == p['aci'] && s['mode'] != 'off') ? Palette.green : Palette.muted, fontSize: 12)),
+                    // Which of the name they are, and whether our location
+                    // gets to them, in core's words.
+                    subtitle: p['detail'] == null && p['went'] == null
+                        ? null
+                        : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            for (final line in [p['detail'], p['went']])
+                              if (line != null) Text(line as String, style: TextStyle(color: Palette.muted, fontSize: 12)),
+                          ]),
+                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Text(_sharing(p), style: TextStyle(color: Palette.green, fontSize: 12)),
+                      if (_buzzBeside(ctx, p) case final buzz?) buzz,
+                    ]),
                     onTap: () {
                       Navigator.pop(ctx);
                       _editShare(p);
                     },
                   ),
+              if (here)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('map-share-someone'),
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      _shareWithSomeone();
+                    },
+                    icon: const Icon(Icons.person_search_outlined, size: 18),
+                    label: Text(words['open'] as String? ?? ''),
+                  ),
+                ),
               const SizedBox(height: 12),
               if (here && !src.demo)
                 TextButton(
@@ -1059,7 +1305,16 @@ class _FriendMapScreenState extends State<FriendMapScreen> with SingleTickerProv
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Share with ${person['name']}', style: TextStyle(color: Palette.header, fontSize: 16, fontWeight: FontWeight.bold)),
+              Row(children: [
+                _face(aci, person['name'] as String? ?? '', 36),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('Share with ${person['name']}', style: TextStyle(color: Palette.header, fontSize: 16, fontWeight: FontWeight.bold)),
+                    if (person['detail'] != null) Text(person['detail'] as String, style: TextStyle(color: Palette.muted, fontSize: 12)),
+                  ]),
+                ),
+              ]),
               const SizedBox(height: 12),
               Wrap(spacing: 6, runSpacing: 6, children: [
                 for (final m in (e['modes'] as List).cast<Json>())

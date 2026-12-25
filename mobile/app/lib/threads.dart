@@ -260,6 +260,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
       if ((c['type'] == 'messages' && c['group'] == thread['group']) || c['type'] == 'members' || c['type'] == 'servers') _load();
     });
     text.addListener(() => setState(() {}));
+    focus.onKeyEvent = store.enterKey.keys(text, _send);
     // It follows what's typed from the start.
     _lists;
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -346,12 +347,15 @@ class _ThreadScreenState extends State<ThreadScreen> {
     }
   }
 
-  void _startEdit(Json m) => setState(() {
-        editing = m;
-        replyTo = null;
-        final (body, picked) = sourceForBox(store, m);
-        text.setWithMentions(body, picked);
-      });
+  void _startEdit(Json m) {
+    setState(() {
+      editing = m;
+      replyTo = null;
+      final (body, picked) = sourceForBox(store, m);
+      text.setWithMentions(body, picked);
+    });
+    focus.requestFocus();
+  }
 
   void _cancelEdit() => setState(() {
         editing = null;
@@ -379,20 +383,19 @@ class _ThreadScreenState extends State<ThreadScreen> {
       return;
     }
     if (!mounted) return;
-    final t = full.trim();
     final e = editing;
     if (e != null) {
-      if (t.isEmpty) return;
+      if (full.trim().isEmpty) return;
       _cancelEdit();
       // Unchanged: nothing to send. Core refuses what can't be edited.
-      if (t != (e['source'] as String? ?? e['body'])) {
-        await store.run(() => store.guild.call('edit', {'group': e['group'], 'sent_at': e['sent_at'], 'text': t}));
+      if (!GuildStore.unchanged(e, full)) {
+        await store.run(() => store.guild.call('edit', {'group': e['group'], 'sent_at': e['sent_at'], 'text': full}));
       }
       await _load();
       return;
     }
     final files = staged;
-    if (t.isEmpty && files.isEmpty) return;
+    if (full.trim().isEmpty && files.isEmpty) return;
     // Slowmode holds the send, not what's typed or the file (core's rule,
     // guild_core::paste): Send, and the keyboard's send key, wait out its
     // countdown, as in the channel's composer.
@@ -425,11 +428,11 @@ class _ThreadScreenState extends State<ThreadScreen> {
             'server': server,
             'id': thread['id'],
             if (files.isEmpty)
-              'text': t
+              'text': full
             else if (files.length == 1)
-              ...{'path': files.single.path, 'caption': t}
+              ...{'path': files.single.path, 'caption': full}
             else
-              ...{'paths': [for (final f in files) f.path], 'caption': t},
+              ...{'paths': [for (final f in files) f.path], 'caption': full},
             if (r != null) ...{
               'group': thread['group'],
               'reply_to': {'author': r['author'], 'sent_at': r['sent_at']},
@@ -742,6 +745,10 @@ class _ThreadScreenState extends State<ThreadScreen> {
                     icon: Icon(Icons.add_circle_rounded, color: Palette.muted),
                   ),
                 Expanded(
+                  // Keyed: the buttons beside it come and go (editing takes some
+                  // away), and a box made anew would lose its focus, and the
+                  // keyboard with it.
+                  key: const ValueKey('composer-box'),
                   child: Actions(
                     // Pictures pasted or from the keyboard wait above the box,
                     // as in the channel's composer (paste.dart); into an edit
@@ -759,7 +766,10 @@ class _ThreadScreenState extends State<ThreadScreen> {
                           boxOpen ? keyboardPictures(_stage, failed: _notice.show, refused: _pasteRefused) : null,
                       contextMenuBuilder: (context, state) => pasteMenu(context, state,
                           onPicture: boxOpen ? _stage : null, failed: _notice.show, refused: _pasteRefused),
-                      textInputAction: TextInputAction.send,
+                      keyboardType: TextInputType.multiline,
+                      textInputAction: store.enterKey.action,
+                      // The keyboard stays for the next one.
+                      onEditingComplete: text.clearComposing,
                       onSubmitted: (_) => _send(),
                       decoration: InputDecoration(
                         isDense: true,

@@ -16,7 +16,8 @@ pub const INVITE_TO_SERVER: &str = "Invite to Server";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersonRow {
-    /// What it does: "profile", "message", "introduce", "invite", "apps"
+    /// What it does: "profile", "message", "introduce", "invite", "buzz",
+    /// "share_location" (the map's share editor for them), "apps"
     /// (where the bots' user commands go, if there are any), "nickname",
     /// "transfer", "untimeout", "timeout", "kick", "ban", "report" or
     /// "block" (Unblock's too: `MemberActions::blocked`).
@@ -74,6 +75,10 @@ pub fn rows(a: &MemberActions, in_server: bool) -> Vec<PersonRow> {
             (a.introduce, "introduce", crate::new_group::words().introduce_to, false),
             (!a.invite_to.is_empty(), "invite", INVITE_TO_SERVER, false),
         ],
+        vec![
+            (a.buzz, "buzz", crate::friend_map::person::BUZZ, false),
+            (a.share_location.is_some(), "share_location", a.share_location.as_deref().unwrap_or_default(), false),
+        ],
         vec![(in_server, "apps", menu_words::APPS, false)],
         vec![(a.nickname, "nickname", l.nickname.as_str(), false), (a.transfer, "transfer", l.transfer.as_str(), false)],
         vec![
@@ -117,6 +122,8 @@ mod tests {
         let all = MemberActions {
             introduce: true,
             invite_to: vec![InviteServer::default()],
+            buzz: true,
+            share_location: Some("Share Location…".into()),
             nickname: true,
             transfer: true,
             untimeout: true,
@@ -125,7 +132,7 @@ mod tests {
             ban: true,
             ..Default::default()
         };
-        assert_eq!(keys(&all, true), "|profile,message,introduce,invite|apps|nickname,transfer|untimeout,timeout,kick,ban|report,block");
+        assert_eq!(keys(&all, true), "|profile,message,introduce,invite|buzz,share_location|apps|nickname,transfer|untimeout,timeout,kick,ban|report,block");
         assert_eq!(keys(&MemberActions::default(), false), "|profile,message|block");
         assert_eq!(keys(&MemberActions { me: true, nickname: true, ..Default::default() }, true), "|profile|apps|nickname");
         // Block is red, Unblock isn't.

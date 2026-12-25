@@ -3,6 +3,7 @@
 //! and the moments worth a notification.
 
 use super::{weather, FriendView, MapEvent};
+use crate::backend::BackendError;
 use serde::Serialize;
 
 /// "just now", "5 min ago", "3 h ago", "2 d ago".
@@ -92,8 +93,38 @@ pub fn moment(e: &MapEvent, name: impl Fn(&crate::Aci) -> String) -> Option<(Str
         MapEvent::Arrived { name } => ("You've arrived".into(), format!("Your On My Way to {name} has ended")),
         // A trip to a place names it; one to us has no name.
         MapEvent::FriendArrived { who, name: place } => (format!("{} has arrived", name(who)), if place.is_empty() { "They're with you".into() } else { place.clone() }),
+        MapEvent::Sticker { from, emoji, by_pin } => {
+            let place = if *by_pin { "By your pin" } else { "At a spot on the friend map" };
+            (format!("{} put up a sticker for you", name(from)), if emoji.is_empty() { place.into() } else { format!("{emoji} {place}") })
+        }
         MapEvent::Watching { .. } | MapEvent::Changed => return None,
     })
+}
+
+/// Whether our location gets to someone we share with, under their name:
+/// when one last went (None: never yet), whether the newest failed, and
+/// whether there is one to send.
+pub fn went(last: Option<u64>, failing: bool, located: bool, now: u64) -> String {
+    match last {
+        _ if !located => "Not sent yet: waiting for this device's location".into(),
+        None if failing => "Hasn't gone through yet: trying again".into(),
+        None => "Not sent yet".into(),
+        Some(at) if failing => format!("Last went through {}: trying again", ago(at, now)),
+        Some(at) => format!("Sent {}", ago(at, now)),
+    }
+}
+
+/// A buzz that went, said to us.
+pub fn buzzed(name: &str) -> String {
+    format!("Buzzed {name}")
+}
+
+/// A buzz that didn't go, and why if Signal said.
+pub fn buzz_failed(name: &str, e: &BackendError) -> String {
+    match e {
+        BackendError::Unsupported(_) | BackendError::RateLimited { .. } | BackendError::Challenge(_) => format!("Couldn't buzz {name}: {e}"),
+        _ => format!("Couldn't buzz {name}. Check your connection and try again."),
+    }
 }
 
 /// A line on a friend's card: what it says, and which icon goes with it
@@ -179,6 +210,12 @@ mod tests {
         assert_eq!(temperature(-0.4), "0°C");
         assert_eq!(temperature(-2.5), "-3°C");
         assert_eq!(share_label("off", None, now), "Not sharing");
+        let at = now - 5 * 60_000;
+        assert_eq!(went(None, false, false, now), "Not sent yet: waiting for this device's location");
+        assert_eq!(went(None, true, true, now), "Hasn't gone through yet: trying again");
+        assert_eq!(went(None, false, true, now), "Not sent yet");
+        assert_eq!(went(Some(at), true, true, now), "Last went through 5 min ago: trying again");
+        assert_eq!(went(Some(at), false, true, now), "Sent 5 min ago");
         assert_eq!(share_label("precise", None, now), "Precise · always");
         assert_eq!(share_label("approximate", Some(now + 30 * 60_000), now), "Approximate · for 30 more min");
         assert_eq!(share_label("ghost", Some(now + 5 * 3_600_000), now), "Ghost · for 5 more h");
@@ -191,7 +228,11 @@ mod tests {
         assert_eq!(moment(&MapEvent::Bump { with: ada.clone(), count: 3 }, name), Some(("You're with Ada".into(), "3 times now".into())));
         assert_eq!(moment(&MapEvent::FriendArrived { who: ada.clone(), name: "Palace of Fine Arts".into() }, name).unwrap().1, "Palace of Fine Arts");
         assert_eq!(moment(&MapEvent::FriendArrived { who: ada.clone(), name: String::new() }, name).unwrap().1, "They're with you");
+        assert_eq!(moment(&MapEvent::Sticker { from: ada.clone(), emoji: "🎉".into(), by_pin: true }, name), Some(("Ada put up a sticker for you".into(), "🎉 By your pin".into())));
+        assert_eq!(moment(&MapEvent::Sticker { from: ada.clone(), emoji: String::new(), by_pin: false }, name).unwrap().1, "At a spot on the friend map");
         assert_eq!(moment(&MapEvent::Watching { by: ada }, name), None);
+        assert_eq!(buzz_failed("Ada", &BackendError::Other("io".into())), "Couldn't buzz Ada. Check your connection and try again.");
+        assert_eq!(buzz_failed("Ada", &BackendError::RateLimited { retry_after: None }), "Couldn't buzz Ada: Signal is limiting how fast this device sends");
     }
 
     #[test]

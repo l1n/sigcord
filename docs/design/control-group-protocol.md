@@ -24,7 +24,11 @@ they're reassembled per (sender, msgid). Events:
   devices get no Signal history, so they ask. The owner and managers answer.
 * `reaction {target, emoji, add}`: overlay reactions; `target` is Signal's
   own message identity (group, author ACI, sent timestamp).
-* `hello`: marks who runs signal-guilds.
+* `hello`: marks who runs signal-guilds. Said once, on joining, so a
+  device that joins or is linked later never hears it. Any other control
+  event marks its sender as well (`engine/who_runs.rs`), and until one
+  comes the member list says "Hasn’t started sigcord yet", never "Signal
+  app", of someone who syncs.
 
 Members flagged `sync: false` (official-app-only people) are kept out of the
 control group, so they never see this traffic. Tests check this.

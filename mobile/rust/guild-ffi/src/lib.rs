@@ -495,7 +495,7 @@ enum Req {
     // ---- viewed receipts (viewed.rs): someone's voice message played
     Viewed { group: String, author: String, sent_at: u64 },
     // ---- groups in common (in_common.rs)
-    GroupsInCommon { member: String, #[serde(default)] request: bool },
+    GroupsInCommon { member: String, #[serde(default)] request: bool, #[serde(default)] query: Option<String> },
     // ---- the number on the app's icon (app_badge.rs)
     AppBadge { #[serde(default)] group: Option<String> },
     // ---- Delete Server (delete_server.rs)
@@ -724,6 +724,9 @@ enum Req {
     DeveloperMode,
     SetDeveloperMode { on: bool },
     CopyItems { target: guild_core::engine::copy_ids::CopyTarget },
+    // ---- "Enter key sends" (guild_core::engine::enter_key)
+    EnterSends,
+    SetEnterSends { on: bool },
     // ---- texts from the composer (sending.rs)
     StartText { group: String, text: String, #[serde(default)] reply_to: Option<RefJson> },
     StartInThread { server: String, id: String, text: String, #[serde(default)] group: Option<String>, #[serde(default)] reply_to: Option<RefJson> },
@@ -1374,6 +1377,11 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         | Req::DemoCallVideoBy { .. }
         | Req::DemoCallRemoteVideo { .. }) => calls::handle(s, &c, r)?,
         r @ (Req::Home { .. } | Req::HidePlainChats | Req::SetHidePlainChats { .. }) => chats::handle(&c, r)?,
+        Req::EnterSends => Value::Bool(c.enter_sends()),
+        Req::SetEnterSends { on } => {
+            c.set_enter_sends(on);
+            Value::Null
+        }
         r @ (Req::DeveloperMode | Req::SetDeveloperMode { .. } | Req::CopyItems { .. }) => copy_ids::handle(&c, r)?,
         r @ (Req::UnreadMarker { .. } | Req::MessageDepth { .. } | Req::ActedIn { .. } | Req::MarkServerRead { .. }) => unread::handle(&c, r)?,
         Req::NewMessagePeople => to_value(rt.block_on(c.new_message_people()))?,

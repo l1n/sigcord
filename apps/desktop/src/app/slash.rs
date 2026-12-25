@@ -242,7 +242,7 @@ impl GuildApp {
     /// Type into the composer as if by hand (the shots do).
     #[allow(dead_code)]
     pub fn debug_type(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.composer.update(cx, |s, cx| s.set_value(text.to_string(), window, cx));
+        message_box::put(&self.composer, text.to_string(), window, cx);
         self.update_lists(false, cx);
     }
 }

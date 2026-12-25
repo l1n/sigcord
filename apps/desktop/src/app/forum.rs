@@ -6,8 +6,9 @@
 
 use super::*;
 use guild_core::forum_words;
-use crate::forms::{chip, input, label, value};
+use crate::forms::{chip, label, value};
 use gpui_kit::component::button::*;
+use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::{Sizable as _, WindowExt as _};
 
 /// A post's preview (core leaves the title out).
@@ -230,7 +231,7 @@ impl GuildApp {
         let named = file.as_ref().and_then(|p| p.file_name()).map(|n| forum_words::title_from_file(&n.to_string_lossy())).unwrap_or_default();
         let form = cx.new(|cx| PostForm {
             title: super::events::capped(window, cx, "", &named, words.max),
-            body: input(window, cx, words.body_hint.clone(), ""),
+            body: cx.new(|cx| TextareaState::new(window, cx).placeholder(words.body_hint.clone()).auto_grow(3, 10)),
             tags,
             picked: vec![],
             error: None,
@@ -245,7 +246,7 @@ impl GuildApp {
             let ok = Button::new("post-ok").primary().label(words.action.clone()).on_click(move |_, w, cx| {
                 let (title, body, tags, file) = {
                     let f = form2.read(cx);
-                    (value(&f.title, cx), value(&f.body, cx), f.picked.clone(), f.file.clone())
+                    (value(&f.title, cx), f.body.read(cx).value().to_string(), f.picked.clone(), f.file.clone())
                 };
                 if let Some(m) = forum_words::post_problem(&title, media, file.is_some()) {
                     form2.update(cx, |f, cx| {
@@ -322,7 +323,7 @@ fn tag_chips<V: 'static>(tags: &[String], picked: &[String], cx: &mut Context<V>
 
 pub struct PostForm {
     title: Entity<InputState>,
-    body: Entity<InputState>,
+    body: Entity<TextareaState>,
     tags: Vec<String>,
     picked: Vec<String>,
     error: Option<String>,
@@ -395,7 +396,7 @@ impl Render for PostForm {
             .child(label(w.name.to_uppercase()))
             .child(Input::new(&self.title))
             .child(label(w.body.to_uppercase()))
-            .child(Input::new(&self.body))
+            .child(Textarea::new(&self.body))
             .when(!self.tags.is_empty(), |d| d.child(label(w.tags.to_uppercase())).child(chips))
             .child(div().pt_2().text_xs().text_color(t::faint()).child(SharedString::from(w.note.clone())))
             .when_some(self.error.clone(), |d, e| d.child(div().pt_2().text_sm().text_color(t::danger_text()).child(SharedString::from(e))))

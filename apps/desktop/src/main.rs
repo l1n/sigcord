@@ -165,8 +165,9 @@ pub fn data_root() -> PathBuf {
 /// an `Arc<dyn Backend>` and calls this.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn client_for_backend(rt: &Rt, backend: Arc<dyn Backend>, data_dir: PathBuf, vault: guild_core::at_rest::Vault) -> Client {
-    let c = rt.handle().block_on(Client::start(backend, ClientOptions { data_dir: Some(data_dir), vault, ..Default::default() }));
-    friend_map::not_the_source_by_default(&c);
+    // A phone sends our location on the friend map unless this computer is
+    // chosen.
+    let c = rt.handle().block_on(Client::start(backend, ClientOptions { data_dir: Some(data_dir), vault, map_source: false, ..Default::default() }));
     c
 }
 
@@ -742,8 +743,7 @@ fn open_account(rt: &Rt, name: String, dir: PathBuf, vault: guild_core::at_rest:
                         let _ = answered.await;
                     }
                 }
-                let c = Client::start(Arc::new(b), ClientOptions { data_dir: Some(dir), vault, ..Default::default() }).await;
-                friend_map::not_the_source_by_default(&c);
+                let c = Client::start(Arc::new(b), ClientOptions { data_dir: Some(dir), vault, map_source: false, ..Default::default() }).await;
                 let _ = tx.send(LinkProgress::Ready(c));
             });
             Start::Link(rx)

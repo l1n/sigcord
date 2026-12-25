@@ -524,6 +524,10 @@ pub struct OutgoingMessage {
     /// files shows under it while they upload. None: when it goes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sent_at: Option<u64>,
+    /// An edit: the cards the message has, for the backend to send again if
+    /// the text still has their link (an edit is the whole message).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub previews: Vec<LinkPreview>,
     /// A reply (or with `emoji`, a reaction) to a story: Signal's
     /// `StoryContext` (see DESIGN.md, Stories).
     #[serde(default, skip_serializing_if = "Option::is_none")]

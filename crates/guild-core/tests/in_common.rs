@@ -139,6 +139,27 @@ async fn a_plain_group_with_no_server() {
     assert_eq!(w.you.groups_in_common(&w.ada.me()).count(), 1);
 }
 
+/// Dozens of groups: the one last written in comes first (after the
+/// servers), a card shows a few, and a search finds the rest.
+#[tokio::test]
+async fn many_groups() {
+    let w = world().await;
+    for i in 0..70 {
+        w.you_b.create_group(&format!("Group {i:02}"), "", &[w.ada.me()]).await.unwrap();
+    }
+    until("every group", || w.you.groups_in_common(&w.ada.me()).groups.len() == 71).await;
+    let last = w.you.groups_in_common(&w.ada.me()).groups.last().unwrap().clone();
+    w.you.send_text(&group_id(&last.group).unwrap(), "hello", None).await.unwrap();
+    until("it's first", || w.you.groups_in_common(&w.ada.me()).groups[0] == last).await;
+
+    let ada = w.you.groups_in_common(&w.ada.me());
+    assert_eq!((ada.few_servers, ada.few_groups, ada.show_all.as_deref()), (1, 3, Some("Show all 72")));
+    assert_eq!(ada.summary, "1 server and 71 groups in common");
+    assert_eq!(ada.member_of.unwrap(), format!("Member of Night Owls, {}, {} and 69 more", last.name, ada.groups[1].name));
+    let found = w.you.groups_in_common(&w.ada.me()).matching("group 4");
+    assert_eq!((found.servers.len(), found.groups.len()), (0, 10));
+}
+
 /// Nothing for ourselves, or for someone we share nothing with.
 #[tokio::test]
 async fn nothing_for_ourselves_or_strangers() {

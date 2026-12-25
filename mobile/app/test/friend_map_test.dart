@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:signal_guilds/friend_map.dart';
 import 'package:signal_guilds/map_draw.dart';
+import 'package:signal_guilds/native.dart' show NativeError;
 import 'package:signal_guilds/pure.dart';
 import 'package:signal_guilds/theme.dart';
 
@@ -67,6 +68,10 @@ class FakeSource implements MapSource {
   Map<String, dynamic> view;
   List<Map<String, dynamic>> people;
   String? trouble;
+  /// Why a buzz fails, in core's words.
+  String? buzzFails;
+  /// Whom core offers to share with (map_pick), searched by name here.
+  List<Map<String, dynamic>> picks = [];
   final calls = <(String, Map<String, dynamic>)>[];
   final controller = StreamController<Map<String, dynamic>>.broadcast();
 
@@ -78,6 +83,11 @@ class FakeSource implements MapSource {
         return {'view': view, 'people': people, 'credits': [
             ['© OpenStreetMap contributors', 'https://www.openstreetmap.org/copyright']
           ], 'trouble': trouble};
+      case 'map_buzz':
+        if (buzzFails != null) throw NativeError(buzzFails!);
+        return 'Buzzed ${params['aci'] == 'bea' ? 'Bea' : 'Ada'}';
+      case 'map_pick':
+        return [for (final p in picks) if ('${p['name']}'.toLowerCase().contains('${params['query']}'.toLowerCase())) p];
       case 'map_enable':
         view = {...view, 'enabled': params['on']};
         return null;
@@ -110,6 +120,15 @@ class FakeSource implements MapSource {
   @override
   bool get demo => true;
 }
+
+/// Core's words for choosing whom to share with (friend_map::person).
+const pickWords = {
+  'open': 'Share with someone…',
+  'section': 'You share with',
+  'nobody': 'No one yet.',
+  'search': 'Search people',
+  'empty': 'No one by that name.',
+};
 
 Map<String, dynamic> enabledView() => {
       'enabled': true,
@@ -156,8 +175,9 @@ Map<String, dynamic> enabledView() => {
         }
       ],
       'shares': [
-        {'aci': 'ada', 'name': 'Ada', 'mode': 'precise', 'until': null, 'frozen': null, 'place_names': true, 'weather': false, 'on_trip': false}
+        {'aci': 'ada', 'name': 'Ada', 'mode': 'precise', 'until': null, 'frozen': null, 'place_names': true, 'weather': false, 'on_trip': false, 'on': true}
       ],
+      'pick_words': pickWords,
       'watchers': [],
       'trip': null,
       'places': [],
@@ -274,6 +294,53 @@ void main() {
     await tester.pump(const Duration(seconds: 7));
   });
 
+  for (final here in [true, false]) {
+    testWidgets('someone who doesn’t share back can be buzzed, source: $here', (tester) async {
+      tester.view.physicalSize = const Size(1080, 2200);
+      tester.view.devicePixelRatio = 2.5;
+      addTearDown(tester.view.reset);
+      Map<String, dynamic> share(String aci, bool buzz) =>
+          {'aci': aci, 'name': aci == 'ada' ? 'Ada' : 'Bea', 'on': true, 'mode': 'precise', 'until': null, 'frozen': null, 'place_names': false, 'weather': false, 'on_trip': false, 'can_buzz': buzz, 'went': here ? 'Sent 5 min ago' : null};
+      final src = FakeSource({
+        ...enabledView(),
+        'source': here,
+        'shares': [share('ada', false), share('bea', true)]
+      }, people: [
+        {'aci': 'ada', 'name': 'Ada'},
+        {'aci': 'bea', 'name': 'Bea'},
+        {'aci': 'cy', 'name': 'Cy'}
+      ]);
+      await tester.pumpWidget(MaterialApp(home: FriendMapScreen(source: src)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      Future<void> buzz() async {
+        await tester.tap(find.text('Sharing'));
+        await tester.pumpAndSettle();
+        // Core's word on whether our location gets to them.
+        expect(find.text('Sent 5 min ago'), findsNWidgets(here ? 2 : 0));
+        // Bea alone: Ada has a card, and nothing's shared with Cy.
+        expect(find.text('Buzz'), findsOneWidget);
+        expect(find.ancestor(of: find.text('Buzz'), matching: find.widgetWithText(ListTile, 'Bea')), findsOneWidget);
+        await tester.tap(find.text('Buzz'));
+        await tester.pumpAndSettle();
+        expect(find.byType(BottomSheet), findsNothing);
+      }
+
+      // One that didn't go says so, and not that it went.
+      src.buzzFails = "Couldn't buzz Bea. Check your connection and try again.";
+      await buzz();
+      expect(find.text(src.buzzFails!), findsOneWidget);
+      expect(find.text('Buzzed Bea'), findsNothing);
+      src.buzzFails = null;
+      await buzz();
+      expect(find.text('Buzzed Bea'), findsOneWidget);
+      expect(src.calls.where((c) => c.$1 == 'map_buzz').map((c) => c.$2['aci']), ['bea', 'bea']);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 7));
+    });
+  }
+
   testWidgets('the share editor draws core’s modes, how long and extras', (tester) async {
     tester.view.physicalSize = const Size(1080, 2200);
     tester.view.devicePixelRatio = 2.5;
@@ -300,6 +367,102 @@ void main() {
     expect(find.text((e['weather'] as Map)['label'] as String), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 7));
+  });
+
+  group('choosing whom to share with', () {
+    final crowd = [
+      for (var i = 0; i < 200; i++) {'aci': 'p$i', 'name': 'Person $i', 'detail': null, 'line': null},
+      {'aci': 'sam1', 'name': 'Sam', 'detail': '+1 555 010 0102', 'line': '+1 555 010 0102'},
+      {'aci': 'sam2', 'name': 'Sam', 'detail': 'Member of Family', 'line': 'Member of Family'},
+    ];
+
+    Future<FakeSource> open(WidgetTester tester, {bool enabled = true, bool here = true, Map<String, dynamic>? shareWith}) async {
+      tester.view.physicalSize = const Size(1080, 2200);
+      tester.view.devicePixelRatio = 2.5;
+      addTearDown(tester.view.reset);
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(Whereabouts.ch, (call) async => call.method == 'state' ? {'precise': true, 'coarse': true, 'background': true} : null);
+      addTearDown(() => messenger.setMockMethodCallHandler(Whereabouts.ch, null));
+      final src = FakeSource({...enabledView(), 'enabled': enabled, 'source': here})..picks = crowd;
+      await tester.pumpWidget(MaterialApp(home: FriendMapScreen(source: src, shareWith: shareWith)));
+      await tester.pumpAndSettle(const Duration(milliseconds: 50), EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
+      return src;
+    }
+
+    Future<void> done(WidgetTester tester) async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 7));
+    }
+
+    testWidgets('only those we share with are listed; the rest are found by a search', (tester) async {
+      final src = await open(tester);
+      await tester.tap(find.text('Sharing'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ListTile), findsOneWidget);
+      expect(find.text('Person 1'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('map-share-someone')));
+      await tester.pumpAndSettle();
+      // Drawn as it scrolls, not 200 at once.
+      expect(tester.widgetList(find.byType(ListTile)).length, lessThan(40));
+      await tester.enterText(find.byKey(const ValueKey('people-search')), 'sam');
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
+      expect(find.text('Sam'), findsNWidgets(2));
+      expect(find.text('+1 555 010 0102'), findsOneWidget);
+      await tester.tap(find.text('Member of Family'));
+      await tester.pumpAndSettle();
+      // Their settings, saying which Sam; nothing's shared yet.
+      expect(find.text('Share with Sam'), findsOneWidget);
+      expect(find.text('Member of Family'), findsOneWidget);
+      expect(src.calls.any((c) => c.$1 == 'map_share'), isFalse);
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Precise'));
+      await tester.pumpAndSettle();
+      expect(src.calls.lastWhere((c) => c.$1 == 'map_share').$2['aci'], 'sam2');
+      await done(tester);
+    });
+
+    testWidgets('a search that finds no one says so', (tester) async {
+      await open(tester);
+      await tester.tap(find.text('Sharing'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('map-share-someone')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('people-search')), 'zz');
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
+      expect(find.text('No one by that name.'), findsOneWidget);
+      await done(tester);
+    });
+
+    const sam = {'aci': 'sam1', 'name': 'Sam'};
+    testWidgets('from their menu: their settings at once', (tester) async {
+      await open(tester, shareWith: sam);
+      expect(find.text('Share with Sam'), findsOneWidget);
+      expect(find.text('+1 555 010 0102'), findsOneWidget);
+      await done(tester);
+    });
+
+    testWidgets('from their menu, the map off: turning it on comes first', (tester) async {
+      final src = await open(tester, enabled: false, shareWith: sam);
+      expect(find.text('Share with Sam'), findsNothing);
+      expect(src.calls.any((c) => c.$1 == 'map_enable' || c.$1 == 'map_share'), isFalse);
+      await tester.scrollUntilVisible(find.text('Turn on the friend map'), 200);
+      await tester.tap(find.text('Turn on the friend map'));
+      await tester.pumpAndSettle();
+      expect(find.text('Share with Sam'), findsOneWidget);
+      expect(src.calls.any((c) => c.$1 == 'map_share'), isFalse);
+      await done(tester);
+    });
+
+    testWidgets('from their menu, another device shares: that comes first', (tester) async {
+      final src = await open(tester, here: false, shareWith: sam);
+      expect(find.text('Share with Sam'), findsNothing);
+      await tester.tap(find.text('Share my location from this phone'));
+      await tester.pumpAndSettle();
+      expect(src.calls.any((c) => c.$1 == 'map_source'), isTrue);
+      expect(find.text('Share with Sam'), findsOneWidget);
+      await done(tester);
+    });
   });
 
   testWidgets('our own pin is named, and follows our location', (tester) async {

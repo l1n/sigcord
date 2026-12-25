@@ -19,7 +19,7 @@ pub(super) struct AutoModBlock {
 
 /// What a refused send puts back: the box, the text as typed, its files.
 pub(super) struct Restore {
-    pub input: Entity<InputState>,
+    pub input: Entity<MessageBox>,
     pub text: String,
     pub files: Vec<PendingFile>,
     /// The reply bar it went with: the channel's, or the thread's.
@@ -103,7 +103,7 @@ impl GuildApp {
             // Back in the box, unless they've started typing again.
             if restore.input.read(cx).value().trim().is_empty() {
                 let content = self.source_to_content(&restore.text);
-                restore.input.update(cx, |s, cx| s.set_value(content, w, cx));
+                message_box::put(&restore.input, content, w, cx);
             }
             if thread.is_none() && self.selected_group.as_ref() == Some(&group) {
                 if self.pending_files.is_empty() {

@@ -18,6 +18,9 @@ use crate::manifest::Manifest;
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
+mod source;
+pub use source::source;
+
 /// Signal's placeholder for a mention.
 pub const MENTION: char = '\u{FFFC}';
 
@@ -96,8 +99,14 @@ fn utf16_len(s: &str) -> u32 {
     s.encode_utf16().count() as u32
 }
 
+/// What a backslash makes plain text, as in Discord: a character of a
+/// marker, or the `<` of a mention.
+const ESCAPABLE: [char; 6] = ['*', '_', '~', '|', '`', '<'];
+
 /// Discord-style text → Signal body and ranges. Unmatched markers stay as
-/// typed; nothing is parsed inside a code span.
+/// typed; nothing is parsed inside a code span; `\*` is a plain `*`. A
+/// backslash before anything else is just one, so only those right before
+/// a marker are written twice (`C:\\**x**`).
 pub fn compose(text: &str) -> (String, Vec<BodyRange>) {
     let mut body = String::new();
     let mut ranges = vec![];
@@ -114,6 +123,18 @@ pub fn compose(text: &str) -> (String, Vec<BodyRange>) {
     ];
     let mut rest = text;
     'outer: while !rest.is_empty() {
+        if rest.starts_with('\\') {
+            let after = rest.trim_start_matches('\\');
+            let n = rest.len() - after.len();
+            let escaping = after.starts_with(ESCAPABLE);
+            body.extend(std::iter::repeat_n('\\', if escaping { n / 2 } else { n }));
+            rest = after;
+            if escaping && n % 2 == 1 {
+                body.push_str(&after[..1]);
+                rest = &after[1..];
+            }
+            continue;
+        }
         // A mention: <@aci>
         if let Some(after) = rest.strip_prefix("<@") {
             if let Some(end) = after.find('>') {
@@ -133,13 +154,22 @@ pub fn compose(text: &str) -> (String, Vec<BodyRange>) {
                 let word_after = after.chars().next().map(|c| c.is_alphanumeric()).unwrap_or(false);
                 let opening_ok = *m != "_" || !word_before;
                 let closing_ok = *m != "_" || !word_after;
+                // "***" ending `*this***`: the `*` opened last closes first.
+                if *m == "**" && after.starts_with('*') && open.last().is_some_and(|o| o.0 == "*" && utf16_len(&body) > o.2) && !body.ends_with(char::is_whitespace) {
+                    continue;
+                }
                 if let Some(i) = open.iter().rposition(|(om, ..)| om == m).filter(|_| closing_ok) {
                     // Close (only if something is inside). Markers opened
                     // inside and never closed were literal text.
                     if utf16_len(&body) > open[i].2 {
-                        let inner = open.split_off(i + 1);
-                        restore(&mut body, &mut ranges, inner);
+                        let mut inner = open.split_off(i + 1);
                         let (_, k, start, _) = open.pop().unwrap();
+                        // "***both** one*": those opened at one place may
+                        // close in either order.
+                        if m.starts_with('*') && inner.iter().all(|o| o.0.starts_with('*') && o.2 == start) {
+                            open.append(&mut inner);
+                        }
+                        restore(&mut body, &mut ranges, inner);
                         let len = utf16_len(&body) - start;
                         ranges.push(BodyRange { start, length: len, kind: k });
                         rest = after;
@@ -339,8 +369,9 @@ fn last_group_at(groups: &[(Range<usize>, u16)], at: usize) -> Option<usize> {
     at.checked_sub(1).and_then(|b| groups.iter().find(|g| g.0.contains(&b)).map(|g| g.0.start))
 }
 
-/// Body and ranges → the Discord-style text [`compose`] reads back (to edit
-/// a message as written).
+/// Body and ranges → Discord-style text, for reading what was typed (a
+/// command's options). To edit a message, [`source`], which [`compose`]
+/// reads back the same whatever is in it.
 pub fn markdown(body: &str, ranges: &[BodyRange]) -> String {
     fn marker(k: &RangeKind) -> &'static str {
         match k {

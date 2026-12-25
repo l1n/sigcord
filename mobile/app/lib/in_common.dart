@@ -3,7 +3,8 @@
 // see DESIGN.md, Groups in common). The friend map's card and the profile
 // sheets show one line, "1 server and 1 group in common", that opens into
 // the list; a 1:1 chat's details show the list; its start shows Signal's
-// "Member of A, B and C". Each server, channel and group opens there.
+// "Member of A, B and C". Each server, channel and group opens there. They
+// draw core's few, then "Show all 71", which opens them all with a search.
 
 import 'dart:async';
 
@@ -12,6 +13,7 @@ import 'package:flutter/material.dart';
 
 import 'core_icons.dart';
 import 'emoji.dart' show EmojiText;
+import 'people_picker.dart' show PeopleSearch;
 import 'store.dart';
 import 'theme.dart';
 
@@ -129,7 +131,7 @@ class _InCommonViewState extends State<InCommonView> {
                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
           ),
           if (caution != null) cautionLine(padding: const EdgeInsets.fromLTRB(16, 0, 16, 4)),
-          if (any) _list(indent: 16),
+          if (any) _few(indent: 16),
         ]);
       case InCommonLook.memberOf:
         final line = d['member_of'] as String?;
@@ -149,7 +151,7 @@ class _InCommonViewState extends State<InCommonView> {
             ),
           ),
           if (caution != null) cautionLine(),
-          if (open) _list(indent: 0),
+          if (open) _few(indent: 0),
         ]);
       case InCommonLook.compact:
         return Column(key: const ValueKey('in-common'), crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
@@ -167,72 +169,186 @@ class _InCommonViewState extends State<InCommonView> {
               ]),
             ),
           ),
-          // Kept to a few rows on the map's card; the rest scrolls.
-          if (open) ConstrainedBox(constraints: const BoxConstraints(maxHeight: 260), child: SingleChildScrollView(child: _list(indent: 0))),
+          // Kept short on the map's card: servers with many channels
+          // scroll, over the way to all of it, which always shows.
+          if (open) ...[
+            ConstrainedBox(constraints: const BoxConstraints(maxHeight: 260), child: SingleChildScrollView(child: _few(indent: 0, showAll: false))),
+            if (_showAllRow(d, indent: 0, onAll: _showAll) case final row?) row,
+          ],
         ]);
     }
   }
 
-  Widget _list({required double indent}) {
-    Widget row(Key key, Widget lead, String text, VoidCallback onTap, {double pad = 0, String? sub, bool strong = false}) => InkWell(
-          key: key,
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(6),
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(indent + pad, 6, indent, 6),
-            child: Row(children: [
-              SizedBox(width: 22, child: Center(child: lead)),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(text,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: strong ? Palette.header : Palette.text, fontWeight: strong ? FontWeight.w700 : null)),
-              ),
-              if (sub != null) ...[
-                const SizedBox(width: 8),
-                Flexible(child: Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.muted, fontSize: 12.5))),
-              ],
-            ]),
-          ),
-        );
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-      for (final s in servers) ...[
-        row(
-          ValueKey('in-common-server-${s['id']}'),
-          switch ((s['icon_emoji'] as String?, widget.store)) {
-            (final String e, final GuildStore store) when e.isNotEmpty =>
-              ListenableBuilder(listenable: store, builder: (_, __) => EmojiText(e, store: store, maxLines: 1, emojiSize: 18)),
-            (final String e, null) when e.isNotEmpty => Text(e, style: const TextStyle(fontSize: 16)),
-            _ => Icon(Icons.dns_outlined, size: 18, color: Palette.muted),
+  /// As many as core says a card shows, and the ways to the rest.
+  Widget _few({required double indent, bool showAll = true}) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ..._places(data!, store: widget.store, indent: indent, onOpen: widget.onOpen, onAll: _showAll),
+        if (showAll)
+          if (_showAllRow(data!, indent: indent, onAll: _showAll) case final row?) row,
+      ]);
+
+  /// The whole list, with a search. A tap on a place closes it first.
+  void _showAll() => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        builder: (ctx) => _AllInCommon(
+          call: widget.call,
+          aci: widget.aci,
+          first: data!,
+          store: widget.store,
+          onOpen: (group, server) {
+            Navigator.pop(ctx);
+            widget.onOpen(group, server);
           },
-          s['name'] as String? ?? '',
-          () {
-            // The server: its first channel we share, or the server itself.
-            final first = ((s['channels'] as List?) ?? const []).cast<Json>().firstOrNull;
-            widget.onOpen(first?['group'] as String?, s['id'] as String?);
-          },
-          strong: true,
-          sub: s['nickname'] == null ? null : 'as ${s['nickname']}',
         ),
-        for (final c in ((s['channels'] as List?) ?? const []).cast<Json>())
-          row(
-            ValueKey('in-common-channel-${c['group']}'),
-            Icon(channelIcon(c['kind'] as String?), size: 16, color: Palette.muted),
-            c['name'] as String? ?? '',
-            () => widget.onOpen(c['group'] as String?, s['id'] as String?),
-            pad: 18,
-          ),
-      ],
-      for (final g in groups)
+      );
+}
+
+/// The places in [d], a row each. With [onAll], a card's: as many as core
+/// says (`few_…`), each server's "+9 more" opening the rest.
+List<Widget> _places(Json d, {GuildStore? store, required double indent, required OpenPlace onOpen, VoidCallback? onAll}) {
+  Iterable<Json> few(Json of, String what) {
+    final all = ((of[what] as List?) ?? const []).cast<Json>();
+    return onAll == null ? all : all.take(of['few_$what'] as int? ?? all.length);
+  }
+
+  Widget row(Key key, Widget lead, String text, VoidCallback onTap, {double pad = 0, String? sub, bool strong = false, Color? color}) =>
+      _row(key, lead, text, onTap, indent: indent, pad: pad, sub: sub, strong: strong, color: color);
+  return [
+    for (final s in few(d, 'servers')) ...[
+      row(
+        ValueKey('in-common-server-${s['id']}'),
+        switch ((s['icon_emoji'] as String?, store)) {
+          (final String e, final GuildStore store) when e.isNotEmpty =>
+            ListenableBuilder(listenable: store, builder: (_, __) => EmojiText(e, store: store, maxLines: 1, emojiSize: 18)),
+          (final String e, null) when e.isNotEmpty => Text(e, style: const TextStyle(fontSize: 16)),
+          _ => Icon(Icons.dns_outlined, size: 18, color: Palette.muted),
+        },
+        s['name'] as String? ?? '',
+        () {
+          // The server: its first channel we share, or the server itself.
+          final first = ((s['channels'] as List?) ?? const []).cast<Json>().firstOrNull;
+          onOpen(first?['group'] as String?, s['id'] as String?);
+        },
+        strong: true,
+        sub: s['nickname'] == null ? null : 'as ${s['nickname']}',
+      ),
+      for (final c in few(s, 'channels'))
         row(
-          ValueKey('in-common-group-${g['group']}'),
-          Icon(Icons.group_outlined, size: 18, color: Palette.muted),
-          g['name'] as String? ?? '',
-          () => widget.onOpen(g['group'] as String?, null),
-          strong: true,
+          ValueKey('in-common-channel-${c['group']}'),
+          Icon(channelIcon(c['kind'] as String?), size: 16, color: Palette.muted),
+          c['name'] as String? ?? '',
+          () => onOpen(c['group'] as String?, s['id'] as String?),
+          pad: 18,
         ),
-    ]);
+      if (onAll != null && s['more_channels'] != null)
+        row(ValueKey('in-common-more-${s['id']}'), const SizedBox.shrink(), s['more_channels'] as String, onAll, pad: 18, color: Palette.link),
+    ],
+    for (final g in few(d, 'groups'))
+      row(
+        ValueKey('in-common-group-${g['group']}'),
+        Icon(Icons.group_outlined, size: 18, color: Palette.muted),
+        g['name'] as String? ?? '',
+        () => onOpen(g['group'] as String?, null),
+        strong: true,
+      ),
+  ];
+}
+
+/// "Show all 71", when a card doesn't show it all.
+Widget? _showAllRow(Json d, {required double indent, required VoidCallback onAll}) => d['show_all'] == null
+    ? null
+    : _row(const ValueKey('in-common-show-all'), Icon(Icons.expand_more, size: 18, color: Palette.link), d['show_all'] as String, onAll,
+        indent: indent, color: Palette.link);
+
+Widget _row(Key key, Widget lead, String text, VoidCallback onTap,
+    {required double indent, double pad = 0, String? sub, bool strong = false, Color? color}) =>
+    InkWell(
+      key: key,
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(6),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(indent + pad, 6, indent, 6),
+        child: Row(children: [
+          SizedBox(width: 22, child: Center(child: lead)),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: color ?? (strong ? Palette.header : Palette.text), fontWeight: strong ? FontWeight.w700 : null)),
+          ),
+          if (sub != null) ...[
+            const SizedBox(width: 8),
+            Flexible(child: Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.muted, fontSize: 12.5))),
+          ],
+        ]),
+      ),
+    );
+
+/// Everything in common, with a search over it.
+class _AllInCommon extends StatefulWidget {
+  const _AllInCommon({required this.call, required this.aci, required this.first, required this.store, required this.onOpen});
+  final InCommonCaller call;
+  final String aci;
+
+  /// All of it, as the card has it.
+  final Json first;
+  final GuildStore? store;
+  final OpenPlace onOpen;
+
+  @override
+  State<_AllInCommon> createState() => _AllInCommonState();
+}
+
+class _AllInCommonState extends State<_AllInCommon> {
+  late Json found = widget.first;
+  int _ask = 0;
+
+  Future<void> _find(String query) async {
+    final ask = ++_ask;
+    try {
+      final r = await widget.call('groups_in_common', {'member': widget.aci, 'query': query});
+      // Unless they've typed on since.
+      if (mounted && ask == _ask && r is Map) setState(() => found = r.cast<String, dynamic>());
+    } catch (_) {
+      // The last answer stays.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final words = (widget.first['search'] as Map?) ?? const {};
+    final rows = _places(found, store: widget.store, indent: 16, onOpen: widget.onOpen);
+    return Padding(
+      // Above the keyboard.
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SafeArea(
+        child: SizedBox(
+          height: MediaQuery.sizeOf(context).height * 0.6,
+          child: Column(key: const ValueKey('in-common-all'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+              child: Text(widget.first['summary'] as String? ?? '', style: TextStyle(color: Palette.header, fontSize: 16, fontWeight: FontWeight.bold)),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: PeopleSearch(field: const ValueKey('in-common-search'), hint: words['placeholder'] as String? ?? '', onSearch: _find),
+            ),
+            Expanded(
+              child: rows.isEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(words['empty'] as String? ?? '', textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
+                    )
+                  : ListView.builder(itemCount: rows.length, itemBuilder: (_, i) => rows[i]),
+            ),
+          ]),
+        ),
+      ),
+    );
   }
 }
 

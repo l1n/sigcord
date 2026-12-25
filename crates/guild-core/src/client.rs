@@ -23,8 +23,10 @@ mod bridge;
 mod call_links;
 mod challenge;
 mod copy_ids;
+mod enter_key;
 mod debug_log;
 mod delete_server;
+mod edits;
 mod emoji_use;
 mod fetch_later;
 mod group_failed;
@@ -172,6 +174,9 @@ pub struct ClientOptions {
     /// The first wait before trying a server's failed Signal group changes
     /// again; it doubles each time (see `client/reconciling.rs`).
     pub group_retry: Duration,
+    /// Whether this device sends our location on the friend map until told
+    /// otherwise: a phone does, a computer waits to be chosen.
+    pub map_source: bool,
 }
 
 impl Default for ClientOptions {
@@ -193,6 +198,7 @@ impl Default for ClientOptions {
             files_pause: Duration::from_secs(60),
             files_retry: Duration::from_secs(10),
             group_retry: Duration::from_secs(10),
+            map_source: true,
         }
     }
 }
@@ -458,7 +464,7 @@ impl Client {
         }
         let (tx, _) = broadcast::channel(4096);
         let opts_dir = opts.data_dir.clone();
-        let files_pause = opts.files_pause;
+        let (files_pause, map_source) = (opts.files_pause, opts.map_source);
         let vault = opts.vault.clone();
         let client = Client {
             inner: Arc::new(Inner {
@@ -493,7 +499,7 @@ impl Client {
                 last_plan: Mutex::new(HashMap::new()),
                 shutdown: tokio::sync::Notify::new(),
                 chats_changed: tokio::sync::Notify::new(),
-                map: friend_map_glue::MapCell::new(opts_dir.as_deref(), &vault),
+                map: friend_map_glue::MapCell::new(opts_dir.as_deref(), &vault, map_source),
                 outbox: Default::default(),
                 cdn: crate::cdn::Breaker::new(files_pause),
                 places: Mutex::default(),
@@ -958,12 +964,8 @@ impl Client {
                 if now.body == body {
                     return;
                 }
-                let msg = self.with_timer(&target, OutgoingMessage { body, edit_of: Some(copy_sent_at), ..Default::default() });
-                match self.inner.backend.send(&target, msg.clone()).await {
-                    Ok(_) => {
-                        let ch = self.inner.engine.lock().unwrap().record_sent(target, copy_sent_at, &msg);
-                        self.emit(ch);
-                    }
+                match self.send_edit(&target, copy_sent_at, OutgoingMessage { body, ..Default::default() }).await {
+                    Ok(ch) => self.emit(ch),
                     Err(e) => tracing::warn!("passing on an edit of a followed post failed: {e}"),
                 }
             }
@@ -1489,7 +1491,7 @@ impl Client {
         if self.inner.engine.lock().unwrap().is_media(group) {
             return Err(ClientError::Invalid("a media channel's posts need an image or video (create_media_post)".into()));
         }
-        let text = if body.trim().is_empty() { format!("**{title}**") } else { format!("**{title}**\n{}", body.trim()) };
+        let text = prepare_text::post_source(title, body);
         Ok((title.to_string(), text))
     }
 
@@ -1515,7 +1517,7 @@ impl Client {
         if !crate::file_types::media_post_ok(path) {
             return Err(ClientError::Invalid("a media post is an image or video".into()));
         }
-        let text = if body.trim().is_empty() { format!("**{title}**") } else { format!("**{title}**\n{}", body.trim()) };
+        let text = prepare_text::post_source(title, body);
         Ok((title.to_string(), text))
     }
 
@@ -2966,10 +2968,8 @@ impl Client {
             return Err(ClientError::ThreadArchived);
         }
         let (body, ranges) = self.prepare_text(group, text, false)?;
-        let msg = self.with_timer(group, OutgoingMessage { body, ranges, edit_of: Some(sent_at), ..Default::default() });
         let seen = self.acting(group);
-        self.inner.backend.send(group, msg.clone()).await.map_err(|e| self.refusal(group, Attempt::Edit, e))?;
-        let ch = self.inner.engine.lock().unwrap().record_sent(*group, sent_at, &msg);
+        let ch = self.send_edit(group, sent_at, OutgoingMessage { body, ranges, ..Default::default() }).await.map_err(|e| self.refusal(group, Attempt::Edit, e))?;
         self.emit(ch);
         self.acted(group, seen);
         Ok(())

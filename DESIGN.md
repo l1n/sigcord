@@ -60,6 +60,7 @@ gets its own file and a line here.
 - [Spam checks (`challenge.rs`, `client/challenge.rs`, `Backend::answer_challenge`, `lib/captcha.dart`, `app/captcha.rs`)](docs/design/spam-checks.md) (cited as "Spam checks")
 - [Sending texts (`start_text`, `outbox::Turn`)](docs/design/sending-files.md#texts-start_text)
 - [What we type, and @mentions (`client/prepare_text.rs`, `mention.rs`, guild-ffi `mention.rs`, `lib/mention_field.dart`, `app/mention.rs`)](docs/design/composing.md) (cited as "What we type")
+  - [Enter and new lines (`engine/enter_key.rs`, `rich/source.rs`, `lib/enter_key.dart`, `app/message_box.rs`)](docs/design/composing.md#enter-and-new-lines-engineenter_keyrs-richsourcers-libenter_keydart-appmessage_boxrs): what Enter does, and what an edit opens on
   - [Typed shortcuts and emoji suggestions (`typed_shortcut.rs`, `emoji/complete.rs`, `composer_lists`)](docs/design/composing.md#typed-shortcuts-and-emoji-suggestions-typed_shortcutrs-clienttyped_shortcutrs-emojicompleters-appcomposer_listsrs-libcomposer_listsdart): `+:emoji:` reacts to the newest message, `s/old/new` edits your last, `:` lists emoji, in threads too
 - [The message view (`views/message.rs`, `engine/message_actions.rs`, `rich.rs`, `media::kind`, `lib/message_view.dart`)](docs/design/message-view.md) (cited as "The message view")
 - [Unsent messages kept across restarts (`outbox::Saved`, `Store::put_send`)](docs/design/sending-files.md#kept-across-restarts-outboxsaved-storeput_send)
@@ -74,6 +75,7 @@ gets its own file and a line here.
 - [View-once media (`engine/view_once.rs`, `client/view_once.rs`, guild-presage `view_once.rs`, `lib/view_once.dart`, `app/view_once.rs`)](docs/design/view-once.md) (cited as "View-once media")
 - [Videos and GIFs (`crates/guild-core/src/media.rs`, `client/play.rs`, `apps/desktop/src/player.rs`, `app/playback.rs`, `lib/player.dart`, `Player.kt`, `Player.swift`)](docs/design/videos-and-gifs.md) (cited as "Videos and GIFs")
   - [Videos on Linux and Windows (`guild_core::video_play`, `player/soft.rs`, `sound/stream.rs`)](docs/design/desktop-video.md) (cited as "Videos on Linux and Windows"): core's own player, H.264 and HEVC in Rust, the limits on a received file
+- [Link cards (guild-presage `link_cards.rs`, `client/edits.rs`, presage's `previews.rs`)](docs/design/link-cards.md) (cited as "Link cards")
 - [Viewed receipts (`engine/viewed.rs`, `client/viewed.rs`, guild-presage `viewed.rs`, guild-ffi `viewed.rs`, `lib/viewed.dart`, `app/viewed.rs`)](docs/design/viewed-receipts.md) (cited as "Viewed receipts")
 - [Slow networks (`cdn.rs`, `client/fetch_later.rs`, guild-presage `cdn.rs` and `pack_list.rs`, guild-ffi `lanes.rs`, `lib/lanes.dart`, `lib/unreachable.dart`)](docs/design/slow-networks.md) (cited as "Slow networks")
 - [Staying connected (guild-presage `download.rs` and `reconnect.rs`)](docs/design/staying-connected.md) (cited as "Staying connected")

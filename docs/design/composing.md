@@ -59,6 +59,38 @@ sent ✅, and the phone wrote mentions by swapping names for ACIs, so
   keystroke, so it stays local; the two rules differ slightly (the
   phone's excludes `<`, `>` and `@` from a query).
 
+## Enter and new lines (`engine/enter_key.rs`, `rich/source.rs`, `lib/enter_key.dart`, `app/message_box.rs`)
+
+* **On-screen keyboards.** Enter starts a new line, in a new message, an
+  edit and a story's reply, in chats and threads; the Send (Save edit)
+  button sends. As Signal's and Discord's phone apps. The composers asked
+  the keyboard for a Send key, so no second line could be typed. Settings
+  has Signal's "Enter key sends", off at first, kept with this device's
+  other settings (never synced); its words are core's.
+* **Hardware keyboards**, and the desktop app: Enter sends, Shift+Enter
+  starts a line, whatever the setting. Android's on-screen keyboards may
+  type Enter as a key press too; it has no scan code, so it isn't taken for
+  a real one (nor is `adb shell input keyevent 66`). The Enter that ends an
+  input method's composition does neither: Android's never reaches the app,
+  and iOS's and the desktop's are left alone while text is composed.
+* **The desktop's boxes** were one-line inputs. Shift+Enter did nothing, a
+  paste lost its line breaks and an edit of several lines was drawn as one.
+  Now they're text areas that grow to twelve lines, then scroll. Shift+Enter
+  in an open list starts a line rather than picking.
+* **What an edit opens on** is `rich::source`: the text that, sent as it
+  is, makes the same message. Formatting comes back as markers; what only
+  looks like a marker (`*sic*`, the shrug's arms, from Signal's own app or
+  typed escaped) comes back with a backslash. Two things can't be written
+  as markers and are dropped by an edit: a style over nothing but spaces or
+  a line break, and code around a mention. Lists,
+  quotes, blank lines and indentation are plain text and stay as they are.
+* **Backslashes.** `\*`, `\_`, `\~`, `\|`, a backtick and `<` after a
+  backslash are themselves, as on Discord. Before anything else a backslash
+  is a backslash.
+* **Whether anything changed** ignores only what trails the text, which
+  isn't sent; the first line's indentation counts.
+* **Signal's own app** shows the same lines: a newline is a newline there.
+
 ## Typed shortcuts and emoji suggestions (`typed_shortcut.rs`, `client/typed_shortcut.rs`, `emoji/complete.rs`, `app/composer_lists.rs`, `lib/composer_lists.dart`)
 
 Two things Discord's message box does with text instead of posting it.

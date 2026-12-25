@@ -237,7 +237,7 @@ impl GuildApp {
             if video {
                 form = form.child(div().pt_2().text_sm().text_color(t::muted()).child(SharedString::from(words.video_note.clone())));
             } else {
-                form = form.child(label("CAPTION")).child(div().rounded(px(4.)).bg(t::input_bg()).px_2().py_1().child(Input::new(&caption_e).appearance(false)));
+                form = form.child(label("CAPTION")).child(div().rounded(px(4.)).bg(t::input_bg()).px_2().py_1().child(TextBox::new(&caption_e).appearance(false)));
             }
         } else {
             let count = text.chars().count();

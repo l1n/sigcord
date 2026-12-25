@@ -24,6 +24,16 @@ shows Mutual Servers and Signal's chat details show "N groups in common"
   "Hide and mute plain Signal chats" hides them here too, and the app's
   own groups (the update group) stay out, as they do from Home (see
   DESIGN.md, One watcher, in core).
+* **A few, then all of them.** Someone can share dozens of groups with us
+  (one real case has 71), which made a card taller than the window. Core
+  says what a card draws: at most five rows, servers first, each kind most
+  recently active first (then by name), and past five the last row is
+  "Show all 71" (`few_servers`, `few_groups`, `show_all`). A server shows
+  six channels at most, the last of them then "+9 more". Either opens the
+  whole list, with a search over it by New Message's rule
+  (`InCommon::matching`): servers, nicknames, channels and groups. The
+  counts, "Member of…" and the caution are about everything we share, never
+  just the few.
 * **Words.** Core writes the summary ("1 server and 2 groups in common",
   "No servers or groups in common") and Signal's "Member of A, B and C"
   (three names, then "and N more"), so the apps say the same thing. As

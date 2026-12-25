@@ -3,6 +3,7 @@
 //! test tiles cover). Nothing here ever reads a real location.
 
 use super::places::PlaceKind;
+use super::stickers::{Art, At};
 use super::trip::TripDest;
 use super::{Fix, Share, ShareMode, Timings};
 use crate::client::Client;
@@ -89,6 +90,13 @@ pub async fn populate(you: &Client, ada: &Client, grace: &Client, network: &crat
     grace.map_fix(fix(along(GRACE_PATH, 0.05, false), now, Some(1.5), 23, true)).await;
     let _ = grace.map_share(&you.me(), Share { mode: Some(ShareMode::Approximate), ..Default::default() }).await;
     let _ = grace.map_start_trip(palace(), [you.me()].into()).await;
+
+    // Stickers: Ada's by Your pin, Grace's near the shore, and one of Yours
+    // for them both.
+    let emoji = |e: &str| Art::Emoji(e.into());
+    let _ = ada.map_place_sticker(At::Friend(you.me()), emoji("🎉"), [].into(), 100).await;
+    let _ = grace.map_place_sticker(At::Spot(37.80480, -122.45150), emoji("🦢"), [you.me()].into(), 160).await;
+    let _ = you.map_place_sticker(At::Spot(37.80090, -122.44560), emoji("🥐"), [ada.me(), grace.me()].into(), 100).await;
 
     if !live {
         return;

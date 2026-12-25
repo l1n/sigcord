@@ -546,7 +546,7 @@ Future<void> showChatMenu(BuildContext context, GuildStore store, Json ch) async
           if (dm && peer != null && peer != store.me)
             inCommonFor(store, peer, sheet: ctx, look: InCommonLook.list, request: ch['request'] == true),
           // Core's person rows that aren't below already.
-          if (peer != null) ...personTiles(context, ctx, store, can, {'aci': peer, 'name': name}, only: const {'introduce', 'invite'}),
+          if (peer != null) ...personTiles(context, ctx, store, can, {'aci': peer, 'name': name}, only: const {'introduce', 'invite', 'buzz', 'share_location'}),
           // From core (can_set_timer): a 1:1 chat, not someone blocked or a
           // request. The sheet sets the open chat's.
           if (ch['can_set_timer'] == true && open)

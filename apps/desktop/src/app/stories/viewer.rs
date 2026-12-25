@@ -484,7 +484,7 @@ impl GuildApp {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().min_w(px(0.)).rounded(px(18.)).bg(rgb(0x2b2d31)).px_3().py_1().text_color(rgb(0xffffff)).child(Input::new(&reply).appearance(false)))
+                    .child(div().flex_1().min_w(px(0.)).rounded(px(18.)).bg(rgb(0x2b2d31)).px_3().py_1().text_color(rgb(0xffffff)).child(message_box::frame(message_box::draw(&reply))))
                     .children(quick.into_iter().take(6).enumerate().map(|(i, e)| {
                         let e2 = e.clone();
                         div()

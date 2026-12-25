@@ -13,6 +13,10 @@ Json withRows(Json a, {bool inServer = true}) {
       (a['introduce'] == true, 'introduce', 'Introduce to…', false),
       (((a['invite_to'] as List?) ?? const []).isNotEmpty, 'invite', 'Invite to Server', false),
     ],
+    [
+      (a['buzz'] == true, 'buzz', 'Buzz', false),
+      (a['share_location'] != null, 'share_location', a['share_location'], false),
+    ],
     [(inServer, 'apps', 'Apps', false)],
     [(a['nickname'] == true, 'nickname', labels['nickname'], false), (a['transfer'] == true, 'transfer', labels['transfer'], false)],
     [

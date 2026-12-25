@@ -513,9 +513,11 @@ pub struct MemberView {
     #[serde(default)]
     pub badge_emoji: Option<String>,
     /// The line under the name when they set no status: their top role's
-    /// name and which app they use ("Moderator · sigcord", "Signal app").
+    /// name and which app they use ("Moderator · sigcord", "Signal app"):
+    /// `menu_words::sub_line`.
     #[serde(default)]
     pub sub_line: String,
+    /// We've seen them run sigcord. False: we haven't, not that they don't.
     pub uses_client: bool,
     pub is_owner: bool,
     pub syncs: bool,

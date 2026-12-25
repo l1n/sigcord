@@ -26,6 +26,7 @@ import 'captcha.dart';
 import 'chat_folders.dart';
 import 'commands.dart';
 import 'copy_ids.dart' show DeveloperModeTile;
+import 'enter_key.dart' show EnterSendsTile;
 import 'pure.dart';
 import 'stickers.dart';
 import 'sticker_perf.dart' show openStickerShot;
@@ -353,7 +354,7 @@ class _HomeScreenState extends State<HomeScreen> {
         }
       case 'discovery-settings':
         if (mounted) showDiscoverySettings(context, store);
-      case 'friend-map' || 'friend-map-pin' || 'friend-map-share' || 'friend-map-places' || 'friend-map-footprint' || 'friend-map-onboarding':
+      case 'friend-map' || 'friend-map-pin' || 'friend-map-share' || 'friend-map-places' || 'friend-map-footprint' || 'friend-map-onboarding' || 'friend-map-sticker' || 'friend-map-sticker-put':
         if (mounted) showFriendMap(context, store, open: open);
       case 'vanity':
         screenshotFlags.add('vanity');
@@ -2299,6 +2300,7 @@ class _SelfBar extends StatelessWidget {
                   },
                 ),
                 HidePlainTile(chats: store.homeChats),
+                EnterSendsTile(store: store),
                 StoriesSettingsTile(
                   store: store,
                   onTap: () {

@@ -5,6 +5,7 @@ use crate::forms;
 use crate::media;
 use crate::theme as t;
 use crate::twemoji as tw;
+use message_box::MessageBox;
 use gpui_kit::component::input::{Enter, Escape, IndentInline, Input, InputEvent, InputState, MoveDown, MoveUp};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -58,8 +59,10 @@ mod inbox;
 mod keys;
 mod marks;
 mod mark_unread;
+mod map_person;
 mod map_toast;
 mod mention;
+mod message_box;
 #[cfg(feature = "screenshot")]
 pub(crate) mod nav_probe;
 mod modal;
@@ -72,6 +75,7 @@ pub mod own_video;
 mod paste;
 mod new_group;
 mod plain_group;
+pub mod people_picker;
 mod pins;
 mod placeholders;
 mod playback;
@@ -142,7 +146,7 @@ struct Editing {
     original: String,
     /// The text as shown, for the delete question.
     shown: String,
-    input: Entity<InputState>,
+    input: Entity<MessageBox>,
     _sub: Subscription,
 }
 
@@ -258,7 +262,7 @@ pub struct GuildApp {
     members: MemberList,
     typing: Vec<String>,
     server_emoji: Vec<Segment>,
-    composer: Entity<InputState>,
+    composer: Entity<MessageBox>,
     reply: Option<Reply>,
     picker_for: Option<MessageRef>,
     /// The reaction picker a click outside just closed: that click on its
@@ -430,9 +434,9 @@ pub fn fmt_when_pub(ms: u64) -> String {
 impl GuildApp {
     /// `calls`: the call engine, if this build and account can call.
     pub fn new(client: Client, rt: Rt, calls: CallSetup, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let composer = cx.new(|cx| InputState::new(window, cx).placeholder("Message"));
-        cx.subscribe_in(&composer, window, |this: &mut Self, _input, ev: &InputEvent, window, cx| match ev {
-            InputEvent::PressEnter { shift: false, .. } => {
+        let composer = message_box::new("Message", window, cx);
+        cx.subscribe_in(&composer, window, |this: &mut Self, input, ev: &InputEvent, window, cx| match ev {
+            ev if message_box::sends(input, ev, cx) => {
                 if !this.pick_in_list(false, window, cx) {
                     this.send(window, cx)
                 }
@@ -796,6 +800,14 @@ impl GuildApp {
         }
     }
 
+    /// Something in the chat is about to grow: at the newest messages, stay
+    /// there.
+    fn stay_at_bottom(&self) {
+        if self.is_at_bottom() {
+            self.scroll.scroll_to_bottom();
+        }
+    }
+
     fn is_at_bottom(&self) -> bool {
         let off = self.scroll.offset();
         let max = self.scroll.max_offset();
@@ -1045,9 +1057,8 @@ impl GuildApp {
     }
     #[allow(dead_code)]
     pub fn debug_composer_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let text = text.to_string();
+        message_box::put(&self.composer, text.to_string(), window, cx);
         self.composer.update(cx, |s, cx| {
-            s.set_value(text, window, cx);
             s.focus(window, cx);
         });
         self.update_mention(cx);
@@ -1207,7 +1218,7 @@ impl GuildApp {
     #[allow(dead_code)]
     pub fn debug_send_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let content = self.source_to_content(text);
-        self.composer.update(cx, |s, cx| s.set_value(content, window, cx));
+        message_box::put(&self.composer, content, window, cx);
         self.send(window, cx);
     }
     #[allow(dead_code)]
@@ -1612,8 +1623,8 @@ impl GuildApp {
     /// thread's).
     fn stage_files(&mut self, at: paste::Stage, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         // The composer grows; keep the newest messages in view.
-        if at == paste::Stage::Channel && self.is_at_bottom() {
-            self.scroll.scroll_to_bottom();
+        if at == paste::Stage::Channel {
+            self.stay_at_bottom();
         }
         // Which wait, and why the rest don't, are core's (the phone's too):
         // not one already there, none over Signal's limit, ten at most.
@@ -1634,16 +1645,18 @@ impl GuildApp {
         self.picker_for = None;
         let original = if source.is_empty() { shown.clone() } else { source };
         let content = self.source_to_content(&original);
-        let input = cx.new(|cx| {
-            let mut s = InputState::new(window, cx);
-            s.set_value(content, window, cx);
-            s
-        });
-        let sub = cx.subscribe_in(&input, window, |this: &mut Self, _, ev: &InputEvent, window, cx| {
-            if let InputEvent::PressEnter { shift: false, .. } = ev {
+        let input = message_box::new("", window, cx);
+        message_box::put(&input, content, window, cx);
+        let sub = cx.subscribe_in(&input, window, |this: &mut Self, input, ev: &InputEvent, window, cx| {
+            if message_box::sends(input, ev, cx) {
                 this.save_edit(window, cx);
+            } else if matches!(ev, InputEvent::Change) {
+                this.stay_at_bottom();
             }
         });
+        // Taller than the message was: the newest one's box went half under
+        // the composer.
+        self.stay_at_bottom();
         input.update(cx, |s, cx| s.focus(window, cx));
         self.editing = Some(Editing { target, original, shown, input, _sub: sub });
         cx.notify();
@@ -1661,7 +1674,8 @@ impl GuildApp {
         let text = rich::content_to_source(&ed.input.read(cx).content());
         self.composer.update(cx, |s, cx| s.focus(window, cx));
         cx.notify();
-        if text.trim() == ed.original.trim() {
+        // Core drops what trails a message, never the first line's indent.
+        if text.trim_end() == ed.original.trim_end() {
             return;
         }
         if text.trim().is_empty() {
@@ -1897,11 +1911,6 @@ impl GuildApp {
     fn open_create_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         forms::open_create_server(cx.entity(), window, cx);
     }
-}
-
-/// A borderless input that draws mention tokens as Discord's pills.
-fn mention_input(state: &Entity<InputState>) -> Input {
-    Input::new(state).appearance(false).token(|ctx, _, _| rich::token_pill(ctx.token().label().clone(), ctx.is_selected(), ctx.line_height()))
 }
 
 
@@ -3145,7 +3154,8 @@ impl GuildApp {
                             .debug_selector(|| "channel-composer".into())
                             .flex()
                             .when(recording, |d| d.hidden())
-                            .items_center()
+                            // Its buttons stay by the first line as it grows.
+                            .items_start()
                             .gap_1()
                             .px_2()
                             .py_1()
@@ -3156,10 +3166,10 @@ impl GuildApp {
                             .child(
                                 self.with_list_keys(div().flex_1().min_w(px(0.)), false, cx)
                                     // Pasted files and pictures wait above it (app/paste.rs).
-                                    .child(mention_input(&self.composer).on_paste({
+                                    .child(message_box::frame(message_box::draw(&self.composer).on_paste({
                                         let me = cx.entity().downgrade();
                                         move |item, _, cx| me.update(cx, |a, cx| a.paste_from_clipboard(paste::Stage::Channel, item, cx)).unwrap_or(false)
-                                    })),
+                                    }))),
                             )
                             .child(tool("gifs", "image-play", "Send a GIF", picker == Some(ComposerPicker::Gifs)).on_click(cx.listener(|this, _, _, cx| {
                                 this.toggle_composer_picker(ComposerPicker::Gifs);
@@ -3920,13 +3930,13 @@ impl GuildApp {
 
     /// Discord's in-place editor: the text in an input, with escape to
     /// cancel and enter to save.
-    fn render_edit_box(&mut self, input: Entity<InputState>, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_edit_box(&mut self, input: Entity<MessageBox>, cx: &mut Context<Self>) -> impl IntoElement {
         let link = |id: &'static str, label: &'static str| div().id(id).text_color(t::link()).cursor_pointer().hover(|s| s.underline()).child(label);
         // Pasted files and pictures wait in the composer under the edit, the
         // thread's in its panel (app/paste.rs).
         let at = if self.in_thread.is_some() { paste::Stage::Thread } else { paste::Stage::Channel };
         let me = cx.entity().downgrade();
-        let input = mention_input(&input).on_paste(move |item, _, cx| me.update(cx, |a, cx| a.paste_from_clipboard_into_edit(at, item, cx)).unwrap_or(false));
+        let input = message_box::draw(&input).on_paste(move |item, _, cx| me.update(cx, |a, cx| a.paste_from_clipboard_into_edit(at, item, cx)).unwrap_or(false));
         div()
             .w_full()
             .flex()
@@ -3934,7 +3944,7 @@ impl GuildApp {
             .gap_1()
             .py_1()
             .on_action(cx.listener(|this, _: &Escape, w, cx| this.cancel_edit(w, cx)))
-            .child(div().debug_selector(|| "edit-box".into()).rounded(px(8.)).bg(t::input_bg()).px_3().py_1().child(input))
+            .child(div().debug_selector(|| "edit-box".into()).rounded(px(8.)).bg(t::input_bg()).px_3().py_1().child(message_box::frame(input)))
             .child(
                 div()
                     .flex()

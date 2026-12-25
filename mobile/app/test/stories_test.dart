@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:signal_guilds/emoji_use.dart' show setQuickReactionsFor;
+import 'package:signal_guilds/enter_key.dart';
 import 'package:signal_guilds/native.dart' show Guild;
 import 'package:signal_guilds/player.dart' show NativePlayer, Videos;
 import 'package:signal_guilds/pure.dart';
@@ -131,6 +132,8 @@ class _Guild extends Fake implements Guild {
 
 class _Store extends Fake implements GuildStore {
   @override
+  late final enterKey = EnterKey((_, [__ = const {}]) async => false, () {});
+  @override
   final _Guild guild = _Guild();
   @override
   String me = 'me';
@@ -225,6 +228,8 @@ void main() {
     await t.tap(find.byKey(const ValueKey('story-reply-field')));
     await t.pump(const Duration(milliseconds: 100));
     expect(find.byKey(const ValueKey('story-react-🔥')), findsOneWidget);
+    // The keyboard's Enter starts a line, as in a chat.
+    expect(t.testTextInput.setClientArgs!['inputAction'], 'TextInputAction.newline');
     await t.enterText(find.byKey(const ValueKey('story-reply-field')), 'lovely');
     await t.pump();
     await t.tap(find.byKey(const ValueKey('story-reply-send')));

@@ -35,6 +35,8 @@ class _Guild extends Fake implements Guild {
       'member_actions' => withRows({
           'aci': params['member'],
           'introduce': true,
+          'buzz': true,
+          'share_location': 'Share Location…',
           'invite_to': [
             {'id': 's-moths', 'name': 'Moths', 'icon_emoji': null},
             {'id': 's-rust', 'name': 'Rustaceans', 'icon_emoji': '🦀'},
@@ -46,6 +48,7 @@ class _Guild extends Fake implements Guild {
       'profile' => {'name': 'Ada', 'profile_name': '', 'about': '', 'about_emoji': ''},
       'groups_in_common' => {'servers': [], 'groups': [], 'summary': 'No servers or groups in common'},
       'menu_commands' || 'blocked' || 'copy_items' => <dynamic>[],
+      'map_buzz' => 'Buzzed Ada',
       'invite' => 'Invited Ada to ${params['server']}.',
       _ => null,
     };
@@ -181,6 +184,28 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
     expect(find.byKey(invite), findsNothing);
+  });
+
+  testWidgets('Buzz and Share Location, on their profile and in their chat’s menu', (tester) async {
+    tall(tester);
+    final g = _Guild();
+    final store = _Store(g, server: 'home');
+    for (final open in <void Function(BuildContext)>[
+      (ctx) => showProfile(ctx, store, 'ada'),
+      (ctx) => showChatMenu(ctx, store, {'group': 'g', 'kind': 'dm', 'name': 'Ada', 'peer': 'ada'}),
+    ]) {
+      g.calls.clear();
+      store.notice = null;
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(host(open));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(find.text('Share Location…'), findsOneWidget);
+      await tester.tap(find.text('Buzz'));
+      await tester.pumpAndSettle();
+      expect(g.calls.where((c) => c.$1 == 'map_buzz').single.$2, {'aci': 'ada'});
+      expect(store.notice, 'Buzzed Ada');
+    }
   });
 
   // Pictures in light and dark, to look at:

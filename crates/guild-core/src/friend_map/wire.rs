@@ -52,12 +52,21 @@ pub enum Payload {
         #[serde(default)]
         trip: Option<super::trip::Trip>,
     },
+    /// A sticker for you, new or changed.
+    #[serde(rename = "st")]
+    Sticker(super::stickers::Wire),
+    /// A sticker of ours is down.
+    #[serde(rename = "sx")]
+    Unstick { id: u32 },
+    /// To our own other devices: a sticker of ours as it is now.
+    #[serde(rename = "so")]
+    OwnSticker(super::stickers::Mine),
 }
 
 impl Payload {
     /// Only our own devices send these.
     pub fn is_own(&self) -> bool {
-        matches!(self, Payload::Claim { .. } | Payload::Handoff { .. })
+        matches!(self, Payload::Claim { .. } | Payload::Handoff { .. } | Payload::OwnSticker(_))
     }
 }
 
@@ -183,9 +192,10 @@ pub fn decode(bytes: &[u8]) -> Option<Payload> {
     let len = u16::from_be_bytes([rest[0], rest[1]]) as usize;
     let json = rest.get(2..2 + len)?;
     let p: Payload = serde_json::from_slice(json).ok()?;
-    match &p {
-        Payload::Loc(l) if !super::geo::valid(l.la, l.lo) => None,
-        _ => Some(p),
+    match p {
+        Payload::Loc(ref l) if !super::geo::valid(l.la, l.lo) => None,
+        Payload::Sticker(s) => s.checked().map(Payload::Sticker),
+        p => Some(p),
     }
 }
 
@@ -211,9 +221,14 @@ mod tests {
         }
     }
 
+    /// As long as one gets: a pack's, at a spot.
+    fn sticker() -> super::super::stickers::Wire {
+        super::super::stickers::Wire { id: u32::MAX, v: u32::MAX, at: 1_765_000_000_000, p: Some((-37.7671, -122.4512)), z: 160, e: "👩🏽‍❤️‍💋‍👨🏽".into(), k: Some(("ab".repeat(16), "cd".repeat(32), u32::MAX)) }
+    }
+
     #[test]
     fn round_trips_and_sizes_hide_the_kind() {
-        let all = [Payload::Loc(loc()), Payload::Ghost { bt: Some(50) }, Payload::Stop, Payload::Watch { on: true }, Payload::Buzz];
+        let all = [Payload::Loc(loc()), Payload::Ghost { bt: Some(50) }, Payload::Stop, Payload::Watch { on: true }, Payload::Buzz, Payload::Sticker(sticker()), Payload::Unstick { id: u32::MAX }];
         for p in &all {
             let b = encode(p).unwrap();
             assert_eq!(b.len(), 512, "{p:?} fits the common bucket");
@@ -232,6 +247,51 @@ mod tests {
         assert!(b.len() > FRIEND_MAX && BUCKETS.contains(&b.len()), "{}", b.len());
         assert_eq!(decode(&b), Some(p.clone()));
         assert!(p.is_own());
+    }
+
+    /// The payloads as builds before stickers know them (a copy, on
+    /// purpose): they read a sticker as nothing at all, and the rest as ever.
+    #[test]
+    fn older_builds_ignore_stickers() {
+        #[derive(Deserialize)]
+        #[serde(tag = "t")]
+        #[allow(dead_code)]
+        enum Old {
+            #[serde(rename = "l")]
+            Loc(Loc),
+            #[serde(rename = "g")]
+            Ghost {
+                #[serde(default)]
+                bt: Option<u8>,
+            },
+            #[serde(rename = "s")]
+            Stop,
+            #[serde(rename = "w")]
+            Watch { on: bool },
+            #[serde(rename = "b")]
+            Buzz,
+            #[serde(rename = "c")]
+            Claim { at: u64 },
+            #[serde(rename = "h")]
+            Handoff { at: u64 },
+        }
+        let old = |p: &Payload| {
+            let b = encode(p).unwrap();
+            let len = u16::from_be_bytes([b[6], b[7]]) as usize;
+            serde_json::from_slice::<Old>(&b[8..8 + len]).ok()
+        };
+        assert!(matches!(old(&Payload::Buzz), Some(Old::Buzz)));
+        let mine = super::super::stickers::Mine { s: sticker(), to: Default::default(), by: None, gone: false, owed: Default::default(), owed_own: false, sent: 0 };
+        for p in [Payload::Sticker(sticker()), Payload::Unstick { id: 1 }, Payload::OwnSticker(mine.clone())] {
+            assert!(old(&p).is_none(), "{p:?}");
+        }
+        assert!(Payload::OwnSticker(mine).is_own());
+        // And we ignore a kind newer than us the same way.
+        let json = br#"{"t":"zz","x":1}"#;
+        let mut b = MAGIC.to_vec();
+        b.extend((json.len() as u16).to_be_bytes());
+        b.extend(json);
+        assert_eq!(decode(&b), None);
     }
 
     #[test]

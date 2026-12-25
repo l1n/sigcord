@@ -35,7 +35,7 @@ fn the_channel_editor_offers_cores_kinds(cx: &mut TestAppContext) {
 fn the_composers_say_cores_words(cx: &mut TestAppContext) {
     let mut s = Sweep::new(cx);
     s.open(Scene::General);
-    let said = |s: &Sweep, input: Entity<InputState>| s.vcx().update(|_, cx| input.read(cx).presentation().placeholder().to_string());
+    let said = |s: &Sweep, input: Entity<message_box::MessageBox>| s.vcx().update(|_, cx| input.read(cx).presentation().placeholder().to_string());
     let read = |s: &Sweep| {
         let app = s.app();
         move |s: &Sweep| s.cx.read(|cx| app.read(cx).composer.clone())

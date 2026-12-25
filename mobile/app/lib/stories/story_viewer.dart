@@ -137,6 +137,7 @@ class StoryViewerState extends State<StoryViewer> with SingleTickerProviderState
     WidgetsBinding.instance.addObserver(this);
     model.addListener(_modelChanged);
     focus.addListener(() => focus.hasFocus ? pause('typing') : resume('typing'));
+    focus.onKeyEvent = widget.store.enterKey.keys(reply, _send);
     if (rows.isEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) => close());
     } else {
@@ -623,6 +624,8 @@ class StoryViewerState extends State<StoryViewer> with SingleTickerProviderState
                   textCapitalization: TextCapitalization.sentences,
                   style: const TextStyle(color: Colors.white),
                   cursorColor: Colors.white,
+                  keyboardType: TextInputType.multiline,
+                  textInputAction: widget.store.enterKey.action,
                   onSubmitted: (_) => _send(),
                   decoration: InputDecoration(
                     hintText: s['reply_hint'] as String? ?? 'Reply',

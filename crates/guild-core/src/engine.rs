@@ -36,6 +36,7 @@ pub mod stories;
 pub mod report_spam;
 mod message_actions;
 pub mod copy_ids;
+pub mod enter_key;
 mod deleted;
 mod announce_only;
 mod erased;
@@ -45,6 +46,7 @@ mod late_history;
 mod elsewhere;
 mod names;
 mod removals;
+mod who_runs;
 
 /// Keep at most this many messages per group in memory and on disk.
 pub const MAX_MESSAGES: usize = 5000;
@@ -271,7 +273,8 @@ impl StoredMessage {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ServerState {
     pub manifest: Manifest,
-    /// Members we've seen a Hello from.
+    /// Who we've seen run sigcord here: said hello, or anything else only
+    /// sigcord says (engine/who_runs.rs). Us, once this device said hello.
     #[serde(default)]
     pub clients: BTreeSet<Aci>,
     /// Snapshots we couldn't accept, newest first (for the admin UI).
@@ -463,6 +466,10 @@ pub struct EngineSnapshot {
     /// On this device only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub developer_mode: bool,
+    /// "Enter key sends" on the phone (engine/enter_key.rs). On this
+    /// device only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub enter_sends: bool,
     #[serde(default)]
     pub webhook_hosts: BTreeMap<ServerId, BTreeMap<Aci, String>>,
     #[serde(default)]
@@ -504,6 +511,9 @@ pub struct EngineSnapshot {
     /// How a history ended, until dismissed (history_progress.rs).
     #[serde(default, skip_serializing_if = "crate::history_progress::Progress::is_empty")]
     pub progress: crate::history_progress::Progress,
+    /// Who runs sigcord in servers we don't know yet (engine/who_runs.rs).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub heard: BTreeMap<GroupId, BTreeSet<Aci>>,
 }
 
 /// How much message history to keep in memory.
@@ -562,6 +572,8 @@ pub struct Engine {
     adult: bool,
     /// Developer Mode (engine/copy_ids.rs).
     developer_mode: bool,
+    /// "Enter key sends" (engine/enter_key.rs).
+    enter_sends: bool,
     /// Signal's chat folders, pins, archive and mutes (read only), and our
     /// own setting for plain chats.
     chats: crate::chats::ChatsState,
@@ -576,6 +588,9 @@ pub struct Engine {
     /// Control groups we're in whose server we don't have: when we last
     /// asked for it, and how many times.
     asked_unknown: HashMap<GroupId, (u64, u32)>,
+    /// Who runs sigcord, by control group, until we know the server or
+    /// that they're in it (engine/who_runs.rs).
+    heard: BTreeMap<GroupId, BTreeSet<Aci>>,
     /// Commands from recording our own sends (see `take_deferred`).
     deferred: Vec<Command>,
     /// Our own actions in each chat, which read it (engine/acted.rs).
@@ -696,11 +711,13 @@ impl Engine {
             my_presence: Default::default(),
             adult: false,
             developer_mode: false,
+            enter_sends: false,
             chats: Default::default(),
             app_groups: HashSet::new(),
             my_name: None,
             invites_checked: 0,
             asked_unknown: HashMap::new(),
+            heard: BTreeMap::new(),
             deferred: vec![],
             acting: Default::default(),
             call_lines: HashMap::new(),
@@ -781,6 +798,7 @@ impl Engine {
             my_presence: self.my_presence.clone(),
             adult: self.adult,
             developer_mode: self.developer_mode,
+            enter_sends: self.enter_sends,
             webhook_hosts: self.webhook_hosts.clone(),
             buttons: self.buttons.iter().map(|(r, b)| (r.clone(), b.clone())).collect(),
             chats: self.chats.clone(),
@@ -794,6 +812,7 @@ impl Engine {
             read_syncs: self.read_syncs.clone(),
             late: self.save_late(),
             progress: self.progress.saved(),
+            heard: self.heard.clone(),
         }
     }
 
@@ -816,6 +835,7 @@ impl Engine {
         self.my_presence = s.my_presence;
         self.adult = s.adult;
         self.developer_mode = s.developer_mode;
+        self.enter_sends = s.enter_sends;
         self.webhook_hosts = s.webhook_hosts;
         self.buttons = s.buttons.into_iter().collect();
         self.chats = s.chats;
@@ -829,7 +849,9 @@ impl Engine {
         self.read_syncs = s.read_syncs;
         self.restore_late(s.late);
         self.progress = s.progress;
+        self.heard = s.heard;
         self.servers.retain(|sid, _| !self.deleted.contains_key(sid));
+        self.clients_from_save();
         if !s.requests {
             let peers: Vec<Aci> = self.groups.keys().filter_map(dm_peer).collect();
             self.accepted.extend(peers);
@@ -1679,6 +1701,7 @@ impl Engine {
                 let old_link = self.groups.get(&gid).and_then(|g| g.invite_link.as_ref()).map(|l| l.url.clone());
                 let new_link = info.invite_link.as_ref().map(|l| l.url.clone());
                 self.groups.insert(gid, info);
+                self.settle_heard(&gid);
                 if let Some((s, _)) = self.locate(&gid) {
                     let sid = s.manifest.server_id.clone();
                     // A new link: listings we posted of this server now
@@ -2152,7 +2175,9 @@ impl Engine {
             .unwrap_or(false)
     }
 
-    fn handle_control(&mut self, group: GroupId, sender: &Aci, ev: ControlEvent, attachments: &[Attachment]) -> (Vec<Change>, Vec<Command>) {
+    /// What a control event does. Through [`Engine::handle_control`], which
+    /// also notes that its sender runs sigcord (engine/who_runs.rs).
+    fn act_on_control(&mut self, group: GroupId, sender: &Aci, ev: ControlEvent, attachments: &[Attachment]) -> (Vec<Change>, Vec<Command>) {
         let mut changes = vec![];
         let mut cmds = vec![];
         if self.of_deleted(&group) {
@@ -2340,13 +2365,8 @@ impl Engine {
             ControlEvent::Persona { server_id, name, sha256: _ } => {
                 changes.extend(self.persona_arrived(group, sender, server_id, name, attachments));
             }
-            ControlEvent::Hello { server_id, client: _ } => {
-                if let Some(s) = self.servers.get_mut(&server_id) {
-                    if s.manifest.control_group.id == group && s.clients.insert(sender.clone()) {
-                        changes.push(Change::Members { server: server_id.0.clone() });
-                    }
-                }
-            }
+            // Says only that its sender runs sigcord, as every event does.
+            ControlEvent::Hello { .. } => {}
             ControlEvent::Buttons { target, buttons } => {
                 let Some(m) = self.server_of_group(&target.group) else { return (changes, cmds) };
                 // A bot's own message, and only a bot's.
@@ -3848,14 +3868,14 @@ impl Engine {
         let mut placed: BTreeSet<&Aci> = BTreeSet::new();
         let member_view = |who: &Aci| -> MemberView {
             let top = m.top_role(who);
-            let uses_client = s.clients.contains(who);
+            let uses_client = who == &self.me || s.clients.contains(who);
+            let syncs = m.members.get(who).is_some_and(|mm| mm.sync);
             // Discord's role icon: the highest role that has one.
             let badge_emoji = m
                 .members
                 .get(who)
                 .and_then(|mm| mm.roles.iter().filter_map(|r| m.role(r)).filter(|r| r.emoji.as_deref().is_some_and(|e| !e.trim().is_empty())).max_by_key(|r| r.position))
                 .and_then(|r| r.emoji.clone());
-            let client = if uses_client { "sigcord" } else { "Signal app" };
             MemberView {
                 aci: who.0.clone(),
                 name: self.display_name(who, Some(m)),
@@ -3867,14 +3887,11 @@ impl Engine {
                     .unwrap_or_default(),
                 label: top.map(|r| format!("{}{}", r.emoji.clone().map(|e| e + " ").unwrap_or_default(), r.name)),
                 badge_emoji,
-                sub_line: match top {
-                    Some(r) => format!("{} · {client}", r.name),
-                    None => client.into(),
-                },
+                sub_line: crate::menu_words::sub_line(top.map(|r| r.name.as_str()), uses_client, syncs),
                 uses_client,
                 is_owner: who == &m.owner,
-                syncs: m.members.get(who).map(|mm| mm.sync).unwrap_or(false),
-                client_line: crate::menu_words::client_line(uses_client, m.members.get(who).map(|mm| mm.sync).unwrap_or(false)).into(),
+                syncs,
+                client_line: crate::menu_words::client_line(uses_client, syncs).into(),
                 timed_out_until: m.timed_out(who, self.wall()),
                 presence: self.presence_of(who).0,
                 status_text: self.presence_of(who).1,
@@ -4160,7 +4177,7 @@ impl Engine {
             mentions_me: rich::mentions(&msg.ranges, &self.me)
                 || manifest.is_some_and(|m| m.group_mentioned(&msg.body, &msg.ranges, &msg.author, &self.me)),
             group_mentions,
-            source: rich::markdown(&msg.body, &msg.ranges),
+            source: rich::source(&msg.body, &msg.ranges),
             body,
             quote: msg.quote.as_ref().map(|q| {
                 // A quoted webhook or bridged post reads "@Dee …", as it

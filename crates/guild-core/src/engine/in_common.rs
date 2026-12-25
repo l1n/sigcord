@@ -13,16 +13,33 @@
 //! behind the age gate stay out, as they do in the sidebar. Plain Signal
 //! groups count unless "Hide and mute plain Signal chats" is on. 1:1
 //! chats, control groups and ourselves give nothing.
+//!
+//! Some people share dozens of groups with us. A card shows a few, the
+//! most recently active, then "Show all 71", which opens the whole list
+//! with a search ([`InCommon::matching`]).
 
 use super::*;
 
 /// What we share with one person, servers first.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InCommon {
-    /// By name.
+    /// Most recently active first, then by name.
     pub servers: Vec<CommonServer>,
-    /// Plain Signal groups (outside any server), by name.
+    /// Plain Signal groups (outside any server), in the same order.
     pub groups: Vec<CommonGroup>,
+    /// How many of `servers`, from the top, a card shows; then of `groups`.
+    #[serde(default)]
+    pub few_servers: usize,
+    #[serde(default)]
+    pub few_groups: usize,
+    /// The row under them, "Show all 71", opening the whole list; none when
+    /// they're all shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_all: Option<String>,
+    /// The whole list's search; none when there's nothing to list. Its
+    /// title is `summary`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search: Option<SearchWords>,
     /// "2 servers and 1 group in common", "No servers or groups in
     /// common": the compact line (the friend map's card).
     pub summary: String,
@@ -43,6 +60,19 @@ pub struct CommonServer {
     pub nickname: Option<String>,
     /// The channels we share that we can open, in the sidebar's order.
     pub channels: Vec<CommonChannel>,
+    /// How many of them a card shows, and what it says after those ("+9
+    /// more", opening the whole list); none when that's all of them.
+    #[serde(default)]
+    pub few_channels: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more_channels: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchWords {
+    pub placeholder: String,
+    /// A search that finds nothing.
+    pub empty: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +92,11 @@ pub struct CommonGroup {
     pub name: String,
 }
 
+/// The rows a card takes at most, "Show all" among them.
+const ROWS: usize = 5;
+/// The channels a card shows under one server at most.
+const CHANNELS: usize = 6;
+
 /// Signal's caution under a stranger's request: see [`InCommon::caution`].
 pub const REVIEW_REQUESTS: &str = "Review requests carefully.";
 
@@ -79,11 +114,44 @@ impl InCommon {
         (request && self.count() == 0).then_some(REVIEW_REQUESTS)
     }
 
-    fn new(servers: Vec<CommonServer>, groups: Vec<CommonGroup>) -> InCommon {
+    /// Those a search of the whole list finds, by New Message's rule: a
+    /// server by its name or their nickname there (with every channel), or
+    /// by its channels (those alone), and a group by its name.
+    pub fn matching(&self, query: &str) -> InCommon {
+        let finds = |texts: &[&str]| crate::new_message::finds(query, texts);
+        let servers = self.servers.iter().filter_map(|s| {
+            if finds(&[&s.name, s.nickname.as_deref().unwrap_or("")]) {
+                return Some(s.clone());
+            }
+            let channels: Vec<_> = s.channels.iter().filter(|c| finds(&[&c.name])).cloned().collect();
+            (!channels.is_empty()).then(|| CommonServer { channels, ..s.clone() })
+        });
+        let groups = self.groups.iter().filter(|g| finds(&[&g.name])).cloned();
+        InCommon { servers: servers.collect(), groups: groups.collect(), ..self.clone() }
+    }
+
+    fn new(mut servers: Vec<CommonServer>, groups: Vec<CommonGroup>) -> InCommon {
         let names: Vec<&str> = servers.iter().map(|s| s.name.as_str()).chain(groups.iter().map(|g| g.name.as_str())).collect();
         let summary = summary(servers.len(), groups.len());
         let member_of = member_of(&names);
-        InCommon { servers, groups, summary, member_of }
+        for s in &mut servers {
+            let n = s.channels.len();
+            s.few_channels = if n > CHANNELS { CHANNELS - 1 } else { n };
+            s.more_channels = (n > s.few_channels).then(|| format!("+{} more", n - s.few_channels));
+        }
+        let count = servers.len() + groups.len();
+        let few = if count > ROWS { ROWS - 1 } else { count };
+        let few_servers = servers.len().min(few);
+        InCommon {
+            few_servers,
+            few_groups: few - few_servers,
+            show_all: (count > few).then(|| format!("Show all {count}")),
+            search: (count > 0).then(|| SearchWords { placeholder: "Search servers and groups".into(), empty: "Nothing in common by that name.".into() }),
+            servers,
+            groups,
+            summary,
+            member_of,
+        }
     }
 }
 
@@ -135,7 +203,7 @@ impl Engine {
         if who == &self.me {
             return InCommon::new(vec![], vec![]);
         }
-        let mut servers = vec![];
+        let mut servers: Vec<(u64, CommonServer)> = vec![];
         for s in self.servers.values() {
             let m = &s.manifest;
             if !m.is_member(&self.me) || !m.is_member(who) {
@@ -152,30 +220,40 @@ impl Engine {
             if channels.is_empty() && !self.both_in(&m.control_group.id, who) {
                 continue;
             }
-            servers.push(CommonServer {
+            let at = m.channels.iter().map(|c| self.last_activity(&c.group.id)).max().unwrap_or(0);
+            let server = CommonServer {
                 id: m.server_id.0.clone(),
                 name: m.name.clone(),
                 icon_emoji: m.icon_emoji.clone(),
                 nickname: m.members.get(who).and_then(|x| x.nickname.clone()).filter(|n| !n.trim().is_empty()),
                 channels,
-            });
+                ..Default::default()
+            };
+            servers.push((at, server));
         }
-        servers.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.id.cmp(&b.id)));
-        let mut groups: Vec<CommonGroup> = self
+        let groups: Vec<(u64, CommonGroup)> = self
             .groups
             .values()
             .filter(|i| dm_peer(&i.group.id).is_none() && self.is_plain(&i.group.id) && !self.plain_hidden(&i.group.id) && !self.app_group(&i.group.id))
             .filter(|i| self.both_in(&i.group.id, who))
-            .map(|i| CommonGroup { group: i.group.id.to_base64(), name: i.title.clone() })
+            .map(|i| (self.last_activity(&i.group.id), CommonGroup { group: i.group.id.to_base64(), name: i.title.clone() }))
             .collect();
-        groups.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.group.cmp(&b.group)));
-        InCommon::new(servers, groups)
+        InCommon::new(recent_first(servers, |s| (&s.name, &s.id)), recent_first(groups, |g| (&g.name, &g.group)))
     }
+}
+
+/// Most recently active first; those as old as each other by name, then id.
+fn recent_first<T>(mut all: Vec<(u64, T)>, named: impl Fn(&T) -> (&String, &String)) -> Vec<T> {
+    all.sort_by_cached_key(|(at, x)| {
+        let (name, id) = named(x);
+        (std::cmp::Reverse(*at), name.to_lowercase(), id.clone())
+    });
+    all.into_iter().map(|(_, x)| x).collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{member_of, summary};
+    use super::*;
 
     #[test]
     fn words() {
@@ -195,11 +273,64 @@ mod tests {
     /// we've accepted, nor for a request from someone we share a group with.
     #[test]
     fn a_strangers_request_gets_the_caution() {
-        use super::{CommonGroup, InCommon};
         let none = InCommon::new(vec![], vec![]);
         assert_eq!(none.caution(true), Some("Review requests carefully."));
         assert_eq!(none.caution(false), None);
         let shared = InCommon::new(vec![], vec![CommonGroup { group: "g".into(), name: "Book Club".into() }]);
         assert_eq!(shared.caution(true), None);
+        assert_eq!(shared.matching("zz").groups.len(), 0);
+    }
+
+    fn many(servers: usize, groups: usize) -> InCommon {
+        let server = |i| CommonServer { id: format!("s{i}"), name: format!("Server {i}"), ..Default::default() };
+        let group = |i| CommonGroup { group: format!("g{i}"), name: format!("Group {i}") };
+        InCommon::new((0..servers).map(server).collect(), (0..groups).map(group).collect())
+    }
+
+    /// Never more than five rows, and never "Show all" for what's shown.
+    #[test]
+    fn a_card_shows_a_few() {
+        let card = |s, g| {
+            let c = many(s, g);
+            (c.few_servers, c.few_groups, c.show_all)
+        };
+        assert_eq!(card(0, 0), (0, 0, None));
+        assert_eq!(card(1, 0), (1, 0, None));
+        assert_eq!(card(1, 4), (1, 4, None));
+        assert_eq!(card(1, 5), (1, 3, Some("Show all 6".into())));
+        assert_eq!(card(0, 100), (0, 4, Some("Show all 100".into())));
+        assert_eq!(card(31, 40), (4, 0, Some("Show all 71".into())));
+        assert!(many(0, 0).search.is_none() && many(0, 1).search.is_some());
+    }
+
+    #[test]
+    fn a_server_shows_a_few_channels() {
+        let server = |n: usize| {
+            let channels = (0..n).map(|i| CommonChannel { name: format!("c{i}"), ..Default::default() }).collect();
+            let c = InCommon::new(vec![CommonServer { channels, ..Default::default() }], vec![]);
+            (c.servers[0].few_channels, c.servers[0].more_channels.clone())
+        };
+        assert_eq!(server(0), (0, None));
+        assert_eq!(server(6), (6, None));
+        assert_eq!(server(30), (5, Some("+25 more".into())));
+    }
+
+    #[test]
+    fn a_search_of_the_whole_list() {
+        let chan = |name: &str| CommonChannel { name: name.into(), ..Default::default() };
+        let owls = CommonServer { name: "Night Owls".into(), nickname: Some("Countess".into()), channels: vec![chan("general"), chan("books")], ..Default::default() };
+        let all = InCommon::new(vec![owls], vec![CommonGroup { group: "b".into(), name: "Book Club".into() }, CommonGroup { group: "f".into(), name: "Family".into() }]);
+        let found = |q: &str| {
+            let c = all.matching(q);
+            assert_eq!(c.summary, all.summary, "what's in common is still everything");
+            let servers: Vec<_> = c.servers.iter().map(|s| (s.name.clone(), s.channels.len())).collect();
+            (servers, c.groups.into_iter().map(|g| g.name).collect::<Vec<_>>())
+        };
+        let owls = |channels| vec![("Night Owls".to_string(), channels)];
+        assert_eq!(found(" "), (owls(2), vec!["Book Club".into(), "Family".into()]));
+        assert_eq!(found("OWLS "), (owls(2), vec![]));
+        assert_eq!(found("countess"), (owls(2), vec![]));
+        assert_eq!(found("book"), (owls(1), vec!["Book Club".into()]));
+        assert_eq!(found("zz"), (vec![], vec![]));
     }
 }

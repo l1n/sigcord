@@ -272,7 +272,7 @@ impl GuildApp {
 
     /// A sticker at `size`: its current frame; blank while it loads, its
     /// emoji if it can't be had.
-    pub(super) fn sticker_face(&mut self, pack: &PackRef, id: u32, emoji: &str, size: Pixels, px: u32, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn sticker_face(&mut self, pack: &PackRef, id: u32, emoji: &str, size: Pixels, px: u32, cx: &mut Context<Self>) -> AnyElement {
         match self.sticker_art(pack, id, px, cx) {
             Some(art) => self.art_el(art, size),
             None if self.stickers.failed.contains(&(pack.pack_id.clone(), id, px)) => {
@@ -729,7 +729,7 @@ impl GuildApp {
     /// Open `pack`'s view (Signal's sticker pack preview), with the sticker
     /// `marked` marked and scrolled to: a click on a sticker in a message,
     /// or a pack link. What it shows and offers is asked of core.
-    pub(super) fn open_sticker_pack(&mut self, pack: PackRef, marked: Option<u32>, cx: &mut Context<Self>) {
+    pub(crate) fn open_sticker_pack(&mut self, pack: PackRef, marked: Option<u32>, cx: &mut Context<Self>) {
         self.open_pack(pack, marked, true, cx);
     }
 

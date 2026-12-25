@@ -105,6 +105,22 @@ A `Manager` loaded again has a new `ContactSaved`, so guild-presage says
 whom to tell before each `receive_messages`. The tests are guild-presage's
 (`names/tests.rs`).
 
+### Link previews
+
+**Why.** A link's card was all or nothing, and often nothing: see
+docs/design/link-cards.md.
+
+- `presage/src/model/previews.rs`: `fetch_page` gets the preview without its
+  picture, whose address it leaves in `PreviewContent::image_url`, and makes
+  do with the start of a page that's too big or too slow. `preview_from_html`
+  (upstream's `fetch_preview_from_html`, now fetching nothing) also takes
+  tags named by `name`, and Twitter's. A picture's type goes by its bytes.
+  Upstream's tests there follow; ours don't run them, so guild-presage's
+  `link_cards/tests.rs` covers the same ground.
+- `presage/src/manager/registered.rs`: `send_message` and
+  `send_message_to_group` no longer make a preview themselves
+  (`fetch_link_previews` is gone): guild-presage's `link_cards.rs` does.
+
 ## Updating presage
 
 1. Check whether upstream now keeps `announcements_only` itself. If it

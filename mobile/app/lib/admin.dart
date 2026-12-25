@@ -1508,6 +1508,8 @@ Future<void> showMemberSheet(BuildContext context, GuildStore store, Map<String,
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
+    // Taller than some phones: not up under the clock.
+    useSafeArea: true,
     builder: (ctx) => SafeArea(
       child: StatefulBuilder(
         builder: (ctx, set) => SingleChildScrollView(

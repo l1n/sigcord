@@ -218,6 +218,22 @@ async fn stage2_new_linked_device_catches_up_via_sync_request() {
     until("new device has the manifest", || ada2.manifest(&w.sid).map(|m| m.version == v).unwrap_or(false)).await;
 }
 
+/// A device linked after everyone said hello never hears those hellos. It
+/// calls nobody who syncs a Signal app user, and learns who runs sigcord
+/// from what they do next.
+#[tokio::test]
+async fn a_new_device_learns_who_runs_sigcord_without_their_hello() {
+    let w = world().await;
+    let ada2 = client(&w.net.link_device(&w.ada_b)).await;
+    until("new device has the server", || ada2.manifest(&w.sid).is_some()).await;
+    let line = |who: &Aci| ada2.members(w.sid.as_str()).sections.into_iter().flat_map(|s| s.members).find(|m| m.aci == who.0).map(|m| m.sub_line);
+    assert_eq!(line(&w.mobile.me()).as_deref(), Some("Hasn’t started sigcord yet"));
+    assert_eq!(line(&w.linus.me()).as_deref(), Some("Signal app"));
+    // Mo's app asks for anything newer: no hello, but only sigcord asks.
+    w.mobile.request_sync(&w.sid).await.unwrap();
+    until("Mo is on sigcord", || line(&w.mobile.me()).as_deref() == Some("sigcord")).await;
+}
+
 /// A new device of a server's only admin gets the server from that admin's
 /// other device: there's nobody else to ask.
 #[tokio::test]
@@ -2705,6 +2721,39 @@ async fn link_previews() {
     until("Bo gets the preview", || b.messages(&g.id, 5, None).first().map(|m| m.previews.len()) == Some(1)).await;
     a.send_text(&g.id, "no links here", None).await.unwrap();
     assert!(a.messages(&g.id, 5, None)[1].previews.is_empty());
+}
+
+/// An edit is the whole message again: it keeps its link's card, here, for
+/// others and on our other devices; a new link gets a new one, and no link
+/// none.
+#[tokio::test]
+async fn edits_keep_link_cards() {
+    let net = MockNetwork::new();
+    let a_b = net.account("Ada");
+    let (phone, a2_b) = (net.link_device(&a_b), net.link_device(&a_b));
+    let b_b = net.account("Bo");
+    let (a, a2, b) = (client(&a_b).await, client(&a2_b).await, client(&b_b).await);
+    let g = a_b.create_group("Links", "", &[b.me()]).await.unwrap();
+    // A card only its own page could give, so one made again would show.
+    let card = LinkPreview { url: "https://example.com/page".into(), title: "The very page".into(), ..Default::default() };
+    let msg = OutgoingMessage { body: "look https://example.com/page".into(), previews: vec![card.clone()], ..Default::default() };
+    let at = phone.send(&g.id, msg).await.unwrap();
+    let titles = |c: &Client, body: &str| c.messages(&g.id, 5, None).iter().find(|m| m.sent_at == at && m.body == body).map(|m| m.previews.iter().map(|p| p.title.clone()).collect::<Vec<_>>());
+    let everywhere = |body: &'static str, want: &'static [&'static str]| {
+        let (a, a2, b, titles) = (&a, &a2, &b, &titles);
+        async move {
+            for c in [a, a2, b] {
+                until(body, || titles(c, body).is_some_and(|t| t == want)).await;
+            }
+        }
+    };
+    until("Ada's app has it", || titles(&a, "look https://example.com/page").is_some()).await;
+    a.edit_message(&g.id, at, "look: https://example.com/page !").await.unwrap();
+    everywhere("look: https://example.com/page !", &["The very page"]).await;
+    a.edit_message(&g.id, at, "look https://example.org/other").await.unwrap();
+    everywhere("look https://example.org/other", &["example.org"]).await;
+    a.edit_message(&g.id, at, "never mind").await.unwrap();
+    everywhere("never mind", &[]).await;
 }
 
 /// Message requests, blocking and deleting chats, across two devices.
@@ -5986,6 +6035,192 @@ async fn friend_map_sharing_watching_buzzing_bumping() {
     assert!(linus.drain().iter().all(|e| !matches!(e, BackendEvent::AppPayload { .. })));
 }
 
+/// Bea shares with Ada, who doesn't share back: Bea can buzz her, Ada is
+/// told by name, and a buzz that doesn't go says so and may be sent again.
+#[tokio::test]
+async fn friend_map_blocking_ends_sharing() {
+    use guild_core::friend_map::{Share, ShareMode};
+    let net = MockNetwork::new();
+    let (ada_b, bea_b) = (net.account("Ada"), net.account("Bea"));
+    let (ada, bea) = (client(&ada_b).await, client(&bea_b).await);
+    for c in [&ada, &bea] {
+        c.map_set_timings(quick_map());
+        c.map_enable(true).await;
+    }
+    friends(&ada, &bea).await;
+    let precise = Share { mode: Some(ShareMode::Precise), ..Default::default() };
+    ada.map_fix(here(37.8020, -122.4477, 80)).await;
+    ada.map_share(&bea.me(), precise.clone()).await.unwrap();
+    until("Bea sees Ada", || bea.map_view().friends.iter().any(|f| f.aci == ada.me())).await;
+
+    ada.set_blocked(&bea.me(), true).await.unwrap();
+    until("Ada's pin leaves Bea's map", || bea.map_view().friends.is_empty()).await;
+    assert!(ada.map_view().shares.iter().all(|s| s.aci != bea.me()), "the share is gone");
+    ada.map_fix(here(37.8120, -122.4377, 79)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(bea.map_view().friends.is_empty(), "moving tells Bea nothing");
+    assert!(ada.map_share(&bea.me(), precise).await.is_err(), "and it can't be turned on again while blocked");
+
+    ada.set_blocked(&bea.me(), false).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(bea.map_view().friends.is_empty(), "unblocking doesn't bring it back");
+}
+
+#[tokio::test]
+async fn friend_map_buzzing_someone_who_doesnt_share_back() {
+    use guild_core::friend_map::{MapEvent, Share, ShareMode};
+    let net = MockNetwork::new();
+    let (ada_b, bea_b) = (net.account("Ada"), net.account("Bea"));
+    let (ada, bea) = (client(&ada_b).await, client(&bea_b).await);
+    for c in [&ada, &bea] {
+        // The buzz's gap stays as it is: 10 s.
+        c.map_set_timings(guild_core::friend_map::Timings { buzz_gap_ms: 10_000, ..quick_map() });
+    }
+    friends(&ada, &bea).await;
+    ada.map_enable(true).await;
+    bea.map_enable(true).await;
+    bea.map_share(&ada.me(), Share { mode: Some(ShareMode::Ghost), ..Default::default() }).await.unwrap();
+    until("Ada sees Bea", || ada.map_view().friends.iter().any(|f| f.aci == bea.me())).await;
+
+    let v = bea.map_view();
+    assert!(v.friends.is_empty(), "Ada doesn't share back");
+    assert_eq!(v.shares.iter().map(|s| (s.name.as_str(), s.can_buzz)).collect::<Vec<_>>(), [("Ada", true)]);
+
+    let mut events = ada.map_events();
+    net.set_payloads_fail(&bea.me(), true);
+    assert_eq!(bea.map_buzz(&ada.me()).await.unwrap_err().to_string(), "Couldn't buzz Ada. Check your connection and try again.");
+    net.set_payloads_fail(&bea.me(), false);
+    bea.map_buzz(&ada.me()).await.expect("the failed one doesn't count");
+    assert!(bea.map_buzz(&ada.me()).await.is_err(), "the one that went does");
+    let e = tokio::time::timeout(WAIT, async {
+        loop {
+            if let Ok(e @ MapEvent::Buzz { .. }) = events.recv().await {
+                return e;
+            }
+        }
+    })
+    .await
+    .expect("Ada hears it");
+    assert_eq!(ada.map_moment(&e).unwrap().0, "Bea buzzed you");
+    // Do Not Disturb counts only while we share our presence.
+    ada.set_share_presence(true).await;
+    ada.set_presence(guild_core::presence::PresenceState::Dnd).await;
+    assert!(ada.map_moment(&e).is_none(), "no notification or vibration under Do Not Disturb");
+    ada.set_presence(guild_core::presence::PresenceState::Online).await;
+    assert!(ada.map_moment(&e).is_some());
+
+    // The other way: Bea, who gets nothing from Ada, hears who it was.
+    let mut events = bea.map_events();
+    ada.map_buzz(&bea.me()).await.unwrap();
+    let e = tokio::time::timeout(WAIT, async {
+        loop {
+            if let Ok(e @ MapEvent::Buzz { .. }) = events.recv().await {
+                return e;
+            }
+        }
+    })
+    .await
+    .expect("Bea hears it");
+    assert_eq!(bea.map_moment(&e).unwrap().0, "Ada buzzed you");
+}
+
+/// Ways Ada's location might never have reached Bea. The heartbeat stays at
+/// 15 minutes, so whatever shows came for a reason of its own.
+#[tokio::test]
+async fn friend_map_a_share_arrives() {
+    use guild_core::friend_map::{Share, ShareMode, Timings};
+    let timings = Timings { heartbeat_ms: 15 * 60_000, retry_ms: 100, ..quick_map() };
+    let dir = std::env::temp_dir().join(format!("sg-map-{}", uuid_like()));
+    let net = MockNetwork::new();
+    let (ada_b, bea_b) = (net.account("Ada"), net.account("Bea"));
+    let start_ada = || async {
+        let c = Client::start(Arc::new(ada_b.clone()), ClientOptions { data_dir: Some(dir.clone()), ..opts() }).await;
+        c.map_set_timings(timings);
+        c
+    };
+    let ada = start_ada().await;
+    let bea = client(&bea_b).await;
+    // Bea's laptop is linked too, and isn't her location's source.
+    let laptop = client(&net.link_device(&bea_b)).await;
+    laptop.map_set_default_source(false);
+    for c in [&bea, &laptop] {
+        c.map_set_timings(timings);
+    }
+    friends(&ada, &bea).await;
+    let (a, b) = (ada_b.me(), bea_b.me());
+    let sees = |c: &Client| c.map_view().friends.into_iter().find(|f| f.aci == a).map(|f| f.mode);
+    let went = |c: &Client| c.map_view().shares.into_iter().find(|s| s.aci == b).and_then(|s| s.went).unwrap_or_default();
+    let mode = |m| Share { mode: Some(m), until: Some(now_ms() + 3_600_000), ..Default::default() };
+
+    // Shared before the first fix, for an hour, roughly.
+    bea.map_enable(true).await;
+    ada.map_enable(true).await;
+    ada.map_share(&b, mode(ShareMode::Approximate)).await.unwrap();
+    assert_eq!(went(&ada), "Not sent yet: waiting for this device's location");
+    // The first send fails: it says so, and is tried again.
+    net.set_payloads_fail(&a, true);
+    ada.map_fix(here(37.8020, -122.4477, 80)).await;
+    assert_eq!(went(&ada), "Hasn't gone through yet: trying again");
+    assert_eq!(sees(&bea), None);
+    net.set_payloads_fail(&a, false);
+    until("Bea sees Ada once it goes", || sees(&bea).as_deref() == Some("approximate")).await;
+    until("Ada's row says so", || went(&ada) == "Sent just now").await;
+
+    // Bea turns her map off and on, sharing with Ada; her laptop's is on
+    // only now.
+    bea.map_share(&a, mode(ShareMode::Ghost)).await.unwrap();
+    until("Ada sees Bea", || ada.map_view().friends.len() == 1).await;
+    bea.map_enable(false).await;
+    until("Ada no longer does", || ada.map_view().friends.is_empty()).await;
+    assert_eq!(sees(&bea), None);
+    laptop.map_enable(true).await;
+    bea.map_enable(true).await;
+    until("both of Bea's devices see Ada", || sees(&bea).is_some() && sees(&laptop).is_some()).await;
+
+    // Ada's app restarts (an update) while Bea's map has lost her.
+    ada.shutdown();
+    bea.map_enable(false).await;
+    bea.map_enable(true).await;
+    assert_eq!(sees(&bea), None);
+    let ada = start_ada().await;
+    until("Bea sees Ada again", || sees(&bea).is_some()).await;
+    ada.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A device of Ada's that used to be the source says stop: she's off Bea's
+/// map until the phone's next heartbeat, not for good. And Bea hears
+/// nothing from someone whose request she hasn't accepted, until she does.
+#[tokio::test]
+async fn friend_map_stops_and_requests_pass() {
+    use guild_core::friend_map::{wire, Share, ShareMode};
+    use guild_core::Backend;
+    let net = MockNetwork::new();
+    let (ada_b, bea_b) = (net.account("Ada"), net.account("Bea"));
+    let old = net.link_device(&ada_b);
+    let (ada, bea) = (client(&ada_b).await, client(&bea_b).await);
+    for c in [&ada, &bea] {
+        c.map_set_timings(quick_map());
+        c.map_enable(true).await;
+    }
+    // They've a chat, but Bea hasn't accepted it.
+    ada.open_dm(&bea.me()).unwrap();
+    bea.open_dm(&ada.me()).unwrap();
+    ada.map_share(&bea.me(), Share { mode: Some(ShareMode::Ghost), ..Default::default() }).await.unwrap();
+    let sees = || bea.map_view().friends.iter().any(|f| f.aci == ada.me());
+    let heard = net.app_log().len();
+    until("a few heartbeats", || net.app_log().len() > heard + 2).await;
+    assert!(!sees(), "a request can't put themselves on the map");
+    bea.answer_request(&dm_group(&ada.me()).unwrap(), RequestAnswer::Accept).await.unwrap();
+    until("accepted, Ada shows", sees).await;
+
+    let slow = guild_core::friend_map::Timings { heartbeat_ms: 2_000, ..quick_map() };
+    ada.map_set_timings(slow);
+    old.send_app_payload(&bea.me(), wire::encode(&wire::Payload::Stop).unwrap()).await.unwrap();
+    until("the stop counts", || !sees()).await;
+    until("the heartbeat puts her back", sees).await;
+}
+
 /// Only one of our devices sends our location. The phone does by default;
 /// when the Mac opts in, the phone stops and hands over what it shared,
 /// and Bea only ever sees where the source is.
@@ -6098,6 +6333,111 @@ async fn friend_map_demo_world() {
     let tr = g.trip.as_ref().unwrap();
     assert_eq!(tr.n, "Palace of Fine Arts");
     assert!(tr.dm.is_some() && tr.eta.is_some(), "{tr:?}");
+    // Stickers: one from each of them, and one of Yours for them.
+    until("the demo's stickers are up", || {
+        let v = you.map_view().stickers;
+        v.len() == 3 && [&demo.bots[0], &demo.bots[1]].iter().all(|b| b.map_view().stickers.iter().any(|s| s.from == Some(you.me())))
+    })
+    .await;
+    let v = you.map_view();
+    let of = |a: &Aci| v.stickers.iter().find(|s| s.from.as_ref() == Some(a)).unwrap().clone();
+    assert!(of(&ada).detail.starts_with("By your pin") && of(&ada).lat == v.me.as_ref().map(|m| m.lat));
+    assert!(of(&grace).detail.starts_with("At this spot") && !of(&grace).movable);
+}
+
+/// Stickers over the mock network: a Signal pack's at a spot for one
+/// friend, moved and taken down from the maker's other device; a person
+/// who isn't chosen, a stranger and someone blocked get and put up nothing.
+#[tokio::test]
+async fn friend_map_stickers() {
+    use guild_core::friend_map::stickers::{Art, At};
+    use std::collections::BTreeSet;
+    use guild_core::friend_map::{MapEvent, Share, ShareMode};
+    let net = MockNetwork::new();
+    let (ada_b, bea_b, cy_b) = (net.account("Ada"), net.account("Bea"), net.account("Cy"));
+    let (ada, bea, cy) = (client(&ada_b).await, client(&bea_b).await, client(&cy_b).await);
+    let mac = client(&net.link_device(&ada_b)).await;
+    mac.map_set_default_source(false);
+    let quick = guild_core::friend_map::Timings { sticker_every_ms: 50, ..quick_map() };
+    for c in [&ada, &bea, &cy, &mac] {
+        c.map_set_timings(quick);
+        c.map_enable(true).await;
+    }
+    friends(&ada, &bea).await;
+    friends(&ada, &cy).await;
+    // Ghosts: a sticker needs nobody's location.
+    let ghost = Share { mode: Some(ShareMode::Ghost), ..Default::default() };
+    for f in [&bea, &cy] {
+        ada.map_share(&f.me(), ghost.clone()).await.unwrap();
+        until("they have Ada on their map", || f.map_view().friends.iter().any(|x| x.aci == ada.me())).await;
+    }
+    let mut events = bea.map_events();
+
+    // A pack goes on the map once it's one of ours in Signal.
+    let png = guild_core::png::encode_rgba(2, 2, &[200; 16]);
+    let up = StickerUpload { title: "Doodles".into(), author: "Ada".into(), stickers: vec![(png.clone(), "🦉".into())], cover: None };
+    let pack = ada_b.upload_sticker_pack(up).await.unwrap();
+    let art = Art::Sticker(Sticker { pack: pack.clone(), sticker_id: 0, emoji: "🦉".into() });
+    let at = At::Spot(37.802_345_6, -122.447_654_3);
+    let to = || BTreeSet::from([bea.me()]);
+    let e = ada.map_place_sticker(at.clone(), art.clone(), to(), 100).await.unwrap_err().to_string();
+    assert!(e.contains("add its pack"), "{e}");
+    ada.install_sticker_pack(&pack, true).await.unwrap();
+    let shelf = ada.map_sticker_shelf("").await;
+    assert_eq!(shelf.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["Emoji", "Doodles"]);
+    assert_eq!(shelf[1].art[0].art(), art);
+    assert!(shelf[0].art.len() == 120 && !shelf[0].art[0].files.is_empty());
+    let found = ada.map_sticker_shelf("owl").await;
+    assert_eq!(found.iter().map(|s| (s.title.as_str(), s.art[0].emoji.as_str())).collect::<Vec<_>>(), [("Emoji", "🦉"), ("Stickers", "🦉")]);
+    assert!(ada.map_sticker_shelf("zzqx").await.is_empty());
+    let id = ada.map_place_sticker(at, art, to(), 100).await.unwrap();
+
+    until("Bea has it", || bea.map_view().stickers.len() == 1).await;
+    let s = bea.map_view().stickers[0].clone();
+    assert_eq!((s.lat, s.lon, s.title.as_str(), s.movable), (Some(37.8023), Some(-122.4477), "From Ada", false), "rounded, as Ada sees it");
+    assert_eq!(ada.map_view().stickers[0].lat, s.lat);
+    // The picture comes from Signal by the pack's key, and Bea can keep the pack.
+    let st = s.sticker.unwrap();
+    assert_eq!(bea.sticker_image(&st.pack, st.sticker_id).await.unwrap(), png);
+    bea.install_sticker_pack(&st.pack, true).await.unwrap();
+    let told = async {
+        loop {
+            if let MapEvent::Sticker { from, emoji, by_pin } = events.recv().await.unwrap() {
+                break (from, emoji, by_pin);
+            }
+        }
+    };
+    assert_eq!(tokio::time::timeout(Duration::from_secs(20), told).await.expect("Bea is told"), (ada.me(), "🦉".into(), false));
+
+    // Ada's Mac has it too, and moves it.
+    until("Ada's Mac has it", || mac.map_view().stickers.iter().any(|s| s.mine && s.id == id)).await;
+    mac.map_move_sticker(id, 37.81, -122.44).await.unwrap();
+    until("Bea sees it moved", || bea.map_view().stickers.iter().any(|s| s.lat == Some(37.81))).await;
+    until("so does Ada's phone", || ada.map_view().stickers.iter().any(|s| s.lat == Some(37.81))).await;
+    mac.map_remove_sticker(id).await.unwrap();
+    until("it's down everywhere", || [&ada, &mac, &bea].iter().all(|c| c.map_view().stickers.is_empty())).await;
+    assert!(cy.map_view().stickers.is_empty());
+
+    // A stranger with the map on isn't on hers, so has nobody to send to.
+    let dee = client(&net.account("Dee")).await;
+    dee.map_enable(true).await;
+    assert!(dee.map_place_sticker(At::Friend(bea.me()), Art::Emoji("🎉".into()), BTreeSet::new(), 100).await.is_err());
+    // One that sends all the same is ignored, and so is someone blocked.
+    let raw = |v: u32| {
+        let s = serde_json::json!({"t": "st", "id": v, "v": 1, "at": now_ms(), "z": 100, "e": "🎉"});
+        guild_core::friend_map::wire::encode(&serde_json::from_value(s).unwrap()).unwrap()
+    };
+    dee.backend().send_app_payload(&bea.me(), raw(1)).await.unwrap();
+    ada.map_place_sticker(At::Friend(bea.me()), Art::Emoji("🎈".into()), BTreeSet::new(), 100).await.unwrap();
+    until("Ada's by-pin sticker is there", || bea.map_view().stickers.len() == 1).await;
+    assert_eq!(bea.map_view().stickers[0].from, Some(ada.me()), "not the stranger's");
+    bea.set_blocked(&ada.me(), true).await.unwrap();
+    assert!(bea.map_view().stickers.is_empty(), "a blocked friend's go at once");
+    ada.backend().send_app_payload(&bea.me(), raw(2)).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(bea.map_view().stickers.is_empty(), "nor does another of theirs come up");
+    // Everything a friend was sent is one size, whatever it was.
+    assert!(net.app_log().iter().filter(|(from, to, _)| from != to).all(|(_, _, n)| *n == 512));
 }
 
 /// Discord's quick switcher: servers, channels, voice channels, threads and

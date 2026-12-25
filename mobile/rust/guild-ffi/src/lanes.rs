@@ -29,6 +29,8 @@ pub(crate) const FILES: &[&str] = &[
     "sticker_pack",
     // looks through packs' lists, which may need fetching
     "search_stickers",
+    // the same, for the friend map
+    "map_sticker_shelf",
     "avatar",
     "profile",
     "add_sticker_pack",
@@ -201,6 +203,10 @@ pub(crate) const NET: &[&str] = &[
     "map_buzz",
     "map_start_trip",
     "map_end_trip",
+    "map_place_sticker",
+    "map_move_sticker",
+    "map_size_sticker",
+    "map_remove_sticker",
     // reporting: to the moderators, or Signal's spam report
     "report_message",
     "report_member",

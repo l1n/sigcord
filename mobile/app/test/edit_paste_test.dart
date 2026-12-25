@@ -115,6 +115,17 @@ void main() {
     await pumpUntil(tester, until, what);
   }
 
+  testWidgets('editing brings up the keyboard, and keeps it when the edit ends', (tester) async {
+    await editing(tester, {'group': 'g1', 'name': 'general', 'kind': 'text', 'can_send': true, 'joined': true});
+    await tester.pumpAndSettle();
+    bool focused() => tester.widget<TextField>(find.byType(TextField)).focusNode!.hasFocus;
+    expect((focused(), tester.testTextInput.isVisible), (true, true));
+    await tester.tap(find.byTooltip('Cancel edit'));
+    await tester.pumpAndSettle();
+    expect((focused(), tester.testTextInput.isVisible), (true, true));
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Paste image while editing: the picture waits above the edit, which stays as it was', (tester) async {
     final store = await editing(tester, {'group': 'g1', 'name': 'general', 'kind': 'text', 'can_send': true, 'joined': true});
     expect(find.text('Editing message'), findsOneWidget);

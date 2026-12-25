@@ -8,7 +8,7 @@ use super::*;
 
 impl GuildApp {
     /// The composer the lists are about.
-    pub(super) fn list_box(&self) -> Entity<InputState> {
+    pub(super) fn list_box(&self) -> Entity<MessageBox> {
         self.thread.as_ref().filter(|_| self.lists_in_thread).map_or(&self.composer, |t| &t.composer).clone()
     }
 
@@ -75,7 +75,12 @@ impl GuildApp {
         field
             .capture_action(cx.listener(move |this, _: &MoveUp, _, cx| step(this, -1, cx)))
             .capture_action(cx.listener(move |this, _: &MoveDown, _, cx| step(this, 1, cx)))
-            .capture_action(cx.listener(move |this, _: &Enter, w, cx| pick(this, w, cx)))
+            // Not Shift+Enter, which starts a line, nor an input method's.
+            .capture_action(cx.listener(move |this, e: &Enter, w, cx| {
+                if !e.shift && !this.list_box().read(cx).is_composing() {
+                    pick(this, w, cx)
+                }
+            }))
             .capture_action(cx.listener(move |this, _: &IndentInline, w, cx| pick(this, w, cx)))
             .capture_action(cx.listener(move |this, _: &Escape, _, cx| {
                 if this.list_open(in_thread) {
@@ -106,7 +111,7 @@ impl GuildApp {
     #[allow(dead_code)]
     pub fn debug_type_in_thread(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(t) = self.thread.as_ref() else { return };
-        t.composer.clone().update(cx, |s, cx| s.set_value(text.to_string(), window, cx));
+        message_box::put(&t.composer.clone(), text.to_string(), window, cx);
         self.update_lists(true, cx);
     }
 }

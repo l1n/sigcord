@@ -1399,6 +1399,7 @@ pub fn member_panel(app: &mut GuildApp, mv: &MemberView, cx: &mut Context<GuildA
         .child(div().pt_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(if toggles { "ROLES (click to toggle)" } else { "ROLES" }))
         .child(roles)
         .children(actions)
+        .children(app.render_map_buttons(&who, cx))
         .children(app.render_in_common(&mv.aci, cx))
         .into_any_element()
 }

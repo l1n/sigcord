@@ -238,7 +238,7 @@ void main() {
     expect(box(tester), 'hi @Ada ');
     await tester.tap(find.byTooltip('Send'));
     await pumpUntil(tester, () => g.sent('start_in_thread').isNotEmpty, 'it to go');
-    expect(g.sent('start_in_thread').single['text'], 'hi <@a0000000-0000-4000-8000-000000000001>');
+    expect(g.sent('start_in_thread').single['text'], 'hi <@a0000000-0000-4000-8000-000000000001> ', reason: 'core drops what trails');
     await tester.pumpWidget(const SizedBox());
   });
 

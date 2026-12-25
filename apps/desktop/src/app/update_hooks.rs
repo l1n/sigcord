@@ -13,7 +13,7 @@ impl GuildApp {
     pub(crate) fn update_snapshot(&self, window: &mut Window, cx: &mut Context<Self>) -> (Activity, Resume) {
         let c = &self.call;
         let call = c.state.direct.live.is_some() || c.state.live.is_some() || !c.state.rings.is_empty() || c.state.switch_to.is_some();
-        let typed = |s: &Entity<InputState>, cx: &App| !s.read(cx).value().trim().is_empty();
+        let typed = |s: &Entity<MessageBox>, cx: &App| !s.read(cx).value().trim().is_empty();
         let thread = self.thread.as_ref().is_some_and(|t| typed(&t.composer, cx) || !t.files.is_empty());
         let unsent = typed(&self.composer, cx) || self.editing.is_some() || !self.pending_files.is_empty() || thread || window.has_active_dialog(cx);
         let key = super::in_front(window);

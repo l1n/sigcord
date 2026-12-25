@@ -325,6 +325,11 @@ class Pure {
         .cast<String, dynamic>();
   }
 
+  /// The words around putting a sticker on the friend map, at a spot or by
+  /// [pin]'s pin (guild_core::friend_map::stickers): {title, note, action,
+  /// nobody, search, none}.
+  static Map<String, dynamic> mapStickerEditor(String? pin) => (call('map_sticker_editor', {'pin': pin}) as Map).cast<String, dynamic>();
+
   /// Core's moments around tonight's midnight, each with this phone's
   /// offset there, so "Until tomorrow" and "Today" end at the real
   /// midnight on a night the clocks change (guild_core::when::next_midnight).

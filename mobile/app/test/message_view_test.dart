@@ -17,6 +17,7 @@ import 'package:signal_guilds/attachments.dart' show AttachmentView;
 import 'package:signal_guilds/commands.dart' show showSelectMenu;
 import 'package:signal_guilds/dms.dart' show PersonAvatar;
 import 'package:signal_guilds/emoji.dart' show EmojiText;
+import 'package:signal_guilds/enter_key.dart';
 import 'package:signal_guilds/messages.dart' show MessageTile;
 import 'package:signal_guilds/native.dart' show Guild;
 import 'package:signal_guilds/player.dart' show InlineVideo;
@@ -50,6 +51,8 @@ class _Guild extends Fake implements Guild {
 }
 
 class _Store extends Fake implements GuildStore {
+  @override
+  late final enterKey = EnterKey((_, [__ = const {}]) async => false, () {});
   @override
   final _Guild guild = _Guild();
   @override

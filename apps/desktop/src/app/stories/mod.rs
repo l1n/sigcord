@@ -41,11 +41,11 @@ pub(super) struct Screen {
     pub(super) view: StoriesView,
     pub(super) page: Page,
     pub(super) focus: FocusHandle,
-    pub(super) reply: Entity<InputState>,
+    pub(super) reply: Entity<MessageBox>,
     /// The reply field has the keyboard: the story waits.
     pub(super) typing: bool,
     pub(super) text: Entity<gpui_kit::component::input::TextareaState>,
-    pub(super) caption: Entity<InputState>,
+    pub(super) caption: Entity<gpui_kit::component::input::TextareaState>,
     pub(super) confirm: Option<Confirm>,
     /// The row whose menu is open.
     pub(super) menu: Option<GroupId>,
@@ -132,13 +132,13 @@ impl GuildApp {
             return;
         }
         if self.stories.open.is_none() {
-            let reply = cx.new(|cx| InputState::new(window, cx).placeholder("Reply"));
+            let reply = message_box::new("Reply", window, cx);
             // The composer's words are core's (story_compose), the phone's too.
             let words = guild_core::story_compose::words();
             let text = cx.new(|cx| gpui_kit::component::input::TextareaState::new(window, cx).placeholder(words.text_hint.clone()).auto_grow(2, 6));
-            let caption = cx.new(|cx| InputState::new(window, cx).placeholder(words.caption_hint.clone()));
+            let caption = cx.new(|cx| gpui_kit::component::input::TextareaState::new(window, cx).placeholder(words.caption_hint.clone()).auto_grow(1, 4));
             let subs = vec![
-                cx.subscribe_in(&reply, window, |this, _, ev: &InputEvent, w, cx| {
+                cx.subscribe_in(&reply, window, |this, input, ev: &InputEvent, w, cx| {
                     if let Some(s) = this.stories.open.as_mut() {
                         match ev {
                             InputEvent::Focus => s.typing = true,
@@ -146,7 +146,7 @@ impl GuildApp {
                             _ => {}
                         }
                     }
-                    if let InputEvent::PressEnter { .. } = ev {
+                    if message_box::sends(input, ev, cx) {
                         this.send_story_reply(w, cx);
                     }
                     cx.notify();

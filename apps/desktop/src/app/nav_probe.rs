@@ -51,13 +51,14 @@ pub struct Probe {
 impl GuildApp {
     pub fn debug_probe(&self, window: &Window, cx: &App) -> Probe {
         let focused = |e: &Entity<InputState>| e.read(cx).focus_handle(cx).is_focused(window);
-        let focus = if focused(&self.composer) {
+        let typing_in = |e: &Entity<MessageBox>| e.read(cx).focus_handle(cx).is_focused(window);
+        let focus = if typing_in(&self.composer) {
             "composer"
         } else if focused(&self.search_input) {
             "search"
         } else if self.nav.switcher.as_ref().is_some_and(|s| focused(&s.input)) {
             "switcher"
-        } else if self.editing.as_ref().is_some_and(|e| focused(&e.input)) {
+        } else if self.editing.as_ref().is_some_and(|e| typing_in(&e.input)) {
             "edit"
         } else if window.focused(cx).is_some() {
             "field"

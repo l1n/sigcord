@@ -523,6 +523,7 @@ impl GuildApp {
         }
         // Discord's Mutual Servers, Signal's groups in common (in_common.rs).
         body = body.children(self.render_in_common(&aci, cx));
+        body = body.children(self.render_map_buttons(&who, cx));
         // Which app they use is core's line (menu_words::client_line), as
         // the phone's member sheet says it.
         let how: SharedString = if is_me {

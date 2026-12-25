@@ -10,11 +10,13 @@ import 'admin.dart' show moderationTile;
 import 'commands.dart' show AppsTiles;
 import 'dms.dart' show blockTile;
 import 'emoji.dart' show EmojiText;
+import 'friend_map.dart' show showFriendMap;
 import 'new_group.dart' show showIntroduce;
 import 'pure.dart';
 import 'reports.dart' show reportMemberTile;
 import 'store.dart';
 import 'theme.dart';
+import 'trays.dart' show TraysState;
 
 /// What core says we may do to [aci] in the open server, or outside one.
 Future<Json> personActions(GuildStore store, String aci, {String? server}) async {
@@ -57,6 +59,33 @@ List<Widget> personTiles(BuildContext context, BuildContext sheet, GuildStore st
           onTap: () {
             Navigator.pop(sheet);
             _inviteTo(context, store, aci, label, ((can['invite_to'] as List?) ?? const []).cast<Json>());
+          },
+        ),
+      // The friend map's: how a buzz went is core's words.
+      'buzz' => ListTile(
+          key: const ValueKey('person-buzz'),
+          leading: const Icon(Icons.vibration),
+          title: Text(label),
+          onTap: () {
+            Navigator.pop(sheet);
+            // From the member list: how it went shows over the chat, which
+            // the list covers.
+            context.findAncestorStateOfType<TraysState>()?.closeEndDrawer();
+            store.run(() async {
+              final said = await store.guild.call('map_buzz', {'aci': aci}) as String?;
+              if (said != null) store.showNotice(said);
+            });
+          },
+        ),
+      // Its editor for them, on the map: nothing's shared until a mode is
+      // chosen there.
+      'share_location' => ListTile(
+          key: const ValueKey('person-share-location'),
+          leading: const Icon(Icons.share_location),
+          title: Text(label),
+          onTap: () {
+            Navigator.pop(sheet);
+            showFriendMap(context, store, shareWith: {'aci': aci, 'name': name});
           },
         ),
       // In a server, where the open channel takes ours.
