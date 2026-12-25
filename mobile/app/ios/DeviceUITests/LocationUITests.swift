@@ -27,18 +27,21 @@ final class LocationUITests: DemoUITestCase {
     print("SGLOC moved to \(p.0),\(p.1)")
   }
 
-  /// Our own pin ("Your location").
-  var pin: XCUIElement { having("Your location") }
+  /// The pin we're in, alone or beside a friend, by its identifier
+  /// (map_pins.dart), not its words.
+  var pin: XCUIElement { app.descendants(matching: .any).matching(identifier: "map-me").firstMatch }
 
-  /// Waits until our pin's centre is somewhere other than `from`; returns it.
-  func pinMoves(from: CGPoint, timeout: TimeInterval = 30) -> CGPoint {
+  /// Waits until our pin's centre has gone from `from` as `far` says; returns
+  /// where it is. (It shifts a little by itself: the demo's Ada walks past,
+  /// and shares our pin while she's near.)
+  func pinMoves(from: CGPoint, timeout: TimeInterval = 30, far: (CGPoint) -> Bool) -> CGPoint {
     let deadline = Date().addingTimeInterval(timeout)
     var at = from
     while Date() < deadline {
       if pin.exists {
         let f = pin.frame
         at = CGPoint(x: f.midX, y: f.midY)
-        if hypot(at.x - from.x, at.y - from.y) > 10 { break }
+        if far(at) { break }
       }
       sleep(1)
     }
@@ -68,8 +71,12 @@ final class LocationUITests: DemoUITestCase {
     // Sharing with Ada again asks, one step at a time.
     tapSettled(having("Sharing"))
     tapSettled(labelled(app, "label CONTAINS 'Ada' AND label CONTAINS 'Precise'"))
-    tapSettled(app.buttons["Off"])
-    tapSettled(app.buttons["Precise"])
+    tapSettled(having("Stop sharing"))
+    tapSettled(having("Sharing"))
+    tapSettled(having("Share with someone"))
+    tapSettled(labelled(app, "label CONTAINS 'Ada' AND label CONTAINS '555'"))
+    tapSettled(having("Precise"))
+    tapSettled(having("Share precisely with Ada"))
     XCTAssertTrue(having("Your location, while you use the app").waitForExistence(timeout: 10), app.debugDescription)
     shot("ask-ours")
     tapSettled(app.buttons["Continue"])
@@ -79,17 +86,16 @@ final class LocationUITests: DemoUITestCase {
     shot("disclosure")
     tapSettled(app.buttons["Continue"])
     XCTAssertTrue(alertButton("Change to Always Allow"), "iOS didn't offer Always\n\(springboard.debugDescription)")
-    // The sheet again; shut it with a tap above it.
-    XCTAssertTrue(having("Share with Ada").waitForExistence(timeout: 10))
-    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+    // The map again.
+    XCTAssertTrue(having("Where I am").waitForExistence(timeout: 10))
 
     // Our pin goes to the phone's location (east of the demo's), then
     // follows it north.
-    let east = pinMoves(from: demoYou)
+    let east = pinMoves(from: demoYou) { $0.x - demoYou.x > 30 }
     XCTAssertGreaterThan(east.x - demoYou.x, 30, "the pin didn't go east to the phone's location")
     shot("pin-phone")
     move(to: north)
-    let up = pinMoves(from: east)
+    let up = pinMoves(from: east) { east.y - $0.y > 40 }
     XCTAssertGreaterThan(east.y - up.y, 40, "the pin didn't follow the phone north")
     shot("pin-moved")
 
@@ -142,7 +148,7 @@ final class LocationUITests: DemoUITestCase {
     // Turning the map off stops it all.
     tapSettled(having("Sharing"))
     tapSettled(having("Turn off the friend map"))
-    XCTAssertTrue(having("Turn on the friend map").waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertTrue(having("See where your friends are").waitForExistence(timeout: 10), app.debugDescription)
     shot("off")
   }
 }

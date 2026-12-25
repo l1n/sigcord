@@ -8,8 +8,9 @@ const MINUTE: u64 = 60_000;
 const HOUR: u64 = 60 * MINUTE;
 
 /// The caps. Live sharing (one location every 5 s) is 12 a minute to one
-/// friend, so the per-friend cap leaves room for a "watching" on top, and
-/// the overall caps hold however many friends watch at once.
+/// friend and 720 an hour, so the per-friend caps leave room for a
+/// "watching" on top, and the overall caps hold however many friends watch
+/// at once.
 ///
 /// What goes by itself (locations, "watching") fills these for as long as
 /// a friend looks at our pin, so what the person does (a buzz, setting out
@@ -28,7 +29,7 @@ pub struct Caps {
 
 impl Default for Caps {
     fn default() -> Self {
-        Caps { per_friend_minute: 15, per_friend_hour: 400, all_minute: 60, all_hour: 1200, acts_minute: 12, acts_hour: 100 }
+        Caps { per_friend_minute: 15, per_friend_hour: 800, all_minute: 60, all_hour: 2400, acts_minute: 12, acts_hour: 100 }
     }
 }
 

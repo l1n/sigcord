@@ -29,13 +29,15 @@ pub fn cell_of(lat: f64, lon: f64) -> (u32, u32) {
 }
 
 /// Mark the cells of a new fix (and of the way from the last one).
-/// Returns how many were new.
-pub fn add(cells: &mut BTreeSet<u64>, prev: Option<(f64, f64, u64)>, lat: f64, lon: f64, at: u64) -> usize {
-    let before = cells.len();
+/// Returns those that were new.
+pub fn add(cells: &mut BTreeSet<u64>, prev: Option<(f64, f64, u64)>, lat: f64, lon: f64, at: u64) -> Vec<u64> {
+    let mut new = vec![];
     let mut mark = |la: f64, lo: f64| {
         if cells.len() < MAX_CELLS {
             let (x, y) = cell_of(la, lo);
-            cells.insert(key(x, y));
+            if cells.insert(key(x, y)) {
+                new.push(key(x, y));
+            }
         }
     };
     mark(lat, lon);
@@ -49,7 +51,7 @@ pub fn add(cells: &mut BTreeSet<u64>, prev: Option<(f64, f64, u64)>, lat: f64, l
             }
         }
     }
-    cells.len() - before
+    new
 }
 
 /// Cells explored and in all, in the area around a point.
@@ -90,10 +92,10 @@ mod tests {
     #[test]
     fn walking_fills_cells_and_counts_the_area() {
         let mut cells = BTreeSet::new();
-        assert_eq!(add(&mut cells, None, 37.7700, -122.4500, 0), 1);
-        assert_eq!(add(&mut cells, Some((37.7700, -122.4500, 0)), 37.7701, -122.4501, 10_000), 0, "same cell");
+        assert_eq!(add(&mut cells, None, 37.7700, -122.4500, 0).len(), 1);
+        assert_eq!(add(&mut cells, Some((37.7700, -122.4500, 0)), 37.7701, -122.4501, 10_000).len(), 0, "same cell");
         // Three km east in five minutes: the cells between fill in too.
-        let n = add(&mut cells, Some((37.7701, -122.4501, 10_000)), 37.7701, -122.4160, 310_000);
+        let n = add(&mut cells, Some((37.7701, -122.4501, 10_000)), 37.7701, -122.4160, 310_000).len();
         assert!(n >= 3, "{n}");
         let (explored, total) = around(&cells, 37.7700, -122.4500);
         assert_eq!(total, 256);

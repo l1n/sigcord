@@ -27,7 +27,7 @@ fn fix(lat: f64, lon: f64, at: u64) -> Fix {
 fn sent_to(out: &[Out], to: &Aci) -> Vec<Payload> {
     out.iter()
         .filter_map(|o| match o {
-            Out::Send { to: t, payload } if t == to => Some(payload.clone()),
+            Out::Send { to: t, payload, .. } if t == to => Some(payload.clone()),
             _ => None,
         })
         .collect()
@@ -85,15 +85,15 @@ fn heartbeat_moves_and_renewals() {
     assert_eq!(m.capture(T0), Capture::Background);
     // Small moves aren't news.
     assert!(locs(&m.fix(fix(37.7705, -122.4500, T0 + 70 * S), T0 + 70 * S), &bea).is_empty());
-    // 250 m is, but not within a minute of the last.
+    // 250 m is, but not within half a minute of the last.
     let mut m2 = on();
     m2.fix(fix(37.7700, -122.4500, T0), T0);
     m2.set_share(&bea, share(ShareMode::Precise), T0).unwrap();
-    assert!(locs(&m2.fix(fix(37.7723, -122.4500, T0 + 30 * S), T0 + 30 * S), &bea).is_empty(), "too soon");
-    assert_eq!(locs(&m2.tick(T0 + 61 * S), &bea).len(), 1, "a minute on, the move goes");
+    assert!(locs(&m2.fix(fix(37.7723, -122.4500, T0 + 20 * S), T0 + 20 * S), &bea).is_empty(), "too soon");
+    assert_eq!(locs(&m2.tick(T0 + 31 * S), &bea).len(), 1, "then the move goes");
     // Nothing more until the heartbeat, which renews even standing still.
-    assert!(locs(&m2.tick(T0 + 10 * MIN), &bea).is_empty());
-    assert_eq!(locs(&m2.tick(T0 + 61 * S + 15 * MIN), &bea).len(), 1);
+    assert!(locs(&m2.tick(T0 + 9 * MIN), &bea).is_empty());
+    assert_eq!(locs(&m2.tick(T0 + 31 * S + 10 * MIN), &bea).len(), 1);
     // A settings change goes at once.
     let out = m2.set_share(&bea, Share { place_names: true, ..share(ShareMode::Precise) }, T0 + 17 * MIN).unwrap();
     assert_eq!(locs(&out, &bea).len(), 1);
@@ -158,9 +158,14 @@ fn approximate_is_sent_on_its_own_schedule() {
     let l = locs(&m.tick(T0 + 5 * MIN), &bea);
     assert_eq!(l.len(), 1);
     assert_ne!((l[0].la, l[0].lo), (first[0].la, first[0].lo));
-    // Approximate and watched: still not live.
+    // Approximate and watched: we see who looks, and still aren't live.
     m.receive(&bea, 1, Payload::Watch { on: true }, T0 + 5 * MIN, true);
-    assert!(m.watchers.is_empty(), "only precise sharing goes live");
+    assert!(m.watchers.contains_key(&bea));
+    assert_ne!(m.capture(T0 + 5 * MIN), Capture::Live, "only precise sharing goes live");
+    for i in 1..10u64 {
+        let now = T0 + 5 * MIN + i * 5 * S;
+        assert!(locs(&m.fix(fix(37.8100 + i as f64 * 0.0001, -122.4500, now), now), &bea).is_empty());
+    }
 }
 
 #[test]
@@ -176,10 +181,14 @@ fn frozen_and_ghost() {
     assert_eq!(m.capture(T0), Capture::Foreground, "a frozen share needs no location");
     // Moving changes nothing for them.
     assert!(locs(&m.fix(fix(37.80, -122.40, T0 + 5 * MIN), T0 + 5 * MIN), &bea).is_empty());
-    let l = locs(&m.tick(T0 + 16 * MIN), &bea);
-    assert_eq!((l[0].la, l[0].lo), (37.77, -122.45), "the heartbeat still says the frozen spot");
+    assert!(locs(&m.tick(T0 + 16 * MIN), &bea).is_empty(), "once is all");
+    // For longer: no news to them. Another spot is, with its own time.
+    let longer = Share { until: Some(T0 + 600 * MIN), frozen: Some((37.77, -122.45)), ..share(ShareMode::Frozen) };
+    assert!(sent_to(&m.set_share(&bea, longer, T0 + 16 * MIN).unwrap(), &bea).is_empty());
+    let l = locs(&m.set_share(&bea, Share { frozen: Some((37.78, -122.45)), ..share(ShareMode::Frozen) }, T0 + 16 * MIN).unwrap(), &bea);
+    assert_eq!((l[0].la, l[0].at), (37.78, T0 + 16 * MIN));
     let out = m.set_share(&bea, share(ShareMode::Ghost), T0 + 17 * MIN).unwrap();
-    assert_eq!(sent_to(&out, &bea), vec![Payload::Ghost { bt: Some(77) }]);
+    assert_eq!(sent_to(&out, &bea), vec![Payload::Ghost]);
 }
 
 #[test]
@@ -286,7 +295,7 @@ fn caps_hold_whatever_the_load() {
             out.extend(o);
         }
         for o in out {
-            if let Out::Send { to, payload } = o {
+            if let Out::Send { to, payload, .. } = o {
                 log.push((t, to, payload == Payload::Buzz));
             }
         }
@@ -327,7 +336,7 @@ fn buzzing_is_rate_limited_both_ways() {
 #[test]
 fn whoever_we_may_buzz_has_a_button() {
     let (bea, cy, dot, eve) = (a("bea"), a("cy"), a("dot"), a("eve"));
-    let ghost = Payload::Ghost { bt: None };
+    let ghost = Payload::Ghost;
     let rows = |m: &FriendMap, t: u64| m.view(t, &|a| a.0.clone()).shares.into_iter().filter(|s| s.can_buzz).map(|s| s.aci).collect::<Vec<_>>();
     let mut m = on();
     m.fix(fix(37.77, -122.45, T0), T0);
@@ -365,7 +374,7 @@ fn whoever_we_may_buzz_has_a_button() {
 fn watched(m: &mut FriendMap, bea: &Aci, minutes: u64, mut each: impl FnMut(&mut FriendMap, u64, u64) -> Vec<Out>) -> Vec<(u64, Payload)> {
     m.fix(fix(37.77, -122.45, T0), T0);
     m.set_share(bea, share(ShareMode::Precise), T0).unwrap();
-    m.receive(bea, 1, Payload::Ghost { bt: None }, T0, true);
+    m.receive(bea, 1, Payload::Ghost, T0, true);
     m.watch(bea, true, T0);
     let mut log = vec![];
     for s in 1..=minutes * 60 {
@@ -419,7 +428,7 @@ fn a_trip_never_waits_behind_locations() {
     let at = |s: u64| log.iter().filter(|(x, _)| *x == s).map(|(_, p)| p.clone()).collect::<Vec<_>>();
     assert!(at(2400).iter().any(|p| matches!(p, Payload::Loc(l) if l.tr.is_some())), "its start: {:?}", at(2400));
     assert!(at(2460).iter().any(|p| matches!(p, Payload::Loc(l) if l.tr.as_ref().is_some_and(|t| t.end))), "its end: {:?}", at(2460));
-    assert!(at(2520).iter().any(|p| matches!(p, Payload::Ghost { .. })), "a ghost now: {:?}", at(2520));
+    assert!(at(2520).iter().any(|p| matches!(p, Payload::Ghost)), "a ghost now: {:?}", at(2520));
     assert!(at(2580).contains(&Payload::Stop), "stopped: {:?}", at(2580));
 }
 
@@ -447,6 +456,16 @@ fn a_location_that_failed_is_tried_again() {
             }
         }
         assert_eq!(tries, [15, 45, 105, 225, 465, 945, 1845, 2745], "{mode:?}");
+        if still::stands(mode) {
+            // One that stands waits for its next try, and once it's gone that's all.
+            let same = Share { weather: true, frozen: Some((37.77, -122.45)).filter(|_| mode == ShareMode::Frozen), ..share(mode) };
+            assert!(sent_to(&m.set_share(&bea, same, T0 + 3601 * S).unwrap(), &bea).is_empty());
+            let t = T0 + 3645 * S;
+            assert_eq!(sent_to(&m.tick(t), &bea), [p.clone()], "the same, by its time too");
+            m.sent(&bea, &p, t, true);
+            assert!(sent_to(&m.tick(t + 24 * 60 * MIN), &bea).is_empty());
+            continue;
+        }
         // A change is the person's, so it goes at once; and this one arrives.
         let t = T0 + 3601 * S;
         let p = sent_to(&m.set_share(&bea, Share { weather: true, ..share(mode) }, t).unwrap(), &bea).pop().unwrap();
@@ -478,7 +497,7 @@ fn a_friend_just_on_the_map_gets_our_location() {
     let mut m = on();
     m.fix(fix(37.77, -122.45, T0), T0);
     m.set_share(&bea, share(ShareMode::Precise), T0).unwrap();
-    let ghost = Payload::Ghost { bt: None };
+    let ghost = Payload::Ghost;
     assert_eq!(locs(&m.receive(&bea, 1, ghost.clone(), T0 + MIN, true), &bea).len(), 1);
     assert!(locs(&m.receive(&bea, 1, ghost.clone(), T0 + 2 * MIN, true), &bea).is_empty(), "only the first");
     m.receive(&bea, 1, Payload::Stop, T0 + 3 * MIN, true);
@@ -526,7 +545,7 @@ fn a_late_handoff_undoes_nothing() {
     m.set_share(&bea, share(ShareMode::Ghost), T0 + S).unwrap();
     m.set_share(&cy, Share::default(), T0 + S).unwrap();
     let old = [(cy.clone(), share(ShareMode::Precise)), (a("eve"), share(ShareMode::Ghost))];
-    m.receive_own(Payload::Handoff { at: T0, shares: old.into(), trip: None }, T0 + MIN);
+    m.receive_own(Payload::Handoff { at: T0, shares: old.into(), trip: None, frozen_at: Default::default() }, T0 + MIN);
     assert_eq!(m.state.shares.keys().cloned().collect::<Vec<_>>(), [bea, a("eve")], "Dot's was from before, so the old source's word counts");
     // Stopping before we sent Eve anything still tells her: the old source did.
     assert!(sent_to(&m.set_enabled(false, T0 + MIN), &a("eve")).contains(&Payload::Stop));
@@ -560,7 +579,7 @@ fn a_buzz_shows_after_a_long_sleep() {
     let bea = a("bea");
     let mut m = on();
     for _ in 0..m.timings.inbound_per_minute + 5 {
-        m.receive(&bea, 1, Payload::Ghost { bt: None }, T0, true);
+        m.receive(&bea, 1, Payload::Ghost, T0, true);
     }
     assert_eq!(events(&m.receive(&bea, 1, Payload::Buzz, T0, true)), vec![MapEvent::Buzz { from: bea.clone() }]);
     assert!(events(&m.receive(&bea, 1, Payload::Buzz, T0 + S, true)).is_empty(), "still one per gap");
@@ -580,7 +599,7 @@ fn together_for_two_minutes_is_a_bump() {
     m.receive(&bea, 1, bea_at(T0), T0, true);
     assert!(events(&m.tick(T0 + MIN)).is_empty(), "only a minute");
     let out = m.tick(T0 + 2 * MIN);
-    assert_eq!(events(&out), vec![MapEvent::Bump { with: bea.clone(), count: 1 }]);
+    assert_eq!(events(&out), vec![MapEvent::Bump { with: bea.clone(), count: 1, shaken: false }]);
     assert!(m.view(T0 + 2 * MIN, &|a| a.0.clone()).friends[0].together);
     assert!(events(&m.tick(T0 + 5 * MIN)).is_empty(), "once per meeting");
     // 100 m apart isn't parting; 300 m is.
@@ -592,7 +611,7 @@ fn together_for_two_minutes_is_a_bump() {
     m.fix(fix(37.7700, -122.4500, T0 + 8 * MIN), T0 + 8 * MIN);
     m.receive(&bea, 1, bea_at(T0 + 8 * MIN), T0 + 8 * MIN, true);
     let out = m.tick(T0 + 10 * MIN);
-    assert_eq!(events(&out), vec![MapEvent::Bump { with: bea.clone(), count: 2 }]);
+    assert_eq!(events(&out), vec![MapEvent::Bump { with: bea.clone(), count: 2, shaken: false }]);
     // Not if we share only approximately with them.
     let mut m2 = on();
     m2.fix(fix(37.7700, -122.4500, T0), T0);
@@ -755,7 +774,7 @@ fn one_device_sends_our_location() {
     mac.receive_own(own(&handed).pop().unwrap(), T0 + MIN);
     assert_eq!(mac.state.shares.get(&bea), Some(&share(ShareMode::Precise)));
     // An old handover (not for our claim) is ignored.
-    assert!(mac.receive_own(Payload::Handoff { at: T0, shares: Default::default(), trip: None }, T0 + MIN).is_empty());
+    assert!(mac.receive_own(Payload::Handoff { at: T0, shares: Default::default(), trip: None, frozen_at: Default::default() }, T0 + MIN).is_empty());
     assert!(mac.state.shares.contains_key(&bea));
 
     // Stopping the source by hand tells friends, as stopping sharing does.
@@ -829,4 +848,64 @@ fn blocking_someone_takes_them_off_a_trip() {
     assert!(m.state.trip.is_some(), "the trip goes on for the other");
     m.drop_blocked(&[cal.clone()], T0 + 3 * S);
     assert!(m.state.trip.is_none(), "nobody left to see it");
+}
+
+/// What may wake a friend's phones: what they'd want to know at once, and
+/// nothing that goes by itself.
+#[test]
+fn only_moments_are_urgent() {
+    use super::urgency::Carry;
+    let bea = a("bea");
+    let carries = |out: &[Out]| out.iter().filter_map(|o| if let Out::Send { carry, .. } = o { Some(*carry) } else { None }).collect::<Vec<_>>();
+    let mut m = on();
+    m.fix(fix(37.77, -122.45, T0), T0);
+    assert_eq!(carries(&m.set_share(&bea, share(ShareMode::Precise), T0).unwrap()), [Carry::Quiet]);
+    assert_eq!(carries(&m.fix(fix(37.78, -122.45, T0 + MIN), T0 + MIN)), [Carry::Quiet], "a move");
+    assert_eq!(carries(&m.tick(T0 + 12 * MIN)), [Carry::Quiet], "a heartbeat");
+    assert_eq!(carries(&m.buzz(&bea, T0 + 12 * MIN).unwrap()), [Carry::Urgent]);
+    // While she looks: for now or never. Then once, kept, where we ended up.
+    let t = T0 + 13 * MIN;
+    m.receive(&bea, 1, Payload::Watch { on: true }, t, true);
+    assert_eq!(carries(&m.fix(fix(37.7801, -122.45, t + 6 * S), t + 6 * S)), [Carry::Now]);
+    let out = m.receive(&bea, 1, Payload::Watch { on: false }, t + 8 * S, true);
+    assert_eq!((carries(&out), locs(&out, &bea)[0].lv), (vec![Carry::Quiet], false));
+    assert!(carries(&m.tick(t + 60 * S)).is_empty());
+    // A trip: its start and its end, not the way.
+    let t = T0 + 20 * MIN;
+    let spot = TripDest::Place { name: "Café".into(), lat: 37.80, lon: -122.45 };
+    assert_eq!(carries(&m.start_trip(spot, [bea.clone()].into(), t).unwrap()), [Carry::Urgent]);
+    assert_eq!(carries(&m.fix(fix(37.785, -122.45, t + 5 * MIN), t + 5 * MIN)), [Carry::Quiet]);
+    let out = m.fix(fix(37.80, -122.45, t + 9 * MIN), t + 9 * MIN);
+    assert!(locs(&out, &bea)[0].tr.as_ref().unwrap().arr && carries(&out)[0] == Carry::Urgent, "{out:?}");
+    assert_eq!(carries(&m.set_share(&bea, Share::default(), t + 10 * MIN).unwrap()), [Carry::Urgent], "a stop");
+    // Looking at someone's is for now, too.
+    let mut m = on();
+    m.receive(&bea, 1, Payload::Ghost, T0, true);
+    assert_eq!(carries(&m.watch(&bea, true, T0)), [Carry::Now]);
+}
+
+/// Two friends looking for two hours: each is live all the way.
+#[test]
+fn live_lasts() {
+    let (bea, cy) = (a("bea"), a("cy"));
+    let mut m = on();
+    m.fix(fix(37.77, -122.45, T0), T0);
+    for f in [&bea, &cy] {
+        m.set_share(f, share(ShareMode::Precise), T0).unwrap();
+    }
+    let mut last = 0;
+    for i in 1..=(2 * 3600 / 5) {
+        let t = T0 + i * 5 * S;
+        if i % 6 == 1 {
+            for f in [&bea, &cy] {
+                m.receive(f, 1, Payload::Watch { on: true }, t, true);
+            }
+        }
+        let out = m.fix(fix(37.77 + (i % 7) as f64 * 0.00001, -122.45, t), t);
+        if !locs(&out, &bea).is_empty() && !locs(&out, &cy).is_empty() {
+            assert!(t - last <= 15 * S || last == 0, "a gap of {} s after {} min", (t - last) / S, (t - T0) / MIN);
+            last = t;
+        }
+    }
+    assert!(T0 + 2 * 60 * MIN - last <= 15 * S);
 }

@@ -29,7 +29,7 @@ use crate::stories;
 use crate::tap::Seen;
 use crate::{other, Mgr};
 use async_trait::async_trait;
-use guild_core::backend::{BResult, BackendError};
+use guild_core::backend::{BResult, BackendError, Carry};
 use guild_core::ids::now_ms;
 use presage::libsignal_service::content::ContentBody;
 use presage::libsignal_service::grpc::proto::chat::keys::{get_pre_keys_response, keys_client::KeysClient, GetPreKeysRequest};
@@ -147,7 +147,7 @@ pub(crate) trait Wire {
     async fn access(&mut self, to: &ServiceId) -> Option<(SenderCertificate, Vec<u8>)>;
     /// Our sender certificate (a story needs no access key).
     async fn certificate(&mut self) -> Option<SenderCertificate>;
-    async fn post(&mut self, to: &ServiceId, ts: u64, urgent: bool, messages: HashMap<u32, DeviceMessage>, how: How) -> BResult<Posted>;
+    async fn post(&mut self, to: &ServiceId, ts: u64, carry: Carry, messages: HashMap<u32, DeviceMessage>, how: How) -> BResult<Posted>;
 }
 
 /// What answering works with: who we are, our sessions, the network.
@@ -271,7 +271,7 @@ impl<S: SessionStore + IdentityKeyStore + SessionStoreExt + Clone, W: Wire> Ctx<
     /// Send to every device of `who`, fixing our idea of their devices as
     /// the server says (as libsignal-service does). A story goes only by
     /// the story endpoint, sealed with no access key.
-    async fn deliver(&mut self, who: Uuid, payload: Payload<'_>, ts: u64, urgent: bool, story: bool) -> BResult<()> {
+    async fn deliver(&mut self, who: Uuid, payload: Payload<'_>, ts: u64, carry: Carry, story: bool) -> BResult<()> {
         let to = ServiceId::Aci(who.into());
         let to_self = who == self.me;
         let story = story && !to_self && matches!(payload, Payload::Content(_));
@@ -298,7 +298,7 @@ impl<S: SessionStore + IdentityKeyStore + SessionStoreExt + Clone, W: Wire> Ctx<
                 Some((_, key)) => How::Sealed(key.clone()),
                 None => How::Identified,
             };
-            match self.wire.post(&to, ts, urgent, messages, how).await? {
+            match self.wire.post(&to, ts, carry, messages, how).await? {
                 Posted::Done => return Ok(()),
                 Posted::Refused if sealed.is_some() && !story => sealed = None,
                 Posted::Refused => return Err(BackendError::Forbidden("the server refused the message".into())),
@@ -359,12 +359,12 @@ impl<S: SessionStore + IdentityKeyStore + SessionStoreExt + Clone, W: Wire> Ctx<
             if !limits.once(Key::Resend(who, d, ts), SAME_EVERY, now) || !limits.under_cap(who, d, false, now) {
                 return Ok(Done::Ignored("sent again lately"));
             }
-            self.deliver(who, Payload::Content(&e.content), e.ts, e.urgent, e.story).await?;
+            self.deliver(who, Payload::Content(&e.content), e.ts, if e.urgent { Carry::Urgent } else { Carry::Quiet }, e.story).await?;
             return Ok(Done::Resent { archived });
         }
         if archived {
             let null = ContentBody::NullMessage(NullMessage { padding: Some(rand::random::<[u8; 16]>().to_vec()) });
-            self.deliver(who, Payload::Content(&null.into_proto().encode_to_vec()), now, false, false).await?;
+            self.deliver(who, Payload::Content(&null.into_proto().encode_to_vec()), now, Carry::Quiet, false).await?;
             return Ok(Done::Null);
         }
         Ok(Done::Nothing)
@@ -389,7 +389,7 @@ impl<S: SessionStore + IdentityKeyStore + SessionStoreExt + Clone, W: Wire> Ctx<
         let proto = presage::proto::DecryptionErrorMessage { ratchet_key: seen.ratchet_key.clone(), timestamp: Some(ts), device_id: Some(device) };
         let dem = DecryptionErrorMessage::try_from(&proto.encode_to_vec()[..]).map_err(other)?;
         let plain = PlaintextContent::from(dem);
-        self.deliver(who, Payload::Plain(plain.serialized()), now, true, false).await?;
+        self.deliver(who, Payload::Plain(plain.serialized()), now, Carry::Urgent, false).await?;
         let mut archived = false;
         if limits.once(Key::Archive(who, device), ARCHIVE_EVERY, now) && self.archive(&from, device).await? {
             archived = true;
@@ -400,7 +400,7 @@ impl<S: SessionStore + IdentityKeyStore + SessionStoreExt + Clone, W: Wire> Ctx<
             // meant: without libsignal's failure line we can't name the
             // ratchet key.
             let null = ContentBody::NullMessage(NullMessage { padding: Some(rand::random::<[u8; 16]>().to_vec()) });
-            if let Err(e) = self.deliver(who, Payload::Content(&null.into_proto().encode_to_vec()), now, false, false).await {
+            if let Err(e) = self.deliver(who, Payload::Content(&null.into_proto().encode_to_vec()), now, Carry::Quiet, false).await {
                 tracing::debug!(device, "retry: no new session yet: {e}");
             }
         }
@@ -448,7 +448,9 @@ impl Wire for Grpc {
         self.cert.clone()
     }
 
-    async fn post(&mut self, to: &ServiceId, ts: u64, urgent: bool, messages: HashMap<u32, DeviceMessage>, how: How) -> BResult<Posted> {
+    async fn post(&mut self, to: &ServiceId, ts: u64, carry: Carry, messages: HashMap<u32, DeviceMessage>, how: How) -> BResult<Posted> {
+        // Only the sends to a friend can say it's for now or never.
+        let (urgent, ephemeral) = (carry == Carry::Urgent, carry == Carry::Now);
         let messages = Some(IndividualRecipientMessageBundle { timestamp: ts, messages });
         let authed = |r: Option<send_message_authenticated_sender_response::Response>| {
             use send_message_authenticated_sender_response::Response as R;
@@ -476,12 +478,12 @@ impl Wire for Grpc {
                 authed(r.into_inner().response)
             }
             How::Identified => {
-                let req = SendAuthenticatedSenderMessageRequest { destination: Some((*to).into()), ephemeral: false, urgent, messages };
+                let req = SendAuthenticatedSenderMessageRequest { destination: Some((*to).into()), ephemeral, urgent, messages };
                 let r = MessagesClient::new(self.grpc.authenticated().map_err(other)?).send_message(req).await.map_err(other)?;
                 authed(r.into_inner().response)
             }
             How::Sealed(key) => {
-                let req = SendSealedSenderMessageRequest { destination: Some((*to).into()), ephemeral: false, urgent, messages, authorization: Some(Authorization::UnidentifiedAccessKey(key)) };
+                let req = SendSealedSenderMessageRequest { destination: Some((*to).into()), ephemeral, urgent, messages, authorization: Some(Authorization::UnidentifiedAccessKey(key)) };
                 let r = MessagesAnonymousClient::new(self.grpc.unauthenticated()).send_single_recipient_message(req).await.map_err(other)?;
                 sealed(r.into_inner().response)
             }
@@ -497,12 +499,64 @@ impl Wire for Grpc {
 type Live = Ctx<<presage_store_sqlite::SqliteStore as Store>::AciStore, Grpc>;
 
 fn live(m: &Mgr) -> BResult<Live> {
+    let grpc = channels(m)?;
+    ctx(m, grpc)
+}
+
+fn channels(m: &Mgr) -> BResult<GrpcChannels> {
     let reg = m.registration_data();
     let cfg = reg.signal_servers.into();
     let auth = crate::admin::credentials(m)?.authorization();
-    let grpc = GrpcChannels::new(&cfg, auth.as_ref(), crate::admin::USER_AGENT).map_err(other)?;
+    GrpcChannels::new(&cfg, auth.as_ref(), crate::admin::USER_AGENT).map_err(other)
+}
+
+fn ctx(m: &Mgr, grpc: GrpcChannels) -> BResult<Live> {
+    let reg = m.registration_data();
     let device = reg.device_id.ok_or_else(|| other("no device id"))?;
     Ok(Ctx { me: reg.service_ids.aci, device, store: m.store().aci_protocol_store(), wire: Grpc { m: m.clone(), grpc, cert: None } })
+}
+
+/// How long a connection for app payloads is kept after the last: a live
+/// location goes every few seconds, and shouldn't connect each time, but an
+/// idle connection wakes the radio every 30 s.
+const KEEP: std::time::Duration = std::time::Duration::from_secs(20);
+
+thread_local! {
+    static CHANNELS: RefCell<Option<(GrpcChannels, tokio::time::Instant)>> = const { RefCell::new(None) };
+}
+
+fn kept_channels(m: &Mgr) -> BResult<GrpcChannels> {
+    let kept = CHANNELS.with(|c| c.borrow().as_ref().map(|(g, _)| g.clone()));
+    let grpc = match kept {
+        Some(g) => g,
+        None => channels(m)?,
+    };
+    let until = tokio::time::Instant::now() + KEEP;
+    CHANNELS.with(|c| *c.borrow_mut() = Some((grpc.clone(), until)));
+    tokio::task::spawn_local(async move {
+        tokio::time::sleep_until(until).await;
+        CHANNELS.with(|c| {
+            let mut c = c.borrow_mut();
+            if c.as_ref().is_some_and(|(_, u)| *u <= until) {
+                *c = None;
+            }
+        });
+    });
+    Ok(grpc)
+}
+
+/// Send an app payload that needn't wake anyone (app_payload.rs). It isn't
+/// in the send log: asked for it again, we've nothing to send.
+pub(crate) async fn post(m: &Mgr, who: Uuid, body: ContentBody, ts: u64, carry: Carry) -> BResult<()> {
+    let content = body.into_proto().encode_to_vec();
+    let _turn = session_lock::hold().await;
+    // Under the lock, so never for long (see session_lock::SEND_LIMIT).
+    let work = async { ctx(m, kept_channels(m)?)?.deliver(who, Payload::Content(&content), ts, carry, false).await };
+    let done = tokio::time::timeout(session_lock::SEND_LIMIT, work).await.unwrap_or_else(|_| Err(other("the send took too long")));
+    if done.is_err() {
+        CHANNELS.with(|c| *c.borrow_mut() = None);
+    }
+    done
 }
 
 fn report(what: &str, done: BResult<Done>) {
@@ -584,6 +638,7 @@ mod tests {
         got: Rc<RefCell<Vec<(Uuid, u32, Got)>>>,
         /// How each post went.
         hows: Rc<RefCell<Vec<How>>>,
+        carries: Rc<RefCell<Vec<Carry>>>,
         /// Our sender certificate, and the trust root it's checked with.
         cert: Option<(SenderCertificate, PublicKey)>,
         /// Refuse story posts (as for an unusable certificate).
@@ -609,10 +664,11 @@ mod tests {
             self.cert.as_ref().map(|(c, _)| c.clone())
         }
 
-        async fn post(&mut self, to: &ServiceId, ts: u64, _urgent: bool, messages: HashMap<u32, DeviceMessage>, how: How) -> BResult<Posted> {
+        async fn post(&mut self, to: &ServiceId, ts: u64, carry: Carry, messages: HashMap<u32, DeviceMessage>, how: How) -> BResult<Posted> {
             assert!(!matches!(how, How::Sealed(_)), "we gave no access key");
             assert_eq!(how == How::Sync, to.service_id_string() == self.from.name(), "syncs, and only syncs, go to ourselves");
             self.hows.borrow_mut().push(how.clone());
+            self.carries.borrow_mut().push(carry);
             if self.refuse && how == How::Story {
                 return Ok(Posted::Refused);
             }
@@ -693,7 +749,7 @@ mod tests {
         }
         let (got, hows) = (Rc::new(RefCell::new(vec![])), Rc::new(RefCell::new(vec![])));
         let devices = vec![f1.clone(), f2.clone(), other.clone(), o1.clone(), o4.clone()];
-        let net = Net { from: us.addr.clone(), devices, got: got.clone(), hows: hows.clone(), cert: None, refuse: false };
+        let net = Net { from: us.addr.clone(), devices, got: got.clone(), hows: hows.clone(), carries: Default::default(), cert: None, refuse: false };
         let cx = Ctx { me: us.aci, device: 3, store: us.store.clone(), wire: net };
         World { us, friend: [f1, f2], other, ours: [o1, o4], cx, got, hows }
     }
@@ -744,6 +800,23 @@ mod tests {
 
     const DR: i32 = SendMessageType::DoubleRatchet as i32;
     const PRE: i32 = SendMessageType::PrekeyMessage as i32;
+
+    /// The friend map's payloads reach every device, and say what they may
+    /// wake; ours to our own devices are syncs.
+    #[tokio::test]
+    async fn app_payloads_say_what_they_may_wake() {
+        let mut w = world().await;
+        let null = |n: u8| ContentBody::NullMessage(NullMessage { padding: Some(vec![n; 16]) }).into_proto().encode_to_vec();
+        for (n, carry) in [(1, Carry::Quiet), (2, Carry::Now)] {
+            w.cx.deliver(w.friend[0].aci, Payload::Content(&null(n)), 7, carry, false).await.unwrap();
+            assert_eq!(w.cx.wire.carries.take(), [carry]);
+            let f = w.friend[0].aci;
+            assert_eq!(w.got(), vec![(f, 1, Got::Content(null(n), DR)), (f, 2, Got::Content(null(n), DR))]);
+            assert_eq!(w.hows(), [How::Identified]);
+        }
+        w.cx.deliver(w.us.aci, Payload::Content(&null(3)), 8, Carry::Quiet, false).await.unwrap();
+        assert_eq!((w.hows(), w.got().len()), (vec![How::Sync], 2));
+    }
 
     #[tokio::test]
     async fn they_cant_decrypt_ours_so_we_send_it_again() {

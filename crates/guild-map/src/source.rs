@@ -7,6 +7,7 @@
 //! anything), so tests and the demo answer from fixtures instead.
 
 use crate::draw::DrawList;
+use crate::labels::Name;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -117,12 +118,19 @@ fn gzip(b: &[u8]) -> Vec<u8> {
     z.write_all(b).and_then(|_| z.finish()).unwrap_or_else(|_| b.to_vec())
 }
 
+/// A tile ready to draw, its names, and when it was last used.
+struct Styled {
+    draw: Arc<Vec<u8>>,
+    names: Arc<Vec<Name>>,
+    used: u64,
+}
+
 /// Tiles, from memory, then disk, then the network.
 pub struct Tiles {
     dir: Option<PathBuf>,
     cap: u64,
     template: Mutex<Option<(String, SystemTime)>>,
-    mem: Mutex<HashMap<(u8, u32, u32), (Arc<Vec<u8>>, u64)>>,
+    mem: Mutex<HashMap<(u8, u32, u32), Styled>>,
     failed: Mutex<HashMap<(u8, u32, u32), SystemTime>>,
     /// What the last request met, and when.
     trouble: Mutex<Option<(Trouble, SystemTime)>>,
@@ -253,21 +261,27 @@ impl Tiles {
     /// A tile styled into a draw list (encoded, see [`crate::draw`]).
     pub fn draw(&self, z: u8, x: u32, y: u32, fetch: Fetch) -> Result<Arc<Vec<u8>>, String> {
         let tick = self.clock.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        if let Some((d, used)) = self.mem.lock().unwrap().get_mut(&(z, x, y)) {
-            *used = tick;
-            return Ok(d.clone());
+        if let Some(s) = self.mem.lock().unwrap().get_mut(&(z, x, y)) {
+            s.used = tick;
+            return Ok(s.draw.clone());
         }
         let raw = self.raw(z, x, y, fetch)?;
         let tile = crate::mvt::decode(&raw)?;
         let d = Arc::new(crate::style::render(z, x, y, &tile).encode());
+        let names = Arc::new(crate::style::names(z, &tile));
         let mut mem = self.mem.lock().unwrap();
         if mem.len() >= MEM_TILES {
-            if let Some(old) = mem.iter().min_by_key(|(_, (_, u))| *u).map(|(k, _)| *k) {
+            if let Some(old) = mem.iter().min_by_key(|(_, s)| s.used).map(|(k, _)| *k) {
                 mem.remove(&old);
             }
         }
-        mem.insert((z, x, y), (d.clone(), tick));
+        mem.insert((z, x, y), Styled { draw: d.clone(), names, used: tick });
         Ok(d)
+    }
+
+    /// The names of a tile drawn before.
+    pub fn names(&self, z: u8, x: u32, y: u32) -> Option<Arc<Vec<Name>>> {
+        self.mem.lock().unwrap().get(&(z, x, y)).map(|s| s.names.clone())
     }
 
     /// The same, decoded (for painting in Rust).

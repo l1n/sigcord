@@ -1,5 +1,5 @@
 {
- "about": "The friend map's editor for what we share with one friend: modes (Frozen needs a fix), what each shows, how long (an hour or less left is 1 hour, more Until tomorrow, none Always; tomorrow is local midnight, from the offsets there (probes, midnight_probes' moments): on the night Berlin's clocks go forward, chosen at 00:30, it's 22:00 UTC, not 23:00 as by today's offset), and the extras each mode allows.",
+ "about": "The friend map's editor for what we share with one friend: modes (Frozen needs a fix), what each shows, how long (an hour or less left is 1 hour, more Until tomorrow, none Always; tomorrow is local midnight, from the offsets there (probes, midnight_probes' moments): on the night Berlin's clocks go forward, chosen at 00:30, it's 22:00 UTC, not 23:00 as by today's offset), and the extras each mode allows; and what Save, stopping and leaving say, by name if there's one.",
  "core": "guild_core::friend_map::share_editor::editor",
  "pure": "map_share_editor",
  "dart": null,
@@ -15,6 +15,7 @@
     "located": false
    },
    "out": {
+    "title": "Sharing your location",
     "modes": [
      {
       "mode": "off",
@@ -56,7 +57,10 @@
     "weather": {
      "label": "Include my weather (from Open-Meteo)",
      "enabled": false
-    }
+    },
+    "save": "Stop sharing",
+    "stop": "Stop sharing",
+    "unsaved": "Nothing changed"
    }
   },
   {
@@ -70,6 +74,7 @@
     "located": true
    },
    "out": {
+    "title": "Sharing your location",
     "modes": [
      {
       "mode": "off",
@@ -127,7 +132,10 @@
     "weather": {
      "label": "Include my weather (from Open-Meteo)",
      "enabled": true
-    }
+    },
+    "save": "Share precisely",
+    "stop": "Stop sharing",
+    "unsaved": "Nothing changed"
    }
   },
   {
@@ -141,6 +149,7 @@
     "located": true
    },
    "out": {
+    "title": "Sharing your location",
     "modes": [
      {
       "mode": "off",
@@ -198,7 +207,10 @@
     "weather": {
      "label": "Include my weather (from Open-Meteo)",
      "enabled": true
-    }
+    },
+    "save": "Share roughly",
+    "stop": "Stop sharing",
+    "unsaved": "Nothing changed"
    }
   },
   {
@@ -212,6 +224,7 @@
     "located": false
    },
    "out": {
+    "title": "Sharing your location",
     "modes": [
      {
       "mode": "off",
@@ -269,7 +282,10 @@
     "weather": {
      "label": "Include my weather (from Open-Meteo)",
      "enabled": false
-    }
+    },
+    "save": "Be a ghost",
+    "stop": "Stop sharing",
+    "unsaved": "Nothing changed"
    }
   },
   {
@@ -293,6 +309,7 @@
     ]
    },
    "out": {
+    "title": "Sharing your location",
     "modes": [
      {
       "mode": "off",
@@ -350,7 +367,86 @@
     "weather": {
      "label": "Include my weather (from Open-Meteo)",
      "enabled": true
-    }
+    },
+    "save": "Share precisely",
+    "stop": "Stop sharing",
+    "unsaved": "Nothing changed"
+   }
+  },
+  {
+   "in": {
+    "mode": "precise",
+    "until": null,
+    "now": {
+     "ms": 1728046800000,
+     "offset": 7200
+    },
+    "located": true,
+    "name": "Ada"
+   },
+   "out": {
+    "title": "Sharing with Ada",
+    "modes": [
+     {
+      "mode": "off",
+      "label": "Off",
+      "chosen": false,
+      "enabled": true
+     },
+     {
+      "mode": "precise",
+      "label": "Precise",
+      "chosen": true,
+      "enabled": true
+     },
+     {
+      "mode": "approximate",
+      "label": "Approximate",
+      "chosen": false,
+      "enabled": true
+     },
+     {
+      "mode": "frozen",
+      "label": "Frozen",
+      "chosen": false,
+      "enabled": true
+     },
+     {
+      "mode": "ghost",
+      "label": "Ghost",
+      "chosen": false,
+      "enabled": true
+     }
+    ],
+    "explain": "Where you are, as exactly as your device knows.",
+    "how_long": [
+     {
+      "label": "1 hour",
+      "until": 1728050400000,
+      "chosen": false
+     },
+     {
+      "label": "Until tomorrow",
+      "until": 1728079200000,
+      "chosen": false
+     },
+     {
+      "label": "Always",
+      "until": null,
+      "chosen": true
+     }
+    ],
+    "place_names": {
+     "label": "Show my place names (Home, Work…)",
+     "enabled": true
+    },
+    "weather": {
+     "label": "Include my weather (from Open-Meteo)",
+     "enabled": true
+    },
+    "save": "Share precisely with Ada",
+    "stop": "Stop sharing",
+    "unsaved": "Nothing changed for Ada"
    }
   }
  ]

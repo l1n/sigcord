@@ -103,12 +103,13 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
                     val group = call.argument<String>("group")
                     val server = call.argument<String>("server")
                     val event = call.argument<String>("event")
+                    val map = call.argument<Map<String, Any?>>("map")
                     val number = call.argument<Int>("number") ?: 0
                     val quiet = call.argument<Boolean>("quiet") ?: false
                     post {
                         // Less of the one that's up, in its place; nothing
                         // where none is (the user swept it away).
-                        if (!quiet || manager.activeNotifications.any { it.id == id }) show(id, title, body, group, server, event, chat, number, quiet)
+                        if (!quiet || manager.activeNotifications.any { it.id == id }) show(id, title, body, group, server, event, chat, number, quiet, map)
                     }
                     result.success(null)
                 }
@@ -169,6 +170,7 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
                         target(i).also {
                             i?.removeExtra(EXTRA_GROUP)
                             i?.removeExtra(EXTRA_EVENT)
+                            i?.removeExtra(EXTRA_MAP)
                         }
                     )
                 }
@@ -208,13 +210,14 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
      * (on [posting] only). */
     private val shown = HashMap<Int, Triple<Array<String?>, String, Chat>>()
 
-    private fun show(id: Int, title: String, body: String, group: String?, server: String?, event: String?, chat: Chat?, number: Int = 0, quiet: Boolean = false) {
+    private fun show(id: Int, title: String, body: String, group: String?, server: String?, event: String?, chat: Chat?, number: Int = 0, quiet: Boolean = false, map: Map<String, Any?>? = null) {
         if (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission(PERMISSION) != PackageManager.PERMISSION_GRANTED) return
         val open = Intent(app, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             .putExtra(EXTRA_GROUP, group)
             .putExtra(EXTRA_SERVER, server)
             .putExtra(EXTRA_EVENT, event)
+            .putExtra(EXTRA_MAP, map?.get("aci") as? String)
         val pi = PendingIntent.getActivity(app, id, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         @Suppress("DEPRECATION")
         val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(app, CHANNEL) else Notification.Builder(app)
@@ -239,6 +242,7 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
         } else {
             b.setStyle(Notification.BigTextStyle().bigText(body))
         }
+        if (map != null) answers(b, id, open, map)
         manager.notify(id, b.build())
     }
 
@@ -289,6 +293,24 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
                     .setAllowGeneratedReplies(true)
                     .build()
             )
+        }
+    }
+
+    /** A friend map ask's answers, in core's words. One that goes on in the
+     * app opens it with the answer; the rest are given from here. */
+    private fun answers(b: Notification.Builder, id: Int, open: Intent, map: Map<String, Any?>) {
+        val aci = map["aci"] as? String ?: return
+        val ask = map["ask"] as? String ?: return
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        // Android shows three at most.
+        (map["answers"] as? List<*>)?.filterIsInstance<Map<*, *>>()?.take(3)?.forEachIndexed { i, a ->
+            val answer = a["id"] as? String ?: return@forEachIndexed
+            fun Intent.with() = putExtra(EXTRA_MAP, aci).putExtra(EXTRA_ASK, ask).putExtra(EXTRA_ANSWER, answer).putExtra(EXTRA_ID, id)
+            val code = id * 4 + i
+            // Its own action: extras alone don't set two intents apart.
+            val pi = if (a["opens"] == true) PendingIntent.getActivity(app, code, Intent(open).setAction("$ACTION_ANSWER.$i").with(), flags)
+            else PendingIntent.getBroadcast(app, code, Intent(app, NotifyActionReceiver::class.java).setAction("$ACTION_ANSWER.$i").with(), flags)
+            b.addAction(Notification.Action.Builder(null as Icon?, a["label"] as? String ?: "", pi).build())
         }
     }
 
@@ -358,7 +380,13 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
         target(intent)?.let { channel.invokeMethod("opened", it) }
     }
 
-    private fun target(intent: Intent?): Map<String, String?>? {
+    private fun target(intent: Intent?): Map<String, Any?>? {
+        intent?.getStringExtra(EXTRA_MAP)?.let { aci ->
+            // An answer's button leaves its notification up; the tap doesn't.
+            val answer = intent.getStringExtra(EXTRA_ANSWER)
+            if (answer != null) manager.cancel(intent.getIntExtra(EXTRA_ID, 0))
+            return mapOf("map" to mapOf("aci" to aci, "ask" to intent.getStringExtra(EXTRA_ASK), "answer" to answer))
+        }
         val group = intent?.getStringExtra(EXTRA_GROUP)
         val event = intent?.getStringExtra(EXTRA_EVENT)
         if (group == null && event == null) return null
@@ -376,6 +404,10 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
         const val EXTRA_ID = "sg_id"
         private const val EXTRA_SERVER = "sg_server"
         private const val EXTRA_EVENT = "sg_event"
+        const val EXTRA_MAP = "sg_map"
+        const val EXTRA_ASK = "sg_ask"
+        const val EXTRA_ANSWER = "sg_answer"
+        const val ACTION_ANSWER = "org.signalguilds.notify.ANSWER"
         const val ACTION_READ = "org.signalguilds.notify.READ"
         const val ACTION_REPLY = "org.signalguilds.notify.REPLY"
         const val KEY_REPLY = "reply"
@@ -395,8 +427,15 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
 /** Mark read and Reply on a chat's notification. */
 class NotifyActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val group = intent.getStringExtra(Notify.EXTRA_GROUP) ?: return
         val id = intent.getIntExtra(Notify.EXTRA_ID, 0)
+        if (intent.action?.startsWith(Notify.ACTION_ANSWER) == true) {
+            val a = mapOf(
+                "kind" to "map", "id" to id, "aci" to intent.getStringExtra(Notify.EXTRA_MAP),
+                "ask" to intent.getStringExtra(Notify.EXTRA_ASK), "answer" to intent.getStringExtra(Notify.EXTRA_ANSWER),
+            )
+            return Notify.press(context, a, PressHold.begin(context) { goAsync() })
+        }
+        val group = intent.getStringExtra(Notify.EXTRA_GROUP) ?: return
         val a = when (intent.action) {
             Notify.ACTION_READ -> mapOf("kind" to "read", "group" to group, "id" to id)
             Notify.ACTION_REPLY -> {

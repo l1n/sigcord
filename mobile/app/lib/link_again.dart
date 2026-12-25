@@ -5,9 +5,11 @@
 import 'package:flutter/material.dart';
 
 import 'main.dart' show StartScreen, appNavigator;
+import 'map_extras.dart' show MapExtrasHub;
 import 'store.dart';
 
 Future<void> linkAgain(GuildStore store) async {
+  await MapExtrasHub.stop();
   // Stopped first: only one session may hold the account's files.
   try {
     await store.guild.stop();

@@ -328,6 +328,8 @@ struct Inner {
     gif_fetches: tokio::sync::Semaphore,
     /// Profiles and photos, fetched at most every ten minutes.
     profiles: Mutex<HashMap<Aci, (Profile, Option<Arc<Vec<u8>>>, std::time::Instant)>>,
+    /// How often in a row someone's profile or photo couldn't be had.
+    profile_misses: Mutex<HashMap<Aci, u32>>,
     /// Counts the changes `profile_event` hears of: one asked for before
     /// one of them isn't kept.
     profile_changes: std::sync::atomic::AtomicU64,
@@ -436,6 +438,20 @@ fn save_snapshot(dir: &PathBuf, snap: &EngineSnapshot, vault: &Vault) -> std::io
     Ok(())
 }
 
+/// How long a profile is taken to be as it was.
+const PROFILE_FRESH: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// When to say a profile was asked for: one that couldn't be had `misses`
+/// times running is asked for again in 20 seconds, then after twice as long
+/// each time, up to five minutes; not taken for empty as long as a real one.
+fn asked_at(now: std::time::Instant, misses: u32) -> std::time::Instant {
+    let again = match misses {
+        0 => return now,
+        n => std::time::Duration::from_secs((20 << (n - 1).min(4)).min(300)),
+    };
+    now.checked_sub(PROFILE_FRESH - again).unwrap_or(now)
+}
+
 impl Client {
     /// Start the client: restore saved state, load groups and contacts, and
     /// spawn the event loop on the current tokio runtime.
@@ -496,6 +512,7 @@ impl Client {
                 gif_key: Mutex::new(None),
                 gif_fetches: tokio::sync::Semaphore::new(6),
                 profiles: Mutex::new(HashMap::new()),
+                profile_misses: Mutex::new(HashMap::new()),
                 profile_changes: Default::default(),
                 webhook_posts: Mutex::new(HashMap::new()),
                 last_plan: Mutex::new(HashMap::new()),
@@ -2385,7 +2402,7 @@ impl Client {
     }
 
     async fn cached_profile(&self, who: &Aci) -> (Profile, Option<Arc<Vec<u8>>>) {
-        const FRESH: std::time::Duration = std::time::Duration::from_secs(600);
+        const FRESH: std::time::Duration = PROFILE_FRESH;
         if let Some((p, a, at)) = self.inner.profiles.lock().unwrap().get(who) {
             if at.elapsed() < FRESH {
                 return (p.clone(), a.clone());
@@ -2393,16 +2410,19 @@ impl Client {
         }
         let changes = || self.inner.profile_changes.load(std::sync::atomic::Ordering::SeqCst);
         let asked = changes();
+        let mut failed = false;
         let p = match self.inner.backend.profile(who).await {
             Ok(p) => p,
             Err(e) => {
                 if !matches!(e, BackendError::Unsupported(_)) {
+                    failed = true;
                     tracing::debug!("profile lookup failed: {e}");
                 }
                 Profile::default()
             }
         };
         let avatar = if p.has_avatar { self.inner.cdn.fetch("avatar", self.inner.backend.avatar(who)).await.ok().flatten().map(Arc::new) } else { None };
+        failed |= p.has_avatar && avatar.is_none();
         let mut cache = self.inner.profiles.lock().unwrap();
         // Their profile key came meanwhile, say: the next ask gets more.
         if changes() != asked {
@@ -2411,7 +2431,17 @@ impl Client {
         if cache.len() > 2000 {
             cache.retain(|_, (_, _, at)| at.elapsed() < FRESH);
         }
-        cache.insert(who.clone(), (p.clone(), avatar.clone(), std::time::Instant::now()));
+        let misses = {
+            let mut all = self.inner.profile_misses.lock().unwrap();
+            match failed {
+                true => *all.entry(who.clone()).and_modify(|n| *n += 1).or_insert(1),
+                false => {
+                    all.remove(who);
+                    0
+                }
+            }
+        };
+        cache.insert(who.clone(), (p.clone(), avatar.clone(), asked_at(std::time::Instant::now(), misses)));
         (p, avatar)
     }
 
@@ -2557,6 +2587,7 @@ impl Client {
         {
             let mut cache = self.inner.profiles.lock().unwrap();
             cache.remove(&who);
+            self.inner.profile_misses.lock().unwrap().remove(&who);
             self.inner.profile_changes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
         if who != self.me() {
@@ -5219,5 +5250,18 @@ fn command_view(e: &Engine, m: &Manifest, c: &SlashCommand) -> crate::views::Com
         channels: channels.iter().map(|ch| ch.id.to_string()).collect(),
         access,
         builtin: false,
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    #[test]
+    fn a_profile_that_couldnt_be_had_is_asked_for_again_soon() {
+        // Far enough on that there's a time before it.
+        let now = std::time::Instant::now() + PROFILE_FRESH;
+        let wait = |misses| (PROFILE_FRESH - now.duration_since(asked_at(now, misses))).as_secs();
+        assert_eq!([0, 1, 2, 3, 4, 5, 6, 40].map(wait), [600, 20, 40, 80, 160, 300, 300, 300]);
     }
 }

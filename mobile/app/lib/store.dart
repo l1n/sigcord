@@ -217,6 +217,9 @@ class GuildStore extends ChangeNotifier {
   final _files = <String, Future<Uint8List?>>{};
   final _packs = <String, Future<Json?>>{};
   final _avatars = <String, Future<Uint8List?>>{};
+  // When there was none: core is asked again before long (it only asks
+  // Signal now and then, less often each time).
+  final _noAvatar = <String, DateTime>{};
 
   /// Our presence as core shows it (presence::MyPresenceView): our
   /// choices {share, state, text, emoji, until}, and the line under our
@@ -1290,13 +1293,16 @@ class GuildStore extends ChangeNotifier {
   /// Someone's profile photo, fetched once (guild-core caches it too).
   Future<Uint8List?> avatarOf(String aci) {
     if (aci.isEmpty) return Future.value(null);
+    if (_noAvatar[aci] case final at? when DateTime.now().difference(at) > const Duration(seconds: 20)) {
+      _noAvatar.remove(aci);
+      unawaited(_avatars.remove(aci));
+    }
     return _avatars.putIfAbsent(aci, () async {
       try {
-        final b = await guild.call('avatar', {'member': aci}) as String?;
-        return b == null ? null : base64Decode(b);
-      } catch (_) {
-        return null;
-      }
+        if (await guild.call('avatar', {'member': aci}) case final String b) return base64Decode(b);
+      } catch (_) {}
+      _noAvatar[aci] = DateTime.now();
+      return null;
     });
   }
 

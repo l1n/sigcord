@@ -43,6 +43,7 @@ pub struct Toggle {
 /// `located`: whether we know where we are (for Frozen).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShareEditor {
+    pub title: String,
     pub modes: Vec<ModeChoice>,
     /// What the chosen mode shows them.
     pub explain: String,
@@ -50,6 +51,34 @@ pub struct ShareEditor {
     pub how_long: Vec<HowLong>,
     pub place_names: Toggle,
     pub weather: Toggle,
+    /// What Save does with the mode chosen.
+    pub save: String,
+    /// Off, at once.
+    pub stop: String,
+    /// Said to someone who leaves with a choice not saved.
+    pub unsaved: String,
+}
+
+impl ShareEditor {
+    /// The same, saying whom it's for.
+    pub fn named(mut self, name: &str) -> ShareEditor {
+        let mode = self.modes.iter().find(|m| m.chosen).map_or("off", |m| m.mode.as_str());
+        self.save = save(mode, Some(name));
+        self.title = format!("Sharing with {name}");
+        self.unsaved = format!("Nothing changed for {name}");
+        self
+    }
+}
+
+fn save(mode: &str, name: Option<&str>) -> String {
+    let (what, joined) = match mode {
+        "precise" => ("Share precisely", "with"),
+        "approximate" => ("Share roughly", "with"),
+        "frozen" => ("Stay at this spot", "for"),
+        "ghost" => ("Be a ghost", "to"),
+        _ => ("Stop sharing", "with"),
+    };
+    name.map_or(what.into(), |n| format!("{what} {joined} {n}"))
 }
 
 /// What a mode shows them.
@@ -84,6 +113,7 @@ pub fn editor(mode: &str, until: Option<u64>, now: Local, located: bool, probes:
         ]
     };
     ShareEditor {
+        title: "Sharing your location".into(),
         modes,
         explain: explain(mode).into(),
         how_long,
@@ -91,6 +121,9 @@ pub fn editor(mode: &str, until: Option<u64>, now: Local, located: bool, probes:
         place_names: Toggle { label: "Show my place names (Home, Work…)".into(), enabled: mode == "precise" },
         // Frozen and Ghost send no live spot to look the weather up for.
         weather: Toggle { label: "Include my weather (from Open-Meteo)".into(), enabled: matches!(mode, "precise" | "approximate") },
+        save: save(mode, None),
+        stop: "Stop sharing".into(),
+        unsaved: "Nothing changed".into(),
     }
 }
 
@@ -116,6 +149,23 @@ mod tests {
         assert!(!g.place_names.enabled && !g.weather.enabled);
         assert_eq!(g.explain, "That you're on the map, but not where.");
         assert_eq!(editor("nonsense", None, now, true, &[]).explain, "They see nothing.");
+    }
+
+    #[test]
+    fn says_what_saving_does() {
+        let now = Local::new(20_000 * DAY, 0);
+        let said = |mode| {
+            let e = editor(mode, None, now, true, &[]);
+            (e.save.clone(), e.named("Ada").save)
+        };
+        assert_eq!(said("precise"), ("Share precisely".into(), "Share precisely with Ada".into()));
+        assert_eq!(said("approximate").1, "Share roughly with Ada");
+        assert_eq!(said("frozen").1, "Stay at this spot for Ada");
+        assert_eq!(said("ghost").1, "Be a ghost to Ada");
+        assert_eq!(said("off"), ("Stop sharing".into(), "Stop sharing with Ada".into()));
+        let e = editor("precise", None, now, true, &[]);
+        assert_eq!((e.stop.as_str(), e.unsaved.as_str()), ("Stop sharing", "Nothing changed"));
+        assert_eq!(e.named("Ada").unsaved, "Nothing changed for Ada");
     }
 
     #[test]

@@ -7,67 +7,106 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show mergeSort;
+import 'package:flutter/foundation.dart' show kReleaseMode, mergeSort;
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
+
+import 'map_meter.dart';
 
 /// Tile units across a tile.
 const extent = 4096.0;
 
 /// OpenMapTiles' data stops at zoom 14; nearer in, tiles are drawn larger.
 const maxDataZoom = 14;
-const minZoom = 2.0;
-const topZoom = 19.0;
 
 /// What's painted under everything (guild_map::style::LAND).
 const land = Color(0xFFF5F1E8);
 
-/// How the map's own colours show: as styled (light themes), or each
-/// swapped for its night colour (dark themes; the table comes from
-/// guild_map::style::NIGHT through `map_look`).
+/// How the map's own colours show: as styled, or each swapped for a
+/// palette's own (guild_map::palette, through `map_look`).
 class MapLook {
-  const MapLook.day() : night = null;
-  const MapLook.night(Map<int, int> this.night);
+  const MapLook.day()
+      : colors = null,
+        dark = false;
+  const MapLook(Map<int, int> this.colors, {required this.dark});
 
   /// RGB → RGB.
-  final Map<int, int>? night;
+  final Map<int, int>? colors;
 
-  bool get dark => night != null;
+  /// Light words on dark land.
+  final bool dark;
 
   Color of(Color c) {
-    final table = night;
-    if (table == null) return c;
-    final rgb = c.toARGB32() & 0xFFFFFF;
-    // One the table doesn't know: inverted and dimmed, as in Rust.
-    int ch(int shift) => 0x18 + (0xFF - ((rgb >> shift) & 0xFF)) ~/ 4;
-    final n = table[rgb] ?? (ch(16) << 16 | ch(8) << 8 | ch(0));
-    return Color((c.toARGB32() & 0xFF000000) | n);
+    final n = colors?[c.toARGB32() & 0xFFFFFF];
+    return n == null ? c : Color((c.toARGB32() & 0xFF000000) | n);
   }
 }
 
 class DrawItem {
-  DrawItem(this.fill, this.color, this.width, this.growth, this.paths);
+  DrawItem(this.fill, this.color, this.width, this.growth, this.from, this.paths);
   final bool fill;
   final Color color;
   final double width;
   final double growth;
+
+  /// Not drawn further out than this.
+  final double from;
   final List<Int16List> paths;
 
-  /// Built once, in tile units.
-  late final Path path = _build();
+  /// What must be drawn as one (a line; an outline and its holes), so a
+  /// part of the tile is drawn without the rest of it.
+  late final List<_Piece> _pieces = _cut();
 
-  Path _build() {
-    final p = Path()..fillType = PathFillType.nonZero;
-    for (final pts in paths) {
-      if (pts.length < 4) continue;
-      p.moveTo(pts[0].toDouble(), pts[1].toDouble());
-      for (var i = 2; i + 1 < pts.length; i += 2) {
-        p.lineTo(pts[i].toDouble(), pts[i + 1].toDouble());
+  List<_Piece> _cut() {
+    final out = <_Piece>[];
+    for (var i = 0; i < paths.length; i++) {
+      final p = paths[i];
+      if (p.length < 4) continue;
+      var (x0, y0, x1, y1) = (p[0], p[1], p[0], p[1]);
+      var area = 0;
+      for (var k = 2; k + 1 < p.length; k += 2) {
+        final x = p[k], y = p[k + 1];
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+        if (fill) area += p[k - 2] * y - x * p[k - 1];
       }
-      if (fill) p.close();
+      if (fill && area < 0 && out.isNotEmpty) {
+        // A hole, in the outline before it.
+        out.last.to = i + 1;
+      } else {
+        out.add(_Piece(i, i + 1, x0, y0, x1, y1));
+      }
+    }
+    return out;
+  }
+
+  /// What of it comes into [box] (tile units), or null.
+  Path? within(Rect box) {
+    Path? p;
+    for (final c in _pieces) {
+      if (c.x1 < box.left || c.x0 > box.right || c.y1 < box.top || c.y0 > box.bottom) continue;
+      p ??= Path()..fillType = PathFillType.nonZero;
+      for (var i = c.from; i < c.to; i++) {
+        final pts = paths[i];
+        if (pts.length < 4) continue;
+        p.moveTo(pts[0].toDouble(), pts[1].toDouble());
+        for (var k = 2; k + 1 < pts.length; k += 2) {
+          p.lineTo(pts[k].toDouble(), pts[k + 1].toDouble());
+        }
+        if (fill) p.close();
+      }
     }
     return p;
   }
+}
+
+class _Piece {
+  _Piece(this.from, this.to, this.x0, this.y0, this.x1, this.y1);
+  final int from;
+  int to;
+  final int x0, y0, x1, y1;
 }
 
 class DrawLabel {
@@ -131,25 +170,24 @@ class DrawList {
     need(4);
     if (bytes[0] != 0x53 || bytes[1] != 0x47 || bytes[2] != 0x4D || bytes[3] != 0x54) throw const FormatException('not a draw list');
     i = 4;
-    if (u8() != 1) throw const FormatException('unknown draw list version');
+    if (u8() != 2) throw const FormatException('unknown draw list version');
     final z = u8(), x = u32(), y = u32();
     final items = <DrawItem>[];
     for (var n = u16(); n > 0; n--) {
       final fill = u8() == 0;
       final color = _color(u32());
-      final width = f32(), growth = f32();
+      final width = f32(), growth = f32(), from = f32();
       final paths = <Int16List>[];
       for (var m = u32(); m > 0; m--) {
         final pts = u32();
         need(pts * 4);
         final out = Int16List(pts * 2);
-        for (var k = 0; k < pts * 2; k++) {
-          out[k] = b.getInt16(i, Endian.little);
-          i += 2;
-        }
+        // As they lie: every phone and Mac is little-endian too.
+        out.buffer.asUint8List().setRange(0, pts * 4, bytes, i);
+        i += pts * 4;
         paths.add(out);
       }
-      items.add(DrawItem(fill, color, width, growth, paths));
+      items.add(DrawItem(fill, color, width, growth, from, paths));
     }
     final labels = <DrawLabel>[];
     for (var n = u16(); n > 0; n--) {
@@ -183,7 +221,8 @@ class DrawList {
 
 double _wrap(double lon) => (lon + 180) % 360 - 180;
 
-/// A tile to draw and where it lands.
+/// A tile to draw and where it lands, as if north were up: the map is then
+/// turned about the view's middle.
 class Placed {
   Placed(this.z, this.x, this.y, this.left, this.top, this.size);
   final int z, x, y;
@@ -191,78 +230,54 @@ class Placed {
   String get key => '$z/$x/$y';
 }
 
+/// Where the map looks. How it moves is guild_core::map_stage's; this only
+/// places things in it, for the painters.
 class Camera {
-  Camera(this.lat, this.lon, this.zoom);
-  double lat, lon, zoom;
+  Camera(this.lat, this.lon, this.zoom, [this.bearing = 0]);
+  final double lat, lon, zoom;
 
-  double get _world => 256 * math.pow(2, zoom).toDouble();
+  /// Degrees clockwise from north that point up the screen.
+  final double bearing;
 
-  (double, double) get _centre {
-    final (x, y) = tileXY(lat, lon, 0);
-    return (x * _world, y * _world);
-  }
+  /// How far the map is turned on screen, in radians clockwise.
+  double get turn => -bearing * math.pi / 180;
+
+  late final double _world = 256 * math.pow(2, zoom).toDouble();
+  late final (double, double) _centre = tileXY(lat, lon, 0);
+  late final (double, double) _sinCos = (math.sin(turn), math.cos(turn));
 
   Offset toScreen(double la, double lo, Size s) {
-    final (cx, cy) = _centre;
     final (x, y) = tileXY(la, lo, 0);
-    var dx = x * _world - cx;
-    if (dx > _world / 2) dx -= _world;
-    if (dx < -_world / 2) dx += _world;
-    return Offset(s.width / 2 + dx, s.height / 2 + y * _world - cy);
+    return onScreen(x, y, s);
+  }
+
+  /// Of a spot in the world's own measure, 0 to 1 each way.
+  Offset onScreen(double x, double y, Size s) {
+    final (cx, cy) = _centre;
+    // The shorter way round the world.
+    final dx = ((x - cx + 0.5) % 1.0 - 0.5) * _world, dy = (y - cy) * _world;
+    final (sn, cs) = _sinCos;
+    return Offset(s.width / 2 + dx * cs - dy * sn, s.height / 2 + dx * sn + dy * cs);
   }
 
   (double, double) fromScreen(Offset p, Size s) {
     final (cx, cy) = _centre;
-    final (la, lo) = tileLatLon((cx + p.dx - s.width / 2) / _world, (cy + p.dy - s.height / 2) / _world, 0);
+    final (sn, cs) = _sinCos;
+    final dx = p.dx - s.width / 2, dy = p.dy - s.height / 2;
+    final (la, lo) = tileLatLon(cx + (dx * cs + dy * sn) / _world, (cy + (dy * cs - dx * sn) / _world).clamp(0.0, 1.0), 0);
     return (la, _wrap(lo));
-  }
-
-  /// Move the map with a finger by [d].
-  void pan(Offset d) {
-    final (cx, cy) = _centre;
-    final y = ((cy - d.dy) / _world).clamp(0.0, 1.0);
-    final (la, lo) = tileLatLon((cx - d.dx) / _world, y, 0);
-    lat = la.clamp(-85.0, 85.0);
-    lon = _wrap(lo);
-  }
-
-  /// Zoom by [dz] levels about [focus], which stays put.
-  void zoomAt(double dz, Offset focus, Size s) {
-    final (la, lo) = fromScreen(focus, s);
-    zoom = (zoom + dz).clamp(minZoom, topZoom);
-    final after = toScreen(la, lo, s);
-    pan(focus - after);
   }
 
   double get metresPerPixel => 156543.03392 * math.cos(lat * math.pi / 180) / math.pow(2, zoom);
 
-  /// The tiles covering a view, nearest the centre first.
-  List<Placed> tiles(Size s) {
-    final z = zoom.round().clamp(0, maxDataZoom);
-    final n = 1 << z;
-    final size = 256 * math.pow(2, zoom - z).toDouble();
-    final (cx, cy) = tileXY(lat, lon, z);
-    final left = s.width / 2 - cx * size, top = s.height / 2 - cy * size;
-    final x0 = (-left / size).floor(), x1 = ((s.width - left) / size).ceil();
-    final y0 = math.max(0, (-top / size).floor()), y1 = math.min(n, ((s.height - top) / size).ceil());
-    final out = <Placed>[];
-    for (var ty = y0; ty < y1; ty++) {
-      for (var tx = x0; tx < x1; tx++) {
-        out.add(Placed(z, tx % n, ty, left + tx * size, top + ty * size, size));
-      }
-    }
-    final mid = Offset(s.width / 2, s.height / 2);
-    double d(Placed p) => (Offset(p.left + p.size / 2, p.top + p.size / 2) - mid).distanceSquared;
-    out.sort((a, b) => d(a).compareTo(d(b)));
-    return out;
-  }
-
   /// The zoom-[z] tile range a view covers: x0, y0, x1, y1.
   (int, int, int, int) tileBox(int z, Size s) {
-    final (la0, lo0) = fromScreen(Offset.zero, s);
-    final (la1, lo1) = fromScreen(Offset(s.width, s.height), s);
-    final (x0, y0) = tileXY(la0, lo0, z);
-    final (x1, y1) = tileXY(la1, lo1, z);
+    var (x0, y0, x1, y1) = (double.infinity, double.infinity, 0.0, 0.0);
+    for (final p in [Offset.zero, Offset(s.width, 0), Offset(0, s.height), Offset(s.width, s.height)]) {
+      final (la, lo) = fromScreen(p, s);
+      final (x, y) = tileXY(la, lo, z);
+      (x0, y0, x1, y1) = (math.min(x0, x), math.min(y0, y), math.max(x1, x), math.max(y1, y));
+    }
     final max = (1 << z) - 1;
     int c(double v) => v.floor().clamp(0, max);
     return (c(x0), c(y0), c(x1), c(y1));
@@ -280,6 +295,27 @@ class TileDraw {
   final (double, double, double)? part;
 }
 
+/// What of [list] lies in [box] (tile units), as it's drawn at [zoom] with
+/// [k] pixels to a unit.
+void paintList(Canvas canvas, DrawList list, Rect box, double zoom, double k, MapLook look) {
+  for (final item in list.items) {
+    if (zoom < item.from) continue;
+    final w = item.fill ? 0.0 : math.max(0.5, item.width * math.pow(item.growth, zoom - list.z)) / k;
+    final path = item.within(box.inflate(w + 1 / k));
+    if (path == null) continue;
+    final paint = Paint()..color = look.of(item.color);
+    if (!item.fill) {
+      paint
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = w
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round;
+    }
+    canvas.drawPath(path, paint);
+    if (!kReleaseMode) MapMeter.paths++;
+  }
+}
+
 class MapPainter extends CustomPainter {
   MapPainter({
     required this.camera,
@@ -288,6 +324,7 @@ class MapPainter extends CustomPainter {
     this.circles = const [],
     this.route,
     this.labels = true,
+    this.ground,
     this.look = const MapLook.day(),
     this.fogColor = const Color(0x992B2D31),
     this.routeColor = const Color(0xE63A76F0),
@@ -303,6 +340,9 @@ class MapPainter extends CustomPainter {
   final List<(double, double, double, Color)> circles;
   final ((double, double), (double, double))? route;
   final bool labels;
+
+  /// Paints the ground in place of [tiles].
+  final void Function(Canvas canvas, Size size)? ground;
   final MapLook look;
 
   /// The theme's: unexplored land under its window colour, the On My Way
@@ -315,9 +355,17 @@ class MapPainter extends CustomPainter {
     canvas.drawRect(Offset.zero & size, Paint()..color = look.of(land));
     canvas.save();
     canvas.clipRect(Offset.zero & size);
+    canvas.save();
+    if (camera.bearing != 0) {
+      canvas.translate(size.width / 2, size.height / 2);
+      canvas.rotate(camera.turn);
+      canvas.translate(-size.width / 2, -size.height / 2);
+    }
+    ground?.call(canvas, size);
     for (final t in tiles) {
       _tile(canvas, t);
     }
+    canvas.restore();
     if (labels) _labels(canvas, size);
     if (fog != null) _fog(canvas, size, fog!);
     for (final (la, lo, r, c) in circles) {
@@ -360,27 +408,15 @@ class MapPainter extends CustomPainter {
     canvas.clipRect(Rect.fromLTWH(p.left, p.top, p.size, p.size), doAntiAlias: false);
     canvas.translate(left, top);
     canvas.scale(k);
-    for (final item in t.list.items) {
-      final paint = Paint()
-        ..color = look.of(item.color)
-        ..isAntiAlias = true;
-      if (item.fill) {
-        paint.style = PaintingStyle.fill;
-      } else {
-        final w = math.max(0.5, item.width * math.pow(item.growth, camera.zoom - t.list.z));
-        paint
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = w / k
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round;
-      }
-      canvas.drawPath(item.path, paint);
-    }
+    paintList(canvas, t.list, Rect.fromLTWH((p.left - left) / k, (p.top - top) / k, p.size / k, p.size / k), camera.zoom, k, look);
     canvas.restore();
   }
 
   void _labels(Canvas canvas, Size size) {
     final taken = <Rect>[];
+    // Upright, wherever the map has turned their spot to.
+    final mid = size.center(Offset.zero);
+    final (sn, cs) = (math.sin(camera.turn), math.cos(camera.turn));
     var count = 0;
     // The most important first, whichever tile they're in: a country isn't
     // crowded out by the next tile's towns.
@@ -392,7 +428,8 @@ class MapPainter extends CustomPainter {
     mergeSort(wanted, compare: (a, b) => a.$2.rank.compareTo(b.$2.rank));
     for (final (p, l) in wanted) {
       if (count >= 50) return;
-      final at = Offset(p.left + l.x / extent * p.size, p.top + l.y / extent * p.size);
+      final flat = Offset(p.left + l.x / extent * p.size, p.top + l.y / extent * p.size) - mid;
+      final at = mid + Offset(flat.dx * cs - flat.dy * sn, flat.dx * sn + flat.dy * cs);
       if (!(Offset.zero & size).contains(at)) continue;
       final tp = TextPainter(
         text: TextSpan(
@@ -423,8 +460,12 @@ class MapPainter extends CustomPainter {
       final (la0, lo0) = tileLatLon(x.toDouble(), y.toDouble(), 15);
       final (la1, lo1) = tileLatLon(x + 1.0, y + 1.0, 15);
       final a = camera.toScreen(la0, lo0, size), b = camera.toScreen(la1, lo1, size);
-      if (b.dx < 0 || b.dy < 0 || a.dx > size.width || a.dy > size.height) continue;
-      path.addRect(Rect.fromPoints(a, b));
+      if (!Rect.fromPoints(a, b).inflate((b - a).distance).overlaps(Offset.zero & size)) continue;
+      if (camera.bearing == 0) {
+        path.addRect(Rect.fromPoints(a, b));
+      } else {
+        path.addPolygon([a, camera.toScreen(la0, lo1, size), b, camera.toScreen(la1, lo0, size)], true);
+      }
     }
     canvas.drawPath(path, Paint()..color = fogColor);
   }

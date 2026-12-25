@@ -1,0 +1,52 @@
+{
+ "about": "who's in a gathered pin on the friend map",
+ "core": "map_stage::look::together",
+ "pure": "map_together",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "names": []
+   },
+   "out": ""
+  },
+  {
+   "in": {
+    "names": [
+     "Ada"
+    ]
+   },
+   "out": "Ada"
+  },
+  {
+   "in": {
+    "names": [
+     "Ada",
+     "Bea"
+    ]
+   },
+   "out": "Ada and Bea"
+  },
+  {
+   "in": {
+    "names": [
+     "Ada",
+     "Bea",
+     "Cal"
+    ]
+   },
+   "out": "Ada, Bea and Cal"
+  },
+  {
+   "in": {
+    "names": [
+     "Ada",
+     "Bea",
+     "Cal",
+     "Dan"
+    ]
+   },
+   "out": "Ada, Bea and 2 more"
+  }
+ ]
+}

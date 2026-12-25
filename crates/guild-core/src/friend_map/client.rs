@@ -9,6 +9,12 @@
 use super::*;
 use crate::friend_map::{self as fm, wire, Capture, FriendMap, MapEvent, MapState, MapView, Out, Share, Timings, VisitView};
 
+#[path = "extras_client.rs"]
+mod extras;
+
+#[path = "client_life.rs"]
+mod life;
+
 const FILE: &str = "friend-map.json.z";
 /// Where map tiles come from (guild-map checks the same).
 const TILE_HOST: &str = "https://tiles.openfreemap.org/";
@@ -61,6 +67,7 @@ impl MapCell {
 pub(super) fn spawn(c: &Client) {
     let c = c.clone();
     tokio::spawn(async move {
+        let mut packs: Option<std::time::Instant> = None;
         loop {
             let tick = Duration::from_millis(c.inner.map.map.lock().unwrap().timings.tick_ms.max(5));
             tokio::select! {
@@ -70,14 +77,25 @@ pub(super) fn spawn(c: &Client) {
             if c.stopped() {
                 return;
             }
+            if packs.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
+                packs = Some(std::time::Instant::now());
+                c.map_packs().await;
+            }
             // However the block came (here, or the phone's list), before
             // anything due is worked out.
-            let blocked = c.inner.engine.lock().unwrap().blocked_list();
+            let held = c.inner.map.map.lock().unwrap().held();
+            let (blocked, show) = {
+                let e = c.inner.engine.lock().unwrap();
+                let show: Vec<Aci> = held.into_iter().filter(|(a, known)| *known || !asks_to_talk(&e, a)).map(|x| x.0).collect();
+                (e.blocked_list(), show)
+            };
             let outs = {
                 let mut m = c.inner.map.map.lock().unwrap();
                 let now = now_ms();
                 let mut outs = m.drop_blocked(&blocked, now);
+                outs.extend(m.take_held(&show, now));
                 outs.extend(m.tick(now));
+                extras::days(&c, &mut m, now);
                 outs
             };
             c.map_run(outs).await;
@@ -136,7 +154,7 @@ fn what(p: &wire::Payload) -> &'static str {
             wire::WireMode::Approximate => "an approximate location",
             wire::WireMode::Frozen => "a frozen location",
         },
-        wire::Payload::Ghost { .. } => "a ghost",
+        wire::Payload::Ghost => "a ghost",
         wire::Payload::Stop => "a stop",
         wire::Payload::Watch { .. } => "a watching",
         wire::Payload::Buzz => "a buzz",
@@ -145,12 +163,23 @@ fn what(p: &wire::Payload) -> &'static str {
         wire::Payload::Sticker(_) => "a sticker",
         wire::Payload::Unstick { .. } => "a sticker taken down",
         wire::Payload::OwnSticker(_) => "a sticker for our own devices",
+        wire::Payload::Music { .. } => "what's playing",
+        wire::Payload::Explored { .. } => "explored totals",
+        wire::Payload::Burst(_) => "a burst",
+        wire::Payload::Ask { .. } => "an ask",
+        wire::Payload::Answer { .. } => "an answer",
+        wire::Payload::Shake => "a shake",
     }
 }
 
-/// Sent every few seconds while someone looks: too many for the log.
+/// Sent every few seconds while someone looks, or holds a burst: too many for the log.
 fn often(p: &wire::Payload) -> bool {
-    matches!(p, wire::Payload::Watch { .. }) || matches!(p, wire::Payload::Loc(l) if l.lv)
+    matches!(p, wire::Payload::Watch { .. }) || matches!(p, wire::Payload::Burst(b) if !b.x) || matches!(p, wire::Payload::Loc(l) if l.lv)
+}
+
+/// No chat with them we've accepted.
+fn asks_to_talk(e: &Engine, who: &Aci) -> bool {
+    dm_group(who).is_none_or(|g| e.is_request(&g))
 }
 
 /// A payload from Signal: handled here, under the engine's lock (so
@@ -173,9 +202,12 @@ pub(super) fn on_payload(c: &Client, e: &Engine, from: Aci, device: u32, bytes: 
         // Strangers (message requests) can't put themselves on our map;
         // someone we share with, or who shares with us, can.
         let known = m.state.shares.contains_key(&from) || m.state.heard.contains_key(&from);
-        let request = dm_group(&from).is_none_or(|g| e.is_request(&g));
-        let trusted = !e.is_blocked(&from) && (known || !request);
+        let blocked = e.is_blocked(&from);
+        let trusted = !blocked && (known || !asks_to_talk(e, &from));
         let now = now_ms();
+        if !blocked && !(trusted && m.state.enabled) {
+            m.hold(&from, device, &payload);
+        }
         let (what, often) = (what(&payload), often(&payload));
         match m.take_in(&from, device, payload, now, trusted) {
             Ok(outs) => {
@@ -202,19 +234,22 @@ impl Client {
         for o in outs {
             match o {
                 Out::Event(e) => {
+                    if let MapEvent::Bump { with, .. } = &e {
+                        self.inner.map.map.lock().unwrap().met(with, now_ms());
+                    }
                     let _ = self.inner.map.events.send(e);
                 }
                 Out::Send { .. } | Out::Own(_) => {
-                    let (to, payload) = match o {
-                        Out::Send { to, payload } => (to, payload),
-                        Out::Own(payload) => (self.me(), payload),
+                    let (to, payload, carry) = match o {
+                        Out::Send { to, payload, carry } => (to, payload, carry),
+                        Out::Own(payload) => (self.me(), payload, fm::urgency::Carry::Quiet),
                         _ => unreachable!(),
                     };
                     // Someone blocked is only ever told that we stopped.
                     if !matches!(payload, wire::Payload::Stop | wire::Payload::Unstick { .. }) && self.inner.engine.lock().unwrap().is_blocked(&to) {
                         continue;
                     }
-                    let sent = self.map_send(&to, &payload).await;
+                    let sent = self.map_send(&to, &payload, carry).await;
                     if payload.is_own() {
                         continue;
                     }
@@ -236,12 +271,12 @@ impl Client {
         }
     }
 
-    async fn map_send(&self, to: &Aci, payload: &wire::Payload) -> Result<(), BackendError> {
+    async fn map_send(&self, to: &Aci, payload: &wire::Payload, carry: fm::urgency::Carry) -> Result<(), BackendError> {
         let bytes = wire::encode(payload).map_err(|e| {
             tracing::warn!("friend map: {e}");
             BackendError::Other(e)
         })?;
-        let sent = self.inner.backend.send_app_payload(to, bytes).await;
+        let sent = self.inner.backend.send_app_payload_as(to, bytes, carry).await;
         match &sent {
             Ok(()) => {}
             Err(BackendError::Unsupported(what)) => {
@@ -366,6 +401,7 @@ impl Client {
         let e = self.inner.engine.lock().unwrap();
         let m = self.inner.map.map.lock().unwrap();
         let mut v = m.view(now_ms(), &|a| e.display_name(a, None));
+        m.dress(&mut v, now_ms());
         v.stickers.retain(|s| s.from.as_ref().is_none_or(|a| !e.is_blocked(a)));
         v.sticker_friends.retain(|p| !e.is_blocked(&p.aci));
         let details = details(&e, v.shares.iter().map(|s| (&s.aci, s.name.as_str())));
@@ -441,8 +477,8 @@ impl Client {
             ClientError::Invalid(why)
         })?;
         for o in outs {
-            let Out::Send { to, payload } = o else { continue };
-            if let Err(e) = self.map_send(&to, &payload).await {
+            let Out::Send { to, payload, carry } = o else { continue };
+            if let Err(e) = self.map_send(&to, &payload, carry).await {
                 tracing::info!("friend map: a buzz wasn't sent: {}", crate::cdn::kind(&e));
                 self.inner.map.map.lock().unwrap().buzz_failed(friend, at);
                 return Err(ClientError::Invalid(fm::words::buzz_failed(&self.display_name(friend), &e)));

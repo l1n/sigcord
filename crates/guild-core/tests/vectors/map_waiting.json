@@ -1,0 +1,53 @@
+{
+ "about": "Rows waiting behind the one the friend map shows, that one counted: what stands beside it, and what a screen reader says. Nothing for one or none.",
+ "core": "guild_core::friend_map::waiting::waiting",
+ "pure": "map_waiting",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "n": 0
+   },
+   "out": {
+    "more": null,
+    "say": null
+   }
+  },
+  {
+   "in": {
+    "n": 1
+   },
+   "out": {
+    "more": null,
+    "say": null
+   }
+  },
+  {
+   "in": {
+    "n": 2
+   },
+   "out": {
+    "more": "1 more",
+    "say": "2 waiting"
+   }
+  },
+  {
+   "in": {
+    "n": 3
+   },
+   "out": {
+    "more": "2 more",
+    "say": "3 waiting"
+   }
+  },
+  {
+   "in": {
+    "n": 12
+   },
+   "out": {
+    "more": "11 more",
+    "say": "12 waiting"
+   }
+  }
+ ]
+}

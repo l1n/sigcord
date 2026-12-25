@@ -356,4 +356,76 @@ final class PhoneUITests: DemoUITestCase {
     if next.exists { next.tap(); sleep(3) }
     shot("save-gif-in-photos")
   }
+
+  /// The app opened on the map, and closed: awake a little longer, it'd
+  /// fill its widgets before we've looked.
+  func ranOnce() {
+    launch("friend-map")
+    XCTAssertTrue(having("Sharing").waitForExistence(timeout: 40), app.debugDescription)
+    sleep(3)
+    app.terminate()
+  }
+
+  /// The home screen's gallery at our widgets. iOS lists a new app's only
+  /// once it's been run, and a while after ("No Results" till then), so it's
+  /// run and looked for again until it does.
+  func openGallery() {
+    let ours = springboard.cells["sigcord"].firstMatch
+    let end = Date().addingTimeInterval(120)
+    repeat {
+      XCUIDevice.shared.press(.home)
+      sleep(1)
+      springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72)).press(forDuration: 2.5)
+      tapSettled(springboard.buttons["Edit"])
+      tapSettled(springboard.buttons["Add Widget"])
+      let search = springboard.searchFields.firstMatch
+      tapSettled(search)
+      search.typeText("sigcord")
+      if ours.waitForExistence(timeout: 5) { return tapSettled(ours) }
+      XCTAssertTrue(labelled(springboard, "label BEGINSWITH 'No Results'").exists, springboard.debugDescription)
+      print("SGPHONE iOS doesn't list our widgets yet")
+      ranOnce()
+    } while Date() < end
+    XCTFail("iOS never listed our widgets\n\(springboard.debugDescription)")
+  }
+
+  /// The friend map's widgets (MapWidget/MapWidget.swift), put on the home
+  /// screen from iOS's own gallery: they show the demo's friends, and a tap
+  /// opens the map. Left there, to look at after.
+  func testMapWidgetsOnTheHomeScreen() {
+    ranOnce()
+    for kind in ["Friends", "Friend"] {
+      openGallery()
+      sleep(2)
+      if kind == "Friends" {
+        // Friend's two sizes come first.
+        for _ in 0..<2 { springboard.swipeLeft(); sleep(1) }
+      }
+      shot("widget-gallery-\(kind)")
+      dump("widget-gallery-\(kind)", springboard)
+      tapSettled(labelled(springboard, "elementType == 9 AND label CONTAINS 'Add Widget'"))
+      sleep(1)
+      XCUIDevice.shared.press(.home)
+      sleep(2)
+      if kind == "Friends" {
+        // Until the app is opened it says to open it.
+        XCTAssertTrue(labelled(springboard, "label CONTAINS 'Open the app'").waitForExistence(timeout: 10), springboard.debugDescription)
+        shot("widget-new")
+      }
+    }
+    app.launch()
+    XCTAssertTrue(having("Sharing").waitForExistence(timeout: 40), app.debugDescription)
+    // The words come at once; time for the pictures too, to look at.
+    sleep(25)
+    XCUIDevice.shared.press(.home)
+    let ada = labelled(springboard, "label CONTAINS 'Ada'")
+    XCTAssertTrue(ada.waitForExistence(timeout: 20), "no Ada on the home screen\n\(springboard.debugDescription)")
+    sleep(2)
+    shot("widgets")
+    dump("widgets", springboard)
+    ada.tap()
+    XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "the widget's tap didn't open the app")
+    XCTAssertTrue(having("Message Ada").waitForExistence(timeout: 15), app.debugDescription)
+    shot("widget-tap")
+  }
 }

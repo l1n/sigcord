@@ -917,7 +917,7 @@ impl MapScreen {
             .child(div().pt_1().pb_3().text_color(t::muted()).child("A map of the friends who choose to share with you, and you with them. It's off until you turn it on, and even then nobody sees anything until you pick them, one at a time."))
             .child(point("users", "Only the friends you pick", "Share with each friend separately: precisely, roughly (a few kilometres), frozen in one place, or as a ghost who's on the map but nowhere. For an hour, until tomorrow, or until you stop."))
             .child(point("lock", "End-to-end encrypted through Signal", "Locations travel inside Signal messages only your friend's devices can open. Signal's own apps receive them silently and show nothing; no other server is involved."))
-            .child(point("map-pin", "What a friend sees", "Where you are (as you chose), how accurate, when, your battery, speed and heading; the weather and your place's name only if you turn those on for them."))
+            .child(point("map-pin", "What a friend sees", "Where you are (as you chose), how accurate, when, your battery, speed and heading; the weather and your place's name only if you turn those on for them. Frozen, only the spot and since when; as a ghost, only that you're on the map."))
             .child(point("smartphone", "What stays on this device", "Your places, the visits worked out from them, and your footprint (the streets you've explored) are never sent."))
             .child(point("globe", "Map tiles and weather", "Once it's on, map tiles come from OpenFreeMap, which sees your IP address and the area you look at, as with any web map. Weather, if you share it, comes from Open-Meteo for a spot rounded to about 10 km."))
             .child(
@@ -963,6 +963,7 @@ impl MapScreen {
         let _ = window;
         div()
             .id("map-panel")
+            .debug_selector(|| "map-panel".into())
             .w(px(300.))
             .flex_none()
             .h_full()

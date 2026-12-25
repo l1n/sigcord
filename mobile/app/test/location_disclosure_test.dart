@@ -220,9 +220,11 @@ void main() {
       await tester.pumpWidget(MaterialApp(home: FriendMapScreen(source: src)));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
-      await tester.tap(find.text('81%'));
-      await tester.pump();
-      await tester.tap(find.text('On my way'));
+      await tester.tap(find.byKey(const ValueKey('map-pin-ada')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('map-card-more')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('On My Way'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Start'));
       await tester.pumpAndSettle();

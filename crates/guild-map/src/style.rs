@@ -11,42 +11,57 @@ pub const GROWTH: f32 = 1.4;
 /// What the apps paint under everything.
 pub const LAND: u32 = 0xF5F1E8FF;
 
-const WATER: u32 = 0x9DD0EEFF;
-const WATER_TEXT: u32 = 0x2F6F99FF;
-const TEXT: u32 = 0x5B544DFF;
+pub(crate) const WATER: u32 = 0x9DD0EEFF;
+pub(crate) const WATER_TEXT: u32 = 0x2F6F99FF;
+pub(crate) const TEXT: u32 = 0x5B544DFF;
 
 /// The same map for dark themes: each colour of the style above with its
 /// night counterpart (RGB), picked by hand so roads stay lighter than the
 /// land, casings darker, water blue and parks green.
-pub const NIGHT: [(u32, u32); 27] = [
-    (LAND >> 8, 0x1B1D20),
-    (WATER >> 8, 0x1B3349),
-    (WATER_TEXT >> 8, 0x8FBCE0),
+pub const NIGHT: [(u32, u32); 35] = [
+    (LAND >> 8, 0x1F2228),
+    (WATER >> 8, 0x1B4A70),
+    (WATER_TEXT >> 8, 0xA6D0F0),
     (TEXT >> 8, 0xC8C2BA),
-    (0xB7DCA0, 0x1E3324),
-    (0xCFE8B9, 0x213027),
+    (0xB7DCA0, 0x23462E),
+    (0xCFE8B9, 0x26412F),
     (0xF3E6C0, 0x2D2A21),
     (0xF4F9FC, 0x2A3138),
-    (0xF0EBE1, 0x202225),
+    (0xF0EBE1, 0x24272E),
     (0xF8E2E0, 0x32252A),
     (0xF4ECD4, 0x2B2922),
-    (0xD5E6CA, 0x222D26),
-    (0xBFE3A4, 0x21382A),
+    (0xD5E6CA, 0x273A2F),
+    (0xBFE3A4, 0x254A33),
     (0xECE6E3, 0x25242A),
-    (0xC3E6A6, 0x1D3724),
-    (0xE4DDD2, 0x2B2E33),
-    (0xD8C9B0, 0x4D473C),
-    (0xBDB4A8, 0x5A554E),
-    (0xE2D9CA, 0x16181B),
-    (0xFFFFFF, 0x3B4048),
-    (0xDCCFBB, 0x15171A),
-    (0xE6C987, 0x4A3C1C),
-    (0xFFE7A3, 0x7A6838),
-    (0xE0A955, 0x5A3D17),
-    (0xFFC970, 0x9C7034),
+    (0xC3E6A6, 0x22513A),
+    (0xEBE5DB, 0x2B2F37),
+    (0xD8C9B0, 0x424348),
+    (0xBDB4A8, 0x45433F),
+    (0xE6DECF, 0x1C1F24),
+    (0xFFFFFF, 0x3C434D),
+    (0xFFFFFE, 0x59626F),
+    (0xE0D5C3, 0x1A1C21),
+    (0xE6C987, 0x2B261A),
+    (0xFFE7A3, 0xA18A4E),
+    (0xE0A955, 0x33271A),
+    (0xFFC970, 0xC99148),
     (0x6FB0D8, 0x3E6F91),
     (0xA99C92, 0x6E6A70),
+    // Names (labels.rs): streets, then spots by what they are.
+    (0x7B7266, 0xA7A198),
+    (0xA85A1E, 0xE0A678),
+    (0x3F6796, 0x9DBBE2),
+    (0xB34A55, 0xE99CA3),
+    (0x7A559B, 0xC5A8E0),
+    (0x33708F, 0x8CC0DB),
+    (0x47753A, 0x9CC78C),
 ];
+
+/// Every colour the style and the names are drawn in.
+#[cfg(test)]
+pub(crate) fn colors() -> Vec<u32> {
+    PASSES.iter().map(|p| p.look().1).chain([LAND, TEXT, WATER_TEXT, crate::labels::STREET, crate::labels::FOOD, crate::labels::SHOP, crate::labels::HEALTH, crate::labels::CULTURE, crate::labels::TRANSIT, crate::labels::PARK]).collect()
+}
 
 /// A style colour (RRGGBBAA) as it is at night; one the table doesn't
 /// know is darkened the same way, inverted and dimmed.
@@ -81,6 +96,7 @@ enum Pass {
     Border,
     Path,
     Rail,
+    Service,
     MinorCase,
     MinorRoad,
     MidCase,
@@ -92,7 +108,7 @@ enum Pass {
     Ferry,
 }
 
-const PASSES: [Pass; 27] = [
+const PASSES: [Pass; 28] = [
     Pass::Wood,
     Pass::Grass,
     Pass::Sand,
@@ -111,6 +127,7 @@ const PASSES: [Pass; 27] = [
     Pass::Border,
     Pass::Path,
     Pass::Rail,
+    Pass::Service,
     Pass::MinorCase,
     Pass::MinorRoad,
     Pass::MidCase,
@@ -140,19 +157,37 @@ impl Pass {
             Pass::Water => (true, WATER, 0.0),
             Pass::River => (false, WATER, 2.4),
             Pass::Stream => (false, WATER, 0.9),
-            Pass::Building => (true, 0xE4DDD2FF, 0.0),
+            Pass::Building => (true, 0xEBE5DBFF, 0.0),
             Pass::Border => (false, 0xA99C92FF, 1.2),
-            Pass::Path => (false, 0xD8C9B0FF, 0.8),
+            Pass::Path => (false, 0xD8C9B0FF, 0.6),
             Pass::Rail => (false, 0xBDB4A8FF, 0.9),
-            Pass::MinorCase => (false, 0xE2D9CAFF, 2.6),
+            Pass::Service => (false, 0xFFFFFFFF, 1.0),
+            Pass::MinorCase => (false, 0xE6DECFFF, 2.1),
             Pass::MinorRoad => (false, 0xFFFFFFFF, 1.8),
-            Pass::MidCase => (false, 0xDCCFBBFF, 3.8),
-            Pass::MidRoad => (false, 0xFFFFFFFF, 2.8),
-            Pass::MajorCase => (false, 0xE6C987FF, 4.8),
+            Pass::MidCase => (false, 0xE0D5C3FF, 3.2),
+            Pass::MidRoad => (false, 0xFFFFFEFF, 2.8),
+            Pass::MajorCase => (false, 0xE6C987FF, 4.1),
             Pass::MajorRoad => (false, 0xFFE7A3FF, 3.6),
-            Pass::MotorwayCase => (false, 0xE0A955FF, 5.6),
+            Pass::MotorwayCase => (false, 0xE0A955FF, 4.9),
             Pass::Motorway => (false, 0xFFC970FF, 4.2),
             Pass::Ferry => (false, 0x6FB0D8FF, 0.8),
+        }
+    }
+}
+
+impl Pass {
+    /// Not drawn further out than this: footpaths, drives and houses are a
+    /// grey noise under friends' faces until one looks at a street.
+    fn from(self, z: u8) -> f32 {
+        match self {
+            _ if z < crate::MAX_ZOOM => 0.0,
+            Pass::Building => 15.6,
+            Pass::Path => 16.0,
+            Pass::Service => 15.4,
+            Pass::MinorCase => 15.0,
+            Pass::Rail => 13.5,
+            Pass::Stream => 14.5,
+            _ => 0.0,
         }
     }
 }
@@ -207,7 +242,8 @@ fn passes(layer: &Layer, f: &mvt::Feature, z: u8) -> &'static [Pass] {
                 "motorway" => &[Pass::MotorwayCase, Pass::Motorway],
                 "trunk" | "primary" => &[Pass::MajorCase, Pass::MajorRoad],
                 "secondary" | "tertiary" => &[Pass::MidCase, Pass::MidRoad],
-                "minor" | "service" | "raceway" | "busway" if z >= 13 => &[Pass::MinorCase, Pass::MinorRoad],
+                "service" if z >= 14 => &[Pass::Service],
+                "minor" | "raceway" | "busway" if z >= 13 => &[Pass::MinorCase, Pass::MinorRoad],
                 "path" | "track" | "bridleway" if z >= 14 => &[Pass::Path],
                 "rail" | "transit" if z >= 12 => &[Pass::Rail],
                 // Further out they'd hatch whole seas.
@@ -286,12 +322,24 @@ pub fn render(z: u8, x: u32, y: u32, tile: &Tile) -> DrawList {
         .filter(|(_, paths)| !paths.is_empty())
         .map(|(pass, paths)| {
             let (fill, color, base) = pass.look();
-            Item { fill, color, width: if fill { 0.0 } else { width_at(*pass, base, z) }, growth: GROWTH, paths }
+            Item { fill, color, from: pass.from(z), width: if fill { 0.0 } else { width_at(*pass, base, z) }, growth: GROWTH, paths }
         })
         .collect();
     labels.sort_by_key(|l| l.rank);
     labels.truncate(40);
     DrawList { z, x, y, items, labels }
+}
+
+/// The names a tile has, for [`crate::labels::place`].
+pub fn names(z: u8, tile: &Tile) -> Vec<crate::labels::Name> {
+    let mut out = vec![];
+    for layer in &tile.layers {
+        let scale = EXTENT as f64 / layer.units() as f64;
+        for f in &layer.features {
+            crate::labels::names(layer, f, scale, z, &mut out);
+        }
+    }
+    out
 }
 
 fn label(layer: &Layer, f: &mvt::Feature, scale: f64, z: u8) -> Option<Label> {
@@ -333,11 +381,11 @@ mod tests {
             assert!(NIGHT.iter().any(|(d, _)| *d == c >> 8), "{p:?} has a night colour");
             assert!(lum(night(c) >> 8) < 160.0, "{p:?} is dark at night");
         }
-        assert_eq!(night(LAND), 0x1B1D20FF);
+        assert_eq!(night(LAND), 0x1F2228FF);
         assert_eq!(night(0x9DD0EE80) & 0xFF, 0x80, "alpha is kept");
         // Roads stay lighter than the land, their casings darker.
         let land = lum(night(LAND) >> 8);
-        assert!(lum(night(0xFFFFFFFF) >> 8) > land && lum(night(0xE2D9CAFF) >> 8) < land);
+        assert!(lum(night(0xFFFFFFFF) >> 8) > land && lum(night(0xE6DECFFF) >> 8) < land);
         // Unknown colours are darkened too.
         assert!(lum(night(0xF0F0F0FF) >> 8) < 60.0);
     }

@@ -20,6 +20,8 @@ presage = ["dep:guild-presage", "dep:rustls-platform-verifier"]
 guild-core = { path = "../../../crates/guild-core", features = ["cutout"] }
 # The friend map's tiles, styled into draw lists (sg_map_tile).
 guild-map = { path = "../../../crates/guild-map" }
+# Draws the widgets' small maps from those tiles (src/map_picture.rs).
+tiny-skia = "0.12"
 # Reactions drawn into our own video, as the desktop draws them (the
 # iPhone's capturer calls sg_video_reactions_*).
 guild-video-reactions = { path = "../../../crates/guild-video-reactions" }

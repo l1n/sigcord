@@ -160,7 +160,19 @@ fn run(name: &str, i: &Value) -> Option<Value> {
         "app_confirms_copy" => json!(guild_core::copied::app_confirms(serde_json::from_value(i.clone()).unwrap())),
         "copy_handling" => json!(guild_core::copied::handling(serde_json::from_value(i["what"].clone()).unwrap())),
         "notice_bottom" => json!(guild_core::present::notice_bottom(i["rest"].as_f64().unwrap() as f32, i["composer_top"].as_f64().map(|t| t as f32), i["bar_top"].as_f64().map(|t| t as f32))),
-        "map_share_editor" => json!(guild_core::friend_map::share_editor::editor(s("mode"), i["until"].as_u64(), at("now"), b("located"), &probes(i))),
+        "map_together" => {
+            let names: Vec<String> = serde_json::from_value(i["names"].clone()).unwrap();
+            json!(guild_core::map_stage::look::together(&names.iter().map(String::as_str).collect::<Vec<_>>()))
+        }
+        "map_message_words" => json!({"hint": guild_core::map_stage::look::message_hint(s("name")), "sent": guild_core::map_stage::look::messaged(s("name"))}),
+        "map_share_editor" => {
+            let e = guild_core::friend_map::share_editor::editor(s("mode"), i["until"].as_u64(), at("now"), b("located"), &probes(i));
+            json!(match i["name"].as_str() {
+                Some(n) => e.named(n),
+                None => e,
+            })
+        }
+        "map_waiting" => json!(guild_core::friend_map::waiting::waiting(u("n"))),
         "midnight_probes" => json!(when::midnight_probes(at("now"))),
         "composer_placeholder" => json!(guild_core::app_words::placeholder(s("kind"), s("name"), b("note_to_self"))),
         "app_words" => json!(guild_core::app_words::words()),

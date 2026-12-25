@@ -54,6 +54,7 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         callAction(intent)
         takeShare(intent)
+        MapWidgets.opened(intent)
     }
 
     override fun onResume() {
@@ -230,6 +231,7 @@ class MainActivity : FlutterActivity() {
         takeShare(intent)
         Native.notify?.onNewIntent(intent)
         callAction(intent)
+        MapWidgets.opened(intent)
         Flavour.newIntent(intent)
     }
 

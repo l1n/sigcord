@@ -17,6 +17,7 @@ import 'copied.dart' show learnAndroidApi;
 import 'debug_log.dart';
 import 'emoji.dart';
 import 'friend_map.dart' show FriendMapHub;
+import 'map_extras.dart' show MapExtrasHub;
 import 'home.dart';
 import 'link_screen.dart';
 import 'move.dart';
@@ -325,6 +326,7 @@ class _StartScreenState extends State<StartScreen> {
     // started us in the background.
     store.notifier.start();
     FriendMapHub.start(store);
+    MapExtrasHub.start(store);
     if (!store.demo) NativeBackground.defaultOn();
     // The old app: stop once sigcord has moved (move.dart).
     watchForMove(store);

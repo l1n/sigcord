@@ -188,7 +188,7 @@ enum Cmd {
     ChatOrganisation(Reply<guild_core::chats::ChatOrganisation>),
     /// One of our apps' payloads, in a NullMessage, or to ourselves in a
     /// bare sync message (app_payload.rs).
-    AppPayload(Aci, Vec<u8>, Reply<()>),
+    AppPayload(Aci, Vec<u8>, Carry, Reply<()>),
     /// Answer Signal's spam check: token, captcha (challenge.rs).
     AnswerChallenge(String, String, Reply<()>),
     /// View, post or delete a story (stories.rs).
@@ -671,8 +671,12 @@ impl Backend for PresageBackend {
     /// In a 1:1 NullMessage, which Signal's apps drop unseen (to our own
     /// other devices, in an otherwise empty sync message).
     async fn send_app_payload(&self, to: &Aci, bytes: Vec<u8>) -> BResult<()> {
+        self.send_app_payload_as(to, bytes, Carry::Urgent).await
+    }
+
+    async fn send_app_payload_as(&self, to: &Aci, bytes: Vec<u8>, carry: Carry) -> BResult<()> {
         let to = to.clone();
-        self.call(move |r| Cmd::AppPayload(to, bytes, r)).await
+        self.call(move |r| Cmd::AppPayload(to, bytes, carry, r)).await
     }
 
 
@@ -1480,9 +1484,9 @@ async fn handle(m: Mgr, cmd: Cmd, ev: mpsc::UnboundedSender<BackendEvent>, st: R
         Cmd::Data(g, dm, r) => {
             let _ = r.send(send_data(m, &st, g, *dm).await);
         }
-        Cmd::AppPayload(to, bytes, r) => {
+        Cmd::AppPayload(to, bytes, carry, r) => {
             let mut m = m;
-            let _ = r.send(app_payload::send(&mut m, &to, bytes).await);
+            let _ = r.send(app_payload::send(&mut m, &to, bytes, carry).await);
         }
         Cmd::AnswerChallenge(token, captcha, r) => {
             let _ = r.send(challenge::answer(&m, &token, &captcha).await);

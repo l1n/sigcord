@@ -95,6 +95,8 @@ struct Net {
     profile_writes: u32,
     /// Every app payload sent: (from, to, size).
     app_log: Vec<(Aci, Aci, usize)>,
+    /// The same payloads, and what each might wake.
+    carries: Vec<(Vec<u8>, Carry)>,
     /// Every `mark_read`: (who, chat, the messages' times, receipts).
     read_log: Vec<(Aci, GroupId, Vec<u64>, bool)>,
     /// Every view-once sync: (whose devices, the message's author, sent_at).
@@ -624,6 +626,11 @@ impl MockNetwork {
     /// App payloads sent so far: (from, to, size in bytes).
     pub fn app_log(&self) -> Vec<(Aci, Aci, usize)> {
         self.net.lock().unwrap().app_log.clone()
+    }
+
+    /// Every app payload sent, and what it might wake.
+    pub fn app_carries(&self) -> Vec<(Vec<u8>, Carry)> {
+        self.net.lock().unwrap().carries.clone()
     }
 
     /// What each account reported read so far: (who, chat, the messages'
@@ -1629,6 +1636,10 @@ impl Backend for MockBackend {
     /// sync message: our other devices), and only payloads our apps would
     /// recognise.
     async fn send_app_payload(&self, to: &Aci, bytes: Vec<u8>) -> BResult<()> {
+        self.send_app_payload_as(to, bytes, Carry::Urgent).await
+    }
+
+    async fn send_app_payload_as(&self, to: &Aci, bytes: Vec<u8>, carry: Carry) -> BResult<()> {
         if !is_app_payload(&bytes) {
             return Err(BackendError::Other("not an app payload".into()));
         }
@@ -1641,6 +1652,7 @@ impl Backend for MockBackend {
         }
         let device = n.accounts.get(&self.me).and_then(|acc| acc.devices.iter().position(|d| Arc::ptr_eq(d, &self.device))).map_or(1, |i| i as u32 + 1);
         n.app_log.push((self.me.clone(), to.clone(), bytes.len()));
+        n.carries.push((bytes.clone(), carry));
         let ev = BackendEvent::AppPayload { from: self.me.clone(), device, bytes };
         n.deliver(&[to.clone()].into(), Some(&self.device), &ev);
         Ok(())

@@ -65,8 +65,18 @@ pub struct Wire {
 }
 
 /// One emoji and nothing else.
-fn is_emoji(s: &str) -> bool {
+pub(super) fn is_emoji(s: &str) -> bool {
     s.len() <= MAX_EMOJI && s.graphemes(true).count() == 1 && crate::emoji::is_emoji_grapheme(s)
+}
+
+/// Whether a pack's id and key are well formed, made lower case.
+pub(super) fn pack_ids(id: &mut String, key: &mut String) -> bool {
+    let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|c| c.is_ascii_hexdigit());
+    if !hex(id, 32) || !hex(key, 64) {
+        return false;
+    }
+    (*id, *key) = (id.to_ascii_lowercase(), key.to_ascii_lowercase());
+    true
 }
 
 impl Wire {
@@ -82,11 +92,9 @@ impl Wire {
         self.z = self.z.clamp(SIZE_RANGE.0, SIZE_RANGE.1);
         match &mut self.k {
             Some((id, key, _)) => {
-                let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|c| c.is_ascii_hexdigit());
-                if !hex(id, 32) || !hex(key, 64) {
+                if !pack_ids(id, key) {
                     return None;
                 }
-                (*id, *key) = (id.to_ascii_lowercase(), key.to_ascii_lowercase());
                 if !is_emoji(&self.e) {
                     self.e.clear();
                 }
@@ -378,7 +386,7 @@ impl FriendMap {
         for m in mine {
             for f in &m.to {
                 self.limiter.note(f, now);
-                out.push(Out::Send { to: f.clone(), payload: Payload::Unstick { id: m.s.id } });
+                out.push(Out::send(f.clone(), Payload::Unstick { id: m.s.id }));
             }
             self.sticker_memory.note_gone(None, m.s.id);
             let s = Wire { v: m.s.v.saturating_add(1), ..m.s };
@@ -423,7 +431,7 @@ impl FriendMap {
                     continue;
                 };
                 m.sent = now;
-                out.push(Out::Send { to: f, payload });
+                out.push(Out::send(f, payload));
             }
             if std::mem::take(&mut m.owed_own) {
                 m.sent = now;

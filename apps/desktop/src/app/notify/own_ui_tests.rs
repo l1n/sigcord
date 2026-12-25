@@ -137,14 +137,15 @@ fn family(w: &World) -> guild_core::views::ChannelView {
 fn a_chats_note_has_its_words_buttons_and_picture(cx: &mut TestAppContext) {
     let (mut w, cx) = open(cx);
     let g = family(&w).group;
-    let n = from_ada(&w, &g, "Family", "dinner <at> 7?");
+    // Linus has no photo in the demo: his initials, on his colour.
+    let linus = w.runtime.block_on(w.demo.you.contacts()).into_iter().find(|p| p.name == "Linus").unwrap().aci.0;
+    let n = Notification { author: linus.clone(), author_name: "Linus".into(), ..from_ada(&w, &g, "Family", "dinner <at> 7?") };
     notify(&w, cx, vec![n]);
     let (n, _) = posted(&mut w, cx);
-    assert_eq!((n.tag.as_str(), n.title.as_str(), n.body.as_str(), n.kind), (g.as_str(), "Family", "Ada: dinner <at> 7?", Kind::Chat));
+    assert_eq!((n.tag.as_str(), n.title.as_str(), n.body.as_str(), n.kind), (g.as_str(), "Family", "Linus: dinner <at> 7?", Kind::Chat));
     assert_eq!(n.buttons, chat(true));
-    // Ada has no photo in the demo: her initials, on her colour.
     let face = n.photo.expect("a picture");
-    let c = avatar_color(&w.demo.bots[0].me().0);
+    let c = avatar_color(&linus);
     let edge = face.get_pixel(12, face.height() / 2).0;
     assert!(edge[0].abs_diff((c.r * 255.) as u8) <= 2 && edge[3] == 255, "{edge:?}");
     // GPUI posts nothing beside it.

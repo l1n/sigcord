@@ -7,7 +7,13 @@
 //! map_view                       → {view: MapView, people: [{aci,name}],
 //!                                   credits: [[text, url]], trouble?: why the map
 //!                                   isn't loading (guild_map::Trouble)}
-//! map_look                       → {land, night: [[day, night]]} (RGB)
+//! map_search {query?}            → [{kind: "friend"|"place", id, name, line, place?, lat, lon}]
+//!                                   (guild_core::map_stage::search)
+//! map_look {choose?}             → {land, auto: [light, dark], chosen, palettes: [{id, label, dark, colors: [[style, own]]}]}
+//!                                   (RGB; guild_map::palette)
+//! map_names {tiles: [[z, x, y, left, top, size]], w, h, zoom, turn?, keep?, over?: [[left, top, right, bottom]]}
+//!                                → [{id, text, x, y, angle, size, color, dot, along}]
+//!                                   (guild_map::labels)
 //! map_enable {on}
 //! map_source {on}                (send our location from this device)
 //! map_share {aci, mode: "off"|"precise"|"approximate"|"frozen"|"ghost",
@@ -27,19 +33,32 @@
 //!                    art: {emoji}|{sticker}, to: [aci], size?} → id
 //! map_move_sticker {id, lat, lon} map_size_sticker {id, size}
 //! map_remove_sticker {id}        map_hide_sticker {from, id}
+//! map_burst {aci, art: "buzz"|{emoji}|{sticker}, taps} → {id, count, counter, full}
+//! map_burst_end {aci}            map_mute {aci, on}
+//! map_ask {aci, kind: "location"|"hang"} → "Asked Ada"
+//! map_answer {aci, kind, answer: "yes"|"later"|"never"} → {open_share, said?}
+//! map_ask_pick {query?}          → as map_pick   map_allow_asks {aci}
+//! map_story {aci?}               → StoryView (aci left out: ours)
+//! map_story_seen {aci, item?}
+//! map_shake                      → {near, bumped, line}
+//! map_seen_as {aci, share?}      → SeenAs (share: as map_share's, for a preview)
+//! map_burst_quick {art: [{emoji}|{sticker}]}   (none: back to core's)
 //! ```
 //!
 //! Moments come with the changes as `{"type":"map","event":"buzz"|"bump"|
-//! "watching"|"arrived"|"friend_arrived"|"sticker", ...}` (with the friend's `name`,
+//! "watching"|"arrived"|"friend_arrived"|"sticker"|"burst"|"ask"|"answered", ...}` (with the friend's `name`,
 //! an arrival's `place`, and core's words for one worth a notification,
 //! `title` and `body`). A friend in the view carries their card's lines,
-//! `facts: [{icon, text}]` (guild_core::friend_map::words). Map tiles, styled into draw lists
+//! `facts: [{icon, text}]` (guild_core::friend_map::words), and how they read
+//! on the map, `look: {doing?, near, line, battery?, heading?}`
+//! (guild_core::map_stage::look). Map tiles, styled into draw lists
 //! (guild_map::draw), come as bytes from `sg_map_tile`, freed with
 //! `sg_free_bytes`. In the demo they are recorded ones, and nothing goes
 //! online.
 
 use super::{Config, Session};
 use guild_core::friend_map::places::PlaceKind;
+use guild_core::friend_map::shape::{Answer, AskKind, BurstArt};
 use guild_core::friend_map::stickers::{Art, At};
 use guild_core::friend_map::trip::TripDest;
 use guild_core::friend_map::{Fix, MapEvent, Share, ShareMode};
@@ -72,11 +91,33 @@ enum MapReq {
     },
     MapFix(Fix),
     MapCapture,
-    MapLook,
+    MapLook {
+        /// Pick one, on this device.
+        #[serde(default)]
+        choose: Option<String>,
+    },
     MapSource { on: bool },
     MapWatch { aci: String, on: bool },
     MapBuzz { aci: String },
     MapPick {
+        #[serde(default)]
+        query: String,
+    },
+    /// The names a view has room for (guild_map::labels::place).
+    MapNames {
+        tiles: Vec<(u8, u32, u32, f32, f32, f32)>,
+        w: f32,
+        h: f32,
+        zoom: f32,
+        #[serde(default)]
+        turn: f32,
+        #[serde(default)]
+        keep: Vec<u32>,
+        /// What lies over the map there, which no name runs under.
+        #[serde(default)]
+        over: Vec<[f32; 4]>,
+    },
+    MapSearch {
         #[serde(default)]
         query: String,
     },
@@ -107,6 +148,56 @@ enum MapReq {
     MapSizeSticker { id: u32, size: u16 },
     MapRemoveSticker { id: u32 },
     MapHideSticker { from: Aci, id: u32 },
+    MapBurst { aci: Aci, art: BurstArt, taps: u32 },
+    MapBurstEnd { aci: Aci },
+    MapMute { aci: Aci, on: bool },
+    MapAsk { aci: Aci, kind: AskKind },
+    MapAnswer { aci: Aci, kind: AskKind, answer: Answer },
+    MapAskPick {
+        #[serde(default)]
+        query: String,
+    },
+    MapAllowAsks { aci: Aci },
+    MapStory {
+        #[serde(default)]
+        aci: Option<Aci>,
+    },
+    MapStorySeen {
+        aci: Aci,
+        #[serde(default)]
+        item: Option<String>,
+    },
+    MapShake,
+    MapSeenAs {
+        aci: Aci,
+        #[serde(default)]
+        share: Option<ShareAs>,
+    },
+    MapBurstQuick { art: Vec<Art> },
+}
+
+/// A choice of what to share, as `map_share` takes it.
+#[derive(Deserialize)]
+struct ShareAs {
+    mode: String,
+    #[serde(default)]
+    until: Option<u64>,
+    #[serde(default)]
+    frozen: Option<(f64, f64)>,
+    #[serde(default)]
+    place_names: bool,
+    #[serde(default)]
+    weather: bool,
+}
+
+impl ShareAs {
+    fn share(self) -> anyhow::Result<Share> {
+        let mode = match self.mode.as_str() {
+            "off" => None,
+            m => Some(ShareMode::parse(m).ok_or_else(|| anyhow::anyhow!("unknown mode {m:?}"))?),
+        };
+        Ok(Share { mode, until: self.until, frozen: self.frozen, place_names: self.place_names, weather: self.weather })
+    }
 }
 
 fn usual_size() -> u16 {
@@ -154,10 +245,11 @@ fn handle(s: &Arc<Session>, c: &Client, r: MapReq) -> anyhow::Result<Value> {
             Value::Null
         }
         MapReq::MapCapture => serde_json::to_value(c.map_capture())?,
-        // The day style's colours and their night ones, for dark themes.
-        MapReq::MapLook => json!({
+        MapReq::MapLook { choose } => json!({
             "land": guild_map::style::LAND >> 8,
-            "night": guild_map::style::NIGHT.iter().map(|(d, n)| [*d, *n]).collect::<Vec<_>>(),
+            "auto": [guild_map::palette::chosen(guild_map::palette::AUTO, false).id, guild_map::palette::chosen(guild_map::palette::AUTO, true).id],
+            "chosen": palette(s, choose),
+            "palettes": guild_map::palette::palettes(),
         }),
         MapReq::MapSource { on } => {
             rt.block_on(c.map_set_source(on));
@@ -169,6 +261,15 @@ fn handle(s: &Arc<Session>, c: &Client, r: MapReq) -> anyhow::Result<Value> {
         }
         MapReq::MapBuzz { aci } => json!(rt.block_on(c.map_buzz(&Aci(aci)))?),
         MapReq::MapPick { query } => json!(c.map_pick(&query)),
+        MapReq::MapNames { tiles, w, h, zoom, turn, keep, over } => {
+            let all = tiles_of(s);
+            let tiles: Vec<_> = tiles
+                .into_iter()
+                .filter_map(|(z, x, y, left, top, size)| Some(guild_map::labels::Tile { names: all.as_ref()?.names(z, x, y)?, z, x, y, left, top, size }))
+                .collect();
+            json!(guild_map::labels::place(&tiles, w, h, zoom, turn, &keep, &over))
+        }
+        MapReq::MapSearch { query } => json!(guild_core::map_stage::search::search(&c.map_view(), &query, guild_core::ids::now_ms())),
         MapReq::MapStartTrip { dest, to } => {
             let dest = match dest {
                 Dest::Place { name, lat, lon } => TripDest::Place { name, lat, lon },
@@ -226,6 +327,33 @@ fn handle(s: &Arc<Session>, c: &Client, r: MapReq) -> anyhow::Result<Value> {
             c.map_hide_sticker(&from, id);
             Value::Null
         }
+        MapReq::MapBurst { aci, art, taps } => json!(rt.block_on(c.map_burst(&aci, art, taps))?),
+        MapReq::MapBurstEnd { aci } => {
+            rt.block_on(c.map_burst_end(&aci));
+            Value::Null
+        }
+        MapReq::MapMute { aci, on } => {
+            c.map_mute(&aci, on);
+            Value::Null
+        }
+        MapReq::MapAsk { aci, kind } => json!(rt.block_on(c.map_ask(&aci, kind))?),
+        MapReq::MapAnswer { aci, kind, answer } => json!(rt.block_on(c.map_answer(&aci, kind, answer))?),
+        MapReq::MapAskPick { query } => json!(c.map_ask_pick(&query)),
+        MapReq::MapAllowAsks { aci } => {
+            c.map_allow_asks(&aci);
+            Value::Null
+        }
+        MapReq::MapStory { aci } => json!(c.map_story(aci.as_ref())),
+        MapReq::MapStorySeen { aci, item } => {
+            c.map_story_seen(&aci, item.as_deref());
+            Value::Null
+        }
+        MapReq::MapShake => json!(rt.block_on(c.map_shake())?),
+        MapReq::MapSeenAs { aci, share } => json!(c.map_seen_as(&aci, share.map(ShareAs::share).transpose()?.as_ref())),
+        MapReq::MapBurstQuick { art } => {
+            rt.block_on(c.map_burst_quick(art))?;
+            Value::Null
+        }
     })
 }
 
@@ -235,6 +363,7 @@ fn view_json(s: &Arc<Session>, c: &Client) -> Value {
     let mut v = serde_json::to_value(&view).unwrap_or_default();
     if let Some(friends) = v["friends"].as_array_mut() {
         for (f, fv) in friends.iter_mut().zip(&view.friends) {
+            f["look"] = json!(guild_core::map_stage::look::friend(fv, guild_core::ids::now_ms()));
             if let Some(w) = &fv.weather {
                 f["weather"]["sky"] = json!(w.sky());
             }
@@ -275,7 +404,8 @@ fn event_json(c: &Client, e: &MapEvent) -> Value {
         v["place"] = place;
     }
     let who = match e {
-        MapEvent::Buzz { from } | MapEvent::Sticker { from, .. } => Some(from),
+        MapEvent::Buzz { from } | MapEvent::Sticker { from, .. } | MapEvent::Burst { from, .. } | MapEvent::Ask { from, .. } => Some(from),
+        MapEvent::Answered { by, .. } => Some(by),
         MapEvent::Bump { with, .. } => Some(with),
         MapEvent::Watching { by } => Some(by),
         MapEvent::FriendArrived { who, .. } => Some(who),
@@ -295,6 +425,33 @@ fn event_json(c: &Client, e: &MapEvent) -> Value {
 // ------------------------------------------------------------------ tiles
 
 /// By handle, with whose they are.
+/// The session's tiles, once one's been drawn.
+fn tiles_of(s: &Arc<Session>) -> Option<Arc<guild_map::Tiles>> {
+    TILES.lock().unwrap().values().find(|(of, _)| of.ptr_eq(&Arc::downgrade(s))).map(|(_, t)| t.clone())
+}
+
+/// The map's colours on this device (guild_map::palette), after picking
+/// `choose`; the demo's are forgotten with it.
+pub(crate) fn palette(s: &Arc<Session>, choose: Option<String>) -> String {
+    static DEMO: Mutex<Option<String>> = Mutex::new(None);
+    match &s.config {
+        Config::Presage { db_path, .. } => {
+            let file = std::path::Path::new(db_path).with_file_name("map-colours");
+            if let Some(c) = choose {
+                let _ = guild_map::palette::save(&file, &c);
+            }
+            guild_map::palette::load(&file)
+        }
+        Config::Demo { .. } => {
+            let mut now = DEMO.lock().unwrap();
+            if choose.is_some() {
+                *now = choose;
+            }
+            now.clone().unwrap_or_else(|| guild_map::palette::AUTO.into())
+        }
+    }
+}
+
 static TILES: LazyLock<Mutex<HashMap<u64, (Weak<Session>, Arc<guild_map::Tiles>)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 fn demo(s: &Session) -> bool {
@@ -303,7 +460,7 @@ fn demo(s: &Session) -> bool {
 
 /// Why the map isn't loading, in guild-map's words.
 fn trouble(s: &Arc<Session>) -> Option<&'static str> {
-    TILES.lock().unwrap().values().find(|(of, _)| of.ptr_eq(&Arc::downgrade(s))).and_then(|(_, t)| t.trouble()).map(guild_map::Trouble::words)
+    tiles_of(s).and_then(|t| t.trouble()).map(guild_map::Trouble::words)
 }
 
 /// A tile's draw list, encoded.
@@ -414,7 +571,7 @@ mod tests {
         let v = loop {
             let v = ok(h, json!({"method": "map_view"}));
             let friends = v["view"]["friends"].as_array().cloned().unwrap_or_default();
-            if friends.len() == 2 && friends.iter().any(|f| f["weather"]["sky"] == "Cloudy") {
+            if friends.len() == 7 && friends.iter().any(|f| f["weather"]["sky"] == "Cloudy") {
                 break v;
             }
             assert!(start.elapsed() < crate::test_wait::WAIT, "{v}");
@@ -435,7 +592,8 @@ mod tests {
         assert_eq!(v["view"]["source"], true, "a phone sends its own location by default");
         let look = ok(h, json!({"method": "map_look"}));
         assert_eq!(look["land"], 0xF5F1E8);
-        assert!(look["night"].as_array().unwrap().iter().any(|p| p[0] == 0xF5F1E8 && p[1] == 0x1B1D20));
+        let night = look["palettes"].as_array().unwrap().iter().find(|p| p["id"] == "night").unwrap();
+        assert!(night["colors"].as_array().unwrap().iter().any(|p| p[0] == 0xF5F1E8 && p[1] == 0x1F2228));
 
         ok(h, json!({"method": "map_share", "aci": ada, "mode": "approximate", "until": guild_core::ids::now_ms() + 3_600_000, "weather": true}));
         let v = ok(h, json!({"method": "map_view"}));
@@ -450,6 +608,10 @@ mod tests {
         assert!(ok(h, json!({"method": "map_visits", "limit": 5})).is_array());
         assert!(call(h, json!({"method": "map_footprint", "x0": 0, "y0": 0, "x1": 32767, "y1": 32767}))["err"].is_string());
         assert_eq!(ok(h, json!({"method": "map_buzz", "aci": ada})), "Buzzed Ada");
+        // The map's search: her, then the demo's places.
+        let found = ok(h, json!({"method": "map_search", "query": "ad"}));
+        assert_eq!((found[0]["kind"].as_str(), found[0]["id"].as_str()), (Some("friend"), Some(ada.as_str())), "{found}");
+        assert!(ok(h, json!({"method": "map_search", "query": "mountain"}))[0]["lat"].is_f64());
         // Share with someone…, and the same on her menu.
         assert_eq!(v["view"]["pick_words"]["open"], "Share with someone…");
         let found = ok(h, json!({"method": "map_pick", "query": "ada"}));
@@ -482,6 +644,65 @@ mod tests {
         ok(h, json!({"method": "map_hide_sticker", "from": ada, "id": theirs["id"]}));
         assert!(stickers().iter().all(|s| s["from"] != ada.as_str()));
         assert!(call(h, json!({"method": "map_place_sticker", "at": {"friend": ada}, "art": {"emoji": "not one"}}))["err"].is_string());
+        // The livelier half: every method, in the shapes the screens read.
+        let v = ok(h, json!({"method": "map_view"}))["view"].clone();
+        for f in v["friends"].as_array().unwrap() {
+            assert!(f["status"]["icon"].is_string() && f["status"]["line"].is_string() && f["play"]["burst"] == true, "{f}");
+            assert!(f["story"]["count"].is_number() && f["story"]["unseen"].is_number());
+        }
+        assert!(v["me"]["status"]["line"].is_string());
+        for key in ["hang", "ask_location", "ask_someone", "seen_as", "your_story", "refused", "allow", "change", "save", "send"] {
+            assert!(v["play_words"][key].as_str().is_some_and(|w| !w.is_empty()), "{key}");
+        }
+        // Someone in most of the states there are, and days with something in.
+        let lines: Vec<&str> = v["friends"].as_array().unwrap().iter().map(|f| f["status"]["line"].as_str().unwrap()).collect();
+        for says in ["Out of reach", "Somewhere around here", "At the viewpoint", "On the way to Palace of Fine Arts"] {
+            assert!(lines.contains(&says), "{says}: {lines:?}");
+        }
+        assert!(v["stories"].as_array().unwrap().iter().filter(|s| s["count"].as_u64() >= Some(3)).count() >= 5, "{}", v["stories"]);
+        let ask = v["asks"].as_array().unwrap().iter().find(|a| a["kind"] == "location").unwrap();
+        assert_eq!((ask["answers"][0]["label"].as_str(), ask["answers"][0]["short"].as_str()), (Some("Choose what to share…"), Some("Share…")));
+        assert_eq!(ok(h, json!({"method": "map_answer", "aci": ask["aci"], "kind": "location", "answer": "yes"}))["open_share"], true);
+        assert!(ok(h, json!({"method": "map_answer", "aci": ask["aci"], "kind": "location", "answer": "never"}))["said"].is_string());
+        assert_eq!(ok(h, json!({"method": "map_view"}))["view"]["refused"].as_array().unwrap().len(), 1);
+        for key in ["intro", "stories", "bursts", "asks", "refused"] {
+            assert!(v[key].is_array(), "{key}");
+        }
+        assert!(v["burst_rules"]["hold_ms"].is_number() && v["burst_rules"]["quick"][0]["files"][0].is_string() && v["shake"]["steps"].is_array());
+        for art in [json!("buzz"), json!({"emoji": "🎉"})] {
+            let b = ok(h, json!({"method": "map_burst", "aci": ada, "art": art, "taps": 3}));
+            assert_eq!((b["count"].as_u64(), b["counter"].as_str(), b["full"].as_bool()), (Some(3), Some("×3"), Some(false)), "{b}");
+            ok(h, json!({"method": "map_burst_end", "aci": ada}));
+        }
+        ok(h, json!({"method": "map_mute", "aci": ada, "on": true}));
+        ok(h, json!({"method": "map_mute", "aci": ada, "on": false}));
+        assert_eq!(ok(h, json!({"method": "map_ask", "aci": ada, "kind": "hang"})), "Asked Ada");
+        assert!(ok(h, json!({"method": "map_ask_pick"})).is_array());
+        ok(h, json!({"method": "map_allow_asks", "aci": ada}));
+        for who in [json!({"method": "map_story"}), json!({"method": "map_story", "aci": ada})] {
+            let st = ok(h, who);
+            assert!(st["title"].is_string() && st["note"].is_string() && st["items"].is_array(), "{st}");
+            assert!(st["items"].as_array().unwrap().iter().all(|i| i["id"].is_string() && i["line"].is_string() && i["when"].is_string() && i["path"].is_array()));
+        }
+        ok(h, json!({"method": "map_story_seen", "aci": ada}));
+        assert!(ok(h, json!({"method": "map_shake"}))["line"].is_string());
+        let seen = ok(h, json!({"method": "map_seen_as", "aci": ada}));
+        assert_eq!(seen["title"], "How Ada sees you");
+        assert!(seen["line"].is_string() && seen["story"]["items"].is_array());
+        let shares = || ok(h, json!({"method": "map_view"}))["view"]["shares"].clone();
+        let before = shares()[0]["mode"].clone();
+        for (mode, says) in [("precise", "Ada sees exactly where you are."), ("ghost", "Ada sees that you're on the map, but not where."), ("off", "Ada doesn't see you on their map.")] {
+            let seen = ok(h, json!({"method": "map_seen_as", "aci": ada, "share": {"mode": mode}}));
+            assert_eq!(seen["line"], says);
+            assert_eq!(seen["pin"].is_null(), mode == "off");
+        }
+        assert_eq!(shares()[0]["mode"], before, "a preview changes nothing");
+        ok(h, json!({"method": "map_burst_quick", "art": [{"emoji": "🦉"}]}));
+        let rules = || ok(h, json!({"method": "map_view"}))["view"]["burst_rules"].clone();
+        assert_eq!((rules()["quick"].as_array().unwrap().len(), rules()["quick"][0]["emoji"].as_str()), (1, Some("🦉")));
+        assert!(call(h, json!({"method": "map_burst_quick", "art": [{"emoji": "two"}]}))["err"].is_string());
+        ok(h, json!({"method": "map_burst_quick", "art": []}));
+        assert_eq!(rules()["quick"].as_array().unwrap().len() as u64, rules()["quick_most"].as_u64().unwrap());
         // Unknown map methods are the map's errors, not lib.rs's.
         assert!(call(h, json!({"method": "map_nonsense"}))["err"].as_str().unwrap().contains("bad request"));
 

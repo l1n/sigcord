@@ -17,7 +17,7 @@ fn with(friends: &[&str]) -> FriendMap {
     let mut m = FriendMap::new(MapState::default(), Timings::default());
     m.set_enabled(true, T0);
     for f in friends {
-        m.receive(&a(f), 1, Payload::Ghost { bt: None }, T0, true);
+        m.receive(&a(f), 1, Payload::Ghost, T0, true);
     }
     m
 }
@@ -33,7 +33,7 @@ fn to(who: &[&str]) -> BTreeSet<Aci> {
 fn sent(out: &[Out]) -> Vec<(String, Payload)> {
     out.iter()
         .filter_map(|o| match o {
-            Out::Send { to, payload } => Some((to.0.clone(), payload.clone())),
+            Out::Send { to, payload, .. } => Some((to.0.clone(), payload.clone())),
             _ => None,
         })
         .collect()

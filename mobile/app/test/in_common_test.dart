@@ -120,9 +120,12 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: FriendMapScreen(source: src, onOpen: (g, s) => opened.add((g, s)))));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
-    await tester.tap(find.text('81%'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(find.byKey(const ValueKey('map-pin-ada')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('map-card-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('map-card-page')));
+    await tester.pumpAndSettle();
     expect(src.calls.any((c) => c.$1 == 'groups_in_common' && c.$2['member'] == 'ada'), isTrue);
     // Compact: the count only.
     expect(find.text('1 server and 1 group in common'), findsOneWidget);
@@ -135,12 +138,26 @@ void main() {
     expect(find.text('Book Club'), findsOneWidget);
     expect(find.text('🦉'), findsOneWidget);
     expect(find.text('as Countess'), findsOneWidget);
+    // Each leaves her page for the chat.
     await tester.tap(find.text('general'));
+    await tester.pumpAndSettle();
+    Future<void> again() async {
+      await tester.tap(find.byKey(const ValueKey('map-card-page')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('1 server and 1 group in common'));
+      await tester.pump();
+    }
+
+    await again();
     await tester.tap(find.text('Book Club'));
+    await tester.pumpAndSettle();
     // The server's own row: its first channel we share.
+    await again();
     await tester.tap(find.text('Night Owls'));
+    await tester.pumpAndSettle();
     expect(opened, [('g-general', 'srv-owls'), ('g-books', null), ('g-general', 'srv-owls')]);
     // Collapses again.
+    await again();
     await tester.tap(find.text('1 server and 1 group in common'));
     await tester.pump();
     expect(find.text('Book Club'), findsNothing);

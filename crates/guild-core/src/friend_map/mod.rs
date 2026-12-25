@@ -10,8 +10,8 @@
 //! * Per friend: precise, approximate (the centre of a ~3 km grid cell,
 //!   never jittered), frozen (a fixed spot) or ghost, until a time or for
 //!   good, with or without place names and weather.
-//! * Heartbeat: after a move of 200 m (at most once a minute) or a change
-//!   of settings, and every 15 minutes regardless. Live: every 5 s while a
+//! * Heartbeat: after a move of 100 m (at most every 30 s) or a change of
+//!   settings, and every 10 minutes regardless. Live: every 5 s while a
 //!   friend is looking at our pin; their "watching" lapses after 60 s
 //!   unless renewed. All of it under hard caps ([`rate::Caps`]).
 //! * One of our devices is the location source (by default a phone; a
@@ -22,6 +22,9 @@
 //! * Visits, named places, the footprint and our own track stay on this
 //!   device. Friends see a place's name only if we named it and chose to
 //!   share place names with them.
+//! * Bursts, asks and shakes ([`burst`], [`ask`], [`shake`]) carry no location.
+//! * What someone's doing and their last 24 hours ([`life`]) are worked out
+//!   here from what was shared, and never sent.
 //! * Stickers ([`stickers`]): put at a spot for chosen friends, or by a
 //!   friend's pin for them alone, for a day. Never with our location.
 //!
@@ -29,17 +32,37 @@
 //! argument and what to send comes out as [`Out`], so it's tested without a
 //! network. `Client` (client.rs, `friend_map/client.rs`) drives it.
 
+pub mod atlas;
+pub mod closeness;
 pub mod demo;
+pub mod ask;
+pub mod burst;
+mod days;
+pub mod explored;
+pub mod extras;
+mod extras_demo;
 pub mod footprint;
 pub mod geo;
+pub mod life;
+pub mod listening;
+pub mod looking;
 pub mod no_location;
 pub mod person;
 pub mod places;
 pub mod rate;
+pub mod seen_as;
+pub mod shape;
+pub mod shake;
 pub mod share_editor;
+mod still;
+pub mod status;
 pub mod stickers;
+pub mod story;
 pub mod trip;
+pub mod urgency;
 pub mod weather;
+pub mod waiting;
+pub mod widget;
 pub mod wire;
 pub mod words;
 
@@ -48,6 +71,7 @@ use places::{Place, PlaceKind, Visit};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use trip::{Trip, TripDest};
+use urgency::Carry;
 use wire::{Loc, Payload, TripWire, WireMode};
 
 /// How often things happen. Tests shorten these.
@@ -73,6 +97,8 @@ pub struct Timings {
     /// ...for this long are together, until they're this far apart.
     pub bump_ms: u64,
     pub bump_apart_m: f64,
+    /// Unheard for this long, a friend is out of reach.
+    pub quiet_ms: u64,
     /// A location this old still counts as where someone is.
     pub fresh_ms: u64,
     pub buzz_gap_ms: u64,
@@ -95,9 +121,9 @@ const RETRY_MAX_MS: u64 = 15 * 60_000;
 impl Default for Timings {
     fn default() -> Self {
         Timings {
-            heartbeat_ms: 15 * 60_000,
-            move_m: 200.0,
-            move_min_ms: 60_000,
+            heartbeat_ms: 10 * 60_000,
+            move_m: 100.0,
+            move_min_ms: 30_000,
             approx_every_ms: 5 * 60_000,
             live_ms: 5_000,
             watch_lapse_ms: 60_000,
@@ -106,6 +132,7 @@ impl Default for Timings {
             bump_m: 50.0,
             bump_ms: 2 * 60_000,
             bump_apart_m: 150.0,
+            quiet_ms: 45 * 60_000,
             fresh_ms: 20 * 60_000,
             buzz_gap_ms: 10_000,
             buzz_per_hour: 20,
@@ -114,7 +141,8 @@ impl Default for Timings {
             weather_ms: 30 * 60_000,
             tick_ms: 1_000,
             caps: rate::Caps::default(),
-            inbound_per_minute: 30,
+            // Live, and held a burst: 12 and 30.
+            inbound_per_minute: 60,
         }
     }
 }
@@ -257,14 +285,47 @@ pub struct MapState {
     /// When a location (or a ghost) last went to each friend.
     #[serde(default)]
     pub went: BTreeMap<Aci, u64>,
+    /// The ghost or frozen spot each friend has from us, if that's the last
+    /// thing they got (still.rs), and when each spot was frozen.
+    #[serde(default)]
+    pub still: BTreeMap<Aci, String>,
+    #[serde(default)]
+    pub frozen_at: BTreeMap<Aci, u64>,
+    /// Friends' own, sent while we couldn't show them, with the device.
+    #[serde(default)]
+    pub held: BTreeMap<Aci, (u32, Payload)>,
     #[serde(default)]
     pub stickers: stickers::Stickers,
+    #[serde(default)]
+    pub extras: extras::Extras,
+    /// What the burst wheel offers, chosen on this device (empty: ours).
+    #[serde(default)]
+    pub burst_quick: Vec<stickers::Art>,
+    /// The last 24 hours (life.rs): friends', from what they sent; ours; and
+    /// ours as each friend has it, from what went to them.
+    #[serde(default)]
+    pub lives: BTreeMap<Aci, life::Life>,
+    #[serde(default)]
+    pub my_life: life::Life,
+    #[serde(default)]
+    pub given: BTreeMap<Aci, life::Life>,
+    /// How far we've opened each friend's story.
+    #[serde(default)]
+    pub story_seen: BTreeMap<Aci, u64>,
+    /// Whose buzzes, bursts and asks are kept quiet here.
+    #[serde(default)]
+    pub muted: BTreeSet<Aci>,
+    #[serde(default)]
+    pub asks: Vec<ask::Ask>,
+    /// Who may never ask for our location again.
+    #[serde(default)]
+    pub refused: BTreeSet<Aci>,
 }
 
 /// Something for the client to do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Out {
-    Send { to: Aci, payload: Payload },
+    Send { to: Aci, payload: Payload, carry: Carry },
     /// To our own other devices.
     Own(Payload),
     Event(MapEvent),
@@ -281,7 +342,16 @@ pub enum MapEvent {
     /// A friend buzzed us: vibrate and notify.
     Buzz { from: Aci },
     /// "You're with X": we've been together a while.
-    Bump { with: Aci, count: u32 },
+    /// `shaken`: both shook their phones for it. That comes for friends
+    /// already together too, with `count` as it was.
+    Bump { with: Aci, count: u32, shaken: bool },
+    /// A friend's burst, or a held buzz: each time its count grows. Only the
+    /// `first` of one is worth a notice.
+    Burst { from: Aci, id: u32, kind: &'static str, emoji: String, count: u32, first: bool },
+    /// A friend asks us something.
+    Ask { from: Aci, kind: shape::AskKind },
+    /// A friend answered us: yes, or later.
+    Answered { by: Aci, kind: shape::AskKind, yes: bool },
     /// A friend started looking at our pin.
     Watching { by: Aci },
     /// A friend put a sticker up for us (moving it says nothing).
@@ -367,12 +437,17 @@ struct Failing {
     stop: bool,
 }
 
+/// A day of one every 30 s, which nobody's app sends more of.
+const LATE_PER_HOUR: usize = 2_880;
+
 pub struct FriendMap {
     pub state: MapState,
     pub timings: Timings,
     /// Whether this device is the location source until told otherwise:
     /// phones are, a Mac isn't (it opts in).
     pub default_source: bool,
+    /// The packs installed in our Signal, once known.
+    pub(crate) packs: Option<BTreeSet<crate::ids::PackRef>>,
     /// Friends watching us, until.
     watchers: HashMap<Aci, u64>,
     /// Friends we're watching, and when we last said so (0: say it now).
@@ -384,7 +459,14 @@ pub struct FriendMap {
     /// Co-presence: near since; together (counted, until apart).
     near: HashMap<Aci, u64>,
     together: BTreeSet<Aci>,
+    /// Friends near each other: since when, and whether they're together.
+    pairs: BTreeMap<(Aci, Aci), (u64, bool)>,
     buzzes: HashMap<Aci, VecDeque<u64>>,
+    /// When each friend buzzed us in the last hour, and last arrived anywhere.
+    buzzes_in: HashMap<Aci, VecDeque<u64>>,
+    arrived_at: HashMap<Aci, u64>,
+    /// Locations let in past the inbound cap, as from while we slept.
+    late: rate::Limiter,
     buzzed_by: HashMap<Aci, u64>,
     dwell: Option<places::Dwell>,
     track: VecDeque<trip::TrackPoint>,
@@ -394,6 +476,9 @@ pub struct FriendMap {
     pruned: u64,
     dirty: bool,
     sticker_memory: stickers::Memory,
+    extras: extras::Memory,
+    bursts: burst::Bursts,
+    shakes: shake::Shakes,
 }
 
 /// Round to about a metre.
@@ -403,10 +488,11 @@ fn r5(v: f64) -> f64 {
 
 impl FriendMap {
     pub fn new(state: MapState, timings: Timings) -> Self {
-        FriendMap {
+        let mut m = FriendMap {
             state,
             timings,
             default_source: true,
+            packs: None,
             watchers: HashMap::new(),
             watching: HashMap::new(),
             sent: HashMap::new(),
@@ -415,7 +501,11 @@ impl FriendMap {
             inbound: Default::default(),
             near: HashMap::new(),
             together: BTreeSet::new(),
+            pairs: BTreeMap::new(),
             buzzes: HashMap::new(),
+            buzzes_in: HashMap::new(),
+            arrived_at: HashMap::new(),
+            late: rate::Limiter::default(),
             buzzed_by: HashMap::new(),
             dwell: None,
             track: VecDeque::new(),
@@ -424,7 +514,12 @@ impl FriendMap {
             pruned: 0,
             dirty: false,
             sticker_memory: Default::default(),
-        }
+            extras: Default::default(),
+            bursts: Default::default(),
+            shakes: Default::default(),
+        };
+        m.days_resume();
+        m
     }
 
     /// Whether the state changed since last asked (so it's saved).
@@ -512,16 +607,24 @@ impl FriendMap {
             // Off means off: friends are told, watching stops, a trip ends.
             for f in self.watching.keys().cloned().collect::<Vec<_>>() {
                 self.limiter.note(&f, now);
-                out.push(Out::Send { to: f, payload: Payload::Watch { on: false } });
+                out.push(Out::send(f, Payload::Watch { on: false }));
             }
             self.watching.clear();
             self.watchers.clear();
             self.state.trip = None;
             // What friends shared goes too: we no longer listen.
+            self.hold_all();
             self.state.heard.clear();
             self.near.clear();
             self.together.clear();
+            self.pairs.clear();
+            self.state.lives.clear();
+            self.state.given.clear();
+            self.state.story_seen.clear();
+            self.state.my_life = Default::default();
+            self.bursts = Default::default();
             self.stickers_off(now, &mut out);
+            self.extras_off(now, &mut out);
         }
         self.changed(&mut out);
         self.run(now, &mut out);
@@ -578,12 +681,16 @@ impl FriendMap {
                 self.state.told.clear();
                 self.watchers.clear();
                 self.sent.clear();
+                self.state.still.clear();
                 let trip = self.state.trip.take();
-                out.push(Out::Own(Payload::Handoff { at, shares: self.state.shares.clone(), trip }));
+                out.push(Out::Own(Payload::Handoff { at, shares: self.state.shares.clone(), trip, frozen_at: self.state.frozen_at.clone() }));
                 self.changed(&mut out);
             }
             // The answer to our claim: share as the old source did.
-            Payload::Handoff { at, shares, trip } if self.is_source() && at == self.state.source_at => {
+            Payload::Handoff { at, shares, trip, frozen_at } if self.is_source() && at == self.state.source_at => {
+                for (a, t) in frozen_at.into_iter().filter(|(a, _)| !self.state.chosen.contains(a)) {
+                    self.state.frozen_at.insert(a, t);
+                }
                 let mut shares = shares;
                 for a in &self.state.chosen {
                     match self.state.shares.get(a) {
@@ -624,9 +731,15 @@ impl FriendMap {
         if share == Share::default() {
             self.state.shares.remove(friend);
         } else {
+            if share.mode.is_some() {
+                self.shared_as_asked(friend, now);
+            }
+            if share.mode == Some(ShareMode::Frozen) && self.frozen_since(friend, &share).is_none() {
+                self.state.frozen_at.insert(friend.clone(), now);
+            }
             self.state.shares.insert(friend.clone(), share);
         }
-        if self.mode_for(friend, now) != Some(ShareMode::Precise) {
+        if matches!(self.mode_for(friend, now), None | Some(ShareMode::Ghost)) {
             self.watchers.remove(friend);
         }
         self.changed(&mut out);
@@ -643,9 +756,18 @@ impl FriendMap {
         let mut any = false;
         for who in blocked {
             any |= self.state.shares.remove(who).is_some();
-            any |= self.state.heard.remove(who).is_some();
+            if self.state.heard.remove(who).is_some() {
+                any = true;
+                self.day_forget(who, now);
+            }
+            self.drop_bursts(who);
+            any |= self.state.held.remove(who).is_some();
+            let asks = self.state.asks.len();
+            self.state.asks.retain(|a| &a.who != who);
+            any |= self.state.asks.len() != asks;
             any |= self.watchers.remove(who).is_some();
             any |= self.watching.remove(who).is_some();
+            any |= self.extras_blocked(who);
             let Some(t) = self.state.trip.as_mut() else { continue };
             let theirs = matches!(&t.dest, TripDest::Friend { aci, .. } if aci == who);
             let was = t.to.remove(who);
@@ -673,7 +795,7 @@ impl FriendMap {
             }
             self.watching.entry(friend.clone()).or_insert(0);
         } else if self.watching.remove(friend).is_some() && self.limiter.allow(friend, now, &self.timings.caps) {
-            out.push(Out::Send { to: friend.clone(), payload: Payload::Watch { on: false } });
+            out.push(Out::send(friend.clone(), Payload::Watch { on: false }));
         }
         self.run(now, &mut out);
         out
@@ -701,7 +823,7 @@ impl FriendMap {
             return Err("too many updates to your friends just now: try again in a minute".into());
         }
         q.push_back(now);
-        Ok(vec![Out::Send { to: friend.clone(), payload: Payload::Buzz }])
+        Ok(vec![Out::send(friend.clone(), Payload::Buzz)])
     }
 
     /// The buzz from `at` never went: it doesn't hold up the next.
@@ -735,7 +857,9 @@ impl FriendMap {
             return Err("choose who sees your trip".into());
         }
         self.state.next_id = self.state.next_id.wrapping_add(1);
+        let name = self.dest_name(&dest);
         self.state.trip = Some(Trip { id: self.state.next_id, dest, to, started: now, ended: None });
+        self.day_trip(self.state.next_id, name, false, false, now);
         let mut out = vec![];
         self.changed(&mut out);
         self.run(now, &mut out);
@@ -758,9 +882,10 @@ impl FriendMap {
             if let Some(p) = self.payload_for(f, ShareMode::Precise, &Share::default(), now, false, Some(&t)) {
                 self.limiter.note(f, now);
                 self.state.told.insert(f.clone());
-                out.push(Out::Send { to: f.clone(), payload: p });
+                out.push(Out::send(f.clone(), p));
             }
         }
+        self.day_trip(t.id, self.dest_name(&t.dest), true, arrived, now);
         if arrived {
             out.push(Out::Event(MapEvent::Arrived { name: self.dest_name(&t.dest) }));
         }
@@ -834,6 +959,7 @@ impl FriendMap {
     pub fn clear_footprint(&mut self) -> Vec<Out> {
         let mut out = vec![];
         self.state.footprint.clear();
+        self.state.extras.explored.clear();
         self.changed(&mut out);
         out
     }
@@ -852,14 +978,17 @@ impl FriendMap {
         if self.state.me.is_some_and(|m| m.at > f.at && m.at <= now) {
             return out;
         }
-        let prev = self.state.me.map(|m| (m.lat, m.lon, m.at));
+        let was = self.state.me;
+        let prev = was.map(|m| (m.lat, m.lon, m.at));
         let f = Fix { battery: f.battery.map(|b| b.min(100)), ..f };
         self.state.me = Some(f);
+        self.day_fix(&f);
         self.track.push_back((f.lat, f.lon, f.at, f.speed));
         while self.track.len() > 200 || self.track.front().is_some_and(|p| f.at.saturating_sub(p.2) > 2 * trip::SPEED_WINDOW_MS) {
             self.track.pop_front();
         }
-        footprint::add(&mut self.state.footprint, prev, f.lat, f.lon, f.at);
+        let new = footprint::add(&mut self.state.footprint, prev, f.lat, f.lon, f.at);
+        self.extras_fix(was, &f, &new);
         places::on_fix(&mut self.dwell, &mut self.state.visits, &self.state.places, Some((f.lat, f.lon, f.at)), now);
         self.changed(&mut out);
         self.run(now, &mut out);
@@ -890,7 +1019,10 @@ impl FriendMap {
     /// tried again, less often each time.
     pub fn sent(&mut self, to: &Aci, payload: &Payload, now: u64, ok: bool) {
         let stop = matches!(payload, Payload::Stop);
-        if !stop && !matches!(payload, Payload::Loc(_) | Payload::Ghost { .. }) {
+        if !stop && !matches!(payload, Payload::Loc(_) | Payload::Ghost) {
+            if !ok {
+                self.extras_failed(to, payload, now);
+            }
             return;
         }
         self.dirty = true;
@@ -900,6 +1032,10 @@ impl FriendMap {
                 self.state.went.remove(to);
             } else {
                 self.state.went.insert(to.clone(), now);
+                if let Some(said) = still::said(payload).filter(|_| self.mode_for(to, now).is_some_and(still::stands)) {
+                    self.state.still.insert(to.clone(), said);
+                }
+                self.day_given(to, if let Payload::Loc(l) = payload { Some(l) } else { None }, now);
             }
             return;
         }
@@ -935,10 +1071,18 @@ impl FriendMap {
         // A phone that slept gets hours of locations at once: the buzz
         // among them must show (it has a limit of its own), and a Stop
         // must count.
-        if !matches!(payload, Payload::Buzz | Payload::Stop) && !self.inbound.allow(from, now, &caps) {
+        // Nor do those from while it slept count, so the newest gets in; one
+        // every 20 s at most of any time, and no more than a day has, so they
+        // do end.
+        let late = matches!(&payload, Payload::Loc(l) if l.at + 60_000 < now && self.state.heard.get(from).and_then(|h| h.loc.as_ref()).is_none_or(|h| l.at >= h.at + 20_000))
+            && self.late.allow(from, now, &rate::Caps { per_friend_minute: usize::MAX, per_friend_hour: LATE_PER_HOUR, ..caps });
+        if !late && !matches!(payload, Payload::Buzz | Payload::Stop) && !self.inbound.allow(from, now, &caps) {
             return Err("too many from them at once");
         }
         let new = !self.state.heard.contains_key(from);
+        if matches!(payload, Payload::Loc(_) | Payload::Ghost | Payload::Stop) {
+            self.state.held.remove(from);
+        }
         match payload {
             Payload::Loc(loc) => {
                 // Another of their devices may share too: keep the newest.
@@ -950,15 +1094,24 @@ impl FriendMap {
                 let before = self.state.heard.get(from).and_then(|h| h.loc.as_ref()).and_then(|l| l.tr.clone());
                 if let Some(tr) = &loc.tr {
                     let new_arrival = tr.arr && before.as_ref().is_none_or(|b| b.id != tr.id || !b.arr);
-                    if new_arrival {
+                    // An app can make up trips: one notice in ten minutes.
+                    let news = new_arrival && !self.state.muted.contains(from) && self.arrived_at.get(from).is_none_or(|t| now.saturating_sub(*t) >= 10 * 60_000);
+                    if news {
+                        self.arrived_at.insert(from.clone(), now);
                         out.push(Out::Event(MapEvent::FriendArrived { who: from.clone(), name: tr.n.clone() }));
                     }
                 }
+                let (loc, received) = if loc.m == WireMode::Frozen { self.hear_frozen(from, loc, now) } else { (loc, now) };
                 let battery = loc.bt;
-                self.state.heard.insert(from.clone(), Heard { ghost: false, loc: Some(loc), battery, device, received: now });
+                self.day_heard(from, &loc, now);
+                self.state.heard.insert(from.clone(), Heard { ghost: false, loc: Some(loc), battery, device, received });
             }
-            Payload::Ghost { bt } => {
-                self.state.heard.insert(from.clone(), Heard { ghost: true, loc: None, battery: bt, device, received: now });
+            Payload::Ghost => {
+                // Since when, not when last: an older build says so again and
+                // again, as long as it's in use.
+                let since = self.state.heard.get(from).filter(|h| h.ghost).map_or(now, |h| h.received);
+                self.day_forget(from, now);
+                self.state.heard.insert(from.clone(), Heard { ghost: true, loc: None, battery: None, device, received: since });
                 self.watching.remove(from);
             }
             Payload::Stop => {
@@ -968,11 +1121,15 @@ impl FriendMap {
                 self.watching.remove(from);
                 self.near.remove(from);
                 self.together.remove(from);
+                self.extras_gone(from);
+                self.day_forget(from, now);
+                self.drop_bursts(from);
             }
             Payload::Watch { on } => {
-                // Only someone we share precisely with can make us go live.
-                if self.mode_for(from, now) != Some(ShareMode::Precise) {
-                    return Err("this device doesn't send them a precise location");
+                // Whoever can look at our pin is seen looking; only for a
+                // precise one does that make us go live (`run`, `capture`).
+                if matches!(self.mode_for(from, now), None | Some(ShareMode::Ghost)) {
+                    return Err("this device doesn't send them a pin");
                 }
                 if on {
                     if self.watchers.insert(from.clone(), now + self.timings.watch_lapse_ms).is_none_or(|u| u <= now) {
@@ -986,11 +1143,39 @@ impl FriendMap {
                 if !self.is_friend(from, now) {
                     return Err("not from a friend this device knows on the map");
                 }
+                if self.state.muted.contains(from) {
+                    return Err("their buzzes are muted");
+                }
                 if self.buzzed_by.get(from).is_some_and(|t| now.saturating_sub(*t) < self.timings.buzz_gap_ms) {
                     return Err("too soon after their last");
                 }
+                // Their app holds to this too; one that doesn't gains nothing.
+                let q = self.buzzes_in.entry(from.clone()).or_default();
+                while q.front().is_some_and(|x| now.saturating_sub(*x) >= 3_600_000) {
+                    q.pop_front();
+                }
+                if q.len() >= self.timings.buzz_per_hour {
+                    return Err("too many buzzes from them");
+                }
+                q.push_back(now);
                 self.buzzed_by.insert(from.clone(), now);
                 out.push(Out::Event(MapEvent::Buzz { from: from.clone() }));
+                return Ok(out);
+            }
+            Payload::Burst(w) => {
+                self.receive_burst(from, w, now, &mut out)?;
+                return Ok(out);
+            }
+            Payload::Ask { k, id } => {
+                self.receive_ask(from, k, id, now, &mut out)?;
+                return Ok(out);
+            }
+            Payload::Answer { k, id, y } => {
+                self.receive_answer(from, k, id, y, now, &mut out)?;
+                return Ok(out);
+            }
+            Payload::Shake => {
+                self.receive_shake(from, now, &mut out)?;
                 return Ok(out);
             }
             Payload::Sticker(s) => {
@@ -999,6 +1184,13 @@ impl FriendMap {
             }
             Payload::Unstick { id } => {
                 self.receive_unstick(from, id, &mut out);
+                return Ok(out);
+            }
+            p @ (Payload::Music { .. } | Payload::Explored { .. }) => {
+                if !self.extras_heard(from, p, now) {
+                    return Err("not from a friend this device knows on the map");
+                }
+                out.push(Out::Event(MapEvent::Changed));
                 return Ok(out);
             }
             // Only our own devices send these (receive_own).
@@ -1011,6 +1203,7 @@ impl FriendMap {
             if let Some(s) = self.sent.get_mut(from) {
                 s.at = 0;
             }
+            self.asked_and_came(from, now, &mut out);
         }
         self.changed(&mut out);
         self.run(now, &mut out);
@@ -1047,14 +1240,17 @@ impl FriendMap {
             self.limiter.note(&f, now);
             self.state.told.remove(&f);
             self.sent.remove(&f);
+            self.state.still.remove(&f);
+            self.state.given.remove(&f);
             self.watchers.remove(&f);
             self.dirty = true;
-            out.push(Out::Send { to: f, payload: Payload::Stop });
+            out.push(Out::send(f, Payload::Stop));
         }
         if !self.state.enabled {
             return;
         }
         self.trip_progress(now, out);
+        self.date_frozen(now);
         // Locations.
         let mut friends: BTreeSet<Aci> = self.state.shares.keys().cloned().collect();
         if let Some(tr) = &self.state.trip {
@@ -1066,9 +1262,16 @@ impl FriendMap {
             let live = mode == ShareMode::Precise && self.watchers.get(&f).is_some_and(|u| *u > now);
             let trip = self.state.trip.clone().filter(|tr| tr.to.contains(&f));
             let Some(p) = self.payload_for(&f, mode, &share, now, live, trip.as_ref()) else { continue };
+            // They have it: once is all.
+            if still::said(&p).is_some_and(|s| self.state.still.get(&f) == Some(&s)) {
+                continue;
+            }
             // The first since they chose to share, changed what they share
             // or set out is the person's doing.
-            let act = self.sent.get(&f).is_none_or(|l| l.mode != mode || l.share != share || l.trip.map(|x| x.0) != trip.as_ref().map(|x| x.id));
+            // (With one that stands, only the spot is news to them.)
+            let same = |s: &Share| if still::stands(mode) { still::same_spot(s.frozen, share.frozen) } else { *s == share };
+            let act = self.sent.get(&f).is_none_or(|l| l.mode != mode || !same(&l.share) || l.trip.map(|x| x.0) != trip.as_ref().map(|x| x.id));
+            let setting_out = trip.as_ref().is_some_and(|x| self.sent.get(&f).and_then(|l| l.trip).is_none_or(|l| l.0 != x.id));
             // After a failure, the next is a try of its own, once its wait
             // is up; else when there's news.
             let due = match self.failing.get(&f) {
@@ -1090,30 +1293,38 @@ impl FriendMap {
                 Payload::Loc(l) => (Some((l.la, l.lo)), l.at, l.pl.clone(), l.tr.as_ref().map(|x| (x.id, x.dm, x.end, x.arr)), l.wx.is_some()),
                 _ => (None, 0, None, None, false),
             };
+            self.state.still.remove(&f);
             self.sent.insert(f.clone(), SentMark { at: now, mode, share, pos, fix_at, live, place, trip: tr, weather });
             if self.state.told.insert(f.clone()) {
                 self.dirty = true;
             }
-            out.push(Out::Send { to: f, payload: p });
+            let carry = if setting_out { Carry::Urgent } else { urgency::of(&p) };
+            out.push(Out::Send { to: f, payload: p, carry });
         }
         // "Watching": renewed before it lapses on their side.
         let renew: Vec<Aci> = self.watching.iter().filter(|(_, last)| **last == 0 || now.saturating_sub(**last) >= t.watch_renew_ms).map(|(f, _)| f.clone()).collect();
         for f in renew {
             if self.limiter.allow(&f, now, &t.caps) {
                 self.watching.insert(f.clone(), now.max(1));
-                out.push(Out::Send { to: f, payload: Payload::Watch { on: true } });
+                out.push(Out::send(f, Payload::Watch { on: true }));
             }
         }
         self.stickers_due(now, out);
+        self.extras_due(now, out);
+        self.bursts_due(now, out);
+        self.asks_due(now, out);
         self.copresence(now, out);
         if places::on_fix(&mut self.dwell, &mut self.state.visits, &self.state.places, None, now).is_some() {
             self.changed(out);
         }
         self.weather_due(now, out);
-        if now.saturating_sub(self.pruned) >= 10 * 60_000 {
+        let prune = now.saturating_sub(self.pruned) >= 10 * 60_000;
+        self.days_due(now, prune, out);
+        if prune {
             self.pruned = now;
             self.limiter.prune(now);
             self.inbound.prune(now);
+            self.late.prune(now);
         }
     }
 
@@ -1121,6 +1332,9 @@ impl FriendMap {
     fn due(&self, f: &Aci, mode: ShareMode, share: &Share, p: &Payload, live: bool, now: u64) -> bool {
         let t = &self.timings;
         let Some(last) = self.sent.get(f) else { return true };
+        if last.mode == mode && still::stands(mode) {
+            return false;
+        }
         let elapsed = now.saturating_sub(last.at);
         if last.mode != mode || &last.share != share || elapsed >= t.heartbeat_ms {
             return true;
@@ -1137,6 +1351,11 @@ impl FriendMap {
                 let fresh = l.at > last.fix_at;
                 let tr = l.tr.as_ref().map(|x| (x.id, x.dm, x.end, x.arr));
                 if live && fresh && (!last.live || elapsed >= t.live_ms) {
+                    return true;
+                }
+                // Live ones aren't kept for a device that was away: once
+                // nobody looks, one that is says where we ended up.
+                if last.live && !live {
                     return true;
                 }
                 if let (Some(a), Some(b)) = (tr, last.trip) {
@@ -1164,19 +1383,19 @@ impl FriendMap {
             (share.weather && now.saturating_sub(at) <= 3 * self.timings.weather_ms).then_some(w)
         };
         match mode {
-            ShareMode::Ghost => Some(Payload::Ghost { bt: battery }),
+            ShareMode::Ghost => Some(Payload::Ghost),
             ShareMode::Frozen => {
                 let (lat, lon) = share.frozen.or(me.map(|m| (m.lat, m.lon)))?;
-                // No weather, speed or place: any of them could give away
-                // that we're not where we seem.
+                // The spot and since when. Anything more, or any later time,
+                // could give away that we're not where we seem.
                 Some(Payload::Loc(Loc {
                     m: WireMode::Frozen,
                     la: r5(lat),
                     lo: r5(lon),
                     ac: 0,
-                    at: now / 60_000 * 60_000,
-                    bt: battery,
-                    ch: me.is_some_and(|m| m.charging),
+                    at: self.frozen_since(f, share).unwrap_or(now),
+                    bt: None,
+                    ch: false,
                     sp: None,
                     hd: None,
                     wx: None,
@@ -1294,31 +1513,46 @@ impl FriendMap {
             // Both sides sharing precisely, both locations fresh.
             let both = self.mode_for(&f, now) == Some(ShareMode::Precise);
             let (Some(m), Some(p), true) = (me, pos, both) else {
-                self.near.remove(&f);
-                if self.together.remove(&f) {
-                    self.changed(out);
-                }
+                self.part(&f, now, out);
                 continue;
             };
             let d = geo::distance_m((m.lat, m.lon), p);
             if d <= t.bump_m {
                 let since = *self.near.entry(f.clone()).or_insert(now);
-                if now.saturating_sub(since) >= t.bump_ms && self.together.insert(f.clone()) {
-                    let n = self.state.bumps.entry(f.clone()).or_default();
-                    *n += 1;
-                    let count = *n;
-                    out.push(Out::Event(MapEvent::Bump { with: f.clone(), count }));
-                    self.changed(out);
+                if now.saturating_sub(since) >= t.bump_ms {
+                    self.meet(&f, false, now, out);
                 }
             } else if d > t.bump_apart_m {
-                self.near.remove(&f);
-                if self.together.remove(&f) {
-                    self.changed(out);
-                }
+                self.part(&f, now, out);
             } else if !self.together.contains(&f) {
                 // In between: not near yet, but not a parting either.
                 self.near.remove(&f);
             }
+        }
+    }
+
+    /// We're with them from now, and it counts; unless we were already. Then
+    /// a shake still shows on both phones, with the count as it was.
+    fn meet(&mut self, who: &Aci, shaken: bool, now: u64, out: &mut Vec<Out>) {
+        if !self.together.insert(who.clone()) {
+            if shaken {
+                let count = self.state.bumps.get(who).copied().unwrap_or(1);
+                out.push(Out::Event(MapEvent::Bump { with: who.clone(), count, shaken }));
+            }
+            return;
+        }
+        let n = self.state.bumps.entry(who.clone()).or_default();
+        *n += 1;
+        out.push(Out::Event(MapEvent::Bump { with: who.clone(), count: *n, shaken }));
+        self.day_met(who, now);
+        self.changed(out);
+    }
+
+    fn part(&mut self, who: &Aci, now: u64, out: &mut Vec<Out>) {
+        self.near.remove(who);
+        if self.together.remove(who) {
+            self.day_parted(who, now);
+            self.changed(out);
         }
     }
 
@@ -1347,6 +1581,7 @@ impl FriendMap {
 
     pub fn view(&self, now: u64, name: &dyn Fn(&Aci) -> String) -> MapView {
         let s = &self.state;
+        let reader = self.reader(now, name);
         let me = s.me.map(|m| MeView {
             lat: m.lat,
             lon: m.lon,
@@ -1357,51 +1592,16 @@ impl FriendMap {
             speed: m.speed,
             place: places::place_at(&s.places, m.lat, m.lon).map(|p| p.name.clone()),
             weather: s.weather.map(|w| w.0),
+            status: self.my_status(&reader),
         });
         let mut friends: Vec<FriendView> = s
             .heard
             .iter()
             .map(|(a, h)| {
-                let l = h.loc.as_ref();
-                let mode = if h.ghost {
-                    "ghost"
-                } else {
-                    match l.map(|l| l.m) {
-                        Some(WireMode::Approximate) => "approximate",
-                        Some(WireMode::Frozen) => "frozen",
-                        _ => "precise",
-                    }
-                };
-                let distance_m = match (s.me, l) {
-                    (Some(m), Some(l)) => Some(geo::distance_m((m.lat, m.lon), (l.la, l.lo)).round()),
-                    _ => None,
-                };
-                let mut f = FriendView {
-                    aci: a.clone(),
-                    name: name(a),
-                    mode: mode.into(),
-                    lat: l.map(|l| l.la),
-                    lon: l.map(|l| l.lo),
-                    acc: l.map_or(0, |l| l.ac),
-                    at: l.map_or(h.received, |l| l.at),
-                    received: h.received,
-                    battery: h.battery,
-                    charging: l.is_some_and(|l| l.ch),
-                    speed: l.and_then(|l| l.sp),
-                    heading: l.and_then(|l| l.hd),
-                    weather: l.and_then(|l| l.wx),
-                    place: l.and_then(|l| l.pl.clone()),
-                    live: l.is_some_and(|l| l.lv) && now.saturating_sub(h.received) < 3 * self.timings.live_ms,
-                    trip: l.and_then(|l| l.tr.clone()).filter(|t| !t.end),
-                    bumps: s.bumps.get(a).copied().unwrap_or(0),
-                    together: self.together.contains(a),
-                    watching: self.watching.contains_key(a),
-                    watching_you: self.watchers.get(a).is_some_and(|u| *u > now),
-                    distance_m,
-                    stale: now.saturating_sub(l.map_or(h.received, |l| l.at)) > self.timings.heartbeat_ms + self.timings.heartbeat_ms / 3,
-                    facts: vec![],
-                };
-                f.facts = words::facts(&f, now);
+                let mut f = self.friend_view(a, h, s.me.map(|m| (m.lat, m.lon)), name(a), now);
+                f.status = Some(self.status_of(a, h, &reader));
+                f.story = self.story_badge(a, &reader);
+                f.looking = f.watching_you.then(|| looking::line(&[Person { aci: a.clone(), name: f.name.clone() }])).flatten();
                 f
             })
             .collect();
@@ -1426,10 +1626,11 @@ impl FriendMap {
                 on_trip: self.trip_to(a),
                 went: self.mode_for(a, now).map(|m| words::went(s.went.get(a).copied(), self.failing.contains_key(a), s.me.is_some() || matches!(m, ShareMode::Ghost | ShareMode::Frozen), now)),
                 can_buzz: self.is_friend(a, now) && !s.heard.contains_key(a),
+                play: self.play(a, now),
             })
             .collect();
         shares.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-        let watchers = self
+        let watchers: Vec<Person> = self
             .watchers
             .iter()
             .filter(|(_, u)| **u > now)
@@ -1467,6 +1668,7 @@ impl FriendMap {
             me,
             friends,
             shares,
+            looking: looking::line(&watchers),
             watchers,
             trip,
             places: s.places.clone(),
@@ -1480,7 +1682,71 @@ impl FriendMap {
                 around_explored: around.map(|a| a.0),
                 around_total: around.map(|a| a.1),
             },
+            intro: looking::INTRO.to_vec(),
+            stories: self.story_heads(&reader),
+            bursts: self.burst_views(now, name),
+            burst_rules: self.burst_rules(),
+            asks: self.ask_views(now, name),
+            refused: s.refused.iter().map(|a| Person { aci: a.clone(), name: name(a) }).collect(),
+            shake: shake::rules(),
+            play_words: shape::PLAY_WORDS,
         }
+    }
+
+    /// Someone's pin and card, from what they last told. `from`: where the
+    /// distance is measured from.
+    fn friend_view(&self, a: &Aci, h: &Heard, from: Option<(f64, f64)>, name: String, now: u64) -> FriendView {
+        let l = h.loc.as_ref();
+        let mode = if h.ghost {
+            "ghost"
+        } else {
+            match l.map(|l| l.m) {
+                Some(WireMode::Approximate) => "approximate",
+                Some(WireMode::Frozen) => "frozen",
+                _ => "precise",
+            }
+        };
+        let distance_m = match (from, l) {
+            (Some(p), Some(l)) => Some(geo::distance_m(p, (l.la, l.lo)).round()),
+            _ => None,
+        };
+        let mut f = FriendView {
+            aci: a.clone(),
+            name,
+            mode: mode.into(),
+            lat: l.map(|l| l.la),
+            lon: l.map(|l| l.lo),
+            acc: l.map_or(0, |l| l.ac),
+            at: l.map_or(h.received, |l| l.at),
+            received: h.received,
+            battery: h.battery,
+            charging: l.is_some_and(|l| l.ch),
+            speed: l.and_then(|l| l.sp),
+            heading: l.and_then(|l| l.hd),
+            weather: l.and_then(|l| l.wx),
+            place: l.and_then(|l| l.pl.clone()),
+            live: l.is_some_and(|l| l.lv) && now.saturating_sub(h.received) < 3 * self.timings.live_ms,
+            trip: l.and_then(|l| l.tr.clone()).filter(|t| !t.end),
+            bumps: self.state.bumps.get(a).copied().unwrap_or(0),
+            together: self.together.contains(a),
+            watching: self.watching.contains_key(a),
+            watching_you: self.watchers.get(a).is_some_and(|u| *u > now),
+            distance_m,
+            stale: !matches!(mode, "ghost" | "frozen") && now.saturating_sub(l.map_or(h.received, |l| l.at)) > self.timings.heartbeat_ms + self.timings.heartbeat_ms / 3,
+            facts: vec![],
+            status: None,
+            story: Default::default(),
+            play: self.play(a, now),
+            looking: None,
+        };
+        f.facts = words::facts(&f, now);
+        f
+    }
+
+    /// What we can do with `who` from the map.
+    pub fn play(&self, who: &Aci, now: u64) -> shape::Play {
+        let on = self.can_buzz(who, now);
+        shape::Play { buzz: on, burst: on, ask_hang: on, ask_location: self.state.enabled && !self.state.heard.contains_key(who), muted: self.state.muted.contains(who) }
     }
 
     /// Our visits, newest first, with their places' names.
@@ -1523,6 +1789,8 @@ pub struct MeView {
     pub speed: Option<f32>,
     pub place: Option<String>,
     pub weather: Option<wire::Weather>,
+    /// What we're doing.
+    pub status: Option<shape::StatusView>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1557,6 +1825,12 @@ pub struct FriendView {
     pub stale: bool,
     /// Their card, in words ([`words::facts`]).
     pub facts: Vec<words::Fact>,
+    /// What they're doing.
+    pub status: Option<shape::StatusView>,
+    pub story: shape::StoryBadge,
+    pub play: shape::Play,
+    /// "Ada is looking", while they look at our pin.
+    pub looking: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1582,6 +1856,7 @@ pub struct ShareView {
     /// They don't share back, so they've no card in `friends` with a Buzz
     /// button: it goes here.
     pub can_buzz: bool,
+    pub play: shape::Play,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1629,6 +1904,8 @@ pub struct MapView {
     pub shares: Vec<ShareView>,
     /// Who's looking at our pin.
     pub watchers: Vec<Person>,
+    /// "Ada is looking", "Ada and Bea are looking"; None: nobody is.
+    pub looking: Option<String>,
     pub trip: Option<TripView>,
     pub places: Vec<Place>,
     /// Ours, then friends' for us.
@@ -1638,8 +1915,22 @@ pub struct MapView {
     pub sticker_friends: Vec<Person>,
     pub pick_words: person::PickWords,
     pub footprint: FootprintView,
+    /// The introduction, before the map is turned on.
+    pub intro: Vec<shape::IntroLine>,
+    /// Who has a story, ours first, then the newest.
+    pub stories: Vec<shape::StoryHead>,
+    pub bursts: Vec<shape::BurstView>,
+    pub burst_rules: shape::BurstRules,
+    /// Asks to answer, then ours.
+    pub asks: Vec<shape::AskView>,
+    /// Who may never ask us for our location again.
+    pub refused: Vec<Person>,
+    pub shake: shape::ShakeRules,
+    pub play_words: shape::PlayWords,
 }
 
+#[cfg(test)]
+mod hostile_tests;
 #[cfg(test)]
 mod sticker_tests;
 #[cfg(test)]

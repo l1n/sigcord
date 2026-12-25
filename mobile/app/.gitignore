@@ -58,4 +58,5 @@ app.*.map.json
 /ios/ScreenShare/.swiftpm/
 # The share inbox's Mac test package (ios/Share/Package.swift).
 /ios/Share/.build/
+/ios/MapWidget/.build/
 /ios/Share/.swiftpm/

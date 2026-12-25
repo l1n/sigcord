@@ -3,9 +3,9 @@
 //! phones).
 //!
 //! ```text
-//! "SGMT" | version u8 = 1 | z u8 | x u32 | y u32
+//! "SGMT" | version u8 = 2 | z u8 | x u32 | y u32
 //! items u16, each:
-//!   kind u8 (0 fill, 1 line) | colour u32 (0xRRGGBBAA) | width f32 | growth f32
+//!   kind u8 (0 fill, 1 line) | colour u32 (0xRRGGBBAA) | width f32 | growth f32 | from f32
 //!   paths u32, each: points u32, then (x i16, y i16) per point
 //! labels u16, each:
 //!   x i16 | y i16 | size u8 | colour u32 | rank u8 | text length u16 | UTF-8
@@ -15,10 +15,11 @@
 //! across the tile (a little past the edges where features spill over).
 //! A line's width is in pixels for a 256-pixel tile at the tile's zoom;
 //! drawn at another zoom, it's `width * growth^(zoom - z)`. Fills are
-//! nonzero-wound: holes run the other way round from their outer ring.
+//! nonzero-wound: holes run the other way round from their outer ring,
+//! and follow it. An item isn't drawn at a zoom under its `from`.
 
 pub const MAGIC: &[u8; 4] = b"SGMT";
-pub const VERSION: u8 = 1;
+pub const VERSION: u8 = 2;
 /// Tile units across a tile.
 pub const EXTENT: i32 = 4096;
 
@@ -29,6 +30,8 @@ pub struct Item {
     pub color: u32,
     pub width: f32,
     pub growth: f32,
+    /// Not drawn further out than this.
+    pub from: f32,
     pub paths: Vec<Vec<(i16, i16)>>,
 }
 
@@ -55,7 +58,7 @@ pub struct DrawList {
 
 impl DrawList {
     pub fn encode(&self) -> Vec<u8> {
-        let points: usize = self.items.iter().map(|i| i.paths.iter().map(|p| p.len() * 4 + 4).sum::<usize>() + 17).sum();
+        let points: usize = self.items.iter().map(|i| i.paths.iter().map(|p| p.len() * 4 + 4).sum::<usize>() + 21).sum();
         let mut out = Vec::with_capacity(16 + points + self.labels.len() * 32);
         out.extend_from_slice(MAGIC);
         out.push(VERSION);
@@ -68,6 +71,7 @@ impl DrawList {
             out.extend_from_slice(&it.color.to_le_bytes());
             out.extend_from_slice(&it.width.to_le_bytes());
             out.extend_from_slice(&it.growth.to_le_bytes());
+            out.extend_from_slice(&it.from.to_le_bytes());
             out.extend_from_slice(&(it.paths.len() as u32).to_le_bytes());
             for p in &it.paths {
                 out.extend_from_slice(&(p.len() as u32).to_le_bytes());
@@ -103,7 +107,7 @@ impl DrawList {
         let mut items = vec![];
         for _ in 0..r.u16()? {
             let fill = r.u8()? == 0;
-            let (color, width, growth) = (r.u32()?, f32::from_bits(r.u32()?), f32::from_bits(r.u32()?));
+            let (color, width, growth, from) = (r.u32()?, f32::from_bits(r.u32()?), f32::from_bits(r.u32()?), f32::from_bits(r.u32()?));
             let n = r.u32()? as usize;
             let mut paths = Vec::with_capacity(n.min(1 << 16));
             for _ in 0..n {
@@ -117,7 +121,7 @@ impl DrawList {
                 }
                 paths.push(p);
             }
-            items.push(Item { fill, color, width, growth, paths });
+            items.push(Item { fill, color, width, growth, from, paths });
         }
         let mut labels = vec![];
         for _ in 0..r.u16()? {
@@ -166,8 +170,8 @@ mod tests {
             x: 2618,
             y: 6330,
             items: vec![
-                Item { fill: true, color: 0x9DD0EEFF, width: 0.0, growth: 1.0, paths: vec![vec![(0, 0), (4096, 0), (4096, 4096), (0, 0)]] },
-                Item { fill: false, color: 0xFFFFFFFF, width: 1.5, growth: 1.4, paths: vec![vec![(-20, 5), (300, 4100)], vec![]] },
+                Item { fill: true, color: 0x9DD0EEFF, width: 0.0, growth: 1.0, from: 15.5, paths: vec![vec![(0, 0), (4096, 0), (4096, 4096), (0, 0)]] },
+                Item { fill: false, color: 0xFFFFFFFF, width: 1.5, growth: 1.4, from: 0.0, paths: vec![vec![(-20, 5), (300, 4100)], vec![]] },
             ],
             labels: vec![Label { x: 100, y: 200, size: 12, color: 0x555555FF, rank: 3, text: "Marina · 海".into() }],
         };

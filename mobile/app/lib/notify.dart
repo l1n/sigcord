@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'app_badge.dart';
+import 'map_play/moments.dart' show MapMoments;
 import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -37,7 +38,9 @@ class NativeNotify {
   /// itself: iOS put a notification's number on the icon when its banner
   /// had gone, over any newer count the app had set since. [quiet]: in the
   /// place of the one that's up, with no sound or banner, and not at all if
-  /// the user swept that one away.
+  /// the user swept that one away. [map]: a moment on the friend map
+  /// (map_play/moments.dart): {aci, ask?, answers?: [{id, label, opens}]};
+  /// its tap opens the map, and an ask's answers are its buttons.
   static Future<void> show(
       {required int id,
       required String title,
@@ -46,6 +49,7 @@ class NativeNotify {
       String? server,
       String? event,
       Json? chat,
+      Json? map,
       int? number,
       bool quiet = false}) async {
     try {
@@ -57,6 +61,7 @@ class NativeNotify {
         'server': server,
         'event': event,
         ...?chat,
+        if (map != null) 'map': map,
         if (number != null) 'number': number,
         if (quiet) 'quiet': true,
       });
@@ -117,6 +122,10 @@ class Notifier with WidgetsBindingObserver {
 
   /// Opens the Events screen (set by the home screen, which can navigate).
   void Function(String? server)? onEvent;
+
+  /// Opens the friend map at a friend, or at the settings for sharing with
+  /// them (set by the home screen).
+  void Function(Json person, bool share)? onMap;
 
   /// Gather this long, so a burst is folded at once (core's GATHER_MS).
   static const gather = Duration(milliseconds: 400);
@@ -208,6 +217,11 @@ class Notifier with WidgetsBindingObserver {
   /// and told.
   Future<void> _action(dynamic a) async {
     if (a is! Map) return;
+    if (a['kind'] == 'map') {
+      final share = await MapMoments.answered(store.guild.call, a);
+      if (share != null) onMap?.call(share, true);
+      return;
+    }
     var group = a['group'] as String?;
     if (group == null || group.isEmpty) return;
     // The demo's world is made anew at each start, under new ids: a press
@@ -265,6 +279,17 @@ class Notifier with WidgetsBindingObserver {
 
   Future<void> _open(dynamic target) async {
     if (target is! Map) return;
+    if (target['map'] case final Map m when '${m['aci'] ?? ''}'.isNotEmpty) {
+      // An answer that opens the app (moments.dart, answerOpens).
+      Json? share;
+      try {
+        if (m['answer'] != null) share = await MapMoments.answered(store.guild.call, m);
+      } catch (_) {
+        // Not taken (the ask is over, say): the map still opens on them.
+      }
+      onMap?.call(share ?? {'aci': m['aci']}, share != null);
+      return;
+    }
     final server = target['server'] as String?;
     final event = target['event'] as String?;
     if (event != null && event.isNotEmpty) {

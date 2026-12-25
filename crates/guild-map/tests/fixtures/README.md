@@ -7,6 +7,12 @@ demo, which never go online:
 - `14-x-y.pbf.gz`: four zoom-14 vector tiles around San Francisco's Marina
   (x 2618-2619, y 6330-6331), gzipped.
 
+- `demo/z-x-y.pbf.gz`: fourteen more for the demo, from the planet of
+  2026-12-20: Dolores Park, San Francisco, the Bay, Lisbon and the world.
+  Changed from what was served: only the layers, kinds and tags we draw
+  are kept, and only one name for each place, as every copy of the app
+  carries them.
+
 For the tests alone, from what the live service sent on 2026-12-23 (the
 planet of 2026-12-20):
 

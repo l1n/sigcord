@@ -189,6 +189,35 @@ class Pure {
   static String mapShareLabel(String mode, int? until, {DateTime? now}) =>
       call('map_share_label', {'mode': mode, 'until': until, 'now': (now ?? DateTime.now()).millisecondsSinceEpoch}) as String;
 
+  /// The map as it moves (guild_core::map_stage; map_stage.dart keeps the
+  /// stage and draws the frame).
+  static Map<String, dynamic> mapOpening(List<Map<String, dynamic>> pins, Map<String, dynamic> view) =>
+      (call('map_opening', {'pins': pins, 'view': view}) as Map).cast<String, dynamic>();
+  static Map<String, dynamic> mapFrame(
+          Map<String, dynamic> stage, List<Map<String, dynamic>> acts, List<Map<String, dynamic>> pins, Map<String, dynamic> view) =>
+      (call('map_frame', {'stage': stage, 'acts': acts, 'pins': pins, 'view': view}) as Map).cast<String, dynamic>();
+
+  /// The map's words (guild_core::map_stage::look::Words). Asked once.
+  static String mapWord(String key) => (_mapWords ??= (call('map_words') as Map).cast<String, dynamic>())[key] as String;
+  static Map<String, dynamic>? _mapWords;
+
+  /// "Ada, Grace and 3 more".
+  static String mapTogether(List<String> names) => call('map_together', {'names': names}) as String;
+
+  /// {more: "2 more", say: "3 waiting"} for [n] rows with one shown; null
+  /// from a library too old to say.
+  static Map<String, dynamic>? mapWaiting(int n) => _mapWaiting.putIfAbsent(n, () {
+        try {
+          return (call('map_waiting', {'n': n}) as Map).cast<String, dynamic>();
+        } on PureError {
+          return null;
+        }
+      });
+  static final _mapWaiting = <int, Map<String, dynamic>?>{};
+
+  /// {hint, sent}: the message box on a friend's card.
+  static Map<String, dynamic> mapMessageWords(String name) => (call('map_message_words', {'name': name}) as Map).cast<String, dynamic>();
+
   /// "2 servers and 1 group in common".
   static String inCommonSummary(int servers, int groups) => call('in_common_summary', {'servers': servers, 'groups': groups}) as String;
 
@@ -319,9 +348,9 @@ class Pure {
   /// (guild_core::friend_map::share_editor): {modes: [{mode, label,
   /// chosen, enabled}], explain, how_long: [{label, until, chosen}],
   /// place_names: {label, enabled}, weather: {label, enabled}}.
-  static Map<String, dynamic> mapShareEditor(String mode, int? until, {required bool located, DateTime? now}) {
+  static Map<String, dynamic> mapShareEditor(String mode, int? until, {required bool located, String? name, DateTime? now}) {
     final n = (now ?? DateTime.now()).millisecondsSinceEpoch;
-    return (call('map_share_editor', {'mode': mode, 'until': until, 'now': _at(n), 'located': located, 'probes': _midnightProbes(n)}) as Map)
+    return (call('map_share_editor', {'mode': mode, 'until': until, 'now': _at(n), 'located': located, 'probes': _midnightProbes(n), if (name != null) 'name': name}) as Map)
         .cast<String, dynamic>();
   }
 

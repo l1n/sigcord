@@ -178,6 +178,54 @@
         <receiver
             android:name=".NotifyActionReceiver"
             android:exported="false" />
+        <!-- The friend map's home screen widgets (MapWidgets.kt). -->
+        <receiver
+            android:name=".FriendWidget"
+            android:exported="false"
+            android:label="@string/widget_friend">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_friend"/>
+            <meta-data android:name="org.signalguilds.widget.locked" android:resource="@xml/widget_friend_locked"/>
+        </receiver>
+        <receiver
+            android:name=".FriendsWidget"
+            android:exported="false"
+            android:label="@string/widget_friends">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_friends"/>
+            <meta-data android:name="org.signalguilds.widget.locked" android:resource="@xml/widget_friends_locked"/>
+        </receiver>
+        <receiver
+            android:name=".WidgetReceiver"
+            android:exported="false" />
+        <!-- Exported: the home screen opens it. It takes only a widget's id. -->
+        <activity
+            android:name=".WidgetFriendActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.DeviceDefault.Dialog">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE"/>
+            </intent-filter>
+        </activity>
+        <!-- Notification access, off unless the person gives it for
+             Listening (NowPlaying.kt): Android asks for it to see what's
+             playing. It takes no notifications: every kind is off here
+             (Android 12+), and it lets go as soon as it's connected. -->
+        <service
+            android:name=".MediaAccess"
+            android:exported="false"
+            android:label="@string/media_access"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService"/>
+            </intent-filter>
+            <meta-data android:name="android.service.notification.disabled_filter_types" android:value="conversations|alerting|ongoing|silent"/>
+        </service>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data
@@ -193,6 +241,10 @@
         <!-- Signal and Molly, to share a link code straight to them. -->
         <package android:name="org.thoughtcrime.securesms"/>
         <package android:name="im.molly.app"/>
+        <!-- Music apps, to tell one from a browser (NowPlaying.kt). -->
+        <intent>
+            <action android:name="android.media.browse.MediaBrowserService"/>
+        </intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>

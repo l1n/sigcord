@@ -32,6 +32,10 @@ class SystemBars extends StatelessWidget {
 
   final Widget child;
 
+  /// While more than nothing, the screen showing draws behind the bars
+  /// itself and keeps its own things clear of them (the friend map).
+  static final through = ValueNotifier(0);
+
   @override
   Widget build(BuildContext context) {
     if (defaultTargetPlatform != TargetPlatform.android) return child;
@@ -47,7 +51,11 @@ class SystemBars extends StatelessWidget {
       ),
       child: ColoredBox(
         color: theme.scaffoldBackgroundColor,
-        child: SafeArea(top: false, child: child),
+        child: ValueListenableBuilder(
+          valueListenable: through,
+          builder: (context, n, child) => SafeArea(top: false, bottom: n == 0, left: n == 0, right: n == 0, child: child!),
+          child: child,
+        ),
       ),
     );
   }

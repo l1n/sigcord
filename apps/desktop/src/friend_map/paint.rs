@@ -100,7 +100,7 @@ fn paint_tile(origin: Point<Pixels>, w: f64, h: f64, placed: &Placed, list: &Dra
     let k = size / EXTENT as f64;
     let mask = Bounds::new(pt(origin, placed.left.max(0.0), placed.top.max(0.0)), size_of(placed, w, h));
     window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
-        for item in &list.items {
+        for item in list.items.iter().filter(|i| zoom >= i.from as f64) {
             let width = if item.fill { 0.0 } else { (item.width as f64 * (item.growth as f64).powf(zoom - list.z as f64)).max(0.5) };
             let mut b = if item.fill {
                 PathBuilder::fill().with_style(PathStyle::Fill(FillOptions { fill_rule: FillRule::NonZero }))

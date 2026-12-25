@@ -101,22 +101,28 @@ class MapStickerCard extends StatelessWidget {
   }
 }
 
-/// The sheet that puts one up: [at] is core's `At` ({'spot': [lat, lon]}
+/// Asks which, then for whom, and puts it up: [at] is core's `At` ({'spot': [lat, lon]}
 /// or {'friend': aci}), [pin] the friend's name for the latter.
 Future<void> showPutSticker(BuildContext context,
-        {required MapSource src, required Json at, String? pin, required List<Json> friends, required Future<void> Function(String, Map<String, dynamic>) run}) =>
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (_) => PutStickerSheet(src: src, at: at, pin: pin, friends: friends, run: run),
-    );
+    {required MapSource src, required Json at, String? pin, required List<Json> friends, required Future<void> Function(String, Map<String, dynamic>) run}) async {
+  final art = friends.isEmpty ? null : await src.pickArt(context);
+  if (!context.mounted || (art == null && friends.isNotEmpty)) return;
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (_) => PutStickerSheet(src: src, at: at, pin: pin, friends: friends, art: art, run: run),
+  );
+}
 
 class PutStickerSheet extends StatefulWidget {
-  const PutStickerSheet({super.key, required this.src, required this.at, this.pin, required this.friends, required this.run});
+  const PutStickerSheet({super.key, required this.src, required this.at, this.pin, required this.friends, this.art, required this.run});
   final MapSource src;
   final Json at;
   final String? pin;
   final List<Json> friends;
+
+  /// What was picked (null: there's nobody to see it).
+  final Json? art;
   final Future<void> Function(String method, Map<String, dynamic> params) run;
   @override
   State<PutStickerSheet> createState() => _PutStickerSheetState();
@@ -124,30 +130,12 @@ class PutStickerSheet extends StatefulWidget {
 
 class _PutStickerSheetState extends State<PutStickerSheet> {
   late final Map<String, dynamic> words = Pure.mapStickerEditor(widget.pin);
-  List<Json> shelves = [];
-  int shelf = 0;
-  Json? art;
+  late Json? art = widget.art;
   final to = <String>{};
-  String query = '';
-  bool loaded = false;
 
-  @override
-  void initState() {
-    super.initState();
-    if (widget.friends.isNotEmpty) _find('');
-  }
-
-  Future<void> _find(String q) async {
-    query = q;
-    try {
-      final r = (await widget.src.call('map_sticker_shelf', {'query': q}) as List).cast<Json>();
-      if (!mounted || q != query) return;
-      setState(() {
-        shelves = r;
-        shelf = 0;
-        loaded = true;
-      });
-    } catch (_) {}
+  Future<void> _change() async {
+    final other = await widget.src.pickArt(context);
+    if (mounted && other != null) setState(() => art = other);
   }
 
   void _put() {
@@ -163,7 +151,6 @@ class _PutStickerSheetState extends State<PutStickerSheet> {
   @override
   Widget build(BuildContext context) {
     Widget note(String t) => Text(t, style: TextStyle(color: Palette.muted, fontSize: 12));
-    final items = shelves.isEmpty ? const <Json>[] : (shelves[shelf]['art'] as List).cast<Json>();
     return SafeArea(
       child: Padding(
         padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
@@ -174,43 +161,13 @@ class _PutStickerSheetState extends State<PutStickerSheet> {
             if (widget.friends.isEmpty)
               note(words['nobody'] as String)
             else ...[
-              TextField(onChanged: _find, decoration: InputDecoration(hintText: words['search'] as String, isDense: true)),
-              const SizedBox(height: 8),
-              SizedBox(
-                height: 34,
-                child: ListView(scrollDirection: Axis.horizontal, children: [
-                  for (final (i, s) in shelves.indexed)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: ChoiceChip(
-                        label: Text(s['title'] as String, style: const TextStyle(fontSize: 12)),
-                        visualDensity: VisualDensity.compact,
-                        showCheckmark: false,
-                        selected: i == shelf,
-                        onSelected: (_) => setState(() => shelf = i),
-                      ),
-                    ),
-                ]),
-              ),
-              const SizedBox(height: 8),
-              SizedBox(
-                height: 180,
-                child: loaded && shelves.isEmpty
-                    ? Center(child: note(words['none'] as String))
-                    : GridView.builder(
-                        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 52),
-                        itemCount: items.length,
-                        itemBuilder: (_, i) => InkWell(
-                          key: ValueKey('map-art-$i'),
-                          borderRadius: BorderRadius.circular(8),
-                          onTap: () => setState(() => art = items[i]),
-                          child: Container(
-                            decoration: BoxDecoration(color: identical(art, items[i]) ? Palette.accent : null, borderRadius: BorderRadius.circular(8)),
-                            alignment: Alignment.center,
-                            child: MapStickerFace(src: widget.src, s: items[i], size: 34),
-                          ),
-                        ),
-                      ),
+              Center(
+                child: InkWell(
+                  key: const ValueKey('map-art'),
+                  borderRadius: BorderRadius.circular(16),
+                  onTap: _change,
+                  child: Padding(padding: const EdgeInsets.all(8), child: MapStickerFace(src: widget.src, s: art!, size: 88)),
+                ),
               ),
               const SizedBox(height: 8),
               if (widget.pin == null)

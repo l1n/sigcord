@@ -67,6 +67,7 @@ signing="${SG_IOS_SIGNING:-automatic}"
 bundle="${SG_IOS_BUNDLE_ID:-$DEFAULT_BUNDLE}"
 group="${SG_IOS_APP_GROUP:-group.$bundle}"
 comm="${SG_IOS_COMM_NOTIFICATIONS:-1}"
+widget="${SG_IOS_WIDGET:-0}"
 identity="${SG_IOS_IDENTITY:-Apple Distribution}"
 ota_url="${SG_IOS_OTA_URL:-}"
 ota_url="${ota_url%/}"
@@ -125,6 +126,7 @@ problems() {
   [[ "$bundle" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]] || echo "SG_IOS_BUNDLE_ID: \"$bundle\" isn't a bundle id (reverse-DNS: letters, digits, - and dots)"
   [[ "$group" =~ ^group\.[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]] || echo "SG_IOS_APP_GROUP: \"$group\" isn't an app group id (group. then reverse-DNS)"
   case "$comm" in 0|1) ;; *) echo "SG_IOS_COMM_NOTIFICATIONS: 1 (on) or 0 (off)" ;; esac
+  case "$widget" in 0|1) ;; *) echo "SG_IOS_WIDGET: 1 (in the build) or 0 (left out)" ;; esac
   plain "$identity" || echo "SG_IOS_IDENTITY: one line, without \$( or //"
   if [ -n "$ota_url" ] && ! [[ "$ota_url" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~%!*+,;=:@/-]*)?$ ]]; then
     echo "SG_IOS_OTA_URL: an https:// address with no query, fragment or spaces (iOS installs only over https)"
@@ -178,11 +180,19 @@ write_xcconfig() {
     echo "SG_ENTITLEMENTS_Runner = \$(SG_RUNNER_ENTITLEMENTS)"
     echo "SG_ENTITLEMENTS_Share = Share/Share.entitlements"
     echo "SG_ENTITLEMENTS_ScreenShare = ScreenShare/ScreenShare.entitlements"
+    echo "SG_ENTITLEMENTS_MapWidget = MapWidget/MapWidget.entitlements"
     echo "CODE_SIGN_ENTITLEMENTS = \$(SG_ENTITLEMENTS_\$(TARGET_NAME))"
+    if [ "$widget" = 0 ]; then
+      echo "// Its App ID isn't at Apple yet: built, but not put in the app, so the"
+      echo "// export has nothing to register or sign for it."
+      echo "SG_LEAVE_OUT_Runner = MapWidget.appex"
+      echo "EXCLUDED_SOURCE_FILE_NAMES = \$(inherited) \$(SG_LEAVE_OUT_\$(TARGET_NAME))"
+    fi
     if [ "$bundle" != "$DEFAULT_BUNDLE" ]; then
       echo "SG_BUNDLE_Runner = $bundle"
       echo "SG_BUNDLE_Share = $bundle.Share"
       echo "SG_BUNDLE_ScreenShare = $bundle.ScreenShare"
+      echo "SG_BUNDLE_MapWidget = $bundle.MapWidget"
       echo "PRODUCT_BUNDLE_IDENTIFIER = \$(SG_BUNDLE_\$(TARGET_NAME):default=\$(inherited))"
     fi
     if [ "$signing" = manual ]; then
@@ -507,7 +517,7 @@ check_cmd() {
   echo "Settings ($(tilde "$conf")):"
   printf '  %-26s %s\n' SG_IOS_TEAM "${team:-$unset_team}" \
     SG_IOS_SIGNING "$signing" SG_IOS_BUNDLE_ID "$bundle" SG_IOS_APP_GROUP "$group" \
-    SG_IOS_COMM_NOTIFICATIONS "$comm" SG_IOS_OTA_URL "${ota_url:-$unset_ota}" \
+    SG_IOS_COMM_NOTIFICATIONS "$comm" SG_IOS_WIDGET "$widget" SG_IOS_OTA_URL "${ota_url:-$unset_ota}" \
     SG_IOS_DEVICES "${devices:-(not set)}"
   if [ "$signing" = automatic ]; then
     [ -z "$asc_key" ] || account="App Store Connect API key ${SG_IOS_ASC_KEY_ID:-}"
@@ -578,6 +588,8 @@ build_cmd() {
     step "archive for a generic iOS device, no team (signed locally)" ios-adhoc-archive archive "$xcc" 0
   fi
   show_archive
+  [ "$widget" = 1 ] || [ ! -d "$work/Runner.xcarchive/Products/Applications/Runner.app/PlugIns/MapWidget.appex" ] ||
+    die "✗ the home screen widget is in the archive, though SG_IOS_WIDGET is 0: not exporting it"
   echo "  entitlements signed in:"
   show_entitlements
   if [ "$sign" = 0 ]; then

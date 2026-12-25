@@ -63,6 +63,7 @@ const DART_LOGIC: &[(&str, &str)] = &[
     ("invites.dart inviteStatusLine", "draws: core's InviteStatus line and its when_label"),
     ("jump.dart presentLabel", "draws: the scroll position's Jump to present words"),
     ("jump.dart toNewLine", "draws: scrolls to the NEW line"),
+    ("map_host.dart pickArt", "draws: opens the emoji and sticker panel, and hands what it gave to core as an Art"),
     ("map_stickers.dart showPutSticker", "draws: opens the sheet; core has the shelf, the words and the rules"),
     ("messages.dart _onText", "draws: redraws as the composer or its lists change"),
     ("onboarding.dart _valid", "draws: the form's Save button; core checks the questions"),
@@ -88,7 +89,7 @@ const DART_LOGIC: &[(&str, &str)] = &[
 const DART_SORTS: &[(&str, usize, &str)] = &[
     ("call_ui.dart", 1, "a voice channel's peeked people, speakers first (the call's own order is core's stage_order)"),
     ("jump.dart", 1, "rows by their distance from the top edge, to keep the scroll position"),
-    ("map_draw.dart", 1, "map labels by distance, to draw"),
+    ("map_cells.dart", 1, "draws: which squares of the map's ground are made into pictures first, the middle of the screen before its edges"),
     ("mention_field.dart", 3, "draws: the box's picked mention ranges and drawing cuts, by position in the text; who to offer and the encoding are core's (mention_candidates, mention_encode)"),
     ("player.dart", 1, "the playing video first, to keep it loaded"),
     ("sticker_perf.dart", 2, "frame times, for percentiles in a performance test"),

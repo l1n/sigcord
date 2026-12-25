@@ -76,6 +76,9 @@ class ShakeToOpen extends ChangeNotifier with WidgetsBindingObserver {
     _tell();
   }
 
+  /// Over every screen of the app, while there is one.
+  OverlayState? get overlay => _navigator?.currentState?.overlay;
+
   /// Stops listening (tests).
   void stop() {
     channel.setMethodCallHandler(null);
@@ -107,6 +110,22 @@ class ShakeToOpen extends ChangeNotifier with WidgetsBindingObserver {
     if (identical(_account, account)) _account = null;
   }
 
+  Future<void> Function()? _claim;
+
+  /// While the friend map is open a shake is a bump there
+  /// (map_play/meeting.dart), whether or not it would otherwise open Debug
+  /// log; [release] gives it back.
+  void claim(Future<void> Function() bump) {
+    _claim = bump;
+    _tell();
+  }
+
+  void release(Future<void> Function() bump) {
+    if (_claim != bump) return;
+    _claim = null;
+    _tell();
+  }
+
   // Android's activity can be made again while Dart runs on (Native.kt's
   // engine is the process's), and starts not listening: say it again.
   @override
@@ -116,7 +135,7 @@ class ShakeToOpen extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _tell() async {
     try {
-      final ok = await channel.invokeMethod<bool>('listen', {'on': _on});
+      final ok = await channel.invokeMethod<bool>('listen', {'on': _on || _claim != null});
       if (ok != null && ok != _available) {
         _available = ok;
         notifyListeners();
@@ -153,9 +172,15 @@ class ShakeToOpen extends ChangeNotifier with WidgetsBindingObserver {
     if (!_on) return 'off';
     if (debugLogOpen) return 'open';
     if (_navigator?.currentState == null) return 'starting';
+    final busy = _busy();
+    if (busy == 'call') return busy;
+    if (routes.top is PopupRoute) return 'dialog';
+    return busy;
+  }
+
+  String? _busy() {
     final calls = _account?.calls;
     if (calls != null && (calls.showing || calls.groupRing != null)) return 'call';
-    if (routes.top is PopupRoute) return 'dialog';
     final focus = FocusManager.instance.primaryFocus?.context;
     final keyboard = (WidgetsBinding.instance.platformDispatcher.implicitView?.viewInsets.bottom ?? 0) > 0;
     if (keyboard && focus != null && focus.findAncestorStateOfType<EditableTextState>() != null) return 'typing';
@@ -164,6 +189,13 @@ class ShakeToOpen extends ChangeNotifier with WidgetsBindingObserver {
 
   /// The phone was shaken: Debug log, unless [whyNot] says otherwise.
   Future<void> shaken() async {
+    if (_claim case final bump?) {
+      // Not with the phone at an ear, nor over iOS's shake to undo.
+      final why = _busy();
+      NativeLog.log(3, 'shake', why == null ? 'shaken on the map: a bump' : 'shaken on the map: not now ($why)');
+      if (why == null) await bump();
+      return;
+    }
     final why = whyNot();
     NativeLog.log(3, 'shake', why == null ? 'shaken: opening the debug log' : 'shaken: not now ($why)');
     if (why != null) return;

@@ -201,6 +201,11 @@ pub(crate) const NET: &[&str] = &[
     "map_source",
     "map_watch",
     "map_buzz",
+    "map_burst",
+    "map_burst_end",
+    "map_ask",
+    "map_answer",
+    "map_shake",
     "map_start_trip",
     "map_end_trip",
     "map_place_sticker",
@@ -217,6 +222,11 @@ pub(crate) const NET: &[&str] = &[
     "installed_sticker_packs",
     // the installed packs, as installed_sticker_packs
     "sticker_shelf",
+    "map_burst_quick",
+    // told to each friend picked
+    "map_compare",
+    "map_listen_with",
+    "map_playing",
     // over the same list
     "sticker_sections",
     "suggest_stickers",
@@ -437,7 +447,8 @@ mod tests {
         }
         let lib = std::fs::read_to_string(format!("{dir}/lib.rs")).unwrap();
         let map = std::fs::read_to_string(format!("{dir}/map.rs")).unwrap();
-        let mut methods: BTreeSet<String> = variants(&lib, "Req").into_iter().chain(variants(&map, "MapReq")).collect();
+        let extras = std::fs::read_to_string(format!("{dir}/map_extras.rs")).unwrap();
+        let mut methods: BTreeSet<String> = variants(&lib, "Req").into_iter().chain(variants(&map, "MapReq")).chain(variants(&extras, "Req")).collect();
         let mut helpers = BTreeSet::new();
         for src in &sources {
             blocking_fns(src, &mut helpers);

@@ -153,7 +153,17 @@ feed() {
 # Our pin's centre on screen ("x,y"), or nothing.
 # (awk reads to the end: an early exit would fail the dump's pipe.)
 label_at() { { ui dump 2>/dev/null || true; } | awk -F'\t' -v re="$1" '$2 ~ re && !n++ { print $'"${2:-1}"' }'; }
-pin() { label_at '^Your location$'; }
+# By its identifier, not its words: near a friend it's "You and Ada".
+pin() {
+  ui dump >/dev/null 2>&1 || return 0
+  adb exec-out cat /data/local/tmp/sg-ui.xml | python3 -I -c '
+import re, sys
+n = re.search(r"<node[^>]*resource-id=\"map-me\"[^>]*>", sys.stdin.read())
+b = n and re.search(r"bounds=\"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", n.group())
+if b:
+    l, t, r, e = map(int, b.groups())
+    print(f"{(l + r) // 2},{(t + e) // 2}")'
+}
 
 # pin_moves FROM SECS: waits until the pin is 20 px or more from FROM; prints where.
 pin_moves() {
@@ -243,9 +253,13 @@ android() {
 
   # Sharing with Ada again: asked one step at a time.
   ui tap 'Sharing' >/dev/null; sleep 2
-  ui tap 'Ada Precise' >/dev/null; sleep 2
-  ui tap 'Off' >/dev/null; sleep 2
-  ui tap 'Precise' >/dev/null
+  ui tap 'Ada .*Precise' >/dev/null; sleep 2
+  ui tap 'Stop sharing' >/dev/null; sleep 2
+  ui tap 'Sharing' >/dev/null; sleep 2
+  ui tap 'Share with someone' >/dev/null; sleep 2
+  ui tap 'Ada [+]1' >/dev/null; sleep 2
+  ui tap 'Precise' >/dev/null; sleep 1
+  ui tap 'Share precisely with Ada' >/dev/null
   ui wait 'Your location, while you use the app' 10 >/dev/null || fail "no explanation first"
   shot ask-ours
   ui tap 'Continue' >/dev/null
@@ -259,10 +273,9 @@ android() {
   shot settings
   ui tap 'Allow all the time' >/dev/null; sleep 1
   adb shell input keyevent KEYCODE_BACK
-  ui wait 'Share with Ada' 10 >/dev/null || fail "not back in Ada's sheet"
+  ui wait 'Where I am' 10 >/dev/null || fail "not back on the map"
   adb shell dumpsys package "$pkg" | tr -d '\r' | grep -q "ACCESS_BACKGROUND_LOCATION: granted=true" || fail "background location not granted"
   ok "asked in order: ours, Android's while-in-use, the disclosure, Allow all the time (granted)"
-  adb shell input keyevent KEYCODE_BACK; sleep 1
 
   # Our pin goes to the emulator's location: east of the demo's You.
   local here t0
@@ -312,9 +325,8 @@ android() {
   ok "in the background a fix came (${took}s) and reached the map ($up -> $back); the service stayed"
   shot background
 
-  # On My Way to a spot about 700 m off, then the app in the background
+  # On My Way to a spot about 1.2 km off, then the app in the background
   # while the phone walks there (GPS, every 2 s).
-  ui tap 'Zoom out' >/dev/null; sleep 1
   local w h
   read -r w h < <(adb shell wm size | tr -d '\r' | sed -n 's/.*: \([0-9]*\)x\([0-9]*\)/\1 \2/p' | tail -1)
   adb shell input swipe $((w / 5)) $((h / 4)) $((w / 5)) $((h / 4)) 1200
@@ -339,7 +351,7 @@ android() {
     sleep 2
   done
   t0=$SECONDS
-  until [ "$(notified 'You’ve arrived')" -ge 1 ]; do
+  until [ "$(notified "You've arrived")" -ge 1 ]; do
     (( SECONDS - t0 < 60 )) || fail "no \"You've arrived\" with the app in the background"
     sleep 3
     feed
@@ -354,7 +366,7 @@ android() {
   ui wait 'Sharing' 15 >/dev/null || fail "the map isn't there on return"
   ui tap 'Sharing' >/dev/null; sleep 2
   ui tap 'Turn off the friend map' >/dev/null
-  ui wait 'Turn on the friend map' 10 >/dev/null || fail "the map didn't turn off"
+  ui wait 'See where your friends are' 10 >/dev/null || fail "the map didn't turn off"
   t0=$SECONDS
   while service_up || [ -n "$(requests)" ]; do
     (( SECONDS - t0 < 20 )) || fail "still running with the map off: service $(service_up && echo up || echo down), requests $(requests)"

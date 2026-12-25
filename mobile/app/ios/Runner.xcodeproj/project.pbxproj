@@ -18,6 +18,7 @@
 		5A6C0E032F0A000100C0FFEE /* WebRTC in Frameworks */ = {isa = PBXBuildFile; productRef = 5A6C0E042F0A000100C0FFEE /* WebRTC */; };
 		5A6C0E072F0A000100C0FFEE /* Calls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A6C0E062F0A000100C0FFEE /* Calls.swift */; };
 		4D41504C4F43000000000002 /* Location.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D41504C4F43000000000001 /* Location.swift */; };
+		4D4150464545000000000002 /* Feel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4150464545000000000001 /* Feel.swift */; };
 		5A6C0E092F0A000100C0FFEE /* RtcEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A6C0E082F0A000100C0FFEE /* RtcEngine.swift */; };
 		5A6C0E0B2F0A000100C0FFEE /* Loopback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A6C0E0A2F0A000100C0FFEE /* Loopback.swift */; };
 		5A6C0E122F0C000100C0FFEE /* LoopbackSound.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A6C0E112F0C000100C0FFEE /* LoopbackSound.swift */; };
@@ -43,6 +44,11 @@
 		534655544C53000000000012 /* signal-root-ca-2022-01-26.pem in Resources */ = {isa = PBXBuildFile; fileRef = 534655544C53000000000002 /* signal-root-ca-2022-01-26.pem */; };
 		534655544C53000000000013 /* signal-root-ca-2026-06-16.pem in Resources */ = {isa = PBXBuildFile; fileRef = 534655544C53000000000003 /* signal-root-ca-2026-06-16.pem */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
+		4D4150574447540000000011 /* MapWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4150574447540000000001 /* MapWidget.swift */; };
+		4D4150574447540000000012 /* WidgetCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4150574447540000000002 /* WidgetCopy.swift */; };
+		4D4150574447540000000013 /* WidgetCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4150574447540000000002 /* WidgetCopy.swift */; };
+		4D4150574447540000000014 /* MapWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4150574447540000000007 /* MapWidgets.swift */; };
+		4D4150574447540000000015 /* MapWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 4D4150574447540000000006 /* MapWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -67,6 +73,13 @@
 			remoteGlobalIDString = 534841524500000000000021;
 			remoteInfo = Share;
 		};
+		4D4150574447540000000025 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 97C146E61CF9000F007C117D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4D4150574447540000000021;
+			remoteInfo = MapWidget;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -88,6 +101,7 @@
 			files = (
 				5A6C0E242F0A000100C0FFEE /* ScreenShare.appex in Embed Foundation Extensions */,
 				534841524500000000000015 /* Share.appex in Embed Foundation Extensions */,
+				4D4150574447540000000015 /* MapWidget.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -112,6 +126,7 @@
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		5A6C0E062F0A000100C0FFEE /* Calls.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Calls.swift; sourceTree = "<group>"; };
 		4D41504C4F43000000000001 /* Location.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Location.swift; sourceTree = "<group>"; };
+		4D4150464545000000000001 /* Feel.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Feel.swift; sourceTree = "<group>"; };
 		5A6C0E082F0A000100C0FFEE /* RtcEngine.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = RtcEngine.swift; sourceTree = "<group>"; };
 		5A6C0E0A2F0A000100C0FFEE /* Loopback.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Loopback.swift; sourceTree = "<group>"; };
 		5A6C0E112F0C000100C0FFEE /* LoopbackSound.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = LoopbackSound.swift; sourceTree = "<group>"; };
@@ -146,6 +161,13 @@
 		534655544C53000000000002 /* signal-root-ca-2022-01-26.pem */ = {isa = PBXFileReference; lastKnownFileType = text; name = "signal-root-ca-2022-01-26.pem"; path = "../../../crates/guild-calls/certs/signal/signal-root-ca-2022-01-26.pem"; sourceTree = SOURCE_ROOT; };
 		534655544C53000000000003 /* signal-root-ca-2026-06-16.pem */ = {isa = PBXFileReference; lastKnownFileType = text; name = "signal-root-ca-2026-06-16.pem"; path = "../../../crates/guild-calls/certs/signal/signal-root-ca-2026-06-16.pem"; sourceTree = SOURCE_ROOT; };
 		78E0A7A72DC9AD7400C4905E /* FlutterGeneratedPluginSwiftPackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = FlutterGeneratedPluginSwiftPackage; path = Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage; sourceTree = "<group>"; };
+		4D4150574447540000000001 /* MapWidget.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = MapWidget.swift; sourceTree = "<group>"; };
+		4D4150574447540000000002 /* WidgetCopy.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = WidgetCopy.swift; sourceTree = "<group>"; };
+		4D4150574447540000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		4D4150574447540000000004 /* MapWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MapWidget.entitlements; sourceTree = "<group>"; };
+		4D4150574447540000000005 /* MapWidget.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = MapWidget.xcconfig; sourceTree = "<group>"; };
+		4D4150574447540000000006 /* MapWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MapWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		4D4150574447540000000007 /* MapWidgets.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = MapWidgets.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -167,6 +189,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		534841524500000000000023 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4D4150574447540000000023 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -203,6 +232,7 @@
 				97C146F01CF9000F007C117D /* Runner */,
 				5A6C0E302F0A000100C0FFEE /* ScreenShare */,
 				534841524500000000000020 /* Share */,
+				4D4150574447540000000020 /* MapWidget */,
 				97C146EF1CF9000F007C117D /* Products */,
 				331C8082294A63A400263BE5 /* RunnerTests */,
 			);
@@ -215,6 +245,7 @@
 				331C8081294A63A400263BE5 /* RunnerTests.xctest */,
 				5A6C0E162F0A000100C0FFEE /* ScreenShare.appex */,
 				534841524500000000000006 /* Share.appex */,
+				4D4150574447540000000006 /* MapWidget.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -231,6 +262,7 @@
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				5A6C0E062F0A000100C0FFEE /* Calls.swift */,
 				4D41504C4F43000000000001 /* Location.swift */,
+				4D4150464545000000000001 /* Feel.swift */,
 				5A6C0E082F0A000100C0FFEE /* RtcEngine.swift */,
 				5A6C0E0A2F0A000100C0FFEE /* Loopback.swift */,
 				5A6C0E112F0C000100C0FFEE /* LoopbackSound.swift */,
@@ -245,6 +277,7 @@
 				7E0E0A502F0A000100C0FFEE /* ViewOnce.swift */,
 				7E0E0A522F0A000100C0FFEE /* Player.swift */,
 				534841524500000000000007 /* ShareIn.swift */,
+				4D4150574447540000000007 /* MapWidgets.swift */,
 				534655544C53000000000001 /* SignalTls.swift */,
 				534655544C53000000000002 /* signal-root-ca-2022-01-26.pem */,
 				534655544C53000000000003 /* signal-root-ca-2026-06-16.pem */,
@@ -279,6 +312,18 @@
 				534841524500000000000005 /* Share.xcconfig */,
 			);
 			path = Share;
+			sourceTree = "<group>";
+		};
+		4D4150574447540000000020 /* MapWidget */ = {
+			isa = PBXGroup;
+			children = (
+				4D4150574447540000000001 /* MapWidget.swift */,
+				4D4150574447540000000002 /* WidgetCopy.swift */,
+				4D4150574447540000000003 /* Info.plist */,
+				4D4150574447540000000004 /* MapWidget.entitlements */,
+				4D4150574447540000000005 /* MapWidget.xcconfig */,
+			);
+			path = MapWidget;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -318,6 +363,7 @@
 			dependencies = (
 				5A6C0E372F0A000100C0FFEE /* PBXTargetDependency */,
 				534841524500000000000026 /* PBXTargetDependency */,
+				4D4150574447540000000026 /* PBXTargetDependency */,
 			);
 			name = Runner;
 			packageProductDependencies = (
@@ -363,6 +409,23 @@
 			productReference = 534841524500000000000006 /* Share.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		4D4150574447540000000021 /* MapWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4D4150574447540000000027 /* Build configuration list for PBXNativeTarget "MapWidget" */;
+			buildPhases = (
+				4D4150574447540000000022 /* Sources */,
+				4D4150574447540000000023 /* Frameworks */,
+				4D4150574447540000000024 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = MapWidget;
+			productName = MapWidget;
+			productReference = 4D4150574447540000000006 /* MapWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -385,6 +448,9 @@
 						CreatedOnToolsVersion = 26.2;
 					};
 					534841524500000000000021 = {
+						CreatedOnToolsVersion = 26.2;
+					};
+					4D4150574447540000000021 = {
 						CreatedOnToolsVersion = 26.2;
 					};
 				};
@@ -410,6 +476,7 @@
 				331C8080294A63A400263BE5 /* RunnerTests */,
 				5A6C0E352F0A000100C0FFEE /* ScreenShare */,
 				534841524500000000000021 /* Share */,
+				4D4150574447540000000021 /* MapWidget */,
 			);
 		};
 /* End PBXProject section */
@@ -443,6 +510,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		534841524500000000000024 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4D4150574447540000000024 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -501,6 +575,7 @@
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				5A6C0E072F0A000100C0FFEE /* Calls.swift in Sources */,
 				4D41504C4F43000000000002 /* Location.swift in Sources */,
+				4D4150464545000000000002 /* Feel.swift in Sources */,
 				5A6C0E092F0A000100C0FFEE /* RtcEngine.swift in Sources */,
 				5A6C0E0B2F0A000100C0FFEE /* Loopback.swift in Sources */,
 				5A6C0E122F0C000100C0FFEE /* LoopbackSound.swift in Sources */,
@@ -515,6 +590,8 @@
 				7E0E0A532F0A000100C0FFEE /* Player.swift in Sources */,
 				5A6C0E212F0A000100C0FFEE /* ScreenWire.swift in Sources */,
 				534841524500000000000014 /* ShareIn.swift in Sources */,
+				4D4150574447540000000014 /* MapWidgets.swift in Sources */,
+				4D4150574447540000000013 /* WidgetCopy.swift in Sources */,
 				534655544C53000000000011 /* SignalTls.swift in Sources */,
 				534841524500000000000013 /* ShareInbox.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
@@ -539,6 +616,15 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		4D4150574447540000000022 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4D4150574447540000000011 /* MapWidget.swift in Sources */,
+				4D4150574447540000000012 /* WidgetCopy.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -556,6 +642,11 @@
 			isa = PBXTargetDependency;
 			target = 534841524500000000000021 /* Share */;
 			targetProxy = 534841524500000000000025 /* PBXContainerItemProxy */;
+		};
+		4D4150574447540000000026 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 4D4150574447540000000021 /* MapWidget */;
+			targetProxy = 4D4150574447540000000025 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -1005,6 +1096,76 @@
 			};
 			name = Profile;
 		};
+		4D4150574447540000000028 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 4D4150574447540000000005 /* MapWidget.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = MapWidget/MapWidget.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = "";
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
+				INFOPLIST_FILE = MapWidget/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = app.sigcord.MapWidget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		4D4150574447540000000029 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 4D4150574447540000000005 /* MapWidget.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = MapWidget/MapWidget.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = "";
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
+				INFOPLIST_FILE = MapWidget/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = app.sigcord.MapWidget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		4D415057444754000000002A /* Profile */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 4D4150574447540000000005 /* MapWidget.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = MapWidget/MapWidget.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = "";
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
+				INFOPLIST_FILE = MapWidget/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = app.sigcord.MapWidget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Profile;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1054,6 +1215,16 @@
 				534841524500000000000028 /* Debug */,
 				534841524500000000000029 /* Release */,
 				53484152450000000000002A /* Profile */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4D4150574447540000000027 /* Build configuration list for PBXNativeTarget "MapWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4D4150574447540000000028 /* Debug */,
+				4D4150574447540000000029 /* Release */,
+				4D415057444754000000002A /* Profile */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

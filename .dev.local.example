@@ -46,6 +46,10 @@ SG_BOT_REMOTE_DIR='~/sigcord'
 #SG_IOS_APP_GROUP=group.app.sigcord
 # Communication notifications (the sender's photo on a message): 1 (default) or 0.
 #SG_IOS_COMM_NOTIFICATIONS=1
+# The home screen widgets: 1 once <bundle id>.MapWidget is an App ID at Apple,
+# with the app group; 0 (default) leaves them out of the build. Automatic
+# signing with an API key only.
+#SG_IOS_WIDGET=1
 # The https address the install page will be at (no trailing slash needed):
 # ./dev ios-adhoc then writes build/out/ios-ota/ to put there.
 #SG_IOS_OTA_URL='https://<host>/<long random path>'

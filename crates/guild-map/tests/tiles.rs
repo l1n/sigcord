@@ -63,12 +63,27 @@ fn labels_somewhere_in_the_block() {
         .into_iter()
         .filter(|(u, _)| u.ends_with(".pbf"))
         .flat_map(|(u, raw)| {
-            let parts: Vec<u32> = u.trim_end_matches(".pbf").rsplit('/').take(2).map(|s| s.parse().unwrap()).collect();
-            style::render(14, parts[1], parts[0], &mvt::decode(&raw).unwrap()).labels
+            let parts: Vec<u32> = u.trim_end_matches(".pbf").rsplit('/').take(3).map(|s| s.parse().unwrap()).collect();
+            style::render(parts[2] as u8, parts[1], parts[0], &mvt::decode(&raw).unwrap()).labels
         })
         .map(|l| l.text)
         .collect();
     assert!(!labels.is_empty());
+}
+
+/// The demo's friends stand on a drawn map, near and far.
+#[test]
+fn the_demo_has_its_ground() {
+    let tiles = Tiles::new(None, 0);
+    let all = guild_map::fixtures();
+    for (u, _) in all.iter().filter(|(u, _)| u.ends_with(".pbf")) {
+        let p: Vec<u32> = u.trim_end_matches(".pbf").rsplit('/').take(3).map(|s| s.parse().unwrap()).collect();
+        let d = tiles.draw_list(p[2] as u8, p[1], p[0], &fixture_fetch).unwrap();
+        assert!(d.items.len() > 2, "{u}: {} items", d.items.len());
+    }
+    let (x, y) = guild_map::tile_xy(37.7596, -122.4269, 14);
+    let park = tiles.draw_list(14, x as u32, y as u32, &fixture_fetch).unwrap();
+    assert!(park.items.iter().map(|i| i.paths.len()).sum::<usize>() > 200);
 }
 
 #[test]

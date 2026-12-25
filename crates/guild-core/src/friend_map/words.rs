@@ -89,7 +89,7 @@ pub fn share_label(mode: &str, until_ms: Option<u64>, now: u64) -> String {
 pub fn moment(e: &MapEvent, name: impl Fn(&crate::Aci) -> String) -> Option<(String, String)> {
     Some(match e {
         MapEvent::Buzz { from } => (format!("{} buzzed you", name(from)), "On the friend map".into()),
-        MapEvent::Bump { with, count } => (format!("You're with {}", name(with)), if *count == 1 { "The first time on the map".into() } else { format!("{count} times now") }),
+        MapEvent::Bump { with, count, .. } => (format!("You're with {}", name(with)), if *count == 1 { "The first time on the map".into() } else { format!("{count} times now") }),
         MapEvent::Arrived { name } => ("You've arrived".into(), format!("Your On My Way to {name} has ended")),
         // A trip to a place names it; one to us has no name.
         MapEvent::FriendArrived { who, name: place } => (format!("{} has arrived", name(who)), if place.is_empty() { "They're with you".into() } else { place.clone() }),
@@ -97,7 +97,10 @@ pub fn moment(e: &MapEvent, name: impl Fn(&crate::Aci) -> String) -> Option<(Str
             let place = if *by_pin { "By your pin" } else { "At a spot on the friend map" };
             (format!("{} put up a sticker for you", name(from)), if emoji.is_empty() { place.into() } else { format!("{emoji} {place}") })
         }
-        MapEvent::Watching { .. } | MapEvent::Changed => return None,
+        MapEvent::Burst { from, kind, emoji, first: true, .. } => (format!("{} {}", name(from), if *kind == "buzz" { "is buzzing you" } else { "is sending you a burst" }), if emoji.is_empty() { "On the friend map".into() } else { emoji.clone() }),
+        MapEvent::Ask { from, kind } => super::ask::notice(*kind, &name(from)),
+        MapEvent::Answered { by, kind, yes } => super::ask::answered_notice(*kind, *yes, &name(by)),
+        MapEvent::Watching { .. } | MapEvent::Changed | MapEvent::Burst { .. } => return None,
     })
 }
 
@@ -121,9 +124,14 @@ pub fn buzzed(name: &str) -> String {
 
 /// A buzz that didn't go, and why if Signal said.
 pub fn buzz_failed(name: &str, e: &BackendError) -> String {
+    not_sent(&format!("buzz {name}"), e)
+}
+
+/// Something else that didn't go: `what` is "ask Ada".
+pub fn not_sent(what: &str, e: &BackendError) -> String {
     match e {
-        BackendError::Unsupported(_) | BackendError::RateLimited { .. } | BackendError::Challenge(_) => format!("Couldn't buzz {name}: {e}"),
-        _ => format!("Couldn't buzz {name}. Check your connection and try again."),
+        BackendError::Unsupported(_) | BackendError::RateLimited { .. } | BackendError::Challenge(_) => format!("Couldn't {what}: {e}"),
+        _ => format!("Couldn't {what}. Check your connection and try again."),
     }
 }
 
@@ -142,6 +150,11 @@ pub struct Fact {
 
 /// A friend's card, top to bottom.
 pub fn facts(f: &FriendView, now: u64) -> Vec<Fact> {
+    facts_for("you", f, now)
+}
+
+/// The same, calling whoever it's for `you` (see `status::Reader`).
+pub fn facts_for(you: &str, f: &FriendView, now: u64) -> Vec<Fact> {
     let mut out = vec![];
     let mut fact = |icon: &'static str, text: String| out.push(Fact { icon, text, credit: (icon == "weather").then_some(weather::CREDIT) });
     if let Some(p) = &f.place {
@@ -157,7 +170,11 @@ pub fn facts(f: &FriendView, now: u64) -> Vec<Fact> {
         fact("distance", format!("{} away", distance(d)));
     }
     if f.lat.is_some() {
-        fact("updated", if f.live { "Live now".into() } else { format!("Updated {}", ago(f.at, now)) });
+        fact("updated", match f.mode.as_str() {
+            _ if f.live => "Live now".into(),
+            "frozen" => format!("Frozen {}", ago(f.at, now)),
+            _ => format!("Updated {}", ago(f.at, now)),
+        });
     }
     if let Some(b) = f.battery {
         fact(if f.charging { "charging" } else { "battery" }, format!("{b}%{}", if f.charging { ", charging" } else { "" }));
@@ -169,7 +186,7 @@ pub fn facts(f: &FriendView, now: u64) -> Vec<Fact> {
         fact("weather", format!("{}, {}", temperature(wx.t), wx.sky().to_lowercase()));
     }
     if let Some(tr) = &f.trip {
-        let mut line = if tr.you { "On the way to you".to_string() } else { format!("On the way to {}", tr.n) };
+        let mut line = if tr.you { format!("On the way to {you}") } else { format!("On the way to {}", tr.n) };
         if let Some(dm) = tr.dm {
             line += &format!(", {} as the crow flies", distance(dm.into()));
         }
@@ -180,7 +197,7 @@ pub fn facts(f: &FriendView, now: u64) -> Vec<Fact> {
     }
     if f.bumps > 0 {
         let times = if f.bumps == 1 { "once".to_string() } else { format!("{} times", f.bumps) };
-        fact("together", if f.together { format!("With you now · together {times}") } else { format!("Together {times}") });
+        fact("together", if f.together { format!("With {you} now · together {times}") } else { format!("Together {times}") });
     }
     out
 }
@@ -225,7 +242,7 @@ mod tests {
     fn moments() {
         let ada = Aci("ada".into());
         let name = |_: &Aci| "Ada".to_string();
-        assert_eq!(moment(&MapEvent::Bump { with: ada.clone(), count: 3 }, name), Some(("You're with Ada".into(), "3 times now".into())));
+        assert_eq!(moment(&MapEvent::Bump { with: ada.clone(), count: 3, shaken: false }, name), Some(("You're with Ada".into(), "3 times now".into())));
         assert_eq!(moment(&MapEvent::FriendArrived { who: ada.clone(), name: "Palace of Fine Arts".into() }, name).unwrap().1, "Palace of Fine Arts");
         assert_eq!(moment(&MapEvent::FriendArrived { who: ada.clone(), name: String::new() }, name).unwrap().1, "They're with you");
         assert_eq!(moment(&MapEvent::Sticker { from: ada.clone(), emoji: "🎉".into(), by_pin: true }, name), Some(("Ada put up a sticker for you".into(), "🎉 By your pin".into())));
@@ -262,6 +279,10 @@ mod tests {
             distance_m: Some(1234.0),
             stale: false,
             facts: vec![],
+            status: None,
+            story: Default::default(),
+            play: Default::default(),
+            looking: None,
         };
         let said: Vec<(&str, String)> = facts(&f, now).into_iter().map(|f| (f.icon, f.text)).collect();
         let want = [

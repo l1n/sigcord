@@ -39,6 +39,8 @@ Map<String, dynamic> sticker(int id, String emoji, {String? from, double? lat, d
       ],
     };
 
+Map<String, dynamic> art(String emoji) => {'emoji': emoji, 'files': Pure.twemojiFiles(emoji)};
+
 class FakeMap implements MapSource {
   final calls = <(String, Map<String, dynamic>)>[];
   var friends = <Map<String, dynamic>>[
@@ -62,7 +64,7 @@ class FakeMap implements MapSource {
             'capture': 'background',
             'me': <String, dynamic>{'lat': 37.80195, 'lon': -122.4477, 'acc': 8, 'at': 0},
             'friends': [
-              <String, dynamic>{'aci': 'ada', 'name': 'Ada', 'mode': 'precise', 'lat': 37.8040, 'lon': -122.4500, 'acc': 6, 'battery': 81, 'facts': []},
+              <String, dynamic>{'aci': 'ada', 'name': 'Ada', 'mode': 'precise', 'lat': 37.8040, 'lon': -122.4500, 'acc': 6, 'battery': 81, 'facts': [], 'look': {'near': '300 m away', 'line': '300 m away'}},
             ],
             'shares': [],
             'watchers': [],
@@ -76,17 +78,7 @@ class FakeMap implements MapSource {
           'people': friends,
         };
       case 'map_look':
-        return {'land': 0, 'night': []};
-      case 'map_sticker_shelf':
-        final all = ['🦉', '🎉', '🥐', '🌊', '🦢'];
-        final found = params['query'] == 'owl' ? ['🦉'] : params['query'] == 'zz' ? <String>[] : all;
-        return [
-          if (found.isNotEmpty)
-            {
-              'title': 'Emoji',
-              'art': [for (final e in found) {'emoji': e, 'files': Pure.twemojiFiles(e), 'sticker': null}]
-            },
-        ];
+        return {'land': 0, 'palettes': []};
       case 'map_move_sticker':
         stickers = [for (final s in stickers) s['id'] == params['id'] ? {...s, 'lat': params['lat'], 'lon': params['lon']} : s];
     }
@@ -101,6 +93,10 @@ class FakeMap implements MapSource {
   Future<Uint8List?> avatar(String aci) async => null;
   @override
   bool get demo => true;
+  /// What's picked next, in turn.
+  final picks = <Map<String, dynamic>>[];
+  @override
+  Future<Map<String, dynamic>?> pickArt(BuildContext context) async => picks.isEmpty ? null : picks.removeAt(0);
 
   Map<String, dynamic>? last(String method) => calls.where((c) => c.$1 == method).lastOrNull?.$2;
 }
@@ -129,6 +125,13 @@ void main() {
     final src = await pump(tester);
     await tester.longPressAt(const Offset(120, 500));
     await tester.pumpAndSettle();
+    // Put away without picking: nothing more is asked.
+    await tester.tap(find.text('Put a sticker here'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PutStickerSheet), findsNothing);
+    await tester.longPressAt(const Offset(120, 500));
+    await tester.pumpAndSettle();
+    src.picks.add(art('🎉'));
     await tester.tap(find.text('Put a sticker here'));
     await tester.pumpAndSettle();
     // Core's words, which say the spot is seen and our location isn't sent.
@@ -137,9 +140,9 @@ void main() {
     expect(find.text(e['note'] as String), findsOneWidget);
     final go = find.widgetWithText(FilledButton, e['action'] as String);
     expect(tester.widget<FilledButton>(go).onPressed, isNull);
-    await tester.enterText(find.descendant(of: find.byType(PutStickerSheet), matching: find.byType(TextField)), 'owl');
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('map-art-0')));
+    // Another one, if it isn't right.
+    src.picks.add(art('🦉'));
+    await tester.tap(find.byKey(const ValueKey('map-art')));
     await tester.pump();
     expect(tester.widget<FilledButton>(go).onPressed, isNull, reason: 'for nobody yet');
     await tester.tap(find.widgetWithText(CheckboxListTile, 'Bo'));
@@ -156,14 +159,15 @@ void main() {
 
   testWidgets('by a friend’s pin: from their card, for them alone', (tester) async {
     final src = await pump(tester);
-    await tester.tap(find.text('81%'));
-    await tester.pump();
-    await tester.tap(find.widgetWithText(OutlinedButton, 'Sticker'));
+    await tester.tap(find.byKey(const ValueKey('map-pin-ada')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('map-card-more')));
+    await tester.pumpAndSettle();
+    src.picks.add(art('🎉'));
+    await tester.tap(find.text('Sticker'));
     await tester.pumpAndSettle();
     expect(find.text(Pure.mapStickerEditor('Ada')['title'] as String), findsOneWidget);
     expect(find.byType(CheckboxListTile), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('map-art-1')));
-    await tester.pump();
     await tester.tap(find.byType(FilledButton).last);
     await tester.pumpAndSettle();
     expect(src.last('map_place_sticker'), {
@@ -225,6 +229,8 @@ void main() {
     await tester.drag(adas, const Offset(60, 60));
     await tester.pump();
     expect(src.last('map_move_sticker'), isNull);
+    await tester.tap(find.byTooltip('Map settings'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Stickers'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('From Ada'));
@@ -257,7 +263,7 @@ void main() {
       File('$shots/$name.png').writeAsBytesSync(png!.buffer.asUint8List());
     }
 
-    await pump(tester);
+    final src = await pump(tester);
     await shot('map');
     await tester.tap(ours);
     await tester.pumpAndSettle();
@@ -265,9 +271,9 @@ void main() {
     await tester.longPressAt(const Offset(120, 300));
     await tester.pumpAndSettle();
     await shot('spot');
+    src.picks.add(art('🦉'));
     await tester.tap(find.text('Put a sticker here'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('map-art-0')));
     await shot('put');
     await done(tester);
   });

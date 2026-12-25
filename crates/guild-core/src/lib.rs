@@ -58,6 +58,7 @@ pub mod limits;
 pub mod link_code;
 pub mod linking;
 pub mod manifest;
+pub mod map_stage;
 pub mod mark_unread;
 pub mod media;
 pub mod mention;

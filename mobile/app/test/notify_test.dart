@@ -19,6 +19,13 @@ class _Guild extends Fake implements Guild {
 
   /// Chats with nothing unread as the app starts (FFI notes_at_start).
   List<Json> read = [];
+
+  /// Answers to friends' asks (FFI map_answer).
+  final answers = <Json>[];
+  bool openShare = false;
+
+  /// The ask is over: core takes no answer.
+  bool over = false;
   @override
   Future<dynamic> call(String method, [Map<String, dynamic> params = const {}]) async {
     if (method == 'app_badge') {
@@ -26,6 +33,11 @@ class _Guild extends Fake implements Guild {
       return {'count': badge, if (g != null) 'chat': shares[g] ?? 0};
     }
     if (method == 'notes_at_start') return read;
+    if (method == 'map_answer') {
+      if (over) throw StateError('the ask is over');
+      answers.add(params);
+      return {'open_share': openShare};
+    }
     expect(method, 'demo_chat');
     return chats[params['group']];
   }
@@ -178,6 +190,58 @@ void main() {
       expect(calls.map((c) => c.method).where((m) => m != 'setBadge'), ['launchTarget', 'takeActions', 'actionsDone'],
           reason: 'the phone lets go of the process once they are all done');
       n.stop();
+    });
+
+    group('a friend’s ask', () {
+      const later = {'kind': 'map', 'aci': 'ada', 'ask': 'hang', 'answer': 'later', 'id': 9};
+      const yes = {'map': {'aci': 'ada', 'ask': 'location', 'answer': 'yes'}};
+      late _Store store;
+      late Notifier n;
+      late List<(Object?, bool)> opened;
+      setUp(() {
+        store = _Store();
+        opened = [];
+        n = Notifier(store)..onMap = (p, share) => opened.add((p['aci'], share));
+      });
+      tearDown(() => n.stop());
+
+      /// What the phone tells us of a press.
+      Future<void> press(String method, Object args) async {
+        await messenger.handlePlatformMessage(NativeNotify.ch.name, NativeNotify.ch.codec.encodeMethodCall(MethodCall(method, args)), (_) {});
+        await pumpEventQueue();
+      }
+
+      test('answered from its notification reaches core, and nothing opens', () async {
+        await n.start();
+        await press('action', later);
+        expect(store.guild.answers, [{'aci': 'ada', 'kind': 'hang', 'answer': 'later'}]);
+        expect(opened, isEmpty);
+      });
+
+      test('answered before the app was up: once it is, core has it before the phone is told', () async {
+        queued = [later];
+        await n.start();
+        expect(store.guild.answers.single['answer'], 'later');
+        expect(calls.last.method, 'actionsDone');
+        expect(opened, isEmpty);
+      });
+
+      test('yes to our location goes on to sharing with them', () async {
+        store.guild.openShare = true;
+        await n.start();
+        await press('opened', yes);
+        expect(store.guild.answers.single['answer'], 'yes');
+        expect(opened, [('ada', true)]);
+      });
+
+      test('tapped, or an answer core won’t take: the map opens on them', () async {
+        await n.start();
+        await press('opened', {'map': {'aci': 'ada', 'ask': 'hang'}});
+        expect(store.guild.answers, isEmpty);
+        store.guild.over = true;
+        await press('opened', yes);
+        expect(opened, [('ada', false), ('ada', false)]);
+      });
     });
 
     test('in the demo, a press from before a restart finds its chat in the new world', () async {

@@ -264,6 +264,46 @@ final class NotifyUITests: XCTestCase {
     XCTAssertTrue(labelled(app, "label CONTAINS %@", "Couldn't send").exists, "it isn't marked failed")
   }
 
+  // MARK: a friend's ask, from the map
+
+  /// The demo's friend asks six seconds on (SG_OPEN=map-play-away-ask-…,
+  /// lib/map_play/shown.dart), with the app at Home by then; its banner's
+  /// answers, shown.
+  func ask(_ kind: String, _ words: String, answer: String) -> XCUIElement {
+    // Allowed first: the map's demo states don't ask.
+    launch("notify-actions")
+    app.launchEnvironment["SG_OPEN"] = "map-play-away-ask-\(kind)"
+    app.launch()
+    XCTAssertTrue(labelled(app, "label CONTAINS 'Message #'").waitForExistence(timeout: 30), app.debugDescription)
+    XCUIDevice.shared.press(.home)
+    let banner = banners.matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+    XCTAssertTrue(banner.waitForExistence(timeout: 60), "no banner saying \(words)")
+    banner.press(forDuration: 1.5)
+    let button = springboard.buttons[answer]
+    XCTAssertTrue(button.waitForExistence(timeout: 5), springboard.debugDescription)
+    shot("ask-\(kind)")
+    return button
+  }
+
+  /// Answered where it is: the app stays away.
+  func testAskAnsweredInBackground() {
+    ask("hang", "wants to hang out", answer: "I'm in").tap()
+    sleep(5)
+    XCTAssertNotEqual(app.state, .runningForeground, "it's answered without opening the app")
+    XCTAssertFalse(springboard.buttons["I'm in"].exists)
+    shot("ask-hang-answered")
+  }
+
+  /// Yes to our location shares nothing yet: it opens the choice.
+  func testAskForLocationOpensTheChoice() {
+    ask("location", "asks to see you on the map", answer: "Choose what to share…").tap()
+    XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20))
+    let choice = labelled(app, "label CONTAINS 'Sharing with Linus'")
+    let there = choice.waitForExistence(timeout: 30)
+    shot("ask-location-choice")
+    XCTAssertTrue(there, app.debugDescription)
+  }
+
   // MARK: the chat read on another device
 
   /// Notification Center, down over whatever's in front.

@@ -11,7 +11,7 @@
 //! doesn't start with one of our magics (`guild_core::backend::
 //! is_app_payload`) is Signal's own random padding and is ignored.
 
-use guild_core::backend::{is_app_payload, BResult, BackendError, BackendEvent};
+use guild_core::backend::{is_app_payload, BResult, BackendError, BackendEvent, Carry};
 use guild_core::ids::Aci;
 use presage::libsignal_service::content::ContentBody;
 use presage::libsignal_service::protocol::ServiceId;
@@ -38,7 +38,7 @@ fn is_bare(s: &SyncMessage) -> bool {
 }
 
 /// Send one to every device of `to` (to ourselves: our other devices).
-pub(crate) async fn send(m: &mut Mgr, to: &Aci, bytes: Vec<u8>) -> BResult<()> {
+pub(crate) async fn send(m: &mut Mgr, to: &Aci, bytes: Vec<u8>, carry: Carry) -> BResult<()> {
     if !is_app_payload(&bytes) {
         return Err(BackendError::Other("not an app payload".into()));
     }
@@ -53,6 +53,10 @@ pub(crate) async fn send(m: &mut Mgr, to: &Aci, bytes: Vec<u8>) -> BResult<()> {
     } else {
         ContentBody::NullMessage(NullMessage { padding: Some(bytes) })
     };
+    // libsignal-service sends everything as urgent.
+    if carry != Carry::Urgent {
+        return crate::retry::post(m, u, body, ts, carry).await;
+    }
     crate::session_lock::send(m, who, body, ts).await.map_err(other)?;
     // presage keeps a copy of what it sends; a location trail has no
     // business sitting in its database.

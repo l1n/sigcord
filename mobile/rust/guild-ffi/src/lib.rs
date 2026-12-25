@@ -39,6 +39,8 @@ mod app_badge;
 mod inbox;
 mod lanes;
 mod map;
+mod map_extras;
+mod map_picture;
 mod mark_unread;
 mod mention;
 mod message_view;
@@ -77,6 +79,7 @@ mod story_compose;
 mod present;
 mod copied;
 mod map_share_editor;
+mod map_stage;
 mod app_words;
 mod notify_buttons;
 mod notify_menu;
@@ -2765,6 +2768,9 @@ pub fn call(h: u64, request: &str) -> String {
         return out;
     }
     if let Some(out) = admin::route(&s, request) {
+        return out;
+    }
+    if let Some(out) = map_extras::route(h, &s, request) {
         return out;
     }
     if let Some(out) = map::route(&s, request) {

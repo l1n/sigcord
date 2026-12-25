@@ -30,11 +30,14 @@ store what we ask, or read our memory.
 | files opened, shared, pasted, recorded or picked | the system's temp or cache folder | what another app or a player needs as a file | **no**, as Signal's aren't once handed over |
 | notification pictures (Mac, Windows) | the cache folder | senders' photos, an hour | **no**: the system reads them |
 | iOS's share inbox | the app group | what's being shared in, until the app opens | **no**: the extension has no key |
+| the friend map's widgets (iOS) | the app group | friends' names, faces, lines and small maps, only while a widget is there | **no**: the extension has no key. Gone when the map goes off or the account closes |
+| the friend map's widgets (Android) | `map-widgets`, the app's no-backup folder | the same | whole file, always, by a Keystore key of its own |
 | map tiles | the cache folder | maps (their names say where was looked at) | **no** |
 | the debug log | the log folder | scrubbed of what was said and who | **no**: made to be shared |
 | `device-id`, `updates.json`, `appearance.json`, `shake.json`, Android's preferences, the update cache | | settings | **no** |
 
-Android has no widget and hands files to other apps through
+Android's widgets draw in our own process, so their copy can be encrypted
+(`MapWidgets.kt`). Android hands files to other apps through
 `AttachmentProvider` (`cacheDir/shared`, the "opened, shared" row).
 guild-admind's stores on the server are plain and untouched: it passes no
 vault.

@@ -237,7 +237,10 @@ mod tests {
             assert!(near(img.get_pixel(SIDE / 2, SIDE / 2).0, [0xFF, 0xC5, 0x3D]), "{:?}", img.get_pixel(SIDE / 2, SIDE / 2));
             assert_eq!(img.get_pixel(1, 1).0[3], 0);
             // A member's post still asks for their profile photo.
-            assert_eq!(sender_photo(you, &demo.bots[0].me().0, None).await, None, "Ada has no photo in the demo");
+            let ada = sender_photo(you, &demo.bots[0].me().0, None).await;
+            assert!(ada.as_deref() == Some(guild_core::demo::faces::portrait("Ada").as_slice()), "Ada's own, {:?} bytes", ada.map(|p| p.len()));
+            let linus = you.contacts().await.into_iter().find(|p| p.name == "Linus").unwrap().aci;
+            assert!(sender_photo(you, &linus.0, None).await.is_none(), "Linus has no photo in the demo");
         });
     }
 

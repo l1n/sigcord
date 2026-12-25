@@ -22,6 +22,7 @@ pub mod acted;
 mod app_groups;
 pub mod app_badge;
 pub mod bridge;
+mod closeness;
 pub mod in_common;
 pub mod inbox;
 mod linked;

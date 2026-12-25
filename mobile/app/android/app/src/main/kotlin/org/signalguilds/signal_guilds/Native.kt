@@ -26,6 +26,10 @@ object Native {
     var background: Background? = null
         private set
 
+    /** The friend map's home screen widgets (MapWidgets.kt). */
+    var widgets: MapWidgets? = null
+        private set
+
     /** The window, while there is one. */
     val host: MainActivity? get() = hostRef?.get()
 
@@ -51,6 +55,9 @@ object Native {
         // The build's own: the direct build's updater, nothing on Play's.
         Flavour.start(app, messenger)
         Whereabouts(app, MethodChannel(messenger, "signal_guilds/location"))
+        widgets = MapWidgets(app, MethodChannel(messenger, "signal_guilds/widgets"))
+        NowPlaying(app, MethodChannel(messenger, "signal_guilds/listening"))
+        Feel(app, MethodChannel(messenger, "signal_guilds/feel"))
         // Videos and GIFs in the chat and the viewer (Player.kt).
         Player(app, MethodChannel(messenger, "signal_guilds/player"), e.renderer)
         // Files are the window's (MainActivity replaces this handler), but

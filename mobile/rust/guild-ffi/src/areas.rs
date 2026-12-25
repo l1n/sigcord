@@ -3,7 +3,7 @@
 
 /// One of the areas' methods, answered; None for every other method.
 pub(crate) fn route(request: &str) -> Option<String> {
-    let doors: [fn(&str) -> Option<String>; 17] = [
+    let doors: [fn(&str) -> Option<String>; 18] = [
         crate::poll_words::route,
         crate::search_words::route,
         crate::debug_log_words::route,
@@ -13,6 +13,7 @@ pub(crate) fn route(request: &str) -> Option<String> {
         crate::present::route,
         crate::copied::route,
         crate::map_share_editor::route,
+        crate::map_stage::route,
         crate::app_words::route,
         crate::notify_buttons::route,
         crate::notify_menu::route,

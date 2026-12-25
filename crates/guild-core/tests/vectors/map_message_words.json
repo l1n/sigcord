@@ -1,0 +1,17 @@
+{
+ "about": "the message box on a friend's card on the map, and what's said once it's sent",
+ "core": "map_stage::look::message_hint, messaged",
+ "pure": "map_message_words",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "name": "Ada"
+   },
+   "out": {
+    "hint": "Message Ada",
+    "sent": "Sent to Ada"
+   }
+  }
+ ]
+}

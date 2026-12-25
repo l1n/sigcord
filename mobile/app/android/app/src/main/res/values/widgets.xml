@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The home screen's own list of widgets, read before we run: the same
+         words as core's (friend_map/widget.rs), checked by guild-ffi's tests
+         (map_extras.rs). -->
+    <string name="widget_friend">Friend</string>
+    <string name="widget_friend_about">One friend: where they are and what they\'re up to</string>
+    <string name="widget_friends">Friends</string>
+    <string name="widget_friends_about">Your friends on the map, closest first</string>
+    <string name="media_access">sigcord: what\'s playing</string>
+    <color name="widget_back">#FFFFFF</color>
+    <color name="widget_bar">#E6FFFFFF</color>
+    <color name="widget_text">#1E1F22</color>
+    <color name="widget_muted">#5C5E66</color>
+    <color name="widget_land">#C9E6B3</color>
+    <color name="widget_chip">#E8503A</color>
+    <dimen name="widget_round">16dp</dimen>
+</resources>

@@ -62,7 +62,7 @@ final class NotifyChannel: NSObject, UNUserNotificationCenterDelegate {
     let center = UNUserNotificationCenter.current()
     // Set before launch finishes, so a press that launched us arrives.
     center.delegate = self
-    center.setNotificationCategories(NotifyChannel.categories())
+    center.setNotificationCategories(NotifyChannel.categories().union(NotifyChannel.askCategories()))
     NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
       self?.spent = false
     }
@@ -82,6 +82,39 @@ final class NotifyChannel: NSObject, UNUserNotificationCenterDelegate {
       UNNotificationCategory(identifier: chatCategory, actions: [read], intentIdentifiers: [], options: []),
       UNNotificationCategory(identifier: replyCategory, actions: [read, reply], intentIdentifiers: [], options: []),
     ]
+  }
+
+  /// A friend map ask's answers are its buttons, in core's words, a
+  /// category for each kind of ask. iOS wants each category known whenever
+  /// the notification is looked at, so the last ones said are kept for the
+  /// next start: {kind: [{id, label, opens}]}.
+  static let askKey = "notify_asks"
+  static let answerPrefix = "answer:"
+
+  static func askCategories() -> Set<UNNotificationCategory> {
+    let kept = UserDefaults.standard.dictionary(forKey: askKey) as? [String: [[String: Any]]] ?? [:]
+    return Set(
+      kept.map { kind, answers in
+        UNNotificationCategory(
+          identifier: "sg-ask-\(kind)",
+          actions: answers.map {
+            UNNotificationAction(
+              identifier: answerPrefix + ($0["id"] as? String ?? ""), title: $0["label"] as? String ?? "",
+              options: $0["opens"] as? Bool == true ? [.foreground] : [])
+          }, intentIdentifiers: [], options: [])
+      })
+  }
+
+  /// The category for an ask with these answers, made known if it's new.
+  /// On `posting`.
+  private static func askCategory(_ kind: String, _ answers: [[String: Any]]) -> String {
+    var kept = UserDefaults.standard.dictionary(forKey: askKey) as? [String: [[String: Any]]] ?? [:]
+    if !NSArray(array: kept[kind] ?? []).isEqual(to: answers) {
+      kept[kind] = answers
+      UserDefaults.standard.set(kept, forKey: askKey)
+      UNUserNotificationCenter.current().setNotificationCategories(categories().union(askCategories()))
+    }
+    return "sg-ask-\(kind)"
   }
 
   /// The buttons' words from core (guild_core::notify_buttons, through
@@ -240,6 +273,14 @@ final class NotifyChannel: NSObject, UNUserNotificationCenterDelegate {
     content.userInfo = [
       "id": id, "group": group ?? "", "server": args["server"] as? String ?? "", "event": args["event"] as? String ?? "",
     ]
+    if let map = args["map"] as? [String: Any], let aci = map["aci"] as? String {
+      content.userInfo["map"] = aci
+      content.threadIdentifier = "map-\(aci)"
+      if let ask = map["ask"] as? String, let answers = map["answers"] as? [[String: Any]] {
+        content.userInfo["ask"] = ask
+        content.categoryIdentifier = askCategory(ask, answers)
+      }
+    }
     var shown: UNNotificationContent = content
     if let g = group, let chat = Chat(args) {
       content.categoryIdentifier = chat.canReply ? NotifyChannel.replyCategory : NotifyChannel.chatCategory
@@ -423,12 +464,33 @@ final class NotifyChannel: NSObject, UNUserNotificationCenterDelegate {
       DispatchQueue.main.async { self.press(action, done: completionHandler) }
       return
     }
+    if let aci = info["map"] as? String {
+      let ask = info["ask"] as? String ?? ""
+      let answer = kind.hasPrefix(NotifyChannel.answerPrefix) ? String(kind.dropFirst(NotifyChannel.answerPrefix.count)) : nil
+      let kept = UserDefaults.standard.dictionary(forKey: NotifyChannel.askKey) as? [String: [[String: Any]]] ?? [:]
+      let opens = kept[ask]?.first { $0["id"] as? String == answer }?["opens"] as? Bool ?? false
+      if let answer, !opens {
+        let action: [String: Any] = ["kind": "map", "aci": aci, "ask": ask, "answer": answer, "id": info["id"] as? Int ?? 0]
+        DispatchQueue.main.async { self.press(action, done: completionHandler) }
+        return
+      }
+      if kind != UNNotificationDismissActionIdentifier {
+        var map: [String: Any] = ["aci": aci, "ask": ask]
+        if let answer { map["answer"] = answer }
+        open(["map": map])
+      }
+      completionHandler()
+      return
+    }
     let event = info["event"] as? String ?? ""
     if kind == UNNotificationDefaultActionIdentifier && (!group.isEmpty || !event.isEmpty) {
-      let target: [String: Any] = ["group": group, "server": info["server"] as? String ?? "", "event": event]
-      launchTarget = target
-      channel.invokeMethod("opened", arguments: target)
+      open(["group": group, "server": info["server"] as? String ?? "", "event": event])
     }
     completionHandler()
+  }
+
+  private func open(_ target: [String: Any]) {
+    launchTarget = target
+    channel.invokeMethod("opened", arguments: target)
   }
 }

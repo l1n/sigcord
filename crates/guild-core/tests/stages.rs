@@ -6014,7 +6014,7 @@ async fn friend_map_sharing_watching_buzzing_bumping() {
     assert_eq!((count(&ada, &bea.me()), count(&bea, &ada.me())), (1, 1));
     let bumped = tokio::time::timeout(WAIT, async {
         loop {
-            if let Ok(MapEvent::Bump { with, count }) = bea_events.recv().await {
+            if let Ok(MapEvent::Bump { with, count, .. }) = bea_events.recv().await {
                 return (with, count);
             }
         }
@@ -6124,6 +6124,112 @@ async fn friend_map_buzzing_someone_who_doesnt_share_back() {
     assert_eq!(bea.map_moment(&e).unwrap().0, "Ada buzzed you");
 }
 
+/// Asked for, given, burst at, muted and shaken, over the network; and "How
+/// Bea sees you" sends nothing.
+#[tokio::test]
+async fn friend_map_asks_bursts_and_shakes() {
+    use guild_core::backend::Carry;
+    use guild_core::friend_map::shape::{Answer, AskKind, BurstArt};
+    use guild_core::friend_map::{wire, MapEvent, Share, ShareMode};
+    let net = MockNetwork::new();
+    let (ada_b, bea_b, linus) = (net.account("Ada"), net.account("Bea"), net.account("Linus"));
+    let (ada, bea) = (client(&ada_b).await, client(&bea_b).await);
+    friends(&ada, &bea).await;
+    let precise = Share { mode: Some(ShareMode::Precise), ..Default::default() };
+    for c in [&ada, &bea] {
+        c.map_set_timings(guild_core::friend_map::Timings { tick_ms: 20, ..Default::default() });
+        c.map_enable(true).await;
+        c.map_fix(here(37.8020, -122.4477, 80)).await;
+    }
+    // A location is asked only of someone we talk to, and once.
+    assert!(ada.map_ask(&linus.me(), AskKind::Location).await.is_err());
+    assert_eq!(ada.map_ask_pick("").iter().map(|p| p.aci.clone()).collect::<Vec<_>>(), [bea.me()]);
+    let mut events = ada.map_events();
+    ada.map_ask(&bea.me(), AskKind::Location).await.unwrap();
+    assert!(ada.map_ask(&bea.me(), AskKind::Location).await.is_err() && ada.map_ask_pick("").is_empty());
+    until("Bea is asked", || bea.map_view().asks.iter().any(|a| a.aci == ada.me() && a.answers.len() == 3)).await;
+    assert!(bea.map_answer(&ada.me(), AskKind::Location, Answer::Yes).await.unwrap().open_share);
+    assert!(ada.map_view().friends.is_empty(), "yes shares nothing by itself");
+    bea.map_share(&ada.me(), precise.clone()).await.unwrap();
+    until("Ada sees her", || ada.map_view().friends.len() == 1).await;
+    let mut said = vec![];
+    while let Ok(e) = events.try_recv() {
+        said.push(e);
+    }
+    assert!(said.contains(&MapEvent::Answered { by: bea.me(), kind: AskKind::Location, yes: true }), "{said:?}");
+    ada.map_share(&bea.me(), precise).await.unwrap();
+    until("Bea sees Ada", || bea.map_view().friends.len() == 1).await;
+
+    // A preview sends nothing and starts no capture.
+    let (log, capture) = (net.app_log().len(), ada.map_capture());
+    for mode in [ShareMode::Precise, ShareMode::Approximate, ShareMode::Ghost] {
+        let v = ada.map_seen_as(&bea.me(), Some(&Share { mode: Some(mode), weather: true, ..Default::default() }));
+        assert_eq!((v.title.as_str(), v.pin.unwrap().mode.as_str()), ("How Bea sees you", mode.as_str()));
+    }
+    assert_eq!((net.app_log().len(), ada.map_capture()), (log, capture));
+
+    // A burst: the count on both sides, and only its first wakes anyone.
+    let bursts = || -> Vec<(u32, Carry)> { net.app_carries().iter().filter_map(|(b, c)| if let Some(wire::Payload::Burst(w)) = wire::decode(b) { Some((w.n, *c)) } else { None }).collect() };
+    let wave = BurstArt::Emoji("👋".into());
+    assert_eq!(ada.map_burst(&bea.me(), wave.clone(), 3).await.unwrap().counter, "×3");
+    assert_eq!(ada.map_burst(&bea.me(), wave.clone(), 4).await.unwrap().count, 7);
+    ada.map_burst_end(&bea.me()).await;
+    until("Bea sees all seven", || bea.map_view().bursts.iter().any(|b| !b.mine && b.count == 7 && !b.going)).await;
+    until("both went", || bursts().len() == 2).await;
+    assert!(bursts().contains(&(3, Carry::Urgent)) && bursts().contains(&(7, Carry::Quiet)), "{:?}", bursts());
+    // Muted: nothing comes, and Ada can't tell.
+    bea.map_mute(&ada.me(), true);
+    ada.map_burst(&bea.me(), BurstArt::Buzz, 2).await.unwrap();
+    until("it went", || bursts().len() >= 3).await;
+    ada.map_ask(&bea.me(), AskKind::Hang).await.unwrap();
+    until("the ask is there to answer all the same", || bea.map_view().asks.iter().any(|a| a.kind == AskKind::Hang)).await;
+    assert!(bea.map_view().bursts.iter().all(|b| b.mine));
+
+    // Shaken together: they've met, at once.
+    assert_eq!(ada.map_shake().await.unwrap().near.len(), 1);
+    until("Bea's shake counts", || net.app_carries().iter().any(|(b, c)| wire::decode(b) == Some(wire::Payload::Shake) && *c == Carry::Now)).await;
+    bea.map_shake().await.unwrap();
+    until("both met", || [&ada, &bea].iter().all(|c| c.map_view().friends[0].bumps == 1 && c.map_view().friends[0].together)).await;
+}
+
+/// Together already, and then they shake: both see it, whoever was first,
+/// and it isn't another meeting.
+#[tokio::test]
+async fn friend_map_a_shake_shows_on_both_phones() {
+    use guild_core::friend_map::{MapEvent, Share, ShareMode, Timings};
+    let net = MockNetwork::new();
+    let (ada, bea) = (client(&net.account("Ada")).await, client(&net.account("Bea")).await);
+    friends(&ada, &bea).await;
+    let both = [(&ada, &bea), (&bea, &ada)];
+    for (c, to) in both {
+        c.map_set_timings(Timings { tick_ms: 20, bump_ms: 100, ..Default::default() });
+        c.map_enable(true).await;
+        c.map_fix(here(37.8020, -122.4477, 80)).await;
+        c.map_share(&to.me(), Share { mode: Some(ShareMode::Precise), ..Default::default() }).await.unwrap();
+    }
+    let met = || both.iter().all(|(c, _)| c.map_view().friends.first().is_some_and(|f| f.together && f.bumps == 1));
+    until("they're together", met).await;
+    let events = std::cell::RefCell::new(both.map(|(c, _)| (c.map_events(), vec![])));
+    ada.map_shake().await.unwrap();
+    bea.map_shake().await.unwrap();
+    until("both see the shake", || {
+        events.borrow_mut().iter_mut().all(|(rx, seen)| {
+            while let Ok(e) = rx.try_recv() {
+                // (The meeting itself may still be on its way.)
+                if let MapEvent::Bump { count, shaken: true, .. } = e {
+                    seen.push(count);
+                }
+            }
+            !seen.is_empty()
+        })
+    })
+    .await;
+    for (_, seen) in events.borrow().iter() {
+        assert_eq!(seen[..], [1]);
+    }
+    assert!(met(), "still the one meeting");
+}
+
 /// Ways Ada's location might never have reached Bea. The heartbeat stays at
 /// 15 minutes, so whatever shows came for a reason of its own.
 #[tokio::test]
@@ -6206,7 +6312,8 @@ async fn friend_map_stops_and_requests_pass() {
     // They've a chat, but Bea hasn't accepted it.
     ada.open_dm(&bea.me()).unwrap();
     bea.open_dm(&ada.me()).unwrap();
-    ada.map_share(&bea.me(), Share { mode: Some(ShareMode::Ghost), ..Default::default() }).await.unwrap();
+    ada.map_fix(here(37.77, -122.45, 80)).await;
+    ada.map_share(&bea.me(), Share { mode: Some(ShareMode::Precise), ..Default::default() }).await.unwrap();
     let sees = || bea.map_view().friends.iter().any(|f| f.aci == ada.me());
     let heard = net.app_log().len();
     until("a few heartbeats", || net.app_log().len() > heard + 2).await;
@@ -6219,6 +6326,36 @@ async fn friend_map_stops_and_requests_pass() {
     old.send_app_payload(&bea.me(), wire::encode(&wire::Payload::Stop).unwrap()).await.unwrap();
     until("the stop counts", || !sees()).await;
     until("the heartbeat puts her back", sees).await;
+}
+
+/// A frozen spot and a ghost go once, and still show when Bea accepts Ada's
+/// chat, and when her map has been off: Ada's asked nothing.
+#[tokio::test]
+async fn friend_map_what_stands_is_said_once() {
+    use guild_core::friend_map::{wire, Share, ShareMode};
+    let net = MockNetwork::new();
+    let (ada_b, bea_b) = (net.account("Ada"), net.account("Bea"));
+    let (ada, bea) = (client(&ada_b).await, client(&bea_b).await);
+    for c in [&ada, &bea] {
+        c.map_set_timings(quick_map());
+        c.map_enable(true).await;
+    }
+    ada.open_dm(&bea.me()).unwrap();
+    bea.open_dm(&ada.me()).unwrap();
+    let told = || net.app_carries().iter().filter(|(b, _)| matches!(wire::decode(b), Some(wire::Payload::Loc(_) | wire::Payload::Ghost))).count();
+    let mode = || bea.map_view().friends.first().map(|f| f.mode.clone());
+    ada.map_share(&bea.me(), Share { mode: Some(ShareMode::Frozen), frozen: Some((37.77, -122.45)), ..Default::default() }).await.unwrap();
+    until("it went", || told() == 1).await;
+    assert_eq!(mode(), None, "a request can't put themselves on the map");
+    bea.answer_request(&dm_group(&ada.me()).unwrap(), RequestAnswer::Accept).await.unwrap();
+    until("accepted, Ada shows", || mode().as_deref() == Some("frozen")).await;
+    bea.map_enable(false).await;
+    assert_eq!(mode(), None);
+    ada.map_share(&bea.me(), Share { mode: Some(ShareMode::Ghost), ..Default::default() }).await.unwrap();
+    until("the ghost went", || told() == 2).await;
+    bea.map_enable(true).await;
+    until("Ada's a ghost", || mode().as_deref() == Some("ghost")).await;
+    assert_eq!(told(), 2, "nothing more, either way");
 }
 
 /// Only one of our devices sends our location. The phone does by default;
@@ -6311,7 +6448,8 @@ async fn friend_map_persists_and_expires_while_closed() {
 
 /// The demo's map: Ada and Grace share made-up locations with You (Ada
 /// with the weather, Grace on her way somewhere), You have places, a
-/// visit and a footprint, and Ada next to You soon counts as together.
+/// visit and a footprint, and Ada next to You soon counts as together. The
+/// others are in the states a friend can be in.
 #[tokio::test]
 async fn friend_map_demo_world() {
     let demo = guild_core::demo::start(None, false).await.unwrap();
@@ -6326,8 +6464,17 @@ async fn friend_map_demo_world() {
     .await;
     let v = you.map_view();
     assert!(v.enabled && v.me.as_ref().and_then(|m| m.place.as_deref()) == Some("Studio"));
-    assert_eq!(v.shares.len(), 2);
+    assert!([&ada, &grace].iter().all(|a| v.shares.iter().any(|s| &s.aci == *a && s.on)));
     assert!(v.footprint.cells >= 2);
+    // The others: two together, one far off, one roughly here, one unheard.
+    let says = |name: &str| you.map_view().friends.into_iter().find(|f| f.name == name).map(|f| (f.status.unwrap(), f.story.count));
+    until("Mara and Theo are together", || says("Mara").is_some_and(|(s, _)| s.line == "At Dolores Park, with Theo")).await;
+    for (name, line, moments) in [("Theo", "With Mara", 3), ("Linus", "At the viewpoint", 5), ("Ines", "Somewhere around here", 0), ("Kofi", "Out of reach", 3)] {
+        let (status, count) = says(name).unwrap_or_else(|| panic!("no {name}"));
+        assert!(status.line == line && count >= moments, "{name}: {status:?}, {count}");
+    }
+    until("Linus asks to see You", || you.map_view().asks.iter().any(|a| a.name == "Linus" && !a.answers.is_empty())).await;
+    assert!(says("Ada").unwrap().1 >= 4 && says("Grace").unwrap().1 >= 4 && !you.map_story(None).items.is_empty());
     assert!(you.map_visits(10).iter().any(|v| v.place.as_deref() == Some("Mountain Lake") && v.end.is_some()));
     let g = v.friends.iter().find(|f| f.aci == grace).unwrap();
     let tr = g.trip.as_ref().unwrap();
@@ -6343,6 +6490,28 @@ async fn friend_map_demo_world() {
     let of = |a: &Aci| v.stickers.iter().find(|s| s.from.as_ref() == Some(a)).unwrap().clone();
     assert!(of(&ada).detail.starts_with("By your pin") && of(&ada).lat == v.me.as_ref().map(|m| m.lat));
     assert!(of(&grace).detail.starts_with("At this spot") && !of(&grace).movable);
+}
+
+/// Ada's side of the demo has You from the start, so she answers a shake
+/// made the moment it opens.
+#[tokio::test]
+async fn friend_map_demo_answers_a_shake() {
+    use guild_core::friend_map::MapEvent;
+    let demo = guild_core::demo::start(None, true).await.unwrap();
+    let (you, ada, grace) = (&demo.you, &demo.bots[0], &demo.bots[1]);
+    let mut events = you.map_events();
+    let shaken = you.map_shake().await.unwrap();
+    assert!(shaken.near.iter().any(|p| p.aci == ada.me()), "{shaken:?}");
+    let has = |c: &Client| c.map_view().friends.into_iter().find(|f| f.aci == you.me()).map(|f| f.mode);
+    assert_eq!((has(ada).as_deref(), has(grace).as_deref()), (Some("precise"), Some("approximate")), "each has what You share");
+    let met = async {
+        loop {
+            if let MapEvent::Bump { with, shaken: true, .. } = events.recv().await.unwrap() {
+                break with;
+            }
+        }
+    };
+    assert_eq!(tokio::time::timeout(Duration::from_secs(20), met).await.expect("Ada shakes back"), ada.me());
 }
 
 /// Stickers over the mock network: a Signal pack's at a spot for one

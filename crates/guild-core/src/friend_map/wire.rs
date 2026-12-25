@@ -23,12 +23,10 @@ pub enum Payload {
     /// Where we are, as the mode we share with this friend allows.
     #[serde(rename = "l")]
     Loc(Loc),
-    /// We're sharing, as a ghost: no location.
+    /// We're on the map, and not saying where. Nothing else, so nothing to
+    /// tell a phone in use by (older builds send their battery: ignored).
     #[serde(rename = "g")]
-    Ghost {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        bt: Option<u8>,
-    },
+    Ghost,
     /// We stopped sharing with you (or it expired): forget our location.
     #[serde(rename = "s")]
     Stop,
@@ -51,6 +49,9 @@ pub enum Payload {
         shares: std::collections::BTreeMap<crate::ids::Aci, super::Share>,
         #[serde(default)]
         trip: Option<super::trip::Trip>,
+        /// Since when each frozen spot is.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        frozen_at: std::collections::BTreeMap<crate::ids::Aci, u64>,
     },
     /// A sticker for you, new or changed.
     #[serde(rename = "st")]
@@ -58,9 +59,35 @@ pub enum Payload {
     /// A sticker of ours is down.
     #[serde(rename = "sx")]
     Unstick { id: u32 },
+    /// A burst's count so far.
+    #[serde(rename = "bu")]
+    Burst(super::burst::Wire),
+    /// Would you share your location, or hang out?
+    #[serde(rename = "ak")]
+    Ask { k: super::shape::AskKind, id: u32 },
+    /// Yes, or maybe later.
+    #[serde(rename = "an")]
+    Answer { k: super::shape::AskKind, id: u32, y: bool },
+    /// "I've just shaken my phone."
+    #[serde(rename = "sk")]
+    Shake,
     /// To our own other devices: a sticker of ours as it is now.
     #[serde(rename = "so")]
     OwnSticker(super::stickers::Mine),
+    /// What we're listening to (None: nothing any more).
+    #[serde(rename = "mu")]
+    Music {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        m: Option<super::listening::Track>,
+    },
+    /// We compare how much we've explored with you (or no longer), and,
+    /// once you do with us, our totals.
+    #[serde(rename = "xt")]
+    Explored {
+        on: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        n: Option<super::explored::Totals>,
+    },
 }
 
 impl Payload {
@@ -195,12 +222,14 @@ pub fn decode(bytes: &[u8]) -> Option<Payload> {
     match p {
         Payload::Loc(ref l) if !super::geo::valid(l.la, l.lo) => None,
         Payload::Sticker(s) => s.checked().map(Payload::Sticker),
+        Payload::Burst(b) => b.checked().map(Payload::Burst),
         p => Some(p),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::shape::AskKind;
     use super::*;
 
     fn loc() -> Loc {
@@ -226,9 +255,14 @@ mod tests {
         super::super::stickers::Wire { id: u32::MAX, v: u32::MAX, at: 1_765_000_000_000, p: Some((-37.7671, -122.4512)), z: 160, e: "👩🏽‍❤️‍💋‍👨🏽".into(), k: Some(("ab".repeat(16), "cd".repeat(32), u32::MAX)) }
     }
 
+    fn burst() -> super::super::burst::Wire {
+        super::super::burst::Wire { id: u32::MAX, n: 200, e: "👩🏽‍❤️‍💋‍👨🏽".into(), k: Some(("ab".repeat(16), "cd".repeat(32), u32::MAX)), x: true }
+    }
+
     #[test]
     fn round_trips_and_sizes_hide_the_kind() {
-        let all = [Payload::Loc(loc()), Payload::Ghost { bt: Some(50) }, Payload::Stop, Payload::Watch { on: true }, Payload::Buzz, Payload::Sticker(sticker()), Payload::Unstick { id: u32::MAX }];
+        let all = [Payload::Loc(loc()), Payload::Ghost, Payload::Stop, Payload::Watch { on: true }, Payload::Buzz, Payload::Sticker(sticker()), Payload::Unstick { id: u32::MAX },
+            Payload::Burst(burst()), Payload::Ask { k: AskKind::Location, id: u32::MAX }, Payload::Answer { k: AskKind::Hang, id: u32::MAX, y: false }, Payload::Shake];
         for p in &all {
             let b = encode(p).unwrap();
             assert_eq!(b.len(), 512, "{p:?} fits the common bucket");
@@ -242,7 +276,7 @@ mod tests {
         let shares = (0..300)
             .map(|i| (crate::ids::Aci::new(&format!("00000000-0000-4000-8000-{i:012}")), super::super::Share { mode: Some(super::super::ShareMode::Precise), ..Default::default() }))
             .collect();
-        let p = Payload::Handoff { at: 5, shares, trip: None };
+        let p = Payload::Handoff { at: 5, shares, trip: None, frozen_at: Default::default() };
         let b = encode(&p).unwrap();
         assert!(b.len() > FRIEND_MAX && BUCKETS.contains(&b.len()), "{}", b.len());
         assert_eq!(decode(&b), Some(p.clone()));
@@ -250,9 +284,10 @@ mod tests {
     }
 
     /// The payloads as builds before stickers know them (a copy, on
-    /// purpose): they read a sticker as nothing at all, and the rest as ever.
+    /// purpose): they read a sticker, a burst, an ask or a shake as nothing
+    /// at all, and the rest as ever.
     #[test]
-    fn older_builds_ignore_stickers() {
+    fn older_builds_ignore_what_came_later() {
         #[derive(Deserialize)]
         #[serde(tag = "t")]
         #[allow(dead_code)]
@@ -282,7 +317,9 @@ mod tests {
         };
         assert!(matches!(old(&Payload::Buzz), Some(Old::Buzz)));
         let mine = super::super::stickers::Mine { s: sticker(), to: Default::default(), by: None, gone: false, owed: Default::default(), owed_own: false, sent: 0 };
-        for p in [Payload::Sticker(sticker()), Payload::Unstick { id: 1 }, Payload::OwnSticker(mine.clone())] {
+        let track = super::super::listening::Track { t: "Night".into(), a: "Owls".into(), at: 1 };
+        let extras = [Payload::Music { m: Some(track) }, Payload::Music { m: None }, Payload::Explored { on: true, n: Some(Default::default()) }, Payload::Explored { on: false, n: None }];
+        for p in [Payload::Sticker(sticker()), Payload::Unstick { id: 1 }, Payload::OwnSticker(mine.clone()), Payload::Burst(burst()), Payload::Ask { k: AskKind::Location, id: 1 }, Payload::Answer { k: AskKind::Hang, id: 1, y: true }, Payload::Shake].into_iter().chain(extras) {
             assert!(old(&p).is_none(), "{p:?}");
         }
         assert!(Payload::OwnSticker(mine).is_own());

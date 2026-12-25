@@ -1,0 +1,4 @@
+// The widget extension's settings: only Flutter's generated ones, as
+// Share.xcconfig. Not Flutter/Debug.xcconfig: that links the Rust core,
+// which a widget doesn't use (it gets about 30 MB of memory).
+#include "../Flutter/Generated.xcconfig"

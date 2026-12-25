@@ -15,6 +15,7 @@ use std::time::Duration;
 
 pub mod chats;
 pub mod clips;
+pub mod faces;
 pub mod reports;
 pub mod stories;
 
@@ -28,7 +29,7 @@ pub struct Demo {
     pub last_places: std::collections::HashMap<GroupId, String>,
 }
 
-async fn wait_until<F: Fn() -> bool>(f: F, max: Duration) -> bool {
+pub(crate) async fn wait_until<F: Fn() -> bool>(f: F, max: Duration) -> bool {
     let start = std::time::Instant::now();
     while start.elapsed() < max {
         if f() {
@@ -50,6 +51,10 @@ pub async fn start(data_dir: Option<PathBuf>, live: bool) -> anyhow::Result<Demo
     let ada_b = net.account("Ada");
     let grace_b = net.account("Grace");
     let linus_b = net.account("Linus");
+    // Linus has no photo, as some don't.
+    for (who, name) in [(&you_b, "You"), (&ada_b, "Ada"), (&grace_b, "Grace")] {
+        net.set_profile(who, None, None, Some(faces::portrait(name)));
+    }
     // A made-up number (555-01xx is fictional), so a shared contact's
     // Message button finds Ada.
     net.set_number(&ada_b, "+1 555 010 0101");
@@ -318,8 +323,8 @@ pub async fn start(data_dir: Option<PathBuf>, live: bool) -> anyhow::Result<Demo
 
     let _ = wait_until(|| you.messages(&general, 50, None).iter().any(|m| !m.reactions.is_empty()), Duration::from_secs(2)).await;
 
-    // The friend map: Ada and Grace share made-up locations with You.
-    crate::friend_map::demo::populate(&you, &ada, &grace, &net, live).await;
+    // The friend map: made-up friends share made-up locations with You.
+    crate::friend_map::demo::populate(&you, &ada, &grace, &linus_b, &net, live).await;
 
     // Reports waiting for the moderators.
     reports::populate(&you, &grace, &linus_b, &general, &sid).await;

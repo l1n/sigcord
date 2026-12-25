@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:signal_guilds/friend_map.dart';
 import 'package:signal_guilds/map_draw.dart';
+import 'package:signal_guilds/map_play/seen_as.dart' show ShareChooser;
 import 'package:signal_guilds/native.dart' show NativeError;
 import 'package:signal_guilds/pure.dart';
 import 'package:signal_guilds/theme.dart';
@@ -24,7 +25,7 @@ Uint8List sampleList({int z = 14, int x = 2619, int y = 6331}) {
   void u32(int v) => b.add((ByteData(4)..setUint32(0, v, Endian.little)).buffer.asUint8List());
   void f32(double v) => b.add((ByteData(4)..setFloat32(0, v, Endian.little)).buffer.asUint8List());
   b.add(ascii.encode('SGMT'));
-  u8(1);
+  u8(2);
   u8(z);
   u32(x);
   u32(y);
@@ -34,6 +35,7 @@ Uint8List sampleList({int z = 14, int x = 2619, int y = 6331}) {
   u32(0x9DD0EEFF);
   f32(0);
   f32(1.4);
+  f32(15.5);
   u32(1);
   u32(4);
   for (final (px, py) in [(0, 0), (4096, 0), (4096, 2048), (0, 0)]) {
@@ -45,6 +47,7 @@ Uint8List sampleList({int z = 14, int x = 2619, int y = 6331}) {
   u32(0xFFFFFFFF);
   f32(2.8);
   f32(1.4);
+  f32(0);
   u32(1);
   u32(2);
   i16(-20);
@@ -98,10 +101,20 @@ class FakeSource implements MapSource {
       case 'map_look':
         return {
           'land': 0xF5F1E8,
-          'night': [
-            [0xF5F1E8, 0x1B1D20],
-            [0x9DD0EE, 0x1B3349],
-            [0xFFFFFF, 0x3B4048],
+          'auto': ['paper', 'night'],
+          'chosen': params['choose'] ?? 'auto',
+          'palettes': [
+            {'id': 'paper', 'label': 'Paper', 'dark': false, 'colors': <dynamic>[]},
+            {
+              'id': 'night',
+              'label': 'Night',
+              'dark': true,
+              'colors': [
+                [0xF5F1E8, 0x1B1D20],
+                [0x9DD0EE, 0x1B3349],
+                [0xFFFFFF, 0x3B4048],
+              ]
+            },
           ],
         };
       case 'map_source':
@@ -119,6 +132,8 @@ class FakeSource implements MapSource {
   Future<Uint8List?> avatar(String aci) async => null;
   @override
   bool get demo => true;
+  @override
+  Future<Map<String, dynamic>?> pickArt(BuildContext context) async => null;
 }
 
 /// Core's words for choosing whom to share with (friend_map::person).
@@ -159,6 +174,12 @@ Map<String, dynamic> enabledView() => {
           'watching_you': false,
           'distance_m': 24.0,
           'stale': false,
+          'look': {
+            'doing': 'With you',
+            'near': '20 m away · just now',
+            'line': 'With you',
+            'pin': 'With you',
+          },
           // Core's card lines (friend_map::words::facts), as the FFI sends them.
           'facts': [
             {'icon': 'distance', 'text': '20 m away'},
@@ -184,12 +205,16 @@ Map<String, dynamic> enabledView() => {
       'footprint': {'cells': 12, 'km2': 0.42, 'around_explored': 12, 'around_total': 256},
     };
 
+/// Ada's pin on the map.
+final adasPin = find.byKey(const ValueKey('map-pin-ada'));
+
 void main() {
   test('draw lists decode as guild-map writes them, and refuse junk', () {
     final bytes = sampleList();
     final d = DrawList.decode(bytes);
     expect((d.z, d.x, d.y), (14, 2619, 6331));
     expect(d.items.length, 2);
+    expect((d.items[0].from, d.items[1].from), (15.5, 0.0));
     expect(d.items[0].fill, isTrue);
     expect(d.items[0].color, const Color(0xFF9DD0EE));
     expect(d.items[1].paths.single, [-20, 3000, 4200, 3000]);
@@ -201,7 +226,7 @@ void main() {
     }
   });
 
-  test('the camera: screen round trips, zooming about a point, tiles', () {
+  test('the camera: screen round trips, turned too', () {
     final c = Camera(37.8027, -122.4485, 15);
     const s = Size(800, 600);
     expect(c.toScreen(37.8027, -122.4485, s), const Offset(400, 300));
@@ -209,15 +234,14 @@ void main() {
     final back = c.toScreen(la, lo, s);
     expect(back.dx, closeTo(123, 1e-6));
     expect(back.dy, closeTo(456, 1e-6));
-    final before = c.fromScreen(const Offset(200, 150), s);
-    c.zoomAt(1.5, const Offset(200, 150), s);
-    final p = c.toScreen(before.$1, before.$2, s);
-    expect(p.dx, closeTo(200, 1e-6));
-    expect(p.dy, closeTo(150, 1e-6));
-    final t = Camera(37.8027, -122.4485, 15).tiles(s);
-    expect(t.first.key, '14/2619/6331');
-    expect(t.every((p) => p.size == 512), isTrue);
-    expect(Camera(0, 179.99, 3).tiles(s).any((p) => p.x == 0), isTrue);
+    // Turned a quarter: east is up.
+    final e = Camera(37.8027, -122.4485, 15, 90);
+    final up = e.toScreen(37.8027, -122.4385, s);
+    expect(up.dx, closeTo(400, 1e-6));
+    expect(up.dy, lessThan(100));
+    final (ea, eo) = e.fromScreen(up, s);
+    expect(ea, closeTo(37.8027, 1e-9));
+    expect(eo, closeTo(-122.4385, 1e-9));
   });
 
   test('words are core’s', () {
@@ -229,13 +253,35 @@ void main() {
     expect(Pure.mapShareLabel('off', null), 'Not sharing');
   });
 
+  testWidgets('turning the map on is in view at any size of text, and the rest scrolls above it', (tester) async {
+    addTearDown(tester.view.reset);
+    for (final (screen, text) in [(const Size(411, 914), 1.0), (const Size(360, 640), 1.0), (const Size(360, 640), 2.0), (const Size(320, 568), 3.1), (const Size(800, 360), 2.0)]) {
+      tester.view
+        ..physicalSize = screen
+        ..devicePixelRatio = 1
+        ..padding = const FakeViewPadding(top: 32, bottom: 24);
+      await tester.pumpWidget(MaterialApp(
+          builder: (context, child) => MediaQuery(data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(text)), child: child!),
+          home: FriendMapScreen(source: FakeSource({'enabled': false, 'friends': [], 'shares': [], 'places': [], 'footprint': {}}))));
+      await tester.pumpAndSettle();
+      final button = find.widgetWithText(FilledButton, 'Turn on the friend map'), at = tester.getRect(button);
+      expect(button.hitTestable(), findsOneWidget, reason: '$screen $text');
+      expect(at.bottom, lessThanOrEqualTo(screen.height - 24), reason: 'over the phone’s bar: $screen $text');
+      expect(at.height, lessThan(screen.height / 2), reason: 'room to read: $screen $text');
+      final last = find.text('Map tiles and weather');
+      await tester.scrollUntilVisible(last, 100, scrollable: find.byType(Scrollable).first, maxScrolls: 200);
+      expect(tester.getRect(button), at, reason: 'it stays: $screen $text');
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   testWidgets('off until turned on: the onboarding, then the map', (tester) async {
     final src = FakeSource({'enabled': false, 'friends': [], 'shares': [], 'places': [], 'footprint': {}});
     await tester.pumpWidget(MaterialApp(home: FriendMapScreen(source: src)));
     await tester.pumpAndSettle();
     expect(find.text('See where your friends are'), findsOneWidget);
     expect(src.calls.where((c) => c.$1 != 'map_view' && c.$1 != 'map_look'), isEmpty, reason: 'nothing happens before turning it on');
-    await tester.scrollUntilVisible(find.text('Turn on the friend map'), 200);
     await tester.tap(find.text('Turn on the friend map'));
     await tester.pumpAndSettle();
     expect(src.calls.map((c) => c.$1), contains('map_enable'));
@@ -272,15 +318,23 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     await tester.pump();
     expect(find.text('Can’t reach the map service.'), findsNothing);
-    expect(find.text('81%'), findsOneWidget);
+    expect(find.text('81%'), findsNothing, reason: 'a battery that is neither low nor charging is no news');
     expect(src.calls.any((c) => c.$1 == 'map_view'), isTrue);
     // The pin: tap it, and Ada goes live while we look.
-    await tester.tap(find.text('81%'));
-    await tester.pump();
+    await tester.tap(adasPin);
+    await tester.pumpAndSettle();
     expect(src.calls.any((c) => c.$1 == 'map_watch' && c.$2['aci'] == 'ada' && c.$2['on'] == true), isTrue);
+    // Her card is in reach of a thumb; everything else is on her page.
+    expect(find.text('20 m away · just now'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('map-card-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('map-card-page')));
+    await tester.pumpAndSettle();
     expect(find.text('13°C, cloudy'), findsOneWidget);
     expect(find.text('Weather data by Open-Meteo.com'), findsOneWidget);
     expect(find.text('With you now · together once'), findsOneWidget);
+    await tester.tapAt(const Offset(200, 40));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Buzz'));
     await tester.pump();
     expect(src.calls.any((c) => c.$1 == 'map_buzz' && c.$2['aci'] == 'ada'), isTrue);
@@ -357,9 +411,13 @@ void main() {
     await tester.pumpAndSettle();
     // Ada's share: precise, always, place names on.
     final e = Pure.mapShareEditor('precise', null, located: false);
-    for (final m in (e['modes'] as List).cast<Map>()) {
-      final chip = tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, m['label'] as String));
-      expect(chip.selected, m['chosen'], reason: '$m');
+    // Sharing already, Off is a button of its own.
+    expect(find.descendant(of: find.byKey(const ValueKey('share-stop')), matching: find.text(e['stop'] as String)), findsOneWidget);
+    expect(find.byKey(const ValueKey('share-off')), findsNothing);
+    for (final m in (e['modes'] as List).cast<Map>().where((m) => m['mode'] != 'off')) {
+      final choice = find.byKey(ValueKey('share-${m['mode']}'));
+      expect(find.descendant(of: choice, matching: find.text(m['label'] as String)), findsOneWidget);
+      expect(tester.widget<Semantics>(find.ancestor(of: choice, matching: find.byType(Semantics)).first).properties.checked, m['chosen'], reason: '$m');
     }
     expect(find.text(e['explain'] as String), findsOneWidget);
     expect(tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Always')).selected, isTrue);
@@ -412,10 +470,14 @@ void main() {
       await tester.tap(find.text('Member of Family'));
       await tester.pumpAndSettle();
       // Their settings, saying which Sam; nothing's shared yet.
-      expect(find.text('Share with Sam'), findsOneWidget);
+      expect(find.byType(ShareChooser), findsOneWidget);
       expect(find.text('Member of Family'), findsOneWidget);
       expect(src.calls.any((c) => c.$1 == 'map_share'), isFalse);
-      await tester.tap(find.widgetWithText(ChoiceChip, 'Precise'));
+      await tester.tap(find.byKey(const ValueKey('share-precise')));
+      await tester.pumpAndSettle();
+      expect(src.calls.any((c) => c.$1 == 'map_share'), isFalse, reason: 'not before Save');
+      await tester.ensureVisible(find.byKey(const ValueKey('share-save')));
+      await tester.tap(find.byKey(const ValueKey('share-save')));
       await tester.pumpAndSettle();
       expect(src.calls.lastWhere((c) => c.$1 == 'map_share').$2['aci'], 'sam2');
       await done(tester);
@@ -437,30 +499,29 @@ void main() {
     const sam = {'aci': 'sam1', 'name': 'Sam'};
     testWidgets('from their menu: their settings at once', (tester) async {
       await open(tester, shareWith: sam);
-      expect(find.text('Share with Sam'), findsOneWidget);
+      expect(find.byType(ShareChooser), findsOneWidget);
       expect(find.text('+1 555 010 0102'), findsOneWidget);
       await done(tester);
     });
 
     testWidgets('from their menu, the map off: turning it on comes first', (tester) async {
       final src = await open(tester, enabled: false, shareWith: sam);
-      expect(find.text('Share with Sam'), findsNothing);
+      expect(find.byType(ShareChooser), findsNothing);
       expect(src.calls.any((c) => c.$1 == 'map_enable' || c.$1 == 'map_share'), isFalse);
-      await tester.scrollUntilVisible(find.text('Turn on the friend map'), 200);
       await tester.tap(find.text('Turn on the friend map'));
       await tester.pumpAndSettle();
-      expect(find.text('Share with Sam'), findsOneWidget);
+      expect(find.byType(ShareChooser), findsOneWidget);
       expect(src.calls.any((c) => c.$1 == 'map_share'), isFalse);
       await done(tester);
     });
 
     testWidgets('from their menu, another device shares: that comes first', (tester) async {
       final src = await open(tester, here: false, shareWith: sam);
-      expect(find.text('Share with Sam'), findsNothing);
+      expect(find.byType(ShareChooser), findsNothing);
       await tester.tap(find.text('Share my location from this phone'));
       await tester.pumpAndSettle();
       expect(src.calls.any((c) => c.$1 == 'map_source'), isTrue);
-      expect(find.text('Share with Sam'), findsOneWidget);
+      expect(find.byType(ShareChooser), findsOneWidget);
       await done(tester);
     });
   });
@@ -474,32 +535,36 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: FriendMapScreen(source: src)));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
+    // Beside Ada we're one pin, which says so, and what she's doing.
     final pin = find.bySemanticsLabel('Your location');
-    expect(pin, findsOneWidget);
-    final was = tester.getCenter(pin);
+    expect(pin, findsNothing);
+    final both = find.bySemanticsLabel(RegExp('^You and Ada, .+'));
+    expect(both, findsOneWidget);
+    expect(find.text('You and Ada'), findsOneWidget);
+    final was = tester.getCenter(both);
     // A fix 300 m north (the map doesn't follow; the pin does).
     src.view = {
       ...src.view,
       'me': {...(src.view['me'] as Map<String, dynamic>), 'lat': 37.80465},
     };
     await tester.pump(const Duration(seconds: 2));
-    await tester.pump();
+    // It glides there.
+    await tester.pumpAndSettle();
     final now = tester.getCenter(pin);
     expect(was.dy - now.dy, greaterThan(40), reason: 'north is up');
-    expect((now.dx - was.dx).abs(), lessThan(1));
+    expect(both, findsNothing);
+    expect(find.bySemanticsLabel(RegExp('^Ada, .+')), findsWidgets);
     handle.dispose();
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 7));
   });
 
-  test("dark themes get the map's night colours", () {
+  test("a palette's colours stand in for the style's", () {
     const day = MapLook.day();
-    const night = MapLook.night({0xF5F1E8: 0x1B1D20});
+    const night = MapLook({0xF5F1E8: 0x1B1D20}, dark: true);
     expect(day.of(land), land);
     expect(night.of(land), const Color(0xFF1B1D20));
     expect(night.of(const Color(0x80F5F1E8)), const Color(0x801B1D20), reason: 'alpha is kept');
-    // One the table doesn't know is inverted and dimmed, as in Rust.
-    expect(night.of(const Color(0xFFF0F0F0)), const Color(0xFF1B1B1B));
     expect(night.dark && !day.dark, isTrue);
   });
 
@@ -515,7 +580,7 @@ void main() {
       await tester.pumpWidget(MaterialApp(theme: buildTheme(p), home: FriendMapScreen(source: src)));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.text('81%'), findsOneWidget, reason: p.id);
+      expect(adasPin, findsOneWidget, reason: p.id);
     }
     Palette.current = defaultPalette;
     await tester.tap(find.text('Sharing'));

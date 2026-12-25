@@ -449,6 +449,19 @@ pub const APP_PAYLOAD_MAGICS: &[&[u8]] = &[crate::friend_map::wire::MAGIC, crate
 /// devices; a friend's is at most 1 KiB).
 pub const MAX_APP_PAYLOAD: usize = 61440;
 
+/// What Signal's server does with an app payload for devices that aren't
+/// connected (those that are get it at once, whichever it is).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Carry {
+    /// Kept for them, and their phones are pushed at once.
+    #[default]
+    Urgent,
+    /// Kept for them, with a quiet push at most every 20 minutes.
+    Quiet,
+    /// Not kept, and nothing's pushed.
+    Now,
+}
+
 /// Whether bytes are one of our apps' payloads.
 pub fn is_app_payload(bytes: &[u8]) -> bool {
     bytes.len() <= MAX_APP_PAYLOAD && APP_PAYLOAD_MAGICS.iter().any(|m| bytes.starts_with(m))
@@ -927,6 +940,11 @@ pub trait Backend: Send + Sync + 'static {
     /// message with nothing else in it (which Signal's apps ignore too).
     async fn send_app_payload(&self, _to: &Aci, _bytes: Vec<u8>) -> BResult<()> {
         Err(BackendError::Unsupported("app payloads"))
+    }
+    /// The same, saying what it may wake. A backend that can't tell them
+    /// apart sends it as ever.
+    async fn send_app_payload_as(&self, to: &Aci, bytes: Vec<u8>, _carry: Carry) -> BResult<()> {
+        self.send_app_payload(to, bytes).await
     }
     /// How Signal on our phone organises plain chats: chat folders, pinned
     /// chats, archived, muted and marked-unread chats, from Signal's

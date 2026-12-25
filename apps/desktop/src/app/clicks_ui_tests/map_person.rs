@@ -18,13 +18,21 @@ impl Sweep {
         self.vcx().debug_bounds(selector).is_some()
     }
 
-    /// Waits for it, then clicks its middle.
-    fn press(&self, selector: &'static str) {
+    /// Waits for it, brings it into sight if it's further down the map's
+    /// panel, then clicks its middle.
+    pub(super) fn press(&self, selector: &'static str) {
         let start = Instant::now();
         while !self.sees(selector) {
             assert!(start.elapsed() < crate::test_wait::WAIT, "no {selector} on screen");
             self.cx.executor().advance_clock(Duration::from_millis(50));
             std::thread::sleep(Duration::from_millis(10));
+        }
+        let at = self.vcx().debug_bounds(selector).unwrap().center();
+        let below = self.vcx().debug_bounds("map-panel").filter(|p| at.x > p.left() && at.x < p.right()).map(|p| at.y - p.center().y);
+        if let Some(by) = below.filter(|by| *by > px(0.)) {
+            let position = self.vcx().debug_bounds("map-panel").unwrap().center();
+            self.vcx().simulate_event(ScrollWheelEvent { position, delta: ScrollDelta::Pixels(point(px(0.), -by)), ..Default::default() });
+            self.draw();
         }
         let at = self.vcx().debug_bounds(selector).unwrap().center();
         self.vcx().simulate_click(at, Modifiers::default());

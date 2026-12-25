@@ -33,6 +33,8 @@ import 'sticker_perf.dart' show openStickerShot;
 import 'sticker_pack.dart' show showStickerPack;
 import 'discover.dart';
 import 'friend_map.dart';
+import 'map_extras.dart' show openMapExtra;
+import 'map_play/shown.dart';
 import 'debug_log.dart';
 import 'dms.dart';
 import 'emoji.dart';
@@ -101,6 +103,13 @@ class _HomeScreenState extends State<HomeScreen> {
     noteVisits(store);
     notifier.onEvent = (_) {
       if (mounted) showEvents(context, store);
+    };
+    // A friend's burst, ask or answer, pressed: the map at them, or the
+    // settings for sharing with them.
+    notifier.onMap = (person, share) {
+      if (!mounted) return;
+      if (FriendMapHub.goTo case final goTo?) return goTo(person, share);
+      showFriendMap(context, store, at: share ? null : person['aci'] as String?, shareWith: share ? person : null);
     };
     notifier.start();
     presence.start();
@@ -193,6 +202,11 @@ class _HomeScreenState extends State<HomeScreen> {
       return lounge;
     }
 
+    if (open.startsWith('${mapPlayStates}away-')) return unawaited(sendMapPlay(StoreMapSource(store), open));
+    if (open.startsWith(mapPlayStates)) {
+      mapPlayShow = open;
+      return unawaited(showFriendMap(context, store));
+    }
     switch (open) {
       case 'drawer':
         scaffold.currentState?.openDrawer();
@@ -358,6 +372,8 @@ class _HomeScreenState extends State<HomeScreen> {
         if (mounted) showDiscoverySettings(context, store);
       case 'friend-map' || 'friend-map-pin' || 'friend-map-share' || 'friend-map-places' || 'friend-map-footprint' || 'friend-map-onboarding' || 'friend-map-sticker' || 'friend-map-sticker-put':
         if (mounted) showFriendMap(context, store, open: open);
+      case 'map-explored' || 'map-recap' || 'map-closest' || 'map-listening' || 'map-listening-ask' || 'map-widgets':
+        if (mounted) openMapExtra(Navigator.of(context), StoreMapSource(store), open);
       case 'vanity':
         screenshotFlags.add('vanity');
         if (mounted) showInvite(context, store);

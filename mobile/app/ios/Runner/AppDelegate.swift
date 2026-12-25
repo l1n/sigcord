@@ -11,11 +11,13 @@ import UIKit
   private var audio: AudioChannel?
   private var calls: CallsChannel?
   private var location: LocationChannel?
+  private var feel: FeelChannel?
   private var captcha: CaptchaChannel?
   private var shareIn: ShareInChannel?
   private var viewOnce: ViewOnceChannel?
   private var player: PlayerChannel?
   private var shake: ShakeChannel?
+  private var widgets: MapWidgetsChannel?
 
   // A ShakeWindow, for iOS's shake (below). With Main.storyboard, UIKit
   // takes the delegate's window when it has one.
@@ -55,6 +57,8 @@ import UIKit
         self?.window?.rootViewController
       }
       location = LocationChannel(messenger: registrar.messenger())
+      // The friend map's taps and hums (Feel.swift).
+      feel = FeelChannel(messenger: registrar.messenger())
       // Signal's spam check, in a web view of our own (Captcha.swift).
       captcha = CaptchaChannel(messenger: registrar.messenger()) { [weak self] in self?.window?.rootViewController }
       // View-once media: covered while the screen is captured, and its video player (ViewOnce.swift).
@@ -63,6 +67,8 @@ import UIKit
       player = PlayerChannel(messenger: registrar.messenger(), textures: registrar.textures())
       // Shares from the Share extension's inbox (ShareIn.swift).
       shareIn = ShareInChannel(messenger: registrar.messenger())
+      // The friend map's home screen widgets (MapWidgets.swift).
+      widgets = MapWidgetsChannel(messenger: registrar.messenger())
       // Shake to open the debug log (ShakeChannel, below).
       let shake = ShakeChannel(messenger: registrar.messenger()) { [weak self] in self?.window?.rootViewController }
       (window as? ShakeWindow)?.shaken = { [weak shake] in shake?.shaken() }
@@ -75,6 +81,12 @@ import UIKit
         }
     }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  /// A widget's tap. (sigcord://share needs nothing done: ShareIn.swift.)
+  override func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
+    if widgets?.opened(url) == true { return true }
+    return super.application(app, open: url, options: options)
   }
 
   /// All we keep: our data folder (lib/main.dart, appDataDir) and the app
