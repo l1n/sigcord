@@ -34,6 +34,7 @@ mod map_buzz;
 mod map_person;
 mod names;
 mod new_group;
+mod own_username;
 mod person_menu;
 mod plain_group;
 mod reentry_lint;

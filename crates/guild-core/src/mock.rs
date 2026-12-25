@@ -725,6 +725,14 @@ impl MockNetwork {
         n.deliver(&[of.me.clone()].into(), None, &BackendEvent::StorageChanged);
     }
 
+    /// The account's phone changes its username or its link, and nothing
+    /// else in storage.
+    pub fn set_own_username(&self, who: &Aci, username: crate::own_username::OwnUsername) {
+        let mut n = self.net.lock().unwrap();
+        n.chat_orgs.entry(who.clone()).or_default().username = Some(username);
+        n.deliver(&[who.clone()].into(), None, &BackendEvent::StorageChanged);
+    }
+
     /// How many times the account's devices read it.
     pub fn chat_organisation_reads(&self, of: &MockBackend) -> u32 {
         self.net.lock().unwrap().chat_org_reads.get(&of.me).copied().unwrap_or(0)

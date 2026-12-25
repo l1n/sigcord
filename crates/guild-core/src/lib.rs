@@ -69,6 +69,7 @@ pub mod notify_fold;
 pub mod notify_buttons;
 pub mod notify_menu;
 pub mod outbox;
+pub mod own_username;
 pub mod paste;
 pub mod staging;
 pub mod planner;

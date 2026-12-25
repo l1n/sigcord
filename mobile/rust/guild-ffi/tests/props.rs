@@ -77,7 +77,7 @@ const METHODS: &[&str] = &[
     "set_invite_limits", "set_automod", "set_rules", "agree_to_rules",
     "set_invites", "reset_invite_link", "join_requests", "approve_join", "deny_join", "preview_invite", "join_by_link",
     "demo.invites", "demo.welcome", "channel_overrides", "set_channel_override", "group_mention_names", "export_template", "create_server_from_template",
-    "profile", "avatar", "set_share_presence", "set_presence", "set_custom_status", "my_presence", "go_offline", "animated_emoji",
+    "profile", "avatar", "set_share_presence", "set_presence", "set_custom_status", "my_presence", "own_username", "go_offline", "animated_emoji",
     "start_sticker", "sticker_shelf", "recent_stickers", "search_stickers", "set_sticker_order", "remove_sticker_pack", "move_sticker_pack",
 ];
 

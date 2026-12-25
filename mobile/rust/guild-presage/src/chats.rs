@@ -5,6 +5,9 @@
 //! (`preferredReactionEmoji`): read here too, in the same reading (see
 //! DESIGN.md, Recent emoji and quick reactions).
 //!
+//! So are our own username and its link (docs/design/own-profile.md, Our
+//! username), which are never logged.
+//!
 //! And the call links our devices made (call_link_sync.rs).
 //!
 //! Read only: nothing here writes a storage record, and nothing may. presage's
@@ -18,6 +21,7 @@ use base64::Engine as _;
 use guild_core::backend::BResult;
 use guild_core::chats::{ChatFolder, ChatMarks, ChatOrganisation};
 use guild_core::ids::{dm_group, Aci, GroupId};
+use guild_core::own_username::OwnUsername;
 use presage::libsignal_service::content::ContentBody;
 use presage::libsignal_service::master_key::StorageServiceKey;
 use presage::libsignal_service::StorageService;
@@ -26,7 +30,7 @@ use presage::proto::chat_folder_record::FolderType;
 use presage::proto::manifest_record::identifier::Type;
 use presage::proto::storage_record::Record;
 use presage::proto::sync_message::{fetch_latest, Content as SyncContent};
-use presage::proto::{recipient, ChatFolderRecord, ManifestRecord, Recipient, StorageRecord, SyncMessage};
+use presage::proto::{recipient, AccountRecord, ChatFolderRecord, ManifestRecord, Recipient, StorageRecord, SyncMessage};
 use presage::store::StateStore;
 
 /// Records per read request (as presage reads them).
@@ -109,6 +113,7 @@ pub(crate) fn organise(me: &Aci, records: impl IntoIterator<Item = StorageRecord
             Some(Record::Account(a)) => {
                 org.pinned = a.pinned_conversations.iter().filter_map(pinned_chat).collect();
                 org.preferred_reactions = a.preferred_reaction_emoji.clone();
+                org.username = Some(own_username(&a));
                 if let Some(g) = dm_group(me) {
                     let marks = ChatMarks { archived: a.note_to_self_archived, marked_unread: a.note_to_self_marked_unread, ..Default::default() };
                     set(&mut org, g, marks);
@@ -156,6 +161,13 @@ pub(crate) fn organise(me: &Aci, records: impl IntoIterator<Item = StorageRecord
     org
 }
 
+/// Our username and its link (see docs/design/own-profile.md, Our
+/// username); an empty one if the account has none.
+fn own_username(a: &AccountRecord) -> OwnUsername {
+    let (entropy, server_id) = a.username_link.as_ref().map(|l| (&l.entropy[..], &l.server_id[..])).unwrap_or_default();
+    OwnUsername::of_record(&a.username, entropy, server_id)
+}
+
 fn group_of(master_key: &[u8]) -> Option<GroupId> {
     <[u8; 32]>::try_from(master_key).ok().map(|mk| mapping::group_id_of(&mk))
 }
@@ -196,7 +208,7 @@ fn folder(f: &ChatFolderRecord) -> ChatFolder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use presage::proto::{account_record, AccountRecord, ContactRecord, GroupV2Record};
+    use presage::proto::{account_record, ContactRecord, GroupV2Record};
     use presage::proto::sync_message::FetchLatest;
     use prost::Message as _;
 
@@ -294,6 +306,30 @@ mod tests {
     }
 
     #[test]
+    fn our_username_and_link_follow_the_account_record() {
+        use guild_core::client::username_link;
+        let read = |username: &str, link: Option<account_record::UsernameLink>| {
+            organise(&Aci(ME.into()), [rec(Record::Account(AccountRecord { username: username.into(), username_link: link, ..Default::default() }))]).username.unwrap()
+        };
+        let link = |e: u8| Some(account_record::UsernameLink { entropy: vec![e; 32], server_id: vec![6; 16], color: account_record::username_link::Color::Olive as i32 });
+
+        let first = read("moth.27", link(5));
+        assert_eq!(first.name, "moth.27");
+        let url = first.link.clone().unwrap();
+        assert_eq!(username_link(&url), Some(url.clone()), "a link we'd look up ourselves");
+        // The phone reset the link, then took another username without one,
+        // then removed it.
+        let reset = read("moth.27", link(7));
+        assert!(reset.link.is_some_and(|l| l != url));
+        assert_eq!(read("owl.31", None), OwnUsername { name: "owl.31".into(), link: None });
+        assert_eq!(read("", None), OwnUsername::default(), "read, and there's none");
+        // Halves that aren't Signal's sizes: no link rather than a wrong one.
+        assert_eq!(read("owl.31", Some(account_record::UsernameLink { entropy: vec![5; 31], ..Default::default() })).link, None);
+        // No account record read: not known.
+        assert_eq!(organise(&Aci(ME.into()), []).username, None);
+    }
+
+    #[test]
     fn field_numbers_match_signals_proto() {
         let mk = [9u8; 32];
         // StorageRecord.chatFolder = 8: ChatFolderRecord { identifier 1,
@@ -350,7 +386,8 @@ mod tests {
         // AccountRecord (StorageRecord.account = 4): noteToSelfArchived 5,
         // noteToSelfMarkedUnread 10, pinnedConversations 14
         // (PinnedConversation.groupMasterKey 4), preferredReactionEmoji 20
-        // (repeated string).
+        // (repeated string), username 33, usernameLink 35 (entropy 1,
+        // serverId 2, color 3).
         let mut pin = vec![];
         bytes(4, &mk, &mut pin);
         let mut a = vec![];
@@ -360,6 +397,12 @@ mod tests {
         for e in ["😮", "👍", "❤️", "😂", "🙏", "😢"] {
             bytes(20, e.as_bytes(), &mut a);
         }
+        bytes(33, b"moth.27", &mut a);
+        let mut l = vec![];
+        bytes(1, &[5; 32], &mut l);
+        bytes(2, &[6; 16], &mut l);
+        num(3, 4, &mut l);
+        bytes(35, &l, &mut a);
         let mut account_rec = vec![];
         bytes(4, &a, &mut account_rec);
 
@@ -377,6 +420,7 @@ mod tests {
         assert_eq!(org.pinned, [grp]);
         assert_eq!(org.accepted, [chat(BO)], "whitelisted, field 10");
         assert_eq!(org.preferred_reactions, ["😮", "👍", "❤️", "😂", "🙏", "😢"], "field 20, in order");
+        assert_eq!(org.username, Some(OwnUsername::of_record("moth.27", &[5; 32], &[6; 16])), "fields 33 and 35");
     }
 
     #[test]

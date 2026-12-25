@@ -52,7 +52,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Ada'), findsOneWidget);
     expect(find.text('Engines'), findsOneWidget);
-    expect(calls.map((c) => c.$1), ['my_profile', 'avatar']);
+    expect(calls.map((c) => c.$1), ['my_profile', 'own_username', 'avatar']);
     expect(find.text('Change photo'), findsOneWidget);
 
     // Signal's rule comes back from core and shows; nothing closes.

@@ -288,6 +288,8 @@ pub async fn start(data_dir: Option<PathBuf>, live: bool) -> anyhow::Result<Demo
                 ],
                 pinned: vec![family.id],
                 chats: [(books.id, ChatMarks { archived: true, ..Default::default() })].into(),
+                // Our own username (made up, its link too).
+                username: Some(crate::own_username::OwnUsername::of_record("moonlit.27", &std::array::from_fn::<u8, 32, _>(|i| (i as u8).wrapping_mul(37) ^ 0x5A), &[0x4D; 16])),
                 ..Default::default()
             },
         );

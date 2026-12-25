@@ -71,6 +71,7 @@ mod my_profile;
 pub mod notify;
 mod notify_menu;
 mod older;
+mod own_username;
 pub mod own_video;
 mod paste;
 mod new_group;

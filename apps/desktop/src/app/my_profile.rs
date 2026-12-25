@@ -96,6 +96,8 @@ pub struct MyProfileSettings {
     zoom: Entity<SliderState>,
     pan_x: Entity<SliderState>,
     pan_y: Entity<SliderState>,
+    /// Our username, under the form (own_username.rs).
+    username: Entity<super::own_username::OwnUsernameSection>,
     /// Our profile as last loaded; None until it is.
     loaded: Option<MyProfileView>,
     current_photo: Option<Arc<Image>>,
@@ -140,6 +142,7 @@ impl MyProfileSettings {
         })
         .detach();
         MyProfileSettings {
+            username: cx.new(|_| super::own_username::OwnUsernameSection::new(app.clone())),
             app,
             given,
             family,
@@ -459,6 +462,7 @@ impl Render for MyProfileSettings {
                     .when(self.loaded.is_none() && self.said.is_none(), |d| d.child(div().text_sm().text_color(t::faint()).child("Loading your profile…"))),
             )
             .children(self.said.as_ref().map(|(text, err)| div().pt_1().text_sm().text_color(if *err { t::danger_text() } else { t::green() }).child(SharedString::from(text.clone()))))
+            .child(div().pt_5().child(self.username.clone()))
     }
 }
 

@@ -1214,6 +1214,8 @@ class _HomeScreenState extends State<HomeScreen> {
           await Future<void>.delayed(const Duration(milliseconds: 250));
           if (store.channel != null) await store.selectChannel(store.channel!);
         }
+      case 'my-profile':
+        showMyProfile(context, store);
       case 'find-username':
         await showNewMessage(context, store);
       case 'find-link':
@@ -2275,7 +2277,7 @@ class _SelfBar extends StatelessWidget {
                 ListTile(
                   leading: const Icon(Icons.account_circle_outlined),
                   title: const Text('My profile'),
-                  subtitle: const Text('Your name, photo and About on Signal'),
+                  subtitle: const Text('Your name, photo, About and username on Signal'),
                   onTap: () {
                     Navigator.pop(ctx);
                     showMyProfile(context, store);

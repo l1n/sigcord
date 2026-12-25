@@ -38,6 +38,7 @@ mod mention;
 mod mod_reason;
 mod new_group;
 mod new_message;
+mod own_username;
 mod plain_group;
 mod play;
 mod prepare_text;

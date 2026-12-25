@@ -222,7 +222,7 @@ impl GuildApp {
     #[cfg(feature = "screenshot")]
     pub fn debug_own_check(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         let form = super::safety::open_user_settings(cx.entity(), window, cx);
-        form.read(cx).scroll.set_offset(point(px(0.), px(-560.)));
+        form.read(cx).scroll.set_offset(point(px(0.), px(-860.)));
         self.camera_test(on, cx);
     }
 

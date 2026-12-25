@@ -4315,6 +4315,21 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 window.close_all_dialogs(cx);
             });
         }
+        // ------------------------------------- our own username (demo's), then none
+        for (name, none) in [("65d-own-username", false), ("65e-own-username-none", true)] {
+            if let (true, Some(net)) = (none, NET.get()) {
+                net.set_own_username(&you.me(), Default::default());
+                settle(cx, 1500).await;
+            }
+            let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_own_username(window, cx)));
+            settle(cx, 400).await;
+            frames(handle, cx).await;
+            let _ = capture(handle, shot(name), cx);
+            let _ = cx.update_window(handle, |_, window, cx| {
+                use gpui_kit::component::WindowExt as _;
+                window.close_all_dialogs(cx);
+            });
+        }
         // ------------------------------------------------------ backups
         {
             let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_user_settings(window, cx)));

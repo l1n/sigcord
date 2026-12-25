@@ -12,6 +12,7 @@ import 'dms.dart';
 import 'emoji.dart';
 import 'image_viewer.dart' show viewAvatar;
 import 'in_common.dart';
+import 'own_username.dart';
 import 'person_menu.dart' show personActions, personTiles;
 import 'pure.dart';
 import 'store.dart';
@@ -228,6 +229,11 @@ Future<void> showMyStatus(BuildContext context, GuildStore store) async {
                         onPressed: () => store.setCustomStatus(null, null, null),
                       ),
                 onTap: () => showCustomStatus(ctx, store),
+              ),
+              OwnUsername(
+                call: store.guild.call,
+                changes: store.guild.changes,
+                builder: (_, view) => CopyUsernameTile(view: view, say: store.showNotice),
               ),
               const SizedBox(height: 8),
             ]),

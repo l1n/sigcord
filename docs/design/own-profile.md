@@ -60,3 +60,29 @@ emoji, and the photo.
   name from the FetchLatest (Signal Android refreshes its own profile on it,
   and then writes the AccountRecord itself), rather than uploading its old
   one first. That's from Signal's apps as we know them, not tested here.
+
+### Our username (`own_username.rs`)
+
+sigcord could look other people up by username but never said what ours is.
+My Profile now shows it, with its link and the QR code Signal's phones scan,
+and the status menu copies it in one tap.
+
+* **Where it comes from.** The account record on Signal's storage service
+  (`AccountRecord.username` 33, `usernameLink` 35: 32 bytes of entropy and
+  the server's 16-byte id for it). guild-presage's `chats.rs` reads that
+  record already, so the username rides on `ChatOrganisation` and is saved
+  with it. The link is `https://signal.me/#eu/` and the entropy then the id
+  as base64url, what `username_link` takes back. presage's own `Settings`
+  isn't the place: presage logs it whole when it applies the record.
+* **When.** As the rest of it (see DESIGN.md, Signal's chat organisation):
+  at each start, when the phone says storage changed, and half-hourly. The
+  last reading's manifest version is only in memory, so the first read after
+  an update takes every record: an account linked before this gets its
+  username then, without linking again. Until it has, My Profile says "Not
+  read from Signal yet", not that there's none.
+* **Never in a log.** Whoever has the link can find us, so `OwnUsername` and
+  its view say only whether there is one in their `Debug`. A copy goes
+  plainly, not as a secret: it's made to be passed on.
+* **Read only.** Making, changing or removing a username, or resetting the
+  link, changes the real account, and the new one has to be written to the
+  account record or the phone won't know it. That's Signal's app's to do.

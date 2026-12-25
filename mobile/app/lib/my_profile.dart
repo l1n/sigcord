@@ -11,6 +11,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import 'attachments.dart' show NativeFiles;
+import 'own_username.dart';
 import 'pure.dart';
 import 'store.dart' show GuildStore, Json;
 import 'theme.dart';
@@ -27,6 +28,8 @@ Future<void> showMyProfile(BuildContext context, GuildStore store) => Navigator.
       builder: (_) => MyProfileScreen(
         call: store.guild.call,
         me: store.me,
+        changes: store.guild.changes,
+        say: store.showNotice,
         onSaved: () => store.showNotice('Profile saved. Your phone and other devices will update too.'),
       ),
     ));
@@ -153,8 +156,14 @@ class _PhotoCropScreenState extends State<PhotoCropScreen> {
 }
 
 class MyProfileScreen extends StatefulWidget {
-  const MyProfileScreen({super.key, required this.call, required this.me, this.onSaved, this.pickPhoto});
+  const MyProfileScreen({super.key, required this.call, required this.me, this.changes = const Stream.empty(), this.say, this.onSaved, this.pickPhoto});
   final CoreCall call;
+
+  /// Core's changes, for the username under the form (own_username.dart).
+  final Stream<Map<String, dynamic>> changes;
+
+  /// Says that something was copied, where the system doesn't.
+  final void Function(String)? say;
 
   /// Our ACI (for our current photo).
   final String me;
@@ -367,6 +376,16 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
           'Everyone you chat with on Signal sees your profile, in these apps and in Signal’s. '
           'Your phone and other linked devices are told to update.',
           style: TextStyle(fontSize: 12, color: Palette.muted),
+        ),
+        OwnUsername(
+          // Kept as the spinner above goes, not read again.
+          key: const ValueKey('own-username'),
+          call: widget.call,
+          changes: widget.changes,
+          builder: (_, view) => Padding(
+            padding: const EdgeInsets.only(top: 24, bottom: 16),
+            child: OwnUsernameSection(view: view, say: widget.say ?? (_) {}),
+          ),
         ),
       ]),
     );

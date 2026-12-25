@@ -104,6 +104,11 @@ pub struct ChatOrganisation {
     /// and read with it (see DESIGN.md, Recent emoji and quick reactions).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub preferred_reactions: Vec<String>,
+    /// Our own username and its link (`AccountRecord.username` and
+    /// `usernameLink`), read with it too. None until a build that reads it
+    /// has; an empty one says the account has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<crate::own_username::OwnUsername>,
     /// Call links our devices made (`CallLinkRecord`), read with the rest.
     /// Handed on at once to client/call_links.rs: passkeys don't belong in
     /// this, which is saved with the engine's state.

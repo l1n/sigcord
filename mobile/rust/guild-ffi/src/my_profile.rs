@@ -2,6 +2,10 @@
 //!
 //! ```text
 //! my_profile → {given_name, family_name, about, about_emoji, has_avatar}
+//! own_username → {title, name?, link?, none?, note, link_note?, copy, copy_link,
+//!                 share_link, copied, link_copied, menu}
+//!   our Signal username and its link as last read from Signal
+//!   (guild_core::own_username); ask again on `{"type": "servers"}`
 //! photo_open {path} → {width, height, preview}
 //!   the picked picture the right way up; preview is a base64 JPEG of it
 //!   (at most 1024 px), for choosing the square
@@ -55,6 +59,7 @@ pub(crate) fn read_picture(path: &str) -> anyhow::Result<Vec<u8>> {
 pub(crate) fn handle(s: &Arc<Session>, c: &Client, req: Req) -> anyhow::Result<Value> {
     Ok(match req {
         Req::MyProfile => super::to_value(s.rt.block_on(c.my_profile())?)?,
+        Req::OwnUsername => super::to_value(c.own_username())?,
         Req::PhotoOpen { path } => {
             let src = my_profile::open_photo(&read_picture(&path)?)?;
             json!({"width": src.width, "height": src.height, "preview": B64.encode(&src.preview)})

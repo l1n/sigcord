@@ -400,7 +400,8 @@ impl GuildApp {
                         this.faces.menu = false;
                         super::safety::open_user_settings(cx.entity(), w, cx);
                     })),
-            );
+            )
+            .children(self.copy_username_row(cx));
         let h = window.viewport_size().height;
         Some(deferred(anchored().anchor(Anchor::BottomLeft).position(point(px(80.), h - px(58.))).snap_to_window_with_margin(px(8.)).child(menu)).with_priority(3).into_any_element())
     }

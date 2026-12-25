@@ -780,6 +780,9 @@ enum Req {
     Avatar { member: String },
     // ---- our own profile (my_profile.rs)
     MyProfile,
+    /// Our Signal username and its link, with their words
+    /// (guild_core::own_username); "servers" says to ask again.
+    OwnUsername,
     SetMyProfile {
         given_name: String,
         #[serde(default)]
@@ -1416,7 +1419,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         | Req::DemoStickerChat { .. }
         | Req::StickerPackView { .. }
         | Req::StickerPackAct { .. }) => stickers::handle(s, &c, r)?,
-        r @ (Req::MyProfile | Req::SetMyProfile { .. } | Req::PhotoOpen { .. } | Req::PhotoPrepare { .. }) => my_profile::handle(s, &c, r)?,
+        r @ (Req::MyProfile | Req::OwnUsername | Req::SetMyProfile { .. } | Req::PhotoOpen { .. } | Req::PhotoPrepare { .. }) => my_profile::handle(s, &c, r)?,
         Req::Status
         | Req::AtRestDo { .. }
         | Req::Link { .. }
@@ -3211,6 +3214,26 @@ mod tests {
 
     /// "My profile" through the JSON API, on the demo: pick, preview and
     /// crop a photo, save, and Signal's rules as errors.
+    #[test]
+    fn own_username_through_json_api() {
+        let h = start_session(r#"{"mode":"demo","live":false}"#).unwrap();
+        assert!(drain_until(h, |v| v["type"] == "ready"));
+        // Read from the demo's storage as it starts.
+        let mut u = ok(h, json!({"method": "own_username"}));
+        for _ in 0..200 {
+            if !u["name"].is_null() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            u = ok(h, json!({"method": "own_username"}));
+        }
+        assert_eq!((u["title"].as_str(), u["name"].as_str()), (Some("Username"), Some("moonlit.27")));
+        let link = u["link"].as_str().unwrap();
+        assert_eq!(guild_core::client::username_link(link).as_deref(), Some(link));
+        assert!(u["none"].is_null() && u["link_note"].is_string());
+        sg_stop(h);
+    }
+
     #[test]
     fn my_profile_through_json_api() {
         let dir = std::env::temp_dir().join(format!("guild-ffi-profile-{}-{}", std::process::id(), guild_core::ids::now_ms()));
