@@ -69,7 +69,7 @@ class Voice(private val app: Context, channel: MethodChannel) {
     private fun startRecording(): String {
         stopRecord()
         release()
-        val dir = File(app.cacheDir, "outgoing/" + UUID.randomUUID()).apply { mkdirs() }
+        val dir = File(AttachmentProvider.outgoingDir(app), UUID.randomUUID().toString()).apply { mkdirs() }
         val out = File(dir, "voice-message.m4a")
         @Suppress("DEPRECATION")
         val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(app) else MediaRecorder()

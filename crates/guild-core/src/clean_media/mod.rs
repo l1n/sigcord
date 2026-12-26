@@ -19,10 +19,15 @@ mod boxes;
 mod exif;
 mod gif;
 mod heif;
+mod icc;
 mod jpeg;
+mod matroska;
 mod movie;
 mod png;
 mod riff;
+mod song;
+mod sound;
+mod tiff;
 
 #[cfg(test)]
 mod tests;
@@ -338,16 +343,34 @@ impl Plan {
     }
 }
 
+/// What takes the notes out of a file that starts like this; None for one
+/// that isn't a picture, video or sound.
+fn cleaner(head: &[u8]) -> Option<fn(&mut Src) -> Res<Option<Plan>>> {
+    Some(match head {
+        [0xFF, 0xD8, ..] => jpeg::plan,
+        h if h.starts_with(png::SIGNATURE) => |s| png::plan(s).map(Some),
+        h if h.starts_with(b"GIF87a") || h.starts_with(b"GIF89a") => |s| gif::plan(s).map(Some),
+        h if h.starts_with(b"RIFF") && h.get(8..12) == Some(b"WEBP") => |s| riff::webp(s).map(Some),
+        h if matches!(h.get(..4), Some(b"RIFF" | b"RF64" | b"BW64")) && h.get(8..12) == Some(b"WAVE") => |s| riff::wav(s).map(Some),
+        h if h.starts_with(b"RIFF") && h.get(8..12) == Some(b"AVI ") => |s| riff::avi(s).map(Some),
+        h if h.starts_with(b"FORM") && matches!(h.get(8..12), Some(b"AIFF" | b"AIFC")) => |s| riff::aiff(s).map(Some),
+        h if h.starts_with(b"caff") => |s| sound::caf(s).map(Some),
+        h if h.starts_with(b"\x1A\x45\xDF\xA3") => |s| matroska::plan(s).map(Some),
+        h if h.starts_with(b"OggS") => |s| sound::ogg(s).map(Some),
+        h if h.starts_with(b"fLaC") => |s| sound::flac(s).map(Some),
+        h if sound::has_notes(h) || sound::may_be_mp3(h) => |s| sound::plain(s).map(Some),
+        h if boxes::is_boxes(h) => |s| boxes::plan(s).map(Some),
+        h if tiff::is_tiff(h) => |s| tiff::plan(s).map(Some),
+        h if tiff::is_makers(h) => |_| Err(Trouble::Raw),
+        _ => return None,
+    })
+}
+
 /// What a file needs before it goes; None if it may go as it is.
 fn plan(src: &mut Src) -> Res<Option<Plan>> {
-    let head = src.upto(0, 16)?;
-    let p = match &head[..] {
-        [0xFF, 0xD8, ..] => jpeg::plan(src)?,
-        h if h.starts_with(png::SIGNATURE) => Some(png::plan(src)?),
-        h if h.starts_with(b"GIF87a") || h.starts_with(b"GIF89a") => Some(gif::plan(src)?),
-        h if h.starts_with(b"RIFF") && h.get(8..12) == Some(b"WEBP") => Some(riff::webp(src)?),
-        h if boxes::is_boxes(h) => Some(boxes::plan(src)?),
-        _ => None,
+    let p = match cleaner(&src.upto(0, 16)?) {
+        Some(plan) => plan(src)?,
+        None => sound::by_its_end(src)?,
     };
     Ok(p.and_then(|p| p.unless_same(src.len)))
 }

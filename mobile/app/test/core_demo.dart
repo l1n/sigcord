@@ -17,9 +17,10 @@ class CoreDemo {
   final DynamicLibrary _lib;
   final int _handle;
 
-  factory CoreDemo.start() {
+  /// With [more] in its config, as Guild.start takes one.
+  factory CoreDemo.start([Map<String, dynamic> more = const {}]) {
     final lib = DynamicLibrary.open(Pure.hostLibrary);
-    final config = jsonEncode({'mode': 'demo', 'live': false}).toNativeUtf8();
+    final config = jsonEncode({'mode': 'demo', 'live': false, ...more}).toNativeUtf8();
     final h = lib.lookupFunction<Uint64 Function(Pointer<Utf8>), int Function(Pointer<Utf8>)>('sg_start')(config);
     malloc.free(config);
     if (h == 0) throw StateError('the demo did not start');

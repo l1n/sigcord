@@ -19,6 +19,7 @@ import 'emoji.dart';
 import 'mention_field.dart';
 import 'pure.dart';
 import 'sending.dart';
+import 'steady.dart';
 import 'store.dart';
 import 'theme.dart';
 import 'threads.dart';
@@ -304,14 +305,25 @@ class MediaCover extends StatelessWidget {
   final GuildStore store;
   final Json? cover;
 
-  Future<Uint8List?> _bytes() async {
-    final a = cover!;
+  /// Videos' first frames, once each (a few dozen kept): asked for at every
+  /// draw, they were made again at every draw.
+  static final _frames = Expando<Map<String, Future<Uint8List?>>>();
+
+  Future<Uint8List?> _bytes(Json a) {
     if (a['kind'] == 'picture') return store.attachmentBytes(a);
-    try {
-      return await NativeFiles.thumbnail((await store.localFile(a)).path);
-    } catch (_) {
-      return null;
-    }
+    final frames = _frames[store] ??= {}, id = a['id'] as String? ?? '';
+    final hit = frames.remove(id);
+    if (hit != null) return frames[id] = hit;
+    if (frames.length >= 48) frames.remove(frames.keys.first);
+    return frames[id] = () async {
+      Uint8List? frame;
+      try {
+        frame = await NativeFiles.thumbnail((await store.localFile(a)).path);
+      } catch (_) {}
+      // Asked again next time.
+      if (frame == null) frames.remove(id);
+      return frame;
+    }();
   }
 
   @override
@@ -321,9 +333,9 @@ class MediaCover extends StatelessWidget {
     if (a == null) return blank;
     final video = a['kind'] == 'video' || a['kind'] == 'gif';
     final px = (240 * MediaQuery.devicePixelRatioOf(context)).ceil();
-    return FutureBuilder<Uint8List?>(
+    return Loaded<Uint8List>(
       key: ValueKey(a['id']),
-      future: _bytes(),
+      future: _bytes(a),
       builder: (context, snap) {
         final b = snap.data;
         if (b == null) {

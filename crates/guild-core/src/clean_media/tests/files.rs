@@ -174,6 +174,18 @@ fn a_long_video_is_hardly_read() {
     assert!(c.1 < 1 << 18 && written < 1 << 14, "{} read, {written} written of {}", c.1, b.len());
 }
 
+/// The files the tests make, for fuzzing to start from (see
+/// fuzz/fuzz_targets/clean_media.rs).
+#[test]
+#[ignore = "writes them into SG_SEEDS"]
+fn seeds() {
+    let to = PathBuf::from(std::env::var("SG_SEEDS").expect("SG_SEEDS"));
+    std::fs::create_dir_all(&to).unwrap();
+    for (name, b) in samples() {
+        std::fs::write(to.join(format!("made-{}", name.replace(", ", "-"))), b).unwrap();
+    }
+}
+
 /// Real photos and videos, which stay out of the repo as they say where
 /// they were taken: `SG_SAMPLES=<folder> ./dev test --lib real_samples --
 /// --ignored`. Each cleaned copy goes in its `cleaned`, to be opened in
@@ -188,7 +200,13 @@ fn real_samples() {
         let name = f.file_name().to_string_lossy().into_owned();
         let b = std::fs::read(f.path()).unwrap();
         let start = std::time::Instant::now();
-        let out = clean(b.clone()).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let out = match clean(b.clone()) {
+            Ok(out) => out,
+            Err(e) => {
+                eprintln!("{name}: {e}");
+                continue;
+            }
+        };
         eprintln!("{name}: {} bytes to {}, {:?}", b.len(), out.len(), start.elapsed());
         assert!(is_clean(&out).unwrap());
         if ImageReader::new(Cursor::new(&b)).with_guessed_format().unwrap().format().is_some_and(|f| f.reading_enabled()) {

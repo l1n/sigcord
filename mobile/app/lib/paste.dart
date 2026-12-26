@@ -84,7 +84,8 @@ ContentInsertionConfiguration keyboardPictures(void Function(PickedFile) stage, 
 /// (BMP, HEIC, TIFF) go as PNG where they can be decoded.
 const _kept = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp'};
 
-/// A pasted picture saved as `pasted-<time>.<ext>`, to send like a file.
+/// A pasted picture saved as `pasted-<time>.<ext>`, to send like a file,
+/// where picked ones are.
 Future<PickedFile> savePasted(Uint8List data, String mime, {String? dir, DateTime? now}) async {
   var bytes = data;
   var type = mime.toLowerCase();
@@ -102,7 +103,8 @@ Future<PickedFile> savePasted(Uint8List data, String mime, {String? dir, DateTim
   }
   if (type == 'image/jpg') type = 'image/jpeg';
   final name = 'pasted-${Pure.fileStamp(now ?? DateTime.now())}.$ext';
-  final f = File('${dir ?? await NativeFiles.tempDir()}/$name');
+  final f = File('${dir ?? await NativeFiles.outgoingDir() ?? await NativeFiles.tempDir()}/$name');
+  await f.parent.create(recursive: true);
   await f.writeAsBytes(bytes, flush: true);
   return PickedFile(path: f.path, name: name, size: bytes.length, mime: type);
 }

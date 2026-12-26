@@ -2,7 +2,8 @@
 //! text, times, EXIF and chunks of anyone's own go, and what follows the
 //! end. A chunk kept is kept whole, its checksum too.
 
-use super::{be32, exif, Plan, Res, Src};
+use super::{be32, exif, icc, Plan, Res, Src};
+use std::io::Read;
 
 pub(super) const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
@@ -31,7 +32,10 @@ pub(super) fn plan(src: &mut Src) -> Res<Plan> {
             }
             return Ok(p);
         }
-        if needed {
+        let whose = if kind == b"iCCP" { profile(&src.bytes(at + 8, len.into())?) } else { None };
+        if let Some(new) = whose {
+            p.put(new);
+        } else if needed {
             p.keep(at, end - at);
         } else if kind == b"eXIf" && !turned {
             turned = true;
@@ -45,6 +49,20 @@ pub(super) fn plan(src: &mut Src) -> Res<Plan> {
         }
         at = end;
     }
+}
+
+/// A colour profile that says whose display it is, as it may go: a Mac's
+/// screenshots have one.
+fn profile(data: &[u8]) -> Option<Vec<u8>> {
+    let name = data.iter().position(|b| *b == 0)?;
+    let mut old = vec![];
+    // Packed, after its name and how it's packed. No profile is longer.
+    flate2::read::ZlibDecoder::new(data.get(name + 2..)?).take(8 << 20).read_to_end(&mut old).ok()?;
+    let new = icc::anonymous(&old)?;
+    let mut packed = flate2::read::ZlibEncoder::new(&new[..], flate2::Compression::best());
+    let mut out = b"ICC Profile\0\0".to_vec();
+    packed.read_to_end(&mut out).ok()?;
+    Some(chunk(b"iCCP", &out))
 }
 
 pub(super) fn chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {

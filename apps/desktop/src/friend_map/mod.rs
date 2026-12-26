@@ -350,7 +350,13 @@ pub struct MapScreen {
     fog: bool,
     /// The palette chosen (guild_map::palette), on this device.
     colours: String,
+    /// Over the map for a few seconds: the answer to something done here.
     banner: Option<(String, Instant)>,
+    /// A moment that came by itself, there once no answer is.
+    moment: Option<(String, Instant)>,
+    /// How many times Buzz was pressed.
+    #[cfg(test)]
+    buzzes: usize,
     place_name: Entity<InputState>,
     said: Option<(String, bool)>,
     /// The screenshots show the onboarding even though the demo is on.
@@ -438,7 +444,7 @@ impl MapScreen {
                 if this
                     .update(cx, |s, cx| {
                         if let Some(b) = banner {
-                            s.say(b);
+                            s.moment = Some((b, Instant::now()));
                         }
                         s.reload(cx)
                     })
@@ -504,6 +510,9 @@ impl MapScreen {
             fog: false,
             colours: colours_file().map_or(palette::AUTO.into(), |f| palette::load(&f)),
             banner: None,
+            moment: None,
+            #[cfg(test)]
+            buzzes: 0,
             place_name,
             said: None,
             onboarding: false,
@@ -522,9 +531,7 @@ impl MapScreen {
             self.seen = Some(self.client.map_seen_as(&who, None));
         }
         self.rain();
-        if self.banner.as_ref().is_some_and(|(_, at)| at.elapsed() > Duration::from_secs(6)) {
-            self.banner = None;
-        }
+        self.clear_banner();
         cx.notify();
     }
 
@@ -552,6 +559,27 @@ impl MapScreen {
     /// Over the map for a few seconds.
     fn say(&mut self, text: String) {
         self.banner = Some((text, Instant::now()));
+    }
+
+    /// What's over the map now. A moment doesn't take the place of an
+    /// answer: "You're with Ada" came 2 ms after "Buzzed Sam" and nobody
+    /// could have read that.
+    fn over_the_map(&self) -> Option<&str> {
+        self.banner.as_ref().or(self.moment.as_ref()).map(|(text, _)| text.as_str())
+    }
+
+    /// What has been there long enough goes. A moment that waited for an
+    /// answer has its own few seconds after it.
+    fn clear_banner(&mut self) {
+        let over = |b: &Option<(String, Instant)>| b.as_ref().is_some_and(|(_, at)| at.elapsed() > Duration::from_secs(6));
+        if over(&self.banner) {
+            self.banner = None;
+            if let Some((_, at)) = &mut self.moment {
+                *at = Instant::now();
+            }
+        } else if self.banner.is_none() && over(&self.moment) {
+            self.moment = None;
+        }
     }
 
     // ------------------------------------------------------------ actions
@@ -736,6 +764,10 @@ impl MapScreen {
     fn buzz(&mut self, who: Aci, cx: &mut Context<Self>) {
         let c = self.client.clone();
         (self.said, self.banner) = (None, None);
+        #[cfg(test)]
+        {
+            self.buzzes += 1;
+        }
         self.run(cx, async move { c.map_buzz(&who).await }, |s, said, _| s.say(said));
     }
 
@@ -1122,7 +1154,13 @@ impl MapScreen {
         self.find_people(cx);
     }
 
-    /// The banner, and what the panel says.
+    /// How many times Buzz was pressed, and the moment that's up or waits.
+    #[cfg(test)]
+    pub fn debug_buzzes(&self) -> (usize, Option<String>) {
+        (self.buzzes, self.moment.as_ref().map(|m| m.0.clone()))
+    }
+
+    /// The answer over the map, and what the panel says.
     #[cfg(test)]
     pub fn debug_said(&self) -> (Option<String>, Option<String>) {
         (self.banner.as_ref().map(|b| b.0.clone()), self.said.as_ref().map(|s| s.0.clone()))
@@ -1501,7 +1539,7 @@ impl MapScreen {
     fn render_notices(&mut self, w: f64, cx: &mut Context<Self>) -> Div {
         let incoming = self.render_incoming(cx);
         let pill = |text: String| lifted(div().max_w_full().px_4().py_1p5().rounded(px(18.)).bg(alpha(t::menu(), 0.96)), 8.).text_sm().text_color(t::text_strong()).child(SharedString::from(text));
-        let banner = self.banner.as_ref().map(|(text, _)| pill(text.clone()).debug_selector(|| "map-banner".into()));
+        let banner = self.over_the_map().map(|text| pill(text.to_string()).debug_selector(|| "map-banner".into()));
         let looking = self.view.looking.clone().map(|text| {
             div().flex().items_center().gap_1p5().px_3().py_1().rounded(px(14.)).bg(alpha(t::menu(), 0.96)).text_xs().text_color(t::text()).child(tw::icon("eye", px(13.)).text_color(t::green())).child(SharedString::from(text))
         });

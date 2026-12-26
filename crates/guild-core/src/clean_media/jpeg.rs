@@ -9,7 +9,8 @@
 //! would: what isn't a marker is skipped, and one cut short in its picture
 //! shows what there is of it. One cut short before that is damaged.
 
-use super::{exif, Plan, Res, Src, Trouble};
+use super::{exif, icc, Plan, Res, Src, Trouble};
+use std::collections::BTreeMap;
 
 const ICC: &[u8] = b"ICC_PROFILE\0";
 const EXIF: &[u8] = b"Exif\0";
@@ -20,6 +21,7 @@ pub(super) fn plan(src: &mut Src) -> Res<Option<Plan>> {
     p.keep(0, 2);
     let mut at = 2;
     let (mut frame, mut scan, mut turned) = (false, false, false);
+    let mut whose: Option<BTreeMap<u64, Vec<u8>>> = None;
     while let Some(m) = next_marker(src, at)? {
         let mark = m.0;
         at = match mark {
@@ -70,7 +72,18 @@ pub(super) fn plan(src: &mut Src) -> Res<Option<Plan>> {
                     }
                 }
             }
-            0xE2 if src.upto(data, 12)? == ICC && len > 14 => p.keep(start, end - start),
+            0xE2 if !scan && src.upto(data, 12)? == ICC && len > 14 => {
+                if whose.is_none() {
+                    whose = Some(profile(src, start)?);
+                }
+                match whose.as_mut().and_then(|w| w.remove(&start)) {
+                    Some(new) => {
+                        p.keep(start, ICC_HEAD);
+                        p.put(new);
+                    }
+                    None => p.keep(start, end - start),
+                }
+            }
             0xEE => {
                 let b = src.bytes(data, (len - 2).min(12))?;
                 if b.len() == 12 && b.starts_with(b"Adobe") {
@@ -99,6 +112,89 @@ pub(super) fn plan(src: &mut Src) -> Res<Option<Plan>> {
         true if !scan => Err(Trouble::Damaged),
         sure => Ok((sure || (frame && scan)).then_some(p)),
     }
+}
+
+/// A segment's mark and length, what it is, and which part of how many.
+const ICC_HEAD: u64 = 18;
+
+/// The colour profile from the segment at `at` on, if it says whose
+/// display it is: each segment's part of it, as it may go. A long one is
+/// in several, now and then with others between.
+fn profile(src: &mut Src, mut at: u64) -> Res<BTreeMap<u64, Vec<u8>>> {
+    let (mut all, mut parts) = (vec![], vec![]);
+    loop {
+        let h = src.upto(at, ICC_HEAD)?;
+        let len = super::be16(&h, 2).map_or(0, u64::from);
+        if h.starts_with(&[0xFF, 0xFF]) {
+            at += 1;
+            continue;
+        }
+        // Up to the picture; there can't be more parts than 255.
+        if h.len() as u64 != ICC_HEAD || h[0] != 0xFF || matches!(h[1], 0..=0xBF | 0xD0..=0xDA) || len < 2 || at + 2 + len > src.len || parts.len() == 255 {
+            break;
+        }
+        if h[1] != 0xE2 || h[4..16] != *ICC || len < ICC_HEAD - 2 {
+            at += 2 + len;
+            continue;
+        }
+        let b = src.bytes(at + ICC_HEAD, len + 2 - ICC_HEAD)?;
+        parts.push((at, b.len()));
+        all.extend(b);
+        at += 2 + len;
+    }
+    let mut out = BTreeMap::new();
+    if let Some(new) = icc::anonymous(&all) {
+        let mut rest = &new[..];
+        for (at, n) in parts {
+            let (here, more) = rest.split_at(n);
+            out.insert(at, here.to_vec());
+            rest = more;
+        }
+    }
+    Ok(out)
+}
+
+/// What to blank in the JPEG from `at` to `end`, inside a file where
+/// nothing may move: the same as [`plan`] leaves out. A segment keeps its
+/// mark and its length, which every reader steps over.
+pub(super) fn notes(src: &mut Src, at: u64, end: u64) -> Res<Vec<(u64, u64)>> {
+    let mut out = vec![];
+    if src.upto(at, (end - at).min(2))? != [0xFF, 0xD8] {
+        return Ok(out);
+    }
+    let mut at = at + 2;
+    while let Some((mark, second)) = next_marker(src, at)?.filter(|m| m.1 < end) {
+        at = second + 1;
+        match mark {
+            0xD9 => {
+                out.push((at, end));
+                break;
+            }
+            0x01 | 0xD0..=0xD8 => continue,
+            _ => {}
+        }
+        let head = src.upto(at, (end - at).min(2))?;
+        let Some(len) = super::be16(&head, 0).map(u64::from) else { break };
+        if len < 2 {
+            continue;
+        }
+        let (data, to) = (at + 2, at + len);
+        if to > end {
+            out.push((second - 1, end));
+            break;
+        }
+        let known = src.upto(data, to.saturating_sub(data).min(12))?;
+        match mark {
+            // JFIF without its small copy of the picture, and Adobe's mark.
+            0xE0 if known.starts_with(b"JFIF\0") => out.push((data + 14, to)),
+            0xEE if known.starts_with(b"Adobe") => out.push((data + 12, to)),
+            0xE2 if known == ICC => {}
+            0xC0..=0xCF | 0xDA..=0xDF => {}
+            _ => out.push((data, to)),
+        }
+        at = if mark == 0xDA { scan_end(src, to)? } else { to };
+    }
+    Ok(out.into_iter().filter(|(a, z)| a < z).collect())
 }
 
 /// The next marker from `at`, and where its second byte is.

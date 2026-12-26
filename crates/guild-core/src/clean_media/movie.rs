@@ -1,13 +1,15 @@
 //! MP4, QuickTime, 3GP and M4A: the tracks that are seen or heard stay,
 //! with how they're turned, cropped and timed. What's told about the whole
 //! (`udta`, `meta`: the place, the camera, the date, its software) goes,
+//! but for a song's names and cover ([`super::song`]),
 //! the times each part was made become 0, and tracks of anything else go
 //! with all they point at: a phone logs its position (`camm`, `mebx`), an
 //! action camera its GPS (`gpmd`), many the time of day (`tmcd`). Data that
 //! no track that stays points at goes too ([`super::boxes`]).
 
-use super::boxes::{inside, Bx, Edits};
-use super::{be16, be32, be64, Res, Src, Trouble};
+use super::boxes::{self, inside, Bx, Edits};
+use super::song::Song;
+use super::{be16, be32, be64, icc, Res, Src, Trouble};
 use std::collections::HashMap;
 
 /// Tracks that are seen or heard: pictures and their extra planes, sound,
@@ -16,7 +18,7 @@ const SHOWN: [&[u8; 4]; 8] = [b"vide", b"auxv", b"pict", b"soun", b"sbtl", b"sub
 const WORDS: [&[u8; 4]; 4] = [b"sbtl", b"subt", b"text", b"clcp"];
 
 /// What each box needs of what may be in it; the rest goes.
-const MOOV: &[&[u8; 4]] = &[b"mvhd", b"trak", b"mvex", b"iods", b"pssh"];
+const MOOV: &[&[u8; 4]] = &[b"mvhd", b"trak", b"mvex", b"iods", b"pssh", b"udta"];
 const TRAK: &[&[u8; 4]] = &[b"tkhd", b"edts", b"tref", b"mdia", b"tapt", b"clip", b"matt", b"load", b"trgr"];
 const MDIA: &[&[u8; 4]] = &[b"mdhd", b"hdlr", b"minf", b"elng"];
 const MINF: &[&[u8; 4]] = &[b"vmhd", b"smhd", b"nmhd", b"sthd", b"gmhd", b"hdlr", b"dinf", b"stbl"];
@@ -235,6 +237,8 @@ impl Movie {
                 _ => {}
             }
         }
+        let song = if stay.iter().any(|t| t.kind == *b"soun") && stay.iter().all(|t| t.kind == *b"soun" || WORDS.contains(&&t.kind)) { song(src, &parts)? } else { None };
+        words(src, &parts, song, e)?;
         let ids: Vec<u32> = stay.iter().map(|t| t.id).collect();
         self.stay.get_or_insert_default().extend(&ids);
         for t in &stay {
@@ -337,6 +341,40 @@ impl Movie {
     }
 }
 
+/// What's told about a song: None if it's a recording, or if that can't be
+/// followed.
+fn song(src: &mut Src, moov: &[Bx]) -> Res<Option<Song>> {
+    let mut s = Song::default();
+    match s.read_mp4(src, moov) {
+        Ok(()) => Ok(s.kept()),
+        Err(Trouble::Damaged) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// In place of each `udta`: the song's names in the first with room for
+/// them, else nothing.
+fn words(src: &mut Src, moov: &[Bx], mut song: Option<Song>, e: &mut Edits) -> Res<()> {
+    for b in moov.iter().filter(|b| b.kind == *b"udta") {
+        let room = (b.end - b.at) as usize;
+        // What's left over is an empty box, eight long at least.
+        let fits = |s: &Song| Some(s.mp4()).filter(|n| n.len() == room || n.len() + 8 <= room);
+        let Some(new) = song.take().and_then(|s| s.fit(fits)) else {
+            e.drop_box(b);
+            continue;
+        };
+        let end = b.at + new.len() as u64;
+        // Half written, they'd be nobody's.
+        e.anew |= src.bytes(b.at, new.len() as u64)? != new;
+        e.put(b.at, new);
+        if end < b.end {
+            e.put(end, [&((b.end - end) as u32).to_be_bytes()[..], b"free"].concat());
+            e.zero(end + 8, b.end);
+        }
+    }
+    Ok(())
+}
+
 /// A track that stays, when only those in `ids` do.
 fn track(src: &mut Src, t: &Track, ids: &[u32], e: &mut Edits) -> Res<()> {
     for b in sift(src, t.at.body, t.at.end, TRAK, e)? {
@@ -386,6 +424,16 @@ fn track(src: &mut Src, t: &Track, ids: &[u32], e: &mut Edits) -> Res<()> {
             for x in inside(src, b.body + 8, b.end)?.iter().filter(|x| x.len() >= 78) {
                 e.zero(x.body + 12, x.body + 16);
                 e.zero(x.body + 42, x.body + 74);
+                // A display's own colours, in a recording of it.
+                let mut at = x.body + 78;
+                while let Some(c) = boxes::at(src, at, x.end)? {
+                    if c.kind == *b"colr" && matches!(&src.upto(c.body, 4)?[..], b"prof" | b"rICC") {
+                        if let Some(new) = icc::anonymous(&src.bytes(c.body + 4, c.end - c.body - 4)?) {
+                            e.put(c.body + 4, new);
+                        }
+                    }
+                    at = c.end;
+                }
             }
         }
     }

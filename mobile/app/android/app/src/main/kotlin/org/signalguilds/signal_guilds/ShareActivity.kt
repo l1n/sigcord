@@ -84,7 +84,7 @@ fun copyIntoCache(context: Context, uri: Uri): Map<String, Any> {
         if (c.moveToFirst() && !c.isNull(0)) name = c.getString(0)
     }
     val safe = MainActivity.safeName(name ?: uri.lastPathSegment ?: "file")
-    val dir = File(context.cacheDir, "outgoing/" + UUID.randomUUID()).apply { mkdirs() }
+    val dir = File(AttachmentProvider.outgoingDir(context), UUID.randomUUID().toString()).apply { mkdirs() }
     val out = File(dir, safe)
     var total = 0L
     val input = resolver.openInputStream(uri) ?: throw IllegalStateException("Couldn't open the file")

@@ -45,6 +45,7 @@ mod mod_reason;
 mod new_group;
 mod new_message;
 mod own_username;
+mod picked;
 mod plain_group;
 mod play;
 mod prepare_text;
@@ -360,6 +361,8 @@ struct Inner {
     map: friend_map_glue::MapCell,
     /// Messages with files on their way out (client/sending.rs).
     outbox: Mutex<crate::outbox::Outbox>,
+    /// Where the app copies picked files (client/picked.rs).
+    picked: Mutex<Option<PathBuf>>,
     /// Whether Signal's file servers answer (see DESIGN.md, Slow networks).
     cdn: crate::cdn::Breaker,
     /// Groups being made, by their form (client/new_group.rs).
@@ -543,6 +546,7 @@ impl Client {
                 save_soon: tokio::sync::Notify::new(),
                 map: friend_map_glue::MapCell::new(opts_dir.as_deref(), &vault, map_source),
                 outbox: Default::default(),
+                picked: Mutex::default(),
                 cdn: crate::cdn::Breaker::new(files_pause),
                 places: Mutex::default(),
                 link_passkeys: Mutex::default(),

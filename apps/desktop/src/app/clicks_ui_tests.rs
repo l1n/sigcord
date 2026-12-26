@@ -193,7 +193,12 @@ impl Sweep {
     }
 
     /// Until `f` holds, letting the client's changes reach the window.
-    fn until(&self, what: &str, mut f: impl FnMut(&GuildApp) -> bool) {
+    fn until(&self, what: &str, f: impl FnMut(&GuildApp) -> bool) {
+        self.until_or(what, f, String::new);
+    }
+
+    /// The same, and `seen` tells how things were if it never did.
+    fn until_or(&self, what: &str, mut f: impl FnMut(&GuildApp) -> bool, seen: impl Fn() -> String) {
         let start = Instant::now();
         loop {
             self.cx.executor().advance_clock(Duration::from_millis(50));
@@ -202,7 +207,7 @@ impl Sweep {
             if self.cx.read(|cx| f(app.read(cx))) {
                 return;
             }
-            assert!(start.elapsed() < crate::test_wait::WAIT, "timed out waiting for: {what}");
+            assert!(start.elapsed() < crate::test_wait::WAIT, "timed out waiting for: {what} {}", seen());
             std::thread::sleep(Duration::from_millis(10));
         }
     }

@@ -18,6 +18,7 @@ import 'plain_group.dart' show PlainGroupTiles;
 import 'pure.dart';
 import 'reports.dart';
 import 'row_sheet.dart';
+import 'steady.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -62,7 +63,7 @@ class PersonAvatar extends StatelessWidget {
     );
     final face = seed.length < 32
         ? initial
-        : FutureBuilder<Uint8List?>(
+        : Loaded<Uint8List>(
             // Whose it is: without it, a row reused for someone else shows
             // the last person's photo until theirs has loaded. The same for
             // every picture in a list.

@@ -40,6 +40,12 @@ pub fn cache_root() -> PathBuf {
     }
 }
 
+/// Where a pasted picture waits to be sent: a folder of ours, which core
+/// takes it from (guild-core's client/picked.rs). The demo has its own.
+pub fn pasted_dir() -> PathBuf {
+    std::env::temp_dir().join("signal-guilds-pasted")
+}
+
 /// The name a newly linked device goes by in Signal's list of devices:
 /// Make the app's own folders this account's alone, before anything goes
 /// in: they hold messages and keys, and a home folder on Linux may be open
@@ -56,7 +62,7 @@ pub fn keep_private(folders: &[&Path]) {
 }
 
 /// `folder`, made if it isn't there, with nobody else let in.
-fn own_folder(folder: &Path) -> std::io::Result<()> {
+pub fn own_folder(folder: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(folder)?;
     #[cfg(unix)]
     {

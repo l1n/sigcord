@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:signal_guilds/held_rows.dart';
 import 'package:signal_guilds/jump.dart';
 import 'package:signal_guilds/pure.dart';
 import 'package:signal_guilds/store.dart' show Json;
@@ -196,7 +197,7 @@ Future<_ChatState> _pump(WidgetTester tester, _Chat chat) async {
 }
 
 /// The list's box on screen.
-Rect listRect(WidgetTester tester) => tester.getRect(find.byType(ListView));
+Rect listRect(WidgetTester tester) => tester.getRect(find.byType(HeldRows));
 
 /// [text]'s row is built and inside the list's box.
 bool onScreen(WidgetTester tester, String text) {
@@ -251,7 +252,7 @@ void main() {
     expect(find.text('Jump To Present'), findsNothing);
 
     // Scrolled up, then another chat opens: at its newest.
-    await tester.drag(find.byType(ListView), const Offset(0, 900));
+    await tester.drag(find.byType(HeldRows), const Offset(0, 900));
     await tester.pumpAndSettle();
     expect(onScreen(tester, 'message 59'), isFalse);
     chat.open(messages(100, 160));
@@ -309,7 +310,7 @@ void main() {
   testWidgets('Jump to present: a screen up, or when newer messages come in below', (tester) async {
     final chat = await _pump(tester, _Chat(initial: messages(0, 60)));
     // Less than a screen up: nothing yet.
-    await tester.drag(find.byType(ListView), const Offset(0, 200));
+    await tester.drag(find.byType(HeldRows), const Offset(0, 200));
     await tester.pumpAndSettle();
     expect(find.text('Jump To Present'), findsNothing);
     // Sending takes us down to what we sent, as in Discord.
@@ -318,7 +319,7 @@ void main() {
     expect(onScreen(tester, 'mine'), isTrue);
     expect(find.text('Jump To Present'), findsNothing);
     // Someone else's below, while scrolled up: Jump to present says so.
-    await tester.drag(find.byType(ListView), const Offset(0, 200));
+    await tester.drag(find.byType(HeldRows), const Offset(0, 200));
     await tester.pumpAndSettle();
     expect(find.text('Jump To Present'), findsNothing);
     chat.add({'author': 'a1', 'sent_at': 2001, 'body': 'theirs'});
@@ -332,7 +333,7 @@ void main() {
     expect(chat.jumps.newBelow, 0);
 
     // More than a screen up.
-    await tester.drag(find.byType(ListView), const Offset(0, 1000));
+    await tester.drag(find.byType(HeldRows), const Offset(0, 1000));
     await tester.pumpAndSettle();
     expect(find.text("You're viewing older messages"), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('jump-to-present')));
@@ -368,7 +369,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getRect(find.byType(NewDivider)).top, moreOrLessEquals(line.top, epsilon: 1));
     expect(find.text('3 new messages'), findsOneWidget);
-    await tester.timedDrag(find.byType(ListView), const Offset(0, 100), const Duration(seconds: 1));
+    await tester.timedDrag(find.byType(HeldRows), const Offset(0, 100), const Duration(seconds: 1));
     await tester.pumpAndSettle();
     expect(tester.getRect(find.byType(NewDivider)).top, moreOrLessEquals(line.top + 100, epsilon: 1));
     // At the newest, they show at the bottom as before.
@@ -440,7 +441,7 @@ void main() {
     Future<double> fling({required bool arrive}) async {
       final chat = await _pump(tester, _Chat(key: UniqueKey(), initial: messages(0, 60), newAt: 40));
       final start = tester.getRect(find.byType(NewDivider)).top;
-      await tester.fling(find.byType(ListView), const Offset(0, 60), 600);
+      await tester.fling(find.byType(HeldRows), const Offset(0, 60), 600);
       await tester.pump(const Duration(milliseconds: 50));
       final moving = tester.getRect(find.byType(NewDivider)).top;
       expect(moving, greaterThan(start + 20), reason: 'it follows the finger');
@@ -481,7 +482,7 @@ void main() {
 
   testWidgets('in a thread, replies coming in leave the view where it is', (tester) async {
     final chat = await _pump(tester, _Chat(initial: messages(0, 40), reverse: false));
-    await tester.drag(find.byType(ListView), const Offset(0, -900));
+    await tester.drag(find.byType(HeldRows), const Offset(0, -900));
     await tester.pumpAndSettle();
     final row = tester.getRect(find.text('message 20'));
     chat.add({'author': 'a1', 'sent_at': 2001, 'body': 'a reply'});
@@ -538,7 +539,7 @@ void main() {
   testWidgets('in a thread (oldest first) a quote goes to its original too', (tester) async {
     final chat = await _pump(tester, _Chat(initial: messages(0, 40, quotes: {39: 1}), reverse: false));
     expect(onScreen(tester, 'message 0'), isTrue, reason: 'a thread opens at its root');
-    await tester.drag(find.byType(ListView), const Offset(0, -3000));
+    await tester.drag(find.byType(HeldRows), const Offset(0, -3000));
     await tester.pumpAndSettle();
     expect(onScreen(tester, 'message 1'), isFalse);
     await tester.tap(find.byKey(const ValueKey('quote message 39')));
@@ -563,7 +564,7 @@ void main() {
 
   testWidgets('each chat opens where it was left; one left at the newest opens there', (tester) async {
     final chat = await _pump(tester, _Chat(initial: messages(0, 60)));
-    await tester.drag(find.byType(ListView), const Offset(0, 900));
+    await tester.drag(find.byType(HeldRows), const Offset(0, 900));
     await tester.pumpAndSettle();
     final was = tester.getRect(find.text('message 40'));
     expect(onScreen(tester, 'message 59'), isFalse);
@@ -592,7 +593,7 @@ void main() {
     expect(find.text('Jump To Present'), findsNothing);
 
     // And through a screen without the list (a forum): still kept.
-    await tester.drag(find.byType(ListView), const Offset(0, 900));
+    await tester.drag(find.byType(HeldRows), const Offset(0, 900));
     await tester.pumpAndSettle();
     final again = tester.getRect(find.text('message 40'));
     chat.leaveList();
@@ -604,7 +605,7 @@ void main() {
 
   testWidgets('a NEW line wins over where the chat was left', (tester) async {
     final chat = await _pump(tester, _Chat(initial: messages(0, 60)));
-    await tester.drag(find.byType(ListView), const Offset(0, 2000));
+    await tester.drag(find.byType(HeldRows), const Offset(0, 2000));
     await tester.pumpAndSettle();
     expect(onScreen(tester, 'message 50'), isFalse);
     chat.go('random', messages(100, 160));

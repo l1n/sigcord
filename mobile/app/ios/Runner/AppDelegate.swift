@@ -174,11 +174,20 @@ final class FilesChannel: NSObject, UIDocumentPickerDelegate, UIDocumentInteract
     return dir
   }
 
+  /// Where what's to be sent waits, picked, shared or recorded, each in a
+  /// folder of its own. Core takes it from there once it's sent, and clears
+  /// what's left at a start (client/picked.rs).
+  static var outgoingDir: URL {
+    URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("outgoing", isDirectory: true)
+  }
+
   private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     let args = call.arguments as? [String: Any] ?? [:]
     switch call.method {
     case "tempDir":
       result(FilesChannel.sharedDir.path)
+    case "outgoingDir":
+      result(FilesChannel.outgoingDir.path)
     case "pick":
       pick(
         images: args["images"] as? Bool ?? false, media: args["media"] as? Bool ?? false,
@@ -376,9 +385,7 @@ final class FilesChannel: NSObject, UIDocumentPickerDelegate, UIDocumentInteract
     if size > maxBytes {
       throw NSError(domain: "SignalGuilds", code: 1, userInfo: [NSLocalizedDescriptionKey: "Files over 100 MB can't be sent on Signal"])
     }
-    let dir = URL(fileURLWithPath: NSTemporaryDirectory())
-      .appendingPathComponent("outgoing", isDirectory: true)
-      .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let dir = outgoingDir.appendingPathComponent(UUID().uuidString, isDirectory: true)
     try fm.createDirectory(at: dir, withIntermediateDirectories: true)
     let out = dir.appendingPathComponent(safeName(name))
     try fm.copyItem(at: url, to: out)
@@ -585,7 +592,7 @@ final class AudioChannel: NSObject {
     let session = AVAudioSession.sharedInstance()
     try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
     try session.setActive(true)
-    let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("outgoing/\(UUID().uuidString)", isDirectory: true)
+    let dir = FilesChannel.outgoingDir.appendingPathComponent(UUID().uuidString, isDirectory: true)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let url = dir.appendingPathComponent("voice-message.m4a")
     let settings: [String: Any] = [

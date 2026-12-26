@@ -7,12 +7,15 @@
 // turns stories off (Signal's setting), which deletes ours for everyone.
 // guild-core works out the order, the ring, the times and the counts.
 
+import 'dart:typed_data';
+
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
 import '../mod_reason.dart' show confirmAsk;
 import '../pure.dart';
 import '../row_sheet.dart';
+import '../steady.dart';
 import '../store.dart';
 import '../theme.dart';
 import 'stories_model.dart';
@@ -311,7 +314,7 @@ class StoryFace extends StatelessWidget {
         );
     final face = aci == null
         ? initial()
-        : FutureBuilder(
+        : Loaded<Uint8List>(
             key: ValueKey(aci),
             future: store.avatarOf(aci),
             builder: (context, snap) => snap.data == null ? initial() : CircleAvatar(radius: radius, backgroundImage: MemoryImage(snap.data!)),

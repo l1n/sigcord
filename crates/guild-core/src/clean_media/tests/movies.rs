@@ -55,7 +55,7 @@ fn track(t: &T, places: &[u32], long: bool) -> Vec<u8> {
     entry[42] = PHONE.len() as u8;
     entry[43..43 + PHONE.len()].copy_from_slice(PHONE.as_bytes());
     let entry = match t.kind {
-        b"vide" => [entry, bx(b"avcC", &[1; 20])].concat(),
+        b"vide" => [entry, bx(b"avcC", &[1; 20]), bx(b"colr", &[b"prof", &lies::measured()[..]].concat())].concat(),
         b"soun" => [&[0; 16][..], &[0, 2, 0, 16], &[0; 8]].concat(),
         _ => vec![0; 28],
     };
@@ -164,6 +164,15 @@ pub(super) fn long(len: usize) -> Vec<u8> {
     all[0].chunks = (0..200).map(|_| vec![frame(0xC1, len / 200)]).collect();
     all.retain(|t| t.kind != b"text");
     build(all, false, false, false)
+}
+
+/// Sound alone, with this in its index.
+pub(super) fn sound(notes: &[u8]) -> Vec<u8> {
+    let t = T { id: 1, kind: b"soun", entry: b"mp4a", chunks: vec![vec![frame(0xD1, 40); 3]], even: true, goes_with: None };
+    let ftyp = bx(b"ftyp", b"M4A \0\0\0\0M4A ");
+    let index = |at: u32| bx(b"moov", &[&bx(b"mvhd", &[full(0, 0, &u32s(&[MADE, MADE, 600, 100])), vec![0; 80]].concat())[..], &bx(b"trak", &track(&t, &[at], false)), notes].concat());
+    let start = (ftyp.len() + index(0).len() + 8) as u32;
+    [ftyp, index(start), bx(b"mdat", &t.chunks.concat().concat())].concat()
 }
 
 pub(super) fn phone_video() -> Vec<u8> {

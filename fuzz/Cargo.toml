@@ -52,6 +52,13 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "clean_media"
+path = "fuzz_targets/clean_media.rs"
+test = false
+doc = false
+bench = false
+
 # Not a fuzz target: writes starting corpora (valid control messages,
 # manifests, envelopes) so the fuzzers begin from realistic inputs.
 [[bin]]

@@ -55,8 +55,9 @@ pub struct SendingView {
     /// goes again (see DESIGN.md, Spam checks).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub verify: bool,
-    /// Its file went before our copy of it was made: it can't go, only
-    /// be deleted (see DESIGN.md, Sending files).
+    /// Its file went before our copy of it was made, or is damaged or of a
+    /// kind that isn't sent ([`crate::clean_media`]): it can't go, only be
+    /// deleted (see DESIGN.md, Sending files).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub file_gone: bool,
     /// A new forum post whose message went but whose thread couldn't be
@@ -330,8 +331,9 @@ pub(crate) struct Pending {
     /// chat is read up to there, and what came in during the upload isn't
     /// (`Client::acted`).
     pub seen: u64,
-    /// Files we made for it (a downloaded GIF): removed once it's sent or
-    /// dropped.
+    /// Files that are ours: made for it (a downloaded GIF), or the app's
+    /// copies of what was picked (client/picked.rs). Removed once it's
+    /// sent or dropped.
     pub temp: Vec<PathBuf>,
     pub view: SendingView,
     /// The attempt under way.
@@ -344,6 +346,8 @@ pub(crate) struct Pending {
     /// Its files are still where they were picked: its attempt copies
     /// them into the data folder first (see [`take_files`]).
     pub copying: bool,
+    /// The outbox, while its attempt takes its files there.
+    pub moving: Option<PathBuf>,
     /// A new forum post: the thread made once it has gone.
     pub post: Option<NewPost>,
 }
@@ -398,8 +402,18 @@ impl Pending {
             last_emit: Instant::now(),
             place: s.place,
             copying: s.copying,
+            moving: None,
             post: s.post,
         }
+    }
+
+    /// Where its file `i` is: where the message says, or already in the
+    /// outbox, where its attempt moves those that are ours before the
+    /// message says so.
+    pub fn places(&self, i: usize) -> Vec<String> {
+        let Some(p) = self.msg.attachments.get(i) else { return vec![] };
+        let moved = self.moving.as_deref().map(|dir| place_in(dir, self.sent_at, i, Path::new(p)).to_string_lossy().into_owned());
+        std::iter::once(p.clone()).chain(moved).collect()
     }
 
     /// Its files as tiles show them before they're uploaded.
@@ -409,12 +423,13 @@ impl Pending {
             .iter()
             .enumerate()
             .map(|(i, p)| {
-                let (width, height) = image_size(p).unwrap_or((0, 0));
+                let at = self.places(i);
+                let (width, height) = at.iter().find_map(|p| image_size(p)).unwrap_or((0, 0));
                 Attachment {
                     id: local_id(self.sent_at, i),
                     content_type: content_type_of(p).into(),
                     file_name: std::path::Path::new(p).file_name().map(|f| f.to_string_lossy().into_owned()),
-                    size: std::fs::metadata(p).map(|m| m.len()).unwrap_or(0),
+                    size: at.iter().find_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).unwrap_or(0),
                     width,
                     height,
                     voice: self.msg.voice,
@@ -501,10 +516,17 @@ pub(crate) enum Halt {
     Gone,
 }
 
+/// Where [`take_files`] puts a message's file `i`, picked at `src`.
+fn place_in(dir: &Path, sent_at: u64, i: usize, src: &Path) -> PathBuf {
+    let name = src.file_name().map(|n| n.to_os_string()).unwrap_or_else(|| "file".into());
+    dir.join(format!("{sent_at}-{i}")).join(name)
+}
+
 /// Copy a message's files into `dir` (the data folder's `outbox`), each in
 /// a folder of its own under its own name (which is what recipients see),
 /// so a picked file's temporary path can go away while it waits; move
-/// those in `ours` (made for it: a fetched GIF, a debug log) instead.
+/// those in `ours` (made for it: a fetched GIF, a debug log; or the app's
+/// copy of a picked file) instead.
 /// Its attempt runs this off the caller's thread, the row already showing:
 /// where the file system can't clone (Android), a big video takes a while.
 /// `halt` is asked between steps. A copy is written beside its place and
@@ -529,13 +551,13 @@ pub(crate) fn take_files(dir: &Path, sent_at: u64, paths: &[String], ours: &[Pat
                 owned.push(src.to_path_buf());
                 continue;
             }
-            let name = src.file_name().map(|n| n.to_os_string()).unwrap_or_else(|| "file".into());
-            let to = dir.join(format!("{sent_at}-{i}")).join(name);
+            let to = place_in(dir, sent_at, i, src);
             let mine = ours.iter().any(|o| o == src);
             match copy_one(src, &to, mine, halt, vault) {
                 Ok(()) => {
                     if mine {
-                        let _ = std::fs::remove_file(src);
+                        // Copied, not moved, if it had to be encrypted.
+                        remove_files(&[src.to_path_buf()]);
                     }
                     sent.push(to.to_string_lossy().into_owned());
                     made.push(to.clone());
@@ -636,6 +658,27 @@ fn copy_one(src: &Path, to: &Path, mine: bool, halt: &dyn Fn() -> Option<Halt>, 
     }
 }
 
+/// After a restart, a message whose files are in our outbox under the path
+/// the data folder had before: an iPhone may give the app's data another
+/// when the app is updated. They're in `dir` now, named as they were and
+/// for this message ([`place_in`]). Any other file stays where it's said to
+/// be: an `outbox` elsewhere may be the user's own.
+pub(crate) fn follow_the_folder(dir: &Path, s: &mut Saved) {
+    let Some(data) = dir.parent() else { return };
+    for (i, p) in s.msg.attachments.iter_mut().enumerate() {
+        let was = PathBuf::from(p.as_str());
+        let now = place_in(dir, s.sent_at, i, &was);
+        let ours = now.strip_prefix(data).is_ok_and(|tail| was.ends_with(tail));
+        if was.starts_with(dir) || !ours || !crate::files::is_file(&now) {
+            continue;
+        }
+        for t in s.temp.iter_mut().filter(|t| **t == was) {
+            *t = now.clone();
+        }
+        *p = now.to_string_lossy().into_owned();
+    }
+}
+
 /// After a restart, a message whose files were still being copied when the
 /// app closed: the copies that were done are its now (a copy has its name
 /// only once whole), half-made ones go, and the rest are copied again if
@@ -650,14 +693,13 @@ pub(crate) fn settle(dir: &Path, s: &mut Saved) {
         if src.starts_with(dir) {
             continue;
         }
-        let name = src.file_name().map(|n| n.to_os_string()).unwrap_or_else(|| "file".into());
-        let folder = dir.join(format!("{}-{i}", s.sent_at));
+        let to = place_in(dir, s.sent_at, i, &src);
+        let (folder, name) = (to.parent().unwrap_or(dir).to_path_buf(), to.file_name().unwrap_or_default());
         let _ = std::fs::remove_file(folder.join(format!(".{}.part", name.to_string_lossy())));
-        let to = folder.join(&name);
         if crate::files::is_file(&to) {
             // Ours, moved or copied: the copy is it now.
             if s.temp.contains(&src) {
-                let _ = std::fs::remove_file(&src);
+                remove_files(std::slice::from_ref(&src));
                 s.temp.retain(|t| t != &src);
             }
             s.temp.push(to.clone());
@@ -680,12 +722,13 @@ pub(crate) fn readable(p: &str) -> bool {
     }
 }
 
-/// Remove files that were ours, and the folders [`take_files`] made for them.
+/// Remove files that were ours, and the folders each was alone in:
+/// [`take_files`]'s, and the phones' for a picked file.
 pub(crate) fn remove_files(files: &[PathBuf]) {
     for f in files {
         let _ = std::fs::remove_file(f);
         let parent = f.parent();
-        if parent.and_then(|p| p.parent()).and_then(|p| p.file_name()).is_some_and(|n| n == "outbox") {
+        if parent.and_then(|p| p.parent()).and_then(|p| p.file_name()).is_some_and(|n| n == "outbox" || n == "outgoing") {
             let _ = std::fs::remove_dir(parent.unwrap());
         }
     }
@@ -831,10 +874,15 @@ impl Outbox {
         self.items.iter().find(|p| p.post.as_ref().is_some_and(|n| n.id == id))
     }
 
-    /// The local file behind a [`local_id`].
-    pub fn local_path(&self, id: &str) -> Option<String> {
+    /// Where the local file behind a [`local_id`] is ([`Pending::places`]).
+    pub fn local_places(&self, id: &str) -> Option<Vec<String>> {
         let (at, i) = parse_local_id(id)?;
-        self.items.iter().find(|p| p.sent_at == at)?.msg.attachments.get(i).cloned()
+        Some(self.items.iter().find(|p| p.sent_at == at)?.places(i))
+    }
+
+    /// Every file a message here still needs.
+    pub fn files(&self) -> Vec<PathBuf> {
+        self.items.iter().flat_map(|p| p.msg.attachments.iter().map(PathBuf::from).chain(p.temp.iter().cloned())).collect()
     }
 }
 
@@ -1020,6 +1068,44 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// While its attempt moves its files in, the row's picture is found
+    /// where it was or where it has got to: the message says where only
+    /// once all of them are in.
+    #[test]
+    fn a_file_on_its_way_in_is_still_found() {
+        let root = std::env::temp_dir().join(format!("sg-outbox-way-{}", uuid::Uuid::new_v4().simple()));
+        let outbox = root.join("outbox");
+        std::fs::create_dir_all(&root).unwrap();
+        let owl = root.join("owl.png");
+        std::fs::write(&owl, crate::png::draw_emoji(64, 0x8E6E53, crate::png::Face::Eyes)).unwrap();
+        let paths = vec![owl.to_string_lossy().into_owned()];
+        let mut p = Pending::restored(Saved {
+            group: GroupId([3; 32]),
+            sent_at: 77,
+            msg: OutgoingMessage { attachments: paths.clone(), sent_at: Some(77), ..Default::default() },
+            queued_at: 0,
+            seen: 0,
+            temp: vec![owl.clone()],
+            error: None,
+            place: String::new(),
+            challenge: None,
+            copying: true,
+            post: None,
+        });
+        let before = p.attachments();
+        assert!(before[0].size > 0 && before[0].width == 64, "{before:?}");
+        p.moving = Some(outbox.clone());
+        assert_eq!(p.attachments(), before, "not there yet");
+        let (sent, _) = take_files(&outbox, 77, &paths, &p.temp, &|| None, &Vault::plain()).unwrap();
+        assert!(!owl.exists());
+        assert_eq!(p.attachments(), before, "moved, though the message doesn't say so yet");
+        let mut o = Outbox::default();
+        o.items.push(p);
+        assert_eq!(o.local_places(&local_id(77, 0)), Some(vec![paths[0].clone(), sent[0].clone()]));
+        assert_eq!(o.files(), [owl.clone(), owl]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// Cancelled, what was made goes (ours moved in too); stopped (the app
     /// closing), it's left as it is; a file gone stops it and takes the
     /// others' copies with it.
@@ -1048,6 +1134,41 @@ mod tests {
         std::fs::remove_file(&b).unwrap();
         assert_eq!(take_files(&outbox, 7, &paths, &[], &|| None, &Vault::plain()), Err(Halt::Gone));
         assert_eq!(std::fs::read_dir(&outbox).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Only what was in our outbox for this very message, and still is, is
+    /// looked for in the folder the app has now.
+    #[test]
+    fn only_our_own_files_follow_the_folder() {
+        let root = std::env::temp_dir().join(format!("sg-outbox-follow-{}-{}", std::process::id(), crate::now_ms()));
+        let (was, now) = (root.join("was").join("outbox"), root.join("now").join("outbox"));
+        for f in ["9-0/a.jpg", "9-1/b.jpg", "7-2/c.jpg", "9-4/e.jpg"] {
+            std::fs::create_dir_all(now.join(f).parent().unwrap()).unwrap();
+            std::fs::write(now.join(f), b"x").unwrap();
+        }
+        let says = |p: PathBuf| p.to_string_lossy().into_owned();
+        // Ours; another file's place; another message's; not there; the
+        // user's own, of the same name.
+        let named = [was.join("9-0/a.jpg"), was.join("9-0/b.jpg"), was.join("7-2/c.jpg"), was.join("9-3/d.jpg"), root.join("mine/e.jpg")];
+        let mut s = Saved {
+            group: GroupId([4; 32]),
+            sent_at: 9,
+            msg: OutgoingMessage { attachments: named.iter().cloned().map(says).collect(), sent_at: Some(9), ..Default::default() },
+            queued_at: 9,
+            seen: 0,
+            temp: named[..4].to_vec(),
+            error: None,
+            place: String::new(),
+            challenge: None,
+            copying: false,
+            post: None,
+        };
+        follow_the_folder(&now, &mut s);
+        let mut want = named.clone();
+        want[0] = now.join("9-0/a.jpg");
+        assert_eq!(s.msg.attachments.iter().map(PathBuf::from).collect::<Vec<_>>(), want);
+        assert_eq!(s.temp, want[..4]);
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import '../emoji.dart' show EmojiText;
 import '../player.dart' show Videos;
 import '../pure.dart';
+import '../steady.dart';
 import '../store.dart';
 import 'stories_model.dart';
 
@@ -229,13 +230,14 @@ class StoryThumb extends StatelessWidget {
       inside = FutureBuilder(
         key: ValueKey(file['id']),
         future: Videos.of(store, file),
+        initialData: Videos.here(file),
         builder: (context, snap) {
           final poster = snap.data?.$2?.poster;
           return poster == null ? icon(Icons.play_arrow_rounded) : Image.memory(poster, fit: BoxFit.cover, gaplessPlayback: true);
         },
       );
     } else {
-      inside = FutureBuilder(
+      inside = Loaded<Uint8List>(
         key: ValueKey(file['id']),
         future: store.attachmentBytes(file),
         builder: (context, snap) {

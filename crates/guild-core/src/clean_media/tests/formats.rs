@@ -9,10 +9,7 @@ fn segment(mark: u8, data: &[u8]) -> Vec<u8> {
 
 /// A colour profile, as far as anyone here looks into one.
 fn icc() -> Vec<u8> {
-    let mut p = vec![0; 200];
-    p[..4].copy_from_slice(&200u32.to_be_bytes());
-    p[36..40].copy_from_slice(b"acsp");
-    p
+    others::everybodys()
 }
 
 /// A phone's photo, with everything one can have round it.
@@ -212,7 +209,7 @@ pub(super) fn gif() -> Vec<u8> {
         out
     };
     let head = 13 + if b[10] & 0x80 != 0 { 3 << ((b[10] & 7) + 1) } else { 0 };
-    [&b[..head], &said(0xFE, b"", PLACE.as_bytes()), &said(0xFF, b"XMP DataXMP", &xmp()), &b[head..b.len() - 1], &said(0xFE, b"", DATE.as_bytes()), &said(0xFF, b"CAMERA__1.0", SERIAL.as_bytes()), b";", PLACE.as_bytes()].concat()
+    [&b[..head], &said(0xFF, b"ICCRGBG1012", &lies::measured()), &said(0xFE, b"", PLACE.as_bytes()), &said(0xFF, b"XMP DataXMP", &xmp()), &b[head..b.len() - 1], &said(0xFE, b"", DATE.as_bytes()), &said(0xFF, b"CAMERA__1.0", SERIAL.as_bytes()), b";", PLACE.as_bytes()].concat()
 }
 
 #[test]
@@ -227,6 +224,7 @@ fn gifs() {
     assert_eq!(frames(&b).len(), 3);
     assert!(frames(&b) == frames(&out), "every frame, at its pace");
     assert!(has(&out, b"NETSCAPE2.0"), "it still loops");
+    assert_eq!(drawn(&out).1, icc::anonymous(&lies::measured()), "its display's colours");
     assert!(out.ends_with(b";"));
 }
 
@@ -245,7 +243,7 @@ pub(super) fn heic(turn: u16) -> Vec<u8> {
     let items = [infe(1, b"hvc1", b""), infe(2, b"hvc1", b""), infe(3, b"Exif", b""), infe(4, b"mime", b"application/rdf+xml\0"), infe(5, b"mime", b"text/plain\0")].concat();
     let parts = [&one, &two, &e, &x, &SERIAL.as_bytes().to_vec()];
     let meta = |places: &[u8]| {
-        let props = bx(b"ipco", &[bx(b"ispe", &full(0, 0, &[0, 0, 0, 8, 0, 0, 0, 8])), bx(b"crtt", &full(0, 0, DATE.as_bytes())), bx(b"irot", &[3]), bx(b"udes", &full(0, 0, PLACE.as_bytes()))].concat());
+        let props = bx(b"ipco", &[bx(b"ispe", &full(0, 0, &[0, 0, 0, 8, 0, 0, 0, 8])), bx(b"crtt", &full(0, 0, DATE.as_bytes())), bx(b"irot", &[3]), bx(b"udes", &full(0, 0, PLACE.as_bytes())), bx(b"colr", &[b"prof", &lies::measured()[..]].concat())].concat());
         bx(
             b"meta",
             &full(

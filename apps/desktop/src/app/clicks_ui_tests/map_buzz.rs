@@ -25,14 +25,20 @@ fn someone_who_doesnt_share_back_can_be_buzzed(cx: &mut TestAppContext) {
     let map = s.vcx().update(|window, cx| crate::friend_map::open(app, window, cx));
     s.press("map-sharing");
     let said = |s: &Sweep| s.cx.read(|cx| map.read(cx).debug_said());
+    // For a timeout: a press that never reached it, one core refused, and an
+    // answer that was replaced all look alike from the wait alone.
+    let seen = |s: &Sweep| {
+        let ((answer, panel), (pressed, moment)) = s.cx.read(|cx| (map.read(cx).debug_said(), map.read(cx).debug_buzzes()));
+        format!("(answer {answer:?}, panel {panel:?}, moment {moment:?}, Buzz pressed {pressed} time(s), its button at {:?})", s.bounds_of("map-buzz-Sam"))
+    };
 
     // It says so when it didn't go, and the next may follow at once.
     s.demo.network.set_payloads_fail(&you.me(), true);
     s.press("map-buzz-Sam");
-    s.until("the failure", |_| said(&s) == (None, Some("Couldn't buzz Sam. Check your connection and try again.".into())));
+    s.until_or("the failure", |_| said(&s) == (None, Some("Couldn't buzz Sam. Check your connection and try again.".into())), || seen(&s));
     s.demo.network.set_payloads_fail(&you.me(), false);
     s.press("map-buzz-Sam");
-    s.until("it went", |_| said(&s) == (Some("Buzzed Sam".into()), None));
+    s.until_or("it went", |_| said(&s) == (Some("Buzzed Sam".into()), None), || seen(&s));
     // Ada and Linus share back: theirs is on their cards.
     assert!(s.bounds_of("map-buzz-Ada").is_none() && s.bounds_of("map-buzz-Linus").is_none());
     // The row under the button, which opens the share's settings, stayed shut.

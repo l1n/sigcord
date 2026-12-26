@@ -169,6 +169,7 @@ pub fn client_for_backend(rt: &Rt, backend: Arc<dyn Backend>, data_dir: PathBuf,
     // A phone sends our location on the friend map unless this computer is
     // chosen.
     let c = rt.handle().block_on(Client::start(backend, ClientOptions { data_dir: Some(data_dir), vault, map_source: false, ..Default::default() }));
+    c.picked_in(places::pasted_dir(), None);
     c
 }
 
@@ -390,7 +391,9 @@ fn main() {
 /// The demo's world and its calls; `live`: with its chatter and commands
 /// (the screenshots have neither).
 async fn start_demo(rt: &Rt, dir: PathBuf, live: bool) -> anyhow::Result<(guild_core::demo::Demo, Arc<guild_core::calls::DemoCalls>)> {
+    let pasted = dir.join("pasted");
     let demo = guild_core::demo::start(Some(dir), live).await?;
+    demo.you.picked_in(pasted, None);
     // Ada's bot answers /vote with buttons. The screenshots register
     // their own commands; otherwise /vote is hers from the start.
     if let Some(ada) = demo.bots.first().cloned() {
@@ -745,6 +748,7 @@ fn open_account(rt: &Rt, name: String, dir: PathBuf, vault: guild_core::at_rest:
                     }
                 }
                 let c = Client::start(Arc::new(b), ClientOptions { data_dir: Some(dir), vault, map_source: false, ..Default::default() }).await;
+                c.picked_in(places::pasted_dir(), None);
                 let _ = tx.send(LinkProgress::Ready(c));
             });
             Start::Link(rx)

@@ -14,6 +14,7 @@ import 'emoji.dart' show EmojiText;
 import 'image_viewer.dart' show openViewer, attachmentItem;
 import 'messages.dart' show AppTag;
 import 'pure.dart';
+import 'steady.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -131,7 +132,7 @@ class WebhookAvatar extends StatelessWidget {
     if (pic == null) return initial;
     final side = radius * 2;
     final px = (side * MediaQuery.devicePixelRatioOf(context)).round();
-    return FutureBuilder<Uint8List?>(
+    return Loaded<Uint8List>(
       key: ValueKey(pic['id']),
       // The store keeps the future, so a rebuild doesn't fetch again.
       future: store.attachmentBytes(pic),

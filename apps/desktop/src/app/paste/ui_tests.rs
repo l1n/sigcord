@@ -20,6 +20,8 @@ struct World {
     runtime: tokio::runtime::Runtime,
     demo: guild_core::demo::Demo,
     app: Entity<GuildApp>,
+    /// Where its pasted pictures wait.
+    pasted: PathBuf,
 }
 
 impl World {
@@ -36,6 +38,7 @@ impl World {
 impl Drop for World {
     fn drop(&mut self) {
         TEST_PASTEBOARD.with(|p| p.borrow_mut().take());
+        let _ = std::fs::remove_dir_all(&self.pasted);
     }
 }
 
@@ -51,6 +54,10 @@ fn open(cx: &mut TestAppContext) -> (World, &mut VisualTestContext) {
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(2).build().unwrap();
     let demo = runtime.block_on(guild_core::demo::start(None, false)).unwrap();
     let (client, rt) = (demo.you.clone(), crate::bridge::Rt::new(runtime.handle().clone()));
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let pasted = std::env::temp_dir().join(format!("sg-paste-ui-{}-{}-{n}", std::process::id(), notify::now_ms()));
+    client.picked_in(pasted.clone(), None);
     let mut app = None;
     let window = cx.open_window(size(px(1320.), px(840.)), |window, cx| {
         let view = cx.new(|cx| GuildApp::new(client, rt, CallSetup::default(), window, cx));
@@ -58,7 +65,7 @@ fn open(cx: &mut TestAppContext) -> (World, &mut VisualTestContext) {
         gpui_kit::base::Root::new(view, window, cx)
     });
     let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
-    let w = World { runtime, demo, app: app.unwrap() };
+    let w = World { runtime, demo, app: app.unwrap(), pasted };
     let app = w.app.clone();
     cx.update(|_, cx| app.update(cx, |a, cx| a.debug_select_channel("general", cx)));
     draw(cx);
@@ -186,12 +193,16 @@ fn a_picture_pastes_above_the_channel_composer_and_text_stays_text(cx: &mut Test
     assert_eq!(typed(&w, cx, Stage::Channel), "Ada 3 Grace 5");
     assert_eq!(staged(&w, cx, Stage::Channel).len(), 3);
 
-    // Enter sends them, the text as the first one's caption.
+    // Enter sends them, the text as the first one's caption, and none of
+    // what was saved to paste them is left.
     let g = group_of(&w, "general");
+    let saved = || std::fs::read_dir(&w.pasted).map(|d| d.count()).unwrap_or(0);
+    assert_eq!(saved(), 3);
     cx.simulate_keystrokes("enter");
     until(cx, "three pictures sent", |_| w.you().messages(&g, 50, None).iter().filter(|m| m.is_me && m.attachments.len() == 1 && m.sending.is_none()).count() >= 3);
     assert!(staged(&w, cx, Stage::Channel).is_empty());
     assert!(w.you().messages(&g, 50, None).iter().any(|m| m.is_me && m.body == "Ada 3 Grace 5" && m.attachments.len() == 1));
+    until(cx, "their files gone", |_| saved() == 0);
 }
 
 #[gpui_kit::test]

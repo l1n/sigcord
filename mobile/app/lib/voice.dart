@@ -62,7 +62,18 @@ class VoicePlayer extends StatefulWidget {
   State<VoicePlayer> createState() => _VoicePlayerState();
 }
 
-class _VoicePlayerState extends State<VoicePlayer> {
+class _VoicePlayerState extends State<VoicePlayer> with AutomaticKeepAliveClientMixin {
+  /// While it plays its row stays, however far the chat moves on: one gone
+  /// out of the list stops.
+  @override
+  bool get wantKeepAlive => playing || loading;
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    updateKeepAlive();
+  }
+
   String? path;
   bool loading = false;
   bool playing = false;
@@ -126,6 +137,7 @@ class _VoicePlayerState extends State<VoicePlayer> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final progress = duration > 0 ? (position / duration).clamp(0.0, 1.0) : 0.0;
     final bytes = (widget.a['size'] as num?)?.toInt() ?? 0;
     final size = bytes > 0 ? Pure.sizeText(bytes) : '';

@@ -62,10 +62,14 @@ object Native {
         // Videos and GIFs in the chat and the viewer (Player.kt).
         Player(app, MethodChannel(messenger, "signal_guilds/player"), e.renderer)
         // Files are the window's (MainActivity replaces this handler), but
-        // the cache folder is wanted without one: a notification's press
+        // the cache folders are wanted without one: a notification's press
         // can start us windowless, and the demo keeps its data there.
         MethodChannel(messenger, "signal_guilds/files").setMethodCallHandler { call, result ->
-            if (call.method == "tempDir") result.success(AttachmentProvider.sharedDir(app).path) else result.notImplemented()
+            when (call.method) {
+                "tempDir" -> result.success(AttachmentProvider.sharedDir(app).path)
+                "outgoingDir" -> result.success(AttachmentProvider.outgoingDir(app).path)
+                else -> result.notImplemented()
+            }
         }
         e.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
         engine = e

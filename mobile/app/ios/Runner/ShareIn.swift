@@ -43,8 +43,7 @@ final class ShareInChannel: NSObject {
     queue.async {
       var taken: [String: Any]?
       if let root = root {
-        let outgoing = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("outgoing", isDirectory: true)
-        let t = ShareInbox.take(root: root, outgoing: outgoing)
+        let t = ShareInbox.take(root: root, outgoing: FilesChannel.outgoingDir)
         if let t = t { DebugLog.i("SGShare", "took a share: \(t.files.count) file(s), \(t.failed) failed") }
         taken = t?.channelValue
       }

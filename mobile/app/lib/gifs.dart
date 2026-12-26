@@ -15,6 +15,7 @@ import 'native.dart' show Guild;
 import 'message_view.dart' show messageActions;
 import 'pure.dart';
 import 'row_sheet.dart';
+import 'steady.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -425,7 +426,7 @@ class _FoundGifTileState extends State<_FoundGifTile> {
         child: InkWell(
           onTap: widget.onTap,
           onLongPress: widget.onLongPress,
-          child: FutureBuilder<Uint8List?>(
+          child: Loaded<Uint8List>(
             future: bytes,
             builder: (context, snap) {
               final b = snap.data;

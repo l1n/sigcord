@@ -4,6 +4,8 @@
 // hidden until tapped; web links in the text open in the browser; link
 // previews show as cards under the message.
 
+import 'dart:typed_data';
+
 import 'package:flutter/gestures.dart';
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
@@ -14,6 +16,7 @@ import 'emoji_info.dart' show showEmojiInfo;
 import 'image_viewer.dart' show openViewer, attachmentItem;
 import 'messages.dart' show PackImage;
 import 'pure.dart';
+import 'steady.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -196,6 +199,7 @@ class LinkPreviewCard extends StatelessWidget {
     final host = p['host'] as String? ?? '';
     final desc = (p['description'] as String? ?? '').trim();
     final image = p['image'] as Json?;
+    final (width, height) = ((image?['width'] as num?)?.toDouble() ?? 0, (image?['height'] as num?)?.toDouble() ?? 0);
     return Padding(
       padding: const EdgeInsets.only(top: 6),
       child: Material(
@@ -231,12 +235,20 @@ class LinkPreviewCard extends StatelessWidget {
               if (image != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
-                  child: FutureBuilder(
+                  child: Loaded<Uint8List>(
                     key: ValueKey(image['id']),
                     future: store.attachmentBytes(image),
                     builder: (context, snap) {
+                      final id = image['id'] as String? ?? '';
+                      // In its box from the first frame, as a message's own
+                      // is; one that can't be had takes no room.
+                      final said = width > 0 && height > 0 ? Size(width, height) : null;
+                      const max = Size(double.infinity, 180);
                       final b = snap.data;
-                      if (b == null) return const SizedBox(height: 0);
+                      if (b == null) {
+                        if (snap.connectionState == ConnectionState.done) PictureSizes.none(id);
+                        return PictureBox(size: PictureSizes.of(id, said, max) ?? Size.zero);
+                      }
                       // The picture opens in the viewer (Open link is there),
                       // as Discord's embeds do; the rest of the card opens the page.
                       return GestureDetector(
@@ -244,10 +256,7 @@ class LinkPreviewCard extends StatelessWidget {
                         onTap: () => openViewer(context, store, [attachmentItem(store, image, thumb: b, link: url)]),
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(4),
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxHeight: 180),
-                            child: Image.memory(b, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox()),
-                          ),
+                          child: Semantics(image: true, child: SteadyImage(b, id: id, said: said, max: max, error: (_) => const SizedBox())),
                         ),
                       );
                     },

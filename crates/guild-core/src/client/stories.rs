@@ -116,6 +116,7 @@ impl Client {
             _ => body.clone(),
         };
         let mut out = vec![];
+        let mut up = true;
         for id in to {
             // Each its own time, never one already handed out (Signal
             // finds a story by its author and time).
@@ -144,6 +145,11 @@ impl Client {
             };
             let story = OutgoingStory { sent_at, audience, allows_replies, body: going.clone() };
             let file = self.inner.backend.send_story(&story).await?;
+            // Not uploaded, ours shows the file itself, so it's kept. Every
+            // backend gives a file back for a file today, and none only for
+            // a text: one that didn't would need the picked file kept past
+            // a start too (client/picked.rs clears it).
+            up &= file.is_some();
             let shown = match &body {
                 OutgoingBody::Text(t) => StoryBody::Text(t.clone()),
                 OutgoingBody::File { path, caption, content_type } => StoryBody::File {
@@ -155,6 +161,11 @@ impl Client {
             let ch = self.inner.engine.lock().unwrap().story_sent(sent_at, group, StoryContent { body: shown, allows_replies }, recipients);
             self.emit(ch);
             out.push(sent_at);
+        }
+        // The app's copy of what was picked has gone everywhere it's to go
+        // (client/picked.rs); after a failure it's still there, to try again.
+        if up {
+            crate::outbox::remove_files(&self.handed_over(&picked));
         }
         Ok(out)
     }

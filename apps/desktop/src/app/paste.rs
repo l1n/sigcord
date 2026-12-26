@@ -99,7 +99,7 @@ impl GuildApp {
             Pasted::Text => return false,
             Pasted::Files(files) => files,
             Pasted::Picture(picture) => {
-                let dir = std::env::temp_dir().join("signal-guilds-pasted");
+                let dir = self.client.picked_dir().unwrap_or_else(crate::places::pasted_dir);
                 match save_picture(picture, &dir, &pasted_stamp()) {
                     Ok(path) => vec![path],
                     Err(e) => {
@@ -362,7 +362,12 @@ pub(crate) fn save_picture(picture: &Image, dir: &Path, stamp: &str) -> Result<P
             (out.into_inner(), "png")
         }
     };
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    // On Linux it's in a folder that everyone on the computer can read and
+    // write in: this one is ours alone, and no link that someone put there.
+    if dir.is_symlink() {
+        return Err("the folder it would wait in is a link".into());
+    }
+    crate::places::own_folder(dir).map_err(|e| e.to_string())?;
     let path = dir.join(format!("pasted-{stamp}.{ext}"));
     std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
     Ok(path)
@@ -419,6 +424,30 @@ mod tests {
         let again = save_picture(&Image::from_bytes(ImageFormat::Png, png.clone()), &d, "x").unwrap();
         assert_eq!(std::fs::read(&again).unwrap(), png);
         assert!(save_picture(&Image::from_bytes(ImageFormat::Tiff, b"not a tiff".to_vec()), &d, "y").is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The computer's other people can't read what waits there, nor have it
+    /// put in a folder of their choosing.
+    #[cfg(unix)]
+    #[test]
+    fn a_pasted_picture_waits_in_a_folder_of_ours() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        // One from an earlier version, open to all, and a new one.
+        let (old, new) = (d.join("old"), d.join("new"));
+        std::fs::create_dir(&old).unwrap();
+        std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for f in [&old, &new] {
+            assert!(save_picture(&picture(), f, "x").unwrap().starts_with(f));
+            assert_eq!(mode(f), 0o700);
+        }
+        let (theirs, link) = (d.join("theirs"), d.join("link"));
+        std::fs::create_dir(&theirs).unwrap();
+        std::os::unix::fs::symlink(&theirs, &link).unwrap();
+        assert!(save_picture(&picture(), &link, "x").is_err());
+        assert_eq!(std::fs::read_dir(&theirs).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&d);
     }
 

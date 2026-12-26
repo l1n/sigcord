@@ -23,6 +23,11 @@ class AttachmentProvider : ContentProvider() {
 
         fun sharedDir(ctx: Context): File = File(ctx.cacheDir, "shared").apply { mkdirs() }
 
+        /** Where what's to be sent waits, picked, shared or recorded, each
+         * in a folder of its own. Core takes it from there once it's sent,
+         * and clears what's left at a start (client/picked.rs). */
+        fun outgoingDir(ctx: Context): File = File(ctx.cacheDir, "outgoing")
+
         fun uriFor(ctx: Context, file: File): Uri? {
             val root = sharedDir(ctx).canonicalFile
             val f = file.canonicalFile

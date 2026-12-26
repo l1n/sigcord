@@ -182,6 +182,35 @@ fn a_message_goes_from_the_card(cx: &mut TestAppContext) {
     assert!(shows(cx, "map-area"), "still on the map");
 }
 
+/// The answer to what we did stays its few seconds, whatever comes
+/// meanwhile; then the moment has its own.
+#[gpui_kit::test]
+fn a_moment_waits_for_an_answer(cx: &mut TestAppContext) {
+    let (w, cx) = open_map(cx);
+    let ada = w.demo.bots[0].clone();
+    let me = w.demo.you.me();
+    w.runtime.block_on(ada.map_buzz(&me)).unwrap();
+    until(cx, "a moment", |cx| cx.update(|_, cx| w.map.read(cx).moment.is_some()));
+    cx.update(|_, cx| {
+        w.map.update(cx, |m, cx| {
+            assert!(m.banner.is_none(), "it isn't an answer: {:?}", m.banner);
+            let long_ago = Instant::now().checked_sub(Duration::from_secs(7)).unwrap();
+            m.say("Buzzed Ada".into());
+            m.moment = Some(("Ada buzzed you".into(), long_ago));
+            m.reload(cx);
+            assert_eq!(m.over_the_map(), Some("Buzzed Ada"));
+            m.banner.as_mut().unwrap().1 = long_ago;
+            m.reload(cx);
+            assert_eq!(m.over_the_map(), Some("Ada buzzed you"));
+            m.reload(cx);
+            assert_eq!(m.over_the_map(), Some("Ada buzzed you"), "its time starts once it's seen");
+            m.moment.as_mut().unwrap().1 = long_ago;
+            m.reload(cx);
+            assert_eq!(m.over_the_map(), None);
+        })
+    });
+}
+
 /// On My Way ticks people in the app's picker: those ticked stay listed
 /// whatever's searched, and the next form starts with an empty search.
 #[gpui_kit::test]

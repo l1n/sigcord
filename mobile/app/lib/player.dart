@@ -84,12 +84,21 @@ class VideoInfo {
 class Videos {
   static final _files = <String, Future<String?>>{};
   static final _infos = <String, Future<VideoInfo?>>{};
+  static final _had = <String, (String, VideoInfo?)>{};
   static const _keep = 48;
 
   /// For tests.
   static void forget() {
     _files.clear();
     _infos.clear();
+    _had.clear();
+  }
+
+  /// What [of] gave for [a] before, for a first frame: null if it hasn't,
+  /// or its file is gone since.
+  static (String, VideoInfo?)? here(Json a) {
+    final had = _had[a['id']];
+    return had != null && File(had.$1).existsSync() ? had : null;
   }
 
   /// [a] as a private file the player can open; null if it can't be had.
@@ -129,7 +138,11 @@ class Videos {
   static Future<(String, VideoInfo?)?> of(GuildStore store, Json a) async {
     final p = await file(store, a);
     if (p == null) return null;
-    return (p, await info(p));
+    final id = a['id'] as String? ?? '';
+    final had = (p, await info(p));
+    _had.remove(id);
+    if (_had.length >= _keep) _had.remove(_had.keys.first);
+    return _had[id] = had;
   }
 }
 
@@ -493,7 +506,7 @@ class InlineGifVideo extends StatefulWidget {
 
 class _InlineGifVideoState extends State<InlineGifVideo> with _GifSlot<InlineGifVideo> {
   late final Future<(String, VideoInfo?)?> _of = Videos.of(widget.store, widget.a);
-  (String, VideoInfo?)? _got;
+  late (String, VideoInfo?)? _got = Videos.here(widget.a);
   bool _done = false;
   PlayerController? _ctl;
 
@@ -585,6 +598,7 @@ class InlineVideo extends StatefulWidget {
 
 class _InlineVideoState extends State<InlineVideo> {
   Future<(String, VideoInfo?)?>? _of;
+  late final _here = Videos.here(widget.a);
 
   @override
   void initState() {
@@ -596,11 +610,12 @@ class _InlineVideoState extends State<InlineVideo> {
   @override
   Widget build(BuildContext context) => FutureBuilder<(String, VideoInfo?)?>(
         future: _of,
+        initialData: _here,
         builder: (context, snap) {
           if (_of != null && snap.connectionState == ConnectionState.done && snap.data == null) return widget.fallback;
           final info = snap.data?.$2;
           final box = chatBox(context, info?.size ?? _sent(widget.a));
-          final loading = _of != null && snap.connectionState != ConnectionState.done;
+          final loading = _of != null && snap.data == null && snap.connectionState != ConnectionState.done;
           final length = info != null && info.length > Duration.zero ? Pure.clock(info.length.inMilliseconds) : null;
           final size = (widget.a['size'] as num?)?.toInt() ?? 0;
           return Padding(

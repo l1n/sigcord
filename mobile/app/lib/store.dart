@@ -18,7 +18,7 @@ import 'emoji.dart' show maybeHasEmoji;
 import 'drafts.dart';
 import 'enter_key.dart';
 import 'forward.dart' show Forwarding;
-import 'jump.dart' show ScrollSpots, actedSince;
+import 'jump.dart' show ScrollSpots, actedSince, messageKey;
 import 'lock_call.dart';
 import 'native.dart';
 import 'notify.dart';
@@ -598,7 +598,22 @@ class GuildStore extends ChangeNotifier {
   Future<void> _loadMessages({bool markRead = false}) async {
     final g = group;
     if (g == null) return;
-    final now = ((await guild.call('messages', {'group': g, 'limit': _messageLimit})) as List).cast<Json>();
+    Future<List<Json>> newest() async => ((await guild.call('messages', {'group': g, 'limit': _messageLimit})) as List).cast<Json>();
+    var now = await newest();
+    // So many came in that what's being read, scrolled up, is further back
+    // than what's shown: show more, or the place is lost (the computer keeps
+    // its oldest, app.rs).
+    final at = scrollSpots.reading;
+    bool here(Json m) => messageKey(m) == at;
+    final read = at == null || group != g || now.any(here) ? null : messages.where(here).firstOrNull;
+    if (read != null) {
+      final depth = await guild.call('message_depth', {'group': g, 'author': read['author'], 'sent_at': read['sent_at']}) as int?;
+      // Null: it's gone.
+      if (depth != null && group == g) {
+        _messageLimit = Pure.jumpLimit(depth, _messageLimit);
+        now = await newest();
+      }
+    }
     // Another chat was opened meanwhile: these aren't its messages.
     if (group != g) return;
     messages = now;
@@ -1260,7 +1275,13 @@ class GuildStore extends ChangeNotifier {
       final ext = viewOnceExtOf(file);
       if (ext == null) throw 'View-once is for photos and videos.';
       final path = await pathWithExtension(file, ext);
-      await guild.call('send_view_once', {'group': g, 'path': path});
+      try {
+        await guild.call('send_view_once', {'group': g, 'path': path});
+      } catch (_) {
+        // Refused, it goes back above the composer, under its own name.
+        if (path != file.path && await File(path).exists()) await File(path).rename(file.path);
+        rethrow;
+      }
       taken = true;
       replyTo = null;
       await _afterSend();

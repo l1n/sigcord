@@ -271,7 +271,7 @@ class _StartScreenState extends State<StartScreen> {
       error = null;
     });
     try {
-      final g = await Guild.start({'mode': 'demo', 'data_dir': await NativeFiles.tempDir(), 'linked_as': m['me']});
+      final g = await Guild.start({'mode': 'demo', 'data_dir': await NativeFiles.tempDir(), 'linked_as': m['me'], ...await NativeFiles.picks()});
       if (!mounted) return;
       var restored = false;
       await Navigator.of(context).push<bool>(MaterialPageRoute(
@@ -303,7 +303,7 @@ class _StartScreenState extends State<StartScreen> {
     }
     setState(() => busy = true);
     try {
-      final g = await Guild.start({'mode': 'presage', 'db_path': db, 'device_name': 'sigcord'});
+      final g = await Guild.start({'mode': 'presage', 'db_path': db, 'device_name': 'sigcord', ...await NativeFiles.picks()});
       await _filesOpen(g);
       final status = await g.call('status') as Map<String, dynamic>;
       if (status['ready'] == true) {
@@ -342,7 +342,7 @@ class _StartScreenState extends State<StartScreen> {
     try {
       // The demo keeps "your" data in the cache (fresh each start), so
       // backups can be tried too.
-      final g = await Guild.start({'mode': 'demo', 'live': true, 'data_dir': await NativeFiles.tempDir()});
+      final g = await Guild.start({'mode': 'demo', 'live': true, 'data_dir': await NativeFiles.tempDir(), ...await NativeFiles.picks()});
       final store = GuildStore(g, demo: true);
       await _open(store);
       // The demo's bots share a photo and a file, so attachments show too.
@@ -363,7 +363,7 @@ class _StartScreenState extends State<StartScreen> {
     try {
       final dir = Directory('${appDataDir()}/signal');
       await dir.create(recursive: true);
-      final g = await Guild.start({'mode': 'presage', 'db_path': '${dir.path}/presage.db', 'device_name': 'sigcord'});
+      final g = await Guild.start({'mode': 'presage', 'db_path': '${dir.path}/presage.db', 'device_name': 'sigcord', ...await NativeFiles.picks()});
       await _filesOpen(g);
       final status = await g.call('status') as Map<String, dynamic>;
       if (status['ready'] == true) {

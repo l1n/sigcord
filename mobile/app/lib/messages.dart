@@ -44,6 +44,7 @@ import 'sending.dart';
 import 'slash_builtin.dart' show newestSeen, runSlash;
 import 'special.dart';
 import 'staging.dart';
+import 'steady.dart';
 import 'store.dart';
 import 'swipe_reply.dart';
 import 'theme.dart';
@@ -848,10 +849,6 @@ class PackImage extends StatelessWidget {
         ),
       );
 
-  /// The bytes of a load that's done, so a picture we have is drawn in the
-  /// first frame (a FutureBuilder's first is always empty).
-  static final _loaded = Expando<Uint8List>();
-
   factory PackImage.segment(GuildStore store, Map<String, dynamic> seg, double size) => PackImage(
         store: store,
         packId: seg['pack_id'] as String,
@@ -863,14 +860,11 @@ class PackImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final load = store.image(packId, packKey, stickerId);
-    return FutureBuilder<Uint8List?>(
+    return Loaded<Uint8List>(
       key: ValueKey((packId, stickerId)),
-      future: load,
-      initialData: _loaded[load],
+      future: store.image(packId, packKey, stickerId),
       builder: (context, snap) {
         final b = snap.data;
-        if (b != null) _loaded[load] = b;
         if (b == null) {
           // Blank while loading; if the image can't be had, the standard
           // emoji it falls back to (as Twemoji, like everything else).

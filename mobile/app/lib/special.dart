@@ -14,6 +14,7 @@ import 'package:flutter/services.dart';
 import 'copied.dart';
 import 'emoji.dart';
 import 'stories/story_viewer.dart' show StoryQuote;
+import 'steady.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -171,7 +172,7 @@ class ContactCard extends StatelessWidget {
       decoration: BoxDecoration(color: Palette.sidebar, borderRadius: BorderRadius.circular(10), border: Border.all(color: Palette.rail)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          avatar == null ? face(null) : FutureBuilder(key: ValueKey(avatar['id']), future: store.attachmentBytes(avatar), builder: (context, snap) => face(snap.data)),
+          avatar == null ? face(null) : Loaded<Uint8List>(key: ValueKey(avatar['id']), future: store.attachmentBytes(avatar), builder: (context, snap) => face(snap.data)),
           const SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

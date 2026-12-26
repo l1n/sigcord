@@ -289,7 +289,9 @@ async fn a_damaged_one_does_not_go() {
     let at = w.you.start_attachment(&g, &bad, "").await.unwrap();
     let row = |at: u64| w.you.messages(&g, 50, None).into_iter().find(|m| m.sent_at == at).and_then(|m| m.sending);
     until("it fails", || row(at).is_some_and(|s| s.failed())).await;
-    assert_eq!(row(at).unwrap().error.as_deref(), Some(guild_core::clean_media::DAMAGED));
+    let s = row(at).unwrap();
+    assert!(s.file_gone && s.error.as_deref() == Some(guild_core::clean_media::DAMAGED), "only Delete is offered: {s:?}");
+    assert!(w.you.retry_send(&g, at).is_err_and(|e| e.to_string().contains(guild_core::clean_media::DAMAGED)));
     let next = w.you.start_attachment(&g, &d.file("good.mp4", &whole), "").await.unwrap();
     w.went(&g, next, "the next").await;
     assert!(!w.ada.messages(&g, 50, None).iter().any(|m| m.sent_at == at));

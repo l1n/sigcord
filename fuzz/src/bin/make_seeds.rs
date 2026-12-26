@@ -40,7 +40,29 @@ fn main() {
     // The player's test videos: H.264 with AAC, in fragments, and HEVC.
     for name in ["colours", "colours-frag", "colours-hevc"] {
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crates/guild-core/assets/test").join(format!("{name}.mp4"));
-        write("video_play", name, &std::fs::read(file).unwrap());
+        let b = std::fs::read(file).unwrap();
+        write("video_play", name, &b);
+        write("clean_media", name, &b);
+    }
+    // How each kind of file begins (fuzz_targets/clean_media.rs says how to
+    // get whole ones).
+    let starts: [&[u8]; 13] = [
+        b"\xFF\xD8\xFF\xE1\0\x10Exif\0\0MM\0*\0\0\0\x08",
+        b"\x89PNG\r\n\x1a\n\0\0\0\x0DIHDR",
+        b"GIF89a\x01\0\x01\0\0\0\0\x21\xFF\x0BXMP DataXMP",
+        b"RIFF\x40\0\0\0WEBPVP8X\x0A\0\0\0\x0C",
+        b"\0\0\0\x10ftypheic\0\0\0\0\0\0\0\x40meta",
+        b"\0\0\0\x0CJXL \r\n\x87\n",
+        b"II*\0\x08\0\0\0\x02\0\x11\x01\x04\0\x01\0\0\0",
+        b"RIFF\x40\0\0\0WAVEfmt \x10\0\0\0",
+        b"RIFF\x40\0\0\0AVI LIST\x20\0\0\0hdrl",
+        b"ID3\x04\0\0\0\0\0\x20",
+        b"fLaC\0\0\0\x22",
+        b"OggS\0\x02\0\0\0\0\0\0\0\0\x05\0\0\0\0\0\0\0\0\0\0\0\x01\x08OpusHead",
+        b"\x1A\x45\xDF\xA3\x80\x18\x53\x80\x67\x01\xFF\xFF\xFF\xFF\xFF\xFF\xFF",
+    ];
+    for (i, b) in starts.iter().enumerate() {
+        write("clean_media", &i.to_string(), &[b, &[0; 64][..]].concat());
     }
     let base = server();
     let owner = base.owner.clone();

@@ -191,6 +191,43 @@ async fn a_file_waits_in_the_data_folder_until_sent_or_deleted() {
     you.shutdown();
 }
 
+/// An iPhone may give the app's data another path when the app is updated:
+/// a file waiting there still shows and goes, or is deleted, copy and all.
+#[tokio::test]
+async fn files_waiting_move_with_the_data_folder() {
+    let root = Dir::new("moved");
+    let (was, now) = (root.0.join("was"), root.0.join("now"));
+    std::fs::create_dir_all(&was).unwrap();
+    let (net, you_b, you, ada, g) = pair(&was).await;
+    net.fail_uploads(2);
+    let mut at = vec![];
+    for name in ["goes.txt", "deleted.txt"] {
+        let file = root.0.join(name);
+        std::fs::write(&file, name).unwrap();
+        at.push(you.start_attachment(&g, file.to_str().unwrap(), "").await.unwrap());
+        until("it fails", || failed(&you, &g, at[at.len() - 1])).await;
+        std::fs::remove_file(&file).unwrap();
+    }
+    assert_eq!(copies(&was).len(), 2);
+
+    you.shutdown();
+    std::fs::rename(&was, &now).unwrap();
+    let you = Client::start(Arc::new(net.link_device(&you_b)), opts(Some(&now))).await;
+    for t in &at {
+        let m = row(&you, &g, *t).expect("back after the update");
+        assert!(m.sending.as_ref().is_some_and(|s| s.failed() && !s.file_gone), "{:?}", m.sending);
+    }
+
+    you.retry_send(&g, at[0]).unwrap();
+    until("sent", || sent(&you, &g, at[0])).await;
+    until("Ada has it", || ada.messages(&g, 50, None).iter().any(|m| m.sent_at == at[0])).await;
+    let theirs = ada.messages(&g, 50, None).into_iter().find(|m| m.sent_at == at[0]).unwrap();
+    assert_eq!(ada.attachment(&theirs.attachments[0].id).await.unwrap(), b"goes.txt");
+    you.discard_send(&g, at[1]).unwrap();
+    assert!(copies(&now).is_empty(), "{:?}", copies(&now));
+    you.shutdown();
+}
+
 #[tokio::test]
 async fn the_debug_log_handed_over_goes_once_sent() {
     let dir = Dir::new("log");

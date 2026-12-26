@@ -244,7 +244,8 @@ impl Client {
                 return Err(ClientError::Invalid("it's still sending".into()));
             }
             if p.view.file_gone {
-                return Err(ClientError::Invalid(FILE_GONE.into()));
+                // Gone, or damaged: what it said.
+                return Err(ClientError::Invalid(p.view.error.clone().unwrap_or_else(|| FILE_GONE.into())));
             }
             // A text goes to the end of its chat's line.
             let text = !posted && p.msg.attachments.is_empty();
@@ -441,6 +442,13 @@ impl Client {
         // Before the upload: what comes in during it stays unread.
         let seen = self.acting(group);
         let place = self.place_of(group);
+        // The app's copies of picked files are this message's now.
+        let mut temp = temp;
+        for p in self.handed_over(&msg.attachments) {
+            if !temp.contains(&p) {
+                temp.push(p);
+            }
+        }
         let (sent_at, turn) = {
             let mut ob = self.inner.outbox.lock().unwrap();
             let sent_at = ob.fresh_ts(now, floor);
@@ -468,6 +476,7 @@ impl Client {
                 last_emit: Instant::now(),
                 place,
                 copying,
+                moving: None,
                 post,
             });
         }
@@ -667,7 +676,12 @@ impl Client {
     async fn copy_files(&self, group: &GroupId, sent_at: u64, progress: &SendProgress) -> Result<(), Halt> {
         // No store: the client has stopped.
         let dir = self.outbox_dir().ok_or(Halt::Stopped)?;
-        let (paths, ours) = self.inner.outbox.lock().unwrap().get(group, sent_at).map(|p| (p.msg.attachments.clone(), p.temp.clone())).ok_or(Halt::Cancelled)?;
+        let (paths, ours) = {
+            let mut ob = self.inner.outbox.lock().unwrap();
+            let p = ob.get_mut(group, sent_at).ok_or(Halt::Cancelled)?;
+            p.moving = Some(dir.clone());
+            (p.msg.attachments.clone(), p.temp.clone())
+        };
         let halt = {
             let (progress, c) = (progress.clone(), self.clone());
             move || {
@@ -709,7 +723,7 @@ impl Client {
         {
             let mut ob = self.inner.outbox.lock().unwrap();
             let p = ob.get_mut(group, sent_at).ok_or(Halt::Cancelled)?;
-            (p.msg.attachments, p.temp, p.copying) = (sent, owned, false);
+            (p.msg.attachments, p.temp, p.copying, p.moving) = (sent, owned, false, None);
         }
         self.save_send(group, sent_at);
         Ok(())
@@ -938,6 +952,7 @@ impl Client {
         let mut saved = store.sends();
         if let Some(dir) = self.outbox_dir() {
             for s in saved.iter_mut() {
+                crate::outbox::follow_the_folder(&dir, s);
                 crate::outbox::settle(&dir, s);
             }
         }
@@ -1026,15 +1041,17 @@ impl Client {
 
     /// The bytes behind a sending message's local file id.
     pub(super) fn sending_file(&self, id: &str) -> Option<CResult<Vec<u8>>> {
-        let path = {
+        let places = {
             let ob = self.inner.outbox.lock().unwrap();
             // A contact's photo being passed on (crate::forward).
             if let Some(p) = ob.items.iter().flat_map(|p| &p.msg.pictures).find(|p| p.id == id) {
                 return Some(Ok(p.bytes.clone()));
             }
-            ob.local_path(id)?
+            ob.local_places(id)?
         };
-        Some(self.vault().read(path).map_err(|e| ClientError::Io(e.to_string())))
+        let (first, moved) = places.split_first()?;
+        let read = self.vault().read(first).or_else(|e| moved.iter().find_map(|p| self.vault().read(p).ok()).ok_or(e));
+        Some(read.map_err(|e| ClientError::Io(e.to_string())))
     }
 }
 

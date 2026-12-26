@@ -111,6 +111,24 @@ keeps unsent messages and shows them failed after a restart; so do we.
   once the message is sent or deleted. Without a data folder (bots, tests)
   nothing is kept or copied. The location and camera details are taken
   out of the copy, never out of the picked file.
+* **The app's copy of what was picked** (`client/picked.rs`). The phones
+  first copy what's picked, shared or recorded into their cache
+  (`outgoing/<uuid>/`), and both apps save a pasted picture there (the
+  computer in its temp folder), as it may wait above the composer longer
+  than the picker keeps it. These stayed after sending, a photo's with
+  where it was taken. Now the app tells core of that folder at the start
+  (`Client::picked_in`), and a file in it is the message's once it's
+  queued, as a fetched GIF is: moved into the outbox, or removed once an
+  encrypted copy is there. A refusal queues nothing, so it's left to wait
+  again; a story's goes once the story is up everywhere it was to go. A
+  file anywhere else is the person's own and never touched. Whatever went
+  with no message (taken off the composer, a profile's photo, what earlier
+  versions left) is cleared at the next start, on a thread of its own,
+  but for what a kept message still sends from there and what's under an
+  hour old: a share may be coming in as the app opens. Nothing is cleared
+  if the folder itself is a link: on Linux the temp folder is everyone's,
+  and a link put there may lead anywhere. Nor is a picture pasted into
+  one, and the folder is open to this account alone.
 * **Copied after the row shows.** Android's file system can't clone a
   file, so copying a large video took seconds, and Send (and every FFI
   call behind it) waited before anything showed. Now the message is
@@ -126,6 +144,12 @@ keeps unsent messages and shows them failed after a restart; so do we.
   If the picked file is gone by then, there's nothing to send: it says
   "The file is no longer available" and offers Delete only (`file_gone`),
   rather than a Retry that could only fail again.
+* **When the data folder moves.** An iPhone may give the app's data a new
+  path when the app is updated, and a kept message names its files by whole
+  paths: they came back "no longer available", though still in the outbox,
+  and Delete left them there. At start (`outbox::follow_the_folder`) one
+  that was in our outbox, for this message and under this name, is looked
+  for in the folder the app has now.
 * **Back as failed, never sent by itself.** At start, what was still going
   comes back failed, "Not sent before the app closed"; what had failed
   keeps its reason. Each waits for Retry or Delete. Sending it again by

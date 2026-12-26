@@ -18,6 +18,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 
+import 'held_rows.dart';
 import 'notice_lift.dart';
 import 'pure.dart';
 import 'store.dart' show Json;
@@ -47,6 +48,13 @@ class ScrollSpots {
   }
 
   ChatSpot? of(String? chat) => chat == null ? null : _at[chat];
+
+  /// The open chat's list, for where it's read to now.
+  ChatJumps? _open;
+
+  /// The message read in the open chat while scrolled up, by its key; null
+  /// at the newest.
+  String? get reading => _open?.spot?.key;
 }
 
 /// We acted in the chat since its [marker] was taken (sent, reacted, voted
@@ -63,14 +71,19 @@ bool actedSince(Json? marker, Object? acted) => marker != null && acted is int &
 /// from the bottom, so anything that changes below what you're reading
 /// pushes it up: a new message, an image or link preview loading,
 /// reactions, the typing line taking room under the list. Worse, Flutter's
-/// lists keep rows where their index was, and the newest message is
+/// lists keep offsets where their index was, and the newest message is
 /// index 0. So more than [keepPlaceFrom] from the newest, the list's
 /// scroll position ([_Keeper]) holds on every layout to the row edge
 /// nearest the top of the view, whatever moved, before the frame is
 /// painted. A drag or fling moves freely: the edge is taken again after
 /// each layout. At the newest end, new messages show at the bottom as
 /// before.
-class ChatJumps extends ChangeNotifier {
+///
+/// The rows themselves go with their messages, by key ([_drew]), whatever
+/// comes in, goes, or loads above: reused by position, every row became
+/// another message's at each new one, so all the pictures loaded again,
+/// and a spoiler opened in one message was open in the next.
+class ChatJumps extends ChangeNotifier implements RowsHolder {
   ChatJumps({this.reverse = true}) {
     controller.addListener(_scrolled);
   }
@@ -93,6 +106,10 @@ class ChatJumps extends ChangeNotifier {
 
   final _rows = <String, _RowState>{};
   List<Json> _messages = const [];
+
+  /// The messages' rows, by place, and their places by row ([_drew]).
+  List<String> _names = const [];
+  Map<String, int> _places = const {};
   String? _flashing;
   String? _note;
   Timer? _flashTimer;
@@ -161,8 +178,27 @@ class ChatJumps extends ChangeNotifier {
 
   bool _at = false;
 
-  /// The list was drawn with [messages] (oldest first).
-  void _drew(List<Json> messages) => _messages = messages;
+  /// The list was drawn with [messages] (oldest first). Each names its row
+  /// by its key; should two have the same one, the second's is told apart,
+  /// or the list would give both the one row.
+  void _drew(List<Json> messages) {
+    if (identical(messages, _messages) && messages.length == _names.length) return;
+    _messages = messages;
+    _names = [];
+    _places = {};
+    for (final m in messages) {
+      var name = messageKey(m);
+      while (_places.containsKey(name)) {
+        name = '$name+';
+      }
+      _places[name] = _names.length;
+      _names.add(name);
+    }
+  }
+
+  /// The rows with a place in the list: one only kept (a voice message
+  /// that plays) isn't.
+  Iterable<_RowState> get _laidOut => _rows.values.where((r) => _edgeOf(r) != null);
 
   /// The messages changed (oldest first). Ours, new at the bottom, take
   /// us down to them. Away from the newest the view stays put, and what
@@ -207,22 +243,11 @@ class ChatJumps extends ChangeNotifier {
     return edges;
   }
 
-  /// Where the bottom edge of [was]'s row about is, when so much came in at
-  /// once that the list didn't lay it out: from the nearest it did, at the
-  /// rows' height before ([held]). Null if the message is gone.
-  double? _edgeAbout(_Edge was, List<_Edge> held) {
-    final index = _indexOf(was.key);
-    if (index == null) return null;
-    ({int index, double edge})? near;
-    for (final row in _rows.values) {
-      final edge = _edgeOf(row), at = row.widget.index;
-      if (edge != null && (near == null || (at - index).abs() < (near.index - index).abs())) near = (index: at, edge: edge);
-    }
-    if (near == null) return null;
-    final low = held.reduce((a, b) => a.index < b.index ? a : b), high = held.reduce((a, b) => a.index > b.index ? a : b);
-    final rows = high.index - low.index;
-    return near.edge + (index - near.index) * (rows == 0 ? 60 : (high.edge - low.edge) / rows);
-  }
+  @override
+  bool get holds => controller.hasClients && (controller.position as _Keeper).holds;
+
+  @override
+  bool get sent => reverse && controller.hasClients && (controller.position as _Keeper).sent;
 
   /// A row's bottom edge as a scroll offset, if the list laid it out.
   static double? _edgeOf(_RowState? row) {
@@ -239,9 +264,9 @@ class ChatJumps extends ChangeNotifier {
 
   /// The list index of a message, or null if the list doesn't have it.
   int? _indexOf(String key) {
-    final i = _messages.indexWhere((m) => messageKey(m) == key);
-    if (i < 0) return null;
-    return reverse ? _messages.length - 1 - i : i;
+    final i = _places[key];
+    if (i == null) return null;
+    return reverse ? _names.length - 1 - i : i;
   }
 
   /// Highlight [key] for a moment.
@@ -310,7 +335,7 @@ class ChatJumps extends ChangeNotifier {
       }
       // Not built yet: go about as far as the rows between us and it.
       final index = _indexOf(key);
-      final built = [for (final r in _rows.values) r.widget.index];
+      final built = [for (final r in _laidOut) r.widget.index];
       if (index == null || built.isEmpty) return false;
       final lo = built.reduce(math.min), hi = built.reduce(math.max);
       final further = index > hi;
@@ -328,7 +353,7 @@ class ChatJumps extends ChangeNotifier {
   /// top of the list ([top]), or the middle. Null while it isn't built.
   double? _revealAt(String key, bool top) {
     final row = _rows[key];
-    final box = row?.context.findRenderObject();
+    final box = _edgeOf(row) == null ? null : row?.context.findRenderObject();
     if (box is! RenderBox || !box.attached || !box.hasSize) return null;
     final p = controller.position;
     final viewport = RenderAbstractViewport.of(box);
@@ -343,7 +368,7 @@ class ChatJumps extends ChangeNotifier {
   /// The built rows' average height, to guess how far unbuilt ones are.
   double _rowHeight() {
     var sum = 0.0, n = 0;
-    for (final r in _rows.values) {
+    for (final r in _laidOut) {
       final b = r.context.findRenderObject();
       if (b is RenderBox && b.hasSize) {
         sum += b.size.height;
@@ -455,14 +480,19 @@ class _Keeper extends ScrollPositionWithSingleContext {
   /// view's height then. Null at the newest end, where nothing is held.
   ({List<_Edge> edges, double view})? _place;
 
-  /// How often in a row the edges had to be looked for further away.
-  int _looks = 0;
+  /// Our own jumps animate to where they're going; the place is taken
+  /// again when they end.
+  bool get holds => _place != null && activity is! DrivenScrollActivity;
+
+  /// On one of our jumps, or at the beginning by one.
+  bool get sent => activity is DrivenScrollActivity || (activity is IdleScrollActivity && hasContentDimensions && pixels <= minScrollExtent);
 
   @override
   void correctBy(double correction) {
     super.correctBy(correction);
-    // The list moved its rows and pixels together (as when it finds the
-    // newest row isn't where it guessed): the edges moved with them.
+    // The list moved its rows and pixels together (as when more came in
+    // before them, held_rows.dart, or it finds the newest row isn't where it
+    // guessed): the edges moved with them.
     final p = _place;
     if (p != null) {
       _place = (edges: [for (final e in p.edges) (key: e.key, index: e.index, edge: e.edge + correction)], view: p.view);
@@ -472,22 +502,7 @@ class _Keeper extends ScrollPositionWithSingleContext {
   @override
   bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
     final p = _place;
-    // Our own jumps animate to where they're going; they line up again
-    // when they end.
-    if (p != null && activity is! DrivenScrollActivity) {
-      // None laid out: many messages came in at once, as when the app was in
-      // the background, where nothing is drawn. Look about where they'd be.
-      if (_looks < 5 && p.edges.every((was) => ChatJumps._edgeOf(jumps._rows[was.key]) == null)) {
-        final was = p.edges.first;
-        final about = jumps._edgeAbout(was, p.edges);
-        final to = about == null ? pixels : (pixels + (about - was.edge) - (viewportDimension - p.view)).clamp(minScrollExtent, maxScrollExtent);
-        if ((to - pixels).abs() > 0.01) {
-          _looks++;
-          correctBy(to - pixels);
-          return false;
-        }
-      }
-      _looks = 0;
+    if (p != null && holds) {
       for (final was in p.edges) {
         final edge = ChatJumps._edgeOf(jumps._rows[was.key]);
         if (edge == null) continue;
@@ -496,10 +511,16 @@ class _Keeper extends ScrollPositionWithSingleContext {
         final by = (edge - was.edge) - (viewportDimension - p.view);
         final to = (pixels + by).clamp(minScrollExtent, maxScrollExtent);
         if ((to - pixels).abs() > 0.01) {
-          // Taken again once this settles. Through correctBy, so the next
-          // pass also restarts a fling from here.
-          _place = null;
+          // Through correctBy, so the next pass also restarts a fling from
+          // here. Held to as it is then: the list may still correct itself.
           correctBy(to - pixels);
+          _place = (
+            edges: [
+              for (final e in p.edges)
+                if (ChatJumps._edgeOf(jumps._rows[e.key]) case final edge?) (key: e.key, index: e.index, edge: edge)
+            ],
+            view: viewportDimension,
+          );
           return false;
         }
         break;
@@ -602,6 +623,7 @@ class _JumpListState extends State<JumpList> {
   void initState() {
     super.initState();
     jumps.addListener(_redraw);
+    widget.spots?._open = jumps;
     _open();
   }
 
@@ -611,6 +633,7 @@ class _JumpListState extends State<JumpList> {
     if (old.jumps != widget.jumps) {
       old.jumps.removeListener(_redraw);
       widget.jumps.addListener(_redraw);
+      widget.spots?._open = jumps;
     }
     // Another chat in the same list: keep where this one was read to (the
     // last layout's, so it's the chat being left).
@@ -630,6 +653,7 @@ class _JumpListState extends State<JumpList> {
   @override
   void dispose() {
     widget.spots?.leave(widget.place, jumps.spot);
+    if (widget.spots?._open == jumps) widget.spots?._open = null;
     jumps.removeListener(_redraw);
     super.dispose();
   }
@@ -695,6 +719,15 @@ class _JumpListState extends State<JumpList> {
     WidgetsBinding.instance.scheduleFrame();
   }
 
+  static const _end = ValueKey('list-end');
+
+  /// Where a row is now, for the list to find it again when messages came
+  /// in, went, or older ones loaded.
+  int? _placeOf(Key key) {
+    if (key == _end) return widget.end == null ? null : widget.messages.length;
+    return key is ValueKey<String> ? jumps._indexOf(key.value) : null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final msgs = widget.messages;
@@ -714,16 +747,19 @@ class _JumpListState extends State<JumpList> {
         ),
       Expanded(
         child: Stack(children: [
-          ListView.builder(
+          HeldRows.builder(
+            holder: jumps,
             controller: jumps.controller,
             reverse: jumps.reverse,
             padding: widget.padding,
             itemCount: n + (widget.end == null ? 0 : 1),
+            findChildIndexCallback: _placeOf,
             itemBuilder: (context, i) {
-              if (i == n) return widget.end!;
+              if (i == n) return KeyedSubtree(key: _end, child: widget.end!);
               final idx = jumps.reverse ? n - 1 - i : i;
-              final key = messageKey(msgs[idx]);
+              final key = jumps._names[idx];
               return _Row(
+                key: ValueKey(key),
                 jumps: jumps,
                 id: key,
                 index: i,
@@ -751,7 +787,7 @@ class _JumpListState extends State<JumpList> {
 
 /// Tells [ChatJumps] where a message's row is while it's built.
 class _Row extends StatefulWidget {
-  const _Row({required this.jumps, required this.id, required this.index, required this.child});
+  const _Row({super.key, required this.jumps, required this.id, required this.index, required this.child});
   final ChatJumps jumps;
   final String id;
   final int index;
@@ -786,7 +822,8 @@ class _RowState extends State<_Row> {
   @override
   void didUpdateWidget(_Row old) {
     super.didUpdateWidget(old);
-    // Rows are reused by position: this one may show another message now.
+    // Its message is the same (the key's), but the chat may have another
+    // [ChatJumps].
     _unlist(old);
     _list();
   }

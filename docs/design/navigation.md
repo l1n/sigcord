@@ -157,9 +157,33 @@
     freely; a fling that's corrected starts again from the corrected spot.
   * Our own jump animations aren't corrected; they line up again on their
     target when they end.
+  * The rows are keyed by message, and the list finds each again by its key.
+    Reused by position, every row became another message's when one came in:
+    its picture loaded again behind a spinner, the list's height jumped until
+    they were all back, and a spoiler opened in one message was open in the
+    next.
+  * Away from the newest, the list's layout starts from the rows on screen
+    wherever they are now (`lib/held_rows.dart`). Flutter's list starts from
+    the offsets its indexes had before, so with more new messages than fit
+    on the screen it drops the very rows being read. The place was then
+    searched for by the average height of the few rows in view, and often
+    lost where heights are mixed (a photo among short lines). Now nothing is
+    searched for, and new messages aren't laid out until they're scrolled to.
+    A voice message's row is kept while it plays, since it stops when its
+    row goes.
+  * What has loaded before is drawn in a widget's first frame (`Loaded` in
+    `lib/steady.dart`; a `FutureBuilder`'s own first frame is always empty).
+    A picture stands in its box from the start: the size its sender said, or
+    the one it had when it was last drawn. Only one nobody has measured
+    changes height, once, when it's first drawn.
   * Desktop: the list shows the newest `msg_limit` messages, so a new one
     would push the oldest off the top. When the view is staying put, the
     limit grows to keep the oldest message (`message_depth`).
+    It draws every message it shows, with pictures, opened spoilers and GIFs
+    kept by file or message, so nothing loads again when one comes in.
+    The phone's limit grows too, only as far as the message being read
+    (`_loadMessages` in `lib/store.dart`), when enough have come in to push
+    it out of what's shown.
 * **A jump holds its message** (computer, `app/hold.rs`). A picture whose
   size its sender didn't say is a box of ours until it has loaded, then its
   own height, and the message list keeps its place in pixels: a notification,

@@ -16,6 +16,7 @@ import 'image_viewer.dart';
 import 'player.dart';
 import 'pure.dart';
 import 'row_sheet.dart';
+import 'steady.dart';
 import 'store.dart';
 import 'theme.dart';
 import 'unreachable.dart';
@@ -116,6 +117,24 @@ class NativeFiles {
       _temp = null;
     }
     return _temp ??= Directory.systemTemp.path;
+  }
+
+  /// Where what's picked, shared or recorded is copied to be sent; null
+  /// where the platform has no such folder. Core takes a file from there
+  /// with its message, and clears what's left at a start.
+  static Future<String?> outgoingDir() async {
+    try {
+      return await _ch.invokeMethod<String>('outgoingDir');
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// What core is told of it as it starts (Guild.start; guild-ffi's
+  /// `Picks`): that folder, and where pasted pictures went before.
+  static Future<Map<String, dynamic>> picks() async {
+    final dir = await outgoingDir();
+    return dir == null ? const {} : {'picked_dir': dir, 'pasted_before': await tempDir()};
   }
 
   /// Open in another app (Android) or Quick Look (iOS). False if nothing
@@ -251,9 +270,10 @@ class AttachmentView extends StatelessWidget {
     final gif = a['gif'] == true || attachmentMime(a) == 'image/gif';
     if (kind == 'picture' && size <= inlineImageLimit) return _InlineImage(store: store, a: a, gif: gif, msg: msg);
     if (kind == 'gif' && playsHere(a) && size <= inlineImageLimit) {
-      return InlineGifVideo(store: store, a: a, msg: msg, fallback: _FileTile(store: store, a: a));
+      return InlineGifVideo(key: ValueKey(a['id']), store: store, a: a, msg: msg, fallback: _FileTile(store: store, a: a));
     }
-    if (playsHere(a)) return InlineVideo(store: store, a: a, msg: msg, fallback: _FileTile(store: store, a: a));
+    // By its file: they load it once, and a list may reuse them (the pins).
+    if (playsHere(a)) return InlineVideo(key: ValueKey(a['id']), store: store, a: a, msg: msg, fallback: _FileTile(store: store, a: a));
     return _FileTile(store: store, a: a);
   }
 }
@@ -307,17 +327,20 @@ class _InlineImage extends StatelessWidget {
     final w = (a['width'] as num?)?.toDouble() ?? 0;
     final h = (a['height'] as num?)?.toDouble() ?? 0;
     final maxW = (MediaQuery.sizeOf(context).width - 90).clamp(120.0, 320.0);
-    const maxH = 320.0;
-    // Reserve the final size while loading when the sender told us.
-    Size? box;
-    if (w > 0 && h > 0) {
-      final scale = [maxW / w, maxH / h, 1.0].reduce((x, y) => x < y ? x : y);
-      box = Size(w * scale, h * scale);
-    }
+    final max = Size(maxW, 320);
+    final id = a['local_path'] as String? ?? a['id'] as String? ?? '';
+    final said = w > 0 && h > 0 ? Size(w, h) : null;
+    // A tiny GIF (pixel art, a reaction) shows at least 128 across, crisp.
+    bool tiny(Size? s) => gif && s != null && s.longestSide > 0 && s.longestSide < _minGif;
+    // Its box, the same while it loads and once it's drawn, if its size is
+    // known: its sender said, or it was drawn before (steady.dart).
+    const unknown = Size(220, 160);
+    final known = PictureSizes.of(id, said, max);
+    final box = known == null || known.isEmpty ? unknown : (tiny(known) ? known * (_minGif / known.longestSide) : known);
 
     return Padding(
       padding: const EdgeInsets.only(top: 6),
-      child: FutureBuilder<Uint8List?>(
+      child: Loaded<Uint8List>(
         // The message's, not the file's: sent, a picture gets another id, and
         // the one we had stays until the sent copy loads.
         key: ValueKey(msg == null ? a['id'] : (msg!['author'], msg!['sent_at'])),
@@ -325,49 +348,45 @@ class _InlineImage extends StatelessWidget {
         builder: (context, snap) {
           final b = snap.data;
           if (b == null) {
-            final failed = snap.connectionState == ConnectionState.done;
-            if (failed && store.filesUnreachable) return CantLoadHere(store: store, width: box?.width ?? 220, height: box?.height ?? 160);
-            if (failed) return _FileTile(store: store, a: a, note: 'Couldn’t load the image');
-            return Container(
-              width: box?.width ?? 220,
-              height: box?.height ?? 160,
-              decoration: BoxDecoration(color: Palette.sidebar, borderRadius: BorderRadius.circular(8)),
-              alignment: Alignment.center,
-              child: const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
+            final done = snap.connectionState == ConnectionState.done;
+            if (done && store.filesUnreachable) return CantLoadHere(store: store, width: box.width, height: box.height);
+            if (done) PictureSizes.none(id);
+            // One that failed before keeps its note while it's asked for again.
+            if (done || known == Size.zero) return _FileTile(store: store, a: a, note: 'Couldn’t load the image');
+            return PictureBox(
+              size: box,
+              child: DecoratedBox(
+                decoration: BoxDecoration(color: Palette.sidebar, borderRadius: BorderRadius.circular(8)),
+                child: const Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))),
+              ),
             );
           }
           final px = (maxW * MediaQuery.devicePixelRatioOf(context)).ceil();
-          // A tiny GIF (pixel art, a reaction) shows at least 128 across,
-          // crisp. Its size is in its header if the sender didn't say.
-          var shown = box ?? (gif ? gifHeaderSize(b) : null);
-          final small = gif && shown != null && shown.longestSide > 0 && shown.longestSide < _minGif;
-          if (small) shown = shown * (_minGif / shown.longestSide);
+          Widget error(BuildContext _) => _FileTile(store: store, a: a, note: 'Can’t show this image');
+          // A GIF's size is in its header if the sender didn't say.
+          final header = known == null && gif ? gifHeaderSize(b) : null;
+          final size = known ?? (header == null ? null : PictureSizes.drew(id, header, said, max));
+          final Widget img;
+          if (tiny(size)) {
+            final shown = size! * (_minGif / size.longestSide);
+            img = Image.memory(b,
+                width: shown.width,
+                height: shown.height,
+                fit: BoxFit.contain,
+                filterQuality: FilterQuality.none,
+                gaplessPlayback: true,
+                errorBuilder: (context, _, __) => error(context));
+          } else {
+            img = SteadyImage(b, id: id, said: said, max: max, unknown: unknown, cacheWidth: px, error: error);
+          }
           return GestureDetector(
             onTap: () => viewAttachment(context, store, a, msg: msg, thumb: b),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: maxW, maxHeight: maxH),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: Semantics(
-                  label: 'Image ${attachmentName(a)}',
-                  image: true,
-                  child: () {
-                    final img = small
-                        ? Image.memory(b,
-                            width: shown!.width,
-                            height: shown.height,
-                            fit: BoxFit.contain,
-                            filterQuality: FilterQuality.none,
-                            gaplessPlayback: true,
-                            errorBuilder: (_, __, ___) => _FileTile(store: store, a: a, note: 'Can’t show this image'))
-                        : Image.memory(b,
-                            cacheWidth: px,
-                            fit: BoxFit.contain,
-                            gaplessPlayback: true,
-                            errorBuilder: (_, __, ___) => _FileTile(store: store, a: a, note: 'Can’t show this image'));
-                    return gif ? GifImageSlot(child: _GifBadge(sending: isSendingFile(a), child: img)) : img;
-                  }(),
-                ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Semantics(
+                label: 'Image ${attachmentName(a)}',
+                image: true,
+                child: gif ? GifImageSlot(child: _GifBadge(sending: isSendingFile(a), child: img)) : img,
               ),
             ),
           );

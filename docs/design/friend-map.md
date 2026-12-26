@@ -122,6 +122,10 @@ so nobody is told unseen.
   of what we share. Whoever is on our map may buzz us, so Buzz is on a friend's card,
   and for someone we share with who doesn't share back, who has no card,
   beside their name in "You share with" (`ShareView::can_buzz`).
+  On the computer the answer to one ("Buzzed Ada") and a moment ("You're
+  with Ada") share the line over the map: a moment that comes while an
+  answer is up waits for it, or neither could be read. The phone's moments
+  are notifications.
 * The debug log says, without who, when a buzz was sent, or why not, and
   when one came in, was ignored and why, and was shown or held back. So it
   does for locations, but for live ones: which kind, to how many.

@@ -5,7 +5,7 @@
 //! stay.
 
 use super::boxes::{at, inside, Bx, Edits};
-use super::{be16, be32, exif, Res, Src, Trouble};
+use super::{be16, be32, exif, icc, Res, Src, Trouble};
 
 /// What `meta` needs to give its pictures.
 const NEEDED: [&[u8; 4]; 10] = [b"hdlr", b"pitm", b"iloc", b"iinf", b"iref", b"iprp", b"idat", b"dinf", b"grpl", b"free"];
@@ -45,6 +45,11 @@ pub(super) fn plan(src: &mut Src, meta: &Bx, e: &mut Edits) -> Res<()> {
             for p in inside(src, b.body, b.end)? {
                 if TOLD.iter().any(|t| **t == p.kind) || p.kind == *b"free" {
                     e.drop_box(&p);
+                }
+                if p.kind == *b"colr" && matches!(&src.upto(p.body, 4)?[..], b"prof" | b"rICC") {
+                    if let Some(new) = icc::anonymous(&src.bytes(p.body + 4, p.end - p.body - 4)?) {
+                        e.put(p.body + 4, new);
+                    }
                 }
             }
         }

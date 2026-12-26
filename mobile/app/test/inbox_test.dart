@@ -7,6 +7,7 @@
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:signal_guilds/held_rows.dart';
 import 'package:signal_guilds/inbox.dart';
 import 'package:signal_guilds/jump.dart';
 import 'package:signal_guilds/store.dart' show Json;
@@ -163,7 +164,7 @@ void main() {
     bool onScreen(WidgetTester tester, String text) {
       final f = find.text(text);
       if (f.evaluate().isEmpty) return false;
-      final r = tester.getRect(f), l = tester.getRect(find.byType(ListView));
+      final r = tester.getRect(f), l = tester.getRect(find.byType(HeldRows));
       return r.top >= l.top - 1 && r.bottom <= l.bottom + 1;
     }
 

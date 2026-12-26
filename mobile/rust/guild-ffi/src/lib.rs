@@ -135,6 +135,18 @@ enum Config {
         device_name: String,
     },
 }
+
+/// In either mode, where the app copies what's to be sent, picked, pasted,
+/// shared or recorded (guild-core's client/picked.rs).
+#[derive(Deserialize, Debug, Default)]
+struct Picks {
+    #[serde(default)]
+    picked_dir: Option<std::path::PathBuf>,
+    /// Where earlier versions put pasted pictures.
+    #[serde(default)]
+    pasted_before: Option<std::path::PathBuf>,
+}
+
 fn yes() -> bool {
     true
 }
@@ -145,6 +157,7 @@ fn default_device_name() -> String {
 struct Session {
     rt: stopping::Rt,
     config: Config,
+    picks: std::sync::OnceLock<Picks>,
     client: Mutex<Option<Client>>,
     tx: mpsc::Sender<String>,
     rx: Mutex<mpsc::Receiver<String>>,
@@ -199,6 +212,9 @@ impl Session {
     /// Install a started client and forward its changes to the queue.
     fn attach(self: &Arc<Self>, client: Client) {
         let me = client.me();
+        if let Some(Picks { picked_dir: Some(dir), pasted_before }) = self.picks.get() {
+            client.picked_in(dir.clone(), pasted_before.clone());
+        }
         *self.client.lock().unwrap() = Some(client.clone());
         let tx = self.tx.clone();
         let mut sub = client.subscribe();
@@ -272,6 +288,7 @@ fn new_session(config: Config) -> anyhow::Result<Arc<Session>> {
     Ok(Arc::new(Session {
         rt,
         config,
+        picks: Default::default(),
         client: Mutex::new(None),
         tx,
         rx: Mutex::new(rx),
@@ -290,8 +307,11 @@ fn new_session(config: Config) -> anyhow::Result<Arc<Session>> {
 
 fn start(config_json: &str) -> anyhow::Result<u64> {
     let config: Config = serde_json::from_str(config_json)?;
+    let picks: Picks = serde_json::from_str(config_json)?;
+    anyhow::ensure!([&picks.picked_dir, &picks.pasted_before].into_iter().flatten().all(|d| guild_core::files::is_absolute(d)), "picked_dir and pasted_before must be absolute");
     tracing::info!(demo = matches!(config, Config::Demo { .. }), "session starting");
     let s = new_session(config.clone())?;
+    let _ = s.picks.set(picks);
     match &config {
         Config::Demo { data_dir, linked_as: Some(aci), .. } => move_demo::linked(&s, aci, data_dir.as_deref())?,
         Config::Demo { live, data_dir, .. } => {
@@ -4645,6 +4665,26 @@ mod tests {
         assert!(files.iter().any(|a| a["file_name"] == "build-2am.log"));
         let _ = std::fs::remove_dir_all(&dir);
         stop(h);
+    }
+
+    /// Told where the app copies picked files, core takes one with its
+    /// message; one it refuses stays, to wait again.
+    #[test]
+    fn a_picked_file_goes_with_its_message() {
+        assert!(start_session(r#"{"mode":"demo","live":false,"picked_dir":"outgoing"}"#).unwrap_err().to_string().contains("absolute"));
+        let dir = std::env::temp_dir().join(format!("guild-ffi-picked-{}", guild_core::ids::now_ms()));
+        let photo = dir.join("outgoing").join("1").join("owl.png");
+        std::fs::create_dir_all(photo.parent().unwrap()).unwrap();
+        std::fs::write(&photo, guild_core::png::draw_emoji(64, 0x8E6E53, guild_core::png::Face::Eyes)).unwrap();
+        let h = start_session(&json!({"mode": "demo", "live": false, "data_dir": dir, "picked_dir": dir.join("outgoing")}).to_string()).unwrap();
+        assert!(drain_until(h, |v| v["type"] == "ready"));
+        let general = channel_named(h, &night_owls(h), "general")["group"].as_str().unwrap().to_string();
+        assert!(err(h, json!({"method": "send_attachments", "group": general, "paths": [photo, dir.join("missing")]})).contains("can't read"));
+        assert!(photo.exists(), "refused, it's still there");
+        ok(h, json!({"method": "send_attachment", "group": general, "path": photo}));
+        assert!(wait_for(|| !photo.parent().unwrap().exists()), "its folder too");
+        stop(h);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

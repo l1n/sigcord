@@ -2,10 +2,13 @@
 //! stay. Comments, XMP and other programs' blocks go, and what follows the
 //! end.
 
-use super::{Plan, Res, Src};
+use super::{icc, Plan, Res, Src, Trouble};
 
 /// Programs' blocks that change how it's drawn: the loops, and a profile.
-const NEEDED: [&[u8; 11]; 3] = [b"NETSCAPE2.0", b"ANIMEXTS1.0", b"ICCRGBG1012"];
+const NEEDED: [&[u8; 11]; 2] = [b"NETSCAPE2.0", b"ANIMEXTS1.0"];
+const ICC: &[u8; 11] = b"ICCRGBG1012";
+/// No profile is longer.
+const MOST_ICC: u64 = 8 << 20;
 
 pub(super) fn plan(src: &mut Src) -> Res<Plan> {
     let mut p = Plan::default();
@@ -32,6 +35,13 @@ pub(super) fn plan(src: &mut Src) -> Res<Plan> {
                 match b.get(1) {
                     Some(0xF9) => timing = Some((at, end)),
                     Some(0xFF) if b.get(2) == Some(&11) && NEEDED.iter().any(|n| b.get(3..14) == Some(&n[..])) => p.keep(at, end - at),
+                    Some(0xFF) if b.get(2) == Some(&11) && b.get(3..14) == Some(ICC) => match profile(src, at + 14, end)? {
+                        Some(new) => {
+                            p.keep(at, 14);
+                            p.put(new);
+                        }
+                        None => p.keep(at, end - at),
+                    },
                     // Text drawn as a frame, which nothing does.
                     Some(0x01) => timing = None,
                     _ => {}
@@ -48,6 +58,22 @@ pub(super) fn plan(src: &mut Src) -> Res<Plan> {
         }
     }
     Ok(p)
+}
+
+/// The data blocks from `at` to `end` of a colour profile that says whose
+/// display it is, as they may go.
+fn profile(src: &mut Src, at: u64, end: u64) -> Res<Option<Vec<u8>>> {
+    if end - at > MOST_ICC {
+        return Err(Trouble::Damaged);
+    }
+    let b = src.bytes(at, end - at)?;
+    let (mut all, mut rest) = (vec![], &b[..]);
+    while let [n, more @ ..] = rest {
+        let (here, more) = more.split_at(more.len().min((*n).into()));
+        all.extend(here);
+        rest = more;
+    }
+    Ok(icc::anonymous(&all).map(|new| new.chunks(255).flat_map(|c| [&[c.len() as u8][..], c].concat()).chain([0]).collect()))
 }
 
 /// A colour table's length, from the flags before it.

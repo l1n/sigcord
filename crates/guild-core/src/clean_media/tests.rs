@@ -9,7 +9,11 @@ use std::io::Cursor;
 
 mod files;
 mod formats;
+mod lies;
 mod movies;
+mod others;
+mod songs;
+mod tiffs;
 
 /// What's planted, in each way it's written.
 const PLACE: &str = "+37.3349-122.0090+010.000/";
@@ -120,7 +124,9 @@ fn assert_same_picture(before: &[u8], after: &[u8], what: &str) {
     let (a, b) = (drawn(before), drawn(after));
     assert_eq!((a.0.width(), a.0.height()), (b.0.width(), b.0.height()), "{what}");
     assert!(a.0 == b.0, "{what}: the same pixels");
-    assert_eq!((a.1, a.2), (b.1, b.2), "{what}: the same colours, the same way up");
+    // A display's own profile says less, but the same colours.
+    let colours = a.1.map(|p| icc::anonymous(&p).unwrap_or(p));
+    assert!((colours, a.2) == (b.1, b.2), "{what}: the same colours, the same way up");
 }
 
 /// A temporary folder, removed when it's dropped.
@@ -146,7 +152,7 @@ fn no_halt() -> bool {
 
 /// One of each, as they come from phones.
 fn samples() -> Vec<(&'static str, Vec<u8>)> {
-    vec![
+    let mut all = vec![
         ("jpeg", formats::jpeg(6, true)),
         ("png", formats::png(3)),
         ("apng", formats::apng()),
@@ -155,7 +161,19 @@ fn samples() -> Vec<(&'static str, Vec<u8>)> {
         ("heic", formats::heic(6)),
         ("mp4", movies::phone_video()),
         ("fragments", movies::fragments()),
-    ]
+        ("tiff", tiffs::tiff(false, false)),
+        ("dng", tiffs::dng(true)),
+        ("wav", others::wav()),
+        ("avi", others::avi()),
+        ("mp3", others::mp3()),
+        ("flac", others::flac()),
+        ("ogg", others::ogg()),
+        ("webm", others::webm(false)),
+        ("webm, open", others::webm(true)),
+    ];
+    all.extend(songs::samples());
+    all.extend(lies::samples());
+    all
 }
 
 #[test]
@@ -187,23 +205,28 @@ fn cut_short_anywhere() {
     }
 }
 
+/// The most a file can grow: a song's names, a thousand letters each,
+/// written in two bytes a letter.
+const MORE: usize = 16 << 10;
+
 proptest! {
     /// Whatever it's given: an answer, soon, that's the same again.
     #[test]
     fn any_bytes(head in prop::sample::select(vec![
-        &b"\xFF\xD8\xFF"[..], b"\x89PNG\r\n\x1a\n", b"GIF89a", b"RIFF\x40\0\0\0WEBP", b"\0\0\0\x10ftypisom", b"\0\0\0\x10ftypheic", b"\0\0\0\x0CJXL \r\n\x87\n", b"",
+        &b"\xFF\xD8\xFF"[..], b"\x89PNG\r\n\x1a\n", b"GIF89a", b"RIFF\x40\0\0\0WEBP", b"\0\0\0\x10ftypisom", b"\0\0\0\x10ftypheic", b"\0\0\0\x0CJXL \r\n\x87\n", b"II*\0\x08\0\0\0",
+        b"RIFF\x40\0\0\0WAVE", b"RIFF\x40\0\0\0AVI ", b"FORM\0\0\0\x40AIFF", b"caff\0\x01\0\0", b"ID3\x04\0\0\0\0\0\x20", b"fLaC", b"OggS\0\x02", b"\x1A\x45\xDF\xA3\x80\x18\x53\x80\x67\x01\xFF\xFF\xFF\xFF\xFF\xFF\xFF", b"",
     ]), rest in prop::collection::vec(any::<u8>(), 0..600)) {
         let b = [head, &rest].concat();
         if let Ok(out) = clean(b.clone()) {
             prop_assert!(is_clean(&out).unwrap());
-            prop_assert!(out.len() <= b.len() + 100);
+            prop_assert!(out.len() <= b.len() + MORE);
         }
     }
 
     /// Real files with bytes changed: the same, and no crash in the parts
     /// that random bytes never reach.
     #[test]
-    fn damaged_bytes(which in 0usize..8, hits in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..12)) {
+    fn damaged_bytes(which in 0usize..samples().len(), hits in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..12)) {
         thread_local!(static MADE: Vec<(&'static str, Vec<u8>)> = samples());
         let (what, mut b) = MADE.with(|s| s[which].clone());
         for (at, v) in hits {
@@ -212,7 +235,7 @@ proptest! {
         }
         if let Ok(out) = clean(b.clone()) {
             prop_assert!(is_clean(&out).unwrap(), "{}", what);
-            prop_assert!(out.len() <= b.len() + 100);
+            prop_assert!(out.len() <= b.len() + MORE);
         }
     }
 }

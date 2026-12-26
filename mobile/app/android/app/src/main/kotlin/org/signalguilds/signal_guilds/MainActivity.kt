@@ -143,6 +143,7 @@ class MainActivity : FlutterActivity() {
         filesChannel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "tempDir" -> result.success(AttachmentProvider.sharedDir(this).path)
+                "outgoingDir" -> result.success(AttachmentProvider.outgoingDir(this).path)
                 "pick" -> pick(
                     call.argument<Boolean>("images") == true,
                     call.argument<Boolean>("media") == true,
@@ -432,7 +433,7 @@ class MainActivity : FlutterActivity() {
             // Out of pending, the picture takes its name. MediaStore numbers
             // a name that's there already, "name (1)" up to "name (31)", then
             // refuses it: every picture sent without a name is
-            // "attachment.jpg" (attachments.dart), so the 33rd Save of one
+            // "photo.jpg" (attachments.dart), so the 33rd Save of one
             // would open the share sheet. Then the name with the time in it.
             try {
                 contentResolver.update(uri, values, null, null)
@@ -447,7 +448,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    /** "attachment.jpg" saved at 02:05:09 on 21 Dec 2026: "attachment-20261221-020509.jpg". */
+    /** "photo.jpg" saved at 02:05:09 on 21 Dec 2026: "photo-20261221-020509.jpg". */
     private fun timed(name: String): String {
         val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
         val dot = name.lastIndexOf('.')
