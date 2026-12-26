@@ -121,6 +121,9 @@ class Pure {
   /// "10:15 PM", "yesterday at 10:15 PM", "Dec 13 at 10:15 PM".
   static String sinceLabel(int ms, {DateTime? now}) => call('since_label', _times(ms, now)) as String;
 
+  /// "December", or "December 2025": the heading over a month's photos.
+  static String monthLabel(int ms, {DateTime? now}) => call('month_label', {..._times(ms, now)}..remove('clock24')) as String;
+
   /// "4 new messages since 10:15 PM".
   static String unreadBar(int count, bool more, int ms, {DateTime? now}) =>
       call('unread_bar', {..._times(ms, now), 'count': count, 'more': more}) as String;
@@ -806,6 +809,18 @@ class Pure {
   /// [query] finds, in their order.
   static List<Map<String, dynamic>> shareMatching(List<Map<String, dynamic>> targets, String query) =>
       [for (final t in call('share_matching', {'targets': targets, 'query': query}) as List) (t as Map).cast<String, dynamic>()];
+
+  /// A chat's photos, files and links: {title, end, loading, go_to,
+  /// forward, tabs: [{id, name, empty}]}. Asked once.
+  static Map<String, dynamic> get chatMediaWords => _chatMedia ??= (call('chat_media_words') as Map).cast<String, dynamic>();
+  static Map<String, dynamic>? _chatMedia;
+
+  /// "12 KB · Ada · Today at 2:05 PM", a link's without the size.
+  static String chatMediaLine(int? size, String author, int sentAt) =>
+      call('chat_media_line', {'size': size, 'author': author, ..._times(sentAt, null)}) as String;
+
+  /// Under the Forward picker's list: how many chats are picked.
+  static String forwardPicked(int n) => call('forward_picked', {'n': n}) as String;
 
   /// The calls' state, one step on (guild-ffi's call_state.rs; the
   /// desktop holds the same, guild_core::calls::GroupCallState: a 1:1

@@ -127,12 +127,21 @@ fn rig() -> Rig {
 }
 
 impl Rig {
+    /// Once whoever had the database has stopped. Opening waits for that
+    /// itself, but only a second in tests, and a busy Mac can take longer
+    /// to close it.
+    async fn let_go(&self) {
+        drop(crate::claim::claim(&self.db, Duration::from_secs(60)).await.expect("let go"));
+    }
+
     async fn link(&self) -> PresageBackend {
+        self.let_go().await;
         self.scanned.notify_one();
         PresageBackend::link_in(&self.db, &self.vault, "test", &Registered::default(), |_| {}).await.unwrap()
     }
 
     async fn open(&self) -> PresageBackend {
+        self.let_go().await;
         PresageBackend::open_in(&self.db, &self.vault).await.unwrap().expect("linked")
     }
 
@@ -229,6 +238,7 @@ async fn leaving_before_that_stops_it() {
         _ = linking => panic!("linked"),
     }
     // It has stopped once the database can be opened again.
+    r.let_go().await;
     assert!(PresageBackend::open_in(&r.db, &r.vault).await.unwrap().is_none());
     r.scanned.notify_one();
     assert!(!gate.get() && r.left().is_empty());
@@ -245,7 +255,7 @@ async fn the_database_is_closed_before_its_let_go() {
     use guild_core::at_rest::SignalDb as _;
     let r = rig();
     let closed = async |after: &str, was_running: bool| {
-        drop(crate::claim::claim(&r.db, Duration::from_secs(60)).await.expect("let go"));
+        r.let_go().await;
         // Refused while any connection has it, as when encrypting it.
         let to = r.db.with_extension("sealing");
         crate::at_rest::Sqlite.seal(&r.db, &to, "x'00'", &|_| {}).unwrap_or_else(|e| panic!("{after}: {e:#}"));
@@ -516,6 +526,7 @@ async fn linking_again_from_the_app() {
     c.link_again().await.unwrap();
     c.shutdown();
     drop(c);
+    r.let_go().await;
     assert!(PresageBackend::open_in(&r.db, &r.vault).await.unwrap().is_none(), "it asks to be linked");
     r.uploaded();
     let c = start(r.link().await).await;

@@ -68,6 +68,7 @@ fn run(name: &str, i: &Value) -> Option<Value> {
         "presence_label" => json!(fmt::presence_label(s("state"), b("me"))),
         "when_label" => json!(when::when_label(at("at"), at("now"), b("clock24"))),
         "when_short" => json!(when::when_short(at("at"), at("now"), b("clock24"))),
+        "month_label" => json!(when::month_label(at("at"), at("now"))),
         "since_label" => json!(when::since_label(at("at"), at("now"), b("clock24"))),
         "unread_bar" => json!(when::unread_bar(u("count") as usize, b("more"), at("at"), at("now"), b("clock24"))),
         "file_stamp" => json!(when::file_stamp(at("at"))),
@@ -177,6 +178,8 @@ fn run(name: &str, i: &Value) -> Option<Value> {
         "midnight_probes" => json!(when::midnight_probes(at("now"))),
         "composer_placeholder" => json!(guild_core::app_words::placeholder(s("kind"), s("name"), b("note_to_self"))),
         "app_words" => json!(guild_core::app_words::words()),
+        "chat_media_line" => json!(guild_core::chat_media::line(i["size"].as_u64(), s("author"), at("at"), at("now"), b("clock24"))),
+        "chat_media_words" => json!(guild_core::chat_media::words()),
         "chat_words" => json!(guild_core::chat_words::words()),
         "mention_header" => json!(guild_core::chat_words::mention_header(s("query"))),
         "chat_welcome" => json!(guild_core::chat_words::welcome(s("kind"), s("name"), b("note_to_self"), b("locked"))),
@@ -395,6 +398,7 @@ fn run(name: &str, i: &Value) -> Option<Value> {
         "remove_commands_confirm" => json!(guild_core::asks::remove_commands_confirm(s("name"), u("commands") as usize)),
         "stop_following_confirm" => json!(guild_core::asks::stop_following_confirm(s("source"), s("target"))),
         "unfollow_channel_confirm" => json!(guild_core::asks::unfollow_channel_confirm(s("name"))),
+        "forward_picked" => json!(guild_core::forward::picked_line(u("n") as usize)),
         "share_matching" => {
             let targets: Vec<guild_core::share::ShareTarget> = serde_json::from_value(i["targets"].clone()).unwrap();
             json!(guild_core::share::matching(&targets, s("query")))

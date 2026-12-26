@@ -54,6 +54,8 @@ pub(super) struct Item {
     at: Option<MessageRef>,
     /// A link preview's page: Open link.
     link: Option<String>,
+    /// The message to forward, where it may be.
+    forward: Option<MessageRef>,
 }
 
 pub(super) struct Viewer {
@@ -80,19 +82,41 @@ pub(super) struct Viewer {
 pub(super) struct Viewing {
     pub(super) open: Option<Viewer>,
     pub(super) emoji: Option<EmojiCard>,
+    /// What's open is a chat's own list of pictures (chat_media.rs), which
+    /// grows as it's gone through.
+    pub(super) listed: bool,
     /// The view-once message being downloaded to open (view_once.rs).
     pub(super) once_opening: Option<MessageRef>,
 }
 
 impl Item {
+    /// One of a chat's photos and videos (chat_media.rs), in the message
+    /// `at`.
+    pub(super) fn listed(i: &guild_core::chat_media::Item, at: Option<MessageRef>) -> Option<Self> {
+        let a = i.attachment.clone()?;
+        let video = guild_core::media::kind(&a) != guild_core::media::Kind::Picture;
+        let src = AttSrc::Remote(a);
+        let (name, size) = (src.name(), src.size());
+        Some(Item { pic: if video { Pic::Video(src) } else { Pic::File(src) }, name, size, forward: at.clone().filter(|_| i.can_forward), at, link: None })
+    }
+
+    /// Which file of which message.
+    fn is(&self, o: &Item) -> bool {
+        let key = |i: &Item| match &i.pic {
+            Pic::File(s) | Pic::Video(s) => Some(s.key()),
+            _ => None,
+        };
+        self.at == o.at && key(self) == key(o)
+    }
+
     /// A view-once photo: nothing to go to, no size to show.
     pub(super) fn once(image: Arc<Image>, dims: Option<(u32, u32)>) -> Self {
-        Item { pic: Pic::Once(image, dims), name: "View-once photo".into(), size: 0, at: None, link: None }
+        Item { pic: Pic::Once(image, dims), name: "View-once photo".into(), size: 0, at: None, link: None, forward: None }
     }
 
     /// A view-once video, from its private file.
     pub(super) fn once_video(path: PathBuf) -> Self {
-        Item { pic: Pic::OnceVideo(path), name: "View-once video".into(), size: 0, at: None, link: None }
+        Item { pic: Pic::OnceVideo(path), name: "View-once video".into(), size: 0, at: None, link: None, forward: None }
     }
 }
 
@@ -112,6 +136,12 @@ impl Viewer {
     /// and what hasn't been sent (it's the person's own file).
     fn locked(&self) -> bool {
         self.once() || self.unsent.is_some()
+    }
+
+    /// Which it shows, of how many, and when its message was sent.
+    #[cfg(test)]
+    pub(super) fn at_and_of(&self) -> (usize, usize, Option<u64>) {
+        (self.index, self.items.len(), self.items[self.index].at.as_ref().map(|r| r.sent_at))
     }
 
     /// The view-once video it shows, if that's what it shows.
@@ -229,7 +259,7 @@ impl GuildApp {
         let found = self.gallery(&self.messages.clone(), &key, true).or_else(|| self.gallery(&thread, &key, false));
         let video = matches!(&src, AttSrc::Remote(a) if guild_core::media::play_kind(a).is_some());
         let pic = if video { Pic::Video(src.clone()) } else { Pic::File(src.clone()) };
-        let (items, index) = found.unwrap_or_else(|| (vec![Item { name: src.name(), size: src.size(), pic, at: None, link: None }], 0));
+        let (items, index) = found.unwrap_or_else(|| (vec![Item { name: src.name(), size: src.size(), pic, at: None, link: None, forward: None }], 0));
         self.open_viewer(items, index, window, cx);
     }
 
@@ -253,7 +283,8 @@ impl GuildApp {
                 }
                 let r = if jump { self.message_ref(m) } else { None };
                 let pic = if video { Pic::Video(src.clone()) } else { Pic::File(src.clone()) };
-                items.push(Item { name: src.name(), size: src.size(), pic, at: r, link: None });
+                let forward = self.message_ref(m).filter(|_| m.actions.can_forward);
+                items.push(Item { name: src.name(), size: src.size(), pic, at: r, link: None, forward });
             }
         }
         Some((items, at?))
@@ -262,7 +293,7 @@ impl GuildApp {
     /// A link preview's picture, with Open link.
     pub(super) fn view_preview(&mut self, a: Attachment, url: String, window: &mut Window, cx: &mut Context<Self>) {
         let src = AttSrc::Remote(a);
-        let item = Item { name: guild_core::views::message::host_of(&url), size: src.size(), pic: Pic::File(src), at: None, link: Some(url) };
+        let item = Item { name: guild_core::views::message::host_of(&url), size: src.size(), pic: Pic::File(src), at: None, link: Some(url), forward: None };
         self.open_viewer(vec![item], 0, window, cx);
     }
 
@@ -271,18 +302,38 @@ impl GuildApp {
         if self.photo(&aci, cx).is_none() {
             return;
         }
-        self.open_viewer(vec![Item { name, size: 0, pic: Pic::Face(aci), at: None, link: None }], 0, window, cx);
+        self.open_viewer(vec![Item { name, size: 0, pic: Pic::Face(aci), at: None, link: None, forward: None }], 0, window, cx);
     }
 
     /// A webhook's or bridged author's picture.
     pub(super) fn view_webhook_face(&mut self, a: Attachment, name: String, window: &mut Window, cx: &mut Context<Self>) {
         let src = AttSrc::Remote(a);
-        self.open_viewer(vec![Item { name, size: src.size(), pic: Pic::File(src), at: None, link: None }], 0, window, cx);
+        self.open_viewer(vec![Item { name, size: src.size(), pic: Pic::File(src), at: None, link: None, forward: None }], 0, window, cx);
+    }
+
+    /// The list it goes through is other than it was (chat_media.rs): the
+    /// one shown stays, or, gone from it, the one in its place shows.
+    pub(super) fn viewer_items(&mut self, items: Vec<Item>, cx: &mut Context<Self>) {
+        let Some(v) = self.viewing.open.as_mut() else { return };
+        if items.is_empty() {
+            return self.close_viewer(cx);
+        }
+        match items.iter().position(|i| i.is(&v.items[v.index])) {
+            Some(ix) => (v.items, v.index) = (items, ix),
+            None => {
+                v.index = v.index.min(items.len() - 1);
+                v.items = items;
+                (v.zoom, v.pan, v.dims) = (1., (0., 0.), None);
+                self.stop_viewer_video(cx);
+            }
+        }
+        cx.notify();
     }
 
     pub(super) fn close_viewer(&mut self, cx: &mut Context<Self>) {
         // Its player (and sound) goes with it.
         self.stop_viewer_video(cx);
+        self.viewing.listed = false;
         if let Some(v) = self.viewing.open.take() {
             if v.once() {
                 self.view_once_closed();
@@ -388,6 +439,9 @@ impl GuildApp {
                 v.dims = None;
                 v.zoom = 1.;
                 v.pan = (0., 0.);
+                if v.index + 5 > v.items.len() {
+                    self.viewer_wants_more(cx);
+                }
                 cx.notify();
             }
         }
@@ -542,9 +596,12 @@ impl GuildApp {
         let mac = cfg!(target_os = "macos");
         let mut actions = div().flex().items_center().gap_1();
         if let Some(r) = item.at.clone() {
-            actions = actions.child(btn("viewer-goto", "message-square-text", "Go to message").on_click(cx.listener(move |this, _, _, cx| {
+            actions = actions.child(btn("viewer-goto", "message-square-text", guild_core::chat_media::GO_TO).on_click(cx.listener(move |this, _, w, cx| this.viewer_goto(r.clone(), w, cx))));
+        }
+        if let Some(r) = item.forward.clone() {
+            actions = actions.child(btn("viewer-forward", "forward", guild_core::forward::WORDS.action).debug_selector(|| "viewer-forward".into()).on_click(cx.listener(move |this, _, w, cx| {
                 this.close_viewer(cx);
-                this.jump_to(&r, cx);
+                this.open_forward(r.clone(), w, cx);
             })));
         }
         if let Some(url) = item.link.clone() {
@@ -773,7 +830,7 @@ impl GuildApp {
         // and open before it's in: it shows once fetched.
         self.faces.forget(aci);
         self.photo(aci, cx);
-        self.open_viewer(vec![Item { name: name.to_string(), size: 0, pic: Pic::Face(aci.to_string()), at: None, link: None }], 0, window, cx);
+        self.open_viewer(vec![Item { name: name.to_string(), size: 0, pic: Pic::Face(aci.to_string()), at: None, link: None, forward: None }], 0, window, cx);
     }
 
     /// A webhook or bridged author's picture, as their card's opens it.

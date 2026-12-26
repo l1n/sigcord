@@ -266,6 +266,17 @@ impl GuildApp {
         Ok((Some(path), info))
     }
 
+    /// A video's or GIF's first frame and a video's length ("0:12"), for a
+    /// small square (chat_media.rs): fetched as in the chat, a big one's
+    /// only once it has been asked for.
+    pub(super) fn video_still(&mut self, a: &Attachment, cx: &mut Context<Self>) -> (Option<ImageSource>, Option<String>) {
+        if a.size > AUTO_FETCH && !self.playback.asked.contains(&a.id) {
+            return (None, None);
+        }
+        let Ok((_, Some(info))) = self.video_state(a, cx) else { return (None, None) };
+        (info.poster.clone().map(Into::into), info.duration.map(|d| guild_core::media::clock((d * 1000.) as u64)))
+    }
+
     /// Why the video at `key` can't play, once it has been read; None
     /// where that isn't known (it couldn't be fetched).
     fn why_not(&self, key: &str) -> Option<&str> {

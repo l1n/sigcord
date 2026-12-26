@@ -11,7 +11,7 @@
 //!
 //! Why a card was left out is logged, never the link, the site or the text.
 
-use crate::{cdn, mapping, Mgr};
+use crate::{cdn, contacts, mapping, Mgr};
 use guild_core::backend::{LinkPreview, OutgoingMessage};
 use presage::libsignal_service::sender::AttachmentSpec;
 use presage::model::previews::{self, Error};
@@ -52,9 +52,15 @@ async fn make<F: Future<Output = Option<AttachmentPointer>>>(
         }
         return None;
     };
-    // An edit that keeps the link keeps its card.
+    // An edit that keeps the link keeps its card. A forwarded one's picture
+    // goes up as a new file (guild-core's forward.rs).
     if let Some(p) = msg.previews.iter().find(|p| p.url == link) {
-        return Some(kept(p));
+        let Some(picture) = p.image.as_ref().and_then(|a| msg.picture(a)) else { return Some(kept(p)) };
+        let image = tokio::time::timeout(limit, upload(contacts::spec(picture), picture.bytes.clone())).await.ok().flatten();
+        if image.is_none() {
+            tracing::info!("a forwarded link card without its picture: its upload failed or took too long");
+        }
+        return Some(Preview { image, ..kept(p) });
     }
     if !on {
         tracing::info!("no link card: link previews are off in Signal's settings");

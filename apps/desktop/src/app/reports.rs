@@ -26,7 +26,7 @@ pub struct ReportForm {
     note: Entity<InputState>,
 }
 
-fn radio(on: bool) -> Div {
+pub(super) fn radio(on: bool) -> Div {
     div()
         .size(px(18.))
         .flex_none()

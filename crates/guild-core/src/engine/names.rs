@@ -27,8 +27,9 @@ impl Engine {
             changes.push(Change::Members { server: HOME.into() });
             changes.extend(self.servers.keys().map(|s| Change::Members { server: s.0.clone() }));
             if self.may_be_up(&who) {
-                self.notes.push(Notification { author: who.0, author_name: name, renamed: Some(was), ..Default::default() });
+                self.notes.push(Notification { author: who.0.clone(), author_name: name, renamed: Some(was), ..Default::default() });
             }
+            self.reactions_renamed(&who);
         }
         changes
     }

@@ -487,6 +487,25 @@ pub struct Notification {
     /// order with the messages, as `read` is: what's up says the new name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub renamed: Option<String>,
+    /// Not a message: the reactions to our message sent at `sent_at` that
+    /// nobody has looked at, all of them in `body` (see
+    /// `engine/reaction_notes.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reacted: Option<Reacted>,
+}
+
+/// What's new about the reactions to a message of ours.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reacted {
+    /// None is left, or they've been looked at.
+    Gone,
+    /// Only fewer, or someone's name.
+    Again,
+    /// Another, after the first.
+    More,
+    /// The first.
+    New,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

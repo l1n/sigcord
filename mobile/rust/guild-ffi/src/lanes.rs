@@ -21,6 +21,8 @@ use std::time::Duration;
 
 pub(crate) const FILES: &[&str] = &[
     "attachment",
+    // fetches the message's files first (forward.rs)
+    "forward_message",
     // downloads the view-once media to show
     "open_view_once",
     // downloads a video for the player
@@ -58,6 +60,8 @@ pub(crate) const FILES: &[&str] = &[
 ];
 
 pub(crate) const NET: &[&str] = &[
+    // local, but as long as the list is that's read again (chat_media.rs)
+    "chat_media_again",
     // unlinks from Signal first
     "link_again",
     // calls
@@ -273,12 +277,19 @@ const LOCAL: &[(&str, &str)] = &[
     ("demo_onboarding", "the demo's in-process network"),
     ("demo_extras", "the demo's in-process network; the app's call doesn't wait for it"),
     ("demo_post", "the demo's in-process network"),
+    ("demo_react", "the demo's in-process network"),
+    ("demo_ours", "the demo's in-process network"),
     ("start_sticker", "queued in the outbox"),
 ];
 
 /// Methods answered outside the request enums, by name.
 #[cfg(test)]
 const BY_NAME: &[&str] = &[
+    // chat_media.rs
+    "chat_media_again",
+    // reaction_notes.rs
+    "demo_react",
+    "demo_ours",
     "import_backup",
     "link_again",
     "answer_challenge",
@@ -309,6 +320,8 @@ const BY_NAME: &[&str] = &[
     "find_group_person",
     "introduce_form",
     "create_plain_group",
+    // forward.rs
+    "forward_message",
 ];
 
 /// `lanes`, `files_retry` and the demo's `demo_block_files`; None for

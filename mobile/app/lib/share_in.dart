@@ -132,30 +132,48 @@ class _SharePickerState extends State<_SharePicker> {
                       itemCount: shown.length,
                       itemBuilder: (_, i) {
                         final t = shown[i];
-                        final kind = t['kind'] as String? ?? 'text';
-                        return ListTile(
-                          leading: t['peer'] is String && t['note_to_self'] != true
-                              ? PersonAvatar(store: widget.store, name: t['name'] as String? ?? '', seed: t['peer'] as String, radius: 16)
-                              : Icon(
-                              t['note_to_self'] == true
-                                  ? Icons.note_alt_outlined
-                                  : kind == 'dm'
-                                  ? Icons.person_rounded
-                                  : kind == 'group'
-                                      ? Icons.group_rounded
-                                      : kind == 'announcement'
-                                          ? Icons.campaign_rounded
-                                          : Icons.tag_rounded,
-                              color: Palette.muted),
-                          title: Text(t['name'] as String? ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
-                          // A server's channel says which server; Signal's own chats don't.
-                          subtitle: t['server'] == null ? null : Text(t['server_name'] as String? ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
-                          onTap: () => Navigator.of(context).pop(t),
-                        );
+                        return ShareTargetTile(store: widget.store, target: t, onTap: () => Navigator.of(context).pop(t));
                       },
                     ),
         ),
       ]),
+    );
+  }
+}
+
+/// One of core's share_targets, in a list to pick from: here and in
+/// Forward's (forward.dart).
+class ShareTargetTile extends StatelessWidget {
+  const ShareTargetTile({super.key, required this.store, required this.target, required this.onTap, this.trailing});
+  final GuildStore store;
+  final Json target;
+  final VoidCallback? onTap;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = target;
+    return ListTile(
+      leading: t['peer'] is String && t['note_to_self'] != true
+          ? PersonAvatar(store: store, name: t['name'] as String? ?? '', seed: t['peer'] as String, radius: 16)
+          // As wide as a photo, so the names line up.
+          : SizedBox(
+              width: 32,
+              child: Icon(
+                  t['note_to_self'] == true
+                      ? Icons.note_alt_outlined
+                      : switch (t['kind']) {
+                          'dm' => Icons.person_rounded,
+                          'group' => Icons.group_rounded,
+                          'announcement' => Icons.campaign_rounded,
+                          _ => Icons.tag_rounded,
+                        },
+                  color: Palette.muted)),
+      title: Text(t['name'] as String? ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
+      // A server's channel says which server; Signal's own chats don't.
+      subtitle: t['server'] == null ? null : Text(t['server_name'] as String? ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
+      trailing: trailing,
+      onTap: onTap,
     );
   }
 }

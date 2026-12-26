@@ -51,7 +51,7 @@ fn without_toasts_the_note_comes_back() {
     let (events, mut heard) = unbounded_channel();
     let (commands, _posts) = unbounded_channel();
     let mut k = Keeper::new(Toasts::new(Presses::new(events.clone(), commands)), None, events);
-    k.on(Command::Show(Box::new(Note { tag: "g1".into(), title: "Ada".into(), body: "hi".into(), buttons: vec![], photo: None, kind: Kind::Chat, quiet: false, toast: None })));
+    k.on(Command::Show(Box::new(Note { tag: "g1".into(), title: "Ada".into(), body: "hi".into(), buttons: vec![], photo: None, kind: Kind::Chat, quiet: false, silent: false, toast: None })));
     assert!(matches!(heard.try_recv(), Ok(Event::NotShown(n)) if n.tag == "g1"));
     k.on(Command::Dismiss("g1".into()));
 }

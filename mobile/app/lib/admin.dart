@@ -18,6 +18,7 @@ import 'attachments.dart';
 import 'audit.dart';
 import 'calls.dart' show isCallChannel;
 import 'automod.dart';
+import 'chat_media.dart' show chatMediaTile;
 import 'commands.dart';
 import 'copy_ids.dart';
 import 'delete_server.dart';
@@ -597,6 +598,7 @@ Future<void> showChannelSheet(BuildContext context, GuildStore store, Json ch) a
         if (ch['can_mark_read'] == true) markReadTile(context, ctx, store, ch),
         if (ch['can_mark_unread'] == true) markUnreadChatTile(ctx, store, ch),
         if (ch['timer_note'] is String) timerNoteTile(ch),
+        if (ch['age_gate'] != true && (joined || !optIn)) chatMediaTile(context, ctx, store, ch),
         ...notifyTiles(context, ctx, store, notify),
         if (ch['can_follow'] == true)
           ListTile(

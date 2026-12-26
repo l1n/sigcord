@@ -74,6 +74,11 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
             // on: lib/app_badge.dart).
             ch.setShowBadge(true)
             manager.createNotificationChannel(ch)
+            // Apart, so Android's own settings can turn it down by itself;
+            // and what's in it is no message, so no badge counts it.
+            val reactions = NotificationChannel(REACTIONS, "Reactions to your messages", NotificationManager.IMPORTANCE_HIGH)
+            reactions.setShowBadge(false)
+            manager.createNotificationChannel(reactions)
         }
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
@@ -106,10 +111,13 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
                     val map = call.argument<Map<String, Any?>>("map")
                     val number = call.argument<Int>("number") ?: 0
                     val quiet = call.argument<Boolean>("quiet") ?: false
+                    val silent = call.argument<Boolean>("silent") ?: false
+                    val message = call.argument<Number>("message")?.toLong()
+                    val stack = call.argument<String>("stack")
                     post {
                         // Less of the one that's up, in its place; nothing
                         // where none is (the user swept it away).
-                        if (!quiet || manager.activeNotifications.any { it.id == id }) show(id, title, body, group, server, event, chat, number, quiet, map)
+                        if (!quiet || manager.activeNotifications.any { it.id == id }) show(id, title, body, group, server, event, chat, number, quiet, map, message, silent, stack)
                     }
                     result.success(null)
                 }
@@ -205,7 +213,7 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
      * (on [posting] only). */
     private val shown = HashMap<Int, Triple<Array<String?>, String, Chat>>()
 
-    private fun show(id: Int, title: String, body: String, group: String?, server: String?, event: String?, chat: Chat?, number: Int = 0, quiet: Boolean = false, map: Map<String, Any?>? = null) {
+    private fun show(id: Int, title: String, body: String, group: String?, server: String?, event: String?, chat: Chat?, number: Int = 0, quiet: Boolean = false, map: Map<String, Any?>? = null, message: Long? = null, silent: Boolean = false, stack: String? = null) {
         if (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission(PERMISSION) != PackageManager.PERMISSION_GRANTED) return
         val open = Intent(app, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -213,9 +221,10 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
             .putExtra(EXTRA_SERVER, server)
             .putExtra(EXTRA_EVENT, event)
             .putExtra(EXTRA_MAP, map?.get("aci") as? String)
+        if (message != null) open.putExtra(EXTRA_MESSAGE, message)
         val pi = PendingIntent.getActivity(app, id, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         @Suppress("DEPRECATION")
-        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(app, CHANNEL) else Notification.Builder(app)
+        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(app, if (message != null) REACTIONS else CHANNEL) else Notification.Builder(app)
         b.setSmallIcon(R.drawable.ic_stat_sigcord)
             .setColor(CORAL)
             .setContentTitle(title)
@@ -223,14 +232,18 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
             .setAutoCancel(true)
             .setContentIntent(pi)
             .setCategory(Notification.CATEGORY_MESSAGE)
-            // One group per chat: Android's automatic bundle of ungrouped
-            // notifications would open the app without its target.
-            .setGroup("sg-" + (group ?: event ?: id.toString()))
+            // One group per chat, but for core's own (stack): Android's
+            // automatic bundle of ungrouped notifications would open the
+            // app without its target.
+            .setGroup("sg-" + (stack ?: group ?: event ?: id.toString()))
         // The chat's share of the app's badge (core's), which launchers
         // that show a number add up.
         if (number > 0) b.setNumber(number)
         // Nothing new in it: no sound, no heads-up.
         if (quiet) b.setOnlyAlertOnce(true)
+        // News, but not worth either: as NotificationCompat's setSilent does
+        // it, leaving the alert to a summary the group doesn't have.
+        if (silent && Build.VERSION.SDK_INT >= 26) b.setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
         if (chat != null && group != null && chat.messages.isNotEmpty() && Build.VERSION.SDK_INT >= 28) {
             shown[id] = Triple(arrayOf(title, body, group, server), group, chat)
             conversation(b, id, group, open, chat)
@@ -398,11 +411,13 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
         val group = intent?.getStringExtra(EXTRA_GROUP)
         val event = intent?.getStringExtra(EXTRA_EVENT)
         if (group == null && event == null) return null
-        return mapOf("group" to group, "server" to intent?.getStringExtra(EXTRA_SERVER), "event" to event)
+        val message = intent?.getLongExtra(EXTRA_MESSAGE, 0)?.takeIf { it != 0L }
+        return mapOf("group" to group, "server" to intent?.getStringExtra(EXTRA_SERVER), "event" to event, "message" to message)
     }
 
     companion object {
         const val CHANNEL = "messages"
+        private const val REACTIONS = "reactions"
         const val PERMISSION = "android.permission.POST_NOTIFICATIONS"
         private const val TAG = "SGNotify"
         /** sigcord's coral (assets/brand). */
@@ -412,6 +427,7 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
         const val EXTRA_ID = "sg_id"
         private const val EXTRA_SERVER = "sg_server"
         private const val EXTRA_EVENT = "sg_event"
+        private const val EXTRA_MESSAGE = "sg_message"
         const val EXTRA_MAP = "sg_map"
         const val EXTRA_ASK = "sg_ask"
         const val EXTRA_ANSWER = "sg_answer"

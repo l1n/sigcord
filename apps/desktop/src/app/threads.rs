@@ -20,6 +20,8 @@ pub(super) struct OpenThread {
     /// Replying to a message in the thread (else the root).
     pub reply: Option<(MessageRef, String)>,
     pub scroll: ScrollHandle,
+    /// The message a jump went to, kept at the top (hold.rs).
+    pub hold: hold::Hold,
     /// Files waiting above its composer (pasted, see app/paste.rs).
     pub files: Vec<PendingFile>,
 }
@@ -39,7 +41,7 @@ impl GuildApp {
         };
         composer.update(cx, |s, cx| s.focus(window, cx));
         self.close_lists();
-        self.thread = Some(OpenThread { id, server, group, view: None, messages: vec![], composer, reply: None, scroll: ScrollHandle::new(), files });
+        self.thread = Some(OpenThread { id, server, group, view: None, messages: vec![], composer, reply: None, scroll: ScrollHandle::new(), hold: Default::default(), files });
         self.threads_open = false;
         self.search = None;
         self.reload_thread();
@@ -348,6 +350,8 @@ impl GuildApp {
 
         // Messages, with the root's quote hidden (every one quotes it).
         self.in_thread = root.clone();
+        let hold = self.thread.as_ref().map(|t| t.hold.clone()).unwrap_or_default();
+        hold.keep(&scroll, |author, at| messages.iter().position(|m| m.sent_at == at && m.author == author).map(unread::thread_item));
         let mut list = div().id("thread-msgs").flex_1().overflow_y_scroll().track_scroll(&scroll).flex().flex_col().pb_4();
         for (i, m) in messages.iter().enumerate() {
             // Core groups, as in a channel (DESIGN.md, The message view).
@@ -419,6 +423,7 @@ impl GuildApp {
                     .child(div().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(tw::line(&view.name, px(16.))))
                     .child(div().text_xs().text_color(t::faint()).child(tw::line(&format!("#{chan_name}{}", if view.archived { " · archived" } else { "" }), px(14.)))),
             )
+            .child(self.chat_media_button("thread-media-btn", Some(view.id.clone()), cx))
             .children(tools)
             .child(Self::icon_btn("thread-close", "x", "Close", false).on_click(cx.listener(|this, _, _, cx| this.close_thread(cx))));
 
@@ -554,6 +559,7 @@ impl GuildApp {
                 .child(header)
                 .children(tags_row)
                 .child(list)
+                .child(hold.after(&scroll))
                 .child(div().relative().px_3().pb_4().pt_1().children(lists.map(|l| div().occlude().absolute().bottom(relative(1.)).left(px(12.)).right(px(12.)).child(l))).children(automod_note).child(composer_el).children(slow_note))
                 .into_any_element(),
         )

@@ -52,6 +52,8 @@ pub(super) struct Note {
     pub tag: String,
     pub title: String,
     pub body: String,
+    /// It has a chat's buttons.
+    pub buttons: bool,
     /// We may post there: offer Reply.
     pub reply: bool,
     /// The picture to attach (macOS takes the file).
@@ -59,6 +61,8 @@ pub(super) struct Note {
     /// Less of the one that's up, in its place, into Notification Center
     /// without a banner; nothing where none is (`Shown::quiet`).
     pub quiet: bool,
+    /// News, into Notification Center without a banner (`Shown::silent`).
+    pub silent: bool,
 }
 
 enum Job {
@@ -243,8 +247,10 @@ fn post(center: &UNUserNotificationCenter, note: Note) {
         (true, true) => CHAT_REPLY,
         (true, false) => CHAT_OPEN,
     };
-    content.setCategoryIdentifier(&NSString::from_str(category));
-    if note.quiet {
+    if note.buttons {
+        content.setCategoryIdentifier(&NSString::from_str(category));
+    }
+    if note.quiet || note.silent {
         content.setInterruptionLevel(UNNotificationInterruptionLevel::Passive);
     }
     if let Some(path) = &note.photo {
@@ -307,7 +313,8 @@ define_class!(
 
         #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
         fn will_present(&self, center: &UNUserNotificationCenter, notification: &UNNotification, done: &block2::DynBlock<dyn Fn(UNNotificationPresentationOptions)>) {
-            // Ours that says less than before: GPUI would put up a banner.
+            // Ours that says less than before, or isn't worth one: GPUI
+            // would put up a banner.
             if notification.request().content().interruptionLevel() == UNNotificationInterruptionLevel::Passive {
                 return done.call((UNNotificationPresentationOptions::List,));
             }
@@ -382,7 +389,7 @@ mod tests {
     #[test]
     fn a_quiet_one_only_takes_anothers_place() {
         let desk = Fake::default();
-        let show = |tag: &str, body: &str, quiet: bool| work(&desk, Job::Show(Note { tag: tag.into(), title: "t".into(), body: body.into(), reply: true, photo: None, quiet }));
+        let show = |tag: &str, body: &str, quiet: bool| work(&desk, Job::Show(Note { tag: tag.into(), title: "t".into(), body: body.into(), buttons: true, reply: true, photo: None, quiet, silent: false }));
         let up = || desk.0.borrow().clone();
         show("g1", "Ada: hi (+1 more)", false);
         show("g2", "never up", true);
@@ -401,7 +408,7 @@ mod tests {
             std::fs::write(&p, b"png").unwrap();
             p
         };
-        let note = |photo: PathBuf, quiet: bool| Note { tag: "pic".into(), title: "t".into(), body: "b".into(), reply: true, photo: Some(photo), quiet };
+        let note = |photo: PathBuf, quiet: bool| Note { tag: "pic".into(), title: "t".into(), body: "b".into(), buttons: true, reply: true, photo: Some(photo), quiet, silent: false };
         let (read, quiet) = (file("read"), file("quiet"));
         let ticket = begin("pic", false);
         dismiss("pic");

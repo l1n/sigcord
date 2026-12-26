@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 pub mod acted;
 mod app_groups;
 pub mod app_badge;
+mod chat_media;
 pub mod bridge;
 mod closeness;
 pub mod in_common;
@@ -38,6 +39,7 @@ pub mod report_spam;
 mod message_actions;
 pub mod copy_ids;
 pub mod enter_key;
+pub mod reaction_notes;
 pub mod read_at_newest;
 pub mod arrive;
 mod deleted;
@@ -49,6 +51,7 @@ mod late_history;
 mod leaving;
 mod backup_import;
 mod elsewhere;
+pub(crate) mod forward;
 mod names;
 mod pending;
 mod removals;
@@ -138,6 +141,9 @@ pub enum Change {
     Reports { server: String },
     /// The call links we made changed (client/call_links.rs).
     CallLinks,
+    /// A message being forwarded has files to fetch first: `done` of
+    /// `total` are here, in words (client/forward.rs).
+    Forwarding { done: usize, total: usize, text: String },
     /// The card about older messages coming in changed
     /// (`Client::history_card`, history_progress.rs).
     HistoryCard,
@@ -510,6 +516,10 @@ pub struct EngineSnapshot {
     /// `engine/read_notes.rs`).
     #[serde(default, skip_serializing_if = "read_notes::ReadSyncs::is_empty")]
     pub read_syncs: read_notes::ReadSyncs,
+    /// Reactions to our messages nobody has looked at, and where they
+    /// notify (`engine/reaction_notes.rs`).
+    #[serde(default, skip_serializing_if = "reaction_notes::ReactionNotes::is_empty")]
+    pub reaction_notes: reaction_notes::ReactionNotes,
     /// What a phone's history still on its way mustn't undo (see
     /// `engine/late_history.rs`).
     #[serde(default)]
@@ -631,6 +641,8 @@ pub struct Engine {
     early_unpins: from_phone::EarlyUnpins,
     /// What read syncs name that isn't a message here (engine/read_notes.rs).
     read_syncs: read_notes::ReadSyncs,
+    /// Reactions to our messages, to tell of (engine/reaction_notes.rs).
+    reaction_notes: reaction_notes::ReactionNotes,
     /// Our other devices in use, and what waits for them (engine/elsewhere.rs).
     elsewhere: elsewhere::Elsewhere,
     stories: stories::StoryState,
@@ -748,6 +760,7 @@ impl Engine {
             early_views: Default::default(),
             early_unpins: Default::default(),
             read_syncs: Default::default(),
+            reaction_notes: Default::default(),
             elsewhere: Default::default(),
             stories: Default::default(),
             buttons: HashMap::new(),
@@ -828,6 +841,7 @@ impl Engine {
             removals: self.removals.clone(),
             leaving: self.leaving.clone(),
             read_syncs: self.read_syncs.clone(),
+            reaction_notes: self.reaction_notes.clone(),
             late: self.save_late(),
             saved: self.taken_so_far(),
             progress: self.progress.saved(),
@@ -868,6 +882,7 @@ impl Engine {
         self.removals = s.removals;
         self.leaving = s.leaving;
         self.read_syncs = s.read_syncs;
+        self.reaction_notes = s.reaction_notes.restored();
         self.restore_late(s.late);
         self.saved_before(s.saved);
         self.progress = s.progress;
@@ -1146,6 +1161,9 @@ impl Engine {
 
     /// Edit or delete a message wherever it is.
     fn patch_message(&mut self, r: &MessageRef, patch: Patch) -> bool {
+        if matches!(patch, Patch::Delete) && r.author == self.me {
+            self.reactions_seen(|g, t| (g, t) == (&r.group, r.sent_at));
+        }
         if let Some(m) = self.held_message_mut(r) {
             patch.apply(m);
             if self.store.is_some() {
@@ -1868,7 +1886,7 @@ impl Engine {
                     self.patch_early(r, Patch::Delete);
                 }
             }
-            BackendEvent::Reaction { group, author, target, emoji, remove, at: _ } => {
+            BackendEvent::Reaction { group, author, target, emoji, remove, at: made } => {
                 if !emoji::is_signal_reaction_emoji(&emoji) {
                     // Same rule as Signal-Android: not a real emoji, ignore.
                     return (changes, cmds);
@@ -1878,7 +1896,11 @@ impl Engine {
                 }
                 // Order by when we saw it, on the same clock as overlay events.
                 let at = self.now();
+                let before = self.reactions_before(&target, &author);
                 self.reaction_mut(&target).apply_signal(&author, &emoji, remove, at);
+                if let Some(before) = before {
+                    self.reacted(&target, &author, &before, made);
+                }
                 changes.push(Change::Messages { group });
             }
             BackendEvent::Message { group, author, sent_at, body, quote, sticker, attachments, edit_of, meta } => {
@@ -1886,7 +1908,11 @@ impl Engine {
                     let now = self.now();
                     match self.reassembler.push(&author, &body, now) {
                         Ok(Some(ev)) => {
+                            let before = self.reactions_before_control(&ev, &author);
                             let (c, k) = self.handle_control(group, &author, ev, &attachments);
+                            if let Some((target, before)) = before {
+                                self.reacted(&target, &author, &before, sent_at);
+                            }
                             changes.extend(c);
                             cmds.extend(k);
                         }
@@ -2853,7 +2879,7 @@ impl Engine {
     /// [`Engine::record_sent`] with what the backend added: files as
     /// uploaded, link previews.
     pub fn record_sent_with(&mut self, group: GroupId, msg: &OutgoingMessage, sent: Sent) -> Vec<Change> {
-        let Sent { sent_at, attachments, previews } = sent;
+        let Sent { sent_at, attachments, previews, contacts } = sent;
         if control::is_control_body(&msg.body) {
             return vec![];
         }
@@ -2873,7 +2899,10 @@ impl Engine {
                 ranges: msg.ranges.clone(),
                 poll: msg.poll.clone(),
                 previews,
-                special: msg.story.as_ref().map(|s| s.special()),
+                special: match contacts.is_empty() {
+                    true => msg.special(),
+                    false => Some(crate::special::Special::Contact { cards: contacts }),
+                },
                 ..Default::default()
             },
         };
@@ -2987,11 +3016,13 @@ impl Engine {
         // Marked unread here: read now, and what Signal heard read before
         // the mark isn't reported again (engine/mark_unread.rs).
         let told = self.end_mark(group);
+        // Reactions to ours come without moving any marker.
+        let mut newly = self.chat_reactions_seen(group);
         let a = self.activity.get(group).copied().unwrap_or_default();
         if a.unread == 0 && a.read_up_to >= a.last {
-            return vec![];
+            return newly;
         }
-        let newly = self.others_after(group, a.read_up_to.max(told));
+        newly.extend(self.others_after(group, a.read_up_to.max(told)));
         let a = self.activity.entry(*group).or_default();
         a.read_up_to = a.last;
         a.unread = 0;
@@ -3041,6 +3072,10 @@ impl Engine {
         let now = self.now();
         let mut groups: BTreeMap<GroupId, u64> = BTreeMap::new();
         for (author, sent_at) in reads {
+            // One of ours: the reactions to it were read.
+            if author == &self.me {
+                self.reactions_seen(|_, t| t == *sent_at);
+            }
             // Held if it hasn't come (engine/read_notes.rs).
             let Some(r) = self.read_named(author, *sent_at) else { continue };
             let up = groups.entry(r.group).or_default();
@@ -3144,6 +3179,7 @@ impl Engine {
             return once;
         }
         let mut groups: BTreeSet<GroupId> = BTreeSet::new();
+        self.reactions_gone_with(&gone);
         for r in &gone {
             self.reactions.remove(r);
             self.dirty_msgs.remove(r);
@@ -3331,20 +3367,26 @@ impl Engine {
         self.notes.push(note);
     }
 
+    /// Where nothing notifies, not even a mention: a server's control
+    /// group, plain chats hidden here, and the app's own groups.
+    fn never_notifies(&self, group: &GroupId) -> bool {
+        self.looks_like_control(group) || matches!(self.locate(group), Some((_, None))) || self.plain_hidden(group) || self.app_group(group)
+    }
+
+    /// The nearest level set for a group, else every message.
+    fn level_of(&self, group: &GroupId) -> NotifyLevel {
+        self.notify_chain(group).iter().map(|s| s.level).find(|l| *l != NotifyLevel::Default).unwrap_or(NotifyLevel::All)
+    }
+
     /// The notification for a message, if the settings let it through.
     fn notification_of(&self, group: GroupId, msg: &StoredMessage, mentioned: bool) -> Option<Notification> {
-        if msg.author == self.me || self.looks_like_control(&group) || matches!(self.locate(&group), Some((_, None))) {
-            return None;
-        }
-        // Hidden plain chats never notify, not even for a mention; nor do
-        // the app's own groups.
-        if self.plain_hidden(&group) || self.app_group(&group) {
+        if msg.author == self.me || self.never_notifies(&group) {
             return None;
         }
         // Signal lets a group's mentions through its mute unless told not to.
         let marks = self.chats.org.marks(&group);
         let heard = mentioned && !(marks.mentions_muted && self.signal_muted(&group, now_ms()));
-        let level = self.notify_chain(&group).iter().map(|s| s.level).find(|l| *l != NotifyLevel::Default).unwrap_or(NotifyLevel::All);
+        let level = self.level_of(&group);
         let wanted = match level {
             NotifyLevel::Nothing => false,
             NotifyLevel::Mentions => heard,

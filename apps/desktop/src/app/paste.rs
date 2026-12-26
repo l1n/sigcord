@@ -131,6 +131,7 @@ impl GuildApp {
         match at {
             Stage::Channel => {
                 if let Some(ix) = self.messages.iter().position(is_it) {
+                    self.jumps.hold.release();
                     self.scroll.scroll_to_item(self.item_of(ix));
                 }
             }
@@ -138,6 +139,7 @@ impl GuildApp {
             Stage::Thread => {
                 if let Some(t) = self.thread.as_ref() {
                     if let Some(i) = t.messages.iter().position(is_it) {
+                        t.hold.release();
                         t.scroll.scroll_to_item(if i == 0 { 0 } else { i + 1 });
                     }
                 }

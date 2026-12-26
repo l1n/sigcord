@@ -95,6 +95,7 @@ impl Engine {
             }
             self.set_owed(g);
         }
+        self.settle_reactions(now, SHOWN_BY_MS);
     }
 
     fn set_owed(&mut self, g: GroupId) {
@@ -137,6 +138,7 @@ impl Engine {
             }
             self.set_owed(g);
         }
+        out.extend(self.reactions_owed(now));
         out
     }
 }

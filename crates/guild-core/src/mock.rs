@@ -293,6 +293,11 @@ impl MockNetwork {
         a
     }
 
+    /// Signal's servers have let a file go, as they do after a while.
+    pub fn forget_attachment(&self, id: &str) {
+        self.net.lock().unwrap().attachments.remove(id);
+    }
+
     /// The account's phone number, which contacts then carry (made-up
     /// 555-01xx ones in tests and the demo), as a contact sync tells
     /// everyone's devices.
@@ -1053,6 +1058,17 @@ impl MockBackend {
             n.attachments.insert(id, bytes);
         }
         n.log.push((*group, self.me.clone(), msg.body.clone()));
+        // Pictures passed on go up as new files (crate::forward).
+        let mut up = |a: &mut Option<Attachment>| {
+            let Some(p) = a.as_ref().and_then(|a| msg.picture(a)) else { return };
+            let id = uuid::Uuid::new_v4().to_string();
+            n.attachments.insert(id.clone(), p.bytes.clone());
+            *a = Some(Attachment { id, content_type: p.content_type.clone(), size: p.bytes.len() as u64, width: p.width, height: p.height, ..Default::default() });
+        };
+        let mut cards = msg.previews.clone();
+        cards.iter_mut().for_each(|p| up(&mut p.image));
+        let mut contacts = msg.contacts.clone();
+        contacts.iter_mut().for_each(|c| up(&mut c.avatar));
         // Like a real app with link previews on: one for the first link,
         // titled after its host (nothing is fetched).
         let previews: Vec<LinkPreview> = msg
@@ -1060,7 +1076,7 @@ impl MockBackend {
             .split_whitespace()
             .find(|w| w.starts_with("https://"))
             // An edit that keeps its link keeps its card, as guild-presage's.
-            .map(|url| msg.previews.iter().find(|p| p.url == url).cloned().unwrap_or_else(|| LinkPreview {
+            .map(|url| cards.iter().find(|p| p.url == url).cloned().unwrap_or_else(|| LinkPreview {
                 url: url.to_string(),
                 title: url.trim_start_matches("https://").split('/').next().unwrap_or_default().to_string(),
                 description: "A page on the web".into(),
@@ -1083,12 +1099,12 @@ impl MockBackend {
                 ranges: msg.ranges.clone(),
                 poll: msg.poll.clone(),
                 previews: previews.clone(),
-                special: msg.story.as_ref().map(|s| s.special()),
+                special: msg.story.as_ref().map(|s| s.special()).or_else(|| (!contacts.is_empty()).then(|| crate::special::Special::Contact { cards: contacts.clone() })),
                 ..Default::default()
             },
         };
         n.fan_out(group, &self.me, &self.device, false, &ev)?;
-        Ok(Sent { sent_at: msg.edit_of.unwrap_or(at), attachments, previews })
+        Ok(Sent { sent_at: msg.edit_of.unwrap_or(at), attachments, previews, contacts })
     }
 
     fn log_group_change(&self, group: &GroupId, r: &BResult<()>) {

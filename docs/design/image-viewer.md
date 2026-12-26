@@ -20,6 +20,11 @@ desktop sent a picture to Preview and phones had a bare zoom page.
   It's built from what's already loaded, so there's nothing to fetch. A
   message that isn't in the loaded chat (a thread, a preview) gets just its
   own pictures, without Go to message.
+* **Or a chat's own list** (docs/design/chat-media.md): all its photos and
+  videos, newest first, read on near the end. One deleted meanwhile goes
+  from it, and the next shows in its place.
+* **Forward**, where the message may be forwarded (docs/design/
+  forwarding.md), as Save and Share are.
 * **Our own gestures on phones.** An InteractiveViewer in a PageView fights
   it over a one-finger drag, so one GestureDetector does everything. Two
   fingers zoom about their midpoint. One finger pans when zoomed. At fit,

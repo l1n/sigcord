@@ -95,7 +95,7 @@ impl Client {
         self.slowmode_queued(group)?;
         let id = ChannelId::random().0;
         let post = NewPost { id: id.clone(), title, tags: tags.to_vec(), posted: false };
-        drop(self.queue_with(group, msg, vec![], Some(post)));
+        drop(self.queue_with(group, msg, vec![], Some(post), false));
         Ok(id)
     }
 
@@ -421,11 +421,18 @@ impl Client {
     /// Show the message as sending, keep it in the store, and start it
     /// going.
     pub(super) fn queue_send(&self, group: &GroupId, msg: OutgoingMessage, temp: Vec<PathBuf>) -> (u64, tokio::task::JoinHandle<CResult<u64>>) {
-        self.queue_with(group, msg, temp, None)
+        self.queue_with(group, msg, temp, None, false)
     }
 
-    /// [`Client::queue_send`], for a new forum post too.
-    fn queue_with(&self, group: &GroupId, mut msg: OutgoingMessage, temp: Vec<PathBuf>, post: Option<NewPost>) -> (u64, tokio::task::JoinHandle<CResult<u64>>) {
+    /// [`Client::queue_send`] for a message with a text to follow: that
+    /// waits for this one's files, which a text otherwise doesn't.
+    pub(super) fn queue_send_before(&self, group: &GroupId, msg: OutgoingMessage, temp: Vec<PathBuf>) -> u64 {
+        self.queue_with(group, msg, temp, None, true).0
+    }
+
+    /// [`Client::queue_send`], for a new forum post too, or `in_line` with
+    /// the texts whatever it carries.
+    fn queue_with(&self, group: &GroupId, mut msg: OutgoingMessage, temp: Vec<PathBuf>, post: Option<NewPost>, in_line: bool) -> (u64, tokio::task::JoinHandle<CResult<u64>>) {
         // Our newest message here: a new one goes after it.
         let floor = self.messages(group, 20, None).iter().filter(|m| m.is_me).map(|m| m.sent_at).max().unwrap_or(0);
         let total = files_size(&msg.attachments);
@@ -438,7 +445,7 @@ impl Client {
             let sent_at = ob.fresh_ts(now, floor);
             // A text goes after the one before it here (`Turn`): its place
             // is taken with its timestamp, so two quick ones keep their order.
-            (sent_at, msg.attachments.is_empty().then(|| ob.take_turn(*group, sent_at)))
+            (sent_at, (in_line || msg.attachments.is_empty()).then(|| ob.take_turn(*group, sent_at)))
         };
         msg.sent_at = Some(sent_at);
         // Kept for a restart: its files too, as a picked file's path may
@@ -512,6 +519,7 @@ impl Client {
         // A text waits for the one before it in this chat.
         let (held, res) = match turn {
             Some(t) => match t.wait(&progress).await {
+                Ok(done) if paused => (Some(done), Err(BackendError::Unreachable)),
                 Ok(done) => (Some(done), self.inner.backend.send_tracked(group, msg.clone(), progress).await),
                 Err(e) => (None, Err(e)),
             },
@@ -891,7 +899,7 @@ impl Client {
 
     /// Where queued messages' files are copied: only with a store to keep
     /// the messages in.
-    fn outbox_dir(&self) -> Option<PathBuf> {
+    pub(super) fn outbox_dir(&self) -> Option<PathBuf> {
         self.inner.store.lock().unwrap().as_ref()?;
         Some(self.inner.opts.data_dir.as_ref()?.join("outbox"))
     }
@@ -1007,7 +1015,14 @@ impl Client {
 
     /// The bytes behind a sending message's local file id.
     pub(super) fn sending_file(&self, id: &str) -> Option<CResult<Vec<u8>>> {
-        let path = self.inner.outbox.lock().unwrap().local_path(id)?;
+        let path = {
+            let ob = self.inner.outbox.lock().unwrap();
+            // A contact's photo being passed on (crate::forward).
+            if let Some(p) = ob.items.iter().flat_map(|p| &p.msg.pictures).find(|p| p.id == id) {
+                return Some(Ok(p.bytes.clone()));
+            }
+            ob.local_path(id)?
+        };
         Some(self.vault().read(path).map_err(|e| ClientError::Io(e.to_string())))
     }
 }
@@ -1038,7 +1053,7 @@ fn unsent_message(e: &crate::engine::Engine, p: &Pending) -> StoredMessage {
         previews: vec![],
         imported: None,
         call: None,
-        special: None,
+        special: p.msg.special(),
         viewed_by: vec![],
         server_guid: None,
     }

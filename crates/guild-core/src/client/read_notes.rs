@@ -25,4 +25,15 @@ impl Client {
     pub fn read_chats(&self) -> Vec<Notification> {
         self.inner.engine.lock().unwrap().read_chats()
     }
+
+    /// Where reactions to our messages notify, for the setting's list.
+    pub fn reaction_notify_choices(&self) -> Vec<crate::engine::reaction_notes::Choice> {
+        self.inner.engine.lock().unwrap().reaction_notify_choices()
+    }
+
+    pub fn set_reaction_notify(&self, to: crate::engine::reaction_notes::ReactionNotify) {
+        let mut e = self.inner.engine.lock().unwrap();
+        e.set_reaction_notify(to);
+        self.tell_notes(&mut e);
+    }
 }

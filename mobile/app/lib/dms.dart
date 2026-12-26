@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'copy_ids.dart';
 import 'emoji.dart';
 import 'in_common.dart';
+import 'chat_media.dart' show chatMediaTile;
 import 'mark_unread.dart';
 import 'mod_reason.dart' show confirmAsk;
 import 'notify_menu.dart';
@@ -540,6 +541,7 @@ Future<void> showChatMenu(BuildContext context, GuildStore store, Json ch) async
           if (ch['can_mark_read'] == true) markReadTile(context, ctx, store, ch),
           // Or Mark unread, with nothing to read (mark_unread.dart).
           if (ch['can_mark_unread'] == true) markUnreadChatTile(ctx, store, ch),
+          chatMediaTile(context, ctx, store, ch),
           // A plain group's Invite people, Copy group link and Group settings (plain_group.dart).
           if (!dm) PlainGroupTiles(store: store, group: ch['group'] as String, sheet: ctx),
           // Signal's "groups in common", with our servers first.

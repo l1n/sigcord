@@ -21,6 +21,7 @@ mod challenge;
 mod chats;
 mod claim;
 mod conflict;
+mod contacts;
 mod download;
 mod group_send;
 mod link_cards;
@@ -1845,6 +1846,7 @@ async fn send(mut m: Mgr, st: &State, g: GroupId, msg: OutgoingMessage, progress
             emoji: Some(s.emoji.clone()),
         });
     }
+    dm.contact = contacts::out(&m, &msg).await;
     dm.attachments = upload::files(&m, &msg, progress).await?;
     // Stamped when we pressed send, if it was (see DESIGN.md, Sending files).
     let ts = msg.sent_at.unwrap_or_else(now_ms);
@@ -1853,6 +1855,7 @@ async fn send(mut m: Mgr, st: &State, g: GroupId, msg: OutgoingMessage, progress
         sent_at: ts,
         attachments: dm.attachments.iter().map(mapping::attachment_of).collect(),
         previews: dm.preview.iter().filter_map(mapping::preview_of).collect(),
+        contacts: dm.contact.iter().map(mapping::contact_card).collect(),
     };
     // From here people may get it: too late to cancel.
     progress.commit()?;

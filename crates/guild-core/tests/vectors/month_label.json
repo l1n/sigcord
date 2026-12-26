@@ -1,0 +1,14 @@
+{
+ "about": "The heading over a month's photos in a chat's Photos and Videos: the month where it's read, with the year when it isn't this one.",
+ "core": "guild_core::when::month_label",
+ "pure": "month_label",
+ "dart": null,
+ "cases": [
+  {"in": {"at": {"ms": 1797771900000, "offset": 0}, "now": {"ms": 1797775500000, "offset": 0}}, "out": "December"},
+  {"in": {"at": {"ms": 1767315600000, "offset": 0}, "now": {"ms": 1797775500000, "offset": 0}}, "out": "January"},
+  {"in": {"at": {"ms": 1767223800000, "offset": 0}, "now": {"ms": 1797775500000, "offset": 0}}, "out": "December 2025"},
+  {"in": {"at": {"ms": 1767223800000, "offset": 3600}, "now": {"ms": 1797775500000, "offset": 0}}, "out": "January", "note": "already the new year where it's read"},
+  {"in": {"at": {"ms": 1796085000000, "offset": -18000}, "now": {"ms": 1797775500000, "offset": 0}}, "out": "November", "note": "still the last day of the month there"},
+  {"in": {"at": {"ms": 1801440000000, "offset": 0}, "now": {"ms": 1797775500000, "offset": 0}}, "out": "February 2027", "note": "a clock ahead of ours"}
+ ]
+}

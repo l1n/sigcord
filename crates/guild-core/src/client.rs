@@ -23,6 +23,7 @@ mod app_groups;
 mod bridge;
 mod call_links;
 mod challenge;
+mod chat_media;
 mod copy_ids;
 mod enter_key;
 mod debug_log;
@@ -31,6 +32,7 @@ mod edits;
 mod emoji_use;
 mod backup_import;
 mod fetch_later;
+mod forward;
 mod group_failed;
 mod in_common;
 mod invited;
@@ -346,6 +348,9 @@ struct Inner {
     webhook_posts: Mutex<HashMap<String, std::collections::VecDeque<std::time::Instant>>>,
     last_plan: Mutex<HashMap<ServerId, Plan>>,
     shutdown: tokio::sync::Notify,
+    /// Forwards whose picker closed (client/forward.rs), and the word of it.
+    forwards_stopped: Mutex<HashSet<String>>,
+    forward_stop: tokio::sync::Notify,
     /// The backend says Signal's storage changed: read chat folders again.
     chats_changed: tokio::sync::Notify,
     /// Save now, not at the next tick (client/saving.rs).
@@ -530,6 +535,8 @@ impl Client {
                 webhook_posts: Mutex::new(HashMap::new()),
                 last_plan: Mutex::new(HashMap::new()),
                 shutdown: tokio::sync::Notify::new(),
+                forwards_stopped: Default::default(),
+                forward_stop: tokio::sync::Notify::new(),
                 chats_changed: tokio::sync::Notify::new(),
                 save_soon: tokio::sync::Notify::new(),
                 map: friend_map_glue::MapCell::new(opts_dir.as_deref(), &vault, map_source),
@@ -549,6 +556,7 @@ impl Client {
             client.apply(BackendEvent::BlockedList { acis }).await;
         }
         client.backfill_timers();
+        client.index_chat_media();
         client.catch_up_on_start();
         let c = client.clone();
         tokio::spawn(async move { c.event_loop().await });
@@ -3982,13 +3990,18 @@ impl Client {
 
     /// Refuse text AutoMod blocks in this chat's server.
     fn automod_check(&self, group: &GroupId, text: &str) -> CResult<()> {
+        let (body, ranges) = crate::rich::compose(text);
+        self.automod_check_made(group, &body, &ranges)
+    }
+
+    /// [`Self::automod_check`] on a message as it goes out.
+    fn automod_check_made(&self, group: &GroupId, body: &str, ranges: &[crate::rich::BodyRange]) -> CResult<()> {
         let e = self.inner.engine.lock().unwrap();
         let Some((s, _)) = e.locate(group) else { return Ok(()) };
-        let (body, ranges) = crate::rich::compose(text);
         let why = s
             .manifest
-            .automod_reason(e.me(), &body, &ranges)
-            .or_else(|| e.spam_reason(*group, e.me(), now_ms(), &body).map(|spam| crate::automod::Reason::Spam { spam }));
+            .automod_reason(e.me(), body, ranges)
+            .or_else(|| e.spam_reason(*group, e.me(), now_ms(), body).map(|spam| crate::automod::Reason::Spam { spam }));
         match why {
             Some(reason) => Err(ClientError::AutoMod { reason }),
             None => Ok(()),

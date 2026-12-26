@@ -31,6 +31,7 @@ impl GuildApp {
         if self.nav.inbox.take().is_none() {
             self.pins_open = false;
             self.threads_open = false;
+            self.close_chat_media(cx);
             self.nav.inbox = Some(Inbox { loading: true, ..Default::default() });
             self.reload_inbox(cx);
         }

@@ -18,11 +18,14 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'attachments.dart';
+import 'forward.dart' show showForward;
+import 'message_view.dart' show messageActions;
 import 'player.dart';
 import 'pure.dart';
 import 'rich.dart' show openLink;
@@ -41,6 +44,7 @@ class ViewerItem {
     this.file,
     this.message,
     this.link,
+    this.forward,
     this.videoFile,
     this.gif = false,
     this.preview,
@@ -85,6 +89,9 @@ class ViewerItem {
 
   /// A link preview's page: Open link.
   final String? link;
+
+  /// The message to forward, where core says it may be: Forward.
+  final Json? forward;
 }
 
 /// What the picture's buttons do; a null one isn't shown. What it returns
@@ -117,8 +124,15 @@ String sniffImageMime(List<int> b) {
 }
 
 class MediaViewer extends StatefulWidget {
-  const MediaViewer({super.key, required this.items, this.initial = 0, this.onSave, this.onShare, this.onGoTo, this.onOpenLink, this.onShareFile, this.onRemove});
+  const MediaViewer({super.key, required this.items, this.initial = 0, this.onSave, this.onShare, this.onGoTo, this.onOpenLink, this.onShareFile, this.onRemove, this.onForward, this.feed, this.onNearEnd});
   final List<ViewerItem> items;
+
+  /// A list that goes on as it's gone through (chat_media.dart), and can
+  /// lose one that's deleted: what [items] is now. [onNearEnd] asks for
+  /// more of it.
+  final ValueListenable<List<ViewerItem>>? feed;
+  final VoidCallback? onNearEnd;
+  final void Function(Json message)? onForward;
 
   /// Remove: takes the file shown out of what's waiting to be sent
   /// (waiting_view.dart). The next one shows, or the viewer closes.
@@ -188,7 +202,46 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
   static const _gap = 24.0;
 
   @override
+  void initState() {
+    super.initState();
+    widget.feed?.addListener(_fed);
+  }
+
+  /// The list is other than it was: the one shown stays, or, gone from it,
+  /// the one in its place shows; with none left the viewer closes.
+  void _fed() {
+    final now = widget.feed!.value;
+    if (now.isEmpty) return close();
+    final at = now.indexOf(item);
+    setState(() {
+      items
+        ..clear()
+        ..addAll(now);
+      if (at >= 0) {
+        index = at;
+        return;
+      }
+      index = math.min(index, items.length - 1);
+      _anim.stop();
+      _step = null;
+      _video = null;
+      _videoPage = null;
+      dx = dy = 0;
+      scale = 1;
+      offset = Offset.zero;
+    });
+  }
+
+  /// A long list's far pictures aren't kept: each is its whole file.
+  void _letGo() {
+    bool far(ViewerItem it) => (items.indexOf(it) - index).abs() > 8;
+    _bytes.removeWhere((it, _) => far(it));
+    _got.removeWhere((it, _) => far(it));
+  }
+
+  @override
   void dispose() {
+    widget.feed?.removeListener(_fed);
     _noteTimer?.cancel();
     _anim.dispose();
     _focus.dispose();
@@ -282,10 +335,15 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
   void go(int to) {
     if (to < 0 || to >= items.length || to == index) return;
     final w = _view.width + _gap;
+    // By item: the list can change on the way there.
+    final next = items[to];
     _animate(
         toDx: to > index ? -w : w,
         then: () => setState(() {
-              index = to;
+              final at = items.indexOf(next);
+              index = at < 0 ? math.min(to, items.length - 1) : at;
+              _letGo();
+              if (index + 5 > items.length) widget.onNearEnd?.call();
               // Its player goes as the page does.
               _video = null;
               _videoPage = null;
@@ -618,9 +676,11 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
               padding: const EdgeInsets.fromLTRB(8, 16, 8, 6),
               child: Wrap(alignment: WrapAlignment.center, spacing: 4, children: [
                 if (it.message != null && widget.onGoTo != null)
-                  action('viewer-goto', Icons.chat_bubble_outline_rounded, 'Go to message', () => widget.onGoTo!(it.message!)),
+                  action('viewer-goto', Icons.chat_bubble_outline_rounded, Pure.chatMediaWords['go_to'] as String, () => widget.onGoTo!(it.message!)),
                 if (it.link != null && widget.onOpenLink != null)
                   action('viewer-link', Icons.open_in_new_rounded, 'Open link', () => widget.onOpenLink!(it.link!)),
+                if (it.forward != null && widget.onForward != null)
+                  action('viewer-forward', Icons.forward_rounded, Pure.chatMediaWords['forward'] as String, () => widget.onForward!(it.forward!)),
                 // A video: the share sheet (Save Video, Save to Files, an app).
                 if (it.video && widget.onShareFile != null)
                   action('viewer-share', Platform.isIOS ? Icons.ios_share_rounded : Icons.share_rounded, 'Share', () => widget.onShareFile!(it)),
@@ -730,7 +790,10 @@ class _PictureState extends State<_Picture> {
 
 /// Open the viewer on [items] at [index], fading in (at once with less
 /// motion). Save, Share, Go to message and Open link go through [store].
-Future<void> openViewer(BuildContext context, GuildStore store, List<ViewerItem> items, {int index = 0}) {
+/// For a chat's own list (chat_media.dart), [feed] is how it goes on, and
+/// [onGoTo] where a message is.
+Future<void> openViewer(BuildContext context, GuildStore store, List<ViewerItem> items,
+    {int index = 0, ValueListenable<List<ViewerItem>>? feed, VoidCallback? onNearEnd, void Function(Json message)? onGoTo}) {
   if (items.isEmpty) return Future.value();
   final nav = Navigator.of(context);
   return nav.push(viewerRoute(
@@ -743,7 +806,10 @@ Future<void> openViewer(BuildContext context, GuildStore store, List<ViewerItem>
         await NativeFiles.share(await _fileFor(store, it, b), _mimeOf(it, b));
         return null;
       },
-      onGoTo: (m) {
+      feed: feed,
+      onNearEnd: onNearEnd,
+      onForward: (m) => showForward(context, store, m),
+      onGoTo: onGoTo ?? (m) {
         nav.pop();
         // In the chat shown, so in the server shown: no server means Home.
         store.jumpToMessage(m['group'] as String, m['author'] as String, (m['sent_at'] as num).toInt(),
@@ -798,7 +864,7 @@ Future<String?> saveImage(GuildStore store, ViewerItem it, Uint8List b) async {
 }
 
 /// [a] as a picture of [msg] (when it's in the chat shown: Go to message).
-ViewerItem attachmentItem(GuildStore store, Json a, {Json? msg, Uint8List? thumb, String? link, String? name}) => ViewerItem(
+ViewerItem attachmentItem(GuildStore store, Json a, {Json? msg, Uint8List? thumb, String? link, String? name, Json? forward}) => ViewerItem(
       name: name ?? attachmentName(a),
       load: () => store.attachmentBytes(a),
       thumb: thumb,
@@ -809,6 +875,7 @@ ViewerItem attachmentItem(GuildStore store, Json a, {Json? msg, Uint8List? thumb
       file: a,
       message: msg,
       link: link,
+      forward: forward,
       videoFile: playsHere(a) ? () => Videos.file(store, a) : null,
       gif: playsHere(a) && a['kind'] == 'gif',
     );
@@ -834,7 +901,7 @@ String _key(Json a) => (a['local_path'] ?? a['id'] ?? '') as String;
       if (!viewable(x)) continue;
       final hit = at < 0 && _key(x) == want;
       if (hit) at = items.length;
-      items.add(attachmentItem(store, x, msg: inChat ? m : null, thumb: hit ? thumb : null));
+      items.add(attachmentItem(store, x, msg: inChat ? m : null, thumb: hit ? thumb : null, forward: messageActions(m).canForward ? m : null));
     }
   }
   if (at < 0) return (items: [attachmentItem(store, a, thumb: thumb)], index: 0);

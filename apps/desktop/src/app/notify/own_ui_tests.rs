@@ -278,6 +278,39 @@ fn a_chat_read_somewhere_else_takes_its_note_down(cx: &mut TestAppContext) {
     assert!(cx.update(|window, cx| !window.is_window_active() && app.read(cx).selected_group.as_deref() != Some(memes.as_str())));
 }
 
+/// Reactions to a message of ours: a notification of its own, without a
+/// chat's buttons; the next one says more without popping up; one taken
+/// back, less; and looked at, it goes.
+#[gpui_kit::test]
+fn reactions_to_ours_have_a_note_of_their_own(cx: &mut TestAppContext) {
+    let (mut w, cx) = open(cx);
+    let you = w.demo.you.clone();
+    you.set_reaction_notify(guild_core::engine::reaction_notes::ReactionNotify::Everywhere);
+    let app = w.app.clone();
+    let memes = cx.update(|_, cx| app.read(cx).debug_group_b64("memes")).expect("#memes");
+    let g = group_id(&memes).unwrap();
+    let at = w.runtime.block_on(async { you.send_text(&g, "who has the ladder?", None).await.unwrap() });
+    let r = MessageRef { group: g, author: you.me(), sent_at: at };
+    let (ada, second) = (w.demo.bots[0].clone(), w.demo.bots[1].clone());
+    until(cx, "they have it", |_| [&ada, &second].iter().all(|b| b.messages(&g, 20, None).iter().any(|m| m.sent_at == at)));
+    let react = |w: &World, who: &Client, e: &str, add: bool| w.runtime.block_on(who.react(&r, guild_core::control::ReactionEmoji::Unicode(e.into()), add)).unwrap();
+    let tag = format!("reactions:{memes}:{at}");
+    let name = you.display_name(&second.me());
+
+    react(&w, &ada, "👍", true);
+    let (n, _) = posted(&mut w, cx);
+    assert_eq!((n.tag.as_str(), n.body.as_str(), n.silent, n.quiet), (tag.as_str(), "Ada reacted 👍 to “who has the ladder?”", false, false));
+    assert!(n.title.starts_with("#memes") && n.buttons.is_empty() && n.photo.is_none(), "{n:?}");
+    react(&w, &second, "🎉", true);
+    let (n, _) = posted(&mut w, cx);
+    assert_eq!((n.tag.as_str(), n.body, n.silent), (tag.as_str(), format!("Ada and {name} reacted 👍 🎉 to “who has the ladder?”"), true));
+    react(&w, &ada, "👍", false);
+    let (n, _) = posted(&mut w, cx);
+    assert_eq!((n.body, n.silent, n.quiet), (format!("{name} reacted 🎉 to “who has the ladder?”"), false, true));
+    you.mark_read(&g);
+    taken_down(&mut w, cx, &tag);
+}
+
 /// With the phone in use, a message waits: read there meanwhile it's never
 /// posted, however close to its time, and one that isn't comes.
 #[gpui_kit::test]

@@ -33,6 +33,8 @@ pub enum Nav {
     /// Open the inbox of recent mentions, or close it.
     ToggleInbox,
     CloseInbox,
+    /// Close the chat's photos, files and links.
+    CloseMedia,
     /// Back or forward through the chats visited.
     History { back: bool },
     /// The previous or next channel in the list; `unread`: only unread ones.
@@ -105,6 +107,8 @@ pub struct KeyState {
     pub dialog: bool,
     /// The inbox is open (Esc closes it first).
     pub inbox: bool,
+    /// The chat's photos, files and links are (chat_media.rs), likewise.
+    pub media: bool,
     /// The composer is on screen and we may post (typing goes there).
     pub composer: bool,
     /// We're in a call (placed, answered, or a group's), and a call is
@@ -221,6 +225,7 @@ pub fn route(k: &Keystroke, st: &KeyState) -> Option<Nav> {
             Focus::Field | Focus::Composer { popup: true, .. } => None,
             _ if m.shift => Some(Nav::MarkServerRead),
             _ if st.inbox => Some(Nav::CloseInbox),
+            _ if st.media => Some(Nav::CloseMedia),
             _ if st.reply => Some(Nav::CancelReply),
             _ => Some(Nav::MarkChannelRead),
         };
@@ -448,7 +453,7 @@ impl GuildApp {
             Some(ComposerPicker::Stickers) => self.stickers.has_keyboard(window, cx),
             Some(ComposerPicker::Plus) | None => false,
         };
-        KeyState { mac: cfg!(target_os = "macos"), focus, reply: self.reply.is_some(), dialog, inbox: self.nav.inbox.is_some(), composer: self.nav.composer_live, call, ringing, picker }
+        KeyState { mac: cfg!(target_os = "macos"), focus, reply: self.reply.is_some(), dialog, inbox: self.nav.inbox.is_some(), media: self.chat_media.is_some(), composer: self.nav.composer_live, call, ringing, picker }
     }
 
     pub(super) fn do_nav(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
@@ -479,6 +484,7 @@ impl GuildApp {
                 self.toggle_inbox(cx);
             }
             Nav::CloseInbox => self.close_inbox(cx),
+            Nav::CloseMedia => self.close_chat_media(cx),
             Nav::History { back } => self.go_history(back, window, cx),
             Nav::Channel { forward, unread } => self.step_channel(forward, if unread { Only::Unread } else { Only::All }, cx),
             Nav::MentionChannel { forward } => self.step_channel(forward, Only::Mentions, cx),
@@ -507,6 +513,7 @@ impl GuildApp {
             Nav::TogglePins => {
                 if self.current_channel().is_some() && !self.call_view_open() {
                     // As the header's pin button.
+                    self.close_chat_media(cx);
                     self.pins_open = !self.pins_open;
                     self.threads_open = false;
                     self.nav.inbox = None;
@@ -691,7 +698,7 @@ mod tests {
     use core::prelude::v1::test;
 
     fn st(focus: Focus) -> KeyState {
-        KeyState { mac: true, focus, reply: false, dialog: false, inbox: false, composer: true, call: false, ringing: false, picker: false }
+        KeyState { mac: true, focus, reply: false, dialog: false, inbox: false, media: false, composer: true, call: false, ringing: false, picker: false }
     }
     fn on(k: &'static str, s: KeyState) -> Option<Nav> {
         route(&Keystroke::parse(k).unwrap(), &s)
@@ -813,6 +820,8 @@ mod tests {
         assert_eq!(on("escape", KeyState { reply: true, ..open }), Some(Nav::CloseInbox), "before the reply");
         assert_eq!(on("shift-escape", open), Some(Nav::MarkServerRead));
         assert_eq!(on("escape", KeyState { focus: Focus::Field, ..open }), None, "a field's Esc stays the field's");
+        // The chat's photos and files, likewise.
+        assert_eq!(on("escape", KeyState { media: true, reply: true, ..st(EMPTY) }), Some(Nav::CloseMedia));
     }
 
     #[test]

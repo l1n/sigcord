@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 
 import 'attachments.dart';
 import 'automod.dart' show showRulesSheet;
+import 'chat_media.dart' show showChatMedia;
 import 'composer_held.dart';
 import 'composer_lists.dart';
 import 'composer_notice.dart';
@@ -650,6 +651,13 @@ class _ThreadScreenState extends State<ThreadScreen> {
           ),
         ]),
         actions: [
+          if (!pending)
+            IconButton(
+              key: const ValueKey('thread-media'),
+              tooltip: Pure.chatMediaWords['title'] as String,
+              icon: const Icon(Icons.perm_media_outlined),
+              onPressed: () => showChatMedia(context, store, thread['group'] as String, thread['name'] as String? ?? '', thread: thread['id'] as String),
+            ),
           if (thread['can_manage'] == true)
             IconButton(tooltip: Pure.threadWords['options'] as String, icon: const Icon(Icons.more_vert), onPressed: _menu),
         ],

@@ -7,6 +7,8 @@ import 'store.dart';
 
 // The sheet's Mark unread, where `canMarkUnread` says.
 export 'mark_unread.dart' show markUnreadMessageTile;
+// And its Forward, where `canForward` says.
+export 'forward.dart' show forwardMessageTile;
 
 /// The message's `actions`, as flags; none when it has no `actions`.
 typedef MessageActions = ({
@@ -18,6 +20,7 @@ typedef MessageActions = ({
   bool canReport,
   bool canReact,
   bool canMarkUnread,
+  bool canForward,
   // The attachments (by place) that may be saved to the favourite GIFs.
   List<int> saveGifs,
 });
@@ -33,6 +36,7 @@ MessageActions messageActions(Json msg) {
     canReport: a['can_report'] == true,
     canReact: a['can_react'] == true,
     canMarkUnread: a['can_mark_unread'] == true,
+    canForward: a['can_forward'] == true,
     saveGifs: [for (final i in (a['save_gifs'] as List?) ?? const []) (i as num).toInt()],
   );
 }

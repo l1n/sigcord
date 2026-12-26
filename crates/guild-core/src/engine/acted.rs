@@ -82,13 +82,15 @@ impl Engine {
         self.acting.stamps.insert(*group, now);
         // Acting reads a chat marked unread here too (engine/mark_unread.rs).
         let told = self.end_mark(group);
+        let seen = self.chat_reactions_seen(group);
         let a = self.activity.get(group).copied().unwrap_or_default();
         if up_to <= a.read_up_to {
             self.tell_read(group);
-            return vec![];
+            return seen;
         }
         let (mut newly, rest): (Vec<MessageRef>, Vec<MessageRef>) = self.others_after(group, a.read_up_to).into_iter().partition(|r| r.sent_at <= up_to);
         newly.retain(|r| r.sent_at > told);
+        newly.extend(seen);
         self.start_timers(group, up_to);
         let mentions = self.mentions_among(group, &rest);
         let a = self.activity.entry(*group).or_default();

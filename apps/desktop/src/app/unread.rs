@@ -42,6 +42,8 @@ pub(super) struct Jumps {
     pub present_up: bool,
     /// The chat waits for its newest message to be read (reading.rs).
     pub waiting: super::reading::Waiting,
+    /// The message `want` went to, kept at the top (hold.rs).
+    pub hold: hold::Hold,
 }
 
 pub(super) struct Visit {
@@ -223,6 +225,7 @@ impl GuildApp {
             match find_quote(&t.messages, &author, sent_at) {
                 QuoteJump::Here(i) => {
                     t.scroll.scroll_to_top_of_item(thread_item(i));
+                    t.hold.to(&author, sent_at);
                     self.flash = Some((MessageRef { group, author: Aci(author), sent_at }, Instant::now()));
                 }
                 _ => self.jump_note(GONE, cx),
@@ -269,14 +272,24 @@ impl GuildApp {
         let want = self.jumps.want.take();
         let moved = want.is_some();
         match want {
-            Some(Want::Bottom) => self.scroll.scroll_to_bottom(),
-            Some(Want::Item(i)) => self.scroll.scroll_to_top_of_item(i),
+            Some(Want::Bottom) => {
+                self.jumps.hold.release();
+                self.scroll.scroll_to_bottom();
+            }
+            Some(Want::Item(i)) => {
+                self.scroll.scroll_to_top_of_item(i);
+                match spots::message_at(i, self.messages.len(), |ix| self.item_of(ix)).map(|ix| &self.messages[ix]) {
+                    Some(m) => self.jumps.hold.to(&m.author, m.sent_at),
+                    None => self.jumps.hold.release(),
+                }
+            }
             None => {
                 if self.is_at_bottom() {
                     self.jumps.unseen = 0;
                 }
             }
         }
+        self.jumps.hold.keep(&self.scroll, |author, at| self.messages.iter().position(|m| m.sent_at == at && m.author == author).map(|ix| self.item_of(ix)));
         moved
     }
 

@@ -11,9 +11,11 @@ use crate::calls::links::KeptLink;
 use crate::engine::StoredMessage;
 use crate::ids::*;
 use crate::reactions::ReactionState;
-use redb::{Database, Durability, ReadableDatabase, ReadableTable, TableDefinition};
+use redb::{Database, Durability, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+
+pub(crate) mod media_index;
 
 /// (group, sent_at, author) → JSON of a [`StoredMessage`].
 const MESSAGES: TableDefinition<(&[u8], u64, &str), &[u8]> = TableDefinition::new("messages");
@@ -223,6 +225,12 @@ pub trait MessageSource: Send + Sync {
     fn others_after(&self, _group: &GroupId, _after: u64, _me: &Aci) -> Vec<MessageRef> {
         vec![]
     }
+    /// A group's messages with something for `tab`, newest first, before
+    /// `before`, up to about `limit`; and where to go on from, if it
+    /// hasn't got to the oldest (store/media_index.rs).
+    fn media(&self, _group: &GroupId, _tab: crate::chat_media::Tab, _before: Option<&media_index::Key>, _limit: usize) -> (Vec<media_index::Key>, Option<media_index::Key>) {
+        (vec![], None)
+    }
     /// Walk a group's messages newest first until `f` returns false.
     fn scan_newest(&self, _group: &GroupId, _f: &mut dyn FnMut(StoredMessage) -> bool) {}
 }
@@ -294,7 +302,8 @@ impl Store {
     }
 
     /// Copy everything to a new store at `path`, as of one moment (one read
-    /// transaction), for a backup.
+    /// transaction), for a backup. Not the index of its media, which is
+    /// made again from the messages.
     pub fn copy_to(&self, path: &Path, vault: &Vault) -> Result<(), StoreError> {
         let out = vault.database(path).map_err(err)?;
         let r = self.db.begin_read().map_err(err)?;
@@ -340,6 +349,7 @@ impl Store {
             w.open_table(OUTBOX).map_err(err)?;
             w.open_table(LINK_PASSKEYS).map_err(err)?;
             w.open_table(CALL_LINKS).map_err(err)?;
+            media_index::check(&w)?;
         }
         w.commit().map_err(err)?;
         let total = {
@@ -371,12 +381,14 @@ impl Store {
             let mut kept = Kept { files: w.open_table(KEPT).map_err(err)?, of: w.open_table(KEPT_FOR).map_err(err)? };
             let mut by_key = w.open_table(BY_KEY).map_err(err)?;
             let mut saved = w.open_table(SAVED).map_err(err)?;
+            let mut media = media_index::Index::open(&w)?;
             for op in ops {
                 match op {
                     StoreOp::Message { group, msg } => {
                         let v = serde_json::to_vec(msg).map_err(err)?;
                         let k = (&group.0[..], msg.sent_at, msg.author.0.as_str());
                         let old = msgs.insert(k, &v[..]).map_err(err)?;
+                        media.put(group, msg, old.is_some())?;
                         // Deleted, so its files go too.
                         if let Some(old) = old.filter(|_| msg.deleted).and_then(|v| serde_json::from_slice::<StoredMessage>(v.value()).ok()) {
                             kept.let_go(&MessageRef { group: *group, author: msg.author.clone(), sent_at: msg.sent_at }, &old)?;
@@ -399,6 +411,7 @@ impl Store {
                             msgs.remove(k).map_err(err)?.and_then(|v| serde_json::from_slice(v.value()).ok());
                         reacts.remove(k).map_err(err)?;
                         unstarted.remove(k).map_err(err)?;
+                        media.remove(target)?;
                         erased.insert(k, ()).map_err(err)?;
                         by_key.remove((target.sent_at, target.author.0.as_str())).map_err(err)?;
                         if let Some(m) = old {
@@ -434,6 +447,7 @@ impl Store {
                     }
                 }
             }
+            media.close(msgs.len().map_err(err)?, media_index::up_to(&saved)?)?;
         }
         w.commit().map_err(err)
     }
@@ -771,6 +785,13 @@ impl MessageSource for Store {
             Some(MessageRef { group: GroupId(g.try_into().ok()?), author: Aci(author.to_string()), sent_at })
         })
         .collect()
+    }
+
+    fn media(&self, group: &GroupId, tab: crate::chat_media::Tab, before: Option<&media_index::Key>, limit: usize) -> (Vec<media_index::Key>, Option<media_index::Key>) {
+        self.try_media(group, tab, before, limit).unwrap_or_else(|e| {
+            tracing::warn!("{e}");
+            (vec![], None)
+        })
     }
 
     fn scan_newest(&self, group: &GroupId, f: &mut dyn FnMut(StoredMessage) -> bool) {

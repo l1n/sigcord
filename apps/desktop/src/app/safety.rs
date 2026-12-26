@@ -439,6 +439,7 @@ impl Render for UserSettings {
             .children(self.render_video_check(cx))
             .child(self.gif.clone())
             .child(super::home_chats::settings_section(self.app.clone(), cx))
+            .child(super::reaction_notes::settings_section(self.app.clone(), self.app.read(cx).client.reaction_notify_choices()))
             .child(super::reading::settings_section(self.app.clone(), self.app.read(cx).client.read_at_newest()))
             .child(super::stories::settings_section(self.app.clone(), cx))
             .children(crate::at_rest::status_line())

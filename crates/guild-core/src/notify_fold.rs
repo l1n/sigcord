@@ -26,6 +26,8 @@
 //!   else.
 //! - Someone new whose name is found after their message notified is named
 //!   in what's up, as quietly.
+//! - Reactions to our messages have their own beside the chat's
+//!   (notify_fold/reactions.rs).
 //!
 //! Pure: the state is the caller's, and serialises (the phone keeps it as
 //! JSON and passes it through `sg_pure`'s `notify_fold`).
@@ -34,6 +36,9 @@ use crate::backend::Attachment;
 use crate::views::Notification;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+
+mod reactions;
+pub use reactions::tag_message;
 
 /// How long the apps gather a burst before folding it.
 pub const GATHER_MS: u64 = 400;
@@ -66,6 +71,9 @@ pub struct FoldState {
     /// the time of its newest message then.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     summary: BTreeMap<String, u64>,
+    /// Reactions to our messages.
+    #[serde(default, skip_serializing_if = "reactions::Reactions::is_empty")]
+    reactions: reactions::Reactions,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -213,8 +221,10 @@ impl Chat {
 /// One notification to post (or replace).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Shown {
-    /// What it replaces: the chat's group, "event:<id>", "summary", or
-    /// "reply-failed:<group>" ([`reply_failed`]). [`tag_chat`] reads it back.
+    /// What it replaces: the chat's group, "event:<id>", "summary",
+    /// "reply-failed:<group>" ([`reply_failed`]), "reactions:<group>:<our
+    /// message's time>" or "reactions". [`tag_chat`] and [`tag_message`]
+    /// read it back.
     pub tag: String,
     pub title: String,
     pub body: String,
@@ -241,6 +251,18 @@ pub struct Shown {
     /// where none is (the user swept it away).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub quiet: bool,
+    /// Something new, but not worth a sound or a banner: posted, whether or
+    /// not its tag is up already.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub silent: bool,
+    /// It's about this message of ours (when it was sent): a tap opens the
+    /// chat there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<u64>,
+    /// The phones list a chat's notifications as one stack, the newest over
+    /// the rest. This one is in a stack of its own, so named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stack: Option<String>,
 }
 
 /// A message in a chat's notification.
@@ -313,7 +335,13 @@ pub fn fold(state: &mut FoldState, batch: Vec<Notification>, open: Option<&str>,
     if let Some(g) = open {
         state.chats.remove(g);
     }
+    state.reactions.start(open, now);
+    let mut reacted = vec![];
     for n in batch {
+        if let Some(what) = n.reacted {
+            state.reactions.take(n, what, open, now, &mut reacted, &mut gone);
+            continue;
+        }
         if let Some(left) = n.read {
             read(state, n, left, &mut gone);
             continue;
@@ -376,7 +404,9 @@ pub fn fold(state: &mut FoldState, batch: Vec<Notification>, open: Option<&str>,
         (c.held, c.mention, c.shown_at) = (0, false, now);
         c.came.clear();
     }
-    let wake_at = state.chats.values().filter(|c| c.held > 0).map(Chat::due_at).min();
+    let FoldState { chats, reactions, .. } = state;
+    shown.extend(reactions.show(reacted, |g| chats.get(g).map_or(0, |c| c.shown_at), now));
+    let wake_at = chats.values().filter(|c| c.held > 0).map(Chat::due_at).chain(reactions.wake_at()).min();
     // A read chat is kept only for when it last alerted.
     state.chats.retain(|_, c| c.unseen > 0 || !passed(c.shown_at, PER_CHAT_MS, now));
     forget_extra(state);
@@ -427,7 +457,6 @@ fn chat_shown(group: &str, c: &Chat) -> Shown {
         body: if c.unseen > 1 { format!("{line} (+{} more)", c.unseen - 1) } else { line },
         group: Some(group.to_string()),
         server: c.server.clone(),
-        event: None,
         chat: c.title.clone(),
         mention: c.mention,
         request: c.request,
@@ -435,7 +464,7 @@ fn chat_shown(group: &str, c: &Chat) -> Shown {
         // A request is answered in the app (Accept first).
         reply: !c.request && c.can_send,
         messages: c.recent.clone(),
-        quiet: false,
+        ..Default::default()
     }
 }
 
@@ -444,16 +473,20 @@ fn summary(state: &FoldState, due: &[String]) -> Shown {
     let chats: Vec<&Chat> = due.iter().map(|g| &state.chats[g]).collect();
     let total: u32 = chats.iter().map(|c| c.held).sum();
     let titles: Vec<&str> = chats.iter().map(|c| c.title.as_str()).collect();
-    let body = match titles.as_slice() {
-        [a, b, rest @ ..] if rest.len() > 1 => format!("In {a}, {b} and {} more", rest.len()),
-        _ => format!("In {}", join_and(&titles)),
-    };
     Shown {
         tag: SUMMARY.into(),
         title: format!("{total} new messages"),
-        body,
+        body: in_chats(&titles),
         mention: chats.iter().any(|c| c.mention),
         ..Default::default()
+    }
+}
+
+/// "In #a, #b and 3 more".
+fn in_chats(titles: &[&str]) -> String {
+    match titles {
+        [a, b, rest @ ..] if rest.len() > 1 => format!("In {a}, {b} and {} more", rest.len()),
+        _ => format!("In {}", join_and(titles)),
     }
 }
 
@@ -463,11 +496,14 @@ const REPLY_FAILED: &str = "reply-failed:";
 /// A reply typed in a chat's notification that didn't go: why, in a
 /// notification of its own. Not under the chat's tag, as the chat's next
 /// message would replace it at once (and it would take the chat's
-/// messages away). A tap opens the chat, where a reply that failed on its
-/// way waits with Retry; no Reply, which would fail the same way.
+/// messages away), nor in the chat's stack, where that would cover it. A
+/// tap opens the chat, where a reply that failed on its way waits with
+/// Retry; no Reply, which would fail the same way.
 pub fn reply_failed(group: &str, server: Option<String>, why: String) -> Shown {
+    let tag = format!("{REPLY_FAILED}{group}");
     Shown {
-        tag: format!("{REPLY_FAILED}{group}"),
+        stack: Some(tag.clone()),
+        tag,
         title: "Couldn’t send your reply".into(),
         body: why,
         group: Some(group.to_string()),
@@ -478,11 +514,15 @@ pub fn reply_failed(group: &str, server: Option<String>, why: String) -> Shown {
 }
 
 /// The chat a notification's tag stands for, for an app that gets only the
-/// tag back when it's pressed: a chat's own, or a failed reply's. None for
-/// a summary or an event's reminder. (Groups are base64: no colons.)
+/// tag back when it's pressed: a chat's own, a failed reply's, or that of
+/// reactions in it. None for a summary or an event's reminder. (Groups are
+/// base64: no colons.)
 pub fn tag_chat(tag: &str) -> Option<&str> {
-    if tag == SUMMARY || tag.starts_with("event:") {
+    if tag == SUMMARY || tag == reactions::MANY || tag.starts_with("event:") {
         return None;
+    }
+    if let Some((group, _)) = tag_message(tag) {
+        return Some(group);
     }
     Some(tag.strip_prefix(REPLY_FAILED).unwrap_or(tag))
 }
@@ -539,6 +579,9 @@ mod tests {
         assert_eq!((chat.tag.as_str(), failed.tag.as_str()), ("g1+/=", "reply-failed:g1+/="));
         assert_eq!((failed.title.as_str(), failed.body.as_str()), ("Couldn’t send your reply", "You're sending too fast."));
         assert_eq!((failed.group.as_deref(), failed.server.as_deref(), failed.reply), (Some("g1+/="), Some("s1"), false));
+        // Nor under it, in a phone's list; and each chat's apart.
+        assert_eq!((chat.stack, failed.stack.as_deref()), (None, Some("reply-failed:g1+/=")));
+        assert_ne!(reply_failed("g2", None, "No".into()).stack, failed.stack);
         assert_eq!(tag_chat(&chat.tag), Some("g1+/="));
         assert_eq!(tag_chat(&failed.tag), Some("g1+/="));
         let event = fold(&mut s, vec![Notification { event: Some("e1".into()), title: "Movie night".into(), ..Default::default() }], None, T).shown.remove(0);

@@ -34,6 +34,8 @@ mod demo_slowmode;
 mod emoji_search;
 mod emoji_use;
 mod held;
+mod chat_media;
+mod forward;
 mod in_common;
 mod app_badge;
 mod inbox;
@@ -49,6 +51,7 @@ mod my_profile;
 mod picker;
 mod plain_group;
 mod pure;
+mod reaction_notes;
 mod read_elsewhere;
 mod refusal;
 mod reports;
@@ -2796,6 +2799,15 @@ pub fn call(h: u64, request: &str) -> String {
         return out;
     }
     if let Some(out) = mark_unread::route(&s, request) {
+        return out;
+    }
+    if let Some(out) = chat_media::route(&s, request) {
+        return out;
+    }
+    if let Some(out) = forward::route(&s, request) {
+        return out;
+    }
+    if let Some(out) = reaction_notes::route(&s, request) {
         return out;
     }
     if let Some(out) = debug_log::route(&s, request) {

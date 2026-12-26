@@ -33,11 +33,14 @@ class SharedIn {
 
 /// A file the user picked, already copied into the app's cache.
 class PickedFile {
-  const PickedFile({required this.path, required this.name, required this.size, required this.mime});
+  const PickedFile({required this.path, required this.name, required this.size, required this.mime, this.voice = false});
   final String path;
   final String name;
   final int size;
   final String mime;
+
+  /// Recorded here (voice.dart), and kept: alone, it goes as a voice message.
+  final bool voice;
 
   bool get isImage => isImageType(mime);
 

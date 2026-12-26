@@ -70,6 +70,7 @@ class _Guild extends Fake implements Guild {
         ],
       'open_chat' || 'back_to_chat' => lines[g],
       'notified_thread' => thread,
+      'message_depth' => params['sent_at'] == 1000 ? 1 : null,
       'read_open' => () {
           if (atNewest && params['at_newest'] != true) return 'waits';
           lines.remove(g);
@@ -238,6 +239,32 @@ void main() {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await pumpEventQueue();
     expect((s.unreadMarker?['sent_at'], s.visit), (1001, visit + 1));
+    s.notifier.stop();
+  });
+
+  test('one for reactions to our message goes to that message, or its thread', () async {
+    final (g, s) = await at('s1', 'a');
+    s.me = 'me';
+    await s.notifier.start();
+    String? thread;
+    s.notifier.onThread = (t, at) => thread = '$t at $at';
+    s.notifier.homeReady();
+    await tap({'group': 'd', 'server': 's2', 'message': 1000});
+    await pumpEventQueue();
+    expect((s.group, s.jumpTarget), ('d', 'me:1000'));
+    expect(g.calls.firstWhere((c) => c.$1 == 'notified_thread').$2, {'group': 'd', 'ours': 1000});
+    // In the chat that's open already.
+    final visit = s.visit;
+    await tap({'group': 'd', 'server': 's2', 'message': 1000});
+    await pumpEventQueue();
+    expect((s.group, s.jumpTarget, s.visit > visit), ('d', 'me:1000', true));
+    g.thread = {'thread': 't1', 'author': 'me', 'sent_at': 1000};
+    await tap({'group': 'b', 'server': 's1', 'message': 1000});
+    await pumpEventQueue();
+    expect((s.group, thread), ('b', 't1 at me:1000'));
+    await tap({'group': 'gone', 'server': 's2', 'message': 1000});
+    await pumpEventQueue();
+    expect((s.group, s.notice), ('b', "That chat isn't here any more."));
     s.notifier.stop();
   });
 

@@ -26,12 +26,13 @@ all of it and the apps only post what it says (Shared logic).
   (below).
 - **A reply that didn't go** has a notification of its own, under core's
   tag for it (`notify_fold::reply_failed`: `reply-failed:{group}`, the
-  phone's id), beside the chat's. The desktop posted it under the chat's
-  tag, so it took the place of the chat's messages, and the chat's next
-  message took its place. A tap opens the chat, where the reply waits with
-  Retry; Mark as Read reads it. A press gives the desktop only the tag
-  back, so it finds the chat from it (`tag_chat`). The phone still writes
-  the same words and id itself.
+  phone's id), beside the chat's, and on the phones in a stack of its own
+  (`Shown::stack`): in the chat's, the next message covered it. The
+  desktop posted it under the chat's tag, so it took the place of the
+  chat's messages, and the chat's next message took its place. A tap
+  opens the chat, where the reply waits with Retry; Mark as Read reads it.
+  A press gives the desktop only the tag back, so it finds the chat from
+  it (`tag_chat`).
 - **Held, not dropped.** A chat alerts at most once every 5 s; what comes
   sooner is held and shown when that's up (`wake_at`: the apps fold again
   then, with nothing new). The desktop used to drop it, so a quick reply
@@ -163,6 +164,48 @@ Ours, on every app:
   and counts as over: early beats held for hours.
 - A read being gathered as the wait ends goes first.
 
+### Reactions to your messages (`engine/reaction_notes.rs`, `notify_fold/reactions.rs`)
+
+A reaction to something you wrote showed only on the message. Signal's
+phones notify for one, Discord does for 1:1 chats unless told otherwise. One
+setting, beside the other reading ones, on this device only: Everywhere,
+Direct messages and groups (the default: a server's reactions are many and
+mean little), Never.
+
+- **One for each message**, not each reaction: "Ada and Linus reacted 👍 ❤️
+  to “see you at…”", under a tag of its own (`reactions:{group}:{sent_at}`)
+  beside the chat's. It's made again from the reactions that remain, so it
+  never says one that was taken back; with none left it goes. Many at once
+  are one summary, as chats are.
+- **It alerts once.** Another reaction says more without a sound
+  (`Shown::silent`: posted even if the last was swept away, as it's news),
+  and one taken back, less (`quiet`: only in the place of one still up). A
+  chat's alert at most every five seconds holds for these too: too soon, it
+  comes without a sound rather than late.
+- **What stops a message's stops these**: the chat's mute, its setting at
+  Nothing, Do Not Disturb, someone blocked or not yet accepted, the chat in
+  front, and the wait for another device in use (above). What you wrote is
+  quoted as a message's text is, so one AutoMod flagged isn't. "Only
+  @mentions" doesn't stop them in a plain chat: it's about your own words.
+- **Not old ones.** Nothing from history, a backup, or before the chat's
+  read marker; nor one made over a day before it came (`STALE_MS`), which is
+  how the phone comes back from a week in a drawer. They still show on the
+  message.
+- **Looking at the chat takes them down**, here or on another device.
+  Signal's own read syncs name one of our messages when a reaction to it
+  was read (it has an author like any other), and ours do the same.
+  Signal-Android sends nothing when a chat with only a new reaction is
+  opened, so after that ours stays until the chat's opened here.
+- **No count.** A reaction isn't a message: unread counts and badges leave
+  it out, and Android's channel for them ("Reactions to your messages") shows
+  no dot. They have no buttons: there's nothing to mark read, and a reply
+  from there would answer nobody. A tap opens the chat at the message, or
+  its thread.
+- Reactions to stories were told already, by the story (Stories), and stay
+  so.
+- What it says is saved with the state, so a restart in between neither
+  loses one nor leaves one up for good (`notes_at_start`).
+
 ### What a tap opens (`engine/arrive.rs`, `lib/notify.dart`, `lib/arrive.dart`, `MainActivity.kt`, `app/reading.rs`)
 
 * **Its chat, at what's new**, whatever state the app was in: closed, in the
@@ -180,6 +223,7 @@ Ours, on every app:
   show in the chat. Core says which thread when it's tapped
   (`notified_thread`), rather than when it's posted: macOS and Linux give
   back only a notification's tag.
+* **The message, for reactions to one of yours**: the tag says which.
 * **A chat that's gone** (left or deleted while its notification was up)
   leaves the app where it was, with core's words for it. The phone went to
   an empty Home.

@@ -62,6 +62,7 @@ import 'overrides.dart';
 import 'polls.dart';
 import 'people_sheet.dart';
 import 'profiles.dart';
+import 'reaction_notify.dart' show ReactionNotifyTile;
 import 'read_at_newest.dart' show ReadAtNewestTile;
 import 'removing.dart';
 import 'search.dart';
@@ -700,6 +701,8 @@ class _HomeScreenState extends State<HomeScreen> {
         }
       case 'notify-away':
         await notifyAwayDemo(store);
+      case 'notify-reactions':
+        await notifyReactionsDemo(store);
       case 'notify-thread':
         await _extrasPosted();
         await notifyThreadDemo(store);
@@ -2354,6 +2357,7 @@ class _SelfBar extends StatelessWidget {
                   },
                 ),
                 HidePlainTile(chats: store.homeChats),
+                ReactionNotifyTile(store: store),
                 ReadAtNewestTile(store: store),
                 EnterSendsTile(store: store),
                 StoriesSettingsTile(

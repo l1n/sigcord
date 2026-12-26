@@ -20,6 +20,9 @@ class _Guild extends Fake implements Guild {
   /// Chats with nothing unread as the app starts (FFI notes_at_start).
   List<Json> read = [];
 
+  /// The server each channel is in (FFI server_of_group).
+  final serverOf = <String, String>{};
+
   /// Answers to friends' asks (FFI map_answer).
   final answers = <Json>[];
   bool openShare = false;
@@ -38,6 +41,7 @@ class _Guild extends Fake implements Guild {
       answers.add(params);
       return {'open_share': openShare};
     }
+    if (method == 'server_of_group') return serverOf[params['group']];
     expect(method, 'demo_chat');
     return chats[params['group']];
   }
@@ -336,6 +340,34 @@ void main() {
       n.stop();
     });
 
+    test('reactions to a message of ours: one of their own, saying more without a sound, gone once looked at', () async {
+      final store = _Store();
+      final n = Notifier(store);
+      await n.start();
+      Map<String, dynamic> on(String what, String body) =>
+          {'group': 'g', 'title': 'Friends', 'server': null, 'sent_at': 5, 'body': body, 'reacted': what};
+      store.notes
+        ..add(note('a1', 'Ada', 'one'))
+        ..add(on('new', 'Ada reacted 👍 to “hi”'));
+      await gathered();
+      store.notes.add(on('more', 'Ada and Bo reacted 👍 to “hi”'));
+      await gathered();
+      store.notes.add(on('again', 'Bo reacted 👍 to “hi”'));
+      await gathered();
+      store.notes.add(on('gone', ''));
+      await gathered();
+      final r = Notifier.idFor('reactions:g:5');
+      // The first two are posted together; the chat's loads its photos first.
+      expect(done().take(2), unorderedEquals(['show $g Ada: one', 'show $r Ada reacted 👍 to “hi”']));
+      expect(done().skip(2), ['show $r Ada and Bo reacted 👍 to “hi”', 'quietly show $r Bo reacted 👍 to “hi”', 'cancel $r']);
+      final shows = [for (final c in calls) if (c.method == 'show' && (c.arguments as Map)['id'] == r) c.arguments as Map];
+      // Right after the chat's own alert, too soon for another.
+      expect([for (final s in shows) s['silent']], [true, true, null]);
+      expect([for (final s in shows) (s['group'], s['message'], s['title'])], everyElement(('g', 5, 'Friends')));
+      expect(shows.every((s) => s['messages'] == null && s['number'] == null), isTrue, reason: 'no buttons, no badge');
+      n.stop();
+    });
+
     test('with another device in use a message waits, the phone kept running for it, and never shows once read there', () async {
       final store = _Store();
       final n = Notifier(store);
@@ -480,6 +512,7 @@ void main() {
       await Future<void>.delayed(Notifier.gather + const Duration(milliseconds: 200));
       final shown = calls.where((c) => c.method == 'show').single.arguments as Map;
       expect(shown['number'], 2);
+      expect(shown.containsKey('stack'), isFalse, reason: 'it’s in its chat’s');
       expect(shown.containsKey('badge'), isFalse, reason: 'the icon’s number goes by setBadge alone');
       // Signed out: no number on the icon.
       n.stop();
@@ -583,6 +616,7 @@ void main() {
           .then((_) => answered = true);
       await Future<void>.delayed(Duration.zero);
       expect(answered, false, reason: 'iOS keeps the app running until the answer');
+      store.guild.serverOf['g2'] = 's1';
       store
         ..why = 'Slowmode is on: wait 10s.'
         ..slow!.complete();
@@ -592,7 +626,9 @@ void main() {
       expect(shown['title'], 'Couldn’t send your reply');
       expect(shown['body'], 'Slowmode is on: wait 10s.');
       expect(shown['group'], 'g2');
+      expect(shown['server'], 's1', reason: 'or a tap looks for the channel under Signal; the press doesn’t say');
       expect(shown['id'], isNot(Notifier.idFor('g2')), reason: 'the chat’s next message mustn’t replace it');
+      expect(shown['stack'], allOf(isNotNull, isNot('g2')), reason: 'nor cover it');
       n.stop();
     });
   });

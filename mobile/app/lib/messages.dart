@@ -129,6 +129,11 @@ class _ChannelViewState extends State<ChannelView> {
   /// A picked or pasted file (paste.dart) waits above the box.
   void _stage(PickedFile f) => _stageAll([f]);
 
+  /// A recording cut short (voice.dart) waits in the chat it's for: another
+  /// may be open by the time it has stopped.
+  void _keepVoice(String? chat, PickedFile f) =>
+      mounted && chat == _group ? _stage(f) : store.drafts.giveBack(chat, '', const [], [f]);
+
   /// Picked, pasted or shared files wait above the box, after those there,
   /// as many as core lets (paste.dart's takeFiles), as on the computer;
   /// they replaced the one there. Pasted into an edit, which carries text
@@ -290,7 +295,12 @@ class _ChannelViewState extends State<ChannelView> {
       _notice.clear();
       text.clear();
       // A message each, the text with the first (core's start_attachments).
-      final taken = once ? await store.sendViewOnce(files.first) : await store.sendAttachments(files, t);
+      final voice = files.length == 1 && files.first.voice && t.trim().isEmpty;
+      final taken = once
+          ? await store.sendViewOnce(files.first)
+          : voice
+              ? await store.sendVoice(files.first.path)
+              : await store.sendAttachments(files, t);
       // Refused: the files and what was typed come back (core queued none),
       // unless something else took their place meanwhile (as the
       // desktop's composer does).
@@ -641,6 +651,7 @@ class _ChannelViewState extends State<ChannelView> {
                     _recording = elapsed;
                     _cancelling = cancelling;
                   }),
+                  onKept: _keepVoice,
                 ),
             ]),
           ),
@@ -1331,6 +1342,8 @@ class MessageTile extends StatelessWidget {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      // In large text it's as tall as the screen, and stood under the clock.
+      useSafeArea: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) => SafeArea(
           // With Developer Mode's ids, more than a short phone holds.
@@ -1429,6 +1442,7 @@ class MessageTile extends StatelessWidget {
                     onReply != null ? onReply!(msg) : store.setReply(msg);
                   },
                 ),
+              if (actions.canForward) forwardMessageTile(context, ctx, store, msg),
               if (!store.isHome && msg['deleted'] != true && store.channel?['can_send'] == true)
                 AppsTiles(store: store, kind: 'message', onUse: (name) {
                   Navigator.pop(ctx);

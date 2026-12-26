@@ -160,6 +160,14 @@
   * Desktop: the list shows the newest `msg_limit` messages, so a new one
     would push the oldest off the top. When the view is staying put, the
     limit grows to keep the oldest message (`message_depth`).
+* **A jump holds its message** (computer, `app/hold.rs`). A picture whose
+  size its sender didn't say is a box of ours until it has loaded, then its
+  own height, and the message list keeps its place in pixels: a notification,
+  a pin, a search hit or a quote went to its message and then slid some rows
+  past it, as the pictures above came in. So the message gone to is put back
+  at the top at each draw, in the channel's list and a thread's, until the
+  list is scrolled in any other way. The phone's list counts from the newest,
+  so nothing above moves it, and `_Keeper` holds it for what's below.
 * **Each channel's place, for the session.** Leaving a channel scrolled
   up keeps where it was, in memory only; leaving it at the bottom forgets
   it, so it opens at the newest. Coming back with something unread opens

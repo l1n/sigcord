@@ -102,6 +102,42 @@ Future<void> notifyThreadDemo(GuildStore store) async {
   }
 }
 
+/// SG_OPEN=notify-reactions: we write in Book Club, then, round after round
+/// (in front or not), Ada and Linus react to it, Ada takes hers back, and the
+/// demo's phone reads the chat. One notification says it all, and a tap on
+/// it opens Book Club at the message, with a screen of others under it.
+Future<void> notifyReactionsDemo(GuildStore store) async {
+  final books = (await _quiet(store))('Book Club');
+  final at = await store.guild.call('demo_ours', {'group': books}) as int;
+  final id = Notifier.idFor('reactions:$books:$at');
+  Future<void> react(String who, String emoji, bool add) async {
+    while (true) {
+      try {
+        await store.guild.call('demo_react', {'group': books, 'sent_at': at, 'who': who, 'emoji': emoji, 'add': add});
+        break;
+      } catch (_) {
+        await Future<void>.delayed(const Duration(milliseconds: 200)); // Ada's app hasn't the message yet.
+      }
+    }
+    debugPrint('SGREACT $who ${add ? 'added' : 'took back'} $emoji');
+    await Future<void>.delayed(_hold);
+    debugPrint('SGREACT up: ${(await NativeNotify.up()).where((n) => n['id'] == id).firstOrNull?['body']}');
+  }
+
+  while (true) {
+    await store.guild.call('demo_read_elsewhere', {'group': books});
+    await react('ada', '👍', true);
+    await react('linus', '❤️', true);
+    await react('ada', '👍', false);
+    await react('linus', '❤️', false);
+    await react('ada', '🎉', true);
+    await store.guild.call('demo_read_elsewhere', {'group': books});
+    await Future<void>.delayed(_hold);
+    debugPrint('SGREACT read, up: ${(await NativeNotify.up()).where((n) => n['id'] == id).firstOrNull?['body']}');
+    await react('ada', '🎉', false);
+  }
+}
+
 Future<void> notifyAwayDemo(GuildStore store) async {
   final named = await _quiet(store);
   final family = named('Family'), books = named('Book Club');

@@ -129,6 +129,19 @@ pub fn since_label(at: Local, now: Local, clock24: bool) -> String {
     }
 }
 
+/// The heading over a month's photos: "December", or "December 2025" when
+/// it isn't this year.
+pub fn month_label(at: Local, now: Local) -> String {
+    const LONG: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    let (y, m, _) = at.date();
+    let name = LONG[m as usize - 1];
+    if y == now.date().0 {
+        name.into()
+    } else {
+        format!("{name} {y}")
+    }
+}
+
 /// The bar over the first unread message: "4 new messages since 10:15 PM",
 /// "50+ new messages since …" when core stopped counting.
 pub fn unread_bar(count: usize, more: bool, at: Local, now: Local, clock24: bool) -> String {

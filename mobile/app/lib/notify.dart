@@ -38,7 +38,11 @@ class NativeNotify {
   /// itself: iOS put a notification's number on the icon when its banner
   /// had gone, over any newer count the app had set since. [quiet]: in the
   /// place of the one that's up, with no sound or banner, and not at all if
-  /// the user swept that one away. [map]: a moment on the friend map
+  /// the user swept that one away. [silent]: no sound or banner either, but
+  /// there's news in it, so it's posted whatever is up. [message]: it's
+  /// about this message of ours (when it was sent): a tap opens the chat
+  /// there, and it has no buttons and no share in any badge. [stack]: the
+  /// phone lists it in this stack, not in its chat's. [map]: a moment on the friend map
   /// (map_play/moments.dart): {aci, ask?, answers?: [{id, label, opens}]};
   /// its tap opens the map, and an ask's answers are its buttons.
   static Future<void> show(
@@ -51,6 +55,9 @@ class NativeNotify {
       Json? chat,
       Json? map,
       int? number,
+      int? message,
+      String? stack,
+      bool silent = false,
       bool quiet = false}) async {
     try {
       await ch.invokeMethod('show', {
@@ -63,7 +70,10 @@ class NativeNotify {
         ...?chat,
         if (map != null) 'map': map,
         if (number != null) 'number': number,
+        if (message != null) 'message': message,
+        if (stack != null) 'stack': stack,
         if (quiet) 'quiet': true,
+        if (silent) 'silent': true,
       });
     } on MissingPluginException {
       // No native side (tests): nothing to show.
@@ -300,13 +310,17 @@ class Notifier with WidgetsBindingObserver {
         // Core's notification, as the desktop's: its tap opens the chat,
         // where a reply that failed on its way waits with Retry. Under a
         // tag of its own: the chat's next message would replace it.
-        final s = Pure.replyFailed(group, a['server'] as String?, why);
+        // The press names only the chat, and a tap needs its server too:
+        // without one it looked for a channel under Signal, and gave up.
+        final server = await store.guild.call('server_of_group', {'group': group}).catchError((_) => null) as String?;
+        final s = Pure.replyFailed(group, server, why);
         NativeNotify.show(
             id: idFor(s['tag'] as String),
             title: s['title'] as String? ?? '',
             body: s['body'] as String? ?? '',
             group: s['group'] as String?,
-            server: s['server'] as String?);
+            server: s['server'] as String?,
+            stack: s['stack'] as String?);
       }
     } else {
       await store.markReadIn(group, reported: true);
@@ -372,10 +386,14 @@ class Notifier with WidgetsBindingObserver {
     // The demo's chats have new ids each start, as in [_action].
     if (store.demo) group = await store.guild.call('demo_chat', {'group': group}) as String? ?? group;
     if (_home) await onArrive?.call();
-    // Its newest message may be in a thread, which the chat doesn't show.
-    final at = await store.guild.call('notified_thread', {'group': group}).catchError((_) => null);
+    // Reactions to a message of ours: to that one.
+    var message = target['message'] as int?;
+    if (store.demo && message != null) message = await store.guild.call('demo_ours', {'group': group, 'sent_at': message}).catchError((_) => null) as int? ?? message;
+    // It, or the chat's newest message, may be in a thread, which the chat
+    // doesn't show.
+    final at = await store.guild.call('notified_thread', {'group': group, if (message != null) 'ours': message}).catchError((_) => null);
     // Back from there returns to the chat that was open.
-    if (!await store.openNotified(group, server: server)) return;
+    if (!await store.openNotified(group, server: server, message: at is Map ? null : message)) return;
     if (at is Map) _atHome(() => onThread?.call(at['thread'] as String, '${at['author']}:${at['sent_at']}'));
   }
 
@@ -455,14 +473,19 @@ class Notifier with WidgetsBindingObserver {
 
   void _post(Json s) {
     final group = s['group'] as String?;
-    if (group == null) {
-      // An event reminder, or many chats at once.
+    final message = s['message'] as int?;
+    if (group == null || message != null) {
+      // An event reminder, many chats at once, or reactions to a message.
       NativeNotify.show(
           id: idFor(s['tag'] as String),
           title: s['title'] as String? ?? '',
           body: s['body'] as String? ?? '',
+          group: group,
           server: s['server'] as String?,
-          event: s['event'] as String?);
+          event: s['event'] as String?,
+          message: message,
+          quiet: s['quiet'] == true,
+          silent: s['silent'] == true);
       return;
     }
     unawaited(_showChat(group, s));

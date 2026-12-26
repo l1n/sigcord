@@ -63,6 +63,10 @@ impl Engine {
     /// This chat was read as far as its read marker says now.
     pub(super) fn tell_read(&mut self, group: &GroupId) {
         let a = self.activity.get(group).copied().unwrap_or_default();
+        // To its end: whoever did saw the reactions to ours too.
+        if a.unread == 0 {
+            self.chat_reactions_seen(group);
+        }
         // Read: nobody needs to name them any more.
         let edits = self.read_syncs.edits.len();
         self.read_syncs.edits.retain(|(_, r)| r.group != *group || r.sent_at > a.read_up_to);
@@ -78,10 +82,12 @@ impl Engine {
     /// may have missed one's reading (it has only now started, or fell
     /// behind) while its notification stays up. Only those with a message in
     /// the last [`STILL_UP`]; an older one's notification is hardly there.
+    /// The same for reactions looked at since (engine/reaction_notes.rs).
     pub fn read_chats(&self) -> Vec<Notification> {
         let since = self.wall().saturating_sub(STILL_UP);
         let read = self.activity.iter().filter(|(g, a)| a.unread == 0 && a.last >= since && !self.looks_like_control(g));
-        read.map(|(g, a)| Notification { group: g.to_base64(), read: Some(0), read_up_to: a.read_up_to, ..Default::default() }).collect()
+        let read = read.map(|(g, a)| Notification { group: g.to_base64(), read: Some(0), read_up_to: a.read_up_to, ..Default::default() });
+        read.chain(self.reactions_gone(since)).collect()
     }
 
     /// The message a read sync names by its author and time, or by its

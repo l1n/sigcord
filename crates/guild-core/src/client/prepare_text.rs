@@ -34,6 +34,22 @@ impl Client {
         }
         Ok((body, ranges))
     }
+
+    /// A forwarded message's text as it goes to `group`: AutoMod's check
+    /// and the control messages' as above (a webhook's post may hide one
+    /// under its head), the text itself as it was, but for a mention of
+    /// everyone or a command, which it isn't there.
+    pub(super) fn prepare_forwarded(&self, group: &GroupId, parts: &crate::engine::forward::Parts) -> CResult<(String, Vec<crate::rich::BodyRange>)> {
+        let word = parts.body.trim_start().strip_prefix('/').and_then(|r| r.split_whitespace().next()).unwrap_or("");
+        let command = !word.is_empty() && self.commands_in(group, "").iter().any(|c| c.name.eq_ignore_ascii_case(word));
+        let manifest = self.server_of_group(group).and_then(|sid| self.manifest(&sid));
+        let (body, ranges) = crate::forward::hushed(parts.body.clone(), parts.ranges.clone(), manifest.as_ref(), &self.me(), command);
+        self.automod_check_made(group, &body, &ranges)?;
+        if control::is_control_body(&body) || control::is_control_body(body.trim_start()) {
+            return Err(ClientError::Invalid(crate::forward::CANT.into()));
+        }
+        Ok((body, ranges))
+    }
 }
 
 /// A forum post as typed: its title, then its text, less blank lines

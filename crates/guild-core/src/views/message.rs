@@ -46,6 +46,10 @@ pub struct MessageActions {
     /// someone else's message, shown in its chat, not a thread's.
     #[serde(default)]
     pub can_mark_unread: bool,
+    /// Forward it to other chats ([`crate::forward`]): needs no right
+    /// here, but not a view-once, a poll or what isn't a message's content.
+    #[serde(default)]
+    pub can_forward: bool,
     /// The attachments (their places) we may save to our favourite GIFs
     /// ([`crate::media::saveable_gif`]): every one, not view-once media.
     /// The computer starred each GIF; the phone offered the first alone.
@@ -186,7 +190,7 @@ pub(super) fn attachments_with_kinds<S: Serializer>(list: &[Attachment], s: S) -
     s.collect_seq(list.iter().map(|a| WithKind { a, kind: crate::media::kind(a) }))
 }
 
-pub(super) fn cover_with_kind<S: Serializer>(cover: &Option<Attachment>, s: S) -> Result<S::Ok, S::Error> {
+pub(crate) fn cover_with_kind<S: Serializer>(cover: &Option<Attachment>, s: S) -> Result<S::Ok, S::Error> {
     cover.as_ref().map(|a| WithKind { a, kind: crate::media::kind(a) }).serialize(s)
 }
 

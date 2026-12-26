@@ -49,6 +49,8 @@ pub(super) struct Note {
     /// Less of the one that's up, in its place without popping up; nothing
     /// where none is (`Shown::quiet`).
     pub quiet: bool,
+    /// News, without popping up (`Shown::silent`).
+    pub silent: bool,
     /// What our own window shows if the system can't; nothing for what it
     /// shows anyway (a ring's card, an update's bar).
     pub toast: Option<Box<Toast>>,
@@ -185,10 +187,11 @@ impl GuildApp {
             tag: toast.tag.clone(),
             title: toast.title.clone(),
             body: toast.body.clone(),
-            buttons: if chat { notify_buttons::chat(toast.reply) } else { vec![] },
+            buttons: if chat && !toast.ours { notify_buttons::chat(toast.reply) } else { vec![] },
             photo: None,
             kind: if chat { Kind::Chat } else { Kind::Plain },
             quiet: toast.quiet,
+            silent: toast.silent,
             toast: Some(Box::new(toast.clone())),
         };
         let ticket = center.begin(&note.tag, note.quiet);
@@ -206,7 +209,7 @@ pub(super) fn show(n: SystemNotification, kind: Kind, toast: Option<Toast>, cx: 
     let Some(center) = cx.try_global::<Center>() else { return Err(n) };
     let ticket = center.begin(&n.tag, false);
     let toast = toast.map(Box::new);
-    center.show(ticket, Note { tag: n.tag.to_string(), title: n.title.to_string(), body: n.body.to_string(), buttons: vec![], photo: None, kind, quiet: false, toast });
+    center.show(ticket, Note { tag: n.tag.to_string(), title: n.title.to_string(), body: n.body.to_string(), buttons: vec![], photo: None, kind, quiet: false, silent: false, toast });
     Ok(())
 }
 
@@ -216,7 +219,7 @@ mod tests {
     use core::prelude::v1::test;
 
     fn note(tag: &str) -> Note {
-        Note { tag: tag.into(), title: "t".into(), body: "b".into(), buttons: vec![], photo: None, kind: Kind::Chat, quiet: false, toast: None }
+        Note { tag: tag.into(), title: "t".into(), body: "b".into(), buttons: vec![], photo: None, kind: Kind::Chat, quiet: false, silent: false, toast: None }
     }
 
     /// The chat was opened while its picture was being fetched: it isn't

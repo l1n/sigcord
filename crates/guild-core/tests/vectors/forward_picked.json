@@ -1,0 +1,12 @@
+{
+ "about": "Under the Forward picker's list: how many chats are picked, and that there can't be more (Signal's most is 5).",
+ "core": "guild_core::forward::picked_line",
+ "pure": "forward_picked",
+ "dart": null,
+ "cases": [
+  {"in": {"n": 0}, "out": "Pick up to 5 chats"},
+  {"in": {"n": 1}, "out": "1 chat"},
+  {"in": {"n": 4}, "out": "4 chats"},
+  {"in": {"n": 5}, "out": "5 chats, the most at once"}
+ ]
+}

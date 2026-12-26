@@ -1,0 +1,9 @@
+{
+ "about": "The words of a chat's photos, files and links that take nothing: the screen's title, its tabs, what an empty one says, and the line under a list that has all this device has.",
+ "core": "guild_core::chat_media::words",
+ "pure": "chat_media_words",
+ "dart": null,
+ "cases": [
+  {"in": {}, "out": {"title": "Photos, Files and Links", "end": "That's all this device has. Anything older isn't on it.", "loading": "Loading…", "failed": "Couldn't load the rest. Tap to try again.", "go_to": "Go to Message", "forward": "Forward", "tabs": [{"id": "media", "name": "Photos and Videos", "empty": "No photos or videos"}, {"id": "files", "name": "Files", "empty": "No files"}, {"id": "links", "name": "Links", "empty": "No links"}, {"id": "audio", "name": "Audio", "empty": "No voice messages or other audio"}]}}
+ ]
+}

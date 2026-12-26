@@ -179,7 +179,7 @@ impl GuildApp {
 
 fn unsent_item(f: &PendingFile, pic: Pic) -> Item {
     let src = AttSrc::Local(f.clone());
-    Item { name: src.name(), size: src.size(), pic, at: None, link: None }
+    Item { name: src.name(), size: src.size(), pic, at: None, link: None, forward: None }
 }
 
 #[cfg(test)]

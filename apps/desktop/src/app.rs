@@ -27,6 +27,7 @@ mod buttons;
 mod categories;
 mod chan_manage;
 mod channel_icons;
+mod chat_media;
 mod copy_ids;
 #[cfg(test)]
 mod clicks_ui_tests;
@@ -50,7 +51,9 @@ mod emoji_use;
 mod events;
 mod follows;
 mod forum;
+mod forward;
 mod gifs;
+mod hold;
 mod group_call;
 mod group_ring;
 mod history;
@@ -87,6 +90,7 @@ mod poll;
 mod presence;
 mod rail_menu;
 mod reaction_chips;
+mod reaction_notes;
 mod reading;
 mod reorder;
 mod removing;
@@ -341,6 +345,8 @@ pub struct GuildApp {
     command_hint: Option<guild_core::views::CommandHint>,
     /// The header's pinned-messages popover.
     pins_open: bool,
+    /// The header's photos, files and links (app/chat_media.rs).
+    chat_media: Option<chat_media::ChatMedia>,
     /// A message just jumped to, highlighted for a moment.
     flash: Option<(MessageRef, Instant)>,
     /// Someone's card under Signal (no member list there): who, where.
@@ -421,6 +427,9 @@ pub struct GuildApp {
     older: Option<older::OlderAsk>,
     /// GIFs saved to favourites from here (their stars stay lit).
     gifs_saved: HashSet<String>,
+    /// The Forward picker opened last (app/forward.rs), told how its files
+    /// are coming.
+    forwarding: Option<WeakEntity<forward::ForwardForm>>,
     /// The GIF picker's Search tab.
     gif: gifs::GifSearch,
     /// 1:1 voice calls: the engine, the call on now, how the last ended.
@@ -649,6 +658,7 @@ impl GuildApp {
             lists_in: Default::default(),
             command_hint: None,
             pins_open: false,
+            chat_media: None,
             flash: None,
             user_card: None,
             webhook_card: None,
@@ -696,6 +706,7 @@ impl GuildApp {
             buttons_pressed: Default::default(),
             last_form: None,
             gifs_saved: HashSet::new(),
+            forwarding: None,
             gif,
             call: call_ui::CallUi { engine: calls.engine, capture: calls.capture, sounds: calls.sounds, ..Default::default() },
             voice_rec: voice_rec::VoiceRec::new(calls.mic),
@@ -836,6 +847,7 @@ impl GuildApp {
         let mut thread_dirty = false;
         let sel = self.selected_gid();
         for c in batch {
+            let message = matches!(c, Change::Messages { .. });
             match c {
                 Change::Servers => servers = true,
                 Change::Channels { server } | Change::Members { server } => {
@@ -852,6 +864,9 @@ impl GuildApp {
                     }
                     if self.thread.as_ref().is_some_and(|t| t.group == group.to_base64()) {
                         thread_dirty = true;
+                    }
+                    if message {
+                        self.chat_media_changed(&group, cx);
                     }
                     servers = true;
                 }
@@ -877,6 +892,7 @@ impl GuildApp {
                 Change::CallLinks => self.call_links_changed(cx),
                 Change::Reports { .. } => cx.notify(),
                 Change::HistoryCard => self.history_card = self.client.history_card(),
+                Change::Forwarding { text, .. } => self.forward_progress(text, cx),
                 Change::Upload { group, sent_at, sending } => {
                     if Some(group) == sel {
                         self.apply_upload(sent_at, sending);
@@ -1144,6 +1160,7 @@ impl GuildApp {
     #[allow(dead_code)]
     pub fn debug_scroll_near(&mut self, author: &str, text: &str, cx: &mut Context<Self>) {
         if let Some(ix) = self.messages.iter().rposition(|m| m.author_name == author && m.body.contains(text)) {
+            self.jumps.hold.release();
             self.scroll.scroll_to_top_of_item(ix);
             cx.notify();
         }
@@ -3009,6 +3026,7 @@ impl GuildApp {
                 let block = if ch.kind == "dm" { self.render_block_button(&ch, cx) } else { None };
                 let group_btns = self.render_plain_group_buttons(&ch, cx);
                 let call_btn = self.render_call_button(&ch, cx).or_else(|| self.render_group_call_button(&ch, cx));
+                let media_btn = (!ch.age_gate).then(|| self.chat_media_button("chat-media-btn", None, cx));
                 let threads_btn = self.render_threads_button(&ch, cx);
                 let follow_btn = self.render_follow_button(&ch, cx);
                 d.child(
@@ -3023,6 +3041,7 @@ impl GuildApp {
                         .children(timer)
                         .children(block)
                         .children(group_btns)
+                        .children(media_btn)
                         .children(threads_btn)
                         .children(members_btn)
                         .child(
@@ -3293,6 +3312,7 @@ impl GuildApp {
         let pins = self.render_pins(cx);
         // Under the header's button, as pins are.
         let inbox = self.render_inbox(cx);
+        let chat_media = self.render_chat_media(window, cx);
         let timer_menu = self.render_dm_timer_menu(cx);
         let search_opts = self.render_search_options(window, cx);
         let threads_list = self.render_threads_list(cx);
@@ -3329,11 +3349,12 @@ impl GuildApp {
                 .flex_col()
                 .children(unread_bar)
                 .child(list)
+                .child(self.jumps.hold.after(&self.scroll))
                 .children(self.render_older_note())
                 .children(self.render_jump_note())
                 .children(present_bar)
                 .into_any_element(),
-        }).children(notice).when(!is_forum && !gated, |d| d.child(composer)).children(pins).children(inbox).children(threads_list).children(timer_menu).children(search_opts)
+        }).children(notice).when(!is_forum && !gated, |d| d.child(composer)).children(pins).children(inbox).children(chat_media).children(threads_list).children(timer_menu).children(search_opts)
         // Files dragged in from Finder (or anywhere) wait above the composer,
         // as the attach button's do.
         .when(!is_forum && !gated && can_send, |d| {
@@ -3510,6 +3531,7 @@ impl GuildApp {
         let reply_name = m.webhook.clone().unwrap_or_else(|| m.author_name.clone());
         let reply_text = special::summary(m).filter(|_| m.body.is_empty()).map(|s| s.1).unwrap_or_else(|| m.body.clone());
         let quick = if can_react { self.quick_bar(ix, &mref, m, cx) } else { vec![] };
+        let forward = m.actions.can_forward.then(|| self.forward_button(ix, mref.clone(), cx));
         let report = self.report_message_button(ix, &mref, m, cx);
         let actions = div()
             .absolute()
@@ -3571,6 +3593,7 @@ impl GuildApp {
                         })),
                 )
             })
+            .children(forward)
             .when(can_thread, |d| {
                 let (target, body) = (mref.clone(), m.body.clone());
                 d.child(

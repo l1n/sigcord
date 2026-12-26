@@ -19,9 +19,10 @@
 //! back_to_chat {group} → a NEW line, as open_chat's, or null
 //!   (in front again with this chat open: the line for what came
 //!   meanwhile, before read_open reads it. Not a new visit)
-//! notified_thread {group} → {thread, author, sent_at} or null
+//! notified_thread {group, ours?} → {thread, author, sent_at} or null
 //!   (a tap on the chat's notification: its newest message is in this
-//!   thread, which opens over the chat; core's engine/arrive.rs)
+//!   thread, which opens over the chat; core's engine/arrive.rs. ours: our
+//!   message sent then, for one about reactions to it)
 //! read_at_newest → bool; set_read_at_newest {on} → null
 //!   (the setting; core's engine/read_at_newest.rs)
 //! ```
@@ -45,7 +46,11 @@ enum MarkReq {
         at_newest: bool,
     },
     BackToChat { group: String },
-    NotifiedThread { group: String },
+    NotifiedThread {
+        group: String,
+        #[serde(default)]
+        ours: Option<u64>,
+    },
     ReadAtNewest,
     SetReadAtNewest { on: bool },
 }
@@ -77,7 +82,7 @@ fn handle(s: &Arc<Session>, r: MarkReq) -> anyhow::Result<Value> {
         MarkReq::OpenChat { group } => serde_json::to_value(c.open_chat(&group_id(&group)?))?,
         MarkReq::ReadOpen { group, at_newest } => serde_json::to_value(c.read_open(&group_id(&group)?, at_newest))?,
         MarkReq::BackToChat { group } => serde_json::to_value(c.back_to_chat(&group_id(&group)?))?,
-        MarkReq::NotifiedThread { group } => serde_json::to_value(c.notified_thread(&group_id(&group)?))?,
+        MarkReq::NotifiedThread { group, ours } => serde_json::to_value(c.notified_thread(&group_id(&group)?, ours))?,
         MarkReq::ReadAtNewest => Value::Bool(c.read_at_newest()),
         MarkReq::SetReadAtNewest { on } => {
             c.set_read_at_newest(on);

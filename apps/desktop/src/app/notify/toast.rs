@@ -128,7 +128,7 @@ impl<S: Shelf> Keeper<S> {
         let photo = note.photo.as_ref().zip(self.dir.as_deref()).and_then(|(img, dir)| {
             photo::write_new(dir, &photo::png(img)).inspect_err(|e| tracing::warn!("notification picture: {e}")).ok()
         });
-        let made = Made { key: key(&note.tag), n, xml: xml(&note, n, photo.as_deref()), quiet: note.quiet };
+        let made = Made { key: key(&note.tag), n, xml: xml(&note, n, photo.as_deref()), quiet: note.quiet || note.silent };
         let mut up = Up { tag: note.tag.clone(), n, photo };
         match self.shelf.show(&made) {
             Ok(()) => {

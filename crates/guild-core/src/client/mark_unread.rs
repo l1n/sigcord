@@ -82,9 +82,10 @@ impl Client {
     }
 
     /// Where a tap on the chat's notification goes on to: the thread its
-    /// newest message is in (`engine/arrive.rs`).
-    pub fn notified_thread(&self, group: &GroupId) -> Option<InThread> {
-        self.inner.engine.lock().unwrap().notified_thread(group)
+    /// newest message is in, or our message sent at `ours`, for one about
+    /// that (`engine/arrive.rs`).
+    pub fn notified_thread(&self, group: &GroupId, ours: Option<u64>) -> Option<InThread> {
+        self.inner.engine.lock().unwrap().notified_thread(group, ours)
     }
 
     /// "Mark as read only at the newest message".

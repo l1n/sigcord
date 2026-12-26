@@ -100,9 +100,17 @@ impl GuildApp {
         self.call.view = None;
         self.open_notified(tag, cx);
         let Some(group) = guild_core::notify_fold::tag_chat(tag).filter(|g| self.selected_group.as_deref() == Some(*g)) else { return };
-        // Its newest message may be in a thread, which the chat doesn't show.
-        let Some(at) = group_id(group).ok().and_then(|g| Some((g, self.client.notified_thread(&g)?))) else { return };
-        let (group, t) = at;
+        let Ok(group) = group_id(group) else { return };
+        // Reactions to a message of ours: to that one.
+        let ours = guild_core::notify_fold::tag_message(tag).map(|(_, at)| at);
+        // It, or the chat's newest message, may be in a thread, which the
+        // chat doesn't show.
+        let Some(t) = self.client.notified_thread(&group, ours) else {
+            if let Some(sent_at) = ours {
+                self.jump_to(&MessageRef { group, author: self.client.me(), sent_at }, cx);
+            }
+            return;
+        };
         self.open_thread(t.thread, window, cx);
         self.show_in_thread(MessageRef { group, author: Aci(t.author), sent_at: t.sent_at }, window, cx);
     }
@@ -115,6 +123,7 @@ impl GuildApp {
             match (found, this.thread.as_ref()) {
                 (Some(unread::QuoteJump::Here(i)), Some(t)) => {
                     t.scroll.scroll_to_top_of_item(unread::thread_item(i));
+                    t.hold.to(&target.author.0, target.sent_at);
                     this.flash = Some((target, Instant::now()));
                 }
                 _ => this.notify_error("That message isn't in the thread any more.", cx),

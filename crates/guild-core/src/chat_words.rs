@@ -217,6 +217,8 @@ pub struct Words {
     pub gifs: crate::gif_words::Words,
     /// The expression panel's (picker.rs).
     pub picker: crate::picker::Words,
+    /// Forward and its picker's (forward.rs).
+    pub forward: crate::forward::Words,
 }
 
 pub fn words() -> Words {
@@ -253,6 +255,7 @@ pub fn words() -> Words {
         no_results_note: crate::search::NO_RESULTS_NOTE,
         gifs: crate::gif_words::words(),
         picker: crate::picker::WORDS,
+        forward: crate::forward::WORDS,
     }
 }
 

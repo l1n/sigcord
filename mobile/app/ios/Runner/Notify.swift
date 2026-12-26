@@ -270,12 +270,18 @@ final class NotifyChannel: NSObject, UNUserNotificationCenterDelegate {
       content.sound = nil
       content.interruptionLevel = .passive
     }
+    // News, but not worth either: into the list, whatever is up.
+    if args["silent"] as? Bool == true {
+      content.sound = nil
+      content.interruptionLevel = .passive
+    }
     let group = args["group"] as? String
-    // One stack per chat in Notification Center.
-    if let g = group { content.threadIdentifier = g }
+    // One stack per chat in Notification Center, but for core's own.
+    if let s = args["stack"] as? String ?? group { content.threadIdentifier = s }
     content.userInfo = [
       "id": id, "group": group ?? "", "server": args["server"] as? String ?? "", "event": args["event"] as? String ?? "",
     ]
+    if let message = args["message"] as? Int { content.userInfo["message"] = message }
     if let map = args["map"] as? [String: Any], let aci = map["aci"] as? String {
       content.userInfo["map"] = aci
       content.threadIdentifier = "map-\(aci)"
@@ -487,7 +493,9 @@ final class NotifyChannel: NSObject, UNUserNotificationCenterDelegate {
     }
     let event = info["event"] as? String ?? ""
     if kind == UNNotificationDefaultActionIdentifier && (!group.isEmpty || !event.isEmpty) {
-      open(["group": group, "server": info["server"] as? String ?? "", "event": event])
+      var target: [String: Any] = ["group": group, "server": info["server"] as? String ?? "", "event": event]
+      if let message = info["message"] as? Int { target["message"] = message }
+      open(target)
     }
     completionHandler()
   }

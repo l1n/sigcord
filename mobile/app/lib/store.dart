@@ -17,6 +17,7 @@ import 'chat_folders.dart';
 import 'emoji.dart' show maybeHasEmoji;
 import 'drafts.dart';
 import 'enter_key.dart';
+import 'forward.dart' show Forwarding;
 import 'jump.dart' show ScrollSpots, actedSince;
 import 'lock_call.dart';
 import 'native.dart';
@@ -368,6 +369,10 @@ class GuildStore extends ChangeNotifier {
       case 'upload':
         // A step of one of our uploads: its strip redraws alone (sending.dart).
         Uploads.apply(c);
+        return;
+      case 'forwarding':
+        // How a forward's files are coming: its picker says (forward.dart).
+        Forwarding.apply(c);
         return;
       case 'profile':
         // A new photo or name: fetched again when next shown.
@@ -916,14 +921,18 @@ class GuildStore extends ChangeNotifier {
 
   /// A chat's notification was tapped. Whether its chat is open now: one
   /// that's gone since leaves us where we were, and says so.
-  Future<bool> openNotified(String group, {String? server}) async {
-    if (this.group == group) {
+  Future<bool> openNotified(String group, {String? server, int? message}) async {
+    if (this.group == group && message == null) {
       // On screen behind the shade: only its line may be new.
       await backInFront(toLine: true);
       return true;
     }
     final from = this.group, fromServer = serverId;
-    await jumpToChat(group, server: server);
+    if (message == null) {
+      await jumpToChat(group, server: server);
+    } else {
+      await jumpToMessage(group, me, message, server: server);
+    }
     if (this.group == group) return true;
     if (from != null) await openGroup(from, server: fromServer);
     showNotice(Pure.chatWords['chat_gone'] as String);
@@ -1259,14 +1268,19 @@ class GuildStore extends ChangeNotifier {
     return taken;
   }
 
-  /// Send a recorded voice message (an .m4a).
-  Future<void> sendVoice(String path) => run(() async {
-        final g = group;
-        if (g == null) return;
-        replyTo = null;
-        await guild.call('send_voice', {'group': g, 'path': path});
-        await _afterSend();
-      });
+  /// Send a recorded voice message (an .m4a). Whether core took it.
+  Future<bool> sendVoice(String path) async {
+    var taken = false;
+    await run(() async {
+      final g = group;
+      if (g == null) return;
+      replyTo = null;
+      await guild.call('send_voice', {'group': g, 'path': path});
+      taken = true;
+      await _afterSend();
+    });
+    return taken;
+  }
 
   /// Messages and, for slowmode, the channel's wait.
   /// A notification's Mark read: that chat is read, wherever we are.

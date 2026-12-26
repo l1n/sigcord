@@ -1,5 +1,5 @@
 {
- "about": "A reply typed in a chat's notification that didn't go: its own notification (tag reply-failed:<group>, so the chat's next message doesn't replace it), saying why. A tap opens the chat; no Reply.",
+ "about": "A reply typed in a chat's notification that didn't go: its own notification (tag reply-failed:<group>, so the chat's next message doesn't replace it; stack the same, so the phones don't list it under that message), saying why. A tap opens the chat; no Reply.",
  "core": "guild_core::notify_fold::reply_failed",
  "pure": "reply_failed",
  "dart": null,
@@ -12,6 +12,7 @@
    },
    "out": {
     "tag": "reply-failed:g1+/=",
+    "stack": "reply-failed:g1+/=",
     "title": "Couldn’t send your reply",
     "body": "Slowmode is on: you can send another message in 30s.",
     "group": "g1+/=",
@@ -32,6 +33,7 @@
    },
    "out": {
     "tag": "reply-failed:dm",
+    "stack": "reply-failed:dm",
     "title": "Couldn’t send your reply",
     "body": "Couldn't send: Signal didn't allow it.",
     "group": "dm",

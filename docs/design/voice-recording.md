@@ -78,6 +78,18 @@ it, and its review waits there for when they're back, as text typed there
 waits (Signal Desktop stops a recording when its window loses focus, and
 keeps it as a draft).
 
+The phone's is held, and letting go sends it. It stops as well when the
+hold ends any other way: the system takes the finger away (Home, a call's
+screen, the power button), or sigcord isn't in front any more. Nobody let
+go then, so it isn't sent: it waits above its chat's box as a file does,
+and alone it goes as a voice message. (To Flutter a finger taken away was
+as good as let go, and it went to the chat unfinished; and where nobody
+says so, it would record on.) Let go before the recorder has started, it's
+deleted once it has. (Signal: Android stops at `onPause` and saves a
+draft, `VoiceMessageRecordingDelegate.onRecorderCanceled(byUser = false)`;
+iOS as the chat goes, `finishRecordingVoiceMessage(sendImmediately: false)`.
+Neither sends it.)
+
 **The recorder** is behind a trait (`voice_rec/mic.rs`). On a Mac it's
 AVFoundation's `AVAudioRecorder` with core's settings, the recorder Signal's
 iPhone app uses: it encodes AAC as it records, and its meter is the level

@@ -118,6 +118,11 @@ pub fn time_of_day(ms: u64) -> String {
     when::time_of_day(local(ms), clock24())
 }
 
+/// "December", "December 2025": over a month's photos.
+pub fn month_label(ms: u64) -> String {
+    when::month_label(local(ms), local(now_ms()))
+}
+
 /// "Today at 2:05 PM", "Yesterday at …", "Mon, Dec 15 at …".
 pub fn when_label(ms: u64) -> String {
     when::when_label(local(ms), local(now_ms()), clock24())

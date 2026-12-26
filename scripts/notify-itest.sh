@@ -78,15 +78,50 @@ ios() {
   xcrun simctl install "$udid" "$app/build/ios/iphonesimulator/Runner.app"
   local only=()
   for t in "$@"; do only+=("-only-testing:NotifyUITests/NotifyUITests/$t"); done
-  local log="$logs/notify-ios.log" rc=0
+  local log="$logs/notify-ios.log" rc=0 since crashed
+  since="$(date +%s)"
   echo "… XCUITest on \"$name\" ($udid; log: $log)"
   # Quiet: the app asks for notifications without sound (SG_NOTIFY_QUIET),
   # so the simulator doesn't beep through the Mac's speakers.
   (cd "$app/ios/NotifyUITests" && TEST_RUNNER_SG_SHOTS="$out" TEST_RUNNER_SG_NOTIFY_QUIET=1 xcodebuild -project NotifyUITests.xcodeproj -scheme NotifyUITests \
      -destination "id=$udid" -derivedDataPath "$root/build/notify-uitests" test ${only[@]+"${only[@]}"}) > "$log" 2>&1 || rc=$?
   grep -E "^Test Case .*(passed|failed)|error: -\[|SGNOTIFY|SGITEST shot" "$log" | sed -e 's/^SGITEST shot /  shot /' -e 's/^/  /' || true
+  # The tests open the app again if it's gone in the background, whatever
+  # ended it: so how often, and a crash fails the run though they passed.
+  echo "  gone in the background and opened again: $(grep -c 'SGNOTIFY the app was ended' "$log" || true) times; suspended there: $(grep -c 'SGNOTIFY the app was suspended' "$log" || true)"
+  crashed="$(crashes "$udid" "$since")"
+  [ -z "$crashed" ] || { echo "✗ the app crashed:"; echo "$crashed"; rc=1; }
   [ $rc -eq 0 ] || { echo "✗ notifications on iOS (see $log)"; exit 1; }
   echo "✓ notifications on iOS"
+}
+
+# crashes UDID SINCE: our app's crash reports from that simulator, for
+# crashes from SINCE (epoch seconds) on. macOS writes one some 20 s after
+# the crash. iOS ending the app for its background time leaves none.
+crashes() {
+  python3 -I - "$1" "$2" <<'EOF'
+import datetime, glob, json, os, sys, time
+udid, since = sys.argv[1], float(sys.argv[2])
+end, seen = time.time() + 45, {}
+while time.time() < end and not any(seen.values()):
+    for path in glob.glob(os.path.expanduser("~/Library/Logs/DiagnosticReports/*.ips")):
+        try:
+            if path in seen or os.path.getmtime(path) < since:
+                continue
+            head, body = open(path, errors="replace").read().split("\n", 1)
+            if json.loads(head).get("bundleID") != "app.sigcord":
+                seen[path] = None
+                continue
+            body = json.loads(body)
+            at = datetime.datetime.strptime(body["captureTime"], "%Y-%m-%d %H:%M:%S.%f %z").timestamp()
+        except (OSError, ValueError, KeyError):
+            continue  # still being written: next time round
+        why = body.get("termination", {}).get("indicator") or body.get("exception", {}).get("type")
+        ours = udid in body.get("procPath", "") and at >= since
+        seen[path] = f"{path}: {why} at {body['captureTime']}" if ours else None
+    time.sleep(3)
+print("\n".join(v for v in seen.values() if v))
+EOF
 }
 
 # Android: adb on that emulator only, and uiautomator through scripts/ui.sh.

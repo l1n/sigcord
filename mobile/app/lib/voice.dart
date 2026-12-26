@@ -6,11 +6,13 @@
 // the first time the mic button is held.
 
 import 'dart:async';
+import 'dart:io';
 
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'attachments.dart' show PickedFile;
 import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -188,26 +190,31 @@ class _VoicePlayerState extends State<VoicePlayer> {
 
 /// Hold to record, release to send, slide left to cancel. [onState] gets
 /// the elapsed time while recording (and whether letting go cancels), then
-/// null.
+/// null. [onKept] gets one that was cut short, and the chat it's for.
 class MicButton extends StatefulWidget {
-  const MicButton({super.key, required this.store, required this.onState, this.enabled = true});
+  const MicButton({super.key, required this.store, required this.onState, required this.onKept, this.enabled = true});
   final GuildStore store;
+  final void Function(String? chat, PickedFile recording) onKept;
   final void Function(Duration? elapsed, bool cancelling) onState;
   final bool enabled;
   @override
   State<MicButton> createState() => _MicButtonState();
 }
 
-class _MicButtonState extends State<MicButton> {
+class _MicButtonState extends State<MicButton> with WidgetsBindingObserver {
   bool recording = false;
   bool starting = false;
   bool cancelling = false;
+
+  /// This hold is over, maybe before the recorder has started.
+  bool _gone = false;
   DateTime? _since;
   Timer? _tick;
 
   Future<void> _start() async {
     if (starting || recording) return;
     starting = true;
+    _gone = false;
     HapticFeedback.mediumImpact();
     try {
       final path = await NativeAudio.record();
@@ -216,7 +223,11 @@ class _MicButtonState extends State<MicButton> {
         widget.store.showNotice('Microphone on. Hold the mic button to record.');
         return;
       }
-      if (!mounted) return;
+      if (_gone || !mounted) {
+        // Nobody holds it any more, and it would record on.
+        await NativeAudio.cancelRecord();
+        return;
+      }
       setState(() {
         recording = true;
         cancelling = false;
@@ -237,26 +248,63 @@ class _MicButtonState extends State<MicButton> {
   }
 
   Future<void> _end() async {
-    _tick?.cancel();
+    _gone = true;
     if (!recording) return;
-    final cancel = cancelling;
-    setState(() => recording = false);
-    widget.onState(null, false);
-    if (cancel) {
+    if (cancelling) {
+      _over();
       await NativeAudio.cancelRecord();
       return;
     }
+    final path = await _stop();
+    if (path == null) return widget.store.showNotice('Hold the mic button to record a voice message.');
+    await widget.store.sendVoice(path);
+  }
+
+  void _over() {
+    _tick?.cancel();
+    setState(() => recording = false);
+    widget.onState(null, false);
+  }
+
+  /// Its file, or null if it's too short for one.
+  Future<String?> _stop() async {
+    _over();
     final r = await NativeAudio.stopRecord();
     final ms = (r?['ms'] as num?)?.toInt() ?? 0;
-    if (r == null || ms < 600) {
-      widget.store.showNotice('Hold the mic button to record a voice message.');
-      return;
-    }
-    await widget.store.sendVoice(r['path'] as String);
+    return ms < 600 ? null : r?['path'] as String?;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  /// sigcord isn't in front any more: left, or under the app switcher or the
+  /// notification shade, where a finger may be on the button still.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _taken();
+  }
+
+  /// The hold ended, but nobody let go: the system took the finger away, or
+  /// sigcord was left. So nothing is sent. As Signal's, it stops, and waits
+  /// to be sent or removed. Both may say so: the first counts.
+  void _taken() {
+    _gone = true;
+    if (recording) unawaited(_keep());
+  }
+
+  Future<void> _keep() async {
+    final (kept, chat) = (widget.onKept, widget.store.group);
+    final path = await _stop();
+    if (path == null) return;
+    kept(chat, PickedFile(path: path, name: path.split('/').last, size: File(path).lengthSync(), mime: 'audio/mp4', voice: true));
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _tick?.cancel();
     if (recording) NativeAudio.cancelRecord();
     super.dispose();
@@ -264,30 +312,34 @@ class _MicButtonState extends State<MicButton> {
 
   @override
   Widget build(BuildContext context) {
-    final on = widget.enabled;
+    // One under way is let go of all the same, sending refused meanwhile.
+    final on = widget.enabled || starting || recording;
     return Tooltip(
       message: 'Hold to record a voice message',
-      child: GestureDetector(
-        onTap: on ? () => widget.store.showNotice('Hold the mic button to record, release to send.') : null,
-        onLongPressStart: on ? (_) => _start() : null,
-        onLongPressMoveUpdate: on
-            ? (d) {
-                final c = d.offsetFromOrigin.dx < -80;
-                if (c != cancelling) {
-                  setState(() => cancelling = c);
-                  _report();
+      child: Listener(
+        // (onLongPressCancel tells of every tap too.)
+        onPointerCancel: (_) => _taken(),
+        child: GestureDetector(
+          onTap: on ? () => widget.store.showNotice('Hold the mic button to record, release to send.') : null,
+          onLongPressStart: on ? (_) => _start() : null,
+          onLongPressMoveUpdate: on
+              ? (d) {
+                  final c = d.offsetFromOrigin.dx < -80;
+                  if (c != cancelling) {
+                    setState(() => cancelling = c);
+                    _report();
+                  }
                 }
-              }
-            : null,
-        onLongPressEnd: on ? (_) => _end() : null,
-        onLongPressCancel: on ? _end : null,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          width: recording ? 52 : 44,
-          height: recording ? 52 : 44,
-          decoration:
-              BoxDecoration(color: recording ? (cancelling ? Palette.muted : Palette.dangerFill) : Colors.transparent, shape: BoxShape.circle),
-          child: Icon(Icons.mic_rounded, color: recording ? Colors.white : (on ? Palette.muted : Palette.divider)),
+              : null,
+          onLongPressEnd: on ? (_) => _end() : null,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            width: recording ? 52 : 44,
+            height: recording ? 52 : 44,
+            decoration:
+                BoxDecoration(color: recording ? (cancelling ? Palette.muted : Palette.dangerFill) : Colors.transparent, shape: BoxShape.circle),
+            child: Icon(Icons.mic_rounded, color: recording ? Colors.white : (on ? Palette.muted : Palette.divider)),
+          ),
         ),
       ),
     );

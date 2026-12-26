@@ -3,8 +3,8 @@
 //! (a server's, a category's, a channel's or chat's, a member's) and on the
 //! cards that stand in for one (someone's card, a custom emoji's, a sticker
 //! pack's). A message, a thread or a forum post had no menu: a right-click
-//! opens one with only these (a message's has Mark Unread first, from
-//! mark_unread.rs). Each item puts its text on the clipboard and
+//! opens one with only these (a message's has Mark Unread and Forward
+//! first, from mark_unread.rs and forward.rs). Each item puts its text on the clipboard and
 //! closes the menu; nothing else happens to it.
 
 use super::*;
@@ -25,6 +25,8 @@ pub(super) struct CopyMenu {
     pub mark_unread: Option<MessageRef>,
     /// A message's menu, on one with reactions: View Reactions (people.rs).
     pub reactions: Option<MessageRef>,
+    /// A message's menu: Forward, where its `can_forward` says (forward.rs).
+    pub forward: Option<MessageRef>,
 }
 
 fn line() -> Div {
@@ -94,23 +96,25 @@ impl GuildApp {
         self.chan_menu = None;
         self.cat_menu = None;
         self.member_menu = None;
-        self.copy_menu = Some(CopyMenu { title, items, at, mark_unread: None, reactions: None });
+        self.copy_menu = Some(CopyMenu { title, items, at, mark_unread: None, reactions: None, forward: None });
         cx.notify();
     }
 
     /// A message's right-click: Mark Unread (`mark_unread`, from its
-    /// `can_mark_unread`), then its text and ids.
+    /// `can_mark_unread`) and Forward, then its text and ids.
     pub(super) fn open_message_menu(&mut self, m: &MessageRef, mark_unread: bool, at: Point<Pixels>, cx: &mut Context<Self>) {
         let target = CopyTarget::Message { group: m.group.to_base64(), author: m.author.0.clone(), sent_at: m.sent_at };
         let items = self.client.copy_items(&target);
         let reactions = self.messages.iter().any(|x| x.sent_at == m.sent_at && x.author == m.author.0 && !x.reactions.is_empty()).then(|| m.clone());
-        if !mark_unread && reactions.is_none() && items.is_empty() {
+        let in_thread = self.thread.iter().flat_map(|t| &t.messages);
+        let forward = self.messages.iter().chain(in_thread).any(|x| x.sent_at == m.sent_at && x.author == m.author.0 && x.actions.can_forward).then(|| m.clone());
+        if !mark_unread && reactions.is_none() && forward.is_none() && items.is_empty() {
             return;
         }
         self.chan_menu = None;
         self.cat_menu = None;
         self.member_menu = None;
-        self.copy_menu = Some(CopyMenu { title: None, items, at, mark_unread: mark_unread.then(|| m.clone()), reactions });
+        self.copy_menu = Some(CopyMenu { title: None, items, at, mark_unread: mark_unread.then(|| m.clone()), reactions, forward });
         cx.notify();
     }
 
@@ -125,6 +129,7 @@ impl GuildApp {
         let menu = self.copy_menu.clone()?;
         let rows = self.copy_item_rows("copy-menu-item", menu.items.clone(), cx);
         let mut mark_unread: Vec<AnyElement> = menu.mark_unread.clone().map(|r| self.mark_unread_row(r, cx)).into_iter().collect();
+        mark_unread.extend(menu.forward.clone().map(|r| self.forward_row(r, cx)));
         mark_unread.extend(menu.reactions.clone().and_then(|r| self.view_reactions_row(&r, cx)));
         // A line between them and what's copied.
         if !mark_unread.is_empty() && !rows.is_empty() {

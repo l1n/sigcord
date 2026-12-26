@@ -236,6 +236,7 @@ impl Engine {
             // Ours never count as unread, so there'd be nothing to mark;
             // a thread's are taken out in its view.
             can_mark_unread: !mine && !self.age_gated(group),
+            can_forward: Self::forwards(msg) && !self.age_gated(group),
             // Kept here, so no right to post is needed; nothing of
             // view-once media is kept.
             save_gifs: if msg.view_once { vec![] } else { (0..msg.attachments.len()).filter(|&i| crate::media::saveable_gif(&msg.attachments[i])).collect() },

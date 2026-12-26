@@ -285,7 +285,7 @@ fn a_threads_notification_opens_the_thread(cx: &mut TestAppContext) {
     }
     s.runtime.block_on(async { ada.send_in_thread(&sid, &id, "a barn owl", None).await.unwrap() });
     let start = Instant::now();
-    while you.notified_thread(&g).is_none() {
+    while you.notified_thread(&g, None).is_none() {
         assert!(start.elapsed() < crate::test_wait::WAIT, "timed out waiting to hear it");
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -301,6 +301,94 @@ fn a_threads_notification_opens_the_thread(cx: &mut TestAppContext) {
     s.until("lined up at the message", |a| a.thread.as_ref().is_some_and(|t| t.scroll.logical_scroll_top().0 == unread::thread_item(at)));
     assert_eq!(s.see(|a| a.flash.as_ref().map(|(r, _)| r.sent_at)), s.see(|a| a.thread.as_ref().map(|t| t.messages[at].sent_at)), "flashed");
     assert_eq!(s.see(|a| a.selected_group.clone()), Some(g.to_base64()));
+}
+
+/// Pictures nobody told us the size of, above where a jump goes, come in
+/// after it and change height: its message stays at the top (hold.rs),
+/// where it slid away before, till the list is scrolled.
+#[gpui_kit::test]
+fn a_jump_stays_at_its_message_as_pictures_above_come_in(cx: &mut TestAppContext) {
+    for note in [true, false] {
+        let mut s = Sweep::new(cx);
+        s.open(Scene::General);
+        s.front(true);
+        let (g, you) = (s.gid("memes"), s.demo.you.clone());
+        you.mark_read(&g);
+        s.ada_posts("memes", "and this", 90);
+        let first = you.messages(&g, 100, None).into_iter().find(|m| m.body == "and this 1").unwrap();
+        if note {
+            s.click_note(&g.to_base64());
+        } else {
+            you.mark_read(&g);
+            s.update(|a, _, cx| {
+                a.debug_select_channel("memes", cx);
+                a.jump_to(&MessageRef { group: g, author: Aci(first.author.clone()), sent_at: first.sent_at }, cx);
+            });
+            // Drawn there once, before they're here.
+            let (top, height) = (s.top(), s.see(|a| a.scroll.max_offset().y));
+            assert_eq!(top.as_deref(), Some("and this 1"));
+            s.until("the pictures, of another height", |a| a.scroll.max_offset().y != height);
+        }
+        s.until("the pictures", |a| !a.attachments.is_empty() && a.pending_attachments.is_empty());
+        s.draw();
+        assert_eq!(s.top().as_deref(), Some("and this 1"), "from a notification: {note}");
+        // Scrolled, by however little, it's left there.
+        let (middle, y) = (s.see(|a| a.scroll.bounds().center()), s.see(|a| a.scroll.offset().y));
+        s.vcx().simulate_event(ScrollEvent { position: middle, delta: ScrollDelta::Pixels(point(px(0.), px(0.25))), ..Default::default() });
+        for _ in 0..3 {
+            s.draw();
+        }
+        assert_eq!(s.see(|a| a.scroll.offset().y), y + px(0.25));
+    }
+}
+
+/// One for reactions to a message of ours: at that message, a long way up
+/// or in its thread.
+#[gpui_kit::test]
+fn a_reactions_notification_opens_at_the_message(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    s.front(true);
+    let (g, you, sid) = (s.gid("memes"), s.demo.you.clone(), s.demo.server.clone());
+    let at = s.runtime.block_on(async { you.send_text(&g, "who has the ladder?", None).await.unwrap() });
+    s.ada_posts("memes", "since", 90);
+    you.mark_read(&g);
+    s.click_note(&format!("reactions:{}:{at}", g.to_base64()));
+    s.until("at the message", |a| a.jumps.want.is_none() && a.flash.as_ref().is_some_and(|(r, _)| r.sent_at == at));
+    assert_eq!(s.see(|a| a.selected_group.clone()), Some(g.to_base64()));
+    assert_eq!(s.top().as_deref(), Some("who has the ladder?"));
+
+    let root = MessageRef { group: g, author: you.me(), sent_at: at };
+    let (id, t) = s.runtime.block_on(async {
+        let id = you.create_thread(&root, "Ladder").await.unwrap();
+        let t = you.send_in_thread(&sid, &id, "found it", None).await.unwrap();
+        (id, t)
+    });
+    s.update(|a, _, cx| a.debug_select_channel("general", cx));
+    s.click_note(&format!("reactions:{}:{t}", g.to_base64()));
+    s.until("in its thread", |a| a.thread.as_ref().is_some_and(|x| x.id == id) && a.flash.as_ref().is_some_and(|(r, _)| r.sent_at == t));
+}
+
+/// Where reactions notify, in Privacy & Safety.
+#[gpui_kit::test]
+fn where_reactions_notify_is_a_setting(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    let on = |s: &Sweep| s.demo.you.reaction_notify_choices().into_iter().find(|c| c.on).unwrap().label;
+    assert_eq!(on(&s), "Direct messages and groups");
+    s.update(|_, w, cx| safety::open_user_settings(cx.entity(), w, cx));
+    for _ in 0..4 {
+        s.cx.executor().advance_clock(Duration::from_millis(150));
+        s.draw();
+    }
+    let middle = point(px(WINDOW.0 / 2.), px(WINDOW.1 / 2.));
+    let at = s.vcx().debug_bounds("reaction-notify-Everywhere").expect("the choice").center();
+    s.vcx().simulate_event(ScrollEvent { position: middle, delta: ScrollDelta::Pixels(point(px(0.), middle.y - at.y)), ..Default::default() });
+    s.draw();
+    for (choice, label) in [("reaction-notify-Everywhere", "Everywhere"), ("reaction-notify-Never", "Never")] {
+        s.press(choice);
+        assert_eq!(on(&s), label);
+    }
 }
 
 /// A thread has its own box: what's half typed there waits for it, though

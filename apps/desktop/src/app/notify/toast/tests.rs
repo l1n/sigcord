@@ -8,7 +8,7 @@ use core::prelude::v1::test;
 use guild_core::notify_buttons::chat;
 
 fn note(tag: &str, title: &str, body: &str) -> Note {
-    Note { tag: tag.into(), title: title.into(), body: body.into(), buttons: chat(true), photo: None, kind: Kind::Chat, quiet: false, toast: None }
+    Note { tag: tag.into(), title: title.into(), body: body.into(), buttons: chat(true), photo: None, kind: Kind::Chat, quiet: false, silent: false, toast: None }
 }
 
 fn face() -> image::RgbaImage {

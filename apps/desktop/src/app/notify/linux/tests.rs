@@ -12,7 +12,7 @@ use tokio::sync::mpsc::unbounded_channel;
 use zbus::zvariant::OwnedValue;
 
 fn note(tag: &str, title: &str, body: &str) -> Note {
-    Note { tag: tag.into(), title: title.into(), body: body.into(), buttons: chat(true), photo: None, kind: Kind::Chat, quiet: false, toast: None }
+    Note { tag: tag.into(), title: title.into(), body: body.into(), buttons: chat(true), photo: None, kind: Kind::Chat, quiet: false, silent: false, toast: None }
 }
 
 fn caps(all: &[&str], spec: &str) -> Caps {
@@ -63,6 +63,8 @@ fn quiet_and_a_ring_stays_while_it_rings() {
     let a = args(&note("g1", "t", "b"), &caps(GNOME, "1.2"));
     assert_eq!((&a.hints["suppress-sound"], &a.hints["urgency"], &a.hints["category"]), (&Value::from(true), &Value::from(1u8), &Value::from("im.received")));
     assert_eq!(a.expire, -1);
+    let low = args(&Note { silent: true, ..note("g1", "t", "b") }, &caps(GNOME, "1.2"));
+    assert_eq!(low.hints["urgency"], Value::from(0u8), "into the list, without a banner");
     let ring = Note { kind: Kind::Ring, buttons: vec![], ..note("call-1", "Ada", "Incoming voice call") };
     assert_eq!(args(&ring, &caps(GNOME, "1.2")).expire, -1, "kept in the desktop's list till we close it");
     let bare = args(&ring, &caps(&["actions", "body"], "1.2"));

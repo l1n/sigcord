@@ -24,6 +24,7 @@
 //! presence_label {state, me}         → "Online", "Do Not Disturb", "Invisible" / "Offline"
 //! when_label {at, now, clock24}      → "Today at 2:05 PM", "Mon, Dec 15 at 14:05"
 //! when_short {at, now, clock24}      → "11:00 PM" today, else as when_label
+//! month_label {at, now}              → "December", "December 2025"
 //! since_label {at, now, clock24}     → "10:15 PM", "yesterday at …", "Dec 13 at …"
 //! unread_bar {count, more, at, now, clock24} → "4 new messages since 10:15 PM"
 //! file_stamp {at}                    → "20261215-191402-123"
@@ -121,6 +122,9 @@
 //! remove_from_call_ask {name}        → {title, body, remove, block}
 //! join_requests_line {names}         → "Ada would like to join"
 //! share_matching {targets, query}    → [targets] (targets: share_targets')
+//! chat_media_words                   → {title, end, loading, go_to, forward, tabs: [{id, name, empty}]}
+//! chat_media_line {size?, author, at, now, clock24} → "12 KB · Ada · Today at 2:05 PM"
+//! forward_picked {n}                 → "2 chats", under the Forward picker
 //! call_state, call_log_track, call_screen, ring_words, call_place_label,
 //! call_status, video_react           → see call_state.rs
 //! timeout_choices, automod_timeout_choices, mute_choices,
@@ -170,6 +174,9 @@ enum PureReq {
     WhenLabel { at: Local, now: Local, clock24: bool },
     WhenShort { at: Local, now: Local, clock24: bool },
     SinceLabel { at: Local, now: Local, clock24: bool },
+    MonthLabel { at: Local, now: Local },
+    ChatMediaWords,
+    ChatMediaLine { size: Option<u64>, author: String, at: Local, now: Local, clock24: bool },
     UnreadBar { count: usize, more: bool, at: Local, now: Local, clock24: bool },
     FileStamp { at: Local },
     CallEndWords { phase: String, reason: Option<String>, incoming: bool, answered: bool, name: String },
@@ -253,6 +260,7 @@ enum PureReq {
     StopFollowingConfirm { source: String, target: String },
     UnfollowChannelConfirm { name: String },
     ShareMatching { targets: Vec<ShareTarget>, #[serde(default)] query: String },
+    ForwardPicked { n: usize },
     /// Not a pure method: `sg_call`'s to answer.
     #[serde(other)]
     Other,
@@ -291,6 +299,9 @@ fn answer(r: PureReq) -> Option<Value> {
         PureReq::PresenceLabel { state, me } => json!(fmt::presence_label(&state, me)),
         PureReq::WhenLabel { at, now, clock24 } => json!(when::when_label(at, now, clock24)),
         PureReq::WhenShort { at, now, clock24 } => json!(when::when_short(at, now, clock24)),
+        PureReq::MonthLabel { at, now } => json!(when::month_label(at, now)),
+        PureReq::ChatMediaLine { size, author, at, now, clock24 } => json!(guild_core::chat_media::line(size, &author, at, now, clock24)),
+        PureReq::ChatMediaWords => json!(guild_core::chat_media::words()),
         PureReq::SinceLabel { at, now, clock24 } => json!(when::since_label(at, now, clock24)),
         PureReq::UnreadBar { count, more, at, now, clock24 } => json!(when::unread_bar(count, more, at, now, clock24)),
         PureReq::FileStamp { at } => json!(when::file_stamp(at)),
@@ -393,6 +404,7 @@ fn answer(r: PureReq) -> Option<Value> {
         PureReq::StopFollowingConfirm { source, target } => json!(asks::stop_following_confirm(&source, &target)),
         PureReq::UnfollowChannelConfirm { name } => json!(asks::unfollow_channel_confirm(&name)),
         PureReq::ShareMatching { targets, query } => json!(guild_core::share::matching(&targets, &query)),
+        PureReq::ForwardPicked { n } => json!(guild_core::forward::picked_line(n)),
         PureReq::Other => return None,
     })
 }

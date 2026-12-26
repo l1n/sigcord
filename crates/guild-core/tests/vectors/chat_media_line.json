@@ -1,0 +1,10 @@
+{
+ "about": "Under a file's name or a link's title in a chat's photos, files and links: its size, who sent it and when.",
+ "core": "guild_core::chat_media::line",
+ "pure": "chat_media_line",
+ "dart": null,
+ "cases": [
+  {"in": {"size": 12345, "author": "Ada", "at": {"ms": 1797771900000, "offset": 0}, "now": {"ms": 1797775500000, "offset": 0}, "clock24": false}, "out": "12 KB · Ada · Today at 1:05 PM"},
+  {"in": {"size": null, "author": "Linus", "at": {"ms": 1797689100000, "offset": 0}, "now": {"ms": 1797775500000, "offset": 0}, "clock24": true}, "out": "Linus · Yesterday at 14:05", "note": "a link has no size"}
+ ]
+}

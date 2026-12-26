@@ -131,6 +131,7 @@ impl Engine {
     /// Erase what we have of a group's messages, here and (at the next
     /// flush) on disk.
     pub(crate) fn erase_group(&mut self, g: &GroupId) {
+        self.chat_reactions_seen(g);
         let mut refs: BTreeSet<MessageRef> = BTreeSet::new();
         let mut take = |m: &StoredMessage| {
             refs.insert(MessageRef { group: *g, author: m.author.clone(), sent_at: m.sent_at });

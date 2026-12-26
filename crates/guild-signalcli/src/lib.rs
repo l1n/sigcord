@@ -536,6 +536,10 @@ impl Backend for SignalCliBackend {
     }
 
     async fn send(&self, group: &GroupId, msg: OutgoingMessage) -> BResult<u64> {
+        // It would go as an empty message.
+        if !msg.contacts.is_empty() {
+            return Err(BackendError::Unsupported("shared contacts"));
+        }
         let mut p = json!({"groupId": group.to_base64()});
         if !msg.body.is_empty() || (msg.sticker.is_none() && msg.attachments.is_empty()) {
             p["message"] = json!(msg.body);

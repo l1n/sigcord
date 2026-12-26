@@ -172,6 +172,8 @@ pub struct Sent {
     pub attachments: Vec<Attachment>,
     /// Link previews the backend added.
     pub previews: Vec<LinkPreview>,
+    /// Shared contacts as recipients get them (their photos as uploaded).
+    pub contacts: Vec<crate::special::ContactCard>,
 }
 
 /// What a sticker pack holds.
@@ -565,6 +567,29 @@ pub struct OutgoingMessage {
     /// `StoryContext` (see DESIGN.md, Stories).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub story: Option<StoryReplyTo>,
+    /// Shared contacts, passed on ([`crate::forward`]); their photos are
+    /// among `pictures`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contacts: Vec<crate::special::ContactCard>,
+    /// What `previews` and `contacts` picture, when they're passed on: new
+    /// files to upload, by the id their `image` or `avatar` has here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<crate::forward::Picture>,
+}
+
+impl OutgoingMessage {
+    /// What it shows besides text and files.
+    pub fn special(&self) -> Option<crate::special::Special> {
+        match &self.story {
+            Some(s) => Some(s.special()),
+            None => (!self.contacts.is_empty()).then(|| crate::special::Special::Contact { cards: self.contacts.clone() }),
+        }
+    }
+
+    /// The new file `a` stands for, if it's one of `pictures`.
+    pub fn picture(&self, a: &Attachment) -> Option<&crate::forward::Picture> {
+        self.pictures.iter().find(|p| p.id == a.id)
+    }
 }
 
 /// The story a message answers.

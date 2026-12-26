@@ -72,12 +72,31 @@ pub(super) struct Toast {
     /// Less of the one that's up, in its place without alerting
     /// (`Shown::quiet`).
     pub quiet: bool,
+    /// News, but no banner for it: into the system's list (`Shown::silent`).
+    pub silent: bool,
+    /// It's about one message of ours, not the chat's messages: no buttons
+    /// (`Shown::message`).
+    pub ours: bool,
 }
 
 impl From<Shown> for Toast {
     fn from(s: Shown) -> Self {
         let sender = s.messages.last().map(|m| (m.author.clone(), m.name.clone(), m.webhook_avatar.clone()));
-        Toast { tag: s.tag, title: s.title, body: s.body, group: s.group, server: s.server, mention: s.mention, request: s.request, event: s.event, reply: s.reply, sender, quiet: s.quiet }
+        Toast {
+            tag: s.tag,
+            title: s.title,
+            body: s.body,
+            group: s.group,
+            server: s.server,
+            mention: s.mention,
+            request: s.request,
+            event: s.event,
+            reply: s.reply,
+            sender,
+            quiet: s.quiet,
+            silent: s.silent,
+            ours: s.message.is_some(),
+        }
     }
 }
 
@@ -92,7 +111,7 @@ impl Toast {
 
 /// A chat's buttons (core's), as GPUI takes them.
 pub(super) fn actions(toast: &Toast) -> Vec<SystemNotificationAction> {
-    if toast.group.is_none() || toast.event.is_some() {
+    if toast.group.is_none() || toast.event.is_some() || toast.ours {
         return vec![];
     }
     notify_buttons::chat(toast.reply).into_iter().map(|(id, label)| SystemNotificationAction { id: id.into(), label: label.into() }).collect()
@@ -279,7 +298,8 @@ impl GuildApp {
 
     /// Show one in our own window, the newest three.
     pub(super) fn push_toast(&mut self, toast: Toast) {
-        if toast.quiet {
+        // Our window has no list for one to go into without popping up.
+        if toast.quiet || toast.silent {
             // Says less, for as long as it had left; nothing if it's gone.
             if let Some((up, _)) = self.toasts.iter_mut().find(|(t, _)| t.tag == toast.tag) {
                 up.body = toast.body;
@@ -306,7 +326,7 @@ impl GuildApp {
         if toast.group.is_some() && toast.event.is_none() && mac::ready() {
             let with_photo = toast.shows_photo();
             let ticket = mac::begin(&tag, toast.quiet);
-            let note = mac::Note { tag, title: toast.title, body: toast.body, reply: toast.reply, photo: None, quiet: toast.quiet };
+            let note = mac::Note { tag, title: toast.title, body: toast.body, buttons: !toast.ours, reply: toast.reply, photo: None, quiet: toast.quiet, silent: toast.silent };
             let (client, svg) = (self.client.clone(), cx.svg_renderer());
             self.rt.spawn(async move {
                 let photo = match toast.sender {
@@ -318,7 +338,7 @@ impl GuildApp {
             return;
         }
         // GPUI's always alert: the one that's up stays as it is.
-        if toast.quiet {
+        if toast.quiet || toast.silent {
             return;
         }
         cx.show_system_notification(SystemNotification { tag: tag.into(), title: toast.title.clone().into(), body: toast.body.clone().into(), actions: actions(&toast) });
@@ -447,6 +467,7 @@ impl GuildApp {
         let mut col = div().absolute().debug_selector(|| "toasts".into()).bottom(px(bottom)).right(px(16.)).w(px(340.)).flex().flex_col().gap_2();
         for (i, (toast, _)) in self.toasts.clone().into_iter().enumerate() {
             let (group, server, event) = (toast.group.clone(), toast.server.clone(), toast.event.is_some());
+            let tag = toast.tag.clone();
             col = col.child(
                 div()
                     .id(("toast", i))
@@ -500,7 +521,8 @@ impl GuildApp {
                             }
                             this.open_events(w, cx);
                         } else if let Some(g) = group.clone() {
-                            this.arrive(&g, w, cx);
+                            // One about a message of ours leads to it.
+                            this.arrive(if notify_fold::tag_message(&tag).is_some() { &tag } else { &g }, w, cx);
                         }
                         cx.notify();
                     })),
@@ -695,7 +717,7 @@ mod tests {
     #[test]
     fn a_folded_chat_is_one_toast() {
         let t = coalesce(vec![note("g1", "#general", "Ada", "one", false), Notification { sent_at: 2, ..note("g1", "#general", "Grace", "two", true) }]);
-        assert_eq!(t, vec![Toast { tag: "g1".into(), title: "#general".into(), body: "Grace: two (+1 more)".into(), group: Some("g1".into()), server: None, mention: true, request: false, event: None, reply: true, sender: Some(("a".into(), "Grace".into(), None)), quiet: false }]);
+        assert_eq!(t, vec![Toast { tag: "g1".into(), title: "#general".into(), body: "Grace: two (+1 more)".into(), group: Some("g1".into()), server: None, mention: true, request: false, event: None, reply: true, sender: Some(("a".into(), "Grace".into(), None)), quiet: false, silent: false, ours: false }]);
         let batch: Vec<_> = (0..6).map(|i| note(&format!("g{i}"), &format!("#c{i}"), "Ada", "x", false)).collect();
         let t = coalesce(batch);
         assert_eq!((t.len(), t[0].title.as_str(), t[0].group.as_deref()), (1, "6 new messages", None));

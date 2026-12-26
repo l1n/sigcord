@@ -5463,6 +5463,35 @@ async fn plain_groups(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &im
     });
     both("90g-introduce", "90g-introduce-light", cx).await;
     close(cx);
+    // Forward: the picker over a message, two chats picked.
+    let form = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_forward("", window, cx)));
+    if let Ok(Some(form)) = form {
+        cx.update_entity(&form, |f, cx| f.debug_shown(cx).iter().take(2).for_each(|t| f.toggle(t, cx)));
+        both("90k-forward", "90k-forward-light", cx).await;
+    }
+    close(cx);
+    // A chat's photos, files and links: #memes' GIFs, #announcements' links.
+    for (chat, tab, dark, light) in [
+        ("memes", guild_core::chat_media::Tab::Media, "90l-chat-photos", "90l-chat-photos-light"),
+        ("announcements", guild_core::chat_media::Tab::Links, "90m-chat-links", "90m-chat-links-light"),
+    ] {
+        let _ = cx.update_window(handle, |_, _, cx| {
+            app.update(cx, |a, cx| {
+                if let Some(server) = a.debug_server_ids().first().cloned() {
+                    a.select_server(server, cx);
+                }
+                a.debug_select_channel(chat, cx);
+                a.debug_chat_media(tab, cx);
+            })
+        });
+        both(dark, light, cx).await;
+    }
+    let _ = cx.update_window(handle, |_, _, cx| {
+        app.update(cx, |a, cx| {
+            a.select_server(guild_core::HOME.into(), cx);
+            a.debug_select_channel("Family", cx);
+        })
+    });
     // Someone in a message, right-clicked: their menu, and the servers they
     // could be invited to.
     let (you, rt) = cx.read_entity(app, |a, _| (a.client.clone(), a.rt.clone()));

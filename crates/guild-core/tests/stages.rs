@@ -1689,16 +1689,20 @@ async fn a_notification_leads_to_the_thread_its_message_is_in() {
     let at = w.owner.send_text(&g, "picnic?", None).await.unwrap();
     let root = MessageRef { group: g, author: w.owner.me(), sent_at: at };
     until("ada has it", || w.ada.messages(&g, 10, None).iter().any(|m| m.sent_at == at)).await;
-    assert_eq!(w.ada.notified_thread(&g), None, "in the chat itself");
+    assert_eq!(w.ada.notified_thread(&g, None), None, "in the chat itself");
     let id = w.owner.create_thread(&root, "Picnic").await.unwrap();
     until("ada sees the thread", || !w.ada.threads(&g).is_empty()).await;
     let t = w.owner.send_in_thread(&w.sid, &id, "Saturday?", None).await.unwrap();
-    until("the reply leads to its thread", || w.ada.notified_thread(&g).is_some_and(|n| n.thread == id && n.sent_at == t)).await;
+    until("the reply leads to its thread", || w.ada.notified_thread(&g, None).is_some_and(|n| n.thread == id && n.sent_at == t)).await;
     // Ours isn't what notified; someone's next one in the chat is.
-    w.ada.send_in_thread(&w.sid, &id, "yes", None).await.unwrap();
-    assert_eq!(w.ada.notified_thread(&g).map(|n| n.sent_at), Some(t));
+    let yes = w.ada.send_in_thread(&w.sid, &id, "yes", None).await.unwrap();
+    assert_eq!(w.ada.notified_thread(&g, None).map(|n| n.sent_at), Some(t));
+    // Unless what notified is a reaction to it.
+    assert_eq!(w.ada.notified_thread(&g, Some(yes)).map(|n| (n.thread, n.author, n.sent_at)), Some((id.clone(), w.ada.me().0, yes)));
+    let cake = w.ada.send_text(&g, "cake?", None).await.unwrap();
+    assert_eq!((w.ada.notified_thread(&g, Some(cake)), w.ada.notified_thread(&g, Some(1))), (None, None));
     w.owner.send_text(&g, "bring cake", None).await.unwrap();
-    until("back in the chat", || w.ada.notified_thread(&g).is_none()).await;
+    until("back in the chat", || w.ada.notified_thread(&g, None).is_none()).await;
 }
 
 /// "Mark as read only at the newest message" (DESIGN.md, Navigation: When a

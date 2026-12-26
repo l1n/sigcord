@@ -94,7 +94,8 @@ fn args(note: &Note, caps: &Caps) -> Args {
         ("desktop-entry", APP_ID.into()),
         // Quiet, as the Mac's are: a call has its own ringing.
         ("suppress-sound", true.into()),
-        ("urgency", 1u8.into()),
+        // Low: into GNOME's list without a banner.
+        ("urgency", u8::from(!note.silent).into()),
     ]);
     match note.kind {
         Kind::Chat => drop(hints.insert("category", "im.received".into())),

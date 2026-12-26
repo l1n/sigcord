@@ -73,6 +73,15 @@
      "pack_failed": "Couldn’t load this pack. Tap to try again.",
      "taller": "Show more",
      "shorter": "Show less"
+    },
+    "forward": {
+     "action": "Forward",
+     "title": "Forward to",
+     "search": "Search chats",
+     "note": "Add a message (optional)",
+     "send": "Send",
+     "nobody": "No chats by that name. Only ones you can post in are listed.",
+     "max": 5
     }
    }
   }

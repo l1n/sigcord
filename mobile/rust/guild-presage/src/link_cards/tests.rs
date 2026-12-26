@@ -343,3 +343,26 @@ async fn an_edit_keeps_its_links_card() {
     let (new, _) = logged(make(true, &edit("/bats"), client, LIMIT, up)).await;
     assert_eq!(new.unwrap().title.as_deref(), Some("Bats"));
 }
+
+/// A forwarded message brings its card, whose picture goes up as a new
+/// file: the old one's name on Signal's servers would say it's the same.
+#[tokio::test]
+async fn a_forwarded_card_has_a_picture_of_its_own() {
+    let site = Site::new(vec![html("/owls", OWLS), page("/owl.png", "image/png", PNG)]);
+    let first = card_of(&site, "/owls").await.0.unwrap();
+    let asked = site.asked().len();
+    let mut p = mapping::preview_of(&first).unwrap();
+    let id = "picture:1".to_string();
+    p.image.as_mut().unwrap().id = id.clone();
+    let picture = guild_core::forward::Picture { id, content_type: "image/png".into(), bytes: vec![5; 21], width: 0, height: 0 };
+    let msg = OutgoingMessage { previews: vec![p], pictures: vec![picture], ..text(format!("look at {}/owls", site.base)) };
+    let sized = |spec: AttachmentSpec, bytes: Vec<u8>| async move { Some(AttachmentPointer { size: Some((spec.length + bytes.len()) as u32), ..Default::default() }) };
+    let (got, _) = logged(make(true, &msg, client, LIMIT, sized)).await;
+    let got = got.unwrap();
+    assert_eq!((got.title, got.image.unwrap().size), (first.title.clone(), Some(42)));
+    // Late or refused: the card, without it.
+    let (got, said) = logged(make(true, &msg, client, LIMIT, |_, _| async { None })).await;
+    assert_eq!(got.map(|p| (p.title, p.image)), Some((first.title, None)));
+    assert!(said.contains("without its picture"), "{said}");
+    assert_eq!(site.asked().len(), asked, "the site isn't asked again");
+}

@@ -13,6 +13,10 @@
   chat's next message or its opening. Reply is left off where it
   can't work: message requests and announcement-only channels (core's
   `Notification.can_send`).
+- Reactions to your messages have a channel of their own, without a badge,
+  so Android's settings can turn them down apart. One that only says more
+  is soundless by its group's alert behaviour, as NotificationCompat's
+  `setSilent` does it: a channel's importance can't be changed per post.
 
 ## Presses after a restart, and chats open in the background (both phones)
 
@@ -74,6 +78,9 @@
   demo's folder is the cache one the window's files channel names; a
   windowless start answers that too (`Native.engine`), or the new world
   went elsewhere and the last one wasn't found.
+  A tap on reactions names a message too: the demo asks one question in
+  Book Club, and a new world asks it again (`demo_ours`), so a tap that
+  starts the app has somewhere to land.
 - The demo (`SG_AUTODEMO`, as the itests build it) opens at once, as a
   linked account does, not after the first frame: a start for a press
   may draw none (Android's doesn't), so the press waited until the app
@@ -91,7 +98,8 @@
   Read somewhere else) is looked for in the system's own list by the same
   runs, with the app in the background: the demo's phone reads a chat
   again and again (`notify_away_demo.dart`), so a step missed on a slow
-  machine comes round.
+  machine comes round. Reactions to a message of ours go round the same
+  way (`SG_OPEN=notify-reactions`; iOS's tests only).
 - Checked by pressing the system's own buttons on the demo:
   `./dev itest android notify` (adb and uiautomator, the process killed
   with `am kill`) and `./dev itest ios notify` (an XCUITest bundle that
