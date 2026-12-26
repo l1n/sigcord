@@ -8,6 +8,7 @@ import 'dart:async';
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
+import '../map_gates.dart' show PersonRules;
 import '../map_host.dart' show MapSource;
 import '../pure.dart';
 import '../store.dart' show Json;
@@ -231,9 +232,21 @@ class _ShareChooserState extends State<ShareChooser> {
     'frozen': widget.share['frozen'],
     'place_names': widget.share['place_names'] ?? false,
     'weather': widget.share['weather'] ?? false,
+    // Our rules for them, kept with the share (map_gates.dart).
+    'close': widget.share['close'] ?? false,
+    'city': widget.share['city'] ?? 'usual',
   };
+
+  /// As core takes it: the rules only once they're touched here, so that a
+  /// change made meanwhile on another device stands.
+  Map<String, dynamic> get _choice => {
+        for (final e in pick.entries)
+          if (e.key != 'close' && e.key != 'city') e.key: e.value,
+        if (pick['close'] != _was['close'] || pick['city'] != _was['city']) 'rules': {'close': pick['close'], 'city': pick['city']},
+      };
   late final Map<String, dynamic> _was = {...pick};
   Json? seen;
+  Json? _rules;
   int _asked = 0;
   bool _saving = false;
 
@@ -250,8 +263,21 @@ class _ShareChooserState extends State<ShareChooser> {
   Future<void> _look() async {
     final n = ++_asked;
     try {
-      final s = rowOf(await widget.src.call('map_seen_as', {'aci': widget.person['aci'], 'share': pick}));
-      if (mounted && n == _asked) setState(() => seen = s);
+      final s = rowOf(await widget.src.call('map_seen_as', {'aci': widget.person['aci'], 'share': _choice}));
+      final r = rowOf(await widget.src.call('map_person_rules', {'aci': widget.person['aci'], 'share': _choice}));
+      if (mounted && n == _asked) {
+        setState(() {
+          seen = s;
+          _rules = r;
+          // Someone we don't share with yet may have rules too.
+          if (r != null && !_choice.containsKey('rules')) {
+            for (final m in [pick, _was]) {
+              m['close'] = rowOf(r['close'])?['on'] ?? false;
+              m['city'] = rowsOf(rowOf(r['city'])?['choices']).where((c) => c['chosen'] == true).firstOrNull?['id'] ?? 'usual';
+            }
+          }
+        });
+      }
     } catch (_) {
       // Without a preview the choice's own words still say it.
     }
@@ -266,7 +292,7 @@ class _ShareChooserState extends State<ShareChooser> {
   Future<void> _save() async {
     if (_saving) return;
     setState(() => _saving = true);
-    final ok = await widget.save({'aci': widget.person['aci'], ...pick});
+    final ok = await widget.save({'aci': widget.person['aci'], ..._choice});
     if (!mounted) return;
     setState(() => _saving = false);
     if (ok) _done();
@@ -284,7 +310,7 @@ class _ShareChooserState extends State<ShareChooser> {
   Future<void> _stop() async {
     if (_saving) return;
     setState(() => _saving = true);
-    final ok = await widget.save({'aci': widget.person['aci'], ..._was, 'mode': 'off', 'until': null, 'frozen': null});
+    final ok = await widget.save({'aci': widget.person['aci'], 'mode': 'off', 'until': null, 'frozen': null, 'place_names': _was['place_names'], 'weather': _was['weather']});
     if (!mounted) return;
     setState(() => _saving = false);
     if (ok) _done();
@@ -356,6 +382,7 @@ class _ShareChooserState extends State<ShareChooser> {
                             onChanged: (on) => _choose({key: on}),
                           ),
                     ],
+                    if (_rules case final r?) PersonRules(rules: r, choose: _choose),
                   ]),
                 ),
               ]),

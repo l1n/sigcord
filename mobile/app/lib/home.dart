@@ -12,6 +12,7 @@ import 'appearance.dart';
 import 'admin.dart';
 import 'background.dart' show showBackgroundSettings, NativeBackground;
 import 'age_gate.dart';
+import 'arrive.dart';
 import 'attachments.dart';
 import 'core_icons.dart';
 import 'history_card.dart';
@@ -61,6 +62,7 @@ import 'overrides.dart';
 import 'polls.dart';
 import 'people_sheet.dart';
 import 'profiles.dart';
+import 'read_at_newest.dart' show ReadAtNewestTile;
 import 'removing.dart';
 import 'search.dart';
 import 'server_sheet.dart';
@@ -113,6 +115,9 @@ class _HomeScreenState extends State<HomeScreen> {
       if (FriendMapHub.goTo case final goTo?) return goTo(person, share);
       showFriendMap(context, store, at: share ? null : person['aci'] as String?, shareWith: share ? person : null);
     };
+    notifier.onArrive = _arrive;
+    notifier.onThread = (thread, at) => unawaited(_openThreadAt(thread, at));
+    notifier.homeReady();
     notifier.start();
     presence.start();
     // Someone's calling: the call screen, over whatever's open.
@@ -374,7 +379,7 @@ class _HomeScreenState extends State<HomeScreen> {
         if (mounted) showDiscoverySettings(context, store);
       case 'friend-map' || 'friend-map-pin' || 'friend-map-share' || 'friend-map-places' || 'friend-map-footprint' || 'friend-map-onboarding' || 'friend-map-sticker' || 'friend-map-sticker-put':
         if (mounted) showFriendMap(context, store, open: open);
-      case 'map-explored' || 'map-recap' || 'map-closest' || 'map-listening' || 'map-listening-ask' || 'map-widgets':
+      case 'map-explored' || 'map-recap' || 'map-closest' || 'map-listening' || 'map-listening-ask' || 'map-widgets' || 'map-gates':
         if (mounted) openMapExtra(Navigator.of(context), StoreMapSource(store), open);
       case 'vanity':
         screenshotFlags.add('vanity');
@@ -695,6 +700,9 @@ class _HomeScreenState extends State<HomeScreen> {
         }
       case 'notify-away':
         await notifyAwayDemo(store);
+      case 'notify-thread':
+        await _extrasPosted();
+        await notifyThreadDemo(store);
       case 'notify-wait':
         await notifyWaitDemo(store);
       case 'muted':
@@ -1389,6 +1397,24 @@ class _HomeScreenState extends State<HomeScreen> {
 
   bool _formOpen = false;
 
+  /// Going to a chat from outside the app: it isn't left out of sight under
+  /// what was open (arrive.dart), a tray, or the keyboard.
+  Future<void> _arrive() async {
+    if (!mounted) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    await closeOver(Navigator.of(context));
+    if (!mounted) return;
+    scaffold.currentState?.closeDrawer();
+  }
+
+  /// A thread of the open chat, at a message ("author:time"), flashed.
+  Future<void> _openThreadAt(String thread, String at) async {
+    final group = store.group;
+    final t = (await store.threads(group: group)).where((t) => t['id'] == thread).firstOrNull;
+    if (t == null || !mounted || store.group != group) return;
+    unawaited(Navigator.of(context).push(MaterialPageRoute(builder: (_) => ThreadScreen(store: store, thread: t, flash: at))));
+  }
+
   @override
   void dispose() {
     notifier.stop();
@@ -1402,8 +1428,10 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _takeShare() {
-    NativeFiles.takeShare().then((s) {
-      if (s != null && mounted) showSharePicker(context, store, s);
+    NativeFiles.takeShare().then((s) async {
+      if (s == null) return;
+      await _arrive();
+      if (mounted) await showSharePicker(context, store, s);
     });
   }
 
@@ -2326,6 +2354,7 @@ class _SelfBar extends StatelessWidget {
                   },
                 ),
                 HidePlainTile(chats: store.homeChats),
+                ReadAtNewestTile(store: store),
                 EnterSendsTile(store: store),
                 StoriesSettingsTile(
                   store: store,

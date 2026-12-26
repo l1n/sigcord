@@ -19,6 +19,7 @@ import 'store.dart';
 import 'theme.dart';
 import 'unreachable.dart';
 import 'voice.dart';
+import 'waiting_view.dart';
 
 /// Text and files another app shared to us (files already copied in).
 class SharedIn {
@@ -505,9 +506,12 @@ Future<List<PickedFile>> pickAttachments(BuildContext context,
 /// What's about to be sent, above the composer.
 class PendingAttachment extends StatelessWidget {
   const PendingAttachment(
-      {super.key, required this.file, required this.onRemove, this.viewOnce = false, this.onViewOnce, this.captionHint = true});
+      {super.key, required this.file, required this.onRemove, this.onOpen, this.viewOnce = false, this.onViewOnce, this.captionHint = true});
   final PickedFile file;
   final VoidCallback onRemove;
+
+  /// A tap on its picture (waiting_view.dart).
+  final VoidCallback? onOpen;
 
   /// Says a caption can be typed below: not while the box below holds an
   /// edit, which this waits for.
@@ -524,12 +528,15 @@ class PendingAttachment extends StatelessWidget {
       color: Palette.sidebar,
       padding: const EdgeInsets.fromLTRB(16, 8, 4, 8),
       child: Row(children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(6),
-          child: file.isImage
-              ? Image.file(File(file.path),
-                  width: 56, height: 56, fit: BoxFit.cover, cacheWidth: 168, errorBuilder: (_, __, ___) => _icon(file.mime))
-              : _icon(file.mime),
+        OpensWaiting(
+          file: file,
+          onOpen: onOpen,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: file.isImage
+                ? Image(image: waitingThumb(file), width: 56, height: 56, fit: BoxFit.cover, errorBuilder: (_, __, ___) => _icon(file.mime))
+                : _icon(file.mime),
+          ),
         ),
         const SizedBox(width: 10),
         Expanded(

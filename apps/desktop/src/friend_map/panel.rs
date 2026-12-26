@@ -70,6 +70,7 @@ impl MapScreen {
         self.select(None, cx);
         (self.tab, self.editing, self.picks, self.said) = (page, None, None, None);
         (self.explored, self.seen, self.slot) = (None, None, None);
+        self.close_pick = None;
         self.panel_scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
     }
@@ -128,6 +129,7 @@ impl MapScreen {
             Tab::Listening => WORDS.listening.into(),
             Tab::SeenAs => self.seen.as_ref().map(|s| s.title.clone()).unwrap_or_default().into(),
             Tab::Favourites => self.view.burst_rules.quick_title.into(),
+            Tab::Gates => self.view.gates.title.into(),
         };
         let head = div()
             .flex()
@@ -152,6 +154,7 @@ impl MapScreen {
             Tab::Listening => self.render_listening(cx),
             Tab::SeenAs => self.render_seen_page(cx),
             Tab::Favourites => self.render_favourites(cx),
+            Tab::Gates => self.render_gates(cx),
             _ => self.render_settings(cx),
         };
         div().flex().flex_col().child(head).child(page)
@@ -306,6 +309,7 @@ impl MapScreen {
             .child(colours)
             .child(div().pt_2())
             .child(row("map-to-sharing", "share-2", WORDS.sharing).on_click(cx.listener(|s, _, _, cx| s.to_page(Tab::Sharing, cx))))
+            .child(row("map-to-gates", "shield", self.view.gates.title).on_click(cx.listener(|s, _, _, cx| s.to_page(Tab::Gates, cx))))
             .child(row("map-to-places", "map-pin", WORDS.places).on_click(cx.listener(|s, _, _, cx| s.to_page(Tab::Places, cx))))
             .child(row("map-to-footprint", "footprints", WORDS.footprint).on_click(cx.listener(|s, _, _, cx| s.to_page(Tab::Footprint, cx))))
             .child(row("map-to-explored", "globe", WORDS.explored).on_click(cx.listener(|s, _, _, cx| s.open_explored(cx))))
@@ -483,7 +487,8 @@ impl MapScreen {
                             .min_w_0()
                             .child(div().truncate().text_color(t::text_strong()).child(SharedString::from(p.name.clone())))
                             .children(p.detail.clone().map(|d| note(d).truncate()))
-                            .children(share.as_ref().and_then(|s| s.went.clone()).map(|w| div().debug_selector(|| "map-share-went".into()).child(note(w)))),
+                            .children(share.as_ref().and_then(|s| s.went.clone()).map(|w| div().debug_selector(|| "map-share-went".into()).child(note(w))))
+                            .children(share.as_ref().and_then(|s| s.rule.clone()).map(|w| div().debug_selector(|| "map-share-rule".into()).child(note(w)))),
                     )
                     .child(div().text_xs().text_color(if on { t::green() } else { t::faint() }).child(SharedString::from(label)))
                     .children(buzz)
@@ -576,7 +581,7 @@ impl MapScreen {
                         })),
                 );
         }
-        col
+        col.children(self.render_person_rules(who, &share, cx))
     }
 
     fn render_trip_pick(&mut self, dest: TripDest, to: BTreeSet<Aci>, cx: &mut Context<Self>) -> Div {
@@ -584,7 +589,11 @@ impl MapScreen {
             TripDest::Place { name, .. } => name.clone(),
             TripDest::Friend { name, .. } => name.clone(),
         };
+        let ask = self.trip_ask.as_ref().filter(|(of, _)| of == &(dest, to.clone())).map(|a| a.1.clone());
         let col = div().flex().flex_col().gap_1().child(div().text_color(t::text_strong()).child(SharedString::from(format!("On my way to {name}")))).child(note("Who should know? They'll see you precisely until you arrive or stop."));
+        if let Some(ask) = ask {
+            return col.child(self.render_trip_ask(ask, cx));
+        }
         col.child(self.render_ticks(cx)).child(
             div()
                 .pt_1()

@@ -1,0 +1,10 @@
+{
+ "about": "A waiting picture's or video's thumbnail, said aloud",
+ "core": "guild_core::chat_words::open_waiting",
+ "pure": "open_waiting",
+ "dart": null,
+ "cases": [
+  {"in": {"name": "owl.png"}, "out": "Open owl.png"},
+  {"in": {"name": ""}, "out": "Open "}
+ ]
+}

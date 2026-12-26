@@ -415,6 +415,25 @@ void main() {
     expect(find.text('5 new messages'), findsOneWidget);
   });
 
+  // The app in the background draws nothing: what came meanwhile is all
+  // there in the first frame back.
+  testWidgets('scrolled up, the place holds however many came in at once', (tester) async {
+    for (final n in [20, 60, 200]) {
+      final chat = await _pump(tester, _Chat(initial: messages(0, 60), newAt: 40));
+      final line = tester.getRect(find.byType(NewDivider)).top;
+      chat.burst([
+        for (var i = 0; i < n; i++) {'author': 'a${i % 3}', 'sent_at': 2001 + i, 'body': 'burst $i', if (i % 3 == 2) 'tall': true},
+      ]);
+      await tester.pump();
+      expect(find.byType(NewDivider), findsOneWidget, reason: '$n');
+      expect(tester.getRect(find.byType(NewDivider)).top, moreOrLessEquals(line, epsilon: 1), reason: '$n');
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.byType(NewDivider)).top, moreOrLessEquals(line, epsilon: 1), reason: '$n');
+      expect(find.text('$n new messages'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   testWidgets('a drag or fling still goes where it’s taken, and the place holds after it', (tester) async {
     // The same fling twice, the second with a message coming in while it
     // moves: it goes on just as far.

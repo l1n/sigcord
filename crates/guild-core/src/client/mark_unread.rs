@@ -4,7 +4,20 @@
 //! unread stays unread while it's on screen; the rest is core's.
 
 use super::*;
+use crate::engine::arrive::InThread;
+use crate::engine::read_at_newest::Shown;
 use crate::engine::unread::UnreadMarker;
+
+/// What became of the open chat's reading (`Client::read_open`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpenRead {
+    Read,
+    /// Unread till its newest message is reached.
+    Waits,
+    /// Marked unread during this visit.
+    Held,
+}
 
 impl Client {
     /// Mark Unread on someone else's message (its menu, the desktop's
@@ -39,20 +52,48 @@ impl Client {
         self.inner.engine.lock().unwrap().open_chat(group)
     }
 
-    /// The open chat shows its messages: read them, as `mark_read` does
+    /// The open chat is on screen, in front: read it, as `mark_read` does
     /// (our other devices and the senders hear it), unless it was marked
-    /// unread during this visit. The apps call this each time they show
-    /// the open chat's messages; Mark As Read and the like call
-    /// `mark_read`, which reads it whatever the mark.
-    pub fn read_open(&self, group: &GroupId) {
+    /// unread during this visit, or the setting has it wait for its newest
+    /// message (`engine/read_at_newest.rs`; `at_newest`: that's in view).
+    /// The apps call this each time they show the open chat's messages,
+    /// and, told that it waits, again once the list is at the newest; Mark
+    /// As Read and the like call `mark_read`, which reads it whatever.
+    pub fn read_open(&self, group: &GroupId, at_newest: bool) -> OpenRead {
         let (newly, receipts) = {
             let mut e = self.inner.engine.lock().unwrap();
-            let Some(newly) = e.read_open(group) else { return };
+            let newly = match e.read_open(group, at_newest) {
+                Shown::Read(newly) => newly,
+                Shown::Waits => return OpenRead::Waits,
+                Shown::Held => return OpenRead::Held,
+            };
             self.tell_notes(&mut e);
             (newly, !e.is_request(group))
         };
         self.emit(vec![Change::Servers]);
         self.report_read(group, newly, receipts);
+        OpenRead::Read
+    }
+
+    /// The app is in front again with this chat open: the NEW line for what
+    /// came meanwhile, to take before `read_open` reads it.
+    pub fn back_to_chat(&self, group: &GroupId) -> Option<UnreadMarker> {
+        self.inner.engine.lock().unwrap().back_to_chat(group)
+    }
+
+    /// Where a tap on the chat's notification goes on to: the thread its
+    /// newest message is in (`engine/arrive.rs`).
+    pub fn notified_thread(&self, group: &GroupId) -> Option<InThread> {
+        self.inner.engine.lock().unwrap().notified_thread(group)
+    }
+
+    /// "Mark as read only at the newest message".
+    pub fn read_at_newest(&self) -> bool {
+        self.inner.engine.lock().unwrap().read_at_newest()
+    }
+
+    pub fn set_read_at_newest(&self, on: bool) {
+        self.inner.engine.lock().unwrap().set_read_at_newest(on);
     }
 
     /// Marked unread during this visit: the open chat's reading leaves it.

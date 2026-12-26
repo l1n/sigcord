@@ -190,7 +190,7 @@ void main() {
       pic('b.png', load: () async => null),
     ]);
     // (The next page is built beside it, off screen.)
-    expect(find.descendant(of: find.byKey(const ValueKey('viewer-page-0')), matching: find.byKey(const ValueKey('viewer-fallback'))), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('viewer-zoom')), matching: find.byKey(const ValueKey('viewer-fallback'))), findsOneWidget);
     expect(find.textContaining('full-size'), findsOneWidget);
     // Nothing to save until it's in.
     expect(tester.widget<TextButton>(find.byKey(const ValueKey('viewer-save'))).onPressed, isNull);

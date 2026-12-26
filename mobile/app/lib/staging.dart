@@ -5,18 +5,18 @@
 // several, a message each, the text with the first (store.sendAttachments,
 // the thread's start_attachments_in_thread).
 
-import 'dart:io';
-
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
 import 'attachments.dart';
 import 'pure.dart';
 import 'theme.dart';
+import 'waiting_view.dart';
 
 /// What waits: one file as it always showed, with its view-once switch
 /// ([PendingAttachment]); several in a row of their own, each with its ✕
-/// ([onRemove] gets its place).
+/// ([onRemove] gets its place). A tap on a photo or video opens it full size
+/// (waiting_view.dart).
 class WaitingFiles extends StatelessWidget {
   const WaitingFiles(
       {super.key, required this.files, required this.onRemove, this.viewOnce = false, this.onViewOnce, this.captionHint = true});
@@ -31,11 +31,25 @@ class WaitingFiles extends StatelessWidget {
   /// Says a caption can be typed below: not while the box holds an edit.
   final bool captionHint;
 
+  /// Open [f] in the viewer, whose Remove goes by what waits by then: the
+  /// widget may have been rebuilt under it.
+  void _open(BuildContext context, PickedFile f) => viewWaiting(context, files, f, onRemove: (gone) {
+        if (!context.mounted) return;
+        final now = context.widget as WaitingFiles;
+        final i = now.files.indexWhere((x) => x.path == gone.path);
+        if (i >= 0) now.onRemove(i);
+      });
+
   @override
   Widget build(BuildContext context) {
     if (files.length == 1) {
       return PendingAttachment(
-          file: files.single, onRemove: () => onRemove(0), viewOnce: viewOnce, onViewOnce: onViewOnce, captionHint: captionHint);
+          file: files.single,
+          onRemove: () => onRemove(0),
+          onOpen: () => _open(context, files.single),
+          viewOnce: viewOnce,
+          onViewOnce: onViewOnce,
+          captionHint: captionHint);
     }
     return Container(
       key: const ValueKey('waiting-files'),
@@ -48,7 +62,8 @@ class WaitingFiles extends StatelessWidget {
             scrollDirection: Axis.horizontal,
             itemCount: files.length,
             separatorBuilder: (_, __) => const SizedBox(width: 8),
-            itemBuilder: (_, i) => _Tile(key: ValueKey('waiting-file-$i'), file: files[i], onRemove: () => onRemove(i)),
+            itemBuilder: (_, i) =>
+                WaitingTile(key: ValueKey('waiting-file-$i'), file: files[i], onRemove: () => onRemove(i), onOpen: () => _open(context, files[i])),
           ),
         ),
         const SizedBox(height: 6),
@@ -59,10 +74,12 @@ class WaitingFiles extends StatelessWidget {
   }
 }
 
-class _Tile extends StatelessWidget {
-  const _Tile({super.key, required this.file, required this.onRemove});
+/// One of several: its thumbnail, with its ✕ where it can be taken away.
+class WaitingTile extends StatelessWidget {
+  const WaitingTile({super.key, required this.file, this.onRemove, required this.onOpen});
   final PickedFile file;
-  final VoidCallback onRemove;
+  final VoidCallback? onRemove;
+  final VoidCallback onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -76,30 +93,39 @@ class _Tile extends StatelessWidget {
     return Tooltip(
       message: file.name,
       child: Stack(clipBehavior: Clip.none, children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(6),
-          child: file.isImage
-              ? Image.file(File(file.path), width: 64, height: 64, fit: BoxFit.cover, cacheWidth: 192, errorBuilder: (_, __, ___) => icon)
-              : icon,
+        OpensWaiting(
+          file: file,
+          onOpen: onOpen,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: file.isImage
+                ? Image(image: waitingThumb(file), width: 64, height: 64, fit: BoxFit.cover, errorBuilder: (_, __, ___) => icon)
+                : icon,
+          ),
         ),
-        Positioned(
-          top: -6,
-          right: -6,
-          child: Semantics(
-            button: true,
-            label: 'Remove ${file.name}',
-            child: InkWell(
-              customBorder: const CircleBorder(),
-              onTap: onRemove,
-              child: Container(
-                width: 22,
-                height: 22,
-                decoration: BoxDecoration(shape: BoxShape.circle, color: Palette.header, border: Border.all(color: Palette.sidebar, width: 2)),
-                child: Icon(Icons.close, size: 13, color: Palette.sidebar),
+        if (onRemove != null)
+          Positioned(
+            top: -6,
+            right: -6,
+            child: Semantics(
+              button: true,
+              label: 'Remove ${file.name}',
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: onRemove,
+                // Room for a finger: a near miss would open the picture.
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 8, bottom: 8),
+                  child: Container(
+                    width: 22,
+                    height: 22,
+                    decoration: BoxDecoration(shape: BoxShape.circle, color: Palette.header, border: Border.all(color: Palette.sidebar, width: 2)),
+                    child: Icon(Icons.close, size: 13, color: Palette.sidebar),
+                  ),
+                ),
               ),
             ),
           ),
-        ),
       ]),
     );
   }

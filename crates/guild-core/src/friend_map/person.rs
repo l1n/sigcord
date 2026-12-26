@@ -16,6 +16,8 @@ pub const BUZZ: &str = "Buzz";
 pub enum TickFor {
     Trip,
     Sticker,
+    /// Our close friends (`gates`).
+    Close,
 }
 
 /// Someone "Share with someone…" offers.

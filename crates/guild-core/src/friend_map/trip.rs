@@ -36,6 +36,10 @@ pub struct Trip {
     /// When it ended, and whether by arriving.
     #[serde(default)]
     pub ended: Option<(u64, bool)>,
+    /// Shown the whole way, whatever our rules keep from those it's for
+    /// (gates.rs): asked as we set out.
+    #[serde(default)]
+    pub open: bool,
 }
 
 /// A recent fix of ours: (lat, lon, at, reported speed).

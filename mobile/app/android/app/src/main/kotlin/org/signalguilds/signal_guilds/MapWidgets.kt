@@ -215,7 +215,8 @@ class MapWidgets(private val app: Context, private val channel: MethodChannel) {
             Intent(context, MainActivity::class.java).setAction(Intent.ACTION_VIEW)
                 // Makes each friend's its own; it's never looked at.
                 .setData(Uri.parse("sigcord-widget:open/" + Uri.encode(aci)))
-                .putExtra(EXTRA_FRIEND, aci).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                .putExtra(EXTRA_FRIEND, aci)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 

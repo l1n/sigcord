@@ -15,6 +15,7 @@ import 'background.dart';
 import 'calls.dart';
 import 'chat_folders.dart';
 import 'emoji.dart' show maybeHasEmoji;
+import 'drafts.dart';
 import 'enter_key.dart';
 import 'jump.dart' show ScrollSpots, actedSince;
 import 'lock_call.dart';
@@ -294,6 +295,7 @@ class GuildStore extends ChangeNotifier {
     calls.me = me;
     unawaited(_callsBlocked());
     caps = await guild.call('capabilities') as Json;
+    readAtNewest = await guild.call('read_at_newest').catchError((_) => false) == true;
     try {
       atRest = ((await guild.call('status')) as Json)['at_rest'] as String?;
     } catch (_) {}
@@ -304,8 +306,12 @@ class GuildStore extends ChangeNotifier {
     }
     await _loadServers();
     // Open the first real server's first channel, like Discord does.
-    final first = servers.firstWhere((s) => s['id'] != 'home', orElse: () => servers.isEmpty ? {} : servers.first);
-    if (first.isNotEmpty) await selectServer(first['id'] as String, openFirst: true);
+    // Unless a notification's tap started us: then only its chat is opened
+    // (and read), not another on the way.
+    if (!await notifier.openLaunch()) {
+      final first = servers.firstWhere((s) => s['id'] != 'home', orElse: () => servers.isEmpty ? {} : servers.first);
+      if (first.isNotEmpty) await selectServer(first['id'] as String, openFirst: true);
+    }
     // Forms that came while we were away.
     try {
       for (final f in ((await guild.call('modals')) as List).cast<Json>()) {
@@ -330,7 +336,7 @@ class GuildStore extends ChangeNotifier {
         }
         return;
       case 'messages':
-        if (c['group'] == group) _dirty.add('messages');
+        if (c['group'] == group || c['group'] == _opening) _dirty.add('messages');
         _dirty.add('servers');
         _dirty.add('tree');
       case 'typing':
@@ -587,12 +593,50 @@ class GuildStore extends ChangeNotifier {
   Future<void> _loadMessages({bool markRead = false}) async {
     final g = group;
     if (g == null) return;
-    messages = ((await guild.call('messages', {'group': g, 'limit': _messageLimit})) as List).cast<Json>();
+    final now = ((await guild.call('messages', {'group': g, 'limit': _messageLimit})) as List).cast<Json>();
+    // Another chat was opened meanwhile: these aren't its messages.
+    if (group != g) return;
+    messages = now;
     await _forgetMarkerOnAct(g);
     // What's on screen is read, unless it was marked unread during this
     // visit (core's read_open; DESIGN.md, Navigation: Mark Unread).
-    if (markRead && inFront) await guild.call('read_open', {'group': g});
+    if (markRead && inFront) await _read(g);
     _watchRinging();
+  }
+
+  // ---- when a chat is read (DESIGN.md, Navigation: When a chat is read)
+
+  /// "Mark as read only at the newest message" (core's, on this device).
+  bool readAtNewest = false;
+
+  void setReadAtNewest(bool on) {
+    readAtNewest = on;
+    notifyListeners();
+    unawaited(guild.call('set_read_at_newest', {'on': on}).then((_) => _loadMessages(markRead: true)).then((_) => notifyListeners()).catchError((_) {}));
+  }
+
+  /// The open chat stays unread until its newest message is in view: the
+  /// list says when ([reachedNewest]).
+  bool readWaits = false;
+
+  Future<void> _read(String g, {bool atNewest = false}) async {
+    final r = await guild.call('read_open', {'group': g, 'at_newest': atNewest});
+    if (group != g) return;
+    readWaits = r == 'waits';
+  }
+
+  /// The open chat's list is at its newest message, on screen. [scrolled]:
+  /// the reader took it there (it didn't open there), so the unread bar has
+  /// nothing left to offer and goes.
+  Future<void> reachedNewest({bool scrolled = false}) async {
+    final g = group;
+    if (!readWaits || g == null || !inFront) return;
+    // Not asked over and over, should that fail: the next load asks.
+    await _read(g, atNewest: true).catchError((_) {
+      readWaits = false;
+    });
+    if (scrolled && !readWaits && group == g) unreadDismissed = true;
+    notifyListeners();
   }
 
   /// Whether the app is in front, where the open chat is seen. Android
@@ -610,12 +654,33 @@ class GuildStore extends ChangeNotifier {
   }
 
   /// Back in front (Notifier sees it): the open chat shows again, so what
-  /// came while we were away is read now.
-  Future<void> backInFront() async {
-    if (group == null) return;
+  /// came while we were away is read now, its NEW line taken first. At
+  /// the newest, the chat goes to that line; scrolled up it stays where it
+  /// was. [toLine]: its notification was tapped, which goes there anyway.
+  Future<void> backInFront({bool toLine = false}) async {
+    final g = group;
+    if (g == null) return;
+    final line = await guild.call('back_to_chat', {'group': g}).catchError((_) => null);
+    if (group != g) return;
+    if (line is Json) {
+      final fresh = line['sent_at'] != unreadMarker?['sent_at'] || line['author'] != unreadMarker?['author'];
+      unreadMarker = line;
+      if (fresh) {
+        unreadDismissed = false;
+        back++;
+      }
+      _messageLimit = Pure.jumpLimit((line['depth'] as int?) ?? 0, _messageLimit);
+    }
     await _loadMessages(markRead: true);
+    if (toLine && group == g) {
+      jumpTarget = null;
+      visit++;
+    }
     notifyListeners();
   }
+
+  /// Counts returns to the app that found something new in the open chat.
+  int back = 0;
 
   /// A ringing call's line turns into a missed one after 60 s, when
   /// messages are next fetched: fetch them then, if nothing else does.
@@ -654,56 +719,124 @@ class GuildStore extends ChangeNotifier {
   List<Json> get allChannels =>
       [for (final cat in ((tree?['categories'] as List?) ?? []).cast<Json>()) ...((cat['channels'] as List).cast<Json>())];
 
-  Future<void> selectServer(String id, {bool openFirst = false}) async {
-    serverId = id;
-    channel = null;
-    backTo = null;
-    messages = [];
-    editing = null;
-    await _loadTree();
-    await _loadMembers();
-    await _loadEmoji();
-    if (openFirst) {
-      final chans = (isHome ? homeChats.chats : allChannels).where((c) => c['joined'] == true).toList();
-      if (chans.isNotEmpty) await selectChannel(chans.first);
+  /// The chat being opened, until it shows: what comes in it meanwhile is
+  /// loaded after.
+  String? _opening;
+
+  /// Counts moves between chats and servers: one overtaken by a newer stops.
+  int _move = 0;
+
+  /// Nothing redraws while a move is under way: the old chat stays up until
+  /// the new one is there whole. Its header had come over the old one's
+  /// messages, or "No chat open" between servers.
+  int _moving = 0;
+  bool _drawAfter = false;
+
+  /// But not for long: a slow one held up everything else on screen too, as
+  /// if the app had stopped. Till the move is over, what's drawn then is
+  /// the old chat still.
+  static const moveHold = Duration(milliseconds: 500);
+  Timer? _hold;
+
+  @override
+  void notifyListeners() {
+    if (_hold?.isActive ?? false) {
+      _drawAfter = true;
+      return;
     }
-    await _warm();
+    super.notifyListeners();
+  }
+
+  Future<void> _moved(Future<void> Function() move) async {
+    if (_moving++ == 0) _hold = Timer(moveHold, _drawHeld);
+    try {
+      await move();
+    } finally {
+      if (--_moving == 0) {
+        _hold?.cancel();
+        _drawHeld();
+      }
+    }
+  }
+
+  void _drawHeld() {
+    if (!_drawAfter || _disposed) return;
+    _drawAfter = false;
     notifyListeners();
   }
 
-  Future<void> selectChannel(Json ch) async {
-    final fresh = ch['group'] != channel?['group'];
-    final jump = fresh && _jumping?.group == ch['group'] ? _jumping : null;
+  /// Go to a server: to its chat [open] (a group) if it's there, else to its
+  /// first with [openFirst], else to none.
+  Future<void> selectServer(String id, {bool openFirst = false, String? open}) => _moved(() async {
+        final move = ++_move;
+        serverId = id;
+        await _loadTree();
+        await _loadMembers();
+        await _loadEmoji();
+        if (move != _move) return;
+        var to = open == null ? null : allChannels.where((c) => c['group'] == open).firstOrNull;
+        if (openFirst) to ??= (isHome ? homeChats.chats : allChannels).where((c) => c['joined'] == true).firstOrNull;
+        if (to != null) {
+          await selectChannel(to);
+        } else {
+          channel = null;
+          backTo = null;
+          messages = [];
+          editing = null;
+        }
+        await _warm();
+        notifyListeners();
+      });
+
+  Future<void> selectChannel(Json ch) => _moved(() => _selectChannel(ch));
+
+  Future<void> _selectChannel(Json ch) async {
+    final move = ++_move;
+    final g = ch['group'] as String?;
+    final fresh = g != channel?['group'];
+    final jump = fresh && _jumping?.group == g ? _jumping : null;
+    // Tapped again, its limit stays; and it's a new visit, which opens at
+    // its own line, not at the last one's jump (a jump within the chat sets
+    // its own after this).
+    var limit = fresh ? _page : _messageLimit;
+    // Before reading it marks it read. A tap on the open chat is coming
+    // to it again too: what was marked unread there is read now, and its
+    // line is core's anew (none once read), as on the computer.
+    _opening = g;
+    Json? line;
+    var now = const <Json>[];
+    try {
+      line = await _lineAt(g);
+      limit = Pure.jumpLimit((line?['depth'] as int?) ?? 0, limit);
+      // A message jumped to that's further back: show enough to reach it.
+      if (jump != null) limit = Pure.jumpLimit(jump.depth, limit);
+      if (fresh && g != null) now = ((await guild.call('messages', {'group': g, 'limit': limit})) as List).cast<Json>();
+    } finally {
+      if (move == _move) _opening = null;
+    }
+    if (move != _move) return;
     if (fresh) {
-      _messageLimit = _page;
+      messages = now;
       historyState = null;
       _historyTimer?.cancel();
-      unreadMarker = null;
-      unreadDismissed = false;
       // Opened by hand: Back opens the channel list again (a jump sets
       // it after its own open).
       backTo = null;
       _jumping = null;
-      jumpTarget = jump?.key;
-    } else {
-      // Tapped again: a new visit, which opens at its own line, not at the
-      // last one's jump (a jump within the chat sets its own after this).
-      jumpTarget = null;
     }
+    jumpTarget = jump?.key;
+    _messageLimit = limit;
+    unreadMarker = line;
+    unreadDismissed = false;
+    readWaits = false;
     channel = ch;
     replyTo = null;
     editing = null;
     typing = [];
     _slowFrom(ch);
-    // Before reading it marks it read. A tap on the open chat is coming
-    // to it again too: what was marked unread there is read now, and its
-    // line is core's anew (none once read), as on the computer.
-    final line = await _takeMarker(ch['group'] as String?);
-    // A message jumped to that's further back: show enough to reach it.
-    if (jump != null) _messageLimit = Pure.jumpLimit(jump.depth, _messageLimit);
-    await _loadMessages(markRead: true);
     // Tapped again, it opens at a new line, else stays where it is.
-    if (fresh || line) visit++;
+    if (fresh || line != null) visit++;
+    await _loadMessages(markRead: true);
     await _loadFollowTargets();
     await _warm();
     notifyListeners();
@@ -726,22 +859,20 @@ class GuildStore extends ChangeNotifier {
   /// Where each chat was left this run (jump.dart), to open there again.
   final scrollSpots = ScrollSpots();
 
+  /// What each chat's box holds, not sent (drafts.dart).
+  final drafts = ChatDrafts();
+
   /// A visit to [g] starts (`open_chat`, in core): its NEW line, before
   /// reading it marks it read. The open chat tapped again is a new visit
   /// too, so its line is the one core gives now: none once it's been read
-  /// (DESIGN.md, Navigation: Mark Unread). Whether there's a line.
-  Future<bool> _takeMarker(String? g) async {
-    if (g == null) return false;
+  /// (DESIGN.md, Navigation: Mark Unread).
+  Future<Json?> _lineAt(String? g) async {
+    if (g == null) return null;
     try {
-      final m = await guild.call('open_chat', {'group': g}) as Json?;
-      if (group != g) return false;
-      unreadMarker = m;
-      unreadDismissed = false;
-      final depth = (m?['depth'] as int?) ?? 0;
-      _messageLimit = Pure.jumpLimit(depth, _messageLimit);
-      return m != null;
-    } catch (_) {}
-    return false;
+      return await guild.call('open_chat', {'group': g}) as Json?;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// We acted in the open chat since it opened: its line and bar go
@@ -781,6 +912,22 @@ class GuildStore extends ChangeNotifier {
     final fromServer = serverId ?? 'home';
     await openGroup(group, server: server);
     if (from != null && from != group && this.group == group) backTo = (group: from, server: fromServer);
+  }
+
+  /// A chat's notification was tapped. Whether its chat is open now: one
+  /// that's gone since leaves us where we were, and says so.
+  Future<bool> openNotified(String group, {String? server}) async {
+    if (this.group == group) {
+      // On screen behind the shade: only its line may be new.
+      await backInFront(toLine: true);
+      return true;
+    }
+    final from = this.group, fromServer = serverId;
+    await jumpToChat(group, server: server);
+    if (this.group == group) return true;
+    if (from != null) await openGroup(from, server: fromServer);
+    showNotice(Pure.chatWords['chat_gone'] as String);
+    return false;
   }
 
   /// Back from a chat reached by a jump: to the chat we came from. False
@@ -982,7 +1129,10 @@ class GuildStore extends ChangeNotifier {
   /// Open a chat by its group (a server channel, or under Signal).
   Future<void> openGroup(String group, {String? server}) async {
     final sid = (server == null || server.isEmpty) ? 'home' : server;
-    if (serverId != sid) await selectServer(sid);
+    if (serverId != sid) {
+      await selectServer(sid, open: group);
+      if (this.group == group) return;
+    }
     var ch = allChannels.where((c) => c['group'] == group).firstOrNull;
     if (ch == null) {
       await _loadTree();
@@ -1783,6 +1933,7 @@ class GuildStore extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _hold?.cancel();
     calls.removeListener(_callChanged);
     calls.removeListener(_ringNotice);
     calls.removeListener(lockCall.changed);

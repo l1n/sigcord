@@ -1685,7 +1685,7 @@ impl Backend for MockBackend {
         let device = n.accounts.get(&self.me).and_then(|acc| acc.devices.iter().position(|d| Arc::ptr_eq(d, &self.device))).map_or(1, |i| i as u32 + 1);
         n.app_log.push((self.me.clone(), to.clone(), bytes.len()));
         n.carries.push((bytes.clone(), carry));
-        let ev = BackendEvent::AppPayload { from: self.me.clone(), device, bytes };
+        let ev = BackendEvent::AppPayload { from: self.me.clone(), device, at: now_ms(), bytes };
         n.deliver(&[to.clone()].into(), Some(&self.device), &ev);
         Ok(())
     }

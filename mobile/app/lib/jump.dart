@@ -139,6 +139,9 @@ class ChatJumps extends ChangeNotifier {
     return reverse ? p.pixels - p.minScrollExtent : p.maxScrollExtent - p.pixels;
   }
 
+  /// The newest message is in view, as near as counts.
+  bool get atNewest => controller.hasClients && controller.position.hasContentDimensions && _fromNewest < nearNewest;
+
   void _scrolled() {
     if (!controller.hasClients) return;
     final p = controller.position;
@@ -149,8 +152,14 @@ class ChatJumps extends ChangeNotifier {
       _newBelow = 0;
       changed = true;
     }
+    // Told of getting there, too, for a chat that's read there.
+    final at = atNewest;
+    changed |= at && !_at;
+    _at = at;
     if (changed) _changed();
   }
+
+  bool _at = false;
 
   /// The list was drawn with [messages] (oldest first).
   void _drew(List<Json> messages) => _messages = messages;
@@ -186,16 +195,33 @@ class ChatJumps extends ChangeNotifier {
   /// others stand in when a burst of messages moves that row out of what
   /// the list lays out. They're read from the rows' slots, not measured, so
   /// this works during layout.
-  List<({String key, double edge})> _edgesNearTop(ScrollPosition p) {
+  List<_Edge> _edgesNearTop(ScrollPosition p) {
     final top = p.pixels + p.viewportDimension;
     final edges = [
       for (final MapEntry(:key, value: row) in _rows.entries)
-        if (_edgeOf(row) case final edge?) (key: key, edge: edge)
+        if (_edgeOf(row) case final edge?) (key: key, index: row.widget.index, edge: edge)
     ];
     // At or below the top edge first, nearest first; then those above it.
     double score(double edge) => top - edge >= 0 ? top - edge : 1e9 + edge - top;
     edges.sort((a, b) => score(a.edge).compareTo(score(b.edge)));
     return edges;
+  }
+
+  /// Where the bottom edge of [was]'s row about is, when so much came in at
+  /// once that the list didn't lay it out: from the nearest it did, at the
+  /// rows' height before ([held]). Null if the message is gone.
+  double? _edgeAbout(_Edge was, List<_Edge> held) {
+    final index = _indexOf(was.key);
+    if (index == null) return null;
+    ({int index, double edge})? near;
+    for (final row in _rows.values) {
+      final edge = _edgeOf(row), at = row.widget.index;
+      if (edge != null && (near == null || (at - index).abs() < (near.index - index).abs())) near = (index: at, edge: edge);
+    }
+    if (near == null) return null;
+    final low = held.reduce((a, b) => a.index < b.index ? a : b), high = held.reduce((a, b) => a.index > b.index ? a : b);
+    final rows = high.index - low.index;
+    return near.edge + (index - near.index) * (rows == 0 ? 60 : (high.edge - low.edge) / rows);
   }
 
   /// A row's bottom edge as a scroll offset, if the list laid it out.
@@ -386,6 +412,9 @@ class ChatJumps extends ChangeNotifier {
   }
 }
 
+/// A row's message, place in the list and bottom edge, as laid out.
+typedef _Edge = ({String key, int index, double edge});
+
 /// Makes the list's scroll position a [_Keeper].
 class _KeepingController extends ScrollController {
   _KeepingController(this.jumps);
@@ -424,7 +453,10 @@ class _Keeper extends ScrollPositionWithSingleContext {
 
   /// The edges held to (the first that's still laid out counts), and the
   /// view's height then. Null at the newest end, where nothing is held.
-  ({List<({String key, double edge})> edges, double view})? _place;
+  ({List<_Edge> edges, double view})? _place;
+
+  /// How often in a row the edges had to be looked for further away.
+  int _looks = 0;
 
   @override
   void correctBy(double correction) {
@@ -433,7 +465,7 @@ class _Keeper extends ScrollPositionWithSingleContext {
     // newest row isn't where it guessed): the edges moved with them.
     final p = _place;
     if (p != null) {
-      _place = (edges: [for (final e in p.edges) (key: e.key, edge: e.edge + correction)], view: p.view);
+      _place = (edges: [for (final e in p.edges) (key: e.key, index: e.index, edge: e.edge + correction)], view: p.view);
     }
   }
 
@@ -443,6 +475,19 @@ class _Keeper extends ScrollPositionWithSingleContext {
     // Our own jumps animate to where they're going; they line up again
     // when they end.
     if (p != null && activity is! DrivenScrollActivity) {
+      // None laid out: many messages came in at once, as when the app was in
+      // the background, where nothing is drawn. Look about where they'd be.
+      if (_looks < 5 && p.edges.every((was) => ChatJumps._edgeOf(jumps._rows[was.key]) == null)) {
+        final was = p.edges.first;
+        final about = jumps._edgeAbout(was, p.edges);
+        final to = about == null ? pixels : (pixels + (about - was.edge) - (viewportDimension - p.view)).clamp(minScrollExtent, maxScrollExtent);
+        if ((to - pixels).abs() > 0.01) {
+          _looks++;
+          correctBy(to - pixels);
+          return false;
+        }
+      }
+      _looks = 0;
       for (final was in p.edges) {
         final edge = ChatJumps._edgeOf(jumps._rows[was.key]);
         if (edge == null) continue;
@@ -462,7 +507,7 @@ class _Keeper extends ScrollPositionWithSingleContext {
     }
     if (!super.applyContentDimensions(minScrollExtent, maxScrollExtent)) return false;
     final away = jumps.reverse && pixels - minScrollExtent > ChatJumps.keepPlaceFrom;
-    final edges = away ? jumps._edgesNearTop(this) : const <({String key, double edge})>[];
+    final edges = away ? jumps._edgesNearTop(this) : const <_Edge>[];
     _place = edges.isEmpty ? null : (edges: edges, view: viewportDimension);
     // The same edge is where the chat was read to, if it's left now.
     jumps._spot = edges.isEmpty ? null : (key: edges.first.key, below: pixels + viewportDimension - edges.first.edge);
@@ -490,9 +535,20 @@ class JumpList extends StatefulWidget {
     this.place,
     this.spots,
     this.reachBack,
+    this.back,
+    this.onNewest,
   });
 
   final ChatJumps jumps;
+
+  /// Changes when the app is back in front and something new came in the
+  /// open chat: at the newest, it goes to the new NEW line.
+  final Object? back;
+
+  /// Wanted while the chat waits for its newest message to be read
+  /// (GuildStore.readWaits): called once that's in view, after layout.
+  /// `scrolled`: the reader went there, it didn't open there.
+  final void Function(bool scrolled)? onNewest;
 
   /// Oldest first.
   final List<Json> messages;
@@ -564,6 +620,8 @@ class _JumpListState extends State<JumpList> {
     }
     if (old.visit != widget.visit) {
       _open();
+    } else if (old.back != widget.back && widget.newKey != null && jumps.atNewest) {
+      _toLine(widget.newKey!);
     } else if (!identical(old.messages, widget.messages)) {
       jumps._listChanged(old.messages, widget.messages);
     }
@@ -577,7 +635,9 @@ class _JumpListState extends State<JumpList> {
   }
 
   void _redraw() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {});
+    if (jumps.atNewest) _seen(true);
   }
 
   /// A chat was opened: to the message jumped to, its NEW line, where it
@@ -589,9 +649,7 @@ class _JumpListState extends State<JumpList> {
     final spot = _arrived ? widget.spots?.of(widget.place) : null;
     _arrived = false;
     final reachBack = widget.reachBack;
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted) return;
-      jumps._newBelow = 0;
+    _place(() async {
       if (target != null && await jumps.reveal(target, animate: false)) {
         jumps.flash(target);
         return;
@@ -604,10 +662,44 @@ class _JumpListState extends State<JumpList> {
     });
   }
 
+  void _toLine(String key) => _place(() async => await jumps.reveal(key, top: true, animate: false));
+
+  /// Puts the list where a chat opens, once it's laid out. Until it's
+  /// there, where it happens to be isn't where the reader is.
+  int _placing = 0;
+  bool _placed = false;
+  void _place(Future<void> Function() go) {
+    final n = ++_placing;
+    _placed = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      jumps._newBelow = 0;
+      await go();
+      if (!mounted || n != _placing) return;
+      _placed = true;
+      _seen(false);
+    });
+  }
+
+  /// Whether [JumpList.onNewest] has been told since the list last changed.
+  bool _asked = false;
+
+  /// After the next layout: is the newest message in view?
+  void _seen(bool scrolled) {
+    if (widget.onNewest == null || _asked) return;
+    _asked = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _asked = false;
+      if (mounted && _placed && jumps.atNewest) widget.onNewest?.call(scrolled);
+    });
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
   @override
   Widget build(BuildContext context) {
     final msgs = widget.messages;
     jumps._drew(msgs);
+    if (_placed) _seen(false);
     final n = msgs.length;
     final unread = widget.unread;
     final newKey = widget.newKey;

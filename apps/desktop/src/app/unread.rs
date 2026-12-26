@@ -40,6 +40,8 @@ pub(super) struct Jumps {
     /// Jump to Present's bar is drawn in the chat this frame (render_chat
     /// says, before the toasts are placed: they keep above it).
     pub present_up: bool,
+    /// The chat waits for its newest message to be read (reading.rs).
+    pub waiting: super::reading::Waiting,
 }
 
 pub(super) struct Visit {
@@ -261,9 +263,12 @@ impl GuildApp {
     }
 
     /// Apply the scroll asked for since the last draw (see [`Jumps::want`]),
-    /// and forget what came in below once we're back at the bottom.
-    pub(super) fn apply_scroll(&mut self) {
-        match self.jumps.want.take() {
+    /// and forget what came in below once we're back at the bottom. Whether
+    /// there was one.
+    pub(super) fn apply_scroll(&mut self) -> bool {
+        let want = self.jumps.want.take();
+        let moved = want.is_some();
+        match want {
             Some(Want::Bottom) => self.scroll.scroll_to_bottom(),
             Some(Want::Item(i)) => self.scroll.scroll_to_top_of_item(i),
             None => {
@@ -272,6 +277,7 @@ impl GuildApp {
                 }
             }
         }
+        moved
     }
 
     /// The bar over the messages: "4 new messages since 10:15 PM", Mark As

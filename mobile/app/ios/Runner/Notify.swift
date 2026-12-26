@@ -33,6 +33,8 @@ final class NotifyChannel: NSObject, UNUserNotificationCenterDelegate {
   private let wake: () -> Void
   /// A tap that launched the app, before Dart was listening.
   private var launchTarget: [String: Any]?
+  /// Dart has asked for it, and hears of taps itself from then on.
+  private var listening = false
   /// Dart has its "action" handler (it asked for [pending]).
   private var dartReady = false
   /// Presses from before Dart was listening, by press number.
@@ -182,6 +184,7 @@ final class NotifyChannel: NSObject, UNUserNotificationCenterDelegate {
       }
       result(nil)
     case "launchTarget":
+      listening = true
       result(launchTarget)
       launchTarget = nil
     // Mark read and Reply presses from before Dart was listening.
@@ -490,7 +493,8 @@ final class NotifyChannel: NSObject, UNUserNotificationCenterDelegate {
   }
 
   private func open(_ target: [String: Any]) {
-    launchTarget = target
-    channel.invokeMethod("opened", arguments: target)
+    // Once: both ways, the tap that launched us was told twice (Flutter
+    // keeps the first message for a listener that comes later).
+    if listening { channel.invokeMethod("opened", arguments: target) } else { launchTarget = target }
   }
 }

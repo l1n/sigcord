@@ -58,6 +58,7 @@ class MapSettings extends StatelessWidget {
       ),
       MapColours(src: host.src),
       row('sharing', Icons.share_location, host.sharing),
+      if (rowOf(host.view['gates'])?['title'] case final String title) own('gates', Icons.shield_outlined, title, () => openMapExtra(nav, host.src, 'map-gates')),
       row('places', Icons.place_outlined, host.places),
       row('footprint', Icons.directions_walk, host.footprint),
       row('explored', Icons.explore_outlined, () => openMapExtra(nav, host.src, 'map-explored')),

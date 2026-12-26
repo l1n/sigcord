@@ -456,9 +456,10 @@ pub enum BackendEvent {
     /// our devices changed it (Signal's "fetch latest: local profile").
     ProfileChanged { who: Aci },
     /// One of our apps' own payloads from `from`'s device `device` (see
-    /// [`Backend::send_app_payload`]). Backends pass on only bytes that
-    /// [`is_app_payload`] accepts.
-    AppPayload { from: Aci, device: u32, bytes: Vec<u8> },
+    /// [`Backend::send_app_payload`]). `at`: when Signal's server took it
+    /// (ms), which may be days before we came for it. Backends pass on only
+    /// bytes that [`is_app_payload`] accepts.
+    AppPayload { from: Aci, device: u32, at: u64, bytes: Vec<u8> },
 }
 
 /// How our apps' payloads start: one magic per kind (only the friend map's

@@ -60,6 +60,15 @@ pub fn mode_name(mode: &str) -> &'static str {
     }
 }
 
+/// What a rule shows someone instead (gates.rs); None: what we share.
+pub fn instead(i: Option<super::gates::Instead>) -> &'static str {
+    match i {
+        None => "As shared",
+        Some(super::gates::Instead::Approximate) => "Roughly",
+        Some(super::gates::Instead::Nothing) => "Nothing",
+    }
+}
+
 /// How long a share lasts: "always", "for 30 more min", "for 5 more h".
 pub fn until(until: Option<u64>, now: u64) -> String {
     match until {

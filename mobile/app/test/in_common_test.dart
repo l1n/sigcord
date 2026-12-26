@@ -102,7 +102,7 @@ class _Store extends GuildStore {
   @override
   Future<void> jumpToChat(String group, {String? server}) async => opened.add((group, server));
   @override
-  Future<void> selectServer(String id, {bool openFirst = false}) async => opened.add(('server', id));
+  Future<void> selectServer(String id, {bool openFirst = false, String? open}) async => opened.add(('server', id));
 }
 
 /// A screen with a button that runs [open] with its context.

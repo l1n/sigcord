@@ -13,8 +13,10 @@ import 'package:flutter/material.dart';
 import 'attachments.dart';
 import 'dms.dart' show PersonAvatar;
 import 'pure.dart';
+import 'staging.dart' show WaitingTile;
 import 'store.dart';
 import 'theme.dart';
+import 'waiting_view.dart';
 
 /// What a chat's composer takes up when it opens: set by the share picker.
 class ShareDraft {
@@ -100,6 +102,20 @@ class _SharePickerState extends State<_SharePicker> {
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
           child: Text(what, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.muted)),
         ),
+        // Look before choosing who gets it: a tap opens one full size. They
+        // can be taken away once they wait in the chat's composer.
+        if (s.files.any(viewableWaiting))
+          SizedBox(
+            height: 72,
+            child: ListView.separated(
+              key: const ValueKey('share-files'),
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+              itemCount: s.files.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              itemBuilder: (_, i) => WaitingTile(file: s.files[i], onOpen: () => viewWaiting(context, s.files, s.files[i])),
+            ),
+          ),
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
           child: TextField(

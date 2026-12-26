@@ -90,7 +90,9 @@ so nobody is told unseen.
 
 * A location that didn't send doesn't count: it's tried again after 15 s,
   then 30 s, and so on to 15 minutes, and so is a "Stop" (which would
-  otherwise leave us on their map). Each row of "You share with" says when
+  otherwise leave us on their map). One on its way when the app is closed for
+  good is owed again at the next start (`MapState::stopping`). Each row of
+  "You share with" says when
   one last went, or that none has (`words::went`): sent is all we know, as
   nothing comes back.
 * A friend we'd nothing from who now shares with us has just turned their
@@ -157,7 +159,33 @@ so nobody is told unseen.
 * What that costs: a friend who moves to a new phone or reinstalls, or whose
   older build doesn't keep it, sees it only once we choose again. A late Stop
   from a device of ours that used to be the source removes it too. Someone who
-  uninstalls without stopping stays on the map.
+  uninstalls without stopping stays on the map, as a ghost or at that spot.
+* **A location is forgotten after 24 hours in which nothing newer came**
+  (`forget.rs`), precise or approximate: off the map and out of
+  `friend-map.json.z`, with its trip, battery and place name, "with you", and
+  their day. Nothing tells the friend. What we share with them stays, and we
+  may ask them for their location again; the next one brings them back. It
+  used to stay for good if their Stop never came.
+  * It's a day since Signal took the last one, by our clock. The time in it has
+    no say: someone who sits still repeats an old one at every heartbeat. One
+    that waited a day for this device isn't shown, so a laptop opened after a
+    week doesn't bring back what the phone has forgotten; it does end a ghost
+    or a frozen spot from before it. If our clock was ahead, it's a day from
+    when it was put right. With a clock over a day fast, a device shows nobody.
+  * Checked every second, and as the app starts, before the map can be drawn.
+    An app that isn't running deletes nothing, and until it runs again a
+    home screen widget shows its copy, with how old that is.
+  * Only an app that runs has a heartbeat. So whoever shares from a computer
+    that's asleep, from a phone that's off, or from an iPhone that lies still
+    with sigcord closed, is gone after a day, till it moves or they open it.
+  * A ghost and a frozen spot aren't forgotten: nobody can tell one that
+    stands from one whose Stop was lost, and saying it daily would show when
+    the phone is used.
+  * "How they see you" goes on showing what went last to someone whom a rule
+    gives nothing now, however old: we can't tell whether their app forgets.
+  * Kept: the totals we compare and their stickers, which they sent by
+    themselves (a sticker lasts a day anyway), whom we met in *our* day,
+    and map tiles, which are of what was looked at, for whoever it was.
 * The end of a timed share still goes when the app next runs after it, once.
 * Place names go only to friends we chose to send them to (precise only).
   Weather is a separate opt-in per friend. It comes from Open-Meteo, asked
@@ -289,6 +317,92 @@ they're on the map.
 
 Both payloads are read as nothing by builds from before them.
 
+**Protected areas and close friends** (`friend_map::gates`). Rules of ours
+that make a share say less by where we are and how close someone is. Off until
+set up. They only ever lower a share, and everything is decided on the device
+that sends, before anything goes out. Nobody is told that there's a rule.
+
+* **A close friend** is marked by hand, for us alone. It isn't "Closest
+  friends" above, which a score decides: who sees our home mustn't change by
+  itself. The rules below don't apply to them. Blocking takes the mark away.
+* **A protected area** is a saved place, or a protected one since removed.
+  There, whoever isn't close gets it roughly or gets nothing, by area. Home
+  saved elsewhere takes its protection along, and the old spot keeps its own
+  until it's taken away.
+* **In another city**: by default for all who aren't close, or for one
+  person, roughly or nothing while we're apart. It's plain distance, and says
+  so: within 25 km counts as the same city, until it's over 30, with both
+  sides' uncertainty added. It goes by what they share with us. Nothing from
+  them, a ghost, a frozen spot, or not a word for 12 hours means we can't
+  tell, and that counts as apart. It's when they last said it that counts:
+  a phone that lies still repeats an old location, and an iPhone closed says
+  nothing at all, so a shorter time, or the location's own, had two friends
+  at home in one city lose each other every evening. But one their phone took
+  over a day ago says nothing however often it comes: a phone whose location
+  was switched off repeats its last. What that leaves: a friend who goes away
+  with their phone off, in flight mode, or an iPhone that may use location
+  only while sigcord is open, still counts as here for up to 12 hours.
+
+*What they see.* **Roughly** is Approximate, and in an area always the one cell
+round the area's middle, so it moves with nothing we do there. **Nothing** is
+silence, not "Stop": what they had stays and ages, and we end up "Out of
+reach", as with a phone that's off. A Stop at each arrival would announce it.
+Only when what they hold is something a rule made just now forbids does a Stop
+take it back. Ghosts and frozen spots say nothing of where we are, so no rule
+moves them; but a spot in a protected area can't be frozen at for someone who
+isn't close, and one frozen at earlier becomes the area's cell, or a Stop.
+
+*Side channels*, and what's done:
+
+* The last exact point before an area. It would circle the home, so an area
+  reaches past its size: 150 m, and 600 m round a middle set off at random by
+  up to 600 m. The offset is kept and used again for the same spot, or several
+  would average out. An uncertain fix that may be inside is inside; leaving
+  takes 150 m more, so a phone lying at the edge doesn't go in and out.
+* The moment of going in. The rough location waits its turn (5 minutes after
+  the last), so driving through shows only a gap. Leaving shows at once.
+* Battery, charging and weather: not sent with an area's cell to someone who
+  gets us exactly elsewhere, as charging says we've settled. Someone who
+  shares roughly always got them, and would miss them, so they stay.
+* Speed, heading, live, "at home", a place's name, distance and "with you":
+  only ever in an exact location. A protected place's name isn't sent even
+  from where its circle reaches past the area.
+* The last 24 hours is kept by them from what they were sent, so it has
+  nothing to hide; what we show ourselves as "given" follows the same.
+* A trip: rules hold on it. To a protected place it's "somewhere", with no
+  spot, distance or time, and its end isn't told where a rule holds.
+* Stickers can't be put or moved into an area for someone who isn't close.
+  What we listen to and what we've explored wait while someone gets nothing.
+* Looking at our pin doesn't make us live for someone who gets nothing.
+* "How they see you" is worked out from what went to them, rules applied.
+
+*Asked at the time.* On My Way is an explicit act, so it's neither overruled
+nor let through: if a rule would hide part of it, we're asked whether to keep
+to the rules or show the whole way, for that trip. Saying yes to someone who
+asks where we are opens their share editor, which says what a rule makes of it
+now, with the switch for a close friend beside it.
+
+*Our other devices.* The rules go to them with each change, and with a
+handover. Each entry goes by its newest change, the stricter on a tie. The
+device that sends our location confirms them; until it has, the page says that
+it may share as before, and the rules are sent again every 6 hours. A device
+too old for rules that takes over is handed each share as low as a rule could
+ever make it, and its own back as they were later. What's chosen by hand there
+is out of our reach.
+
+*What remains.* An exact location that someone has, from before a rule held or
+we stopped, goes when their app hears of it. If it never does (our phone was
+lost, or sigcord taken off it first), it goes a day after our last word;
+an app older than that rule keeps it until they turn their map off or block
+us. The day and about when we entered the wider area, and the
+direction of the last exact point. That we're awake: a buzz, a burst or an ask
+still goes when we send one. A trip's end can be guessed when someone who only
+follows us for the trip stops hearing. A friend may lie about where they are to
+seem near. Someone with us in the area may share their own location. Two people
+who both chose "nothing" in another city never hear that they're near again,
+until one shares otherwise: comparing in private would need a protocol of its
+own, so "Roughly" is the better choice between two who both set it.
+
 **What the screens read** (`friend_map::shape`). An ask's `at`, a burst's
 `id` and a story item's `id` stay the same for as long as they're there.
 Everything below comes
@@ -370,7 +484,8 @@ over what went to Ada.
   within 50 m for two minutes, as for a bump.
 * Unheard for 45 minutes is "Out of reach", with where they last were. An
   iPhone in a pocket sends only when it moves, so it says that at home too:
-  it's what we know, and "At home, for 3 h" would be a guess.
+  it's what we know, and "At home, for 3 h" would be a guess. After 24
+  hours they're off the map (Privacy model, above).
 * A day is kept 24 hours, in `friend-map.json.z` and nowhere else. It's
   forgotten at once when a friend stops or shares less exactly, with their
   name in anyone else's day, and all of it when the map goes off. Approximate,

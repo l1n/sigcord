@@ -23,6 +23,7 @@
 //! and the test platform keeps its clipboard, URLs, file prompts and
 //! "open with" to itself. The friend map draws its fixture tiles.
 
+mod arriving;
 mod call_links;
 mod chat_words;
 mod core_rules;
@@ -47,6 +48,7 @@ mod screen_words;
 mod seen_notes;
 mod several_lines;
 mod typed_shortcut;
+mod unsent;
 
 use super::*;
 // gpui's glob exports its own `test`; the `#[test]` its macro writes must be

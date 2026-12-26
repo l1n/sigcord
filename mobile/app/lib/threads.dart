@@ -249,9 +249,24 @@ class _ThreadScreenState extends State<ThreadScreen> {
 
   String get server => store.serverId ?? '';
 
+  /// What this thread's box holds, not sent, for when it's opened again: a
+  /// notification closes it over what's half typed (drafts.dart).
+  String get _draftKey => 'thread/${thread['id']}';
+
+  void _leaveDraft() {
+    // An edit's text isn't a draft.
+    if (editing != null) return;
+    store.drafts.leave(_draftKey, (text: text.text, mentions: text.mentions, files: staged, viewOnce: false, caption: null));
+  }
+
   @override
   void initState() {
     super.initState();
+    final draft = store.drafts.take(_draftKey);
+    if (draft != null) {
+      text.setWithMentions(draft.text, draft.mentions);
+      staged = draft.files;
+    }
     // For the quick switcher's recents (core's), as the desktop's thread panel.
     store.guild.call('note_visit', {'key': thread['id']}).catchError((_) => null);
     _load();
@@ -270,6 +285,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
 
   @override
   void dispose() {
+    _leaveDraft();
     _tick?.cancel();
     _jumps.dispose();
     _sub?.cancel();
@@ -448,7 +464,11 @@ class _ThreadScreenState extends State<ThreadScreen> {
         }
       });
     }
-    if (!mounted) return;
+    if (!mounted) {
+      // Closed meanwhile, its box kept: it went.
+      if (taken) store.drafts.take(_draftKey);
+      return;
+    }
     if (!taken) {
       setState(() {});
       return;

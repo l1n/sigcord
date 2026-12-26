@@ -61,6 +61,7 @@ const DART_LOGIC: &[(&str, &str)] = &[
     ("friend_map.dart _stickerWords", "draws: reads core's sticker words from the view"),
     ("invites.dart inviteModeLine", "draws: core's mode label and InviteStatus line"),
     ("invites.dart inviteStatusLine", "draws: core's InviteStatus line and its when_label"),
+    ("jump.dart _toLine", "draws: scrolls to the NEW line, as a chat opens at it"),
     ("jump.dart presentLabel", "draws: the scroll position's Jump to present words"),
     ("jump.dart toNewLine", "draws: scrolls to the NEW line"),
     ("map_host.dart pickArt", "draws: opens the emoji and sticker panel, and hands what it gave to core as an Art"),

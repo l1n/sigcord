@@ -17,6 +17,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:signal_guilds/attachments.dart' show PendingAttachment;
 import 'package:signal_guilds/composer_notice.dart';
+import 'package:signal_guilds/drafts.dart' show ChatDrafts;
 import 'package:signal_guilds/enter_key.dart';
 import 'package:signal_guilds/native.dart' show Guild;
 import 'package:signal_guilds/notice_lift.dart' show NoticeClear;
@@ -32,6 +33,9 @@ final _png = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQ
 
 class _Guild extends Fake implements Guild {
   final calls = <(String, Json)>[];
+
+  /// Core takes a thread's message once this is done.
+  Completer<void>? wait;
   List<Json> thread = [];
   final _changes = StreamController<Json>.broadcast();
 
@@ -47,6 +51,7 @@ class _Guild extends Fake implements Guild {
         return thread;
     }
     calls.add((method, params));
+    if (method == 'start_in_thread') await wait?.future;
     return null;
   }
 
@@ -56,6 +61,8 @@ class _Guild extends Fake implements Guild {
 /// No showNotice here: a Fake throws for it, so a notice that went to the
 /// SnackBar instead of the composer's line fails the test.
 class _Store extends Fake implements GuildStore {
+  @override
+  final drafts = ChatDrafts();
   @override
   late final enterKey = EnterKey((_, [__ = const {}]) async => false, () {});
   @override
@@ -176,12 +183,12 @@ void main() {
     messenger.setMockMethodCallHandler(SystemChannels.platform, null);
   });
 
-  Future<void> open(WidgetTester tester, {bool archived = false}) async {
+  Future<void> open(WidgetTester tester, {bool archived = false, String id = 't1'}) async {
     // Wide enough for the test font's message headers (message_view_test's).
     tester.view.physicalSize = const Size(1080, 3200);
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.reset);
-    final thread = {'id': 't1', 'name': 'Owls', 'group': 'g', 'root_author': 'ada', 'root_sent_at': _at, 'archived': archived, 'can_manage': false};
+    final thread = {'id': id, 'name': 'Owls', 'group': 'g', 'root_author': 'ada', 'root_sent_at': _at, 'archived': archived, 'can_manage': false};
     await tester.pumpWidget(MaterialApp(theme: buildTheme(), home: ThreadScreen(store: store, thread: thread)));
     for (var i = 0; i < 3; i++) {
       await tester.pump(const Duration(milliseconds: 100));
@@ -255,6 +262,46 @@ void main() {
     });
     expect(store.guild.sent('start_in_thread'), isEmpty);
     expect(find.byType(PendingAttachment), findsNothing);
+    expect(box(tester), isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('what’s half typed waits for its thread to be opened again, and goes once', (tester) async {
+    await open(tester);
+    await tester.tap(find.byTooltip('Attach a file'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Photo'));
+    await tester.pump();
+    await tester.enterText(field(), 'half said');
+    // Closed over it, as a notification for another chat does.
+    await tester.pumpWidget(const SizedBox());
+    // Another thread's box has nothing of it.
+    await open(tester, id: 't2');
+    expect((box(tester), pictureWaits()), ('', false));
+    await tester.pumpWidget(const SizedBox());
+
+    await open(tester);
+    expect((box(tester), pictureWaits()), ('half said', true));
+    // An edit's text isn't a draft.
+    await tester.longPress(find.textContaining('which owl?', findRichText: true));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit Message'));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox());
+    await open(tester);
+    expect(box(tester), isEmpty);
+
+    // Closed while core takes it: gone from the box all the same.
+    await tester.enterText(field(), 'on its way');
+    store.guild.wait = Completer<void>();
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await pumpUntil(tester, () => store.guild.sent('start_in_thread').isNotEmpty, 'core to be handed it');
+    await tester.pumpWidget(const SizedBox());
+    store.guild.wait!.complete();
+    await tester.pump();
+    expect(store.guild.sent('start_in_thread'), hasLength(1));
+    await open(tester);
     expect(box(tester), isEmpty);
     await tester.pumpWidget(const SizedBox());
   });

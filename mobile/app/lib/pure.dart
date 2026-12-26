@@ -936,6 +936,9 @@ class Pure {
   /// The composer's placeholder while files wait above it for a new message.
   static String waitingPlaceholder(bool viewOnce) => call('waiting_placeholder', {'view_once': viewOnce}) as String;
 
+  /// A waiting picture's thumbnail, said aloud: "Open owl.png".
+  static String openWaiting(String name) => call('open_waiting', {'name': name}) as String;
+
   /// The line under waiting files ([sizes] in bytes, 0 if unknown); [caption]:
   /// the box is for a new message, not an edit.
   static String waitingLine(List<int> sizes, {bool viewOnce = false, bool caption = true}) =>

@@ -50,11 +50,34 @@ class MainActivity : FlutterActivity() {
     override fun shouldDestroyEngineWithHost(): Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        Native.host?.takeIf { it !== this }?.giveWay()
         Native.attach(this)
         super.onCreate(savedInstanceState)
-        callAction(intent)
+        // Android remakes a window it ended from the intent that first
+        // opened it: what that asked for was done then (a share was offered
+        // again each time the app was started anew).
+        val again = savedInstanceState != null || (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        if (!again) arrived(intent)
+    }
+
+    /** What we were opened, or come back to, for: once each. */
+    private fun arrived(intent: Intent) {
+        takeLink(intent)?.let { if (linksHeard) files?.invokeMethod("link", it) else link = it }
         takeShare(intent)
+        Native.notify?.opened(intent)
+        callAction(intent)
         MapWidgets.opened(intent)
+    }
+
+    /**
+     * Another window takes the app over: a link from the browser, say, with
+     * a picker of ours open here (Android then starts a new one on top).
+     * There's one Flutter engine, which goes with the new window, so Back
+     * would come to an empty one. This closes, and its picker with it.
+     */
+    private fun giveWay() {
+        if (pending != null) finishActivity(PICK)
+        finish()
     }
 
     override fun onResume() {
@@ -78,6 +101,9 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        // Dart outlives us: it isn't left waiting for a picker.
+        pending?.success(null)
+        pending = null
         Native.detach(this)
         super.onDestroy()
     }
@@ -151,7 +177,11 @@ class MainActivity : FlutterActivity() {
                     result.success(app ?: "chooser")
                 }
                 // A signal.group link we were opened with (then cleared).
-                "launchLink" -> result.success(takeLink(intent))
+                "launchLink" -> {
+                    linksHeard = true
+                    result.success(link)
+                    link = null
+                }
                 // Something shared to us, once its files are copied in
                 // (then it's gone); "shareReady" says when there is one.
                 "takeShare" -> {
@@ -228,11 +258,7 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        takeLink(intent)?.let { files?.invokeMethod("link", it) }
-        takeShare(intent)
-        Native.notify?.onNewIntent(intent)
-        callAction(intent)
-        MapWidgets.opened(intent)
+        arrived(intent)
         Flavour.newIntent(intent)
     }
 
@@ -453,6 +479,11 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val PICK = 0x5167
+
+        /** A link we were opened with, till Dart asks ("launchLink"); then
+         * it hears of them itself. Not a window's: Dart outlives those. */
+        private var link: String? = null
+        private var linksHeard = false
         private const val MAX_BYTES = 100L * 1024 * 1024
 
         fun safeName(name: String): String {

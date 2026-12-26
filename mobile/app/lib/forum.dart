@@ -22,6 +22,7 @@ import 'sending.dart';
 import 'store.dart';
 import 'theme.dart';
 import 'threads.dart';
+import 'waiting_view.dart';
 
 class ForumView extends StatefulWidget {
   const ForumView({super.key, required this.store});
@@ -406,7 +407,13 @@ Future<void> showNewMediaPost(BuildContext context, GuildStore store) async {
                 borderRadius: BorderRadius.circular(10),
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
-                  onTap: () => choose(set),
+                  key: const ValueKey('post-file'),
+                  // Once chosen, it opens full size; Change chooses another.
+                  onTap: file == null
+                      ? () => choose(set)
+                      : () => viewWaiting(ctx, [file!], file!, onRemove: (_) {
+                            if (ctx.mounted) set(() => file = preview = null);
+                          }),
                   child: SizedBox(
                     height: 180,
                     child: file == null
@@ -417,9 +424,19 @@ Future<void> showNewMediaPost(BuildContext context, GuildStore store) async {
                           ])
                         : Stack(fit: StackFit.expand, children: [
                             if (preview != null)
-                              Image.memory(preview!, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox())
+                              Image.memory(preview!, fit: BoxFit.cover, cacheWidth: 1080, semanticLabel: Pure.openWaiting(file!.name), errorBuilder: (_, __, ___) => const SizedBox())
                             else
-                              Icon(Icons.movie_outlined, size: 40, color: Palette.muted),
+                              Icon(Icons.movie_outlined, size: 40, color: Palette.muted, semanticLabel: Pure.openWaiting(file!.name)),
+                            Positioned(
+                              top: 4,
+                              right: 4,
+                              child: TextButton(
+                                key: const ValueKey('post-file-change'),
+                                style: TextButton.styleFrom(foregroundColor: Colors.white, backgroundColor: Colors.black54),
+                                onPressed: () => choose(set),
+                                child: Text(form['change'] as String),
+                              ),
+                            ),
                             Positioned(
                               left: 8,
                               bottom: 8,

@@ -411,8 +411,8 @@ Desktop and Discord update themselves: no server of our own.
     HID system's count, which needs no permission); none of our messages
     still going (`Client::sends_going`) and no attachment being saved;
     no text in a composer or thread composer, no message being edited,
-    no files staged, no dialog open. The desktop keeps no drafts, so
-    unsent text holds it. The relaunch doesn't take the focus unless the
+    no files staged, no dialog open. The desktop's drafts, each chat's
+    own, aren't saved, so unsent text in any chat holds it. The relaunch doesn't take the focus unless the
     window was in front (`open -g`), and starts hidden if the app was.
     The window comes back where it was (frame, zoomed or full screen)
     and the chat and thread that were open come back too.

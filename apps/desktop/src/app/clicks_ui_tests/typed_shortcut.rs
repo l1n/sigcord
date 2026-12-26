@@ -23,19 +23,19 @@ impl Sweep {
     }
 
     /// Type into the open thread's composer as a keyboard does.
-    fn type_in_thread(&self, text: &str) {
+    pub(super) fn type_in_thread(&self, text: &str) {
         self.update(|a, w, cx| a.thread.as_ref().expect("a thread").composer.clone().update(cx, |s, cx| s.focus(w, cx)));
         self.vcx().simulate_input(text);
         self.draw();
     }
 
-    fn thread_text(&self) -> String {
+    pub(super) fn thread_text(&self) -> String {
         let app = self.app();
         self.cx.read(|cx| app.read(cx).thread.as_ref().map(|t| t.composer.read(cx).value().to_string())).unwrap_or_default()
     }
 
     /// Ada says `says`, with a thread on it, opened.
-    fn open_thread_on(&self, says: &str) {
+    pub(super) fn open_thread_on(&self, says: &str) {
         self.ada_says(says);
         let app = self.app();
         let root = self.cx.read(|cx| app.read(cx).debug_ref_containing(says)).unwrap();

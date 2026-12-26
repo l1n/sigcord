@@ -217,3 +217,58 @@ fn a_trip_is_told_to_those_ticked(cx: &mut TestAppContext) {
     trip(cx);
     assert_eq!(picks(cx).unwrap().len(), all.len());
 }
+
+/// The rules: a close friend and a protected place from the settings, what
+/// they make of a share in its editor, and what's asked before a trip.
+#[gpui_kit::test]
+fn protected_areas_and_close_friends(cx: &mut TestAppContext) {
+    let (w, cx) = open_map(cx);
+    let you = w.demo.you.clone();
+    let me = you.map_view().me.unwrap();
+    w.runtime.block_on(you.map_share(&w.demo.bots[1].me(), Share { mode: Some(ShareMode::Precise), ..Default::default() })).unwrap();
+    let name = you.display_name(&w.demo.bots[1].me());
+    // Wherever the demo has us, that's a place of ours.
+    you.map_add_place("Here", PlaceKind::Custom, me.lat, me.lon).unwrap();
+    let i = you.map_view().gates.areas.iter().position(|a| a.name == "Here").unwrap();
+    click(cx, "map-settings");
+    click(cx, "map-to-gates");
+    assert!(shows(cx, "map-gates"));
+    click(cx, "map-close-add");
+    until(cx, "whom to tick", |cx| cx.debug_bounds("map-tick-Ada").is_some());
+    click(cx, "map-tick-Ada");
+    until(cx, "a close friend", |_| you.map_view().gates.close.iter().any(|p| p.name == "Ada"));
+    keys(cx, "escape");
+    // Drawn from the view, read again a moment after core has it.
+    until(cx, "back to the page", |cx| shows(cx, "map-gates") && shows(cx, "map-close-Ada"));
+    cx.update(|_, cx| {
+        w.map.update(cx, |m, cx| {
+            let area = m.view.gates.areas[i].clone();
+            let c = m.client.clone();
+            m.run(cx, async move { c.map_area(&guild_core::friend_map::gates::Spot::Place(area.place.unwrap()), None, Some(guild_core::friend_map::gates::Instead::Nothing)).await }, |_, _, _| {});
+        })
+    });
+    until(cx, "the area", |_| you.map_view().shares.iter().any(|s| s.name == name && s.rule.is_some()));
+    cx.update(|_, cx| w.map.update(cx, |m, cx| m.debug_edit_share(&name, cx)));
+    until(cx, "what the rule makes of it", |cx| shows(cx, "map-rule-now") && shows(cx, "map-share-rule"));
+    // Their row above says it once the view is read again, a moment after the
+    // editor does, and moves the switch: pressed in between, it's missed.
+    let row = |cx: &mut VisualTestContext| cx.update(|_, cx| w.map.read(cx).view.shares.iter().any(|s| s.name == name && s.rule.is_some()));
+    click(cx, "map-close-friend");
+    until(cx, "nothing holds for a close friend", |cx| !shows(cx, "map-rule-now") && !row(cx));
+    click(cx, "map-close-friend");
+    until(cx, "it holds again", |cx| shows(cx, "map-rule-now") && row(cx));
+    // On My Way to them asks; kept to the rules, it goes.
+    let who = w.demo.bots[1].me();
+    cx.update(|_, cx| {
+        w.map.update(cx, |m, cx| {
+            m.to_page(Tab::Friends, cx);
+            m.trip_pick = Some((TripDest::Place { name: "Market".into(), lat: 37.8, lon: -122.45 }, BTreeSet::from([who])));
+            cx.notify();
+        })
+    });
+    draw(cx);
+    click(cx, "map-trip-go");
+    assert!(shows(cx, "map-trip-ask") && you.map_view().trip.is_none());
+    click(cx, "map-trip-keep");
+    until(cx, "the trip", |_| you.map_view().trip.is_some());
+}

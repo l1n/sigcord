@@ -81,6 +81,27 @@ Future<void> notifyWaitDemo(GuildStore store) async {
   }
 }
 
+/// SG_OPEN=notify-thread: once the app has left the screen, Grace replies in
+/// a thread on #general's poll. A tap on its notification opens the thread.
+Future<void> notifyThreadDemo(GuildStore store) async {
+  final poll = store.messages.lastWhere((m) => m['poll'] != null);
+  await store.guild.call('create_thread', {'group': poll['group'], 'author': poll['author'], 'sent_at': poll['sent_at'], 'name': 'snack logistics'});
+  final thread = (await store.threads()).first['id'] as String;
+  await _quiet(store);
+  Future<void> wait() => Future<void>.delayed(const Duration(milliseconds: 100));
+  while (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+    await wait();
+  }
+  while (true) {
+    try {
+      await store.guild.call('demo_post', {'group': poll['group'], 'text': 'coffee is on me', 'thread': thread});
+      return;
+    } catch (_) {
+      await wait(); // Her app hasn't heard of the thread yet.
+    }
+  }
+}
+
 Future<void> notifyAwayDemo(GuildStore store) async {
   final named = await _quiet(store);
   final family = named('Family'), books = named('Book Club');

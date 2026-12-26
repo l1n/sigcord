@@ -630,7 +630,8 @@ fn a_paste_that_cant_go_never_reads_the_picture(cx: &mut TestAppContext) {
     assert_eq!(notice(&w, cx).as_deref(), Some("Edits can only change text. Files go in a post here: start one with New Post."));
     assert_eq!(reads(), before);
 
-    // Back in #general, an edit's paste reads it and it waits below.
+    // Back in #general, an edit's paste reads it and it waits below, after
+    // the one that waited there all along (app/drafts.rs).
     cx.update(|_, cx| app.update(cx, |a, cx| a.debug_select_channel("general", cx)));
     until(cx, "the app shows ours", |cx| cx.update(|_, cx| app.read(cx).messages.iter().any(|m| m.sent_at == sent_at)));
     start_edit(&w, cx, g, sent_at, "deploying in 5 minutes");
@@ -638,5 +639,5 @@ fn a_paste_that_cant_go_never_reads_the_picture(cx: &mut TestAppContext) {
     assert!(cx.update(|_, cx| app.update(cx, |a, cx| a.paste_from_clipboard_into_edit(Stage::Channel, &address(), cx))));
     assert_eq!(reads(), before + 1);
     assert_eq!(notice(&w, cx).as_deref(), Some("Edits can only change text. The picture is waiting below to send as a new message."));
-    assert_eq!(staged(&w, cx, Stage::Channel).len(), 1);
+    assert_eq!(staged(&w, cx, Stage::Channel).len(), 2);
 }

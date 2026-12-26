@@ -346,6 +346,7 @@ mod tests {
         let state = serde_json::from_str(&serde_json::to_string(&m.state).unwrap()).unwrap();
         let mut m = FriendMap::new(state, Timings::default());
         assert_eq!(m.story(Some(&a("ada")), now, &name).items.len(), 3);
+        hear(&mut m, "ada", T0 + 25 * 60 * MIN, 1_800.0, None);
         m.tick(T0 + 26 * 60 * MIN);
         assert!(m.state.lives[&a("ada")].parts.len() <= 1, "where she still is, if anywhere");
     }
@@ -356,7 +357,7 @@ mod tests {
         let (me, bea) = (a("me"), a("bea"));
         let mut m = on();
         let mut hers = on();
-        m.add_place("Home", PlaceKind::Home, 37.77, -122.45, None).unwrap();
+        m.add_place("Home", PlaceKind::Home, 37.77, -122.45, None, T0).unwrap();
         m.set_share(&bea, Share { mode: Some(ShareMode::Precise), ..Default::default() }, T0).unwrap();
         let mut quiet = 0;
         for i in 0..80u64 {
@@ -388,7 +389,7 @@ mod tests {
         m.take_dirty();
         for mode in [None, Some(ShareMode::Precise), Some(ShareMode::Approximate), Some(ShareMode::Ghost)] {
             for who in [&bea, &a("cy")] {
-                let v = m.seen_as(who, "Bea".into(), (me.clone(), "Me".into()), Some(&Share { mode, place_names: true, weather: true, ..Default::default() }), now);
+                let v = m.seen_as(who, "Bea".into(), (me.clone(), "Me".into()), Some((&Share { mode, place_names: true, weather: true, ..Default::default() }, None)), now);
                 assert_eq!(v.pin.is_some(), mode.is_some());
                 assert_eq!(v.story.items.is_empty(), mode != Some(ShareMode::Precise) || who != &bea, "{mode:?}");
             }
@@ -404,7 +405,7 @@ mod tests {
     fn how_they_see_us_names_them() {
         let (me, bea) = (a("me"), a("bea"));
         let mut m = on();
-        m.add_place("Studio", PlaceKind::Custom, 37.77, -122.45, None).unwrap();
+        m.add_place("Studio", PlaceKind::Custom, 37.77, -122.45, None, T0).unwrap();
         m.set_share(&bea, Share { mode: Some(ShareMode::Precise), place_names: true, ..Default::default() }, T0).unwrap();
         let mut last = T0;
         for i in 0..=20 {

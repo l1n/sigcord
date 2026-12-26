@@ -96,12 +96,28 @@ class _ChannelViewState extends State<ChannelView> {
     if (d == null || d.group != store.group) return;
     store.shareDraft = null;
     if (d.text.isNotEmpty) {
+      // After what was typed here already.
+      final typed = text.text.trim().isEmpty ? '' : '${text.text}\n';
       setState(() {
-        text.text = d.text;
-        text.selection = TextSelection.collapsed(offset: text.text.length);
+        text.setWithMentions('$typed${d.text}', typed.isEmpty ? const [] : text.mentions);
       });
     }
     _stageAll(d.files);
+  }
+
+  /// The box as it is, for when [chat] is opened again (drafts.dart).
+  void _leaveDraft(String? chat) {
+    // An edit's text isn't a draft.
+    if (_editingKey != null) return;
+    store.drafts.leave(chat, (text: text.text, mentions: text.mentions, files: pending, viewOnce: _viewOnce, caption: _captionStash));
+  }
+
+  void _takeDraft(String? chat) {
+    final d = store.drafts.take(chat);
+    text.setWithMentions(d?.text ?? '', d?.mentions ?? const []);
+    pending = d?.files ?? [];
+    _viewOnce = d?.viewOnce ?? false;
+    _captionStash = d?.caption;
   }
 
   void _clearPending() {
@@ -156,6 +172,7 @@ class _ChannelViewState extends State<ChannelView> {
   void initState() {
     super.initState();
     _group = store.group;
+    _takeDraft(_group);
     text.addListener(_onText);
     focus.onKeyEvent = _lists.keys(store.enterKey.keys(text, _enter));
     _lists.addListener(_onText);
@@ -181,15 +198,16 @@ class _ChannelViewState extends State<ChannelView> {
   @override
   void didUpdateWidget(ChannelView old) {
     super.didUpdateWidget(old);
-    _syncEditing();
-    // A picked file belongs to the channel it was picked in.
+    // What's typed and picked belongs to the chat it was typed in.
     if (store.group != _group) {
+      _leaveDraft(_group);
       _group = store.group;
-      _clearPending();
+      _editingKey = null;
+      _takeDraft(_group);
       _notice.clear();
-      text.forgetMentions();
       if (_panelOpen) WidgetsBinding.instance.addPostFrameCallback((_) => _dock.currentState?.close(now: true));
     }
+    _syncEditing();
     _takeShareDraft();
   }
 
@@ -212,6 +230,7 @@ class _ChannelViewState extends State<ChannelView> {
 
   @override
   void dispose() {
+    _leaveDraft(_group);
     _jumps.dispose();
     _tick?.cancel();
     _notice.dispose();
@@ -262,6 +281,8 @@ class _ChannelViewState extends State<ChannelView> {
       return;
     }
     final files = pending;
+    // Another chat may be open by the time a send is refused.
+    final chat = _group;
     if (files.isNotEmpty) {
       final once = _viewOnce;
       final (typed, picked) = (text.text, text.mentions);
@@ -273,7 +294,9 @@ class _ChannelViewState extends State<ChannelView> {
       // Refused: the files and what was typed come back (core queued none),
       // unless something else took their place meanwhile (as the
       // desktop's composer does).
-      if (!taken) {
+      if (!taken && (!mounted || _group != chat)) {
+        store.drafts.giveBack(chat, typed, picked, files, once);
+      } else if (!taken) {
         if (mounted && pending.isEmpty) {
           setState(() {
             pending = files;
@@ -289,6 +312,7 @@ class _ChannelViewState extends State<ChannelView> {
     if (group != null && await commandUnfinished(store, group, t)) return;
     final (typed, picked) = (text.text, text.mentions);
     void back() {
+      if (!mounted || _group != chat) return store.drafts.giveBack(chat, typed, picked);
       if (mounted && text.text.isEmpty) text.setWithMentions(typed, picked);
     }
 
@@ -403,6 +427,8 @@ class _ChannelViewState extends State<ChannelView> {
             place: store.group,
             spots: store.scrollSpots,
             reachBack: store.reachBack,
+            back: store.back,
+            onNewest: store.readWaits ? (scrolled) => store.reachedNewest(scrolled: scrolled) : null,
             unread: store.unreadDismissed ? null : marker,
             onMarkRead: store.dismissUnread,
             end: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -478,6 +504,8 @@ class _ChannelViewState extends State<ChannelView> {
             files: pending,
             onRemove: (i) {
               _notice.clear();
+              // View-once took the caption out of the box: back it comes.
+              if (pending.length == 1 && _viewOnce && editing == null) _setViewOnce(false);
               setState(() {
                 if (pending.length == 1) {
                   _clearPending();

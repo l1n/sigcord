@@ -350,6 +350,14 @@ pub struct PostForm {
 }
 
 impl PostForm {
+    /// The viewer's Remove: no picture or video, as before one was chosen.
+    pub(super) fn drop_file(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
+        if self.file.as_deref() == Some(path) {
+            self.file = None;
+            cx.notify();
+        }
+    }
+
     fn pick_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let rx = crate::dialogs::choose(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(self.words.choose.clone().into()) }, cx);
         cx.spawn_in(window, async move |this, cx| {
@@ -372,17 +380,19 @@ impl PostForm {
 impl Render for PostForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let chips = tag_chips(&self.tags.clone(), &self.picked.clone(), cx, |f: &mut PostForm| &mut f.picked);
-        let is_image = self.file.as_ref().is_some_and(|p| media::image_format(&std::fs::read(p).unwrap_or_default()).is_some());
+        let is_image = self.file.as_ref().is_some_and(|p| media::image_head(p).is_some());
+        // A click on it opens it full size (viewer/waiting.rs).
+        let (me, app) = (cx.entity(), self.app.clone());
         let file_row = self.media.then(|| {
             div()
                 .flex()
                 .items_center()
                 .gap_3()
-                .child(match (&self.file, is_image) {
+                .child(viewer::opens_post_file(&me, &app, self.file.as_ref(), match (&self.file, is_image) {
                     (Some(p), true) => div().size(px(64.)).rounded(px(6.)).overflow_hidden().child(img(p.clone()).size(px(64.)).object_fit(ObjectFit::Cover)),
                     (Some(_), false) => div().size(px(64.)).rounded(px(6.)).bg(t::hover_strong()).flex().items_center().justify_center().child(tw::icon("film", px(24.)).text_color(t::muted())),
                     (None, _) => div().size(px(64.)).rounded(px(6.)).border_1().border_dashed().border_color(t::border()).flex().items_center().justify_center().child(tw::icon("image-plus", px(24.)).text_color(t::faint())),
-                })
+                }))
                 .child(
                     div()
                         .flex_1()

@@ -9,13 +9,18 @@
 //! twin is mobile/app/lib/image_viewer.dart. A view-once photo opens here
 //! locked: no copy, save or open elsewhere (view_once.rs). Videos and GIFs
 //! play here too, among the chat's pictures, with their controls
-//! (playback.rs: Space plays or pauses, M mutes).
+//! (playback.rs: Space plays or pauses, M mutes). A file still waiting to be
+//! sent opens here too, with Remove and no copy, save or open elsewhere
+//! (viewer/waiting.rs).
 //!
 //! Also the small card a custom emoji opens on a click, as Discord's does:
 //! it isn't a photo, so not the viewer. A sticker opens its pack instead
 //! (stickers.rs).
 
 use super::*;
+
+mod waiting;
+pub(super) use waiting::{opens_post_file, Unsent};
 
 /// How far a picture zooms past fitted.
 pub(super) const MAX_ZOOM: f32 = 8.;
@@ -65,6 +70,9 @@ pub(super) struct Viewer {
     /// The shown picture's pixels, once it's in (for zooming between frames).
     dims: Option<(u32, u32)>,
     focus: FocusHandle,
+    /// The files are waiting to be sent: where, and what had the keyboard
+    /// (waiting.rs).
+    unsent: Option<Unsent>,
 }
 
 /// The viewer, and the emoji card (one field on GuildApp).
@@ -98,6 +106,12 @@ impl Viewer {
     /// Showing a view-once photo: nothing may leave it.
     fn once(&self) -> bool {
         self.items.iter().any(|i| matches!(i.pic, Pic::Once(..) | Pic::OnceVideo(_)))
+    }
+
+    /// Nothing may be copied, saved or opened elsewhere: view-once media,
+    /// and what hasn't been sent (it's the person's own file).
+    fn locked(&self) -> bool {
+        self.once() || self.unsent.is_some()
     }
 
     /// The view-once video it shows, if that's what it shows.
@@ -203,7 +217,7 @@ impl GuildApp {
         self.user_card = None;
         self.webhook_card = None;
         self.viewing.emoji = None;
-        self.viewing.open = Some(Viewer { index: index.min(items.len() - 1), items, zoom: 1., pan: (0., 0.), drag: None, dragged: false, copied: None, dims: None, focus });
+        self.viewing.open = Some(Viewer { index: index.min(items.len() - 1), items, zoom: 1., pan: (0., 0.), drag: None, dragged: false, copied: None, dims: None, focus, unsent: None });
         cx.notify();
     }
 
@@ -273,6 +287,9 @@ impl GuildApp {
             if v.once() {
                 self.view_once_closed();
             }
+            if let Some(u) = v.unsent {
+                u.give_back_focus(v.focus, cx);
+            }
             cx.notify();
         }
     }
@@ -299,7 +316,7 @@ impl GuildApp {
     }
 
     /// The shown picture's pixels, if it's in (as last drawn).
-    fn viewer_dims(&self) -> Option<(u32, u32)> {
+    pub(super) fn viewer_dims(&self) -> Option<(u32, u32)> {
         self.viewing.open.as_ref()?.dims
     }
 
@@ -389,10 +406,10 @@ impl GuildApp {
     }
 
     pub(super) fn viewer_key(&mut self, k: VKey, window: &mut Window, cx: &mut Context<Self>) {
-        let once = self.viewing.open.as_ref().is_some_and(|v| v.once());
+        let locked = self.viewing.open.as_ref().is_some_and(|v| v.locked());
         match k {
-            // Nothing leaves a view-once photo.
-            VKey::Copy | VKey::Save if once => {}
+            // Nothing leaves a view-once photo, nor one not sent yet.
+            VKey::Copy | VKey::Save if locked => {}
             VKey::PlayPause => self.viewer_video_toggle(cx),
             VKey::Mute => self.viewer_video_mute(cx),
             VKey::Close => self.close_viewer(cx),
@@ -461,6 +478,7 @@ impl GuildApp {
         let v = self.viewing.open.as_ref()?;
         let (item, index, n, zoom, pan, focus) = (v.items[v.index].clone(), v.index, v.items.len(), v.zoom, v.pan, v.focus.clone());
         let copied = v.copied.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
+        let (locked, unsent) = (v.locked(), v.unsent.is_some());
         let (ax, ay, aw, ah) = self.viewer_area(window);
         let video = item.pic.video();
         let played = if video { self.viewer_video(&item.pic, (ax, ay, aw, ah), window, cx) } else { None };
@@ -519,8 +537,7 @@ impl GuildApp {
                 .tooltip_text(tip)
                 .child(tw::icon(icon, px(20.)).text_color(rgb(0xffffff)))
         };
-        let file = matches!(item.pic, Pic::File(_));
-        let once = matches!(item.pic, Pic::Once(..) | Pic::OnceVideo(_));
+        let file = matches!(item.pic, Pic::File(_)) && !locked;
         // The keys' names on this platform (keys.rs reads Ctrl off a Mac).
         let mac = cfg!(target_os = "macos");
         let mut actions = div().flex().items_center().gap_1();
@@ -549,7 +566,7 @@ impl GuildApp {
             )
             .child(btn("viewer-zoom-in", "zoom-in", if mac { "Zoom in (⌘+)" } else { "Zoom in (Ctrl++)" }).on_click(cx.listener(|this, _, w, cx| this.viewer_zoom(1.5, None, w, cx))));
         }
-        if !once {
+        if !locked {
             if !video {
                 actions = actions.child(div().w(px(1.)).h(px(20.)).mx_1().bg(rgba(0xffffff33))).child(if copied {
                     div().px_2().text_sm().child("Copied").into_any_element()
@@ -568,6 +585,13 @@ impl GuildApp {
             if guild_core::media::play_kind(&a) == Some(guild_core::media::Play::Video) {
                 actions = actions.child(btn("viewer-system", "square-arrow-out-up-right", "Open in your video player").on_click(cx.listener(move |this, _, _, cx| this.open_video_elsewhere(a.clone(), cx))));
             }
+        }
+        if unsent {
+            actions = actions.child(
+                btn("viewer-remove", "trash", guild_core::chat_words::REMOVE_ATTACHMENT)
+                    .debug_selector(|| "viewer-remove".into())
+                    .on_click(cx.listener(|this, _, _, cx| this.viewer_remove(cx))),
+            );
         }
         actions = actions.child(btn("viewer-close", "x", "Close (Esc)").on_click(cx.listener(|this, _, _, cx| this.close_viewer(cx))));
         let bar = div()
@@ -664,7 +688,9 @@ impl GuildApp {
             .when(n > 1 && index > 0, |d| d.child(arrow("viewer-prev", "chevron-left", true, -1)))
             .when(n > 1 && index + 1 < n, |d| d.child(arrow("viewer-next", "chevron-right", false, 1)))
             .child(bar);
-        Some(deferred(overlay).with_priority(10).into_any_element())
+        // Over New Post's dialog when it's that one's file (dialogs are at 10
+        // and up, after us).
+        Some(deferred(overlay).with_priority(if unsent { 90 } else { 10 }).into_any_element())
     }
 
     // ------------------------------------------------------------ emoji card

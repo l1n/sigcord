@@ -144,3 +144,18 @@ their own.
   apps' commands, as a use in a reply isn't sent to the app.
   New Post's message has the first two, and whom it mentions goes out as a
   mention; "/" isn't offered, as a post starts with a message.
+
+## Drafts (`lib/drafts.dart`, `app/drafts.rs`)
+
+* **Each chat its own.** What's typed and not sent (the text with its
+  mentions, the files waiting, the view-once switch) stays in the chat it
+  was typed in, and is there when that's opened again. One box serves every chat, and it carried its words along to the
+  next one opened: a tap on a notification put them in front of other
+  people.
+* **A refused send** goes back to its own chat, if that was left meanwhile.
+* **Not saved.** Drafts last as long as the app runs, on this device. The
+  computer's updates wait for them (Updates). Saving them would mean unsent
+  words on disk; Signal keeps its own that way, so it could come.
+* **A thread's box is its own**, and is kept the same way, with its files,
+  when the thread is closed: a notification closes it over a reply half
+  typed.

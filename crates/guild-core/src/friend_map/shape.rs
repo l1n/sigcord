@@ -274,6 +274,8 @@ pub struct SeenAs {
     /// Our pin and card on their map; None: they see nothing.
     pub pin: Option<FriendView>,
     pub story: StoryView,
+    /// One of our rules holds it (gates.rs), said to us.
+    pub rule: Option<String>,
 }
 
 /// The livelier half's buttons and headings, said once for every app.

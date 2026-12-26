@@ -527,6 +527,12 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
         frames(handle, cx).await;
         frames(handle, cx).await;
         let _ = capture(handle, shot("01b-pasted-picture"), cx);
+        // A click on it: full size before it's sent, with Remove.
+        let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_view_unsent(0, window, cx)));
+        frames(handle, cx).await;
+        frames(handle, cx).await;
+        let _ = capture(handle, shot("01c-waiting-picture-open"), cx);
+        let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_close_viewer(cx)));
         let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_unstage(false, cx)));
 
         // Reaction picker with the server's custom emoji.
@@ -4928,7 +4934,7 @@ async fn friend_map(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl
         }
         frames(handle, cx).await;
         let _ = capture(handle, shot("83-friend-map"), cx);
-        let steps: [(&str, Box<dyn Fn(&mut crate::friend_map::MapScreen, &mut Context<crate::friend_map::MapScreen>)>); 27] = [
+        let steps: [(&str, Box<dyn Fn(&mut crate::friend_map::MapScreen, &mut Context<crate::friend_map::MapScreen>)>); 28] = [
             ("83a-friend-map-pin", Box::new(|m, cx| m.debug_select("Ada", cx))),
             ("83b-friend-map-on-my-way", Box::new(|m, cx| m.debug_select("Grace", cx))),
             // Stickers: ours, a friend's, and one being put up.
@@ -4953,6 +4959,7 @@ async fn friend_map(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl
             ("83y-friend-map-closest", Box::new(|m, cx| m.debug_tab(crate::friend_map::Tab::Closest, false, cx))),
             ("83ya-friend-map-listening", Box::new(|m, cx| m.debug_tab(crate::friend_map::Tab::Listening, false, cx))),
             ("83z-friend-map-favourites", Box::new(|m, cx| m.debug_tab(crate::friend_map::Tab::Favourites, false, cx))),
+            ("83za-friend-map-protected", Box::new(|m, cx| m.debug_extra("gates", cx))),
             ("83r-friend-map-edge", Box::new(|m, cx| m.debug_go(37.8300, -122.4700, 13.0, cx))),
             ("83s-friend-map-light", Box::new(|m, cx| m.debug_go(37.8020, -122.4460, 15.0, cx))),
             ("83t-friend-map-light-card", Box::new(|m, cx| m.debug_select("Grace", cx))),

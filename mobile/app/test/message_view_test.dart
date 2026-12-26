@@ -16,6 +16,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:signal_guilds/attachments.dart' show AttachmentView;
 import 'package:signal_guilds/commands.dart' show showSelectMenu;
 import 'package:signal_guilds/dms.dart' show PersonAvatar;
+import 'package:signal_guilds/drafts.dart' show ChatDrafts;
 import 'package:signal_guilds/emoji.dart' show EmojiText;
 import 'package:signal_guilds/enter_key.dart';
 import 'package:signal_guilds/messages.dart' show MessageTile;
@@ -51,6 +52,8 @@ class _Guild extends Fake implements Guild {
 }
 
 class _Store extends Fake implements GuildStore {
+  @override
+  final drafts = ChatDrafts();
   @override
   late final enterKey = EnterKey((_, [__ = const {}]) async => false, () {});
   @override

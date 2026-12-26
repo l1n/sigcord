@@ -17,13 +17,21 @@
 //! map_enable {on}
 //! map_source {on}                (send our location from this device)
 //! map_share {aci, mode: "off"|"precise"|"approximate"|"frozen"|"ghost",
-//!            until?: ms, frozen?: [lat,lon], place_names?, weather?}
+//!            until?: ms, frozen?: [lat,lon], place_names?, weather?,
+//!            rules?: {close, city: "usual"|"off"|"approximate"|"nothing"}}
 //! map_fix {lat, lon, acc?, at, speed?, heading?, battery?, charging?}
 //! map_capture                    → "off"|"foreground"|"background"|"live"
 //! map_watch {aci, on}            map_buzz {aci} → "Buzzed Ada"
 //! map_pick {query?}              → [{aci, name, detail?, line?}] (Share with
 //!                                   someone…: friend_map/person.rs)
-//! map_start_trip {dest: {kind:"place",name,lat,lon}|{kind:"friend",aci}, to:[aci]}
+//! map_person_rules {aci, share, rules?} → PersonRulesView (their editor's rules:
+//!                                   friend_map/gates.rs)
+//! map_close {aci, on}            map_city {show: "off"|"approximate"|"nothing"}
+//! map_area {spot: {area: id}|{place: id}|{new: {name, lat, lon}},
+//!           show: as map_city's, radius_m?}
+//! map_trip_ask {dest, to}        → {title, text, keep, open, cancel}|null: to ask
+//!                                   before map_start_trip, whose `open` it decides
+//! map_start_trip {dest: {kind:"place",name,lat,lon}|{kind:"friend",aci}, to:[aci], open?}
 //! map_end_trip
 //! map_add_place {name, kind:"home"|"work"|"custom", lat, lon} → id
 //! map_remove_place {id}          map_visits {limit?}   map_clear_visits
@@ -37,13 +45,14 @@
 //! map_burst_end {aci}            map_mute {aci, on}
 //! map_ask {aci, kind: "location"|"hang"} → "Asked Ada"
 //! map_answer {aci, kind, answer: "yes"|"later"|"never"} → {open_share, said?}
-//! map_tick {query?, for: "trip"|"sticker", ticked?: [aci]} → as map_pick, to tick
+//! map_tick {query?, for: "trip"|"sticker"|"close", ticked?: [aci]} → as map_pick, to tick
 //!   several (On My Way, a sticker); those ticked stay whatever's searched
 //! map_ask_pick {query?}          → as map_pick   map_allow_asks {aci}
 //! map_story {aci?}               → StoryView (aci left out: ours)
 //! map_story_seen {aci, item?}
 //! map_shake                      → {near, bumped, line}
-//! map_seen_as {aci, share?}      → SeenAs (share: as map_share's, for a preview)
+//! map_seen_as {aci, share?}      → SeenAs (share: as map_share's, rules
+//!                                   too, for a preview)
 //! map_burst_quick {art: [{emoji}|{sticker}]}   (none: back to core's)
 //! ```
 //!
@@ -59,6 +68,7 @@
 //! online.
 
 use super::{Config, Session};
+use guild_core::friend_map::gates::{Instead, PersonRules, Spot};
 use guild_core::friend_map::person::TickFor;
 use guild_core::friend_map::places::PlaceKind;
 use guild_core::friend_map::shape::{Answer, AskKind, BurstArt};
@@ -81,17 +91,23 @@ enum MapReq {
     MapView,
     MapEnable { on: bool },
     MapShare {
-        aci: String,
-        mode: String,
-        #[serde(default)]
-        until: Option<u64>,
-        #[serde(default)]
-        frozen: Option<(f64, f64)>,
-        #[serde(default)]
-        place_names: bool,
-        #[serde(default)]
-        weather: bool,
+        aci: Aci,
+        #[serde(flatten)]
+        share: ShareAs,
     },
+    MapPersonRules {
+        aci: Aci,
+        share: ShareAs,
+    },
+    MapClose { aci: Aci, on: bool },
+    MapCity { show: String },
+    MapArea {
+        spot: Spot,
+        show: String,
+        #[serde(default)]
+        radius_m: Option<u32>,
+    },
+    MapTripAsk { dest: Dest, to: BTreeSet<Aci> },
     MapFix(Fix),
     MapCapture,
     MapLook {
@@ -124,7 +140,12 @@ enum MapReq {
         #[serde(default)]
         query: String,
     },
-    MapStartTrip { dest: Dest, to: Vec<String> },
+    MapStartTrip {
+        dest: Dest,
+        to: BTreeSet<Aci>,
+        #[serde(default)]
+        open: bool,
+    },
     MapEndTrip,
     MapAddPlace { name: String, kind: String, lat: f64, lon: f64 },
     MapRemovePlace { id: String },
@@ -199,15 +220,28 @@ struct ShareAs {
     place_names: bool,
     #[serde(default)]
     weather: bool,
+    /// What holds for them, as their editor has it.
+    #[serde(default)]
+    rules: Option<PersonRules>,
+}
+
+/// "off", or what to show instead.
+fn instead(show: &str) -> anyhow::Result<Option<Instead>> {
+    Ok(match show {
+        "off" => None,
+        "approximate" => Some(Instead::Approximate),
+        "nothing" => Some(Instead::Nothing),
+        s => anyhow::bail!("unknown choice {s:?}"),
+    })
 }
 
 impl ShareAs {
-    fn share(self) -> anyhow::Result<Share> {
+    fn share(self) -> anyhow::Result<(Share, Option<PersonRules>)> {
         let mode = match self.mode.as_str() {
             "off" => None,
             m => Some(ShareMode::parse(m).ok_or_else(|| anyhow::anyhow!("unknown mode {m:?}"))?),
         };
-        Ok(Share { mode, until: self.until, frozen: self.frozen, place_names: self.place_names, weather: self.weather })
+        Ok((Share { mode, until: self.until, frozen: self.frozen, place_names: self.place_names, weather: self.weather }, self.rules))
     }
 }
 
@@ -219,7 +253,17 @@ fn usual_size() -> u16 {
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Dest {
     Place { name: String, lat: f64, lon: f64 },
-    Friend { aci: String },
+    Friend { aci: Aci },
+}
+
+impl From<Dest> for TripDest {
+    fn from(d: Dest) -> Self {
+        match d {
+            Dest::Place { name, lat, lon } => TripDest::Place { name, lat, lon },
+            // Core fills in the name.
+            Dest::Friend { aci } => TripDest::Friend { aci, name: String::new() },
+        }
+    }
 }
 
 /// A `map_` request, answered; None for every other method.
@@ -243,14 +287,28 @@ fn handle(s: &Arc<Session>, c: &Client, r: MapReq) -> anyhow::Result<Value> {
             rt.block_on(c.map_enable(on));
             Value::Null
         }
-        MapReq::MapShare { aci, mode, until, frozen, place_names, weather } => {
-            let mode = match mode.as_str() {
-                "off" => None,
-                m => Some(ShareMode::parse(m).ok_or_else(|| anyhow::anyhow!("unknown mode {m:?}"))?),
-            };
-            rt.block_on(c.map_share(&Aci(aci), Share { mode, until, frozen, place_names, weather }))?;
+        MapReq::MapShare { aci, share } => {
+            let (share, rules) = share.share()?;
+            rt.block_on(c.map_share_as(&aci, share, rules))?;
             Value::Null
         }
+        MapReq::MapPersonRules { aci, share } => {
+            let (share, rules) = share.share()?;
+            json!(c.map_person_rules(&aci, &share, rules))
+        }
+        MapReq::MapClose { aci, on } => {
+            rt.block_on(c.map_close(&aci, on));
+            Value::Null
+        }
+        MapReq::MapCity { show } => {
+            rt.block_on(c.map_city(instead(&show)?));
+            Value::Null
+        }
+        MapReq::MapArea { spot, show, radius_m } => {
+            rt.block_on(c.map_area(&spot, radius_m, instead(&show)?))?;
+            Value::Null
+        }
+        MapReq::MapTripAsk { dest, to } => json!(c.map_trip_ask(&dest.into(), &to)),
         MapReq::MapFix(f) => {
             rt.block_on(c.map_fix(f));
             Value::Null
@@ -278,14 +336,8 @@ fn handle(s: &Arc<Session>, c: &Client, r: MapReq) -> anyhow::Result<Value> {
             json!(guild_map::labels::place(&tiles, w, h, zoom, turn, &keep, &over))
         }
         MapReq::MapSearch { query } => json!(guild_core::map_stage::search::search(&c.map_view(), &query, guild_core::ids::now_ms())),
-        MapReq::MapStartTrip { dest, to } => {
-            let dest = match dest {
-                Dest::Place { name, lat, lon } => TripDest::Place { name, lat, lon },
-                // Core fills in the name.
-                Dest::Friend { aci } => TripDest::Friend { aci: Aci(aci), name: String::new() },
-            };
-            let to: BTreeSet<Aci> = to.into_iter().map(Aci).collect();
-            rt.block_on(c.map_start_trip(dest, to))?;
+        MapReq::MapStartTrip { dest, to, open } => {
+            rt.block_on(c.map_start_trip_as(dest.into(), to, open))?;
             Value::Null
         }
         MapReq::MapEndTrip => {
@@ -358,7 +410,10 @@ fn handle(s: &Arc<Session>, c: &Client, r: MapReq) -> anyhow::Result<Value> {
             Value::Null
         }
         MapReq::MapShake => json!(rt.block_on(c.map_shake())?),
-        MapReq::MapSeenAs { aci, share } => json!(c.map_seen_as(&aci, share.map(ShareAs::share).transpose()?.as_ref())),
+        MapReq::MapSeenAs { aci, share } => {
+            let share = share.map(ShareAs::share).transpose()?;
+            json!(c.map_seen_as(&aci, share.as_ref().map(|(s, r)| (s, *r))))
+        }
         MapReq::MapBurstQuick { art } => {
             rt.block_on(c.map_burst_quick(art))?;
             Value::Null
@@ -715,6 +770,42 @@ mod tests {
         assert!(call(h, json!({"method": "map_burst_quick", "art": [{"emoji": "two"}]}))["err"].is_string());
         ok(h, json!({"method": "map_burst_quick", "art": []}));
         assert_eq!(rules()["quick"].as_array().unwrap().len() as u64, rules()["quick_most"].as_u64().unwrap());
+        // Rules by place and closeness: chosen, seen in the editor before
+        // they're kept, and asked about before a trip.
+        let share = json!({"mode": "precise"});
+        let of = |rules: Value| ok(h, json!({"method": "map_person_rules", "aci": ada, "share": {"mode": "precise", "rules": rules}}));
+        let r = ok(h, json!({"method": "map_person_rules", "aci": ada, "share": share}));
+        assert_eq!((r["close"]["on"].as_bool(), r["city"]["choices"][0]["chosen"].as_bool(), r["now"].is_null()), (Some(false), Some(true), true), "{r}");
+        let gates = || ok(h, json!({"method": "map_view"}))["view"]["gates"].clone();
+        for key in ["title", "intro", "close_title", "close_note", "close_add", "close_nobody", "areas_title", "areas_note", "areas_empty", "size_label", "city_for"] {
+            assert!(gates()[key].as_str().is_some_and(|w| !w.is_empty()), "{key}");
+        }
+        let me = ok(h, json!({"method": "map_view"}))["view"]["me"].clone();
+        ok(h, json!({"method": "map_area", "spot": {"new": {"name": "Here", "lat": me["lat"], "lon": me["lon"]}}, "show": "approximate", "radius_m": 400}));
+        let area = gates()["areas"].as_array().unwrap().iter().find(|a| a["show"] == "approximate").unwrap().clone();
+        assert_eq!((area["radius_m"].as_u64(), area["sizes"].as_array().unwrap().len()), (Some(400), 3), "{area}");
+        assert_eq!(of(json!({"close": false, "city": "usual"}))["now"], "Only roughly for now: you're in a protected area");
+        assert!(of(json!({"close": true, "city": "usual"}))["now"].is_null());
+        assert_eq!(gates()["close"], json!([]), "the editor keeps nothing");
+        let seen = |rules: Value| ok(h, json!({"method": "map_seen_as", "aci": ada, "share": {"mode": "precise", "rules": rules}}))["line"].clone();
+        assert_eq!(seen(json!({"close": false, "city": "usual"})), "Ada sees about where you are, to a few kilometres.");
+        assert_eq!(seen(json!({"close": true, "city": "usual"})), "Ada sees exactly where you are.");
+        let trip = json!({"kind": "place", "name": "Cafe", "lat": 37.80, "lon": -122.44});
+        let ask = ok(h, json!({"method": "map_trip_ask", "dest": trip, "to": [ada]}));
+        assert!(ask["title"].as_str().unwrap().contains("Ada") && ask["open"].is_string(), "{ask}");
+        ok(h, json!({"method": "map_close", "aci": ada, "on": true}));
+        assert_eq!(gates()["close"][0]["name"], "Ada");
+        assert!(ok(h, json!({"method": "map_trip_ask", "dest": trip, "to": [ada]})).is_null());
+        ok(h, json!({"method": "map_share", "aci": ada, "mode": "precise", "rules": {"close": false, "city": "off"}}));
+        assert_eq!(gates()["close"], json!([]));
+        assert!(ok(h, json!({"method": "map_view"}))["view"]["shares"].as_array().unwrap().iter().any(|s| s["aci"] == ada.as_str() && s["rule"].is_string()));
+        ok(h, json!({"method": "map_city", "show": "nothing"}));
+        assert_eq!(gates()["city"]["choices"][2]["chosen"], true);
+        assert!(call(h, json!({"method": "map_city", "show": "sometimes"}))["err"].as_str().unwrap().contains("unknown choice"));
+        assert!(call(h, json!({"method": "map_area", "spot": {"area": "none"}, "show": "nothing"}))["err"].is_string());
+        ok(h, json!({"method": "map_area", "spot": {"area": area["id"]}, "show": "off"}));
+        ok(h, json!({"method": "map_city", "show": "off"}));
+        assert!(!ok(h, json!({"method": "map_tick", "for": "close"})).as_array().unwrap().is_empty());
         // Unknown map methods are the map's errors, not lib.rs's.
         assert!(call(h, json!({"method": "map_nonsense"}))["err"].as_str().unwrap().contains("bad request"));
 

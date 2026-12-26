@@ -103,7 +103,7 @@ class _Store extends Fake implements GuildStore {
   }
 
   @override
-  Future<void> backInFront() async => log.add('back in front');
+  Future<void> backInFront({bool toLine = false}) async => log.add('back in front');
 }
 
 void main() {
@@ -201,7 +201,9 @@ void main() {
       setUp(() {
         store = _Store();
         opened = [];
-        n = Notifier(store)..onMap = (p, share) => opened.add((p['aci'], share));
+        n = Notifier(store)
+          ..onMap = ((p, share) => opened.add((p['aci'], share)))
+          ..homeReady();
       });
       tearDown(() => n.stop());
 

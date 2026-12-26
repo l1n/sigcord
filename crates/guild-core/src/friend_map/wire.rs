@@ -39,7 +39,13 @@ pub enum Payload {
     /// To our own other devices: this one sends our location from now on
     /// (the newest claim wins).
     #[serde(rename = "c")]
-    Claim { at: u64 },
+    Claim {
+        at: u64,
+        /// It keeps the rules about places and close friends (gates.rs);
+        /// older builds don't, and don't say so.
+        #[serde(default, rename = "r", skip_serializing_if = "std::ops::Not::not")]
+        rules: bool,
+    },
     /// To our own other devices, answering a claim: what the old source
     /// shared, so the new one carries on.
     #[serde(rename = "h")]
@@ -52,7 +58,15 @@ pub enum Payload {
         /// Since when each frozen spot is.
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         frozen_at: std::collections::BTreeMap<crate::ids::Aci, u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rules: Option<super::gates::Rules>,
     },
+    /// To our own other devices: our rules about places and close friends.
+    #[serde(rename = "ru")]
+    Rules { r: super::gates::Rules },
+    /// The device that sends our location keeps them, as of `at`.
+    #[serde(rename = "rk")]
+    Kept { at: u64 },
     /// A sticker for you, new or changed.
     #[serde(rename = "st")]
     Sticker(super::stickers::Wire),
@@ -93,7 +107,7 @@ pub enum Payload {
 impl Payload {
     /// Only our own devices send these.
     pub fn is_own(&self) -> bool {
-        matches!(self, Payload::Claim { .. } | Payload::Handoff { .. } | Payload::OwnSticker(_))
+        matches!(self, Payload::Claim { .. } | Payload::Handoff { .. } | Payload::OwnSticker(_) | Payload::Rules { .. } | Payload::Kept { .. })
     }
 }
 
@@ -276,7 +290,7 @@ mod tests {
         let shares = (0..300)
             .map(|i| (crate::ids::Aci::new(&format!("00000000-0000-4000-8000-{i:012}")), super::super::Share { mode: Some(super::super::ShareMode::Precise), ..Default::default() }))
             .collect();
-        let p = Payload::Handoff { at: 5, shares, trip: None, frozen_at: Default::default() };
+        let p = Payload::Handoff { at: 5, shares, trip: None, frozen_at: Default::default(), rules: None };
         let b = encode(&p).unwrap();
         assert!(b.len() > FRIEND_MAX && BUCKETS.contains(&b.len()), "{}", b.len());
         assert_eq!(decode(&b), Some(p.clone()));

@@ -128,7 +128,8 @@ impl FriendMap {
         }
         let s = self.state.shares.get(who).filter(|s| s.until.is_none_or(|u| now < u));
         match s.and_then(|s| s.mode) {
-            Some(ShareMode::Precise) => None,
+            // A rule may hold it (gates.rs), on the device that sends.
+            Some(ShareMode::Precise) if !self.is_source() || self.given_mode(who, now) == Some(ShareMode::Precise) => None,
             _ => Some("Only while they see exactly where you are"),
         }
     }
@@ -186,7 +187,10 @@ impl FriendMap {
         let to: BTreeSet<Aci> = l.with.iter().filter(|a| self.listening_held(a, now).is_none()).cloned().collect();
         let m = &self.extras.listening;
         let free = |w: &HashMap<Aci, u64>, a: &Aci| w.get(a).is_none_or(|t| now >= *t);
-        let over: Vec<Aci> = l.showing.keys().filter(|a| (m.now.is_none() || !to.contains(*a)) && free(&m.wait, a)).cloned().collect();
+        // Where a rule holds, taking it back would say when it began to: it
+        // waits for the rough location, or, with nothing going out, lapses.
+        let unsaid = |a: &Aci| l.with.contains(a) && (self.quiet_to(a, now) || (self.given_mode(a, now) == Some(ShareMode::Approximate) && self.sent.get(a).is_some_and(|s| s.mode == ShareMode::Precise)));
+        let over: Vec<Aci> = l.showing.keys().filter(|a| (m.now.is_none() || !to.contains(*a)) && !unsaid(a) && free(&m.wait, a)).cloned().collect();
         let mut due = vec![];
         if let Some(t) = m.now.clone().filter(|t| m.quiet.is_none() && now.saturating_sub(t.at) >= SETTLE_MS) {
             for a in &to {

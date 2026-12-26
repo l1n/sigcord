@@ -650,6 +650,17 @@ impl GuildApp {
                     Err(()) => return Some((centred_note(cant_play(self.why_not(&a.id), elsewhere), "image-off", area), None)),
                 }
             }
+            // One waiting to be sent: the person's own file, where it is.
+            viewer::Pic::Video(src @ AttSrc::Local(f)) => {
+                let key = src.key();
+                if !guild_core::files::is_file(&f.path) {
+                    return Some((centred_note(cant_play(None, false), "image-off", area), None));
+                }
+                match self.video_info(&key, &f.path, cx) {
+                    Ok(i) => (key, Some(f.path.clone()), i, false, false),
+                    Err(()) => return Some((centred_note(cant_play(self.why_not(&key), false), "image-off", area), None)),
+                }
+            }
             viewer::Pic::OnceVideo(p) => {
                 let key = format!("once:{}", p.display());
                 match self.video_info(&key, p, cx) {

@@ -32,6 +32,25 @@ impl GuildApp {
             return;
         }
         self.client.note_visit(&id);
+        self.leave_thread();
+        let (composer, files) = match self.thread_box(&id) {
+            Some(kept) => kept,
+            None => (self.new_thread_box(window, cx), vec![]),
+        };
+        composer.update(cx, |s, cx| s.focus(window, cx));
+        self.close_lists();
+        self.thread = Some(OpenThread { id, server, group, view: None, messages: vec![], composer, reply: None, scroll: ScrollHandle::new(), files });
+        self.threads_open = false;
+        self.search = None;
+        self.reload_thread();
+        if let Some(t) = &self.thread {
+            t.scroll.scroll_to_bottom();
+        }
+        self.note_visit();
+        cx.notify();
+    }
+
+    fn new_thread_box(&self, window: &mut Window, cx: &mut Context<Self>) -> Entity<MessageBox> {
         // Its placeholder is core's, once its view is in (placeholders.rs).
         let composer = message_box::new("", window, cx);
         cx.subscribe_in(&composer, window, |this: &mut Self, input, ev: &InputEvent, window, cx| {
@@ -46,21 +65,11 @@ impl GuildApp {
             }
         })
         .detach();
-        composer.update(cx, |s, cx| s.focus(window, cx));
-        self.close_lists();
-        self.thread = Some(OpenThread { id, server, group, view: None, messages: vec![], composer, reply: None, scroll: ScrollHandle::new(), files: vec![] });
-        self.threads_open = false;
-        self.search = None;
-        self.reload_thread();
-        if let Some(t) = &self.thread {
-            t.scroll.scroll_to_bottom();
-        }
-        self.note_visit();
-        cx.notify();
+        composer
     }
 
     pub(super) fn close_thread(&mut self, cx: &mut Context<Self>) {
-        self.thread = None;
+        self.leave_thread();
         self.close_lists();
         // Back in the channel, without having gone anywhere (history.rs).
         if let Some(p) = self.place() {

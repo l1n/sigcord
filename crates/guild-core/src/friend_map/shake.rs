@@ -37,7 +37,7 @@ impl FriendMap {
         let me = self.state.me.filter(|m| now.saturating_sub(m.at) <= self.timings.fresh_ms)?;
         let h = self.state.heard.get(who).filter(|h| now.saturating_sub(h.received) <= self.timings.quiet_ms)?;
         let l = h.loc.as_ref().filter(|l| l.m == WireMode::Precise)?;
-        (self.mode_for(who, now) == Some(ShareMode::Precise)).then_some(())?;
+        (self.given_mode(who, now) == Some(ShareMode::Precise)).then_some(())?;
         Some(geo::distance_m((me.lat, me.lon), (l.la, l.lo))).filter(|d| *d <= NEAR_M)
     }
 

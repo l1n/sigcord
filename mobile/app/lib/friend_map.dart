@@ -16,6 +16,7 @@ import 'in_common.dart';
 import 'location_disclosure.dart';
 import 'map_canvas.dart';
 import 'map_card.dart';
+import 'map_gates.dart' show askTripRules;
 import 'map_host.dart';
 import 'map_looks.dart';
 import 'map_meter.dart';
@@ -1098,10 +1099,10 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
                     title: Text(p['name'] as String? ?? '', style: TextStyle(color: Palette.header)),
                     // Which of the name they are, and whether our location
                     // gets to them, in core's words.
-                    subtitle: p['detail'] == null && p['went'] == null
+                    subtitle: p['detail'] == null && p['went'] == null && p['rule'] == null
                         ? null
                         : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            for (final line in [p['detail'], p['went']])
+                            for (final line in [p['detail'], p['went'], p['rule']])
                               if (line != null) Text(line as String, style: TextStyle(color: Palette.muted, fontSize: 12)),
                           ]),
                     trailing: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -1201,7 +1202,10 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
                         Navigator.pop(ctx);
                         // A trip shares precisely until arrival: it needs the location.
                         if (!await _locationFirst()) return;
-                        await run('map_start_trip', {'dest': dest, 'to': to.toList()});
+                        if (!mounted) return;
+                        final open = await askTripRules(context, src, dest, to);
+                        if (open == null) return;
+                        await run('map_start_trip', {'dest': dest, 'to': to.toList(), if (open) 'open': true});
                       },
                 child: const Text('Start'),
               )),

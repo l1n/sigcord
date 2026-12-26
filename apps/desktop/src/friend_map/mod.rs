@@ -16,6 +16,7 @@ mod card;
 mod cells;
 mod explored;
 mod favourites;
+mod gates;
 #[cfg(all(target_os = "macos", feature = "presage"))]
 mod location;
 #[cfg(target_os = "linux")]
@@ -259,6 +260,8 @@ pub enum Tab {
     SeenAs,
     /// What's offered to throw.
     Favourites,
+    /// Our rules by place and closeness.
+    Gates,
 }
 
 /// The pointer's down on the map itself.
@@ -305,6 +308,10 @@ pub struct MapScreen {
     picked: Option<(f64, f64)>,
     /// On My Way being set up: where to, and who to tell.
     trip_pick: Option<(TripDest, BTreeSet<Aci>)>,
+    /// What our rules make of that trip, being asked; for that one only.
+    trip_ask: Option<((TripDest, BTreeSet<Aci>), guild_core::friend_map::gates::TripAsk)>,
+    /// Close friends being ticked.
+    close_pick: Option<BTreeSet<Aci>>,
     tab: Tab,
     /// Whose share settings are open.
     editing: Option<Pick>,
@@ -472,6 +479,8 @@ impl MapScreen {
             selected: None,
             picked: None,
             trip_pick: None,
+            trip_ask: None,
+            close_pick: None,
             tab: Tab::Friends,
             editing: None,
             fresh: false,
@@ -595,7 +604,7 @@ impl MapScreen {
         } else if self.stickers.stop_putting() || self.trip_pick.take().is_some() || self.stickers.close() {
         } else if self.selected.is_some() {
             self.select(None, cx);
-        } else if self.picks.take().is_some() {
+        } else if self.picks.take().is_some() || self.close_pick.take().is_some() {
         } else if self.tab == Tab::Recap {
             self.tab = Tab::Explored;
             if let Some(e) = self.explored.as_mut() {
@@ -742,7 +751,7 @@ impl MapScreen {
         match (self.stickers.ticked(), self.trip_pick.as_mut()) {
             (Some(to), _) => Some((TickFor::Sticker, to)),
             (None, Some((_, to))) => Some((TickFor::Trip, to)),
-            _ => None,
+            (None, None) => self.close_pick.as_mut().map(|to| (TickFor::Close, to)),
         }
     }
 
@@ -786,6 +795,7 @@ impl MapScreen {
                                 to.insert(p.aci.clone());
                             }
                         }
+                        s.close_ticked(&p.aci, cx);
                         cx.notify();
                     }))
                     .into_any_element(),
@@ -830,9 +840,20 @@ impl MapScreen {
     }
 
     fn start_trip(&mut self, cx: &mut Context<Self>) {
+        let Some(trip) = self.trip_pick.clone() else { return };
+        match self.client.map_trip_ask(&trip.0, &trip.1) {
+            Some(ask) => self.trip_ask = Some((trip, ask)),
+            None => self.set_off(false, cx),
+        }
+        cx.notify();
+    }
+
+    /// `open`: shown the whole way, whatever our rules.
+    fn set_off(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.trip_ask = None;
         let Some((dest, to)) = self.trip_pick.take() else { return };
         let c = self.client.clone();
-        self.run(cx, async move { c.map_start_trip(dest, to).await }, |_, _, _| {});
+        self.run(cx, async move { c.map_start_trip_as(dest, to, open).await }, |_, _, _| {});
     }
 
     fn end_trip(&mut self, cx: &mut Context<Self>) {
@@ -1146,6 +1167,19 @@ impl MapScreen {
                 self.play(self.client.map_story(Some(&ada)), Some(0), cx);
             }
             "seen" => self.see_as(&ada, cx),
+            // Home protected, and a close friend.
+            "gates" => {
+                use guild_core::friend_map::gates::{Instead, Spot};
+                let (c, home) = (self.client.clone(), self.view.places.first().map(|p| Spot::Place(p.id.clone())));
+                self.debug_tab(Tab::Gates, false, cx);
+                self.run(cx, async move {
+                    c.map_close(&ada, true).await;
+                    match home {
+                        Some(h) => c.map_area(&h, None, Some(Instead::Approximate)).await,
+                        None => Ok(()),
+                    }
+                }, |_, _, _| {});
+            }
             _ => {}
         }
     }

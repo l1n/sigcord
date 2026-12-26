@@ -98,20 +98,7 @@ impl GuildApp {
             self.jump_to(&target, cx);
             return;
         }
-        // Opening the thread scrolls it to its end this frame; the message
-        // is lined up after that.
-        cx.on_next_frame(window, move |this, _, cx| {
-            let found = this.thread.as_ref().map(|t| unread::find_quote(&t.messages, &target.author.0, target.sent_at));
-            match (found, this.thread.as_ref()) {
-                (Some(unread::QuoteJump::Here(i)), Some(t)) => {
-                    t.scroll.scroll_to_top_of_item(unread::thread_item(i));
-                    this.flash = Some((target, Instant::now()));
-                }
-                _ => this.notify_error("That message isn't in the thread any more.", cx),
-            }
-            cx.notify();
-        });
-        cx.notify();
+        self.show_in_thread(target, window, cx);
     }
 
     /// The channel header's inbox button, with the unread mentions.

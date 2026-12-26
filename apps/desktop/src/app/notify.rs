@@ -369,17 +369,15 @@ impl GuildApp {
             Press::Reply(group) => {
                 cx.activate(true);
                 window.activate_window();
-                self.open_notified(&group, cx);
+                self.arrive(&group, window, cx);
                 self.composer.update(cx, |s, cx| s.focus(window, cx));
             }
             Press::Open(tag) => {
                 cx.activate(true);
                 // On Linux and Windows that does nothing: the window comes
-                // forward itself.
-                if cfg!(not(target_os = "macos")) {
-                    window.activate_window();
-                }
-                self.open_notified(&tag, cx);
+                // forward itself. On a Mac this brings it out of the Dock.
+                window.activate_window();
+                self.arrive(&tag, window, cx);
             }
         }
     }
@@ -388,7 +386,8 @@ impl GuildApp {
     /// phone's does (notify.dart, _seen). Read any other way, or elsewhere,
     /// it goes when core says so (`on_notifications`).
     pub(super) fn notification_seen(&self, cx: &mut Context<Self>) {
-        if let Some(g) = self.selected_group.as_ref().filter(|_| self.chat_in_sight() && self.system_notify) {
+        // Not where that waits for the newest message: core's word then.
+        if let Some(g) = self.selected_group.as_ref().filter(|_| self.chat_in_sight() && self.system_notify && !self.client.read_at_newest()) {
             dismiss_chat(g, cx);
         }
     }
@@ -415,10 +414,18 @@ impl GuildApp {
             return;
         }
         let Some(chat) = notify_fold::tag_chat(tag) else { return };
-        let server = self.client.server_of_group(&match group_id(chat) {
-            Ok(g) => g,
-            Err(_) => return,
-        });
+        let Ok(g) = group_id(chat) else { return };
+        let server = self.client.server_of_group(&g);
+        // Left or deleted since: we stay where we are.
+        let tree = self.client.channels(server.as_ref().map_or(HOME, |s| s.as_str()));
+        if !tree.categories.iter().flat_map(|c| &c.channels).any(|c| c.group == chat) {
+            return self.notify_error(guild_core::engine::arrive::GONE, cx);
+        }
+        // Open already: it may have a new line to go to.
+        if self.selected_group.as_deref() == Some(chat) {
+            self.leave_map(cx);
+            return self.back_in_sight(true, cx);
+        }
         self.navigate(server.map(|s| s.0), chat.to_string(), cx);
     }
 
@@ -493,7 +500,7 @@ impl GuildApp {
                             }
                             this.open_events(w, cx);
                         } else if let Some(g) = group.clone() {
-                            this.navigate(server.clone(), g, cx);
+                            this.arrive(&g, w, cx);
                         }
                         cx.notify();
                     })),

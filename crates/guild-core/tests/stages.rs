@@ -6,7 +6,7 @@
 //! the raw events his account receives.
 
 use guild_core::backend::*;
-use guild_core::client::{ChannelEdit, Client, ClientOptions, NewEmoji};
+use guild_core::client::{ChannelEdit, Client, ClientOptions, NewEmoji, OpenRead};
 use guild_core::control::{self, ControlEvent, ReactionEmoji};
 use guild_core::ids::*;
 use guild_core::manifest::*;
@@ -1607,7 +1607,7 @@ async fn mark_unread_holds_while_open_and_tells_signal_nothing() {
     until("ada has 3 unread, a mention", || general_unread(&w, &w.ada) == (3, 1)).await;
     // Opened and read, as the apps do.
     assert_eq!(w.ada.open_chat(&g).map(|m| m.sent_at), Some(t1));
-    w.ada.read_open(&g);
+    w.ada.read_open(&g, false);
     assert_eq!(general_unread(&w, &w.ada), (0, 0));
     until("ada's phone hears it read", || read_syncs(&phone, &heard) == [t1, t2, t3]).await;
     let reads = ada_reads();
@@ -1634,11 +1634,11 @@ async fn mark_unread_holds_while_open_and_tells_signal_nothing() {
 
     // It stays unread while it's open, whatever comes in.
     for _ in 0..3 {
-        w.ada.read_open(&g);
+        w.ada.read_open(&g, false);
     }
     let t4 = w.owner.send_text(&g, "four", None).await.unwrap();
     until("the new one is unread too", || general_unread(&w, &w.ada) == (4, 1)).await;
-    w.ada.read_open(&g);
+    w.ada.read_open(&g, false);
     assert_eq!(general_unread(&w, &w.ada), (4, 1));
     assert!(w.ada.holds_unread(&g));
 
@@ -1650,7 +1650,7 @@ async fn mark_unread_holds_while_open_and_tells_signal_nothing() {
     // Left and come back: the NEW line where it was marked, then read,
     // telling Signal only of what it hadn't heard read.
     assert_eq!(w.ada.open_chat(&g).map(|m| m.sent_at), Some(t1));
-    w.ada.read_open(&g);
+    w.ada.read_open(&g, false);
     assert_eq!(general_unread(&w, &w.ada), (0, 0));
     until("ada's phone hears the new one", || read_syncs(&phone, &heard) == [t1, t2, t3, t4]).await;
     assert_eq!(ada_reads().last().cloned(), Some(vec![t4]));
@@ -1661,10 +1661,10 @@ async fn mark_unread_holds_while_open_and_tells_signal_nothing() {
     let c = chan(&w.ada);
     assert!(c.marked_unread && c.can_mark_read && !c.can_mark_unread && c.unread == 0);
     assert!(w.ada.unread_marker(&g).is_none(), "nothing new, no NEW line");
-    w.ada.read_open(&g);
+    w.ada.read_open(&g, false);
     assert!(chan(&w.ada).marked_unread, "held while it's open");
     w.ada.open_chat(&g);
-    w.ada.read_open(&g);
+    w.ada.read_open(&g, false);
     assert!(!chan(&w.ada).marked_unread, "opened again: read");
 
     // A read on another device after the mark wins.
@@ -1677,6 +1677,82 @@ async fn mark_unread_holds_while_open_and_tells_signal_nothing() {
     assert!(!w.ada.holds_unread(&g));
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(ada_reads(), [before, vec![vec![t5]]].concat(), "only the phone's own read: nothing from here");
+}
+
+/// A tap on a chat's notification (docs/design/notifications.md, What a tap
+/// opens): its newest message from someone else may be in a thread, which
+/// the chat doesn't show, so the tap goes on to that.
+#[tokio::test]
+async fn a_notification_leads_to_the_thread_its_message_is_in() {
+    let w = world().await;
+    let g = general(&w);
+    let at = w.owner.send_text(&g, "picnic?", None).await.unwrap();
+    let root = MessageRef { group: g, author: w.owner.me(), sent_at: at };
+    until("ada has it", || w.ada.messages(&g, 10, None).iter().any(|m| m.sent_at == at)).await;
+    assert_eq!(w.ada.notified_thread(&g), None, "in the chat itself");
+    let id = w.owner.create_thread(&root, "Picnic").await.unwrap();
+    until("ada sees the thread", || !w.ada.threads(&g).is_empty()).await;
+    let t = w.owner.send_in_thread(&w.sid, &id, "Saturday?", None).await.unwrap();
+    until("the reply leads to its thread", || w.ada.notified_thread(&g).is_some_and(|n| n.thread == id && n.sent_at == t)).await;
+    // Ours isn't what notified; someone's next one in the chat is.
+    w.ada.send_in_thread(&w.sid, &id, "yes", None).await.unwrap();
+    assert_eq!(w.ada.notified_thread(&g).map(|n| n.sent_at), Some(t));
+    w.owner.send_text(&g, "bring cake", None).await.unwrap();
+    until("back in the chat", || w.ada.notified_thread(&g).is_none()).await;
+}
+
+/// "Mark as read only at the newest message" (DESIGN.md, Navigation: When a
+/// chat is read): opened above its newest message, a chat stays unread,
+/// and nobody hears otherwise: no receipt, no read sync, its notification
+/// left up. Reaching the newest reads all of it. Mark As Read, a
+/// notification's, and replying need no scrolling.
+#[tokio::test]
+async fn an_open_chat_waits_for_its_newest_message_to_be_read() {
+    let w = world().await;
+    let g = general(&w);
+    let mut notes = w.ada.notifications();
+    let mut read_notes = move || {
+        let mut n = vec![];
+        while let Ok(x) = notes.try_recv() {
+            n.extend(x.read.map(|left| (x.group.clone(), left)));
+        }
+        n
+    };
+    let ada_reads = || w.net.read_log().into_iter().filter(|(who, at, _, _)| *who == w.ada.me() && *at == g).map(|(_, _, t, _)| t).collect::<Vec<_>>();
+    w.ada.set_read_at_newest(true);
+
+    let t1 = w.owner.send_text(&g, "one", None).await.unwrap();
+    let t2 = w.owner.send_text(&g, "two", None).await.unwrap();
+    until("ada has 2 unread", || general_unread(&w, &w.ada).0 == 2).await;
+    let before = ada_reads();
+    read_notes();
+    assert_eq!(w.ada.open_chat(&g).map(|m| m.sent_at), Some(t1));
+    assert_eq!(w.ada.read_open(&g, false), OpenRead::Waits);
+    let t3 = w.owner.send_text(&g, "three", None).await.unwrap();
+    until("the third too", || general_unread(&w, &w.ada).0 == 3).await;
+    assert_eq!(w.ada.read_open(&g, false), OpenRead::Waits);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(ada_reads(), before, "nothing told");
+    assert!(read_notes().is_empty(), "its notification stays");
+
+    assert_eq!(w.ada.read_open(&g, true), OpenRead::Read);
+    assert_eq!(general_unread(&w, &w.ada).0, 0);
+    until("told, all at once", || ada_reads().last() == Some(&vec![t1, t2, t3])).await;
+    assert_eq!(read_notes(), [(g.to_base64(), 0)], "its notification goes");
+
+    // Without the bottom: Mark As Read, a notification's, and sending.
+    for how in 0..3 {
+        let t = w.owner.send_text(&g, "again", None).await.unwrap();
+        until("one unread", || general_unread(&w, &w.ada).0 == 1).await;
+        assert_eq!(w.ada.read_open(&g, false), OpenRead::Waits);
+        match how {
+            0 => w.ada.mark_read(&g),
+            1 => w.ada.mark_read_reported(&g).await,
+            _ => drop(w.ada.send_text(&g, "a reply", None).await.unwrap()),
+        }
+        assert_eq!(general_unread(&w, &w.ada).0, 0);
+        until("told", || ada_reads().last() == Some(&vec![t])).await;
+    }
 }
 
 /// Mark Unread lasts across a restart, as the read position does; and a
@@ -1703,7 +1779,7 @@ async fn mark_unread_lasts_across_a_restart() {
         b.send_text(&talk.id, "two", None).await.unwrap();
         until("A has both", || home(&a, "Talk").unread == 2).await;
         a.open_chat(&talk.id);
-        a.read_open(&talk.id);
+        a.read_open(&talk.id, false);
         a.mark_unread(&MessageRef { group: talk.id, author: b.me(), sent_at: t1 }).unwrap();
         a.mark_chat_unread(&quiet.id).unwrap();
         // Signal's own mark, read here.
@@ -1711,7 +1787,7 @@ async fn mark_unread_lasts_across_a_restart() {
         a.refresh_chat_organisation().await.unwrap();
         assert!(home(&a, "Flagged").marked_unread);
         a.open_chat(&flagged.id);
-        a.read_open(&flagged.id);
+        a.read_open(&flagged.id, false);
         assert!(!home(&a, "Flagged").marked_unread);
         assert_eq!((home(&a, "Talk").unread, home(&a, "Quiet").marked_unread), (2, true));
         a.save_now();
@@ -1722,7 +1798,7 @@ async fn mark_unread_lasts_across_a_restart() {
     assert_eq!(a.unread_marker(&talk.id).map(|m| m.sent_at), Some(t1));
     assert!(home(&a, "Quiet").marked_unread, "the chat's mark lasts");
     assert!(!a.holds_unread(&talk.id), "a restart is a new visit");
-    a.read_open(&quiet.id);
+    a.read_open(&quiet.id, false);
     assert!(!home(&a, "Quiet").marked_unread);
     a.refresh_chat_organisation().await.unwrap();
     assert!(!home(&a, "Flagged").marked_unread, "read here, while Signal still marks it");
@@ -6171,7 +6247,7 @@ async fn friend_map_asks_bursts_and_shakes() {
     // A preview sends nothing and starts no capture.
     let (log, capture) = (net.app_log().len(), ada.map_capture());
     for mode in [ShareMode::Precise, ShareMode::Approximate, ShareMode::Ghost] {
-        let v = ada.map_seen_as(&bea.me(), Some(&Share { mode: Some(mode), weather: true, ..Default::default() }));
+        let v = ada.map_seen_as(&bea.me(), Some((&Share { mode: Some(mode), weather: true, ..Default::default() }, None)));
         assert_eq!((v.title.as_str(), v.pin.unwrap().mode.as_str()), ("How Bea sees you", mode.as_str()));
     }
     assert_eq!((net.app_log().len(), ada.map_capture()), (log, capture));
@@ -6419,6 +6495,57 @@ async fn friend_map_one_location_source() {
     let log = net.app_log();
     assert!(log.iter().filter(|(from, to, _)| from != to).all(|(_, _, n)| *n == 512), "{log:?}");
     assert!(log.iter().any(|(from, to, _)| from == to), "the devices told each other");
+}
+
+/// A protected area and a close friend, set on the Mac, are kept by the phone
+/// that sends the location, and by the Mac once it does: Bea never gets the
+/// spot, Cy does, and neither is told of any rule.
+#[tokio::test]
+async fn friend_map_protected_areas_across_devices() {
+    use guild_core::friend_map::gates::{Instead, Spot};
+    use guild_core::friend_map::{Share, ShareMode};
+    let home = (37.80195, -122.44770);
+    let net = MockNetwork::new();
+    let (ada_b, bea_b, cy_b) = (net.account("Ada"), net.account("Bea"), net.account("Cy"));
+    let phone = client(&ada_b).await;
+    let mac = client(&net.link_device(&ada_b)).await;
+    mac.map_set_default_source(false);
+    let (bea, cy) = (client(&bea_b).await, client(&cy_b).await);
+    for c in [&phone, &mac, &bea, &cy] {
+        c.map_set_timings(quick_map());
+        c.map_enable(true).await;
+    }
+    friends(&phone, &bea).await;
+    friends(&phone, &cy).await;
+    mac.map_area(&Spot::New { name: "Home".into(), lat: home.0, lon: home.1 }, None, Some(Instead::Approximate)).await.unwrap();
+    mac.map_close(&cy.me(), true).await;
+    until("the phone keeps the Mac's rules, and says so", || {
+        let v = phone.map_view().gates;
+        v.areas.iter().any(|a| a.show == "approximate") && v.close.len() == 1 && mac.map_view().gates.note.is_none()
+    })
+    .await;
+    let precise = Share { mode: Some(ShareMode::Precise), ..Default::default() };
+    phone.map_fix(here(home.0, home.1, 80)).await;
+    phone.map_share(&bea.me(), precise.clone()).await.unwrap();
+    phone.map_share(&cy.me(), precise).await.unwrap();
+    let pin = |c: &Client| c.map_view().friends.into_iter().find(|f| f.aci == ada_b.me());
+    until("each sees what they may", || pin(&bea).is_some_and(|f| f.mode == "approximate") && pin(&cy).is_some_and(|f| f.mode == "precise")).await;
+    assert_eq!(phone.map_seen_as(&bea.me(), None).pin.map(|p| (p.lat, p.lon, p.battery)), pin(&bea).map(|p| (p.lat, p.lon, p.battery)));
+    // Out and about, exactly.
+    phone.map_fix(here(37.7500, -122.4000, 80)).await;
+    until("Bea sees Ada in town", || pin(&bea).is_some_and(|f| f.mode == "precise")).await;
+    // The Mac takes over, at home. Whatever goes out, it isn't that.
+    mac.map_set_source(true).await;
+    until("the phone hands over", || !phone.map_view().source && mac.map_view().shares.len() == 2).await;
+    for i in 0..10 {
+        mac.map_fix(here(home.0 + f64::from(i) * 1e-5, home.1, 50)).await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let f = pin(&bea).unwrap();
+        assert!(f.mode == "approximate" || (f.lat.unwrap() - 37.7500).abs() < 1e-4, "{f:?}");
+    }
+    until("Cy sees Ada at home", || pin(&cy).is_some_and(|f| f.mode == "precise" && (f.lat.unwrap() - home.0).abs() < 1e-3)).await;
+    let log = net.app_log();
+    assert!(log.iter().filter(|(from, to, _)| from != to).all(|(_, _, n)| *n == 512), "nothing to tell a rule by: {log:?}");
 }
 
 /// The map's state survives a restart, and a share that ran out while the

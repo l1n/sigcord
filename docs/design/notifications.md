@@ -163,6 +163,31 @@ Ours, on every app:
   and counts as over: early beats held for hours.
 - A read being gathered as the wait ends goes first.
 
+### What a tap opens (`engine/arrive.rs`, `lib/notify.dart`, `lib/arrive.dart`, `MainActivity.kt`, `app/reading.rs`)
+
+* **Its chat, at what's new**, whatever state the app was in: closed, in the
+  background, on another chat, or on that one (then it goes to the NEW line
+  for what came). Only that chat is opened, so no other is read on the way,
+  not even the one that was open as the app comes to the front.
+* **Nothing is left over it.** On the phone what was open closes as Back
+  would close it (a photo, a sheet, settings, a thread, the map), and a
+  screen that asks first, over unsaved changes, still asks and may stay. The
+  computer closes the viewer, stories, the inbox, the switcher, the call
+  view and the map; its dialogs stay, as the chat shows around them and they
+  may hold words. The chat used to open out of sight underneath.
+* **The thread, if that's where the message is.** A notification shows its
+  chat's newest message from someone else, and a reply in a thread doesn't
+  show in the chat. Core says which thread when it's tapped
+  (`notified_thread`), rather than when it's posted: macOS and Linux give
+  back only a notification's tag.
+* **A chat that's gone** (left or deleted while its notification was up)
+  leaves the app where it was, with core's words for it. The phone went to
+  an empty Home.
+* **An event's, a ring's, the map's** go where they did. At a cold start on
+  the phone they wait for the home screen, which they were lost for.
+* **A share from another app** comes the same way, over whatever was open;
+  a newer one takes the place of one still asking where to go.
+
 ## Mute and notification menus (`notify_menu.rs`, `app/notify_menu.rs`, `lib/notify_menu.dart`)
 
 The desktop had "Notification Settings" and "Mute Server" opening one

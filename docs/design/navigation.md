@@ -247,7 +247,7 @@
   at once by Mark As Read (the menu, the bar, Esc, a notification's), by
   acting in it (engine/acted.rs), or by a read on another of our devices.
   `mark_read` reads whatever the mark; only the open chat's own reading
-  holds back. Neither app reads the open chat while it's out of sight
+  holds back (When a chat is read, below). Neither app reads the open chat while it's out of sight
   (the phone's app in the background, the computer's window behind
   another): what comes then stays unread, sends no read receipts and
   notifies, and is read when it's in front again. The computer read it
@@ -273,6 +273,48 @@
   hidden here once read here (`ChatsState::unmarked`), saved, until
   Signal drops the mark (see Signal's chat organisation: Marked unread);
   we can't clear it in Signal, so it didn't show forever.
+
+### When a chat is read (`engine/read_at_newest.rs`, `client/mark_unread.rs`, `app/reading.rs`, `lib/store.dart`, `lib/read_at_newest.dart`)
+
+* **As it opens.** An open chat is read as soon as its messages show with
+  the app in front, all of it, wherever it's scrolled: as it opens at its
+  NEW line, and as messages come in below while you read further up. As
+  Signal's and Discord's apps mostly do, and as ours always did. Behind
+  another app or window, or under the friend map, nothing is read until
+  it's in sight again. A thread's messages are read with its channel, and a
+  forum by being opened.
+* **Or only at the newest message.** A setting (Privacy & Safety, or the
+  phone's settings), off unless turned on: the chat stays unread until its
+  newest message has been in view. Until then the badges, the inbox, the
+  senders' read receipts, our other devices and its notification are all
+  left as they are; then all of it is read at once. It's for whoever opens a
+  chat to look and wants to find it unread again.
+  * *All or nothing.* Reading only as far as was scrolled would be finer,
+    but nobody could tell what was read, and it would send a receipt for
+    each message that went by. "Read once you've been at the bottom" can be
+    known without looking.
+  * *At the newest* is the 40 pixels Jump to Present goes by
+    (`present::AT_NEWEST`), so a chat that fits its window is there as it
+    opens. The apps only say where their list is (`read_open`'s
+    `at_newest`), once it has settled: a chat on its way to its NEW line
+    isn't at its newest for a frame first.
+  * *The bar* ("4 new messages since …") goes when you scroll down to the
+    newest: there's nothing left for its Mark As Read to do.
+  * *Unscrolled.* Mark As Read (the menu, the bar, Esc, a notification's)
+    and acting in the chat (engine/acted.rs) read it at once: those are
+    asked for.
+  * *No alert* for what comes into the chat while it's open in front and
+    waits: you're looking at it. A notification already up stays up.
+  * *This device's*, as "Hide and mute plain Signal chats" is: how you read
+    on a phone and at a computer can differ.
+* **Back to an open chat.** With the app in front again, what came meanwhile
+  gets the NEW line before it's read (`back_to_chat`; it was read without
+  one, so there was no telling where it began). A chat left at its newest
+  goes to that line, and one left scrolled up stays where it was. It isn't a
+  new visit: a chat marked unread keeps its mark and its line.
+* **Straight there.** Going to a chat in another server opens that one
+  alone. Both apps used to open the server's first channel on the way,
+  which read it.
 
 ### A server's and a channel's menus (`app/rail_menu.rs`, `app/chan_manage.rs`, `lib/server_sheet.dart`, `lib/admin.dart`)
 

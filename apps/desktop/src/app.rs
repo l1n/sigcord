@@ -38,6 +38,7 @@ mod call_view;
 mod calls;
 pub mod captcha;
 mod deafen;
+mod drafts;
 pub mod debug_log;
 mod delete_server;
 mod dm;
@@ -86,6 +87,7 @@ mod poll;
 mod presence;
 mod rail_menu;
 mod reaction_chips;
+mod reading;
 mod reorder;
 mod removing;
 mod reports;
@@ -309,6 +311,8 @@ pub struct GuildApp {
     editing: Option<Editing>,
     /// Files picked for the next message.
     pending_files: Vec<PendingFile>,
+    /// What waits in each chat's box (app/drafts.rs).
+    drafts: drafts::Drafts,
     composer_picker: Option<ComposerPicker>,
     /// Attachment images by [`AttSrc::key`].
     attachments: HashMap<String, Loaded>,
@@ -556,10 +560,7 @@ impl GuildApp {
             // Back in front: the open chat is seen again, so what came
             // while we were away is read now (as the phone's backInFront).
             if this.chat_in_sight() && !was {
-                if let Some(g) = this.selected_gid() {
-                    this.client.read_open(&g);
-                }
-                this.notification_seen(cx);
+                this.back_in_sight(false, cx);
             }
             cx.notify();
         })
@@ -632,6 +633,7 @@ impl GuildApp {
             manifest: None,
             editing: None,
             pending_files: vec![],
+            drafts: Default::default(),
             composer_picker: None,
             attachments: HashMap::new(),
             pending_attachments: HashSet::new(),
@@ -810,13 +812,7 @@ impl GuildApp {
             }
         }
         self.forget_marker_on_act();
-        // What's on screen is read, unless it was marked unread during this
-        // visit (DESIGN.md, Navigation: Mark Unread). Not while the window
-        // isn't in front, or under the map: the chat isn't seen then, so what comes stays
-        // unread, without read receipts, and notifies, as on the phone.
-        if self.chat_in_sight() {
-            self.client.read_open(&g);
-        }
+        self.read_shown();
     }
 
     /// Something in the chat is about to grow: at the newest messages, stay
@@ -830,7 +826,7 @@ impl GuildApp {
     fn is_at_bottom(&self) -> bool {
         let off = self.scroll.offset();
         let max = self.scroll.max_offset();
-        (max.y + off.y) < px(40.)
+        (max.y + off.y) < px(guild_core::present::AT_NEWEST)
     }
 
     fn on_changes(&mut self, batch: Vec<Change>, cx: &mut Context<Self>) {
@@ -977,6 +973,12 @@ impl GuildApp {
     }
 
     pub fn select_server(&mut self, id: String, cx: &mut Context<Self>) {
+        self.go_to_server(id, None, cx);
+    }
+
+    /// Another server, at its chat `to`, else its first. Straight there:
+    /// the first, opened on the way to another, was read.
+    pub(super) fn go_to_server(&mut self, id: String, to: Option<String>, cx: &mut Context<Self>) {
         self.keep_spot();
         self.selected_server = id;
         self.selected_member = None;
@@ -988,7 +990,7 @@ impl GuildApp {
         self.select_popup = None;
         self.clear_channel_state();
         self.reload_tree();
-        self.selected_group = self.first_joined();
+        self.selected_group = to.or_else(|| self.first_joined());
         if let Some(g) = &self.selected_group {
             self.client.note_visit(g);
         }
@@ -1010,8 +1012,7 @@ impl GuildApp {
         self.picker_for = None;
         self.composer_picker = None;
         self.editing = None;
-        self.pending_files.clear();
-        self.view_once = false;
+        self.leave_files();
         self.close_lists();
         self.pins_open = false;
         self.flash = None;
@@ -1020,7 +1021,7 @@ impl GuildApp {
         self.cat_menu = None;
         self.copy_menu = None;
         self.user_card = None;
-        self.thread = None;
+        self.leave_thread();
         self.threads_open = false;
         self.forum_filter.clear();
         self.automod_block = None;
@@ -2037,6 +2038,7 @@ impl Render for GuildApp {
         // Linux and Windows: the unread count in the title (dock.rs).
         crate::dock::retitle(window);
         self.emoji_seq = 0;
+        self.sync_draft(window, cx);
         self.sync_emoji_search(window, cx);
         // The friend map takes the place of all but the rail.
         let map = self.map.clone();
@@ -3053,7 +3055,8 @@ impl GuildApp {
         let live = channel.as_ref().and_then(|ch| self.render_live_banner(ch, cx));
         let call_top = channel.as_ref().and_then(|ch| self.render_call_top(ch, window, cx));
         let safety = channel.as_ref().and_then(|ch| self.render_safety_banner(ch, cx));
-        self.apply_scroll();
+        let moved = self.apply_scroll();
+        self.read_at_newest(moved, window, cx);
         let mut list = div()
             .id("messages")
             .flex_1()
@@ -4199,6 +4202,8 @@ impl GuildApp {
                 }
                 _ => tw::icon(if src.looks_like_image() { "image" } else { "file-text" }, px(40.)).text_color(t::faint()).into_any_element(),
             };
+            // A click opens it full size (viewer/waiting.rs).
+            let preview = self.opens_unsent(at, i, &src, preview, cx);
             row = row.child(
                 div()
                     .debug_selector(move || format!("{unstage}-card-{i}"))

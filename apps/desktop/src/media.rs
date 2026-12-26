@@ -20,6 +20,15 @@ pub fn image_format(bytes: &[u8]) -> Option<ImageFormat> {
     }
 }
 
+/// [`image_format`] of a file, from its first bytes: New Post asks as it
+/// draws, and a camera's photo is too much to read each time.
+pub fn image_head(path: &Path) -> Option<ImageFormat> {
+    use std::io::Read as _;
+    let mut head = vec![];
+    std::fs::File::open(path).ok()?.take(16).read_to_end(&mut head).ok()?;
+    image_format(&head)
+}
+
 /// A custom emoji or sticker for `img()`. GPUI plays GIF and animated
 /// WebP itself but would show an APNG's first frame, so an APNG's frames
 /// are decoded here (and its first frame is what reduced motion shows).
@@ -66,7 +75,9 @@ pub fn extension(f: ImageFormat) -> &'static str {
     }
 }
 
-/// Pixel size from the image header (PNG, GIF, JPEG, WebP).
+/// Pixel size from the image header (PNG, GIF, JPEG, WebP), as it's shown:
+/// a JPEG its EXIF lays on its side has the two the other way round, as GPUI
+/// turns it when it decodes it.
 pub fn image_dims(b: &[u8]) -> Option<(u32, u32)> {
     let be32 = |i: usize| b.get(i..i + 4).map(|s| u32::from_be_bytes([s[0], s[1], s[2], s[3]]));
     let le16 = |i: usize| b.get(i..i + 2).map(|s| u16::from_le_bytes([s[0], s[1]]) as u32);
@@ -87,13 +98,20 @@ pub fn image_dims(b: &[u8]) -> Option<(u32, u32)> {
         ImageFormat::Jpeg => {
             // Walk the segments to the first start-of-frame marker.
             let mut i = 2;
+            let mut on_side = false;
             loop {
                 if *b.get(i)? != 0xFF {
                     return None;
                 }
                 let marker = *b.get(i + 1)?;
                 if matches!(marker, 0xC0..=0xCF) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
-                    break (be16(i + 7)?, be16(i + 5)?);
+                    let (w, h) = (be16(i + 7)?, be16(i + 5)?);
+                    break if on_side { (h, w) } else { (w, h) };
+                }
+                if marker == 0xE1 {
+                    if let Some(o) = b.get(i + 4..i + 2 + be16(i + 2)? as usize).and_then(exif_orientation) {
+                        on_side = (5..=8).contains(&o);
+                    }
                 }
                 i += 2 + be16(i + 2)? as usize;
             }
@@ -101,6 +119,20 @@ pub fn image_dims(b: &[u8]) -> Option<(u32, u32)> {
         _ => return None,
     };
     (dims.0 > 0 && dims.1 > 0).then_some(dims)
+}
+
+/// The Orientation tag in a JPEG's EXIF segment (1 to 8; 5 and up lie on
+/// their side), if it has one.
+fn exif_orientation(seg: &[u8]) -> Option<u16> {
+    let t = seg.strip_prefix(b"Exif\0\0")?;
+    let le = match t.get(..2)? {
+        b"II" => true,
+        b"MM" => false,
+        _ => return None,
+    };
+    let u16_at = |i: usize| t.get(i..i.checked_add(2)?).map(|s| if le { u16::from_le_bytes([s[0], s[1]]) } else { u16::from_be_bytes([s[0], s[1]]) });
+    let ifd = t.get(4..8).map(|s| [s[0], s[1], s[2], s[3]]).map(|s| if le { u32::from_le_bytes(s) } else { u32::from_be_bytes(s) })? as usize;
+    (0..u16_at(ifd)? as usize).map(|n| ifd + 2 + n * 12).find(|&e| u16_at(e) == Some(0x0112)).and_then(|e| u16_at(e + 8))
 }
 
 /// Fit `(w, h)` inside `max`, never enlarging.
@@ -151,6 +183,34 @@ mod tests {
         assert_eq!(image_dims(&png), Some((300, 120)));
         assert_eq!(fit((800, 400), (400., 300.)), (400., 200.));
         assert_eq!(fit((100, 50), (400., 300.)), (100., 50.));
+    }
+
+    /// A phone's portrait photo: its pixels on their side, its EXIF saying so.
+    #[test]
+    fn a_turned_photo_has_its_shown_size() {
+        let mut plain = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(40, 20).write_to(&mut plain, image::ImageFormat::Jpeg).unwrap();
+        let plain = plain.into_inner();
+        assert_eq!(image_dims(&plain), Some((40, 20)));
+        let turned = |o: u8, le: bool| {
+            let tiff: Vec<u8> = if le {
+                [&b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0"[..], &[o, 0, 0, 0, 0, 0, 0, 0]].concat()
+            } else {
+                [&b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01"[..], &[0, o, 0, 0, 0, 0, 0, 0]].concat()
+            };
+            let len = (tiff.len() + 8) as u16;
+            [&plain[..2], &[0xFF, 0xE1], &len.to_be_bytes(), b"Exif\0\0", &tiff, &plain[2..]].concat()
+        };
+        for le in [true, false] {
+            for o in 1..=8 {
+                let want = if o >= 5 { (20, 40) } else { (40, 20) };
+                let photo = turned(o, le);
+                assert_eq!(image_dims(&photo), Some(want), "orientation {o}");
+            }
+        }
+        // Cut short or nonsense: no turn, and no panic.
+        assert_eq!(exif_orientation(b"Exif\0\0MM\0*\xff\xff\xff\xff"), None);
+        assert_eq!(exif_orientation(b"Exif\0\0II"), None);
     }
 
     #[test]

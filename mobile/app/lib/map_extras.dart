@@ -9,6 +9,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import 'map_explored.dart';
+import 'map_gates.dart';
 import 'map_host.dart';
 import 'map_listening.dart';
 import 'map_widgets.dart';
@@ -21,6 +22,7 @@ Future<void> openMapExtra(NavigatorState nav, MapSource src, String open) => nav
           'map-closest' => ClosestScreen(source: src),
           'map-listening' || 'map-listening-ask' => ListeningScreen(source: src, open: open),
           'map-widgets' => WidgetsScreen(source: src),
+          'map-gates' => GatesScreen(source: src),
           _ => ExploredScreen(source: src, open: open),
         }));
 

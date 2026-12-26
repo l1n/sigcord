@@ -220,6 +220,9 @@ impl FriendMap {
         if to.iter().any(|f| !self.is_friend(f, now)) {
             return Err("stickers are for friends on your map".into());
         }
+        if let Some(p) = p {
+            self.may_show_spot(p, &to)?;
+        }
         if self.state.stickers.mine.iter().filter(|m| !m.gone).count() >= MAX_UP {
             return Err(format!("you have {MAX_UP} stickers up: take one down first"));
         }
@@ -263,6 +266,9 @@ impl FriendMap {
     pub fn move_sticker(&mut self, id: u32, lat: f64, lon: f64, now: u64) -> Result<Vec<Out>, String> {
         if !geo::valid(lat, lon) {
             return Err("that isn't a place on Earth".into());
+        }
+        if let Some(m) = self.state.stickers.mine.iter().find(|m| m.s.id == id) {
+            self.may_show_spot(spot(lat, lon), &m.to)?;
         }
         self.change_sticker(id, now, |m| {
             if m.by.is_some() {
@@ -421,6 +427,10 @@ impl FriendMap {
                 continue;
             }
             for f in std::mem::take(&mut m.owed) {
+                // Protected since, or put up on a device that didn't know.
+                if !m.gone && m.s.p.is_some_and(|p| self.keeps_from(&self.state.gates.rules, &f, p)) {
+                    continue;
+                }
                 let payload = if m.gone {
                     self.limiter.note(&f, now);
                     Payload::Unstick { id: m.s.id }

@@ -142,7 +142,7 @@ fn approximate_is_sent_on_its_own_schedule() {
     let bea = a("bea");
     let mut m = on();
     m.fix(fix(37.7700, -122.4500, T0), T0);
-    m.add_place("Home", PlaceKind::Home, 37.7700, -122.4500, None).unwrap();
+    m.add_place("Home", PlaceKind::Home, 37.7700, -122.4500, None, T0).unwrap();
     let out = m.set_share(&bea, Share { place_names: true, weather: true, ..share(ShareMode::Approximate) }, T0).unwrap();
     let first = locs(&out, &bea);
     assert_eq!(first.len(), 1);
@@ -545,7 +545,7 @@ fn a_late_handoff_undoes_nothing() {
     m.set_share(&bea, share(ShareMode::Ghost), T0 + S).unwrap();
     m.set_share(&cy, Share::default(), T0 + S).unwrap();
     let old = [(cy.clone(), share(ShareMode::Precise)), (a("eve"), share(ShareMode::Ghost))];
-    m.receive_own(Payload::Handoff { at: T0, shares: old.into(), trip: None, frozen_at: Default::default() }, T0 + MIN);
+    m.receive_own(Payload::Handoff { at: T0, shares: old.into(), trip: None, frozen_at: Default::default(), rules: None }, T0 + MIN);
     assert_eq!(m.state.shares.keys().cloned().collect::<Vec<_>>(), [bea, a("eve")], "Dot's was from before, so the old source's word counts");
     // Stopping before we sent Eve anything still tells her: the old source did.
     assert!(sent_to(&m.set_enabled(false, T0 + MIN), &a("eve")).contains(&Payload::Stop));
@@ -557,7 +557,7 @@ fn a_late_handoff_undoes_nothing() {
 fn a_claim_counts_while_the_map_is_off() {
     let mut mac = on();
     mac.set_enabled(false, T0 + S);
-    assert!(mac.receive_own(Payload::Claim { at: T0 + MIN }, T0 + MIN).is_empty());
+    assert!(mac.receive_own(Payload::Claim { at: T0 + MIN, rules: true }, T0 + MIN).is_empty());
     assert!(own(&mac.set_enabled(true, T0 + 2 * MIN)).is_empty() && !mac.is_source());
 }
 
@@ -704,7 +704,7 @@ fn places_and_footprint_stay_local() {
     let bea = a("bea");
     let mut m = on();
     m.set_share(&bea, Share { place_names: true, ..share(ShareMode::Precise) }, T0).unwrap();
-    let (id, _) = m.add_place("Home", PlaceKind::Home, 37.7700, -122.4500, None).unwrap();
+    let (id, _) = m.add_place("Home", PlaceKind::Home, 37.7700, -122.4500, None, T0).unwrap();
     let mut all = vec![];
     for i in 0..=12u64 {
         all.extend(m.fix(fix(37.7700, -122.4500 + (i % 2) as f64 * 0.0002, T0 + i * MIN), T0 + i * MIN));
@@ -721,10 +721,10 @@ fn places_and_footprint_stay_local() {
             assert!(!json.contains("visit") && !json.contains("foot"), "{json}");
         }
     }
-    m.add_place("Home", PlaceKind::Home, 37.80, -122.40, None).unwrap();
+    m.add_place("Home", PlaceKind::Home, 37.80, -122.40, None, T0).unwrap();
     assert_eq!(m.state.places.len(), 1, "one home");
     assert!(m.remove_place(&id).is_empty(), "already replaced");
-    assert!(m.add_place("", PlaceKind::Custom, 1.0, 1.0, None).is_err());
+    assert!(m.add_place("", PlaceKind::Custom, 1.0, 1.0, None, T0).is_err());
 }
 
 fn own(out: &[Out]) -> Vec<Payload> {
@@ -741,7 +741,7 @@ fn one_device_sends_our_location() {
     let bea = a("bea");
     // The phone: the source by default, claiming it when the map goes on.
     let mut phone = FriendMap::new(MapState::default(), Timings::default());
-    assert_eq!(own(&phone.set_enabled(true, T0)), vec![Payload::Claim { at: T0 }]);
+    assert_eq!(own(&phone.set_enabled(true, T0)), vec![Payload::Claim { at: T0, rules: true }]);
     phone.set_share(&bea, share(ShareMode::Precise), T0).unwrap();
     assert_eq!(locs(&phone.fix(fix(37.77, -122.45, T0), T0), &bea).len(), 1);
     // The Mac: not unless chosen. It captures nothing and sends nothing.
@@ -757,7 +757,7 @@ fn one_device_sends_our_location() {
     // telling Bea to forget us.
     let out = mac.set_source(true, T0 + MIN);
     let claim = own(&out);
-    assert_eq!(claim, vec![Payload::Claim { at: T0 + MIN }]);
+    assert_eq!(claim, vec![Payload::Claim { at: T0 + MIN, rules: true }]);
     assert_eq!(locs(&out, &bea).len(), 1, "it shares as set here at once");
     let handed = phone.receive_own(claim[0].clone(), T0 + MIN);
     assert!(sent_to(&handed, &bea).is_empty(), "no stop to Bea");
@@ -767,14 +767,14 @@ fn one_device_sends_our_location() {
     assert_eq!(phone.capture(T0 + MIN), Capture::Off);
     assert!(sent_to(&phone.fix(fix(37.80, -122.41, T0 + 2 * MIN), T0 + 2 * MIN), &bea).is_empty());
     // A stale claim (older than ours) changes nothing.
-    assert!(mac.receive_own(Payload::Claim { at: T0 }, T0 + MIN).is_empty());
+    assert!(mac.receive_own(Payload::Claim { at: T0, rules: true }, T0 + MIN).is_empty());
     assert!(mac.is_source());
     // The handover: the Mac shares as the phone did.
     mac.state.shares.clear();
     mac.receive_own(own(&handed).pop().unwrap(), T0 + MIN);
     assert_eq!(mac.state.shares.get(&bea), Some(&share(ShareMode::Precise)));
     // An old handover (not for our claim) is ignored.
-    assert!(mac.receive_own(Payload::Handoff { at: T0, shares: Default::default(), trip: None, frozen_at: Default::default() }, T0 + MIN).is_empty());
+    assert!(mac.receive_own(Payload::Handoff { at: T0, shares: Default::default(), trip: None, frozen_at: Default::default(), rules: None }, T0 + MIN).is_empty());
     assert!(mac.state.shares.contains_key(&bea));
 
     // Stopping the source by hand tells friends, as stopping sharing does.

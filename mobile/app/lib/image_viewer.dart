@@ -5,7 +5,8 @@
 // to close. Save, Share, Go to message and Open link act on the picture
 // shown. The desktop's twin is apps/desktop/src/app/viewer.rs. Videos and
 // GIFs play here too, full screen, as Signal's phones play them, with
-// their controls (player.dart).
+// their controls (player.dart). A file still waiting to be sent opens here
+// with Remove alone (waiting_view.dart).
 //
 // The gestures are ours rather than InteractiveViewer in a PageView: those
 // two fight over a one-finger drag, so a zoomed picture would page instead
@@ -42,6 +43,8 @@ class ViewerItem {
     this.link,
     this.videoFile,
     this.gif = false,
+    this.preview,
+    this.decodeMax,
   });
   final String name;
 
@@ -59,6 +62,14 @@ class ViewerItem {
   /// What the chat already shows, drawn until [load] is in (and kept, with
   /// a note, if it fails).
   final Uint8List? thumb;
+
+  /// The same, for a picture with no bytes at hand: what already draws it
+  /// small, from the image cache.
+  final ImageProvider? preview;
+
+  /// Decoded at most this big each way: a camera's own file can have
+  /// several times the pixels of one sent through Signal. Null: as it is.
+  final int? decodeMax;
 
   /// Bytes, and pixels as the sender gave them (0: unknown).
   final int size;
@@ -106,8 +117,12 @@ String sniffImageMime(List<int> b) {
 }
 
 class MediaViewer extends StatefulWidget {
-  const MediaViewer({super.key, required this.items, this.initial = 0, this.onSave, this.onShare, this.onGoTo, this.onOpenLink, this.onShareFile});
+  const MediaViewer({super.key, required this.items, this.initial = 0, this.onSave, this.onShare, this.onGoTo, this.onOpenLink, this.onShareFile, this.onRemove});
   final List<ViewerItem> items;
+
+  /// Remove: takes the file shown out of what's waiting to be sent
+  /// (waiting_view.dart). The next one shows, or the viewer closes.
+  final void Function(ViewerItem item)? onRemove;
 
   /// A video's Share: the share sheet, from the attachment's file.
   final void Function(ViewerItem item)? onShareFile;
@@ -125,13 +140,16 @@ class MediaViewer extends StatefulWidget {
 }
 
 class MediaViewerState extends State<MediaViewer> with SingleTickerProviderStateMixin {
-  late int index = widget.initial.clamp(0, widget.items.length - 1);
-  final _bytes = <int, Future<Uint8List?>>{};
-  final _got = <int, Uint8List>{};
-  final _dims = <int, Size>{};
+  /// What it pages through: Remove takes from it.
+  late final items = [...widget.items];
+  late int index = widget.initial.clamp(0, items.length - 1);
+  // By item, not by place: places move when one is removed.
+  final _bytes = <ViewerItem, Future<Uint8List?>>{};
+  final _got = <ViewerItem, Uint8List>{};
+  final _dims = <ViewerItem, Size>{};
 
   /// Animated pictures started by hand while the system asks for less motion.
-  final _play = <int>{};
+  final _play = <ViewerItem>{};
 
   /// The shown video's player, for its controls, and its page.
   PlayerController? _video;
@@ -177,7 +195,7 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
     super.dispose();
   }
 
-  ViewerItem get item => widget.items[index];
+  ViewerItem get item => items[index];
 
   Future<void> _run(ViewerAction act, ViewerItem it, Uint8List b) async {
     final said = await act(it, b);
@@ -191,42 +209,38 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
 
   bool get _still => MediaQuery.disableAnimationsOf(context);
 
-  Future<Uint8List?> _load(int i) => _bytes.putIfAbsent(i, () async {
+  Future<Uint8List?> _load(ViewerItem it) => _bytes.putIfAbsent(it, () async {
         Uint8List? b;
         try {
-          b = await widget.items[i].load();
+          b = await it.load();
         } catch (_) {}
         if (b != null && mounted) {
           // Save and Share need it (the bars aren't under the page's builder).
-          setState(() => _got[i] = b!);
-          _measure(i, b);
+          setState(() => _got[it] = b!);
+          _measure(it, b);
         }
         return b;
       });
 
   /// The picture's pixels, from its header, when the sender didn't say.
-  Future<void> _measure(int i, Uint8List b) async {
-    final it = widget.items[i];
-    if ((it.width > 0 && it.height > 0) || _dims.containsKey(i)) return;
+  Future<void> _measure(ViewerItem it, Uint8List b) async {
+    if ((it.width > 0 && it.height > 0) || _dims.containsKey(it)) return;
     try {
       final buf = await ui.ImmutableBuffer.fromUint8List(b);
       final d = await ui.ImageDescriptor.encoded(buf);
       final s = Size(d.width.toDouble(), d.height.toDouble());
       d.dispose();
       buf.dispose();
-      if (mounted && s.width > 0) setState(() => _dims[i] = s);
+      if (mounted && s.width > 0) setState(() => _dims[it] = s);
     } catch (_) {}
   }
 
-  Size? _size(int i) {
-    final it = widget.items[i];
-    return it.width > 0 && it.height > 0 ? Size(it.width.toDouble(), it.height.toDouble()) : _dims[i];
-  }
+  Size? _size(ViewerItem it) => it.width > 0 && it.height > 0 ? Size(it.width.toDouble(), it.height.toDouble()) : _dims[it];
 
   /// The shown picture fitted to the screen (the whole screen until its
   /// size is known).
   Size get _fitted {
-    final s = _size(index);
+    final s = _size(item);
     if (s == null || _view.isEmpty) return _view;
     return applyBoxFit(BoxFit.contain, s, _view).destination;
   }
@@ -266,7 +280,7 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
 
   /// The previous or next picture, if there is one.
   void go(int to) {
-    if (to < 0 || to >= widget.items.length || to == index) return;
+    if (to < 0 || to >= items.length || to == index) return;
     final w = _view.width + _gap;
     _animate(
         toDx: to > index ? -w : w,
@@ -282,6 +296,30 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
   }
 
   void close() => Navigator.of(context).maybePop();
+
+  /// Remove: out of the message, and the one after it shows (the one
+  /// before, after the last); with none left the viewer closes.
+  void _remove() {
+    final it = item;
+    // Still drawn while the viewer fades out.
+    if (items.length == 1) {
+      close();
+    } else {
+      _anim.stop();
+      _step = null;
+      setState(() {
+        items.removeAt(index);
+        index = math.min(index, items.length - 1);
+        // Its player goes with its page.
+        _video = null;
+        _videoPage = null;
+        dx = dy = 0;
+        scale = 1;
+        offset = Offset.zero;
+      });
+    }
+    widget.onRemove!(it);
+  }
 
   /// Double-tap: 2× about [at], or back to fitted.
   void toggleZoom(Offset at) {
@@ -329,7 +367,7 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
       if (_axis == Axis.horizontal) {
         final next = dx + delta.dx;
         // Past the first or last picture it gives a little, then stops.
-        final end = (next > 0 && index == 0) || (next < 0 && index == widget.items.length - 1);
+        final end = (next > 0 && index == 0) || (next < 0 && index == items.length - 1);
         dx += end ? delta.dx / 3 : delta.dx;
       } else if (_axis == Axis.vertical) {
         dy += delta.dy;
@@ -349,7 +387,7 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
     }
     if (axis == Axis.horizontal) {
       final w = _view.width;
-      if ((dx < -w * 0.2 || v.dx < -600) && index < widget.items.length - 1) return go(index + 1);
+      if ((dx < -w * 0.2 || v.dx < -600) && index < items.length - 1) return go(index + 1);
       if ((dx > w * 0.2 || v.dx > 600) && index > 0) return go(index - 1);
       _animate();
     } else if (axis == Axis.vertical) {
@@ -385,7 +423,7 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
 
   @override
   Widget build(BuildContext context) {
-    final n = widget.items.length;
+    final n = items.length;
     return Focus(
       focusNode: _focus,
       autofocus: true,
@@ -412,7 +450,9 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
                     for (final i in [index - 1, index, index + 1])
                       if (i >= 0 && i < n)
                         Positioned.fill(
-                          key: ValueKey('viewer-page-$i'),
+                          // The item's, so its neighbours stay as they are when one is
+                          // removed.
+                          key: ObjectKey(items[i]),
                           child: Transform.translate(
                             offset: Offset((i - index) * (_view.width + _gap) + dx, i == index ? dy : 0),
                             child: i == index ? Transform(key: const ValueKey('viewer-zoom'), transform: _matrix, child: _page(i)) : _page(i),
@@ -456,7 +496,7 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
   }
 
   Widget _page(int i) {
-    final it = widget.items[i];
+    final it = items[i];
     if (it.video) {
       return VideoStage(
         key: ValueKey('viewer-video-$i'),
@@ -467,18 +507,20 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
         onController: (c) => _setVideo(i, c),
       );
     }
-    final thumb = it.thumb == null ? null : Image.memory(it.thumb!, fit: BoxFit.contain, gaplessPlayback: true, errorBuilder: (_, __, ___) => const SizedBox());
+    final small = it.thumb == null ? it.preview : MemoryImage(it.thumb!);
+    final thumb = small == null ? null : Image(image: small, fit: BoxFit.contain, gaplessPlayback: true, errorBuilder: (_, __, ___) => const SizedBox());
     return FutureBuilder<Uint8List?>(
-      future: _load(i),
+      future: _load(it),
       builder: (context, snap) {
         final b = snap.data;
         if (b != null) {
           return _Picture(
             key: ValueKey('viewer-picture-$i'),
             bytes: b,
+            decodeMax: it.decodeMax,
             thumb: thumb,
-            still: _still && !_play.contains(i),
-            onPlay: () => setState(() => _play.add(i)),
+            still: _still && !_play.contains(it),
+            onPlay: () => setState(() => _play.add(it)),
           );
         }
         if (snap.connectionState != ConnectionState.done) {
@@ -501,7 +543,7 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
                     style: const TextStyle(color: Colors.white, fontSize: 13.5)),
                 TextButton(
                   onPressed: () => setState(() {
-                    _bytes.remove(i);
+                    _bytes.remove(it);
                   }),
                   child: const Text('Retry'),
                 ),
@@ -515,13 +557,13 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
 
   List<Widget> _chrome(BuildContext context, int n) {
     final it = item;
-    final dims = _size(index);
+    final dims = _size(it);
     final details = [
       if (it.size > 0) Pure.sizeText(it.size),
       if (dims != null) '${dims.width.round()}×${dims.height.round()}',
       if (n > 1) '${index + 1} of $n',
     ].join(' · ');
-    final bytes = _got[index];
+    final bytes = _got[it];
     const fg = Colors.white;
     Widget action(String key, IconData icon, String label, VoidCallback? onTap) => TextButton.icon(
           key: ValueKey(key),
@@ -587,6 +629,9 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
                 if (widget.onShare != null && !it.video)
                   action('viewer-share', Platform.isIOS ? Icons.ios_share_rounded : Icons.share_rounded, 'Share',
                       bytes == null ? null : () => _run(widget.onShare!, it, bytes)),
+                // Core's words, as the small ✕'s.
+                if (widget.onRemove != null)
+                  action('viewer-remove', Icons.delete_outline_rounded, Pure.chatWords['remove_attachment'] as String, _remove),
               ]),
             ),
           ),
@@ -600,8 +645,9 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
 /// animated one plays, unless the system asks for less motion ([still]):
 /// then its first frame, with Play.
 class _Picture extends StatefulWidget {
-  const _Picture({super.key, required this.bytes, this.thumb, required this.still, required this.onPlay});
+  const _Picture({super.key, required this.bytes, this.decodeMax, this.thumb, required this.still, required this.onPlay});
   final Uint8List bytes;
+  final int? decodeMax;
   final Widget? thumb;
   final bool still;
   final VoidCallback onPlay;
@@ -666,8 +712,11 @@ class _PictureState extends State<_Picture> {
         ),
       ]);
     }
-    return Image.memory(
-      widget.bytes,
+    final max = widget.decodeMax;
+    final whole = MemoryImage(widget.bytes);
+    return Image(
+      // Never enlarged: a smaller picture is decoded as it is.
+      image: max == null ? whole : ResizeImage(whole, width: max, height: max, policy: ResizeImagePolicy.fit),
       fit: BoxFit.contain,
       gaplessPlayback: true,
       filterQuality: FilterQuality.medium,
@@ -683,13 +732,10 @@ class _PictureState extends State<_Picture> {
 /// motion). Save, Share, Go to message and Open link go through [store].
 Future<void> openViewer(BuildContext context, GuildStore store, List<ViewerItem> items, {int index = 0}) {
   if (items.isEmpty) return Future.value();
-  final still = MediaQuery.disableAnimationsOf(context);
   final nav = Navigator.of(context);
-  return nav.push(PageRouteBuilder<void>(
-    opaque: false,
-    transitionDuration: still ? Duration.zero : const Duration(milliseconds: 180),
-    reverseTransitionDuration: still ? Duration.zero : const Duration(milliseconds: 140),
-    pageBuilder: (ctx, _, __) => MediaViewer(
+  return nav.push(viewerRoute(
+    context,
+    MediaViewer(
       items: items,
       initial: index,
       onSave: (it, b) => saveImage(store, it, b),
@@ -706,8 +752,19 @@ Future<void> openViewer(BuildContext context, GuildStore store, List<ViewerItem>
       onOpenLink: (url) => openLink(store, url),
       onShareFile: (it) => store.openAttachment(it.file!, share: true),
     ),
-    transitionsBuilder: (ctx, a, _, child) => FadeTransition(opacity: a, child: child),
   ));
+}
+
+/// [viewer] over what's shown, fading in and out.
+Route<void> viewerRoute(BuildContext context, MediaViewer viewer) {
+  final still = MediaQuery.disableAnimationsOf(context);
+  return PageRouteBuilder<void>(
+    opaque: false,
+    transitionDuration: still ? Duration.zero : const Duration(milliseconds: 180),
+    reverseTransitionDuration: still ? Duration.zero : const Duration(milliseconds: 140),
+    pageBuilder: (_, __, ___) => viewer,
+    transitionsBuilder: (ctx, a, _, child) => FadeTransition(opacity: a, child: child),
+  );
 }
 
 String _mimeOf(ViewerItem it, Uint8List b) => isImageType(it.mime) ? it.mime : sniffImageMime(b);

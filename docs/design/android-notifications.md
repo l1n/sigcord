@@ -21,6 +21,23 @@
   without a window (`Native.engine`); iOS launches us in the background,
   with a background task for the press (`Notify.swift`). The account
   opens by itself and `Notifier` takes the queued presses.
+- **A window may be new to an old app.** While we stay connected, the app
+  outlives its window: swiped away and opened again it's the same Dart with a
+  new `MainActivity`. What that was opened for (a notification, a link, a
+  share, a widget) comes to `onCreate`, not `onNewIntent`, and Dart had long
+  asked for its launch target, so a tap went to the chat last open. Both now
+  go one way (`arrived`), told to Dart if it listens and kept for it if it
+  doesn't yet.
+- **Once.** Android remakes a window it ended (or starts one from Recents)
+  with the intent that first opened it: a share already sent was offered
+  again. Such an intent asks for nothing (`LAUNCHED_FROM_HISTORY`, or a saved
+  state).
+- **One window.** A link or a share while a picker of ours is open can't be
+  given to the window under it, so Android starts another. There's one
+  Flutter engine, which goes with the newest window: the older one closes,
+  and its picker with it, or Back would lead to an empty window.
+- iOS keeps a launching tap for Dart to ask for (`launchTarget`), and one
+  while Dart runs is told at once, never both: it was followed twice.
 - iOS suspends us once the press is done, and may end us there unwoken,
   so a press is done only once core has done its part: Mark As Read (and
   the read after a Reply) is `mark_read_reported`, which returns with the

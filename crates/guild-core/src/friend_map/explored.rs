@@ -245,7 +245,7 @@ impl FriendMap {
         let mut due = vec![];
         let mut same = vec![];
         let mut totals = None;
-        for a in c.with.iter().filter(|a| free(a) && self.is_friend(a, now) && !self.ghost_to(a)) {
+        for a in c.with.iter().filter(|a| free(a) && self.is_friend(a, now) && !self.ghost_to(a) && !self.quiet_to(a, now)) {
             // Numbers only once they chose us too; till then, that we did.
             let mutual = c.theirs.contains_key(a);
             let go = match c.sent.get(a) {

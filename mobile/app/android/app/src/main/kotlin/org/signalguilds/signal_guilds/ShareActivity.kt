@@ -56,7 +56,9 @@ class ShareActivity : Activity() {
                         .putExtra(TEXT, text)
                         .putExtra(FILES, picked)
                         .putExtra(FAILED, failed)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                        // Over a picker of ours, say, which closes: only bringing
+                        // the app forward lost the share.
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
                 )
                 finish()
             }

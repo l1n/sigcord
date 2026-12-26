@@ -99,7 +99,12 @@ impl GuildApp {
     /// words show inline.
     pub(super) fn send_refused(&mut self, e: guild_core::ClientError, group: String, thread: Option<String>, restore: Option<Restore>, w: &mut Window, cx: &mut Context<Self>) {
         let text = moderation::error_text(&e);
-        if let Some(restore) = restore {
+        // Another chat has the box now (app/drafts.rs).
+        if restore.is_some() && thread.is_none() && self.selected_group.as_ref() != Some(&group) {
+            if let Some(r) = restore {
+                self.draft_back(&group, &r.text, r.files);
+            }
+        } else if let Some(restore) = restore {
             // Back in the box, unless they've started typing again.
             if restore.input.read(cx).value().trim().is_empty() {
                 let content = self.source_to_content(&restore.text);
@@ -119,6 +124,8 @@ impl GuildApp {
                 if t.reply.is_none() {
                     t.reply = restore.thread_reply;
                 }
+            } else if let Some(id) = &thread {
+                self.thread_draft_back(id, restore.input, restore.files);
             }
         }
         if matches!(e, guild_core::ClientError::AutoMod { .. }) {

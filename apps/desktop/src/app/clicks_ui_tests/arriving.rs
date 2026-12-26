@@ -1,0 +1,410 @@
+//! Coming to a chat: from its notification, back to the window with it
+//! open, or from another server (docs/design/notifications.md, What a tap
+//! opens); the setting that a chat is read only at its newest message
+//! (DESIGN.md, Navigation: When a chat is read); and each chat's own draft
+//! (docs/design/composing.md, Drafts). The rules are core's and tested
+//! there; the phone's are in mobile/app/test/arrive_test.dart.
+
+use super::*;
+
+impl Sweep {
+    fn gid(&self, name: &str) -> GroupId {
+        let sid = self.demo.server.0.clone();
+        self.demo.you.channels(&sid).categories.iter().flat_map(|c| &c.channels).find(|c| c.name == name).and_then(|c| group_id(&c.group).ok()).expect("the channel")
+    }
+
+    fn unread(&self, name: &str) -> u32 {
+        let g = self.gid(name).to_base64();
+        let sid = self.demo.server.0.clone();
+        self.demo.you.channels(&sid).categories.iter().flat_map(|c| &c.channels).find(|c| c.group == g).map_or(0, |c| c.unread)
+    }
+
+    /// Ada says `n` things in `name`, "`what` 1" and on, and we have them.
+    /// Core knows them; whether the window has drawn them is the caller's.
+    fn ada_posts(&self, name: &str, what: &str, n: usize) {
+        let (g, ada) = (self.gid(name), self.demo.bots[0].clone());
+        self.runtime.block_on(async {
+            for i in 1..=n {
+                ada.send_text(&g, &format!("{what} {i}"), None).await.unwrap();
+            }
+        });
+        self.heard(&g, &format!("{what} {n}"));
+    }
+
+    fn heard(&self, g: &GroupId, body: &str) {
+        let start = Instant::now();
+        while !self.demo.you.messages(g, 5, None).iter().any(|m| m.body == body) {
+            assert!(start.elapsed() < crate::test_wait::WAIT, "timed out waiting to hear {body:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn front(&self, on: bool) {
+        if on {
+            self.update(|_, w, _| w.activate_window());
+        } else {
+            self.vcx().deactivate_window();
+        }
+        self.until(if on { "in front" } else { "behind" }, |a| a.window_active == on);
+    }
+
+    fn click_note(&self, tag: &str) {
+        let resp = SystemNotificationResponse { tag: tag.to_string().into(), action_id: None };
+        self.update(|a, w, cx| a.notification_response(resp, w, cx));
+        // As a frame goes: what waited for it, then the draw.
+        self.vcx().update(|w, cx| w.simulate_next_frame(cx));
+        self.draw();
+    }
+
+    fn see<R>(&self, f: impl FnOnce(&GuildApp) -> R) -> R {
+        let app = self.app();
+        self.cx.read(|cx| f(app.read(cx)))
+    }
+
+    /// The message at the top of the list.
+    fn top(&self) -> Option<String> {
+        self.see(|a| {
+            let (item, _) = a.scroll.logical_scroll_top();
+            (0..a.messages.len()).find(|&ix| a.item_of(ix) >= item).map(|ix| a.messages[ix].body.clone())
+        })
+    }
+
+    fn typed(&self) -> String {
+        let app = self.app();
+        self.cx.read(|cx| app.read(cx).composer.read(cx).value().to_string())
+    }
+
+    fn typing(&self, text: &str) {
+        self.update(|a, w, cx| message_box::put(&a.composer, text.to_string(), w, cx));
+        self.draw();
+    }
+
+    fn scroll_to(&self, bottom: bool) {
+        self.update(|a, _, cx| {
+            if bottom {
+                a.scroll.scroll_to_bottom();
+            } else {
+                a.scroll.set_offset(point(px(0.), px(0.)));
+            }
+            cx.notify();
+        });
+        self.draw();
+    }
+}
+
+#[gpui_kit::test]
+fn a_chat_waits_for_its_newest_message_to_be_read(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    s.front(true);
+    // Off: open is read, wherever it's scrolled.
+    s.ada_posts("memes", "before", 60);
+    s.update(|a, _, cx| a.debug_select_channel("memes", cx));
+    s.until("read as it opens", |_| s.unread("memes") == 0);
+    assert!(!s.see(|a| a.is_at_bottom()), "at its NEW line, not the newest");
+
+    // On, by the switch in Privacy & Safety.
+    s.update(|a, _, cx| a.debug_select_channel("general", cx));
+    s.update(|_, w, cx| safety::open_user_settings(cx.entity(), w, cx));
+    for _ in 0..4 {
+        s.cx.executor().advance_clock(Duration::from_millis(150));
+        s.draw();
+    }
+    // Down the page to it.
+    let middle = point(px(WINDOW.0 / 2.), px(WINDOW.1 / 2.));
+    let at = s.vcx().debug_bounds("read-at-newest").expect("the switch").center();
+    s.vcx().simulate_event(ScrollEvent { position: middle, delta: ScrollDelta::Pixels(point(px(0.), middle.y - at.y)), ..Default::default() });
+    s.draw();
+    s.press("read-at-newest");
+    assert!(s.demo.you.read_at_newest());
+    s.vcx().update(|w, cx| gpui_kit::component::WindowExt::close_all_dialogs(w, cx));
+    s.ada_posts("memes", "after", 60);
+    s.update(|a, _, cx| a.debug_select_channel("memes", cx));
+    s.until("at its NEW line", |a| a.new_line_at().is_some() && !a.is_at_bottom());
+    for _ in 0..5 {
+        s.draw();
+    }
+    assert_eq!(s.unread("memes"), 60, "not read above its newest");
+    s.ada_posts("memes", "later", 1);
+    s.until("the later one shown", |a| a.messages.iter().any(|m| m.body == "later 1"));
+    assert_eq!(s.unread("memes"), 61);
+
+    s.scroll_to(true);
+    s.until("read at the newest", |_| s.unread("memes") == 0);
+    s.until("its bar gone", |a| a.jumps.visit.as_ref().is_some_and(|v| v.dismissed));
+    // At the newest it's read as it comes, as ever.
+    s.ada_posts("memes", "at the end", 1);
+    s.until("read as it comes", |a| a.messages.iter().any(|m| m.body == "at the end 1") && s.unread("memes") == 0);
+    // Mark As Read needs no scrolling.
+    s.scroll_to(false);
+    s.ada_posts("memes", "up here", 1);
+    s.until("shown below", |a| a.messages.iter().any(|m| m.body == "up here 1"));
+    assert_eq!(s.unread("memes"), 1);
+    s.update(|a, _, cx| a.dismiss_unread(cx));
+    assert_eq!(s.unread("memes"), 0);
+}
+
+/// A chat that fits its window is at its newest as it opens.
+#[gpui_kit::test]
+fn a_short_chat_is_read_as_it_opens(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    s.front(true);
+    s.demo.you.set_read_at_newest(true);
+    let ada = s.demo.bots[0].clone();
+    let you = s.demo.you.clone();
+    let quiet = s.runtime.block_on(async { you.create_channel(&s.demo.server, "quiet", None, guild_core::manifest::ChannelKind::Text, guild_core::manifest::Visibility::Everyone).await.unwrap() });
+    let start = Instant::now();
+    while !ada.channels(&s.demo.server.0).categories.iter().flat_map(|c| &c.channels).any(|c| c.id == quiet.0 && c.joined) {
+        assert!(start.elapsed() < crate::test_wait::WAIT, "Ada isn't in it");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    s.ada_posts("quiet", "psst", 2);
+    s.until("listed", |a| a.debug_group_b64("quiet").is_some());
+    assert_eq!(s.unread("quiet"), 2);
+    s.update(|a, _, cx| a.debug_select_channel("quiet", cx));
+    s.until("read", |_| s.unread("quiet") == 0);
+}
+
+#[gpui_kit::test]
+fn back_in_front_what_came_has_its_line(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    s.front(true);
+    s.ada_posts("general", "old", 40);
+    s.until("the old ones", |a| a.messages.iter().any(|m| m.body == "old 40"));
+    s.scroll_to(true);
+    s.until("read", |a| a.is_at_bottom() && s.unread("general") == 0);
+
+    s.front(false);
+    s.ada_posts("general", "new", 40);
+    s.until("the new ones", |a| a.messages.iter().any(|m| m.body == "new 40"));
+    assert_eq!(s.unread("general"), 40, "not seen, behind another window");
+    s.front(true);
+    s.until("read now", |_| s.unread("general") == 0);
+    let line = |a: &GuildApp| a.new_line_at().map(|ix| a.messages[ix].body.clone());
+    assert_eq!(s.see(line).as_deref(), Some("new 1"));
+    s.until("at the line, not past it", |a| a.jumps.want.is_none() && !a.is_at_bottom());
+    assert_eq!(s.top().as_deref(), Some("new 1"));
+
+    // Again, scrolled up: the new line, but nothing moves.
+    s.front(false);
+    s.ada_posts("general", "newer", 3);
+    s.until("the newer ones", |a| a.messages.iter().any(|m| m.body == "newer 3"));
+    s.front(true);
+    s.until("read too", |_| s.unread("general") == 0);
+    assert_eq!(s.see(line).as_deref(), Some("newer 1"));
+    assert_eq!(s.top().as_deref(), Some("new 1"));
+
+    // Nothing came: the line stays where it was.
+    s.front(false);
+    s.front(true);
+    s.draw();
+    assert_eq!(s.see(line).as_deref(), Some("newer 1"));
+}
+
+/// To a chat in another server: only that one is opened, and read.
+#[gpui_kit::test]
+fn another_servers_first_channel_isnt_read_on_the_way(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    s.front(true);
+    s.update(|a, _, cx| a.select_server(HOME.into(), cx));
+    s.draw();
+    s.ada_posts("general", "in general", 2);
+    s.ada_posts("memes", "in memes", 2);
+    let (first, waiting) = s.see(|a| (a.client.channels(&s.demo.server.0).categories.iter().flat_map(|c| &c.channels).find(|c| c.joined && c.kind != "voice").map(|c| c.name.clone()), a.selected_server.clone()));
+    assert_eq!(waiting, HOME);
+    let first = first.expect("a first channel");
+    assert_ne!(first, "memes");
+    if first != "general" {
+        s.ada_posts("general", "more", 1);
+    }
+    let before = s.unread(&first);
+    let g = s.gid("memes").to_base64();
+    s.click_note(&g);
+    s.until("#memes read", |a| a.selected_group.as_ref() == Some(&g) && s.unread("memes") == 0);
+    assert!(s.unread("general") >= 2, "nobody was there");
+    assert_eq!(s.unread(&first), before);
+    // Back is Home, not the server's first channel.
+    s.update(|a, w, cx| a.go_history(true, w, cx));
+    assert_eq!(s.see(|a| a.selected_server.clone()), HOME);
+}
+
+/// A notification's click, whatever is open over the chat.
+#[gpui_kit::test]
+fn a_notifications_chat_isnt_left_under_what_was_open(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    s.front(true);
+    let g = s.gid("memes").to_base64();
+    s.ada_posts("memes", "look", 1);
+    let photo = std::env::temp_dir().join(format!("sigcord-over-{}.png", std::process::id()));
+    std::fs::write(&photo, guild_core::png::encode_rgba(30, 12, &vec![200u8; 30 * 12 * 4])).unwrap();
+    s.update(|a, w, cx| {
+        a.stage_files(paste::Stage::Channel, vec![photo.clone()], cx);
+        a.debug_view_unsent(0, w, cx);
+        assert!(a.viewing.open.is_some());
+        a.toggle_inbox(cx);
+        a.open_switcher(w, cx);
+        a.open_stories(None, w, cx);
+    });
+    s.draw();
+    s.click_note(&g);
+    s.until("#memes", |a| a.selected_group.as_ref() == Some(&g));
+    assert!(s.see(|a| a.nav.inbox.is_none() && a.nav.switcher.is_none() && a.stories.open.is_none() && a.viewing.open.is_none() && a.map.is_none()));
+
+    let _ = std::fs::remove_file(photo);
+
+    // Its own chat, open and behind: at what's new.
+    s.scroll_to(true);
+    s.front(false);
+    s.ada_posts("memes", "and this", 40);
+    s.until("shown", |a| a.messages.iter().any(|m| m.body == "and this 40"));
+    s.click_note(&g);
+    s.front(true);
+    s.until("at the line", |a| a.jumps.want.is_none() && !a.is_at_bottom());
+    assert_eq!(s.top().as_deref(), Some("and this 1"));
+    assert_eq!(s.unread("memes"), 0);
+}
+
+/// The message it's for is in a thread: that opens too, at the message.
+#[gpui_kit::test]
+fn a_threads_notification_opens_the_thread(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    s.front(true);
+    let (g, ada, you, sid) = (s.gid("memes"), s.demo.bots[0].clone(), s.demo.you.clone(), s.demo.server.clone());
+    s.ada_posts("memes", "owls", 1);
+    let root = you.messages(&g, 5, None).iter().find(|m| m.body == "owls 1").map(|m| MessageRef { group: g, author: Aci(m.author.clone()), sent_at: m.sent_at }).unwrap();
+    let id = s.runtime.block_on(async { you.create_thread(&root, "Owls").await.unwrap() });
+    let start = Instant::now();
+    while !ada.threads(&g).iter().any(|t| t.id == id) {
+        assert!(start.elapsed() < crate::test_wait::WAIT, "Ada's thread");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    s.runtime.block_on(async { ada.send_in_thread(&sid, &id, "a barn owl", None).await.unwrap() });
+    let start = Instant::now();
+    while you.notified_thread(&g).is_none() {
+        assert!(start.elapsed() < crate::test_wait::WAIT, "timed out waiting to hear it");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Ours since, from the phone say: the message isn't at its end.
+    s.runtime.block_on(async {
+        for i in 1..=40 {
+            you.send_in_thread(&sid, &id, &format!("ours {i}"), None).await.unwrap();
+        }
+    });
+    s.click_note(&g.to_base64());
+    let at = s.see(|a| a.thread.as_ref().filter(|t| t.id == id).and_then(|t| t.messages.iter().position(|m| m.body == "a barn owl")));
+    let at = at.expect("the thread, with the message");
+    s.until("lined up at the message", |a| a.thread.as_ref().is_some_and(|t| t.scroll.logical_scroll_top().0 == unread::thread_item(at)));
+    assert_eq!(s.see(|a| a.flash.as_ref().map(|(r, _)| r.sent_at)), s.see(|a| a.thread.as_ref().map(|t| t.messages[at].sent_at)), "flashed");
+    assert_eq!(s.see(|a| a.selected_group.clone()), Some(g.to_base64()));
+}
+
+/// A thread has its own box: what's half typed there waits for it, though
+/// a notification led elsewhere.
+#[gpui_kit::test]
+fn a_thread_keeps_its_draft(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    s.front(true);
+    s.open_thread_on("owls?");
+    let id = s.see(|a| a.thread.as_ref().unwrap().id.clone());
+    s.type_in_thread("half said");
+    let photo = std::env::temp_dir().join(format!("sigcord-thread-{}.png", std::process::id()));
+    std::fs::write(&photo, guild_core::png::encode_rgba(30, 12, &vec![200u8; 30 * 12 * 4])).unwrap();
+    s.update(|a, _, cx| a.stage_files(paste::Stage::Thread, vec![photo.clone()], cx));
+    let files = |a: &GuildApp| a.thread.as_ref().map(|t| t.files.len());
+    assert_eq!(s.see(files), Some(1));
+
+    let (general, memes) = (s.gid("general").to_base64(), s.gid("memes").to_base64());
+    s.ada_posts("memes", "look", 1);
+    s.click_note(&memes);
+    s.until("#memes, no thread", |a| a.selected_group.as_ref() == Some(&memes) && a.thread.is_none());
+    assert_eq!(s.box_text(), "", "not in the chat's box");
+    assert!(s.see(|a| a.drafts.any()), "an update waits for it");
+
+    s.click_note(&general);
+    s.open_thread_on("bats?");
+    assert_eq!(s.thread_text(), "", "nor in another thread's");
+    // Straight from one thread to the other.
+    s.update(|a, w, cx| a.debug_open_thread(&id, w, cx));
+    s.draw();
+    assert_eq!((s.thread_text().as_str(), s.see(files)), ("half said", Some(1)));
+    // It still sends, once.
+    s.key("enter");
+    s.until("sent", |a| a.thread.as_ref().is_some_and(|t| t.files.is_empty() && t.messages.len() == 2));
+    assert_eq!(s.thread_text(), "");
+    s.update(|a, _, cx| a.close_thread(cx));
+    s.draw();
+    assert!(!s.see(|a| a.drafts.any()), "nothing waits now");
+    let _ = std::fs::remove_file(photo);
+}
+
+#[gpui_kit::test]
+fn a_gone_chats_notification_says_so_and_stays_put(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    s.front(true);
+    let at = s.see(|a| (a.selected_server.clone(), a.selected_group.clone()));
+    s.click_note(&GroupId([9; 32]).to_base64());
+    assert_eq!(s.see(|a| (a.selected_server.clone(), a.selected_group.clone())), at);
+    assert_eq!(s.see(|a| a.notice.as_ref().map(|n| n.0.clone())).as_deref(), Some(guild_core::engine::arrive::GONE));
+}
+
+#[gpui_kit::test]
+fn each_chat_keeps_its_own_draft(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    let file = std::env::temp_dir().join(format!("sigcord-draft-{}.txt", std::process::id()));
+    std::fs::write(&file, b"hi").unwrap();
+    s.typing("for general");
+    s.update(|a, _, cx| a.stage_files(paste::Stage::Channel, vec![file.clone()], cx));
+    let go = |s: &Sweep, name: &str| {
+        s.update(|a, _, cx| a.debug_select_channel(name, cx));
+        s.draw();
+    };
+    let files = |s: &Sweep| s.see(|a| a.pending_files.len());
+    go(&s, "memes");
+    assert_eq!((s.typed().as_str(), files(&s)), ("", 0));
+    // It'd be lost with a restart, so an update waits for it.
+    assert!(s.update(|a, w, cx| a.update_snapshot(w, cx).0.unsent));
+    s.typing("for memes");
+    // By way of another server, and two chats between two frames.
+    let sid = s.demo.server.0.clone();
+    s.update(|a, _, cx| {
+        a.select_server(HOME.into(), cx);
+        a.select_server(sid, cx);
+        a.debug_select_channel("general", cx);
+    });
+    s.draw();
+    assert_eq!((s.typed().as_str(), files(&s)), ("for general", 1));
+    // The same chat again: nothing lost.
+    go(&s, "general");
+    assert_eq!((s.typed().as_str(), files(&s)), ("for general", 1));
+    go(&s, "memes");
+    assert_eq!((s.typed().as_str(), files(&s)), ("for memes", 0));
+    s.typing("");
+    go(&s, "general");
+    s.typing("");
+    s.update(|a, _, cx| {
+        a.pending_files.clear();
+        cx.notify();
+    });
+    go(&s, "memes");
+    assert!(!s.see(|a| a.drafts.any()), "nothing kept of an empty box");
+
+    // Refused after its chat was left: back in that chat, not in this one.
+    s.update(|a, w, cx| {
+        let general = a.debug_group_b64("general").unwrap();
+        let restore = screening::Restore { input: a.composer.clone(), text: "refused".into(), files: vec![], reply: None, thread_reply: None };
+        a.send_refused(guild_core::ClientError::Invalid("no".into()), general, None, Some(restore), w, cx);
+    });
+    s.draw();
+    assert_eq!(s.typed(), "");
+    go(&s, "general");
+    assert_eq!(s.typed(), "refused");
+    let _ = std::fs::remove_file(file);
+}

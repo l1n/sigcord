@@ -59,6 +59,31 @@ desktop sent a picture to Preview and phones had a bare zoom page.
     land underneath it.
   * The desktop asks where to save, as a file download does. It can also
     copy the picture or open it in the system's viewer.
+* **Before it's sent** (`lib/waiting_view.dart`, `apps/desktop/src/app/viewer/waiting.rs`).
+  A photo or video waiting above a composer opens too, from its thumbnail:
+  in a chat, a thread or post, New Post, and on the phone in the list a
+  share asks where to go. Before, a tap did nothing, and the only look at
+  what was about to go out was 56 pixels wide.
+  * The gallery is what waits, from the one tapped. A file the viewer can't
+    show isn't in it, and isn't tappable.
+  * Its one action is Remove, which takes the one shown out of the message
+    and moves on to the next; with none left the viewer closes. There's
+    nothing to copy, save, share or go to: it's the person's own file and
+    nobody has it yet. The share's list has no Remove, as nothing waits in a
+    message there yet.
+  * Closing leaves the chat as it was. The computer gives the keyboard back
+    to what had it (the box, or the thumbnail opened with Enter or Space).
+    A phone's box takes the focus back by itself, and the on-screen
+    keyboard with it, so one that had been put away is put away again.
+  * A camera's own photo can have many times the pixels of one sent through
+    Signal, so the phone decodes at most 4096 each way of one waiting: all
+    of a 12-megapixel photo, and a 200-megapixel one without its 800 MB. The
+    computer's thumbnail already is the whole picture decoded, which the
+    viewer shares.
+  * A phone's portrait photo is stored on its side, with EXIF to turn it.
+    Both apps drew it turned, but the computer read its size as stored, so
+    it fitted it, sent or not, into a box of the wrong shape and gave its
+    width and height swapped (`media::image_dims`).
 * **Videos.** There's no player of our own: a video file opens in the
   system's player (phones already did this; the desktop does now). The
   extension comes from its content type (mp4, mov, m4v, webm), never from

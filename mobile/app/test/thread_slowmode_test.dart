@@ -17,6 +17,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:signal_guilds/attachments.dart' show PendingAttachment;
+import 'package:signal_guilds/drafts.dart' show ChatDrafts;
 import 'package:signal_guilds/enter_key.dart';
 import 'package:signal_guilds/native.dart' show Guild, NativeError;
 import 'package:signal_guilds/paste.dart' show ClipboardPictures;
@@ -64,6 +65,8 @@ class _Guild extends Fake implements Guild {
 /// No showNotice here: a Fake throws for it, so a notice that went to the
 /// SnackBar instead of the composer's line fails the test.
 class _Store extends Fake implements GuildStore {
+  @override
+  final drafts = ChatDrafts();
   @override
   late final enterKey = EnterKey((_, [__ = const {}]) async => false, () {});
   @override

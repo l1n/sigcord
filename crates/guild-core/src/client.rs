@@ -36,6 +36,7 @@ mod in_common;
 mod invited;
 mod link_passkeys;
 mod mark_unread;
+pub use mark_unread::OpenRead;
 mod mention;
 mod mod_reason;
 mod new_group;
@@ -1079,11 +1080,11 @@ impl Client {
                 }
                 None
             }
-            BackendEvent::AppPayload { from, device, bytes } => {
+            BackendEvent::AppPayload { from, device, at, bytes } => {
                 if crate::report::is_report(&bytes) {
                     self.on_report_payload(e, from, &bytes);
                 } else {
-                    friend_map_glue::on_payload(self, e, from, device, &bytes);
+                    friend_map_glue::on_payload(self, e, from, device, at, &bytes);
                 }
                 None
             }

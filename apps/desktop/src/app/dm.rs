@@ -57,13 +57,11 @@ impl GuildApp {
     /// Go to a channel or chat, switching servers if need be.
     pub(super) fn navigate(&mut self, server: Option<String>, group: String, cx: &mut Context<Self>) {
         let server = server.unwrap_or_else(|| HOME.to_string());
-        // One visit (history.rs): not the server's first channel on the way.
-        self.nav.going += 1;
         if server != self.selected_server {
-            self.select_server(server, cx);
-        }
-        self.nav.going -= 1;
-        if self.selected_group.as_deref() != Some(group.as_str()) {
+            // One visit (history.rs): not the server's first channel on the way.
+            self.go_to_server(server, Some(group), cx);
+            self.notification_seen(cx);
+        } else if self.selected_group.as_deref() != Some(group.as_str()) {
             self.select_channel(group, cx);
         } else {
             self.leave_map(cx);

@@ -9,7 +9,7 @@
 //!   alone (nothing new to count), shown as Signal's own mark is.
 //!
 //! One rule for how long it holds: the open chat reads what it shows
-//! (`read_open`), but not a chat marked unread during this visit. The mark
+//! (`read_open`; `engine/read_at_newest.rs`), but not a chat marked unread during this visit. The mark
 //! goes when the chat is next opened (`open_chat`, then its read), when it's
 //! read on purpose (Mark As Read, a notification's), when we act in it
 //! (engine/acted.rs), or when another of our devices reads past it (a read
@@ -74,15 +74,6 @@ impl Engine {
         self.unread_marker(g)
     }
 
-    /// The open chat shows its messages: read them, as [`Engine::mark_read`]
-    /// does, unless it was marked unread during this visit (None then).
-    pub fn read_open(&mut self, g: &GroupId) -> Option<Vec<MessageRef>> {
-        if self.chats.marked.holds(g) {
-            return None;
-        }
-        Some(self.mark_read(g))
-    }
-
     /// Marked unread here during this visit, so the open chat's reading
     /// leaves it be.
     pub fn holds_unread(&self, g: &GroupId) -> bool {
@@ -122,6 +113,15 @@ mod tests {
             attachments: vec![],
             edit_of: None,
             meta: MessageMeta { ranges, ..Default::default() },
+        }
+    }
+
+    /// The open chat on screen, at its newest message: what was read, None
+    /// if the mark holds.
+    fn read_open(e: &mut Engine, g: &GroupId) -> Option<Vec<MessageRef>> {
+        match e.read_open(g, true) {
+            crate::engine::read_at_newest::Shown::Read(newly) => Some(newly),
+            _ => None,
         }
     }
 
@@ -170,15 +170,15 @@ mod tests {
         let (mut e, g) = chat();
         e.mark_unread_from(&r(g, "bo", 30));
         // Every redraw of the open chat reads it, but not this visit's mark.
-        assert_eq!(e.read_open(&g), None);
+        assert_eq!(read_open(&mut e, &g), None);
         e.handle(msg(g, "cy", 50, "new while it's open", false));
-        assert_eq!(e.read_open(&g), None);
+        assert_eq!(read_open(&mut e, &g), None);
         assert_eq!(unread(&e, &g), (3, 0), "what comes in stays unread too");
 
         // Left and come back: the line is where it was marked, then read.
         let m = e.open_chat(&g).expect("the NEW line");
         assert_eq!(m.sent_at, 30);
-        let newly = e.read_open(&g).expect("read now");
+        let newly = read_open(&mut e, &g).expect("read now");
         assert_eq!(at(&newly), [50], "Signal already heard 30 and 40 read: only what's new is reported");
         assert_eq!(unread(&e, &g), (0, 0));
         assert!(e.chats.marked.is_empty(), "the mark has gone");
@@ -193,15 +193,15 @@ mod tests {
         let (mut e, g) = chat();
         e.handle(msg(g, "cy", 50, "new", false));
         assert_eq!(e.open_chat(&g).map(|m| m.sent_at), Some(50), "opened: the line at what's new");
-        assert!(e.read_open(&g).is_some());
+        assert!(read_open(&mut e, &g).is_some());
         assert_eq!(e.open_chat(&g), None, "tapped again: all read, no line");
 
         // Marked unread during the visit: tapped again, the line is the mark's,
         // and the chat is read.
         e.mark_unread_from(&r(g, "bo", 40));
-        assert_eq!(e.read_open(&g), None, "held while this visit lasts");
+        assert_eq!(read_open(&mut e, &g), None, "held while this visit lasts");
         assert_eq!(e.open_chat(&g).map(|m| m.sent_at), Some(40));
-        assert!(e.read_open(&g).is_some());
+        assert!(read_open(&mut e, &g).is_some());
         assert_eq!(unread(&e, &g), (0, 0));
     }
 
@@ -211,7 +211,7 @@ mod tests {
         e.mark_unread_from(&r(g, "ada", 10));
         assert!(e.mark_read(&g).is_empty(), "read again, nothing new to report");
         assert_eq!(unread(&e, &g), (0, 0));
-        assert!(e.read_open(&g).is_some(), "no longer held");
+        assert!(read_open(&mut e, &g).is_some(), "no longer held");
 
         e.mark_unread_from(&r(g, "ada", 10));
         let seen = e.newest_at(&g);
@@ -256,10 +256,10 @@ mod tests {
         assert!(e.chats.marked_unread(&g));
         assert_eq!(unread(&e, &g), (0, 0), "nothing new to count");
         assert!(e.unread_marker(&g).is_none(), "and no NEW line");
-        assert_eq!(e.read_open(&g), None, "held while it's open");
+        assert_eq!(read_open(&mut e, &g), None, "held while it's open");
         assert!(e.chats.marked_unread(&g));
         e.open_chat(&g);
-        assert_eq!(e.read_open(&g), Some(vec![]), "opened again: read, nothing reported");
+        assert_eq!(read_open(&mut e, &g), Some(vec![]), "opened again: read, nothing reported");
         assert!(!e.chats.marked_unread(&g));
         assert!(!e.mark_chat_unread(&GroupId([9; 32])), "not a chat we have");
     }

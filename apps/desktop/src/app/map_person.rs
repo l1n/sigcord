@@ -53,10 +53,9 @@ impl GuildApp {
         if self.map.take().is_none() {
             return;
         }
-        if let Some(g) = self.selected_gid().filter(|_| self.chat_in_sight()) {
-            self.client.read_open(&g);
+        if self.chat_in_sight() {
+            self.back_in_sight(false, cx);
         }
-        self.notification_seen(cx);
         cx.notify();
     }
 

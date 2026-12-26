@@ -31,10 +31,11 @@ impl Client {
     }
 
     /// Nobody waits for these to go.
-    fn map_run_behind(&self, outs: Vec<Out>) {
+    pub(super) fn map_run_behind(&self, outs: Vec<Out>) {
         if !outs.is_empty() {
             let c = self.clone();
-            tokio::spawn(async move { c.map_run(outs).await });
+            // A place saved from an app comes from outside the runtime.
+            self.inner.rt.spawn(async move { c.map_run(outs).await });
         }
     }
 
@@ -152,7 +153,7 @@ impl Client {
 
     /// Our own pin, status and story, exactly as `friend` gets them; with
     /// `share`, as they would if we chose that. Nothing is kept or sent.
-    pub fn map_seen_as(&self, friend: &Aci, share: Option<&Share>) -> SeenAs {
+    pub fn map_seen_as(&self, friend: &Aci, share: Option<(&Share, Option<fm::gates::PersonRules>)>) -> SeenAs {
         let (name, me) = (self.display_name(friend), self.me());
         let my_name = self.display_name(&me);
         self.inner.map.map.lock().unwrap().seen_as(friend, name, (me, my_name), share, now_ms())

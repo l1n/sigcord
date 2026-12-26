@@ -10,6 +10,7 @@
 //! people_list {of: {reactions: […]} | {poll} | {viewed}} → {title, tabs: [{label, reaction?, count,
 //!   spoken, rows: [{person: {aci, name, me}, reaction?, burst}]}]}: who reacted, voted, played it
 //! waiting_placeholder {view_once}    → "Add a caption"
+//! open_waiting {name}                → "Open owl.png" (a waiting file's thumbnail, said aloud)
 //! waiting_line {sizes, view_once, caption} → "2.1 MB · add a caption below, or just send"
 //! search_placeholder {server?}       → "Search Night Owls", "Search Signal"
 //! search_scope_note {server?}        → "Searches Night Owls."
@@ -51,6 +52,9 @@ enum Req {
     WaitingPlaceholder {
         view_once: bool,
     },
+    OpenWaiting {
+        name: String,
+    },
     WaitingLine {
         sizes: Vec<u64>,
         view_once: bool,
@@ -73,13 +77,14 @@ enum Req {
     },
 }
 
-pub(crate) const METHODS: [&str; 11] = [
+pub(crate) const METHODS: [&str; 12] = [
     "chat_words",
     "mention_header",
     "chat_welcome",
     "reaction_tip",
     "people_list",
     "waiting_placeholder",
+    "open_waiting",
     "waiting_line",
     "search_placeholder",
     "search_scope_note",
@@ -95,6 +100,7 @@ pub(crate) fn route(request: &str) -> Option<String> {
         Req::ReactionTip { users, burst_users, label, fallback } => json!(chat_words::reaction_tip(&users, &burst_users, &label, fallback.as_deref())),
         Req::PeopleList { of } => json!(guild_core::views::people::list(&of)),
         Req::WaitingPlaceholder { view_once } => json!(chat_words::waiting_placeholder(view_once)),
+        Req::OpenWaiting { name } => json!(chat_words::open_waiting(&name)),
         Req::WaitingLine { sizes, view_once, caption } => json!(chat_words::waiting_line(&sizes, view_once, caption)),
         Req::SearchPlaceholder { server } => json!(search::placeholder(server.as_deref())),
         Req::SearchScopeNote { server } => json!(search::scope_note(server.as_deref())),

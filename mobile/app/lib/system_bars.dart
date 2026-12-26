@@ -14,7 +14,30 @@ import 'package:flutter/services.dart';
 void edgeToEdge() {
   if (defaultTargetPlatform != TargetPlatform.android) return;
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  _windows ??= _Windows();
 }
+
+/// Being edge to edge belongs to the window, and the app outlives those
+/// (Native.kt): swiped away while staying connected and opened again, a
+/// new one came with a white strip under the app. Each new one is made so
+/// too: before a window there's no state, and without one it's detached.
+/// (Flutter sends the bars' colours again by itself.)
+class _Windows with WidgetsBindingObserver {
+  _Windows() {
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  AppLifecycleState? _was = WidgetsBinding.instance.lifecycleState;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final had = _was != null && _was != AppLifecycleState.detached;
+    _was = state;
+    if (!had && state != AppLifecycleState.detached) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  }
+}
+
+_Windows? _windows;
 
 /// Every screen kept off the navigation bar (at the bottom, or at the side
 /// in landscape) and the cutout, as they were before Android made us edge

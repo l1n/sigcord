@@ -138,6 +138,12 @@ pub fn waiting_placeholder(view_once: bool) -> &'static str {
     }
 }
 
+/// A waiting picture or video's thumbnail, said aloud: a click opens it
+/// full size (docs/design/image-viewer.md, Before it's sent).
+pub fn open_waiting(name: &str) -> String {
+    format!("Open {name}")
+}
+
 /// The line under files waiting above a composer (their `sizes`, 0 where
 /// unknown): one file's size and, as it goes, a view-once's terms or that
 /// a caption may go with it (`caption`: the box is for a new message, not
@@ -184,6 +190,12 @@ pub struct Words {
     /// The phone's setting (engine/enter_key.rs).
     pub enter_sends: &'static str,
     pub enter_sends_note: &'static str,
+    /// The setting for when a chat is read (`engine/read_at_newest.rs`).
+    pub read_at_newest: &'static str,
+    pub read_at_newest_note: &'static str,
+    /// A notification's chat, left or deleted since (docs/design/
+    /// notifications.md, What a tap opens).
+    pub chat_gone: &'static str,
     pub delete_message: &'static str,
     pub report_message: &'static str,
     pub pin_note: &'static str,
@@ -220,6 +232,9 @@ pub fn words() -> Words {
         edit_message: EDIT_MESSAGE,
         enter_sends: crate::engine::enter_key::TITLE,
         enter_sends_note: crate::engine::enter_key::NOTE,
+        read_at_newest: crate::engine::read_at_newest::TITLE,
+        read_at_newest_note: crate::engine::read_at_newest::NOTE,
+        chat_gone: crate::engine::arrive::GONE,
         delete_message: DELETE_MESSAGE,
         report_message: REPORT_MESSAGE,
         pin_note: PIN_NOTE,

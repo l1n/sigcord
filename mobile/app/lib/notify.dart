@@ -127,6 +127,30 @@ class Notifier with WidgetsBindingObserver {
   /// them (set by the home screen).
   void Function(Json person, bool share)? onMap;
 
+  /// A chat is being gone to from outside (its notification): what's open
+  /// over the chat closes first (set by the home screen).
+  Future<void> Function()? onArrive;
+
+  /// Opens a thread of the open chat at a message ("author:time"; set by the
+  /// home screen).
+  void Function(String thread, String at)? onThread;
+
+  /// What a tap opens over the chat waits here for the home screen: at a
+  /// start the account opens before it's built.
+  bool _home = false;
+  final _whenHome = <void Function()>[];
+  void _atHome(void Function() open) => _home ? open() : _whenHome.add(open);
+
+  /// The home screen is there, its callbacks set.
+  void homeReady() {
+    _home = true;
+    final waiting = [..._whenHome];
+    _whenHome.clear();
+    for (final open in waiting) {
+      open();
+    }
+  }
+
   /// Gather this long, so a burst is folded at once (core's GATHER_MS).
   static const gather = Duration(milliseconds: 400);
 
@@ -171,7 +195,7 @@ class Notifier with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _foreground = WidgetsBinding.instance.lifecycleState == null || WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
     NativeNotify.ch.setMethodCallHandler((call) async {
-      if (call.method == 'opened') _open(call.arguments);
+      if (call.method == 'opened') await _go(call.arguments);
       if (call.method == 'action') await _action(call.arguments);
       // iOS is about to suspend us: what's held comes now, not whenever
       // we're next in front.
@@ -183,7 +207,8 @@ class Notifier with WidgetsBindingObserver {
     unawaited(badge.update());
     // A tap that launched us, and Mark read or Reply presses from before.
     try {
-      _open(await NativeNotify.ch.invokeMethod('launchTarget'));
+      if (!_asked) await _go(_launch ?? await NativeNotify.ch.invokeMethod('launchTarget'));
+      _launch = null;
       final taken = (await NativeNotify.ch.invokeMethod<List>('takeActions')) ?? const [];
       for (final a in taken) {
         try {
@@ -197,6 +222,44 @@ class Notifier with WidgetsBindingObserver {
     } on MissingPluginException {
       return;
     }
+  }
+
+  /// The tap that launched us, when it isn't a chat's: [start] has it.
+  dynamic _launch;
+
+  /// [openLaunch] asked, and has dealt with it.
+  bool _asked = false;
+
+  /// At the account's start, before any chat is opened: the chat whose
+  /// notification launched us, if one did. Opening the first server's
+  /// first channel before it showed that for a moment, and read it.
+  Future<bool> openLaunch() async {
+    final dynamic t;
+    try {
+      t = await NativeNotify.ch.invokeMethod('launchTarget');
+    } catch (_) {
+      return false; // Tests: no native side, or no bindings.
+    }
+    _asked = true;
+    if (t is! Map) return false;
+    if ((t['group'] as String? ?? '').isEmpty || (t['event'] as String? ?? '').isNotEmpty || t['map'] != null) {
+      _asked = false;
+      _launch = t;
+      return false;
+    }
+    await _go(t);
+    return store.group != null;
+  }
+
+  /// A tap being followed: coming back in front waits for it, so the chat
+  /// that was open isn't read (and told so) on the way to another.
+  Future<void>? _going;
+  Future<void> _go(dynamic target) {
+    final go = _open(target).catchError((Object e) => debugPrint('notification tap: $e'));
+    _going = go;
+    return go.whenComplete(() {
+      if (_going == go) _going = null;
+    });
   }
 
   /// What the last run left: chats read while nothing here listened, one of
@@ -270,11 +333,17 @@ class Notifier with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
-    if (_foreground) {
-      _seen(store.group);
-      // The open chat wasn't read while we were away (GuildStore.inFront).
-      store.backInFront();
+    if (_foreground) unawaited(_back());
+  }
+
+  /// The open chat wasn't read while we were away (GuildStore.inFront).
+  Future<void> _back() async {
+    while (_going != null) {
+      await _going;
     }
+    if (!_foreground || !_started) return;
+    _seen(store.group);
+    await store.backInFront();
   }
 
   Future<void> _open(dynamic target) async {
@@ -287,7 +356,7 @@ class Notifier with WidgetsBindingObserver {
       } catch (_) {
         // Not taken (the ask is over, say): the map still opens on them.
       }
-      onMap?.call(share ?? {'aci': m['aci']}, share != null);
+      _atHome(() => onMap?.call(share ?? {'aci': m['aci']}, share != null));
       return;
     }
     final server = target['server'] as String?;
@@ -295,13 +364,19 @@ class Notifier with WidgetsBindingObserver {
     if (event != null && event.isNotEmpty) {
       // A reminder that an event we're interested in is starting.
       if (server != null && server.isNotEmpty && store.serverId != server) await store.selectServer(server, openFirst: true);
-      onEvent?.call(server);
+      _atHome(() => onEvent?.call(server));
       return;
     }
-    final group = target['group'] as String?;
+    var group = target['group'] as String?;
     if (group == null || group.isEmpty) return;
+    // The demo's chats have new ids each start, as in [_action].
+    if (store.demo) group = await store.guild.call('demo_chat', {'group': group}) as String? ?? group;
+    if (_home) await onArrive?.call();
+    // Its newest message may be in a thread, which the chat doesn't show.
+    final at = await store.guild.call('notified_thread', {'group': group}).catchError((_) => null);
     // Back from there returns to the chat that was open.
-    await store.jumpToChat(group, server: server);
+    if (!await store.openNotified(group, server: server)) return;
+    if (at is Map) _atHome(() => onThread?.call(at['thread'] as String, '${at['author']}:${at['sent_at']}'));
   }
 
   /// The chat on screen has been seen: drop its notification. New
@@ -318,10 +393,10 @@ class Notifier with WidgetsBindingObserver {
     }
   }
 
-  /// On screen: its notification goes at once, read or not (core says so
-  /// too, as it's read).
+  /// On screen, so read, and its notification goes at once. Where reading
+  /// waits for the newest message, so does this ([_flush] takes it down).
   void _seen(String? group) {
-    if (group != null) _takeDown(group);
+    if (group != null && !store.readAtNewest) _takeDown(group);
   }
 
   void _takeDown(String tag) {

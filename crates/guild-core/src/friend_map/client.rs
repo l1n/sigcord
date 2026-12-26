@@ -15,6 +15,9 @@ mod extras;
 #[path = "client_life.rs"]
 mod life;
 
+#[path = "gates_client.rs"]
+mod gates;
+
 const FILE: &str = "friend-map.json.z";
 /// Where map tiles come from (guild-map checks the same).
 const TILE_HOST: &str = "https://tiles.openfreemap.org/";
@@ -55,10 +58,12 @@ impl MapCell {
     pub(super) fn new(dir: Option<&std::path::Path>, vault: &Vault, source: bool) -> MapCell {
         let mut map = FriendMap::new(load(dir, vault), Timings::default());
         map.default_source = source;
+        // Before anyone looks, and off the disk with the first tick.
+        let saved = if map.forget_old(now_ms()) { None } else { Some(std::time::Instant::now()) };
         MapCell {
             map: Mutex::new(map),
             events: broadcast::channel(256).0,
-            saved: Mutex::new(Some(std::time::Instant::now())),
+            saved: Mutex::new(saved),
             saving: Default::default(),
             unsupported: Default::default(),
         }
@@ -166,6 +171,8 @@ fn what(p: &wire::Payload) -> &'static str {
         wire::Payload::Buzz => "a buzz",
         wire::Payload::Claim { .. } => "a claim",
         wire::Payload::Handoff { .. } => "a handoff",
+        wire::Payload::Rules { .. } => "our rules",
+        wire::Payload::Kept { .. } => "word that our rules are kept",
         wire::Payload::Sticker(_) => "a sticker",
         wire::Payload::Unstick { .. } => "a sticker taken down",
         wire::Payload::OwnSticker(_) => "a sticker for our own devices",
@@ -190,8 +197,8 @@ fn asks_to_talk(e: &Engine, who: &Aci) -> bool {
 
 /// A payload from Signal: handled here, under the engine's lock (so
 /// blocks and message requests are judged as they stand), its sends run
-/// after.
-pub(super) fn on_payload(c: &Client, e: &Engine, from: Aci, device: u32, bytes: &[u8]) {
+/// after. `sent`: when Signal took it.
+pub(super) fn on_payload(c: &Client, e: &Engine, from: Aci, device: u32, sent: u64, bytes: &[u8]) {
     let Some(payload) = wire::decode(bytes) else { return };
     let mut outs = if &from == e.me() {
         // Our other devices: which of us is the location source.
@@ -215,7 +222,7 @@ pub(super) fn on_payload(c: &Client, e: &Engine, from: Aci, device: u32, bytes: 
             m.hold(&from, device, &payload);
         }
         let (what, often) = (what(&payload), often(&payload));
-        match m.take_in(&from, device, payload, now, trusted) {
+        match m.take_in_sent(&from, device, payload, sent, now, trusted) {
             Ok(outs) => {
                 if !often {
                     tracing::info!("friend map: {what} came in");
@@ -467,13 +474,18 @@ impl Client {
 
     /// What we share with one friend (`Share::default()`: nothing).
     pub async fn map_share(&self, friend: &Aci, share: Share) -> CResult<()> {
+        self.map_share_as(friend, share, None).await
+    }
+
+    /// With what holds for them (friend_map::gates), as their editor saves it.
+    pub async fn map_share_as(&self, friend: &Aci, share: Share, person: Option<fm::gates::PersonRules>) -> CResult<()> {
         if friend == &self.me() {
             return Err(ClientError::Invalid("that's you".into()));
         }
         if share.mode.is_some() && self.inner.engine.lock().unwrap().is_blocked(friend) {
             return Err(ClientError::Invalid("you've blocked them".into()));
         }
-        let outs = self.inner.map.map.lock().unwrap().set_share(friend, share, now_ms()).map_err(ClientError::Invalid)?;
+        let outs = self.inner.map.map.lock().unwrap().set_share_as(friend, share, person, now_ms()).map_err(ClientError::Invalid)?;
         self.map_run(outs).await;
         self.map_save_soon();
         Ok(())
@@ -616,6 +628,11 @@ impl Client {
 
     /// "On my way" to a place or a friend, live for `to` (and the friend).
     pub async fn map_start_trip(&self, dest: fm::trip::TripDest, to: BTreeSet<Aci>) -> CResult<()> {
+        self.map_start_trip_as(dest, to, false).await
+    }
+
+    /// `open`: shown the whole way, whatever our rules (`map_trip_ask`).
+    pub async fn map_start_trip_as(&self, dest: fm::trip::TripDest, to: BTreeSet<Aci>, open: bool) -> CResult<()> {
         let dest = match dest {
             fm::trip::TripDest::Friend { aci, .. } => {
                 let name = self.display_name(&aci);
@@ -623,7 +640,7 @@ impl Client {
             }
             d => d,
         };
-        let outs = self.inner.map.map.lock().unwrap().start_trip(dest, to, now_ms()).map_err(ClientError::Invalid)?;
+        let outs = self.inner.map.map.lock().unwrap().start_trip_as(dest, to, open, now_ms()).map_err(ClientError::Invalid)?;
         self.map_run(outs).await;
         self.map_save_soon();
         Ok(())
@@ -637,8 +654,8 @@ impl Client {
 
     /// Name a place (home, work or our own). Returns its id.
     pub fn map_add_place(&self, name: &str, kind: fm::places::PlaceKind, lat: f64, lon: f64) -> CResult<String> {
-        let (id, outs) = self.inner.map.map.lock().unwrap().add_place(name, kind, lat, lon, None).map_err(ClientError::Invalid)?;
-        self.map_events_only(outs);
+        let (id, outs) = self.inner.map.map.lock().unwrap().add_place(name, kind, lat, lon, None, now_ms()).map_err(ClientError::Invalid)?;
+        self.map_run_behind(outs);
         self.map_save_soon();
         Ok(id)
     }

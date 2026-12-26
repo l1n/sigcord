@@ -165,14 +165,9 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
                     result.success(null)
                 }
                 "launchTarget" -> {
-                    val i = Native.host?.intent
-                    result.success(
-                        target(i).also {
-                            i?.removeExtra(EXTRA_GROUP)
-                            i?.removeExtra(EXTRA_EVENT)
-                            i?.removeExtra(EXTRA_MAP)
-                        }
-                    )
+                    listening = true
+                    result.success(tapped)
+                    tapped = null
                 }
                 else -> result.notImplemented()
             }
@@ -375,9 +370,22 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
         show(id, args[0] ?: "", args[1] ?: "", group, args[3], null, more)
     }
 
-    /** A tap on one of our notifications while the app runs. */
-    fun onNewIntent(intent: Intent) {
-        target(intent)?.let { channel.invokeMethod("opened", it) }
+    /** A tap waiting for Dart to start and ask ("launchTarget"). */
+    private var tapped: Map<String, Any?>? = null
+
+    /** Dart has asked: it hears of taps itself from now on ("opened"). */
+    private var listening = false
+
+    /**
+     * The window was opened or come back to with [intent]: a tap on one of
+     * our notifications, maybe. Once each. A window made anew isn't a start
+     * of Dart: staying connected, the app outlives a window swiped away, and
+     * has long since asked what launched it.
+     */
+    fun opened(intent: Intent?) {
+        val t = target(intent) ?: return
+        for (k in listOf(EXTRA_GROUP, EXTRA_EVENT, EXTRA_MAP)) intent?.removeExtra(k)
+        if (listening) channel.invokeMethod("opened", t) else tapped = t
     }
 
     private fun target(intent: Intent?): Map<String, Any?>? {

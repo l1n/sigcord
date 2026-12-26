@@ -186,6 +186,7 @@ fn run(name: &str, i: &Value) -> Option<Value> {
         }
         "people_list" => json!(guild_core::views::people::list(&serde_json::from_value(i["of"].clone()).unwrap())),
         "waiting_placeholder" => json!(guild_core::chat_words::waiting_placeholder(b("view_once"))),
+        "open_waiting" => json!(guild_core::chat_words::open_waiting(s("name"))),
         "waiting_line" => json!(guild_core::chat_words::waiting_line(&serde_json::from_value::<Vec<u64>>(i["sizes"].clone()).unwrap(), b("view_once"), b("caption"))),
         "search_placeholder" => json!(guild_core::search::placeholder(i["server"].as_str())),
         "search_scope_note" => json!(guild_core::search::scope_note(i["server"].as_str())),

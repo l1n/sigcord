@@ -199,6 +199,9 @@ pub(crate) const NET: &[&str] = &[
     // the friend map's sends to friends
     "map_enable",
     "map_share",
+    "map_close",
+    "map_area",
+    "map_city",
     "map_fix",
     "map_source",
     "map_watch",

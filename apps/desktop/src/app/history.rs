@@ -129,7 +129,7 @@ impl GuildApp {
         self.navigate(Some(p.server.clone()), p.group.clone(), cx);
         match p.thread.clone() {
             Some(id) => self.open_thread(id, window, cx),
-            None => self.thread = None,
+            None => self.leave_thread(),
         }
         self.nav.going -= 1;
         // A thread since deleted doesn't open: we're in its channel.

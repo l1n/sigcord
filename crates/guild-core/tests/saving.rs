@@ -251,7 +251,7 @@ async fn a_buzz_buzzes_once() {
         let mut events = a.client.map_events();
         // A friend: they share with us.
         for (id, p) in [(1, Payload::Ghost), (2, Payload::Buzz)] {
-            a.give.send(again(id, told, vec![BackendEvent::AppPayload { from: aci(1), device: 1, bytes: encode(&p).unwrap() }])).unwrap();
+            a.give.send(again(id, told, vec![BackendEvent::AppPayload { from: aci(1), device: 1, at: now_ms(), bytes: encode(&p).unwrap() }])).unwrap();
         }
         until("it's taken in", || a.saved().last() == Some(&2)).await;
         let mut n = 0;
@@ -269,6 +269,51 @@ async fn a_buzz_buzzes_once() {
         count();
         assert_eq!(n, buzzes, "told: {told}");
     }
+}
+
+/// A friend's location that's a day old when the app starts is neither
+/// shown nor left on disk, and one that Signal kept for as long doesn't
+/// bring them back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_day_old_location_is_gone_as_the_app_starts() {
+    use friend_map::wire::{encode, Loc, Payload, WireMode};
+    use std::io::{Read, Write};
+    const DAY: u64 = 24 * 3_600_000;
+    let here = |at| encode(&Payload::Loc(Loc { m: WireMode::Precise, la: 37.7712, lo: -122.4534, ac: 5, at, bt: None, ch: false, sp: None, hd: None, wx: None, pl: None, tr: None, lv: false })).unwrap();
+    let read = |d: &Dir| {
+        let mut json = String::new();
+        flate2::read::DeflateDecoder::new(&std::fs::read(d.0.join("friend-map.json.z")).unwrap()[..]).read_to_string(&mut json).unwrap();
+        json
+    };
+    let d = Dir::new();
+    let a = app(Some(d.0.clone()), SLOW).await;
+    a.client.map_enable(true).await;
+    a.give.send(BackendEvent::RequestAnswered { peer: aci(1), answer: RequestAnswer::Accept }).unwrap();
+    a.give.send(BackendEvent::AppPayload { from: aci(1), device: 1, at: now_ms(), bytes: here(now_ms()) }).unwrap();
+    until("she's on the map", || a.client.map_view().friends.len() == 1).await;
+    // The app was closed for a day.
+    a.client.shutdown();
+    let d2 = d.as_it_is();
+    let mut state: serde_json::Value = serde_json::from_str(&read(&d2)).unwrap();
+    let heard = &mut state["heard"][&aci(1).0];
+    for k in ["received", "sent"] {
+        heard[k] = (heard[k].as_u64().unwrap() - DAY).into();
+    }
+    let mut z = flate2::write::DeflateEncoder::new(vec![], flate2::Compression::fast());
+    z.write_all(state.to_string().as_bytes()).unwrap();
+    std::fs::write(d2.0.join("friend-map.json.z"), z.finish().unwrap()).unwrap();
+    assert!(read(&d2).contains("37.77"));
+    let b = app(Some(d2.0.clone()), SLOW).await;
+    assert!(b.client.map_view().friends.is_empty(), "not even at first");
+    until("it's off the disk", || !read(&d2).contains("37.77")).await;
+    // Kept for us since, then one that's new.
+    let mut events = b.client.map_events();
+    b.give.send(again(1, false, vec![BackendEvent::AppPayload { from: aci(1), device: 1, at: now_ms() - DAY, bytes: here(now_ms()) }])).unwrap();
+    until("it's taken in", || b.saved().last() == Some(&1)).await;
+    assert!(b.client.map_view().friends.is_empty() && !read(&d2).contains("37.77"));
+    assert!(events.try_recv().is_err(), "nothing to tell");
+    b.give.send(BackendEvent::AppPayload { from: aci(1), device: 1, at: now_ms(), bytes: here(now_ms()) }).unwrap();
+    until("she's back", || b.client.map_view().friends.len() == 1).await;
 }
 
 /// A message read just after it came is saved so at once, not at the next

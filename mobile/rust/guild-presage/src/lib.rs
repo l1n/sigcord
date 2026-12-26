@@ -1021,7 +1021,9 @@ async fn receive_loop(cur: Rc<RefCell<Mgr>>, ev: mpsc::UnboundedSender<BackendEv
                                 // Our apps' own payloads (the friend map), in
                                 // NullMessages or (from our other devices) bare
                                 // sync messages; Signal's own are ignored.
-                                events.extend(app_payload::event_of(&me, &sender, u32::from(c.metadata.sender_device), &c.body));
+                                // (An envelope without the server's time says 0.)
+                                let took = Some(c.metadata.server_timestamp.timestamp_millis()).filter(|t| *t > 0).map_or(ts, |t| t as u64);
+                                events.extend(app_payload::event_of(&me, &sender, u32::from(c.metadata.sender_device), took, &c.body));
                                 // Call signaling, for a calling engine, with the
                                 // device it came from.
                                 if let ContentBody::CallMessage(cm) = &c.body {

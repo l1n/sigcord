@@ -38,6 +38,8 @@ pub mod report_spam;
 mod message_actions;
 pub mod copy_ids;
 pub mod enter_key;
+pub mod read_at_newest;
+pub mod arrive;
 mod deleted;
 mod announce_only;
 mod erased;
@@ -467,6 +469,10 @@ pub struct EngineSnapshot {
     /// device only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub enter_sends: bool,
+    /// "Mark as read only at the newest message" (engine/read_at_newest.rs).
+    /// On this device only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read_at_newest: bool,
     #[serde(default)]
     pub webhook_hosts: BTreeMap<ServerId, BTreeMap<Aci, String>>,
     #[serde(default)]
@@ -579,6 +585,8 @@ pub struct Engine {
     developer_mode: bool,
     /// "Enter key sends" (engine/enter_key.rs).
     enter_sends: bool,
+    /// Reading waits for the newest message (engine/read_at_newest.rs).
+    read_at_newest: bool,
     /// Signal's chat folders, pins, archive and mutes (read only), and our
     /// own setting for plain chats.
     chats: crate::chats::ChatsState,
@@ -718,6 +726,7 @@ impl Engine {
             adult: false,
             developer_mode: false,
             enter_sends: false,
+            read_at_newest: false,
             chats: Default::default(),
             app_groups: HashSet::new(),
             my_name: None,
@@ -806,6 +815,7 @@ impl Engine {
             adult: self.adult,
             developer_mode: self.developer_mode,
             enter_sends: self.enter_sends,
+            read_at_newest: self.read_at_newest,
             webhook_hosts: self.webhook_hosts.clone(),
             buttons: self.buttons.iter().map(|(r, b)| (r.clone(), b.clone())).collect(),
             chats: self.chats.clone(),
@@ -845,6 +855,7 @@ impl Engine {
         self.adult = s.adult;
         self.developer_mode = s.developer_mode;
         self.enter_sends = s.enter_sends;
+        self.read_at_newest = s.read_at_newest;
         self.webhook_hosts = s.webhook_hosts;
         self.buttons = s.buttons.into_iter().collect();
         self.chats = s.chats;

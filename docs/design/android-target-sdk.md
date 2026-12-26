@@ -15,7 +15,9 @@
   landscape) and the cutout.
 - Android 10 to 14 are edge to edge too (`edgeToEdge()` in `main()`):
   one layout on every phone, and the emulator's (API 34) shows what an
-  Android 15+ phone does.
+  Android 15+ phone does. It's the window's, so each new one is asked for it
+  again (`_Windows`): one opened after a swipe, staying connected, had a
+  white strip under the app.
 - `SystemBars` puts the whole app in a `SafeArea` for the bottom and
   sides, over the theme's background: every screen, sheet and dialog ends
   above the navigation bar and beside the cutout, as at 34, where the bar

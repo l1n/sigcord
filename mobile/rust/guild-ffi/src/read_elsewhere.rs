@@ -11,7 +11,8 @@
 //!   messages the last run ended before showing, those once)
 //! demo_read_elsewhere {group, sent_at?} → how many
 //!   (the demo's phone reads the chat, up to that message or all of it)
-//! demo_post {group, text} → sent_at   (Linus, in the demo's Family or Book Club)
+//! demo_post {group, text, thread?} → sent_at
+//!   (Linus, in the demo's Family or Book Club; or Grace, in a server's thread)
 //! ```
 
 use crate::Session;
@@ -27,7 +28,7 @@ use std::sync::Arc;
 enum ReadReq {
     NotesAtStart,
     DemoReadElsewhere { group: String, #[serde(default)] sent_at: Option<u64> },
-    DemoPost { group: String, text: String },
+    DemoPost { group: String, text: String, #[serde(default)] thread: Option<String> },
 }
 
 /// One of these requests, answered; None for every other method.
@@ -47,10 +48,10 @@ fn handle(s: &Arc<Session>, r: ReadReq) -> anyhow::Result<Value> {
     if let ReadReq::NotesAtStart = r {
         return Ok(serde_json::to_value(s.client()?.notes_at_start())?);
     }
-    let (you, linus, net) = {
+    let (you, linus, grace, server, net) = {
         let d = s.demo.lock().unwrap();
         let d = d.as_ref().ok_or_else(|| anyhow::anyhow!("only the demo has others to act"))?;
-        (d.you.clone(), d.vanilla.clone(), d.network.clone())
+        (d.you.clone(), d.vanilla.clone(), d.bots[1].clone(), d.server.clone(), d.network.clone())
     };
     Ok(match r {
         ReadReq::NotesAtStart => unreachable!("answered above"),
@@ -60,7 +61,8 @@ fn handle(s: &Arc<Session>, r: ReadReq) -> anyhow::Result<Value> {
             net.read_sync(&you.me(), &read);
             json!(read.len())
         }
-        ReadReq::DemoPost { group, text } => json!(s.rt.block_on(linus.send(&group_id(&group)?, OutgoingMessage { body: text, ..Default::default() }))?),
+        ReadReq::DemoPost { text, thread: Some(id), .. } => json!(s.rt.block_on(grace.send_in_thread(&server, &id, &text, None))?),
+        ReadReq::DemoPost { group, text, .. } => json!(s.rt.block_on(linus.send(&group_id(&group)?, OutgoingMessage { body: text, ..Default::default() }))?),
     })
 }
 
