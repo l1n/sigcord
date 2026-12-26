@@ -44,11 +44,14 @@ mod erased;
 mod from_phone;
 mod read_notes;
 mod late_history;
+mod leaving;
 mod backup_import;
 mod elsewhere;
 mod names;
+mod pending;
 mod removals;
 mod saving;
+mod unsent;
 mod who_runs;
 
 /// Keep at most this many messages per group in memory and on disk.
@@ -60,6 +63,9 @@ pub const HOME: &str = "home";
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     SendControl { group: GroupId, event: ControlEvent },
+    /// Send our edits of the server that aren't out yet, oldest first
+    /// (client/unfinished.rs).
+    SendChanges { server: ServerId },
     /// Send a full snapshot: inline when small, as an attachment when not.
     SendSnapshot { group: GroupId, manifest: Manifest },
     /// Download a snapshot attachment, check it, and hand it to
@@ -280,6 +286,10 @@ pub struct ServerState {
     /// sigcord says (engine/who_runs.rs). Us, once this device said hello.
     #[serde(default)]
     pub clients: BTreeSet<Aci>,
+    /// When this device got the server (ms): it never heard the hellos of
+    /// whoever joined before (engine/who_runs.rs). 0 in an older save.
+    #[serde(default)]
+    since: u64,
     /// Snapshots we couldn't accept, newest first (for the admin UI).
     #[serde(default)]
     pub rejected: Vec<(Aci, u64, String)>,
@@ -299,11 +309,13 @@ pub struct ServerState {
     /// What changed, newest last (at most [`crate::audit::KEEP`]).
     #[serde(default)]
     pub audit: std::collections::VecDeque<crate::audit::AuditRecord>,
-    /// Our last edit until a snapshot builds on it: its base, the edit,
-    /// and how many times it's been redone after losing a race.
+    /// Our edits nobody has built on, sent or not (engine/unsent.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    edits: Option<unsent::Edits>,
+    /// How many times they've been redone after losing a race.
     #[serde(skip)]
-    mine: Option<(Manifest, Manifest, u8)>,
-    /// Our edit lost: redo it on the winner.
+    tries: u8,
+    /// Some lost: redo them on the winner.
     #[serde(skip)]
     redo: bool,
 }
@@ -357,34 +369,15 @@ impl ServerState {
             history: vec![m.clone()],
             manifest: m,
             clients: BTreeSet::new(),
+            since: now_ms(),
             rejected: vec![],
             orphans: vec![],
             last_sync_request: 0,
             audit: Default::default(),
-            mine: None,
+            edits: None,
+            tries: 0,
             redo: false,
         }
-    }
-
-    /// Whether `m` is (built on) `ancestor`, as far as remembered history
-    /// shows.
-    fn descends(&self, m: &Manifest, ancestor: &Manifest) -> bool {
-        let target = ancestor.as_parent();
-        if m.as_parent() == target {
-            return true;
-        }
-        let mut cur = m.parent.clone();
-        for _ in 0..64 {
-            let Some(p) = cur else { return false };
-            if p == target {
-                return true;
-            }
-            if p.version <= ancestor.version {
-                return false;
-            }
-            cur = self.find(&p).and_then(|x| x.parent.clone());
-        }
-        false
     }
 
     fn find(&self, p: &ParentRef) -> Option<&Manifest> {
@@ -401,6 +394,7 @@ impl ServerState {
     fn remember(&mut self, m: Manifest) {
         debug_assert!(!m.id.is_empty());
         if !self.knows(&m.id) {
+            self.note_beaten(&m);
             self.history.push(m);
         }
         let newest = self.history.iter().map(|h| h.version).max().unwrap_or(0);
@@ -503,6 +497,9 @@ pub struct EngineSnapshot {
     /// People still to be taken out of Signal groups (engine/removals.rs).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub removals: BTreeMap<ServerId, crate::removals::Owed>,
+    /// Signal groups still to be left (engine/leaving.rs).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub leaving: BTreeMap<ServerId, crate::unfinished::Leaving>,
     /// Reads waiting for their message, and edits' times (see
     /// `engine/read_notes.rs`).
     #[serde(default, skip_serializing_if = "read_notes::ReadSyncs::is_empty")]
@@ -547,6 +544,7 @@ pub struct Engine {
     /// Servers deleted while we were in them (engine/deleted.rs).
     deleted: BTreeMap<ServerId, crate::delete_server::DeletedServer>,
     removals: BTreeMap<ServerId, crate::removals::Owed>,
+    leaving: BTreeMap<ServerId, crate::unfinished::Leaving>,
     groups: HashMap<GroupId, GroupInfo>,
     contacts: HashMap<Aci, Contact>,
     /// Without a store: all messages (capped at MAX_MESSAGES per group).
@@ -698,6 +696,7 @@ impl Engine {
             servers: BTreeMap::new(),
             deleted: BTreeMap::new(),
             removals: BTreeMap::new(),
+            leaving: BTreeMap::new(),
             groups: HashMap::new(),
             contacts: HashMap::new(),
             messages: HashMap::new(),
@@ -817,6 +816,7 @@ impl Engine {
             stories: self.stories.clone(),
             deleted: self.deleted.clone(),
             removals: self.removals.clone(),
+            leaving: self.leaving.clone(),
             read_syncs: self.read_syncs.clone(),
             late: self.save_late(),
             saved: self.taken_so_far(),
@@ -855,6 +855,7 @@ impl Engine {
         self.stories = s.stories;
         self.deleted = s.deleted;
         self.removals = s.removals;
+        self.leaving = s.leaving;
         self.read_syncs = s.read_syncs;
         self.restore_late(s.late);
         self.saved_before(s.saved);
@@ -862,7 +863,9 @@ impl Engine {
         self.import_cut_short();
         self.heard = s.heard;
         self.servers.retain(|sid, _| !self.deleted.contains_key(sid));
+        self.edits_from_save();
         self.clients_from_save();
+        self.since_from_save();
         if !s.requests {
             let peers: Vec<Aci> = self.groups.keys().filter_map(dm_peer).collect();
             self.accepted.extend(peers);
@@ -2240,13 +2243,13 @@ impl Engine {
                 let now = self.now();
                 let need_sync = match self.servers.get_mut(&sid) {
                     None => !self.deleted.contains_key(&sid),
-                    Some(s) => !s.orphans.is_empty() && now.saturating_sub(s.last_sync_request) > 60_000 && {
+                    Some(s) => s.missing().is_some() && now.saturating_sub(s.last_sync_request) > 60_000 && {
                         s.last_sync_request = now;
                         true
                     },
                 };
                 if need_sync {
-                    let have = self.servers.get(&sid).map(|s| s.manifest.version).unwrap_or(0);
+                    let have = self.servers.get(&sid).and_then(ServerState::missing).unwrap_or(0);
                     cmds.push(Command::SendControl { group, event: ControlEvent::SyncRequest { server_id: sid, have_version: have } });
                 }
             }
@@ -2642,7 +2645,7 @@ impl Engine {
                 changes.extend(self.forget_deleted(&sid, None));
             }
                     Ok(Some(sid)) => {
-                cmds.extend(self.redo_lost_edit(&sid));
+                cmds.extend(self.redo_lost_edits(&sid));
                 // First time we see this server as a member: say hello so
                 // others know we run signal-guilds.
                 let me = self.me.clone();
@@ -2704,8 +2707,12 @@ impl Engine {
         state.remember(next.clone());
         let mut changed = false;
         let mut old = None;
-        if state.manifest.supersedes(&next) {
-            old = Some(std::mem::replace(&mut state.manifest, next.clone()));
+        // What others know: nobody has our unsent edits, so an edit needn't
+        // beat them. They're redone on it.
+        let known = state.sent_manifest();
+        if known.supersedes(&next) {
+            state.manifest = next.clone();
+            old = Some(known);
             changed = true;
         }
         let me = next.as_parent();
@@ -2713,13 +2720,7 @@ impl Engine {
         state.orphans = rest;
         if old.is_some() {
             let state = self.servers.get_mut(sid).expect("present");
-            if let Some((_, ours, _)) = &state.mine {
-                if state.descends(&next, ours) {
-                    state.mine = None;
-                } else {
-                    state.redo = true;
-                }
-            }
+            state.edits_after(&next);
         }
         if let Some(old) = old {
             self.log_changes(sid, &old);
@@ -2731,46 +2732,6 @@ impl Engine {
             }
         }
         changed
-    }
-
-    /// If our last edit lost a race, redo it on the winner (a few times at
-    /// most) and publish that.
-    fn redo_lost_edit(&mut self, sid: &ServerId) -> Vec<Command> {
-        let Some(state) = self.servers.get_mut(sid) else { return vec![] };
-        if !std::mem::take(&mut state.redo) {
-            return vec![];
-        }
-        let Some((base, ours, tries)) = state.mine.take() else { return vec![] };
-        if tries >= 5 {
-            tracing::warn!("gave up redoing an edit to {} that kept losing", sid.0);
-            return vec![];
-        }
-        let theirs = state.manifest.clone();
-        let next = crate::delta::rebase(&base, &ours, &theirs, &self.me);
-        let same = {
-            let mut n = next.clone();
-            (n.version, n.updated_by, n.updated_at, n.parent, n.id) =
-                (theirs.version, theirs.updated_by.clone(), theirs.updated_at, theirs.parent.clone(), theirs.id.clone());
-            n == theirs
-        };
-        if same {
-            return vec![]; // nothing of ours left to add
-        }
-        match self.publish(next) {
-            Ok(cmds) => {
-                if let Some(s) = self.servers.get_mut(sid) {
-                    if let Some(m) = &mut s.mine {
-                        m.2 = tries + 1;
-                    }
-                }
-                tracing::info!("redid our edit to {} after another won the race", sid.0);
-                cmds
-            }
-            Err(e) => {
-                tracing::info!("our edit to {} lost a race and no longer applies: {e}", sid.0);
-                vec![]
-            }
-        }
     }
 
     /// Add what changed from `old` to the server's current manifest to its
@@ -2834,15 +2795,14 @@ impl Engine {
             next.id = delta.id.clone();
             next.parent = Some(delta.parent.clone());
             let entry = self.servers.get_mut(&sid).expect("present");
+            // Starts with no lost races; `redo_lost_edits` counts its own
+            // tries after publishing.
+            entry.note_edit(entry.manifest.clone(), delta);
             entry.remember(next.clone());
             let old = std::mem::replace(&mut entry.manifest, next);
-            // A new edit starts with no lost races; `redo_lost_edit` counts
-            // its own tries after publishing.
-            entry.mine = Some((old.clone(), entry.manifest.clone(), 0));
-            entry.redo = false;
             self.log_changes(&sid, &old);
             self.note_removals(&sid, &old);
-            Command::SendControl { group: control, event: ControlEvent::Delta { delta } }
+            Command::SendChanges { server: sid.clone() }
         } else {
             next.check_well_formed()?;
             let state = ServerState::new(next);
@@ -3913,17 +3873,25 @@ impl Engine {
                     .unwrap_or_default(),
                 label: top.map(|r| format!("{}{}", r.emoji.clone().map(|e| e + " ").unwrap_or_default(), r.name)),
                 badge_emoji,
-                sub_line: crate::menu_words::sub_line(top.map(|r| r.name.as_str()), uses_client, syncs),
+                sub_line: crate::menu_words::sub_line(top.map(|r| r.name.as_str()), uses_client, syncs, s.would_have_heard(who)),
                 uses_client,
                 is_owner: who == &m.owner,
                 syncs,
-                client_line: crate::menu_words::client_line(uses_client, syncs).into(),
+                client_line: crate::menu_words::client_line(uses_client, syncs, s.would_have_heard(who)).into(),
                 timed_out_until: m.timed_out(who, self.wall()),
                 presence: self.presence_of(who).0,
                 status_text: self.presence_of(who).1,
                 status_emoji: self.presence_of(who).2,
             }
         };
+        let mut pending: Vec<MemberView> = vec![];
+        for who in m.members.keys().filter(|a| m.is_member(a)) {
+            if let Some(line) = self.pending_line(m, who) {
+                placed.insert(who);
+                pending.push(MemberView { sub_line: line.into(), ..member_view(who) });
+            }
+        }
+        pending.sort_by_key(|a| a.name.to_lowercase());
         for role in m.sorted_roles().into_iter().filter(|r| r.hoist) {
             let mut people: Vec<MemberView> = m
                 .members
@@ -3953,7 +3921,10 @@ impl Engine {
         if !rest.is_empty() {
             sections.push(MemberSection { title: "Members".into(), color: None, members: rest });
         }
-        let sections = crate::admin_view::by_presence(sections);
+        let mut sections = crate::admin_view::by_presence(sections);
+        if !pending.is_empty() {
+            sections.push(MemberSection { title: pending::TITLE.into(), color: None, members: pending });
+        }
         let roles = m
             .sorted_roles()
             .into_iter()

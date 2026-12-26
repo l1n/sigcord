@@ -51,5 +51,9 @@ meaning by tab, and GIFs were behind another button.
   …)` is the same panel as a sheet; it sends nothing and gives back the
   sticker or the emoji, or null.
 
-The computer still has three buttons and three popovers; it shares the
-words.
+The computer keeps three buttons and three popovers, one each for emoji,
+GIFs and stickers. Its stickers are the same one scroll of core's sections
+(`stickers/scroll.rs`): each pack was a page of its own there, behind its
+tab. The strip follows the wheel and jumps, and scrolls sideways when there
+are more packs than fit. Pointing at a sticker shows it big underneath, where
+the phone has a hold, and Manage opens in the scroll's place.

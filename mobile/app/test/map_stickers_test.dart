@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:signal_guilds/friend_map.dart';
 import 'package:signal_guilds/map_stickers.dart';
+import 'package:signal_guilds/people_picker.dart';
 import 'package:signal_guilds/pure.dart';
 import 'package:signal_guilds/theme.dart';
 
@@ -75,8 +76,10 @@ class FakeMap implements MapSource {
             'sticker_friends': friends,
             'footprint': <String, dynamic>{},
           },
-          'people': friends,
         };
+      case 'map_tick':
+        final ticked = params['ticked'] as List;
+        return [for (final f in friends) if ((f['name'] as String).toLowerCase().contains((params['query'] as String).toLowerCase()) || ticked.contains(f['aci'])) f];
       case 'map_look':
         return {'land': 0, 'palettes': []};
       case 'map_move_sticker':
@@ -145,8 +148,14 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('map-art')));
     await tester.pump();
     expect(tester.widget<FilledButton>(go).onPressed, isNull, reason: 'for nobody yet');
-    await tester.tap(find.widgetWithText(CheckboxListTile, 'Bo'));
+    // The app's people picker: a search leaves who's ticked in the list.
+    await tester.tap(find.widgetWithText(PersonTile, 'Bo'));
     await tester.pump();
+    await tester.enterText(find.byKey(const ValueKey('people-search')), 'zz');
+    await tester.pumpAndSettle(const Duration(milliseconds: 200));
+    expect(find.widgetWithText(PersonTile, 'Bo'), findsOneWidget);
+    expect(find.widgetWithText(PersonTile, 'Ada'), findsNothing);
+    expect(src.last('map_tick'), {'for': 'sticker', 'query': 'zz', 'ticked': ['bo']});
     await tester.ensureVisible(go);
     await tester.tap(go);
     await tester.pumpAndSettle();
@@ -167,7 +176,7 @@ void main() {
     await tester.tap(find.text('Sticker'));
     await tester.pumpAndSettle();
     expect(find.text(Pure.mapStickerEditor('Ada')['title'] as String), findsOneWidget);
-    expect(find.byType(CheckboxListTile), findsNothing);
+    expect(find.byType(PersonTile), findsNothing);
     await tester.tap(find.byType(FilledButton).last);
     await tester.pumpAndSettle();
     expect(src.last('map_place_sticker'), {

@@ -48,7 +48,10 @@ connection comes back or Retry is tapped, then load again; a redraw of the
 chat doesn't ask again (it did, and flashed the spinner each time). Texts keep going throughout: they don't wait behind
 files in the outbox (see Sending texts). The desktop runs every network
 call on its tokio runtime, so it never had the single-worker stall; it
-forgets failed pictures on a reconnect.
+forgets failed pictures on a reconnect. It has no Retry, so it asks again
+itself while one is on screen, after 10 s doubling to 10 minutes: one that
+failed for another reason (a link card's, say) stayed blank until a
+reconnect.
 
 **Less to ask for.** Listing installed sticker packs read and parsed every
 installed sticker's image (presage keeps them as JSON numbers in the pack's

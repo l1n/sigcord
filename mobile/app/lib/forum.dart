@@ -13,8 +13,10 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import 'attachments.dart';
+import 'composer_lists.dart';
 import 'copy_ids.dart' show showThreadIds;
 import 'emoji.dart';
+import 'mention_field.dart';
 import 'pure.dart';
 import 'sending.dart';
 import 'store.dart';
@@ -355,7 +357,7 @@ Future<void> showNewMediaPost(BuildContext context, GuildStore store) async {
   final ch = store.channel!;
   final tags = ((ch['tags'] as List?) ?? []).cast<String>();
   final title = TextEditingController();
-  final body = TextEditingController();
+  final body = _PostBody(store);
   var picked = <String>{};
   PickedFile? file;
   Uint8List? preview;
@@ -464,7 +466,7 @@ Future<void> showNewMediaPost(BuildContext context, GuildStore store) async {
     id = await store.guild.call('start_media_post', {
       'group': ch['group'],
       'title': title.text.trim(),
-      'body': body.text.trim(),
+      'body': await body.source(),
       'tags': [
         for (final t in tags)
           if (picked.contains(t)) t
@@ -478,8 +480,22 @@ Future<void> showNewMediaPost(BuildContext context, GuildStore store) async {
   if (post != null && context.mounted) await openThread(context, store, post);
 }
 
+/// New Post's message box, with the composer's "@" and ":" lists.
+class _PostBody {
+  _PostBody(this.store) {
+    focus.onKeyEvent = lists.keys((_, __) => KeyEventResult.ignored);
+  }
+  final GuildStore store;
+  final text = MentionController();
+  final focus = FocusNode();
+  late final lists = ComposerLists(store: store, text: text, focus: focus, noCommands: () => true);
+
+  /// As it's sent: whom it mentions as core has them.
+  Future<String> source() async => (await encodeMentions(store, text)).trim();
+}
+
 /// New Post's title, message, tags, note and problem: the words are [Pure.forumPostForm]'s.
-List<Widget> _postFields(GuildStore store, Json form, TextEditingController title, TextEditingController body, List<String> tags,
+List<Widget> _postFields(GuildStore store, Json form, TextEditingController title, _PostBody body, List<String> tags,
         Set<String> picked, void Function(Set<String>) onPicked, void Function(void Function()) set, String? error,
         {bool autofocus = false, int bodyLines = 3}) =>
     [
@@ -492,11 +508,13 @@ List<Widget> _postFields(GuildStore store, Json form, TextEditingController titl
       ),
       const SizedBox(height: 10),
       TextField(
-        controller: body,
+        controller: body.text,
+        focusNode: body.focus,
         minLines: bodyLines,
         maxLines: bodyLines * 3,
         decoration: InputDecoration(labelText: form['body'] as String, hintText: form['body_hint'] as String, alignLabelWithHint: true),
       ),
+      ComposerListsView(lists: body.lists),
       if (tags.isNotEmpty) ...[
         const SizedBox(height: 12),
         Text((form['tags'] as String).toUpperCase(), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
@@ -544,7 +562,7 @@ Future<void> showNewPost(BuildContext context, GuildStore store) async {
   final ch = store.channel!;
   final tags = ((ch['tags'] as List?) ?? []).cast<String>();
   final title = TextEditingController();
-  final body = TextEditingController();
+  final body = _PostBody(store);
   var picked = <String>{};
   // Core's form and words, the computer's too.
   final form = Pure.forumPostForm(ch['name'] as String? ?? '');
@@ -585,7 +603,7 @@ Future<void> showNewPost(BuildContext context, GuildStore store) async {
     id = await store.guild.call('start_post', {
       'group': ch['group'],
       'title': title.text.trim(),
-      'body': body.text.trim(),
+      'body': await body.source(),
       'tags': [
         for (final t in tags)
           if (picked.contains(t)) t

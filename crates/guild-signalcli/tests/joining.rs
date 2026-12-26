@@ -12,7 +12,7 @@
 
 use base64::Engine as _;
 use guild_core::control::{self, ControlEvent, Reassembler};
-use guild_core::engine::{Command, Engine};
+use guild_core::engine::Engine;
 use guild_core::*;
 use guild_signalcli::{SignalCliBackend, SignalCliOptions};
 use serde_json::{json, Value};
@@ -67,13 +67,10 @@ impl Owner {
     fn edit(&mut self, f: impl FnOnce(&mut Manifest)) -> ControlEvent {
         let mut next = self.engine.begin_edit(&self.sid).unwrap();
         f(&mut next);
-        let cmds = self.engine.publish(next).unwrap();
-        cmds.into_iter()
-            .find_map(|c| match c {
-                Command::SendControl { event: e @ ControlEvent::Delta { .. }, .. } => Some(e),
-                _ => None,
-            })
-            .expect("an edit goes out as a delta")
+        self.engine.publish(next).unwrap();
+        let (_, delta) = self.engine.next_unsent(&self.sid).expect("an edit goes out as a delta");
+        self.engine.change_sent(&self.sid, &delta.id);
+        ControlEvent::Delta { delta }
     }
 
     /// Him putting us (and whoever else) in the control group on Signal.

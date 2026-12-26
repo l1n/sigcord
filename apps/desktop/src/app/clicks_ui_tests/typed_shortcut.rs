@@ -194,3 +194,50 @@ fn a_threads_composer_has_the_channels_lists(cx: &mut TestAppContext) {
     s.until("sent in the channel", |a| a.messages.last().is_some_and(|m| m.body == "in the channel"));
     assert_eq!(s.thread_text(), ":fire");
 }
+
+/// New Post's message has the composer's "@" and ":" lists, and not "/".
+#[gpui_kit::test]
+fn a_new_posts_message_has_the_lists(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    let app = s.app();
+    let (sid, cid, g) = s.cx.read(|cx| {
+        let a = app.read(cx);
+        let ch = a.current_channel().unwrap();
+        (guild_core::ServerId(a.selected_server.clone()), guild_core::ChannelId(ch.id.clone()), a.selected_gid().unwrap())
+    });
+    s.runtime.block_on(s.demo.you.edit_channel(&sid, &cid, guild_core::client::ChannelEdit { forum: Some(true), ..Default::default() })).unwrap();
+    s.until("the forum", |a| a.current_channel().is_some_and(|c| c.kind == "forum"));
+    s.update(|a, w, cx| a.debug_new_post(w, cx));
+    s.draw();
+    s.vcx().simulate_input("Eggs");
+    let b = s.vcx().debug_bounds("post-body").expect("the message's box");
+    s.vcx().simulate_click(b.center(), Modifiers::default());
+    s.draw();
+    s.vcx().simulate_input("/");
+    s.draw();
+    assert!(!s.cx.read(|cx| app.read(cx).slash.is_some()), "a post starts with a message");
+    s.key("backspace");
+    s.vcx().simulate_input(":tada");
+    s.draw();
+    assert_eq!(s.suggested()[0], ":tada:");
+    s.key("enter");
+    s.vcx().simulate_input("@ada");
+    s.draw();
+    assert!(s.cx.read(|cx| app.read(cx).mention.is_some()));
+    s.key("escape");
+    assert!(s.vcx().debug_bounds("post-body").is_some(), "Escape closed the list alone");
+    s.vcx().simulate_input(" @ada");
+    s.draw();
+    s.key("enter");
+    let ok = s.vcx().debug_bounds("post-ok").expect("Post");
+    s.vcx().simulate_click(ok.center(), Modifiers::default());
+    s.draw();
+    let you = s.demo.you.clone();
+    s.until("the post", |_| !you.threads(&g).is_empty());
+    let post = &you.threads(&g)[0];
+    assert_eq!(post.name, "Eggs");
+    let first = &you.thread_messages(&sid, &post.id)[0];
+    assert!(first.body.contains("🎉 @ada @Ada"), "{}", first.body);
+    assert!(first.spans.iter().any(|x| x.mention.is_some()), "Ada is mentioned");
+}

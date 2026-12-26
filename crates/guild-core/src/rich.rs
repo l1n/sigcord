@@ -104,8 +104,8 @@ fn utf16_len(s: &str) -> u32 {
 const ESCAPABLE: [char; 6] = ['*', '_', '~', '|', '`', '<'];
 
 /// Discord-style text → Signal body and ranges. Unmatched markers stay as
-/// typed; nothing is parsed inside a code span; `\*` is a plain `*`. A
-/// backslash before anything else is just one, so only those right before
+/// typed; nothing is parsed inside a code span or block ([`fenced`]); `\*`
+/// is a plain `*`. A backslash before anything else is just one, so only those right before
 /// a marker are written twice (`C:\\**x**`).
 pub fn compose(text: &str) -> (String, Vec<BodyRange>) {
     let mut body = String::new();
@@ -146,6 +146,13 @@ pub fn compose(text: &str) -> (String, Vec<BodyRange>) {
                     continue;
                 }
             }
+        }
+        // A code block, before a backtick means anything by itself.
+        if let Some((code, after)) = rest.strip_prefix(FENCE).and_then(fenced) {
+            ranges.push(BodyRange { start: utf16_len(&body), length: utf16_len(code), kind: RangeKind::Monospace });
+            body.push_str(code);
+            rest = after;
+            continue;
         }
         for (m, kind) in &markers {
             if let Some(after) = rest.strip_prefix(m) {
@@ -199,6 +206,28 @@ pub fn compose(text: &str) -> (String, Vec<BodyRange>) {
     restore(&mut body, &mut ranges, open);
     ranges.sort_by_key(|r| (r.start, r.length));
     (body, ranges)
+}
+
+/// What opens and closes a code block.
+const FENCE: &str = "```";
+
+/// A code block, from just after its opening fence: its code and what
+/// follows the closing one, as Discord reads it. A first line that's only a
+/// language's name says how to colour it there and isn't shown; nor are the
+/// line breaks next to the fences. Signal has one style for code, so it's
+/// Monospace like any other. Unread, two backticks showed at each end.
+fn fenced(after: &str) -> Option<(&str, &str)> {
+    let block = |s: &'_ str| -> Option<(usize, usize)> {
+        let code = s.trim_start_matches('\n');
+        let first = code.chars().next()?.len_utf8();
+        let end = first + code[first..].find(FENCE)?;
+        let from = s.len() - code.len();
+        Some((from, from + end))
+    };
+    let language = after.find('\n').filter(|n| *n > 0 && after[..*n].chars().all(|c| c.is_ascii_alphanumeric() || "_+-.#".contains(c)));
+    // With nothing under it, the name is the code.
+    let (from, end) = language.and_then(|n| block(&after[n + 1..]).map(|(a, b)| (a + n + 1, b + n + 1))).or_else(|| block(after))?;
+    Some((after[from..end].trim_end_matches('\n'), &after[end + FENCE.len()..]))
 }
 
 /// Put markers that never closed back into the text, shifting ranges.
@@ -443,6 +472,28 @@ mod tests {
 
     fn name(a: &Aci) -> String {
         if a.0 == A { "Ada".into() } else { "?".into() }
+    }
+
+    #[test]
+    fn a_code_block_has_no_backticks_left() {
+        let block = |typed: &str| {
+            let (b, r) = compose(typed);
+            let code: Vec<String> = r.iter().filter(|r| r.kind == RangeKind::Monospace).map(|r| b.chars().skip(r.start as usize).take(r.length as usize).collect()).collect();
+            (b, code)
+        };
+        let is = |typed: &str, body: &str, code: &str| assert_eq!(block(typed), (body.to_string(), vec![code.to_string()]), "{typed:?}");
+        is("```\nlet x = a * b;\n```", "let x = a * b;", "let x = a * b;");
+        is("look:\n```\none\n\n  two\n```\nand after", "look:\none\n\n  two\nand after", "one\n\n  two");
+        is("```rust\nfn main() {}\n```", "fn main() {}", "fn main() {}");
+        is("```one line```", "one line", "one line");
+        is("```not a language\nx```", "not a language\nx", "not a language\nx");
+        is("```rust\n```", "rust", "rust");
+        is("```\na `tick` b\n```", "a `tick` b", "a `tick` b");
+        is("**bold ```x```**", "bold x", "x");
+        // Not a block: as typed.
+        for typed in ["```", "``````", "```never closed", "\\`\\`\\`x"] {
+            assert_eq!(block(typed), (typed.replace('\\', ""), vec![]), "{typed:?}");
+        }
     }
 
     #[test]

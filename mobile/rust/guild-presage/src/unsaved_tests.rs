@@ -515,7 +515,8 @@ async fn killed_anywhere_whats_read_stays_read() {
         let mut w = World::new().await;
         let (want, _) = burst(&mut w).await;
         let done = w.app(How { kill_at: Some(at), reading: true, ..Default::default() });
-        let read: usize = std::fs::read_to_string(w.dir.join("read")).map_or(0, |n| n.lines().last().unwrap().parse().unwrap());
+        // Killed between making the file and its first line, it's empty.
+        let read: usize = std::fs::read_to_string(w.dir.join("read")).map_or(0, |n| n.lines().last().map_or(0, |n| n.parse().unwrap()));
         assert!(w.app(How::default()));
         let (bodies, unread) = w.shown();
         assert_eq!(bodies, want, "killed at {at}");

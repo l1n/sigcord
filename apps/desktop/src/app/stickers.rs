@@ -1,5 +1,5 @@
-//! Stickers on the desktop (see DESIGN.md, Stickers): the picker (Recents,
-//! a tab per pack with its cover, search, a big preview on hover, managing
+//! Stickers on the desktop (see DESIGN.md, Stickers): the picker (one
+//! scroll of packs, scroll.rs; search, a big preview on hover, managing
 //! packs), stickers in the chat at 160 px whose click opens their pack (the
 //! pack view, drawn from guild-core's `StickerPackView`, as the phone's
 //! sticker_pack.dart draws it), and the images behind them.
@@ -16,7 +16,6 @@ use gpui_kit::component::button::*;
 use gpui_kit::component::Sizable as _;
 use guild_core::client::{ShelfPack, ShelfSource};
 use guild_core::views::sticker_pack::{PackAction, StickerPackView};
-use guild_core::StickerPackInfo;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -111,21 +110,6 @@ impl AnimClock {
     }
 }
 
-/// A pack's manifest, as the picker has it.
-#[derive(Clone)]
-enum PackState {
-    Loading,
-    Ready(StickerPackInfo),
-    Failed,
-}
-
-#[derive(Clone, PartialEq, Eq)]
-enum Tab {
-    Recents,
-    Pack(String),
-    Manage,
-}
-
 pub(super) struct StickerUi {
     art: HashMap<ArtKey, (Arc<StickerArt>, Instant)>,
     art_bytes: usize,
@@ -134,16 +118,15 @@ pub(super) struct StickerUi {
     clock: Rc<AnimClock>,
     pub(super) shelf: Vec<ShelfPack>,
     pub(super) shelf_at: Option<Instant>,
-    recents: Vec<Sticker>,
-    packs: HashMap<String, PackState>,
-    tab: Option<Tab>,
+    sections: scroll::Sections,
+    /// Managing packs, in the scroll's place.
+    manage: bool,
     query: Entity<InputState>,
     link: Entity<InputState>,
     /// The search results and the query they're for.
     found: Option<(String, Vec<Sticker>)>,
     search_seq: u64,
     hover: Option<Sticker>,
-    grid: ScrollHandle,
     /// The pack view, while it's open.
     pack: Option<PackOpen>,
 }
@@ -183,6 +166,12 @@ impl StickerUi {
         })
         .detach();
         let link = cx.new(|cx| InputState::new(window, cx).placeholder("https://signal.art/addstickers/#pack_id=…"));
+        cx.subscribe_in(&link, window, |this: &mut GuildApp, link, ev: &InputEvent, window, cx| {
+            if crate::forms::entered(link, ev, cx) {
+                this.open_pack_link(window, cx);
+            }
+        })
+        .detach();
         StickerUi {
             art: HashMap::new(),
             art_bytes: 0,
@@ -191,15 +180,13 @@ impl StickerUi {
             clock: Rc::new(AnimClock { epoch: Instant::now(), next: Cell::new(None), view: Cell::new(None), wakes: Cell::new(0), shown: Cell::new(0) }),
             shelf: vec![],
             shelf_at: None,
-            recents: vec![],
-            packs: HashMap::new(),
-            tab: None,
+            sections: Default::default(),
+            manage: false,
             query,
             link,
             found: None,
             search_seq: 0,
             hover: None,
-            grid: ScrollHandle::new(),
             pack: None,
         }
     }
@@ -329,21 +316,21 @@ impl GuildApp {
         let Some(g) = self.selected_gid() else { return };
         self.composer_picker = None;
         self.stickers.hover = None;
-        self.stickers.recents.retain(|r| !(r.pack == sticker.pack && r.sticker_id == sticker.sticker_id));
-        self.stickers.recents.insert(0, sticker.clone());
         self.run(cx, move |c| async move { c.start_sticker(&g, sticker).await });
         self.scroll.scroll_to_bottom();
         cx.notify();
     }
 
-    /// The shelf (and Recents) again, at most every few seconds while the
+    /// The shelf and the scroll again, at most every few seconds while the
     /// picker is open: the phone may have sent a newly installed pack.
     fn load_shelf(&mut self, cx: &mut Context<Self>) {
         if self.stickers.shelf_at.is_some_and(|at| at.elapsed() < Duration::from_secs(5)) {
             return;
         }
         self.stickers.shelf_at = Some(Instant::now());
-        self.stickers.recents = self.client.recent_stickers();
+        if !self.stickers.sections.reading {
+            self.load_sticker_sections(cx);
+        }
         let (c, server) = (self.client.clone(), self.server_id());
         let h = self.rt.spawn(async move { c.sticker_shelf(server.as_ref()).await });
         cx.spawn(async move |this, cx| {
@@ -356,26 +343,6 @@ impl GuildApp {
             });
         })
         .detach();
-    }
-
-    /// A pack's manifest (title, author, stickers), fetched once.
-    fn pack_state(&mut self, pack: &PackRef, cx: &mut Context<Self>) -> PackState {
-        if let Some(s) = self.stickers.packs.get(&pack.pack_id) {
-            return s.clone();
-        }
-        self.stickers.packs.insert(pack.pack_id.clone(), PackState::Loading);
-        let (c, p) = (self.client.clone(), pack.clone());
-        let h = self.rt.spawn(async move { c.sticker_pack(&p).await });
-        let id = pack.pack_id.clone();
-        cx.spawn(async move |this, cx| {
-            let res = h.await.ok().and_then(|r| r.ok());
-            let _ = this.update(cx, |app, cx| {
-                app.stickers.packs.insert(id, res.map(PackState::Ready).unwrap_or(PackState::Failed));
-                cx.notify();
-            });
-        })
-        .detach();
-        PackState::Loading
     }
 
     fn sticker_search(&mut self, cx: &mut Context<Self>) {
@@ -394,6 +361,7 @@ impl GuildApp {
             let _ = this.update(cx, |app, cx| {
                 if app.stickers.search_seq == seq {
                     app.stickers.found = Some((q, found));
+                    app.stickers.sections.found_at.set_offset(point(px(0.), px(0.)));
                     cx.notify();
                 }
             });
@@ -401,95 +369,20 @@ impl GuildApp {
         .detach();
     }
 
-    fn sticker_tab(&self) -> Option<Tab> {
-        let s = &self.stickers;
-        match &s.tab {
-            Some(Tab::Pack(id)) if s.shelf.iter().any(|p| &p.pack.pack_id == id) => s.tab.clone(),
-            Some(Tab::Recents) if !s.recents.is_empty() => s.tab.clone(),
-            Some(Tab::Manage) => s.tab.clone(),
-            _ if !s.recents.is_empty() => Some(Tab::Recents),
-            _ => s.shelf.first().map(|p| Tab::Pack(p.pack.pack_id.clone())),
-        }
-    }
-
     /// The composer's sticker picker.
     pub(super) fn render_sticker_picker(&mut self, cx: &mut Context<Self>) -> AnyElement {
         self.load_shelf(cx);
-        let tab = self.sticker_tab();
         let searching = self.stickers.found.clone().filter(|_| !self.stickers.query.read(cx).value().trim().is_empty());
-
-        // Tabs: Recents, the server's packs, a line, ours, then Manage.
-        let mut tabs = div().id("sticker-tabs").flex().flex_row().items_center().gap_1().px_2().py_1p5().overflow_x_scroll();
-        let tab_cell = |id: ElementId, on: bool, tip: String| {
-            div()
-                .id(id)
-                .size(px(36.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .cursor_pointer()
-                .when(on, |d| d.bg(t::hover_strong()))
-                .hover(|s| s.bg(t::hover_strong()))
-                .tooltip_text(tip)
-        };
-        if !self.stickers.recents.is_empty() {
-            tabs = tabs.child(
-                tab_cell("stk-tab-recents".into(), tab == Some(Tab::Recents) && searching.is_none(), "Recent".into())
-                    .child(tw::icon("clock", px(20.)).text_color(t::muted()))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.stickers.tab = Some(Tab::Recents);
-                        cx.notify();
-                    })),
-            );
-        }
-        let shelf = self.stickers.shelf.clone();
-        for (i, p) in shelf.iter().enumerate() {
-            if i > 0 && p.source == ShelfSource::Mine && shelf[i - 1].source == ShelfSource::Server {
-                tabs = tabs.child(div().w(px(1.)).h(px(24.)).mx_1().bg(t::border()).flex_none());
-            }
-            let cover = self.sticker_face(&p.pack, p.cover, "", px(28.), SMALL, cx);
-            let id = p.pack.pack_id.clone();
-            let on = tab == Some(Tab::Pack(id.clone())) && searching.is_none();
-            let tip = match p.source {
-                ShelfSource::Server => format!("{} (this server's)", p.title),
-                ShelfSource::Mine => p.title.clone(),
-            };
-            tabs = tabs.child(tab_cell(("stk-tab", i).into(), on, tip).child(cover).on_click(cx.listener(move |this, _, _, cx| {
-                this.stickers.tab = Some(Tab::Pack(id.clone()));
-                this.stickers.grid.set_offset(point(px(0.), px(0.)));
-                cx.notify();
-            })));
-        }
-        tabs = tabs.child(div().flex_1()).child(
-            tab_cell("stk-tab-manage".into(), tab == Some(Tab::Manage), "Manage sticker packs".into())
-                .child(tw::icon("settings", px(18.)).text_color(t::muted()))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.stickers.tab = Some(Tab::Manage);
-                    cx.notify();
-                })),
-        );
-
-        let body: AnyElement = match (&searching, &tab) {
-            (Some((q, found)), _) => self.sticker_grid(format!("RESULTS FOR “{q}”"), found.clone(), "No stickers match that. Try an emoji, or a word like “heart”.", cx),
-            (None, Some(Tab::Manage)) => self.render_sticker_manage(cx),
-            (None, Some(Tab::Recents)) => self.sticker_grid("RECENT".into(), self.stickers.recents.clone(), "", cx),
-            (None, Some(Tab::Pack(id))) => {
-                let p = shelf.iter().find(|p| &p.pack.pack_id == id).cloned().expect("tab is on the shelf");
-                match self.pack_state(&p.pack, cx) {
-                    PackState::Ready(info) => {
-                        let title = if info.title.trim().is_empty() { p.title.clone() } else { info.title.clone() };
-                        let head = if info.author.trim().is_empty() { title.to_uppercase() } else { format!("{} · BY {}", title.to_uppercase(), info.author.to_uppercase()) };
-                        let list = info.stickers.iter().map(|s| Sticker { pack: p.pack.clone(), sticker_id: s.id, emoji: s.emoji.clone() }).collect();
-                        self.sticker_grid(head, list, "This pack is empty.", cx)
-                    }
-                    PackState::Loading => note_box("Loading…"),
-                    PackState::Failed => note_box("Couldn't load this pack. Check your connection; it tries again next time."),
-                }
-            }
-            (None, None) => div()
-                .h(px(300.))
+        let tabs = self.render_sticker_strip(searching.is_some(), cx);
+        let list = self.stickers.sections.list.clone();
+        let body: AnyElement = match (searching, list) {
+            (Some((_, found)), _) if found.is_empty() => div().h(px(scroll::VIEW)).p_4().text_sm().text_color(t::muted()).child(guild_core::picker::WORDS.no_stickers).into_any_element(),
+            (Some((_, found)), _) => self.render_sticker_scroll(vec![scroll::results(found)], self.stickers.sections.found_at.clone(), cx),
+            _ if self.stickers.manage => self.render_sticker_manage(cx),
+            (None, None) => div().h(px(scroll::VIEW)).into_any_element(),
+            (None, Some(list)) if !list.is_empty() => self.render_sticker_scroll(list, self.stickers.sections.at.clone(), cx),
+            (None, Some(_)) => div()
+                .h(px(scroll::VIEW))
                 .flex()
                 .flex_col()
                 .items_center()
@@ -512,7 +405,7 @@ impl GuildApp {
         let preview: AnyElement = match self.stickers.hover.clone() {
             Some(s) => {
                 let face = self.sticker_face(&s.pack, s.sticker_id, &s.emoji, px(112.), LARGE, cx);
-                let title = self.stickers.shelf.iter().find(|p| p.pack == s.pack).map(|p| p.title.clone()).unwrap_or_default();
+                let title = self.stickers.sections.list.iter().flatten().find(|p| p.pack.as_ref() == Some(&s.pack)).map(|p| p.title.clone()).unwrap_or_default();
                 let name = guild_core::emoji::shortcode_of(&s.emoji).map(|c| format!(":{c}:")).unwrap_or_default();
                 div()
                     .id("sticker-preview")
@@ -559,41 +452,6 @@ impl GuildApp {
             .child(div().border_t_1().border_color(t::border()).child(body))
             .child(div().border_t_1().border_color(t::border()).px_3().py_2().child(preview))
             .into_any_element()
-    }
-
-    /// A heading and a grid of stickers that send on a click.
-    fn sticker_grid(&mut self, head: String, list: Vec<Sticker>, empty: &str, cx: &mut Context<Self>) -> AnyElement {
-        let mut grid = div().id("sticker-grid").h(px(300.)).overflow_y_scroll().track_scroll(&self.stickers.grid).px_2().pb_2().flex().flex_row().flex_wrap().content_start();
-        grid = grid.child(div().w_full().px_1().pt_2().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(SharedString::from(head)));
-        if list.is_empty() && !empty.is_empty() {
-            grid = grid.child(div().w_full().p_4().text_sm().text_color(t::muted()).child(SharedString::from(empty.to_string())));
-        }
-        for (i, st) in list.into_iter().enumerate() {
-            let face = self.sticker_face(&st.pack, st.sticker_id, &st.emoji, px(64.), SMALL, cx);
-            let (send, hover) = (st.clone(), st.clone());
-            grid = grid.child(
-                div()
-                    .id(("stk-cell", i))
-                    .size(px(84.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(t::hover_strong()))
-                    .child(face)
-                    .on_hover(cx.listener(move |this, on: &bool, _, cx| {
-                        if *on {
-                            this.stickers.hover = Some(hover.clone());
-                        } else if this.stickers.hover.as_ref() == Some(&hover) {
-                            this.stickers.hover = None;
-                        }
-                        cx.notify();
-                    }))
-                    .on_click(cx.listener(move |this, _, _, cx| this.send_sticker(send.clone(), cx))),
-            );
-        }
-        grid.into_any_element()
     }
 
     /// Manage: the server's packs (admins can reorder and remove the ones
@@ -676,22 +534,23 @@ impl GuildApp {
             .child(div().pt_3().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("ADD A PACK BY ITS LINK"))
             .child(
                 div().flex().gap_2().child(div().flex_1().child(Input::new(&self.stickers.link))).child(div().debug_selector(|| "stk-add-link".into()).child(Button::new("stk-add-link").small().primary().label("Open").on_click(cx.listener(
-                    |this, _, window, cx| {
-                        let link = this.stickers.link.read(cx).value().to_string();
-                        let Some(pack) = PackRef::from_link(&link) else {
-                            this.notify_error("That isn't a Signal sticker pack link (https://signal.art/addstickers/#pack_id=…&pack_key=…)", cx);
-                            return;
-                        };
-                        this.stickers.link.update(cx, |s, cx| s.set_value("", window, cx));
-                        // A pasted link opens the pack, as a click on one of
-                        // its stickers does: Add is there.
-                        this.composer_picker = None;
-                        this.open_sticker_pack(pack, None, cx);
-                    },
+                    |this, _, window, cx| this.open_pack_link(window, cx),
                 )))),
             )
             .child(div().text_xs().text_color(t::faint()).child("Opens the pack. Add puts it in your Signal's stickers, on all your devices."));
         list.into_any_element()
+    }
+
+    /// Open, and Enter in the box: the pasted link's pack, as a click on one
+    /// of its stickers does. Add is there.
+    fn open_pack_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pack) = PackRef::from_link(&self.stickers.link.read(cx).value()) else {
+            self.notify_error("That isn't a Signal sticker pack link (https://signal.art/addstickers/#pack_id=…&pack_key=…)", cx);
+            return;
+        };
+        self.stickers.link.update(cx, |s, cx| s.set_value("", window, cx));
+        self.composer_picker = None;
+        self.open_sticker_pack(pack, None, cx);
     }
 
     /// Move a pack one place up (-1) or down (1) on its shelf.
@@ -990,16 +849,12 @@ impl GuildApp {
         self.scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
     }
-    /// Point at sticker `i` of the pack called `title`, on its tab.
+    /// Point at sticker `i` of the pack called `title`, scrolled to.
     #[allow(dead_code)]
     pub fn debug_sticker_hover(&mut self, title: &str, i: u32, cx: &mut Context<Self>) {
-        if let Some(p) = self.stickers.shelf.iter().find(|p| p.title == title).cloned() {
-            self.stickers.tab = Some(Tab::Pack(p.pack.pack_id.clone()));
-            let emoji = match self.pack_state(&p.pack, cx) {
-                PackState::Ready(info) => info.stickers.iter().find(|s| s.id == i).map(|s| s.emoji.clone()).unwrap_or_default(),
-                _ => String::new(),
-            };
-            self.stickers.hover = Some(Sticker { pack: p.pack, sticker_id: i, emoji });
+        if let Some(s) = self.stickers.sections.list.iter().flatten().find(|s| s.title == title).cloned() {
+            self.jump_to_stickers(&s.key, cx);
+            self.stickers.hover = s.stickers.into_iter().flatten().find(|s| s.sticker_id == i);
         }
         cx.notify();
     }
@@ -1040,10 +895,10 @@ impl GuildApp {
     pub fn debug_sticker_view(&mut self, which: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.stickers.hover = None;
         match which {
-            "manage" => self.stickers.tab = Some(Tab::Manage),
-            "recents" => self.stickers.tab = Some(Tab::Recents),
+            "manage" => self.stickers.manage = true,
+            "recents" => self.jump_to_stickers("recent", cx),
             q => {
-                self.stickers.tab = None;
+                self.stickers.manage = false;
                 self.stickers.query.update(cx, |s, cx| s.set_value(q.to_string(), window, cx));
                 self.sticker_search(cx);
             }
@@ -1080,6 +935,8 @@ impl GuildApp {
         self.stickers.pack.as_ref().map(|o| o.hover.as_ref().map(|s| s.sticker_id))
     }
 }
+
+mod scroll;
 
 fn note_box(text: &'static str) -> AnyElement {
     div().h(px(300.)).p_4().text_sm().text_color(t::muted()).child(text).into_any_element()

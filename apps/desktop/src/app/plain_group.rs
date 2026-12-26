@@ -125,7 +125,7 @@ impl GuildApp {
         let v = self.plain_view(&group)?;
         let (app, client, rt) = (cx.entity(), self.client.clone(), self.rt.clone());
         let name = forms::input(window, cx, "Group name (required)", &v.title);
-        let about = forms::input(window, cx, "Description", &v.description);
+        let about = forms::lines(window, cx, "Description", &v.description, (2, 5));
         let settings = cx.new(|cx| {
             let sub = cx.observe(&app, |_, _, cx| cx.notify());
             GroupSettings { app: app.clone(), client: client.clone(), rt: rt.clone(), group: group.clone(), name, about, photo: None, photo_key: None, said: None, busy: 0, _sub: sub }
@@ -189,7 +189,7 @@ pub struct GroupSettings {
     rt: crate::bridge::Rt,
     group: String,
     name: Entity<InputState>,
-    about: Entity<InputState>,
+    about: Entity<gpui_kit::component::input::TextareaState>,
     photo: Option<Arc<Image>>,
     /// The photo key `photo` was loaded for.
     photo_key: Option<String>,
@@ -337,14 +337,14 @@ impl Render for GroupSettings {
             let (m1, m2, m3) = (me.clone(), me.clone(), me.clone());
             fields = fields
                 .child(Input::new(&self.name))
-                .child(Input::new(&self.about))
+                .child(gpui_kit::component::input::Textarea::new(&self.about))
                 .child(
                     div()
                         .flex()
                         .gap_2()
                         .child(Button::new("group-save-details").small().primary().label("Save").on_click(move |_, _, cx| {
                             m1.update(cx, |s, cx| {
-                                let (name, about) = (forms::value(&s.name, cx), forms::value(&s.about, cx));
+                                let (name, about) = (forms::value(&s.name, cx), s.about.read(cx).value().trim().to_string());
                                 s.act(cx, move |c, g| async move { c.edit_group_details(&g, Some(&name), Some(&about)).await.map(|_| None) });
                             })
                         }))

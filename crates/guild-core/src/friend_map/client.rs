@@ -406,6 +406,20 @@ impl Client {
             .collect()
     }
 
+    /// Whom a form that ticks several offers for `query`: On My Way, as
+    /// "Share with someone…" does; a sticker, friends on our map. Those
+    /// ticked stay listed whatever's searched for, so nobody's told unseen.
+    pub fn map_tick(&self, query: &str, form: fm::person::TickFor, ticked: &BTreeSet<Aci>) -> Vec<fm::person::Pick> {
+        let mut v = self.map_pick("");
+        if form == fm::person::TickFor::Sticker {
+            let friends: HashSet<Aci> = self.map_view().sticker_friends.into_iter().map(|p| p.aci).collect();
+            v.retain(|p| friends.contains(&p.aci));
+        }
+        let found: HashSet<Aci> = self.map_pick(query).into_iter().map(|p| p.aci).collect();
+        v.retain(|p| found.contains(&p.aci) || ticked.contains(&p.aci));
+        v
+    }
+
     /// Everything the map screen shows.
     pub fn map_view(&self) -> MapView {
         let e = self.inner.engine.lock().unwrap();

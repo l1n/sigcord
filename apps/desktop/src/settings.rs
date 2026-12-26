@@ -9,7 +9,7 @@ use crate::theme as t;
 use crate::twemoji as tw;
 use gpui_kit::component::button::*;
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -122,7 +122,7 @@ pub struct ServerSettings {
     sid: ServerId,
     tab: Tab,
     name: Entity<InputState>,
-    description: Entity<InputState>,
+    description: Entity<TextareaState>,
     icon: Entity<InputState>,
     pack_link: Entity<InputState>,
     pack_title: Entity<InputState>,
@@ -305,7 +305,7 @@ pub fn open_settings(app: Entity<GuildApp>, this: &mut GuildApp, tab: Option<Tab
         return None;
     };
     let name = input(window, cx, "Server name", &m.name);
-    let description = input(window, cx, "What's this server about? (optional)", &m.description);
+    let description = forms::lines(window, cx, "What's this server about? (optional)", &m.description, (2, 5));
     let icon = input(window, cx, "e.g. 🦉", m.icon_emoji.as_deref().unwrap_or(""));
     let pack_link = input(window, cx, "https://signal.art/addstickers/#pack_id=…&pack_key=…", "");
     let pack_title = input(window, cx, "Pack name", "");
@@ -318,6 +318,15 @@ pub fn open_settings(app: Entity<GuildApp>, this: &mut GuildApp, tab: Option<Tab
         // Redraw as the server changes (a role deleted, an unban landing).
         let observe = cx.observe(&app2, |_, _, cx| cx.notify());
         cx.observe(&icon, |_, _, cx| cx.notify()).detach();
+        // Enter in either box is the row's Add.
+        for field in [&pack_link, &pack_title] {
+            cx.subscribe_in(field, window, |f: &mut ServerSettings, field, ev: &InputEvent, window, cx| {
+                if forms::entered(field, ev, cx) {
+                    f.add_pack(window, cx)
+                }
+            })
+            .detach();
+        }
         ServerSettings {
             app: app2,
             sid,
@@ -353,6 +362,17 @@ pub fn open_settings(app: Entity<GuildApp>, this: &mut GuildApp, tab: Option<Tab
         )
     });
     Some(form)
+}
+
+#[cfg(test)]
+impl ServerSettings {
+    /// The Emoji page's sticker pack link and name.
+    pub(crate) fn pack_boxes(&self) -> (Entity<InputState>, Entity<InputState>) {
+        (self.pack_link.clone(), self.pack_title.clone())
+    }
+    pub(crate) fn invites_page(&self) -> Option<Entity<crate::discovery::InvitesPage>> {
+        self.invites_page.clone()
+    }
 }
 
 impl ServerSettings {
@@ -515,11 +535,11 @@ impl ServerSettings {
                     ),
             )
             .child(section("DESCRIPTION"))
-            .child(Input::new(&self.description))
+            .child(div().debug_selector(|| "server-description".into()).child(Textarea::new(&self.description)))
             .child(div().pt_1().child(note(format!("Owned by {owner} · {members} members. The name and description are also the titles of the server's Signal groups."))))
             .child(
-                div().pt_4().flex().justify_end().child(Button::new("save-server").primary().label("Save Changes").on_click(move |_, _, cx| {
-                    let (n, d, i) = (value(&name, cx), value(&description, cx), value(&icon, cx));
+                div().pt_4().flex().justify_end().child(div().debug_selector(|| "save-server".into()).child(Button::new("save-server").primary().label("Save Changes").on_click(move |_, _, cx| {
+                    let (n, d, i) = (value(&name, cx), description.read(cx).value().trim().to_string(), value(&icon, cx));
                     if n.is_empty() {
                         app.update(cx, |a, cx| a.notify_error("The server needs a name", cx));
                         return;
@@ -533,7 +553,7 @@ impl ServerSettings {
                     }
                     let sid = sid.clone();
                     app.update(cx, |a, cx| a.run(cx, move |c| async move { c.edit_server(&sid, name, desc, icon).await }));
-                })),
+                }))),
             )
     }
 
@@ -621,9 +641,7 @@ impl ServerSettings {
                     .child(div().text_xs().text_color(t::faint()).child(SharedString::from(format!("{kind} · {}…", p.pack.pack_id.chars().take(8).collect::<String>())))),
             );
         }
-        let app = self.app.clone();
         let app_up = self.app.clone();
-        let (sid, link, title) = (self.sid.clone(), self.pack_link.clone(), self.pack_title.clone());
         div()
             .flex()
             .flex_col()
@@ -647,20 +665,24 @@ impl ServerSettings {
                     .gap_2()
                     .child(div().flex_1().child(Input::new(&self.pack_link)))
                     .child(div().w(px(150.)).child(Input::new(&self.pack_title)))
-                    .child(Button::new("add-pack").label("Add").on_click(move |_, window, cx| {
-                        let Some(pack) = PackRef::from_link(&value(&link, cx)) else {
-                            app.update(cx, |a, cx| a.notify_error("That isn't a Signal sticker pack link (https://signal.art/addstickers/#pack_id=…&pack_key=…)", cx));
-                            return;
-                        };
-                        let t = value(&title, cx);
-                        let t = if t.is_empty() { "Stickers".to_string() } else { t };
-                        let sid = sid.clone();
-                        app.update(cx, |a, cx| a.run(cx, move |c| async move { c.add_sticker_pack(&sid, pack, &t).await }));
-                        link.update(cx, |s, cx| s.set_value("", window, cx));
-                        title.update(cx, |s, cx| s.set_value("", window, cx));
-                    })),
+                    .child(Button::new("add-pack").label("Add").on_click(cx.listener(|f, _, window, cx| f.add_pack(window, cx)))),
             )
             .child(div().pt_1().child(note("Copy the link from Signal's sticker pack share button or signal.art.")))
+    }
+
+    /// Add, and Enter in its boxes: the linked pack, for everyone here.
+    fn add_pack(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (app, sid) = (self.app.clone(), self.sid.clone());
+        let Some(pack) = PackRef::from_link(&value(&self.pack_link, cx)) else {
+            app.update(cx, |a, cx| a.notify_error("That isn't a Signal sticker pack link (https://signal.art/addstickers/#pack_id=…&pack_key=…)", cx));
+            return;
+        };
+        let t = value(&self.pack_title, cx);
+        let t = if t.is_empty() { "Stickers".to_string() } else { t };
+        app.update(cx, |a, cx| a.run(cx, move |c| async move { c.add_sticker_pack(&sid, pack, &t).await }));
+        for field in [&self.pack_link, &self.pack_title] {
+            field.update(cx, |s, cx| s.set_value("", window, cx));
+        }
     }
 
     /// Mention spam, alerts, timeouts and who acts on them.

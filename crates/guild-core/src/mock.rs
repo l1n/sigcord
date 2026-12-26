@@ -141,6 +141,8 @@ struct Net {
     conflicts: u32,
     /// Accounts whose group changes and leaves fail (`trouble_groups`).
     group_trouble: HashMap<Aci, GroupTrouble>,
+    /// Accounts whose control messages fail to send (`lose_control`).
+    mute_control: BTreeSet<Aci>,
     /// People Signal only lets others invite (`invite_only`).
     invite_only: BTreeSet<Aci>,
     /// How many plain groups to make and then say nothing of
@@ -406,6 +408,24 @@ impl MockNetwork {
             Some(t) => n.group_trouble.insert(who.clone(), t),
             None => n.group_trouble.remove(who),
         };
+    }
+
+    /// Make `who`'s control messages fail to send, or go again.
+    pub fn lose_control(&self, who: &Aci, on: bool) {
+        let mut n = self.net.lock().unwrap();
+        if on {
+            n.mute_control.insert(who.clone());
+        } else {
+            n.mute_control.remove(who);
+        }
+    }
+
+    /// `who` can't reach Signal to change anything: neither control
+    /// messages nor group changes go, until they can again. (Their client
+    /// isn't told: see `set_connected`.)
+    pub fn set_offline(&self, who: &Aci, off: bool) {
+        self.lose_control(who, off);
+        self.trouble_groups(who, off.then_some(GroupTrouble::Down));
     }
 
     /// A new plain group with `who` in it, or a change adding them, only
@@ -1250,6 +1270,9 @@ impl Backend for MockBackend {
 
     async fn send_full(&self, group: &GroupId, msg: OutgoingMessage) -> BResult<Sent> {
         self.attempt(group, "message");
+        if crate::control::is_control_body(&msg.body) && self.net.net.lock().unwrap().mute_control.contains(&self.me) {
+            return Err(BackendError::Other("HTTP reqwest error: error sending request".into()));
+        }
         if !msg.attachments.is_empty() {
             self.files_gate().await?;
         }
@@ -1818,7 +1841,7 @@ impl Backend for MockBackend {
             pending,
             requesting: BTreeSet::new(),
             invite_link: None,
-            disappearing_timer: None,
+            disappearing_timer: new.timer,
             access: GroupAccess { details: WhoMay::Members, members: WhoMay::Members },
             avatar: avatar.unwrap_or_default(),
         };

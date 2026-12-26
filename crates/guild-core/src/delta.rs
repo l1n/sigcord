@@ -395,6 +395,16 @@ pub fn rebase(base: &Manifest, ours: &Manifest, theirs: &Manifest, me: &crate::i
     let mut m = theirs.next_version(me);
     // Our reason goes with our change (it never counts as one).
     m.reason = ours.reason.clone();
+    // Taken out by us, or gone, and since let back in: that's the later
+    // decision, however late ours goes out (in the same millisecond too:
+    // the others have it already). A ban stands: whoever let them in
+    // didn't know of it.
+    let let_back_in = |k: &crate::ids::Aci| {
+        let (was, now) = (base.members.get(k), theirs.members.get(k));
+        !ours.members.contains_key(k)
+            && (!ours.bans.contains(k) || base.bans.contains(k))
+            && was.zip(now).is_some_and(|(was, now)| now.joined_at != was.joined_at && now.joined_at >= ours.updated_at)
+    };
     macro_rules! field {
         ($($f:ident),*) => {$(
             if ours.$f != base.$f {
@@ -481,7 +491,7 @@ pub fn rebase(base: &Manifest, ours: &Manifest, theirs: &Manifest, me: &crate::i
             }
         }
         for k in base.members.keys() {
-            if !ours.members.contains_key(k) {
+            if !ours.members.contains_key(k) && !let_back_in(k) {
                 m.members.remove(k);
             }
         }
@@ -502,7 +512,7 @@ pub fn rebase(base: &Manifest, ours: &Manifest, theirs: &Manifest, me: &crate::i
         if b.ptr_eq(o) {
             continue;
         }
-        for x in o.iter().filter(|x| !b.contains(*x)) {
+        for x in o.iter().filter(|x| !b.contains(*x) && !let_back_in(x)) {
             t.insert(x.clone());
         }
         for x in b.iter().filter(|x| !o.contains(*x)) {

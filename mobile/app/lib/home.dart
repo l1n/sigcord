@@ -61,6 +61,7 @@ import 'overrides.dart';
 import 'polls.dart';
 import 'people_sheet.dart';
 import 'profiles.dart';
+import 'removing.dart';
 import 'search.dart';
 import 'server_sheet.dart';
 import 'shake.dart';
@@ -2038,6 +2039,7 @@ class _ChannelListState extends State<ChannelList> {
             ),
           ),
         ),
+      if (store.homeChats.view['unfinished'] case final Json left when store.isHome) RemovingCard(store: store, view: left),
       if (store.isHome)
         HomeFolderBar(
           view: store.homeChats.view,

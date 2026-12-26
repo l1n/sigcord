@@ -229,9 +229,22 @@ impl GuildApp {
         let words = forum_words::post_form(&channel, media);
         // A picked file names the post while it has no title (the phone's too).
         let named = file.as_ref().and_then(|p| p.file_name()).map(|n| forum_words::title_from_file(&n.to_string_lossy())).unwrap_or_default();
+        let app = cx.entity();
+        self.close_lists();
+        let body = cx.new(|cx| TextareaState::new(window, cx).placeholder(words.body_hint.clone()).auto_grow(3, 10));
         let form = cx.new(|cx| PostForm {
             title: super::events::capped(window, cx, "", &named, words.max),
-            body: cx.new(|cx| TextareaState::new(window, cx).placeholder(words.body_hint.clone()).auto_grow(3, 10)),
+            _subs: vec![
+                // The composer's "@" and ":" lists (composer_lists.rs).
+                cx.subscribe(&body, |f: &mut PostForm, body, ev: &InputEvent, cx| {
+                    if matches!(ev, InputEvent::Change) {
+                        f.app.update(cx, |a, cx| a.update_lists(ListsIn::Post(body.downgrade()), cx));
+                    }
+                }),
+                cx.observe(&app, |_, _, cx| cx.notify()),
+            ],
+            app: app.clone(),
+            body,
             tags,
             picked: vec![],
             error: None,
@@ -240,13 +253,12 @@ impl GuildApp {
             words: words.clone(),
         });
         let title = form.read(cx).title.clone();
-        let app = cx.entity();
         window.open_dialog(cx, move |d, _, _| {
             let (form2, app2) = (form.clone(), app.clone());
-            let ok = Button::new("post-ok").primary().label(words.action.clone()).on_click(move |_, w, cx| {
+            let ok = Button::new("post-ok").debug_selector(|| "post-ok".into()).primary().label(words.action.clone()).on_click(move |_, w, cx| {
                 let (title, body, tags, file) = {
                     let f = form2.read(cx);
-                    (value(&f.title, cx), f.body.read(cx).value().to_string(), f.picked.clone(), f.file.clone())
+                    (value(&f.title, cx), rich::content_to_source(&f.body.read(cx).content()), f.picked.clone(), f.file.clone())
                 };
                 if let Some(m) = forum_words::post_problem(&title, media, file.is_some()) {
                     form2.update(cx, |f, cx| {
@@ -257,6 +269,7 @@ impl GuildApp {
                 }
                 w.close_dialog(cx);
                 app2.update(cx, |a, cx| {
+                    a.close_lists();
                     let c = a.client.clone();
                     let h = a.rt.spawn(async move {
                         // Shows at once; a failure stays in the list to retry.
@@ -322,6 +335,8 @@ fn tag_chips<V: 'static>(tags: &[String], picked: &[String], cx: &mut Context<V>
 }
 
 pub struct PostForm {
+    app: Entity<GuildApp>,
+    _subs: Vec<Subscription>,
     title: Entity<InputState>,
     body: Entity<TextareaState>,
     tags: Vec<String>,
@@ -386,6 +401,14 @@ impl Render for PostForm {
                         ),
                 )
         });
+        // Under the box: the dialog grows downwards, so what's typed stays
+        // where it was as a list opens.
+        let (body, whose) = (self.body.clone(), ListsIn::Post(self.body.downgrade()));
+        let (body, lists) = self.app.update(cx, |a, cx| {
+            let field = Textarea::new(&body).token(|ctx, _, _| rich::token_pill(ctx.token().label().clone(), ctx.is_selected(), ctx.line_height()));
+            let lists = a.render_lists(&whose, cx);
+            (a.with_list_keys(div(), whose, cx).debug_selector(|| "post-body".into()).child(field), lists)
+        });
         // Core's words, drawn as this app's labels are: capitals.
         let w = &self.words;
         div()
@@ -396,7 +419,8 @@ impl Render for PostForm {
             .child(label(w.name.to_uppercase()))
             .child(Input::new(&self.title))
             .child(label(w.body.to_uppercase()))
-            .child(Textarea::new(&self.body))
+            .child(body)
+            .children(lists.map(|l| div().pt_1().child(l)))
             .when(!self.tags.is_empty(), |d| d.child(label(w.tags.to_uppercase())).child(chips))
             .child(div().pt_2().text_xs().text_color(t::faint()).child(SharedString::from(w.note.clone())))
             .when_some(self.error.clone(), |d, e| d.child(div().pt_2().text_sm().text_color(t::danger_text()).child(SharedString::from(e))))

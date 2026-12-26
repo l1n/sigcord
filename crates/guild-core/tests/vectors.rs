@@ -118,6 +118,7 @@ fn run(name: &str, i: &Value) -> Option<Value> {
         "search_options" => json!({"options": guild_core::search::options(), "filters": guild_core::search::FILTERS}),
         "debug_log_not_sent" => json!(guild_core::debug_log_words::not_sent(s("why"))),
         "thread_create_form" => json!(guild_core::thread_words::create_form(s("body"))),
+        "thread_name" => json!(guild_core::thread_words::name_of(s("typed")).ok()),
         "thread_rename_form" => json!(guild_core::thread_words::rename_form(s("name"))),
         "thread_count" => json!(guild_core::thread_words::count_label(u("count") as u32)),
         "thread_line" => {

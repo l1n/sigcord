@@ -164,7 +164,9 @@ impl Render for PeopleDialog {
                 );
             }
         }
-        let mut rows = div().id("people-rows").h(px(320.)).overflow_y_scroll().flex().flex_col().gap_0p5();
+        // As tall as its longest tab needs, so changing tab moves nothing.
+        let most = list.tabs.iter().map(|t| t.rows.len()).max().unwrap_or(0) as f32;
+        let mut rows = div().id("people-rows").debug_selector(|| "people-rows".into()).h(px((most * 42.).min(320.))).overflow_y_scroll().flex().flex_col().gap_0p5();
         if let Some(tab) = list.tabs.get(at) {
             for (i, row) in tab.rows.iter().enumerate() {
                 rows = rows.child(self.row(i, row, tab.reaction.is_none(), cx));

@@ -50,7 +50,24 @@ impl About {
     }
 }
 
+impl ServerState {
+    /// Whether we'd have heard `who` start sigcord: they joined since this
+    /// device has the server. Of the others we can't say they haven't.
+    pub(super) fn would_have_heard(&self, who: &Aci) -> bool {
+        self.manifest.members.get(who).is_some_and(|m| m.joined_at > self.since)
+    }
+}
+
 impl Engine {
+    /// A save from before `since` was kept doesn't say when we got its
+    /// servers.
+    pub(super) fn since_from_save(&mut self) {
+        for s in self.servers.values_mut().filter(|s| s.since == 0) {
+            s.since = now_ms();
+            self.state_dirty = true;
+        }
+    }
+
     /// A control event `sender` sent in `group`, both as Signal has them.
     pub(super) fn handle_control(&mut self, group: GroupId, sender: &Aci, ev: ControlEvent, attachments: &[Attachment]) -> (Vec<Change>, Vec<Command>) {
         let about = About::of(&ev);
@@ -259,14 +276,32 @@ mod tests {
         changes.iter().filter(|c| matches!(c, Change::Members { .. })).count()
     }
 
-    /// Joined, and their hello hasn't come: we don't know that they use
-    /// the Signal app, so neither line says so.
+    /// Their hello hasn't come: we don't know that they use the Signal app,
+    /// so neither line says so. Nor that they haven't started, if they
+    /// were there before this device: they may have said hello then.
     #[test]
     fn no_hello_yet_is_not_called_the_signal_app() {
-        let (e, m) = joined();
-        let v = row(&e, &m, &bo());
-        assert!(!v.uses_client);
-        assert_eq!((v.sub_line.as_str(), v.client_line.as_str()), ("Hasn’t started sigcord yet", "Hasn’t started sigcord yet"));
+        let (mut e, m) = joined();
+        let lines = |e: &Engine| {
+            let v = row(e, &m, &bo());
+            assert!(!v.uses_client);
+            (v.sub_line, v.client_line)
+        };
+        let both = |s: &str| (s.to_string(), s.to_string());
+        assert_eq!(lines(&e), both("Not seen on sigcord yet"));
+        // Joined after us.
+        let s = e.servers.get_mut(&m.server_id).unwrap();
+        s.since -= 10;
+        s.manifest.members[&bo()].joined_at = s.since + 1;
+        assert_eq!(lines(&e), both("Hasn’t started sigcord yet"));
+        // An older save doesn't say when we got the server.
+        let mut save = serde_json::to_value(e.snapshot()).unwrap();
+        for s in save["servers"].as_object_mut().unwrap().values_mut() {
+            assert!(s.as_object_mut().unwrap().remove("since").is_some());
+        }
+        let mut old = Engine::new(me());
+        old.restore(serde_json::from_value(save).unwrap());
+        assert_eq!(lines(&old), both("Not seen on sigcord yet"));
         // Not meant to use sigcord here: as before.
         let v = row(&e, &m, &cy());
         assert_eq!((v.sub_line.as_str(), v.client_line.as_str()), ("Signal app", "Uses the regular Signal app"));

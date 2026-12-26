@@ -104,6 +104,66 @@ reading along. So:
   to add and take out, the result, the revision and how long it took. No
   names or numbers.
 
-Not covered: sending the manifest change itself isn't repeated if that
-fails, and deleting a channel or leaving a server ignores what Signal
-answers for its groups.
+### Changes that haven't gone out (`engine/unsent.rs`, `client/unfinished.rs`)
+
+A kick made offline used to be sent once, fail, and stay on our device: the
+others never heard of it, and might put the person back. So:
+
+* Our edits are kept, on disk too, until someone builds on them, with how many
+  are out. What isn't goes again, oldest first, at the pace above: from the
+  save loop, on reconnecting, at start. It's the same delta with the same id,
+  so one that did arrive is taken once, and nothing about it is new to older
+  versions.
+* The edit goes before the groups change. Whoever tidies the groups by an
+  older copy of the server would undo it.
+* **A late edit undoes nothing decided since.** Nobody else has our unsent
+  edits, so anyone's edit on what we did send beats them, whatever version
+  they'd reached, and ours are redone on it. Someone we took out who has been
+  let back in since stays (their `joined_at` is later than our edit), unless
+  we banned them; someone we let in who has been taken out since stays out. A
+  redone edit keeps its first time for this, so it goes by the devices'
+  clocks. The property test `late_edits_undo_nothing_later` runs two admins
+  through offline spells and restarts. Not covered: someone who takes a person
+  out and lets them in again while offline, when another admin took them out
+  in between.
+* Edits that are out are kept as well. Someone's older ones may reach a
+  higher version and beat them, and after a restart we'd no longer know to
+  redo ours. Others' edits that lost to ours are saved with them, or what's
+  built on those couldn't be placed.
+* After a restart, an edit of our own version may arrive whose parent we've
+  forgotten. The sync request then names the version before it: nobody
+  answers one that names their own.
+* One notice for all of it: the edit not sent and every group that failed are
+  one trouble, said once until the server has nothing failing. Signal saying
+  no is another matter, and said separately.
+* Once we're out of the control group, what's unsent is dropped.
+
+### Groups still to leave (`unfinished.rs`, `engine/leaving.rs`)
+
+Deleting a channel empties its group and leaves it; leaving a server leaves
+all of its groups. Both ignored what Signal answered, so offline they said it
+was done and left the groups as they were. Now:
+
+* The groups are noted in the same step as the edit, saved, and gone through
+  until we're out of each, after the edit itself: others must hear that we
+  left while we're still in the control group, which goes last.
+* A deleted channel's group is emptied as a deleted server's are
+  (`delete_server::plan`): people invited and asking too, and the link off,
+  planned again each round from who is there.
+* It's done when Signal's list of our groups doesn't have us in it.
+* A channel that's back, or a server that has us again, takes its groups off
+  the list.
+* What failed once shows on top of Home's chats as "Not Finished Yet"
+  (`HomeView.unfinished`), with unsent edits, in core's words, and Try Again.
+  On Home since a server we left has no place of its own.
+
+### Invited, not in yet (`engine/pending.rs`)
+
+Signal adds someone to a group only with their profile key. Without it they
+can at most be invited, and a change to an existing group leaves them out
+until we have the key. The manifest lists them all the same, so they looked
+like any member while no message reached them. Whoever is in none of a
+server's groups comes under "Pending" at the end of the member list, with
+whether Signal has asked them. The groups decide, so everyone sees it, and
+only where we're in a group that should have them: we know nothing of
+others.

@@ -27,11 +27,16 @@ fn a_reactions_right_click_lists_who_and_a_row_opens_their_card(cx: &mut TestApp
     let row = |s: &Sweep, id: &str| s.vcx().debug_bounds(Box::leak(format!("person-row-{id}").into_boxed_str()));
     // All: both, by id.
     assert!(row(&s, &format!("{ada_id}-0")).is_some() && row(&s, &format!("{grace_id}-1")).is_some());
+    // No taller than its two rows, and the same on every tab.
+    let tall = |s: &Sweep| s.vcx().debug_bounds("people-rows").unwrap().size.height;
+    let rows = tall(&s);
+    assert!(rows < px(100.), "{rows:?}");
     // One emoji's tab: only hers.
     let tab = s.vcx().debug_bounds("people-tab-2").expect("the second emoji's tab");
     s.click(Scene::General, tab.center());
     s.settle();
     assert!(row(&s, &format!("{ada_id}-0")).is_none());
+    assert_eq!(tall(&s), rows);
     let hers = row(&s, &format!("{grace_id}-0")).expect("Grace's row");
     s.click(Scene::General, hers.center());
     s.settle();

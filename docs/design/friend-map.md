@@ -80,7 +80,11 @@ recent first, then our other contacts. The list of everyone it replaced was
 long, and it was easy to pick the wrong one of two people with one name. So
 each row, there and in the list and settings, has their photo and their
 number; without a number, the groups we're both in, if someone else listed
-has the same first name.
+has the same first name. On My Way ("Who should know?") and a sticker's form
+tick several in the same picker (`Client::map_tick`): they were bare lists of
+checkboxes. A trip offers the same people as sharing does, as it is a share; a
+sticker, friends on our map. Those ticked stay listed whatever's searched for,
+so nobody is told unseen.
 
 **Rates** (`Timings`, `rate::Caps`):
 

@@ -685,6 +685,8 @@ enum Req {
     PendingPlan { server: String },
     /// Try Again on people still being taken out (`members`' `removing`).
     RetryRemovals { server: String },
+    /// Try Again on what's left of our changes (`home`'s `unfinished`).
+    RetryUnfinished,
     Link { #[serde(default)] device_name: Option<String> },
     /// Leaving the link screen: stop fetching codes.
     LinkCancel,
@@ -2444,6 +2446,10 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             let plan = rt.block_on(c.reconcile(&sid(&server)))?;
             json!({"ops": plan.ops.len(), "blocked": plan.blocked.iter().map(|(g, why)| json!({"group": g.to_base64(), "why": why})).collect::<Vec<_>>()})
         }
+        Req::RetryUnfinished => {
+            c.retry_unfinished();
+            Value::Null
+        }
         Req::RetryRemovals { server } => {
             c.retry_removals(&sid(&server));
             Value::Null
@@ -3351,9 +3357,25 @@ mod tests {
         assert_eq!((ch["topic"].as_str(), ch["kind"].as_str(), ch["opt_in"].as_bool()), (Some("books"), Some("announcement"), Some(false)));
         let tree = ok(h, json!({"method": "channels", "server": sid}));
         assert!(tree["categories"][0]["id"].is_null(), "uncategorised channels come first");
+        // Deleted while its Signal group can't be changed: Home says what's
+        // left, and Try Again there does it.
+        let trouble = |t| {
+            let s = session(h).unwrap();
+            let d = s.demo.lock().unwrap();
+            let d = d.as_ref().unwrap();
+            d.network.trouble_groups(&d.you.me(), t);
+        };
+        let left = || ok(h, json!({"method": "home"}))["unfinished"].clone();
+        assert!(left().is_null());
+        trouble(Some(guild_core::mock::GroupTrouble::Down));
         ok(h, json!({"method": "delete_channel", "server": sid, "channel": id}));
         let tree = ok(h, json!({"method": "channels", "server": sid}));
         assert!(!tree.to_string().contains("reading-room"));
+        assert!(wait_for(|| left()["retry"] == "Try Again"), "{}", left());
+        assert_eq!(left()["people"][0]["name"], "#reading-room");
+        trouble(None);
+        ok(h, json!({"method": "retry_unfinished"}));
+        assert!(wait_for(|| left().is_null()), "{}", left());
 
         // Reordering, as dragging does: a channel before another, into a
         // category, at the end; a category before another.

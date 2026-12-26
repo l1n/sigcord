@@ -5,6 +5,7 @@ use crate::forms;
 use crate::media;
 use crate::theme as t;
 use crate::twemoji as tw;
+use composer_lists::ListsIn;
 use message_box::MessageBox;
 use gpui_kit::component::input::{Enter, Escape, IndentInline, Input, InputEvent, InputState, MoveDown, MoveUp};
 use gpui_kit::prelude::*;
@@ -177,7 +178,16 @@ enum Loaded {
     Image(Arc<Image>, (u32, u32)),
     /// The bytes aren't an image GPUI can draw: shown as a file instead.
     NotImage,
-    Failed,
+    /// Asked for again after `until`, or once we're back online.
+    Failed { times: u32, until: Instant },
+}
+
+/// How long a picture that failed `times` in a row waits before it's asked
+/// for again: 10 s, doubling to 10 minutes, as core waits for a snapshot
+/// (docs/design/slow-networks.md). It stayed failed until a reconnect, so a
+/// link's card could be without its picture for good.
+fn picture_wait(times: u32) -> Duration {
+    Duration::from_secs((10 << times.saturating_sub(1).min(6)).min(600))
 }
 
 /// A file picked for the next message, waiting above the composer.
@@ -273,6 +283,10 @@ pub struct GuildApp {
     /// The composer pop-up a click outside it just closed (as for
     /// `picker_closed`: so clicking its own button closes it, not reopens it).
     composer_picker_closed: Option<(ComposerPicker, Instant)>,
+    /// Where the press landed that closed a menu by being outside it: its
+    /// own button's click comes from the same press, and leaves it closed
+    /// (`closed_by_press`).
+    closing_press: Option<Point<Pixels>>,
     selected_member: Option<String>,
     notice: Option<(String, Instant)>,
     /// The notice of this moment says something went well.
@@ -311,9 +325,8 @@ pub struct GuildApp {
     real_account: bool,
     /// Spoilers clicked open: (group, sent_at, spoiler run).
     revealed: HashSet<(String, u64, usize)>,
-    /// The lists below are the open thread's composer's, not the
-    /// channel's (app/composer_lists.rs).
-    lists_in_thread: bool,
+    /// Whose the lists below are (app/composer_lists.rs).
+    lists_in: composer_lists::ListsIn,
     /// The composer's @-mention autocomplete.
     mention: Option<mention::MentionPopup>,
     /// The slash command list, while a command is being typed.
@@ -441,13 +454,13 @@ impl GuildApp {
         let composer = message_box::new("Message", window, cx);
         cx.subscribe_in(&composer, window, |this: &mut Self, input, ev: &InputEvent, window, cx| match ev {
             ev if message_box::sends(input, ev, cx) => {
-                if !this.pick_in_list(false, window, cx) {
+                if !this.pick_in_list(&ListsIn::Chat, window, cx) {
                     this.send(window, cx)
                 }
             }
             InputEvent::Change => {
                 this.typed(cx);
-                this.update_lists(false, cx);
+                this.update_lists(ListsIn::Chat, cx);
             }
             _ => {}
         })
@@ -605,6 +618,7 @@ impl GuildApp {
             picker_for: None,
             picker_closed: None,
             composer_picker_closed: None,
+            closing_press: None,
             selected_member: None,
             notice: None,
             notice_good: None,
@@ -630,7 +644,7 @@ impl GuildApp {
             mention: None,
             slash: None,
             emoji_popup: None,
-            lists_in_thread: false,
+            lists_in: Default::default(),
             command_hint: None,
             pins_open: false,
             flash: None,
@@ -851,7 +865,7 @@ impl GuildApp {
                     // server, say) load again when next shown, as guild-core
                     // tries the file servers again now (DESIGN.md, Slow networks).
                     if connected {
-                        self.attachments.retain(|_, l| !matches!(l, Loaded::Failed));
+                        self.attachments.retain(|_, l| !matches!(l, Loaded::Failed { .. }));
                     }
                 }
                 Change::Notice { text } => self.notice = Some((text, Instant::now())),
@@ -1378,9 +1392,22 @@ impl GuildApp {
     fn toggle_composer_picker(&mut self, p: ComposerPicker) {
         let just_closed = self.composer_picker_closed.take().is_some_and(|(q, at)| q == p && at.elapsed() < Duration::from_millis(400));
         self.composer_picker = if self.composer_picker == Some(p) || just_closed { None } else { Some(p) };
+        if self.composer_picker == Some(ComposerPicker::Stickers) {
+            self.sticker_picker_opens();
+        }
+    }
+
+    /// Whether the press of this click, on a menu's button, had just closed
+    /// that menu: it doesn't open again.
+    fn closed_by_press(&mut self, click: &ClickEvent) -> bool {
+        let press = self.closing_press.take();
+        matches!(click, ClickEvent::Mouse(m) if press == Some(m.down.position))
     }
 
     pub fn debug_composer_picker(&mut self, stickers: bool, cx: &mut Context<Self>) {
+        if stickers {
+            self.sticker_picker_opens();
+        }
         self.composer_picker = Some(if stickers { ComposerPicker::Stickers } else { ComposerPicker::Emoji });
         cx.notify();
     }
@@ -1753,12 +1780,17 @@ impl GuildApp {
     /// The decoded image of an attachment, fetched on first use.
     fn attachment_image(&mut self, src: &AttSrc, cx: &mut Context<Self>) -> Option<Loaded> {
         let key = src.key();
-        if let Some(l) = self.attachments.get(&key) {
-            return Some(l.clone());
-        }
+        let had = self.attachments.get(&key).cloned();
+        // While it's asked for again it still shows as failed.
+        let times = match &had {
+            Some(Loaded::Failed { times, until }) if *until <= cx.background_executor().now() => *times,
+            Some(_) => return had,
+            None => 0,
+        };
         if self.pending_attachments.insert(key.clone()) {
             let h = self.att_bytes(src);
             cx.spawn(async move |this, cx| {
+                let mut failed = None;
                 let loaded = match h.await.map_err(|e| e.to_string()).and_then(|r| r) {
                     Ok(bytes) => match (media::image_format(&bytes), media::image_dims(&bytes)) {
                         (Some(f), Some(dims)) => Loaded::Image(Arc::new(Image::from_bytes(f, bytes)), dims),
@@ -1766,7 +1798,9 @@ impl GuildApp {
                     },
                     Err(e) => {
                         tracing::warn!("attachment fetch failed: {e}");
-                        Loaded::Failed
+                        let wait = picture_wait(times + 1);
+                        failed = Some(wait);
+                        Loaded::Failed { times: times + 1, until: cx.background_executor().now() + wait }
                     }
                 };
                 let _ = this.update(cx, |app, cx| {
@@ -1779,10 +1813,15 @@ impl GuildApp {
                     }
                     cx.notify();
                 });
+                // Drawn then, if it's still on screen, it's asked for again.
+                if let Some(wait) = failed {
+                    cx.background_executor().timer(wait).await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                }
             })
             .detach();
         }
-        None
+        had
     }
 
     /// Ask where to save an attachment, then write it there.
@@ -2374,6 +2413,7 @@ impl GuildApp {
                         })),
                 );
             }
+            body = body.children(self.home.view.unfinished.clone().map(|v| div().mx_1().mt_2().child(self.removing_card(&v, cx))));
             body = body.children(self.render_home_bar(cx));
         }
         // Under Signal: the picked folder's chats, or the archive.
@@ -2675,6 +2715,7 @@ impl GuildApp {
             .child(
                 div()
                     .id("user-panel")
+                    .debug_selector(|| "user-panel".into())
                     .flex_1()
                     .min_w(px(0.))
                     .h(px(42.))
@@ -2688,8 +2729,9 @@ impl GuildApp {
                     .tooltip_text("Set Status")
                     .child(div().relative().flex_none().child(face).children(presence::status_dot(&state, footer_bg, 10.)))
                     .child(div().flex().flex_col().min_w(px(0.)).child(div().text_color(t::text_strong()).font_weight(FontWeight::SEMIBOLD).child(tw::line(&me, px(16.)))).child(line))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.faces.menu = !this.faces.menu;
+                    .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
+                        let closed = this.closed_by_press(ev);
+                        this.faces.menu = !this.faces.menu && !closed;
                         cx.notify();
                     })),
             )
@@ -3088,7 +3130,7 @@ impl GuildApp {
         let typing_line = guild_core::views::message::typing_line(&self.typing);
         let in_server = self.selected_server != HOME;
         // One popup above the composer at a time; mention autocomplete wins.
-        let mention_popup = if can_send { self.render_lists(false, cx) } else { None };
+        let mention_popup = if can_send { self.render_lists(&ListsIn::Chat, cx) } else { None };
         // A click anywhere else closes the emoji, sticker, GIF or ⊕ pop-up.
         let close_out = cx.listener(|this, _: &MouseDownEvent, _, cx| {
             if let Some(p) = this.composer_picker.take() {
@@ -3185,7 +3227,7 @@ impl GuildApp {
                                 cx.notify();
                             })))
                             .child(
-                                self.with_list_keys(div().flex_1().min_w(px(0.)), false, cx)
+                                self.with_list_keys(div().flex_1().min_w(px(0.)), ListsIn::Chat, cx)
                                     // Pasted files and pictures wait above it (app/paste.rs).
                                     .child(message_box::frame(message_box::draw(&self.composer).on_paste({
                                         let me = cx.entity().downgrade();

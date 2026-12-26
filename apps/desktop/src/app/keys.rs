@@ -434,7 +434,7 @@ impl GuildApp {
         } else if switcher {
             Focus::Switcher
         } else if self.composer.read(cx).focus_handle(cx).is_focused(window) {
-            Focus::Composer { empty: self.composer.read(cx).value().is_empty(), popup: self.list_open(false) }
+            Focus::Composer { empty: self.composer.read(cx).value().is_empty(), popup: self.list_open(&ListsIn::Chat) }
         } else {
             Focus::Field
         };
@@ -552,7 +552,7 @@ impl GuildApp {
                 });
                 // As the composer's own Change: typing, and the / and @ lists.
                 self.typed(cx);
-                self.update_lists(false, cx);
+                self.update_lists(ListsIn::Chat, cx);
                 cx.notify();
             }
             Nav::FocusComposer => {
@@ -577,6 +577,9 @@ impl GuildApp {
             Pick::Sticker => ComposerPicker::Stickers,
         };
         self.composer_picker = if self.composer_picker == Some(p) { None } else { Some(p) };
+        if self.composer_picker == Some(ComposerPicker::Stickers) {
+            self.sticker_picker_opens();
+        }
         // The GIF picker opens on Favourites, or on Search with none saved,
         // as its button does.
         if self.composer_picker == Some(ComposerPicker::Gifs) {

@@ -1,6 +1,8 @@
 // Invite links: a server's link (its control group's Signal invite link),
 // who may use it, the people asking to join, and joining by a pasted link.
 
+import 'dart:async';
+
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -506,18 +508,46 @@ class _JoinRequestsScreenState extends State<JoinRequestsScreen> {
   GuildStore get store => widget.store;
   List<Json>? requests;
   final busy = <String>{};
+  late final server = store.serverId;
+  StreamSubscription<Json>? _sub;
+  bool _loading = false;
+  bool _again = false;
 
   @override
   void initState() {
     super.initState();
     _load();
+    // Someone asks, or what they're called comes in, as the page is open.
+    _sub = store.guild.changes.listen((c) {
+      if (const {'channels', 'members', 'profile', 'servers'}.contains(c['type'])) _follow();
+    });
   }
 
-  Future<void> _load() async {
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
+
+  /// Read again, once for the changes that come meanwhile.
+  Future<void> _follow() async {
+    _again = true;
+    if (_loading) return;
+    _loading = true;
+    while (_again && mounted) {
+      _again = false;
+      await _load(quiet: true);
+    }
+    _loading = false;
+  }
+
+  /// [quiet]: nobody asked, so what's shown stays if it fails.
+  Future<void> _load({bool quiet = false}) async {
     try {
-      final r = ((await store.guild.call('join_requests', {'server': store.serverId})) as List).cast<Json>();
+      final r = ((await store.guild.call('join_requests', {'server': server})) as List).cast<Json>();
       if (mounted) setState(() => requests = r);
     } catch (e) {
+      if (quiet) return;
       store.showNotice('$e');
       if (mounted) setState(() => requests = []);
     }
@@ -526,7 +556,7 @@ class _JoinRequestsScreenState extends State<JoinRequestsScreen> {
   Future<void> _answer(Json r, String method, {bool sync = true}) async {
     setState(() => busy.add(r['aci'] as String));
     await store.run(() async {
-      await store.guild.call(method, {'server': store.serverId, 'member': r['aci'], if (method == 'approve_join') 'sync': sync});
+      await store.guild.call(method, {'server': server, 'member': r['aci'], if (method == 'approve_join') 'sync': sync});
       store.showNotice(method == 'deny_join' ? 'Turned down ${r['name']}.' : 'Let ${r['name']} in.');
       await store.reload();
     });

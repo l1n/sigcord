@@ -1,5 +1,6 @@
 // Picking someone from a list with a search over it: the one widget for
-// New Group, Introduce to… and the friend map's "Share with someone…".
+// New Group, Introduce to… and the friend map's "Share with someone…",
+// On My Way and stickers.
 // Whom it offers, and what a search finds, are core's.
 
 import 'dart:async';
@@ -84,17 +85,50 @@ Future<Json?> pickPerson(
       builder: (ctx) => _PickPerson(title: title, hint: hint, empty: empty, find: find, face: face),
     );
 
-class _PickPerson extends StatefulWidget {
+class _PickPerson extends StatelessWidget {
   const _PickPerson({required this.title, required this.hint, required this.empty, required this.find, required this.face});
   final String title, hint, empty;
   final Future<List<Json>> Function(String query) find;
   final Widget Function(Json person) face;
 
   @override
-  State<_PickPerson> createState() => _PickPersonState();
+  Widget build(BuildContext context) => Padding(
+        // Above the keyboard.
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+        child: SafeArea(
+          child: SizedBox(
+            height: MediaQuery.sizeOf(context).height * 0.6,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                child: Text(title, style: TextStyle(color: Palette.header, fontSize: 16, fontWeight: FontWeight.bold)),
+              ),
+              Expanded(child: PeoplePicker(hint: hint, empty: empty, find: find, face: face, onTap: (p) => Navigator.pop(context, p))),
+            ]),
+          ),
+        ),
+      );
 }
 
-class _PickPersonState extends State<_PickPerson> {
+/// The search and under it whom core [find]s for what's typed. Where
+/// several can be picked, [picked] says who is, by a tick at each row's end.
+class PeoplePicker extends StatefulWidget {
+  const PeoplePicker({super.key, required this.hint, required this.empty, required this.find, required this.face, this.picked, this.maxHeight, required this.onTap});
+  final String hint, empty;
+  final Future<List<Json>> Function(String query) find;
+  final Widget Function(Json person) face;
+  final Set<String>? picked;
+
+  /// In a form of other things the list is this tall, then scrolls; else
+  /// it fills its place.
+  final double? maxHeight;
+  final void Function(Json person) onTap;
+
+  @override
+  State<PeoplePicker> createState() => _PeoplePickerState();
+}
+
+class _PeoplePickerState extends State<PeoplePicker> {
   List<Json>? people;
   int _ask = 0;
 
@@ -116,50 +150,47 @@ class _PickPersonState extends State<_PickPerson> {
     if (mounted && ask == _ask) setState(() => people = found);
   }
 
+  Widget _row(Json p) {
+    final picked = widget.picked;
+    final on = picked?.contains(p['aci']) ?? false;
+    final row = PersonTile(
+      key: ValueKey('pick-${p['aci']}'),
+      face: widget.face(p),
+      name: Text(p['name'] as String? ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.header)),
+      line: p['line'] as String?,
+      trailing: picked == null ? null : PickedMark(on),
+      onTap: () => widget.onTap(p),
+    );
+    return picked == null ? row : Semantics(checked: on, child: row);
+  }
+
   @override
   Widget build(BuildContext context) {
     final list = people;
-    return Padding(
-      // Above the keyboard.
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: SafeArea(
-        child: SizedBox(
-          height: MediaQuery.sizeOf(context).height * 0.6,
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-              child: Text(widget.title, style: TextStyle(color: Palette.header, fontSize: 16, fontWeight: FontWeight.bold)),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: PeopleSearch(field: const ValueKey('people-search'), hint: widget.hint, onSearch: _load),
-            ),
-            const SizedBox(height: 8),
-            Expanded(
-              child: list == null
-                  ? const SizedBox.shrink()
-                  : list.isEmpty
-                      ? Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Text(widget.empty, textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
-                        )
-                      : ListView.builder(
-                          itemCount: list.length,
-                          itemBuilder: (ctx, i) {
-                            final p = list[i];
-                            return PersonTile(
-                              key: ValueKey('pick-${p['aci']}'),
-                              face: widget.face(p),
-                              name: Text(p['name'] as String? ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.header)),
-                              line: p['line'] as String?,
-                              onTap: () => Navigator.pop(context, p),
-                            );
-                          },
-                        ),
-            ),
-          ]),
-        ),
+    final max = widget.maxHeight;
+    final shown = list == null
+        ? const SizedBox.shrink()
+        : list.isEmpty
+            ? Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(widget.empty, textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
+              )
+            : ListView.builder(shrinkWrap: max != null, itemCount: list.length, itemBuilder: (_, i) => _row(list[i]));
+    return Column(mainAxisSize: max == null ? MainAxisSize.max : MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+        child: PeopleSearch(field: const ValueKey('people-search'), hint: widget.hint, onSearch: _load),
       ),
-    );
+      if (max == null) Expanded(child: shown) else ConstrainedBox(constraints: BoxConstraints(maxHeight: max), child: shown),
+    ]);
   }
+}
+
+/// At a row's end, where several can be picked: whether this one is.
+class PickedMark extends StatelessWidget {
+  const PickedMark(this.on, {super.key});
+  final bool on;
+  @override
+  Widget build(BuildContext context) =>
+      on ? Icon(Icons.check_circle_rounded, color: Palette.accent) : Icon(Icons.circle_outlined, color: Palette.muted);
 }

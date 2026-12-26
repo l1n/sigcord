@@ -337,8 +337,9 @@ impl GuildApp {
             .py_1()
             .flex()
             .flex_col()
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            .on_mouse_down_out(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
                 this.faces.menu = false;
+                this.closing_press = Some(ev.position);
                 cx.notify();
             }))
             .child(

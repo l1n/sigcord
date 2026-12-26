@@ -5,15 +5,15 @@
 //! wrongly read as one gets Discord's backslash. A message that needs none
 //! has none.
 
-use super::{compose, BodyRange, RangeKind, Style, ESCAPABLE, MENTION};
+use super::{compose, BodyRange, RangeKind, Style, ESCAPABLE, FENCE, MENTION};
 
 /// Body and ranges → the Discord-style text to edit it as.
 pub fn source(body: &str, ranges: &[BodyRange]) -> String {
     if ranges.is_empty() && !body.contains(ESCAPABLE) {
         return body.to_string();
     }
-    // Backslashes only if it takes them, on backticks last: a code block's
-    // fence reads better without.
+    // Backslashes only if it takes them, on backticks last: that's also the
+    // only way that takes backticks out of code they can't be typed in.
     for escape in [Escape::Nothing, Escape::Markers] {
         let text = write(body, ranges, escape);
         let (b, r) = compose(&text);
@@ -80,6 +80,8 @@ struct Writer {
     /// Plain backslashes `out` ends with.
     slashes: usize,
     escape: Escape,
+    /// Where the code being written starts in `out`, after its backtick.
+    code_from: usize,
 }
 
 impl Writer {
@@ -95,6 +97,24 @@ impl Writer {
         if self.escape != Escape::Nothing {
             self.out.extend(std::iter::repeat_n('\\', n));
         }
+    }
+
+    /// Code's end, with `next` after it. Lines of code of their own, and
+    /// code with a backtick in it, are a block.
+    fn end_code(&mut self, next: Option<char>) {
+        let from = self.code_from;
+        let code = &self.out[from..];
+        let before = &self.out[..from - 1];
+        let lines = code.contains('\n') && (before.is_empty() || before.ends_with('\n')) && next.is_none_or(|c| c == '\n');
+        let fits = !code.contains(FENCE) && !code.starts_with('\n') && !code.ends_with('\n') && !code.is_empty();
+        if fits && (lines || code.contains('`')) {
+            self.out.insert_str(from, "``\n");
+            self.out.push('\n');
+            self.out.push_str(FENCE);
+        } else {
+            self.out.push('`');
+        }
+        self.slashes = 0;
     }
 
     fn code(&mut self, c: char) {
@@ -114,7 +134,7 @@ impl Writer {
 
 fn write(body: &str, ranges: &[BodyRange], escape: Escape) -> String {
     const CODE: &str = "`";
-    let mut w = Writer { out: String::with_capacity(body.len() + 16), slashes: 0, escape };
+    let mut w = Writer { out: String::with_capacity(body.len() + 16), slashes: 0, escape, code_from: 0 };
     let mut open: Vec<&'static str> = vec![];
     let mut at: u32 = 0;
     let mut skip_until = 0;
@@ -152,13 +172,18 @@ fn write(body: &str, ranges: &[BodyRange], escape: Escape) -> String {
             keep = keep.min(open.len() - 1);
         }
         for m in open.drain(keep..).rev() {
-            w.mark(m);
+            if m == CODE {
+                w.end_code(Some(c));
+            } else {
+                w.mark(m);
+            }
         }
         // The longest outside, code inside.
         want.sort_by_key(|&(m, end)| (m == CODE, std::cmp::Reverse(end)));
         for (m, _) in want {
             if opens(m, &open) {
                 w.mark(m);
+                w.code_from = w.out.len();
                 open.push(m);
             }
         }
@@ -183,7 +208,11 @@ fn write(body: &str, ranges: &[BodyRange], escape: Escape) -> String {
         before = Some(c);
     }
     for m in open.into_iter().rev() {
-        w.mark(m);
+        if m == CODE {
+            w.end_code(None);
+        } else {
+            w.mark(m);
+        }
     }
     w.out
 }
@@ -218,7 +247,7 @@ mod tests {
             "- eggs\n- milk\n  - oat\n1. first\n2. second",
             "* eggs\n* milk\n* **oat** milk",
             "```\nlet x = a * b * c;\n\n    y_z();\n```\nand after",
-            "```rust\nfn main() {}\n```",
+            "```\nlet `x` = 1;\n```",
             "**bold\nover two** lines and `code\nover two`",
             "> quoted\n:party_blob: and ||spoiler\nlines||",
             "2 * 3 = 6, snake_case_name, a | b, ~5",
@@ -227,6 +256,11 @@ mod tests {
             let (b, r) = compose(typed);
             assert_eq!(kept(&b, &r), typed);
         }
+        // The language isn't in the message, so it's not in its edit.
+        let (b, r) = compose("```rust\nfn main() {}\nmain()\n```");
+        assert_eq!(kept(&b, &r), "```\nfn main() {}\nmain()\n```");
+        // One with literal backticks around it, as we once sent them.
+        kept("``\nlet x;\n``", &[on(2, 8, RangeKind::Monospace)]);
         let typed = format!("hi <@{ADA}>\n<@{ADA}>, **look <@{ADA}>**");
         let (b, r) = compose(&typed);
         assert_eq!(kept(&b, &r), typed);
@@ -239,7 +273,7 @@ mod tests {
         assert_eq!(kept("¯\\_(ツ)_/¯", &[]), "¯\\\\\\_(ツ)\\_/¯");
         assert_eq!(kept("\\\\server\\share and C:\\new", &[]), "\\\\server\\share and C:\\new", "no need");
         // A code block with one: its fence stays as it is.
-        let typed = "```\nlet x;\n```\n\\*sic\\*";
+        let typed = "```\nlet x;\nlet y;\n```\n\\*sic\\*";
         let (b, r) = compose(typed);
         assert_eq!(kept(&b, &r), typed);
         kept(&format!("<@{ADA}> typed by hand"), &[]);
@@ -263,7 +297,7 @@ mod tests {
         kept("C:\\", &[on(0, 3, Monospace)]);
         kept("C:\\new", &[on(0, 3, Bold), on(3, 3, Monospace)]);
         kept("hi \u{FFFC}\n*you*", &[on(0, 10, Monospace), on(3, 1, Mention { aci: Aci(ADA.into()) })]);
-        assert_eq!(compose(&source("a`b", &[on(0, 3, Monospace)])).0, "a`b");
+        kept("a`b", &[on(0, 3, Monospace)]);
     }
 
     fn message() -> impl Strategy<Value = (String, Vec<BodyRange>)> {
@@ -292,7 +326,7 @@ mod tests {
         #![proptest_config(ProptestConfig::with_cases(4000))]
 
         /// Whatever a message holds, editing it changes nothing by itself.
-        /// A backtick in code is the one thing with no way to type it.
+        /// Some backticks in code are the one thing with no way to type them.
         #[test]
         fn any_message_is_kept((body, mut ranges) in message()) {
             if body.contains('`') {

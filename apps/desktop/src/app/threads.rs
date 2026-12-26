@@ -37,11 +37,11 @@ impl GuildApp {
         cx.subscribe_in(&composer, window, |this: &mut Self, input, ev: &InputEvent, window, cx| {
             match ev {
                 ev if message_box::sends(input, ev, cx) => {
-                    if !this.pick_in_list(true, window, cx) {
+                    if !this.pick_in_list(&ListsIn::Thread, window, cx) {
                         this.send_in_thread(window, cx)
                     }
                 }
-                InputEvent::Change => this.update_lists(true, cx),
+                InputEvent::Change => this.update_lists(ListsIn::Thread, cx),
                 _ => {}
             }
         })
@@ -205,9 +205,11 @@ impl GuildApp {
         let open = self.threads_open;
         Some(
             Self::icon_btn("threads-btn", "messages-square", "Threads", false)
+                .debug_selector(|| "threads-btn".into())
                 .when(open, |d| d.bg(t::hover_strong()))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.threads_open = !this.threads_open;
+                .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
+                    let closed = this.closed_by_press(ev);
+                    this.threads_open = !this.threads_open && !closed;
                     this.pins_open = false;
                     this.nav.inbox = None;
                     cx.notify();
@@ -300,8 +302,9 @@ impl GuildApp {
                 .flex()
                 .flex_col()
                 .occlude()
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                .on_mouse_down_out(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
                     this.threads_open = false;
+                    this.closing_press = Some(ev.position);
                     cx.notify();
                 }))
                 .child(
@@ -462,7 +465,7 @@ impl GuildApp {
         // own refusal.
         let gate = thread_words::gate(view.archived, view.sending.as_ref().map(|s| s.posted), self.must_agree(), manage);
         let open = gate.is_none() && timed_out.is_none() && can_send;
-        let lists = if open { self.render_lists(true, cx) } else { None };
+        let lists = if open { self.render_lists(&ListsIn::Thread, cx) } else { None };
         let composer_el: AnyElement = if let Some(gate) = gate {
             let (sid, id) = (server.clone(), view.id.clone());
             let button = gate.action.map(|a| {
@@ -522,7 +525,7 @@ impl GuildApp {
                     )
                 })
                 // Pasted files and pictures wait above it, as in the channel.
-                .child(div().rounded(px(8.)).bg(t::input_bg()).children(files).children(voice_bar).child(div().debug_selector(|| "thread-composer".into()).flex().when(recording, |d| d.hidden()).items_start().gap_1().pl_3().pr_1().py_1().child(self.with_list_keys(div().flex_1().min_w(px(0.)).py_1(), true, cx).child(message_box::frame(message_box::draw(&composer).on_paste({
+                .child(div().rounded(px(8.)).bg(t::input_bg()).children(files).children(voice_bar).child(div().debug_selector(|| "thread-composer".into()).flex().when(recording, |d| d.hidden()).items_start().gap_1().pl_3().pr_1().py_1().child(self.with_list_keys(div().flex_1().min_w(px(0.)).py_1(), ListsIn::Thread, cx).child(message_box::frame(message_box::draw(&composer).on_paste({
                     let me = cx.entity().downgrade();
                     move |item, _, cx| me.update(cx, |a, cx| a.paste_from_clipboard(paste::Stage::Thread, item, cx)).unwrap_or(false)
                 })))).child(div().mt(px(6.)).child(mic))))
@@ -560,15 +563,13 @@ fn prompt_name(window: &mut Window, cx: &mut App, form: guild_core::thread_words
         s
     });
     let name = field.clone();
-    let typed = field.clone();
+    let (typed, now) = (field.clone(), field.clone());
     let submit = crate::forms::Submit::new(move |w, cx| {
-        let name = crate::forms::value(&typed, cx);
-        if name.is_empty() {
-            return;
-        }
+        let name = typed.read(cx).value().to_string();
         w.close_dialog(cx);
         on_ok(name, w, cx);
-    });
+    })
+    .when(move |cx| guild_core::thread_words::name_of(&now.read(cx).value()).is_ok());
     let enter = submit.on_enter(&field, window, cx);
     window.open_dialog(cx, move |d, _, cx| {
         let _ = &enter;

@@ -181,3 +181,39 @@ fn a_message_goes_from_the_card(cx: &mut TestAppContext) {
     until(cx, "and it says so", |cx| cx.debug_bounds("map-banner").is_some());
     assert!(shows(cx, "map-area"), "still on the map");
 }
+
+/// On My Way ticks people in the app's picker: those ticked stay listed
+/// whatever's searched, and the next form starts with an empty search.
+#[gpui_kit::test]
+fn a_trip_is_told_to_those_ticked(cx: &mut TestAppContext) {
+    let (w, cx) = open_map(cx);
+    let ada = w.demo.bots[0].me();
+    let trip = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            w.map.update(cx, |m, cx| {
+                m.select(None, cx);
+                m.trip_pick = Some((TripDest::Place { name: "Market".into(), lat: 37.8, lon: -122.45 }, BTreeSet::new()));
+                cx.notify();
+            })
+        });
+        draw(cx);
+    };
+    trip(cx);
+    click(cx, "map-trip-go");
+    assert!(shows(cx, "map-tick-Ada"), "nobody's ticked, so it can't go");
+    click(cx, "map-tick-Ada");
+    let picks = |cx: &mut VisualTestContext| cx.update(|_, cx| w.map.read(cx).ticks.clone().map(|t| t.1.into_iter().map(|p| p.name).collect::<Vec<_>>()));
+    let all = picks(cx).unwrap();
+    assert!(all.len() > 2);
+    cx.update(|window, cx| w.map.read(cx).find_person.clone().update(cx, |i, cx| i.focus(window, cx)));
+    cx.simulate_input("grace");
+    until(cx, "the search", |cx| picks(cx).is_some_and(|p| p.len() == 2));
+    assert!(shows(cx, "map-tick-Ada") && shows(cx, "map-tick-Grace"));
+    click(cx, "map-trip-go");
+    until(cx, "the trip", |cx| cx.update(|_, cx| w.map.read(cx).view.trip.is_some()));
+    assert_eq!(picks(cx), None, "the form is closed");
+    let to = w.demo.you.map_view().shares.into_iter().filter(|s| s.on_trip).map(|s| s.aci).collect::<Vec<_>>();
+    assert_eq!(to, [ada]);
+    trip(cx);
+    assert_eq!(picks(cx).unwrap().len(), all.len());
+}

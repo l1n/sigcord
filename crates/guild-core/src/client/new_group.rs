@@ -192,7 +192,9 @@ impl Client {
             (None, None) => {
                 let title = crate::plain_group::title_ok(&ask.title).map_err(|e| ClientError::Invalid(e.into()))?;
                 let photo = ask.photo.as_deref().map(super::plain_group::read_photo).transpose()?;
-                let new = NewPlainGroup { key: a.seed, title, members: who.clone(), photo };
+                // As Signal's apps: new chats start with the account's timer.
+                let timer = self.chat_organisation().default_timer.filter(|t| *t > 0);
+                let new = NewPlainGroup { key: a.seed, title, members: who.clone(), photo, timer };
                 self.inner.backend.create_plain_group(new).await.map_err(|e| self.group_failed("make the group", e))?.id
             }
         };

@@ -1278,11 +1278,13 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             settle(cx, 300).await;
             let _ = cx.update_window(handle, |_, w, cx| {
                 app.update(cx, |a, cx| {
-                    a.debug_sticker_view("recents", w, cx);
+                    a.debug_sticker_view("", w, cx);
                     a.debug_composer_picker(true, cx);
                 })
             });
             frames(handle, cx).await;
+            settle(cx, 300).await;
+            let _ = cx.update_window(handle, |_, w, cx| app.update(cx, |a, cx| a.debug_sticker_view("recents", w, cx)));
             frames(handle, cx).await;
             let _ = capture(handle, shot("12h-sticker-recents"), cx);
             // A click on a sticker in the chat: its pack, that sticker

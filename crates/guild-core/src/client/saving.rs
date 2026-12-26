@@ -39,6 +39,7 @@ impl Client {
         }
         if matches!(ev, BackendEvent::Connection { connected: true }) {
             self.inner.cdn.retry_now();
+            self.unfinished_soon();
             self.repair_soon();
         }
         self.profile_event(e, &ev);

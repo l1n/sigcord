@@ -10,6 +10,14 @@ use super::*;
 
 pub const BUZZ: &str = "Buzz";
 
+/// Which form ticks people ([`crate::Client::map_tick`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TickFor {
+    Trip,
+    Sticker,
+}
+
 /// Someone "Share with someone…" offers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Pick {

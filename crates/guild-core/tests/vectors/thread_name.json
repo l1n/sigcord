@@ -1,0 +1,44 @@
+{
+ "about": "What's typed as a thread's name, as it's saved: null can't be (Create and Save are off).",
+ "core": "guild_core::thread_words::name_of",
+ "pure": "thread_name",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "typed": "Plans"
+   },
+   "out": "Plans"
+  },
+  {
+   "in": {
+    "typed": "  Night owls \n"
+   },
+   "out": "Night owls"
+  },
+  {
+   "in": {
+    "typed": ""
+   },
+   "out": null
+  },
+  {
+   "in": {
+    "typed": " \t "
+   },
+   "out": null
+  },
+  {
+   "in": {
+    "typed": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+   },
+   "out": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+  },
+  {
+   "in": {
+    "typed": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+   },
+   "out": null
+  }
+ ]
+}

@@ -5,7 +5,7 @@ use crate::app::GuildApp;
 use crate::theme as t;
 use gpui_kit::component::button::*;
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -42,6 +42,12 @@ pub(crate) fn chip(id: impl Into<ElementId>, text: impl Into<SharedString>, on: 
 /// still pressed by it.
 pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("enter", NoAction, Some("Dialog"))]);
+}
+
+/// Whether `ev` is Enter in `field` for its row's button (Save, Add): not
+/// the one that ends an input method's composition.
+pub(crate) fn entered(field: &Entity<InputState>, ev: &InputEvent, cx: &App) -> bool {
+    matches!(ev, InputEvent::PressEnter { .. }) && !field.read(cx).is_composing()
 }
 
 pub(crate) fn footer(ok: &'static str, on_ok: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
@@ -104,7 +110,7 @@ impl Submit {
     pub(crate) fn on_enter(&self, field: &Entity<InputState>, window: &mut Window, cx: &mut App) -> Subscription {
         let me = self.clone();
         window.subscribe(field, cx, move |field, ev: &InputEvent, w, cx| {
-            if matches!(ev, InputEvent::PressEnter { .. }) && !field.read(cx).is_composing() {
+            if entered(&field, ev, cx) {
                 me.press(w, cx)
             }
         })
@@ -222,6 +228,19 @@ pub(crate) fn input(window: &mut Window, cx: &mut App, placeholder: impl Into<Sh
     let (v, placeholder) = (value.to_string(), placeholder.into());
     cx.new(|cx| {
         let mut s = InputState::new(window, cx).placeholder(placeholder);
+        if !v.is_empty() {
+            s.set_value(v, window, cx);
+        }
+        s
+    })
+}
+
+/// A box of several lines, as `input`: Enter starts one, and it grows from
+/// `rows.0` to `rows.1`, then scrolls.
+pub(crate) fn lines(window: &mut Window, cx: &mut App, placeholder: impl Into<SharedString>, value: &str, rows: (usize, usize)) -> Entity<TextareaState> {
+    let (v, placeholder) = (value.to_string(), placeholder.into());
+    cx.new(|cx| {
+        let mut s = TextareaState::new(window, cx).placeholder(placeholder).auto_grow(rows.0, rows.1);
         if !v.is_empty() {
             s.set_value(v, window, cx);
         }

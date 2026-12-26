@@ -380,6 +380,10 @@ pub struct HomeView {
     /// empty ([`crate::chats::hidden_line`]).
     #[serde(default)]
     pub hidden_line: String,
+    /// What we changed in servers that Signal hasn't taken yet, above the
+    /// chats ([`crate::unfinished`]), with [`crate::Client::retry_unfinished`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unfinished: Option<crate::removals::RemovingView>,
 }
 
 /// One of Signal's chat folders, as a tab.

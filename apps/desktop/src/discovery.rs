@@ -6,7 +6,7 @@ use crate::app::GuildApp;
 use crate::theme as t;
 use crate::twemoji as tw;
 use gpui_kit::component::button::*;
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -83,7 +83,27 @@ impl InvitesPage {
         let vanity = input(window, cx, "nightowls.01", &now);
         cx.observe(&app, |_, _, cx| cx.notify()).detach();
         cx.observe(&vanity, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&vanity, |p, field, ev: &InputEvent, cx| {
+            if crate::forms::entered(&field, ev, cx) {
+                p.save(cx)
+            }
+        })
+        .detach();
         InvitesPage { app, sid, link, codes, vanity, busy: false, said: None }
+    }
+
+    /// The name typed, if Save (or Enter) would change it to that.
+    fn to_save(&self, cx: &App) -> Option<String> {
+        let a = self.app.read(cx);
+        let typed = self.vanity.read(cx).value().trim().trim_start_matches('@').to_string();
+        let now = a.client.manifest(&self.sid).and_then(|m| m.vanity).map(|v| v.name).unwrap_or_default();
+        (!self.busy && a.tree().can.manage_server && !typed.is_empty() && typed != now).then_some(typed)
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        if let Some(name) = self.to_save(cx) {
+            self.set(Some(name), cx)
+        }
     }
 
     fn set(&mut self, name: Option<String>, cx: &mut Context<Self>) {
@@ -123,6 +143,17 @@ impl InvitesPage {
     }
 }
 
+#[cfg(test)]
+impl InvitesPage {
+    pub(crate) fn vanity_box(&self) -> Entity<InputState> {
+        self.vanity.clone()
+    }
+    /// Whether core has been asked and has answered.
+    pub(crate) fn answered(&self) -> bool {
+        self.said.is_some()
+    }
+}
+
 impl Render for InvitesPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (m, can_name) = {
@@ -130,8 +161,6 @@ impl Render for InvitesPage {
             (a.client.manifest(&self.sid), a.tree().can.manage_server)
         };
         let current = m.as_ref().and_then(|m| m.vanity.clone());
-        let typed = self.vanity.read(cx).value().trim().trim_start_matches('@').to_string();
-        let changed = typed != current.as_ref().map(|v| v.name.clone()).unwrap_or_default();
         let host = current.as_ref().map(|v| self.app.read(cx).client.display_name(&v.host));
         let field = div()
             .flex()
@@ -150,10 +179,7 @@ impl Render for InvitesPage {
                     .child(div().flex_1().child(Input::new(&self.vanity).appearance(false))),
             )
             .when(can_name, |d| {
-                d.child(Button::new("vanity-save").primary().label(if self.busy { "Saving…" } else { "Save" }).disabled(self.busy || !changed || typed.is_empty()).on_click(cx.listener(move |p, _, _, cx| {
-                    let name = p.vanity.read(cx).value().trim().trim_start_matches('@').to_string();
-                    p.set(Some(name), cx)
-                })))
+                d.child(Button::new("vanity-save").primary().label(if self.busy { "Saving…" } else { "Save" }).disabled(self.to_save(cx).is_none()).on_click(cx.listener(|p, _, _, cx| p.save(cx))))
                 .when(current.is_some(), |d| d.child(Button::new("vanity-clear").ghost().label("Clear").disabled(self.busy).on_click(cx.listener(|p, _, w, cx| {
                     p.vanity.update(cx, |s, cx| s.set_value("", w, cx));
                     p.set(None, cx)
@@ -195,7 +221,7 @@ impl Render for InvitesPage {
 pub struct DiscoveryPage {
     app: Entity<GuildApp>,
     sid: ServerId,
-    desc: Entity<InputState>,
+    desc: Entity<TextareaState>,
     tags: Entity<InputState>,
     menu: bool,
     busy: bool,
@@ -206,7 +232,7 @@ impl DiscoveryPage {
     pub fn new(app: Entity<GuildApp>, sid: ServerId, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let listing = app.read(cx).client.manifest(&sid).and_then(|m| m.listing);
         // Core's limits, which it checks when the listing is saved.
-        let desc = input(window, cx, format!("What's the server about? Up to {MAX_LISTING} characters."), listing.as_ref().map(|l| l.description.as_str()).unwrap_or(""));
+        let desc = crate::forms::lines(window, cx, format!("What's the server about? Up to {MAX_LISTING} characters."), listing.as_ref().map(|l| l.description.as_str()).unwrap_or(""), (2, 5));
         let tags = input(window, cx, format!("Up to {MAX_LISTING_TAGS} tags, separated by commas"), &listing.as_ref().map(|l| l.tags.join(", ")).unwrap_or_default());
         cx.observe(&app, |_, _, cx| cx.notify()).detach();
         cx.observe(&desc, |_, _, cx| cx.notify()).detach();
@@ -345,7 +371,7 @@ impl Render for DiscoveryPage {
                 "List the server in directory channels; people in those servers find it under Discover (the compass), with its name, description and tags, and join by its link.",
             )))
             .child(section("DESCRIPTION"))
-            .child(Input::new(&self.desc))
+            .child(Textarea::new(&self.desc))
             .child(div().pt_1().flex().justify_end().text_xs().text_color(if desc_len > MAX_LISTING { t::danger_text() } else { t::faint() }).child(SharedString::from(format!("{desc_len}/{MAX_LISTING}"))))
             .child(section("TAGS"))
             .child(Input::new(&self.tags))

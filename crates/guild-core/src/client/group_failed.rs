@@ -6,6 +6,8 @@
 
 use super::{Client, ClientError};
 use crate::backend::BackendError;
+use crate::control::ControlEvent;
+use crate::engine::Command;
 use crate::ids::{GroupId, ServerId};
 
 /// "Couldn't {doing}: why." and what next. `by_itself`: the app's own
@@ -31,6 +33,25 @@ pub fn group_change_words(doing: &str, e: &BackendError, by_itself: bool) -> Str
     format!("Couldn't {doing}: {why}.{next}")
 }
 
+/// What the app says to other apps by itself. Nobody asked for it, and
+/// whoever misses it asks again, so a failure is only for the log: while
+/// offline each one was a notice, in the transport's words.
+pub(super) fn is_chore(cmd: &Command) -> bool {
+    match cmd {
+        Command::SendSnapshot { .. } => true,
+        Command::SendControl { event, .. } => matches!(event, ControlEvent::Hello { .. } | ControlEvent::SyncRequest { .. } | ControlEvent::Presence { .. } | ControlEvent::HistoryRequest { .. }),
+        _ => false,
+    }
+}
+
+/// Something else that didn't go out, in plain words.
+pub(super) fn send_words(e: &ClientError) -> String {
+    match e {
+        ClientError::Backend(e) => group_change_words("send that", e, false),
+        e => e.to_string(),
+    }
+}
+
 impl Client {
     /// A group change the person asked for failed: core's words, the
     /// backend's in the log.
@@ -39,20 +60,22 @@ impl Client {
         ClientError::Group { text: group_change_words(doing, &e, false), cause: e }
     }
 
-    /// The notice when reconciling couldn't change one of a server's
-    /// groups: which group, by its channel's name or the server's.
-    pub(crate) fn group_change_notice(&self, server: &ServerId, group: &GroupId, e: &BackendError) -> String {
+    /// The notice when reconciling couldn't change some of a server's
+    /// groups: which one, by its channel's name or the server's, or how
+    /// many.
+    pub(crate) fn group_change_notice(&self, server: &ServerId, groups: &[GroupId], e: &BackendError) -> String {
         let place = {
             let e = self.inner.engine.lock().unwrap();
-            match e.manifest(server) {
-                Some(m) => match m.channels.iter().find(|c| &c.group.id == group) {
-                    Some(c) => format!("#{}", c.name),
-                    None => format!("“{}”", m.name),
+            match (e.manifest(server), groups) {
+                (Some(m), [group]) => match m.channels.iter().find(|c| &c.group.id == group) {
+                    Some(c) => format!("the Signal group for #{}", c.name),
+                    None => format!("the Signal group for “{}”", m.name),
                 },
-                None => "a server".into(),
+                (Some(m), many) => format!("{} Signal groups of “{}”", many.len(), m.name),
+                (None, _) => "a server’s Signal groups".into(),
             }
         };
-        group_change_words(&format!("update the Signal group for {place}"), e, true)
+        group_change_words(&format!("update {place}"), e, true)
     }
 }
 

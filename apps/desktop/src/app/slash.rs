@@ -27,7 +27,7 @@ impl GuildApp {
         // those we may use here (a command's roles and channels), and our
         // installed apps' (in any chat, Home's too).
         match self.selected_gid() {
-            Some(g) => self.client.commands_at(&g, self.lists_in_thread, prefix).into_iter().filter(|c| c.kind == "chat" || c.kind.is_empty()).collect(),
+            Some(g) => self.client.commands_at(&g, self.lists_in == ListsIn::Thread, prefix).into_iter().filter(|c| c.kind == "chat" || c.kind.is_empty()).collect(),
             None => vec![],
         }
     }
@@ -42,7 +42,7 @@ impl GuildApp {
             (None, _) => None,
         };
         let source = rich::content_to_source(&self.list_box().read(cx).content());
-        self.command_hint = if self.slash.is_some() { None } else { self.selected_gid().and_then(|g| self.client.command_hint_at(&g, self.lists_in_thread, &source)) };
+        self.command_hint = if self.slash.is_some() { None } else { self.selected_gid().and_then(|g| self.client.command_hint_at(&g, self.lists_in == ListsIn::Thread, &source)) };
         cx.notify();
     }
 
@@ -243,7 +243,7 @@ impl GuildApp {
     #[allow(dead_code)]
     pub fn debug_type(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         message_box::put(&self.composer, text.to_string(), window, cx);
-        self.update_lists(false, cx);
+        self.update_lists(ListsIn::Chat, cx);
     }
 }
 

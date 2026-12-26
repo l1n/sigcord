@@ -1,5 +1,6 @@
 //! People Signal's groups may still hold though they were taken out of the
-//! server, on top of the member list until they're out. Core says who,
+//! server, on top of the member list until they're out; and on Home, what
+//! of our own changes isn't finished (`unfinished::view`). Core says who,
 //! where, how it's going and whether Try Again helps (`removals::view`);
 //! the phone's removing.dart draws the same.
 
@@ -42,8 +43,9 @@ impl GuildApp {
             .child(small(&v.note).pt_1())
             .children(v.retry.clone().map(|label| {
                 div().pt_1().flex().debug_selector(|| "retry-removals".into()).child(Button::new("retry-removals").small().primary().label(SharedString::from(label)).on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(sid) = this.server_id() {
-                        this.client.retry_removals(&sid);
+                    match this.server_id() {
+                        Some(sid) => this.client.retry_removals(&sid),
+                        None => this.client.retry_unfinished(),
                     }
                     cx.notify();
                 })))

@@ -32,7 +32,7 @@ fn put_up_moved_resized_and_taken_down(cx: &mut TestAppContext) {
     click(cx, "map-art-0");
     click(cx, "map-sticker-go");
     assert_eq!(stickers(&w, cx).len(), before);
-    click(cx, "map-sticker-to-0");
+    click(cx, "map-tick-Ada");
     click(cx, "map-sticker-go");
     until(cx, "it's up", |cx| stickers(&w, cx).len() == before + 1);
     let new = |w: &World, cx: &mut VisualTestContext| stickers(w, cx).into_iter().enumerate().filter(|(_, s)| s.mine).last().unwrap();

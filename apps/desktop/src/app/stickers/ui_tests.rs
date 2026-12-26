@@ -176,4 +176,79 @@ fn a_pack_link_in_manage_opens_the_pack(cx: &mut TestAppContext) {
     assert_eq!((v.title.as_str(), v.marked, v.installed), ("Rockets", None, false), "nothing marked, not yet added");
     assert_eq!(labels(&v)[0], "Add to my stickers");
     assert!(w.runtime.block_on(w.demo.you.installed_sticker_packs()).iter().all(|p| p.pack != pack), "opening it adds nothing");
+
+    // Again by Enter in the box, as on the phone.
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(!is_open(&w, cx));
+    cx.update(|window, cx| {
+        app.update(cx, |a, cx| {
+            a.debug_composer_picker(true, cx);
+            a.debug_sticker_view("manage", window, cx);
+            a.stickers.link.update(cx, |s, cx| {
+                s.set_value(pack.signal_art_url(), window, cx);
+                s.focus(window, cx);
+            });
+        })
+    });
+    draw(cx);
+    cx.simulate_keystrokes("enter");
+    until(cx, "the linked pack, by Enter", |cx| view(&w, cx).is_some());
+}
+
+/// The picker is one scroll: the strip jumps in it, the wheel goes on from
+/// there, a search shows its results, and a click sends.
+#[gpui_kit::test]
+fn the_picker_is_one_scroll(cx: &mut TestAppContext) {
+    let (w, cx) = open(cx);
+    let app = w.app.clone();
+    let you = w.demo.you.clone();
+    // Two packs of ours, a screen each, one never read here.
+    let grace = w.demo.bots[1].clone();
+    let packs: Vec<PackRef> = w.runtime.block_on(async {
+        use guild_core::png::{draw_emoji, Face};
+        let mut out = vec![];
+        for title in ["Night Birds", "Day Birds"] {
+            let stickers = (0..30).map(|i| (draw_emoji(32, 0x8E6E53 + i, Face::Eyes), "🦉".into())).collect();
+            let pack = grace.backend().upload_sticker_pack(guild_core::StickerUpload { title: title.into(), author: "Grace".into(), stickers, cover: None }).await.unwrap();
+            you.install_sticker_pack(&pack, true).await.unwrap();
+            out.push(pack);
+        }
+        out
+    });
+    cx.update(|_, cx| {
+        app.update(cx, |a, cx| {
+            a.toggle_composer_picker(ComposerPicker::Stickers);
+            cx.notify();
+        })
+    });
+    let shown = |cx: &mut VisualTestContext, key: String| {
+        draw(cx);
+        let grid = cx.debug_bounds("sticker-grid").expect("the scroll");
+        cx.debug_bounds(Box::leak(format!("stk-cell-{key}").into_boxed_str())).is_some_and(|b| grid.intersects(&b))
+    };
+    until(cx, "both packs, read", |cx| {
+        cx.update(|_, cx| packs.iter().all(|p| app.read(cx).stickers.sections.list.iter().flatten().any(|s| s.key == p.pack_id && s.stickers.as_ref().is_some_and(|l| l.len() == 30))))
+    });
+    for p in packs.iter().rev() {
+        click(cx, format!("stk-strip-{}", p.pack_id));
+        assert!(shown(cx, format!("{}-0", p.pack_id)), "the strip jumps to it");
+        assert!(!shown(cx, format!("{}-29", p.pack_id)), "only what's on screen is drawn");
+    }
+    // The wheel goes on into the next pack, whichever is under this one.
+    let grid = cx.debug_bounds("sticker-grid").unwrap();
+    let all = |cx: &mut VisualTestContext| cx.update(|_, cx| app.read(cx).stickers.sections.at.offset().y);
+    let was = all(cx);
+    cx.simulate_event(ScrollEvent { position: grid.center(), delta: ScrollDelta::Pixels(point(px(0.), px(-300.))), ..Default::default() });
+    draw(cx);
+    assert!(all(cx) < was);
+    assert!(!shown(cx, format!("{}-0", packs[0].pack_id)));
+
+    // A search, then a pack in the strip, which ends it.
+    cx.update(|window, cx| app.update(cx, |a, cx| a.debug_sticker_view("owl", window, cx)));
+    until(cx, "what it found", |cx| shown(cx, "results-0".into()));
+    click(cx, format!("stk-strip-{}", packs[1].pack_id));
+    assert!(!shown(cx, "results-0".into()));
+    click(cx, format!("stk-cell-{}-1", packs[1].pack_id));
+    until(cx, "it's sent", |cx| cx.update(|_, cx| app.read(cx).messages.last().and_then(|m| m.sticker.clone()).is_some_and(|s| s.pack == packs[1] && s.sticker_id == 1)));
 }

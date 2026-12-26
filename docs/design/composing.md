@@ -82,7 +82,11 @@ sent ✅, and the phone wrote mentions by swapping names for ACIs, so
   looks like a marker (`*sic*`, the shrug's arms, from Signal's own app or
   typed escaped) comes back with a backslash. Two things can't be written
   as markers and are dropped by an edit: a style over nothing but spaces or
-  a line break, and code around a mention. Lists,
+  a line break, and code around a mention. A code block (three backticks,
+  `rich::fenced`) goes as Signal's one style for code: its fences, the line
+  breaks beside them and a language's name aren't in the message, so an
+  edit has fences where there are lines of code or a backtick in it, and no
+  language. Before, two backticks showed at each end. Lists,
   quotes, blank lines and indentation are plain text and stay as they are.
 * **Backslashes.** `\*`, `\_`, `\~`, `\|`, a backtick and `<` after a
   backslash are themselves, as on Discord. Before anything else a backslash
@@ -128,11 +132,15 @@ their own.
   with names that start with it first, the shortest first, as Enter takes
   the top one: `:fi` had `:heart_on_fire:` there and no `:fire:`. Picking
   one puts in the emoji, or `:name:` for a server's. Enter and Tab pick,
-  arrows move, Esc closes.
+  arrows move, Esc closes, on a phone's hardware keyboard too: there Enter
+  sent `:fi` with its list open. A phone's row is highlighted once a key is
+  pressed on one; its on-screen Enter still does as "Enter key sends" says,
+  as rows there are tapped.
 * **Threads and posts** have the same three lists, `:`, `@` and `/`, as
   they're the same composer to whoever's typing: one piece of code for both
   in each app. What a "/" command posts there goes in the thread, as a reply
   to its first message, and a bot's answer follows it. Not offered there
   (`commands_at`): /thread and /giphy, which are the channel's, and installed
-  apps' commands, as a use in a reply isn't sent to the app. The New Post
-  form's fields have no lists.
+  apps' commands, as a use in a reply isn't sent to the app.
+  New Post's message has the first two, and whom it mentions goes out as a
+  mention; "/" isn't offered, as a post starts with a message.

@@ -227,7 +227,12 @@ async fn a_new_device_learns_who_runs_sigcord_without_their_hello() {
     let ada2 = client(&w.net.link_device(&w.ada_b)).await;
     until("new device has the server", || ada2.manifest(&w.sid).is_some()).await;
     let line = |who: &Aci| ada2.members(w.sid.as_str()).sections.into_iter().flat_map(|s| s.members).find(|m| m.aci == who.0).map(|m| m.sub_line);
-    assert_eq!(line(&w.mobile.me()).as_deref(), Some("Hasn’t started sigcord yet"));
+    assert_eq!(line(&w.mobile.me()).as_deref(), Some("Not seen on sigcord yet"), "they may have said so before we came");
+    // Someone who joins from now on we would hear.
+    let gus = w.net.account("Gus").me();
+    w.owner.invite(&w.sid, &gus, true).await.unwrap();
+    until("Gus is listed", || line(&gus).is_some()).await;
+    assert_eq!(line(&gus).as_deref(), Some("Hasn’t started sigcord yet"));
     assert_eq!(line(&w.linus.me()).as_deref(), Some("Signal app"));
     // Mo's app asks for anything newer: no hello, but only sigcord asks.
     w.mobile.request_sync(&w.sid).await.unwrap();
@@ -3036,6 +3041,9 @@ async fn threads() {
     // can archive it.
     until("Mo has it", || !w.mobile.threads(&g).is_empty()).await;
     assert!(w.mobile.edit_thread(&w.sid, &id, Some("Mine".into()), None).await.is_err());
+    // A blank name is refused, not passed over.
+    assert!(w.owner.edit_thread(&w.sid, &id, Some("  ".into()), None).await.is_err());
+    assert_eq!(w.owner.threads(&g)[0].name, "Picnic");
     w.owner.edit_thread(&w.sid, &id, None, Some(true)).await.unwrap();
     until("archived for Ada", || w.ada.threads(&g).first().is_some_and(|t| t.archived)).await;
 

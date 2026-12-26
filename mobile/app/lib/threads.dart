@@ -101,24 +101,24 @@ Future<void> startThread(BuildContext context, GuildStore store, Json msg) async
             decoration: InputDecoration(labelText: f['hint'] as String),
             onChanged: (_) => set(() {}),
             // As its button, which is off with no name.
-            onSubmitted: (v) => v.trim().isEmpty ? null : Navigator.pop(ctx, true),
+            onSubmitted: (v) => Pure.threadName(v) == null ? null : Navigator.pop(ctx, true),
           ),
         ]),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: name.text.trim().isEmpty ? null : () => Navigator.pop(ctx, true), child: Text(f['action'] as String)),
+          FilledButton(onPressed: Pure.threadName(name.text) == null ? null : () => Navigator.pop(ctx, true), child: Text(f['action'] as String)),
         ],
       ),
     ),
   );
-  if (ok != true || name.text.trim().isEmpty) return;
+  if (ok != true) return;
   String? id;
   await store.run(() async {
     id = await store.guild.call('create_thread', {
       'group': msg['group'],
       'author': msg['author'],
       'sent_at': msg['sent_at'],
-      'name': name.text.trim(),
+      'name': name.text,
     }) as String;
     await store.reload();
   });
@@ -222,7 +222,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
 
   /// The @, : and / lists above the box, as the channel's.
   late final _lists = ComposerLists(
-      store: widget.store, text: text, focus: focus, editing: () => editing != null, thread: widget.thread['group'] as String?);
+      store: widget.store, text: text, focus: focus, noCommands: () => editing != null, thread: widget.thread['group'] as String?);
 
   /// Picked or pasted files waiting above the box, to go in the thread
   /// with what's typed as the first one's caption, as in the channel's
@@ -260,7 +260,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
       if ((c['type'] == 'messages' && c['group'] == thread['group']) || c['type'] == 'members' || c['type'] == 'servers') _load();
     });
     text.addListener(() => setState(() {}));
-    focus.onKeyEvent = store.enterKey.keys(text, _send);
+    focus.onKeyEvent = _lists.keys(store.enterKey.keys(text, _send));
     // It follows what's typed from the start.
     _lists;
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -540,22 +540,24 @@ class _ThreadScreenState extends State<ThreadScreen> {
         final c = TextEditingController(text: f['name'] as String);
         final name = await showDialog<String>(
           context: context,
-          builder: (ctx) => AlertDialog(
+          builder: (ctx) => StatefulBuilder(builder: (ctx, set) => AlertDialog(
             title: Text(f['title'] as String),
             content: TextField(
                 controller: c,
                 autofocus: true,
                 maxLength: f['max'] as int,
                 decoration: InputDecoration(labelText: f['hint'] as String),
-                onSubmitted: (v) => Navigator.pop(ctx, v)),
+                onChanged: (_) => set(() {}),
+                // As its button, which is off with no name.
+                onSubmitted: (v) => Pure.threadName(v) == null ? null : Navigator.pop(ctx, v)),
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-              FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: Text(f['action'] as String)),
+              FilledButton(onPressed: Pure.threadName(c.text) == null ? null : () => Navigator.pop(ctx, c.text), child: Text(f['action'] as String)),
             ],
-          ),
+          )),
         );
-        if (name != null && name.trim().isNotEmpty) {
-          await store.run(() => store.guild.call('edit_thread', {'server': server, 'id': thread['id'], 'name': name.trim()}));
+        if (name != null) {
+          await store.run(() => store.guild.call('edit_thread', {'server': server, 'id': thread['id'], 'name': name}));
         }
       case 'archive':
         await store.run(() => store.guild.call('edit_thread', {'server': server, 'id': thread['id'], 'archived': !archived}));

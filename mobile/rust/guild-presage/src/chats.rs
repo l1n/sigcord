@@ -113,6 +113,7 @@ pub(crate) fn organise(me: &Aci, records: impl IntoIterator<Item = StorageRecord
             Some(Record::Account(a)) => {
                 org.pinned = a.pinned_conversations.iter().filter_map(pinned_chat).collect();
                 org.preferred_reactions = a.preferred_reaction_emoji.clone();
+                org.default_timer = Some(a.universal_expire_timer).filter(|t| *t > 0);
                 org.username = Some(own_username(&a));
                 if let Some(g) = dm_group(me) {
                     let marks = ChatMarks { archived: a.note_to_self_archived, marked_unread: a.note_to_self_marked_unread, ..Default::default() };
@@ -302,7 +303,7 @@ mod tests {
         assert_eq!(org.preferred_reactions, ["🔥", "👍🏽", "❤️", "😂", "🙏", "🎉"], "quick reactions, as the phone has them");
         // An account that never chose any: none (the core falls back to Signal's defaults).
         let plain = organise(&Aci(ME.into()), [rec(Record::Account(AccountRecord::default()))]);
-        assert!(plain.preferred_reactions.is_empty());
+        assert!(plain.preferred_reactions.is_empty() && plain.default_timer.is_none());
     }
 
     #[test]
@@ -394,6 +395,7 @@ mod tests {
         num(5, 1, &mut a);
         num(10, 1, &mut a);
         bytes(14, &pin, &mut a);
+        num(17, 2_419_200, &mut a);
         for e in ["😮", "👍", "❤️", "😂", "🙏", "😢"] {
             bytes(20, e.as_bytes(), &mut a);
         }
@@ -420,6 +422,7 @@ mod tests {
         assert_eq!(org.pinned, [grp]);
         assert_eq!(org.accepted, [chat(BO)], "whitelisted, field 10");
         assert_eq!(org.preferred_reactions, ["😮", "👍", "❤️", "😂", "🙏", "😢"], "field 20, in order");
+        assert_eq!(org.default_timer, Some(2_419_200), "field 17");
         assert_eq!(org.username, Some(OwnUsername::of_record("moth.27", &[5; 32], &[6; 16])), "fields 33 and 35");
     }
 

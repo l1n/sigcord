@@ -665,7 +665,21 @@ impl GifKeySettings {
     pub fn new(app: Entity<GuildApp>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let key = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("Your GIPHY API key"));
         cx.observe(&key, |_, _, cx| cx.notify()).detach();
+        cx.subscribe_in(&key, window, |g, key, ev: &InputEvent, w, cx| {
+            if crate::forms::entered(key, ev, cx) {
+                g.save(w, cx)
+            }
+        })
+        .detach();
         GifKeySettings { app, key, said: None }
+    }
+
+    /// Save, and Enter in the box; nothing while it's empty, as the button.
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let key = crate::forms::value(&self.key, cx);
+        if !key.is_empty() {
+            self.set(Some(key), window, cx)
+        }
     }
 
     fn set(&mut self, key: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
@@ -735,10 +749,7 @@ impl Render for GifKeySettings {
                     .flex()
                     .gap_2()
                     .child(div().flex_1().min_w(px(0.)).child(Input::new(&self.key).mask_toggle()))
-                    .child(Button::new("gif-key-save").primary().label("Save").disabled(typed.is_empty()).on_click(cx.listener(move |g, _, w, cx| {
-                        let k = g.key.read(cx).value().trim().to_string();
-                        g.set(Some(k), w, cx)
-                    })))
+                    .child(Button::new("gif-key-save").primary().label("Save").disabled(typed.is_empty()).on_click(cx.listener(|g, _, w, cx| g.save(w, cx))))
                     .when(on, |d| d.child(Button::new("gif-key-remove").ghost().label("Remove").on_click(cx.listener(|g, _, w, cx| g.set(None, w, cx))))),
             )
             .children(self.said.as_ref().map(|(text, err)| div().pt_1().text_sm().text_color(if *err { t::danger_text() } else { t::green() }).child(SharedString::from(text.clone()))))

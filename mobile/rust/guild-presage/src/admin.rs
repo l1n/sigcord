@@ -251,7 +251,7 @@ pub fn build_new_group(
     self_credential: &ExpiringProfileKeyCredential,
     candidates: &[GroupMemberCandidate],
 ) -> BResult<presage::proto::Group> {
-    encrypted_group(mk, spp, title, description, &guild_access_control(), String::new(), self_credential, candidates)
+    encrypted_group(mk, spp, title, description, &guild_access_control(), String::new(), None, self_credential, candidates)
 }
 
 /// [`build_new_group`] with who may do what, and an uploaded photo's key
@@ -264,6 +264,7 @@ pub(crate) fn encrypted_group(
     description: &str,
     access: &AccessControl,
     photo: String,
+    timer: Option<u32>,
     self_credential: &ExpiringProfileKeyCredential,
     candidates: &[GroupMemberCandidate],
 ) -> BResult<presage::proto::Group> {
@@ -271,7 +272,7 @@ pub(crate) fn encrypted_group(
         .encrypt_group_with_credentials(
             title,
             (!description.is_empty()).then_some(description),
-            None,
+            timer.map(|duration| presage::libsignal_service::groups_v2::Timer { duration }).as_ref(),
             Some(access),
             self_credential,
             candidates,

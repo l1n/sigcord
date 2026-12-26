@@ -268,6 +268,9 @@ class Pure {
   /// Rename Thread's dialog for the thread named [name].
   static Map<String, dynamic> threadRenameForm(String name) => (call('thread_rename_form', {'name': name}) as Map).cast<String, dynamic>();
 
+  /// What's typed as a thread's name, as it's saved, or null: it can't be.
+  static String? threadName(String typed) => call('thread_name', {'typed': typed}) as String?;
+
   /// "No messages yet", "1 message", "3 messages".
   static String threadCount(int count) => call('thread_count', {'count': count}) as String;
 

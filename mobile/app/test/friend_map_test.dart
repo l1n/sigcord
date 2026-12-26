@@ -69,6 +69,7 @@ Uint8List sampleList({int z = 14, int x = 2619, int y = 6331}) {
 class FakeSource implements MapSource {
   FakeSource(this.view, {this.people = const []});
   Map<String, dynamic> view;
+  /// Whom On My Way offers to tell.
   List<Map<String, dynamic>> people;
   String? trouble;
   /// Why a buzz fails, in core's words.
@@ -83,7 +84,7 @@ class FakeSource implements MapSource {
     calls.add((method, params));
     switch (method) {
       case 'map_view':
-        return {'view': view, 'people': people, 'credits': [
+        return {'view': view, 'credits': [
             ['© OpenStreetMap contributors', 'https://www.openstreetmap.org/copyright']
           ], 'trouble': trouble};
       case 'map_buzz':
@@ -91,6 +92,8 @@ class FakeSource implements MapSource {
         return 'Buzzed ${params['aci'] == 'bea' ? 'Bea' : 'Ada'}';
       case 'map_pick':
         return [for (final p in picks) if ('${p['name']}'.toLowerCase().contains('${params['query']}'.toLowerCase())) p];
+      case 'map_tick':
+        return people;
       case 'map_enable':
         view = {...view, 'enabled': params['on']};
         return null;

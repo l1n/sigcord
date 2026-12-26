@@ -62,7 +62,7 @@ const METHODS: &[&str] = &[
     "manifest", "server_of_group", "sticker_image", "attachment", "send_text", "react", "send_sticker", "edit",
     "delete", "mark_read", "typing_started", "create_server", "edit_server", "create_channel", "edit_channel",
     "delete_channel", "create_category", "create_role", "delete_role", "set_role", "invite", "kick", "ban", "unban",
-    "set_nickname", "upload_emoji", "remove_emoji", "request_sync", "reconcile", "pending_plan", "retry_removals", "link",
+    "set_nickname", "upload_emoji", "remove_emoji", "request_sync", "reconcile", "pending_plan", "retry_removals", "retry_unfinished", "link",
     "emoji.catalog", "emoji.segment", "send_attachment", "edit_role", "follow_channel", "leave_server",
     "transfer_ownership", "server_settings", "channel_settings", "demo.attachments", "demo.extras", "search",
     "send_poll", "vote", "end_poll", "pin", "pinned", "can_delete", "delete_for_everyone", "open_dm",

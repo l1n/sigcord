@@ -7,6 +7,7 @@ use super::*;
 use guild_core::event_rules as ev;
 use crate::forms::{chip, input, label, value};
 use gpui_kit::component::button::*;
+use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::{Sizable as _, WindowExt as _};
 use guild_core::client::EventSpec;
 use guild_core::ChannelId;
@@ -173,7 +174,8 @@ impl GuildApp {
         let w = ev::words();
         let form = cx.new(|cx| EventForm {
             name: capped(window, cx, w.topic_hint, existing.as_ref().map(|e| e.name.as_str()).unwrap_or(""), guild_core::event_rules::NAME_MAX),
-            description: capped(window, cx, w.description_hint, existing.as_ref().map(|e| e.description.as_str()).unwrap_or(""), guild_core::event_rules::DESCRIPTION_MAX),
+            // Core's cap is said on Save: a box of lines can't refuse a key.
+            description: crate::forms::lines(window, cx, w.description_hint, existing.as_ref().map(|e| e.description.as_str()).unwrap_or(""), (2, 4)),
             start_date: input(window, cx, "YYYY-MM-DD", &date_str(start, offset_at(start))),
             start_time: input(window, cx, "9:00 PM", &time_str(start, offset_at(start))),
             end_date: input(window, cx, "YYYY-MM-DD (optional)", &end.map(|e| date_str(e, offset_at(e))).unwrap_or_default()),
@@ -365,7 +367,7 @@ impl EventsList {
 
 pub struct EventForm {
     name: Entity<InputState>,
-    description: Entity<InputState>,
+    description: Entity<TextareaState>,
     start_date: Entity<InputState>,
     start_time: Entity<InputState>,
     end_date: Entity<InputState>,
@@ -388,7 +390,7 @@ impl EventForm {
             (true, false) => Some(to_ms(&date_str(start, offset_at(start)), &et).ok_or("End: use a time like 11:00 PM.")?),
             (false, _) => Some(to_ms(&ed, if et.is_empty() { "23:59" } else { &et }).ok_or("End: use a date like 2026-12-20 and a time like 11:00 PM.")?),
         };
-        let (location, description) = (value(&self.location, cx), value(&self.description, cx));
+        let (location, description) = (value(&self.location, cx), self.description.read(cx).value().trim().to_string());
         // Core's rule and words, the phone's too (what typed dates mean is ours).
         if let Some(why) = guild_core::event_rules::problem(&name, &description, start, end, self.channel.as_deref(), &location) {
             return Err(why);
@@ -427,7 +429,7 @@ impl Render for EventForm {
             .child(label(w.topic.to_uppercase()))
             .child(Input::new(&self.name))
             .child(label(w.description.to_uppercase()))
-            .child(Input::new(&self.description))
+            .child(div().debug_selector(|| "event-description".into()).child(Textarea::new(&self.description)))
             .child(label(w.start.to_uppercase()))
             .child(pair(&self.start_date, &self.start_time))
             .child(label(w.end.to_uppercase()))

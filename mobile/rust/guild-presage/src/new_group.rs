@@ -121,7 +121,7 @@ pub(crate) async fn create(m: Mgr, st: &Rc<State>, ev: &mpsc::UnboundedSender<Ba
             Some(bytes) => a.gm.upload_avatar(&mut rand::rng(), &mk, bytes).await.map_err(service_err)?,
             None => String::new(),
         };
-        let proto = encrypted_group(&mk, a.spp(), &new.title, "", &access(), photo, &mine, &people)?;
+        let proto = encrypted_group(&mk, a.spp(), &new.title, "", &access(), photo, new.timer, &mine, &people)?;
         make(&mut Server { admin: a, mk }, proto).await
     })
     .await?;
@@ -217,7 +217,7 @@ mod tests {
         assert_eq!(looked, [ada, bo, cy, dee], "each once, not us");
 
         let mk: [u8; 32] = rand::random();
-        let proto = encrypted_group(&mk, &server.get_public_params(), "Trio", "", &access(), "groups/abc".into(), &issue(&server, me), &people).unwrap();
+        let proto = encrypted_group(&mk, &server.get_public_params(), "Trio", "", &access(), "groups/abc".into(), Some(604_800), &issue(&server, me), &people).unwrap();
         let mut s = Fake { mk, lose: true, ..Default::default() };
         // Its answer lost, then asked again: the group, made once.
         let g = make(&mut s, proto.clone()).await.unwrap();
@@ -225,6 +225,7 @@ mod tests {
         assert_eq!(s.made, 1);
 
         assert_eq!((g.title.as_str(), g.avatar.as_str(), g.announcements_only), ("Trio", "groups/abc", false));
+        assert_eq!(g.disappearing_messages_timer.as_ref().map(|t| t.duration), Some(604_800), "the account's default");
         assert_eq!(g.members.iter().map(|m| (m.aci, m.role)).collect::<Vec<_>>(), [(me, Role::Administrator), (ada, Role::Default)]);
         assert_eq!(invited(&g), [bo, cy, dee].map(ServiceId::from));
         assert!(!g.members[1].profile_key.get_bytes().is_empty(), "members hold each other's profile keys");

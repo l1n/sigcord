@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:signal_guilds/members.dart' show MemberPanel;
 import 'package:signal_guilds/native.dart' show Guild;
+import 'package:signal_guilds/removing.dart';
 import 'package:signal_guilds/store.dart';
 import 'package:signal_guilds/theme.dart';
 
@@ -103,6 +104,26 @@ void main() {
       await done(tester);
     });
   }
+
+  testWidgets('on Home it’s our own changes, tried again there', (tester) async {
+    final guild = _Guild();
+    final store = _Store(guild)..serverId = 'home';
+    final view = {
+      'title': 'Not Finished Yet',
+      'people': [
+        {'aci': '', 'name': '#plans', 'text': 'Deleted from Night Owls, but its Signal group isn’t emptied yet'},
+      ],
+      'note': 'Signal didn’t take it yet. sigcord keeps trying by itself.',
+      'retry': 'Try Again',
+    };
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: RemovingCard(store: store, view: view))));
+    expect(find.text('#plans'), findsOneWidget);
+    expect(find.text('Deleted from Night Owls, but its Signal group isn’t emptied yet'), findsOneWidget);
+    await tester.tap(find.byKey(again));
+    await tester.pump();
+    expect(guild.calls.map((c) => c.$1).where((m) => m.startsWith('retry')), ['retry_unfinished']);
+    await done(tester);
+  });
 
   testWidgets('no button unless core offers one, and nothing once they’re out', (tester) async {
     final store = _Store(_Guild())..members = members(removing: removing(retry: null));

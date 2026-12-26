@@ -4,6 +4,7 @@
 //! missing without a word.
 
 use guild_core::backend::*;
+use guild_core::chats::ChatOrganisation;
 use guild_core::client::{group_id, Client, ClientOptions};
 use guild_core::ids::*;
 use guild_core::mock::{GroupTrouble, MockBackend, MockNetwork};
@@ -72,6 +73,27 @@ async fn a_new_group_is_an_ordinary_signal_group() {
     let e = w.you.existing_group(&[w.linus.me(), w.ada.me()]).unwrap();
     assert_eq!((e.group, e.title.as_str()), (made.group, "Trio"));
     assert!(w.you.existing_group(&[w.ada.me()]).is_none() && w.you.existing_group(&[]).is_none());
+}
+
+/// The account's default timer, as Signal's apps give a new group, and on
+/// the introduction posted in it.
+#[tokio::test]
+async fn a_new_group_starts_with_the_default_timer() {
+    let w = world().await;
+    let org = |default_timer| ChatOrganisation { default_timer, ..Default::default() };
+    w.net.set_chat_organisation(&w.you_b, org(Some(604_800)));
+    until("the setting", || w.you.chat_organisation().default_timer.is_some()).await;
+    let made = w.you.create_plain_group(&w.ask(Some("Meet!"))).await.unwrap();
+    let g = group_id(&made.group).unwrap();
+    assert_eq!(w.net.group(&g).unwrap().disappearing_timer, Some(604_800));
+    until("Linus has it", || w.linus.messages(&g, 10, None).iter().any(|m| m.body == "Meet!" && m.expires_in == Some(604_800))).await;
+    // Off, as the record says it (0) or before it's read.
+    for off in [Some(0), None] {
+        w.net.set_chat_organisation(&w.you_b, org(off));
+        until("the setting", || w.you.chat_organisation().default_timer == off).await;
+        let made = w.you.create_plain_group(&w.ask(None)).await.unwrap();
+        assert_eq!(w.net.group(&group_id(&made.group).unwrap()).unwrap().disappearing_timer, None);
+    }
 }
 
 #[tokio::test]

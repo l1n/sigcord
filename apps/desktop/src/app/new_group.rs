@@ -321,17 +321,7 @@ impl NewGroupForm {
         let face = self.app.update(cx, |a, cx| a.face(&p.aci, &p.name, 28., cx)).unwrap_or_else(|_| dm::avatar(&p.aci, &p.name, 28.));
         people_picker::person_row(("ng-row", i), face, &p.name, None)
             .debug_selector(move || format!("ng-row-{who}"))
-            .when(self.introducing.is_none(), |d| {
-                d.child(
-                    div()
-                        .size(px(20.))
-                        .flex_none()
-                        .rounded(px(4.))
-                        .border_1()
-                        .border_color(if on { t::accent() } else { t::faint() })
-                        .when(on, |d| d.bg(t::accent()).flex().items_center().justify_center().child(tw::icon("check", px(14.)).text_color(t::on_accent()))),
-                )
-            })
+            .when(self.introducing.is_none(), |d| d.child(people_picker::tick(on)))
             .on_click(cx.listener(move |f, _, w, cx| f.toggle(p2.clone(), w, cx)))
             .into_any_element()
     }

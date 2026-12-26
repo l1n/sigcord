@@ -136,7 +136,7 @@ class _ChannelViewState extends State<ChannelView> {
   GuildStore get store => widget.store;
 
   /// The @, : and / lists above the box (composer_lists.dart).
-  late final _lists = ComposerLists(store: widget.store, text: text, focus: focus, editing: () => store.editing != null);
+  late final _lists = ComposerLists(store: widget.store, text: text, focus: focus, noCommands: () => store.editing != null);
 
   /// While core writes out the mentions, before the box clears, so a
   /// second tap on Send doesn't send it twice.
@@ -157,7 +157,7 @@ class _ChannelViewState extends State<ChannelView> {
     super.initState();
     _group = store.group;
     text.addListener(_onText);
-    focus.onKeyEvent = store.enterKey.keys(text, _enter);
+    focus.onKeyEvent = _lists.keys(store.enterKey.keys(text, _enter));
     _lists.addListener(_onText);
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
       final s = store.slowUntil;

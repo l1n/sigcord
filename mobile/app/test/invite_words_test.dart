@@ -2,15 +2,20 @@
 // sg_pure), as the computer does: a link's preview line, and what Join
 // says once asked or in. The phone wrote its own ("Asks to join",
 // "You're in this server." for a plain group too). Against fakes.
+import 'dart:async';
+
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:signal_guilds/invites.dart' show JoinServerScreen;
+import 'package:signal_guilds/invites.dart' show JoinRequestsScreen, JoinServerScreen;
 import 'package:signal_guilds/native.dart' show Guild;
 import 'package:signal_guilds/store.dart' show GuildStore, Json;
 
 class _Guild extends Fake implements Guild {
   final calls = <(String, Map<String, dynamic>)>[];
+  final changesOut = StreamController<Json>.broadcast();
+  @override
+  Stream<Json> get changes => changesOut.stream;
   final answers = <String, dynamic Function(Map<String, dynamic>)>{};
 
   @override
@@ -65,6 +70,31 @@ Widget _app(Widget home) => MaterialApp(debugShowCheckedModeBanner: false, home:
 
 
 void main() {
+  testWidgets('Join Requests follows who asks and what they’re called', (tester) async {
+    final guild = _Guild();
+    final store = _Store(guild);
+    var asked = [
+      {'aci': 'ada', 'name': 'Someone'}
+    ];
+    guild.answers['join_requests'] = (_) => asked;
+    await tester.pumpWidget(_app(JoinRequestsScreen(store: store)));
+    await tester.pumpAndSettle();
+    expect(find.text('Someone'), findsOneWidget);
+    asked = [
+      {'aci': 'ada', 'name': 'Ada'},
+      {'aci': 'linus', 'name': 'Linus'},
+    ];
+    guild.changesOut.add({'type': 'members', 'server': 's'});
+    await tester.pumpAndSettle();
+    expect((find.text('Someone').evaluate().length, find.text('Ada').evaluate().length, find.text('Linus').evaluate().length), (0, 1, 1));
+    // It fails behind the page's back: what's shown stays, and says nothing.
+    guild.answers['join_requests'] = (_) => throw 'gone';
+    guild.changesOut.add({'type': 'servers'});
+    await tester.pumpAndSettle();
+    expect(find.text('Ada'), findsOneWidget);
+    expect(store.notices, isEmpty);
+  });
+
   testWidgets('Join a server: core\'s preview line, then its words once asked or in', (tester) async {
     final guild = _Guild();
     final store = _Store(guild);

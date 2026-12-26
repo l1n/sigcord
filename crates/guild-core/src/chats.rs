@@ -104,6 +104,11 @@ pub struct ChatOrganisation {
     /// and read with it (see DESIGN.md, Recent emoji and quick reactions).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub preferred_reactions: Vec<String>,
+    /// The timer new chats start with, in seconds ("Default timer for new
+    /// chats", `AccountRecord.universalExpireTimer`), read with it too.
+    /// New Group's (client/new_group.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_timer: Option<u32>,
     /// Our own username and its link (`AccountRecord.username` and
     /// `usernameLink`), read with it too. None until a build that reads it
     /// has; an empty one says the account has none.
@@ -306,6 +311,7 @@ pub fn home_view(
         hidden: false,
         hidden_count: 0,
         hidden_line: String::new(),
+        unfinished: None,
     }
 }
 

@@ -14,13 +14,14 @@ import 'package:signal_guilds/native.dart' show Guild;
 import 'package:signal_guilds/pure.dart';
 import 'package:signal_guilds/stickers.dart' show StickerPacksSection;
 import 'package:signal_guilds/store.dart';
-import 'package:signal_guilds/threads.dart' show startThread;
+import 'package:signal_guilds/threads.dart' show ThreadScreen, startThread;
 import 'package:signal_guilds/webhooks.dart' show WebhooksScreen;
 
 import 'person_rows.dart';
 
 class _Guild extends Fake implements Guild {
   final calls = <(String, Json)>[];
+  List<Json> threads = const [];
   final changesOut = StreamController<Json>.broadcast();
   @override
   Stream<Json> get changes => changesOut.stream;
@@ -47,7 +48,8 @@ class _Guild extends Fake implements Guild {
         ],
       'members' => {'sections': <dynamic>[]},
       'create_thread' => 'thread1',
-      'blocked' || 'webhooks' || 'threads' || 'events' => <dynamic>[],
+      'threads' => threads,
+      'blocked' || 'webhooks' || 'thread_messages' || 'events' => <dynamic>[],
       _ => null,
     };
   }
@@ -134,6 +136,25 @@ void main() {
     await _typeAndDone(tester, 'Roof tonight');
     expect(find.byType(AlertDialog), findsNothing);
     expect(g.asked('create_thread').single['name'], 'Roof tonight');
+  });
+
+  testWidgets('a thread’s new name, and nothing while Save is off', (tester) async {
+    tall(tester);
+    const thread = {'id': 't1', 'name': 'Picnic', 'group': 'g', 'root_author': 'ada', 'root_sent_at': 1, 'archived': false, 'can_manage': true};
+    final g = _Guild()..threads = [thread];
+    await _open(tester, (ctx) => Navigator.of(ctx).push(MaterialPageRoute<void>(builder: (_) => ThreadScreen(store: _Store(g), thread: thread))));
+    await tester.tap(find.byTooltip(Pure.threadWords['options'] as String));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(Pure.threadWords['rename'] as String));
+    await tester.pumpAndSettle();
+    final box = find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField));
+    await _typeAndDone(tester, '  ', box: box);
+    expect(find.byType(AlertDialog), findsOneWidget, reason: 'it needs a name');
+    expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNull);
+    await _typeAndDone(tester, 'Roof tonight', box: box);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(g.asked('edit_thread').single, {'server': 'srv', 'id': 't1', 'name': 'Roof tonight'});
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('a webhook’s name, and nothing while its button is off', (tester) async {

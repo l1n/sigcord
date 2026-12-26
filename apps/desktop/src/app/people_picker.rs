@@ -1,5 +1,6 @@
 //! Picking someone from a list with a search over it: the one widget for
-//! New Group, Introduce to… and the friend map's "Share with someone…".
+//! New Group, Introduce to… and the friend map's "Share with someone…",
+//! On My Way and stickers.
 //! Whom it offers and what a search finds are core's; what a click does is
 //! the dialog's.
 
@@ -43,4 +44,15 @@ pub fn person_row(id: impl Into<ElementId>, face: Div, name: &str, detail: Optio
                 .child(div().text_color(t::text_strong()).font_weight(FontWeight::MEDIUM).child(tw::line(name, px(16.))))
                 .children(detail.map(|d| div().text_xs().text_color(t::muted()).truncate().child(SharedString::from(d.to_string())))),
         )
+}
+
+/// At a row's end, where several can be picked: whether this one is.
+pub fn tick(on: bool) -> Div {
+    div()
+        .size(px(20.))
+        .flex_none()
+        .rounded(px(4.))
+        .border_1()
+        .border_color(if on { t::accent() } else { t::faint() })
+        .when(on, |d| d.bg(t::accent()).flex().items_center().justify_center().child(tw::icon("check", px(14.)).text_color(t::on_accent())))
 }

@@ -3,6 +3,7 @@
 
 use guild_core::backend::Backend as _;
 use guild_core::client::{Client, ClientOptions};
+use guild_core::friend_map::person::TickFor;
 use guild_core::ids::*;
 use guild_core::manifest::Permissions;
 use guild_core::mock::{MockBackend, MockNetwork};
@@ -135,6 +136,17 @@ async fn the_friend_map_on_a_person() {
     assert_eq!(pick("SAM").len(), 2);
     assert_eq!(pick("0102").len(), 1);
     assert!(pick("bo").is_empty());
+    // On My Way's and a sticker's forms: the same search and rows, whoever's
+    // ticked staying; a sticker only for friends on our map.
+    let tick = |q: &str, form, ticked: &[Aci]| you.map_tick(q, form, &ticked.iter().cloned().collect()).into_iter().map(|p| p.aci).collect::<Vec<_>>();
+    assert_eq!(tick("", TickFor::Trip, &[]), all.iter().map(|p| p.0.clone()).collect::<Vec<_>>());
+    assert_eq!(tick("0102", TickFor::Trip, &[]), [sam_b.me()]);
+    let kept = tick("0102", TickFor::Trip, &[ada.me()]);
+    assert!(kept.len() == 2 && kept.contains(&ada.me()), "{kept:?}");
+    assert!(tick("sam", TickFor::Trip, &[bo.clone()]).len() == 2, "ticked, but not offered");
+    let friends: Vec<Aci> = you.map_view().sticker_friends.into_iter().map(|p| p.aci).collect();
+    assert_eq!(tick("", TickFor::Sticker, &[]), friends);
+    assert!(tick("sam", TickFor::Sticker, &[]).is_empty());
     let v = you.map_view();
     assert_eq!((v.shares[0].on, v.shares[0].detail.as_deref()), (true, Some("+1 555 010 0101")));
 

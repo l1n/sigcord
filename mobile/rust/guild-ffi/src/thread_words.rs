@@ -4,6 +4,7 @@
 //! ```text
 //! thread_create_form {body}          → NameForm {title, note, hint, name (suggested), max, action}
 //! thread_rename_form {name}          → NameForm
+//! thread_name {typed}                → the name as it's saved, or null (it can't be)
 //! thread_count {count}               → "No messages yet", "3 messages"
 //! thread_line {count, at?, now, clock24, by} → "3 messages · Today at 2:05 PM · started by Ada"
 //!   (at, now: {ms, offset}, as pure.rs's times)
@@ -28,6 +29,9 @@ enum Req {
     },
     ThreadRenameForm {
         name: String,
+    },
+    ThreadName {
+        typed: String,
     },
     ThreadCount {
         count: u32,
@@ -60,12 +64,13 @@ enum Req {
     },
 }
 
-pub(crate) const METHODS: [&str; 8] = ["thread_create_form", "thread_rename_form", "thread_count", "thread_line", "thread_words", "thread_panel_line", "thread_sections", "thread_gate"];
+pub(crate) const METHODS: [&str; 9] = ["thread_create_form", "thread_rename_form", "thread_name", "thread_count", "thread_line", "thread_words", "thread_panel_line", "thread_sections", "thread_gate"];
 
 pub(crate) fn route(request: &str) -> Option<String> {
     crate::pure_route::route(request, &METHODS, |r: Req| match r {
         Req::ThreadCreateForm { body } => json!(t::create_form(&body)),
         Req::ThreadRenameForm { name } => json!(t::rename_form(&name)),
+        Req::ThreadName { typed } => json!(t::name_of(&typed).ok()),
         Req::ThreadCount { count } => json!(t::count_label(count)),
         Req::ThreadLine { count, at, now, clock24, by } => json!(t::list_line(count, at, now, clock24, &by)),
         Req::ThreadWords => json!(t::words()),

@@ -8,7 +8,7 @@ use crate::app::message_box::MessageBox;
 /// What an edit opens on: indentation, a blank line, a list, a code block,
 /// formatting, a mention.
 fn lines(aci: &str) -> String {
-    format!("    Plan for <@{aci}>:\n\n- **eggs**\n    - milk\n```\nlet x;\n```\n\\*end\\*")
+    format!("    Plan for <@{aci}>:\n\n- **eggs**\n    - milk\n```\nlet x;\nlet y;\n```\n\\*end\\*")
 }
 
 impl Sweep {

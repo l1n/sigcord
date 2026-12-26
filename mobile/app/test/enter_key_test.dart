@@ -1,7 +1,7 @@
 // Enter in the message boxes (lib/enter_key.dart): the on-screen
 // keyboard's starts a new line, in a new message and an edit, in a chat
 // and a thread, unless "Enter key sends" is on; a hardware keyboard's
-// sends. And several lines go out, and into an edit, as they are. The
+// sends, or picks from an open list, New Post's message's too. And several lines go out, and into an edit, as they are. The
 // session is a fake; the lists' rules and the words are core's.
 import 'dart:async';
 
@@ -11,9 +11,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:signal_guilds/emoji_suggest.dart';
 import 'package:signal_guilds/enter_key.dart';
+import 'package:signal_guilds/forum.dart' show showNewPost;
 import 'package:signal_guilds/messages.dart' show ChannelView, MessageTile;
 import 'package:signal_guilds/native.dart' show Guild;
 import 'package:signal_guilds/store.dart' show GuildStore, Json;
+import 'package:signal_guilds/suggestion_box.dart';
 import 'package:signal_guilds/theme.dart';
 import 'package:signal_guilds/threads.dart' show ThreadScreen;
 
@@ -64,7 +66,8 @@ class _Guild extends Fake implements Guild {
         return [_mine];
       case 'mention_candidates':
         return [
-          {'kind': 'person', 'aci': _ada, 'name': 'Ada', 'detail': '', 'color': null}
+          {'kind': 'person', 'aci': _ada, 'name': 'Ada', 'detail': '', 'color': null},
+          {'kind': 'role', 'name': 'Admins', 'detail': '', 'color': null},
         ];
       case 'mention_encode':
         return (params['text'] as String).replaceAll('@Ada', '<@$_ada>');
@@ -224,7 +227,68 @@ void main() {
       await tester.pump();
       expect(box(tester), 'one\n🎉 \n\nlast');
     });
+
+    testWidgets('$where: a hardware keyboard drives an open list', (tester) async {
+      final g = await open(tester);
+      final offered = find.byType(SuggestionBox);
+      int? lit() => tester.widget<SuggestionBox>(offered).selected;
+      Future<void> key(LogicalKeyboardKey k) async {
+        expect(await tester.sendKeyEvent(k), isTrue, reason: 'the list’s');
+        await tester.pump();
+      }
+
+      await tester.enterText(field, '@Ad');
+      await pumpUntil(tester, () => offered.evaluate().isNotEmpty, 'whom to mention');
+      expect(lit(), isNull, reason: 'nothing to move it with yet');
+      await key(LogicalKeyboardKey.arrowUp);
+      expect(lit(), 1, reason: 'round to the last');
+      await key(LogicalKeyboardKey.arrowDown);
+      expect(lit(), 0);
+      await key(LogicalKeyboardKey.enter);
+      expect((box(tester), offered.evaluate().length), ('@Ada ', 0));
+
+      await tester.enterText(field, '@Ada @Ad');
+      await pumpUntil(tester, () => offered.evaluate().isNotEmpty, 'whom to mention');
+      await key(LogicalKeyboardKey.arrowDown);
+      await key(LogicalKeyboardKey.tab);
+      expect(box(tester), '@Ada @Admins ');
+
+      await tester.enterText(field, 'hi :ta');
+      await pumpUntil(tester, () => offered.evaluate().isNotEmpty, 'the emoji');
+      await key(LogicalKeyboardKey.escape);
+      expect((box(tester), offered.evaluate().length), ('hi :ta', 0));
+      expect(g.sent(goes), isEmpty);
+      await key(LogicalKeyboardKey.enter);
+      await pumpUntil(tester, () => g.sent(goes).isNotEmpty, 'it to go, its list closed');
+      expect(g.sent(goes).single['text'], 'hi :ta');
+      await tester.pumpAndSettle();
+    });
   }
+
+  testWidgets('New Post’s message has the lists, and sends whom it mentions', (tester) async {
+    final g = _Guild();
+    final store = GuildStore(g)
+      ..me = 'me'
+      ..channel = const {'group': 'g1', 'name': 'help', 'kind': 'forum', 'can_send': true};
+    await tester.pumpWidget(MaterialApp(
+        theme: buildTheme(),
+        home: Builder(builder: (c) => TextButton(onPressed: () => showNewPost(c, store), child: const Text('go')))));
+    await tester.tap(find.text('go'));
+    await tester.pumpAndSettle();
+    await tester.enterText(field.first, 'Eggs');
+    await tester.enterText(field.last, '/a');
+    await tester.pump();
+    expect(g.sent('commands'), isEmpty, reason: 'a post starts with a message');
+    await tester.enterText(field.last, 'ask @Ad');
+    await pumpUntil(tester, () => find.byType(SuggestionBox).evaluate().isNotEmpty, 'whom to mention');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(tester.widget<TextField>(field.last).controller!.text, 'ask @Ada ');
+    await tester.tap(find.byType(FilledButton));
+    await pumpUntil(tester, () => g.sent('start_post').isNotEmpty, 'the post');
+    expect(g.sent('start_post').single['body'], 'ask <@$_ada>');
+    await tester.pumpAndSettle();
+  });
 
   group('which Enter', () {
     KeyEventResult press(KeyEvent e, {bool sends = false, TextRange composing = TextRange.empty, void Function()? send}) {

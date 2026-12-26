@@ -51,6 +51,11 @@ impl State {
         self.open.take().is_some()
     }
 
+    /// Whom one being put up is for (by a friend's pin, it's for them).
+    pub(super) fn ticked(&mut self) -> Option<&mut BTreeSet<Aci>> {
+        self.putting.as_mut().filter(|p| p.pin.is_none()).map(|p| &mut p.to)
+    }
+
     /// Put none up after all. False: we weren't.
     pub(super) fn stop_putting(&mut self) -> bool {
         self.putting.take().is_some()
@@ -344,13 +349,12 @@ impl MapScreen {
         let p = self.stickers.putting.as_ref()?;
         let e = editor(p.pin.as_deref());
         let (pin, to, chosen) = (p.pin.is_some(), p.to.clone(), p.art.clone());
-        let friends = self.view.sticker_friends.clone();
         let cancel = Button::new("map-sticker-cancel").small().ghost().label("Cancel").on_click(cx.listener(|s, _, _, cx| {
             s.stickers.putting = None;
             cx.notify();
         }));
         let col = div().flex().flex_col().gap_2().child(div().text_color(t::text_strong()).child(SharedString::from(e.title)));
-        if friends.is_empty() {
+        if self.view.sticker_friends.is_empty() {
             return Some(col.child(note(e.nobody)).child(div().flex().child(cancel)));
         }
         let mut col = col.child(self.render_shelves(
@@ -363,19 +367,7 @@ impl MapScreen {
             cx,
         ));
         if !pin {
-            for (i, f) in friends.into_iter().enumerate() {
-                let aci = f.aci.clone();
-                col = col.child(div().debug_selector(move || format!("map-sticker-to-{i}")).child(gpui_kit::component::checkbox::Checkbox::new(("map-sticker-to", i)).label(f.name).checked(to.contains(&f.aci)).on_click(cx.listener(move |s, v: &bool, _, cx| {
-                    if let Some(p) = s.stickers.putting.as_mut() {
-                        if *v {
-                            p.to.insert(aci.clone());
-                        } else {
-                            p.to.remove(&aci);
-                        }
-                    }
-                    cx.notify();
-                }))));
-            }
+            col = col.child(self.render_ticks(cx));
         }
         let ready = chosen.is_some() && (pin || !to.is_empty());
         Some(col.child(note(e.note)).child(div().flex().gap_2().child(div().debug_selector(|| "map-sticker-go".into()).child(Button::new("map-sticker-go").small().primary().label(e.action).disabled(!ready).on_click(cx.listener(|s, _, _, cx| s.place_sticker(cx))))).child(cancel)))

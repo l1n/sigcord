@@ -75,6 +75,7 @@ pub mod paste;
 pub mod staging;
 pub mod planner;
 pub mod removals;
+pub mod unfinished;
 pub mod person_menu;
 pub mod picker;
 pub mod plain_group;

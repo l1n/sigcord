@@ -28,7 +28,9 @@ they're reassembled per (sender, msgid). Events:
   device that joins or is linked later never hears it. Any other control
   event marks its sender as well (`engine/who_runs.rs`), and until one
   comes the member list says "Hasn’t started sigcord yet", never "Signal
-  app", of someone who syncs.
+  app", of someone who syncs. Of whoever was in the server before this
+  device had it, only "Not seen on sigcord yet": their hello may have come
+  and gone.
 
 Members flagged `sync: false` (official-app-only people) are kept out of the
 control group, so they never see this traffic. Tests check this.

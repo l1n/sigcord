@@ -16,6 +16,21 @@ use serde::{Deserialize, Serialize};
 /// Discord's longest thread name; core refuses a longer one.
 pub const NAME_MAX: usize = 100;
 
+/// What's typed as a thread's name, as it's saved, or why it can't be. The
+/// apps' Create and Save are off (and Enter does nothing) while it can't:
+/// saving a blank name closed the phone's dialog and left the computer's
+/// open, and core said nothing of it.
+pub fn name_of(typed: &str) -> Result<String, &'static str> {
+    let name = typed.trim();
+    if name.is_empty() {
+        return Err("a thread needs a name");
+    }
+    if name.chars().count() > NAME_MAX {
+        return Err("a thread's name is 100 characters at most");
+    }
+    Ok(name.into())
+}
+
 /// How much of the message Create Thread suggests as the name.
 const SUGGEST: usize = 40;
 

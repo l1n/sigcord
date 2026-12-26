@@ -19,7 +19,7 @@
   (`delta::rebase`) and publishes again. What we changed takes our value
   and the rest keeps the winner's. Members merge field by field, and their
   role, follow and interest sets item by item. The redo is validated like
-  any edit, and is tried at most five times. Without it, two members
+  any edit, and gives up after losing many times in a row. Without it, two members
   following channels or starting threads at the same moment would silently
   lose one of the changes (`concurrent_edits_both_stick`).
 
@@ -41,3 +41,12 @@ The permission rules:
   long as ownership is intact. Such a person could already remove anyone at
   the Signal level, so this grants nothing new.
 * Signal authenticates every sender, so `updated_by` must equal the sender.
+* **Copies sent on** are refused by that rule: a full snapshot counts only
+  from its last editor, though any manager answers a sync request. The id is
+  a hash of the edits that led to it, not of what the snapshot says, so
+  nothing in a full snapshot shows that it is what that editor published. If
+  we took them, a manager could put anything under someone else's name, and
+  under the id of a real edit: the apps that took it would hold a different
+  server from the rest and never notice, as the ids agree. The cost: a new
+  device whose server was last edited by someone who's away waits until they
+  are back, or until any manager edits (`tests/relayed.rs`).

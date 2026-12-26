@@ -4,7 +4,7 @@
 //! methods (handled here, before lib.rs's `Req`):
 //!
 //! ```text
-//! map_view                       → {view: MapView, people: [{aci,name}],
+//! map_view                       → {view: MapView,
 //!                                   credits: [[text, url]], trouble?: why the map
 //!                                   isn't loading (guild_map::Trouble)}
 //! map_search {query?}            → [{kind: "friend"|"place", id, name, line, place?, lat, lon}]
@@ -37,6 +37,8 @@
 //! map_burst_end {aci}            map_mute {aci, on}
 //! map_ask {aci, kind: "location"|"hang"} → "Asked Ada"
 //! map_answer {aci, kind, answer: "yes"|"later"|"never"} → {open_share, said?}
+//! map_tick {query?, for: "trip"|"sticker", ticked?: [aci]} → as map_pick, to tick
+//!   several (On My Way, a sticker); those ticked stay whatever's searched
 //! map_ask_pick {query?}          → as map_pick   map_allow_asks {aci}
 //! map_story {aci?}               → StoryView (aci left out: ours)
 //! map_story_seen {aci, item?}
@@ -57,6 +59,7 @@
 //! online.
 
 use super::{Config, Session};
+use guild_core::friend_map::person::TickFor;
 use guild_core::friend_map::places::PlaceKind;
 use guild_core::friend_map::shape::{Answer, AskKind, BurstArt};
 use guild_core::friend_map::stickers::{Art, At};
@@ -156,6 +159,14 @@ enum MapReq {
     MapAskPick {
         #[serde(default)]
         query: String,
+    },
+    MapTick {
+        #[serde(default)]
+        query: String,
+        #[serde(rename = "for")]
+        form: TickFor,
+        #[serde(default)]
+        ticked: BTreeSet<Aci>,
     },
     MapAllowAsks { aci: Aci },
     MapStory {
@@ -336,6 +347,7 @@ fn handle(s: &Arc<Session>, c: &Client, r: MapReq) -> anyhow::Result<Value> {
         MapReq::MapAsk { aci, kind } => json!(rt.block_on(c.map_ask(&aci, kind))?),
         MapReq::MapAnswer { aci, kind, answer } => json!(rt.block_on(c.map_answer(&aci, kind, answer))?),
         MapReq::MapAskPick { query } => json!(c.map_ask_pick(&query)),
+        MapReq::MapTick { query, form, ticked } => json!(c.map_tick(&query, form, &ticked)),
         MapReq::MapAllowAsks { aci } => {
             c.map_allow_asks(&aci);
             Value::Null
@@ -369,7 +381,7 @@ fn view_json(s: &Arc<Session>, c: &Client) -> Value {
     if let (Some(me), Some(w)) = (v.get_mut("me").filter(|m| !m.is_null()), view.me.as_ref().and_then(|m| m.weather)) {
         me["weather"]["sky"] = json!(w.sky());
     }
-    json!({"view": v, "people": c.map_people(), "credits": guild_map::CREDITS, "trouble": trouble(s)})
+    json!({"view": v, "credits": guild_map::CREDITS, "trouble": trouble(s)})
 }
 
 /// Moments into the change queue, as `{"type":"map", ...}`.
@@ -582,7 +594,8 @@ mod tests {
         let facts = cloudy["facts"].as_array().unwrap();
         assert!(facts.iter().any(|f| f["icon"] == "weather" && f["text"].as_str().unwrap().ends_with("°C, cloudy") && f["credit"][1] == "https://open-meteo.com/"), "{facts:?}");
         assert!(facts.iter().all(|f| f["icon"].is_string() && f["text"].is_string()));
-        let people = v["people"].as_array().unwrap();
+        let people = ok(h, json!({"method": "map_tick", "for": "trip"}));
+        let people = people.as_array().unwrap();
         let ada = people.iter().find(|p| p["name"] == "Ada").unwrap()["aci"].as_str().unwrap().to_string();
         assert!(!people.iter().any(|p| p["name"] == "You"));
         assert_eq!(ok(h, json!({"method": "map_capture"})), "background");
@@ -675,6 +688,8 @@ mod tests {
         ok(h, json!({"method": "map_mute", "aci": ada, "on": false}));
         assert_eq!(ok(h, json!({"method": "map_ask", "aci": ada, "kind": "hang"})), "Asked Ada");
         assert!(ok(h, json!({"method": "map_ask_pick"})).is_array());
+        let ticks = ok(h, json!({"method": "map_tick", "for": "sticker", "query": "nobody at all", "ticked": [ada]}));
+        assert_eq!(ticks[0]["aci"], ada, "{ticks}");
         ok(h, json!({"method": "map_allow_asks", "aci": ada}));
         for who in [json!({"method": "map_story"}), json!({"method": "map_story", "aci": ada})] {
             let st = ok(h, who);

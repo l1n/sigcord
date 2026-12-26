@@ -312,9 +312,7 @@ class _NewGroupScreenState extends State<NewGroupScreen> {
           name: EmojiText(p['name'] as String, store: store),
           trailing: widget.introducing != null
               ? null
-              : _picked.contains(p['aci'])
-                  ? Icon(Icons.check_circle_rounded, color: Palette.accent)
-                  : Icon(Icons.circle_outlined, color: Palette.muted),
+              : PickedMark(_picked.contains(p['aci'])),
           onTap: () => _toggle(p),
         ),
     ];

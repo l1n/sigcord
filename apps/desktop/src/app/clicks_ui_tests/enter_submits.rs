@@ -226,3 +226,104 @@ fn enter_that_ends_a_composition_submits_nothing(cx: &mut TestAppContext) {
     assert!(!s.asking());
     s.until("the category", |a| a.tree.categories.iter().any(|c| c.name == "星空"));
 }
+
+/// A settings row of a box and its button: Enter presses the button, as on
+/// the phone, and nothing while it's disabled.
+#[gpui_kit::test]
+fn enter_presses_a_rows_button(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    // The box's text as typed, then Enter in it.
+    let enter_in = |s: &Sweep, field: &Entity<InputState>, text: &str| {
+        s.vcx().update(|w, cx| {
+            field.update(cx, |f, cx| {
+                f.set_value(text.to_string(), w, cx);
+                f.focus(w, cx);
+            })
+        });
+        s.draw();
+        s.enter();
+    };
+
+    // Privacy & Safety's GIPHY key.
+    let client = s.demo.you.clone();
+    client.set_gif_search_key(None).unwrap();
+    let form = s.update(|_, w, cx| safety::open_user_settings(cx.entity(), w, cx));
+    s.settle();
+    let key = s.cx.read(|cx| form.read(cx).gif.read(cx).key.clone());
+    enter_in(&s, &key, "  ");
+    assert!(!client.gif_search_on(), "no key typed: Save is disabled");
+    enter_in(&s, &key, "0123456789abcdefABCDEF0123456789");
+    assert!(client.gif_search_on(), "Enter saved it");
+    s.vcx().update(|w, cx| w.close_dialog(cx));
+    s.settle();
+
+    // Server Settings' sticker pack link, and its vanity name.
+    let grace = s.demo.bots[1].clone();
+    let pack = s.runtime.block_on(async {
+        let stickers = vec![(guild_core::png::draw_emoji(64, 0x263238, guild_core::png::Face::Rocket), "🚀".into())];
+        grace.backend().upload_sticker_pack(guild_core::StickerUpload { title: "Rockets".into(), author: String::new(), stickers, cover: None }).await.unwrap()
+    });
+    let open = |s: &Sweep, tab| {
+        let form = s.update(|a, w, cx| crate::settings::open_settings(cx.entity(), a, Some(tab), w, cx)).expect("we may");
+        s.settle();
+        form
+    };
+    let form = open(&s, crate::settings::Tab::Emoji);
+    let (link, title) = s.cx.read(|cx| form.read(cx).pack_boxes());
+    s.vcx().update(|w, cx| title.update(cx, |f, cx| f.set_value("Rockets", w, cx)));
+    enter_in(&s, &link, &pack.signal_art_url());
+    let added = |s: &Sweep| s.demo.you.manifest(&s.demo.server).is_some_and(|m| m.sticker_packs.iter().any(|p| p.pack == pack && p.title == "Rockets"));
+    s.until("the pack, for everyone here", |_| added(&s));
+    s.vcx().update(|w, cx| w.close_dialog(cx));
+    s.settle();
+
+    let form = open(&s, crate::settings::Tab::Invites);
+    let page = s.cx.read(|cx| form.read(cx).invites_page()).expect("drawn");
+    let vanity = s.cx.read(|cx| page.read(cx).vanity_box());
+    enter_in(&s, &vanity, "@");
+    assert!(!s.cx.read(|cx| page.read(cx).answered()), "no name: Save is disabled");
+    enter_in(&s, &vanity, "@roofowls.07");
+    // Saved, or why not: either way Enter asked.
+    s.until("core's answer", |_| s.cx.read(|cx| page.read(cx).answered()));
+}
+
+/// The server's and an event's descriptions take several lines, as on the
+/// phone: Enter starts one, and they're saved as typed.
+#[gpui_kit::test]
+fn descriptions_take_several_lines(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::ServerSettings);
+    let box_at = |s: &Sweep, selector: &'static str| s.vcx().debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is drawn"));
+    let click = |s: &Sweep, at: Point<Pixels>| {
+        s.vcx().simulate_event(press(at));
+        s.vcx().simulate_event(release(at));
+        s.draw();
+    };
+    let two_rows = box_at(&s, "server-description");
+    assert!(two_rows.size.height > px(44.), "{two_rows:?}");
+    click(&s, two_rows.center());
+    s.key("cmd-a");
+    for line in ["For night owls.", "We meet on the roof.", "Bring a telescope."] {
+        s.type_text(line);
+        s.key("enter");
+    }
+    s.type_text("Quiet after two.");
+    assert!(s.asking(), "Enter starts a line, no more");
+    assert!(box_at(&s, "server-description").size.height > two_rows.size.height, "it grows");
+    let save = box_at(&s, "save-server");
+    click(&s, save.center());
+    let want = "For night owls.\nWe meet on the roof.\nBring a telescope.\nQuiet after two.";
+    s.until("saved", |a| a.client.manifest(&s.demo.server).is_some_and(|m| m.description == want));
+
+    s.open(Scene::General);
+    s.update(|a, w, cx| a.open_event_form(None, w, cx));
+    s.settle();
+    let about = box_at(&s, "event-description");
+    assert!(about.size.height > px(44.), "{about:?}");
+    click(&s, about.center());
+    s.type_text("Doors at eight.");
+    s.key("enter");
+    s.type_text("Film at nine.");
+    assert!(s.asking() && box_at(&s, "event-description").size.height >= about.size.height);
+}

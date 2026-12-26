@@ -37,6 +37,12 @@ class EnterKey {
   /// What the on-screen Enter is, for a box of several lines.
   TextInputAction get action => _sends ? TextInputAction.send : TextInputAction.newline;
 
+  /// iOS shows us the Enter that takes an input method's text before the
+  /// input method has it. Android's has had its turn by now: what it's still
+  /// composing is only the word being typed.
+  static bool leftToInputMethod(TextEditingController text) =>
+      defaultTargetPlatform == TargetPlatform.iOS && text.value.isComposingRangeValid && !text.value.composing.isCollapsed;
+
   /// For the box's FocusNode: Enter [send]s what's in [text], or is left to
   /// the box, which starts a line.
   FocusOnKeyEventCallback keys(TextEditingController text, void Function() send) => (_, e) {
@@ -46,11 +52,7 @@ class EnterKey {
         // no place on a real keyboard.
         const real = [PhysicalKeyboardKey.enter, PhysicalKeyboardKey.numpadEnter];
         if (!_sends && !real.contains(e.physicalKey)) return KeyEventResult.ignored;
-        // iOS shows us the Enter that takes an input method's text before
-        // the input method has it. Android's has had its turn by now: what
-        // it's still composing is only the word being typed.
-        final composing = text.value.isComposingRangeValid && !text.value.composing.isCollapsed;
-        if (composing && defaultTargetPlatform == TargetPlatform.iOS) return KeyEventResult.ignored;
+        if (leftToInputMethod(text)) return KeyEventResult.ignored;
         if (e is KeyDownEvent) send();
         return KeyEventResult.handled;
       };

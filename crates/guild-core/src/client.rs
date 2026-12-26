@@ -9,6 +9,7 @@ use crate::engine::{Change, Command, CrosspostWait, Engine, EngineSnapshot};
 use crate::ids::*;
 use crate::manifest::*;
 use crate::planner::{self, Plan};
+use crate::unfinished::LeftGroup;
 use crate::views::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
@@ -61,6 +62,7 @@ mod stickers;
 mod sticker_maker;
 mod switcher;
 mod typed_shortcut;
+mod unfinished;
 mod view_once;
 mod viewed;
 mod stories;
@@ -303,6 +305,8 @@ struct Inner {
     reconcile_asked: tokio::sync::Notify,
     /// What didn't go through (client/reconciling.rs).
     repairs: Mutex<reconciling::Repairs>,
+    /// Edits not sent and groups to leave (client/unfinished.rs).
+    unfinished: Mutex<unfinished::Unfinished>,
     /// Servers we're deleting (client/delete_server.rs).
     deleting: Mutex<delete_server::Deleting>,
     /// For work started from non-async callers (the UI thread).
@@ -503,6 +507,7 @@ impl Client {
                 importing: Default::default(),
                 reconcile_asked: tokio::sync::Notify::new(),
                 repairs: Mutex::default(),
+                unfinished: Mutex::default(),
                 deleting: Mutex::default(),
                 rt: tokio::runtime::Handle::current(),
                 notes: broadcast::channel(256).0,
@@ -766,6 +771,7 @@ impl Client {
             self.emit(card.into_iter().collect());
             self.run(cmds).await;
             self.resume_deleting(false);
+            self.resume_unfinished();
             self.resume_repairs();
             if self.inner.opts.data_dir.is_none() {
                 continue;
@@ -834,7 +840,9 @@ impl Client {
     /// [`crate::chats::home_view`]). `reveal` shows them while "Hide and
     /// mute plain Signal chats" is on; `open` is the chat on screen.
     pub fn home(&self, folder: &str, reveal: bool, open: Option<&GroupId>) -> crate::views::HomeView {
-        self.inner.engine.lock().unwrap().home_view(folder, reveal, open)
+        let mut home = self.inner.engine.lock().unwrap().home_view(folder, reveal, open);
+        home.unfinished = self.unfinished_view();
+        home
     }
 
     pub fn hide_plain_chats(&self) -> bool {
@@ -1158,9 +1166,12 @@ impl Client {
     fn run(&self, cmds: Vec<Command>) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
         Box::pin(async move {
             for cmd in cmds {
+                let chore = group_failed::is_chore(&cmd);
                 if let Err(e) = self.run_one(cmd).await {
                     tracing::warn!("command failed: {e}");
-                    self.notice(e.to_string());
+                    if !chore {
+                        self.notice(group_failed::send_words(&e));
+                    }
                 }
             }
         })
@@ -1173,6 +1184,9 @@ impl Client {
                 for body in control::encode(&event) {
                     b.send(&group, OutgoingMessage { body, ..Default::default() }).await?;
                 }
+            }
+            Command::SendChanges { server } => {
+                self.send_changes(&server).await;
             }
             Command::SendSnapshot { group, manifest } => {
                 let event = ControlEvent::Manifest { manifest };
@@ -1474,13 +1488,7 @@ impl Client {
     /// A thread under an id chosen beforehand (a new post's, see
     /// [`Client::start_post`]).
     pub(crate) async fn create_thread_as(&self, root: &MessageRef, id: String, name: &str, tags: BTreeSet<String>) -> CResult<String> {
-        let name = name.trim().to_string();
-        if name.is_empty() {
-            return Err(ClientError::Invalid("a thread needs a name".into()));
-        }
-        if name.chars().count() > crate::thread_words::NAME_MAX {
-            return Err(ClientError::Invalid("a thread's name is 100 characters at most".into()));
-        }
+        let name = crate::thread_words::name_of(name).map_err(|e| ClientError::Invalid(e.into()))?;
         let (server, channel) = {
             let e = self.inner.engine.lock().unwrap();
             let (s, ch) = e.locate(&root.group).ok_or(ClientError::NoServer)?;
@@ -2289,15 +2297,14 @@ impl Client {
         self.send_text(&g, text, Some(&target)).await
     }
 
-    /// Rename or (un)archive a thread.
+    /// Rename or (un)archive a thread. A blank name is refused
+    /// ([`crate::thread_words::name_of`]).
     pub async fn edit_thread(&self, server: &ServerId, id: &str, name: Option<String>, archived: Option<bool>) -> CResult<()> {
+        let name = name.map(|n| crate::thread_words::name_of(&n)).transpose().map_err(|e| ClientError::Invalid(e.into()))?;
         self.edit(server, |m| {
             let mut t = m.threads.get(id).cloned().ok_or_else(|| ClientError::Invalid("no such thread".into()))?;
-            if let Some(n) = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) {
-                if n.chars().count() > crate::thread_words::NAME_MAX {
-                    return Err(ClientError::Invalid("a thread's name is 100 characters at most".into()));
-                }
-                t.name = n;
+            if let Some(n) = &name {
+                t.name = n.clone();
             }
             if let Some(a) = archived {
                 t.archived = a;
@@ -3264,6 +3271,15 @@ impl Client {
     where
         F: FnOnce(&mut Manifest) -> CResult<()>,
     {
+        self.edit_and(server, f, |_| {}).await
+    }
+
+    /// [`Client::edit`], with what else the engine is to note (`and`) in
+    /// one go with it, before anything goes out.
+    async fn edit_and<F>(&self, server: &ServerId, f: F, and: impl FnOnce(&mut Engine)) -> CResult<Manifest>
+    where
+        F: FnOnce(&mut Manifest) -> CResult<()>,
+    {
         let (base, mut next) = {
             let e = self.inner.engine.lock().unwrap();
             (e.manifest(server).cloned().ok_or(ClientError::NoServer)?, e.begin_edit(server).ok_or(ClientError::NoServer)?)
@@ -3282,6 +3298,7 @@ impl Client {
             // top of it, as for a lost race.
             let next = if cur.as_parent() != base.as_parent() { crate::delta::rebase(&base, &next, &cur, e.me()) } else { next };
             let cmds = e.publish(next)?;
+            and(&mut e);
             (cmds, e.manifest(server).cloned().ok_or(ClientError::NoServer)?)
         };
         self.emit(vec![
@@ -3718,10 +3735,13 @@ impl Client {
     }
 
     /// Remove a channel: drop it from the manifest, empty its group, leave.
+    /// What Signal doesn't take of that is done later (client/unfinished.rs).
     pub async fn delete_channel(&self, server: &ServerId, channel: &ChannelId) -> CResult<()> {
         let m = self.manifest(server).ok_or(ClientError::NoServer)?;
         let ch = m.channel(channel).cloned().ok_or_else(|| ClientError::Invalid("no such channel".into()))?;
-        self.edit(server, |m| {
+        let admin = self.capabilities().group_admin;
+        let left = vec![LeftGroup { group: ch.group.id, deleted: Some(ch.name.clone()) }];
+        let change = |m: &mut Manifest| {
             m.channels.retain(|c| &c.id != channel);
             m.stages.remove(channel);
             let gone: Vec<String> = m.threads.values().filter(|t| &t.channel == channel).map(|t| t.id.clone()).collect();
@@ -3729,20 +3749,15 @@ impl Client {
                 m.threads.remove(&id);
             }
             Ok(())
+        };
+        self.edit_and(server, change, |e| {
+            if admin {
+                e.leave_later(server, &m.name, left);
+            }
         })
         .await?;
-        if self.capabilities().group_admin {
-            if let Some(info) = self.group_info(&ch.group.id) {
-                let others: Vec<Aci> = info.members.iter().filter(|a| *a != &self.me()).cloned().collect();
-                if !others.is_empty() {
-                    let _ = self
-                        .inner
-                        .backend
-                        .update_group(&ch.group.id, GroupChange { remove_members: others, ..Default::default() })
-                        .await;
-                }
-            }
-            let _ = self.inner.backend.leave_group(&ch.group.id).await;
+        if admin {
+            self.carry_on_now(server).await;
         }
         Ok(())
     }
@@ -3860,21 +3875,23 @@ impl Client {
         .map(|_| ())
     }
 
+    /// Leave a server and its Signal groups; those Signal doesn't let us
+    /// out of now, later (client/unfinished.rs).
     pub async fn leave_server(&self, server: &ServerId) -> CResult<()> {
         let me = self.me();
         let m = self.manifest(server).ok_or(ClientError::NoServer)?;
         if m.owner == me {
             return Err(ClientError::Invalid("the owner can't leave; transfer ownership first".into()));
         }
-        self.edit(server, |m| {
+        // The control group last: the edit goes out there.
+        let groups = m.channels.iter().map(|c| c.group.id).chain([m.control_group.id]).map(|group| LeftGroup { group, deleted: None }).collect();
+        let change = |m: &mut Manifest| {
             m.members.remove(&me);
             m.removed.insert(me.clone());
             Ok(())
-        })
-        .await?;
-        for g in std::iter::once(m.control_group.id).chain(m.channels.iter().map(|c| c.group.id)) {
-            let _ = self.inner.backend.leave_group(&g).await;
-        }
+        };
+        self.edit_and(server, change, |e| e.leave_later(server, &m.name, groups)).await?;
+        self.carry_on_now(server).await;
         Ok(())
     }
 

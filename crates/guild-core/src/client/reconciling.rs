@@ -25,7 +25,7 @@ pub(crate) struct Repair {
     /// groups again, and in a busy one that would be a try each time: the
     /// same change waits until it's `due`.
     failed: BTreeMap<GroupId, GroupChange>,
-    /// Groups we've said this about already.
+    /// Groups we've said Signal refuses to change.
     told: BTreeSet<GroupId>,
 }
 pub(crate) type Repairs = HashMap<ServerId, Repair>;
@@ -109,6 +109,7 @@ impl Client {
             return Ok(Plan::default());
         };
         self.leave_it_to_the_owner(server).await;
+        self.send_changes_if_due(server).await;
         self.admit_through_link(server).await;
         loop {
             let plan = self.reconcile_once(server).await;
@@ -219,6 +220,7 @@ impl Client {
         let mut trouble: BTreeMap<GroupId, Trouble> = BTreeMap::new();
         let mut failed: BTreeMap<GroupId, GroupChange> = BTreeMap::new();
         let mut tried = false;
+        let mut errors: Vec<(GroupId, BackendError)> = vec![];
         for (gid, change) in removals::in_order(&plan, &control) {
             // A group whose removal failed isn't worth a second request now.
             if trouble.contains_key(&gid) {
@@ -247,15 +249,14 @@ impl Client {
                     let t = Trouble::of(&e);
                     trouble.insert(gid, t);
                     failed.insert(gid, change);
-                    if self.inner.repairs.lock().unwrap().entry(server.clone()).or_default().told.insert(gid) {
-                        self.notice(self.group_change_notice(server, &gid, &e));
-                    }
+                    errors.push((gid, e));
                     if t.holds_all() {
                         break;
                     }
                 }
             }
         }
+        self.tell_errors(server, errors);
         // Nothing new to say about what only waited.
         if tried || trouble.is_empty() {
             self.settle_repair(server, trouble, failed);
@@ -267,6 +268,26 @@ impl Client {
             self.emit(vec![Change::Members { server: server.0.clone() }]);
         }
         plan
+    }
+
+    /// A pass's failures, in one notice (two if Signal refused some and
+    /// the rest only didn't get there), unless said already.
+    fn tell_errors(&self, server: &ServerId, errors: Vec<(GroupId, BackendError)>) {
+        if errors.is_empty() {
+            return;
+        }
+        let (refused, later): (Vec<_>, Vec<_>) = errors.into_iter().partition(|(_, e)| Trouble::of(e) == Trouble::Refused);
+        let news = {
+            let mut repairs = self.inner.repairs.lock().unwrap();
+            let told = &mut repairs.entry(server.clone()).or_default().told;
+            refused.iter().filter(|(g, _)| told.insert(*g)).count() > 0
+        };
+        for (errors, say) in [(&refused, news), (&later, !later.is_empty() && self.first_said(server, Trouble::Later, false))] {
+            if let Some((_, e)) = errors.first().filter(|_| say) {
+                let groups: Vec<GroupId> = errors.iter().map(|(g, _)| *g).collect();
+                self.notice(self.group_change_notice(server, &groups, e));
+            }
+        }
     }
 
     /// Pick up the new group state right away rather than waiting for the
@@ -312,6 +333,8 @@ impl Client {
         let mut repairs = self.inner.repairs.lock().unwrap();
         if trouble.is_empty() {
             repairs.remove(server);
+            drop(repairs);
+            self.all_quiet(server);
             return;
         }
         let r = repairs.entry(server.clone()).or_default();

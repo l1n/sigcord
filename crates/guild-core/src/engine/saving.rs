@@ -90,6 +90,7 @@ impl Command {
         match self {
             Interaction(_) | AppInvite(_) | PostAppAnswer { .. } | ShowModal(_) | AutoModAct { .. } | Crosspost { .. } | Send { .. } => true,
             SendControl { .. }
+            | SendChanges { .. }
             | SendSnapshot { .. }
             | FetchSnapshot { .. }
             | AnswerHistory { .. }

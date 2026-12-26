@@ -87,6 +87,7 @@ impl MapScreen {
 
     pub(super) fn render_panel(&mut self, w: f64, h: f64, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let said = self.said.as_ref().map(|(text, err)| div().pb_2().text_sm().text_color(if *err { t::danger_text() } else { t::green() }).child(SharedString::from(text.clone())));
+        self.open_ticks(window, cx);
         let trip = self.render_trip(cx);
         let body = self.render_putting(cx).map(|d| d.into_any_element());
         let body = body.or_else(|| self.trip_pick.clone().map(|(dest, to)| self.render_trip_pick(dest, to, cx).into_any_element()));
@@ -583,27 +584,13 @@ impl MapScreen {
             TripDest::Place { name, .. } => name.clone(),
             TripDest::Friend { name, .. } => name.clone(),
         };
-        let mut col = div().flex().flex_col().gap_1().child(div().text_color(t::text_strong()).child(SharedString::from(format!("On my way to {name}")))).child(note("Who should know? They'll see you precisely until you arrive or stop."));
-        for (i, p) in self.people.clone().into_iter().enumerate() {
-            let on = to.contains(&p.aci);
-            let aci = p.aci.clone();
-            col = col.child(gpui_kit::component::checkbox::Checkbox::new(("map-trip-to", i)).label(p.name.clone()).checked(on).on_click(cx.listener(move |s, v: &bool, _, cx| {
-                if let Some((_, to)) = s.trip_pick.as_mut() {
-                    if *v {
-                        to.insert(aci.clone());
-                    } else {
-                        to.remove(&aci);
-                    }
-                }
-                cx.notify();
-            })));
-        }
-        col.child(
+        let col = div().flex().flex_col().gap_1().child(div().text_color(t::text_strong()).child(SharedString::from(format!("On my way to {name}")))).child(note("Who should know? They'll see you precisely until you arrive or stop."));
+        col.child(self.render_ticks(cx)).child(
             div()
                 .pt_1()
                 .flex()
                 .gap_2()
-                .child(Button::new("map-trip-go").small().primary().label("Start").disabled(to.is_empty()).on_click(cx.listener(|s, _, _, cx| s.start_trip(cx))))
+                .child(Button::new("map-trip-go").debug_selector(|| "map-trip-go".into()).small().primary().label("Start").disabled(to.is_empty()).on_click(cx.listener(|s, _, _, cx| s.start_trip(cx))))
                 .child(Button::new("map-trip-cancel").small().ghost().label("Cancel").on_click(cx.listener(|s, _, _, cx| {
                     s.trip_pick = None;
                     cx.notify();

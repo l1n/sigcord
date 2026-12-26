@@ -74,9 +74,10 @@ are core's.
   to open it, and an introduction goes there unless unticked.
 * **They'll see each other.** Members of a group hold each other's profile
   keys, so both see the other's Signal name and photo. The confirm says so.
-* **Left out.** Signal starts new groups with the account's default
-  disappearing-message timer; we don't read that setting, so ours start
-  with none.
+* **The default timer.** A new group starts with the account's
+  disappearing-message timer ("Default timer for new chats"), as Signal's
+  own do: `ChatOrganisation::default_timer`, read from the account record
+  with the rest. Not read yet (just linked), it starts with none.
 
 ## A person's menu (`person_menu.rs`, `app/moderation.rs`, `lib/person_menu.dart`)
 

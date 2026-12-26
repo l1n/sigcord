@@ -1,27 +1,48 @@
 //! The lists a composer opens as you type: "/" commands and what one takes
 //! (slash.rs), "@" (mention.rs) and ":" (emoji_suggest.rs). The channel's
-//! composer and the open thread's (or post's) both have them; one is typed
-//! in at a time, so there's one of each list, and `lists_in_thread` says
-//! whose they are.
+//! composer, the open thread's (or post's) and New Post's message have them;
+//! one is typed in at a time, so there's one of each list, and `lists_in`
+//! says whose they are.
 
 use super::*;
+
+/// Whose the open lists are.
+#[derive(Clone, Default, PartialEq)]
+pub(super) enum ListsIn {
+    #[default]
+    Chat,
+    Thread,
+    /// New Post's message, in its dialog (forum.rs): no "/" commands, as a
+    /// post starts with a message.
+    Post(WeakEntity<MessageBox>),
+}
 
 impl GuildApp {
     /// The composer the lists are about.
     pub(super) fn list_box(&self) -> Entity<MessageBox> {
-        self.thread.as_ref().filter(|_| self.lists_in_thread).map_or(&self.composer, |t| &t.composer).clone()
+        match &self.lists_in {
+            ListsIn::Chat => None,
+            ListsIn::Thread => self.thread.as_ref().map(|t| t.composer.clone()),
+            ListsIn::Post(b) => b.upgrade(),
+        }
+        .unwrap_or_else(|| self.composer.clone())
     }
 
     /// Something was typed in that composer: open, update or close them.
-    pub(super) fn update_lists(&mut self, in_thread: bool, cx: &mut Context<Self>) {
-        self.lists_in_thread = in_thread;
-        self.update_slash(cx);
+    pub(super) fn update_lists(&mut self, whose: ListsIn, cx: &mut Context<Self>) {
+        if matches!(whose, ListsIn::Post(_)) {
+            (self.slash, self.command_hint) = (None, None);
+        }
+        self.lists_in = whose;
+        if !matches!(self.lists_in, ListsIn::Post(_)) {
+            self.update_slash(cx);
+        }
         self.update_mention(cx);
         self.update_emoji_popup(cx);
     }
 
     pub(super) fn close_lists(&mut self) {
-        self.lists_in_thread = false;
+        self.lists_in = ListsIn::Chat;
         self.mention = None;
         self.slash = None;
         self.emoji_popup = None;
@@ -29,8 +50,8 @@ impl GuildApp {
     }
 
     /// Whether that composer has a list the keyboard moves in.
-    pub(super) fn list_open(&self, in_thread: bool) -> bool {
-        self.lists_in_thread == in_thread && (self.slash.is_some() || self.mention.is_some() || self.emoji_popup.is_some())
+    pub(super) fn list_open(&self, whose: &ListsIn) -> bool {
+        self.lists_in == *whose && (self.slash.is_some() || self.mention.is_some() || self.emoji_popup.is_some())
     }
 
     fn move_in_list(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -44,8 +65,8 @@ impl GuildApp {
     }
 
     /// Enter or Tab: take the highlighted row. False if no list is open.
-    pub(super) fn pick_in_list(&mut self, in_thread: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.list_open(in_thread) {
+    pub(super) fn pick_in_list(&mut self, whose: &ListsIn, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.list_open(whose) {
             return false;
         }
         if self.slash.is_some() {
@@ -60,30 +81,33 @@ impl GuildApp {
 
     /// Around a composer's box: while a list is open, arrows, Tab, Enter
     /// and Escape drive it instead of the text.
-    pub(super) fn with_list_keys(&self, field: Div, in_thread: bool, cx: &mut Context<Self>) -> Div {
+    pub(super) fn with_list_keys(&self, field: Div, whose: ListsIn, cx: &mut Context<Self>) -> Div {
+        let of = whose.clone();
         let pick = move |this: &mut Self, w: &mut Window, cx: &mut Context<Self>| {
-            if this.pick_in_list(in_thread, w, cx) {
+            if this.pick_in_list(&of, w, cx) {
                 cx.stop_propagation();
             }
         };
+        let of = whose.clone();
         let step = move |this: &mut Self, delta: isize, cx: &mut Context<Self>| {
-            if this.list_open(in_thread) {
+            if this.list_open(&of) {
                 this.move_in_list(delta, cx);
                 cx.stop_propagation();
             }
         };
+        let (up, down, tab) = (step.clone(), step, pick.clone());
         field
-            .capture_action(cx.listener(move |this, _: &MoveUp, _, cx| step(this, -1, cx)))
-            .capture_action(cx.listener(move |this, _: &MoveDown, _, cx| step(this, 1, cx)))
+            .capture_action(cx.listener(move |this, _: &MoveUp, _, cx| up(this, -1, cx)))
+            .capture_action(cx.listener(move |this, _: &MoveDown, _, cx| down(this, 1, cx)))
             // Not Shift+Enter, which starts a line, nor an input method's.
             .capture_action(cx.listener(move |this, e: &Enter, w, cx| {
                 if !e.shift && !this.list_box().read(cx).is_composing() {
                     pick(this, w, cx)
                 }
             }))
-            .capture_action(cx.listener(move |this, _: &IndentInline, w, cx| pick(this, w, cx)))
+            .capture_action(cx.listener(move |this, _: &IndentInline, w, cx| tab(this, w, cx)))
             .capture_action(cx.listener(move |this, _: &Escape, _, cx| {
-                if this.list_open(in_thread) {
+                if this.list_open(&whose) {
                     this.close_lists();
                     cx.notify();
                     cx.stop_propagation();
@@ -92,8 +116,8 @@ impl GuildApp {
     }
 
     /// The one to show above that composer: never two at a time.
-    pub(super) fn render_lists(&mut self, in_thread: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.lists_in_thread != in_thread {
+    pub(super) fn render_lists(&mut self, whose: &ListsIn, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.lists_in != *whose {
             return None;
         }
         self.render_slash_popup(cx).or_else(|| self.render_mention_popup(cx)).or_else(|| self.render_emoji_popup(cx)).or_else(|| self.render_command_hint(cx))
@@ -112,6 +136,6 @@ impl GuildApp {
     pub fn debug_type_in_thread(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(t) = self.thread.as_ref() else { return };
         message_box::put(&t.composer.clone(), text.to_string(), window, cx);
-        self.update_lists(true, cx);
+        self.update_lists(ListsIn::Thread, cx);
     }
 }

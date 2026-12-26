@@ -208,7 +208,7 @@ fn the_member_lists_app_line_is_cores(cx: &mut TestAppContext) {
     let lines: Vec<(bool, bool, String)> = cx.update(|_, cx| app.read(cx).members.sections.iter().flat_map(|s| &s.members).map(|m| (m.uses_client, m.syncs, m.client_line.clone())).collect());
     assert!(!lines.is_empty());
     for (uses, syncs, line) in lines {
-        assert_eq!(line, guild_core::menu_words::client_line(uses, syncs));
+        assert!([true, false].iter().any(|h| line == guild_core::menu_words::client_line(uses, syncs, *h)), "{line}");
     }
 }
 

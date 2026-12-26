@@ -101,25 +101,30 @@ class MapStickerCard extends StatelessWidget {
   }
 }
 
+/// The map's people picker, ticking [to].
+typedef TickPeople = Widget Function(Set<String> to, void Function() changed);
+
 /// Asks which, then for whom, and puts it up: [at] is core's `At` ({'spot': [lat, lon]}
 /// or {'friend': aci}), [pin] the friend's name for the latter.
 Future<void> showPutSticker(BuildContext context,
-    {required MapSource src, required Json at, String? pin, required List<Json> friends, required Future<void> Function(String, Map<String, dynamic>) run}) async {
-  final art = friends.isEmpty ? null : await src.pickArt(context);
-  if (!context.mounted || (art == null && friends.isNotEmpty)) return;
+    {required MapSource src, required Json at, String? pin, required bool nobody, required TickPeople who, required Future<void> Function(String, Map<String, dynamic>) run}) async {
+  final art = nobody ? null : await src.pickArt(context);
+  if (!context.mounted || (art == null && !nobody)) return;
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
-    builder: (_) => PutStickerSheet(src: src, at: at, pin: pin, friends: friends, art: art, run: run),
+    builder: (_) => PutStickerSheet(src: src, at: at, pin: pin, nobody: nobody, who: who, art: art, run: run),
   );
 }
 
 class PutStickerSheet extends StatefulWidget {
-  const PutStickerSheet({super.key, required this.src, required this.at, this.pin, required this.friends, this.art, required this.run});
+  const PutStickerSheet({super.key, required this.src, required this.at, this.pin, required this.nobody, required this.who, this.art, required this.run});
   final MapSource src;
   final Json at;
   final String? pin;
-  final List<Json> friends;
+  /// No friend on our map to see one.
+  final bool nobody;
+  final TickPeople who;
 
   /// What was picked (null: there's nobody to see it).
   final Json? art;
@@ -150,41 +155,33 @@ class _PutStickerSheetState extends State<PutStickerSheet> {
 
   @override
   Widget build(BuildContext context) {
-    Widget note(String t) => Text(t, style: TextStyle(color: Palette.muted, fontSize: 12));
+    // The picker has its own margins.
+    Widget pad(Widget child) => Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: child);
+    Widget note(String t) => pad(Text(t, style: TextStyle(color: Palette.muted, fontSize: 12)));
     return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
-        child: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text(words['title'] as String, style: TextStyle(color: Palette.header, fontSize: 16, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            if (widget.friends.isEmpty)
-              note(words['nobody'] as String)
-            else ...[
-              Center(
-                child: InkWell(
-                  key: const ValueKey('map-art'),
-                  borderRadius: BorderRadius.circular(16),
-                  onTap: _change,
-                  child: Padding(padding: const EdgeInsets.all(8), child: MapStickerFace(src: widget.src, s: art!, size: 88)),
-                ),
+      child: SingleChildScrollView(
+        padding: EdgeInsets.only(top: 16, bottom: 16 + MediaQuery.viewInsetsOf(context).bottom),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          pad(Text(words['title'] as String, style: TextStyle(color: Palette.header, fontSize: 16, fontWeight: FontWeight.bold))),
+          const SizedBox(height: 8),
+          if (widget.nobody)
+            note(words['nobody'] as String)
+          else ...[
+            Center(
+              child: InkWell(
+                key: const ValueKey('map-art'),
+                borderRadius: BorderRadius.circular(16),
+                onTap: _change,
+                child: Padding(padding: const EdgeInsets.all(8), child: MapStickerFace(src: widget.src, s: art!, size: 88)),
               ),
-              const SizedBox(height: 8),
-              if (widget.pin == null)
-                for (final f in widget.friends)
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    title: Text(f['name'] as String, style: TextStyle(color: Palette.text, fontSize: 14)),
-                    value: to.contains(f['aci']),
-                    onChanged: (on) => setState(() => on == true ? to.add(f['aci'] as String) : to.remove(f['aci'])),
-                  ),
-              note(words['note'] as String),
-              const SizedBox(height: 12),
-              FilledButton(onPressed: art == null || (widget.pin == null && to.isEmpty) ? null : _put, child: Text(words['action'] as String)),
-            ],
-          ]),
-        ),
+            ),
+            const SizedBox(height: 8),
+            if (widget.pin == null) widget.who(to, () => setState(() {})),
+            note(words['note'] as String),
+            const SizedBox(height: 12),
+            pad(FilledButton(onPressed: art == null || (widget.pin == null && to.isEmpty) ? null : _put, child: Text(words['action'] as String))),
+          ],
+        ]),
       ),
     );
   }

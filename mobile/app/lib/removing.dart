@@ -1,5 +1,6 @@
 // People Signal's groups may still hold though they were taken out of the
-// server, on top of the member list until they're out. Core says who,
+// server, on top of the member list until they're out; and on Home, what of
+// our own changes isn't finished (core's unfinished.rs). Core says who,
 // where, how it's going and whether Try Again helps (removals.rs, on the
 // members view); the desktop's removing.rs draws the same.
 
@@ -44,7 +45,8 @@ class RemovingCard extends StatelessWidget {
           const SizedBox(height: 8),
           FilledButton(
             key: const ValueKey('retry-removals'),
-            onPressed: () => store.run(() => store.guild.call('retry_removals', {'server': store.serverId})),
+            onPressed: () => store.run(() =>
+                store.isHome ? store.guild.call('retry_unfinished') : store.guild.call('retry_removals', {'server': store.serverId})),
             child: Text(retry),
           ),
         ],

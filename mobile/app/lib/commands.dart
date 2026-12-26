@@ -11,59 +11,53 @@ import 'mod_reason.dart' show confirmAsk;
 import 'pure.dart';
 import 'slash_builtin.dart' show BuiltinAvatar, BuiltinBadge;
 import 'store.dart';
+import 'suggestion_box.dart';
 import 'theme.dart';
 
 /// The composer's list while the draft is "/" and a name: tapping one fills
 /// in "/name ".
 class CommandSuggestions extends StatelessWidget {
-  const CommandSuggestions({super.key, required this.store, required this.typed, required this.commands, required this.onPick});
+  const CommandSuggestions({super.key, required this.store, required this.typed, required this.commands, required this.onPick, this.selected});
   final GuildStore store;
   final String typed;
   final List<Json> commands;
   final void Function(Json) onPick;
+  final int? selected;
 
   @override
-  Widget build(BuildContext context) => Container(
-        constraints: const BoxConstraints(maxHeight: 260),
-        decoration: BoxDecoration(color: Palette.sidebar, border: Border(top: BorderSide(color: Palette.rail))),
-        // The tiles' ink paints on this, above the box's colour.
-        child: Material(
-          type: MaterialType.transparency,
-          child: ListView(shrinkWrap: true, padding: const EdgeInsets.symmetric(vertical: 4), children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
-              child: Text(typed.length > 1 ? 'COMMANDS MATCHING ${typed.toUpperCase()}' : 'COMMANDS',
-                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Palette.muted)),
+  Widget build(BuildContext context) => SuggestionBox(
+        header: typed.length > 1 ? 'COMMANDS MATCHING ${typed.toUpperCase()}' : 'COMMANDS',
+        maxHeight: 260,
+        selected: selected,
+        rows: [
+          for (final c in commands)
+            ListTile(
+              dense: true,
+              visualDensity: VisualDensity.compact,
+              leading: c['builtin'] == true
+                  ? const BuiltinAvatar()
+                  : PersonAvatar(store: store, name: c['bot_name'] as String? ?? '', seed: c['bot'] as String? ?? '', radius: 14),
+              title: Text.rich(TextSpan(children: [
+                TextSpan(text: '/${c['name']}', style: TextStyle(fontWeight: FontWeight.w700, color: Palette.header)),
+                if ((c['usage'] as String? ?? '').isNotEmpty)
+                  TextSpan(text: '  ${c['usage']}', style: TextStyle(fontFamily: 'monospace', fontSize: 12.5, color: Palette.muted)),
+              ])),
+              subtitle: (c['description'] as String? ?? '').isEmpty
+                  ? null
+                  : Text(c['description'] as String,
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.text)),
+              trailing: c['builtin'] == true
+                  ? const BuiltinBadge()
+                  : (c['app'] as String? ?? '').isNotEmpty
+                      ? const AppBadge()
+                  : ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 96),
+                      child: EmojiText(c['bot_name'] as String? ?? '',
+                          store: store, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: Palette.muted)),
+                    ),
+              onTap: () => onPick(c),
             ),
-            for (final c in commands)
-              ListTile(
-                dense: true,
-                visualDensity: VisualDensity.compact,
-                leading: c['builtin'] == true
-                    ? const BuiltinAvatar()
-                    : PersonAvatar(store: store, name: c['bot_name'] as String? ?? '', seed: c['bot'] as String? ?? '', radius: 14),
-                title: Text.rich(TextSpan(children: [
-                  TextSpan(text: '/${c['name']}', style: TextStyle(fontWeight: FontWeight.w700, color: Palette.header)),
-                  if ((c['usage'] as String? ?? '').isNotEmpty)
-                    TextSpan(text: '  ${c['usage']}', style: TextStyle(fontFamily: 'monospace', fontSize: 12.5, color: Palette.muted)),
-                ])),
-                subtitle: (c['description'] as String? ?? '').isEmpty
-                    ? null
-                    : Text(c['description'] as String,
-                        maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.text)),
-                trailing: c['builtin'] == true
-                    ? const BuiltinBadge()
-                    : (c['app'] as String? ?? '').isNotEmpty
-                        ? const AppBadge()
-                    : ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 96),
-                        child: EmojiText(c['bot_name'] as String? ?? '',
-                            store: store, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: Palette.muted)),
-                      ),
-                onTap: () => onPick(c),
-              ),
-          ]),
-        ),
+        ],
       );
 }
 

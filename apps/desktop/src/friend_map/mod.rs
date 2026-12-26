@@ -47,13 +47,13 @@ use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use guild_core::friend_map::no_location::NoLocation;
-use guild_core::friend_map::person::Pick;
+use guild_core::friend_map::person::{Pick, TickFor};
 use guild_core::friend_map::places::PlaceKind;
 use guild_core::friend_map::shape::StoryView;
 use guild_core::friend_map::stickers::At;
 use guild_core::friend_map::trip::TripDest;
 use guild_core::friend_map::words::{self, distance, eta};
-use guild_core::friend_map::{FriendView, MapEvent, MapView, Person, Share, ShareMode, ShareView};
+use guild_core::friend_map::{FriendView, MapEvent, MapView, Share, ShareMode, ShareView};
 use guild_core::map_stage::look::{self, WORDS};
 use guild_core::map_stage::{Act, Camera, Frame, Pin, Stage, View, ME};
 use guild_core::{Aci, Client};
@@ -279,7 +279,6 @@ pub struct MapScreen {
     client: Client,
     rt: Rt,
     view: MapView,
-    people: Vec<Person>,
     /// Where the map looks and how it moves, who gathers, who's off its
     /// edge: core's. What was done to it since the last frame is in `acts`.
     stage: Stage,
@@ -316,6 +315,8 @@ pub struct MapScreen {
     /// or (`asking`) to ask where they are.
     picks: Option<Vec<Pick>>,
     asking: bool,
+    /// Whom the open form that ticks people offers; None while none's open.
+    ticks: Option<(TickFor, Vec<Pick>)>,
     find_person: Entity<InputState>,
     /// The search over friends and places.
     find: Entity<InputState>,
@@ -385,8 +386,12 @@ impl MapScreen {
         })
         .detach();
         cx.subscribe(&find_person, |s, _, e: &InputEvent, cx| {
-            if matches!(e, InputEvent::Change) && s.picks.is_some() {
-                s.find_people(cx);
+            if matches!(e, InputEvent::Change) {
+                if s.ticks.is_some() {
+                    s.find_ticks(cx);
+                } else if s.picks.is_some() {
+                    s.find_people(cx);
+                }
             }
         })
         .detach();
@@ -404,7 +409,6 @@ impl MapScreen {
         .detach();
         OPEN.store(true, Ordering::SeqCst);
         let view = client.map_view();
-        let people = client.map_people();
         // Map changes reload the view; moments show as a banner here too.
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<MapEvent>();
         let mut sub = client.map_events();
@@ -452,7 +456,6 @@ impl MapScreen {
             client,
             rt,
             view,
-            people,
             stage: Stage::new(Camera::new(20.0, 0.0, 2.0)),
             acts: vec![],
             pins,
@@ -475,6 +478,7 @@ impl MapScreen {
             panel_scroll: ScrollHandle::new(),
             picks: None,
             asking: false,
+            ticks: None,
             find_person,
             find,
             message,
@@ -731,6 +735,63 @@ impl MapScreen {
         let query = self.find_person.read(cx).value().to_string();
         self.picks = Some(if self.asking { self.client.map_ask_pick(&query) } else { self.client.map_pick(&query) });
         cx.notify();
+    }
+
+    /// The form open that ticks people, and whom it has.
+    fn ticking(&mut self) -> Option<(TickFor, &mut BTreeSet<Aci>)> {
+        match (self.stickers.ticked(), self.trip_pick.as_mut()) {
+            (Some(to), _) => Some((TickFor::Sticker, to)),
+            (None, Some((_, to))) => Some((TickFor::Trip, to)),
+            _ => None,
+        }
+    }
+
+    /// Whom core offers it for what's typed.
+    fn find_ticks(&mut self, cx: &mut Context<Self>) {
+        let query = self.find_person.read(cx).value().to_string();
+        let form = self.ticking().map(|(f, to)| (f, to.clone()));
+        self.ticks = form.map(|(f, to)| (f, self.client.map_tick(&query, f, &to)));
+        cx.notify();
+    }
+
+    /// Before the panel draws: a form that ticks people starts with an
+    /// empty search, however it was opened.
+    fn open_ticks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let form = self.ticking().map(|(f, _)| f);
+        if form == self.ticks.as_ref().map(|t| t.0) {
+            return;
+        }
+        if form.is_some() {
+            self.find_person.update(cx, |i, cx| i.set_value("", window, cx));
+        }
+        self.find_ticks(cx);
+    }
+
+    /// The app's people picker, ticking those the open form is for.
+    fn render_ticks(&mut self, cx: &mut Context<Self>) -> Div {
+        let to = self.ticking().map(|(_, to)| to.clone()).unwrap_or_default();
+        let picks = self.ticks.clone().map(|t| t.1).unwrap_or_default();
+        let empty = picks.is_empty().then_some(self.view.pick_words.empty);
+        let mut rows = vec![];
+        for (i, p) in picks.into_iter().enumerate() {
+            let face = self.face(&p.aci, &p.name, 28.0, cx);
+            let name = p.name.clone();
+            rows.push(
+                people_picker::person_row(("map-tick", i), face, &p.name, p.line.as_deref())
+                    .debug_selector(move || format!("map-tick-{name}"))
+                    .child(people_picker::tick(to.contains(&p.aci)))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if let Some((_, to)) = s.ticking() {
+                            if !to.remove(&p.aci) {
+                                to.insert(p.aci.clone());
+                            }
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        people_picker::picker("map-ticks", &self.find_person, rows, empty)
     }
 
     /// Open `who`'s share settings, whether or not we share with them.

@@ -180,7 +180,6 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
   late final MapTiles tiles = MapTiles(src.tile);
   @override
   List<MapFriend> friends = const [];
-  List<Json> people = [];
   /// Whose map it is, linked, as their licences ask: (words, URL).
   List<(String, String)> credits = [];
   /// Why the map isn't loading, in guild-map's words.
@@ -381,7 +380,6 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
       setState(() {
         _view = (r['view'] as Map).cast<String, dynamic>();
         friends = [for (final f in ((view['friends'] as List?) ?? const []).cast<Json>()) MapFriend(f)];
-        people = ((r['people'] as List?) ?? []).cast<Json>();
         credits = [for (final c in ((r['credits'] as List?) ?? const []).cast<List>()) (c[0] as String, c[1] as String)];
         trouble = r['trouble'] as String?;
         if (selected != null && !friends.any((f) => f.aci == selected)) selected = null;
@@ -911,7 +909,7 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
 
   @override
   void sticker(Json at, String? pin) =>
-      showPutSticker(context, src: src, at: at, pin: pin, friends: ((view['sticker_friends'] as List?) ?? const []).cast<Json>(), run: run);
+      showPutSticker(context, src: src, at: at, pin: pin, nobody: ((view['sticker_friends'] as List?) ?? const []).isEmpty, who: (to, changed) => _ticks('sticker', to, changed), run: run);
 
   /// A tap opens its card; a drag moves one of ours at a spot.
   Widget? _stickerOnMap(Json s, Size size) {
@@ -1163,36 +1161,52 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
   @override
   void shareWith(Json person) => openShareChooser(this, person, first: _locationFirst);
 
+  /// The app's people picker in a form that ticks several. Those ticked
+  /// stay listed, whatever's searched.
+  Widget _ticks(String form, Set<String> to, void Function() changed) => PeoplePicker(
+        hint: _pickWords['search'] as String? ?? '',
+        empty: _pickWords['empty'] as String? ?? '',
+        find: (q) async => ((await src.call('map_tick', {'for': form, 'query': q, 'ticked': to.toList()})) as List? ?? const []).cast<Json>(),
+        face: (p) => face(p['aci'] as String, p['name'] as String? ?? '', 36),
+        picked: to,
+        maxHeight: 240,
+        onTap: (p) {
+          if (!to.remove(p['aci'])) to.add(p['aci'] as String);
+          changed();
+        },
+      );
+
   @override
   void trip(Map<String, dynamic> dest, String name, Set<String> to) {
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(builder: (ctx, set) {
+        Widget pad(Widget child) => Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: child);
         return SafeArea(
-          child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(16), children: [
-            Text('On my way to $name', style: TextStyle(color: Palette.header, fontSize: 16, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 4),
-            Text('Who should know? They’ll see you precisely until you arrive or stop.', style: TextStyle(color: Palette.muted, fontSize: 12)),
-            for (final p in people)
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(p['name'] as String? ?? '', style: TextStyle(color: Palette.text)),
-                value: to.contains(p['aci']),
-                onChanged: (on) => set(() => on == true ? to.add(p['aci'] as String) : to.remove(p['aci'])),
-              ),
-            const SizedBox(height: 8),
-            FilledButton(
-              onPressed: to.isEmpty
-                  ? null
-                  : () async {
-                      Navigator.pop(ctx);
-                      // A trip shares precisely until arrival: it needs the location.
-                      if (!await _locationFirst()) return;
-                      await run('map_start_trip', {'dest': dest, 'to': to.toList()});
-                    },
-              child: const Text('Start'),
-            ),
-          ]),
+          child: SingleChildScrollView(
+            // Above the keyboard.
+            padding: EdgeInsets.only(top: 16, bottom: 16 + MediaQuery.viewInsetsOf(ctx).bottom),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              pad(Text('On my way to $name', style: TextStyle(color: Palette.header, fontSize: 16, fontWeight: FontWeight.bold))),
+              const SizedBox(height: 4),
+              pad(Text('Who should know? They’ll see you precisely until you arrive or stop.', style: TextStyle(color: Palette.muted, fontSize: 12))),
+              const SizedBox(height: 8),
+              _ticks('trip', to, () => set(() {})),
+              const SizedBox(height: 8),
+              pad(FilledButton(
+                onPressed: to.isEmpty
+                    ? null
+                    : () async {
+                        Navigator.pop(ctx);
+                        // A trip shares precisely until arrival: it needs the location.
+                        if (!await _locationFirst()) return;
+                        await run('map_start_trip', {'dest': dest, 'to': to.toList()});
+                      },
+                child: const Text('Start'),
+              )),
+            ]),
+          ),
         );
       }),
     );

@@ -1,33 +1,36 @@
 // The lists a composer opens above its box as you type: "@" (whom to
 // mention), ":" (emoji) and "/" (commands, then what one takes). The
-// channel's composer and a thread's or post's both have them, so they live
-// here. What opens each, what it offers and how what's picked goes out are
+// channel's composer, a thread's or post's and New Post's message have
+// them, so they live here. What opens each, what it offers and how what's picked goes out are
 // core's (guild_core::mention, emoji::complete, slash_builtin), as on the
 // computer (app/composer_lists.rs).
 
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'commands.dart' show CommandOptionsHint, CommandSuggestions;
 import 'emoji.dart' show EmojiText;
 import 'emoji_suggest.dart';
+import 'enter_key.dart';
 import 'mention_field.dart';
 import 'dms.dart' show PersonAvatar;
 import 'pure.dart';
 import 'store.dart';
+import 'suggestion_box.dart';
 import 'theme.dart';
 
 /// What's open for one box, following what's typed in [text].
 class ComposerLists extends ChangeNotifier {
-  ComposerLists({required this.store, required this.text, required this.editing, this.focus, this.thread}) {
+  ComposerLists({required this.store, required this.text, required this.noCommands, this.focus, this.thread}) {
     text.addListener(_typed);
   }
   final GuildStore store;
   final MentionController text;
   final FocusNode? focus;
 
-  /// An edit takes no commands.
-  final bool Function() editing;
+  /// An edit takes no commands, nor does the message a post starts with.
+  final bool Function() noCommands;
 
   /// The channel of the thread this box is for (null: the open chat's own).
   final String? thread;
@@ -41,7 +44,7 @@ class ComposerLists extends ChangeNotifier {
   List<Json> _candidates = const [];
   String? _candidatesFor;
   int _mentionAsk = 0;
-  List<Json> get candidates => mentionQuery == null ? const [] : _candidates;
+  List<Json> get candidates => mentionQuery == null || _closed ? const [] : _candidates;
 
   /// The :name being typed (core's emoji_query_at) and what it could be.
   ({int at, String query, String header})? emojiQuery;
@@ -55,6 +58,67 @@ class ComposerLists extends ChangeNotifier {
   /// What the command being typed takes (its options).
   Json? hint;
   int _hintAsk = 0;
+
+  /// The text Escape closed its lists for: they stay closed until it changes.
+  String? _closedFor;
+  bool get _closed => _closedFor == text.text;
+
+  /// The queries the offered rows were looked up for, and the row picked by Enter:
+  /// the first again as each new letter changes them.
+  (String?, String?, String?)? _rowsFor;
+  (String?, String?, String?) get _asked => (mentionQuery, emojiQuery?.query, commandQuery);
+  int _row = 0;
+
+  /// Something was pressed on a hardware keyboard: the row its Enter picks
+  /// is highlighted from then on. (On-screen, a row is tapped.)
+  bool _hardware = false;
+
+  /// The list on screen, as [ComposerListsView] chooses it, and picking from it.
+  (List<Json>, void Function(Json))? get _open {
+    if (candidates.isNotEmpty) return (candidates, pickMention);
+    if (_closed) return null;
+    if (commands.isNotEmpty && commandQuery != null) return (commands, pickCommand);
+    if (emojiFound.isNotEmpty && emojiQuery != null) return (emojiFound, pickEmoji);
+    return null;
+  }
+
+  int? get highlighted => _hardware ? _row : null;
+
+  /// For the box's FocusNode, before [next] (Enter sends): while a list is
+  /// open a hardware keyboard's arrows, Enter, Tab and Escape drive it, as
+  /// on the computer. The on-screen keyboard's Enter stays as Settings has it.
+  FocusOnKeyEventCallback keys(FocusOnKeyEventCallback next) => (node, e) {
+        // Off a real keyboard: a place in USB's keyboard page.
+        if (e is KeyUpEvent || e.physicalKey.usbHidUsage >> 16 != 0x07) return next(node, e);
+        if (!_hardware) _set(() => _hardware = true);
+        final held = HardwareKeyboard.instance;
+        final open = _open;
+        if (open == null || held.isShiftPressed || held.isControlPressed || held.isAltPressed || held.isMetaPressed) return next(node, e);
+        if (EnterKey.leftToInputMethod(text)) return KeyEventResult.ignored;
+        final (rows, pick) = open;
+        final down = e is KeyDownEvent;
+        switch (e.logicalKey) {
+          case LogicalKeyboardKey.arrowUp:
+            _set(() => _row = (_row - 1) % rows.length);
+          case LogicalKeyboardKey.arrowDown:
+            _set(() => _row = (_row + 1) % rows.length);
+          case LogicalKeyboardKey.enter || LogicalKeyboardKey.numpadEnter || LogicalKeyboardKey.tab:
+            // Not from the rows of a letter ago, while the new ones come.
+            if (down && _rowsFor == _asked) pick(rows[_row]);
+          case LogicalKeyboardKey.escape:
+            if (down) _set(() => _closedFor = text.text);
+          default:
+            return next(node, e);
+        }
+        return KeyEventResult.handled;
+      };
+
+  /// [rows] came for what's asked now.
+  void _came(void Function() rows) => _set(() {
+        rows();
+        _row = 0;
+        _rowsFor = _asked;
+      });
 
   bool _gone = false;
 
@@ -98,8 +162,10 @@ class ComposerLists extends ChangeNotifier {
       return;
     }
     store.guild.call('mention_candidates', {'group': group, 'query': q, 'limit': 9}).then((r) {
-      if (ask == _mentionAsk) _set(() => _candidates = (r as List).cast<Json>());
-    }).catchError((_) {});
+      if (ask == _mentionAsk) _came(() => _candidates = (r as List).cast<Json>());
+    }).catchError((_) {
+      if (ask == _mentionAsk) _came(() => _candidates = const []);
+    });
   }
 
   void _lookUpEmoji(({int at, String query, String header})? q) {
@@ -111,8 +177,10 @@ class ComposerLists extends ChangeNotifier {
     });
     if (q == null || group == null) return;
     store.guild.call('emoji_suggestions', {'group': group, 'query': q.query}).then((r) {
-      if (q == emojiQuery && group == _group) _set(() => emojiFound = (r as List).cast<Json>());
-    }).catchError((_) {});
+      if (q == emojiQuery && group == _group) _came(() => emojiFound = (r as List).cast<Json>());
+    }).catchError((_) {
+      if (q == emojiQuery) _came(() => emojiFound = const []);
+    });
   }
 
   /// A draft that's "/" and a name (no space yet) offers the server's
@@ -120,7 +188,7 @@ class ComposerLists extends ChangeNotifier {
   void _lookUpCommands() {
     final t = text.text;
     final group = _group;
-    final q = group != null && !editing() && RegExp(r'^/[^\s]{0,32}$').hasMatch(t) ? t : null;
+    final q = group != null && !noCommands() && RegExp(r'^/[^\s]{0,32}$').hasMatch(t) ? t : null;
     if (q == commandQuery) return;
     commandQuery = q;
     final ask = ++_commandAsk;
@@ -132,15 +200,17 @@ class ComposerLists extends ChangeNotifier {
     store.guild.call('commands', {'server': store.serverId ?? '', 'prefix': q, 'group': group, if (thread != null) 'in_thread': true}).then((r) {
       // Message and user commands live in Apps menus, as in Discord.
       final typed = (r as List).cast<Json>().where((c) => (c['kind'] ?? 'chat') == 'chat');
-      if (ask == _commandAsk) _set(() => commands = typed.take(25).toList());
-    }).catchError((_) {});
+      if (ask == _commandAsk) _came(() => commands = typed.take(25).toList());
+    }).catchError((_) {
+      if (ask == _commandAsk) _came(() => commands = const []);
+    });
   }
 
   /// "/weather Paris …": what the command takes, for the hint above the box.
   void _lookUpHint() {
     final group = _group;
     final ask = ++_hintAsk;
-    if (group == null || editing() || !RegExp(r'^/[^\s]+\s').hasMatch(text.text)) {
+    if (group == null || noCommands() || !RegExp(r'^/[^\s]+\s').hasMatch(text.text)) {
       if (hint != null) _set(() => hint = null);
       return;
     }
@@ -201,12 +271,13 @@ class ComposerListsView extends StatelessWidget {
 
   Widget _shown(ComposerLists l) {
     if (l.candidates.isNotEmpty) return _mentions(l);
+    if (l._closed) return const SizedBox.shrink();
     if (l.commands.isNotEmpty && l.commandQuery != null) {
-      return CommandSuggestions(store: l.store, typed: l.commandQuery!, commands: l.commands, onPick: l.pickCommand);
+      return CommandSuggestions(store: l.store, typed: l.commandQuery!, commands: l.commands, onPick: l.pickCommand, selected: l.highlighted);
     }
     final emoji = l.emojiQuery;
     if (emoji != null && l.emojiFound.isNotEmpty) {
-      return EmojiSuggestions(store: l.store, header: emoji.header, found: l.emojiFound, onPick: l.pickEmoji);
+      return EmojiSuggestions(store: l.store, header: emoji.header, found: l.emojiFound, onPick: l.pickEmoji, selected: l.highlighted);
     }
     final hint = l.hint;
     if (hint != null && l.commandQuery == null) {
@@ -219,40 +290,31 @@ class ComposerListsView extends StatelessWidget {
     return const SizedBox.shrink();
   }
 
-  Widget _mentions(ComposerLists l) =>
-      Container(
-        constraints: const BoxConstraints(maxHeight: 240),
-        decoration: BoxDecoration(color: Palette.sidebar, border: Border(top: BorderSide(color: Palette.rail))),
-        // The tiles' ink paints on this, above the box's colour.
-        child: Material(
-          type: MaterialType.transparency,
-          child: ListView(shrinkWrap: true, padding: const EdgeInsets.symmetric(vertical: 4), children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
-              child: Text(Pure.mentionHeader(l.mentionQuery!),
-                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Palette.muted)),
+  Widget _mentions(ComposerLists l) => SuggestionBox(
+        header: Pure.mentionHeader(l.mentionQuery!),
+        maxHeight: 240,
+        selected: l.highlighted,
+        rows: [
+          for (final m in l.candidates)
+            ListTile(
+              dense: true,
+              visualDensity: VisualDensity.compact,
+              leading: m['kind'] != 'person'
+                  ? CircleAvatar(
+                      radius: 14,
+                      backgroundColor: Palette.rail,
+                      child: Icon(m['kind'] == 'role' ? Icons.shield_rounded : Icons.alternate_email_rounded,
+                          size: 16, color: roleColor(m['color']) ?? Palette.blurple),
+                    )
+                  : PersonAvatar(store: l.store, name: m['name'] as String? ?? '', seed: m['aci'] as String, radius: 14),
+              title: EmojiText(m['kind'] != 'person' ? '@${m['name']}' : m['name'] as String? ?? '',
+                  store: l.store, style: TextStyle(fontWeight: FontWeight.w600, color: roleColor(m['color']) ?? Palette.header)),
+              trailing: (m['detail'] as String? ?? '').isNotEmpty
+                  ? EmojiText(m['detail'] as String, store: l.store, style: TextStyle(fontSize: 12, color: Palette.muted))
+                  : null,
+              onTap: () => l.pickMention(m),
             ),
-            for (final m in l.candidates)
-              ListTile(
-                dense: true,
-                visualDensity: VisualDensity.compact,
-                leading: m['kind'] != 'person'
-                    ? CircleAvatar(
-                        radius: 14,
-                        backgroundColor: Palette.rail,
-                        child: Icon(m['kind'] == 'role' ? Icons.shield_rounded : Icons.alternate_email_rounded,
-                            size: 16, color: roleColor(m['color']) ?? Palette.blurple),
-                      )
-                    : PersonAvatar(store: l.store, name: m['name'] as String? ?? '', seed: m['aci'] as String, radius: 14),
-                title: EmojiText(m['kind'] != 'person' ? '@${m['name']}' : m['name'] as String? ?? '',
-                    store: l.store, style: TextStyle(fontWeight: FontWeight.w600, color: roleColor(m['color']) ?? Palette.header)),
-                trailing: (m['detail'] as String? ?? '').isNotEmpty
-                    ? EmojiText(m['detail'] as String, store: l.store, style: TextStyle(fontSize: 12, color: Palette.muted))
-                    : null,
-                onTap: () => l.pickMention(m),
-              ),
-          ]),
-        ),
+        ],
       );
 }
 

@@ -115,6 +115,8 @@ pub struct NewPlainGroup {
     pub members: Vec<Aci>,
     /// JPEG or PNG, ready to upload.
     pub photo: Option<Vec<u8>>,
+    /// Its disappearing messages from the start, in seconds.
+    pub timer: Option<u32>,
 }
 
 /// Details of a message beyond its text and media. Grouped so a new one
