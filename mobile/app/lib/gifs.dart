@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'native.dart' show Guild;
 import 'message_view.dart' show messageActions;
 import 'pure.dart';
+import 'row_sheet.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -166,18 +167,13 @@ class _GifPanelState extends State<GifPanel> {
   }
 
   Future<void> _removeSaved(Json g) async {
-    final ok = await showModalBottomSheet<bool>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          ListTile(
-            leading: Icon(Icons.star_outline_rounded, color: Palette.danger),
-            title: Text(Pure.gifWords['remove'] as String, style: TextStyle(color: Palette.danger)),
-            onTap: () => Navigator.pop(ctx, true),
-          ),
-        ]),
+    final ok = await showRows<bool>(context, (ctx) => [
+      ListTile(
+        leading: Icon(Icons.star_outline_rounded, color: Palette.danger),
+        title: Text(Pure.gifWords['remove'] as String, style: TextStyle(color: Palette.danger)),
+        onTap: () => Navigator.pop(ctx, true),
       ),
-    );
+    ]);
     if (ok != true) return;
     try {
       await store.guild.call('remove_gif', {'id': g['id']});
@@ -188,28 +184,24 @@ class _GifPanelState extends State<GifPanel> {
   }
 
   Future<void> _menu(Json g) async {
-    final pick = await showModalBottomSheet<String>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          if ((g['title'] as String? ?? '').isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
-              child: Text(g['title'] as String, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.muted)),
-            ),
-          ListTile(
-            leading: const Icon(Icons.star_outline_rounded),
-            title: Text(Pure.gifWords['save'] as String),
-            onTap: () => Navigator.pop(ctx, 'save'),
-          ),
-          ListTile(
-            leading: const Icon(Icons.send_rounded),
-            title: const Text('Send'),
-            onTap: () => Navigator.pop(ctx, 'send'),
-          ),
-        ]),
+    final pick = await showRows<String>(context, (ctx) => [
+      if ((g['title'] as String? ?? '').isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+          child: Text(g['title'] as String,
+              maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
+        ),
+      ListTile(
+        leading: const Icon(Icons.star_outline_rounded),
+        title: Text(Pure.gifWords['save'] as String),
+        onTap: () => Navigator.pop(ctx, 'save'),
       ),
-    );
+      ListTile(
+        leading: const Icon(Icons.send_rounded),
+        title: const Text('Send'),
+        onTap: () => Navigator.pop(ctx, 'send'),
+      ),
+    ]);
     if (pick == 'send') return _sendFound(g);
     if (pick != 'save') return;
     try {

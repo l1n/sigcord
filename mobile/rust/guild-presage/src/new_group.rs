@@ -118,7 +118,7 @@ pub(crate) async fn create(m: Mgr, st: &Rc<State>, ev: &mpsc::UnboundedSender<Ba
             .await?
         };
         let photo = match new.photo.as_deref() {
-            Some(bytes) => a.gm.upload_avatar(&mut rand::rng(), &mk, bytes).await.map_err(service_err)?,
+            Some(bytes) => a.gm.upload_avatar(&mut rand::rng(), &mk, &guild_core::clean_media::clean(bytes.to_vec())?).await.map_err(service_err)?,
             None => String::new(),
         };
         let proto = encrypted_group(&mk, a.spp(), &new.title, "", &access(), photo, new.timer, &mine, &people)?;

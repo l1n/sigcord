@@ -194,7 +194,8 @@ impl Bridge {
                 moves.insert(*id, f.animated);
                 list.push((f.bytes, w.fallback.clone()));
             }
-            let pack = self.client.backend().upload_sticker_pack(StickerUpload { title: titles.last().unwrap().clone(), author: author.clone(), stickers: list, cover: None }).await.map_err(e2s)?;
+            let pack = guild_core::clean_media::clean_pack(StickerUpload { title: titles.last().unwrap().clone(), author: author.clone(), stickers: list, cover: None }).map_err(e2s)?;
+            let pack = self.client.backend().upload_sticker_pack(pack).await.map_err(e2s)?;
             uploaded += 1;
             packs.push(PackState { pack, stickers: *kind, items: p.items.clone() });
         }

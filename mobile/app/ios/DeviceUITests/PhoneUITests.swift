@@ -319,7 +319,7 @@ final class PhoneUITests: DemoUITestCase {
     app.resetAuthorizationStatus(for: .photos)
     launch()
     XCTAssertTrue(inChat("general", timeout: 30), app.debugDescription)
-    revealAndTap("label == 'Image owl-cam.png'", "owl-cam.png in #general")
+    revealAndTap("label == 'Image photo.png'", "the owl cam's picture in #general")
     sleep(1)
     dump("viewer")
     let save = app.buttons["Save"]

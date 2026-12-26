@@ -20,8 +20,6 @@ import 'package:signal_guilds/store.dart';
 
 import 'itest.dart';
 
-Finder chatImage(String name) => find.byWidgetPredicate((w) => w is Semantics && w.properties.label == 'Image $name');
-
 final viewer = find.byType(MediaViewer);
 final gestures = find.byKey(const ValueKey('viewer-gestures'));
 
@@ -44,23 +42,23 @@ void main() {
 
   testWidgets('viewer: a chat picture opens, zooms, pages, saves and closes', (tester) async {
     final store = await openDemo(tester);
-    // The demo's bot posts owl-cam.png in #general; a picture of ours
+    // The demo's bot posts a picture in #general; a picture of ours
     // after it, so there's a next one to swipe to.
     await openChannel(tester, store, 'general',
-        ready: () => store.messages.any((m) => store.attachmentsOf(m).any((a) => a['file_name'] == 'owl-cam.png')), what: 'owl-cam.png');
+        ready: () => store.messages.any((m) => pictured(m, owlCam)), what: 'the owl cam’s picture');
     await store.sendAttachment(await testPicture('itest-dusk.png', '1f319'), 'dusk from the roof');
     await openChannel(tester, store, 'general',
-        ready: () => store.messages.any((m) => store.attachmentsOf(m).any((a) => a['file_name'] == 'itest-dusk.png')), what: 'our picture');
+        ready: () => store.messages.any((m) => pictured(m, 'dusk from the roof')), what: 'our picture');
 
-    await reveal(tester, chatImage('owl-cam.png'));
-    await tester.tap(chatImage('owl-cam.png').first);
+    await reveal(tester, chatImage(owlCam));
+    await tester.tap(chatImage(owlCam).first);
     await showsUp(tester, viewer);
     await pumpFor(tester, const Duration(milliseconds: 600));
     final v = tester.state<MediaViewerState>(viewer);
     final n = v.widget.items.length;
-    expect(v.item.name, 'owl-cam.png');
+    expect(v.item.name, 'photo.png');
     expect(n, greaterThanOrEqualTo(2), reason: 'the chat has two pictures at least');
-    expect(find.text('owl-cam.png'), findsOneWidget);
+    expect(find.text('photo.png'), findsOneWidget);
     expect(details(tester), contains('${v.index + 1} of $n'));
     expect(v.index, lessThan(n - 1), reason: 'ours came after it');
     await shot(tester, 'viewer-open');

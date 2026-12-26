@@ -5,6 +5,7 @@
 //! again before anything goes: a refusal sends nothing anywhere.
 
 use super::*;
+use crate::clean_media;
 use crate::engine::forward::Parts;
 use crate::forward::{self, Picture};
 use crate::outbox::remove_files;
@@ -160,6 +161,9 @@ impl Client {
                 ClientError::Backend(BackendError::NotFound(_) | BackendError::Forbidden(_) | BackendError::Unsupported(_)) => ClientError::Invalid(forward::gone(a)),
                 e => e,
             })?;
+            // Someone's app may have left its place in it; ours doesn't
+            // pass that on (see crate::clean_media).
+            let bytes = tokio::task::spawn_blocking(move || clean_media::clean(bytes)).await.map_err(|e| ClientError::Io(e.to_string()))?.map_err(|e| ClientError::Invalid(e.to_string()))?;
             // A folder of its own for each file: two may have one name.
             let paths: Vec<PathBuf> = (0..chats).map(|c| dir.with_file_name(format!("{}-{c}-{i}", dir.file_name().unwrap().to_string_lossy())).join(forward::file_name(a))).collect();
             out.iter_mut().zip(&paths).for_each(|(o, p)| o.0.push(p.clone()));
@@ -183,9 +187,11 @@ impl Client {
     async fn forward_picture(&self, a: Option<Attachment>, pictures: &mut Vec<Picture>) -> Option<Attachment> {
         let a = a.filter(|a| a.size <= forward::MAX_PICTURE)?;
         let bytes = self.attachment(&a.id).await.ok().filter(|b| !b.is_empty() && b.len() as u64 <= forward::MAX_PICTURE)?;
+        let bytes = clean_media::clean(bytes).ok()?;
         let id = format!("picture:{}", uuid::Uuid::new_v4().simple());
+        let size = bytes.len() as u64;
         pictures.push(Picture { id: id.clone(), content_type: a.content_type.clone(), bytes, width: a.width, height: a.height });
-        Some(Attachment { id, content_type: a.content_type, size: a.size, width: a.width, height: a.height, ..Default::default() })
+        Some(Attachment { id, content_type: a.content_type, size, width: a.width, height: a.height, ..Default::default() })
     }
 
     /// Where they wait: the outbox's own folder, so they're not copied into

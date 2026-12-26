@@ -74,6 +74,68 @@ pub fn ext_of_type(mime: &str) -> Option<&'static str> {
     TYPES.iter().find(|(_, m)| *m == t).map(|(e, _)| *e).or_else(|| ALIASES.iter().find(|(m, _)| *m == t).map(|(_, e)| *e))
 }
 
+/// What a photo or video is by its first bytes, or a recording that
+/// shares a video's format; None for anything else.
+pub fn type_of_bytes(head: &[u8]) -> Option<&'static str> {
+    let brand = head.get(4..8).filter(|k| *k == b"ftyp").and_then(|_| head.get(8..12));
+    Some(match head {
+        [0xFF, 0xD8, 0xFF, ..] => "image/jpeg",
+        [0x89, b'P', b'N', b'G', ..] => "image/png",
+        [b'G', b'I', b'F', b'8', ..] => "image/gif",
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "image/webp",
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'A', b'V', b'I', b' ', ..] => "video/x-msvideo",
+        // Its length, then four bytes always zero.
+        [b'B', b'M', _, _, _, _, 0, 0, 0, 0, ..] => "image/bmp",
+        [b'I', b'I', b'*', 0, ..] | [b'M', b'M', 0, b'*', ..] => "image/tiff",
+        [0, 0, 0, 12, b'J', b'X', b'L', b' ', ..] => "image/jxl",
+        [0, 0, 0, 12, b'j', b'P', b' ', b' ', ..] => "image/jp2",
+        [0x1A, 0x45, 0xDF, 0xA3, ..] => "video/webm",
+        _ => match brand? {
+            b"heic" | b"heix" | b"hevc" | b"hevx" | b"heim" | b"heis" => "image/heic",
+            b"mif1" | b"msf1" | b"mif2" => "image/heif",
+            b"avif" | b"avis" => "image/avif",
+            b"M4A " | b"M4B " | b"M4P " => "audio/mp4",
+            b"qt  " => "video/quicktime",
+            b if b.starts_with(b"3g") => "video/3gpp",
+            _ => "video/mp4",
+        },
+    })
+}
+
+fn seen(mime: &str) -> Option<&'static str> {
+    match mime.split('/').next() {
+        Some("image") => Some("photo"),
+        Some("video") => Some("video"),
+        _ => None,
+    }
+}
+
+/// What a file that came without a name goes by, as photos and videos do:
+/// "photo.jpg", "video.mp4", "attachment.pdf".
+pub fn plain_name(mime: &str) -> String {
+    let word = seen(mime.trim().to_ascii_lowercase().as_str()).unwrap_or("attachment");
+    ext_of_type(mime).map_or_else(|| word.to_string(), |e| format!("{word}.{e}"))
+}
+
+/// The name a file at `path`, which begins with `head` and goes as `mime`,
+/// is sent under. A photo or video goes without: phones name them by when
+/// they were taken, to the second (`PXL_20261226_151208.jpg`), or by the
+/// app that was on the screen. Signal's Android and desktop apps leave it
+/// out too, and give only the type. Where `mime` doesn't say what it is, a
+/// plain name does, with its ending. Documents and sound keep theirs.
+pub fn sent_name(path: &str, head: &[u8], mime: &str) -> Option<String> {
+    let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned());
+    let ext = ext_of(path);
+    let sound = type_of_name(path).starts_with("audio/") || matches!(ext.as_str(), "mka" | "weba");
+    let Some(kind) = type_of_bytes(head).filter(|_| !sound) else { return name };
+    let Some(word) = seen(kind) else { return name };
+    if seen(mime).is_some() {
+        return None;
+    }
+    let ext = Some(ext).filter(|e| !e.is_empty() && e.len() <= 5).or_else(|| ext_of_type(kind).map(Into::into));
+    Some(ext.map_or_else(|| word.to_string(), |e| format!("{word}.{e}")))
+}
+
 /// A media post's file: whether core takes it, by its extension.
 pub fn media_post_ok(path: &str) -> bool {
     MEDIA_POST.contains(&ext_of(path).as_str())
@@ -120,5 +182,31 @@ mod tests {
         assert_eq!(media_post_ext("/cache/picker123", "video/x-m4v"), Some("m4v"));
         assert_eq!(media_post_ext("/cache/doc", "application/pdf"), None, "a type we know, but not a picture");
         assert_eq!(media_post_ext("/cache/doc", ""), None);
+    }
+
+    #[test]
+    fn a_photos_own_name_stays_here() {
+        const JPEG: &[u8] = b"\xFF\xD8\xFF\xE0\0\x10JFIF";
+        const MP4: &[u8] = b"\0\0\0\x18ftypmp42";
+        for (path, head, sent) in [
+            ("/a/PXL_20261226_151208.jpg", JPEG, None),
+            ("/a/Screenshot 2026-12-26 at 3.12.08 PM.png", b"\x89PNG\r\n\x1a\n", None),
+            ("/a/IMG_0001.HEIC", b"\0\0\0\x18ftypheic", None),
+            ("/a/VID_20261226.mp4", MP4, None),
+            // The type wouldn't say what it is: its ending does.
+            ("/a/PXL_20261226.dng", b"II*\0\x08\0\0\0", Some("photo.dng")),
+            ("/a/PXL_20261226_151208", JPEG, Some("photo.jpg")),
+            // Not pictures, or not known as such: they keep theirs.
+            ("/a/Minutes.pdf", b"%PDF-1.7", Some("Minutes.pdf")),
+            ("/a/really a document.jpg", b"%PDF-1.7", Some("really a document.jpg")),
+            ("/a/Song.m4a", b"\0\0\0\x18ftypM4A ", Some("Song.m4a")),
+            ("/a/Recording.m4a", MP4, Some("Recording.m4a")),
+            ("/a/Recording.weba", b"\x1A\x45\xDF\xA3", Some("Recording.weba")),
+            ("/a/empty.jpg", b"", Some("empty.jpg")),
+        ] {
+            assert_eq!(sent_name(path, head, type_of_name(path)).as_deref(), sent, "{path}");
+        }
+        assert_eq!(sent_name("/a/VID_1.webm", b"\x1A\x45\xDF\xA3", UNKNOWN).as_deref(), Some("video.webm"), "from a backend that doesn't know it");
+        assert_eq!(["image/jpeg", "video/quicktime", "image/x-odd", "application/pdf", ""].map(plain_name), ["photo.jpg", "video.mov", "photo", "attachment.pdf", "attachment"]);
     }
 }

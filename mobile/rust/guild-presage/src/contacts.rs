@@ -13,7 +13,7 @@ use presage::proto::AttachmentPointer;
 use std::future::Future;
 
 pub(crate) async fn out(m: &Mgr, msg: &OutgoingMessage) -> Vec<Contact> {
-    make(msg, |spec, bytes| async move { m.upload_attachment(spec, bytes).await.ok()?.ok() }).await
+    make(msg, |spec, bytes| async move { crate::upload::put(m, spec, bytes).await.ok() }).await
 }
 
 /// Each with its photo, sent as a new file; one that won't go in time

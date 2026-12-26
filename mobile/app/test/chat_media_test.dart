@@ -6,10 +6,13 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/services.dart' show FontLoader;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:signal_guilds/chat_media.dart';
 import 'package:signal_guilds/image_viewer.dart';
@@ -113,6 +116,12 @@ class _Store extends Fake implements GuildStore {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  setUpAll(() async {
+    // The test font is twice as wide.
+    final fonts = '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts';
+    await (FontLoader('Roboto')..addFont(Future.value(ByteData.sublistView(File('$fonts/Roboto-Regular.ttf').readAsBytesSync())))).load();
+  });
+
   Future<_Store> open(WidgetTester tester) async {
     tester.view.physicalSize = const Size(1080, 2000);
     tester.view.devicePixelRatio = 2.7;
@@ -214,6 +223,17 @@ void main() {
     expect(shown.label, contains('owl 1.png'));
     expect(shown.rect.size.width, lessThan(tester.getSize(find.byType(ListView)).width / 2), reason: 'the square, not the row');
     names.dispose();
+  });
+
+  testWidgets('large text: a file still says when it came', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await open(tester);
+    await tester.ensureVisible(find.byKey(const ValueKey('chat-media-files')));
+    await tester.tap(find.byKey(const ValueKey('chat-media-files')));
+    await tester.pumpAndSettle();
+    final line = tester.renderObject<RenderParagraph>(find.descendant(of: find.textContaining('12 KB · Ada · Today at '), matching: find.byType(RichText)));
+    expect(line.didExceedMaxLines, isFalse);
   });
 
   testWidgets('files, links and nothing; and where each goes', (tester) async {

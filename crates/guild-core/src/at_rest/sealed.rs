@@ -9,7 +9,7 @@
 //! a time, each its length, a random nonce, ciphertext and tag.
 
 use super::{create_private, no_key, random, read_up_to, Key, KeyId};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use verified_garbage::aead::aes_gcm_siv::AesGcmSiv;
 
@@ -189,6 +189,76 @@ impl<R: Read> Read for Reader<R> {
         out[..n].copy_from_slice(&self.buf[self.pos..self.pos + n]);
         self.pos += n;
         Ok(n)
+    }
+}
+
+/// Reads one back from anywhere in it: every chunk but the last is full,
+/// so where one starts is known.
+pub(super) struct Seeker {
+    f: std::fs::File,
+    c: AesGcmSiv,
+    head: [u8; HEADER],
+    len: u64,
+    pos: u64,
+    /// The chunk that's open, and its number.
+    buf: Vec<u8>,
+    i: Option<u64>,
+}
+
+impl Seeker {
+    pub(super) fn new(mut f: std::fs::File, key: &Key) -> io::Result<Self> {
+        let mut head = [0u8; HEADER];
+        f.read_exact(&mut head)?;
+        let c = open_header(&head, FILE, key)?;
+        let len = plain_len(f.metadata()?.len());
+        Ok(Seeker { f, c, head, len, pos: 0, buf: vec![], i: None })
+    }
+
+    fn open_chunk(&mut self, i: u64) -> io::Result<()> {
+        self.i = None;
+        self.f.seek(SeekFrom::Start(HEADER as u64 + i * (CHUNK as u64 + 20)))?;
+        let mut len = [0u8; 4];
+        self.f.read_exact(&mut len).map_err(|_| bad("an encrypted file is cut short"))?;
+        let len = u32::from_le_bytes(len);
+        let (last, len) = (len & LAST != 0, (len & !LAST) as usize);
+        if len > CHUNK {
+            return Err(bad("an encrypted file is damaged"));
+        }
+        self.buf.resize(len, 0);
+        let mut tag = [0u8; 16];
+        self.f.read_exact(&mut self.buf).and_then(|()| self.f.read_exact(&mut tag)).map_err(|_| bad("an encrypted file is cut short"))?;
+        self.c.decrypt_in_place(&nonce(i, last), &self.head, &mut self.buf, &tag).map_err(|_| bad("an encrypted file is damaged"))?;
+        self.i = Some(i);
+        Ok(())
+    }
+}
+
+impl Read for Seeker {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if self.pos >= self.len || out.is_empty() {
+            return Ok(0);
+        }
+        let (i, from) = (self.pos / CHUNK as u64, (self.pos % CHUNK as u64) as usize);
+        if self.i != Some(i) {
+            self.open_chunk(i)?;
+        }
+        let have = self.buf.get(from..).filter(|b| !b.is_empty()).ok_or_else(|| bad("an encrypted file is damaged"))?;
+        let n = out.len().min(have.len());
+        out[..n].copy_from_slice(&have[..n]);
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl Seek for Seeker {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        let at = match to {
+            SeekFrom::Start(n) => Some(n),
+            SeekFrom::End(n) => self.len.checked_add_signed(n),
+            SeekFrom::Current(n) => self.pos.checked_add_signed(n),
+        };
+        self.pos = at.ok_or_else(|| bad("before the start of a file"))?;
+        Ok(self.pos)
     }
 }
 

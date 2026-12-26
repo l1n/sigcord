@@ -342,6 +342,10 @@ pub mod test_server {
         0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
     ];
 
+    /// What makes [`PNG`] another picture: its gamma, a chunk that stays
+    /// when it's sent.
+    pub const GAMMA: &[u8] = b"\0\0\0\x04gAMA\0\0\xB1\x8F\x0B\xFC\x61\x05";
+
     pub struct Server {
         pub addr: SocketAddr,
         pub hits: Arc<AtomicUsize>,
@@ -378,8 +382,7 @@ pub mod test_server {
                         r.extend_from_slice(body);
                         r
                     };
-                    let mut other = PNG.to_vec();
-                    other.extend_from_slice(b"another");
+                    let other = [&PNG[..33], GAMMA, &PNG[33..]].concat();
                     let out = match path.as_str() {
                         "/pic.png" => ok("image/png", PNG),
                         "/other.png" => ok("image/png; charset=binary", &other),

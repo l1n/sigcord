@@ -70,7 +70,8 @@ Future<void> typeInto(WidgetTester tester, Finder root, String words) async {
 
 String typed(WidgetTester tester, Finder root) => tester.widget<TextField>(field(root)).controller?.text ?? '';
 
-bool ours(Json m, String name) => m['is_me'] == true && ((m['attachments'] as List?) ?? const []).any((a) => (a as Map)['file_name'] == name);
+/// Our messages with pictures in [all], oldest first.
+List<Json> ours(Iterable<Json> all) => all.where((m) => m['is_me'] == true && ((m['attachments'] as List?) ?? const []).isNotEmpty).toList();
 
 void main() {
   initBinding();
@@ -120,9 +121,9 @@ void main() {
     await goesAway(tester, waiting, timeout: const Duration(seconds: slow + 10));
     await tester.tap(find.byTooltip('Send').last);
     await goesAway(tester, find.byKey(const ValueKey('waiting-files')));
-    await pumpUntil(tester, () => store.messages.any((m) => ours(m, a.name)) && store.messages.any((m) => ours(m, b.name)), 'both pictures in #$name',
+    await pumpUntil(tester, () => ours(store.messages).length == 2, 'both pictures in #$name',
         timeout: const Duration(seconds: 30));
-    expect(store.messages.where((m) => ours(m, a.name)).single['body'], 'two from the roof', reason: 'the caption with the first');
+    expect(ours(store.messages).first['body'], 'two from the roof', reason: 'the caption with the first');
     await showsUp(tester, waiting);
     await pumpFor(tester, const Duration(seconds: 3));
     await shot(tester, 'slowmode-channel-sent');
@@ -156,21 +157,21 @@ void main() {
     final send = find.descendant(of: thread, matching: find.byTooltip('Send'));
     if (find.descendant(of: thread, matching: find.byKey(const ValueKey('waiting-files'))).evaluate().isNotEmpty) await tester.tap(send.last);
     await goesAway(tester, find.descendant(of: thread, matching: find.byKey(const ValueKey('waiting-files'))), timeout: const Duration(seconds: 15));
-    final sent = await pumpThread(tester, store, t, [c.name, d.name]);
+    final sent = await pumpThread(tester, store, t, 2);
     expect(sent, isNotNull, reason: 'both pictures in the thread');
-    expect(sent!.where((m) => ours(m, c.name)).single['body'], 'two more for the log', reason: 'the caption with the first');
+    expect(ours(sent!).first['body'], 'two more for the log', reason: 'the caption with the first');
     await pumpFor(tester, const Duration(seconds: 3));
     await shot(tester, 'slowmode-thread-sent');
   });
 }
 
-/// The thread's messages once it has our pictures named [names] (null:
+/// The thread's messages once it has [count] pictures of ours (null:
 /// not within 30 s).
-Future<List<Json>?> pumpThread(WidgetTester tester, GuildStore store, Json t, List<String> names) async {
+Future<List<Json>?> pumpThread(WidgetTester tester, GuildStore store, Json t, int count) async {
   final end = DateTime.now().add(const Duration(seconds: 30));
   while (DateTime.now().isBefore(end)) {
     final msgs = ((await store.guild.call('thread_messages', {'server': t['server'] ?? store.serverId, 'id': t['id']})) as List).cast<Json>();
-    if (names.every((n) => msgs.any((m) => ours(m, n)))) return msgs;
+    if (ours(msgs).length == count) return msgs;
     await pumpFor(tester, const Duration(milliseconds: 500));
   }
   return null;

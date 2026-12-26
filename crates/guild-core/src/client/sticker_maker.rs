@@ -31,6 +31,7 @@ impl Client {
         let id2 = id.to_string();
         let d2 = drafts.clone();
         let upload = tokio::task::spawn_blocking(move || d2.upload(&id2)).await.map_err(|e| ClientError::Invalid(e.to_string()))??;
+        let upload = crate::clean_media::clean_pack(upload).map_err(BackendError::from)?;
         let title = upload.title.clone();
         let info = StickerPackInfo {
             title: upload.title.clone(),

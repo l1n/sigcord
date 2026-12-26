@@ -443,8 +443,19 @@ final class NotifyUITests: XCTestCase {
   }
 
   /// Opens a notification from the list. iOS may only move it aside at the
-  /// tap, and show its Open.
+  /// tap, and show its Open. And it may have a chat's stacked ("SIGCORD,
+  /// Grouped, now, Book Club, …"), as we give them all the chat's thread: a
+  /// tap then only spreads them out, and a person taps twice too.
   func tapListed(_ one: XCUIElement) {
+    if one.label.contains(", Grouped,") {
+      print("SGNOTIFY a stack, to spread first: \(one.label)")
+      one.tap()
+      let alone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND NOT label CONTAINS ', Grouped,'"), object: one)
+      guard XCTWaiter.wait(for: [alone], timeout: 15) == .completed else {
+        return XCTFail("the stack never spread at a tap:\n\(springboard.debugDescription)")
+      }
+      print("SGNOTIFY spread: \(one.label)")
+    }
     one.tap()
     let open = labelled(springboard, "label == 'Open'")
     if open.waitForExistence(timeout: 3) {

@@ -17,6 +17,7 @@ import 'person_menu.dart' show personActions, personTiles;
 import 'plain_group.dart' show PlainGroupTiles;
 import 'pure.dart';
 import 'reports.dart';
+import 'row_sheet.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -516,90 +517,83 @@ Future<void> showChatMenu(BuildContext context, GuildStore store, Json ch) async
   // Once a message request is answered.
   final Json can = !dm || peer == null || ch['request'] == true ? const {} : await personActions(store, peer, server: 'home');
   if (!context.mounted) return;
-  await showModalBottomSheet<void>(
-    context: context,
-    builder: (ctx) => SafeArea(
-      child: SingleChildScrollView(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-            child: Row(children: [
-              if (ch['note_to_self'] == true)
-                const NoteToSelfAvatar(radius: 18)
-              else if (dm)
-                PersonAvatar(store: store, name: name, seed: peer ?? name, radius: 18)
-              else
-                const Icon(Icons.group_rounded),
-              const SizedBox(width: 12),
-              Expanded(
-                child: EmojiText(name,
-                    store: store, maxLines: 1, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
-              ),
-            ]),
-          ),
-          // Only with something to read (can_mark_read, from core).
-          if (ch['can_mark_read'] == true) markReadTile(context, ctx, store, ch),
-          // Or Mark unread, with nothing to read (mark_unread.dart).
-          if (ch['can_mark_unread'] == true) markUnreadChatTile(ctx, store, ch),
-          chatMediaTile(context, ctx, store, ch),
-          // A plain group's Invite people, Copy group link and Group settings (plain_group.dart).
-          if (!dm) PlainGroupTiles(store: store, group: ch['group'] as String, sheet: ctx),
-          // Signal's "groups in common", with our servers first.
-          if (dm && peer != null && peer != store.me)
-            inCommonFor(store, peer, sheet: ctx, look: InCommonLook.list, request: ch['request'] == true),
-          // Core's person rows that aren't below already.
-          if (peer != null) ...personTiles(context, ctx, store, can, {'aci': peer, 'name': name}, only: const {'introduce', 'invite', 'buzz', 'share_location'}),
-          // From core (can_set_timer): a 1:1 chat, not someone blocked or a
-          // request. The sheet sets the open chat's.
-          if (ch['can_set_timer'] == true && open)
-            ListTile(
-              leading: const Icon(Icons.timer_outlined),
-              title: const Text('Disappearing messages'),
-              // The timer's name among core's choices (one set elsewhere
-              // is among them too).
-              subtitle: Text(Pure.disappearingChoices(ch['disappearing'] as int?)
-                  .firstWhere((c) => c['secs'] == ((ch['disappearing'] as int? ?? 0) > 0 ? ch['disappearing'] : null))['label'] as String),
-              onTap: () {
-                Navigator.pop(ctx);
-                showDisappearing(context, store);
-              },
-            ),
-          // A timer we can't change here: what would let us, from core.
-          if (ch['timer_note'] is String) timerNoteTile(ch),
-          ...notifyTiles(context, ctx, store, notify),
-          // From core: a safety number and Block only with someone else,
-          // never in Note to Self.
-          if (ch['has_safety_number'] == true && peer != null)
-            ListTile(
-              leading: const Icon(Icons.verified_user_outlined),
-              title: Text(Pure.dmWords['view_safety_number'] as String),
-              onTap: () {
-                Navigator.pop(ctx);
-                showSafetyNumber(context, store, peer, name);
-              },
-            ),
-          if (ch['can_block'] == true && peer != null) blockTile(context, ctx, store, peer, name, blocked),
-          // Core's can_report_spam: a 1:1 chat or plain group, not Note to Self.
-          if (ch['can_report_spam'] == true) reportSpamTile(context, ctx, store, ch),
-          // Core's can_delete_chat: any 1:1 chat, Note to Self too.
-          if (ch['can_delete_chat'] == true)
-            ListTile(
-              key: const ValueKey('chat-delete'),
-              leading: Icon(Icons.delete_outline_rounded, color: Palette.danger),
-              title: Text(Pure.dmWords['delete_chat'] as String, style: TextStyle(color: Palette.danger)),
-              subtitle: const Text('Removes it and its history from this device'),
-              onTap: () async {
-                Navigator.pop(ctx);
-                // The question from core (delete_chat_confirm), the computer's too.
-                if (await confirmAsk(context, store, Pure.deleteChatConfirm(name))) await store.deleteChat(ch['group'] as String);
-              },
-            ),
-          // Developer Mode's ids: the person's for a 1:1 chat (copy_ids.dart).
-          CopyTiles(store: store, target: {'kind': 'channel', 'group': ch['group']}),
-        ]),
-      ),
+  await showRows<void>(context, (ctx) => [
+    Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+      child: Row(children: [
+        if (ch['note_to_self'] == true)
+          const NoteToSelfAvatar(radius: 18)
+        else if (dm)
+          PersonAvatar(store: store, name: name, seed: peer ?? name, radius: 18)
+        else
+          const Icon(Icons.group_rounded),
+        const SizedBox(width: 12),
+        Expanded(
+          child: EmojiText(name,
+              store: store, maxLines: 1, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
+        ),
+      ]),
     ),
-  );
+    // Only with something to read (can_mark_read, from core).
+    if (ch['can_mark_read'] == true) markReadTile(context, ctx, store, ch),
+    // Or Mark unread, with nothing to read (mark_unread.dart).
+    if (ch['can_mark_unread'] == true) markUnreadChatTile(ctx, store, ch),
+    chatMediaTile(context, ctx, store, ch),
+    // A plain group's Invite people, Copy group link and Group settings (plain_group.dart).
+    if (!dm) PlainGroupTiles(store: store, group: ch['group'] as String, sheet: ctx),
+    // Signal's "groups in common", with our servers first.
+    if (dm && peer != null && peer != store.me)
+      inCommonFor(store, peer, sheet: ctx, look: InCommonLook.list, request: ch['request'] == true),
+    // Core's person rows that aren't below already.
+    if (peer != null) ...personTiles(context, ctx, store, can, {'aci': peer, 'name': name}, only: const {'introduce', 'invite', 'buzz', 'share_location'}),
+    // From core (can_set_timer): a 1:1 chat, not someone blocked or a
+    // request. The sheet sets the open chat's.
+    if (ch['can_set_timer'] == true && open)
+      ListTile(
+        leading: const Icon(Icons.timer_outlined),
+        title: const Text('Disappearing messages'),
+        // The timer's name among core's choices (one set elsewhere
+        // is among them too).
+        subtitle: Text(Pure.disappearingChoices(ch['disappearing'] as int?)
+            .firstWhere((c) => c['secs'] == ((ch['disappearing'] as int? ?? 0) > 0 ? ch['disappearing'] : null))['label'] as String),
+        onTap: () {
+          Navigator.pop(ctx);
+          showDisappearing(context, store);
+        },
+      ),
+    // A timer we can't change here: what would let us, from core.
+    if (ch['timer_note'] is String) timerNoteTile(ch),
+    ...notifyTiles(context, ctx, store, notify),
+    // From core: a safety number and Block only with someone else,
+    // never in Note to Self.
+    if (ch['has_safety_number'] == true && peer != null)
+      ListTile(
+        leading: const Icon(Icons.verified_user_outlined),
+        title: Text(Pure.dmWords['view_safety_number'] as String),
+        onTap: () {
+          Navigator.pop(ctx);
+          showSafetyNumber(context, store, peer, name);
+        },
+      ),
+    if (ch['can_block'] == true && peer != null) blockTile(context, ctx, store, peer, name, blocked),
+    // Core's can_report_spam: a 1:1 chat or plain group, not Note to Self.
+    if (ch['can_report_spam'] == true) reportSpamTile(context, ctx, store, ch),
+    // Core's can_delete_chat: any 1:1 chat, Note to Self too.
+    if (ch['can_delete_chat'] == true)
+      ListTile(
+        key: const ValueKey('chat-delete'),
+        leading: Icon(Icons.delete_outline_rounded, color: Palette.danger),
+        title: Text(Pure.dmWords['delete_chat'] as String, style: TextStyle(color: Palette.danger)),
+        subtitle: const Text('Removes it and its history from this device'),
+        onTap: () async {
+          Navigator.pop(ctx);
+          // The question from core (delete_chat_confirm), the computer's too.
+          if (await confirmAsk(context, store, Pure.deleteChatConfirm(name))) await store.deleteChat(ch['group'] as String);
+        },
+      ),
+    // Developer Mode's ids: the person's for a 1:1 chat (copy_ids.dart).
+    CopyTiles(store: store, target: {'kind': 'channel', 'group': ch['group']}),
+  ]);
 }
 
 /// Block or Unblock [name] ([peer]), in a chat's menu or a member's

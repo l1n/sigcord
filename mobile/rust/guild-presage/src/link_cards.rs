@@ -25,12 +25,7 @@ pub(crate) async fn card(m: &Mgr, msg: &OutgoingMessage) -> Option<Preview> {
     // A client of its own each time: a kept one's idle connections die with
     // a network change or a sleep, and the next page then waits on them.
     let client = || previews::client_builder().build();
-    let upload = |spec, bytes| async move {
-        match m.upload_attachment(spec, bytes).await {
-            Ok(Ok(p)) => Some(p),
-            _ => None,
-        }
-    };
+    let upload = |spec, bytes| async move { crate::upload::put(m, spec, bytes).await.ok() };
     make(m.settings().link_previews, msg, client, cdn::PREVIEW, upload).await
 }
 

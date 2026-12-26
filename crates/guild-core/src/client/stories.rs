@@ -106,6 +106,15 @@ impl Client {
                 OutgoingBody::File { path: path.clone(), caption, content_type }
             }
         };
+        let picked = match &body {
+            OutgoingBody::File { path, .. } => vec![path.clone()],
+            OutgoingBody::Text(_) => vec![],
+        };
+        let ready = self.ready_files(&picked, &crate::outbox::SendProgress::none()).await.map_err(BackendError::from)?;
+        let going = match (&body, ready.paths.first()) {
+            (OutgoingBody::File { caption, content_type, .. }, Some(path)) => OutgoingBody::File { path: path.clone(), caption: caption.clone(), content_type: content_type.clone() },
+            _ => body.clone(),
+        };
         let mut out = vec![];
         for id in to {
             // Each its own time, never one already handed out (Signal
@@ -133,7 +142,7 @@ impl Client {
                 Audience::Group { group } => Some(*group),
                 Audience::List { .. } => None,
             };
-            let story = OutgoingStory { sent_at, audience, allows_replies, body: body.clone() };
+            let story = OutgoingStory { sent_at, audience, allows_replies, body: going.clone() };
             let file = self.inner.backend.send_story(&story).await?;
             let shown = match &body {
                 OutgoingBody::Text(t) => StoryBody::Text(t.clone()),

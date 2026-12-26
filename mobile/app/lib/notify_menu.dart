@@ -10,6 +10,7 @@
 import 'package:flutter/material.dart';
 
 import 'pure.dart';
+import 'row_sheet.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -158,12 +159,7 @@ Future<void> showNotifyLevels(BuildContext context, GuildStore store, NotifyMenu
 Future<void> showNotifyMenu(BuildContext context, GuildStore store, {required String target, required Map<String, dynamic> place}) async {
   final menu = await NotifyMenu.load(store, target, place);
   if (!context.mounted) return;
-  await showModalBottomSheet<void>(
-    context: context,
-    builder: (ctx) => SafeArea(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: notifyTiles(context, ctx, store, menu)),
-    ),
-  );
+  await showRows<void>(context, (ctx) => notifyTiles(context, ctx, store, menu));
 }
 
 Widget _heading(String t) => Padding(

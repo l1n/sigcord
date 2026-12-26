@@ -24,6 +24,7 @@ import 'package:signal_guilds/attachments.dart' show NativeFiles, PickedFile;
 import 'package:signal_guilds/home.dart' show HomeScreen;
 import 'package:signal_guilds/jump.dart' show JumpList;
 import 'package:signal_guilds/main.dart' as app;
+import 'package:signal_guilds/messages.dart' show MessageTile;
 import 'package:signal_guilds/store.dart';
 import 'package:signal_guilds/theme.dart';
 
@@ -168,6 +169,16 @@ Future<void> reveal(WidgetTester tester, Finder f) async {
   await Scrollable.ensureVisible(tester.element(f.first), alignment: 0.5);
   await pumpFor(tester, const Duration(milliseconds: 400));
 }
+
+/// The owl cam's picture, which the demo's bot posts in #general: by its
+/// message's words, as photos come without a name.
+const owlCam = 'the owl cam caught this at 2am';
+Finder chatImage(String words) => find.descendant(
+    of: find.byWidgetPredicate((w) => w is MessageTile && w.msg['body'] == words),
+    matching: find.byWidgetPredicate((w) => w is Semantics && w.properties.label == 'Image photo.png'));
+
+/// Whether [m] says [words] and has a file with it.
+bool pictured(Json m, String words) => m['body'] == words && ((m['attachments'] as List?) ?? const []).isNotEmpty;
 
 /// [f]'s picture, once it's in: a sticker or custom emoji (PackImage) is
 /// blank until then, and a tap on it reaches nothing.

@@ -109,6 +109,7 @@ class _StickerPacksSectionState extends State<StickerPacksSection> {
     final url = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: const Text('Add a sticker pack'),
         content: TextField(
           controller: link,

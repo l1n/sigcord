@@ -29,6 +29,7 @@ import 'emoji_use.dart' show quickReactionsOf;
 import 'follows.dart';
 import 'jump.dart';
 import 'mention_field.dart';
+import 'message_heading.dart';
 import 'message_view.dart';
 import 'mod_reason.dart' show confirmAsk;
 import 'notice_lift.dart';
@@ -1288,7 +1289,7 @@ class MessageTile extends StatelessWidget {
                   if (!grouped)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 2),
-                      child: Row(children: [
+                      child: MessageHeading(who: [
                         Flexible(
                           child: GestureDetector(
                             onTap: webhook != null
@@ -1305,7 +1306,7 @@ class MessageTile extends StatelessWidget {
                           ),
                         ),
                         if (webhook != null) const Padding(padding: EdgeInsets.only(left: 6), child: AppTag()),
-                        const SizedBox(width: 8),
+                      ], when: [
                         Text(Pure.whenLabel(msg['sent_at'] as int), style: TextStyle(fontSize: 11.5, color: Palette.muted)),
                         ...meta,
                       ]),

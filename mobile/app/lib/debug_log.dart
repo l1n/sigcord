@@ -272,6 +272,7 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
     return await showDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(
+            scrollable: true,
             title: Text(q['title'] as String),
             content: Text(q['body'] as String),
             actions: [

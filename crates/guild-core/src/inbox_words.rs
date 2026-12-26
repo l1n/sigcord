@@ -47,7 +47,13 @@ pub fn why(kind: MentionKind) -> Option<&'static str> {
 /// plain text. A search hit's too (`SearchHit::preview`): the phone said
 /// only "Attachment" there.
 pub fn preview(m: &MessageView) -> Option<String> {
-    let files: Vec<Option<&str>> = m.attachments.iter().map(|a| a.file_name.as_deref()).collect();
+    // Photos and videos come without a name.
+    let word = |a: &crate::backend::Attachment| match &a.content_type {
+        t if t.starts_with("image/") => Some("Photo"),
+        t if t.starts_with("video/") => Some("Video"),
+        _ => None,
+    };
+    let files: Vec<Option<&str>> = m.attachments.iter().map(|a| a.file_name.as_deref().filter(|n| !n.trim().is_empty()).or_else(|| word(a))).collect();
     preview_of(m.deleted, m.poll.as_ref().map(|p| p.question.as_str()), m.view_once, m.special.as_ref().map(|s| s.summary.as_str()), m.sticker.is_some(), &files)
 }
 

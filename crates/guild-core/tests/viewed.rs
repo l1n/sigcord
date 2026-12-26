@@ -52,7 +52,7 @@ async fn world() -> World {
     let voice = dir.join("voice-note.m4a");
     std::fs::write(&voice, b"not really aac").unwrap();
     let photo = dir.join("once.jpg");
-    std::fs::write(&photo, b"\xff\xd8\xff not really a jpeg").unwrap();
+    std::fs::write(&photo, b"\xff\xd8\xff\xda\0\x02 not really a jpeg\xff\xd9").unwrap();
     World {
         net,
         you_b,

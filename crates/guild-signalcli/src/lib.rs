@@ -570,6 +570,8 @@ impl Backend for SignalCliBackend {
             self.ensure_pack(&s.pack).await?;
         }
         if !msg.attachments.is_empty() {
+            // signal-cli reads them itself, as they are.
+            msg.attachments.iter().try_for_each(guild_core::clean_media::check_file)?;
             p["attachments"] = json!(msg.attachments);
         }
         if msg.view_once {
@@ -658,6 +660,7 @@ impl Backend for SignalCliBackend {
     }
 
     async fn upload_sticker_pack(&self, upload: StickerUpload) -> BResult<PackRef> {
+        let upload = guild_core::clean_media::clean_pack(upload)?;
         let dir = std::env::temp_dir().join(format!("sg-pack-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).map_err(|e| BackendError::Other(e.to_string()))?;
         let mut stickers = vec![];

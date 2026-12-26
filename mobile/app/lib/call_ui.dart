@@ -22,6 +22,7 @@ import 'emoji.dart' show EmojiText;
 import 'emoji_use.dart' show quickReactionsOf;
 import 'mod_reason.dart' show confirmAsk;
 import 'pure.dart';
+import 'row_sheet.dart';
 import 'store.dart';
 import 'theme.dart';
 import 'video.dart';
@@ -124,7 +125,7 @@ class _StartCallSheetState extends State<StartCallSheet> {
     final store = widget.store;
     final others = widget.members.where((m) => m != store.me).toList();
     return SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
@@ -516,30 +517,24 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
     final name = aci == store.me ? 'You' : store.nameOf(aci);
     // Core's words, the computer's too.
     final words = Pure.stagePerson(speaking: up, hand: calls.hands.contains(aci), me: aci == store.me);
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Palette.sidebar,
-      builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          ListTile(
-            leading: PersonAvatar(store: store, name: name, seed: aci, radius: 18),
-            title: EmojiText(name, store: store, style: TextStyle(fontWeight: FontWeight.w700, color: Palette.header)),
-            subtitle: Text(words['line'] as String),
-          ),
-          const Divider(height: 1),
-          ListTile(
-            leading: Icon(up ? Icons.arrow_downward_rounded : Icons.record_voice_over_rounded),
-            title: Text(words['move'] as String),
-            onTap: () {
-              Navigator.pop(ctx);
-              // Off the stage and still talking: core asks them to mute
-              // once the stage says so.
-              store.setSpeaker(ch, aci, !up);
-            },
-          ),
-        ]),
+    await showRows<void>(context, (ctx) => [
+      ListTile(
+        leading: PersonAvatar(store: store, name: name, seed: aci, radius: 18),
+        title: EmojiText(name, store: store, style: TextStyle(fontWeight: FontWeight.w700, color: Palette.header)),
+        subtitle: Text(words['line'] as String),
       ),
-    );
+      const Divider(height: 1),
+      ListTile(
+        leading: Icon(up ? Icons.arrow_downward_rounded : Icons.record_voice_over_rounded),
+        title: Text(words['move'] as String),
+        onTap: () {
+          Navigator.pop(ctx);
+          // Off the stage and still talking: core asks them to mute
+          // once the stage says so.
+          store.setSpeaker(ch, aci, !up);
+        },
+      ),
+    ], color: Palette.sidebar);
   }
 
   /// Our front camera shows as a mirror does (not the demo's pattern).

@@ -33,6 +33,7 @@ pub mod channel_icon;
 pub mod chat_media;
 pub mod chat_words;
 pub mod choices;
+pub mod clean_media;
 pub mod client;
 pub mod composer_note;
 pub mod control;

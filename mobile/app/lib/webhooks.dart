@@ -77,6 +77,7 @@ class _WebhooksScreenState extends State<WebhooksScreen> {
       context: context,
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: const Text('Webhook URL'),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Copy it now: it’s shown only this once. Anyone with it can post in the channel.',

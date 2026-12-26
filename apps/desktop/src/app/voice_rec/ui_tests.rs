@@ -173,7 +173,7 @@ impl Mic for Scripted {
     }
     fn stop(&mut self) -> Result<u64, String> {
         let p = self.path.take().ok_or("not recording")?;
-        std::fs::write(p, b"\0\0\0\x18ftypM4A scripted").map_err(|e| e.to_string())?;
+        std::fs::write(p, b"\0\0\0\x10ftypM4A \0\0\0\0\0\0\0\x08moov\0\0\0\x10mdatscripted").map_err(|e| e.to_string())?;
         Ok(self.ms)
     }
     fn cancel(&mut self) {
@@ -248,7 +248,8 @@ fn records_reviews_and_sends_in_a_channel(cx: &mut TestAppContext) {
     let theirs = ada.messages(&g, 50, None).into_iter().find(|x| x.sent_at == m.sent_at).unwrap();
     assert!(theirs.attachments[0].voice);
     assert_eq!(theirs.attachments[0].content_type, vn::CONTENT_TYPE);
-    assert_eq!(w.block(ada.attachment(&theirs.attachments[0].id)).unwrap(), bytes);
+    // Only when it was made is taken out of them.
+    assert_eq!(w.block(ada.attachment(&theirs.attachments[0].id)).unwrap(), guild_core::clean_media::clean(bytes).unwrap());
     // Core took the recording: nothing of ours is left where it was.
     until(cx, "the recording is the outbox's", |_| !path.exists());
 }

@@ -76,7 +76,7 @@ class WebhookCard extends StatelessWidget {
     final name = replyName(msg);
     final host = msg['author_name'] as String? ?? '';
     return SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         key: const ValueKey('webhook-card'),
         padding: const EdgeInsets.fromLTRB(16, 20, 16, 12),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [

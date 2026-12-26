@@ -15,6 +15,7 @@ import 'package:flutter/services.dart';
 import 'image_viewer.dart';
 import 'player.dart';
 import 'pure.dart';
+import 'row_sheet.dart';
 import 'store.dart';
 import 'theme.dart';
 import 'unreachable.dart';
@@ -291,9 +292,7 @@ String attachmentMime(Json a) {
 
 String attachmentName(Json a) {
   final n = (a['file_name'] as String? ?? '').trim();
-  if (n.isNotEmpty) return n;
-  final ext = Pure.extOfType(a['content_type'] as String? ?? '');
-  return ext == null ? 'attachment' : 'attachment.$ext';
+  return n.isNotEmpty ? n : Pure.plainName(a['content_type'] as String? ?? '');
 }
 
 class _InlineImage extends StatelessWidget {
@@ -455,38 +454,33 @@ class _FileTile extends StatelessWidget {
 Future<List<PickedFile>> pickAttachments(BuildContext context,
     {required List<PickedFile> waiting, Future<void> Function()? poll, required void Function(String) failed}) async {
   FocusManager.instance.primaryFocus?.unfocus();
-  final images = await showModalBottomSheet<Object>(
-    context: context,
-    builder: (ctx) => SafeArea(
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Padding(
-          padding: const EdgeInsets.all(16),
-          child: Text('Attach', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
-        ),
-        ListTile(
-          leading: const Icon(Icons.photo_library_outlined),
-          title: const Text('Photo'),
-          subtitle: const Text('From your photos, one or several'),
-          onTap: () => Navigator.pop(ctx, true),
-        ),
-        // Core's rows and numbers (Signal's 100 MB, a poll's answers), the
-        // computer's menu's too.
-        ListTile(
-          leading: const Icon(Icons.attach_file_rounded),
-          title: Text(Pure.chatWords['upload_file'] as String),
-          subtitle: Text(Pure.chatWords['upload_note'] as String),
-          onTap: () => Navigator.pop(ctx, false),
-        ),
-        if (poll != null)
-          ListTile(
-            leading: const Icon(Icons.poll_outlined),
-            title: Text(Pure.chatWords['create_poll'] as String),
-            subtitle: Text(Pure.chatWords['poll_note'] as String),
-            onTap: () => Navigator.pop(ctx, 'poll'),
-          ),
-      ]),
+  final images = await showRows<Object>(context, (ctx) => [
+    Padding(
+      padding: const EdgeInsets.all(16),
+      child: Text('Attach', textAlign: TextAlign.center, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
     ),
-  );
+    ListTile(
+      leading: const Icon(Icons.photo_library_outlined),
+      title: const Text('Photo'),
+      subtitle: const Text('From your photos, one or several'),
+      onTap: () => Navigator.pop(ctx, true),
+    ),
+    // Core's rows and numbers (Signal's 100 MB, a poll's answers), the
+    // computer's menu's too.
+    ListTile(
+      leading: const Icon(Icons.attach_file_rounded),
+      title: Text(Pure.chatWords['upload_file'] as String),
+      subtitle: Text(Pure.chatWords['upload_note'] as String),
+      onTap: () => Navigator.pop(ctx, false),
+    ),
+    if (poll != null)
+      ListTile(
+        leading: const Icon(Icons.poll_outlined),
+        title: Text(Pure.chatWords['create_poll'] as String),
+        subtitle: Text(Pure.chatWords['poll_note'] as String),
+        onTap: () => Navigator.pop(ctx, 'poll'),
+      ),
+  ]);
   if (images == 'poll') {
     await poll?.call();
     return const [];

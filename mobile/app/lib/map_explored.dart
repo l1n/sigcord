@@ -300,6 +300,7 @@ class _ExploredScreenState extends State<ExploredScreen> with TickerProviderStat
     final yes = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: Text(v['forget'] as String),
         content: Text(v['forget_ask'] as String),
         actions: [

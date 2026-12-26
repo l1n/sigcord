@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 
 import '../mod_reason.dart' show confirmAsk;
 import '../pure.dart';
+import '../row_sheet.dart';
 import '../store.dart';
 import '../theme.dart';
 import 'stories_model.dart';
@@ -134,19 +135,14 @@ class _StoriesScreenState extends State<StoriesScreen> {
   Future<void> _rowActions(Json row) async {
     final hidden = row['hidden'] == true;
     final name = row['name'] as String? ?? '';
-    final pick = await showModalBottomSheet<String>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          ListTile(
-            key: ValueKey(hidden ? 'story-show' : 'story-hide'),
-            leading: Icon(hidden ? Icons.visibility_outlined : Icons.visibility_off_outlined),
-            title: Text(hidden ? 'Show story' : 'Hide story'),
-            onTap: () => Navigator.pop(ctx, hidden ? 'show' : 'hide'),
-          ),
-        ]),
+    final pick = await showRows<String>(context, (ctx) => [
+      ListTile(
+        key: ValueKey(hidden ? 'story-show' : 'story-hide'),
+        leading: Icon(hidden ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+        title: Text(hidden ? 'Show story' : 'Hide story'),
+        onTap: () => Navigator.pop(ctx, hidden ? 'show' : 'hide'),
       ),
-    );
+    ]);
     if (!mounted || pick == null) return;
     if (pick == 'show') return _try(() => model.hide(row, false));
     if (await confirmAsk(context, widget.store, Pure.hideStoryConfirm(name))) await _try(() => model.hide(row, true));

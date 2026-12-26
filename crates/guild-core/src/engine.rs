@@ -3459,6 +3459,8 @@ impl Engine {
             Some(a) if a.content_type.starts_with("image/") => "📷 Photo".into(),
             // Not its file's name, which says nothing to the person.
             Some(a) if a.voice => "🎤 Voice message".into(),
+            // Which comes without a name.
+            Some(a) if a.file_name.is_none() && a.content_type.starts_with("video/") => "🎥 Video".into(),
             Some(a) => format!("📎 {}", a.file_name.clone().unwrap_or_else(|| "File".into())),
             None => String::new(),
         }

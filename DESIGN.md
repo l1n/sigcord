@@ -60,6 +60,7 @@ gets its own file and a line here.
   - [A server's and a channel's menus (`app/rail_menu.rs`, `app/chan_manage.rs`, `lib/server_sheet.dart`, `lib/admin.dart`)](docs/design/navigation.md#a-servers-and-a-channels-menus-apprail_menurs-appchan_managers-libserver_sheetdart-libadmindart): the rail's right-click is the phone's long-press sheet; a channel's has Edit, Permissions and Delete, by core's flags
 - [Mobile toolchain (`mobile/app`)](docs/design/mobile-toolchain.md) (why each Flutter Material import carries a "kept on purpose" ignore)
 - [Sending files (`outbox.rs`, `client/sending.rs`, `Backend::send_tracked`)](docs/design/sending-files.md)
+- [Taking the location out of what we send (`clean_media/`, `client/clean_files.rs`, guild-presage `upload.rs`)](docs/design/clean-media.md) (cited as "Taking the location out of what we send"): what stays in each kind of file, where it's done, and a photo's own name
 - [Spam checks (`challenge.rs`, `client/challenge.rs`, `Backend::answer_challenge`, `lib/captcha.dart`, `app/captcha.rs`)](docs/design/spam-checks.md) (cited as "Spam checks")
 - [Sending texts (`start_text`, `outbox::Turn`)](docs/design/sending-files.md#texts-start_text)
 - [What we type, and @mentions (`client/prepare_text.rs`, `mention.rs`, guild-ffi `mention.rs`, `lib/mention_field.dart`, `app/mention.rs`)](docs/design/composing.md) (cited as "What we type")

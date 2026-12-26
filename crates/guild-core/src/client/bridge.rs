@@ -191,6 +191,15 @@ impl Client {
             let m = e.find_message(r);
             Quote { author: r.author.clone(), sent_at: r.sent_at, text: m.as_ref().map(|m| m.body.clone()).unwrap_or_default(), ranges: m.map(|m| m.ranges.clone()).unwrap_or_default() }
         });
+        // One damaged file mustn't lose the message.
+        let mut ready = vec![];
+        for a in attachments {
+            match self.ready_files(&[a], &crate::outbox::SendProgress::none()).await {
+                Ok(r) => ready.push(r),
+                Err(e) => tracing::warn!("a bridged post goes without a file: {e}"),
+            }
+        }
+        let attachments = ready.iter().flat_map(|r| r.paths.clone()).collect();
         let msg = self.with_timer(group, OutgoingMessage { body, quote, attachments, ..Default::default() });
         let sent = self.inner.backend.send_full(group, msg.clone()).await?;
         let at = sent.sent_at;
@@ -243,14 +252,16 @@ impl Client {
     /// of at most 1 MB), for everyone in the server.
     pub async fn send_persona(&self, server: &ServerId, name: &str, path: &str) -> CResult<()> {
         let control = self.manifest(server).ok_or(ClientError::NoServer)?.control_group.id;
-        let bytes = std::fs::read(path).map_err(|e| ClientError::Io(e.to_string()))?;
+        let ready = self.ready_files(&[path.to_string()], &crate::outbox::SendProgress::none()).await.map_err(BackendError::from)?;
+        // As it goes: the message says what it adds up to.
+        let bytes = self.vault().read(&ready.paths[0]).map_err(|e| ClientError::Io(e.to_string()))?;
         if bytes.len() as u64 > crate::engine::bridge::MAX_PERSONA_BYTES {
             return Err(ClientError::Invalid("a persona's picture is at most 1 MB".into()));
         }
         let name = crate::webhook::display_name("Discord", Some(name));
         let ev = ControlEvent::Persona { server_id: server.clone(), name, sha256: control::sha256_hex(&bytes) };
         let body = control::encode(&ev).remove(0);
-        self.inner.backend.send(&control, OutgoingMessage { body, attachments: vec![path.to_string()], ..Default::default() }).await?;
+        self.inner.backend.send(&control, OutgoingMessage { body, attachments: ready.paths.clone(), ..Default::default() }).await?;
         Ok(())
     }
 

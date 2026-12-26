@@ -4226,7 +4226,7 @@ async fn send_view_once() {
     let dir = std::env::temp_dir().join(format!("sg-vo-{}", uuid_like()));
     std::fs::create_dir_all(&dir).unwrap();
     let photo = dir.join("p.jpg");
-    std::fs::write(&photo, b"\xff\xd8\xff not really a jpeg").unwrap();
+    std::fs::write(&photo, b"\xff\xd8\xff\xda\0\x02 not really a jpeg\xff\xd9").unwrap();
     let doc = dir.join("d.pdf");
     std::fs::write(&doc, b"%PDF").unwrap();
     assert!(w.ada.send_view_once(&g, doc.to_str().unwrap()).await.is_err());
@@ -4272,7 +4272,7 @@ fn viewed() -> Option<OnceView> {
 async fn view_once_opens_once() {
     let w = world().await;
     let g = general(&w);
-    let (dir, photo) = once_photo(b"\xff\xd8\xff the one look");
+    let (dir, photo) = once_photo(b"\xff\xd8\xff\xda\0\x02 the one look\xff\xd9");
     let at = w.ada.send_view_once(&g, &photo).await.unwrap();
     let r = MessageRef { group: g, author: w.ada.me(), sent_at: at };
     until("Mo has it, unopened", || once_of(&w.mobile, &g, at) == unopened()).await;
@@ -4282,7 +4282,7 @@ async fn view_once_opens_once() {
     assert_eq!(fetched(&w.mobile.me()), 0, "kept as a pointer, not downloaded");
 
     let opened = w.mobile.open_view_once(&r).await.unwrap();
-    assert_eq!(opened.bytes, b"\xff\xd8\xff the one look");
+    assert_eq!(opened.bytes, b"\xff\xd8\xff\xda\0\x02 the one look\xff\xd9");
     assert!(!opened.video && opened.path.is_none(), "a photo shows from memory");
     assert_eq!(once_of(&w.mobile, &g, at), viewed());
     assert_eq!(fetched(&w.mobile.me()), 1);
@@ -4302,7 +4302,7 @@ async fn view_once_opened_on_another_device() {
     let w = world().await;
     let g = general(&w);
     let mo2 = client(&w.net.link_device(&w.mobile_b)).await;
-    let (dir, photo) = once_photo(b"\xff\xd8\xff");
+    let (dir, photo) = once_photo(b"\xff\xd8\xff\xda\0\x02\xff\xd9");
     let at = w.ada.send_view_once(&g, &photo).await.unwrap();
     let r = MessageRef { group: g, author: w.ada.me(), sent_at: at };
     until("both of Mo's devices have it", || once_of(&w.mobile, &g, at) == unopened() && once_of(&mo2, &g, at) == unopened()).await;
@@ -4320,7 +4320,7 @@ async fn view_once_opened_on_another_device() {
 async fn view_once_expires_unopened() {
     let w = world().await;
     let g = general(&w);
-    let (dir, photo) = once_photo(b"\xff\xd8\xff");
+    let (dir, photo) = once_photo(b"\xff\xd8\xff\xda\0\x02\xff\xd9");
     let at = w.ada.send_view_once(&g, &photo).await.unwrap();
     let r = MessageRef { group: g, author: w.ada.me(), sent_at: at };
     until("Mo has it", || once_of(&w.mobile, &g, at) == unopened()).await;
@@ -4349,7 +4349,7 @@ async fn view_once_never_shows_in_quotes_search_or_notifications() {
     let w = world().await;
     let g = general(&w);
     let mut notes = w.mobile.notifications();
-    let (dir, photo) = once_photo(b"\xff\xd8\xff");
+    let (dir, photo) = once_photo(b"\xff\xd8\xff\xda\0\x02\xff\xd9");
     let at = w.ada.send_view_once(&g, &photo).await.unwrap();
     let r = MessageRef { group: g, author: w.ada.me(), sent_at: at };
     until("Mo has it", || once_of(&w.mobile, &g, at) == unopened()).await;
@@ -4383,7 +4383,7 @@ async fn view_once_video_file_is_private_and_goes() {
     let src = std::env::temp_dir().join(format!("sg-vo-{}", uuid_like()));
     std::fs::create_dir_all(&src).unwrap();
     let clip = src.join("clip.mp4");
-    std::fs::write(&clip, b"\0\0\0\x18ftypmp42 a moving picture").unwrap();
+    std::fs::write(&clip, b"\0\0\0\x20ftypmp42\0\0\0\0a moving picture\0\0\0\x08moov").unwrap();
     let send = || ada.send_view_once(&g, clip.to_str().unwrap());
     let at = send().await.unwrap();
     let video = Some(OnceView::new(true, OnceState::Unopened));

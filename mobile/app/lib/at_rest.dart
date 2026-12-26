@@ -61,6 +61,7 @@ class _OpeningCardState extends State<OpeningCard> {
       final sure = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
+          scrollable: true,
           title: Text('$label?'),
           content: Text((widget.opening['screen'] as Map)['over_ask'] as String),
           actions: [

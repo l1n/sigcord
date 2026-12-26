@@ -590,7 +590,7 @@ pub(crate) async fn update_group(
         let avatar = match change.avatar.as_deref() {
             None => None,
             Some([]) => Some(String::new()),
-            Some(bytes) => Some(a.gm.upload_avatar(&mut rand::rng(), &mk, bytes).await.map_err(service_err)?),
+            Some(bytes) => Some(a.gm.upload_avatar(&mut rand::rng(), &mk, &guild_core::clean_media::clean(bytes.to_vec())?).await.map_err(service_err)?),
         };
         // Credentials asked for once, kept across tries.
         let mut creds: HashMap<LAci, ExpiringProfileKeyCredential> = HashMap::new();

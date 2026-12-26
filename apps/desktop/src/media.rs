@@ -149,10 +149,8 @@ pub fn safe_name(name: Option<&str>, content_type: &str) -> String {
         .and_then(|n| Path::new(n).file_name())
         .map(|n| n.to_string_lossy().trim_start_matches('.').to_string())
         .filter(|n| !n.is_empty());
-    base.unwrap_or_else(|| {
-        let ext = content_type.split('/').nth(1).filter(|e| e.chars().all(|c| c.is_ascii_alphanumeric())).unwrap_or("bin");
-        format!("attachment.{ext}")
-    })
+    // Photos and videos come without one.
+    base.unwrap_or_else(|| guild_core::file_types::plain_name(content_type))
 }
 
 pub fn downloads_dir() -> PathBuf {
@@ -216,6 +214,8 @@ mod tests {
     #[test]
     fn names() {
         assert_eq!(safe_name(Some("../../.evil.sh"), "x"), "evil.sh");
-        assert_eq!(safe_name(None, "image/png"), "attachment.png");
+        assert_eq!(safe_name(None, "image/png"), "photo.png");
+        assert_eq!(safe_name(None, "video/quicktime"), "video.mov");
+        assert_eq!(safe_name(None, "application/pdf"), "attachment.pdf");
     }
 }

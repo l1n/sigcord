@@ -1303,7 +1303,7 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
     showModalBottomSheet<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, set) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('Footprint', style: TextStyle(color: Palette.header, fontSize: 16, fontWeight: FontWeight.bold)),

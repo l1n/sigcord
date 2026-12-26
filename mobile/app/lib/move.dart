@@ -127,6 +127,7 @@ class _MoveScreenState extends State<MoveScreen> with WidgetsBindingObserver {
     final go = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: const Text('Stop this copy?'),
         content: const Text(
           'It stops for good: it won’t send or receive anything more, and only says where sigcord went. Do this once '

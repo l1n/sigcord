@@ -585,6 +585,10 @@ class Pure {
   /// The extension a file of type [mime] is named with, or null.
   static String? extOfType(String mime) => call('ext_of_type', {'mime': mime}) as String?;
 
+  /// What a file of type [mime] that came without a name goes by, as photos
+  /// and videos do: "photo.jpg".
+  static String plainName(String mime) => call('plain_name', {'mime': mime}) as String;
+
   /// The extension a picked file goes up as a media post with, or null:
   /// it's neither a picture nor a video.
   static String? mediaPostExt(String path, String mime) => call('media_post_ext', {'path': path, 'mime': mime}) as String?;

@@ -107,11 +107,11 @@ void main() {
     final owls = store.servers.firstWhere((s) => s['name'] == 'Night Owls');
     await store.selectServer(owls['id'] as String);
     await openChannel(tester, store, 'general',
-        ready: () => store.messages.any((m) => store.attachmentsOf(m).any((a) => a['file_name'] == 'owl-cam.png')), what: 'owl-cam.png');
+        ready: () => store.messages.any((m) => pictured(m, owlCam)), what: 'the owl cam’s picture');
     final server = store.serverId;
     expect(server, isNot('home'));
     final general = store.group;
-    final pic = find.byWidgetPredicate((w) => w is Semantics && w.properties.label == 'Image owl-cam.png');
+    final pic = chatImage(owlCam);
     await reveal(tester, pic);
     await tester.tap(pic.first);
     await showsUp(tester, find.byType(MediaViewer));

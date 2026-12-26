@@ -436,6 +436,7 @@ Future<void> showReportSpam(BuildContext context, GuildStore store, String group
   final block = await showDialog<bool>(
     context: context,
     builder: (d) => AlertDialog(
+      scrollable: true,
       title: EmojiText(ask['title'] as String, store: store),
       content: EmojiText(ask['body'] as String, store: store),
       actions: [

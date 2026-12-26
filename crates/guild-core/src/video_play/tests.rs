@@ -147,6 +147,18 @@ fn a_macs_videos_decode() {
     assert!(blink.len() > 20 && blink.windows(2).all(|w| w[0].0 < w[1].0), "{} frames", blink.len());
 }
 
+/// Without its place and camera, as we send it (`crate::clean_media`), each
+/// has the same frames at the same times.
+#[test]
+fn what_we_send_plays_the_same() {
+    use crate::demo::clips;
+    for b in [COLOURS, FRAGMENTS, HEVC, clips::FLIGHT, clips::BLINK] {
+        let out = crate::clean_media::clean(b.to_vec()).unwrap();
+        assert!(out != b, "there was something to take out");
+        assert!(frames(out).unwrap() == frames(b.to_vec()).unwrap());
+    }
+}
+
 #[test]
 fn what_a_file_is_before_it_plays() {
     let f = File::new(HEVC);

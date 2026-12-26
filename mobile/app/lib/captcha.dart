@@ -50,6 +50,7 @@ Future<void> verifyChallenge(BuildContext context, GuildStore store, {bool ask =
   final go = !ask || await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
+      scrollable: true,
       key: const ValueKey('verify-dialog'),
       title: const Text('Verify you’re human'),
       content: Text(demo ? '$why\n\nThis is the demo: its check is made up, and nothing leaves this device.' : why),

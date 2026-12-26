@@ -293,7 +293,7 @@ mod tests {
         assert_eq!(pics.hits(), 1, "cached by name and URL");
         // A new URL for the name: its new picture.
         assert_eq!(post(good.clone(), body("three", "CI", &pics.url("/other.png"))).await, "204");
-        until("the new picture", || face("three") == Some(test_server::PNG.len() as u64 + 7)).await;
+        until("the new picture", || face("three") == Some((test_server::PNG.len() + test_server::GAMMA.len()) as u64)).await;
         assert_eq!(pics.hits(), 2);
 
         // Too slow: the post still goes, promptly, without a picture; and

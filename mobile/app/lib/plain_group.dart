@@ -19,6 +19,7 @@ import 'dms.dart' show PersonAvatar;
 import 'mod_reason.dart' show confirmAsk;
 import 'native.dart' show NativeError;
 import 'pure.dart';
+import 'row_sheet.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -179,6 +180,7 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: const Text('Edit group'),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
           TextField(key: const ValueKey('group-name'), controller: name, decoration: const InputDecoration(labelText: 'Group name')),
@@ -204,74 +206,64 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
   }
 
   Future<void> _permission(Json p) async {
-    final picked = await showModalBottomSheet<String>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-            child: Text(p['title'] as String? ?? '', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Text(p['description'] as String? ?? '', style: TextStyle(color: Palette.muted)),
-          ),
-          // Core's answers, in Signal's words (the computer's too).
-          for (final c in ((p['choices'] as List?) ?? const []).cast<Json>())
-            ListTile(
-              key: ValueKey('perm-${c['value']}'),
-              leading: Icon(c['on'] == true ? Icons.radio_button_checked : Icons.radio_button_off, color: Palette.accent),
-              title: Text(c['label'] as String),
-              onTap: () => Navigator.pop(ctx, c['value'] as String),
-            ),
-        ]),
+    final picked = await showRows<String>(context, (ctx) => [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+        child: Text(p['title'] as String? ?? '', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
       ),
-    );
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+        child: Text(p['description'] as String? ?? '', style: TextStyle(color: Palette.muted)),
+      ),
+      // Core's answers, in Signal's words (the computer's too).
+      for (final c in ((p['choices'] as List?) ?? const []).cast<Json>())
+        ListTile(
+          key: ValueKey('perm-${c['value']}'),
+          leading: Icon(c['on'] == true ? Icons.radio_button_checked : Icons.radio_button_off, color: Palette.accent),
+          title: Text(c['label'] as String),
+          onTap: () => Navigator.pop(ctx, c['value'] as String),
+        ),
+    ]);
     if (picked != null && picked != p['value']) await _do('set_group_permission', {'permission': p['key'], 'who': picked});
   }
 
   Future<void> _personSheet(Json m) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-            child: Text(m['name'] as String? ?? '', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
-          ),
-          if (m['can_make_admin'] == true)
-            ListTile(
-              key: const ValueKey('member-make-admin'),
-              leading: const Icon(Icons.shield_outlined),
-              title: const Text('Make admin'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _do('set_group_admin', {'member': m['aci'], 'on': true});
-              },
-            ),
-          if (m['can_remove_admin'] == true)
-            ListTile(
-              key: const ValueKey('member-remove-admin'),
-              leading: const Icon(Icons.remove_moderator_outlined),
-              title: const Text('Remove as admin'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _askThen(m['remove_admin'] as Json?, 'set_group_admin', {'member': m['aci'], 'on': false});
-              },
-            ),
-          if (m['can_remove'] == true)
-            ListTile(
-              key: const ValueKey('member-remove'),
-              leading: Icon(Icons.person_remove_outlined, color: Palette.danger),
-              title: Text('Remove from group', style: TextStyle(color: Palette.danger)),
-              onTap: () {
-                Navigator.pop(ctx);
-                _askThen(m['remove'] as Json?, 'remove_from_group', {'member': m['aci']});
-              },
-            ),
-        ]),
+    await showRows<void>(context, (ctx) => [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+        child: Text(m['name'] as String? ?? '', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
       ),
-    );
+      if (m['can_make_admin'] == true)
+        ListTile(
+          key: const ValueKey('member-make-admin'),
+          leading: const Icon(Icons.shield_outlined),
+          title: const Text('Make admin'),
+          onTap: () {
+            Navigator.pop(ctx);
+            _do('set_group_admin', {'member': m['aci'], 'on': true});
+          },
+        ),
+      if (m['can_remove_admin'] == true)
+        ListTile(
+          key: const ValueKey('member-remove-admin'),
+          leading: const Icon(Icons.remove_moderator_outlined),
+          title: const Text('Remove as admin'),
+          onTap: () {
+            Navigator.pop(ctx);
+            _askThen(m['remove_admin'] as Json?, 'set_group_admin', {'member': m['aci'], 'on': false});
+          },
+        ),
+      if (m['can_remove'] == true)
+        ListTile(
+          key: const ValueKey('member-remove'),
+          leading: Icon(Icons.person_remove_outlined, color: Palette.danger),
+          title: Text('Remove from group', style: TextStyle(color: Palette.danger)),
+          onTap: () {
+            Navigator.pop(ctx);
+            _askThen(m['remove'] as Json?, 'remove_from_group', {'member': m['aci']});
+          },
+        ),
+    ]);
   }
 
   Widget _section(String title) => Padding(

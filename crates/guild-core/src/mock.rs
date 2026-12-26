@@ -245,7 +245,7 @@ impl MockNetwork {
                 }
             }
         }
-        MockBackend { net: self.clone(), me: aci, device: dev, caps: Capabilities { group_admin: true, sticker_upload: true, member_labels: true }, pni: None, relinks: false }
+        MockBackend { net: self.clone(), me: aci, device: dev, caps: Capabilities { group_admin: true, sticker_upload: true, member_labels: true }, pni: None, relinks: false, unclean: false }
     }
 
     /// Link another device to an existing account. New devices don't get
@@ -358,7 +358,7 @@ impl MockNetwork {
     pub fn link_device(&self, of: &MockBackend) -> MockBackend {
         let dev = Arc::new(Device { queue: Mutex::new(VecDeque::new()), notify: Notify::new(), closed: Mutex::new(false) });
         self.net.lock().unwrap().accounts.get_mut(&of.me).expect("account").devices.push(dev.clone());
-        MockBackend { net: self.clone(), me: of.me.clone(), device: dev, caps: of.caps.clone(), pni: of.pni.clone(), relinks: of.relinks }
+        MockBackend { net: self.clone(), me: of.me.clone(), device: dev, caps: of.caps.clone(), pni: of.pni.clone(), relinks: of.relinks, unclean: of.unclean }
     }
 
     pub fn group(&self, g: &GroupId) -> Option<GroupInfo> {
@@ -961,6 +961,8 @@ pub struct MockBackend {
     pni: Option<Aci>,
     /// What `may_change_account` says.
     relinks: bool,
+    /// An app that sends files as they are ([`MockBackend::sending_as_is`]).
+    unclean: bool,
 }
 
 impl MockBackend {
@@ -988,6 +990,23 @@ impl MockBackend {
     pub fn relinking(mut self) -> Self {
         self.relinks = true;
         self
+    }
+
+    /// Be an app that leaves what a camera wrote in the files it sends, as
+    /// ours did before `crate::clean_media`.
+    pub fn sending_as_is(mut self) -> Self {
+        self.unclean = true;
+        self
+    }
+
+    /// The last look every backend takes at a file: one that still says
+    /// where or with what it was made is refused, so a way out that forgets
+    /// to take that out fails its tests here.
+    fn last_look(&self, bytes: &[u8]) -> BResult<()> {
+        match crate::clean_media::is_clean(bytes) {
+            Ok(false) | Err(_) if !self.unclean => Err(BackendError::Other("a file was about to go with its location and camera details".into())),
+            _ => Ok(()),
+        }
     }
 
     /// What `block_files` set for this account: wait, then fail, or never
@@ -1045,11 +1064,12 @@ impl MockBackend {
         let mut attachments = vec![];
         for path in &msg.attachments {
             let bytes = crate::at_rest::read(path).map_err(|e| BackendError::Other(e.to_string()))?;
+            self.last_look(&bytes)?;
             let id = uuid::Uuid::new_v4().to_string();
             attachments.push(Attachment {
                 id: id.clone(),
                 content_type: guess_type(path),
-                file_name: std::path::Path::new(path).file_name().map(|f| f.to_string_lossy().into()),
+                file_name: crate::file_types::sent_name(path, &bytes, &guess_type(path)),
                 size: bytes.len() as u64,
                 voice: msg.voice,
                 gif: msg.gif,
@@ -1057,6 +1077,7 @@ impl MockBackend {
             });
             n.attachments.insert(id, bytes);
         }
+        msg.pictures.iter().try_for_each(|p| self.last_look(&p.bytes))?;
         n.log.push((*group, self.me.clone(), msg.body.clone()));
         // Pictures passed on go up as new files (crate::forward).
         let mut up = |a: &mut Option<Attachment>| {
@@ -1117,6 +1138,7 @@ impl MockBackend {
     /// group, build what's left of the change against it, write that.
     async fn update_once(&self, group: &GroupId, change: &GroupChange) -> BResult<()> {
         self.group_gate()?;
+        change.avatar.iter().try_for_each(|b| self.last_look(b))?;
         let (rev, left) = {
             let mut n = self.net.net.lock().unwrap();
             let info = n.member_group(group, &self.me)?.clone();
@@ -1481,6 +1503,7 @@ impl Backend for MockBackend {
             OutgoingBody::File { path, caption, content_type } => {
                 self.files_gate().await?;
                 let bytes = crate::at_rest::read(path).map_err(|e| BackendError::Other(e.to_string()))?;
+                self.last_look(&bytes)?;
                 let id = uuid::Uuid::new_v4().to_string();
                 let (width, height) = crate::outbox::image_size(path).unwrap_or((0, 0));
                 let a = Attachment { id: id.clone(), content_type: content_type.clone(), size: bytes.len() as u64, width, height, ..Default::default() };
@@ -1897,6 +1920,7 @@ impl Backend for MockBackend {
         if upload.stickers.is_empty() || upload.stickers.len() > 200 {
             return Err(BackendError::Other(format!("a sticker pack holds 1–200 stickers, not {}", upload.stickers.len())));
         }
+        upload.stickers.iter().try_for_each(|(b, _)| self.last_look(b))?;
         let pack = PackRef { pack_id: hex::encode(&rand32()[..16]), pack_key: hex::encode(rand32()) };
         let mut n = self.net.net.lock().unwrap();
         if let Some(c) = upload.cover.filter(|&c| (c as usize) < upload.stickers.len()) {

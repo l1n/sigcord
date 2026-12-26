@@ -1405,7 +1405,10 @@ async fn handle(m: Mgr, cmd: Cmd, ev: mpsc::UnboundedSender<BackendEvent>, st: R
             let _ = r.send(res);
         }
         Cmd::UploadStickers(upload, r) => {
-            let res = stickers::upload(&m, upload).await;
+            let res = match guild_core::clean_media::clean_pack(upload) {
+                Ok(pack) => stickers::upload(&m, pack).await,
+                Err(e) => Err(e.into()),
+            };
             let _ = r.send(res);
         }
         Cmd::MarkRead(read, receipts, r) => {
@@ -1837,7 +1840,7 @@ async fn send(mut m: Mgr, st: &State, g: GroupId, msg: OutgoingMessage, progress
             caption: None,
             blur_hash: None,
         };
-        let pointer = m.upload_attachment(spec, bytes).await.map_err(other)?.map_err(other)?;
+        let pointer = upload::put(&m, spec, bytes).await?;
         dm.sticker = Some(data_message::Sticker {
             pack_id: Some(pid),
             pack_key: Some(key),

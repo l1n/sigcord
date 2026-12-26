@@ -4226,7 +4226,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("guild-ffi-voice-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("voice-message.m4a");
-        std::fs::write(&file, b"\0\0\0\x18ftypM4A ").unwrap();
+        std::fs::write(&file, b"\0\0\0\x10ftypM4A \0\0\0\0\0\0\0\x08moov").unwrap();
         let at = ok(h, json!({"method": "send_voice", "group": group, "path": file.to_string_lossy()}));
         let msgs = ok(h, json!({"method": "messages", "group": group, "limit": 10}));
         let m = msgs.as_array().unwrap().iter().find(|m| m["sent_at"] == at).unwrap();
@@ -4618,7 +4618,7 @@ mod tests {
         // View-once: photos and videos only, and we keep no copy either.
         assert!(err(h, json!({"method": "send_view_once", "group": general, "path": file.to_string_lossy()})).contains("photos and videos"));
         let photo = dir.join("once.jpg");
-        std::fs::write(&photo, b"\xff\xd8\xff not really a jpeg").unwrap();
+        std::fs::write(&photo, b"\xff\xd8\xff\xda\0\x02 not really a jpeg\xff\xd9").unwrap();
         let vo = ok(h, json!({"method": "send_view_once", "group": general, "path": photo.to_string_lossy()}));
         let msgs = ok(h, json!({"method": "messages", "group": general, "limit": 20}));
         let mine = msgs.as_array().unwrap().iter().find(|m| m["sent_at"] == vo).unwrap().clone();
@@ -4638,7 +4638,7 @@ mod tests {
         let files = theirs();
         assert_eq!(files.len(), 2, "posted once");
         let png = files.iter().find(|a| a["content_type"] == "image/png").unwrap();
-        assert_eq!(png["file_name"], "owl-cam.png");
+        assert_eq!(png["file_name"], Value::Null, "photos go without a name");
         let bytes = B64.decode(ok(h, json!({"method": "attachment", "id": png["id"]})).as_str().unwrap()).unwrap();
         assert_eq!(&bytes[1..4], b"PNG");
         assert_eq!(bytes.len() as u64, png["size"].as_u64().unwrap());

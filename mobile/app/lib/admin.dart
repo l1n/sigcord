@@ -22,6 +22,7 @@ import 'chat_media.dart' show chatMediaTile;
 import 'commands.dart';
 import 'copy_ids.dart';
 import 'delete_server.dart';
+import 'row_sheet.dart';
 import 'stickers.dart';
 import 'discover.dart';
 import 'dms.dart';
@@ -203,6 +204,7 @@ Future<bool> confirm(BuildContext context, String title, String body, String act
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
+      scrollable: true,
       title: Text(title),
       content: Text(body, style: TextStyle(color: Palette.muted)),
       actions: [
@@ -231,6 +233,7 @@ Future<void> showCreateServer(BuildContext context, GuildStore store) async {
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
+      scrollable: true,
       title: const Text('Create a server'),
       content: Column(mainAxisSize: MainAxisSize.min, children: [
         Text('A server is a hidden sync group plus one Signal group per channel.', style: TextStyle(color: Palette.muted)),
@@ -258,6 +261,7 @@ Future<void> _createCategory(BuildContext context, GuildStore store) async {
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
+      scrollable: true,
       title: Text(Pure.menuWords['create_category'] as String),
       content: TextField(
           controller: name,
@@ -286,36 +290,31 @@ Future<void> showCategorySheet(BuildContext context, GuildStore store, Json cat)
   final manage = store.can('manage_channels');
   final notify = await NotifyMenu.load(store, Pure.categoryTarget(server, id), {'kind': 'category'});
   if (!context.mounted) return;
-  final pick = await showModalBottomSheet<String>(
-    context: context,
-    builder: (ctx) => SafeArea(
-      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Padding(
-          padding: const EdgeInsets.all(16),
-          child: EmojiText((cat['name'] as String? ?? '').toUpperCase(),
-              store: store, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Palette.header)),
-        ),
-        ...notifyTiles(context, ctx, store, notify),
-        if (manage) ...[
-          ListTile(
-              leading: const Icon(Icons.edit_rounded),
-              title: Text(Pure.menuWords['edit_category'] as String),
-              onTap: () => Navigator.pop(ctx, 'rename')),
-          ListTile(
-              leading: const Icon(Icons.add_comment_rounded),
-              title: Text(Pure.menuWords['create_channel'] as String),
-              enabled: store.caps['group_admin'] == true,
-              onTap: () => Navigator.pop(ctx, 'channel')),
-          ListTile(
-              leading: Icon(Icons.delete_rounded, color: Palette.danger),
-              title: Text(Pure.menuWords['delete_category'] as String, style: TextStyle(color: Palette.danger)),
-              onTap: () => Navigator.pop(ctx, 'delete')),
-        ],
-        // Developer Mode's ids (copy_ids.dart).
-        CopyTiles(store: store, target: {'kind': 'category', 'server': store.serverId, 'category': id}),
-      ]),
+  final pick = await showRows<String>(context, (ctx) => [
+    Padding(
+      padding: const EdgeInsets.all(16),
+      child: EmojiText((cat['name'] as String? ?? '').toUpperCase(),
+          store: store, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Palette.header)),
     ),
-  );
+    ...notifyTiles(context, ctx, store, notify),
+    if (manage) ...[
+      ListTile(
+          leading: const Icon(Icons.edit_rounded),
+          title: Text(Pure.menuWords['edit_category'] as String),
+          onTap: () => Navigator.pop(ctx, 'rename')),
+      ListTile(
+          leading: const Icon(Icons.add_comment_rounded),
+          title: Text(Pure.menuWords['create_channel'] as String),
+          enabled: store.caps['group_admin'] == true,
+          onTap: () => Navigator.pop(ctx, 'channel')),
+      ListTile(
+          leading: Icon(Icons.delete_rounded, color: Palette.danger),
+          title: Text(Pure.menuWords['delete_category'] as String, style: TextStyle(color: Palette.danger)),
+          onTap: () => Navigator.pop(ctx, 'delete')),
+    ],
+    // Developer Mode's ids (copy_ids.dart).
+    CopyTiles(store: store, target: {'kind': 'category', 'server': store.serverId, 'category': id}),
+  ]);
   if (pick == null || !context.mounted) return;
   switch (pick) {
     case 'channel':
@@ -325,6 +324,7 @@ Future<void> showCategorySheet(BuildContext context, GuildStore store, Json cat)
       final ok = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
+          scrollable: true,
           title: Text(Pure.menuWords['edit_category'] as String),
           content: TextField(
               controller: name,
@@ -565,115 +565,110 @@ Future<void> showChannelSheet(BuildContext context, GuildStore store, Json ch) a
   // The mute and notification rows, from core (notify_menu.dart).
   final notify = await NotifyMenu.load(store, ch['group'] as String, channelPlace(store, ch));
   if (!context.mounted) return;
-  await showModalBottomSheet<void>(
-    context: context,
-    builder: (ctx) => SafeArea(
-      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            EmojiText('${isCallChannel(ch['kind'] as String?) ? '' : '#'}${ch['name']}',
-                store: store, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
-            if ((ch['topic'] as String? ?? '').isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: EmojiText(ch['topic'] as String, store: store, style: TextStyle(color: Palette.muted)),
-              ),
-            if (tags.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Wrap(spacing: 6, runSpacing: 4, children: [
-                  for (final t in tags)
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                      decoration: BoxDecoration(color: Palette.rail, borderRadius: BorderRadius.circular(10)),
-                      child: Text(t, style: TextStyle(fontSize: 12, color: Palette.muted)),
-                    ),
-                ]),
-              ),
-          ]),
-        ),
-        // As a chat's menu: Mark as read where there's something to read,
-        // and a timer we can't change here, with what would let us.
-        if (ch['can_mark_read'] == true) markReadTile(context, ctx, store, ch),
-        if (ch['can_mark_unread'] == true) markUnreadChatTile(ctx, store, ch),
-        if (ch['timer_note'] is String) timerNoteTile(ch),
-        if (ch['age_gate'] != true && (joined || !optIn)) chatMediaTile(context, ctx, store, ch),
-        ...notifyTiles(context, ctx, store, notify),
-        if (ch['can_follow'] == true)
-          ListTile(
-            leading: const Icon(Icons.add_circle_outline_rounded),
-            title: const Text('Follow'),
-            subtitle: const Text('An admin’s device adds you to its Signal group'),
-            onTap: () {
-              Navigator.pop(ctx);
-              store.follow(ch, true);
-            },
-          ),
-        if (ch['kind'] == 'announcement' && store.channel?['group'] == ch['group'] && store.followTargets.isNotEmpty)
-          ListTile(
-            leading: const Icon(Icons.campaign_outlined),
-            title: const Text('Follow into another server'),
-            subtitle: const Text('Its new posts show up in a channel there'),
-            onTap: () {
-              Navigator.pop(ctx);
-              showFollowPicker(context, store);
-            },
-          ),
-        if (optIn && following)
-          ListTile(
-            leading: const Icon(Icons.remove_circle_outline_rounded),
-            title: const Text('Unfollow'),
-            subtitle: const Text('Leave its Signal group'),
-            onTap: () {
-              Navigator.pop(ctx);
-              confirmUnfollow(context, store, ch);
-            },
-          ),
-        if (manage) ...[
-          ListTile(
-            leading: const Icon(Icons.edit_rounded),
-            title: Text(Pure.menuWords['edit_channel'] as String),
-            onTap: () {
-              Navigator.pop(ctx);
-              showChannelEditor(context, store, channel: ch);
-            },
-          ),
-          // Overrides are manage_roles in core (the computer's
-          // Permissions page asks the same): Manage Channels alone got a
-          // page whose every change core refused.
-          if (store.can('manage_roles'))
-            ListTile(
-              leading: const Icon(Icons.admin_panel_settings_outlined),
-              title: Text(Pure.menuWords['permissions'] as String),
-              subtitle: const Text('Who may post and react here'),
-              onTap: () {
-                Navigator.pop(ctx);
-                showChannelPermissions(context, store, ch);
-              },
-            ),
-          ListTile(
-            leading: Icon(Icons.delete_outline_rounded, color: Palette.danger),
-            title: Text(Pure.menuWords['delete_channel'] as String, style: TextStyle(color: Palette.danger)),
-            onTap: () async {
-              Navigator.pop(ctx);
-              if (await confirmAsk(context, store, Pure.deleteChannelConfirm(ch['name'] as String? ?? ''))) {
-                await store.deleteChannel(ch);
-              }
-            },
-          ),
-        ],
-        if (!optIn && !manage)
+  await showRows<void>(context, (ctx) => [
+    Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        EmojiText('${isCallChannel(ch['kind'] as String?) ? '' : '#'}${ch['name']}',
+            store: store, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
+        if ((ch['topic'] as String? ?? '').isNotEmpty)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-            child: Text('Your roles decide which channels you are in.', style: TextStyle(color: Palette.muted)),
+            padding: const EdgeInsets.only(top: 2),
+            child: EmojiText(ch['topic'] as String, store: store, style: TextStyle(color: Palette.muted)),
           ),
-        // Developer Mode's ids (copy_ids.dart).
-        CopyTiles(store: store, target: {'kind': 'channel', 'group': ch['group']}),
-        const SizedBox(height: 8),
+        if (tags.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Wrap(spacing: 6, runSpacing: 4, children: [
+              for (final t in tags)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(color: Palette.rail, borderRadius: BorderRadius.circular(10)),
+                  child: Text(t, style: TextStyle(fontSize: 12, color: Palette.muted)),
+                ),
+            ]),
+          ),
       ]),
     ),
-  );
+    // As a chat's menu: Mark as read where there's something to read,
+    // and a timer we can't change here, with what would let us.
+    if (ch['can_mark_read'] == true) markReadTile(context, ctx, store, ch),
+    if (ch['can_mark_unread'] == true) markUnreadChatTile(ctx, store, ch),
+    if (ch['timer_note'] is String) timerNoteTile(ch),
+    if (ch['age_gate'] != true && (joined || !optIn)) chatMediaTile(context, ctx, store, ch),
+    ...notifyTiles(context, ctx, store, notify),
+    if (ch['can_follow'] == true)
+      ListTile(
+        leading: const Icon(Icons.add_circle_outline_rounded),
+        title: const Text('Follow'),
+        subtitle: const Text('An admin’s device adds you to its Signal group'),
+        onTap: () {
+          Navigator.pop(ctx);
+          store.follow(ch, true);
+        },
+      ),
+    if (ch['kind'] == 'announcement' && store.channel?['group'] == ch['group'] && store.followTargets.isNotEmpty)
+      ListTile(
+        leading: const Icon(Icons.campaign_outlined),
+        title: const Text('Follow into another server'),
+        subtitle: const Text('Its new posts show up in a channel there'),
+        onTap: () {
+          Navigator.pop(ctx);
+          showFollowPicker(context, store);
+        },
+      ),
+    if (optIn && following)
+      ListTile(
+        leading: const Icon(Icons.remove_circle_outline_rounded),
+        title: const Text('Unfollow'),
+        subtitle: const Text('Leave its Signal group'),
+        onTap: () {
+          Navigator.pop(ctx);
+          confirmUnfollow(context, store, ch);
+        },
+      ),
+    if (manage) ...[
+      ListTile(
+        leading: const Icon(Icons.edit_rounded),
+        title: Text(Pure.menuWords['edit_channel'] as String),
+        onTap: () {
+          Navigator.pop(ctx);
+          showChannelEditor(context, store, channel: ch);
+        },
+      ),
+      // Overrides are manage_roles in core (the computer's
+      // Permissions page asks the same): Manage Channels alone got a
+      // page whose every change core refused.
+      if (store.can('manage_roles'))
+        ListTile(
+          leading: const Icon(Icons.admin_panel_settings_outlined),
+          title: Text(Pure.menuWords['permissions'] as String),
+          subtitle: const Text('Who may post and react here'),
+          onTap: () {
+            Navigator.pop(ctx);
+            showChannelPermissions(context, store, ch);
+          },
+        ),
+      ListTile(
+        leading: Icon(Icons.delete_outline_rounded, color: Palette.danger),
+        title: Text(Pure.menuWords['delete_channel'] as String, style: TextStyle(color: Palette.danger)),
+        onTap: () async {
+          Navigator.pop(ctx);
+          if (await confirmAsk(context, store, Pure.deleteChannelConfirm(ch['name'] as String? ?? ''))) {
+            await store.deleteChannel(ch);
+          }
+        },
+      ),
+    ],
+    if (!optIn && !manage)
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+        child: Text('Your roles decide which channels you are in.', style: TextStyle(color: Palette.muted)),
+      ),
+    // Developer Mode's ids (copy_ids.dart).
+    CopyTiles(store: store, target: {'kind': 'channel', 'group': ch['group']}),
+    const SizedBox(height: 8),
+  ]);
 }
 
 Future<void> confirmUnfollow(BuildContext context, GuildStore store, Json ch) async {
@@ -1564,19 +1559,16 @@ Future<void> showMemberSheet(BuildContext context, GuildStore store, Map<String,
             if (!self) ...[const SizedBox(height: 10), inCommonFor(store, aci, sheet: ctx)],
             if (!self) ...[
               const SizedBox(height: 12),
-              Row(children: [
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      Navigator.of(context).maybePop();
-                      store.openDm(aci);
-                    },
-                    icon: const Icon(Icons.chat_bubble_rounded, size: 18),
-                    label: Text(Pure.menuWords['message'] as String),
-                  ),
+              _pair(
+                FilledButton.icon(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    Navigator.of(context).maybePop();
+                    store.openDm(aci);
+                  },
+                  icon: const Icon(Icons.chat_bubble_rounded, size: 18),
+                  label: Text(Pure.menuWords['message'] as String),
                 ),
-                const SizedBox(width: 8),
                 OutlinedButton.icon(
                   onPressed: () {
                     Navigator.pop(ctx);
@@ -1585,7 +1577,7 @@ Future<void> showMemberSheet(BuildContext context, GuildStore store, Map<String,
                   icon: const Icon(Icons.verified_user_outlined, size: 18),
                   label: Text(Pure.dmWords['view_safety_number'] as String),
                 ),
-              ]),
+              ),
             ],
             if (roles.isNotEmpty) ...[
               const SizedBox(height: 16),
@@ -1617,6 +1609,14 @@ Future<void> showMemberSheet(BuildContext context, GuildStore store, Map<String,
     ),
   );
 }
+
+/// Two buttons side by side, [wide] with the room left over; one over the
+/// other where that's too little (a small phone, large text): it had none.
+Widget _pair(Widget wide, Widget other) => LayoutBuilder(
+      builder: (context, box) => box.maxWidth < MediaQuery.textScalerOf(context).scale(14) * 23
+          ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [wide, const SizedBox(height: 4), other])
+          : Row(children: [Expanded(child: wide), const SizedBox(width: 8), other]),
+    );
 
 /// One of a person's rows that moderate them (person_menu.dart): [row],
 /// with [can]'s questions; null for one this app doesn't know.
@@ -1712,6 +1712,7 @@ Future<void> _nickname(BuildContext context, GuildStore store, String aci, Json?
   final v = await showDialog<String>(
     context: context,
     builder: (ctx) => AlertDialog(
+      scrollable: true,
       title: Text(form['title'] as String? ?? ''),
       content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
         EmojiText(form['body'] as String? ?? '', store: store, style: TextStyle(color: Palette.muted)),

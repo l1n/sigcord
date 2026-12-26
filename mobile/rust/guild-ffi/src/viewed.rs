@@ -60,7 +60,7 @@ mod tests {
             }
         }
         // The demo's bots post Grace's voice message if a clip is there.
-        std::fs::write(dir.join("owl-hoot.m4a"), b"\0\0\0\x18ftypM4A ").unwrap();
+        std::fs::write(dir.join("owl-hoot.m4a"), b"\0\0\0\x10ftypM4A \0\0\0\0\0\0\0\x08moov").unwrap();
         ok(h, json!({"method": "demo.attachments", "dir": dir.to_string_lossy()}));
         let servers = ok(h, json!({"method": "servers"}));
         let sid = servers.as_array().unwrap().iter().find(|s| s["name"] == "Night Owls").unwrap()["id"].clone();
@@ -94,7 +94,7 @@ mod tests {
 
         // Ours, played by Ada.
         let clip = dir.join("voice-message.m4a");
-        std::fs::write(&clip, b"\0\0\0\x18ftypM4A ").unwrap();
+        std::fs::write(&clip, b"\0\0\0\x10ftypM4A \0\0\0\0\0\0\0\x08moov").unwrap();
         let mine = ok(h, json!({"method": "send_voice", "group": general, "path": clip.to_string_lossy()})).as_u64().unwrap();
         let g = guild_core::client::group_id(general.as_str().unwrap()).unwrap();
         until("Ada has it", || ada.messages(&g, 50, None).iter().any(|m| m.sent_at == mine));

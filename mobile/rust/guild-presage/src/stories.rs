@@ -413,7 +413,7 @@ async fn post(mut m: Mgr, st: &State, story: OutgoingStory) -> BResult<Option<At
     let (attachment, file) = match &story.body {
         OutgoingBody::Text(t) => (story_message::Attachment::TextAttachment(text_attachment(t)), None),
         OutgoingBody::File { path, caption, content_type } => {
-            let bytes = std::fs::read(path).map_err(other)?;
+            let bytes = guild_core::at_rest::read(path).map_err(other)?;
             let (width, height) = guild_core::outbox::image_size(path).unzip();
             let spec = AttachmentSpec {
                 content_type: content_type.clone(),
@@ -428,7 +428,7 @@ async fn post(mut m: Mgr, st: &State, story: OutgoingStory) -> BResult<Option<At
                 blur_hash: None,
             };
             let len = bytes.len() as u64;
-            let p = crate::cdn::within(crate::cdn::limit(Some(len)), async { m.upload_attachment(spec, bytes).await.map_err(other)?.map_err(other) }).await?;
+            let p = crate::cdn::within(crate::cdn::limit(Some(len)), crate::upload::put(&m, spec, bytes)).await?;
             let a = mapping::attachment_of(&p);
             (story_message::Attachment::FileAttachment(p), Some(a))
         }

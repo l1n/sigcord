@@ -12,6 +12,7 @@
 //! stays, posted, to make the thread again or delete the message.
 
 use super::*;
+use crate::clean_media::Trouble;
 use crate::engine::StoredMessage;
 use crate::outbox::{image_size, files_size, remove_files, Halt, NewPost, Pending, Report, Saved, SendProgress, SendStage, SendingView, FILE_GONE, NO_THREAD};
 use std::time::Instant;
@@ -511,7 +512,17 @@ impl Client {
                 Err(Halt::Stopped) => return Err(ClientError::Invalid("the client has stopped".into())),
             }
         }
-        let Some(msg) = self.inner.outbox.lock().unwrap().get(group, sent_at).map(|p| p.msg.clone()) else { return Err(not_sending()) };
+        let Some(mut msg) = self.inner.outbox.lock().unwrap().get(group, sent_at).map(|p| p.msg.clone()) else { return Err(not_sending()) };
+        // Without where and with what they were taken, however old the
+        // message is (see client/clean_files.rs).
+        let ready = match self.ready_files(&msg.attachments, &progress).await {
+            Ok(r) => r,
+            Err(Trouble::Stopped) => return self.dropped(group, sent_at),
+            Err(Trouble::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => return self.failed(group, sent_at, BackendError::Other(FILE_GONE.into()), true),
+            // Only deleting is left to do about one that never can.
+            Err(e) => return self.failed(group, sent_at, BackendError::Other(e.to_string()), matches!(e, Trouble::Damaged | Trouble::Raw)),
+        };
+        msg.attachments = ready.paths.clone();
         // Files can't go while Signal's file servers are failing (see
         // DESIGN.md, Slow networks): it stays here, failed, to retry.
         let files = !msg.attachments.is_empty();

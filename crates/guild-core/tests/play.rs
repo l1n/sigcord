@@ -19,7 +19,7 @@ async fn a_gif_and_a_video_arrive_and_play_from_our_private_copies() {
     let data = root.join("data");
     let net = MockNetwork::new();
     let you_b = net.account("You");
-    let grace = net.account("Grace");
+    let grace = net.account("Grace").sending_as_is();
     let you = Client::start(Arc::new(you_b.clone()), ClientOptions { data_dir: Some(data.clone()), ..Default::default() }).await;
     let (to_you, chat) = (dm_group(&you.me()).unwrap(), dm_group(&grace.me()).unwrap());
     you.answer_request(&chat, RequestAnswer::Accept).await.unwrap();

@@ -22,6 +22,7 @@ import 'inbox.dart' show openMention;
 import 'player.dart';
 import 'pure.dart';
 import 'rich.dart' show openLink;
+import 'row_sheet.dart';
 import 'store.dart';
 import 'theme.dart';
 import 'voice.dart' show VoicePlayer;
@@ -237,18 +238,13 @@ class _MediaListState extends State<_MediaList> with AutomaticKeepAliveClientMix
             act();
           },
         );
-    unawaited(showModalBottomSheet<void>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          row(ctx, 'goto', Icons.chat_bubble_outline_rounded, words['go_to'] as String, () => _goTo(i)),
-          if (i['can_forward'] == true) row(ctx, 'forward', Icons.forward_rounded, words['forward'] as String, () => showForward(context, widget.store, i)),
-          if (a != null)
-            row(ctx, 'share', Platform.isIOS ? Icons.ios_share_rounded : Icons.share_rounded, 'Share', () => widget.store.openAttachment(a, share: true)),
-          if (link != null) row(ctx, 'open', Icons.open_in_new_rounded, 'Open link', () => openLink(widget.store, link['url'] as String)),
-        ]),
-      ),
-    ));
+    unawaited(showRows<void>(context, (ctx) => [
+      row(ctx, 'goto', Icons.chat_bubble_outline_rounded, words['go_to'] as String, () => _goTo(i)),
+      if (i['can_forward'] == true) row(ctx, 'forward', Icons.forward_rounded, words['forward'] as String, () => showForward(context, widget.store, i)),
+      if (a != null)
+        row(ctx, 'share', Platform.isIOS ? Icons.ios_share_rounded : Icons.share_rounded, 'Share', () => widget.store.openAttachment(a, share: true)),
+      if (link != null) row(ctx, 'open', Icons.open_in_new_rounded, 'Open link', () => openLink(widget.store, link['url'] as String)),
+    ]));
   }
 
   @override
@@ -343,7 +339,7 @@ class _MediaListState extends State<_MediaList> with AutomaticKeepAliveClientMix
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               VoicePlayer(store: widget.store, a: a, msg: i),
               const SizedBox(height: 4),
-              Text(_line(i), maxLines: 1, overflow: TextOverflow.ellipsis, style: under),
+              Text(_line(i), maxLines: 2, overflow: TextOverflow.ellipsis, style: under),
             ]),
           ),
           more,
@@ -354,7 +350,7 @@ class _MediaListState extends State<_MediaList> with AutomaticKeepAliveClientMix
       key: key,
       leading: Icon(fileIcon(attachmentMime(a)), size: 34, color: Palette.blurple),
       title: Text(attachmentName(a), maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(_line(i), maxLines: 1, overflow: TextOverflow.ellipsis, style: under),
+      subtitle: Text(_line(i), maxLines: 2, overflow: TextOverflow.ellipsis, style: under),
       trailing: more,
       onTap: () => widget.store.openAttachment(a),
       onLongPress: () => _more(i),

@@ -10,6 +10,7 @@
 import 'package:flutter/material.dart';
 
 import 'copied.dart';
+import 'row_sheet.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -71,20 +72,15 @@ class _CopyTilesState extends State<CopyTiles> {
 Future<void> showCopySheet(BuildContext context, GuildStore store, Json target, {String? heading}) async {
   final items = await copyItems(store, target);
   if (items.isEmpty || !context.mounted) return;
-  await showModalBottomSheet<void>(
-    context: context,
-    builder: (ctx) => SafeArea(
-      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (heading != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-            child: Text(heading,
-                maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Palette.header)),
-          ),
-        for (final i in items) copyTile(ctx, i),
-      ]),
-    ),
-  );
+  await showRows<void>(context, (ctx) => [
+    if (heading != null)
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+        child: Text(heading,
+            maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Palette.header)),
+      ),
+    for (final i in items) copyTile(ctx, i),
+  ]);
 }
 
 /// Settings' switch for Developer Mode, read from and kept in core (on

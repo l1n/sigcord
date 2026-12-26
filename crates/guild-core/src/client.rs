@@ -24,6 +24,7 @@ mod bridge;
 mod call_links;
 mod challenge;
 mod chat_media;
+mod clean_files;
 mod copy_ids;
 mod enter_key;
 mod debug_log;
@@ -485,6 +486,7 @@ impl Client {
             let _ = std::fs::create_dir_all(dir);
             // A view-once video left open when the app last died.
             view_once::sweep(&dir.join("view-once"));
+            view_once::sweep(&clean_files::copies_dir(dir));
             // Last session's copies for the video player.
             play::sweep(dir);
             match crate::store::Store::open_in(&dir.join("messages.redb"), &opts.vault) {
@@ -1364,8 +1366,14 @@ impl Client {
                     let mut paths = vec![];
                     for (i, a) in attachments.iter().enumerate() {
                         let Ok(bytes) = c.inner.cdn.fetch("attachment", c.inner.backend.attachment(&a.id)).await else { continue };
-                        let name = a.file_name.clone().filter(|n| !n.contains('/') && !n.contains('\\') && !n.starts_with('.'));
-                        let p = dir.join(format!("cross-{}-{i}-{}", uuid::Uuid::new_v4().simple(), name.unwrap_or_else(|| "file".into())));
+                        // Its place and camera stay here (crate::clean_media).
+                        let Ok(Ok(bytes)) = tokio::task::spawn_blocking(move || crate::clean_media::clean(bytes)).await else {
+                            tracing::warn!("a followed post goes without a damaged file");
+                            continue;
+                        };
+                        // Its ending says what it is: a photo comes
+                        // without a name.
+                        let p = dir.join(format!("cross-{}-{i}-{}", uuid::Uuid::new_v4().simple(), crate::forward::file_name(a)));
                         if std::fs::create_dir_all(&dir).is_ok() && c.vault().write(&p, &bytes).is_ok() {
                             paths.push(p.to_string_lossy().into_owned());
                         }
@@ -5008,16 +5016,14 @@ impl Client {
             }
         }
         let title = format!("{} emoji", m.name);
-        let pack = self
-            .inner
-            .backend
-            .upload_sticker_pack(StickerUpload {
-                title: title.clone(),
-                author: self.display_name(&self.me()),
-                stickers: emoji.iter().map(|e| (e.image.clone(), e.fallback.clone())).collect(),
-                cover: None,
-            })
-            .await?;
+        let upload = StickerUpload {
+            title: title.clone(),
+            author: self.display_name(&self.me()),
+            stickers: emoji.iter().map(|e| (e.image.clone(), e.fallback.clone())).collect(),
+            cover: None,
+        };
+        let upload = crate::clean_media::clean_pack(upload).map_err(BackendError::from)?;
+        let pack = self.inner.backend.upload_sticker_pack(upload).await?;
         let p2 = pack.clone();
         self.edit(server, move |m| {
             for (i, e) in emoji.into_iter().enumerate() {

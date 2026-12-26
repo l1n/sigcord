@@ -37,7 +37,7 @@ impl Drop for Dir {
 }
 
 /// What the "recordings" hold: nothing here plays them.
-const BYTES: &[u8] = b"\0\0\0\x18ftypM4A not really audio";
+const BYTES: &[u8] = b"\0\0\0\x20ftypM4A \0\0\0\0not really audio\0\0\0\x08moov";
 
 /// A "recording" where the app puts one.
 fn recording(dir: &Path) -> PathBuf {

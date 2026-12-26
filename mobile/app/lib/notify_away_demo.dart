@@ -16,8 +16,17 @@ import 'store.dart';
 /// How long each step stays to be looked at.
 const _hold = Duration(seconds: 12);
 
+/// None of ours up. What earlier tests left would fill the system's list,
+/// and what comes be scrolled out of an iOS test's sight.
+Future<void> clearLeft() async {
+  for (final n in await NativeNotify.up()) {
+    await NativeNotify.cancel(n['id'] as int);
+  }
+}
+
 /// A quiet channel open, so the others notify; and Home's chats by name.
 Future<String Function(String)> _quiet(GuildStore store) async {
+  await clearLeft();
   final quiet = store.allChannels.where((c) => c['name'] == 'announcements').firstOrNull;
   if (quiet != null) await store.selectChannel(quiet);
   final home = await store.guild.call('channels', {'server': 'home'}) as Json;
@@ -141,11 +150,6 @@ Future<void> notifyReactionsDemo(GuildStore store) async {
 Future<void> notifyAwayDemo(GuildStore store) async {
   final named = await _quiet(store);
   final family = named('Family'), books = named('Book Club');
-  // What earlier tests left would fill the system's list, and ours be
-  // scrolled out of an iOS test's sight.
-  for (final n in await NativeNotify.up()) {
-    await NativeNotify.cancel(n['id'] as int);
-  }
 
   Future<void> until(String what, String group, bool Function(String? says) ok) async {
     while (!ok(await _up(group))) {

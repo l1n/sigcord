@@ -43,6 +43,7 @@ Future<bool> askForLocation(
         : await showDialog<bool>(
             context: context,
             builder: (ctx) => AlertDialog(
+              scrollable: true,
               title: const Text('Your location, while you use the app'),
               content: Text('To share where you are, the app needs your phone’s location. '
                   'It goes only to the friends you pick, end-to-end encrypted through Signal. '

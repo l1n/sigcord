@@ -74,6 +74,7 @@ Future<void> askRemoveFromCall(BuildContext context, GuildStore store, String ac
   final block = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
+      scrollable: true,
       title: Text(ask['title'] as String),
       content: Text(ask['body'] as String, style: TextStyle(color: Palette.muted)),
       actions: [

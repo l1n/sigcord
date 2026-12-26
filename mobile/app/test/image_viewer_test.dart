@@ -254,7 +254,7 @@ void main() {
       {'author': 'bob', 'sent_at': 4, 'attachments': [att('four', 'image/gif')]},
     ]);
     final g = chatGallery(store, att('three'), msg: store.messages[1]);
-    expect(g.items.map((i) => i.name), ['attachment.png', 'attachment.png', 'attachment.jpg', 'attachment.gif']);
+    expect(g.items.map((i) => i.name), ['photo.png', 'photo.png', 'photo.jpg', 'photo.gif']);
     expect(g.index, 2);
     expect(g.items[2].message?['sent_at'], 2);
     // In a thread (not the chat shown): that message's own, no Go to.

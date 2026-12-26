@@ -8,6 +8,7 @@
 //! slowmode_note {slowmode, left, exempt}      → {text, tip, waiting, hint}, or null when off
 //! type_of_name {name}                         → "video/mp4" (what a file is sent as)
 //! ext_of_type {mime}                          → "jpg", or null
+//! plain_name {mime}                           → "photo.jpg" (a file that came without a name)
 //! media_post_ext {path, mime}                 → "jpg", or null: not a picture or video
 //! view_once_failed {code?, why}               → what to say when it couldn't be opened
 //! rings_members {members}                     → whether a group chat's call rings them
@@ -44,6 +45,9 @@ enum Req {
     ExtOfType {
         mime: String,
     },
+    PlainName {
+        mime: String,
+    },
     MediaPostExt {
         path: String,
         #[serde(default)]
@@ -62,7 +66,7 @@ enum Req {
 }
 
 /// The methods answered here.
-pub(crate) const METHODS: [&str; 7] = ["timeout_gate", "slowmode_note", "type_of_name", "ext_of_type", "media_post_ext", "view_once_failed", "rings_members"];
+pub(crate) const METHODS: [&str; 8] = ["timeout_gate", "slowmode_note", "type_of_name", "ext_of_type", "plain_name", "media_post_ext", "view_once_failed", "rings_members"];
 
 /// One of ours, answered; None for every other method.
 pub(crate) fn route(request: &str) -> Option<String> {
@@ -76,6 +80,7 @@ pub(crate) fn route(request: &str) -> Option<String> {
         Ok(Req::SlowmodeNote { slowmode, left, exempt }) => ok(json!(composer_note::slowmode_note(slowmode, left, exempt))),
         Ok(Req::TypeOfName { name }) => ok(json!(file_types::type_of_name(&name))),
         Ok(Req::ExtOfType { mime }) => ok(json!(file_types::ext_of_type(&mime))),
+        Ok(Req::PlainName { mime }) => ok(json!(file_types::plain_name(&mime))),
         Ok(Req::MediaPostExt { path, mime }) => ok(json!(file_types::media_post_ext(&path, &mime))),
         Ok(Req::ViewOnceFailed { code, why }) => ok(json!(guild_core::engine::view_once::open_failed(code.as_deref(), &why))),
         Ok(Req::RingsMembers { members }) => ok(json!(calls::rings_members(members))),
@@ -110,6 +115,7 @@ mod tests {
         assert_eq!(ask(json!({"method": "slowmode_note", "slowmode": 0}))["ok"], Value::Null);
         assert_eq!(ask(json!({"method": "type_of_name", "name": "a.m4v"}))["ok"], "video/mp4");
         assert_eq!(ask(json!({"method": "ext_of_type", "mime": "video/x-m4v"}))["ok"], "m4v");
+        assert_eq!(ask(json!({"method": "plain_name", "mime": "image/jpeg"}))["ok"], "photo.jpg");
         assert_eq!(ask(json!({"method": "media_post_ext", "path": "/c/x", "mime": "application/pdf"}))["ok"], Value::Null);
         assert_eq!(ask(json!({"method": "view_once_failed", "code": "unreachable", "why": "x"}))["ok"], "Can't load it on this network. Try again later.");
         assert_eq!(ask(json!({"method": "rings_members", "members": 17}))["ok"], false);

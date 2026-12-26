@@ -943,7 +943,13 @@ impl Bridge {
                 for a in &attachments {
                     match self.client.attachment(&a.id).await {
                         Ok(bytes) => {
-                            let name = outbox_name(a.file_name.as_deref());
+                            // From an app that left its place in it, say:
+                            // Discord doesn't get that (guild_core::clean_media).
+                            let Ok(Ok(bytes)) = tokio::task::spawn_blocking(move || guild_core::clean_media::clean(bytes)).await else {
+                                tracing::warn!("bridge: left out a damaged attachment");
+                                continue;
+                            };
+                            let name = name_out(a);
                             let path = self.outbox.join(format!("{}-{name}", uuid::Uuid::new_v4().simple()));
                             // One file that can't be written mustn't lose the message.
                             if let Err(e) = std::fs::write(&path, &bytes) {
@@ -1134,6 +1140,13 @@ fn stdin_lines() -> mpsc::Receiver<std::io::Result<String>> {
     rx
 }
 
+/// What Discord gets `a` as. A photo or video comes without a name (or
+/// with a phone's, from an older app), and goes by a plain one: Discord
+/// shows it by its ending.
+fn name_out(a: &guild_core::backend::Attachment) -> String {
+    outbox_name(Some(&guild_core::forward::file_name(a)))
+}
+
 /// A sender's file name, safe to put in the outbox: no path parts, no
 /// hidden files, no control characters, and short enough for any disk
 /// (the outbox adds 33 bytes in front, and names top out at 255).
@@ -1151,7 +1164,15 @@ fn outbox_name(name: Option<&str>) -> String {
 
 #[cfg(test)]
 mod outbox_name_tests {
-    use super::outbox_name;
+    use super::{name_out, outbox_name};
+
+    #[test]
+    fn photos_and_videos_get_an_ending() {
+        let out = |kind: &str, name: Option<&str>| name_out(&guild_core::backend::Attachment { content_type: kind.into(), file_name: name.map(Into::into), ..Default::default() });
+        assert_eq!(out("image/jpeg", None), "photo.jpg");
+        assert_eq!(out("video/mp4", Some("PXL_20261226_151208.mp4")), "video.mp4");
+        assert_eq!(out("application/pdf", Some("Minutes.pdf")), "Minutes.pdf");
+    }
 
     #[test]
     fn names_are_safe_and_short() {

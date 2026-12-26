@@ -8,6 +8,7 @@ import 'emoji.dart';
 import 'in_common.dart' show channelIcon;
 import 'mod_reason.dart' show confirmAsk;
 import 'pure.dart';
+import 'row_sheet.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -171,25 +172,20 @@ class _EventCard extends StatelessWidget {
   Future<void> _menu(BuildContext context) async {
     final over = e['status'] == 'ended' || e['status'] == 'cancelled';
     final w = Pure.eventWords;
-    final pick = await showModalBottomSheet<String>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          if (!over)
-            ListTile(leading: const Icon(Icons.edit_rounded), title: Text(w['edit'] as String), onTap: () => Navigator.pop(ctx, 'edit')),
-          if (!over)
-            ListTile(
-                leading: const Icon(Icons.event_busy_rounded),
-                title: Text(w['cancel'] as String),
-                onTap: () => Navigator.pop(ctx, 'cancel')),
-          ListTile(
-            leading: Icon(Icons.delete_outline_rounded, color: Palette.danger),
-            title: Text(w['delete'] as String, style: TextStyle(color: Palette.danger)),
-            onTap: () => Navigator.pop(ctx, 'delete'),
-          ),
-        ]),
+    final pick = await showRows<String>(context, (ctx) => [
+      if (!over)
+        ListTile(leading: const Icon(Icons.edit_rounded), title: Text(w['edit'] as String), onTap: () => Navigator.pop(ctx, 'edit')),
+      if (!over)
+        ListTile(
+            leading: const Icon(Icons.event_busy_rounded),
+            title: Text(w['cancel'] as String),
+            onTap: () => Navigator.pop(ctx, 'cancel')),
+      ListTile(
+        leading: Icon(Icons.delete_outline_rounded, color: Palette.danger),
+        title: Text(w['delete'] as String, style: TextStyle(color: Palette.danger)),
+        onTap: () => Navigator.pop(ctx, 'delete'),
       ),
-    );
+    ]);
     if (pick == null || !context.mounted) return;
     if (pick == 'edit') return showEventForm(context, store, event: e);
     // Core's questions, the desktop's too.

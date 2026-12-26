@@ -17,8 +17,8 @@ over one on the computer.
   one: attachments, a link card's picture, a shared contact's photo.
   Photos, videos and voice messages get plain names ("photo.jpg"), as
   theirs are often the time they were saved; other files keep theirs,
-  which people read. What's inside a file is as it came: a normal send
-  strips nothing from one either.
+  which people read. An older sigcord left the place in a photo, so what's
+  forwarded is cleaned as our own is (clean-media.md).
 * **No "Forwarded" label.** Signal has none on the wire, and neither has
   any message of ours: it would take a field of our own that says more
   than the person sending may want to.

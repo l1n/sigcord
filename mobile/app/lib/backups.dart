@@ -24,6 +24,7 @@ Future<BackupMade?> showCreateBackup(BuildContext context, GuildStore store) asy
   final go = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
+      scrollable: true,
       title: const Text('Create backup'),
       content: const Text(
         'A backup holds your servers, settings and message history, encrypted with a new recovery key. Signal’s own '
@@ -48,6 +49,7 @@ Future<BackupMade?> showCreateBackup(BuildContext context, GuildStore store) asy
     context: context,
     barrierDismissible: false,
     builder: (_) => const AlertDialog(
+      scrollable: true,
       content: Row(children: [
         SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5)),
         SizedBox(width: 16),

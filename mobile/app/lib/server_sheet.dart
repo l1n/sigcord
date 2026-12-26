@@ -14,6 +14,7 @@ import 'emoji.dart' show EmojiText;
 import 'mod_reason.dart' show confirmAsk;
 import 'notify_menu.dart' show NotifyMenu, notifyTiles;
 import 'pure.dart';
+import 'row_sheet.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -110,47 +111,41 @@ Future<void> showServerSheet(
     f();
   }
 
-  await showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    builder: (ctx) => SafeArea(
-      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-          child: title ?? Text(info.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: _titleStyle),
-        ),
-        ListTile(
-          key: const ValueKey('server-mark-read'),
-          leading: const Icon(Icons.mark_chat_read_outlined),
-          title: Text(Pure.appWords['mark_read'] as String),
-          enabled: info.markRead,
-          onTap: () => go(ctx, onMarkRead),
-        ),
-        ...?notify?.call(ctx),
-        if (info.settings)
-          ListTile(
-            key: const ValueKey('server-settings'),
-            leading: const Icon(Icons.settings_rounded),
-            // Core's words, the computer's rail menu's too.
-            title: Text(Pure.appWords['server_settings'] as String),
-            onTap: () => go(ctx, onSettings),
-          ),
-        if (info.invite != null)
-          ListTile(
-            key: const ValueKey('server-copy-invite'),
-            leading: const Icon(Icons.link_rounded),
-            title: Text(Pure.appWords['copy_invite_link'] as String),
-            onTap: () => go(ctx, onCopyInvite),
-          ),
-        if (info.leave)
-          ListTile(
-            key: const ValueKey('server-leave'),
-            leading: Icon(Icons.logout_rounded, color: Palette.danger),
-            title: Text(Pure.appWords['leave_server'] as String, style: TextStyle(color: Palette.danger)),
-            onTap: () => go(ctx, onLeave),
-          ),
-        if (footer != null) footer,
-      ]),
+  await showRows<void>(context, (ctx) => [
+    Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+      child: title ?? Text(info.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: _titleStyle),
     ),
-  );
+    ListTile(
+      key: const ValueKey('server-mark-read'),
+      leading: const Icon(Icons.mark_chat_read_outlined),
+      title: Text(Pure.appWords['mark_read'] as String),
+      enabled: info.markRead,
+      onTap: () => go(ctx, onMarkRead),
+    ),
+    ...?notify?.call(ctx),
+    if (info.settings)
+      ListTile(
+        key: const ValueKey('server-settings'),
+        leading: const Icon(Icons.settings_rounded),
+        // Core's words, the computer's rail menu's too.
+        title: Text(Pure.appWords['server_settings'] as String),
+        onTap: () => go(ctx, onSettings),
+      ),
+    if (info.invite != null)
+      ListTile(
+        key: const ValueKey('server-copy-invite'),
+        leading: const Icon(Icons.link_rounded),
+        title: Text(Pure.appWords['copy_invite_link'] as String),
+        onTap: () => go(ctx, onCopyInvite),
+      ),
+    if (info.leave)
+      ListTile(
+        key: const ValueKey('server-leave'),
+        leading: Icon(Icons.logout_rounded, color: Palette.danger),
+        title: Text(Pure.appWords['leave_server'] as String, style: TextStyle(color: Palette.danger)),
+        onTap: () => go(ctx, onLeave),
+      ),
+    if (footer != null) footer,
+  ]);
 }

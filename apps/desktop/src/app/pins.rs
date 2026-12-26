@@ -58,10 +58,7 @@ impl GuildApp {
             } else if m.sticker.is_some() {
                 Some("Sticker".to_string())
             } else if !m.attachments.is_empty() {
-                Some(match m.attachments.len() {
-                    1 => m.attachments[0].file_name.clone().unwrap_or_else(|| "1 attachment".into()),
-                    n => format!("{n} attachments"),
-                })
+                guild_core::inbox_words::preview(m)
             } else {
                 None
             };

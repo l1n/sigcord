@@ -135,8 +135,21 @@ static OPEN: Mutex<Vec<Weak<Key>>> = Mutex::new(vec![]);
 /// or not. For the backends, which only get its path.
 pub fn read(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
     let path = path.as_ref();
-    let key = sealed::key_of(path).and_then(|id| OPEN.lock().unwrap_or_else(|e| e.into_inner()).iter().filter_map(Weak::upgrade).find(|k| k.id == id));
+    let key = sealed::key_of(path).and_then(|id| open_key(&id));
     Vault(key).read(path)
+}
+
+/// [`read`], a piece at a time and from anywhere in it.
+pub(crate) fn open_file(path: impl AsRef<Path>) -> io::Result<Box<dyn crate::clean_media::ReadSeek>> {
+    let path = path.as_ref();
+    let f = std::fs::File::open(path)?;
+    let Some(id) = sealed::key_of(path) else { return Ok(Box::new(f)) };
+    let key = open_key(&id).ok_or_else(|| no_key(path))?;
+    Ok(Box::new(sealed::Seeker::new(f, &key)?))
+}
+
+fn open_key(id: &KeyId) -> Option<Arc<Key>> {
+    OPEN.lock().unwrap_or_else(|e| e.into_inner()).iter().filter_map(Weak::upgrade).find(|k| k.id == *id)
 }
 
 /// How long [`read`]'s bytes are, without reading them.

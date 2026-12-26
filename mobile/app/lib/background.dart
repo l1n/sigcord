@@ -76,7 +76,7 @@ class NativeBackground {
 
 /// Settings → Messages and calls while closed.
 Future<void> showBackgroundSettings(BuildContext context) =>
-    showModalBottomSheet<void>(context: context, builder: (_) => const SafeArea(child: BackgroundSettings()));
+    showModalBottomSheet<void>(context: context, builder: (_) => const SafeArea(child: SingleChildScrollView(child: BackgroundSettings())));
 
 class BackgroundSettings extends StatefulWidget {
   const BackgroundSettings({super.key, this.initial});

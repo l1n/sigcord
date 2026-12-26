@@ -105,10 +105,12 @@ keeps unsent messages and shows them failed after a restart; so do we.
 * **Our own copy of the files.** A picked file's path is often a temporary
   one that won't outlive the app, so each file is copied into the data
   folder's `outbox/<time>-<n>/` under its own name (which is what
-  recipients see); files made for the message (a fetched GIF, the debug
+  recipients see, but for photos and videos, which go without:
+  clean-media.md); files made for the message (a fetched GIF, the debug
   log) are moved there instead. The copy is what's uploaded, and it goes
   once the message is sent or deleted. Without a data folder (bots, tests)
-  nothing is kept or copied.
+  nothing is kept or copied. The location and camera details are taken
+  out of the copy, never out of the picked file.
 * **Copied after the row shows.** Android's file system can't clone a
   file, so copying a large video took seconds, and Send (and every FFI
   call behind it) waited before anything showed. Now the message is

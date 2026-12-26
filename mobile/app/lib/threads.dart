@@ -24,6 +24,7 @@ import 'native.dart' show NativeError;
 import 'notice_lift.dart';
 import 'paste.dart';
 import 'pure.dart';
+import 'row_sheet.dart';
 import 'slash_builtin.dart' show newestSeen, runSlash;
 import 'staging.dart';
 import 'store.dart';
@@ -92,6 +93,7 @@ Future<void> startThread(BuildContext context, GuildStore store, Json msg) async
     context: context,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) => AlertDialog(
+        scrollable: true,
         title: Text(f['title'] as String),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           if ((f['note'] as String).isNotEmpty) Text(f['note'] as String, style: TextStyle(color: Palette.muted)),
@@ -498,33 +500,28 @@ class _ThreadScreenState extends State<ThreadScreen> {
     // Core's words, the computer's too.
     final w = Pure.threadWords;
     final tagged = ((thread['tags'] as List?) ?? []).isNotEmpty;
-    final pick = await showModalBottomSheet<String>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          if (forumTags.isNotEmpty)
-            ListTile(
-                leading: const Icon(Icons.sell_outlined),
-                title: Text((tagged ? w['edit_tags'] : w['add_tags']) as String),
-                onTap: () => Navigator.pop(ctx, 'tags')),
-          ListTile(leading: const Icon(Icons.edit_rounded), title: Text(w['rename'] as String), onTap: () => Navigator.pop(ctx, 'rename')),
-          ListTile(
-            leading: Icon(archived ? Icons.unarchive_outlined : Icons.inventory_2_outlined),
-            title: Text((archived ? w['unarchive'] : w['archive']) as String),
-            subtitle: archived ? null : Text(w['archive_note'] as String),
-            onTap: () => Navigator.pop(ctx, 'archive'),
-          ),
-          ListTile(
-            leading: Icon(Icons.delete_outline_rounded, color: Palette.danger),
-            title: Text(w['delete'] as String, style: TextStyle(color: Palette.danger)),
-            subtitle: Text(w['delete_note'] as String),
-            onTap: () => Navigator.pop(ctx, 'delete'),
-          ),
-          // Developer Mode's ids (copy_ids.dart).
-          CopyTiles(store: store, target: {'kind': 'thread', 'group': thread['group'], 'thread': thread['id']}),
-        ]),
+    final pick = await showRows<String>(context, (ctx) => [
+      if (forumTags.isNotEmpty)
+        ListTile(
+            leading: const Icon(Icons.sell_outlined),
+            title: Text((tagged ? w['edit_tags'] : w['add_tags']) as String),
+            onTap: () => Navigator.pop(ctx, 'tags')),
+      ListTile(leading: const Icon(Icons.edit_rounded), title: Text(w['rename'] as String), onTap: () => Navigator.pop(ctx, 'rename')),
+      ListTile(
+        leading: Icon(archived ? Icons.unarchive_outlined : Icons.inventory_2_outlined),
+        title: Text((archived ? w['unarchive'] : w['archive']) as String),
+        subtitle: archived ? null : Text(w['archive_note'] as String),
+        onTap: () => Navigator.pop(ctx, 'archive'),
       ),
-    );
+      ListTile(
+        leading: Icon(Icons.delete_outline_rounded, color: Palette.danger),
+        title: Text(w['delete'] as String, style: TextStyle(color: Palette.danger)),
+        subtitle: Text(w['delete_note'] as String),
+        onTap: () => Navigator.pop(ctx, 'delete'),
+      ),
+      // Developer Mode's ids (copy_ids.dart).
+      CopyTiles(store: store, target: {'kind': 'thread', 'group': thread['group'], 'thread': thread['id']}),
+    ]);
     if (pick == null || !mounted) return;
     switch (pick) {
       case 'tags':
@@ -533,6 +530,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
           context: context,
           builder: (ctx) => StatefulBuilder(
             builder: (ctx, set) => AlertDialog(
+              scrollable: true,
               title: Text(w['post_tags'] as String),
               content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(w['tags_pick'] as String, style: TextStyle(color: Palette.muted)),
@@ -562,6 +560,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
         final name = await showDialog<String>(
           context: context,
           builder: (ctx) => StatefulBuilder(builder: (ctx, set) => AlertDialog(
+            scrollable: true,
             title: Text(f['title'] as String),
             content: TextField(
                 controller: c,

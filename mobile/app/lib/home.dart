@@ -30,6 +30,7 @@ import 'commands.dart';
 import 'copy_ids.dart' show DeveloperModeTile;
 import 'enter_key.dart' show EnterSendsTile;
 import 'pure.dart';
+import 'row_sheet.dart';
 import 'stickers.dart';
 import 'sticker_perf.dart' show openStickerShot;
 import 'sticker_pack.dart' show showStickerPack;
@@ -667,6 +668,7 @@ class _HomeScreenState extends State<HomeScreen> {
         await showDialog<void>(
           context: context,
           builder: (_) => AlertDialog(
+            scrollable: true,
             title: Text(r['ok'] == true ? 'Loopback call: passed' : 'Loopback call: failed'),
             content: Text(const JsonEncoder.withIndent('  ').convert(r), style: const TextStyle(fontSize: 11.5, fontFamily: 'monospace')),
           ),
@@ -690,6 +692,7 @@ class _HomeScreenState extends State<HomeScreen> {
         // Mark read and Reply in the notifications (scripts/notify-itest.sh):
         // a quiet channel open, so #general's messages notify; with
         // notify-fail our next text fails on its way, as a reply then would.
+        await clearLeft();
         final quiet = store.allChannels.where((c) => c['name'] == 'announcements').firstOrNull;
         if (quiet != null) await store.selectChannel(quiet);
         if (open == 'notify-fail') {
@@ -2443,33 +2446,28 @@ class _SelfBar extends StatelessWidget {
 /// by its invite link.
 Future<void> _addServer(BuildContext context, GuildStore store) async {
   final canCreate = store.caps['group_admin'] == true;
-  final pick = await showModalBottomSheet<String>(
-    context: context,
-    builder: (ctx) => SafeArea(
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        ListTile(
-          enabled: canCreate,
-          leading: const Icon(Icons.add_circle_outline_rounded),
-          title: const Text('Create a server'),
-          subtitle: Text(canCreate ? 'Makes the Signal groups for it' : 'Needs a backend that can create Signal groups'),
-          onTap: () => Navigator.pop(ctx, 'create'),
-        ),
-        ListTile(
-          enabled: canCreate,
-          leading: const Icon(Icons.dashboard_customize_outlined),
-          title: const Text('From a template'),
-          subtitle: const Text('Paste a template someone shared'),
-          onTap: () => Navigator.pop(ctx, 'template'),
-        ),
-        ListTile(
-          leading: const Icon(Icons.link_rounded),
-          title: const Text('Join a server'),
-          subtitle: const Text('With an invite link'),
-          onTap: () => Navigator.pop(ctx, 'join'),
-        ),
-      ]),
+  final pick = await showRows<String>(context, (ctx) => [
+    ListTile(
+      enabled: canCreate,
+      leading: const Icon(Icons.add_circle_outline_rounded),
+      title: const Text('Create a server'),
+      subtitle: Text(canCreate ? 'Makes the Signal groups for it' : 'Needs a backend that can create Signal groups'),
+      onTap: () => Navigator.pop(ctx, 'create'),
     ),
-  );
+    ListTile(
+      enabled: canCreate,
+      leading: const Icon(Icons.dashboard_customize_outlined),
+      title: const Text('From a template'),
+      subtitle: const Text('Paste a template someone shared'),
+      onTap: () => Navigator.pop(ctx, 'template'),
+    ),
+    ListTile(
+      leading: const Icon(Icons.link_rounded),
+      title: const Text('Join a server'),
+      subtitle: const Text('With an invite link'),
+      onTap: () => Navigator.pop(ctx, 'join'),
+    ),
+  ]);
   if (!context.mounted) return;
   switch (pick) {
     case 'create':

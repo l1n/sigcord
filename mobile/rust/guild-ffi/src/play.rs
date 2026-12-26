@@ -71,7 +71,8 @@ mod tests {
             assert_eq!(path.parent(), Some(play.as_path()));
             assert_eq!(path.extension().and_then(|e| e.to_str()), Some("mp4"));
             assert!(!path.to_string_lossy().contains("owl-"), "named by its id, not the sender: {}", path.display());
-            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            // As it was sent: without its notes on what made it.
+            assert_eq!(std::fs::read(&path).unwrap(), guild_core::clean_media::clean(bytes.to_vec()).unwrap());
         }
         let png = json!({"id": "x", "content_type": "image/png"});
         let out: Value = serde_json::from_str(&call(h, &json!({"method": "play_file", "attachment": png}).to_string())).unwrap();

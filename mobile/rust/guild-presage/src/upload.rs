@@ -17,12 +17,29 @@ use presage::libsignal_service::sender::AttachmentSpec;
 use presage::proto::AttachmentPointer;
 use std::path::Path;
 
+/// A file as it goes: without the place, camera and dates written into it
+/// (`guild_core::clean_media`). Core has seen to that already; this is the
+/// last place every file passes, so one that comes some new way goes clean
+/// too, or not at all.
+pub(crate) fn last_look(spec: AttachmentSpec, bytes: Vec<u8>) -> BResult<(AttachmentSpec, Vec<u8>)> {
+    let bytes = guild_core::clean_media::clean(bytes)?;
+    Ok((AttachmentSpec { length: bytes.len(), ..spec }, bytes))
+}
+
+/// Upload a file. The only way one of ours goes to Signal's servers in a
+/// message (a test here says so).
+pub(crate) async fn put(m: &Mgr, spec: AttachmentSpec, bytes: Vec<u8>) -> BResult<AttachmentPointer> {
+    let (spec, bytes) = last_look(spec, bytes)?;
+    m.upload_attachment(spec, bytes).await.map_err(other)?.map_err(other)
+}
+
 /// What presage needs to upload the file at `path`.
-pub(crate) fn spec_for(path: &str, len: usize, voice: bool) -> AttachmentSpec {
+pub(crate) fn spec_for(path: &str, bytes: &[u8], voice: bool) -> AttachmentSpec {
+    let kind = crate::mapping::mime_of(path);
     AttachmentSpec {
-        content_type: crate::mapping::mime_of(path).into(),
-        length: len,
-        file_name: Path::new(path).file_name().map(|f| f.to_string_lossy().into_owned()),
+        content_type: kind.into(),
+        length: bytes.len(),
+        file_name: guild_core::file_types::sent_name(path, bytes, kind),
         preview: None,
         voice_note: voice.then_some(true),
         borderless: None,
@@ -38,16 +55,21 @@ pub(crate) fn flag_gif(p: &mut AttachmentPointer) {
     p.flags = Some(p.flags.unwrap_or(0) | presage::proto::attachment_pointer::Flags::Gif as u32);
 }
 
+/// `msg`'s files, read, as they go up.
+fn read(msg: &OutgoingMessage) -> BResult<Vec<(AttachmentSpec, Vec<u8>)>> {
+    let one = |path: &String| {
+        let bytes = guild_core::at_rest::read(path).map_err(other)?;
+        last_look(spec_for(path, &bytes, msg.voice), bytes)
+    };
+    msg.attachments.iter().map(one).collect()
+}
+
 /// Upload `msg`'s files, in order, telling `progress` as each one is up.
 pub(crate) async fn files(m: &Mgr, msg: &OutgoingMessage, progress: &SendProgress) -> BResult<Vec<AttachmentPointer>> {
     if msg.attachments.is_empty() {
         return Ok(vec![]);
     }
-    let mut uploads = vec![];
-    for path in &msg.attachments {
-        let bytes = guild_core::at_rest::read(path).map_err(other)?;
-        uploads.push((spec_for(path, bytes.len(), msg.voice), bytes));
-    }
+    let uploads = read(msg)?;
     let total: u64 = uploads.iter().map(|(_, b)| b.len() as u64).sum();
     progress.uploading(0, total, false);
     let done = std::cell::Cell::new(0u64);
@@ -55,7 +77,7 @@ pub(crate) async fn files(m: &Mgr, msg: &OutgoingMessage, progress: &SendProgres
         let (len, done) = (bytes.len() as u64, &done);
         async move {
             // A stalled upload fails, to retry (see cdn.rs).
-            let p = crate::cdn::within(crate::cdn::limit(Some(len)), async { m.upload_attachment(spec, bytes).await.map_err(other)?.map_err(other) }).await?;
+            let p = crate::cdn::within(crate::cdn::limit(Some(len)), put(m, spec, bytes)).await?;
             done.set(done.get() + len);
             progress.uploading(done.get(), total, false);
             Ok::<_, BackendError>(p)
@@ -74,14 +96,61 @@ mod tests {
 
     #[test]
     fn specs_say_what_the_file_is() {
-        let s = spec_for("/tmp/outgoing/x/voice-message.m4a", 1234, true);
+        let s = spec_for("/tmp/outgoing/x/voice-message.m4a", &[0; 1234], true);
         assert_eq!(s.length, 1234);
         assert_eq!(s.file_name.as_deref(), Some("voice-message.m4a"));
         assert_eq!(s.voice_note, Some(true));
         assert_eq!(s.content_type, crate::mapping::mime_of("voice-message.m4a"));
-        let s = spec_for("/tmp/night sky.png", 10, false);
+        let s = spec_for("/tmp/night sky.png", &[0; 10], false);
         assert_eq!(s.voice_note, None);
         assert_eq!(s.content_type, "image/png");
+    }
+
+    /// A photo with a place in it, read as a message's file is: what would
+    /// go up has none, is as long as it says, and shows the same way up.
+    #[test]
+    fn what_goes_up_has_no_place_in_it() {
+        const PLACE: &[u8] = b"+37.3349-122.0090/";
+        let segment = |mark: u8, data: &[u8]| [&[0xFF, mark][..], &(data.len() as u16 + 2).to_be_bytes(), data].concat();
+        // Turned right (6), then the place where a camera's notes go.
+        let exif = [&b"Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0"[..], PLACE].concat();
+        let photo = [&[0xFF, 0xD8][..], &segment(0xE1, &exif), &segment(0xDB, &[1; 65]), &segment(0xC0, &[8, 0, 1, 0, 1, 0]), &segment(0xDA, &[0; 6]), &[5; 40], &[0xFF, 0xD9], PLACE].concat();
+        let path = std::env::temp_dir().join(format!("sg-upload-{}.jpg", uuid::Uuid::new_v4().simple()));
+        std::fs::write(&path, &photo).unwrap();
+        let msg = OutgoingMessage { attachments: vec![path.to_string_lossy().into_owned()], ..Default::default() };
+        let up = read(&msg);
+        let _ = std::fs::remove_file(&path);
+        let up = up.unwrap();
+        let has = |b: &[u8]| b.windows(PLACE.len()).any(|w| w == PLACE);
+        assert!(has(&photo) && !has(&up[0].1));
+        assert_eq!(up[0].0.length, up[0].1.len());
+        assert!(up[0].1.windows(6).any(|w| w == b"\x01\x12\0\x03\0\0"), "which way up it is stays");
+        assert_eq!(up[0].0.file_name, None, "nor a camera's name for it");
+        // One that can't be followed isn't sent.
+        let e = last_look(spec_for("a.mp4", b"", false), b"\0\0\0\x10ftypisom\0\0\0\0\0\0\x90\0moov".to_vec()).unwrap_err();
+        assert_eq!(e.to_string(), guild_core::clean_media::DAMAGED);
+    }
+
+    /// presage's own upload is called from [`put`] alone, so no file goes
+    /// up without the last look.
+    #[test]
+    fn every_upload_goes_through_here() {
+        fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                match e.path() {
+                    p if p.is_dir() => walk(&p, out),
+                    p if p.extension().is_some_and(|x| x == "rs") => out.push(p),
+                    _ => {}
+                }
+            }
+        }
+        let mut all = vec![];
+        walk(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all);
+        let call = concat!(".upload_", "attachment");
+        for p in all {
+            let n = std::fs::read_to_string(&p).unwrap().matches(call).count();
+            assert_eq!(n, usize::from(p.ends_with("upload.rs")), "{}: files go up through upload::put", p.display());
+        }
     }
 
     #[test]
