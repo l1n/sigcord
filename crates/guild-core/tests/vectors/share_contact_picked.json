@@ -1,0 +1,68 @@
+{
+ "about": "A card begun from what the phone's own contact picker gave: nothing ticked.",
+ "core": "guild_core::share_contact::Draft::of_picked",
+ "pure": "share_contact_picked",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "card": {
+     "name": "Bo",
+     "organization": "Night Owls",
+     "numbers": [
+      {
+       "value": "555-0100",
+       "label": "Mobile"
+      },
+      {
+       "value": "555-0100",
+       "label": "Work"
+      }
+     ],
+     "emails": [
+      {
+       "value": "bo@example.org",
+       "label": ""
+      }
+     ]
+    }
+   },
+   "out": {
+    "name": "Bo",
+    "fields": [
+     {
+      "kind": "organization",
+      "value": "Night Owls",
+      "label": "",
+      "on": false
+     },
+     {
+      "kind": "number",
+      "value": "555-0100",
+      "label": "Mobile",
+      "on": false
+     },
+     {
+      "kind": "email",
+      "value": "bo@example.org",
+      "label": "",
+      "on": false
+     }
+    ],
+    "number": "",
+    "email": ""
+   }
+  },
+  {
+   "in": {
+    "card": {}
+   },
+   "out": {
+    "name": "",
+    "fields": [],
+    "number": "",
+    "email": ""
+   }
+  }
+ ]
+}

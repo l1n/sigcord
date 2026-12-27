@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'app_lock.dart';
+import 'downloads.dart';
 import 'image_viewer.dart';
 import 'player.dart';
 import 'pure.dart';
@@ -36,7 +37,7 @@ class SharedIn {
 
 /// A file the user picked, already copied into the app's cache.
 class PickedFile {
-  const PickedFile({required this.path, required this.name, required this.size, required this.mime, this.voice = false});
+  PickedFile({required this.path, required this.name, required this.size, required this.mime, this.voice = false});
   final String path;
   final String name;
   final int size;
@@ -44,6 +45,11 @@ class PickedFile {
 
   /// Recorded here (voice.dart), and kept: alone, it goes as a voice message.
   final bool voice;
+
+  /// How big it goes, if that was chosen above the composer ("standard" or
+  /// "high"; PhotoQualityRow): it stays with the file in a draft and when a
+  /// send comes back.
+  String? photos;
 
   bool get isImage => isImageType(mime);
 
@@ -299,7 +305,25 @@ class AttachmentView extends StatelessWidget {
   final Json? msg;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Comes(
+        // The message's, not the file's: sent, ours gets another id.
+        key: ValueKey(msg == null ? a['id'] : (msg!['author'], msg!['sent_at'])),
+        store: store,
+        a: a,
+        group: msg?['group'] as String?,
+        builder: (context, comes, ask) {
+          if (comes == true) return _shown(context);
+          if (a['kind'] == 'voice') return comes == null ? VoicePlayer(store: store, a: a, msg: msg) : WaitingVoice(a: a, ask: ask);
+          if (!drawnInline(a)) return _FileTile(store: store, a: a, waits: comes == false);
+          final w = (a['width'] as num?)?.toDouble() ?? 0, h = (a['height'] as num?)?.toDouble() ?? 0;
+          final said = w > 0 && h > 0 ? Size(w, h) : null;
+          final max = Size((MediaQuery.sizeOf(context).width - 90).clamp(120.0, 320.0), 320);
+          final box = playsHere(a) ? chatBox(context, said) : PictureSizes.of(a['id'] as String? ?? '', said, max);
+          return WaitingPicture(a: a, box: box == null || box.isEmpty ? const Size(220, 160) : box, ask: comes == null ? null : ask);
+        },
+      );
+
+  Widget _shown(BuildContext context) {
     final size = (a['size'] as num?)?.toInt() ?? 0;
     // What it is comes from core, by its type alone, as the desktop draws
     // it (DESIGN.md, The message view).
@@ -450,10 +474,13 @@ Size? gifHeaderSize(List<int> b) {
 }
 
 class _FileTile extends StatelessWidget {
-  const _FileTile({required this.store, required this.a, this.note});
+  const _FileTile({required this.store, required this.a, this.note, this.waits = false});
   final GuildStore store;
   final Json a;
   final String? note;
+
+  /// Not here, and it doesn't come by itself: a button that fetches it.
+  final bool waits;
 
   @override
   Widget build(BuildContext context) {
@@ -488,16 +515,20 @@ class _FileTile extends StatelessWidget {
                       maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: Palette.muted)),
                 ]),
               ),
-              IconButton(
-                tooltip: 'Open',
-                icon: Icon(Icons.open_in_new_rounded, size: 20, color: Palette.muted),
-                onPressed: () => store.openAttachment(a),
-              ),
-              IconButton(
-                tooltip: 'Share',
-                icon: Icon(Platform.isIOS ? Icons.ios_share_rounded : Icons.share_rounded, size: 20, color: Palette.muted),
-                onPressed: () => store.openAttachment(a, share: true),
-              ),
+              if (waits)
+                FetchButton(store: store, a: a)
+              else ...[
+                IconButton(
+                  tooltip: 'Open',
+                  icon: Icon(Icons.open_in_new_rounded, size: 20, color: Palette.muted),
+                  onPressed: () => store.openAttachment(a),
+                ),
+                IconButton(
+                  tooltip: 'Share',
+                  icon: Icon(Platform.isIOS ? Icons.ios_share_rounded : Icons.share_rounded, size: 20, color: Palette.muted),
+                  onPressed: () => store.openAttachment(a, share: true),
+                ),
+              ],
             ]),
           ),
         ),
@@ -509,10 +540,10 @@ class _FileTile extends StatelessWidget {
 /// A composer's +, the channel's or a thread's: photos or any files,
 /// picked to wait above it, as many as may wait after [waiting] (asked of
 /// core: Pure.stageFiles' room); empty if none were, and [failed] says why
-/// the picker couldn't, or how many it couldn't read. Or a poll, offered
-/// only with [poll], which starts it.
+/// the picker couldn't, or how many it couldn't read. Or a poll or a
+/// contact, offered only with [poll] and [contact], which start them.
 Future<List<PickedFile>> pickAttachments(BuildContext context,
-    {required List<PickedFile> waiting, Future<void> Function()? poll, required void Function(String) failed}) async {
+    {required List<PickedFile> waiting, Future<void> Function()? poll, Future<void> Function()? contact, required void Function(String) failed}) async {
   FocusManager.instance.primaryFocus?.unfocus();
   final images = await showRows<Object>(context, (ctx) => [
     Padding(
@@ -540,9 +571,21 @@ Future<List<PickedFile>> pickAttachments(BuildContext context,
         subtitle: Text(Pure.chatWords['poll_note'] as String),
         onTap: () => Navigator.pop(ctx, 'poll'),
       ),
+    if (contact != null)
+      ListTile(
+        key: const ValueKey('attach-contact'),
+        leading: const Icon(Icons.contact_page_outlined),
+        title: Text(Pure.shareContactWords['menu'] as String),
+        subtitle: Text(Pure.shareContactWords['menu_note'] as String),
+        onTap: () => Navigator.pop(ctx, 'contact'),
+      ),
   ]);
   if (images == 'poll') {
     await poll?.call();
+    return const [];
+  }
+  if (images == 'contact') {
+    await contact?.call();
     return const [];
   }
   if (images is! bool) return const [];
@@ -584,7 +627,15 @@ class PendingAttachment extends StatelessWidget {
     return Container(
       color: Palette.sidebar,
       padding: const EdgeInsets.fromLTRB(16, 8, 4, 8),
-      child: Row(children: [
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        _row(),
+        // Across the whole width: beside the picture its choices don't fit.
+        PhotoQualityRow(files: [file]),
+      ]),
+    );
+  }
+
+  Widget _row() => Row(children: [
         OpensWaiting(
           file: file,
           onOpen: onOpen,
@@ -626,9 +677,7 @@ class PendingAttachment extends StatelessWidget {
             ),
           ),
         IconButton(tooltip: Pure.chatWords['remove_attachment'] as String, icon: const Icon(Icons.close, size: 18), onPressed: onRemove),
-      ]),
-    );
-  }
+      ]);
 
   Widget _icon(String mime) =>
       Container(width: 56, height: 56, color: Palette.input, child: Icon(fileIcon(mime), color: Palette.blurple, size: 30));

@@ -38,6 +38,7 @@ pub mod stories;
 pub mod report_spam;
 mod message_actions;
 pub mod copy_ids;
+pub mod data_settings;
 pub mod enter_key;
 pub mod reaction_notes;
 pub mod read_at_newest;
@@ -56,7 +57,9 @@ mod names;
 mod pending;
 mod removals;
 mod saving;
+pub mod notify_profiles;
 pub mod server_folders;
+pub mod told;
 mod unsent;
 pub mod waiting_replies;
 mod who_runs;
@@ -152,6 +155,13 @@ pub enum Change {
     /// Scheduled messages came, went, changed or weren't sent
     /// (`Client::scheduled`; the chat list too, for Home's line).
     Scheduled,
+    /// Files that waited to be asked for may come by themselves now, or
+    /// the other way about: the connection or the setting changed
+    /// (`Client::set_connection`).
+    Downloads,
+    /// Notification profiles changed, or another is on, or none
+    /// (engine/notify_profiles.rs).
+    NotifyProfiles,
 }
 
 /// Which of the follower's devices this is, for a followed post: how long
@@ -487,6 +497,10 @@ pub struct EngineSnapshot {
     /// On this device only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read_at_newest: bool,
+    /// Data and storage's settings ([`crate::data_settings`]). On this
+    /// device only.
+    #[serde(default)]
+    pub data: crate::data_settings::DataSettings,
     #[serde(default)]
     pub webhook_hosts: BTreeMap<ServerId, BTreeMap<Aci, String>>,
     #[serde(default)]
@@ -545,6 +559,9 @@ pub struct EngineSnapshot {
     /// Our servers' order and folders (engine/server_folders.rs).
     #[serde(default, skip_serializing_if = "server_folders::Arranged::is_empty")]
     pub arranged: server_folders::Arranged,
+    /// Notification profiles, Signal's and ours (engine/notify_profiles.rs).
+    #[serde(default, skip_serializing_if = "notify_profiles::Profiles::is_empty")]
+    pub profiles: notify_profiles::Profiles,
 }
 
 /// How much message history to keep in memory.
@@ -610,6 +627,8 @@ pub struct Engine {
     waiting_replies: Vec<(GroupId, String)>,
     /// Reading waits for the newest message (engine/read_at_newest.rs).
     read_at_newest: bool,
+    /// engine/data_settings.rs
+    data: crate::data_settings::DataSettings,
     /// Signal's chat folders, pins, archive and mutes (read only), and our
     /// own setting for plain chats.
     chats: crate::chats::ChatsState,
@@ -629,6 +648,10 @@ pub struct Engine {
     heard: BTreeMap<GroupId, BTreeSet<Aci>>,
     /// Our servers' order and folders (engine/server_folders.rs).
     arranged: server_folders::Arranged,
+    /// Notification profiles, and the clock where this device is, for their
+    /// schedules (engine/notify_profiles.rs).
+    profiles: notify_profiles::Profiles,
+    zone: crate::local_clock::Zone,
     /// Commands from recording our own sends (see `take_deferred`).
     deferred: Vec<Command>,
     /// Our own actions in each chat, which read it (engine/acted.rs).
@@ -755,6 +778,7 @@ impl Engine {
             enter_sends: false,
             waiting_replies: vec![],
             read_at_newest: false,
+            data: Default::default(),
             chats: Default::default(),
             app_groups: HashSet::new(),
             my_name: None,
@@ -762,6 +786,8 @@ impl Engine {
             asked_unknown: HashMap::new(),
             heard: BTreeMap::new(),
             arranged: Default::default(),
+            profiles: Default::default(),
+            zone: Default::default(),
             deferred: vec![],
             acting: Default::default(),
             call_lines: HashMap::new(),
@@ -847,6 +873,7 @@ impl Engine {
             enter_sends: self.enter_sends,
             waiting_replies: self.waiting_replies.clone(),
             read_at_newest: self.read_at_newest,
+            data: self.data.clone(),
             webhook_hosts: self.webhook_hosts.clone(),
             buttons: self.buttons.iter().map(|(r, b)| (r.clone(), b.clone())).collect(),
             chats: self.chats.clone(),
@@ -865,6 +892,7 @@ impl Engine {
             progress: self.progress.saved(),
             heard: self.heard.clone(),
             arranged: self.arranged.clone(),
+            profiles: self.profiles.clone(),
         }
     }
 
@@ -890,6 +918,7 @@ impl Engine {
         self.enter_sends = s.enter_sends;
         self.waiting_replies = s.waiting_replies;
         self.read_at_newest = s.read_at_newest;
+        self.data = s.data;
         self.webhook_hosts = s.webhook_hosts;
         self.buttons = s.buttons.into_iter().collect();
         self.chats = s.chats;
@@ -909,6 +938,7 @@ impl Engine {
         self.import_cut_short();
         self.heard = s.heard;
         self.arranged = s.arranged;
+        self.profiles = s.profiles;
         self.servers.retain(|sid, _| !self.deleted.contains_key(sid));
         self.edits_from_save();
         self.clients_from_save();
@@ -1001,6 +1031,7 @@ impl Engine {
                 ops.push(StoreOp::Activity { group: g, activity: *a });
             }
         }
+        ops.extend(std::mem::take(&mut self.stories.over).into_iter().map(|file| StoreOp::DoneWith { file }));
         ops
     }
 
@@ -1862,7 +1893,12 @@ impl Engine {
                     return (changes, cmds);
                 }
                 let (author, info) = match update {
-                    CallUpdate::Ringing { video } => (peer, CallInfo { id, video, state: "ringing".into(), ..Default::default() }),
+                    CallUpdate::Ringing { video } => {
+                        // As its offer was (`Client::call_signal`), if that
+                        // was now: an old one rang while we weren't there.
+                        let held = now_ms().saturating_sub(at) < 60_000 && !self.profile_lets(&group, crate::notify_profiles::Kind::Call);
+                        (peer, CallInfo { id, video, state: "ringing".into(), held, ..Default::default() })
+                    }
                     // An end without its start tells us little.
                     CallUpdate::Ended { .. } => return (changes, cmds),
                     CallUpdate::Logged { video, outgoing, accepted } => {
@@ -3201,6 +3237,18 @@ impl Engine {
         if gone.is_empty() {
             return once;
         }
+        let mut out = self.erased_now(gone);
+        for c in once {
+            if !out.contains(&c) {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    /// These are gone from what's in memory: what hangs on them goes too,
+    /// they leave the disk at the next flush, and no copy brings them back.
+    fn erased_now(&mut self, gone: BTreeSet<MessageRef>) -> Vec<Change> {
         let mut groups: BTreeSet<GroupId> = BTreeSet::new();
         self.reactions_gone_with(&gone);
         for r in &gone {
@@ -3221,13 +3269,7 @@ impl Engine {
             self.erased.extend(gone);
             self.state_dirty = true;
         }
-        let mut out: Vec<Change> = groups.into_iter().map(|group| Change::Messages { group }).collect();
-        for c in once {
-            if !out.contains(&c) {
-                out.push(c);
-            }
-        }
-        out
+        groups.into_iter().map(|group| Change::Messages { group }).collect()
     }
 
     fn top_up(&mut self, g: &GroupId) {
@@ -3333,15 +3375,17 @@ impl Engine {
     // ------------------------------------------- Signal's chat organisation
 
     /// A new reading of Signal's folders, pins, archive and mutes.
-    pub fn set_chat_organisation(&mut self, org: crate::chats::ChatOrganisation) -> Vec<Change> {
+    pub fn set_chat_organisation(&mut self, mut org: crate::chats::ChatOrganisation) -> Vec<Change> {
+        let mut changes = self.signals_profiles(std::mem::take(&mut org.profiles));
         // Pinned 1:1 chats and accepted people (engine/linked.rs).
         let adopted = self.adopt_signal_chats(&org);
         if !self.chats.set_org(org) && !adopted {
-            return vec![];
+            return changes;
         }
         self.state_dirty = true;
         // Stories off, hidden people, view receipts (engine/stories.rs).
-        vec![Change::Servers, Change::Channels { server: HOME.into() }, Change::Stories]
+        changes.extend([Change::Servers, Change::Channels { server: HOME.into() }, Change::Stories]);
+        changes
     }
 
     pub fn chat_organisation(&self) -> &crate::chats::ChatOrganisation {
@@ -3415,8 +3459,9 @@ impl Engine {
             NotifyLevel::Mentions => heard,
             NotifyLevel::All | NotifyLevel::Default => heard || !self.is_muted(&group),
         };
-        // Do Not Disturb: unread counts still change, nothing pops up.
-        if !wanted || self.my_presence.do_not_disturb() {
+        // Do Not Disturb: unread counts still change, nothing pops up. Nor
+        // for what the notification profile that's on doesn't let through.
+        if !wanted || self.my_presence.do_not_disturb() || !self.profile_lets_message(&group, msg) {
             return None;
         }
         let manifest = self.server_of_group(&group);
@@ -3585,7 +3630,8 @@ impl Engine {
 
     /// Remind us of events we're interested in as they start (within 15
     /// minutes of the start, so coming online hours late says nothing).
-    /// Muted servers, a level of Nothing and Do Not Disturb stay quiet.
+    /// Muted servers, a level of Nothing, Do Not Disturb and a notification
+    /// profile that leaves them out stay quiet.
     pub fn remind_events(&mut self) {
         let now = self.wall();
         let mut due = vec![];
@@ -3598,9 +3644,13 @@ impl Engine {
                 if !mine || e.cancelled || self.reminded.contains(&e.id) || now < e.start || now > e.start + 15 * 60_000 {
                     continue;
                 }
-                let quiet = self.server_muted(&m.server_id.0) || self.notify_setting(&m.server_id.0).level == NotifyLevel::Nothing || self.my_presence.do_not_disturb();
+                let group = e.channel.as_ref().and_then(|c| m.channel(c)).map(|c| c.group.id).unwrap_or(m.control_group.id);
+                let quiet = self.server_muted(&m.server_id.0)
+                    || self.notify_setting(&m.server_id.0).level == NotifyLevel::Nothing
+                    || self.my_presence.do_not_disturb()
+                    || !self.profile_lets(&group, crate::notify_profiles::Kind::Event);
                 due.push((e.id.clone(), quiet, Notification {
-                    group: e.channel.as_ref().and_then(|c| m.channel(c)).map(|c| c.group.id).unwrap_or(m.control_group.id).to_base64(),
+                    group: group.to_base64(),
                     server: Some(m.server_id.0.clone()),
                     title: m.name.clone(),
                     author: e.created_by.0.clone(),
@@ -5143,9 +5193,10 @@ impl Engine {
         self.connected
     }
 
-    /// Notifications come without a sound (Do Not Disturb).
+    /// What always notifies comes without a sound (Do Not Disturb, or a
+    /// notification profile is on).
     pub(crate) fn hushed(&self) -> bool {
-        self.my_presence.do_not_disturb()
+        self.my_presence.do_not_disturb() || self.active_profile().is_some()
     }
 
     pub(crate) fn set_made_up(&mut self, made_up: bool) {
@@ -5195,7 +5246,8 @@ impl Engine {
         let name = self.display_name(author, Some(&src.manifest));
         let mut out = vec![];
         for s in self.servers.values() {
-            for f in s.manifest.channel_follows.iter().filter(|f| f.source_group == g && f.by == self.me && sent_at > f.since) {
+            // (One stamped in the follow's own millisecond came after it.)
+            for f in s.manifest.channel_follows.iter().filter(|f| f.source_group == g && f.by == self.me && sent_at >= f.since) {
                 let Some(t) = s.manifest.channel(&f.target) else { continue };
                 if !self.groups.get(&t.group.id).is_some_and(|i| i.members.contains(&self.me)) {
                     continue;

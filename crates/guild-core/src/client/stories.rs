@@ -110,9 +110,10 @@ impl Client {
             OutgoingBody::File { path, .. } => vec![path.clone()],
             OutgoingBody::Text(_) => vec![],
         };
-        let ready = self.ready_files(&picked, &crate::outbox::SendProgress::none()).await.map_err(BackendError::from)?;
+        let ready = self.ready_files(&picked, Some(self.photo_quality()), &crate::outbox::SendProgress::none()).await.map_err(BackendError::from)?;
         let going = match (&body, ready.paths.first()) {
-            (OutgoingBody::File { caption, content_type, .. }, Some(path)) => OutgoingBody::File { path: path.clone(), caption: caption.clone(), content_type: content_type.clone() },
+            // A photo made smaller may be of another kind now.
+            (OutgoingBody::File { caption, .. }, Some(path)) => OutgoingBody::File { path: path.clone(), caption: caption.clone(), content_type: crate::outbox::content_type_of(path).into() },
             _ => body.clone(),
         };
         let mut out = vec![];

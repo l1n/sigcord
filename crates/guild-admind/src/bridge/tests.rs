@@ -201,6 +201,10 @@ async fn mirrors_and_bridges_both_ways() {
     until("her file goes out", || s.said("message").iter().any(|m| m["content"] == "my notes")).await;
     let m = s.said("message").into_iter().find(|m| m["content"] == "my notes").unwrap();
     assert_eq!(std::fs::read(m["files"][0]["path"].as_str().unwrap()).unwrap(), b"notes", "written for Fletcher to upload");
+    // (The bridge hears of a message before its client has it.)
+    let hers = || s.bridge.client.messages(&general, 50, None).into_iter().find(|m| m.body == "my notes");
+    until("the client has it", || hers().is_some()).await;
+    assert!(!s.bridge.client.is_here(&hers().unwrap().attachments[0].id), "and not kept on the server for ever");
 
     // A Discord thread: its first post makes it (no starter message here,
     // so a line names it), and Ada's posts in it say which it is.

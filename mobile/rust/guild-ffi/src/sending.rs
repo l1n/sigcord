@@ -86,7 +86,7 @@ pub(crate) fn handle(s: &Arc<Session>, c: &Client, req: Req) -> anyhow::Result<V
             };
             json!(s.rt.block_on(c.start_attachment_in_thread(&ServerId(server), &id, &path, &caption, r.as_ref()))?)
         }
-        Req::SendAttachments { group, paths, caption, reply_to } => {
+        Req::SendAttachments { group, paths, caption, reply_to, photos } => {
             let g = group_id(&group)?;
             for p in &paths {
                 super::check_attachment_path(p)?;
@@ -95,9 +95,9 @@ pub(crate) fn handle(s: &Arc<Session>, c: &Client, req: Req) -> anyhow::Result<V
                 Some(r) => Some(MessageRef { group: g, author: parse_aci(&r.author)?, sent_at: r.sent_at }),
                 None => None,
             };
-            json!(s.rt.block_on(c.start_attachments(&g, &paths, &caption, r.as_ref()))?)
+            json!(s.rt.block_on(c.start_attachments_at(&g, &paths, &caption, r.as_ref(), photos))?)
         }
-        Req::StartAttachmentsInThread { server, id, paths, caption, group, reply_to } => {
+        Req::StartAttachmentsInThread { server, id, paths, caption, group, reply_to, photos } => {
             for p in &paths {
                 super::check_attachment_path(p)?;
             }
@@ -105,7 +105,7 @@ pub(crate) fn handle(s: &Arc<Session>, c: &Client, req: Req) -> anyhow::Result<V
                 (Some(g), Some(r)) => Some(MessageRef { group: group_id(&g)?, author: parse_aci(&r.author)?, sent_at: r.sent_at }),
                 _ => None,
             };
-            json!(s.rt.block_on(c.start_attachments_in_thread(&ServerId(server), &id, &paths, &caption, r.as_ref()))?)
+            json!(s.rt.block_on(c.start_attachments_in_thread_at(&ServerId(server), &id, &paths, &caption, r.as_ref(), photos))?)
         }
         Req::SendOutcome { group, sent_at, wait_ms } => {
             let g = group_id(&group)?;

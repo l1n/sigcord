@@ -9,6 +9,7 @@
 import 'package:flutter/material.dart';
 
 import 'attachments.dart';
+import 'downloads.dart' show PhotoQualityRow;
 import 'pure.dart';
 import 'theme.dart';
 import 'waiting_view.dart';
@@ -69,6 +70,7 @@ class WaitingFiles extends StatelessWidget {
         const SizedBox(height: 6),
         // Core's line, the computer's too.
         Text(Pure.waitingLine([for (final f in files) f.size], caption: captionHint), style: TextStyle(fontSize: 12, color: Palette.muted)),
+        PhotoQualityRow(files: files),
       ]),
     );
   }

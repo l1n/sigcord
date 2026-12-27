@@ -30,7 +30,7 @@ fn parse_date(s: &str) -> Option<(i64, u32, u32)> {
 }
 
 /// "21:00", "9:00 PM", "9pm".
-fn parse_time(s: &str) -> Option<(u32, u32)> {
+pub(super) fn parse_time(s: &str) -> Option<(u32, u32)> {
     let s = s.trim().to_lowercase().replace(' ', "");
     let (num, pm) = if let Some(n) = s.strip_suffix("pm") {
         (n.to_string(), Some(true))

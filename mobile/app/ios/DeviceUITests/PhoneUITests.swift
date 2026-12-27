@@ -5,8 +5,9 @@
 // sent (AppDelegate.swift's FilesChannel, lib/staging.dart), Paste image
 // from the field's menu (iOS's own paste question), into a thread's
 // composer and into an edit (lib/paste.dart, lib/composer_notice.dart),
-// and the viewer's Save: into Photos, and the share sheet when Photos is
-// refused. The script puts pictures in Photos and files in Files first.
+// the viewer's Save: into Photos, and the share sheet when Photos is
+// refused; and someone from the phone's contacts for a contact card
+// (ContactPicker.swift, lib/share_contact.dart). The script puts pictures in Photos and files in Files first.
 import XCTest
 
 final class PhoneUITests: DemoUITestCase {
@@ -206,6 +207,46 @@ final class PhoneUITests: DemoUITestCase {
     XCTAssertTrue(having("3 files").waitForNonExistence(timeout: 20), "still waiting after Send")
     sleep(6)
     shot("photos-sent")
+  }
+
+  // MARK: a contact card
+
+  /// iOS's own contacts list, opened without asking for the contacts
+  /// (ContactPicker.swift): the one picked is in the form, nothing of
+  /// theirs ticked, and only what's ticked is on the card. Kate Bell is one
+  /// of the simulator's own.
+  func testContact() {
+    launch()
+    XCTAssertTrue(inChat("general", timeout: 30), app.debugDescription)
+    tapSettled(app.buttons["Attach a file or start a poll"])
+    tapSettled(having("Someone's name"))
+    tapSettled(having("sigcord sees only the one you pick"))
+    let kate = labelled(app, "label CONTAINS 'Kate'")
+    XCTAssertTrue(kate.waitForExistence(timeout: 15), "no contacts list\n\(app.debugDescription)")
+    XCTAssertFalse(springboard.alerts.firstMatch.exists, "iOS asked for something")
+    sleep(1)
+    dump("contacts")
+    shot("contacts-open")
+    // Out of process, as the PHPicker is.
+    kate.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    XCTAssertTrue(having("Choose what to share").waitForExistence(timeout: 15), app.debugDescription)
+    XCTAssertTrue(having("Choose at least one way").exists, "something of hers was ticked\n\(app.debugDescription)")
+    shot("contact-form")
+    // Her number: (555) 564-8583.
+    tapSettled(having("564"))
+    XCTAssertTrue(having("Choose at least one way").waitForNonExistence(timeout: 5), app.debugDescription)
+    shot("contact-ticked")
+    tapSettled(app.buttons["Send contact"])
+    XCTAssertTrue(having("Choose what to share").waitForNonExistence(timeout: 15), app.debugDescription)
+    XCTAssertTrue(inChat("general"), app.debugDescription)
+    // Text that can be selected has its words as its value.
+    let said = { (s: String) in self.labelled(self.app, "label CONTAINS %@ OR value CONTAINS %@", s, s) }
+    XCTAssertTrue(said("564").waitForExistence(timeout: 15), "no card\n\(app.debugDescription)")
+    for other in ["@mac.com", "555-3695", "Creative Consulting", "Davis Street"] {
+      XCTAssertFalse(said(other).exists, "\(other) went, unticked")
+    }
+    sleep(1)
+    shot("contact-sent")
   }
 
   func testSeveralFiles() {

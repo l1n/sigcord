@@ -22,7 +22,8 @@
 #   ios phone [TEST...] the same simulator: the icon's badge, several photos (PHPicker)
 #                      and files (documents picker) waiting and sent, Paste image (also
 #                      in a thread and into an edit), the viewer's Save into Photos and
-#                      its share-sheet fallback (PhoneUITests)
+#                      its share-sheet fallback; someone from iOS's own contacts
+#                      list for a contact card (PhoneUITests)
 #   ios lock [TEST...] the same simulator, a face enrolled: App lock turned on, at a
 #                      start, come back to, in the app switcher, from a notification
 #                      and with a call ringing (LockUITests)

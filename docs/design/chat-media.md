@@ -44,8 +44,8 @@ thread.
   engine for long: a thread's few files in a long chat, or a store still
   being indexed, come back as a short page with more to ask for.
 * **Nothing is fetched by opening it** but what the chat itself fetches
-  when it shows a message: a picture, and a video's first frame if it's no
-  bigger than core's limit for one. Both draw a row only once it's on
+  when it shows a message: a picture, and a video's first frame, if they
+  may come by themselves (storage-and-downloads.md). Both draw a row only once it's on
   screen. A square is decoded small and let go with the list: whole
   pictures, as the chat keeps them, are some 8 MB each, and there can be
   thousands.

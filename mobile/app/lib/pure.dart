@@ -566,7 +566,7 @@ class Pure {
   /// listing_tags, form_value, webhook_name, poll_min_options,
   /// poll_max_options, forum_tags, onboarding_questions,
   /// onboarding_options, rules, rule_chars, nickname, custom_status, message_page,
-  /// history_wait_secs, auto_fetch, ring_members, quick_reactions}. Asked
+  /// history_wait_secs, ring_members, quick_reactions}. Asked
   /// once: they don't change.
   static Map<String, dynamic> get limits => _limits ??= (call('limits') as Map).cast<String, dynamic>();
   static Map<String, dynamic>? _limits;
@@ -856,6 +856,38 @@ class Pure {
 
   /// Under the Forward picker's list: how many chats are picked.
   static String forwardPicked(int n) => call('forward_picked', {'n': n}) as String;
+
+  // Settings, Data and storage (guild_core::data_settings).
+
+  /// {title, storage: {title, kinds, chats, nothing, no_files, loading,
+  /// delete, delete_all, note}}. Asked once.
+  static Map<String, dynamic> get dataWords => _dataWords ??= (call('data_words') as Map).cast<String, dynamic>();
+  static Map<String, dynamic>? _dataWords;
+
+  /// On the button of a file that waits for a tap: "Download · 2.5 MB".
+  static String downloadLabel(int size) => call('download_label', {'size': size < 0 ? 0 : size}) as String;
+
+  /// How big the photos among [files] (as stageFiles') go, [picked]
+  /// ("standard" or "high") marked: {title, note, value, choices: [{id,
+  /// label, note, on}]}, or null with none among them.
+  static Map<String, dynamic>? qualityChoice(List<Map<String, dynamic>> files, String picked) =>
+      (call('quality_choice', {'files': files, 'picked': picked}) as Map?)?.cast<String, dynamic>();
+
+  // A contact card being made (guild_core::share_contact).
+
+  /// {menu, menu_note, pick, search, nobody, type_in, type_in_note, device,
+  /// device_note, title, note, name, choose, number, email, preview, send,
+  /// name_max, number_max, email_max}. Asked once.
+  static Map<String, dynamic> get shareContactWords => _shareContactWords ??= (call('share_contact_words') as Map).cast<String, dynamic>();
+  static Map<String, dynamic>? _shareContactWords;
+
+  /// The form for [draft]: {rows: [{kind, title, note, on}], preview,
+  /// photo, refused}.
+  static Map<String, dynamic> shareContactView(Map<String, dynamic> draft) => (call('share_contact_view', {'draft': draft}) as Map).cast<String, dynamic>();
+
+  /// A draft of what the phone's own picker gave: {name, organization,
+  /// numbers, emails, addresses}, each of the last three [{value, label}].
+  static Map<String, dynamic> shareContactPicked(Map<String, dynamic> card) => (call('share_contact_picked', {'card': card}) as Map).cast<String, dynamic>();
 
   /// The calls' state, one step on (guild-ffi's call_state.rs; the
   /// desktop holds the same, guild_core::calls::GroupCallState: a 1:1

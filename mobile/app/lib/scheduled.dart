@@ -15,6 +15,7 @@ import 'attachments.dart' show PickedFile;
 import 'background.dart' show NativeBackground;
 import 'composer_lists.dart';
 import 'copied.dart';
+import 'downloads.dart' show PhotoQualityRow;
 import 'mention_field.dart';
 import 'messages.dart' show MessageTile;
 import 'mod_reason.dart' show confirmAsk;
@@ -42,6 +43,7 @@ extension Scheduling on GuildStore {
         if (reply != null) 'reply_to': {'group': reply['group'] ?? group, 'author': reply['author'], 'sent_at': reply['sent_at']},
         if (thread != null) 'thread': thread,
         if (viewOnce) 'view_once': true,
+        if (PhotoQualityRow.picked(files) case final String photos) 'photos': photos,
         'due': due,
       });
       taken = true;

@@ -25,6 +25,8 @@
 		5A6C0E142F0C000100C0FFEE /* GroupLoopback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A6C0E132F0C000100C0FFEE /* GroupLoopback.swift */; };
 		4E071F1C0000000000000002 /* Notify.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E071F1C0000000000000001 /* Notify.swift */; };
 		4E071F1C0000000000000012 /* Later.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E071F1C0000000000000011 /* Later.swift */; };
+		4E57C0A10000000000000012 /* Connection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E57C0A10000000000000011 /* Connection.swift */; };
+		4E57C0A10000000000000022 /* ContactPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E57C0A10000000000000021 /* ContactPicker.swift */; };
 		5A6C0E0D2F0A000100C0FFEE /* Video.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A6C0E0C2F0A000100C0FFEE /* Video.swift */; };
 		5A6C0E202F0A000100C0FFEE /* ScreenShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A6C0E102F0A000100C0FFEE /* ScreenShare.swift */; };
 		5A6C0E412F0A000100C0FFEE /* VideoReactions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A6C0E402F0A000100C0FFEE /* VideoReactions.swift */; };
@@ -137,6 +139,8 @@
 		5A6C0E132F0C000100C0FFEE /* GroupLoopback.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GroupLoopback.swift; sourceTree = "<group>"; };
 		4E071F1C0000000000000001 /* Notify.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Notify.swift; sourceTree = "<group>"; };
 		4E071F1C0000000000000011 /* Later.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Later.swift; sourceTree = "<group>"; };
+		4E57C0A10000000000000011 /* Connection.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Connection.swift; sourceTree = "<group>"; };
+		4E57C0A10000000000000021 /* ContactPicker.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ContactPicker.swift; sourceTree = "<group>"; };
 		4E071F1C0000000000000003 /* RunnerCommunication.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = RunnerCommunication.entitlements; sourceTree = "<group>"; };
 		5A6C0E0C2F0A000100C0FFEE /* Video.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Video.swift; sourceTree = "<group>"; };
 		5A6C0E102F0A000100C0FFEE /* ScreenShare.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ScreenShare.swift; sourceTree = "<group>"; };
@@ -277,6 +281,8 @@
 				5A6C0E132F0C000100C0FFEE /* GroupLoopback.swift */,
 				4E071F1C0000000000000001 /* Notify.swift */,
 				4E071F1C0000000000000011 /* Later.swift */,
+				4E57C0A10000000000000011 /* Connection.swift */,
+				4E57C0A10000000000000021 /* ContactPicker.swift */,
 				5A6C0E0C2F0A000100C0FFEE /* Video.swift */,
 				5A6C0E102F0A000100C0FFEE /* ScreenShare.swift */,
 				5A6C0E402F0A000100C0FFEE /* VideoReactions.swift */,
@@ -594,6 +600,8 @@
 				5A6C0E142F0C000100C0FFEE /* GroupLoopback.swift in Sources */,
 				4E071F1C0000000000000002 /* Notify.swift in Sources */,
 				4E071F1C0000000000000012 /* Later.swift in Sources */,
+				4E57C0A10000000000000012 /* Connection.swift in Sources */,
+				4E57C0A10000000000000022 /* ContactPicker.swift in Sources */,
 				5A6C0E0D2F0A000100C0FFEE /* Video.swift in Sources */,
 				5A6C0E202F0A000100C0FFEE /* ScreenShare.swift in Sources */,
 				5A6C0E412F0A000100C0FFEE /* VideoReactions.swift in Sources */,

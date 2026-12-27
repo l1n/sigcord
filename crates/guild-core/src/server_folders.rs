@@ -33,7 +33,7 @@ pub struct Said<T> {
 }
 
 impl<T: Ord + Clone> Said<T> {
-    fn merge(&mut self, other: &Said<T>) {
+    pub(crate) fn merge(&mut self, other: &Said<T>) {
         if other > self {
             *self = other.clone();
         }

@@ -61,6 +61,8 @@ struct Net {
     username_links: HashMap<String, Aci>,
     /// Phone numbers, as contacts carry them (see `set_number`).
     numbers: HashMap<Aci, String>,
+    /// (who, whom) → what the first calls the second.
+    nicknames: HashMap<(Aci, Aci), String>,
     /// Accounts nobody has a profile key of yet (see `stranger`).
     strangers: BTreeSet<Aci>,
     /// Canned web answers by URL prefix (longest wins), and what was asked.
@@ -340,6 +342,12 @@ impl MockNetwork {
     /// Give `of` a username link (a full `https://signal.me/#eu/…` URL).
     pub fn set_username_link(&self, of: &MockBackend, link: &str) {
         self.net.lock().unwrap().username_links.insert(link.to_string(), of.me.clone());
+    }
+
+    /// What `by` calls `of`, on their own devices: a nickname, or their
+    /// address book's name. The profile keeps its own.
+    pub fn set_nickname(&self, by: &MockBackend, of: &MockBackend, name: &str) {
+        self.net.lock().unwrap().nicknames.insert((by.me.clone(), of.me.clone()), name.into());
     }
 
     pub fn set_profile(&self, of: &MockBackend, about: Option<&str>, emoji: Option<&str>, avatar: Option<Vec<u8>>) {
@@ -1321,7 +1329,7 @@ impl Backend for MockBackend {
 
     async fn contacts(&self) -> BResult<Vec<Contact>> {
         let n = self.net.net.lock().unwrap();
-        Ok(n.accounts.iter().filter(|(a, _)| !n.strangers.contains(a)).map(|(a, acc)| Contact { aci: a.clone(), name: acc.name.clone(), number: n.numbers.get(a).cloned() }).collect())
+        Ok(n.accounts.iter().filter(|(a, _)| !n.strangers.contains(a)).map(|(a, acc)| Contact { aci: a.clone(), name: n.nicknames.get(&(self.me.clone(), a.clone())).unwrap_or(&acc.name).clone(), number: n.numbers.get(a).cloned() }).collect())
     }
 
     async fn send(&self, group: &GroupId, msg: OutgoingMessage) -> BResult<u64> {

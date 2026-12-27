@@ -49,6 +49,15 @@ impl Story {
     pub fn expires_at(&self) -> u64 {
         self.sent_at.saturating_add(LIFESPAN_MS)
     }
+
+    /// The file it shows, if it has one.
+    fn file(&self) -> Option<&str> {
+        let a = match &self.content.body {
+            StoryBody::File { attachment, .. } => Some(attachment),
+            StoryBody::Text(t) => t.preview.as_ref().and_then(|p| p.image.as_ref()),
+        };
+        a.map(|a| a.id.as_str())
+    }
 }
 
 /// What the engine keeps (with its snapshot: a day's stories are few).
@@ -63,6 +72,10 @@ pub struct StoryState {
     /// here, over Signal's own `hideStory`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub hidden: BTreeMap<GroupId, bool>,
+    /// Files of stories that are over, for the store to let go at the next
+    /// flush.
+    #[serde(skip)]
+    pub(super) over: Vec<String>,
 }
 
 /// At most this many stories are held (Signal shows a day's; this only
@@ -160,42 +173,45 @@ impl Engine {
 
     fn keep_story(&mut self, s: Story) {
         if self.stories.list.len() >= MAX_STORIES {
-            self.stories.list.remove(0);
+            let oldest = self.stories.list[0].key();
+            self.drop_stories(|s| s.key() == oldest);
         }
         let at = self.stories.list.partition_point(|x| x.sent_at <= s.sent_at);
         self.stories.list.insert(at, s);
         self.state_dirty = true;
     }
 
-    /// A delete for everyone naming one of `author`'s stories.
-    pub(super) fn story_deleted(&mut self, author: &Aci, sent_at: u64) -> bool {
-        let before = self.stories.list.len();
-        self.stories.list.retain(|s| !(&s.author == author && s.sent_at == sent_at));
-        let gone = self.stories.list.len() != before;
-        if gone {
+    /// The stories that `go` are over, and their files with them.
+    fn drop_stories(&mut self, go: impl Fn(&Story) -> bool) -> Vec<Story> {
+        let (gone, stay): (Vec<Story>, Vec<Story>) = std::mem::take(&mut self.stories.list).into_iter().partition(|s| go(s));
+        self.stories.list = stay;
+        if !gone.is_empty() {
             self.state_dirty = true;
         }
+        if self.store.is_some() {
+            self.stories.over.extend(gone.iter().filter_map(Story::file).map(str::to_string));
+        }
         gone
+    }
+
+    /// A delete for everyone naming one of `author`'s stories.
+    pub(super) fn story_deleted(&mut self, author: &Aci, sent_at: u64) -> bool {
+        !self.drop_stories(|s| &s.author == author && s.sent_at == sent_at).is_empty()
     }
 
     /// We're deleting one of ours: who it went to (and its group), to tell
     /// them; it goes from here at once.
     pub fn take_own_story(&mut self, sent_at: u64) -> Option<Story> {
         let me = self.me.clone();
-        let i = self.stories.list.iter().position(|s| s.author == me && s.sent_at == sent_at)?;
-        self.state_dirty = true;
-        Some(self.stories.list.remove(i))
+        self.drop_stories(|s| s.author == me && s.sent_at == sent_at).pop()
     }
 
     /// Stories past their 24 hours go.
     pub fn expire_stories(&mut self, now: u64) -> Vec<Change> {
-        let before = self.stories.list.len();
-        self.stories.list.retain(|s| s.expires_at() > now);
-        if self.stories.list.len() == before {
-            return vec![];
+        match self.drop_stories(|s| s.expires_at() <= now).is_empty() {
+            true => vec![],
+            false => vec![Change::Stories],
         }
-        self.state_dirty = true;
-        vec![Change::Stories]
     }
 
     /// We opened someone's story here. If that's news, it's marked viewed
@@ -254,7 +270,7 @@ impl Engine {
         }
         self.stories.off = Some(!on);
         if !on {
-            self.stories.list.clear();
+            self.drop_stories(|_| true);
         }
         self.state_dirty = true;
         vec![Change::Stories]

@@ -25,6 +25,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'attachments.dart';
+import 'downloads.dart';
 import 'image_viewer.dart';
 import 'pure.dart';
 import 'store.dart';
@@ -34,11 +35,6 @@ import 'theme.dart';
 /// silently), as its `kind` says (DESIGN.md, The message view); not a file
 /// of ours still sending.
 bool playsHere(Json a) => !isSendingFile(a) && (a['kind'] == 'video' || a['kind'] == 'gif');
-
-/// Videos fetched for their first frame without asking, up to this size
-/// (bigger ones wait for a tap, as Signal's auto-download does), asked of
-/// core (guild_core::limits), as the computer asks.
-int get autoFetchLimit => Pure.limits['auto_fetch'] as int;
 
 /// "0:01 / 0:04" under the viewer's video (core's clock).
 String timeLine(Duration at, Duration length) => length > Duration.zero
@@ -94,6 +90,15 @@ class Videos {
     _had.clear();
   }
 
+  /// Deleted from this phone.
+  static void gone(Iterable<String> ids) {
+    for (final id in ids) {
+      _files.remove(id);
+      final had = _had.remove(id);
+      if (had != null) _infos.remove(had.$1);
+    }
+  }
+
   /// What [of] gave for [a] before, for a first frame: null if it hasn't,
   /// or its file is gone since.
   static (String, VideoInfo?)? here(Json a) {
@@ -104,13 +109,15 @@ class Videos {
   /// [a] as a private file the player can open; null if it can't be had.
   static Future<String?> file(GuildStore store, Json a) async {
     final id = a['id'] as String? ?? '';
-    // Trimmed from the core's budget since: fetched again.
+    // Its file is gone since: made again.
     final had = await _files[id];
     if (had != null && File(had).existsSync()) return had;
     if (had != null) _files.remove(id);
     return _files.putIfAbsent(id, () async {
       try {
-        return await store.guild.call('play_file', {'attachment': a}) as String?;
+        final p = await store.guild.call('play_file', {'attachment': a}) as String?;
+        if (p != null) Downloads.of(store).here(a);
+        return p;
       } catch (_) {
         // Try again next time (the network may be back).
         Future.microtask(() => _files.remove(id));
@@ -597,27 +604,19 @@ class InlineVideo extends StatefulWidget {
 }
 
 class _InlineVideoState extends State<InlineVideo> {
-  Future<(String, VideoInfo?)?>? _of;
+  late final Future<(String, VideoInfo?)?> _of = Videos.of(widget.store, widget.a);
   late final _here = Videos.here(widget.a);
-
-  @override
-  void initState() {
-    super.initState();
-    final size = (widget.a['size'] as num?)?.toInt() ?? 0;
-    if (size <= autoFetchLimit) _of = Videos.of(widget.store, widget.a);
-  }
 
   @override
   Widget build(BuildContext context) => FutureBuilder<(String, VideoInfo?)?>(
         future: _of,
         initialData: _here,
         builder: (context, snap) {
-          if (_of != null && snap.connectionState == ConnectionState.done && snap.data == null) return widget.fallback;
+          if (snap.connectionState == ConnectionState.done && snap.data == null) return widget.fallback;
           final info = snap.data?.$2;
           final box = chatBox(context, info?.size ?? _sent(widget.a));
-          final loading = _of != null && snap.data == null && snap.connectionState != ConnectionState.done;
+          final loading = snap.data == null && snap.connectionState != ConnectionState.done;
           final length = info != null && info.length > Duration.zero ? Pure.clock(info.length.inMilliseconds) : null;
-          final size = (widget.a['size'] as num?)?.toInt() ?? 0;
           return Padding(
             padding: const EdgeInsets.only(top: 6),
             child: GestureDetector(
@@ -640,7 +639,7 @@ class _InlineVideoState extends State<InlineVideo> {
                               ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white70))
                               : const _PlayCircle(),
                         ),
-                        _badge(length ?? (_of == null ? (size > 0 ? Pure.sizeText(size) : '') : 'Video'), icon: Icons.movie_outlined),
+                        _badge(length ?? 'Video', icon: Icons.movie_outlined),
                       ]),
                     ),
                   ),

@@ -118,7 +118,7 @@ impl GuildApp {
     }
 
     fn view_post_file(&mut self, form: WeakEntity<forum::PostForm>, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let f = PendingFile { size: std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0), path };
+        let f = PendingFile { size: std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0), path, photos: None };
         // By its bytes, as the form shows it.
         let shown = if media::image_head(&f.path).is_some() { Pic::File(AttSrc::Local(f.clone())) } else { Pic::Video(AttSrc::Local(f.clone())) };
         self.open_unsent(vec![unsent_item(&f, shown)], 0, Place::Post(form), window, cx);
@@ -189,7 +189,7 @@ mod tests {
 
     #[test]
     fn what_opens() {
-        let kind = |name: &str| pic(&PendingFile { path: PathBuf::from(name), size: 1 }).map(|p| p.video());
+        let kind = |name: &str| pic(&PendingFile { path: PathBuf::from(name), size: 1, photos: None }).map(|p| p.video());
         for n in ["a.png", "a.JPG", "a.webp", "a.gif"] {
             assert_eq!(kind(n), Some(false), "{n}");
         }

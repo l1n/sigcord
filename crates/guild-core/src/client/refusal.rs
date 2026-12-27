@@ -97,6 +97,7 @@ impl ClientError {
             ClientError::PostsOnly { .. } => "posts_only",
             ClientError::NoReact => "no_react",
             ClientError::SendRefused { .. } => "send_refused",
+            ClientError::NotDownloaded => "not_downloaded",
             ClientError::Backend(crate::backend::BackendError::Unreachable) => "unreachable",
             _ => return None,
         })

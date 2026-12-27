@@ -27,6 +27,7 @@ mod arriving;
 mod call_links;
 mod chat_words;
 mod core_rules;
+mod data_storage;
 mod dialogs;
 mod dm_words;
 mod enter_submits;
@@ -49,6 +50,7 @@ mod ring_notes;
 mod screen_words;
 mod seen_notes;
 mod several_lines;
+mod share_contact;
 mod typed_shortcut;
 mod unsent;
 

@@ -72,8 +72,6 @@ pub struct Limits {
     /// members' (seconds).
     pub message_page: usize,
     pub history_wait_secs: u64,
-    /// A video fetched for its poster without asking, up to this many bytes.
-    pub auto_fetch: u64,
     /// Starting a group chat's call rings up to this many members.
     pub ring_members: usize,
     /// Quick reactions until the account has its own.
@@ -101,7 +99,6 @@ pub fn limits() -> Limits {
         custom_status: MAX_CUSTOM_STATUS,
         message_page: MESSAGE_PAGE,
         history_wait_secs: HISTORY_WAIT_SECS,
-        auto_fetch: crate::media::AUTO_FETCH_BYTES,
         ring_members: crate::calls::RING_MAX_MEMBERS,
         quick_reactions: crate::emoji_use::DEFAULT_REACTIONS.to_vec(),
     }
@@ -120,7 +117,7 @@ mod tests {
         assert_eq!((l.onboarding_questions, l.onboarding_options), (15, 50));
         assert_eq!((l.rules, l.rule_chars, l.nickname, l.custom_status), (25, 300, 32, 128));
         assert_eq!((l.message_page, l.history_wait_secs), (200, 6));
-        assert_eq!((l.auto_fetch, l.ring_members), (25 << 20, 16));
+        assert_eq!(l.ring_members, 16);
         assert!(!crate::calls::rings_members(1) && crate::calls::rings_members(2) && crate::calls::rings_members(16) && !crate::calls::rings_members(17));
         assert_eq!(l.quick_reactions.len(), 6);
     }

@@ -83,6 +83,31 @@ pub(super) fn self_line(view: &MyPresenceView) -> AnyElement {
     }
 }
 
+fn status_menu_frame(cx: &mut Context<GuildApp>) -> Stateful<Div> {
+    div()
+        .id("status-menu")
+        .occlude()
+        .w(px(280.))
+        .rounded(px(8.))
+        .bg(t::menu())
+        .border_1()
+        .border_color(t::border())
+        .shadow_lg()
+        .py_1()
+        .flex()
+        .flex_col()
+        .on_mouse_down_out(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+            this.faces.menu = false;
+            this.closing_press = Some(ev.position);
+            cx.notify();
+        }))
+}
+
+fn over_the_user_panel(menu: Stateful<Div>, window: &Window) -> AnyElement {
+    let h = window.viewport_size().height;
+    deferred(anchored().anchor(Anchor::BottomLeft).position(point(px(80.), h - px(58.))).snap_to_window_with_margin(px(8.)).child(menu)).with_priority(3).into_any_element()
+}
+
 /// Discord's status dot, for the corner of an avatar: green, a yellow
 /// moon, a red bar, a grey ring. `ring` is what's behind the avatar.
 /// Nothing when presence isn't shared.
@@ -271,7 +296,13 @@ impl GuildApp {
     /// The status picker, over the user panel.
     pub(super) fn render_status_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.faces.menu {
+            self.profiles = Default::default();
             return None;
+        }
+        // Its page of notification profiles, in its place.
+        if self.profiles.open {
+            let page = self.profiles_menu(cx);
+            return Some(over_the_user_panel(status_menu_frame(cx).child(page), window));
         }
         let view = self.client.my_presence_view();
         let (text, emoji, share) = (view.text.clone(), view.emoji.clone(), view.share);
@@ -325,23 +356,7 @@ impl GuildApp {
                         .on_click(cx.listener(|this, _, _, cx| this.set_custom_status(None, None, None, cx))),
                 )
         });
-        let menu = div()
-            .id("status-menu")
-            .occlude()
-            .w(px(280.))
-            .rounded(px(8.))
-            .bg(t::menu())
-            .border_1()
-            .border_color(t::border())
-            .shadow_lg()
-            .py_1()
-            .flex()
-            .flex_col()
-            .on_mouse_down_out(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                this.faces.menu = false;
-                this.closing_press = Some(ev.position);
-                cx.notify();
-            }))
+        let menu = status_menu_frame(cx)
             .child(
                 div()
                     .px_3()
@@ -363,6 +378,7 @@ impl GuildApp {
             .child(div().mx_2().h(px(1.)).bg(t::border()))
             .child(items)
             .child(div().mx_2().h(px(1.)).bg(t::border()))
+            .child(self.profiles_row(cx))
             .children(status_line)
             .child(
                 div()
@@ -403,8 +419,7 @@ impl GuildApp {
                     })),
             )
             .children(self.copy_username_row(cx));
-        let h = window.viewport_size().height;
-        Some(deferred(anchored().anchor(Anchor::BottomLeft).position(point(px(80.), h - px(58.))).snap_to_window_with_margin(px(8.)).child(menu)).with_priority(3).into_any_element())
+        Some(over_the_user_panel(menu, window))
     }
 
     /// Discord's custom status dialog: an emoji, a line, and when it clears.

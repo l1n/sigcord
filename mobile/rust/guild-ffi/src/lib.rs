@@ -44,6 +44,7 @@ mod lanes;
 mod map;
 mod map_extras;
 mod map_picture;
+mod data_settings;
 mod mark_unread;
 mod mention;
 mod message_view;
@@ -52,6 +53,7 @@ mod my_profile;
 mod picker;
 mod plain_group;
 mod pure;
+mod notify_profiles;
 mod reaction_notes;
 mod read_elsewhere;
 mod refusal;
@@ -60,6 +62,7 @@ mod scheduled;
 mod sending;
 mod server_folders;
 mod share;
+mod share_contact;
 mod stickers;
 mod sticker_maker;
 mod stories;
@@ -532,7 +535,7 @@ enum Req {
     DiscardSend { group: String, sent_at: u64 },
     /// A photo or video that can be opened once, with no caption; we keep
     /// no copy.
-    SendViewOnce { group: String, path: String },
+    SendViewOnce { group: String, path: String, #[serde(default)] photos: Option<guild_core::photo_quality::Quality> },
     // ---- opening view-once media (view_once.rs)
     OpenViewOnce { group: String, author: String, sent_at: u64 },
     CloseViewOnce,
@@ -781,8 +784,8 @@ enum Req {
     StartText { group: String, text: String, #[serde(default)] reply_to: Option<RefJson> },
     StartInThread { server: String, id: String, text: String, #[serde(default)] group: Option<String>, #[serde(default)] reply_to: Option<RefJson> },
     StartAttachmentInThread { server: String, id: String, path: String, #[serde(default)] caption: String, #[serde(default)] group: Option<String>, #[serde(default)] reply_to: Option<RefJson> },
-    SendAttachments { group: String, paths: Vec<String>, #[serde(default)] caption: String, #[serde(default)] reply_to: Option<RefJson> },
-    StartAttachmentsInThread { server: String, id: String, paths: Vec<String>, #[serde(default)] caption: String, #[serde(default)] group: Option<String>, #[serde(default)] reply_to: Option<RefJson> },
+    SendAttachments { group: String, paths: Vec<String>, #[serde(default)] caption: String, #[serde(default)] reply_to: Option<RefJson>, #[serde(default)] photos: Option<guild_core::photo_quality::Quality> },
+    StartAttachmentsInThread { server: String, id: String, paths: Vec<String>, #[serde(default)] caption: String, #[serde(default)] group: Option<String>, #[serde(default)] reply_to: Option<RefJson>, #[serde(default)] photos: Option<guild_core::photo_quality::Quality> },
     SendOutcome { group: String, sent_at: u64, #[serde(default)] wait_ms: Option<u64> },
     DemoSendTrouble { #[serde(default)] plan: Vec<(u64, bool)>, #[serde(default)] uploads: u32 },
     DemoChat { group: String },
@@ -1839,10 +1842,10 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             c.discard_send(&group_id(&group)?, sent_at)?;
             Value::Null
         }
-        Req::SendViewOnce { group, path } => {
+        Req::SendViewOnce { group, path, photos } => {
             let g = group_id(&group)?;
             check_attachment_path(&path)?;
-            json!(rt.block_on(c.start_view_once(&g, &path))?)
+            json!(rt.block_on(c.start_view_once_at(&g, &path, photos))?)
         }
         Req::MoveChannel { server, channel, category, before, index } => {
             let server = sid(&server);
@@ -2858,6 +2861,15 @@ pub fn call(h: u64, request: &str) -> String {
         return out;
     }
     if let Some(out) = server_folders::session_route(&s, request) {
+        return out;
+    }
+    if let Some(out) = data_settings::session_route(&s, request) {
+        return out;
+    }
+    if let Some(out) = share_contact::session_route(&s, request) {
+        return out;
+    }
+    if let Some(out) = notify_profiles::session_route(&s, request) {
         return out;
     }
     if let Some(out) = mark_unread::route(&s, request) {

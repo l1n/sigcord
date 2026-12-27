@@ -20,7 +20,7 @@ impl Client {
     pub async fn play_file(&self, a: &Attachment) -> CResult<PathBuf> {
         let ext = crate::media::player_ext(&a.content_type).ok_or_else(|| ClientError::Invalid("that isn't a video".into()))?;
         let dir = self.play_dir().ok_or_else(|| ClientError::Io("no private folder to play it from".into()))?;
-        let path = dir.join(format!("{}.{ext}", &crate::control::sha256_hex(a.id.as_bytes())[..32]));
+        let path = dir.join(played_name(&a.id, ext));
         if crate::files::is_file(&path) {
             // Used now: the budget keeps it over older ones.
             let _ = std::fs::File::options().append(true).open(&path).and_then(|f| f.set_modified(std::time::SystemTime::now()));
@@ -41,9 +41,24 @@ impl Client {
         self.send_file_as(group, path, "", OutgoingMessage { gif: true, ..Default::default() }).await
     }
 
+    /// Files deleted here (client/data_settings.rs): the player's copies go
+    /// with them.
+    pub(super) fn drop_played(&self, gone: &[crate::storage_use::StoredFile]) {
+        let Some(dir) = self.play_dir() else { return };
+        for f in gone {
+            if let Some(ext) = crate::media::player_ext(&f.file.content_type) {
+                let _ = std::fs::remove_file(dir.join(played_name(&f.file.id, ext)));
+            }
+        }
+    }
+
     fn play_dir(&self) -> Option<PathBuf> {
         self.inner.opts.data_dir.as_ref().map(|d| d.join(DIR))
     }
+}
+
+fn played_name(id: &str, ext: &str) -> String {
+    format!("{}.{ext}", &crate::control::sha256_hex(id.as_bytes())[..32])
 }
 
 /// Write `bytes` to `path` in `dir` readable by us alone, whole or not at

@@ -52,6 +52,8 @@ void main() {
     testWidgets('a reused row never shows the last one’s: $what', (tester) async {
       Widget page(bool first) => MaterialApp(home: Scaffold(body: Center(child: row(first))));
       await tester.pumpWidget(page(true));
+      // Core's asked whether a file may come (downloads.dart), then it comes.
+      await tester.pump();
       await tester.pump();
       expect(shown(tester), isTrue, reason: 'its own shows');
       await tester.pumpWidget(page(false));

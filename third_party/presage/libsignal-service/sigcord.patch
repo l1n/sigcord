@@ -1,3 +1,14 @@
+diff -ruN a/protobuf/SignalService.proto b/protobuf/SignalService.proto
+--- a/protobuf/SignalService.proto
++++ b/protobuf/SignalService.proto
+@@ -325,6 +325,7 @@
+     repeated PostalAddress address = 5;
+     optional Avatar avatar = 6;
+     optional string organization = 7;
++    optional bytes aciBinary = 8; // sigcord: 16-byte UUID, Signal's own since 2026
+   }
+ 
+   message Sticker {
 diff -ruN a/src/cipher.rs b/src/cipher.rs
 --- a/src/cipher.rs
 +++ b/src/cipher.rs

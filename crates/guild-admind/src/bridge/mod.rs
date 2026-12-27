@@ -941,7 +941,7 @@ impl Bridge {
                 }
                 let mut files = vec![];
                 for a in &attachments {
-                    match self.client.attachment(&a.id).await {
+                    match self.client.attachment_unkept(&a.id).await {
                         Ok(bytes) => {
                             // From an app that left its place in it, say:
                             // Discord doesn't get that (guild_core::clean_media).

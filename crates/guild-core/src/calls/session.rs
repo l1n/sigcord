@@ -119,6 +119,11 @@ pub struct Around {
     /// Do Not Disturb (`MyPresence::do_not_disturb`): rings show, silently.
     #[serde(default)]
     pub dnd: bool,
+    /// The notification profile that's on holds back calls from the chat
+    /// this is about (`Client::call_rings`): a ring doesn't show at all, as
+    /// in Signal.
+    #[serde(default)]
+    pub held: bool,
     /// A 1:1 call the app holds itself has the microphone (the state's
     /// own, `GroupCallState::direct`, counts as well).
     #[serde(default)]
@@ -730,8 +735,9 @@ impl GroupCallState {
                     // someone we've blocked, not a call we're in. One
                     // we're in another group call for still shows, as
                     // Discord's do: joining it switches. Not during a 1:1
-                    // call: RingRTC answers those busy itself.
-                    if *from == self.me || around.blocked.contains(from) || self.in_group(group) || around.direct || self.direct.holds_mic() {
+                    // call: RingRTC answers those busy itself. Nor one that
+                    // a notification profile holds back.
+                    if around.held || *from == self.me || around.blocked.contains(from) || self.in_group(group) || around.direct || self.direct.holds_mic() {
                         return out;
                     }
                     // This ring again (said twice, or once it's over): it
@@ -1328,6 +1334,9 @@ mod tests {
         let blocked = Around { blocked: vec![aci("eve")], ..Default::default() };
         assert!(s.on_event(&ring(g(1), 1, "eve", RingUpdate::Requested), &blocked, 0).is_empty());
         assert!(s.ring_card().is_none(), "someone we've blocked doesn't ring");
+        let held = Around { held: true, ..Default::default() };
+        assert!(s.on_event(&ring(g(1), 4, "ada", RingUpdate::Requested), &held, 0).is_empty());
+        assert!(s.ring_card().is_none(), "a notification profile holds it back");
         assert!(s.on_event(&ring(g(1), 2, "me", RingUpdate::Requested), &none(), 0).is_empty());
         assert!(s.ring_card().is_none(), "our own ring, from another device");
         joined(&mut s, g(3), None);

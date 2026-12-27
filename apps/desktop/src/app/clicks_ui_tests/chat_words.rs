@@ -25,7 +25,7 @@ fn waiting_files_say_cores_caption_words(cx: &mut TestAppContext) {
     assert_eq!(said(&s), "Message #general");
 
     s.update(|a, _, cx| {
-        a.pending_files.push(PendingFile { path: path.clone(), size: 2100 });
+        a.pending_files.push(PendingFile { path: path.clone(), size: 2100, photos: None });
         cx.notify();
     });
     s.draw();

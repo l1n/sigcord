@@ -26,6 +26,7 @@ mod challenge;
 mod chat_media;
 mod clean_files;
 mod copy_ids;
+pub mod data_settings;
 mod enter_key;
 mod debug_log;
 mod delete_server;
@@ -59,9 +60,11 @@ mod saving;
 mod scheduled;
 mod send_rules;
 mod sending;
+mod notify_profiles;
 mod server_folders;
 mod server_read;
 mod share;
+mod share_contact;
 mod slash_builtin;
 mod staging;
 mod picker;
@@ -125,6 +128,10 @@ pub enum ClientError {
     PostsOnly { files: bool },
     #[error("you can't react in this channel")]
     NoReact,
+    /// A file that waits to be asked for: too big, not chosen for this
+    /// connection, deleted here… (client/data_settings.rs).
+    #[error("not downloaded")]
+    NotDownloaded,
     /// Signal refused a send (`what`: a message, a pin, a delete…) for a
     /// reason the chat, as we have it, doesn't show; `cause` is the
     /// backend's (for the log).
@@ -157,8 +164,9 @@ pub struct ClientOptions {
     /// How much message history stays in memory (the rest is on disk).
     /// Lower it on low-memory devices.
     pub limits: crate::engine::Limits,
-    /// Disk space for downloaded attachments and sticker images, so they
-    /// show offline. Least recently used ones go first.
+    /// Disk space for what's downloaded and can be again any time (sticker
+    /// images, GIPHY's), so it shows offline. Least recently used ones go
+    /// first. Messages' files aren't among them: they stay.
     pub blob_budget: u64,
     /// How often batched writes reach the disk. Longer saves power (one
     /// fsync per tick, however many messages arrived); background apps can
@@ -191,6 +199,8 @@ pub struct ClientOptions {
     /// Whether this device sends our location on the friend map until told
     /// otherwise: a phone does, a computer waits to be chosen.
     pub map_source: bool,
+    /// The clock where this device is (`local_clock.rs`).
+    pub zone: crate::local_clock::Zone,
 }
 
 impl Default for ClientOptions {
@@ -213,6 +223,7 @@ impl Default for ClientOptions {
             files_retry: Duration::from_secs(10),
             group_retry: Duration::from_secs(10),
             map_source: true,
+            zone: Default::default(),
         }
     }
 }
@@ -367,6 +378,8 @@ struct Inner {
     /// Messages waiting for their time (client/scheduled.rs).
     schedule: Mutex<scheduled::Schedule>,
     folders: Mutex<server_folders::Telling>,
+    /// And our notification profiles (client/notify_profiles.rs).
+    profiles_telling: Mutex<server_folders::Telling>,
     /// Where the app copies picked files (client/picked.rs).
     picked: Mutex<Option<PathBuf>>,
     /// Whether Signal's file servers answer (see DESIGN.md, Slow networks).
@@ -381,6 +394,8 @@ struct Inner {
     call_links: Mutex<HashMap<GroupId, crate::calls::links::KeptLink>>,
     /// The last read of our groups failed: the save loop tries again.
     groups_unread: std::sync::atomic::AtomicBool,
+    /// client/data_settings.rs
+    data: data_settings::State,
 }
 
 #[path = "friend_map/client.rs"]
@@ -484,6 +499,7 @@ impl Client {
     pub async fn start(backend: Arc<dyn Backend>, opts: ClientOptions) -> Client {
         let mut engine = Engine::new(backend.me());
         engine.set_device(device_id(opts.data_dir.as_deref()));
+        engine.set_zone(opts.zone.clone());
         engine.set_made_up(backend.made_up());
         let mut store = None;
         if let Some(dir) = &opts.data_dir {
@@ -554,6 +570,7 @@ impl Client {
                 outbox: Default::default(),
                 schedule: Default::default(),
                 folders: Default::default(),
+                profiles_telling: Default::default(),
                 picked: Mutex::default(),
                 cdn: crate::cdn::Breaker::new(files_pause),
                 places: Mutex::default(),
@@ -561,6 +578,7 @@ impl Client {
                 new_groups: Default::default(),
                 call_links: Mutex::default(),
                 groups_unread: Default::default(),
+                data: Default::default(),
             }),
         };
         // What was on its way out when the app last closed (client/sending.rs).
@@ -778,13 +796,14 @@ impl Client {
                 self.refresh().await;
             }
             self.expire_now();
-            let card;
+            let news;
             let cmds = {
                 let mut e = self.inner.engine.lock().unwrap();
                 e.remind_events();
                 self.tell_notes(&mut e);
-                // What was held back, and the minutes waited.
-                card = e.progress_news();
+                // What was held back, and the minutes waited; a notification
+                // profile that started or ended.
+                news = [e.progress_news(), e.profile_news()];
                 e.settle_owed(now_ms());
                 let mut cmds = e.update_presence(|_| {}, false);
                 cmds.extend(e.invite_expiries());
@@ -793,10 +812,11 @@ impl Client {
                 cmds.extend(e.take_deferred());
                 cmds
             };
-            self.emit(card.into_iter().collect());
+            self.emit(news.into_iter().flatten().collect());
             self.run(cmds).await;
             self.go_due();
             self.tell_folders();
+            self.tell_profiles();
             self.resume_deleting(false);
             self.resume_unfinished();
             self.resume_repairs();
@@ -805,7 +825,11 @@ impl Client {
             }
             let c = self.clone();
             // Off the async threads: a flush is disk I/O.
-            let _ = tokio::task::spawn_blocking(move || c.flush(false)).await;
+            let _ = tokio::task::spawn_blocking(move || {
+                c.flush(false);
+                c.trim_chats();
+            })
+            .await;
         }
     }
 
@@ -971,7 +995,11 @@ impl Client {
     /// client and starts over, which shows a code.
     pub async fn link_again(&self) -> CResult<()> {
         self.inner.backend.link_again().await?;
-        self.inner.engine.lock().unwrap().ask_folders();
+        {
+            let mut e = self.inner.engine.lock().unwrap();
+            e.ask_folders();
+            e.ask_profiles();
+        }
         Ok(())
     }
 
@@ -1096,15 +1124,16 @@ impl Client {
     }
 
     /// Hand call signaling to the calling engine: none from people we've
-    /// blocked, and no calls from a message request we haven't accepted (the
-    /// phone tells them it needs permission). Anything else goes on to the
-    /// engine.
+    /// blocked, no calls from a message request we haven't accepted (the
+    /// phone tells them it needs permission), and none that the notification
+    /// profile that's on holds back: like Signal's, it never rings, and its
+    /// line in the chat says so. Anything else goes on to the engine.
     fn call_signal(&self, e: &Engine, ev: BackendEvent) -> Option<BackendEvent> {
         match ev {
             BackendEvent::CallSignal { peer, device, at, to_device, signal } => {
                 let offer = matches!(signal, crate::backend::CallSignal::Offer { .. });
-                let request = offer && crate::ids::dm_group(&peer).is_some_and(|g| e.is_request(&g));
-                if !e.is_blocked(&peer) && !request {
+                let kept = offer && crate::ids::dm_group(&peer).is_some_and(|g| e.is_request(&g) || !e.profile_lets(&g, crate::notify_profiles::Kind::Call));
+                if !e.is_blocked(&peer) && !kept {
                     self.inner.call_signals.send(CallSignalEvent { peer, device, at, to_device, signal });
                 }
                 None

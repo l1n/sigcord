@@ -331,14 +331,14 @@ impl Client {
         let (first, rest) = self.scheduled_quotes(s)?;
         let msgs = if d.view_once && !d.files.is_empty() {
             self.may_post_files(g, first.is_some())?;
-            d.files.iter().map(|f| self.view_once_message(g, f)).collect::<CResult<Vec<_>>>()?
+            d.files.iter().map(|f| Ok(OutgoingMessage { photos: Some(d.photos.unwrap_or_else(|| self.photo_quality())), ..self.view_once_message(g, f)? })).collect::<CResult<Vec<_>>>()?
         } else if d.files.is_empty() {
             self.posts_only(g, false, first.is_some())?;
             let msg = self.text_message(g, &d.text, None)?;
             vec![OutgoingMessage { quote: first, ..msg }]
         } else {
             self.may_post_files(g, first.is_some())?;
-            self.file_messages(g, &d.files, &d.text, first, rest)?
+            self.file_messages(g, &d.files, &d.text, first, rest, d.photos)?
         };
         self.slowmode_queued(g)?;
         if msgs.is_empty() {

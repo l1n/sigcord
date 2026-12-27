@@ -111,6 +111,58 @@ Future<void> notifyThreadDemo(GuildStore store) async {
   }
 }
 
+/// SG_OPEN=notify-profile: in the background, round after round: with a
+/// notification profile on that lets only Book Club through, Linus writes in
+/// Family, which must never come up, then in Book Club, which must; and with
+/// it off again, in Family, which comes then, that message alone.
+Future<void> notifyProfileDemo(GuildStore store) async {
+  final named = await _quiet(store);
+  final family = named('Family'), books = named('Book Club');
+  Future<dynamic> change(Object? op) => store.guild.call('change_notify_profile', {'op': op});
+  Future<void> linus(String group, String text) => store.guild.call('demo_post', {'group': group, 'text': text});
+  Future<void> wait(int ms) => Future<void>.delayed(Duration(milliseconds: ms));
+  final id = await change({'op': 'look', 'name': 'Work', 'emoji': '💪'}) as String;
+  final places = await store.guild.call('notify_profile_places', {'id': id, 'query': 'Book Club'}) as List;
+  await change((places.first as Json)['op']);
+  Future<void> turn() async {
+    final rows = ((await store.guild.call('notify_profiles') as Json)['rows'] as List).cast<Json>();
+    await change(rows.firstWhere((r) => r['id'] == id)['toggle']);
+  }
+
+  while (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+    await wait(100);
+  }
+  for (var round = 1;; round++) {
+    for (final g in [family, books]) {
+      await store.guild.call('demo_read_elsewhere', {'group': g});
+      while (await _up(g) != null) {
+        await wait(200);
+      }
+    }
+    await turn();
+    debugPrint('SGPROFILE $round on (family ${Notifier.idFor(family)}, books ${Notifier.idFor(books)})');
+    await linus(family, 'quiet $round');
+    await linus(books, 'loud $round');
+    while (!(await _up(books) ?? '').contains('loud $round')) {
+      await wait(200);
+    }
+    // Long enough for Family's to have come, had it been going to.
+    await wait(6000);
+    if (await _up(family) != null) debugPrint('SGPROFILE $round FAILED: Family notified');
+    await turn();
+    debugPrint('SGPROFILE $round off');
+    await linus(family, 'after $round');
+    String? says;
+    while (says == null) {
+      await wait(200);
+      says = await _up(family);
+    }
+    if (says.contains('quiet')) debugPrint('SGPROFILE $round FAILED: what was held back came after all');
+    debugPrint('SGPROFILE $round over');
+    await wait(4000);
+  }
+}
+
 /// SG_OPEN=notify-reactions: we write in Book Club, then, round after round
 /// (in front or not), Ada and Linus react to it, Ada takes hers back, and the
 /// demo's phone reads the chat. One notification says it all, and a tap on

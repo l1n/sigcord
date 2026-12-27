@@ -2,13 +2,9 @@
 //! with the rest of our state, so in backups too, each fact with its own
 //! stamp ([`Layout`]). The client sends it to our other devices.
 
+use super::told::Told;
 use super::*;
 use crate::server_folders::{self as folders, FolderView, Item, Layout, MenuRow, Op, RailItem, Row, Settings, Side};
-
-/// How long till a device with something arranged asks the others again,
-/// though it has had no reason to: a message one of them never got (Signal
-/// drops them after a month and a half) is made up for within a week.
-const ASK_AGAIN_MS: u64 = 7 * 24 * 3600 * 1000;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Arranged {
@@ -17,15 +13,8 @@ pub struct Arranged {
     /// Folders open here. Each device has its own, as Discord's do.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     open: BTreeSet<String>,
-    /// Our other devices haven't been told what we know.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    untold: bool,
-    /// The install that last told them, and when. Another (a restored
-    /// backup), or none (just linked): it asks, by telling them what it has.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    told_by: String,
-    #[serde(default)]
-    told_at: u64,
+    #[serde(flatten)]
+    told: Told,
 }
 
 impl Arranged {
@@ -119,7 +108,7 @@ impl Engine {
         }
         self.arranged.open = folders::still_open(&self.arranged.open, &after);
         self.arranged.layout = l;
-        self.arranged.untold = true;
+        self.arranged.told.untold = true;
         self.state_dirty = true;
         Ok((made, true))
     }
@@ -147,22 +136,19 @@ impl Engine {
     /// What to tell our other devices now, if anything.
     pub(crate) fn folders_to_tell(&self) -> Option<Layout> {
         let a = &self.arranged;
-        let ask = a.told_by != self.device.as_deref().unwrap_or_default() || (!a.layout.is_empty() && self.wall().saturating_sub(a.told_at) > ASK_AGAIN_MS);
-        (a.untold || ask).then(|| a.layout.clone())
+        a.told.due(self.device.as_deref(), a.layout.is_empty(), self.wall()).then(|| a.layout.clone())
     }
 
     /// They've been told `told`, or can't be. What changed meanwhile waits.
     pub(crate) fn folders_told(&mut self, told: &Layout) {
-        let (by, at) = (self.device.clone().unwrap_or_default(), self.wall());
-        let a = &mut self.arranged;
-        a.untold &= a.layout != *told;
-        (a.told_by, a.told_at) = (by, at);
+        let (all, now) = (self.arranged.layout == *told, self.wall());
+        self.arranged.told.told(all, self.device.as_deref(), now);
         self.state_dirty = true;
     }
 
     /// Linked again: what they said meanwhile never came.
     pub(crate) fn ask_folders(&mut self) {
-        self.arranged.told_by.clear();
+        self.arranged.told.ask();
         self.state_dirty = true;
     }
 
@@ -171,12 +157,12 @@ impl Engine {
     pub(crate) fn folders_heard(&mut self, theirs: &Layout) -> Vec<Change> {
         let changed = self.arranged.layout.merge(theirs);
         if self.arranged.layout != *theirs {
-            self.arranged.untold = true;
+            self.arranged.told.untold = true;
             self.state_dirty = true;
         } else {
             // It knows all we do.
-            self.state_dirty |= changed || self.arranged.untold;
-            self.arranged.untold = false;
+            self.state_dirty |= changed || self.arranged.told.untold;
+            self.arranged.told.untold = false;
         }
         if changed { vec![Change::Servers] } else { vec![] }
     }

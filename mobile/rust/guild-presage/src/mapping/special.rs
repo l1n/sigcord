@@ -143,18 +143,19 @@ pub(crate) fn card(c: &data_message::Contact) -> ContactCard {
                 field(Some(&value), label, a.label.as_deref())
             })
             .collect(),
+        aci: aci_from(None, c.aci_binary.as_ref()).filter(|a| super::uuid_of(a).is_some_and(|u| !u.is_nil())),
         avatar: c.avatar.as_ref().and_then(|a| a.avatar.as_ref()).map(attachment_of),
     }
 }
 
 /// A non-empty value, labelled by its kind, or by the sender's own label
-/// for a custom one.
+/// for a custom one (none, as Signal sends an account's number).
 fn field(value: Option<&str>, kind: &str, custom: Option<&str>) -> Option<ContactField> {
     let value = value?.trim();
     if value.is_empty() {
         return None;
     }
-    let label = if kind.is_empty() { custom.map(str::trim).filter(|l| !l.is_empty()).unwrap_or("Other") } else { kind };
+    let label = if kind.is_empty() { custom.map(str::trim).unwrap_or("") } else { kind };
     Some(ContactField { value: value.into(), label: label.into() })
 }
 
@@ -223,6 +224,7 @@ mod tests {
                 }],
                 avatar: Some(contact::Avatar { avatar: Some(AttachmentPointer { content_type: Some("image/jpeg".into()), ..Default::default() }), is_profile: Some(false) }),
                 organization: Some("Analytical Engines".into()),
+                aci_binary: Some(uuid::Uuid::from_u128(0xada).as_bytes().to_vec()),
             }],
             ..Default::default()
         };
@@ -237,6 +239,7 @@ mod tests {
         assert_eq!((c.emails[0].value.as_str(), c.emails[0].label.as_str()), ("ada@example.org", "Work"));
         assert_eq!((c.addresses[0].value.as_str(), c.addresses[0].label.as_str()), ("12 Engine Row, London", "Home"));
         assert_eq!(c.avatar.as_ref().map(|a| a.content_type.as_str()), Some("image/jpeg"));
+        assert_eq!(c.aci, Some(aci_of(uuid::Uuid::from_u128(0xada))));
         // Only an organisation: that's its name, as in Signal Desktop.
         let org = DataMessage { contact: vec![data_message::Contact { organization: Some("Moth Club".into()), ..Default::default() }], ..Default::default() };
         let Some(Special::Contact { cards }) = one(org).1 else { panic!() };

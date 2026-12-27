@@ -239,6 +239,7 @@ impl GuildApp {
             reply_to: reply.as_ref().map(|r| r.target.clone()).or_else(|| thread_reply.as_ref().map(|r| r.0.clone())),
             thread: thread.clone(),
             view_once: once,
+            photos: downloads::picked_quality(&files),
         };
         self.last_typing_sent = None;
         self.composer_picker = None;

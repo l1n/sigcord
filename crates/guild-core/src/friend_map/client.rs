@@ -526,12 +526,18 @@ impl Client {
 
     /// A moment worth a notification, in words ([`fm::words::moment`]), with
     /// the name the person has everywhere, whether or not they share with us.
-    /// None under Do Not Disturb too: no notification and no vibration, on
-    /// every app (the map itself still shows it).
+    /// None under Do Not Disturb too, or if the notification profile that's
+    /// on leaves the friend out: no notification and no vibration, on every
+    /// app (the map itself still shows it).
     pub fn map_moment(&self, e: &MapEvent) -> Option<(String, String)> {
         let words = fm::words::moment(e, |a| self.display_name(a))?;
         if self.my_presence().do_not_disturb() {
             tracing::info!("friend map: a moment's notification held back: Do Not Disturb");
+            return None;
+        }
+        let friend = e.whose().and_then(crate::ids::dm_group);
+        if friend.is_some_and(|g| !self.inner.engine.lock().unwrap().profile_lets(&g, crate::notify_profiles::Kind::Map)) {
+            tracing::info!("friend map: a moment's notification held back: a notification profile is on");
             return None;
         }
         Some(words)

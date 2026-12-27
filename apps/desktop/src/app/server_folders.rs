@@ -44,7 +44,7 @@ pub(super) struct Rail {
 }
 
 /// A server's initials or emoji, `size` big.
-fn face(s: &ServerView, emoji: f32) -> AnyElement {
+pub(super) fn face(s: &ServerView, emoji: f32) -> AnyElement {
     match s.icon_emoji.clone() {
         Some(e) if guild_core::emoji::is_emoji_grapheme(&e) => tw::emoji(&e, px(emoji)),
         other => div().child(SharedString::from(other.unwrap_or_else(|| initials(&s.name)))).into_any_element(),
@@ -420,9 +420,9 @@ impl GuildApp {
 }
 
 /// The colours to pick from, one of them on.
-struct Swatches {
-    colors: Vec<u32>,
-    on: u32,
+pub(super) struct Swatches {
+    pub(super) colors: Vec<u32>,
+    pub(super) on: u32,
 }
 
 impl Render for Swatches {

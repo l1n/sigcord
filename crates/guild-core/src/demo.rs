@@ -296,6 +296,23 @@ pub async fn start(data_dir: Option<PathBuf>, live: bool) -> anyhow::Result<Demo
                 pinned: vec![family.id],
                 chats: [(books.id, ChatMarks { archived: true, ..Default::default() })].into(),
                 // Our own username (made up, its link too).
+                // A notification profile made in Signal. Its schedule is
+                // off: the demo is the same at night.
+                profiles: crate::notify_profiles::SignalProfiles {
+                    version: 1,
+                    list: vec![crate::notify_profiles::Profile {
+                        id: format!("{}demo", crate::notify_profiles::FROM_SIGNAL),
+                        name: "Sleep".into(),
+                        emoji: "😴".into(),
+                        color: 0x9B59B6,
+                        created: 1,
+                        calls: true,
+                        allowed: [crate::notify_profiles::Target::Chat(family.id)].into(),
+                        schedule: crate::notify_profiles::Schedule { on: false, start: 22 * 60, end: 7 * 60, days: crate::notify_profiles::EVERY_DAY },
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
                 username: Some(crate::own_username::OwnUsername::of_record("moonlit.27", &std::array::from_fn::<u8, 32, _>(|i| (i as u8).wrapping_mul(37) ^ 0x5A), &[0x4D; 16])),
                 ..Default::default()
             },

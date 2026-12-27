@@ -34,8 +34,12 @@ docs/design/broken-sessions.md, "Sessions set aside".
   its journal.
 - `src/configuration.rs`: `grpc_url` is public, for a test to name a server
   of its own.
+- `protobuf/SignalService.proto`: a shared contact's `aciBinary`, which
+  Signal's own file has had since 2026 (docs/design/contact-cards.md). Drop
+  it once upstream's has it.
 
-The tests are guild-presage's (`sessions_tests.rs`, and `retry.rs`'s), as
+The tests are guild-presage's (`sessions_tests.rs`, `contacts.rs`, and
+`retry.rs`'s), as
 this crate isn't a member of our workspaces.
 
 ## Updating

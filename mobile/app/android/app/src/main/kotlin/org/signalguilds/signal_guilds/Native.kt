@@ -62,6 +62,8 @@ object Native {
         widgets = MapWidgets(app, MethodChannel(messenger, "signal_guilds/widgets"))
         NowPlaying(app, MethodChannel(messenger, "signal_guilds/listening"))
         Feel(app, MethodChannel(messenger, "signal_guilds/feel"))
+        // Wi-Fi, mobile data or roaming, for automatic downloads (Connection.kt).
+        Connection(app, MethodChannel(messenger, "signal_guilds/connection"))
         // Videos and GIFs in the chat and the viewer (Player.kt).
         Player(app, MethodChannel(messenger, "signal_guilds/player"), e.renderer)
         // Files are the window's (MainActivity replaces this handler), but

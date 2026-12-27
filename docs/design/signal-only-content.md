@@ -11,10 +11,10 @@ only true control messages are dropped.
 
 * **Shared contacts.** A card: photo, name (Signal Desktop's: the full
   name, else the organisation), numbers, emails and addresses with their
-  labels. Message opens a 1:1 chat when one of its numbers is a contact our
-  phone shares (typed numbers match E.164 by their digits, a national one
-  by its ending); Signal Desktop offers Message only for a known account
-  too. We never look a number up on Signal's servers: that would tell them
+  labels. Message opens a 1:1 chat when the card has their account
+  (contact-cards.md) or one of its numbers is a contact our phone shares
+  (typed numbers match E.164 by their digits, a national one by its ending);
+  Signal Desktop offers Message only for a known account too. We never look a number up on Signal's servers: that would tell them
   whose number we were sent. Copy number copies the first. Search finds a
   card by its name, numbers and emails.
 * **Payments and gift badges.** MobileCoin and badge redemption live on the

@@ -23,10 +23,14 @@ pub(crate) const FILES: &[&str] = &[
     "attachment",
     // fetches the message's files first (forward.rs)
     "forward_message",
+    // looks for their profile photo (share_contact.rs)
+    "contact_draft",
     // downloads the view-once media to show
     "open_view_once",
     // downloads a video for the player
     "play_file",
+    // data_settings.rs
+    "fetch_ahead",
     "sticker_image",
     "sticker_pack",
     // looks through packs' lists, which may need fetching
@@ -66,6 +70,9 @@ pub(crate) const NET: &[&str] = &[
     "link_again",
     // local, but as long as its files take to copy (scheduled.rs)
     "schedule",
+    // local, but reads and writes the store through (data_settings.rs)
+    "storage_use",
+    "delete_files",
     // calls
     "call_signal_send",
     "call_keys",
@@ -194,6 +201,8 @@ pub(crate) const NET: &[&str] = &[
     "find_group_person",
     "introduce_form",
     "create_plain_group",
+    // may read their profile photo again (share_contact.rs)
+    "share_contact",
     // people
     "my_profile",
     "find_by_username",
@@ -291,6 +300,10 @@ const BY_NAME: &[&str] = &[
     "chat_media_again",
     // scheduled.rs
     "schedule",
+    // data_settings.rs
+    "fetch_ahead",
+    "storage_use",
+    "delete_files",
     // reaction_notes.rs
     "demo_react",
     "demo_ours",
@@ -326,6 +339,9 @@ const BY_NAME: &[&str] = &[
     "create_plain_group",
     // forward.rs
     "forward_message",
+    // share_contact.rs
+    "contact_draft",
+    "share_contact",
 ];
 
 /// `lanes`, `files_retry` and the demo's `demo_block_files`; None for

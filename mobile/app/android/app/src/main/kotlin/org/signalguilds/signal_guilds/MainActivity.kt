@@ -156,6 +156,7 @@ class MainActivity : FlutterActivity() {
                     result,
                 )
                 "pickFolder" -> BackupFolder.pick(this, result)
+                "pickContact" -> ContactPicker.pick(this, result)
                 "openUrl" -> result.success(openUrl(call.argument<String>("url") ?: ""))
                 // Text (an invite link) to the share sheet.
                 "shareText" -> {

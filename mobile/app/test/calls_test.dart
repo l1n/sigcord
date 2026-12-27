@@ -449,6 +449,41 @@ void main() {
     c.dispose();
   });
 
+  test('a group ring the notification profile holds back never shows; what follows keeps its order', () async {
+    final f = FakeCalls();
+    final asked = <String>[];
+    var let = false;
+    final answers = <Completer<bool>>[];
+    final c = CallController(f)
+      ..me = 'me'
+      ..mayRing = (g) {
+        asked.add(g);
+        answers.add(Completer<bool>());
+        return answers.last.future;
+      };
+    Map<String, dynamic> ring(String id, String update) => {'event': 'group_ring', 'group': fam, 'ring': id, 'from': 'ada', 'update': update};
+    Future<void> said() async {
+      await Future<void>.delayed(Duration.zero);
+      answers.last.complete(let);
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    f.send(ring('1', 'requested'));
+    await said();
+    expect((asked.single, c.groupRing, f.alerts.length), (fam, null, 0));
+    let = true;
+    f.send(ring('2', 'requested'));
+    await said();
+    expect((c.groupRing?.ring, f.alerts.last), ('2', true));
+    // Over before core has answered: it's asked, shown and gone, not left.
+    f.send(ring('2', 'cancelled'));
+    f.send(ring('3', 'requested'));
+    f.send(ring('3', 'cancelled'));
+    await said();
+    expect((asked.length, c.groupRing, f.alerts.last), (3, null, false));
+    c.dispose();
+  });
+
   test('one call at a time, as Signal: a 1:1 call during a group call is turned away busy', () async {
     final f = FakeCalls();
     final c = CallController(f)..me = 'me';

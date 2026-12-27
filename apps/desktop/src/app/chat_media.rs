@@ -456,7 +456,7 @@ impl GuildApp {
         let moving = guild_core::media::play_kind(&a);
         let still = guild_core::media::kind(&a) == guild_core::media::Kind::Picture;
         let (picture, length): (Option<ImageSource>, Option<String>) = if still {
-            match self.media_thumb(&a, cx) {
+            match self.comes(&a).then(|| self.media_thumb(&a, cx)).flatten() {
                 Some(Thumb::Ready(p)) => (Some(p.into()), None),
                 _ => (None, None),
             }
@@ -466,6 +466,7 @@ impl GuildApp {
         let gif = moving == Some(guild_core::media::Play::Gif) || a.content_type.eq_ignore_ascii_case("image/gif");
         let label = if gif { Some("GIF".to_string()) } else { length };
         let none = picture.is_none();
+        let waits = !self.comes(&a);
         let group: SharedString = format!("media-{ix}").into();
         let open = item.clone();
         let (at, place) = (item.sent_at, item.place);
@@ -483,7 +484,7 @@ impl GuildApp {
             .tooltip_text(words::line(Some(a.size), &item.author_name, crate::local_time::local(at), crate::local_time::local(crate::local_time::now_ms()), crate::local_time::clock24()))
             .children(picture.map(|p| img(p).size_full().object_fit(gpui_kit::ObjectFit::Cover)))
             .when(none, |d| {
-                d.child(div().size_full().flex().items_center().justify_center().child(tw::icon(if still { "image" } else { "film" }, px(32.)).text_color(t::faint())))
+                d.child(div().size_full().flex().items_center().justify_center().child(tw::icon(if waits { "arrow-down" } else if still { "image" } else { "film" }, px(32.)).text_color(t::faint())))
             })
             .children(label.map(|l| {
                 div()

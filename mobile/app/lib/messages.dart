@@ -37,6 +37,7 @@ import 'notice_lift.dart';
 import 'onboarding.dart';
 import 'paste.dart';
 import 'polls.dart';
+import 'share_contact.dart';
 import 'people_sheet.dart';
 import 'quick_react.dart';
 import 'reports.dart';
@@ -393,17 +394,18 @@ class _ChannelViewState extends State<ChannelView> {
     if (store.replyTo == null) store.setReply(reply);
   }
 
-  /// The +: photos or files wait above the box (_stageAll), or a poll is
-  /// started, offered only while we [poll] (slowmode holds a poll, which
-  /// goes at once, but not a file, which waits for Send).
-  Future<void> _attach(BuildContext context, {required bool poll}) async {
+  /// The +: photos or files wait above the box (_stageAll), or a poll or
+  /// a contact is started, offered only while we can send [now] (slowmode
+  /// holds those, which go at once, but not a file, which waits for Send).
+  Future<void> _attach(BuildContext context, {required bool now}) async {
+    Future<void> start(Future<void> Function(BuildContext, GuildStore) show) async {
+      if (context.mounted) await show(context, store);
+    }
+
     final files = await pickAttachments(context,
         waiting: pending,
-        poll: poll
-            ? () async {
-                if (context.mounted) await showCreatePoll(context, store);
-              }
-            : null,
+        poll: now ? () => start(showCreatePoll) : null,
+        contact: now ? () => start(showShareContact) : null,
         failed: _notice.show);
     _stageAll(files);
   }
@@ -631,7 +633,7 @@ class _ChannelViewState extends State<ChannelView> {
               if (editing == null && _recording == null)
                 IconButton(
                   tooltip: canSend ? 'Attach a file or start a poll' : 'Attach a file',
-                  onPressed: staging ? () => _attach(context, poll: canSend) : null,
+                  onPressed: staging ? () => _attach(context, now: canSend) : null,
                   icon: Icon(Icons.add_circle_rounded, color: Palette.muted),
                 ),
               // One button for emoji, GIFs and stickers, always the same one:

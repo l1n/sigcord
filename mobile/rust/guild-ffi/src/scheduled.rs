@@ -2,7 +2,7 @@
 //! `{"type":"scheduled"}` says to read the lists again.
 //!
 //! ```text
-//! schedule {group, text?, files?, reply_to?: {group, author, sent_at}, thread?, view_once?, due} → id
+//! schedule {group, text?, files?, reply_to?: {group, author, sent_at}, thread?, view_once?, photos?, due} → id
 //!   (as start_text / send_attachments take them; files: absolute paths,
 //!   copied before this returns. A refusal is start_text's.)
 //! scheduled {chat?, thread?} → {items: [View], bar, alert}
@@ -60,6 +60,8 @@ enum LaterReq {
         thread: Option<String>,
         #[serde(default)]
         view_once: bool,
+        #[serde(default)]
+        photos: Option<guild_core::photo_quality::Quality>,
         due: u64,
     },
     Scheduled {
@@ -119,13 +121,13 @@ pub(crate) fn session_route(s: &Arc<Session>, request: &str) -> Option<String> {
 fn handle(s: &Arc<Session>, req: LaterReq) -> anyhow::Result<Value> {
     let c = s.client()?;
     Ok(match req {
-        LaterReq::Schedule { group, text, files, reply_to, thread, view_once, due } => {
+        LaterReq::Schedule { group, text, files, reply_to, thread, view_once, photos, due } => {
             let group = group_id(&group)?;
             let reply_to = match reply_to {
                 Some(r) => Some(MessageRef { group: r.group.as_deref().map(group_id).transpose()?.unwrap_or(group), author: crate::parse_aci(&r.author)?, sent_at: r.sent_at }),
                 None => None,
             };
-            json!(s.rt.block_on(c.schedule(&group, Draft { text, files, reply_to, thread, view_once }, due))?)
+            json!(s.rt.block_on(c.schedule(&group, Draft { text, files, reply_to, thread, view_once, photos }, due))?)
         }
         LaterReq::Scheduled { chat, thread } => {
             let chat = chat.as_deref().map(group_id).transpose()?;

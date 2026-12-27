@@ -1,0 +1,201 @@
+{
+ "about": "What the contact card's form shows of a draft: its rows, the card they'll get, and why it can't be sent yet.",
+ "core": "guild_core::share_contact::view",
+ "pure": "share_contact_view",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "draft": {}
+   },
+   "out": {
+    "rows": [],
+    "preview": {
+     "name": "Name",
+     "organization": "",
+     "numbers": [],
+     "emails": [],
+     "addresses": [],
+     "avatar": null,
+     "aci": null
+    },
+    "photo": null,
+    "refused": "Give the contact a name."
+   }
+  },
+  {
+   "in": {
+    "draft": {
+     "name": "Ada",
+     "fields": [
+      {
+       "kind": "account",
+       "value": "00000000-0000-4000-8000-000000000001",
+       "label": "",
+       "on": false
+      },
+      {
+       "kind": "photo",
+       "value": "00000000-0000-4000-8000-000000000001",
+       "label": "",
+       "on": false
+      },
+      {
+       "kind": "number",
+       "value": "+15555550100",
+       "label": "",
+       "on": false
+      }
+     ]
+    }
+   },
+   "out": {
+    "rows": [
+     {
+      "kind": "account",
+      "title": "Signal account",
+      "note": "Anyone you share this with will be able to message Ada.",
+      "on": false
+     },
+     {
+      "kind": "photo",
+      "title": "Profile photo",
+      "note": "The one Signal shows you.",
+      "on": false
+     },
+     {
+      "kind": "number",
+      "title": "+15555550100",
+      "note": "Phone number",
+      "on": false
+     }
+    ],
+    "preview": {
+     "name": "Ada",
+     "organization": "",
+     "numbers": [],
+     "emails": [],
+     "addresses": [],
+     "avatar": null,
+     "aci": null
+    },
+    "photo": null,
+    "refused": "Choose at least one way to reach them."
+   }
+  },
+  {
+   "in": {
+    "draft": {
+     "name": "Ada",
+     "fields": [
+      {
+       "kind": "account",
+       "value": "00000000-0000-4000-8000-000000000001",
+       "label": "",
+       "on": true
+      },
+      {
+       "kind": "photo",
+       "value": "00000000-0000-4000-8000-000000000001",
+       "label": "",
+       "on": true
+      },
+      {
+       "kind": "number",
+       "value": "+15555550100",
+       "label": "",
+       "on": false
+      }
+     ]
+    }
+   },
+   "out": {
+    "rows": [
+     {
+      "kind": "account",
+      "title": "Signal account",
+      "note": "Anyone you share this with will be able to message Ada.",
+      "on": true
+     },
+     {
+      "kind": "photo",
+      "title": "Profile photo",
+      "note": "The one Signal shows you.",
+      "on": true
+     },
+     {
+      "kind": "number",
+      "title": "+15555550100",
+      "note": "Phone number",
+      "on": false
+     }
+    ],
+    "preview": {
+     "name": "Ada",
+     "organization": "",
+     "numbers": [],
+     "emails": [],
+     "addresses": [],
+     "avatar": null,
+     "aci": "00000000-0000-4000-8000-000000000001"
+    },
+    "photo": "00000000-0000-4000-8000-000000000001",
+    "refused": null
+   }
+  },
+  {
+   "in": {
+    "draft": {
+     "name": "Ada",
+     "number": "12"
+    }
+   },
+   "out": {
+    "rows": [],
+    "preview": {
+     "name": "Ada",
+     "organization": "",
+     "numbers": [
+      {
+       "value": "12",
+       "label": ""
+      }
+     ],
+     "emails": [],
+     "addresses": [],
+     "avatar": null,
+     "aci": null
+    },
+    "photo": null,
+    "refused": "That doesn't look like a phone number."
+   }
+  },
+  {
+   "in": {
+    "draft": {
+     "name": "Ada",
+     "email": "ada@example.org"
+    }
+   },
+   "out": {
+    "rows": [],
+    "preview": {
+     "name": "Ada",
+     "organization": "",
+     "numbers": [],
+     "emails": [
+      {
+       "value": "ada@example.org",
+       "label": ""
+      }
+     ],
+     "addresses": [],
+     "avatar": null,
+     "aci": null
+    },
+    "photo": null,
+    "refused": null
+   }
+  }
+ ]
+}

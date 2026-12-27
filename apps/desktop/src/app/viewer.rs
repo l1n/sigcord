@@ -347,10 +347,16 @@ impl GuildApp {
 
     // ------------------------------------------------------------ state
 
+    /// Looked at, so asked for (downloads.rs).
+    fn asked_image(&mut self, src: &AttSrc, cx: &mut Context<Self>) -> Option<Loaded> {
+        self.ask_for(src);
+        self.attachment_image(src, cx)
+    }
+
     /// The shown picture: Ok(None) while it loads, Err if it can't be had.
     fn viewer_image(&mut self, pic: &Pic, cx: &mut Context<Self>) -> Result<Option<(Arc<Image>, (u32, u32))>, ()> {
         match pic {
-            Pic::File(src) => match self.attachment_image(src, cx) {
+            Pic::File(src) => match self.asked_image(src, cx) {
                 Some(Loaded::Image(i, d)) => Ok(Some((i, d))),
                 None => Ok(None),
                 Some(_) => Err(()),

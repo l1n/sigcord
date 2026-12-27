@@ -1,0 +1,64 @@
+{
+ "about": "How big photos go, chosen above a composer where one waits (null: none does): Signal's Standard and High, the picked one marked.",
+ "core": "guild_core::data_settings::quality_choice",
+ "pure": "quality_choice",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "files": [
+     {
+      "path": "/c/notes.pdf"
+     },
+     {
+      "path": "/c/12",
+      "name": "clip.mp4",
+      "mime": "video/mp4"
+     }
+    ],
+    "picked": "standard"
+   },
+   "out": null
+  },
+  {
+   "in": {
+    "files": [],
+    "picked": "high"
+   },
+   "out": null
+  },
+  {
+   "in": {
+    "files": [
+     {
+      "path": "/c/notes.pdf"
+     },
+     {
+      "path": "/c/12",
+      "mime": "image/jpeg"
+     }
+    ],
+    "picked": "high"
+   },
+   "out": {
+    "title": "Media quality",
+    "note": "For photos you send. High uses more data. Videos and other files go as they are.",
+    "value": "High",
+    "choices": [
+     {
+      "id": "standard",
+      "label": "Standard",
+      "note": "Faster, less data",
+      "on": false
+     },
+     {
+      "id": "high",
+      "label": "High",
+      "note": "Slower, more data",
+      "on": true
+     }
+    ]
+   }
+  }
+ ]
+}

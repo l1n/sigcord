@@ -31,7 +31,7 @@ class _Guild extends Fake implements Guild {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const general = {'group': 'g1', 'name': 'general', 'kind': 'text'};
-  const photo = PickedFile(path: '/tmp/owl.png', name: 'owl.png', size: 3, mime: 'image/png');
+  final photo = PickedFile(path: '/tmp/owl.png', name: 'owl.png', size: 3, mime: 'image/png');
 
   test('a file sent while replying quotes the message, and the reply closes', () async {
     final g = _Guild();

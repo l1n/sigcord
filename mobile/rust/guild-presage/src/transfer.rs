@@ -1248,6 +1248,7 @@ impl Importer {
                 .collect(),
             avatar: None,
             organization: Some(c.organization),
+            ..Default::default()
         };
         ContactCard { avatar, ..mapping::contact_card(&live) }
     }
@@ -1673,7 +1674,7 @@ pub(super) mod tests {
         assert_eq!((ada_at(10100).expires_in, ada_at(10100).expire_start), (Some(60), None));
         assert!(ada.iter().filter(|i| ![10000, 10100].contains(&i.sent_at)).all(|i| i.expires_in.is_none()));
         // Our unanswered video call.
-        let call = CallInfo { id: 77, video: true, outgoing: true, state: "unanswered".into(), group: false };
+        let call = CallInfo { id: 77, video: true, outgoing: true, state: "unanswered".into(), group: false, held: false };
         assert_eq!((ada_at(10700).author.clone(), ada_at(10700).call.clone()), (aci(0), Some(call)));
         // A contact card, with all it had, as a live one.
         let field = |label: &str, value: &str| ContactField { value: value.into(), label: label.into() };

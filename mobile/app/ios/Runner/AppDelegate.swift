@@ -9,6 +9,7 @@ import UIKit
   private var files: FilesChannel?
   private var notify: NotifyChannel?
   private var later: LaterChannel?
+  private var connection: ConnectionChannel?
   private var audio: AudioChannel?
   private var calls: CallsChannel?
   private var location: LocationChannel?
@@ -51,7 +52,7 @@ import UIKit
     if let registrar = self.registrar(forPlugin: "SignalGuildsFiles") {
       AppLock.shared.attach(messenger: registrar.messenger()) { [weak self] in self?.window?.rootViewController }
       files = FilesChannel(messenger: registrar.messenger()) { [weak self] in self?.window?.rootViewController }
-      AppLock.shared.closing = [{ [weak self] in self?.files?.giveUp() }, { BackupFolder.shared.giveUp() }]
+      AppLock.shared.closing = [{ [weak self] in self?.files?.giveUp() }, { BackupFolder.shared.giveUp() }, { ContactPicker.shared.giveUp() }]
       // A notification's Mark read or Reply can launch us in the background:
       // loading the Flutter view starts Dart, which opens the account.
       notify = NotifyChannel(messenger: registrar.messenger()) { [weak self] in
@@ -59,6 +60,8 @@ import UIKit
       }
       // Reminders of scheduled messages (Later.swift).
       later = LaterChannel(messenger: registrar.messenger())
+      // Wi-Fi or mobile data, for automatic downloads (Connection.swift).
+      connection = ConnectionChannel(messenger: registrar.messenger())
       audio = AudioChannel(messenger: registrar.messenger())
       calls = CallsChannel(messenger: registrar.messenger(), textures: registrar.textures()) { [weak self] in
         self?.window?.rootViewController
@@ -207,6 +210,9 @@ final class FilesChannel: NSObject, UIDocumentPickerDelegate, UIDocumentInteract
     case "pickFolder":
       guard let top = top else { return result(nil) }
       BackupFolder.shared.pick(on: top, result)
+    case "pickContact":
+      guard let top = top else { return result(nil) }
+      ContactPicker.shared.pick(on: top, result)
     case "open", "share":
       guard let path = args["path"] as? String, let url = shared(path) else {
         result(FlutterError(code: "not_shared", message: "Only files in the app's shared cache can be opened", details: nil))

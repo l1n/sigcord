@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'attachments.dart';
 import 'composer_lists.dart';
 import 'copy_ids.dart' show showThreadIds;
+import 'downloads.dart';
 import 'emoji.dart';
 import 'mention_field.dart';
 import 'pure.dart';
@@ -263,8 +264,8 @@ class _MediaTile extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Expanded(
             child: root == null
-                ? MediaCover(store: store, cover: cover)
-                : SendingOver(msg: root, actions: store.sendingActions(root), child: SizedBox.expand(child: MediaCover(store: store, cover: cover))),
+                ? MediaCover(store: store, cover: cover, group: post['group'] as String?)
+                : SendingOver(msg: root, actions: store.sendingActions(root), child: SizedBox.expand(child: MediaCover(store: store, cover: cover, group: post['group'] as String?))),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
@@ -301,9 +302,12 @@ class _MediaTile extends StatelessWidget {
 
 /// A media post's image, or a video's first frame with a play mark.
 class MediaCover extends StatelessWidget {
-  const MediaCover({super.key, required this.store, required this.cover});
+  const MediaCover({super.key, required this.store, required this.cover, this.group});
   final GuildStore store;
   final Json? cover;
+
+  /// The chat it's in.
+  final String? group;
 
   /// Videos' first frames, once each (a few dozen kept): asked for at every
   /// draw, they were made again at every draw.
@@ -333,17 +337,15 @@ class MediaCover extends StatelessWidget {
     if (a == null) return blank;
     final video = a['kind'] == 'video' || a['kind'] == 'gif';
     final px = (240 * MediaQuery.devicePixelRatioOf(context)).ceil();
-    return Loaded<Uint8List>(
+    Widget icon(IconData i) => ColoredBox(color: Palette.rail, child: Center(child: Icon(i, size: 36, color: Palette.muted)));
+    Widget drawn(BuildContext context) => Loaded<Uint8List>(
       key: ValueKey(a['id']),
       future: _bytes(a),
       builder: (context, snap) {
         final b = snap.data;
         if (b == null) {
           if (snap.connectionState != ConnectionState.done) return ColoredBox(color: Palette.rail);
-          return ColoredBox(
-            color: Palette.rail,
-            child: Center(child: Icon(video ? Icons.movie_outlined : Icons.broken_image_outlined, size: 36, color: Palette.muted)),
-          );
+          return icon(video ? Icons.movie_outlined : Icons.broken_image_outlined);
         }
         return Semantics(
           image: true,
@@ -360,6 +362,18 @@ class MediaCover extends StatelessWidget {
               ),
           ]),
         );
+      },
+    );
+    // One that waits for a tap is fetched in its post, not on its cover.
+    return Comes(
+      key: ValueKey(a['id']),
+      store: store,
+      a: a,
+      group: group,
+      builder: (context, comes, _) => switch (comes) {
+        true => drawn(context),
+        false => icon(video ? Icons.movie_outlined : Icons.image_outlined),
+        null => ColoredBox(color: Palette.rail),
       },
     );
   }

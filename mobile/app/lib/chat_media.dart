@@ -16,6 +16,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import 'attachments.dart';
+import 'downloads.dart';
 import 'forward.dart' show showForward;
 import 'image_viewer.dart';
 import 'inbox.dart' show openMention;
@@ -285,8 +286,9 @@ class _MediaListState extends State<_MediaList> with AutomaticKeepAliveClientMix
                     child: c < some.length
                         ? AspectRatio(
                             aspectRatio: 1,
-                            child: _Square(
+                            child: MediaSquare(
                                 key: ValueKey('media-${some[c]['sent_at']}-${some[c]['place']}'),
+                                group: widget.group,
                                 store: widget.store,
                                 a: _file(some[c])!,
                                 label: _line(some[c]),
@@ -321,7 +323,7 @@ class _MediaListState extends State<_MediaList> with AutomaticKeepAliveClientMix
               dimension: 44,
               child: image == null
                   ? ColoredBox(color: Palette.sidebar, child: Icon(Icons.link_rounded, color: Palette.muted))
-                  : _Square(store: widget.store, a: image, label: '')),
+                  : MediaSquare(store: widget.store, a: image, group: widget.group, label: '')),
         ),
         title: Text(link['title'] as String, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.link)),
         subtitle: Text([if (host.isNotEmpty) host, _line(i)].join(' · '), maxLines: 2, overflow: TextOverflow.ellipsis, style: under),
@@ -377,50 +379,65 @@ class _Empty extends StatelessWidget {
 
 /// A photo, or a video's or GIF's first frame, filling its square; fetched
 /// as the chat itself would (big ones only once opened).
-class _Square extends StatefulWidget {
-  const _Square({super.key, required this.store, required this.a, required this.label, this.onTap, this.onLongPress});
+class MediaSquare extends StatefulWidget {
+  const MediaSquare({super.key, required this.store, required this.a, this.group, required this.label, this.onTap, this.onLongPress, this.fit = BoxFit.cover});
   final GuildStore store;
   final Json a;
+
+  /// The chat it's in.
+  final String? group;
+  final BoxFit fit;
   final String label;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
   @override
-  State<_Square> createState() => _SquareState();
+  State<MediaSquare> createState() => _SquareState();
 }
 
-class _SquareState extends State<_Square> {
+class _SquareState extends State<MediaSquare> {
   /// The first frame alone, even of a GIF: dozens would move at once.
   ui.Image? _picture;
   String? _badge;
 
   bool get _still => widget.a['kind'] == 'picture';
 
+  bool _loading = false;
+  Downloads get _downloads => Downloads.of(widget.store);
+
+  /// Opened since, or allowed: here to be drawn after all.
+  void _again() {
+    if (_picture == null && !_loading) unawaited(_load());
+  }
+
   @override
   void initState() {
     super.initState();
     if (widget.a['kind'] == 'gif' || attachmentMime(widget.a) == 'image/gif') _badge = 'GIF';
+    _downloads.addListener(_again);
     unawaited(_load());
   }
 
   @override
   void dispose() {
+    _downloads.removeListener(_again);
     _picture?.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
-    final size = (widget.a['size'] as num?)?.toInt() ?? 0;
+    if (!drawnInline(widget.a) || !await _downloads.comes(widget.a, widget.group) || !mounted || _loading) return;
+    _loading = true;
     Uint8List? got;
     if (_still) {
-      if (size > inlineImageLimit) return;
       got = await widget.store.attachmentBytes(widget.a);
-    } else if (playsHere(widget.a) && size <= autoFetchLimit) {
+    } else {
       final info = (await Videos.of(widget.store, widget.a))?.$2;
       got = info?.poster;
       if (info != null && info.length > Duration.zero) _badge ??= Pure.clock(info.length.inMilliseconds);
     }
+    _loading = false;
     if (got == null || !mounted) return;
-    final side = MediaQuery.sizeOf(context).width / _columns * MediaQuery.devicePixelRatioOf(context);
+    final side = MediaQuery.sizeOf(context).width / (widget.fit == BoxFit.cover ? _columns : 1.5) * MediaQuery.devicePixelRatioOf(context);
     try {
       final codec = await ui.instantiateImageCodecWithSize(await ui.ImmutableBuffer.fromUint8List(got), getTargetSize: (w, h) {
         // As small as fills the square; never enlarged.
@@ -451,7 +468,7 @@ class _SquareState extends State<_Square> {
         onTap: widget.onTap,
         onLongPress: widget.onLongPress,
         child: Stack(fit: StackFit.expand, children: [
-          if (p == null) none else RawImage(image: p, fit: BoxFit.cover),
+          if (p == null) none else RawImage(image: p, fit: widget.fit),
           if (_badge != null)
             Positioned(
               left: 4,

@@ -136,7 +136,8 @@ impl GuildApp {
             // that one carries the reply; each goes in the thread (core's
             // start_attachments_in_thread, the phone's too).
             let paths: Vec<String> = files.iter().map(|f| f.path.to_string_lossy().into_owned()).collect();
-            self.run_send(window, cx, group, thread, restore, move |c| async move { c.start_attachments_in_thread(&server, &id, &paths, &text, reply.as_ref()).await });
+            let photos = downloads::picked_quality(&files);
+            self.run_send(window, cx, group, thread, restore, move |c| async move { c.start_attachments_in_thread_at(&server, &id, &paths, &text, reply.as_ref(), photos).await });
         }
         cx.notify();
     }

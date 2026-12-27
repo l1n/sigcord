@@ -1381,6 +1381,46 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             window.close_all_dialogs(cx);
             app.update(cx, |a, cx| a.debug_folder(None, cx));
         });
+        // Notification profiles (app/notify_profiles.rs): a new one's box, one's
+        // page, picking who's allowed, and our menu's list with one on.
+        let mut page = None;
+        for (name, new) in [("13j-profile-new", true), ("13k-profile", false)] {
+            page = cx
+                .update_window(handle, |_, window, cx| {
+                    use gpui_kit::component::WindowExt as _;
+                    window.close_all_dialogs(cx);
+                    app.update(cx, |a, cx| a.debug_profile(new, window, cx))
+                })
+                .ok()
+                .flatten();
+            settle(cx, 400).await;
+            frames(handle, cx).await;
+            let _ = capture(handle, shot(name), cx);
+        }
+        if let Some(page) = page {
+            let _ = cx.update_window(handle, |_, _, cx| page.update(cx, |p, cx| p.debug_bottom(cx)));
+            frames(handle, cx).await;
+            let _ = capture(handle, shot("13l-profile-times"), cx);
+            let _ = cx.update_window(handle, |_, window, cx| page.update(cx, |p, cx| p.pick(true, window, cx)));
+            frames(handle, cx).await;
+            let _ = capture(handle, shot("13m-profile-allow"), cx);
+        }
+        let _ = cx.update_window(handle, |_, window, cx| {
+            use gpui_kit::component::WindowExt as _;
+            window.close_all_dialogs(cx);
+            app.update(cx, |a, cx| {
+                a.debug_profile_on(true, cx);
+                a.debug_profiles_menu(Some("Sleep"), cx);
+            });
+        });
+        frames(handle, cx).await;
+        let _ = capture(handle, shot("13n-profiles-menu"), cx);
+        let _ = cx.update_window(handle, |_, _, cx| {
+            app.update(cx, |a, cx| {
+                a.debug_profiles_menu(None, cx);
+                a.debug_profile_on(false, cx);
+            })
+        });
         // Scheduled messages (app/scheduled.rs): the send button's menu, the
         // date and time to pick, the line over the box, and the list, one of
         // them too late to go by itself. Gone after.

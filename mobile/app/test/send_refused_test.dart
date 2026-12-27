@@ -127,7 +127,7 @@ void main() {
     await store.selectChannel(const {'group': 'g1', 'name': 'general', 'kind': 'text', 'can_send': true});
     final reply = {'author': 'ada', 'sent_at': 42, 'body': 'who’s coming?'};
     store.replyTo = reply;
-    expect(await store.sendViewOnce(const PickedFile(path: '/tmp/owl.png', name: 'owl.png', size: 3, mime: 'image/png')), isTrue);
+    expect(await store.sendViewOnce(PickedFile(path: '/tmp/owl.png', name: 'owl.png', size: 3, mime: 'image/png')), isTrue);
     expect(g.sent('send_view_once').single.keys, ['group', 'path']);
     expect(store.replyTo, same(reply));
   });

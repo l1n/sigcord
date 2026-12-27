@@ -12,6 +12,7 @@ import 'dms.dart';
 import 'emoji.dart';
 import 'image_viewer.dart' show viewAvatar;
 import 'in_common.dart';
+import 'notify_profiles.dart' show NotifyProfilesTile, showNotifyProfiles;
 import 'own_username.dart';
 import 'person_menu.dart' show personActions, personTiles;
 import 'pure.dart';
@@ -216,6 +217,13 @@ Future<void> showMyStatus(BuildContext context, GuildStore store) async {
                   onTap: () => store.setPresence(state: c['state'] as String?),
                 ),
               const Divider(height: 1),
+              NotifyProfilesTile(
+                store: store,
+                onTap: () {
+                  Navigator.pop(ctx);
+                  showNotifyProfiles(context, store);
+                },
+              ),
               // Sent to our servers with sharing off too.
               ListTile(
                 leading: const Icon(Icons.emoji_emotions_outlined),

@@ -32,10 +32,6 @@ const GONE_AFTER: Duration = Duration::from_millis(400);
 const IDLE_AFTER: Duration = Duration::from_secs(2);
 /// Redraws while something plays (frames are pulled as the chat draws).
 const TICK: Duration = Duration::from_millis(33);
-/// Videos fetched for their poster without asking, up to this size (as
-/// Signal's auto-download of media); bigger ones wait for a click. Core's,
-/// the phone's too.
-pub(super) const AUTO_FETCH: u64 = guild_core::media::AUTO_FETCH_BYTES;
 /// Posters are made at most this big (a 2× screen's thumbnail).
 const POSTER_PX: (u32, u32) = (800, 600);
 /// A GIF file's frames are decoded at most this big (its longer side).
@@ -99,8 +95,6 @@ pub(super) struct Playback {
     gifs: HashMap<String, Live>,
     /// GIFs started by a click under Reduce Motion.
     started: HashSet<String>,
-    /// Big videos someone clicked to load.
-    asked: HashSet<String>,
     /// Inline GIFs drawn on screen: when, and the pixels they're drawn at
     /// (each GIF's watcher fills this in as the chat paints).
     seen: Rc<RefCell<HashMap<String, (Instant, (u32, u32))>>>,
@@ -195,6 +189,17 @@ impl GuildApp {
         burst::reduced_motion() || (std::env::var_os("SIGNAL_GUILDS_REDUCE_MOTION").is_none() && cx.reduce_motion())
     }
 
+    /// Deleted from this computer (downloads.rs).
+    pub(super) fn forget_played(&mut self, id: &str) {
+        let p = &mut self.playback;
+        p.files.remove(id);
+        p.infos.remove(id);
+        p.gifs.remove(id);
+        if let Some(Art::Ready(art, _)) = p.art.remove(id) {
+            p.art_bytes -= art.bytes;
+        }
+    }
+
     /// The player's copy of `a`, made on first use (Ok(None) meanwhile).
     fn play_file_of(&mut self, a: &Attachment, cx: &mut Context<Self>) -> Result<Option<PathBuf>, ()> {
         match self.playback.files.get(&a.id) {
@@ -267,10 +272,10 @@ impl GuildApp {
     }
 
     /// A video's or GIF's first frame and a video's length ("0:12"), for a
-    /// small square (chat_media.rs): fetched as in the chat, a big one's
-    /// only once it has been asked for.
+    /// small square (chat_media.rs): fetched as in the chat, one that waits
+    /// (downloads.rs) only once it has been asked for.
     pub(super) fn video_still(&mut self, a: &Attachment, cx: &mut Context<Self>) -> (Option<ImageSource>, Option<String>) {
-        if a.size > AUTO_FETCH && !self.playback.asked.contains(&a.id) {
+        if !self.comes(a) {
             return (None, None);
         }
         let Ok((_, Some(info))) = self.video_state(a, cx) else { return (None, None) };
@@ -463,9 +468,7 @@ impl GuildApp {
     /// A video in the chat: its first frame, length and ▶; a click opens
     /// the viewer. None if it can't be played here (shown as a file).
     pub(super) fn render_video(&mut self, id: usize, a: Attachment, max: (f32, f32), cx: &mut Context<Self>) -> Option<AnyElement> {
-        let key = a.id.clone();
-        let fetch = a.size <= AUTO_FETCH || self.playback.asked.contains(&key);
-        let (path, info) = if fetch { self.video_state(&a, cx).ok()? } else { (None, None) };
+        let (path, info) = self.video_state(&a, cx).ok()?;
         let dims = info.as_ref().map(|i| i.dims).or_else(|| (a.width > 0 && a.height > 0).then_some((a.width, a.height)));
         let (w, h) = dims.map(|d| media::fit(d, max)).unwrap_or((320., 180.));
         let length = info.as_ref().and_then(|i| i.duration).map(|d| guild_core::media::clock((d * 1000.) as u64));
@@ -473,7 +476,7 @@ impl GuildApp {
         let group: SharedString = format!("video-{id}").into();
         let src = AttSrc::Remote(a.clone());
         let (save_src, open) = (src.clone(), a.clone());
-        let loading = fetch && (path.is_none() || info.is_none());
+        let loading = path.is_none() || info.is_none();
         let save = div()
             .id(("video-save", id))
             .size(px(32.))
@@ -531,15 +534,10 @@ impl GuildApp {
                         .text_xs()
                         .text_color(t::on_fill())
                         .child(tw::icon("film", px(12.)).text_color(t::on_fill()))
-                        .child(SharedString::from(match (&length, fetch) {
-                            (Some(l), _) => l.clone(),
-                            (None, false) => guild_core::fmt::size_text(a.size),
-                            (None, true) => "Video".into(),
-                        })),
+                        .child(SharedString::from(length.unwrap_or_else(|| "Video".into()))),
                 )
                 .child(div().absolute().top(px(6.)).right(px(6.)).invisible().group_hover(group, |s| s.visible()).child(save))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.playback.asked.insert(open.id.clone());
                     this.view_attachment(AttSrc::Remote(open.clone()), window, cx);
                 }))
                 .into_any_element(),
@@ -654,7 +652,8 @@ impl GuildApp {
         // a story's doesn't.
         let elsewhere = self.viewing.open.is_some() && matches!(pic, viewer::Pic::Video(AttSrc::Remote(a)) if play_kind(a) == Some(Play::Video));
         let (key, path, info, once, gif) = match pic {
-            viewer::Pic::Video(AttSrc::Remote(a)) => {
+            viewer::Pic::Video(src @ AttSrc::Remote(a)) => {
+                self.ask_for(src);
                 let gif = play_kind(a) == Some(Play::Gif);
                 match self.video_state(a, cx) {
                     Ok((p, i)) => (a.id.clone(), p, i, false, gif),

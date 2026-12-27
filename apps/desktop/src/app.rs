@@ -39,6 +39,8 @@ mod call_view;
 mod calls;
 pub mod captcha;
 mod deafen;
+mod data_storage;
+mod downloads;
 mod drafts;
 pub mod debug_log;
 mod delete_server;
@@ -76,6 +78,7 @@ mod moderation;
 mod my_profile;
 pub mod notify;
 mod notify_menu;
+pub mod notify_profiles;
 mod older;
 mod own_username;
 pub mod own_video;
@@ -105,6 +108,7 @@ mod screening;
 mod search;
 mod sending;
 mod server_folders;
+mod share_contact;
 mod slash;
 mod special;
 mod spots;
@@ -206,6 +210,9 @@ fn picture_wait(times: u32) -> Duration {
 pub struct PendingFile {
     pub path: PathBuf,
     pub size: u64,
+    /// How big its photo goes, if that was chosen above the composer
+    /// (downloads.rs); None: the setting's.
+    pub photos: Option<guild_core::photo_quality::Quality>,
 }
 
 /// Files waiting (or offered to), as core's staging rules take them.
@@ -280,6 +287,8 @@ pub struct GuildApp {
     servers: Vec<ServerView>,
     /// All below Home: servers and folders (server_folders.rs).
     rail: server_folders::Rail,
+    /// Our status's menu's page of notification profiles (notify_profiles.rs).
+    profiles: notify_profiles::Menu,
     /// Messages to go later (scheduled.rs).
     schedules: scheduled::Schedules,
     selected_server: String,
@@ -410,6 +419,8 @@ pub struct GuildApp {
     voice_rec: voice_rec::VoiceRec,
     /// Videos and GIFs: their players and posters (playback.rs).
     playback: playback::Playback,
+    /// Which files come by themselves, and which wait (downloads.rs).
+    downloads: downloads::Downloads,
     play_seq: u64,
     /// The open server's scheduled events.
     events: Vec<EventView>,
@@ -475,6 +486,7 @@ pub fn fmt_when_pub(ms: u64) -> String {
 impl GuildApp {
     /// `calls`: the call engine, if this build and account can call.
     pub fn new(client: Client, rt: Rt, calls: CallSetup, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        client.set_zone(crate::local_time::zone());
         let composer = message_box::new("Message", window, cx);
         cx.subscribe_in(&composer, window, |this: &mut Self, input, ev: &InputEvent, window, cx| match ev {
             ev if message_box::sends(input, ev, cx) => {
@@ -663,6 +675,7 @@ impl GuildApp {
             maker: None,
             dock_badge: 0,
             rail: Default::default(),
+            profiles: Default::default(),
             schedules: Default::default(),
             real_account: false,
             revealed: HashSet::new(),
@@ -704,6 +717,7 @@ impl GuildApp {
             voice_files: HashMap::new(),
             playing: None,
             playback: Default::default(),
+            downloads: Default::default(),
             play_seq: 0,
             events: vec![],
             events_pending: false,
@@ -914,7 +928,10 @@ impl GuildApp {
                     // Its line about what couldn't go.
                     tree |= self.selected_server == HOME;
                 }
+                Change::Downloads => self.downloads_changed(cx),
                 Change::HistoryCard => self.history_card = self.client.history_card(),
+                // Drawn from core each time.
+                Change::NotifyProfiles => cx.notify(),
                 Change::Forwarding { text, .. } => self.forward_progress(text, cx),
                 Change::Upload { group, sent_at, sending } => {
                     if Some(group) == sel {
@@ -1646,8 +1663,9 @@ impl GuildApp {
         if std::mem::take(&mut self.view_once) && guild_core::staging::view_once_ok(&staged_files(&files), guild_core::paste::Composer::Chat) {
             let group = self.selected_group.clone().unwrap_or_default();
             let path = files[0].path.to_string_lossy().into_owned();
+            let photos = downloads::picked_quality(&files);
             let restore = screening::Restore { input: self.composer.clone(), text: text.clone(), files: files.clone(), reply: None, thread_reply: None };
-            self.run_send(window, cx, group, None, restore, move |c| async move { c.start_view_once(&g, &path).await });
+            self.run_send(window, cx, group, None, restore, move |c| async move { c.start_view_once_at(&g, &path, photos).await });
             self.scroll.scroll_to_bottom();
             cx.notify();
             return;
@@ -1676,9 +1694,10 @@ impl GuildApp {
             // start_attachments). Each shows at once and uploads on its
             // own (app/sending.rs); a refusal queues none.
             let paths: Vec<String> = files.iter().map(|f| f.path.to_string_lossy().into_owned()).collect();
+            let photos = downloads::picked_quality(&files);
             self.run_send(window, cx, group, None, restore, move |c| async move {
                 c.typing_started(&g, false).await;
-                c.start_attachments(&g, &paths, &text, reply.as_ref()).await
+                c.start_attachments_at(&g, &paths, &text, reply.as_ref(), photos).await
             });
         }
         self.scroll.scroll_to_bottom();
@@ -1704,7 +1723,7 @@ impl GuildApp {
         }
         // Which wait, and why the rest don't, are core's (the phone's too):
         // not one already there, none over Signal's limit, ten at most.
-        let adding: Vec<PendingFile> = paths.into_iter().map(|path| PendingFile { size: std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0), path }).collect();
+        let adding: Vec<PendingFile> = paths.into_iter().map(|path| PendingFile { size: std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0), path, photos: None }).collect();
         let staged = guild_core::staging::stage(&staged_files(self.staged(at)), &staged_files(&adding));
         if let Some(waiting) = self.staged_mut(at) {
             waiting.extend(staged.take.iter().map(|&i| adding[i].clone()));
@@ -1868,6 +1887,7 @@ impl GuildApp {
 
     /// Ask where to save an attachment, then write it there.
     fn save_attachment(&mut self, src: AttSrc, cx: &mut Context<Self>) {
+        self.ask_for(&src);
         let rx = crate::dialogs::save(&media::downloads_dir(), Some(&src.name()), cx);
         // An update doesn't restart the app under a save.
         let saving = crate::updates::Saving::start();
@@ -2738,6 +2758,7 @@ impl GuildApp {
                         cx.notify();
                     })),
             )
+            .children(self.profile_sign(cx))
             .child(div().flex_none().child(Self::icon_btn("user-settings", "settings", "Privacy & Safety", false).on_click(cx.listener(|_, _, w, cx| {
                 safety::open_user_settings(cx.entity(), w, cx);
             }))));
@@ -3234,7 +3255,7 @@ impl GuildApp {
                             .gap_1()
                             .px_2()
                             .py_1()
-                            .child(tool("attach", "circle-plus", "Upload a File or Create a Poll", picker == Some(ComposerPicker::Plus)).on_click(cx.listener(|this, _, _, cx| {
+                            .child(tool("attach", "circle-plus", "Upload a File, Create a Poll or Send a Contact", picker == Some(ComposerPicker::Plus)).on_click(cx.listener(|this, _, _, cx| {
                                 this.toggle_composer_picker(ComposerPicker::Plus);
                                 cx.notify();
                             })))
@@ -3415,7 +3436,13 @@ impl GuildApp {
                     // A star where core's save_gifs says (none until it's sent).
                     let (kind, star) = (guild_core::media::kind(&a), m.actions.save_gifs.contains(&ai));
                     let src = AttSrc::Remote(a);
+                    // Its size and a button, if it waits to be asked for (app/downloads.rs).
+                    let waits = match &src {
+                        AttSrc::Remote(a) => self.waiting_file(ix * 100 + ai, &a.clone(), cx),
+                        AttSrc::Local(_) => None,
+                    };
                     let el = match kind {
+                        _ if waits.is_some() => waits.unwrap_or_else(|| div().into_any_element()),
                         guild_core::media::Kind::Voice => self.render_voice(ix * 100 + ai, src, mref.clone(), cx),
                         guild_core::media::Kind::Gif => self.render_gif(ix * 100 + ai, src, cx),
                         _ => self.render_attachment(ix * 100 + ai, src, cx),
@@ -4012,6 +4039,7 @@ impl GuildApp {
                 cx.notify();
             })))
             .child(item("plus-poll", "chart-bar", guild_core::chat_words::CREATE_POLL).on_click(cx.listener(|this, _, w, cx| this.open_create_poll(w, cx))))
+            .child(item("plus-contact", "contact-round", guild_core::share_contact::words().menu).on_click(cx.listener(|this, _, w, cx| drop(this.open_share_contact(w, cx)))))
             .into_any_element()
     }
 
@@ -4204,6 +4232,7 @@ impl GuildApp {
         let line = (!line.is_empty()).then(|| {
             div().debug_selector(|| "waiting-line".into()).px_3().pb_2().text_xs().text_color(if once { t::accent() } else { t::faint() }).child(SharedString::from(line))
         });
+        let quality = self.quality_row(at, cx);
         let mut row = div().flex().flex_wrap().gap_2().px_3().pt_3().pb_1();
         let unstage = if at == paste::Stage::Channel { "unstage" } else { "thread-unstage" };
         for (i, f) in self.staged(at).to_vec().into_iter().enumerate() {
@@ -4277,7 +4306,7 @@ impl GuildApp {
                     }),
             );
         }
-        Some(div().flex().flex_col().border_b_1().border_color(t::hover_strong()).child(row).children(line).children(toggle).into_any_element())
+        Some(div().flex().flex_col().border_b_1().border_color(t::hover_strong()).child(row).children(line).children(quality).children(toggle).into_any_element())
     }
 
     fn render_members(&mut self, cx: &mut Context<Self>) -> impl IntoElement {

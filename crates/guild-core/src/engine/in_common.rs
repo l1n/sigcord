@@ -180,7 +180,7 @@ pub fn member_of(names: &[&str]) -> Option<String> {
     Some(format!("Member of {list}"))
 }
 
-fn kind_name(c: &Channel) -> &'static str {
+pub(super) fn kind_name(c: &Channel) -> &'static str {
     match c.kind {
         _ if c.media => "media",
         _ if c.forum => "forum",

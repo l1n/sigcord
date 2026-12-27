@@ -31,13 +31,19 @@ struct World {
 }
 
 async fn world() -> World {
+    world_in(None).await
+}
+
+/// [`world`], with your client's data kept in a folder.
+async fn world_in(data_dir: Option<std::path::PathBuf>) -> World {
     let net = MockNetwork::new();
     let (you_b, ada_b, bo_b) = (net.account("You"), net.account("Ada"), net.account("Bo"));
     // Made-up numbers (555-01xx is fictional).
     for (b, n) in [(&you_b, "+15550100100"), (&ada_b, "+15550100101"), (&bo_b, "+15550100102")] {
         net.set_number(b, n);
     }
-    let (you, ada, bo) = (client(&you_b).await, client(&ada_b).await, client(&bo_b).await);
+    let o = ClientOptions { data_dir, save_interval: std::time::Duration::from_millis(50), ..Default::default() };
+    let (you, ada, bo) = (Client::start(Arc::new(you_b.clone()), o).await, client(&ada_b).await, client(&bo_b).await);
     let g = you_b.create_group("Friends", "", &[ada.me(), bo.me()]).await.unwrap().id;
     let sees = |c: &Client| c.channels(guild_core::HOME).categories[0].channels.iter().any(|c| c.name == "Friends");
     until("everyone sees the group", || sees(&ada) && sees(&bo)).await;
@@ -270,6 +276,33 @@ async fn delete_for_everyone_takes_it_from_everyone() {
     assert!(heard.iter().any(|e| matches!(e, BackendEvent::StoryRecipients { sent_at, recipients } if *sent_at == times[0] && recipients.iter().all(|r| r.lists.is_empty()))));
     assert!(heard.iter().any(|e| matches!(e, BackendEvent::Delete { target_sent_at, .. } if *target_sent_at == times[1])));
     assert!(w.you.delete_story(times[0]).await.is_err(), "no longer ours to delete");
+}
+
+/// A story's photo goes from the disk with it: taken back, or a day old.
+#[tokio::test]
+async fn a_storys_photo_goes_with_it() {
+    let dir = std::env::temp_dir().join(format!("sg-story-files-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let w = world_in(Some(dir.join("data"))).await;
+    let mut ids = vec![];
+    for name in ["one.png", "two.png"] {
+        let p = dir.join(name);
+        image::RgbImage::new(8, 8).save(&p).unwrap();
+        let at = w.ada.post_story(Draft::File { path: p.to_string_lossy().into(), caption: String::new() }, &[MY_STORY.into()]).await.unwrap()[0];
+        until("it reaches You", || has(&w.you, &w.ada.me(), at)).await;
+        let v = w.you.stories();
+        let StoryBody::File { attachment, .. } = &all(&v).into_iter().find(|s| s.sent_at == at).unwrap().body else { panic!("a photo") };
+        w.you.attachment(&attachment.id).await.unwrap();
+        assert!(w.you.is_here(&attachment.id));
+        ids.push((at, attachment.id.clone()));
+    }
+    w.ada.delete_story(ids[0].0).await.unwrap();
+    until("the one she took back is gone", || !w.you.is_here(&ids[0].1)).await;
+    assert!(w.you.is_here(&ids[1].1), "the other stays");
+    w.you.set_stories_on(false);
+    until("and with stories off, all of them", || !w.you.is_here(&ids[1].1)).await;
+    w.you.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]

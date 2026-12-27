@@ -155,6 +155,7 @@ impl GuildApp {
             None => {}
         }
         self.voice_files.insert(key.clone(), VoiceFile::Loading);
+        self.ask_for(src);
         let h = self.att_bytes(src);
         let name = src.name();
         cx.spawn(async move |this, cx| {

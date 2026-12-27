@@ -1,0 +1,26 @@
+{
+ "about": "On a file that hasn't been downloaded: its button. A sender may leave its size out.",
+ "core": "guild_core::auto_download::download_label",
+ "pure": "download_label",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "size": 0
+   },
+   "out": "Download"
+  },
+  {
+   "in": {
+    "size": 820
+   },
+   "out": "Download · 820 B"
+  },
+  {
+   "in": {
+    "size": 2500000
+   },
+   "out": "Download · 2.5 MB"
+  }
+ ]
+}

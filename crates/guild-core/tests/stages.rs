@@ -3909,6 +3909,10 @@ async fn follow_announcements_into_another_server() {
     })
     .await;
     assert!(!w.mobile.messages(&pg, 10, None).iter().any(|m| m.body.contains("Before the follow")), "only posts after the follow");
+    // One in the same millisecond comes after it too.
+    let since = w.ada.manifest(&place).unwrap().channel_follows[0].since;
+    w.owner_b.send(&ng, OutgoingMessage { body: "On the dot".into(), sent_at: Some(since), ..Default::default() }).await.unwrap();
+    until("that one's passed on", || w.mobile.messages(&pg, 10, None).iter().any(|m| m.body == "On the dot")).await;
 
     // Edits and deletes of the post follow it, as on Discord.
     w.owner.edit_message(&ng, big, "Bigger news!").await.unwrap();

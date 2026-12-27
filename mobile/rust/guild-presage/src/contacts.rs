@@ -1,9 +1,10 @@
-//! Shared contacts in a message we send: only a forwarded one has them
-//! (see docs/design/forwarding.md). The reverse of `mapping/special.rs`'s
-//! `card`, from the few lines our apps show, so a field we don't show (a
-//! nickname beside a full name) isn't passed on.
+//! Shared contacts in a message we send: one we made
+//! (docs/design/contact-cards.md) or passed on (docs/design/forwarding.md).
+//! The reverse of `mapping/special.rs`'s `card`, from the few lines our
+//! apps show, so a field we don't show (a nickname beside a full name)
+//! isn't passed on.
 
-use crate::{cdn, Mgr};
+use crate::{cdn, mapping, Mgr};
 use guild_core::backend::OutgoingMessage;
 use guild_core::forward::Picture;
 use guild_core::special::{ContactCard, ContactField};
@@ -53,7 +54,7 @@ fn contact_of(c: &ContactCard) -> Contact {
     // A company's card is named by it.
     let name = if c.name == c.organization { "" } else { c.name.as_str() };
     // Signal's own kinds, else the label as it reads.
-    let label = |f: &ContactField, known: &[&str]| (!known.contains(&f.label.as_str())).then(|| f.label.clone());
+    let label = |f: &ContactField, known: &[&str]| (!f.label.is_empty() && !known.contains(&f.label.as_str())).then(|| f.label.clone());
     Contact {
         name: some(name).map(|n| contact::Name { given_name: Some(n), ..Default::default() }),
         organization: some(&c.organization),
@@ -99,14 +100,15 @@ fn contact_of(c: &ContactCard) -> Contact {
             })
             .collect(),
         avatar: None,
+        aci_binary: c.aci.as_ref().and_then(mapping::uuid_of).map(|u| u.as_bytes().to_vec()),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mapping;
     use guild_core::backend::Attachment;
+    use guild_core::ids::Aci;
 
     fn field(value: &str, label: &str) -> ContactField {
         ContactField { value: value.into(), label: label.into() }
@@ -116,9 +118,10 @@ mod tests {
         ContactCard {
             name: "Dr Ada B Lovelace".into(),
             organization: "Night Owls".into(),
-            numbers: vec![field("555-0100", "Home"), field("555-0101", "Mobile"), field("555-0102", "Work"), field("555-0103", "Boat")],
+            numbers: vec![field("555-0100", "Home"), field("555-0101", "Mobile"), field("555-0102", "Work"), field("555-0103", "Boat"), field("555-0104", "")],
             emails: vec![field("a@example.org", "Home"), field("b@example.org", "Mobile"), field("c@example.org", "Work"), field("d@example.org", "Other")],
             addresses: vec![field("1 Lane, Town", "Home"), field("2 Lane", "Work"), field("3 Lane", "Mobile")],
+            aci: Some(Aci("00000000-0000-4000-8000-00000000000a".into())),
             avatar: None,
         }
     }
@@ -130,6 +133,26 @@ mod tests {
         for c in [ada(), company, ContactCard { name: "Bo".into(), ..Default::default() }] {
             assert_eq!(mapping::contact_card(&contact_of(&c)), c);
         }
+        // As Signal's own apps send the two (a UUID's 16 bytes, and an
+        // account's number as a custom one with no name).
+        let wire = contact_of(&ada());
+        assert_eq!(wire.aci_binary.map(|b| (b.len(), b[15])), Some((16, 10)));
+        assert_eq!((wire.number[4].r#type, wire.number[4].label.as_ref()), (Some(contact::phone::Type::Custom as i32), None));
+    }
+
+    /// An account that isn't one is left out, and the rest of the card read.
+    #[test]
+    fn a_broken_account_costs_only_itself() {
+        for bad in [vec![], vec![1; 15], vec![0; 16], vec![1; 17]] {
+            let c = Contact { aci_binary: Some(bad), ..contact_of(&ada()) };
+            assert_eq!(mapping::contact_card(&c), ContactCard { aci: None, ..ada() });
+        }
+    }
+
+    /// Nobody's account goes with a card it isn't on.
+    #[test]
+    fn no_account_unless_its_on_the_card() {
+        assert_eq!(contact_of(&ContactCard { aci: None, ..ada() }).aci_binary, None);
     }
 
     /// Its photo goes up anew: never the file it came as.

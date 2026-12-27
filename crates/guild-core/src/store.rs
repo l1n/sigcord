@@ -13,9 +13,12 @@ use crate::ids::*;
 use crate::reactions::ReactionState;
 use redb::{Database, Durability, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::path::Path;
 
+mod files;
 pub(crate) mod media_index;
+mod usage;
 
 /// (group, sent_at, author) → JSON of a [`StoredMessage`].
 const MESSAGES: TableDefinition<(&[u8], u64, &str), &[u8]> = TableDefinition::new("messages");
@@ -24,7 +27,11 @@ const REACTIONS: TableDefinition<(&[u8], u64, &str), &[u8]> = TableDefinition::n
 /// group → JSON of an [`Activity`].
 const ACTIVITY: TableDefinition<&[u8], &[u8]> = TableDefinition::new("activity");
 /// Downloaded attachments and sticker images, so they show offline:
-/// key → bytes, and key → (size, last used) for eviction.
+/// key → bytes, and key → (size, last used) for eviction. A message's
+/// attachments (`a:`, store/files.rs) stay until the person or their
+/// message's end removes them: Signal's servers keep a file only for a
+/// while. The rest can be fetched again any time, and goes when there's
+/// too much of it.
 const BLOBS: TableDefinition<&str, &[u8]> = TableDefinition::new("blobs");
 const BLOB_META: TableDefinition<&str, (u64, u64)> = TableDefinition::new("blob_meta");
 /// Attachments' files from Signal's own backup (backup_import.rs), by
@@ -104,6 +111,8 @@ pub enum StoreOp {
     /// up): its row, reactions, timers and cached attachments. Its key
     /// stays, so a copy that comes again stays gone.
     Remove { target: MessageRef },
+    /// A story that's over is done with its file.
+    DoneWith { file: String },
     /// All the backend gave up to this one is in this write
     /// (engine/saving.rs).
     Saved { up_to: u64 },
@@ -241,6 +250,11 @@ pub trait MessageSource: Send + Sync {
     fn media(&self, _group: &GroupId, _tab: crate::chat_media::Tab, _before: Option<&media_index::Key>, _limit: usize) -> (Vec<media_index::Key>, Option<media_index::Key>) {
         (vec![], None)
     }
+    /// Messages past the chat limits: from before `before`, and all but
+    /// each chat's newest `most` (store/usage.rs).
+    fn over_limits(&self, _before: Option<u64>, _most: Option<usize>) -> BTreeSet<MessageRef> {
+        BTreeSet::new()
+    }
     /// Walk a group's messages newest first until `f` returns false.
     fn scan_newest(&self, _group: &GroupId, _f: &mut dyn FnMut(StoredMessage) -> bool) {}
 }
@@ -260,14 +274,6 @@ struct Kept<'t> {
 }
 
 impl Kept<'_> {
-    /// `r` has no files any more; `m` is what it was.
-    fn let_go(&mut self, r: &MessageRef, m: &StoredMessage) -> Result<(), StoreError> {
-        for a in crate::backup_import::files_of(&m.attachments, &m.previews, m.special.as_ref()) {
-            self.drop_one(&a.id, r)?;
-        }
-        Ok(())
-    }
-
     /// The file goes with the last message that has it.
     fn drop_one(&mut self, id: &str, r: &MessageRef) -> Result<(), StoreError> {
         if self.of.remove((id, &r.group.0[..], r.sent_at, r.author.0.as_str())).map_err(err)?.is_none() {
@@ -284,8 +290,9 @@ impl Kept<'_> {
 
 pub struct Store {
     db: Database,
-    /// Bytes in BLOBS, counted at open.
-    blob_bytes: std::sync::Mutex<u64>,
+    /// Bytes in BLOBS that are a cache ([`files::cache_bytes`]), counted
+    /// at open. Locked before a write begins, never in one.
+    cache_bytes: std::sync::Mutex<u64>,
 }
 
 impl Store {
@@ -329,6 +336,12 @@ impl Store {
             })*};
         }
         copy!(MESSAGES, REACTIONS, ACTIVITY, BLOBS, BLOB_META, KEPT, KEPT_FOR, EXPIRY, UNSTARTED, ERASED, BY_KEY, DONE, LINK_PASSKEYS, CALL_LINKS);
+        {
+            let (src, mut dst) = (r.open_table(usage::LET_GO).map_err(err)?, w.open_table(usage::LET_GO).map_err(err)?);
+            for item in src.iter().map_err(err)? {
+                dst.insert(item.map_err(err)?.0.value(), ()).map_err(err)?;
+            }
+        }
         w.commit().map_err(err)?;
         Ok(())
     }
@@ -340,7 +353,10 @@ impl Store {
         Store::init(db)
     }
 
-    fn init(db: Database) -> Result<Store, StoreError> {
+    fn init(mut db: Database) -> Result<Store, StoreError> {
+        if let Err(e) = usage::tidy(&mut db) {
+            tracing::warn!("couldn't give the room of what was deleted back: {e}");
+        }
         let w = db.begin_write().map_err(err)?;
         {
             w.open_table(MESSAGES).map_err(err)?;
@@ -362,16 +378,12 @@ impl Store {
             w.open_table(UNSEEN).map_err(err)?;
             w.open_table(LINK_PASSKEYS).map_err(err)?;
             w.open_table(CALL_LINKS).map_err(err)?;
+            w.open_table(usage::LET_GO).map_err(err)?;
             media_index::check(&w)?;
         }
         w.commit().map_err(err)?;
-        let total = {
-            let r = db.begin_read().map_err(err)?;
-            let t = r.open_table(BLOB_META).map_err(err)?;
-            let sum = t.iter().map_err(err)?.filter_map(|e| e.ok()).map(|(_, v)| v.value().0).sum::<u64>();
-            sum
-        };
-        Ok(Store { db, blob_bytes: std::sync::Mutex::new(total) })
+        let total = files::cache_bytes(&db)?;
+        Ok(Store { db, cache_bytes: std::sync::Mutex::new(total) })
     }
 
     /// Apply a batch in one transaction. `durable` waits for the disk;
@@ -380,17 +392,17 @@ impl Store {
         if ops.is_empty() && !durable {
             return Ok(());
         }
+        let mut cached = self.cache_bytes.lock().unwrap();
         let mut w = self.db.begin_write().map_err(err)?;
         w.set_durability(if durable { Durability::Immediate } else { Durability::None }).map_err(err)?;
-        {
+        let changed = {
             let mut msgs = w.open_table(MESSAGES).map_err(err)?;
             let mut reacts = w.open_table(REACTIONS).map_err(err)?;
             let mut act = w.open_table(ACTIVITY).map_err(err)?;
             let mut expiry = w.open_table(EXPIRY).map_err(err)?;
             let mut unstarted = w.open_table(UNSTARTED).map_err(err)?;
             let mut erased = w.open_table(ERASED).map_err(err)?;
-            let mut blobs = w.open_table(BLOBS).map_err(err)?;
-            let mut blob_meta = w.open_table(BLOB_META).map_err(err)?;
+            let mut files = files::Files::open(&w)?;
             let mut kept = Kept { files: w.open_table(KEPT).map_err(err)?, of: w.open_table(KEPT_FOR).map_err(err)? };
             let mut by_key = w.open_table(BY_KEY).map_err(err)?;
             let mut saved = w.open_table(SAVED).map_err(err)?;
@@ -402,10 +414,11 @@ impl Store {
                         let k = (&group.0[..], msg.sent_at, msg.author.0.as_str());
                         let old = msgs.insert(k, &v[..]).map_err(err)?;
                         media.put(group, msg, old.is_some())?;
-                        // Deleted, so its files go too.
-                        if let Some(old) = old.filter(|_| msg.deleted).and_then(|v| serde_json::from_slice::<StoredMessage>(v.value()).ok()) {
-                            kept.let_go(&MessageRef { group: *group, author: msg.author.clone(), sent_at: msg.sent_at }, &old)?;
-                        }
+                        // Files it had and hasn't any more go: it was
+                        // deleted, or an edit has another link's picture.
+                        let old = old.and_then(|v| serde_json::from_slice::<StoredMessage>(v.value()).ok());
+                        let r = MessageRef { group: *group, author: msg.author.clone(), sent_at: msg.sent_at };
+                        files.message(&r, old.as_ref(), Some(msg), &mut kept)?;
                         by_key.insert((msg.sent_at, msg.author.0.as_str()), &group.0[..]).map_err(err)?;
                         match (msg.expires_in, msg.expire_at()) {
                             (Some(_), None) => {
@@ -428,20 +441,13 @@ impl Store {
                         erased.insert(k, ()).map_err(err)?;
                         by_key.remove((target.sent_at, target.author.0.as_str())).map_err(err)?;
                         if let Some(m) = old {
-                            kept.let_go(target, &m)?;
+                            files.message(target, Some(&m), None, &mut kept)?;
                             if let Some(at) = m.expire_at() {
                                 expiry.remove((at, &target.group.0[..], target.sent_at, target.author.0.as_str())).map_err(err)?;
                             }
-                            for a in m.attachments.iter().chain(m.previews.iter().filter_map(|p| p.image.as_ref())) {
-                                let key = format!("a:{}", a.id);
-                                blobs.remove(key.as_str()).map_err(err)?;
-                                if let Some(g) = blob_meta.remove(key.as_str()).map_err(err)? {
-                                    let mut total = self.blob_bytes.lock().unwrap();
-                                    *total = total.saturating_sub(g.value().0);
-                                }
-                            }
                         }
                     }
+                    StoreOp::DoneWith { file } => files.done_with(file)?,
                     StoreOp::Reaction { target, state } => {
                         let k = (&target.group.0[..], target.sent_at, target.author.0.as_str());
                         if state.is_empty() {
@@ -461,11 +467,14 @@ impl Store {
                 }
             }
             media.close(msgs.len().map_err(err)?, media_index::up_to(&saved)?)?;
-        }
-        w.commit().map_err(err)
+            files.cached
+        };
+        w.commit().map_err(err)?;
+        *cached = cached.saturating_add_signed(changed);
+        Ok(())
     }
 
-    /// A cached download, if we have it.
+    /// A download, if we have it.
     pub fn blob(&self, key: &str) -> Option<Vec<u8>> {
         let bytes = {
             let r = self.db.begin_read().ok()?;
@@ -534,42 +543,20 @@ impl Store {
         w.commit().map_err(err)
     }
 
-    /// Cache a download, evicting the least recently used ones beyond
-    /// `budget` bytes.
+    /// Keep a download. A message's file stays; of the rest, the least
+    /// recently used go beyond `budget` bytes.
     pub fn put_blob(&self, key: &str, bytes: &[u8], budget: u64) -> Result<(), StoreError> {
-        if bytes.len() as u64 > budget {
-            return Ok(()); // bigger than the whole cache: don't keep it
-        }
-        let mut total = self.blob_bytes.lock().unwrap();
+        let mut cached = self.cache_bytes.lock().unwrap();
         let mut w = self.db.begin_write().map_err(err)?;
         w.set_durability(Durability::None).map_err(err)?;
-        {
-            let mut blobs = w.open_table(BLOBS).map_err(err)?;
-            let mut meta = w.open_table(BLOB_META).map_err(err)?;
-            let old = meta.get(key).map_err(err)?.map(|g| g.value().0).unwrap_or(0);
-            blobs.insert(key, bytes).map_err(err)?;
-            meta.insert(key, (bytes.len() as u64, now_secs())).map_err(err)?;
-            *total = *total - old + bytes.len() as u64;
-            if *total > budget {
-                let mut all: Vec<(u64, u64, String)> = meta
-                    .iter()
-                    .map_err(err)?
-                    .filter_map(|e| e.ok())
-                    .map(|(k, v)| (v.value().1, v.value().0, k.value().to_string()))
-                    .filter(|(_, _, k)| k != key)
-                    .collect();
-                all.sort();
-                for (_, size, k) in all {
-                    if *total <= budget * 9 / 10 {
-                        break;
-                    }
-                    blobs.remove(k.as_str()).map_err(err)?;
-                    meta.remove(k.as_str()).map_err(err)?;
-                    *total -= size;
-                }
-            }
-        }
-        w.commit().map_err(err)
+        let changed = {
+            let mut files = files::Files::open(&w)?;
+            files.put(key, bytes, budget, *cached)?;
+            files.cached
+        };
+        w.commit().map_err(err)?;
+        *cached = cached.saturating_add_signed(changed);
+        Ok(())
     }
 
     /// Has the one-time migration `name` run on this store?
@@ -937,6 +924,13 @@ impl MessageSource for Store {
         self.try_media(group, tab, before, limit).unwrap_or_else(|e| {
             tracing::warn!("{e}");
             (vec![], None)
+        })
+    }
+
+    fn over_limits(&self, before: Option<u64>, most: Option<usize>) -> BTreeSet<MessageRef> {
+        self.past_limits(before, most).unwrap_or_else(|e| {
+            tracing::warn!("{e}");
+            BTreeSet::new()
         })
     }
 

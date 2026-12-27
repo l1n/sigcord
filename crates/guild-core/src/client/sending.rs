@@ -14,6 +14,7 @@
 use super::*;
 use crate::clean_media::Trouble;
 use crate::engine::StoredMessage;
+use crate::photo_quality::Quality;
 use crate::outbox::{image_size, files_size, remove_files, Halt, NewPost, Pending, Report, Saved, SendProgress, SendStage, SendingView, Was, FILE_GONE, NO_THREAD};
 use std::time::Instant;
 
@@ -75,7 +76,7 @@ impl Client {
         }
         let (title, text) = self.media_post_text(group, title, body, path)?;
         self.post_tags_ok(group, tags)?;
-        let msg = self.file_message(group, path, &text, OutgoingMessage::default())?;
+        let msg = self.file_message(group, path, &text, OutgoingMessage { photos: Some(self.photo_quality()), ..Default::default() })?;
         self.queue_post(group, msg, title, tags)
     }
 
@@ -136,7 +137,7 @@ impl Client {
     pub async fn start_attachment_reply(&self, group: &GroupId, path: &str, caption: &str, reply_to: Option<&MessageRef>) -> CResult<u64> {
         self.may_post_files(group, reply_to.is_some())?;
         let quote = reply_to.map(|r| self.quote_of(r)).transpose()?;
-        let msg = self.file_message(group, path, caption, OutgoingMessage { quote, ..Default::default() })?;
+        let msg = self.file_message(group, path, caption, OutgoingMessage { quote, photos: Some(self.photo_quality()), ..Default::default() })?;
         Ok(self.queue_send(group, msg, vec![]).0)
     }
 
@@ -170,8 +171,14 @@ impl Client {
 
     /// [`Client::start_attachment`] for view-once media.
     pub async fn start_view_once(&self, group: &GroupId, path: &str) -> CResult<u64> {
+        self.start_view_once_at(group, path, None).await
+    }
+
+    /// [`Client::start_view_once`], a photo at `photos` (None: the
+    /// setting's).
+    pub async fn start_view_once_at(&self, group: &GroupId, path: &str, photos: Option<Quality>) -> CResult<u64> {
         self.may_post_files(group, false)?;
-        let msg = self.view_once_message(group, path)?;
+        let msg = OutgoingMessage { photos: Some(photos.unwrap_or_else(|| self.photo_quality())), ..self.view_once_message(group, path)? };
         Ok(self.queue_send(group, msg, vec![]).0)
     }
 
@@ -422,7 +429,8 @@ impl Client {
         let dir = self.inner.opts.data_dir.clone().unwrap_or_else(std::env::temp_dir).join("outgoing");
         std::fs::create_dir_all(&dir).map_err(|e| ClientError::Io(e.to_string()))?;
         let name: String = gif.id.chars().filter(|c| c.is_ascii_alphanumeric()).take(40).collect();
-        let path = dir.join(format!("giphy-{}-{}.gif", if name.is_empty() { "gif" } else { &name }, crate::now_ms()));
+        // (Not by the time: with no data folder, clients share this one.)
+        let path = dir.join(format!("giphy-{}-{}.gif", if name.is_empty() { "gif" } else { &name }, uuid::Uuid::new_v4().simple()));
         self.vault().write(&path, &bytes).map_err(|e| ClientError::Io(e.to_string()))?;
         match self.file_message(group, &path.to_string_lossy(), "", OutgoingMessage { gif: true, ..Default::default() }) {
             Ok(msg) => Ok((msg, path)),
@@ -576,7 +584,7 @@ impl Client {
         let Some(mut msg) = self.inner.outbox.lock().unwrap().get(group, sent_at).map(|p| p.msg.clone()) else { return Err(not_sending()) };
         // Without where and with what they were taken, however old the
         // message is (see client/clean_files.rs).
-        let ready = match self.ready_files(&msg.attachments, &progress).await {
+        let ready = match self.ready_files(&msg.attachments, msg.photos, &progress).await {
             Ok(r) => r,
             Err(Trouble::Stopped) => return self.dropped(group, sent_at),
             Err(Trouble::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => return self.failed(group, sent_at, BackendError::Other(FILE_GONE.into()), true),

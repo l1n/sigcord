@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'copied.dart';
+import 'dms.dart' show PersonAvatar;
 import 'emoji.dart';
 import 'stories/story_viewer.dart' show StoryQuote;
 import 'steady.dart';
@@ -132,9 +133,13 @@ class _Notice extends StatelessWidget {
 /// A shared contact: photo, name, numbers, emails and addresses; Message
 /// when a number is a Signal account we know, and Copy number.
 class ContactCard extends StatelessWidget {
-  const ContactCard({super.key, required this.store, required this.c});
+  const ContactCard({super.key, required this.store, required this.c, this.photoOf});
   final GuildStore store;
   final Json c;
+
+  /// Whose profile photo it goes with, on a card being made
+  /// (share_contact.dart).
+  final String? photoOf;
 
   @override
   Widget build(BuildContext context) {
@@ -172,7 +177,7 @@ class ContactCard extends StatelessWidget {
       decoration: BoxDecoration(color: Palette.sidebar, borderRadius: BorderRadius.circular(10), border: Border.all(color: Palette.rail)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          avatar == null ? face(null) : Loaded<Uint8List>(key: ValueKey(avatar['id']), future: store.attachmentBytes(avatar), builder: (context, snap) => face(snap.data)),
+          if (photoOf case final who?) PersonAvatar(store: store, name: name, seed: who, radius: 24) else avatar == null ? face(null) : Loaded<Uint8List>(key: ValueKey(avatar['id']), future: store.attachmentBytes(avatar), builder: (context, snap) => face(snap.data)),
           const SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

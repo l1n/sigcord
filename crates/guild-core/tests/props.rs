@@ -1075,3 +1075,158 @@ proptest! {
         prop_assert_eq!(l[0].rows(&here), l[2].rows(&here));
     }
 }
+
+/// What three of our devices do to our notification profiles by turns, what
+/// our phone says in Signal's storage, and which hears of it when.
+#[derive(Clone, Debug)]
+enum Profiling {
+    Do(usize, u8, u8, u8),
+    /// The phone turns one on or off, or its app clears that.
+    Phone(u8, u8),
+    /// A device reads the storage.
+    Reads(usize),
+    Hears(usize, usize),
+    Later(u16),
+}
+
+proptest! {
+    /// Whatever was done on whichever of our devices and in Signal, and
+    /// whoever heard of it first or missed some of it: once each has heard
+    /// it all they have the same profiles, and the same one on (or none),
+    /// at any moment (notify_profiles.rs).
+    #[test]
+    fn our_devices_have_the_same_profile_on(
+        steps in proptest::collection::vec(prop_oneof![
+            6 => (0usize..3, any::<u8>(), any::<u8>(), any::<u8>()).prop_map(|(d, a, b, c)| Profiling::Do(d, a, b, c)),
+            2 => (any::<u8>(), any::<u8>()).prop_map(|(a, b)| Profiling::Phone(a, b)),
+            2 => (0usize..3).prop_map(Profiling::Reads),
+            2 => (0usize..3, 0usize..3).prop_map(|(a, b)| Profiling::Hears(a, b)),
+            2 => any::<u16>().prop_map(Profiling::Later),
+        ], 1..60),
+        skew in proptest::collection::vec(0u64..100_000, 3),
+        last in Just(vec![(0usize, 1usize), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)]).prop_shuffle(),
+        looks in proptest::collection::vec(any::<u32>(), 8),
+    ) {
+        use guild_core::local_clock::Zone;
+        use guild_core::notify_profiles::{active, decode, encode, Hand, How, Op, Profile, Schedule, Shared, SignalProfiles, Target};
+        let zone = Zone::fixed(3600);
+        let schedule = |a: u8, b: u8, c: u8| Schedule { on: a % 4 != 0, start: u32::from(a) * 5, end: u32::from(b) * 5, days: c & 127 };
+        let signals = |i: u8| Profile { id: format!("signal:{i}"), name: format!("s{i}"), created: u64::from(i) * 1000, schedule: schedule(i.wrapping_mul(91) | 1, i.wrapping_mul(37), 127), ..Default::default() };
+        let mut phone = SignalProfiles { version: 1, list: (0..2).map(signals).collect(), ..Default::default() };
+        let mut now = 1_767_000_000_000u64;
+        let mut s = vec![Shared::default(); 3];
+        let mut read = vec![phone.clone(); 3];
+        for step in &steps {
+            match step {
+                Profiling::Do(d, a, b, c) => {
+                    let ours = s[*d].list();
+                    let mut ids: Vec<String> = ours.iter().chain(&read[*d].list).map(|p| p.id.clone()).collect();
+                    ids.sort();
+                    let id = ids[*a as usize % ids.len()].clone();
+                    let on = b % 2 == 0;
+                    let op = match c % 10 {
+                        0 | 1 => Op::Look { id: None, name: format!("p{a}"), emoji: String::new(), color: None },
+                        2 => Op::Look { id: Some(id), name: format!("p{b}"), emoji: "x".into(), color: Some(u32::from(*c)) },
+                        3 => Op::Calls { id, on },
+                        4 => Op::Allow { id, who: vec![Target::Server(format!("v{}", b / 2 % 4))], on },
+                        5 => Op::Schedule { id, schedule: schedule(*a, *b, *c) },
+                        6 => Op::Delete { id },
+                        7 => Op::Off,
+                        _ => Op::On { id, how: [How::Open, How::Hour, How::Until { at: now + 200_000_000 }][*b as usize % 3] },
+                    };
+                    let before = s[*d].clone();
+                    let clock = now + skew[*d];
+                    match s[*d].apply(&op, &read[*d], &zone, clock, &format!("d{d}")) {
+                        Err(_) => prop_assert_eq!(&s[*d], &before),
+                        Ok(_) => {
+                            let got = active(&s[*d], &read[*d], &zone, clock);
+                            match &op {
+                                Op::On { id, .. } => prop_assert_eq!(Some(id), got.as_ref().map(|a| &a.profile.id), "what was turned on is on"),
+                                Op::Off => prop_assert!(got.is_none(), "off is off"),
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+                Profiling::Phone(a, b) => {
+                    phone.version += 1;
+                    phone.hand = match a % 4 {
+                        0 => Hand::Nothing,
+                        1 => Hand::Off { at: now },
+                        _ => Hand::On { id: format!("signal:{}", b % 3), until: (a % 4 == 2).then_some(now + u64::from(*b) * 60_000) },
+                    };
+                }
+                Profiling::Reads(d) => {
+                    read[*d] = phone.clone();
+                    s[*d].settle(&phone);
+                }
+                Profiling::Hears(a, b) => {
+                    let said = decode(&encode(&s[*b])).expect("what we made is taken");
+                    s[*a].merge(&said);
+                    prop_assert!(!s[*a].merge(&said), "a second time changes nothing");
+                    let mine = read[*a].clone();
+                    s[*a].settle(&mine);
+                    prop_assert!(!s[*a].settle(&mine), "nor does settling it");
+                }
+                Profiling::Later(m) => now += u64::from(*m) * 60_000,
+            }
+            for d in 0..3 {
+                if let Some(a) = active(&s[d], &read[d], &zone, now) {
+                    prop_assert!(a.until.is_none_or(|u| u > now), "not one that's over");
+                    let there = s[d].list().contains(&a.profile) || read[d].list.contains(&a.profile);
+                    prop_assert!(there, "one there is");
+                }
+            }
+        }
+        // Everyone reads the storage and hears the others, till no one has
+        // anything new to say: the apps go on for as long.
+        for round in 0.. {
+            prop_assert!(round < 6, "they never settle");
+            let before = s.clone();
+            for x in s.iter_mut() {
+                x.settle(&phone);
+            }
+            for (a, b) in &last {
+                let said = s[*b].clone();
+                s[*a].merge(&said);
+            }
+            if s == before {
+                break;
+            }
+        }
+        prop_assert_eq!(&s[0], &s[1]);
+        prop_assert_eq!(&s[1], &s[2]);
+        for l in looks {
+            let then = now + u64::from(l) / 8;
+            prop_assert_eq!(active(&s[0], &phone, &zone, then), active(&s[2], &phone, &zone, then));
+        }
+    }
+
+    /// A schedule's runs, in a place whose clocks change: each moment is in
+    /// one run or none, and a run is the same whenever in it one looks.
+    #[test]
+    fn a_schedules_runs_are_whole(
+        (start, end, days) in (0u32..1440, 0u32..1440, 1u8..128),
+        (before, after) in (-48i32..56, prop_oneof![Just(-4i32), Just(-2), Just(0), Just(2), Just(4)]),
+        change in 0u64..(9 * 1440),
+        looks in proptest::collection::vec(0u64..(9 * 1440), 30),
+    ) {
+        use guild_core::local_clock::Zone;
+        use guild_core::notify_profiles::Schedule;
+        const BASE: u64 = 1_767_000_000_000;
+        let changes = BASE + change * 60_000;
+        let (a, b) = (before * 900, (before + after) * 900);
+        let zone = Zone::new(move |t| if t < changes { a } else { b });
+        let s = Schedule { on: true, start, end, days };
+        for l in looks {
+            let now = BASE + l * 60_000;
+            let Some((from, to)) = s.running(&zone, now) else { continue };
+            prop_assert!(from <= now && now < to);
+            prop_assert!(to - from <= 26 * 3_600_000, "a day and an hour more at most");
+            prop_assert_eq!(s.running(&zone, from), Some((from, to)));
+            prop_assert_eq!(s.running(&zone, to - 1), Some((from, to)));
+            prop_assert_ne!(s.running(&zone, to), Some((from, to)));
+            prop_assert_ne!(s.running(&zone, from - 1), Some((from, to)));
+        }
+    }
+}

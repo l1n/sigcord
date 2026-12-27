@@ -108,65 +108,10 @@ impl GuildApp {
             Some(Loaded::Image(image, _)) => Some(img(image).size(px(48.)).rounded_full().into_any_element()),
             _ => None,
         });
-        let face = photo.unwrap_or_else(|| {
-            let initial: String = c.name.chars().find(|ch| ch.is_alphanumeric()).map(|ch| ch.to_uppercase().collect()).unwrap_or_else(|| "?".into());
-            div()
-                .size(px(48.))
-                .rounded_full()
-                .bg(t::accent())
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(gpui::white())
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_lg()
-                .child(SharedString::from(initial))
-                .into_any_element()
-        });
-        let field = |icon: &'static str, value: &str, label: &str| {
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_sm()
-                .child(tw::icon(icon, px(14.)).text_color(t::muted()))
-                .child(div().text_color(t::text()).child(SharedString::from(value.to_string())))
-                .when(!label.is_empty(), |d| d.child(div().text_xs().text_color(t::faint()).child(SharedString::from(label.to_string()))))
-        };
         let first_number = c.numbers.first().map(|f| f.value.clone());
         let copied = first_number.as_deref().is_some_and(just_copied);
         let peer = c.aci.clone();
-        div()
-            .id(("contact-card", id))
-            .w(px(340.))
-            .mt_1()
-            .p_3()
-            .rounded(px(8.))
-            .bg(t::sidebar())
-            .border_1()
-            .border_color(t::border())
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(face)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .flex()
-                            .flex_col()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(tw::line(&c.name, px(16.))))
-                            .when(!c.organization.is_empty(), |d| d.child(div().text_xs().text_color(t::muted()).child(SharedString::from(c.organization.clone())))),
-                    ),
-            )
-            .children(c.numbers.iter().map(|f| field("phone", &f.value, &f.label)))
-            .children(c.emails.iter().map(|f| field("mail", &f.value, &f.label)))
-            .children(c.addresses.iter().map(|f| field("map-pin", &f.value, &f.label)))
+        card(id, c, photo)
             .when(peer.is_some() || first_number.is_some(), |d| {
                 d.child(
                     div()
@@ -187,6 +132,84 @@ impl GuildApp {
             })
             .into_any_element()
     }
+}
+
+/// The card itself: `photo`, or their initial, and what's on it.
+fn card(id: usize, c: &ContactView, photo: Option<AnyElement>) -> Stateful<Div> {
+    let face = photo.unwrap_or_else(|| {
+        let initial: String = c.name.chars().find(|ch| ch.is_alphanumeric()).map(|ch| ch.to_uppercase().collect()).unwrap_or_else(|| "?".into());
+        div()
+            .size(px(48.))
+            .rounded_full()
+            .bg(t::accent())
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(gpui::white())
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_lg()
+            .child(SharedString::from(initial))
+            .into_any_element()
+    });
+    let field = |icon: &'static str, value: &str, label: &str| {
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_sm()
+            .child(tw::icon(icon, px(14.)).text_color(t::muted()))
+            .child(div().text_color(t::text()).child(SharedString::from(value.to_string())))
+            .when(!label.is_empty(), |d| d.child(div().text_xs().text_color(t::faint()).child(SharedString::from(label.to_string()))))
+    };
+    div()
+        .id(("contact-card", id))
+        .w(px(340.))
+        .mt_1()
+        .p_3()
+        .rounded(px(8.))
+        .bg(t::sidebar())
+        .border_1()
+        .border_color(t::border())
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(face)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .flex()
+                        .flex_col()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(tw::line(&c.name, px(16.))))
+                        .when(!c.organization.is_empty(), |d| d.child(div().text_xs().text_color(t::muted()).child(SharedString::from(c.organization.clone())))),
+                ),
+        )
+        .children(c.numbers.iter().map(|f| field("phone", &f.value, &f.label)))
+        .children(c.emails.iter().map(|f| field("mail", &f.value, &f.label)))
+        .children(c.addresses.iter().map(|f| field("map-pin", &f.value, &f.label)))
+}
+
+/// One about to be sent (app/share_contact.rs), as they'll see it: its
+/// buttons are there and do nothing.
+pub(super) fn contact_preview(c: &ContactView, face: Option<Div>) -> AnyElement {
+    use gpui_kit::component::Disableable as _;
+    card(usize::MAX, c, face.map(|f| f.into_any_element()))
+        .when(c.aci.is_some() || !c.numbers.is_empty(), |d| {
+            d.child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .pt_1()
+                    .when(c.aci.is_some(), |d| d.child(Button::new("preview-message").small().primary().label("Message").disabled(true)))
+                    .when(!c.numbers.is_empty(), |d| d.child(Button::new("preview-copy").small().label("Copy number").disabled(true))),
+            )
+        })
+        .into_any_element()
 }
 
 /// A payment or gift badge: what happened, and that the phone has it.

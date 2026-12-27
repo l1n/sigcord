@@ -1,0 +1,33 @@
+{
+ "about": "The words of the contact card's form, and its boxes' lengths.",
+ "core": "guild_core::share_contact::words",
+ "pure": "share_contact_words",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": {
+    "menu": "Contact",
+    "menu_note": "Someone's name, and how to reach them",
+    "pick": "Select contact",
+    "search": "Search",
+    "nobody": "No contacts",
+    "type_in": "Type one in",
+    "type_in_note": "A name, with a number or an email",
+    "device": "From this phone's contacts",
+    "device_note": "sigcord sees only the one you pick",
+    "title": "Share contact",
+    "note": "They get what's in the card, and nothing else.",
+    "name": "Name",
+    "choose": "Choose what to share",
+    "number": "Add a phone number",
+    "email": "Add an email",
+    "preview": "Preview",
+    "send": "Send contact",
+    "name_max": 100,
+    "number_max": 40,
+    "email_max": 254
+   }
+  }
+ ]
+}

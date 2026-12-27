@@ -268,6 +268,7 @@ impl Engine {
             && matches!(self.level_of(g), NotifyLevel::All | NotifyLevel::Default)
             && !self.is_muted(g)
             && !self.my_presence.do_not_disturb()
+            && self.profile_lets(g, crate::notify_profiles::Kind::Reaction)
             && self.lookup(target).is_some_and(|m| !m.deleted)
     }
 

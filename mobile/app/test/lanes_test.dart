@@ -81,6 +81,8 @@ void main() {
         body: AttachmentView(store: store, a: const {'id': 'p1', 'content_type': 'image/jpeg', 'size': 2000, 'width': 400, 'height': 300, 'kind': 'picture'}),
       ),
     ));
+    // Core says whether it may come by itself first (lib/downloads.dart).
+    await tester.pump();
     await tester.pump();
     expect(find.text('Can’t load on this network'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing, reason: 'no endless spinner');
@@ -94,6 +96,7 @@ void main() {
         body: AttachmentView(key: UniqueKey(), store: store, a: const {'id': 'p2', 'content_type': 'image/jpeg', 'size': 2000, 'kind': 'picture'}),
       ),
     ));
+    await tester.pump();
     await tester.pump();
     expect(find.text('Couldn’t load the image'), findsOneWidget);
   });

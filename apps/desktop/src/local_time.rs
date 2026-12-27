@@ -12,6 +12,13 @@ pub fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
+/// Here, for what core works out with no app to ask (a notification
+/// profile's schedule). C's clock, core's own way, can't say on Windows or
+/// in a browser.
+pub fn zone() -> guild_core::local_clock::Zone {
+    guild_core::local_clock::Zone::new(offset_at)
+}
+
 /// The local UTC offset (seconds east) at `ms`.
 pub fn offset_at(ms: u64) -> i32 {
     Tz.timestamp_millis_opt(ms as i64).single().map_or(0, |t| t.offset().fix().local_minus_utc())

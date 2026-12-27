@@ -9,7 +9,9 @@ all of it and the apps only post what it says (Shared logic).
 
 - **Core picks.** `maybe_notify` applies the settings, mutes and Do Not
   Disturb (our state, while we share it, as Discord's: unread counts and
-  mention badges still change; event reminders hold too). A message
+  mention badges still change; event reminders hold too), then the
+  notification profile that's on, if one is
+  ([its own note](notification-profiles.md)). A message
   AutoMod or the spam check flagged notifies as "Flagged by AutoMod",
   never its text. Each `Notification` carries the chat's read marker then
   (`read_up_to`).

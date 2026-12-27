@@ -467,7 +467,7 @@ pub enum BackendEvent {
 /// How our apps' payloads start: one magic per kind. Anything else in a
 /// NullMessage is Signal's own random padding, or a newer sigcord's: both
 /// are dropped unseen, so a new kind needs no word with older ones.
-pub const APP_PAYLOAD_MAGICS: &[&[u8]] = &[crate::friend_map::wire::MAGIC, crate::report::MAGIC, crate::server_folders::MAGIC];
+pub const APP_PAYLOAD_MAGICS: &[&[u8]] = &[crate::friend_map::wire::MAGIC, crate::report::MAGIC, crate::server_folders::MAGIC, crate::notify_profiles::MAGIC];
 /// The biggest app payload sent or taken (a handover between our own
 /// devices; a friend's is at most 1 KiB).
 pub const MAX_APP_PAYLOAD: usize = 61440;
@@ -576,6 +576,10 @@ pub struct OutgoingMessage {
     /// files to upload, by the id their `image` or `avatar` has here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pictures: Vec<crate::forward::Picture>,
+    /// How big its photos go ([`crate::photo_quality`]), made so before a
+    /// backend gets it. None: as they are (a GIF, a bridge's, a forward's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub photos: Option<crate::photo_quality::Quality>,
 }
 
 impl OutgoingMessage {
@@ -1097,6 +1101,10 @@ pub struct CallInfo {
     /// "ringing", "missed", "answered", "unanswered" (ours, not picked
     /// up) or "started" (a group call).
     pub state: String,
+    /// It never rang here: the notification profile that was on held it back
+    /// (see DESIGN.md, Notification profiles).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
 }
 
 impl CallInfo {
@@ -1105,6 +1113,7 @@ impl CallInfo {
         let kind = if self.video { "video call" } else { "voice call" };
         match self.state_at(now, at) {
             "ringing" => format!("📞 Incoming {kind}"),
+            "missed" if self.held => format!("📞 Missed {kind} {}", crate::notify_profiles::page::WHILE_ON),
             "missed" => format!("📞 Missed {kind}"),
             "answered" if self.outgoing => format!("📞 Outgoing {kind}"),
             "answered" => format!("📞 Incoming {kind}"),
@@ -1113,9 +1122,10 @@ impl CallInfo {
         }
     }
 
-    /// Ringing for over a minute without word means missed.
+    /// Ringing for over a minute without word means missed; one held back
+    /// is from the start, as in Signal.
     pub fn state_at(&self, now: u64, at: u64) -> &str {
-        if self.state == "ringing" && now > at.saturating_add(60_000) {
+        if self.state == "ringing" && (self.held || now > at.saturating_add(60_000)) {
             "missed"
         } else {
             &self.state

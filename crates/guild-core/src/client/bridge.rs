@@ -194,7 +194,7 @@ impl Client {
         // One damaged file mustn't lose the message.
         let mut ready = vec![];
         for a in attachments {
-            match self.ready_files(&[a], &crate::outbox::SendProgress::none()).await {
+            match self.ready_files(&[a], None, &crate::outbox::SendProgress::none()).await {
                 Ok(r) => ready.push(r),
                 Err(e) => tracing::warn!("a bridged post goes without a file: {e}"),
             }
@@ -252,7 +252,7 @@ impl Client {
     /// of at most 1 MB), for everyone in the server.
     pub async fn send_persona(&self, server: &ServerId, name: &str, path: &str) -> CResult<()> {
         let control = self.manifest(server).ok_or(ClientError::NoServer)?.control_group.id;
-        let ready = self.ready_files(&[path.to_string()], &crate::outbox::SendProgress::none()).await.map_err(BackendError::from)?;
+        let ready = self.ready_files(&[path.to_string()], None, &crate::outbox::SendProgress::none()).await.map_err(BackendError::from)?;
         // As it goes: the message says what it adds up to.
         let bytes = self.vault().read(&ready.paths[0]).map_err(|e| ClientError::Io(e.to_string()))?;
         if bytes.len() as u64 > crate::engine::bridge::MAX_PERSONA_BYTES {

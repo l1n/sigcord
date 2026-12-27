@@ -26,7 +26,6 @@
     "custom_status": 128,
     "message_page": 200,
     "history_wait_secs": 6,
-    "auto_fetch": 26214400,
     "ring_members": 16,
     "quick_reactions": [
      "❤️",

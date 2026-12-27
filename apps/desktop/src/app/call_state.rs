@@ -13,6 +13,13 @@ impl GuildApp {
         Around { blocked: self.client.blocked(), dnd: self.do_not_disturb(), ..Default::default() }
     }
 
+    /// The same for an event: a group's ring may be one that the
+    /// notification profile that's on holds back.
+    fn event_around(&self, ev: &CallEvent) -> Around {
+        let held = matches!(ev, CallEvent::GroupRing { group, .. } if !self.client.call_rings(group));
+        Around { held, ..self.call_around() }
+    }
+
     /// A button pressed, or the clock.
     pub(super) fn group_input(&mut self, input: CallInput, cx: &mut Context<Self>) {
         self.call.state.me = self.client.me();
@@ -35,7 +42,7 @@ impl GuildApp {
     /// What the engine said, about a call or a ring.
     pub(super) fn group_event(&mut self, ev: &CallEvent, cx: &mut Context<Self>) {
         self.call.state.me = self.client.me();
-        let around = self.call_around();
+        let around = self.event_around(ev);
         let actions = self.call.state.on_event(ev, &around, guild_core::ids::now_ms());
         self.do_call_actions(actions, cx);
     }

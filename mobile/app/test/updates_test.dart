@@ -961,6 +961,26 @@ void main() {
     await tester.pumpAndSettle();
     expect((native.asked.last, w.moved), ('move stop', true));
   });
+
+  // Do Not Disturb and notification profiles (the computer keeps to its
+  // banner then).
+  testWidgets('the notification is silent when notifications are held back', (tester) async {
+    final said = <Object?>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(UpdateNative.ch, (c) async {
+      said.add((c.arguments as Map)['quiet']);
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(UpdateNative.ch, null));
+    final o = UpdateOffer.fromJson(update('1.2.3', 12));
+    var on = false;
+    final native = UpdateNative();
+    await native.notify(o);
+    native.quiet = () => on;
+    await native.notify(o);
+    on = true;
+    await native.notify(o);
+    expect(said, [false, false, true]);
+  });
 }
 
 class _NoNative extends FakeNative {

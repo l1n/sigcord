@@ -194,7 +194,9 @@ and we can only take ourselves out.
 both apps: the group call, its stage, the rings coming in, and a 1:1
 call (`direct`, calls/direct.rs). Engine events and button presses go
 in (`on_event`, `on_input`), with what the call can't know (whom we've
-blocked, Do Not Disturb), and `CallAction`s come out for the app to do.
+blocked, Do Not Disturb, whether a [notification
+profile](notification-profiles.md) holds a ring back), and `CallAction`s
+come out for the app to do.
 The desktop holds it (`app/call_state.rs`); the phone keeps it as JSON
 between steps through `sg_pure`'s `call_state` (`calls::door`, which
 also reads the bridge's event shapes, since the phone's events come

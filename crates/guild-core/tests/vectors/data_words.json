@@ -1,0 +1,25 @@
+{
+ "about": "The words of Settings, Data and storage, and of its storage page, that take nothing.",
+ "core": "guild_core::data_settings::words",
+ "pure": "data_words",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": {
+    "title": "Data and storage",
+    "storage": {
+     "title": "Manage storage",
+     "kinds": "Storage usage",
+     "chats": "Chats",
+     "nothing": "Nothing here takes any space yet",
+     "no_files": "No files here",
+     "loading": "Calculating…",
+     "delete": "Delete",
+     "delete_all": "Delete All Files",
+     "note": "Deleting a file removes it from this device. Its message stays."
+    }
+   }
+  }
+ ]
+}

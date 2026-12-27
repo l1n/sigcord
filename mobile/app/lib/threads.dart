@@ -14,6 +14,7 @@ import 'composer_held.dart';
 import 'composer_lists.dart';
 import 'composer_notice.dart';
 import 'copy_ids.dart';
+import 'downloads.dart' show PhotoQualityRow;
 import 'emoji.dart';
 import 'forum.dart';
 import 'jump.dart';
@@ -26,6 +27,7 @@ import 'paste.dart';
 import 'pure.dart';
 import 'row_sheet.dart';
 import 'scheduled.dart';
+import 'share_contact.dart';
 import 'slash_builtin.dart' show newestSeen, runSlash;
 import 'staging.dart';
 import 'store.dart';
@@ -332,9 +334,17 @@ class _ThreadScreenState extends State<ThreadScreen> {
   /// (paste.dart's PasteRefusal); takeFiles says the same after.
   String? _pasteRefused() => Pure.pasteRefusal(_channel, thread: thread, editing: editing != null);
 
-  /// The +: photos or files, to wait above the box (_stageAll).
-  Future<void> _attach() async {
-    _stageAll(await pickAttachments(context, waiting: staged, failed: _notice.show));
+  /// The +: photos or files, to wait above the box (_stageAll), or a
+  /// contact, offered only while we can send [now]: it goes at once.
+  Future<void> _attach({required bool now}) async {
+    _stageAll(await pickAttachments(context,
+        waiting: staged,
+        contact: now
+            ? () async {
+                if (mounted) await showShareContact(context, store, server: server, thread: thread['id'] as String);
+              }
+            : null,
+        failed: _notice.show));
   }
 
   Future<void> _load() async {
@@ -436,12 +446,13 @@ class _ThreadScreenState extends State<ThreadScreen> {
       // The first file takes the text as its caption, and the reply, as in
       // the channel; several go a message each (core's
       // start_attachments_in_thread), and a refusal queues none.
+      final photos = PhotoQualityRow.picked(files);
       await store.run(() async {
         try {
           await store.guild.call(
               files.isEmpty
                   ? 'start_in_thread'
-                  : files.length == 1
+                  : files.length == 1 && photos == null
                       ? 'start_attachment_in_thread'
                       : 'start_attachments_in_thread',
               {
@@ -449,10 +460,10 @@ class _ThreadScreenState extends State<ThreadScreen> {
             'id': thread['id'],
             if (files.isEmpty)
               'text': full
-            else if (files.length == 1)
+            else if (files.length == 1 && photos == null)
               ...{'path': files.single.path, 'caption': full}
             else
-              ...{'paths': [for (final f in files) f.path], 'caption': full},
+              ...{'paths': [for (final f in files) f.path], 'caption': full, if (photos != null) 'photos': photos},
             if (r != null) ...{
               'group': thread['group'],
               'reply_to': {'author': r['author'], 'sent_at': r['sent_at']},
@@ -798,7 +809,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
                 if (editing == null)
                   IconButton(
                     tooltip: 'Attach a file',
-                    onPressed: staging ? _attach : null,
+                    onPressed: staging ? () => _attach(now: canReply && editing == null && slowLeft <= 0 && timedOut == null && gate == null) : null,
                     icon: Icon(Icons.add_circle_rounded, color: Palette.muted),
                   ),
                 Expanded(

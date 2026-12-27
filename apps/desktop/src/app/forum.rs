@@ -164,6 +164,8 @@ impl GuildApp {
                 .justify_center()
                 .child(div().size(px(48.)).rounded_full().bg(rgba(0x000000aa)).flex().items_center().justify_center().child(tw::icon("play", px(22.)).text_color(t::on_fill())))
                 .into_any_element(),
+            // Waits to be asked for (downloads.rs): the post shows it.
+            Some(a) if !self.comes(&a) => div().size_full().flex().items_center().justify_center().child(tw::icon("arrow-down", px(32.)).text_color(t::faint())).into_any_element(),
             Some(a) => match self.attachment_image(&AttSrc::Remote(a), cx) {
                 Some(Loaded::Image(image, _)) => img(image).w(px(W)).h(px(H)).object_fit(ObjectFit::Cover).into_any_element(),
                 Some(_) => div().size_full().flex().items_center().justify_center().child(tw::icon("file", px(32.)).text_color(t::faint())).into_any_element(),

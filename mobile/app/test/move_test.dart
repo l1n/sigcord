@@ -144,7 +144,7 @@ void main() {
             onPressed: () async => done = await Navigator.of(context).push<bool>(MaterialPageRoute(
                 builder: (_) => RestoreScreen(
                       guild: g,
-                      file: const PickedFile(path: '/data/move-in/backup.sgbackup', name: 'sigcord-move.sgbackup', size: 4096, mime: ''),
+                      file: PickedFile(path: '/data/move-in/backup.sgbackup', name: 'sigcord-move.sgbackup', size: 4096, mime: ''),
                       recoveryKey: 'ABCD-EFGH',
                       onRestored: () async => said++,
                     ))),
@@ -179,7 +179,7 @@ void main() {
             onPressed: () async => done = await Navigator.of(context).push<bool>(MaterialPageRoute(
                 builder: (_) => RestoreScreen(
                       guild: g,
-                      file: const PickedFile(path: '/b', name: 'b', size: 1, mime: ''),
+                      file: PickedFile(path: '/b', name: 'b', size: 1, mime: ''),
                       recoveryKey: 'K',
                       onRestored: () async => said++,
                     ))),

@@ -129,8 +129,12 @@ class UpdateNative {
   /// A private folder for downloads.
   Future<String?> dir() => _call<String>('dir');
 
-  /// "Update available", once per version.
-  Future<void> notify(UpdateOffer o) => _call('notify', {'name': o.name, 'code': o.code});
+  /// Do Not Disturb, or a notification profile is on (the store says).
+  bool Function()? quiet;
+
+  /// "Update available", once per version; without a sound while it's
+  /// [quiet]. It still shows: away from the app there's no other sign of it.
+  Future<void> notify(UpdateOffer o) => _call('notify', {'name': o.name, 'code': o.code, 'quiet': quiet?.call() ?? false});
 
   /// The version whose notification opened us, once.
   Future<int?> takeLaunch() async => (await _call<num>('takeLaunch'))?.toInt();

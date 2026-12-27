@@ -17,12 +17,14 @@ import 'calls.dart';
 import 'chat_folders.dart';
 import 'emoji.dart' show maybeHasEmoji;
 import 'drafts.dart';
+import 'downloads.dart';
 import 'enter_key.dart';
 import 'forward.dart' show Forwarding;
 import 'jump.dart' show ScrollSpots, actedSince, messageKey;
 import 'lock_call.dart';
 import 'native.dart';
 import 'notify.dart';
+import 'notify_profiles.dart';
 import 'peeks.dart';
 import 'pure.dart';
 import 'sending.dart' show Uploads, replyThrough;
@@ -41,7 +43,8 @@ class GuildStore extends ChangeNotifier {
     _sub = guild.changes.listen(_onChange);
     calls = CallController(CallService.pick(guild, demo: demo), sounds: Soundboard(guild))
       ..nameOf = nameOf
-      ..notice = showNotice;
+      ..notice = showNotice
+      ..mayRing = notifyProfiles.rings;
     calls.addListener(_callChanged);
     // The call screen before the ring's notification: its full-screen
     // intent shows it.
@@ -58,13 +61,17 @@ class GuildStore extends ChangeNotifier {
   /// Home's plain chats: Signal's folders, pins and archive (chat_folders.dart).
   late final HomeChats homeChats = HomeChats(guild.call, notifyListeners, () => group);
 
+  /// Which notification profile is on (notify_profiles.dart).
+  late final NotifyProfiles notifyProfiles = NotifyProfiles(guild.call, guild.changes, say: showNotice);
+
   /// What Enter does in a message box (enter_key.dart).
   late final EnterKey enterKey = EnterKey(guild.call, notifyListeners);
 
   /// Android updates from the update group (updates.dart; core watches it
   /// and keeps it out of every list).
   /// One installing by itself waits for any call to end.
-  late final UpdateWatcher updates = UpdateWatcher.of(guild, inCall: () => calls.active || calls.groupRing != null, calls: calls);
+  late final UpdateWatcher updates = UpdateWatcher.of(guild, inCall: () => calls.active || calls.groupRing != null, calls: calls)
+    ..native.quiet = (() => calls.dnd || notifyProfiles.on != null);
 
   // ---- rings while the app is closed (background.dart)
   String? _ringKey;
@@ -301,11 +308,13 @@ class GuildStore extends ChangeNotifier {
 
   Future<void> init() async {
     await loadCatalog();
+    unawaited(Downloads.of(this).start());
     final m = await guild.call('me') as Json;
     me = m['aci'] as String;
     myName = m['name'] as String? ?? '';
     calls.me = me;
     unawaited(_callsBlocked());
+    unawaited(notifyProfiles.load());
     caps = await guild.call('capabilities') as Json;
     readAtNewest = await guild.call('read_at_newest').catchError((_) => false) == true;
     try {
@@ -390,6 +399,10 @@ class GuildStore extends ChangeNotifier {
         // (scheduled.dart).
         if (!isHome) return;
         _dirty.add('tree');
+      case 'downloads':
+        // What may come by itself changed (downloads.dart).
+        Downloads.of(this).changed();
+        return;
       case 'profile':
         // A new photo or name: fetched again when next shown.
         _avatars.remove(c['who']);
@@ -1280,7 +1293,8 @@ class GuildStore extends ChangeNotifier {
   /// them: a refusal queues none, and the composer puts them all back
   /// ([send]).
   Future<bool> sendAttachments(List<PickedFile> files, String caption) async {
-    if (files.length == 1) return sendAttachment(files.single, caption);
+    final photos = PhotoQualityRow.picked(files);
+    if (files.length == 1 && photos == null) return sendAttachment(files.single, caption);
     var taken = false;
     await run(() async {
       final g = group;
@@ -1290,6 +1304,7 @@ class GuildStore extends ChangeNotifier {
         'group': g,
         'paths': [for (final f in files) f.path],
         'caption': caption,
+        if (photos != null) 'photos': photos,
         if (r != null) 'reply_to': {'author': r['author'], 'sent_at': r['sent_at']},
       });
       taken = true;
@@ -1312,7 +1327,7 @@ class GuildStore extends ChangeNotifier {
       if (ext == null) throw 'View-once is for photos and videos.';
       final path = await pathWithExtension(file, ext);
       try {
-        await guild.call('send_view_once', {'group': g, 'path': path});
+        await guild.call('send_view_once', {'group': g, 'path': path, if (file.photos != null) 'photos': file.photos});
       } catch (_) {
         // Refused, it goes back above the composer, under its own name.
         if (path != file.path && await File(path).exists()) await File(path).rename(file.path);
@@ -1436,7 +1451,9 @@ class GuildStore extends ChangeNotifier {
       try {
         if (local != null) return await File(local).readAsBytes();
         final b64 = await guild.call('attachment', {'id': a['id']});
-        return base64Decode(b64 as String);
+        final b = base64Decode(b64 as String);
+        Downloads.of(this).here(a);
+        return b;
       } catch (e) {
         // File servers that don't answer here: it stays failed, a calm note,
         // until a retry or the connection's back (retryFiles). Asked again on
@@ -1448,6 +1465,12 @@ class GuildStore extends ChangeNotifier {
         return null;
       }
     }();
+  }
+
+  /// Deleted from this phone ([Downloads.deleted]).
+  Future<void> forgetFiles(List<String> ids) async {
+    ids.forEach(_files.remove);
+    await dropCopies(await NativeFiles.tempDir(), ids);
   }
 
   void _fileFailed(Object e, void Function() forget) {
@@ -1487,9 +1510,8 @@ class GuildStore extends ChangeNotifier {
     final dir = await NativeFiles.tempDir();
     final local = a['local_path'] as String?;
     final raw = a['id'] as String? ?? 'sent-${local.hashCode.toUnsigned(32)}';
-    final id = raw.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
     final name = attachmentName(a).replaceAll(RegExp(r'[/\\\x00]'), '_');
-    final f = File('$dir/${id.length > 64 ? id.substring(0, 64) : id}/$name');
+    final f = File('$dir/${copyFolder(raw)}/$name');
     if (!await f.exists()) {
       final b = await attachmentBytes(a);
       if (b == null) throw 'Couldn’t download $name';
@@ -1661,6 +1683,13 @@ class GuildStore extends ChangeNotifier {
         await guild.call('send_poll', {'group': group, 'question': question, 'options': options, 'allow_multiple': multiple});
         await _afterSend();
       });
+
+  /// A contact card (share_contact.dart) to a chat, or a thread: [to] says
+  /// which. The form says what went wrong.
+  Future<void> shareContact(Json to, Json draft) async {
+    await guild.call('share_contact', {...to, 'draft': draft});
+    await _afterSend();
+  }
 
   /// Our vote in a poll: [options] replaces any earlier one (empty withdraws it).
   Future<void> vote(Json msg, List<int> options) => run(() async {
@@ -2020,6 +2049,7 @@ class GuildStore extends ChangeNotifier {
     if (_ringKey != null) NativeBackground.ring(null);
     lockCall.dispose();
     calls.dispose();
+    notifyProfiles.dispose();
     updates.dispose();
     _notes.close();
     _sub.cancel();

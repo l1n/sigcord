@@ -28,6 +28,7 @@ mod link_cards;
 pub mod mapping;
 mod names;
 mod new_group;
+mod notify_profiles;
 mod pack_list;
 mod profile;
 mod profile_misses;

@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 const ALLOWED: &[(&str, &str, &str)] = &[
     ("app/home_chats.rs", "settings_section", "Drawn by Privacy & Safety (`UserSettings::render`, safety.rs): the form's update, not the app's."),
     ("app/stories/mod.rs", "settings_section", "Drawn by Privacy & Safety (`UserSettings::render`, safety.rs): the form's update, not the app's."),
+    ("app/data_storage.rs", "settings_section", "Only in the closures it gives its choices, which their clicks run (`choices`); drawn by `UserSettings::render` (safety.rs), the form's update."),
     ("updates/settings.rs", "section", "Drawn by Privacy & Safety (`UserSettings::render`, safety.rs): the form's update, not the app's."),
     ("templates.rs", "settings_body", "Drawn by Server Settings' Template page (settings.rs): the settings form's update."),
     ("discovery.rs", "new", "`InvitesPage::new` and `DiscoveryPage::new`, made as Server Settings draws those pages (settings.rs): the settings form's update."),

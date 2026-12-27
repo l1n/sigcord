@@ -8,7 +8,8 @@
 //! So are our own username and its link (docs/design/own-profile.md, Our
 //! username), which are never logged.
 //!
-//! And the call links our devices made (call_link_sync.rs).
+//! And the call links our devices made (call_link_sync.rs), and Signal's
+//! notification profiles (notify_profiles.rs).
 //!
 //! Read only: nothing here writes a storage record, and nothing may. presage's
 //! own sync reads the same records for contacts, groups and settings but
@@ -16,7 +17,7 @@
 //! storage credentials and the manifest; the records themselves only when
 //! the manifest's version moved since our last read.
 
-use crate::{admin, call_link_sync, mapping, other, stories, Mgr};
+use crate::{admin, call_link_sync, mapping, notify_profiles, other, stories, Mgr};
 use base64::Engine as _;
 use guild_core::backend::BResult;
 use guild_core::chats::{ChatFolder, ChatMarks, ChatOrganisation};
@@ -66,7 +67,8 @@ pub(crate) async fn read(m: &Mgr, cache: &Cache) -> BResult<ChatOrganisation> {
     for chunk in ids.chunks(READ_CHUNK) {
         records.extend(storage.read_items(chunk.to_vec(), Some(&manifest.record_ikm)).await.map_err(other)?);
     }
-    let org = organise(&crate::me_of(m), records);
+    let mut org = organise(&crate::me_of(m), records);
+    org.profiles.version = manifest.version;
     tracing::info!(
         folders = org.folders.len(),
         pinned = org.pinned.len(),
@@ -79,12 +81,13 @@ pub(crate) async fn read(m: &Mgr, cache: &Cache) -> BResult<ChatOrganisation> {
     Ok(org)
 }
 
-/// The records that say anything about chats, and our call links.
+/// The records that say anything about chats, our call links and
+/// notification profiles.
 fn wanted(manifest: &ManifestRecord) -> Vec<Vec<u8>> {
     manifest
         .identifiers
         .iter()
-        .filter(|id| matches!(id.r#type(), Type::Account | Type::Contact | Type::Groupv2 | Type::ChatFolder | Type::StoryDistributionList | Type::CallLink))
+        .filter(|id| matches!(id.r#type(), Type::Account | Type::Contact | Type::Groupv2 | Type::ChatFolder | Type::StoryDistributionList | Type::CallLink | Type::NotificationProfile))
         .map(|id| id.raw.clone())
         .collect()
 }
@@ -121,6 +124,7 @@ pub(crate) fn organise(me: &Aci, records: impl IntoIterator<Item = StorageRecord
                 }
                 // Stories' settings (see DESIGN.md, Stories).
                 stories::account(&mut org, &a);
+                notify_profiles::account(&mut org.profiles, &a);
             }
             Some(Record::Contact(c)) => {
                 let Some(g) = mapping::aci_from(Some(&c.aci), Some(&c.aci_binary)).and_then(|a| dm_group(&a)) else { continue };
@@ -155,6 +159,7 @@ pub(crate) fn organise(me: &Aci, records: impl IntoIterator<Item = StorageRecord
             }
             Some(Record::ChatFolder(f)) if f.deleted_at_timestamp_ms == 0 && !f.identifier.is_empty() => org.folders.push(folder(&f)),
             Some(Record::CallLink(l)) => org.call_links.push(call_link_sync::of_record(l)),
+            Some(Record::NotificationProfile(p)) => org.profiles.list.extend(notify_profiles::profile(&p)),
             Some(Record::StoryDistributionList(l)) => org.story_lists.extend(stories::list(&l)),
             _ => {}
         }
@@ -183,7 +188,7 @@ fn pinned_chat(p: &PinnedConversation) -> Option<GroupId> {
     }
 }
 
-fn recipient_chat(r: &Recipient) -> Option<GroupId> {
+pub(crate) fn recipient_chat(r: &Recipient) -> Option<GroupId> {
     match r.identifier.as_ref()? {
         recipient::Identifier::Contact(c) => mapping::aci_from(Some(&c.service_id), Some(&c.service_id_binary)).and_then(|a| dm_group(&a)),
         recipient::Identifier::GroupMasterKey(mk) => group_of(mk),
@@ -207,7 +212,7 @@ fn folder(f: &ChatFolderRecord) -> ChatFolder {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use presage::proto::{account_record, ContactRecord, GroupV2Record};
     use presage::proto::sync_message::FetchLatest;
@@ -227,7 +232,7 @@ mod tests {
 
     // Protobuf by hand, so the test checks field numbers against Signal's
     // StorageService.proto rather than against our own reading of it.
-    fn key(field: u32, wire: u8, out: &mut Vec<u8>) {
+    pub(crate) fn key(field: u32, wire: u8, out: &mut Vec<u8>) {
         varint(((field as u64) << 3) | wire as u64, out);
     }
     fn varint(mut v: u64, out: &mut Vec<u8>) {
@@ -237,11 +242,11 @@ mod tests {
         }
         out.push(v as u8);
     }
-    fn num(field: u32, v: u64, out: &mut Vec<u8>) {
+    pub(crate) fn num(field: u32, v: u64, out: &mut Vec<u8>) {
         key(field, 0, out);
         varint(v, out);
     }
-    fn bytes(field: u32, b: &[u8], out: &mut Vec<u8>) {
+    pub(crate) fn bytes(field: u32, b: &[u8], out: &mut Vec<u8>) {
         key(field, 2, out);
         varint(b.len() as u64, out);
         out.extend_from_slice(b);
@@ -444,9 +449,9 @@ mod tests {
         use presage::proto::manifest_record::Identifier;
         let id = |t: Type, n: u8| Identifier { raw: vec![n], r#type: t as i32 };
         let manifest = ManifestRecord {
-            identifiers: vec![id(Type::Account, 1), id(Type::Contact, 2), id(Type::Groupv1, 3), id(Type::Groupv2, 4), id(Type::StoryDistributionList, 5), id(Type::ChatFolder, 6), id(Type::CallLink, 7)],
+            identifiers: vec![id(Type::Account, 1), id(Type::Contact, 2), id(Type::Groupv1, 3), id(Type::Groupv2, 4), id(Type::StoryDistributionList, 5), id(Type::ChatFolder, 6), id(Type::CallLink, 7), id(Type::NotificationProfile, 8)],
             ..Default::default()
         };
-        assert_eq!(wanted(&manifest), [vec![1], vec![2], vec![4], vec![5], vec![6], vec![7]]);
+        assert_eq!(wanted(&manifest), [vec![1], vec![2], vec![4], vec![5], vec![6], vec![7], vec![8]]);
     }
 }

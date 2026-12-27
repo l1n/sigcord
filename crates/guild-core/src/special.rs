@@ -78,9 +78,28 @@ pub struct ContactCard {
     pub emails: Vec<ContactField>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub addresses: Vec<ContactField>,
+    /// Their Signal account, if it was shared (Signal's own since 2026).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aci: Option<Aci>,
     /// Fetched like any attachment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<Attachment>,
+}
+
+impl ContactCard {
+    /// As it's shown. `owner`: the Signal account a number belongs to, if
+    /// we know it.
+    pub fn view(&self, owner: &dyn Fn(&str) -> Option<Aci>) -> ContactView {
+        ContactView {
+            name: if self.name.is_empty() { UNKNOWN_CONTACT.into() } else { self.name.clone() },
+            organization: if self.organization == self.name { String::new() } else { self.organization.clone() },
+            numbers: self.numbers.clone(),
+            emails: self.emails.clone(),
+            addresses: self.addresses.clone(),
+            avatar: self.avatar.clone(),
+            aci: self.aci.clone().or_else(|| self.numbers.iter().find_map(|f| owner(&f.value))).map(|a| a.0),
+        }
+    }
 }
 
 /// A number, email or address, with its label ("Mobile", "Work", or the
@@ -156,8 +175,8 @@ pub struct ContactView {
     pub addresses: Vec<ContactField>,
     #[serde(default)]
     pub avatar: Option<Attachment>,
-    /// A Signal account we know by one of its numbers: Message opens a
-    /// chat with it. Signal Desktop offers Message only then too.
+    /// The Signal account on the card, or one we know by one of its
+    /// numbers: Message opens a chat with it.
     #[serde(default)]
     pub aci: Option<String>,
 }
@@ -229,18 +248,7 @@ impl Special {
                     Some(name) => format!("👤 Contact: {name}"),
                     None => "👤 Contact".into(),
                 };
-                v.contacts = cards
-                    .iter()
-                    .map(|c| ContactView {
-                        name: if c.name.is_empty() { UNKNOWN_CONTACT.into() } else { c.name.clone() },
-                        organization: if c.organization == c.name { String::new() } else { c.organization.clone() },
-                        numbers: c.numbers.clone(),
-                        emails: c.emails.clone(),
-                        addresses: c.addresses.clone(),
-                        avatar: c.avatar.clone(),
-                        aci: c.numbers.iter().find_map(|f| (n.number_owner)(&f.value)).map(|a| a.0),
-                    })
-                    .collect();
+                v.contacts = cards.iter().map(|c| c.view(n.number_owner)).collect();
             }
             Special::Payment { what, amount, note } => {
                 v.icon = "💳".into();

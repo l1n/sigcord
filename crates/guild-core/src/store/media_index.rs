@@ -8,7 +8,8 @@
 //! page reads the messages themselves. An older version of the app opening
 //! the store after that writes messages without it, so how many there were,
 //! and how far what the backend gave us was saved, are kept too: another
-//! number at the next open, and it's made again.
+//! number at the next open, and it's made again. Which messages a file is
+//! of ([`super::files`]) is made with it, in the same reading.
 
 use super::*;
 use crate::chat_media::{tabs_of, Tab};
@@ -16,13 +17,14 @@ use crate::chat_media::{tabs_of, Tab};
 /// (group, tab, sent_at, author) → ().
 const MEDIA: TableDefinition<(&[u8], u8, u64, &str), ()> = TableDefinition::new("media");
 /// JSON of a [`State`].
-const STATE: TableDefinition<(), &[u8]> = TableDefinition::new("media_state");
+pub(super) const STATE: TableDefinition<(), &[u8]> = TableDefinition::new("media_state");
 
 /// A message's key: when, whose.
 pub(crate) type Key = (u64, Aci);
 
-/// Of [`tabs_of`] and the table: another, and it's made again.
-const VERSION: u32 = 1;
+/// Of [`tabs_of`] and the tables ([`files`]' too): another, and they're
+/// made again.
+const VERSION: u32 = 2;
 /// How many messages a page reads for itself where there's no index yet.
 const READ: usize = 4000;
 
@@ -94,6 +96,30 @@ pub(super) fn up_to(t: &impl ReadableTable<(), u64>) -> Result<u64, StoreError> 
     Ok(t.get(()).map_err(err)?.map_or(0, |v| v.value()))
 }
 
+/// Every message under a tab, once each.
+pub(super) fn messages(r: &redb::ReadTransaction) -> Result<BTreeSet<([u8; 32], u64, String)>, StoreError> {
+    let mut out = BTreeSet::new();
+    for e in r.open_table(MEDIA).map_err(err)?.iter().map_err(err)? {
+        let k = e.map_err(err)?.0;
+        let (g, _, sent_at, author) = k.value();
+        if let Ok(g) = g.try_into() {
+            out.insert((g, sent_at, author.to_string()));
+        }
+    }
+    Ok(out)
+}
+
+/// What it takes, in bytes.
+pub(super) fn size(r: &redb::ReadTransaction) -> Result<u64, StoreError> {
+    let s = r.open_table(MEDIA).map_err(err)?.stats().map_err(err)?;
+    Ok(s.stored_bytes() + s.metadata_bytes() + s.fragmented_bytes())
+}
+
+/// Whether all of it is made.
+pub(super) fn made(t: &impl ReadableTable<(), &'static [u8]>) -> bool {
+    State::of(t).is_some_and(|s| s.next.is_none())
+}
+
 /// At open: whether what's there can be gone on with.
 pub(super) fn check(w: &redb::WriteTransaction) -> Result<(), StoreError> {
     let messages = w.open_table(MESSAGES).map_err(err)?.len().map_err(err)?;
@@ -101,8 +127,9 @@ pub(super) fn check(w: &redb::WriteTransaction) -> Result<(), StoreError> {
     let state = State::of(&w.open_table(STATE).map_err(err)?);
     if state.is_some_and(|s| (s.version, s.messages, s.saved) == (VERSION, messages, saved)) {
         w.open_table(MEDIA).map_err(err)?;
-        return Ok(());
+        return files::check(w, false);
     }
+    files::check(w, true)?;
     w.delete_table(MEDIA).map_err(err)?;
     w.open_table(MEDIA).map_err(err)?;
     let next = (messages > 0).then(|| (GroupId([0; 32]), 0, String::new()));
@@ -119,9 +146,11 @@ impl Store {
     /// Make some more of the index, from up to `most` messages; whether
     /// there's more to make.
     pub fn index_media(&self, most: usize) -> Result<bool, StoreError> {
+        let mut cached = self.cache_bytes.lock().unwrap();
         let w = self.db.begin_write().map_err(err)?;
         let more = {
             let msgs = w.open_table(MESSAGES).map_err(err)?;
+            let mut files = files::Files::open(&w)?;
             let mut index = Index::open(&w)?;
             let Some(mut state) = State::of(&index.state) else { return Ok(false) };
             let Some((g, at, who)) = state.next.take() else { return Ok(false) };
@@ -137,12 +166,17 @@ impl Store {
                 left -= 1;
                 if let Ok(m) = serde_json::from_slice::<StoredMessage>(v.value()) {
                     index.put(&GroupId(group), &m, false)?;
+                    files.add(&MessageRef { group: GroupId(group), author: Aci(author.to_string()), sent_at }, &m)?;
                 }
             }
             state.put(&mut index.state)?;
             state.next.is_some()
         };
         w.commit().map_err(err)?;
+        if !more {
+            // Now it's known which downloads no message has.
+            *cached = files::cache_bytes(&self.db)?;
+        }
         Ok(more)
     }
 
@@ -181,6 +215,21 @@ impl Store {
         }
         Ok((out, None))
     }
+}
+
+/// Tests: all of it is still to be made.
+#[cfg(test)]
+pub(super) fn unmake(s: &Store) {
+    let w = s.db.begin_write().unwrap();
+    w.delete_table(MEDIA).unwrap();
+    w.open_table(MEDIA).unwrap();
+    files::check(&w, true).unwrap();
+    {
+        let mut t = w.open_table(STATE).unwrap();
+        let had = State::of(&t).unwrap();
+        State { next: Some((GroupId([0; 32]), 0, String::new())), ..had }.put(&mut t).unwrap();
+    }
+    w.commit().unwrap();
 }
 
 #[cfg(test)]

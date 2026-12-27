@@ -29,11 +29,13 @@
   and shares member sets between channels with the same visibility.
 * **Offline.** Memory is only a cache; history is on disk. Downloaded
   attachments and sticker images (custom emoji) are kept in the same
-  database (`blob_budget`, 512 MB, least recently used first), so what you
-  have seen stays readable with no network. `stages.rs::offline_after_restart_shows_everything_seen`
-  restarts a client on a backend where every network call fails and pages
-  back through the whole history. Attachments never opened aren't
-  downloaded. A newly linked device has no history from before it was
+  database, so what you have seen stays readable with no network. A
+  message's files stay as long as it does; what no message has (stickers,
+  GIPHY's pictures, a story's photo) has a budget (`blob_budget`, 512 MB,
+  least recently used first; storage-and-downloads.md, What goes by itself).
+  `stages.rs::offline_after_restart_shows_everything_seen` restarts a client
+  on a backend where every network call fails and pages back through the
+  whole history. Attachments never shown or opened aren't downloaded. A newly linked device has no history from before it was
   linked unless the phone transfers it (below).
 * **The desktop as a Mac app** (`apps/desktop/bundle.sh`). `./dev signal`
   and `./dev install` wrap the presage build in signal-guilds.app, put it

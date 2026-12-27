@@ -241,7 +241,7 @@ impl GuildApp {
         let (w, h) = (32., 56.);
         let inner: AnyElement = match &s.body {
             StoryBody::Text(t) => card::text_card(t, s.text.as_ref(), w, h, false, cx).into_any_element(),
-            StoryBody::File { attachment, .. } if !s.video => match self.attachment_image(&AttSrc::Remote(attachment.clone()), cx) {
+            StoryBody::File { attachment, .. } if !s.video && self.comes(attachment) => match self.attachment_image(&AttSrc::Remote(attachment.clone()), cx) {
                 Some(Loaded::Image(i, _)) => img(i).size_full().object_fit(ObjectFit::Cover).into_any_element(),
                 _ => div().into_any_element(),
             },

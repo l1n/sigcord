@@ -50,6 +50,10 @@ pub struct Draft {
     pub thread: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub view_once: bool,
+    /// How big its photos go, chosen above the composer; None: the
+    /// setting's when it goes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub photos: Option<crate::photo_quality::Quality>,
 }
 
 /// One waiting for its time, as the store keeps it.

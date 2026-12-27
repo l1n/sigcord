@@ -119,4 +119,13 @@ mod tests {
         // The send log leaves out what this says yes to.
         assert!(is_app_payload(&guild_core::server_folders::encode(&Default::default())));
     }
+
+    /// Nor do our notification profiles look like anything of Signal's.
+    #[test]
+    fn notification_profiles_are_ours() {
+        let me = Aci::new("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d");
+        let bytes = guild_core::notify_profiles::encode(&Default::default());
+        let sync = ContentBody::SynchronizeMessage(SyncMessage { padding: Some(bytes.clone()), ..Default::default() });
+        assert_eq!(event_of(&me, &me, 2, 7, &sync), Some(BackendEvent::AppPayload { from: me.clone(), device: 2, at: 7, bytes }));
+    }
 }

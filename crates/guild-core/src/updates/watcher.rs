@@ -107,6 +107,8 @@ struct State {
     /// Offers the app's checks refused (by key), this run.
     refused: HashSet<String>,
     fetch: bool,
+    /// The store has none of the group's files (any more).
+    tidied: bool,
     /// The download under way.
     download: Option<tokio::task::AbortHandle>,
 }
@@ -152,6 +154,7 @@ impl Watcher {
             error: None,
             refused: HashSet::new(),
             fetch: watch.fetch,
+            tidied: false,
             download: None,
         };
         let shared = Arc::new(Shared {
@@ -293,6 +296,7 @@ async fn run(sh: Arc<Shared>) {
                 sh.join().await;
             }
             sh.look();
+            sh.tidy().await;
         }
         let wake_join = async {
             match join_at {
@@ -396,6 +400,19 @@ impl Shared {
         self.publish(&st);
     }
 
+    /// Updates a version from before fetched into the message store go from
+    /// there, once a run.
+    async fn tidy(&self) {
+        let group = {
+            let st = self.state.lock().unwrap();
+            st.group.filter(|_| !st.tidied)
+        };
+        let Some(g) = group else { return };
+        let c = self.client.clone();
+        let done = tokio::task::spawn_blocking(move || c.drop_files_of(&g)).await;
+        self.state.lock().unwrap().tidied = done.unwrap_or(true);
+    }
+
     /// `o` is the offer now.
     fn offer(self: &Arc<Self>, st: &mut State, o: Option<Offer>) {
         if let Some(d) = st.download.take() {
@@ -457,7 +474,9 @@ impl Shared {
         // that's minutes: say it started.
         tracing::info!("updates: downloading {} ({}), {} MB", o.line.name, o.line.build, size.div_ceil(1 << 20));
         let limit = self.timing.download_limit;
-        let bytes = tokio::time::timeout(limit, self.client.attachment(&file.id))
+        // Not kept in the message store as well: that's as much again for
+        // every release.
+        let bytes = tokio::time::timeout(limit, self.client.attachment_unkept(&file.id))
             .await
             .map_err(|_| format!("the download took over {}", crate::fmt::long_duration(limit.as_secs())))?
             .map_err(|e| e.to_string())?;

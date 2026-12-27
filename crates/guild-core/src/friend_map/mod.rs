@@ -381,6 +381,19 @@ pub enum MapEvent {
     FriendArrived { who: Aci, name: String },
 }
 
+impl MapEvent {
+    /// Whose doing it is; None for the map's own, and ours.
+    pub fn whose(&self) -> Option<&Aci> {
+        match self {
+            MapEvent::Buzz { from } | MapEvent::Burst { from, .. } | MapEvent::Ask { from, .. } | MapEvent::Sticker { from, .. } => Some(from),
+            MapEvent::Bump { with, .. } => Some(with),
+            MapEvent::Answered { by, .. } | MapEvent::Watching { by } => Some(by),
+            MapEvent::FriendArrived { who, .. } => Some(who),
+            MapEvent::Changed | MapEvent::Arrived { .. } => None,
+        }
+    }
+}
+
 /// How much location the app should capture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]

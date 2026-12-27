@@ -53,7 +53,7 @@ class Updater(private val app: Context, private val channel: MethodChannel) {
                 }
                 "dir" -> result.success(dir().path)
                 "notify" -> {
-                    notice(call.argument<String>("name") ?: "", call.argument<Number>("code")?.toLong() ?: 0)
+                    notice(call.argument<String>("name") ?: "", call.argument<Number>("code")?.toLong() ?: 0, call.argument<Boolean>("quiet") == true)
                     result.success(null)
                 }
                 "takeLaunch" -> {
@@ -317,8 +317,9 @@ class Updater(private val app: Context, private val channel: MethodChannel) {
         channel.invokeMethod("result", mapOf("status" to ASK))
     }
 
-    /** "Update available", once per version; tapping it installs. */
-    private fun notice(name: String, code: Long) {
+    /** "Update available", once per version; tapping it installs. [quiet]:
+     * no heads-up and no sound, as NotificationCompat's setSilent does it. */
+    private fun notice(name: String, code: Long, quiet: Boolean) {
         if (code <= prefs.getLong(KEY_NOTIFIED, 0)) return
         if (!channel(app, manager)) return
         val open = Intent(app, MainActivity::class.java)
@@ -333,6 +334,7 @@ class Updater(private val app: Context, private val channel: MethodChannel) {
             .setAutoCancel(true)
             .setContentIntent(pi)
             .setGroup("sg-update")
+        if (quiet && Build.VERSION.SDK_INT >= 26) b.setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
         manager.notify(NOTICE_ID, b.build())
         prefs.edit().putLong(KEY_NOTIFIED, code).apply()
     }

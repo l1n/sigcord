@@ -181,6 +181,12 @@ fn run(name: &str, i: &Value) -> Option<Value> {
         "chat_media_line" => json!(guild_core::chat_media::line(i["size"].as_u64(), s("author"), at("at"), at("now"), b("clock24"))),
         "chat_media_words" => json!(guild_core::chat_media::words()),
         "chat_words" => json!(guild_core::chat_words::words()),
+        "data_words" => json!(guild_core::data_settings::words()),
+        "share_contact_words" => json!(guild_core::share_contact::words()),
+        "share_contact_view" => json!(guild_core::share_contact::view(&serde_json::from_value(i["draft"].clone()).unwrap())),
+        "share_contact_picked" => json!(guild_core::share_contact::Draft::of_picked(&serde_json::from_value(i["card"].clone()).unwrap())),
+        "download_label" => json!(guild_core::auto_download::download_label(u("size"))),
+        "quality_choice" => json!(guild_core::data_settings::quality_choice(&serde_json::from_value::<Vec<guild_core::staging::File>>(i["files"].clone()).unwrap(), serde_json::from_value(i["picked"].clone()).unwrap())),
         "mention_header" => json!(guild_core::chat_words::mention_header(s("query"))),
         "chat_welcome" => json!(guild_core::chat_words::welcome(s("kind"), s("name"), b("note_to_self"), b("locked"))),
         "reaction_tip" => {

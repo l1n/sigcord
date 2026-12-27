@@ -13,14 +13,15 @@
 #   android [TEST...]  on emulator 1 (sg_pixel; SG_EMU=2: 2), started and stopped as ./dev itest
 #                      does, through adb and uiautomator: the app is killed as Android
 #                      kills a background app (am kill), then Reply or Mark As Read is
-#                      pressed in the notification shade. TEST: away, wait or killed
-#                      (default: all)
+#                      pressed in the notification shade. TEST: away, wait, profile or
+#                      killed (default: all)
 #
 # The app is a debug (iOS) or profile (Android) build with SG_AUTODEMO, opened
 # with SG_OPEN=notify-actions (#announcements open, so #general notifies),
 # notify-fail (the next text fails) or notify-away (the demo's phone reads
 # Family, again and again: lib/notify_away_demo.dart) or notify-wait (it reads
-# some messages within the seconds they wait). Screenshots: build/out/itest-<platform>-notify-*.png.
+# some messages within the seconds they wait) or notify-profile (a notification
+# profile lets one chat through and not another). Screenshots: build/out/itest-<platform>-notify-*.png.
 # Logs: build/logs/notify-<platform>*.log. SG_NOTIFY_REUSE=1 skips the build and
 # takes the last one (build/out/sigcord-notify.apk, the simulator's Runner.app).
 set -euo pipefail
@@ -283,8 +284,38 @@ waits() {
   echo "✓ read elsewhere in time: never posted; not read: up after its wait"
 }
 
+# With a notification profile on, a chat that's not in it is never even
+# posted (Android's event log), one that is comes; and with it off again the
+# first one's next message comes, without the one held back.
+profile() {
+  echo "… a notification profile on"
+  adb logcat -b all -c
+  open_app notify-profile
+  local t0=$SECONDS log shown=""
+  until log="$(adb logcat -b main -b events -d | tr -d '\r' | grep -E 'SGPROFILE|notification_enqueue' || true)"; grep -qE '2 over|FAILED' <<< "$log"; do
+    (( SECONDS - t0 < 240 )) || fail "two rounds didn't end in time"
+    # Book Club's is up and Family's isn't, for the screenshot.
+    if [ -z "$shown" ] && grep -q 'SGPROFILE 1 on' <<< "$log" && [ -n "$(till 5 'loud 1' up)" ]; then
+      adb shell cmd statusbar expand-notifications; sleep 1; shot profile-on; adb shell cmd statusbar collapse
+      shown=1
+    fi
+    sleep 1
+  done
+  grep -E 'SGPROFILE' <<< "$log" | sed 's/.*SGPROFILE/  /'
+  ! grep -q FAILED <<< "$log" || fail "it held back the wrong ones"
+  awk '
+    /SGPROFILE .* on/ { f = b = $0; sub(/.*family /, "", f); sub(/,.*/, "", f); sub(/.*books /, "", b); sub(/\).*/, "", b); on = 1; quiet = loud = after = 0 }
+    /notification_enqueue/ && f != "" { if (index($0, "," f ",")) { if (on) quiet++; else after++ } if (on && index($0, "," b ",")) loud++ }
+    /SGPROFILE .* off/ { on = 0 }
+    /SGPROFILE .* over/ { rounds++; if (quiet || !loud || !after) { print "  held back " quiet " posted, let through " loud ", after " after; bad = 1 } }
+    END { print "  rounds, held back never posted: " rounds+0; exit bad || !rounds }' <<< "$log" || fail "Android's event log says otherwise"
+  [ -n "$shown" ] || fail "Book Club's was never seen up"
+  adb shell am force-stop "$pkg"
+  echo "✓ silent while it was on, but for the chat it lets through"
+}
+
 android() {
-  local tests="${*:-away wait killed}"
+  local tests="${*:-away wait profile killed}"
   local apk="$out/sigcord-notify.apk"
   if [ -z "${SG_NOTIFY_REUSE:-}" ]; then
     "$root/scripts/mobile.sh" android-lib
@@ -305,6 +336,7 @@ android() {
 
   case " $tests " in *" away "*) away ;; esac
   case " $tests " in *" wait "*) waits ;; esac
+  case " $tests " in *" profile "*) profile ;; esac
   case " $tests " in *" killed "*) ;; *) return 0 ;; esac
 
   echo "… Reply after Android killed the app"

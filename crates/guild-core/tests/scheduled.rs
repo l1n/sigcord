@@ -312,6 +312,21 @@ async fn refused_at_once() {
     assert!(w.you.scheduled(None, None).items.is_empty());
 }
 
+/// A notification profile holds back what others say, not that something of
+/// ours didn't go: that comes, without a sound.
+#[tokio::test]
+async fn told_whatever_profile_is_on() {
+    use guild_core::notify_profiles::{How, Op};
+    let dir = Dir::new();
+    let w = world(&dir).await;
+    let id = w.you.change_notify_profile(&Op::Look { id: None, name: "Sleep".into(), emoji: String::new(), color: None }).unwrap().unwrap();
+    w.you.change_notify_profile(&Op::On { id, how: How::Open }).unwrap();
+    let mut notes = w.you.notifications();
+    at(&w.you, &w.g, text("good night"), now_ms() - GRACE_MS - 1).await;
+    let s = told(&mut notes).await;
+    assert_eq!((s.title.as_str(), s.silent), ("Scheduled message not sent", true));
+}
+
 /// An hour late at most: later it waits, and the person decides.
 #[tokio::test]
 async fn a_late_one_waits_for_the_person() {

@@ -953,6 +953,14 @@ class CallController extends ChangeNotifier {
   /// Whom we've blocked: their rings never show (the store keeps it).
   Set<String> blocked = {};
 
+  /// Whether a call from this group rings now, core says: the notification
+  /// profile that's on may hold it back (the store sets it).
+  Future<bool> Function(String group)? mayRing;
+
+  /// The group rings' news, in the order it came: [mayRing] is asked first.
+  Future<void> _ringing = Future.value();
+  bool _disposed = false;
+
   /// Do Not Disturb: rings show, silently (the store sets it).
   bool get dnd => _dnd;
   bool _dnd = false;
@@ -1277,10 +1285,10 @@ class CallController extends ChangeNotifier {
 
   /// The call state's step, done as it says. What it says for the user comes back;
   /// a join nobody awaits (a switch going ahead) says its failure itself.
-  List<String> _step({Map<String, dynamic>? input, Map<String, dynamic>? event, bool awaited = false}) {
+  List<String> _step({Map<String, dynamic>? input, Map<String, dynamic>? event, bool awaited = false, bool held = false}) {
     if (_g != null && _g!['me'] != me) _g = {..._g!, 'me': me};
     final wasIn = inGroup;
-    final r = Pure.callState(_g, me: me, input: input, event: event, around: {'blocked': blocked.toList(), 'dnd': _dnd}, now: now());
+    final r = Pure.callState(_g, me: me, input: input, event: event, around: {'blocked': blocked.toList(), 'dnd': _dnd, 'held': held}, now: now());
     _g = r['state'] as Map<String, dynamic>;
     _view = r['view'] as Map<String, dynamic>;
     if (!wasIn && inGroup) joinedAt = null;
@@ -1492,6 +1500,13 @@ class CallController extends ChangeNotifier {
       case 'phase' || 'remote_audio' || 'remote_video' || 'remote_sharing_screen':
       case 'group' || 'group_people' || 'raised_hands' || 'speaking' || 'group_ring' || 'muted_by' || 'join_requests':
         if (e['event'] == 'phase' && e['phase'] == 'concluded') return;
+        if (e['event'] == 'group_ring' && mayRing != null) {
+          _ringing = _ringing.then((_) async {
+            final held = e['update'] == 'requested' && !await mayRing!(e['group'] as String);
+            if (!_disposed) _step(event: e, held: held);
+          });
+          return;
+        }
         // A new call coming in, if it rings: the speaker off, no video.
         if (e['event'] == 'phase' && e['phase'] == 'incoming' && !active) _reset();
         _step(event: e);
@@ -1510,6 +1525,7 @@ class CallController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _sub.cancel();
     _tick?.cancel();
     service.dispose();

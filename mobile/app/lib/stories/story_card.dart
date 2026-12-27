@@ -12,6 +12,7 @@ import 'package:flutter/foundation.dart';
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
+import '../downloads.dart' show Comes;
 import '../emoji.dart' show EmojiText;
 import '../player.dart' show Videos;
 import '../pure.dart';
@@ -218,6 +219,10 @@ class StoryThumb extends StatelessWidget {
   final Json story;
   final double width;
 
+  /// [drawn], if it may be fetched unopened, else [icon].
+  Widget _coming(Json file, Widget icon, Widget Function() drawn) =>
+      Comes(key: ValueKey(file['id']), store: store, a: file, builder: (_, comes, __) => comes == true ? drawn() : icon);
+
   @override
   Widget build(BuildContext context) {
     final h = width * cardH / cardW;
@@ -227,7 +232,7 @@ class StoryThumb extends StatelessWidget {
     if (file == null) {
       inside = StoryCard.of(story, round: false, store: store);
     } else if (story['video'] == true) {
-      inside = FutureBuilder(
+      inside = _coming(file, icon(Icons.play_arrow_rounded), () => FutureBuilder(
         key: ValueKey(file['id']),
         future: Videos.of(store, file),
         initialData: Videos.here(file),
@@ -235,9 +240,9 @@ class StoryThumb extends StatelessWidget {
           final poster = snap.data?.$2?.poster;
           return poster == null ? icon(Icons.play_arrow_rounded) : Image.memory(poster, fit: BoxFit.cover, gaplessPlayback: true);
         },
-      );
+      ));
     } else {
-      inside = Loaded<Uint8List>(
+      inside = _coming(file, icon(Icons.image_outlined), () => Loaded<Uint8List>(
         key: ValueKey(file['id']),
         future: store.attachmentBytes(file),
         builder: (context, snap) {
@@ -246,7 +251,7 @@ class StoryThumb extends StatelessWidget {
               ? icon(Icons.image_outlined)
               : Image.memory(b, fit: BoxFit.cover, gaplessPlayback: true, cacheWidth: (width * 3).ceil(), errorBuilder: (_, __, ___) => icon(Icons.image_outlined));
         },
-      );
+      ));
     }
     return ClipRRect(
       borderRadius: BorderRadius.circular(6),

@@ -138,9 +138,7 @@ pub fn start(app: Entity<GuildApp>, window: AnyWindowHandle, client: Client, rt:
             if ok.is_err() {
                 break;
             }
-            let p = client.my_presence();
-            let dnd = p.share && p.state == PresenceState::Dnd;
-            if let Some((title, body)) = notify.filter(|_| !dnd && std::env::var_os("GUILDS_NO_SYSTEM_NOTIFY").is_none()) {
+            if let Some((title, body)) = notify.filter(|_| !in_the_banner_only(&client) && std::env::var_os("GUILDS_NO_SYSTEM_NOTIFY").is_none()) {
                 // Clicking it just brings the app forward, to the banner.
                 cx.update(|cx| crate::app::notify::show_update(title.into(), body.into(), cx));
             }
@@ -197,6 +195,13 @@ pub fn put_back(app: &Entity<GuildApp>, window: AnyWindowHandle, cx: &mut App) {
     if r.shown == guard::Shown::Hidden {
         cx.hide();
     }
+}
+
+/// No notification on Do Not Disturb, nor while a notification profile is
+/// on: the banner says it's there.
+pub(super) fn in_the_banner_only(client: &Client) -> bool {
+    let p = client.my_presence();
+    p.share && p.state == PresenceState::Dnd || client.notify_profile_on(false).is_some()
 }
 
 /// The notification for `r`, unless one was shown for its build already

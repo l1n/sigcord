@@ -97,10 +97,15 @@ struct Setup {
 /// The update group, the tester already in it, and the tester's download
 /// folder.
 async fn setup(name: &str) -> Setup {
+    setup_in(name, None).await
+}
+
+/// [`setup`], with the tester's data kept in a folder.
+async fn setup_in(name: &str, data_dir: Option<PathBuf>) -> Setup {
     let net = MockNetwork::new();
     let publisher = net.account("Publisher");
     let tester_b = net.account("Tester");
-    let tester = Client::start(Arc::new(tester_b.clone()), ClientOptions { data_dir: None, ..Default::default() }).await;
+    let tester = Client::start(Arc::new(tester_b.clone()), ClientOptions { data_dir, save_interval: Duration::from_millis(50), ..Default::default() }).await;
     let g = publisher.create_group("sigcord updates", "", &[tester.me()]).await.unwrap().id;
     publisher.update_group(&g, GroupChange { invite_link: Some(true), ..Default::default() }).await.unwrap();
     let link = net.group(&g).unwrap().invite_link.unwrap().url;
@@ -193,6 +198,30 @@ async fn the_newest_offer_is_downloaded_and_kept() {
     let w = s.watch(true, fast());
     reach(&w, "2050 again", |v| build(v) == Some(2050) && v.phase == Phase::Downloaded).await;
     assert_eq!(s.fetches(), fetched);
+}
+
+/// An update is tens of megabytes, and there's one for every release: it's
+/// in its folder only, not in the message store as well. What a version
+/// from before this left there goes.
+#[tokio::test]
+async fn an_updates_file_isnt_kept_in_the_store() {
+    let data = std::env::temp_dir().join(format!("sg-update-data-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&data);
+    let s = setup_in("unkept", Some(data.clone())).await;
+    s.post("sigcord update 1.2.0 (2040)", b"PK 2040").await;
+    s.post("sigcord update 1.2.3 (2045)", b"PK 2045").await;
+    let ids: Vec<String> = s.tester.messages(&s.g, 50, None).iter().map(|m| m.attachments[0].id.clone()).collect();
+    // As that version fetched one.
+    s.tester.attachment(&ids[0]).await.unwrap();
+    assert!(s.tester.is_here(&ids[0]));
+    let w = s.watch(true, fast());
+    let v = reach(&w, "2045 downloaded", |v| v.phase == Phase::Downloaded).await;
+    assert_eq!(std::fs::read(v.path.unwrap()).unwrap(), b"PK 2045");
+    until("neither's in the store", || !ids.iter().any(|id| s.tester.is_here(id))).await;
+    assert_eq!(s.tester.messages(&s.g, 50, None).len(), 2, "their posts stay");
+    drop(w);
+    s.tester.shutdown();
+    let _ = std::fs::remove_dir_all(&data);
 }
 
 #[tokio::test]

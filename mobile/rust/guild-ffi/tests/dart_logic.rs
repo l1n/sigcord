@@ -50,6 +50,8 @@ const DART_LOGIC: &[(&str, &str)] = &[
     ("copied.dart appConfirmsCopy", "platform: this phone's OS and Android level, for core's rule (Pure.appConfirmsCopy)"),
     ("copied.dart copyText", "platform: the clipboard; whether to say so is core's (Pure.appConfirmsCopy)"),
     ("debug_log.dart parseDeveloper", "draws: asks core (Pure.updateConfig)"),
+    ("downloads.dart changed", "draws: forgets core's answers (file_comes) when core says they changed, so each is asked again"),
+    ("downloads.dart deleted", "platform: core deleted the files; this drops the pictures and the copies made of them for other apps"),
     ("emoji.dart insertText", "draws: what a picked emoji puts in the composer"),
     ("emoji.dart searchEmoji", "draws: asks core (emoji.search)"),
     ("expressions.dart _search", "draws: asks core (emoji.search, search_stickers)"),

@@ -5,9 +5,10 @@ Home as the phone organises them in Signal: chat folders, pinned chats,
 archived chats, mutes and "mark as unread".
 
 * **Read only.** presage (`guild-presage/src/chats.rs`) reads Signal's
-  storage service: the manifest, then the account, contact, group and chat
-  folder records, decrypted with the storage key from the master key. It
-  never writes a record. Presage's own storage sync keeps only contacts,
+  storage service: the manifest, then the account, contact, group, chat
+  folder and [notification profile](notification-profiles.md) records,
+  decrypted with the storage key from the master key. It never writes a
+  record. Presage's own storage sync keeps only contacts,
   groups and settings, so this is a second read. Whatever can't be mapped to
   a chat here (legacy groups, contacts without an ACI) is skipped.
   The mock serves what a test sets; signal-cli returns nothing.

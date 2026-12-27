@@ -48,6 +48,10 @@ impl Client {
                 changes.extend(self.folders_payload(e, from, bytes));
                 return;
             }
+            if crate::notify_profiles::is_profiles(bytes) {
+                changes.extend(self.profiles_payload(e, from, bytes));
+                return;
+            }
         }
         if let Some(ev) = self.call_signal(e, ev) {
             let (c, k) = e.handle(ev);

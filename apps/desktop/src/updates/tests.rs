@@ -563,3 +563,16 @@ fn a_healthy_or_cleanly_quit_new_build_is_left_alone() {
     assert_eq!(marker_of(&me.bundle), "new");
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+/// A notification profile keeps a new version to its banner, as Do Not
+/// Disturb does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_notification_profile_keeps_it_to_the_banner() {
+    use guild_core::notify_profiles::{How, Op};
+    let net = guild_core::mock::MockNetwork::new();
+    let mac = Client::start(std::sync::Arc::new(net.account("Mac")), guild_core::ClientOptions { data_dir: None, ..Default::default() }).await;
+    assert!(!super::banner::in_the_banner_only(&mac));
+    let id = mac.change_notify_profile(&Op::Look { id: None, name: "Work".into(), emoji: "".into(), color: None }).unwrap().unwrap();
+    mac.change_notify_profile(&Op::On { id, how: How::Open }).unwrap();
+    assert!(super::banner::in_the_banner_only(&mac));
+}

@@ -60,12 +60,14 @@ import 'new_group.dart';
 import 'notice_lift.dart';
 import 'notify_away_demo.dart';
 import 'notify_menu.dart';
+import 'notify_profiles.dart';
 import 'onboarding.dart';
 import 'overrides.dart';
 import 'polls.dart';
 import 'privacy_page.dart';
 import 'people_sheet.dart';
 import 'profiles.dart';
+import 'data_storage.dart' show DataStorageTile, showDataStorage;
 import 'reaction_notify.dart' show ReactionNotifyTile;
 import 'read_at_newest.dart' show ReadAtNewestTile;
 import 'removing.dart';
@@ -720,6 +722,8 @@ class _HomeScreenState extends State<HomeScreen> {
       case 'notify-thread':
         await _extrasPosted();
         await notifyThreadDemo(store);
+      case 'notify-profile':
+        await notifyProfileDemo(store);
       case 'notify-wait':
         await notifyWaitDemo(store);
       case 'muted':
@@ -2345,6 +2349,7 @@ class _SelfBar extends StatelessWidget {
             ]),
           ),
         ),
+        NotifyProfileSign(store: store),
         IconButton(
           tooltip: 'Settings',
           icon: Icon(Icons.settings_rounded, color: Palette.muted, size: 20),
@@ -2383,12 +2388,23 @@ class _SelfBar extends StatelessWidget {
                 ),
                 HidePlainTile(chats: store.homeChats),
                 ReactionNotifyTile(store: store),
+                NotifyProfilesTile(
+                  store: store,
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    showNotifyProfilesPage(context, store);
+                  },
+                ),
                 ReadAtNewestTile(store: store),
                 PrivacyTile(onTap: () {
                   Navigator.pop(ctx);
                   showPrivacy(context);
                 }),
                 EnterSendsTile(store: store),
+                DataStorageTile(onTap: () {
+                  Navigator.pop(ctx);
+                  showDataStorage(context, store, onGoTo: onPicked);
+                }),
                 StoriesSettingsTile(
                   store: store,
                   onTap: () {

@@ -169,7 +169,7 @@ pub fn data_root() -> PathBuf {
 pub fn client_for_backend(rt: &Rt, backend: Arc<dyn Backend>, data_dir: PathBuf, vault: guild_core::at_rest::Vault) -> Client {
     // A phone sends our location on the friend map unless this computer is
     // chosen.
-    let c = rt.handle().block_on(Client::start(backend, ClientOptions { data_dir: Some(data_dir), vault, map_source: false, ..Default::default() }));
+    let c = rt.handle().block_on(Client::start(backend, ClientOptions { data_dir: Some(data_dir), vault, map_source: false, zone: local_time::zone(), ..Default::default() }));
     c.picked_in(places::pasted_dir(), None);
     c
 }
@@ -762,7 +762,7 @@ fn open_account(rt: &Rt, name: String, dir: PathBuf, vault: guild_core::at_rest:
                         let _ = answered.await;
                     }
                 }
-                let c = Client::start(Arc::new(b), ClientOptions { data_dir: Some(dir), vault, map_source: false, ..Default::default() }).await;
+                let c = Client::start(Arc::new(b), ClientOptions { data_dir: Some(dir), vault, map_source: false, zone: local_time::zone(), ..Default::default() }).await;
                 c.picked_in(places::pasted_dir(), None);
                 let _ = tx.send(LinkProgress::Ready(c));
             });
