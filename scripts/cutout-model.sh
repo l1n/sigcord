@@ -20,7 +20,13 @@ file="$cache/silueta-${SHA256:0:12}.onnx"
 
 sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
 # Size and time of a file already checked: hashed again only if they change.
-stamp() { /usr/bin/stat -f '%z %m' "$1"; }
+if /usr/bin/stat --version >/dev/null 2>&1; then # GNU, as on Linux
+  stamp() { /usr/bin/stat -c '%s %Y' "$1"; }
+  clone() { /bin/cp --reflink=auto "$@"; }
+else
+  stamp() { /usr/bin/stat -f '%z %m' "$1"; }
+  clone() { /bin/cp -c "$@"; }
+fi
 
 refuse() { echo "cutout-model: refusing $1: its SHA-256 isn't $SHA256${2:+ ($2)}" >&2; exit 1; }
 
@@ -48,7 +54,7 @@ place() {
   mkdir -p "$(dirname "$1")"
   if [ ! -f "$1" ] || [ "$(stamp "$1")" != "$(stamp "$file")" ]; then
     rm -f "$1"
-    /bin/cp -c -p "$file" "$1"
+    clone -p "$file" "$1"
   fi
 }
 
@@ -66,7 +72,7 @@ case "${1:-path}" in
     [ -f "${2:-}" ] || { echo "usage: $0 seed FILE" >&2; exit 2; }
     [ "$(sum "$2")" = "$SHA256" ] || refuse "$2"
     mkdir -p "$cache"
-    [ -f "$file" ] || /bin/cp -c "$2" "$file"
+    [ -f "$file" ] || clone "$2" "$file"
     ensure
     echo "$file"
     ;;
