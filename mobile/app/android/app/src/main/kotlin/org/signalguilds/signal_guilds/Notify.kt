@@ -113,11 +113,13 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
                     val quiet = call.argument<Boolean>("quiet") ?: false
                     val silent = call.argument<Boolean>("silent") ?: false
                     val message = call.argument<Number>("message")?.toLong()
+                    val locked = call.argument<Boolean>("locked") ?: false
+                    val guarded = AppLock.on
                     val stack = call.argument<String>("stack")
                     post {
                         // Less of the one that's up, in its place; nothing
                         // where none is (the user swept it away).
-                        if (!quiet || manager.activeNotifications.any { it.id == id }) show(id, title, body, group, server, event, chat, number, quiet, map, message, silent, stack)
+                        if (!quiet || manager.activeNotifications.any { it.id == id }) show(id, title, body, group, server, event, chat, number, quiet, map, message, silent, locked, guarded, stack)
                     }
                     result.success(null)
                 }
@@ -125,6 +127,13 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
                 // show one add up the notifications' (show's `number`), as
                 // Signal's app has it, without ShortcutBadger.
                 "setBadge" -> result.success(null)
+                // The last run's, of which Dart knows nothing (App lock).
+                "hush" -> {
+                    val text = call.argument<String>("text") ?: ""
+                    val map = (call.argument<String>("map_title") ?: "") to (call.argument<String>("map_text") ?: "")
+                    post { hush(text, map) }
+                    result.success(null)
+                }
                 "cancel" -> {
                     val id = call.argument<Int>("id") ?: 0
                     post {
@@ -213,7 +222,7 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
      * (on [posting] only). */
     private val shown = HashMap<Int, Triple<Array<String?>, String, Chat>>()
 
-    private fun show(id: Int, title: String, body: String, group: String?, server: String?, event: String?, chat: Chat?, number: Int = 0, quiet: Boolean = false, map: Map<String, Any?>? = null, message: Long? = null, silent: Boolean = false, stack: String? = null) {
+    private fun show(id: Int, title: String, body: String, group: String?, server: String?, event: String?, chat: Chat?, number: Int = 0, quiet: Boolean = false, map: Map<String, Any?>? = null, message: Long? = null, silent: Boolean = false, locked: Boolean = false, guarded: Boolean = false, stack: String? = null) {
         if (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission(PERMISSION) != PackageManager.PERMISSION_GRANTED) return
         val open = Intent(app, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -246,17 +255,38 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
         if (silent && Build.VERSION.SDK_INT >= 26) b.setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
         if (chat != null && group != null && chat.messages.isNotEmpty() && Build.VERSION.SDK_INT >= 28) {
             shown[id] = Triple(arrayOf(title, body, group, server), group, chat)
-            conversation(b, id, group, open, chat)
+            conversation(b, id, group, open, chat, locked, guarded)
         } else {
             b.setStyle(Notification.BigTextStyle().bigText(body))
         }
-        if (map != null) answers(b, id, open, map)
+        if (map != null) {
+            b.extras.putBoolean(EXTRA_MAP, true)
+            answers(b, id, open, map)
+        }
         manager.notify(id, b.build())
     }
 
-    /** MessagingStyle, the photos, the shortcut and the buttons (Android 9+). */
+    /** Whatever is up says [text], without buttons: posted before this
+     * process started, it can't be posted again by what's in it. The
+     * friend map's say it all in the title: [map]'s title and text. */
+    private fun hush(text: String, map: Pair<String, String>) {
+        for (up in manager.activeNotifications) {
+            val n = up.notification
+            if (n.category != Notification.CATEGORY_MESSAGE || shown.containsKey(up.id)) continue
+            val b = Notification.Builder.recoverBuilder(app, n)
+            b.setStyle(null).setContentText(text).setOnlyAlertOnce(true)
+            if (n.extras.getBoolean(EXTRA_MAP)) b.setContentTitle(map.first).setContentText(map.second)
+            for (k in listOf(Notification.EXTRA_MESSAGES, Notification.EXTRA_BIG_TEXT, "android.messages.historic")) b.extras.remove(k)
+            // (A builder given no buttons keeps the ones it was made from.)
+            manager.notify(up.id, b.build().apply { actions = null })
+        }
+    }
+
+    /** MessagingStyle, the photos, the shortcut and the buttons (Android 9+).
+     * [locked]: no buttons. [guarded]: App lock is on: the chat isn't among
+     * the launcher's, and a button first has the phone unlocked. */
     @android.annotation.TargetApi(28)
-    private fun conversation(b: Notification.Builder, id: Int, group: String, open: Intent, chat: Chat) {
+    private fun conversation(b: Notification.Builder, id: Int, group: String, open: Intent, chat: Chat, locked: Boolean, guarded: Boolean) {
         if (Build.VERSION.SDK_INT < 28) return
         val people = HashMap<String, Person>()
         fun person(m: Msg): Person = people.getOrPut(m.author) {
@@ -272,7 +302,7 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
         b.setStyle(style)
         // The chat's picture: a 1:1's photo, a group's last sender's.
         val face = chat.messages.lastOrNull { it.author.isNotEmpty() }?.let { person(it) }
-        if (Build.VERSION.SDK_INT >= 30) {
+        if (Build.VERSION.SDK_INT >= 30 && !guarded) {
             try {
                 val sid = "chat-" + group
                 val sc = ShortcutInfo.Builder(app, sid)
@@ -291,15 +321,18 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
             }
         }
         // Core's words, as every app's notifications say them (Pure.kt).
+        if (locked) return
         val words = Pure.notifyButtons
-        b.addAction(Notification.Action.Builder(null as Icon?, words.optString("mark_read"), action(id, group, ACTION_READ, mutable = false)).build())
+        fun button(b: Notification.Action.Builder) = b.apply { if (guarded && Build.VERSION.SDK_INT >= 31) setAuthenticationRequired(true) }.build()
+        b.addAction(button(Notification.Action.Builder(null as Icon?, words.optString("mark_read"), action(id, group, ACTION_READ, mutable = false))))
         if (chat.canReply) {
             val input = RemoteInput.Builder(KEY_REPLY).setLabel(words.optString("reply_placeholder")).build()
             b.addAction(
-                Notification.Action.Builder(null as Icon?, words.optString("reply"), action(id, group, ACTION_REPLY, mutable = true))
-                    .addRemoteInput(input)
-                    .setAllowGeneratedReplies(true)
-                    .build()
+                button(
+                    Notification.Action.Builder(null as Icon?, words.optString("reply"), action(id, group, ACTION_REPLY, mutable = true))
+                        .addRemoteInput(input)
+                        .setAllowGeneratedReplies(true)
+                )
             )
         }
     }
@@ -380,7 +413,7 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
         }
         val now = System.currentTimeMillis()
         val more = chat.copy(messages = (chat.messages + Msg("", "You", text, now, "", 0, null)).takeLast(MAX_MESSAGES))
-        show(id, args[0] ?: "", args[1] ?: "", group, args[3], null, more)
+        show(id, args[0] ?: "", args[1] ?: "", group, args[3], null, more, guarded = AppLock.on)
     }
 
     /** A tap waiting for Dart to start and ask ("launchTarget"). */

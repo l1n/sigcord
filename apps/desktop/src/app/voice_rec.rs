@@ -261,6 +261,14 @@ impl GuildApp {
         false
     }
 
+    /// sigcord locks: what's being recorded stops, and its review waits, as
+    /// when its chat is left.
+    pub(super) fn voice_left(&mut self, cx: &mut Context<Self>) {
+        if let Some(place) = self.voice_rec.recording.clone() {
+            self.voice_stop(&place, cx);
+        }
+    }
+
     /// Cancel a recording, or delete a review: nothing is sent.
     fn voice_discard(&mut self, place: &Place, cx: &mut Context<Self>) {
         if self.voice_rec.recording.as_ref() == Some(place) {

@@ -82,7 +82,7 @@ struct Live {
 /// The viewer's video: which item, its player, and its seek bar's place.
 pub(super) struct Showing {
     key: String,
-    player: Player,
+    pub(super) player: Player,
     /// A view-once video: no controls; it ends the view at its end.
     once: bool,
     gif: bool,

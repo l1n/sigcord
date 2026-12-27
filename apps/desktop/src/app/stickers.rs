@@ -316,7 +316,7 @@ impl GuildApp {
         let Some(g) = self.selected_gid() else { return };
         self.composer_picker = None;
         self.stickers.hover = None;
-        self.run(cx, move |c| async move { c.start_sticker(&g, sticker).await });
+        self.run_reply(cx, move |c, to| async move { c.start_sticker_reply(&g, sticker, to.as_ref()).await });
         self.scroll.scroll_to_bottom();
         cx.notify();
     }

@@ -480,7 +480,7 @@ class WidgetFriendActivity : Activity() {
         val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
         val done = Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
         setResult(RESULT_OK, done)
-        val copy = Copy.read(this)
+        val copy = if (AppLock.on) null else Copy.read(this)
         if (id == AppWidgetManager.INVALID_APPWIDGET_ID || copy == null || copy.friends.isEmpty()) return finish()
         title = copy.words.optString("choose")
         val list = ListView(this)

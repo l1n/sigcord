@@ -75,7 +75,9 @@ class _MapStoryScreenState extends State<MapStoryScreen> with SingleTickerProvid
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _focus.addListener(() => _focus.hasFocus ? _pause('typing') : _resume('typing'));
+    _focus
+      ..onKeyEvent = widget.src.enterKey.keys(_reply, _send)
+      ..addListener(() => _focus.hasFocus ? _pause('typing') : _resume('typing'));
     unawaited(_open(person));
   }
 
@@ -389,7 +391,11 @@ class _MapStoryScreenState extends State<MapStoryScreen> with SingleTickerProvid
             key: const ValueKey('map-story-reply'),
             controller: _reply,
             focusNode: _focus,
-            textInputAction: TextInputAction.send,
+            minLines: 1,
+            maxLines: 4,
+            keyboardType: TextInputType.multiline,
+            textCapitalization: TextCapitalization.sentences,
+            textInputAction: widget.src.enterKey.action,
             onSubmitted: (_) => _send(),
             style: TextStyle(color: Palette.text),
             decoration: InputDecoration(

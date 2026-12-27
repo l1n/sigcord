@@ -28,6 +28,10 @@
 //!   in what's up, as quietly.
 //! - Reactions to our messages have their own beside the chat's
 //!   (notify_fold/reactions.rs).
+//! - While App lock has sigcord locked ([`FoldState::lock`]) they keep the
+//!   names and leave out the rest: "Locked message", and nothing to answer
+//!   with. As it locks or unlocks, what's up is said again so, quietly. As
+//!   Signal's on Android (docs/design/app-lock.md, Notifications).
 //!
 //! Pure: the state is the caller's, and serialises (the phone keeps it as
 //! JSON and passes it through `sg_pure`'s `notify_fold`).
@@ -37,6 +41,7 @@ use crate::views::Notification;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod locked;
 mod reactions;
 pub use reactions::tag_message;
 
@@ -74,6 +79,9 @@ pub struct FoldState {
     /// Reactions to our messages.
     #[serde(default, skip_serializing_if = "reactions::Reactions::is_empty")]
     reactions: reactions::Reactions,
+    /// Whether sigcord is locked, and what that needs said again.
+    #[serde(default, skip_serializing_if = "locked::Lock::is_empty")]
+    lock: locked::Lock,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -259,6 +267,9 @@ pub struct Shown {
     /// chat there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<u64>,
+    /// sigcord is locked: no message in it, and no buttons on it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
     /// The phones list a chat's notifications as one stack, the newest over
     /// the rest. This one is in a stack of its own, so named.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -384,7 +395,7 @@ pub fn fold(state: &mut FoldState, batch: Vec<Notification>, open: Option<&str>,
     // Read in part, or someone's name is new: what's left is said again. One with something held says
     // it all when that's shown, in a moment.
     for (g, c) in state.chats.iter_mut().filter(|(g, c)| c.held == 0 && c.said > 0 && (c.said < c.says || renamed.contains(*g))) {
-        shown.push(Shown { quiet: true, ..chat_shown(g, c) });
+        shown.push(Shown { quiet: true, ..chat_shown(g, c, state.lock.on) });
         (c.says, c.said) = (c.unseen, c.unseen);
     }
     let mut due: Vec<String> = state.chats.iter().filter(|(_, c)| c.due(now)).map(|(g, _)| g.clone()).collect();
@@ -395,7 +406,7 @@ pub fn fold(state: &mut FoldState, batch: Vec<Notification>, open: Option<&str>,
     } else {
         for g in &due {
             let c = state.chats.get_mut(g).expect("due");
-            shown.push(chat_shown(g, c));
+            shown.push(chat_shown(g, c, state.lock.on));
             (c.says, c.said) = (c.unseen, c.unseen);
         }
     }
@@ -412,6 +423,7 @@ pub fn fold(state: &mut FoldState, batch: Vec<Notification>, open: Option<&str>,
     forget_extra(state);
     // One posted again takes the old one's place by itself.
     gone.retain(|t| !shown.iter().any(|s| s.tag == *t));
+    state.locked(&gone, &mut shown);
     Folded { gone, shown, wake_at }
 }
 
@@ -447,8 +459,13 @@ fn read(state: &mut FoldState, n: Notification, left: u32, gone: &mut Vec<String
 }
 
 /// One chat's notification: its newest message, and how many more.
-fn chat_shown(group: &str, c: &Chat) -> Shown {
-    let newest = c.recent.last().expect("a held chat has a message");
+/// `locked`: who wrote them, without what.
+fn chat_shown(group: &str, c: &Chat, locked: bool) -> Shown {
+    let mut messages = c.recent.clone();
+    if locked {
+        messages.iter_mut().for_each(|m| m.text = locked::LOCKED_MESSAGE.into());
+    }
+    let newest = messages.last().expect("a held chat has a message");
     // A 1:1 chat is already titled with the sender's name.
     let line = if c.direct || newest.name.is_empty() { newest.text.clone() } else { format!("{}: {}", newest.name, newest.text) };
     Shown {
@@ -463,7 +480,7 @@ fn chat_shown(group: &str, c: &Chat) -> Shown {
         direct: c.direct,
         // A request is answered in the app (Accept first).
         reply: !c.request && c.can_send,
-        messages: c.recent.clone(),
+        messages,
         ..Default::default()
     }
 }

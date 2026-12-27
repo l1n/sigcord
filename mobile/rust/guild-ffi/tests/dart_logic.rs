@@ -67,6 +67,7 @@ const DART_LOGIC: &[(&str, &str)] = &[
     ("map_host.dart pickArt", "draws: opens the emoji and sticker panel, and hands what it gave to core as an Art"),
     ("map_stickers.dart showPutSticker", "draws: opens the sheet; core has the shelf, the words and the rules"),
     ("messages.dart _onText", "draws: redraws as the composer or its lists change"),
+    ("notify.dart _onLock", "draws: asks core again (its fold hushes what's up, Pure.notifyFold) and takes down what the phone put up itself"),
     ("onboarding.dart _valid", "draws: the form's Save button; core checks the questions"),
     ("player.dart timeLine", "draws: a position and a length, each in core's clock (Pure.clock)"),
     ("profiles.dart statusLine", "draws: asks core (Pure.statusLine) for a member's"),

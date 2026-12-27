@@ -36,7 +36,9 @@ the bubble said to open it on the phone.
   (`ViewOnce.kt`, `ViewOnce.swift`) with only ✕. Signal's apps do neither
   of these; we do because a copy is what view-once is meant to prevent.
   The desktop hides its windows from screenshots and screen sharing
-  (`NSWindow.sharingType = none`) while one shows. It plays a view-once
+  (`NSWindow.sharingType = none`; Windows' `SetWindowDisplayAffinity`) while
+  one shows. The setting that hides sigcord uses the same means, and neither
+  ends the other's ([App lock](app-lock.md#hiding-sigcord)). It plays a view-once
   video once in its own player (AVFoundation, see DESIGN.md, Videos and
   GIFs) in the locked viewer, from that private file: no controls, no
   Save, Copy or system player, and its end, ✕, Esc or the app going to
@@ -55,6 +57,9 @@ the bubble said to open it on the phone.
   "View-once video", a quote of it "View-once media", the chat list the
   same, and search never finds it. It can be replied to (as in Signal),
   but not forwarded, copied, edited, saved or threaded.
+* **It answers nothing.** Sent while the composer says "Replying to", it
+  carries no quote, as from Signal's Android and Desktop apps, and that
+  stays for the next message.
 * **Viewed.** Opening it also sends Signal's viewed sync and, with read
   receipts on, a VIEWED receipt to the sender (see DESIGN.md, Viewed
   receipts); ours then say who viewed them.

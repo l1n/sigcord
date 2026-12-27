@@ -34,14 +34,28 @@ impl Client {
     /// `pasted_before`, a folder with other things in it.
     pub fn picked_in(&self, dir: PathBuf, pasted_before: Option<PathBuf>) {
         *self.inner.picked.lock().unwrap() = Some(dir.clone());
+        self.clear_left(move |kept, before| {
+            let pasted = pasted_before.map_or(0, |d| clear(&d, "pasted-", kept, before));
+            clear(&dir, "", kept, before) + pasted
+        });
+    }
+
+    /// An iPhone's Files picker puts a copy of what's chosen in `dir`, for
+    /// the app to take, and leaves it there. The app takes it away with it;
+    /// what earlier versions left, and one that ended in between, goes here.
+    /// On Android it's where a picked backup waits to be restored.
+    pub fn picker_left_in(&self, dir: PathBuf) {
+        self.clear_left(move |kept, before| clear_pickers(&dir, kept, before));
+    }
+
+    /// `clear` what an earlier run left, on a thread of its own: it's given
+    /// what a kept message still needs, and since when things stay.
+    fn clear_left(&self, clear: impl FnOnce(&[PathBuf], SystemTime) -> usize + Send + 'static) {
         let kept = self.inner.outbox.lock().unwrap().files();
         let Some(before) = OPENED.get_or_init(SystemTime::now).checked_sub(RECENT) else { return };
         self.inner.rt.spawn(async move {
             let _ = tokio::task::spawn_blocking(move || {
-                let mut gone = clear(&dir, "", &kept, before);
-                if let Some(d) = pasted_before {
-                    gone += clear(&d, "pasted-", &kept, before);
-                }
+                let gone = clear(&kept, before);
                 if gone > 0 {
                     tracing::info!("cleared {gone} picked file(s) left from before");
                 }
@@ -88,6 +102,18 @@ fn clear(dir: &Path, starts: &str, kept: &[PathBuf], before: SystemTime) -> usiz
         gone += usize::from(r.is_ok());
     }
     gone
+}
+
+/// [`clear`] the Files picker's folder. Its copies keep the date the file
+/// had, however old, so the folder's own says when one last came: nothing
+/// goes if that was since `before`.
+fn clear_pickers(dir: &Path, kept: &[PathBuf], before: SystemTime) -> usize {
+    let last = std::fs::symlink_metadata(dir).and_then(|m| m.modified());
+    if last.is_ok_and(|t| t < before) {
+        clear(dir, "", kept, before)
+    } else {
+        0
+    }
 }
 
 /// When `path`, or anything in it, was last written. None if that can't
@@ -141,6 +167,27 @@ mod tests {
         assert!(!left.exists() && !root.join("a").exists(), "its folder too");
         assert_eq!(clear(&root.join("none"), "", &[], before), 0, "no folder, nothing to do");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The Files picker's copies are as old as the files they're of: one it
+    /// has just put there stays, and all go once none came for a while.
+    #[cfg(unix)]
+    #[test]
+    fn the_pickers_copies_go_by_when_they_came() {
+        let dir = std::env::temp_dir().join(format!("sg-picker-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = SystemTime::now() - Duration::from_secs(7200);
+        let photo = dir.join("last year.heic");
+        std::fs::write(&photo, b"x").unwrap();
+        std::fs::File::options().write(true).open(&photo).unwrap().set_modified(old).unwrap();
+        let before = SystemTime::now() - RECENT;
+        assert_eq!(clear_pickers(&dir, &[], before), 0);
+        assert!(photo.exists(), "just put there");
+        std::fs::File::open(&dir).unwrap().set_modified(old).unwrap();
+        assert_eq!(clear_pickers(&dir, &[], before), 1);
+        assert!(!photo.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(clear_pickers(&dir, &[], before), 0, "no folder, nothing to do");
     }
 
     /// A link where our folder should be, or in it: what it leads to stays.

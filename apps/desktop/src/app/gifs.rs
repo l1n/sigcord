@@ -155,10 +155,10 @@ impl GuildApp {
         .detach();
     }
 
-    fn send_gif(&mut self, id: String, cx: &mut Context<Self>) {
+    pub(super) fn send_gif(&mut self, id: String, cx: &mut Context<Self>) {
         let Some(g) = self.selected_gid() else { return };
         self.composer_picker = None;
-        self.run(cx, move |c| async move { c.start_gif(&g, &id).await });
+        self.run_reply(cx, move |c, to| async move { c.start_gif_reply(&g, &id, to.as_ref()).await });
         self.scroll.scroll_to_bottom();
         cx.notify();
     }
@@ -553,10 +553,10 @@ impl GuildApp {
         cx.notify();
     }
 
-    fn send_found_gif(&mut self, g: FoundGif, cx: &mut Context<Self>) {
+    pub(super) fn send_found_gif(&mut self, g: FoundGif, cx: &mut Context<Self>) {
         let Some(group) = self.selected_gid() else { return };
         self.composer_picker = None;
-        self.run(cx, move |c| async move { c.start_found_gif(&group, &g).await });
+        self.run_reply(cx, move |c, to| async move { c.start_found_gif_reply(&group, &g, to.as_ref()).await });
         self.scroll.scroll_to_bottom();
         cx.notify();
     }

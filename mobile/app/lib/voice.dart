@@ -202,7 +202,8 @@ class _VoicePlayerState extends State<VoicePlayer> with AutomaticKeepAliveClient
 
 /// Hold to record, release to send, slide left to cancel. [onState] gets
 /// the elapsed time while recording (and whether letting go cancels), then
-/// null. [onKept] gets one that was cut short, and the chat it's for.
+/// null. [onKept] gets one that was cut short or refused, and the chat it's
+/// for.
 class MicButton extends StatefulWidget {
   const MicButton({super.key, required this.store, required this.onState, required this.onKept, this.enabled = true});
   final GuildStore store;
@@ -267,9 +268,14 @@ class _MicButtonState extends State<MicButton> with WidgetsBindingObserver {
       await NativeAudio.cancelRecord();
       return;
     }
+    final (store, kept, chat) = (widget.store, widget.onKept, widget.store.group);
     final path = await _stop();
-    if (path == null) return widget.store.showNotice('Hold the mic button to record a voice message.');
-    await widget.store.sendVoice(path);
+    if (path == null) return store.showNotice('Hold the mic button to record a voice message.');
+    // Refused (slowmode, a timeout), the store has said why, and it waits as
+    // one that was cut short does. So it does if another chat is open by
+    // now: it isn't for that one.
+    if (store.group == chat && await store.sendVoice(path)) return;
+    _waits(kept, chat, path);
   }
 
   void _over() {
@@ -310,8 +316,14 @@ class _MicButtonState extends State<MicButton> with WidgetsBindingObserver {
   Future<void> _keep() async {
     final (kept, chat) = (widget.onKept, widget.store.group);
     final path = await _stop();
-    if (path == null) return;
-    kept(chat, PickedFile(path: path, name: path.split('/').last, size: File(path).lengthSync(), mime: 'audio/mp4', voice: true));
+    if (path != null) _waits(kept, chat, path);
+  }
+
+  /// The recording at [path] goes above [chat]'s box.
+  static void _waits(void Function(String?, PickedFile) kept, String? chat, String path) {
+    final f = File(path);
+    if (!f.existsSync()) return;
+    kept(chat, PickedFile(path: path, name: path.split('/').last, size: f.lengthSync(), mime: 'audio/mp4', voice: true));
   }
 
   @override

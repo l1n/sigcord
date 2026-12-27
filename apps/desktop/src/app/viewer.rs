@@ -128,7 +128,7 @@ impl Pic {
 
 impl Viewer {
     /// Showing a view-once photo: nothing may leave it.
-    fn once(&self) -> bool {
+    pub(super) fn once(&self) -> bool {
         self.items.iter().any(|i| matches!(i.pic, Pic::Once(..) | Pic::OnceVideo(_)))
     }
 

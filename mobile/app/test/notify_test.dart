@@ -42,6 +42,7 @@ class _Guild extends Fake implements Guild {
       return {'open_share': openShare};
     }
     if (method == 'server_of_group') return serverOf[params['group']];
+    if (method == 'take_replies') return [];
     expect(method, 'demo_chat');
     return chats[params['group']];
   }

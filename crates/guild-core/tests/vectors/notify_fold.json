@@ -1,5 +1,5 @@
 {
- "about": "What the apps show for core's notifications: one per chat, its newest message and how many more since the chat was read; a chat alerts at most every 5 s (sooner ones are held, and wake_at says when to fold again); more than 4 chats at once become one; the open chat is skipped; an event reminder stands alone; a chat read, here or on another device (read: how many are still unread), takes its notification down (gone, by tag), and one read in part is said again with what's left, quiet; with another of the account's devices in use (wait), a message is held 5 s, to be read there first.",
+ "about": "What the apps show for core's notifications: one per chat, its newest message and how many more since the chat was read; a chat alerts at most every 5 s (sooner ones are held, and wake_at says when to fold again); more than 4 chats at once become one; the open chat is skipped; an event reminder stands alone; a chat read, here or on another device (read: how many are still unread), takes its notification down (gone, by tag), and one read in part is said again with what's left, quiet; with another of the account's devices in use (wait), a message is held 5 s, to be read there first. While App lock has sigcord locked, it's who and not what, with nothing to answer by; and once locked or unlocked, what's up is said again to match, quiet.",
  "core": "guild_core::notify_fold::fold",
  "pure": "notify_fold",
  "dart": null,
@@ -930,6 +930,24 @@
        "title": "#news · Night Owls",
        "unseen": 1
       }
+     },
+     "lock": {
+      "up": [
+       {
+        "body": "Movie night is starting now",
+        "chat": "Night Owls",
+        "direct": false,
+        "event": "e1",
+        "group": null,
+        "mention": false,
+        "messages": [],
+        "reply": false,
+        "request": false,
+        "server": "s1",
+        "tag": "event:e1",
+        "title": "Night Owls"
+       }
+      ]
      }
     },
     "wake_at": null
@@ -1916,6 +1934,552 @@
        "title": "#general · Night Owls",
        "unseen": 2
       }
+     }
+    },
+    "wake_at": null
+   }
+  },
+  {
+   "in": {
+    "batch": [
+     {
+      "author": "aci-sam",
+      "author_name": "Sam",
+      "body": "hello?",
+      "can_send": true,
+      "direct": true,
+      "group": "dm",
+      "mention": false,
+      "request": true,
+      "sent_at": 1797821999100,
+      "title": "Sam"
+     },
+     {
+      "author": "aci-ada",
+      "author_name": "Ada",
+      "body": "news",
+      "can_send": false,
+      "group": "g3",
+      "mention": false,
+      "sent_at": 1797821999200,
+      "title": "#news · Night Owls"
+     },
+     {
+      "author": "aci-bridge",
+      "author_name": "Dee",
+      "body": "from Discord",
+      "can_send": true,
+      "group": "g1",
+      "mention": false,
+      "sent_at": 1797821999300,
+      "title": "#general · Night Owls",
+      "webhook": "Dee"
+     },
+     {
+      "author": "aci-ada",
+      "author_name": "Ada",
+      "body": "Movie night is starting now",
+      "can_send": false,
+      "event": "e1",
+      "group": "g9",
+      "mention": false,
+      "sent_at": 1797821999400,
+      "server": "s1",
+      "title": "Night Owls"
+     }
+    ],
+    "now": 1797822000000,
+    "open": "g9",
+    "locked": true
+   },
+   "out": {
+    "gone": [],
+    "shown": [
+     {
+      "body": "An event is starting now",
+      "chat": "Night Owls",
+      "direct": false,
+      "event": "e1",
+      "group": null,
+      "mention": false,
+      "messages": [],
+      "reply": false,
+      "request": false,
+      "server": "s1",
+      "tag": "event:e1",
+      "title": "Night Owls",
+      "locked": true
+     },
+     {
+      "body": "Locked message",
+      "chat": "Sam",
+      "direct": true,
+      "event": null,
+      "group": "dm",
+      "mention": false,
+      "messages": [
+       {
+        "at": 1797821999100,
+        "author": "aci-sam",
+        "name": "Sam",
+        "seed": "aci-sam",
+        "sender": "aci-sam",
+        "text": "Locked message",
+        "webhook": false
+       }
+      ],
+      "reply": false,
+      "request": true,
+      "server": null,
+      "tag": "dm",
+      "title": "Message request · Sam",
+      "locked": true
+     },
+     {
+      "body": "Ada: Locked message",
+      "chat": "#news · Night Owls",
+      "direct": false,
+      "event": null,
+      "group": "g3",
+      "mention": false,
+      "messages": [
+       {
+        "at": 1797821999200,
+        "author": "aci-ada",
+        "name": "Ada",
+        "seed": "aci-ada",
+        "sender": "aci-ada",
+        "text": "Locked message",
+        "webhook": false
+       }
+      ],
+      "reply": false,
+      "request": false,
+      "server": null,
+      "tag": "g3",
+      "title": "#news · Night Owls",
+      "locked": true
+     },
+     {
+      "body": "Dee: Locked message",
+      "chat": "#general · Night Owls",
+      "direct": false,
+      "event": null,
+      "group": "g1",
+      "mention": false,
+      "messages": [
+       {
+        "at": 1797821999300,
+        "author": "aci-bridge",
+        "name": "Dee",
+        "seed": "webhook:Dee",
+        "sender": "webhook:aci-bridge:Dee",
+        "text": "Locked message",
+        "webhook": true
+       }
+      ],
+      "reply": false,
+      "request": false,
+      "server": null,
+      "tag": "g1",
+      "title": "#general · Night Owls",
+      "locked": true
+     }
+    ],
+    "state": {
+     "chats": {
+      "dm": {
+       "can_send": true,
+       "direct": true,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999100,
+         "author": "aci-sam",
+         "name": "Sam",
+         "seed": "aci-sam",
+         "sender": "aci-sam",
+         "text": "hello?",
+         "webhook": false
+        }
+       ],
+       "request": true,
+       "said": 1,
+       "says": 1,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "Sam",
+       "unseen": 1
+      },
+      "g1": {
+       "can_send": true,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999300,
+         "author": "aci-bridge",
+         "name": "Dee",
+         "seed": "webhook:Dee",
+         "sender": "webhook:aci-bridge:Dee",
+         "text": "from Discord",
+         "webhook": true
+        }
+       ],
+       "request": false,
+       "said": 1,
+       "says": 1,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#general · Night Owls",
+       "unseen": 1
+      },
+      "g3": {
+       "can_send": false,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999200,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "news",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "said": 1,
+       "says": 1,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#news · Night Owls",
+       "unseen": 1
+      }
+     },
+     "lock": {
+      "on": true,
+      "up": [
+       {
+        "body": "Movie night is starting now",
+        "chat": "Night Owls",
+        "direct": false,
+        "event": "e1",
+        "group": null,
+        "mention": false,
+        "messages": [],
+        "reply": false,
+        "request": false,
+        "server": "s1",
+        "tag": "event:e1",
+        "title": "Night Owls"
+       }
+      ]
+     }
+    },
+    "wake_at": null
+   }
+  },
+  {
+   "in": {
+    "batch": [],
+    "now": 1797822060000,
+    "state": {
+     "chats": {
+      "dm": {
+       "can_send": true,
+       "direct": true,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999100,
+         "author": "aci-sam",
+         "name": "Sam",
+         "seed": "aci-sam",
+         "sender": "aci-sam",
+         "text": "hello?",
+         "webhook": false
+        }
+       ],
+       "request": true,
+       "said": 1,
+       "says": 1,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "Sam",
+       "unseen": 1
+      },
+      "g1": {
+       "can_send": true,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999300,
+         "author": "aci-bridge",
+         "name": "Dee",
+         "seed": "webhook:Dee",
+         "sender": "webhook:aci-bridge:Dee",
+         "text": "from Discord",
+         "webhook": true
+        }
+       ],
+       "request": false,
+       "said": 1,
+       "says": 1,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#general · Night Owls",
+       "unseen": 1
+      },
+      "g3": {
+       "can_send": false,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999200,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "news",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "said": 1,
+       "says": 1,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#news · Night Owls",
+       "unseen": 1
+      }
+     },
+     "lock": {
+      "on": true,
+      "up": [
+       {
+        "body": "Movie night is starting now",
+        "chat": "Night Owls",
+        "direct": false,
+        "event": "e1",
+        "group": null,
+        "mention": false,
+        "messages": [],
+        "reply": false,
+        "request": false,
+        "server": "s1",
+        "tag": "event:e1",
+        "title": "Night Owls"
+       }
+      ]
+     }
+    }
+   },
+   "out": {
+    "gone": [],
+    "shown": [
+     {
+      "body": "Movie night is starting now",
+      "chat": "Night Owls",
+      "direct": false,
+      "event": "e1",
+      "group": null,
+      "mention": false,
+      "messages": [],
+      "reply": false,
+      "request": false,
+      "server": "s1",
+      "tag": "event:e1",
+      "title": "Night Owls",
+      "quiet": true
+     },
+     {
+      "body": "hello?",
+      "chat": "Sam",
+      "direct": true,
+      "event": null,
+      "group": "dm",
+      "mention": false,
+      "messages": [
+       {
+        "at": 1797821999100,
+        "author": "aci-sam",
+        "name": "Sam",
+        "seed": "aci-sam",
+        "sender": "aci-sam",
+        "text": "hello?",
+        "webhook": false
+       }
+      ],
+      "reply": false,
+      "request": true,
+      "server": null,
+      "tag": "dm",
+      "title": "Message request · Sam",
+      "quiet": true
+     },
+     {
+      "body": "Dee: from Discord",
+      "chat": "#general · Night Owls",
+      "direct": false,
+      "event": null,
+      "group": "g1",
+      "mention": false,
+      "messages": [
+       {
+        "at": 1797821999300,
+        "author": "aci-bridge",
+        "name": "Dee",
+        "seed": "webhook:Dee",
+        "sender": "webhook:aci-bridge:Dee",
+        "text": "from Discord",
+        "webhook": true
+       }
+      ],
+      "reply": true,
+      "request": false,
+      "server": null,
+      "tag": "g1",
+      "title": "#general · Night Owls",
+      "quiet": true
+     },
+     {
+      "body": "Ada: news",
+      "chat": "#news · Night Owls",
+      "direct": false,
+      "event": null,
+      "group": "g3",
+      "mention": false,
+      "messages": [
+       {
+        "at": 1797821999200,
+        "author": "aci-ada",
+        "name": "Ada",
+        "seed": "aci-ada",
+        "sender": "aci-ada",
+        "text": "news",
+        "webhook": false
+       }
+      ],
+      "reply": false,
+      "request": false,
+      "server": null,
+      "tag": "g3",
+      "title": "#news · Night Owls",
+      "quiet": true
+     }
+    ],
+    "state": {
+     "chats": {
+      "dm": {
+       "can_send": true,
+       "direct": true,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999100,
+         "author": "aci-sam",
+         "name": "Sam",
+         "seed": "aci-sam",
+         "sender": "aci-sam",
+         "text": "hello?",
+         "webhook": false
+        }
+       ],
+       "request": true,
+       "said": 1,
+       "says": 1,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "Sam",
+       "unseen": 1
+      },
+      "g1": {
+       "can_send": true,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999300,
+         "author": "aci-bridge",
+         "name": "Dee",
+         "seed": "webhook:Dee",
+         "sender": "webhook:aci-bridge:Dee",
+         "text": "from Discord",
+         "webhook": true
+        }
+       ],
+       "request": false,
+       "said": 1,
+       "says": 1,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#general · Night Owls",
+       "unseen": 1
+      },
+      "g3": {
+       "can_send": false,
+       "direct": false,
+       "held": 0,
+       "mention": false,
+       "read_up_to": 0,
+       "recent": [
+        {
+         "at": 1797821999200,
+         "author": "aci-ada",
+         "name": "Ada",
+         "seed": "aci-ada",
+         "sender": "aci-ada",
+         "text": "news",
+         "webhook": false
+        }
+       ],
+       "request": false,
+       "said": 1,
+       "says": 1,
+       "server": null,
+       "shown_at": 1797822000000,
+       "title": "#news · Night Owls",
+       "unseen": 1
+      }
+     },
+     "lock": {
+      "up": [
+       {
+        "body": "Movie night is starting now",
+        "chat": "Night Owls",
+        "direct": false,
+        "event": "e1",
+        "group": null,
+        "mention": false,
+        "messages": [],
+        "reply": false,
+        "request": false,
+        "server": "s1",
+        "tag": "event:e1",
+        "title": "Night Owls",
+        "quiet": true
+       }
+      ]
      }
     },
     "wake_at": null

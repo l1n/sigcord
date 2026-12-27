@@ -1,8 +1,9 @@
 // Holding the mic button (lib/voice.dart): nothing records without a finger
 // on it. However it goes (let go, slid away, taken by the system, sigcord
 // left) the recorder stops, once; and what was cut short waits above its
-// chat's box instead of going, or going on. The recorder and the session are
-// fakes; the composer is the app's.
+// chat's box instead of going, or going on. So does one that core refused as
+// it was let go of. The recorder and the session are fakes; the composer is
+// the app's.
 import 'dart:async';
 import 'dart:io';
 
@@ -11,7 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:signal_guilds/messages.dart' show ChannelView;
-import 'package:signal_guilds/native.dart' show Guild;
+import 'package:signal_guilds/native.dart' show Guild, NativeError;
 import 'package:signal_guilds/staging.dart' show WaitingFiles;
 import 'package:signal_guilds/store.dart' show GuildStore;
 import 'package:signal_guilds/theme.dart';
@@ -19,11 +20,19 @@ import 'package:signal_guilds/voice.dart' show MicButton;
 
 class _Guild extends Fake implements Guild {
   final sent = <String>[];
+
+  /// What the last voice message replied to.
+  Object? replied;
+
+  /// What core says to a voice message, while it refuses them.
+  NativeError Function()? refuse;
   final _changes = StreamController<Map<String, dynamic>>.broadcast();
   @override
   Stream<Map<String, dynamic>> get changes => _changes.stream;
   @override
   Future<dynamic> call(String method, [Map<String, dynamic> params = const {}]) async {
+    if (method == 'send_voice' && refuse != null) throw refuse!();
+    if (method == 'send_voice') replied = params['reply_to'];
     if (method.startsWith('send_') || method.startsWith('start_')) sent.add('$method ${params['group']} ${params['path'] ?? ''}'.trim());
     return const {'messages', 'follow_targets'}.contains(method) ? <dynamic>[] : null;
   }
@@ -234,17 +243,62 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('another chat open by the time it has stopped: it waits in its own', (tester) async {
+  for (final (how, go) in <(String, Future<void> Function(WidgetTester, TestGesture))>[
+    ('sigcord left', (t, _) => leave(t)),
+    ('let go', (_, f) => f.up()),
+  ]) {
+    testWidgets('$how, another chat open by the time it has stopped: it waits in its own', (tester) async {
+      await open(tester);
+      final finger = await hold(tester);
+      slowStop = Completer();
+      await go(tester, finger);
+      await tester.runAsync(() => store.selectChannel(_chat('g2')));
+      slowStop!.complete();
+      if (how == 'sigcord left') await back(tester);
+      await tester.pump(const Duration(seconds: 1));
+      expect(guild.sent, isEmpty, reason: 'it isn’t for this chat');
+      expect(find.byType(WaitingFiles), findsNothing);
+      await tester.runAsync(() => store.selectChannel(_chat('g1')));
+      await tester.pump(const Duration(seconds: 1));
+      await waits(tester);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('refused as it’s let go: it says why, and waits, the reply with it', (tester) async {
     await open(tester);
-    await hold(tester);
-    slowStop = Completer();
-    await leave(tester);
-    await tester.runAsync(() => store.selectChannel(_chat('g2')));
-    slowStop!.complete();
-    await back(tester);
-    expect(find.byType(WaitingFiles), findsNothing);
-    await tester.runAsync(() => store.selectChannel(_chat('g1')));
+    store.setReply({'author': 'ada', 'author_name': 'Ada', 'sent_at': 1});
+    guild.refuse = () => NativeError('slowmode', code: 'slowmode', wait: 0, text: 'Slowmode is on. Wait a moment.');
+    final finger = await hold(tester);
+    await finger.up();
     await tester.pump(const Duration(seconds: 1));
+    expect(store.notice, 'Slowmode is on. Wait a moment.');
+    expect(store.replyTo, isNotNull);
+    guild.refuse = null;
+    await waits(tester);
+    expect(guild.replied, {'author': 'ada', 'sent_at': 1});
+    expect(store.replyTo, isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  /// The chat takes no files by then, which stops a picked one from waiting:
+  /// not the only copy of what was said.
+  testWidgets('timed out mid-hold: it waits until that’s over', (tester) async {
+    await open(tester);
+    guild.refuse = () {
+      // What the refusal has the store read again.
+      store.channel!.addAll({'can_send': false, 'can_attach': false});
+      return NativeError('timed out', code: 'timed_out', text: 'You’re timed out.');
+    };
+    final finger = await hold(tester);
+    await finger.up();
+    await tester.pump(const Duration(seconds: 1));
+    expect(audio, ['record', 'stopRecord']);
+    expect(store.notice, 'You’re timed out.');
+    guild.refuse = null;
+    store.channel!.addAll({'can_send': true, 'can_attach': true});
+    store.clearNotice();
+    await tester.pump();
     await waits(tester);
     await tester.pumpWidget(const SizedBox());
   });

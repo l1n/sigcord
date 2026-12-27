@@ -5,6 +5,7 @@
 use super::panel::row;
 use super::pins::{battery, doing_icon, ring_color, ringed};
 use super::*;
+use gpui_kit::component::input::Textarea;
 use guild_core::friend_map::shape::AskKind;
 use guild_core::map_stage::look::{self, WORDS};
 
@@ -96,7 +97,8 @@ impl MapScreen {
             .tooltip_text(WORDS.message)
             .child(tw::icon("send-horizontal", px(14.)).text_color(t::on_accent()))
             .on_click(cx.listener(|s, _, window, cx| s.send_message(window, cx)));
-        div().flex().items_center().gap_1().debug_selector(|| "map-message".into()).child(div().flex_1().min_w_0().child(Input::new(&self.message).small())).child(send)
+        let field = message_box::frame(Textarea::new(&self.message).small());
+        div().flex().items_end().gap_1().debug_selector(|| "map-message".into()).child(div().flex_1().min_w_0().child(field)).child(send)
     }
 
     pub(super) fn render_card(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {

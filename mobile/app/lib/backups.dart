@@ -2,15 +2,18 @@
 // never Signal's keys). Made from Settings; restored right after linking
 // this app again, before it starts on its fresh data folder.
 
+import 'dart:async';
 import 'dart:io';
 
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show PlatformException;
 
 import 'attachments.dart';
 import 'copied.dart';
 import 'main.dart' show appDataDir;
 import 'native.dart';
+import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -159,17 +162,39 @@ class RestoreScreen extends StatefulWidget {
 class _RestoreScreenState extends State<RestoreScreen> {
   late PickedFile? file = widget.file;
   late final key = TextEditingController(text: widget.recoveryKey ?? '');
-  bool busy = false;
+  bool busy = false, picking = false;
   String? error;
 
   bool get moving => widget.file != null;
 
+  @override
+  void dispose() {
+    _drop(file);
+    key.dispose();
+    super.dispose();
+  }
+
+  /// Our copy of a picked backup, which holds all this account has here,
+  /// goes as soon as it's done with. The old app's is move.dart's.
+  void _drop(PickedFile? f) {
+    if (f != null && f != widget.file) unawaited(NativeFiles.drop(f));
+  }
+
   Future<void> _pick() async {
+    setState(() {
+      picking = true;
+      error = null;
+    });
     try {
-      final f = await NativeFiles.pick();
-      if (f != null) setState(() => file = f);
+      final f = await NativeFiles.pickBackup();
+      if (f == null) return;
+      if (!mounted) return _drop(f);
+      _drop(file);
+      setState(() => file = f);
     } catch (e) {
-      setState(() => error = '$e');
+      if (mounted) setState(() => error = e is PlatformException ? e.message ?? e.code : '$e');
+    } finally {
+      if (mounted) setState(() => picking = false);
     }
   }
 
@@ -184,10 +209,13 @@ class _RestoreScreenState extends State<RestoreScreen> {
       if (method == 'restore_backup') await widget.onRestored?.call();
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
+      // Our copy may have been taken away: the row mustn't name it still.
+      final gone = file != null && file != widget.file && !File(file!.path).existsSync();
       if (mounted) {
         setState(() {
           busy = false;
           error = '$e';
+          if (gone) file = null;
         });
       }
     }
@@ -219,8 +247,11 @@ class _RestoreScreenState extends State<RestoreScreen> {
             child: ListTile(
               leading: const Icon(Icons.insert_drive_file_outlined),
               title: Text(moving && f == widget.file ? 'Your backup from the old sigcord' : f?.name ?? 'Pick the backup file'),
-              subtitle: Text(f == null ? 'A .sgbackup file' : '${(f.size / 1024).ceil()} KB'),
-              trailing: const Icon(Icons.folder_open_rounded),
+              subtitle: Text(f == null ? 'A .sgbackup file' : Pure.sizeText(f.size)),
+              // A large one takes a while to copy in.
+              trailing: picking
+                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.folder_open_rounded),
               onTap: busy ? null : _pick,
             ),
           ),

@@ -379,6 +379,10 @@ impl GuildApp {
             if window.window_handle() != win || ev.input_preference == InputPreference::CharacterInput {
                 return;
             }
+            // Behind App lock there's nothing for a key to do.
+            if crate::app_lock::locked() {
+                return;
+            }
             let Some(app) = me.upgrade() else { return };
             // The image viewer has the keyboard while it's open (viewer.rs):
             // its keys, and none of ours.

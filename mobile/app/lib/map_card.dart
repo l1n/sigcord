@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 
+import 'enter_key.dart';
 import 'map_host.dart';
 import 'map_pins.dart' show MapBattery;
 import 'map_play/on_map.dart' show playOf;
@@ -226,6 +227,14 @@ class _MessageState extends State<_Message> {
   late final Map<String, dynamic> _words = Pure.mapMessageWords(widget.friend.name);
   bool _sending = false;
 
+  EnterKey get _enter => widget.host.src.enterKey;
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.onKeyEvent = _enter.keys(_text, _send);
+  }
+
   @override
   void dispose() {
     _text.dispose();
@@ -272,7 +281,8 @@ class _MessageState extends State<_Message> {
           minLines: 1,
           maxLines: 3,
           textCapitalization: TextCapitalization.sentences,
-          textInputAction: TextInputAction.send,
+          keyboardType: TextInputType.multiline,
+          textInputAction: _enter.action,
           onSubmitted: (_) => _send(),
           style: TextStyle(color: Palette.text, fontSize: 15),
           decoration: InputDecoration(

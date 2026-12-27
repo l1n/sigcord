@@ -24,11 +24,10 @@ Json? newestSeen(List<Json> shown) {
 
 /// Send [text] (core runs it: Pure.typedRuns) in [group], in reply to the
 /// reply showing, [seen] newest on screen. False if core refused it: the
-/// composer puts it back to fix. From a [thread]'s composer
+/// composer puts it back to fix, and the reply stays. From a [thread]'s composer
 /// ({server, id}), the [reply] is the one showing there.
 Future<bool> runSlash(BuildContext context, GuildStore store, String group, String text, {bool confirmed = false, Json? reply, Json? seen, Json? thread}) async {
   final r = confirmed || thread != null ? reply : store.replyTo;
-  if (!confirmed && thread == null) store.replyTo = null;
   Json? out;
   var ok = true;
   await store.run(() async {
@@ -46,6 +45,9 @@ Future<bool> runSlash(BuildContext context, GuildStore store, String group, Stri
       rethrow;
     }
   });
+  // /giphy only opens the picker: the GIF picked is the reply.
+  final picks = (out?['open'] as Json?)?['what'] == 'gifs';
+  if (ok && !picks && r != null && thread == null && identical(store.replyTo, r)) store.setReply(null);
   final o = out;
   if (o == null || !context.mounted) return ok;
   switch (o['kind']) {

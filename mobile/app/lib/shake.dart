@@ -16,6 +16,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'app_lock.dart';
 import 'calls.dart';
 import 'debug_log.dart';
 import 'store.dart';
@@ -160,6 +161,7 @@ class ShakeToOpen extends ChangeNotifier with WidgetsBindingObserver {
   /// - "call": a call is on, ringing, or its screen still up: the phone
   ///   moves at an ear or in a waving hand, and the call's buttons must
   ///   stay in reach. That's our only camera and screen sharing too.
+  /// - "locked": App lock is over the app (app_lock.dart).
   /// - "dialog": a dialog, sheet or menu is waiting for an answer.
   /// - "typing": a text box has the keyboard up (on iPhone a shake there
   ///   is iOS's Undo). Focus alone isn't typing: Android's Back hides the
@@ -170,6 +172,7 @@ class ShakeToOpen extends ChangeNotifier with WidgetsBindingObserver {
   /// dialog or the notification shade.
   String? whyNot() {
     if (!_on) return 'off';
+    if (AppLock.instance.locked) return 'locked';
     if (debugLogOpen) return 'open';
     if (_navigator?.currentState == null) return 'starting';
     final busy = _busy();
@@ -189,6 +192,8 @@ class ShakeToOpen extends ChangeNotifier with WidgetsBindingObserver {
 
   /// The phone was shaken: Debug log, unless [whyNot] says otherwise.
   Future<void> shaken() async {
+    // The map it would bump on is behind the lock.
+    if (AppLock.instance.locked) return NativeLog.log(3, 'shake', 'shaken: not now (locked)');
     if (_claim case final bump?) {
       // Not with the phone at an ear, nor over iOS's shake to undo.
       final why = _busy();

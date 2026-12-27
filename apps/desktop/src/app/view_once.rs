@@ -131,13 +131,13 @@ impl GuildApp {
     fn view_once_picture(&mut self, image: Arc<Image>, dims: Option<(u32, u32)>, window: &mut Window, cx: &mut Context<Self>) {
         let item = viewer::Item::once(image, dims);
         self.open_viewer(vec![item], 0, window, cx);
-        private_window(true);
+        crate::app_lock::view_once(true);
     }
 
     /// The viewer, locked, playing a view-once video once.
     fn view_once_video(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.open_viewer(vec![viewer::Item::once_video(path)], 0, window, cx);
-        private_window(true);
+        crate::app_lock::view_once(true);
     }
 
     /// Screenshots: open the chat's newest unopened view-once photo (or
@@ -152,39 +152,9 @@ impl GuildApp {
 
     /// The view closed: nothing of it stays (the core sweeps any file).
     pub(super) fn view_once_closed(&mut self) {
-        private_window(false);
+        crate::app_lock::view_once(false);
         self.client.close_view_once();
     }
-}
-
-/// Keep the app's windows out of screenshots and screen sharing (macOS:
-/// NSWindow.sharingType = none), or let them back in.
-fn private_window(on: bool) {
-    #[cfg(all(target_os = "macos", feature = "presage"))]
-    // SAFETY: called from the app's own updates, which GPUI runs on the main
-    // thread; NSApp and its windows exist while it runs (checked for nil).
-    unsafe {
-        use objc2::runtime::AnyObject;
-        let app: *mut AnyObject = objc2::msg_send![objc2::class!(NSApplication), sharedApplication];
-        if app.is_null() {
-            return;
-        }
-        let windows: *mut AnyObject = objc2::msg_send![app, windows];
-        if windows.is_null() {
-            return;
-        }
-        let n: usize = objc2::msg_send![windows, count];
-        // NSWindowSharingNone = 0, NSWindowSharingReadOnly = 1.
-        let kind: usize = if on { 0 } else { 1 };
-        for i in 0..n {
-            let w: *mut AnyObject = objc2::msg_send![windows, objectAtIndex: i];
-            if !w.is_null() {
-                let _: () = objc2::msg_send![w, setSharingType: kind];
-            }
-        }
-    }
-    #[cfg(not(all(target_os = "macos", feature = "presage")))]
-    let _ = on;
 }
 
 #[cfg(test)]

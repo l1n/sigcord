@@ -149,14 +149,16 @@ gpui-pre-windows = { version = "=0.3.16", optional = true }
 # Windows' location service (src/friend_map/location_windows.rs) and its
 # toasts (src/app/notify/toast.rs), and its cameras through Media Foundation
 # (src/webcam/media_foundation.rs, which loads it rather than link it), and
-# its screens and windows (src/screen_share/windows_screens.rs). The version GPUI's
-# Windows platform uses.
+# its screens and windows (src/screen_share/windows_screens.rs), and App lock
+# (src/app_lock/windows.rs: Windows Hello, and word of the PC locking). The
+# version GPUI's Windows platform uses.
 windows = { version = "0.62", features = [
     "Data_Xml_Dom",
     "Devices_Geolocation",
     "Foundation_Collections",
     "Graphics_Capture",
     "Graphics_DirectX_Direct3D11",
+    "Security_Credentials_UI",
     "UI_Notifications",
     "Win32_Foundation",
     "Win32_Graphics_Direct3D11",
@@ -168,18 +170,24 @@ windows = { version = "0.62", features = [
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_LibraryLoader",
+    "Win32_System_Power",
     "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
     "Win32_System_Threading",
     "Win32_System_Variant",
     "Win32_System_WinRT",
     "Win32_System_WinRT_Direct3D11",
     "Win32_System_WinRT_Graphics_Capture",
+    "Win32_UI_Accessibility",
     "Win32_UI_HiDpi",
     "Win32_UI_Notifications",
     "Win32_UI_WindowsAndMessaging",
 ] }
 # What its `implement` macro writes out names this crate itself.
 windows-core = "0.62"
+# Names what Windows Hello's question comes to (src/app_lock/windows.rs);
+# `windows` uses it already.
+windows-future = "0.3"
 
 # Linux and Windows: the microphone for voice messages (app/voice_rec/device.rs),
 # ALSA's default device on Linux (which PipeWire and PulseAudio serve) and

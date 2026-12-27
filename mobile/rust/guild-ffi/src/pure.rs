@@ -55,9 +55,10 @@
 //! invite_choices {max_uses}          → {modes, expiries, max_uses}
 //! audit_groups                       → [{key, label}]
 //! update_config {text}               → {enabled, link, publishers, developer, error} (update.json)
-//! notify_fold {batch, state?, open?, now} → {gone, shown, wake_at, state}
+//! notify_fold {batch, state?, open?, now, locked?} → {gone, shown, wake_at, state}
 //!   (batch: core's notifications, as `sg_next_change` gives them; state:
 //!   the last fold's, kept by the caller; gone: tags to take down first;
+//!   locked: App lock has sigcord locked;
 //!   guild_core::notify_fold)
 //! reply_failed {group, server?, why} → Shown (a notification's Reply that didn't go;
 //!   notify_fold::reply_failed)
@@ -204,7 +205,7 @@ enum PureReq {
     InviteChoices { #[serde(default)] max_uses: Option<u32> },
     AuditGroups,
     UpdateConfig { text: String },
-    NotifyFold { batch: Vec<Notification>, #[serde(default)] state: FoldState, #[serde(default)] open: Option<String>, now: u64 },
+    NotifyFold { batch: Vec<Notification>, #[serde(default)] state: FoldState, #[serde(default)] open: Option<String>, now: u64, #[serde(default)] locked: bool },
     ReplyFailed { group: String, #[serde(default)] server: Option<String>, why: String },
     VerifyWords,
     Limits,
@@ -338,7 +339,8 @@ fn answer(r: PureReq) -> Option<Value> {
         PureReq::InviteChoices { max_uses } => json!(admin_view::invite_choices(max_uses)),
         PureReq::AuditGroups => json!(admin_view::AUDIT_GROUPS.iter().map(|(key, label)| json!({"key": key, "label": label})).collect::<Vec<_>>()),
         PureReq::UpdateConfig { text } => json!(guild_core::updates::config_view(&text)),
-        PureReq::NotifyFold { batch, mut state, open, now } => {
+        PureReq::NotifyFold { batch, mut state, open, now, locked } => {
+            state.lock(locked);
             let f = notify_fold::fold(&mut state, batch, open.as_deref(), now);
             json!({"gone": f.gone, "shown": f.shown, "wake_at": f.wake_at, "state": state})
         }

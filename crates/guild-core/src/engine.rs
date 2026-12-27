@@ -57,6 +57,7 @@ mod pending;
 mod removals;
 mod saving;
 mod unsent;
+pub mod waiting_replies;
 mod who_runs;
 
 /// Keep at most this many messages per group in memory and on disk.
@@ -475,6 +476,9 @@ pub struct EngineSnapshot {
     /// device only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub enter_sends: bool,
+    /// Replies that wait for App lock (engine/waiting_replies.rs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting_replies: Vec<(GroupId, String)>,
     /// "Mark as read only at the newest message" (engine/read_at_newest.rs).
     /// On this device only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -595,6 +599,8 @@ pub struct Engine {
     developer_mode: bool,
     /// "Enter key sends" (engine/enter_key.rs).
     enter_sends: bool,
+    /// Replies that wait for App lock (engine/waiting_replies.rs).
+    waiting_replies: Vec<(GroupId, String)>,
     /// Reading waits for the newest message (engine/read_at_newest.rs).
     read_at_newest: bool,
     /// Signal's chat folders, pins, archive and mutes (read only), and our
@@ -738,6 +744,7 @@ impl Engine {
             adult: false,
             developer_mode: false,
             enter_sends: false,
+            waiting_replies: vec![],
             read_at_newest: false,
             chats: Default::default(),
             app_groups: HashSet::new(),
@@ -828,6 +835,7 @@ impl Engine {
             adult: self.adult,
             developer_mode: self.developer_mode,
             enter_sends: self.enter_sends,
+            waiting_replies: self.waiting_replies.clone(),
             read_at_newest: self.read_at_newest,
             webhook_hosts: self.webhook_hosts.clone(),
             buttons: self.buttons.iter().map(|(r, b)| (r.clone(), b.clone())).collect(),
@@ -869,6 +877,7 @@ impl Engine {
         self.adult = s.adult;
         self.developer_mode = s.developer_mode;
         self.enter_sends = s.enter_sends;
+        self.waiting_replies = s.waiting_replies;
         self.read_at_newest = s.read_at_newest;
         self.webhook_hosts = s.webhook_hosts;
         self.buttons = s.buttons.into_iter().collect();

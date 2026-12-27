@@ -54,6 +54,7 @@ mod forum;
 mod forward;
 mod gifs;
 mod hold;
+pub mod locking;
 mod group_call;
 mod group_ring;
 mod history;
@@ -67,7 +68,7 @@ mod mark_unread;
 mod map_person;
 mod map_toast;
 mod mention;
-mod message_box;
+pub(crate) mod message_box;
 #[cfg(feature = "screenshot")]
 pub(crate) mod nav_probe;
 mod modal;
@@ -94,6 +95,7 @@ mod reaction_notes;
 mod reading;
 mod reorder;
 mod removing;
+mod reply_sends;
 mod reports;
 mod rich;
 mod ring_note;
@@ -131,9 +133,10 @@ pub use voice_rec::MicKind;
 /// toast.
 pub static ALWAYS_BEHIND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The window's in front: the OS's word, except in the screenshots.
+/// The window's in front: the OS's word, except in the screenshots. Never
+/// while App lock covers it: nobody's reading.
 pub(crate) fn in_front(window: &Window) -> bool {
-    window.is_window_active() && !ALWAYS_BEHIND.load(std::sync::atomic::Ordering::Relaxed)
+    !crate::app_lock::locked() && window.is_window_active() && !ALWAYS_BEHIND.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Largest inline image thumbnail.
@@ -383,6 +386,8 @@ pub struct GuildApp {
     /// A burst of them is being gathered.
     notes_gathering: bool,
     window_active: bool,
+    /// App lock covers it (locking.rs).
+    behind_lock: bool,
     system_notify: bool,
     member_menu: Option<moderation::MemberMenu>,
     /// What a right-click offers to copy where nothing else has a menu (copy_ids.rs).
@@ -680,6 +685,7 @@ impl GuildApp {
             notify_fold: Default::default(),
             notes_gathering: false,
             window_active: in_front(window),
+            behind_lock: false,
             system_notify,
             member_menu: None,
             copy_menu: None,
@@ -729,6 +735,7 @@ impl GuildApp {
         app.watch_calls(window, cx);
         app.watch_video(window, cx);
         app.watch_keys(window, cx);
+        app.watch_lock(window, cx);
         app
     }
 

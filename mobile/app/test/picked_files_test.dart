@@ -157,7 +157,9 @@ void main() {
   test('a pasted picture waits there too, and core is told where that is', () async {
     final f = await savePasted(_png, 'image/png');
     expect(File(f.path).parent.path, out.path);
-    expect(await NativeFiles.picks(), {'picked_dir': out.path, 'pasted_before': dir.path});
+    expect(await NativeFiles.picks(), {'picked_dir': out.path, 'pasted_before': dir.path}, reason: 'Android: its picker leaves no copies');
+    messenger.setMockMethodCallHandler(channel, (call) async => call.method == 'pickerDir' ? '${dir.path}/app.sigcord-Inbox' : out.path);
+    expect((await NativeFiles.picks())['picker_dir'], '${dir.path}/app.sigcord-Inbox');
     File(f.path).deleteSync();
   });
 }

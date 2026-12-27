@@ -65,6 +65,9 @@ final class NotifyChannel: NSObject, UNUserNotificationCenterDelegate {
     // Set before launch finishes, so a press that launched us arrives.
     center.delegate = self
     center.setNotificationCategories(NotifyChannel.categories().union(NotifyChannel.askCategories()))
+    AppLock.shared.turned = {
+      center.setNotificationCategories(NotifyChannel.categories().union(NotifyChannel.askCategories()))
+    }
     NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
       self?.spent = false
     }
@@ -76,9 +79,11 @@ final class NotifyChannel: NSObject, UNUserNotificationCenterDelegate {
   /// library directly, as this runs before Dart does.
   static func categories() -> Set<UNNotificationCategory> {
     let words = coreButtons()
-    let read = UNNotificationAction(identifier: readAction, title: words["mark_read"] ?? "", options: [])
+    // With App lock on, a button first has the phone unlocked.
+    let first: UNNotificationActionOptions = AppLock.shared.on ? [.authenticationRequired] : []
+    let read = UNNotificationAction(identifier: readAction, title: words["mark_read"] ?? "", options: first)
     let reply = UNTextInputNotificationAction(
-      identifier: replyAction, title: words["reply"] ?? "", options: [], textInputButtonTitle: words["send"] ?? "",
+      identifier: replyAction, title: words["reply"] ?? "", options: first, textInputButtonTitle: words["send"] ?? "",
       textInputPlaceholder: words["reply_placeholder"] ?? "")
     return [
       UNNotificationCategory(identifier: chatCategory, actions: [read], intentIdentifiers: [], options: []),
@@ -152,6 +157,12 @@ final class NotifyChannel: NSObject, UNUserNotificationCenterDelegate {
       }
     case "show":
       posting.async { NotifyChannel.show(args) }
+      result(nil)
+    // The last run's, of which Dart knows nothing (App lock).
+    case "hush":
+      let text = args["text"] as? String ?? ""
+      let map = (args["map_title"] as? String ?? "", args["map_text"] as? String ?? "")
+      posting.async { NotifyChannel.hush(text, map: map) }
       result(nil)
     case "cancel":
       let id = "sg-\(args["id"] as? Int ?? 0)"
@@ -292,13 +303,31 @@ final class NotifyChannel: NSObject, UNUserNotificationCenterDelegate {
     }
     var shown: UNNotificationContent = content
     if let g = group, let chat = Chat(args) {
-      content.categoryIdentifier = chat.canReply ? NotifyChannel.replyCategory : NotifyChannel.chatCategory
+      // Locked: no buttons.
+      content.categoryIdentifier = args["locked"] as? Bool == true ? "" : chat.canReply ? NotifyChannel.replyCategory : NotifyChannel.chatCategory
       shown = NotifyChannel.communication(content, group: g, chat: chat)
     }
     // Up before the next: taken down as soon as it's asked for, it could
     // still be on its way, and stay.
     waitFor { done in
       UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "sg-\(id)", content: shown, trigger: nil)) { _ in done(()) }
+    }
+  }
+
+  /// Whatever is up says `text`, without buttons: posted before this
+  /// process started, it can't be posted again by what's in it.
+  private static func hush(_ text: String, map: (title: String, text: String)) {
+    for n in up() {
+      guard let content = n.request.content.mutableCopy() as? UNMutableNotificationContent else { continue }
+      content.body = text
+      // The friend map's say it all in the title.
+      if content.userInfo["map"] != nil { (content.title, content.body) = map }
+      content.categoryIdentifier = ""
+      content.sound = nil
+      content.interruptionLevel = .passive
+      waitFor { done in
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: n.request.identifier, content: content, trigger: nil)) { _ in done(()) }
+      }
     }
   }
 
@@ -355,7 +384,8 @@ final class NotifyChannel: NSObject, UNUserNotificationCenterDelegate {
 
   /// The sender's picture on the notification, with our icon as a badge:
   /// an incoming INSendMessageIntent. iOS keeps the donation on the device
-  /// for its suggestions; it carries the sender and chat, not the text.
+  /// for its suggestions; it carries the sender and chat, not the text (and
+  /// there's none with App lock on: they'd name them outside the app).
   /// Without the entitlement iOS refuses the update, or ignores it, and the
   /// plain notification shows.
   static func communication(_ content: UNMutableNotificationContent, group: String, chat: Chat) -> UNNotificationContent {
@@ -376,7 +406,7 @@ final class NotifyChannel: NSObject, UNUserNotificationCenterDelegate {
     intent.setImage(image, forParameterNamed: \.sender)
     let interaction = INInteraction(intent: intent, response: nil)
     interaction.direction = .incoming
-    interaction.donate(completion: nil)
+    if !AppLock.shared.on { interaction.donate(completion: nil) }
     return (try? content.updating(from: intent)) ?? content
   }
 

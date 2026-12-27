@@ -12,6 +12,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'app_lock.dart';
 import 'image_viewer.dart';
 import 'player.dart';
 import 'pure.dart';
@@ -61,6 +62,25 @@ class NativeFiles {
   static Future<PickedFile?> pick({bool images = false, bool media = false}) async {
     final r = await _ch.invokeMapMethod<String, dynamic>('pick', {'images': images, 'media': media});
     return r == null ? null : _picked(r);
+  }
+
+  /// [pick] for a backup of ours, of any size: what's sent on Signal has a
+  /// limit. Whoever asks takes the copy away again ([drop]).
+  static Future<PickedFile?> pickBackup() async {
+    final r = await _ch.invokeMapMethod<String, dynamic>('pick', {'images': false, 'media': false, 'backup': true});
+    return r == null ? null : _picked(r);
+  }
+
+  /// Our copy of a picked file goes, with the folder made for it: one that
+  /// went with no message. A file anywhere else isn't ours to remove.
+  static Future<void> drop(PickedFile f) async {
+    final own = File(f.path).parent;
+    if (![await outgoingDir(), await _pickerDir()].contains(own.parent.path)) return;
+    try {
+      await own.delete(recursive: true);
+    } on FileSystemException {
+      // Gone already, or core clears it at a later start.
+    }
   }
 
   /// [pick], choosing several: up to [max] where the picker takes a limit
@@ -130,19 +150,40 @@ class NativeFiles {
     }
   }
 
+  /// The other folder picked files are copied into: the iPhone's Files
+  /// picker leaves copies of its own there (PickerCopies.swift), and on
+  /// Android a picked backup waits there (AttachmentProvider.backupDir).
+  static Future<String?> _pickerDir() async {
+    try {
+      return await _ch.invokeMethod<String>('pickerDir');
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
   /// What core is told of it as it starts (Guild.start; guild-ffi's
-  /// `Picks`): that folder, and where pasted pictures went before.
+  /// `Picks`): that folder, where pasted pictures went before, and the
+  /// other one.
   static Future<Map<String, dynamic>> picks() async {
     final dir = await outgoingDir();
-    return dir == null ? const {} : {'picked_dir': dir, 'pasted_before': await tempDir()};
+    if (dir == null) return const {};
+    final picker = await _pickerDir();
+    return {'picked_dir': dir, 'pasted_before': await tempDir(), if (picker != null) 'picker_dir': picker};
   }
 
   /// Open in another app (Android) or Quick Look (iOS). False if nothing
-  /// could show it.
-  static Future<bool> open(String path, String mime) async => await _ch.invokeMethod<bool>('open', {'path': path, 'mime': mime}) ?? false;
+  /// could show it. It was fetched first, and sigcord may be locked by now:
+  /// then once it's open, as [share].
+  static Future<bool> open(String path, String mime) async {
+    await AppLock.instance.untilOpen();
+    return await _ch.invokeMethod<bool>('open', {'path': path, 'mime': mime}) ?? false;
+  }
 
   /// The system share sheet (send to an app, save to Files, ...).
-  static Future<void> share(String path, String mime) => _ch.invokeMethod('share', {'path': path, 'mime': mime});
+  static Future<void> share(String path, String mime) async {
+    await AppLock.instance.untilOpen();
+    await _ch.invokeMethod('share', {'path': path, 'mime': mime});
+  }
   static Future<void> shareText(String text) => _ch.invokeMethod('shareText', {'text': text});
 
   /// A picture into the phone's photos (the image viewer's Save). False

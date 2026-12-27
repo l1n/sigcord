@@ -46,6 +46,8 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>Video calls use the camera.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>App lock unlocks sigcord with Face ID, if you turn it on.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>So the friends you share with on sigcord’s friend map see where you are when sigcord is closed. Without it, they see where you were when you last opened it.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

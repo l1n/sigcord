@@ -22,6 +22,8 @@ sent ✅, and the phone wrote mentions by swapping names for ACIs, so
   place meanwhile, on both apps and in threads; core's words say why.
   The computer gave text and files back only for AutoMod and closed the
   reply for good, and the phone's channel composer gave nothing back.
+  A refused sticker, GIF or slash command leaves the reply too (the phone
+  closed it first).
 * **Core refuses what the view says can't be done, before anything
   goes** (`client/send_rules.rs`). Every way of posting (text, files,
   voice notes, view-once media, GIFs, stickers, polls, slash commands,
@@ -62,11 +64,12 @@ sent ✅, and the phone wrote mentions by swapping names for ACIs, so
 ## Enter and new lines (`engine/enter_key.rs`, `rich/source.rs`, `lib/enter_key.dart`, `app/message_box.rs`)
 
 * **On-screen keyboards.** Enter starts a new line, in a new message, an
-  edit and a story's reply, in chats and threads; the Send (Save edit)
-  button sends. As Signal's and Discord's phone apps. The composers asked
+  edit and a story's reply, in chats and threads, and on the friend map (a
+  friend's card and a map story's reply); the Send (Save edit) button sends. As Signal's and Discord's phone apps. The composers asked
   the keyboard for a Send key, so no second line could be typed. Settings
   has Signal's "Enter key sends", off at first, kept with this device's
-  other settings (never synced); its words are core's.
+  other settings (never synced); its words are core's. The boxes ask for a
+  capital at the start of a sentence, as those apps' do.
 * **Hardware keyboards**, and the desktop app: Enter sends, Shift+Enter
   starts a line, whatever the setting. Android's on-screen keyboards may
   type Enter as a key press too; it has no scan code, so it isn't taken for
@@ -156,6 +159,9 @@ their own.
 * **Not saved.** Drafts last as long as the app runs, on this device. The
   computer's updates wait for them (Updates). Saving them would mean unsent
   words on disk; Signal keeps its own that way, so it could come.
+* **A reply that waited behind App lock** ([App lock](app-lock.md)) goes
+  into its own chat's draft at the unlock, after what's there. Unlike a
+  draft it's saved until then.
 * **A thread's box is its own**, and is kept the same way, with its files,
   when the thread is closed: a notification closes it over a reply half
   typed.

@@ -9,6 +9,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:signal_guilds/enter_key.dart';
 import 'package:signal_guilds/friend_map.dart';
 import 'package:signal_guilds/map_draw.dart';
 import 'package:signal_guilds/map_play/seen_as.dart' show ShareChooser;
@@ -135,6 +136,8 @@ class FakeSource implements MapSource {
   Future<Uint8List?> avatar(String aci) async => null;
   @override
   bool get demo => true;
+  @override
+  late final enterKey = EnterKey((_, [__ = const {}]) async => false, () {});
   @override
   Future<Map<String, dynamic>?> pickArt(BuildContext context) async => null;
 }

@@ -280,17 +280,20 @@ pub struct UserSettings {
     pub(super) debug_log: Entity<super::debug_log::DebugLogSettings>,
     pub(super) scroll: ScrollHandle,
     _observe: Subscription,
+    _lock: Option<Subscription>,
     /// Closing settings turns the camera check off.
     _release: Subscription,
 }
 
 pub fn open_user_settings(app: Entity<GuildApp>, window: &mut Window, cx: &mut App) -> Entity<UserSettings> {
+    crate::app_lock::opened(cx);
     let app2 = app.clone();
     let gif = cx.new(|cx| super::gifs::GifKeySettings::new(app.clone(), window, cx));
     let profile = cx.new(|cx| super::my_profile::MyProfileSettings::new(app.clone(), window, cx));
     let debug_log = cx.new(|_| super::debug_log::DebugLogSettings::new(app.clone()));
     let form = cx.new(|cx| UserSettings {
         _observe: cx.observe(&app2, |_, _, cx| cx.notify()),
+        _lock: crate::app_lock::redraws(cx),
         _release: cx.on_release(|this: &mut UserSettings, cx| this.app.update(cx, |a, cx| a.camera_test(false, cx))),
         app: app2,
         profile,
@@ -442,6 +445,7 @@ impl Render for UserSettings {
             .child(super::reaction_notes::settings_section(self.app.clone(), self.app.read(cx).client.reaction_notify_choices()))
             .child(super::reading::settings_section(self.app.clone(), self.app.read(cx).client.read_at_newest()))
             .child(super::stories::settings_section(self.app.clone(), cx))
+            .children(crate::app_lock::settings_section(cx))
             .children(crate::at_rest::status_line())
             .child(crate::backup::settings_section(self.app.clone()))
             .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(SharedString::from(format!("BLOCKED USERS — {}", blocked.len()))))

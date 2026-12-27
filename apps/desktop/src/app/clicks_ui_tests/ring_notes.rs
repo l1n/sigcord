@@ -8,7 +8,7 @@ use guild_core::calls::session::{call_key, ring_key};
 
 impl Sweep {
     /// Post to the OS, as from the app bundle.
-    fn post_to_the_system(&self) {
+    pub(super) fn post_to_the_system(&self) {
         self.cx.update(|cx| cx.set_app_identity("org.signalguilds.desktop", "sigcord"));
         self.update(|a, _, _| a.system_notify = true);
     }

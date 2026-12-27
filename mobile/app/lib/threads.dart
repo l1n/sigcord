@@ -796,6 +796,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
                       contextMenuBuilder: (context, state) => pasteMenu(context, state,
                           onPicture: boxOpen ? _stage : null, failed: _notice.show, refused: _pasteRefused),
                       keyboardType: TextInputType.multiline,
+                      textCapitalization: TextCapitalization.sentences,
                       textInputAction: store.enterKey.action,
                       // The keyboard stays for the next one.
                       onEditingComplete: text.clearComposing,

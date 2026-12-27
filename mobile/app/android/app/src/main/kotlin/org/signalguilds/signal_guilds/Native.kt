@@ -49,6 +49,7 @@ object Native {
         BackupFolder.init(app)
         val e = FlutterEngine(app)
         val messenger = e.dartExecutor.binaryMessenger
+        AppLock.attach(messenger)
         notify = Notify(app, MethodChannel(messenger, "signal_guilds/notify"))
         Voice(app, MethodChannel(messenger, "signal_guilds/audio"))
         calls = Calls(app, MethodChannel(messenger, "signal_guilds/calls"), EventChannel(messenger, "signal_guilds/calls/events"), e.renderer)

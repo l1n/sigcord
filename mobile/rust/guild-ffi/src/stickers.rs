@@ -2,10 +2,11 @@
 //! picker's shelf of packs, Recents, search, and managing packs.
 //!
 //! ```text
-//! start_sticker {group, pack_id, pack_key, sticker_id, emoji?} → int
+//! start_sticker {group, pack_id, pack_key, sticker_id, emoji?, reply_to?} → int
 //!   (its timestamp once queued: it shows at once with `sending`, as a
-//!   text does; retry_send / discard_send work on it. send_sticker stays,
-//!   for what needs to wait for the end)
+//!   text does, and quotes `reply_to` as one does; retry_send /
+//!   discard_send work on it. send_sticker stays, for what needs to wait
+//!   for the end)
 //! sticker_shelf {server?} → [{pack: {pack_id, pack_key}, title,
 //!   source: "server" | "mine", installed, emoji, cover}]
 //!   (in a server its packs first, then ours in our order; without one ours)
@@ -31,7 +32,7 @@
 //!   (one of the view's actions; the words to show once it's done)
 //! ```
 
-use super::{Req, Session};
+use super::{replied, Req, Session};
 use guild_core::client::group_id;
 use guild_core::{Client, PackRef, ServerId, Sticker};
 use serde_json::{json, to_value, Value};
@@ -44,9 +45,10 @@ static DEMO_CHAT: Mutex<Option<(usize, String, String)>> = Mutex::new(None);
 pub(crate) fn handle(s: &Arc<Session>, c: &Client, req: Req) -> anyhow::Result<Value> {
     let server = |s: Option<String>| s.filter(|s| !s.is_empty()).map(ServerId);
     Ok(match req {
-        Req::StartSticker { group, pack_id, pack_key, sticker_id, emoji } => {
+        Req::StartSticker { group, pack_id, pack_key, sticker_id, emoji, reply_to } => {
+            let g = group_id(&group)?;
             let st = Sticker { pack: PackRef { pack_id, pack_key }, sticker_id, emoji };
-            json!(s.rt.block_on(c.start_sticker(&group_id(&group)?, st))?)
+            json!(s.rt.block_on(c.start_sticker_reply(&g, st, replied(g, reply_to)?.as_ref()))?)
         }
         Req::StickerShelf { server: sv } => to_value(s.rt.block_on(c.sticker_shelf(server(sv).as_ref())))?,
         Req::RecentStickers => to_value(c.recent_stickers())?,

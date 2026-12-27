@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:signal_guilds/enter_key.dart';
 import 'package:signal_guilds/friend_map.dart';
 import 'package:signal_guilds/map_stickers.dart';
 import 'package:signal_guilds/people_picker.dart';
@@ -96,6 +97,8 @@ class FakeMap implements MapSource {
   Future<Uint8List?> avatar(String aci) async => null;
   @override
   bool get demo => true;
+  @override
+  late final enterKey = EnterKey((_, [__ = const {}]) async => false, () {});
   /// What's picked next, in turn.
   final picks = <Map<String, dynamic>>[];
   @override

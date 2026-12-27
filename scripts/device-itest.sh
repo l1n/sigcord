@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The phone's own location and iOS's back swipe, driven through the system's
-# UI on the demo (./dev itest android location, ./dev itest ios location|back|phone):
+# UI on the demo (./dev itest android location, ./dev itest ios location|back|phone|lock):
 #
 #   android location   on emulator 2 (sg_pixel2, emulator-5556; started and stopped
 #                      as ./dev itest does), through adb and uiautomator: sharing with
@@ -23,6 +23,9 @@
 #                      and files (documents picker) waiting and sent, Paste image (also
 #                      in a thread and into an edit), the viewer's Save into Photos and
 #                      its share-sheet fallback (PhoneUITests)
+#   ios lock [TEST...] the same simulator, a face enrolled: App lock turned on, at a
+#                      start, come back to, in the app switcher, from a notification
+#                      and with a call ringing (LockUITests)
 #
 # Locations are faked in San Francisco's Marina, where the demo's recorded map
 # tiles are (crates/guild-map/tests/fixtures): the map never goes online. On
@@ -87,7 +90,8 @@ ios() {
     location) class=LocationUITests ;;
     back) class=BackSwipeUITests ;;
     phone) class=PhoneUITests ;;
-    *) echo "usage: ./dev itest ios location|back|phone [TEST...]" >&2; exit 2 ;;
+    lock) class=LockUITests ;;
+    *) echo "usage: ./dev itest ios location|back|phone|lock [TEST...]" >&2; exit 2 ;;
   esac
   if [ -z "${SG_DEVICE_REUSE:-}" ]; then
     "$root/scripts/mobile.sh" ios-libs iphonesimulator
@@ -113,6 +117,7 @@ ios() {
   xcrun simctl install "$udid" "$app/build/ios/iphonesimulator/Runner.app"
   xcrun simctl location "$udid" set "${start[0]},${start[1]}"
   [ "$what" != phone ] || phone_media "$udid"
+  [ "$what" != lock ] || xcrun simctl spawn "$udid" notifyutil -s com.apple.BiometricKit.enrollmentChanged 1 -p com.apple.BiometricKit.enrollmentChanged
   rm -f "$out"/itest-ios-"$what"-*.png
   local only=() t
   for t in "$@"; do only+=("-only-testing:DeviceUITests/$class/$t"); done

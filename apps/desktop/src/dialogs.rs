@@ -39,8 +39,13 @@ pub fn saved(path: &Path) {
     let _ = path;
 }
 
-/// Open it in the system's app for it; a page can only download it.
-pub fn open(path: &Path, cx: &App) {
+/// Open it in the system's app for it; a page can only download it. It was
+/// fetched first, and sigcord may be locked by now: then once it's open.
+pub fn open(path: &Path, cx: &mut App) {
+    if crate::app_lock::look(cx) {
+        let path = path.to_path_buf();
+        return crate::app_lock::hold(Box::new(move |_, _, cx| open(&path, cx)), cx);
+    }
     #[cfg(target_arch = "wasm32")]
     web::download(path);
     #[cfg(not(target_arch = "wasm32"))]

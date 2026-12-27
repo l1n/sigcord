@@ -478,6 +478,40 @@ fn slowmode_holds_the_send_not_the_recording(cx: &mut TestAppContext) {
     assert!(draft(&w, cx, Stage::Channel).unwrap().path.exists());
 }
 
+/// Core refuses it (a timeout this app hasn't heard of yet): it's back in
+/// review, playable, the reply back too, and core's words say why.
+#[gpui_kit::test]
+fn refused_it_waits_in_review_again(cx: &mut TestAppContext) {
+    let (w, cx) = open(cx);
+    let (g, sid) = (group_of(&w, "general"), w.demo.server.clone());
+    let (you, ada) = (w.you().clone(), w.demo.bots[0].clone());
+    let question = w.block(async { you.send_text(&g, "who's bringing the map?", None).await.unwrap() });
+    let target = MessageRef { group: g, author: you.me(), sent_at: question };
+    press_mic(&w, cx, Stage::Channel);
+    skip(&w, cx, 2_000);
+    act(&w, cx, |a, _| a.reply = Some(Reply { target: target.clone(), author_name: "You".into(), text: "who's bringing the map?".into() }));
+    w.block(async { you.transfer_ownership(&sid, &ada.me()).await.unwrap() });
+    until(cx, "Ada owns the server", |_| ada.manifest(&sid).is_some_and(|m| m.owner == ada.me()));
+    // (Not `until`, which lets the app hear of it.)
+    let told = async {
+        ada.timeout_member(&sid, &you.me(), Some(notify::now_ms() + 3_600_000)).await.unwrap();
+        while you.channels(sid.as_str()).timed_out_until.is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    w.block(async { tokio::time::timeout(crate::test_wait::WAIT, told).await.expect("we're timed out") });
+    let place = cx.update(|_, cx| w.app.read(cx).voice_place(Stage::Channel)).unwrap();
+    act(&w, cx, |a, cx| a.debug_voice_send(false, cx));
+    let app = w.app.clone();
+    until(cx, "refused", |cx| cx.update(|_, cx| app.read(cx).voice_rec.drafts.contains_key(&place)));
+    let d = cx.update(|_, cx| app.read(cx).voice_rec.drafts[&place].draft.clone());
+    assert_eq!(d.step, Step::Review);
+    assert!(d.path.exists(), "the recording is still ours");
+    assert!(notice(&w, cx).is_some_and(|n| n.contains("timed out")), "{:?}", notice(&w, cx));
+    assert_eq!(cx.update(|_, cx| app.read(cx).reply.as_ref().map(|r| r.target.sent_at)), Some(question));
+    assert!(sent_voice(&w, &g).is_empty());
+}
+
 /// Leaving the chat stops the recording; its review waits there, and the
 /// chat left for has its own composer.
 #[gpui_kit::test]

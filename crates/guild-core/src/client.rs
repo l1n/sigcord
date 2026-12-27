@@ -70,6 +70,7 @@ mod typed_shortcut;
 mod unfinished;
 mod view_once;
 mod viewed;
+mod waiting_replies;
 mod stories;
 pub use view_once::OpenedOnce;
 pub use slash_builtin::{SlashOpen, SlashOutcome};
@@ -2246,7 +2247,7 @@ impl Client {
                 "about.json" | "guild-state.json.z" => vault.write_from(&tmp.join(name), r, true),
                 _ => Ok(()),
             })
-            .map_err(|e| ClientError::Invalid(e.to_string()))?;
+            .map_err(|e| ClientError::Invalid(crate::backup::why(&e)))?;
             let about: serde_json::Value =
                 serde_json::from_slice(&vault.read(tmp.join("about.json")).map_err(io)?).map_err(|e| ClientError::Invalid(e.to_string()))?;
             if about.get("me").and_then(|v| v.as_str()) != Some(me.0.as_str()) {

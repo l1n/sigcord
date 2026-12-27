@@ -38,6 +38,9 @@ struct Net {
     groups: HashMap<GroupId, GroupInfo>,
     /// Group photos by their key ([`GroupInfo::avatar`]).
     group_photos: HashMap<String, Vec<u8>>,
+    /// The invite links of groups whose link is off: Signal keeps its
+    /// password, so turned on again it's the same one.
+    links_off: HashMap<GroupId, String>,
     /// Pack id → (ref, title, author, stickers).
     packs: HashMap<String, (PackRef, String, String, Vec<(Vec<u8>, String)>)>,
     /// A pack's cover, when one was chosen (else its first).
@@ -905,10 +908,14 @@ impl Net {
         };
         match change.invite_link {
             Some(true) => {
-                let url = g.invite_link.take().map(|l| l.url).unwrap_or_else(fresh);
+                let url = g.invite_link.take().map(|l| l.url).or_else(|| n.links_off.remove(group)).unwrap_or_else(fresh);
                 g.invite_link = Some(GroupLink { url, approval: change.link_approval.unwrap_or(true) });
             }
-            Some(false) => g.invite_link = None,
+            Some(false) => {
+                if let Some(l) = g.invite_link.take() {
+                    n.links_off.insert(*group, l.url);
+                }
+            }
             None => {
                 if let (Some(approval), Some(l)) = (change.link_approval, g.invite_link.as_mut()) {
                     l.approval = approval;
@@ -916,6 +923,7 @@ impl Net {
             }
         }
         if change.reset_invite_link {
+            n.links_off.remove(group);
             if let Some(l) = &mut g.invite_link {
                 l.url = fresh();
             }
@@ -1066,10 +1074,11 @@ impl MockBackend {
             let bytes = crate::at_rest::read(path).map_err(|e| BackendError::Other(e.to_string()))?;
             self.last_look(&bytes)?;
             let id = uuid::Uuid::new_v4().to_string();
+            let kind = crate::file_types::sent_type(path);
             attachments.push(Attachment {
                 id: id.clone(),
-                content_type: guess_type(path),
-                file_name: crate::file_types::sent_name(path, &bytes, &guess_type(path)),
+                content_type: kind.into(),
+                file_name: crate::file_types::sent_name(path, &bytes, kind),
                 size: bytes.len() as u64,
                 voice: msg.voice,
                 gif: msg.gif,
@@ -1991,25 +2000,4 @@ impl Backend for MockBackend {
     async fn set_member_label(&self, _group: &GroupId, _emoji: Option<&str>, _text: &str) -> BResult<()> {
         Ok(())
     }
-}
-
-fn guess_type(path: &str) -> String {
-    let lower = path.to_lowercase();
-    if lower.ends_with(".png") {
-        "image/png"
-    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
-        "image/jpeg"
-    } else if lower.ends_with(".gif") {
-        "image/gif"
-    } else if lower.ends_with(".webp") {
-        "image/webp"
-    } else if lower.ends_with(".mp4") {
-        "video/mp4"
-    } else if lower.ends_with(".m4a") || lower.ends_with(".aac") {
-        // As presage sends them: a recorded voice message (voice_note.rs).
-        crate::voice_note::CONTENT_TYPE
-    } else {
-        "application/octet-stream"
-    }
-    .into()
 }

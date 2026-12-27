@@ -188,6 +188,7 @@ class StoryComposerState extends State<StoryComposer> {
           controller: text,
           maxLength: _w['max_text'] as int,
           maxLines: null,
+          textCapitalization: TextCapitalization.sentences,
           textAlign: align,
           style: st,
           cursorColor: st.color,
@@ -232,6 +233,7 @@ class StoryComposerState extends State<StoryComposer> {
             controller: caption,
             minLines: 1,
             maxLines: 4,
+            textCapitalization: TextCapitalization.sentences,
             style: const TextStyle(color: Colors.white),
             decoration: InputDecoration(
               hintText: _w['caption_hint'] as String,

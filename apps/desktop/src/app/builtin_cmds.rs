@@ -32,7 +32,14 @@ impl GuildApp {
         cx.spawn_in(window, async move |this, cx| {
             let res = h.await;
             let _ = this.update_in(cx, |a, w, cx| match res {
-                Ok(Ok(out)) => a.command_outcome(out, at, text, reply, w, cx),
+                Ok(Ok(out)) => {
+                    // /giphy only opens the picker: the GIF picked is the reply.
+                    let picks = matches!(out, SlashOutcome::Open { open: SlashOpen::Gifs { .. } });
+                    if picks && thread.is_none() && a.reply.is_none() && a.selected_group.as_ref() == Some(&group) {
+                        a.reply = restore.and_then(|r| r.reply);
+                    }
+                    a.command_outcome(out, at, text, reply, w, cx)
+                }
                 // What was typed comes back to fix.
                 Ok(Err(e)) => a.send_refused(e, group, thread, restore, w, cx),
                 Err(e) => a.notify_error(e.to_string(), cx),

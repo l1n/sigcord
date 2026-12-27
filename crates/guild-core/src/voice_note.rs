@@ -18,7 +18,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 /// What the file is called, which recipients get as its name.
 pub const FILE_NAME: &str = "voice-message.m4a";
-/// What it's sent as (presage's type for `.m4a`, and Signal-Android's).
+/// What it's sent as, like any `.m4a` (`file_types::sent_type`), and what
+/// Signal-Android sends.
 pub const CONTENT_TYPE: &str = "audio/aac";
 /// Core Audio's `kAudioFormatMPEG4AAC` ('aac '), as the recorders take it.
 pub const FORMAT_AAC: u32 = u32::from_be_bytes(*b"aac ");

@@ -252,9 +252,26 @@ pub fn read(mut from: impl Read, key: &[u8; 32], mut each: impl FnMut(&str, u64,
     Ok(())
 }
 
+/// Why a restore stopped, in words: a full disk has none a person would
+/// know, and the rest say it themselves.
+pub(crate) fn why(e: &io::Error) -> String {
+    match e.kind() {
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "there isn't enough free space here for what's in the backup".into(),
+        _ => e.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_disk_is_said_in_words() {
+        #[cfg(unix)]
+        assert!(why(&io::Error::from_raw_os_error(28)).contains("free space"), "ENOSPC");
+        assert!(why(&io::ErrorKind::StorageFull.into()).contains("free space"));
+        assert_eq!(why(&io::Error::new(io::ErrorKind::InvalidData, "the backup is cut short")), "the backup is cut short");
+    }
 
     #[test]
     fn round_trip_and_tampering() {

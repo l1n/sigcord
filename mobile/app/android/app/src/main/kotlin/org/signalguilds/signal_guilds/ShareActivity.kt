@@ -8,6 +8,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.system.ErrnoException
+import android.system.OsConstants
 import java.io.File
 import java.util.UUID
 
@@ -74,34 +76,47 @@ class ShareActivity : Activity() {
 }
 
 private const val MAX_BYTES = 100L * 1024 * 1024
+private const val NO_SPACE = "There isn't enough free space on this phone for a copy of it"
 
 /** Copy a document someone gave us into the cache (while we may read it):
- * path, name, size and type, as the file picker answers. */
-fun copyIntoCache(context: Context, uri: Uri): Map<String, Any> {
+ * path, name, size and type, as the file picker answers. One to be sent has
+ * Signal's limit; our own [backup] may be any size, and waits elsewhere
+ * (AttachmentProvider.backupDir). Nothing is left of one that couldn't be
+ * copied whole. */
+fun copyIntoCache(context: Context, uri: Uri, backup: Boolean = false): Map<String, Any> {
     val resolver = context.contentResolver
     var name: String? = null
-    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-        if (c.moveToFirst() && !c.isNull(0)) name = c.getString(0)
+    var size = 0L
+    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+        if (c.moveToFirst()) {
+            c.getColumnIndex(OpenableColumns.DISPLAY_NAME).let { if (it >= 0 && !c.isNull(it)) name = c.getString(it) }
+            c.getColumnIndex(OpenableColumns.SIZE).let { if (it >= 0 && !c.isNull(it)) size = c.getLong(it) }
+        }
     }
     val safe = MainActivity.safeName(name ?: uri.lastPathSegment ?: "file")
-    val dir = File(AttachmentProvider.outgoingDir(context), UUID.randomUUID().toString()).apply { mkdirs() }
+    val dir = File(if (backup) AttachmentProvider.backupDir(context) else AttachmentProvider.outgoingDir(context), UUID.randomUUID().toString()).apply { mkdirs() }
     val out = File(dir, safe)
     var total = 0L
-    val input = resolver.openInputStream(uri) ?: throw IllegalStateException("Couldn't open the file")
-    input.use { src ->
-        out.outputStream().use { dst ->
-            val buf = ByteArray(64 * 1024)
-            while (true) {
-                val n = src.read(buf)
-                if (n < 0) break
-                total += n
-                if (total > MAX_BYTES) {
-                    out.delete()
-                    throw IllegalStateException("Files over 100 MB can't be sent on Signal")
+    try {
+        // Said before the phone is filled up with half of it.
+        if (backup && dir.usableSpace in 1 until size) throw IllegalStateException(NO_SPACE)
+        val input = resolver.openInputStream(uri) ?: throw IllegalStateException("Couldn't open the file")
+        input.use { src ->
+            out.outputStream().use { dst ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = src.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (!backup && total > MAX_BYTES) throw IllegalStateException("Files over 100 MB can't be sent on Signal")
+                    dst.write(buf, 0, n)
                 }
-                dst.write(buf, 0, n)
             }
         }
+    } catch (e: Exception) {
+        dir.deleteRecursively()
+        val full = (e.cause as? ErrnoException)?.errno.let { it == OsConstants.ENOSPC || it == OsConstants.EDQUOT }
+        throw if (full) IllegalStateException(NO_SPACE) else e
     }
     return mapOf("path" to out.path, "name" to safe, "size" to total, "mime" to (resolver.getType(uri) ?: ""))
 }

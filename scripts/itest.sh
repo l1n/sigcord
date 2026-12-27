@@ -21,6 +21,7 @@
 #   ./dev itest ios phone [TEST...] the icon's badge, the photo and document pickers, Paste
 #                                   image and the viewer's Save, through iOS's own UI
 #                                   (scripts/device-itest.sh)
+#   ./dev itest ios lock [TEST...]  App lock with the simulator's Face ID
 #
 # FILE: test files in integration_test/ (default: every *_test.dart there).
 # Each runs on its own `flutter test` (a debug build, signed ad hoc on the
@@ -53,14 +54,14 @@ mkdir -p "$out" "$logs"
 plat="${1:-}"; shift || true
 case "$plat" in
   ios|android) ;;
-  *) sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 # Flutter's tests can't press the system's notifications: XCUITest and adb can.
 if [ "${1:-}" = notify ]; then shift; exec "$root/scripts/notify-itest.sh" "$plat" "$@"; fi
 # Nor Settings' "Install unknown apps" and Android's installer.
 if [ "${1:-}" = update ]; then shift; exec "$root/scripts/update-itest.sh" "$plat" "$@"; fi
 # Nor the location's questions and Settings, or iOS's edge swipe.
-case "${1:-}" in location|back|phone) exec "$root/scripts/device-itest.sh" "$plat" "$@" ;; esac
+case "${1:-}" in location|back|phone|lock) exec "$root/scripts/device-itest.sh" "$plat" "$@" ;; esac
 # One `flutter test` at a time in a checkout: each writes the app's
 # build/test/listener_0.dart, and one finishing took it from under the
 # other (iOS and Android at once: "Error when reading

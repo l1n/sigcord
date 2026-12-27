@@ -3,12 +3,15 @@
 // tested there; here, that taps, holds, stories, asks, shakes and choices
 // reach it as they should, and that what friends send shows once.
 import 'dart:async';
+import 'dart:io';
 
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:signal_guilds/app_lock.dart';
+import 'package:signal_guilds/enter_key.dart';
 import 'package:signal_guilds/friend_map.dart' show FriendMapHub, MapSource;
 import 'package:signal_guilds/map_play/burst_fx.dart';
 import 'package:signal_guilds/map_play/incoming.dart';
@@ -88,6 +91,8 @@ class Source implements MapSource {
   Future<Uint8List?> avatar(String aci) async => null;
   @override
   bool get demo => true;
+  @override
+  late final enterKey = EnterKey((_, [__ = const {}]) async => false, () {});
   /// What's picked next, in turn.
   final picks = <Map<String, dynamic>>[];
   @override
@@ -550,10 +555,15 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 20));
       expect(find.text('At home'), findsOneWidget);
-      await tester.enterText(find.byKey(const ValueKey('map-story-reply')), 'lovely');
-      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.enterText(find.byKey(const ValueKey('map-story-reply')), 'lovely\nview');
+      // The keyboard's Enter starts a line; the button sends.
+      expect(tester.testTextInput.setClientArgs!['inputAction'], 'TextInputAction.newline');
+      await tester.testTextInput.receiveAction(TextInputAction.newline);
       await tester.pump();
-      expect(sent, [('ada', 'lovely')]);
+      expect(sent, isEmpty);
+      await tester.tap(find.byTooltip(Pure.mapWord('message')));
+      await tester.pump();
+      expect(sent, [('ada', 'lovely\nview')]);
       await tester.tap(find.byKey(const ValueKey('map-story-close')));
       await tester.pumpAndSettle();
       play.dispose();
@@ -751,6 +761,7 @@ void main() {
 
     test('away: one notification each, an ask’s with its answers; on the map: none', () async {
       final m = MapMoments(src, overlay: () => null, vibrate: () {});
+      addTearDown(m.stop);
       const first = {'event': 'burst', 'from': 'ada', 'title': 'Ada sent you 👋', 'body': ''};
       const more = {'event': 'burst', 'from': 'ada', 'count': 9};
       away();
@@ -770,6 +781,40 @@ void main() {
       FriendMapHub.mapOpen = true;
       await m.take(first);
       expect(shown.length, 2);
+    });
+
+    test('locked, those that are up say nothing of it; open again, all of it', () async {
+      final dir = Directory.systemTemp.createTempSync('map-lock');
+      final lock = AppLock.instance;
+      File('${dir.path}/privacy.json').writeAsStringSync('{"on":true,"after":60}');
+      lock.start(dir.path, fresh: true, sdk: 35);
+      void open() {
+        lock.tell(const {'do': 'unlock'});
+        lock.tell({'do': 'answer', 'id': (lock.view['ask'] as Map)['id'], 'answer': 'yes'});
+      }
+
+      final m = MapMoments(src, overlay: () => null, vibrate: () {});
+      addTearDown(() {
+        m.stop();
+        lock.start(null, fresh: true);
+        dir.deleteSync(recursive: true);
+      });
+      open();
+      away();
+      src.view = {...src.view, 'asks': [ask]};
+      await m.take({'event': 'ask', 'from': 'ada', 'kind': 'hang', 'title': 'Ada wants to hang out', 'body': 'now'});
+      final said = shown.single;
+      expect((said['title'], said['quiet']), ('Ada wants to hang out', null));
+      lock.tell(const {'do': 'lock'});
+      expect(shown.length, 2);
+      expect((shown.last['id'], shown.last['title'], shown.last['body']), (said['id'], 'Friend map', 'Something new from a friend'));
+      expect(shown.last['quiet'], true, reason: 'in its place, if it’s still up');
+      expect(shown.last['map'], {'aci': 'ada'}, reason: 'nothing to press');
+      await m.take({'event': 'bump', 'with': 'bea', 'from': 'bea', 'title': "You're with Bea", 'body': 'The first time on the map'});
+      expect((shown.last['title'], shown.last['quiet']), ('Friend map', null));
+      open();
+      expect([for (final s in shown.skip(3)) (s['title'], s['quiet'])], [('Ada wants to hang out', true), ("You're with Bea", true)]);
+      expect(shown[3]['map'], said['map']);
     });
 
     testWidgets('two at once elsewhere: one row, and one more', (tester) async {

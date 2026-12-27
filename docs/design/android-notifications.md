@@ -13,6 +13,9 @@
   chat's next message or its opening. Reply is left off where it
   can't work: message requests and announcement-only channels (core's
   `Notification.can_send`).
+- While App lock is on there's no shortcut (the launcher and the share
+  sheet would name the chat), and the buttons need the phone unlocked; while
+  it's locked, no words and no buttons ([App lock](app-lock.md)).
 - Reactions to your messages have a channel of their own, without a badge,
   so Android's settings can turn them down apart. One that only says more
   is soundless by its group's alert behaviour, as NotificationCompat's

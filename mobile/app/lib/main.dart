@@ -6,6 +6,8 @@ import 'package:flutter/services.dart' show appFlavor;
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
+import 'app_lock.dart';
+import 'app_lock_view.dart';
 import 'appearance.dart';
 import 'at_rest.dart';
 import 'attachments.dart';
@@ -29,9 +31,13 @@ import 'theme.dart';
 import 'updates.dart' show UpdateNative;
 
 Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
+  SigcordBinding.ensureInitialized();
   // Dart's errors into the debug log (started natively, before this).
   installDebugLog();
+  // Before anything can draw, or open an account: locked, if it's on.
+  AppLock.instance
+    ..start(appDataDir())
+    ..onSay = _say;
   // Before the first frame, so the app opens in its theme.
   Appearance.instance.load(File('${appDataDir()}/appearance.json'));
   // Shaking opens Debug log, from wherever the app is (shake.dart).
@@ -45,6 +51,14 @@ Future<void> main() async {
   runApp(const SignalGuildsApp());
 }
 
+/// Something App lock has to say, over whatever's open.
+void _say(String text) => WidgetsBinding.instance
+  ..addPostFrameCallback((_) {
+    final context = appNavigator.currentContext;
+    if (context != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text), duration: const Duration(seconds: 8)));
+  })
+  ..scheduleFrame();
+
 /// The app's navigator: the old app, once it has moved, replaces whatever
 /// is open with where sigcord went (move.dart).
 final appNavigator = GlobalKey<NavigatorState>();
@@ -57,13 +71,14 @@ class SignalGuildsApp extends StatelessWidget {
     return MaterialApp(
       navigatorKey: appNavigator,
       navigatorObservers: [ShakeToOpen.instance.routes],
+      onNavigationNotification: AppLock.instance.navigation,
       title: 'sigcord',
       debugShowCheckedModeBanner: false,
       // Rebuilt in the new colours when the theme changes (appearance.dart);
       // at once, as everything else that reads Palette is.
       theme: buildTheme(),
       themeAnimationDuration: Duration.zero,
-      builder: (context, child) => SystemBars(child: child!),
+      builder: (context, child) => SystemBars(child: AppLockGate(lock: AppLock.instance, child: child!)),
       home: const StartScreen(),
     );
   }
@@ -325,13 +340,17 @@ class _StartScreenState extends State<StartScreen> {
     // start with it: the home screen may not be built yet when Android
     // started us in the background.
     store.notifier.start();
+    AppLock.instance.account.value = store;
     FriendMapHub.start(store);
     MapExtrasHub.start(store);
     if (!store.demo) NativeBackground.defaultOn();
     // The old app: stop once sigcord has moved (move.dart).
     watchForMove(store);
-    if (!mounted) return;
-    Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => HomeScreen(store: store)));
+    // Locked, the account is open (messages come, calls ring) and its home
+    // isn't there yet: nothing of it is in what the phone could show.
+    AppLock.instance.onceOpen(() {
+      if (mounted) Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => HomeScreen(store: store)));
+    });
   }
 
   Future<void> _demo() async {

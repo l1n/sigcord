@@ -74,9 +74,9 @@ pub(super) struct Toast {
     pub quiet: bool,
     /// News, but no banner for it: into the system's list (`Shown::silent`).
     pub silent: bool,
-    /// It's about one message of ours, not the chat's messages: no buttons
-    /// (`Shown::message`).
-    pub ours: bool,
+    /// No buttons: it's about one message of ours, not the chat's messages
+    /// (`Shown::message`), or sigcord is locked (`Shown::locked`).
+    pub plain: bool,
 }
 
 impl From<Shown> for Toast {
@@ -95,7 +95,7 @@ impl From<Shown> for Toast {
             sender,
             quiet: s.quiet,
             silent: s.silent,
-            ours: s.message.is_some(),
+            plain: s.message.is_some() || s.locked,
         }
     }
 }
@@ -111,7 +111,7 @@ impl Toast {
 
 /// A chat's buttons (core's), as GPUI takes them.
 pub(super) fn actions(toast: &Toast) -> Vec<SystemNotificationAction> {
-    if toast.group.is_none() || toast.event.is_some() || toast.ours {
+    if toast.group.is_none() || toast.event.is_some() || toast.plain {
         return vec![];
     }
     notify_buttons::chat(toast.reply).into_iter().map(|(id, label)| SystemNotificationAction { id: id.into(), label: label.into() }).collect()
@@ -267,6 +267,7 @@ impl GuildApp {
     /// shown.
     pub(super) fn on_notifications(&mut self, batch: Vec<Notification>, cx: &mut Context<Self>) {
         let open = if self.chat_in_sight() { self.selected_group.clone() } else { None };
+        self.notify_fold.lock(crate::app_lock::look(cx));
         let folded = notify_fold::fold(&mut self.notify_fold, batch, open.as_deref(), now_ms());
         if let Some(at) = folded.wake_at {
             let wait = Duration::from_millis(at.saturating_sub(now_ms()));
@@ -326,7 +327,7 @@ impl GuildApp {
         if toast.group.is_some() && toast.event.is_none() && mac::ready() {
             let with_photo = toast.shows_photo();
             let ticket = mac::begin(&tag, toast.quiet);
-            let note = mac::Note { tag, title: toast.title, body: toast.body, buttons: !toast.ours, reply: toast.reply, photo: None, quiet: toast.quiet, silent: toast.silent };
+            let note = mac::Note { tag, title: toast.title, body: toast.body, buttons: !toast.plain, reply: toast.reply, photo: None, quiet: toast.quiet, silent: toast.silent };
             let (client, svg) = (self.client.clone(), cx.svg_renderer());
             self.rt.spawn(async move {
                 let photo = match toast.sender {
@@ -337,8 +338,12 @@ impl GuildApp {
             });
             return;
         }
-        // GPUI's always alert: the one that's up stays as it is.
+        // GPUI's always alert: the one that's up stays as it is, but not to
+        // tell what's locked.
         if toast.quiet || toast.silent {
+            if crate::app_lock::locked() {
+                dismiss_system(&tag, cx);
+            }
             return;
         }
         cx.show_system_notification(SystemNotification { tag: tag.into(), title: toast.title.clone().into(), body: toast.body.clone().into(), actions: actions(&toast) });
@@ -372,6 +377,9 @@ impl GuildApp {
 
     /// A system notification or one of its buttons was clicked.
     pub(super) fn notification_response(&mut self, resp: SystemNotificationResponse, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::app_lock::look(cx) {
+            return self.pressed_locked(resp, window, cx);
+        }
         let typed = take_typed(&resp.tag);
         match press(&resp.tag, resp.action_id.as_deref(), typed) {
             Press::Send { group, text } => self.reply_from_notification(group, text, cx),
@@ -717,7 +725,7 @@ mod tests {
     #[test]
     fn a_folded_chat_is_one_toast() {
         let t = coalesce(vec![note("g1", "#general", "Ada", "one", false), Notification { sent_at: 2, ..note("g1", "#general", "Grace", "two", true) }]);
-        assert_eq!(t, vec![Toast { tag: "g1".into(), title: "#general".into(), body: "Grace: two (+1 more)".into(), group: Some("g1".into()), server: None, mention: true, request: false, event: None, reply: true, sender: Some(("a".into(), "Grace".into(), None)), quiet: false, silent: false, ours: false }]);
+        assert_eq!(t, vec![Toast { tag: "g1".into(), title: "#general".into(), body: "Grace: two (+1 more)".into(), group: Some("g1".into()), server: None, mention: true, request: false, event: None, reply: true, sender: Some(("a".into(), "Grace".into(), None)), quiet: false, silent: false, plain: false }]);
         let batch: Vec<_> = (0..6).map(|i| note(&format!("g{i}"), &format!("#c{i}"), "Ada", "x", false)).collect();
         let t = coalesce(batch);
         assert_eq!((t.len(), t[0].title.as_str(), t[0].group.as_deref()), (1, "6 new messages", None));

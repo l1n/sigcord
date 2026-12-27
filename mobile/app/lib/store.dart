@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:flutter/services.dart' show rootBundle;
 
+import 'app_lock.dart';
 import 'attachments.dart';
 import 'background.dart';
 import 'calls.dart';
@@ -115,6 +116,10 @@ class GuildStore extends ChangeNotifier {
     NativeBackground.ring(w?['title'] as String?, body: w?['body'] as String? ?? '', key: n?.key, until: n?.until);
   }
 
+  /// A button of the call's own screen, by its id: over the phone's lock
+  /// screen, or on App lock's (app_lock_view.dart).
+  void callButton(String id) => _callAction(id);
+
   void _callAction(String action) {
     if (action == 'decline') {
       if (calls.ringingUs) {
@@ -126,6 +131,8 @@ class GuildStore extends ChangeNotifier {
       if (calls.ringingUs) {
         calls.accept().catchError((Object e) => showNotice('$e'));
       } else if (calls.groupRing != null) {
+        // Its ring screen, which joins, is behind App lock's.
+        if (AppLock.instance.locked) return lockCall.press('join');
         answerRing = true;
         notifyListeners();
       }
@@ -882,6 +889,13 @@ class GuildStore extends ChangeNotifier {
   /// What each chat's box holds, not sent (drafts.dart).
   final drafts = ChatDrafts();
 
+  /// [text] waits in [group]'s box, after what's there: a reply typed in a
+  /// notification while App lock had sigcord locked (notify.dart).
+  void addToDraft(String group, String text) {
+    drafts.add(group, text);
+    notifyListeners();
+  }
+
   /// A visit to [g] starts (`open_chat`, in core): its NEW line, before
   /// reading it marks it read. The open chat tapped again is a new visit
   /// too, so its line is the one core gives now: none once it's been read
@@ -1199,12 +1213,18 @@ class GuildStore extends ChangeNotifier {
     return taken;
   }
 
-  /// Send a favourite GIF (looped, as Signal does).
+  /// Send a favourite GIF (looped, as Signal does), in reply to [replyTo]
+  /// if that's showing, as [send] does; so do a found one and a sticker.
   Future<void> sendGif(String id) => run(() async {
         final g = group;
         if (g == null) return;
-        replyTo = null;
-        await guild.call('send_gif', {'group': g, 'id': id});
+        final r = replyTo;
+        await guild.call('send_gif', {
+          'group': g,
+          'id': id,
+          if (r != null) 'reply_to': {'author': r['author'], 'sent_at': r['sent_at']},
+        });
+        if (identical(replyTo, r)) replyTo = null;
         await _afterSend();
       });
 
@@ -1212,8 +1232,13 @@ class GuildStore extends ChangeNotifier {
   Future<void> sendFoundGif(Json gif) => run(() async {
         final g = group;
         if (g == null) return;
-        replyTo = null;
-        await guild.callApart('send_found_gif', {'group': g, 'gif': gif});
+        final r = replyTo;
+        await guild.callApart('send_found_gif', {
+          'group': g,
+          'gif': gif,
+          if (r != null) 'reply_to': {'author': r['author'], 'sent_at': r['sent_at']},
+        });
+        if (identical(replyTo, r)) replyTo = null;
         await _afterSend();
       });
 
@@ -1264,8 +1289,9 @@ class GuildStore extends ChangeNotifier {
     return taken;
   }
 
-  /// Send a photo or video to be opened once, with no caption. Nothing of
-  /// it is kept here.
+  /// Send a photo or video to be opened once, with no caption, nor the
+  /// reply (as Signal's): that stays for the next message. Nothing of it is
+  /// kept here.
   /// Whether core took it: refused, the composer puts it back ([send]).
   Future<bool> sendViewOnce(PickedFile file) async {
     var taken = false;
@@ -1283,21 +1309,27 @@ class GuildStore extends ChangeNotifier {
         rethrow;
       }
       taken = true;
-      replyTo = null;
       await _afterSend();
     });
     return taken;
   }
 
-  /// Send a recorded voice message (an .m4a). Whether core took it.
+  /// Send a recorded voice message (an .m4a), in reply to [replyTo] if
+  /// that's showing, as the computer does. Whether core took it, and its
+  /// file: refused, both are still here ([send]).
   Future<bool> sendVoice(String path) async {
     var taken = false;
     await run(() async {
       final g = group;
       if (g == null) return;
-      replyTo = null;
-      await guild.call('send_voice', {'group': g, 'path': path});
+      final r = replyTo;
+      await guild.call('send_voice', {
+        'group': g,
+        'path': path,
+        if (r != null) 'reply_to': {'author': r['author'], 'sent_at': r['sent_at']},
+      });
       taken = true;
+      if (identical(replyTo, r)) replyTo = null;
       await _afterSend();
     });
     return taken;
@@ -1743,14 +1775,16 @@ class GuildStore extends ChangeNotifier {
   Future<void> sendSticker(Json seg) => run(() async {
         final g = group;
         if (g == null) return;
-        replyTo = null;
+        final r = replyTo;
         await guild.call('start_sticker', {
           'group': g,
           'pack_id': seg['pack_id'],
           'pack_key': seg['pack_key'],
           'sticker_id': seg['sticker_id'],
           'emoji': seg['fallback'] ?? seg['emoji'] ?? '',
+          if (r != null) 'reply_to': {'author': r['author'], 'sent_at': r['sent_at']},
         });
+        if (identical(replyTo, r)) replyTo = null;
         await _afterSend();
       });
 

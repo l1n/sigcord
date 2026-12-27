@@ -385,17 +385,23 @@ void main() {
     expect(find.text('Message Ada'), findsOneWidget);
     src.refuses = true;
     await tester.enterText(box, 'nearly there');
-    await tester.testTextInput.receiveAction(TextInputAction.send);
+    // The keyboard's Enter starts a line, as in any message box.
+    expect(tester.testTextInput.setClientArgs!['inputAction'], 'TextInputAction.newline');
+    await tester.testTextInput.receiveAction(TextInputAction.newline);
+    await tester.pumpAndSettle();
+    expect(src.last('start_text'), isNull);
+    await tester.enterText(box, 'nearly there\ntwo minutes');
+    await tester.tap(find.byTooltip('Message'));
     await tester.pumpAndSettle();
     expect(find.text('No connection'), findsOneWidget);
-    expect(find.text('nearly there'), findsOneWidget, reason: 'what was typed stays');
+    expect(find.text('nearly there\ntwo minutes'), findsOneWidget, reason: 'what was typed stays');
     src.refuses = false;
     await tester.tap(find.byTooltip('Message'));
     await tester.pumpAndSettle();
     expect(src.last('open_dm'), {'member': 'ada'});
-    expect(src.last('start_text'), {'group': 'dm-ada', 'text': 'nearly there'});
+    expect(src.last('start_text'), {'group': 'dm-ada', 'text': 'nearly there\ntwo minutes'});
     expect(find.text('Sent to Ada'), findsOneWidget);
-    expect(find.text('nearly there'), findsNothing);
+    expect(find.text('nearly there\ntwo minutes'), findsNothing);
     expect(card('ada'), findsOneWidget);
     await done(tester);
   });

@@ -339,6 +339,17 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
   bool get _canSend => (calls.inGroup && calls.groupPhase == 'joined' && calls.canSendVideo) || (calls.inDirect && calls.phase == 'connected');
 
 
+  Future<void> _shareScreen() async {
+    try {
+      await calls.toggleScreen();
+      // What the others won't see of us (app_lock.dart).
+      final hidden = calls.screenOn ? Pure.appLockSharing() : null;
+      if (hidden != null) store.showNotice(hidden);
+    } catch (e) {
+      store.showNotice('$e');
+    }
+  }
+
   String _groupStatus() => switch (calls.groupPhase) {
         'connecting' => 'Connecting…',
         'joining' => 'Joining…',
@@ -378,10 +389,7 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
                       tooltip: calls.screenOn ? 'Stop sharing your screen' : 'Share your screen',
                       icon: Icon(calls.screenOn ? Icons.stop_screen_share_rounded : Icons.screen_share_outlined,
                           color: calls.screenOn ? Palette.green : _night.header),
-                      onPressed: () => calls.toggleScreen().catchError((Object e) {
-                        store.showNotice('$e');
-                        return null;
-                      }),
+                      onPressed: _shareScreen,
                     ),
                   if (calls.link != null)
                     IconButton(

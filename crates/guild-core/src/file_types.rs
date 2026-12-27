@@ -8,7 +8,7 @@
 /// Extensions and the type a file with each is sent as (and how a picked
 /// file that comes without a type is guessed). The first extension for a
 /// type is the one a file of that type is named with.
-const TYPES: [(&str, &str); 25] = [
+pub const TYPES: [(&str, &str); 26] = [
     ("png", "image/png"),
     ("jpg", "image/jpeg"),
     ("jpeg", "image/jpeg"),
@@ -29,6 +29,7 @@ const TYPES: [(&str, &str); 25] = [
     ("aac", "audio/aac"),
     ("ogg", "audio/ogg"),
     ("opus", "audio/ogg"),
+    ("oga", "audio/ogg"),
     ("mp3", "audio/mpeg"),
     ("wav", "audio/wav"),
     ("pdf", "application/pdf"),
@@ -61,10 +62,20 @@ pub fn ext_of(name: &str) -> String {
     std::path::Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase()
 }
 
-/// The type a file named `name` (or at a path) is sent as.
+/// The type of a file named `name` (or at a path).
 pub fn type_of_name(name: &str) -> &'static str {
     let ext = ext_of(name);
     TYPES.iter().find(|(e, _)| *e == ext).map_or(UNKNOWN, |(_, t)| t)
+}
+
+/// The type a file named `name` is sent as, on Signal and in the demo.
+/// That's [`type_of_name`], but an .m4a goes as our voice messages do,
+/// which are .m4a files (voice_note.rs).
+pub fn sent_type(name: &str) -> &'static str {
+    match ext_of(name).as_str() {
+        "m4a" => crate::voice_note::CONTENT_TYPE,
+        _ => type_of_name(name),
+    }
 }
 
 /// The extension a file of type `mime` is named with, or None for a type
@@ -165,8 +176,9 @@ mod tests {
         assert_eq!(ext_of_type("video/mp4"), Some("mp4"));
         assert_eq!(ext_of_type("video/x-m4v"), Some("m4v"), "an iPhone's");
         assert_eq!(ext_of_type("Image/JPG"), Some("jpg"));
-        assert_eq!(ext_of_type("audio/ogg; codecs=opus"), Some("ogg"));
+        assert_eq!((ext_of_type("audio/ogg; codecs=opus"), type_of_name("call.oga")), (Some("ogg"), "audio/ogg"));
         assert_eq!(ext_of_type("application/x-thing"), None);
+        assert_eq!((sent_type("a/voice-message.M4A"), sent_type("clip.mov")), ("audio/aac", "video/quicktime"));
         // Every type the table sends, read back, names a file of that type.
         for (_, t) in TYPES {
             assert_eq!(type_of_name(&format!("f.{}", ext_of_type(t).unwrap())), t);

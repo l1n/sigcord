@@ -169,7 +169,7 @@ async fn cancel_while_uploading_sends_nothing() {
     net.set_upload_delay(Duration::from_secs(3));
     ada.send_text(&g, "hi", None).await.unwrap();
     until("Ada's message is unread", || unread(&you) == 1).await;
-    let at = you.start_voice(&g, &file).await.unwrap();
+    let at = you.start_recorded_voice(&g, &file, None).await.unwrap();
     until("uploading", || sending(&you, &g, at).is_some_and(|s| s.stage == SendStage::Uploading && s.done > 0)).await;
     you.cancel_send(&g, at).unwrap();
     until("it leaves the chat", || row(&you, &g, at).is_none()).await;

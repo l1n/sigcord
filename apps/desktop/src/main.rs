@@ -19,6 +19,7 @@ extern crate web_tokio as tokio;
 
 mod about;
 mod app;
+mod app_lock;
 mod at_rest;
 mod appearance;
 mod bridge;
@@ -257,27 +258,35 @@ fn init_logging() {
     app::debug_log::init_logging(log_filter());
 }
 
-actions!(signal_guilds, [Quit, HideApp]);
+actions!(signal_guilds, [Quit, HideApp, LockApp]);
 
 /// The app menu: Hide and Quit, with their usual keys. Help → Debug Log,
 /// the phone's shake on a computer (app/debug_log.rs).
-fn app_menu(cx: &mut App) {
+fn app_keys(cx: &mut App) {
     use app::debug_log::{OpenDebugLog, DEBUG_LOG_KEY};
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &HideApp, cx| cx.hide());
     cx.on_action(|_: &OpenDebugLog, cx| app::debug_log::open_from_menu(cx));
+    cx.on_action(|_: &LockApp, cx| app_lock::lock_now(cx));
     // Linux and Windows: Ctrl+Q quits; there's nothing to hide into.
     if cfg!(target_os = "macos") {
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None), KeyBinding::new("cmd-h", HideApp, None), KeyBinding::new(DEBUG_LOG_KEY, OpenDebugLog, None)]);
     } else {
         cx.bind_keys([KeyBinding::new("ctrl-q", Quit, None), KeyBinding::new(DEBUG_LOG_KEY, OpenDebugLog, None)]);
     }
+    cx.bind_keys([KeyBinding::new(if cfg!(target_os = "macos") { "ctrl-cmd-l" } else { "ctrl-alt-l" }, LockApp, None)]);
+}
+
+/// The menus; `locks`: App lock is on, with an item for it.
+pub fn app_menu(locks: bool, cx: &mut App) {
+    use app::debug_log::OpenDebugLog;
+    let mut items = vec![MenuItem::action("Hide sigcord", HideApp)];
+    if locks {
+        items.push(MenuItem::action(guild_core::app_lock::words::LOCK_NOW, LockApp));
+    }
+    items.extend([MenuItem::separator(), MenuItem::action("Quit sigcord", Quit)]);
     cx.set_menus(vec![
-        Menu {
-            name: "sigcord".into(),
-            items: vec![MenuItem::action("Hide sigcord", HideApp), MenuItem::separator(), MenuItem::action("Quit sigcord", Quit)],
-            disabled: false,
-        },
+        Menu { name: "sigcord".into(), items, disabled: false },
         Menu { name: "Help".into(), items: vec![MenuItem::action("Debug Log", OpenDebugLog)], disabled: false },
     ]);
 }
@@ -427,7 +436,7 @@ fn launch(application: Application, start: Start, b: Begin) {
         // need an AppUserModelID (the bundle id, as the Mac's).
         #[cfg(not(target_os = "macos"))]
         cx.set_app_identity("org.signalguilds.desktop", "sigcord");
-        app_menu(cx);
+        app_keys(cx);
         // A new build's first start that quits cleanly isn't a crash
         // (updates/guard.rs).
         cx.on_app_quit(|_| {
@@ -439,6 +448,12 @@ fn launch(application: Application, start: Start, b: Begin) {
         // the default and save nothing.
         appearance::init(shots_off.then(|| data_root().join("appearance.json")), cx);
         app::own_video::init(shots_off.then(|| data_root().join("camera.json")), cx);
+        // Before any window: a locked one shows nothing from the first
+        // frame. The demo and the screenshots save nothing, and never raise
+        // the system's own check.
+        let real = b.keep_running;
+        let check: Box<dyn app_lock::check::Check> = if real { app_lock::check::system() } else { Box::new(app_lock::check::MadeUp) };
+        app_lock::init(real.then(data_root), check, shots_off, cx);
         // The link window closes once the main one is open, so only quit
         // when nothing is left.
         cx.on_window_closed(|cx, _| {

@@ -357,6 +357,9 @@ impl GuildApp {
     fn screen_started(&mut self, n: u64, cx: &mut Context<Self>) {
         if let Some((Some(share), _)) = self.call.own.asking.take_if(|(_, m)| *m == n) {
             self.set_local(true, Source::Screen(share, n), cx);
+            if let Some(hidden) = crate::app_lock::sharing_note(cx) {
+                self.show_call_note(hidden, cx);
+            }
         }
     }
 

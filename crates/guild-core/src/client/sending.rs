@@ -148,13 +148,6 @@ impl Client {
         self.start_attachment_reply(&g, path, caption, Some(&target)).await
     }
 
-    /// [`Client::start_attachment`] for a voice message.
-    pub async fn start_voice(&self, group: &GroupId, path: &str) -> CResult<u64> {
-        self.may_post_files(group, false)?;
-        let msg = self.file_message(group, path, "", OutgoingMessage { voice: true, ..Default::default() })?;
-        Ok(self.queue_send(group, msg, vec![]).0)
-    }
-
     /// A voice message the app has just recorded ([`crate::voice_note`]),
     /// in reply to a message if one is given, as a picture sent in reply
     /// does. Once it's queued the file is the message's own, as a fetched
@@ -162,6 +155,7 @@ impl Client {
     /// deleted. If it's refused (a timeout, no permission) it's still the
     /// caller's, to offer again.
     pub async fn start_recorded_voice(&self, group: &GroupId, path: &str, reply_to: Option<&MessageRef>) -> CResult<u64> {
+        self.may_post_files(group, reply_to.is_some())?;
         let quote = reply_to.map(|r| self.quote_of(r)).transpose()?;
         let msg = self.file_message(group, path, "", OutgoingMessage { voice: true, quote, ..Default::default() })?;
         Ok(self.queue_send(group, msg, vec![PathBuf::from(path)]).0)
@@ -183,28 +177,49 @@ impl Client {
 
     /// [`Client::start_attachment`] for a saved GIF.
     pub async fn start_gif(&self, group: &GroupId, id: &str) -> CResult<u64> {
-        self.may_post_files(group, false)?;
+        self.start_gif_reply(group, id, None).await
+    }
+
+    /// [`Client::start_gif`] in reply to a message, as a file is
+    /// ([`Client::start_attachment_reply`]).
+    pub async fn start_gif_reply(&self, group: &GroupId, id: &str, reply_to: Option<&MessageRef>) -> CResult<u64> {
+        self.may_post_files(group, reply_to.is_some())?;
+        let quote = reply_to.map(|r| self.quote_of(r)).transpose()?;
         let path = self.saved_gif_path(id)?;
-        let msg = self.file_message(group, &path, "", OutgoingMessage { gif: true, ..Default::default() })?;
+        let msg = self.file_message(group, &path, "", OutgoingMessage { gif: true, quote, ..Default::default() })?;
         Ok(self.queue_send(group, msg, vec![]).0)
     }
 
     /// [`Client::start_attachment`] for a GIF found by search (fetched first).
     pub async fn start_found_gif(&self, group: &GroupId, gif: &crate::gifsearch::FoundGif) -> CResult<u64> {
-        self.may_post_files(group, false)?;
+        self.start_found_gif_reply(group, gif, None).await
+    }
+
+    /// [`Client::start_found_gif`] in reply to a message. One that can't be
+    /// replied to is refused before the GIF is fetched.
+    pub async fn start_found_gif_reply(&self, group: &GroupId, gif: &crate::gifsearch::FoundGif, reply_to: Option<&MessageRef>) -> CResult<u64> {
+        self.may_post_files(group, reply_to.is_some())?;
+        let quote = reply_to.map(|r| self.quote_of(r)).transpose()?;
         let (msg, path) = self.found_gif_message(group, gif).await?;
-        Ok(self.queue_send(group, msg, vec![path]).0)
+        Ok(self.queue_send(group, OutgoingMessage { quote, ..msg }, vec![path]).0)
     }
 
     /// Send a sticker from the picker: it shows at once, faded, and goes
     /// after the one before it in this chat, as a text does; a failure
     /// stays to retry or delete. It goes to the front of Recents.
     pub async fn start_sticker(&self, group: &GroupId, sticker: Sticker) -> CResult<u64> {
+        self.start_sticker_reply(group, sticker, None).await
+    }
+
+    /// [`Client::start_sticker`] in reply to a message: it carries the
+    /// quote, as Signal's apps send and show one (stickers.md).
+    pub async fn start_sticker_reply(&self, group: &GroupId, sticker: Sticker, reply_to: Option<&MessageRef>) -> CResult<u64> {
         self.may_post(group)?;
-        self.posts_only(group, false, false)?;
+        self.posts_only(group, false, reply_to.is_some())?;
         self.slowmode_queued(group)?;
+        let quote = reply_to.map(|r| self.quote_of(r)).transpose()?;
         self.note_sticker_sent(&sticker);
-        let msg = self.with_timer(group, OutgoingMessage { sticker: Some(sticker), ..Default::default() });
+        let msg = self.with_timer(group, OutgoingMessage { sticker: Some(sticker), quote, ..Default::default() });
         Ok(self.queue_send(group, msg, vec![]).0)
     }
 

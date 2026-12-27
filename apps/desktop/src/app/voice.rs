@@ -54,6 +54,18 @@ impl Playing {
         }
         self.paused.unwrap_or_else(Instant::now).duration_since(self.started).as_millis() as u64
     }
+
+    /// Paused, if it isn't. False: it hasn't started, and there's nothing to
+    /// hold.
+    pub(super) fn hold(&mut self) -> bool {
+        if !self.starting && self.paused.is_none() {
+            self.paused = Some(Instant::now());
+            if let Some(o) = self.out.as_mut() {
+                o.pause();
+            }
+        }
+        !self.starting
+    }
 }
 
 impl Drop for Playing {

@@ -37,6 +37,7 @@ gets its own file and a line here.
 - [Scale and storage (`store.rs`, `engine.rs`, `planner.rs`)](docs/design/scale-and-storage.md)
 - [Importing Signal's own backup (`backup_import.rs`, `transfer/backup.rs`)](docs/design/signal-backup-import.md)
 - [Encryption at rest (`at_rest`, `crates/guild-keystore`)](docs/design/encryption-at-rest.md): what we keep on a device, encrypted; built, switched off
+- [App lock, hiding sigcord, the incognito keyboard (`app_lock.rs`, guild-ffi `app_lock.rs`, `lib/app_lock.dart`, `AppLock.kt`, `AppLock.swift`, desktop `app_lock.rs`)](docs/design/app-lock.md): the system's own check before anything shows, what a locked sigcord says and does, and what each system can hide
 - [Broken sessions and retry receipts (guild-presage `session_lock.rs`, `retry.rs`, `send_log.rs`, `tap.rs`, `sessions_tests.rs`)](docs/design/broken-sessions.md) (cited as "Broken sessions and retry receipts")
 - [Android updates through a Signal group (`lib/updates.dart`, `Updater.kt`)](docs/design/updates.md#android-updates-through-a-signal-group-libupdatesdart-updaterkt) (cited as "Updates")
   - [One watcher, in core (`crates/guild-core/src/updates.rs`)](docs/design/updates.md#one-watcher-in-core-cratesguild-coresrcupdatesrs): reading posts and update.json, joining, hiding, looking and downloading, once for every app

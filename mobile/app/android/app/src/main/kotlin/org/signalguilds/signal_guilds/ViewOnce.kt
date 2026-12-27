@@ -21,7 +21,8 @@ import io.flutter.plugin.common.MethodChannel
  * play a view-once video, once.
  *
  * "secure" {on}: FLAG_SECURE on the app's window while the photo shows,
- * so it can't be screenshotted or recorded, nor shown in Recents.
+ * so it can't be screenshotted or recorded, nor shown in Recents (AppLock.kt
+ * has the flag: a setting may want it too).
  * "playVideo" {path}: [ViewOnceActivity] plays the file (the core's, in our
  * private data) once, full screen, under FLAG_SECURE; it answers when the
  * player closes, and Dart then has the core delete the file.
@@ -33,11 +34,7 @@ object ViewOnce {
         MethodChannel(messenger, "signal_guilds/view_once").setMethodCallHandler { call, result ->
             when (call.method) {
                 "secure" -> {
-                    if (call.argument<Boolean>("on") == true) {
-                        activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                    } else {
-                        activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                    }
+                    AppLock.viewOnce = call.argument<Boolean>("on") == true
                     // Android has no "being captured" to watch: it's blocked.
                     result.success(false)
                 }

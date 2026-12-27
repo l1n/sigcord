@@ -15,7 +15,6 @@ use guild_core::backend::{BResult, BackendError, OutgoingMessage};
 use guild_core::outbox::SendProgress;
 use presage::libsignal_service::sender::AttachmentSpec;
 use presage::proto::AttachmentPointer;
-use std::path::Path;
 
 /// A file as it goes: without the place, camera and dates written into it
 /// (`guild_core::clean_media`). Core has seen to that already; this is the
@@ -35,7 +34,7 @@ pub(crate) async fn put(m: &Mgr, spec: AttachmentSpec, bytes: Vec<u8>) -> BResul
 
 /// What presage needs to upload the file at `path`.
 pub(crate) fn spec_for(path: &str, bytes: &[u8], voice: bool) -> AttachmentSpec {
-    let kind = crate::mapping::mime_of(path);
+    let kind = guild_core::file_types::sent_type(path);
     AttachmentSpec {
         content_type: kind.into(),
         length: bytes.len(),
@@ -93,6 +92,7 @@ pub(crate) async fn files(m: &Mgr, msg: &OutgoingMessage, progress: &SendProgres
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     #[test]
     fn specs_say_what_the_file_is() {
@@ -100,10 +100,40 @@ mod tests {
         assert_eq!(s.length, 1234);
         assert_eq!(s.file_name.as_deref(), Some("voice-message.m4a"));
         assert_eq!(s.voice_note, Some(true));
-        assert_eq!(s.content_type, crate::mapping::mime_of("voice-message.m4a"));
+        assert_eq!(s.content_type, "audio/aac", "as Signal-Android's voice messages");
         let s = spec_for("/tmp/night sky.png", &[0; 10], false);
         assert_eq!(s.voice_note, None);
         assert_eq!(s.content_type, "image/png");
+    }
+
+    /// Every type core knows goes up as that type. Ten went as
+    /// octet-stream, from a shorter list kept here: a .webm came as a file
+    /// to save where it should play. A photo or video has no name where its
+    /// type says what it is; a document or a recording keeps its own.
+    #[test]
+    fn files_go_up_as_what_they_are() {
+        use guild_core::file_types::{TYPES, UNKNOWN};
+        const PHOTO: &[u8] = b"\x89PNG\r\n\x1a\n";
+        for (ext, known) in TYPES {
+            let s = spec_for(&format!("/tmp/outgoing/x/owl.{ext}"), b"owls", false);
+            assert_eq!(s.content_type, if ext == "m4a" { "audio/aac" } else { known }, ".{ext}");
+        }
+        assert_eq!(spec_for("/tmp/owl.xyz", b"owls", false).content_type, UNKNOWN);
+        let name = |path: &str, bytes: &[u8]| spec_for(path, bytes, false).file_name;
+        for (path, bytes) in [
+            ("PXL_20261226_151208.webm", &b"\x1A\x45\xDF\xA3"[..]),
+            ("VID_20261226.3gp", b"\0\0\0\x18ftyp3gp4"),
+            ("IMG_0001.heif", b"\0\0\0\x18ftypmif1"),
+            ("Scan 26 December.bmp", b"BM\x36\0\0\0\0\0\0\0"),
+            ("PXL_20261226.png", PHOTO),
+        ] {
+            assert_eq!(name(path, bytes), None, "{path}");
+        }
+        for own in ["Owl call.wav", "Owl call.opus", "Owl call.oga", "Minutes.md", "owls.json", "build-2am.log", "owls.zip", "Minutes.pdf"] {
+            assert_eq!(name(own, b"owls").as_deref(), Some(own));
+        }
+        // A type that says nothing still gets a plain name with its ending.
+        assert_eq!(name("PXL_20261226.xyz", PHOTO).as_deref(), Some("photo.xyz"));
     }
 
     /// A photo with a place in it, read as a message's file is: what would

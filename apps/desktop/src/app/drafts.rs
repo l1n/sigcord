@@ -5,6 +5,7 @@
 
 use super::*;
 use gpui_kit::component::input::InputContent;
+use guild_core::engine::waiting_replies::after;
 
 #[derive(Default)]
 pub(super) struct Drafts {
@@ -91,6 +92,31 @@ impl GuildApp {
     pub(super) fn draft_back(&mut self, group: &str, text: &str, files: Vec<PendingFile>) {
         let text = self.source_to_content(text);
         self.drafts.of.entry(group.to_string()).or_insert(Draft { text, files, view_once: false });
+    }
+
+    /// `text` for `group` from outside its box (a reply that waited behind
+    /// App lock): after what's there.
+    pub(super) fn draft_add(&mut self, group: &str, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // The box is the open chat's from here on.
+        self.sync_draft(window, cx);
+        if self.selected_group.as_deref() == Some(group) {
+            let text = if self.composer.read(cx).value().trim().is_empty() { text.to_string() } else { format!("\n{text}") };
+            self.composer.update(cx, |s, cx| {
+                let end = s.value().len();
+                s.set_selected_range(end..end, cx);
+                s.insert(text, window, cx);
+            });
+        } else {
+            let d = self.drafts.of.entry(group.to_string()).or_insert_with(|| Draft { text: InputContent::new(""), files: vec![], view_once: false });
+            let mut all = InputContent::new(after(d.text.text(), text));
+            for t in d.text.tokens() {
+                if let Ok(c) = all.clone().with_token(t.range(), t.token().clone()) {
+                    all = c;
+                }
+            }
+            d.text = all;
+        }
+        cx.notify();
     }
 
     /// The same for a thread, its text in its box again.

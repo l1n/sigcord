@@ -9,10 +9,12 @@ import 'dart:async';
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
+import '../app_lock.dart';
 import '../debug_log.dart' show NativeLog;
 import '../friend_map.dart' show FriendMapHub;
 import '../map_host.dart' show MapSource;
 import '../notify.dart' show NativeNotify, Notifier;
+import '../pure.dart';
 import '../store.dart' show Json;
 import 'away.dart';
 import 'play.dart' show rowOf, rowsOf;
@@ -51,8 +53,9 @@ class MapMoments {
     final title = e['title'] as String?;
     if (title == null) return;
     if (event == 'buzz') vibrate();
+    final locked = _lock.lockedNow();
     var answers = const <Json>[];
-    if (event == 'ask') {
+    if (event == 'ask' && !locked) {
       try {
         final v = rowOf((await src.call('map_view') as Map)['view']);
         final ask = rowsOf(v?['asks']).where((a) => a['mine'] != true && a['aci'] == who && a['kind'] == e['kind']).firstOrNull;
@@ -63,16 +66,42 @@ class MapMoments {
         // Without them it still opens the map, where they are.
       }
     }
+    final id = idOf(event, who);
+    if (_up.isEmpty) _lock.addListener(_onLock);
+    _wasLocked = locked;
+    _up[id] = (title: title, body: e['body'] as String? ?? '', map: {'aci': who, if (event == 'ask') 'ask': e['kind'], if (answers.isNotEmpty) 'answers': answers});
     try {
-      await NativeNotify.show(
-          id: idOf(event, who),
-          title: title,
-          body: e['body'] as String? ?? '',
-          map: {'aci': who, if (event == 'ask') 'ask': e['kind'], if (answers.isNotEmpty) 'answers': answers});
+      await _say(id, locked);
       NativeLog.log(3, 'map', "a moment's notification handed to the system ($event)");
     } catch (_) {
       NativeLog.log(3, 'map', "a moment's notification failed ($event)");
     }
+  }
+
+  /// Those that may be up, as they are unlocked: said again as it's locked
+  /// and unlocked, as a chat's are (core's fold).
+  final _up = <int, ({String title, String body, Map<String, dynamic> map})>{};
+  AppLock get _lock => AppLock.instance;
+  bool _wasLocked = false;
+
+  void _onLock() {
+    if (_lock.locked == _wasLocked) return;
+    _wasLocked = _lock.locked;
+    for (final id in _up.keys) {
+      unawaited(_say(id, _wasLocked, quiet: true).catchError((_) {}));
+    }
+  }
+
+  /// Locked: that there's something, not what, nor anything to answer with.
+  Future<void> _say(int id, bool locked, {bool quiet = false}) {
+    final m = _up[id]!;
+    return NativeNotify.show(
+        id: id,
+        title: locked ? Pure.lockedWords['map_title'] as String : m.title,
+        body: locked ? Pure.lockedWords['map_body'] as String : m.body,
+        locked: locked,
+        quiet: quiet,
+        map: locked ? {'aci': m.map['aci']} : m.map);
   }
 
   /// An answer pressed on a notification. Whom to open the share editor
@@ -82,5 +111,9 @@ class MapMoments {
     return r?['open_share'] == true ? {'aci': a['aci'], 'name': ''} : null;
   }
 
-  void stop() => away.stop();
+  void stop() {
+    away.stop();
+    _lock.removeListener(_onLock);
+    _up.clear();
+  }
 }

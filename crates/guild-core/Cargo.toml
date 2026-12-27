@@ -54,6 +54,10 @@ rust_h265 = { version = "0.5", optional = true }
 tokio.workspace = true
 verified-garbage = "0.1.1"
 
+# The clock that counts sleep too, for App lock (app_lock::clock): std has none.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-tokio = { path = "../web-tokio" }
 web-std = { path = "../web-std" }

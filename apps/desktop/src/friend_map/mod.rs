@@ -36,7 +36,7 @@ mod recap;
 mod seen_as;
 mod stickers;
 
-use crate::app::{people_picker, GuildApp, TooltipText as _};
+use crate::app::{message_box, people_picker, GuildApp, TooltipText as _};
 use crate::bridge::Rt;
 use crate::theme as t;
 use crate::twemoji as tw;
@@ -329,7 +329,7 @@ pub struct MapScreen {
     find: Entity<InputState>,
     /// The box on a friend's card, whose it is now, and what was left half
     /// written to others.
-    message: Entity<InputState>,
+    message: Entity<message_box::MessageBox>,
     message_to: Option<Aci>,
     drafts: HashMap<Aci, String>,
     /// A friend's last 24 hours, open on their card.
@@ -391,7 +391,7 @@ impl MapScreen {
         cx.on_release(|s, cx| s.drop_pictures(cx)).detach();
         let find_person = field(guild_core::friend_map::person::PICK_WORDS.search, cx);
         let find = field(WORDS.search, cx);
-        let message = field(WORDS.message, cx);
+        let message = message_box::new(WORDS.message, window, cx);
         cx.subscribe(&find_sticker, |s, _, e: &InputEvent, cx| {
             if matches!(e, InputEvent::Change) {
                 s.load_shelves(cx);
@@ -415,7 +415,7 @@ impl MapScreen {
         })
         .detach();
         cx.subscribe_in(&message, window, |s, field, e: &InputEvent, window, cx| {
-            if matches!(e, InputEvent::PressEnter { .. }) && !field.read(cx).is_composing() {
+            if message_box::sends(field, e, cx) {
                 s.send_message(window, cx);
             }
         })

@@ -38,6 +38,8 @@ class MainActivity : FlutterActivity() {
 
     /** The open picker chooses several (the composers' +): its answer is a list. */
     private var pickMany = false
+    /** It's for our own backup, which may be any size. */
+    private var pickBackup = false
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private val asks = mutableMapOf<Int, (Boolean) -> Unit>()
@@ -144,11 +146,13 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "tempDir" -> result.success(AttachmentProvider.sharedDir(this).path)
                 "outgoingDir" -> result.success(AttachmentProvider.outgoingDir(this).path)
+                "pickerDir" -> result.success(AttachmentProvider.backupDir(this).path)
                 "pick" -> pick(
                     call.argument<Boolean>("images") == true,
                     call.argument<Boolean>("media") == true,
                     call.argument<Boolean>("multiple") == true,
                     call.argument<Int>("max") ?: 1,
+                    call.argument<Boolean>("backup") == true,
                     result,
                 )
                 "pickFolder" -> BackupFolder.pick(this, result)
@@ -157,7 +161,7 @@ class MainActivity : FlutterActivity() {
                 "shareText" -> {
                     val text = call.argument<String>("text") ?: ""
                     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
-                    startActivity(Intent.createChooser(send, null))
+                    startActivity(AppLock.apart(Intent.createChooser(send, null)))
                     result.success(null)
                 }
                 // Straight to Signal's (or Molly's) own share screen, where
@@ -168,13 +172,13 @@ class MainActivity : FlutterActivity() {
                     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
                     val app = listOf("org.thoughtcrime.securesms", "im.molly.app").firstOrNull { pkg ->
                         try {
-                            startActivity(Intent(send).setPackage(pkg))
+                            startActivity(AppLock.apart(Intent(send).setPackage(pkg)))
                             true
                         } catch (e: android.content.ActivityNotFoundException) {
                             false
                         }
                     }
-                    if (app == null) startActivity(Intent.createChooser(send, null))
+                    if (app == null) startActivity(AppLock.apart(Intent.createChooser(send, null)))
                     result.success(app ?: "chooser")
                 }
                 // A signal.group link we were opened with (then cleared).
@@ -297,7 +301,7 @@ class MainActivity : FlutterActivity() {
         val uri = Uri.parse(url)
         if (uri.scheme != "https" && uri.scheme != "http") return false
         return try {
-            startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+            startActivity(AppLock.apart(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)))
             true
         } catch (e: ActivityNotFoundException) {
             false
@@ -324,9 +328,9 @@ class MainActivity : FlutterActivity() {
      * [images]: photos only; [media]: photos and videos; else any file.
      * [multiple]: several, up to [max] where the picker takes a limit (the
      * photo picker; core says how many may still wait), answered as
-     * {files, failed}.
+     * {files, failed}. [backup]: one of ours, of any size.
      */
-    private fun pick(images: Boolean, media: Boolean, multiple: Boolean, max: Int, result: MethodChannel.Result) {
+    private fun pick(images: Boolean, media: Boolean, multiple: Boolean, max: Int, backup: Boolean, result: MethodChannel.Result) {
         if (pending != null) {
             result.error("busy", "A picker is already open", null)
             return
@@ -348,6 +352,7 @@ class MainActivity : FlutterActivity() {
         // The documents picker has no limit: past what may wait, core says so.
         if (multiple && !photoPicker) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         pickMany = multiple
+        pickBackup = backup
         pending = result
         try {
             startActivityForResult(intent, PICK)
@@ -395,9 +400,10 @@ class MainActivity : FlutterActivity() {
             result.success(null)
             return
         }
+        val backup = pickBackup
         io.execute {
             try {
-                val picked = copyIn(uri)
+                val picked = copyIntoCache(this, uri, backup)
                 main.post { result.success(picked) }
             } catch (e: Exception) {
                 main.post { result.error("read_failed", e.message ?: "Couldn't read the file", null) }
@@ -470,7 +476,7 @@ class MainActivity : FlutterActivity() {
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         intent.clipData = ClipData.newRawUri(file.name, uri)
         try {
-            startActivity(if (share) Intent.createChooser(intent, null) else intent)
+            startActivity(AppLock.apart(if (share) Intent.createChooser(intent, null) else intent))
             result.success(true)
         } catch (e: ActivityNotFoundException) {
             // Nothing views this type: the caller offers sharing instead.

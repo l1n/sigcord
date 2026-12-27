@@ -3391,10 +3391,16 @@ async fn invite_links() {
     w.owner.reset_invite_link(&w.sid).await.unwrap();
     until("a new link", || link(&w.owner).is_some_and(|l| l != url)).await;
     assert!(lou.preview_invite(&url).await.is_err());
+    let before_off = link(&w.owner).unwrap();
     w.owner.set_invites(&w.sid, InviteMode::Off).await.unwrap();
     until("the link is off", || w.net.group(&control).unwrap().invite_link.is_none()).await;
     assert!(link(&w.owner).is_none());
     assert!(w.owner.audit_log(w.sid.as_str()).iter().any(|r| r.kind == "invites_update"));
+
+    // On again, it's the link it was: Signal keeps its password.
+    w.owner.set_invites(&w.sid, InviteMode::Approval).await.unwrap();
+    until("the link is on", || w.net.group(&control).unwrap().invite_link.is_some()).await;
+    assert_eq!(w.net.group(&control).unwrap().invite_link.unwrap().url, before_off);
 }
 
 /// Channel permission overrides: a #rules channel only mods post in, and a
@@ -7577,7 +7583,7 @@ async fn every_post(c: &Client, g: &GroupId, file: &str) -> Vec<(&'static str, R
         ("send_text", c.send_text(g, "hi", None).await.map(drop)),
         ("start_attachment", c.start_attachment(g, file, "look").await.map(drop)),
         ("send_attachment", c.send_attachment(g, file, "look").await.map(drop)),
-        ("start_voice", c.start_voice(g, file).await.map(drop)),
+        ("start_recorded_voice", c.start_recorded_voice(g, file, None).await.map(drop)),
         ("send_voice", c.send_voice(g, file).await.map(drop)),
         ("start_view_once", c.start_view_once(g, file).await.map(drop)),
         ("send_view_once", c.send_view_once(g, file).await.map(drop)),

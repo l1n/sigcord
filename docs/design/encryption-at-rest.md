@@ -34,7 +34,7 @@ store what we ask, or read our memory.
 | the friend map's widgets (Android) | `map-widgets`, the app's no-backup folder | the same | whole file, always, by a Keystore key of its own |
 | map tiles | the cache folder | maps (their names say where was looked at) | **no** |
 | the debug log | the log folder | scrubbed of what was said and who | **no**: made to be shared |
-| `device-id`, `updates.json`, `appearance.json`, `shake.json`, Android's preferences, the update cache | | settings | **no** |
+| `device-id`, `updates.json`, `appearance.json`, `shake.json`, `privacy.json` ([App lock](app-lock.md), read before anything opens), Android's preferences, the update cache | | settings | **no** |
 
 Android's widgets draw in our own process, so their copy can be encrypted
 (`MapWidgets.kt`). Android hands files to other apps through
@@ -222,6 +222,15 @@ the store is kept, so old and new builds restore each other's. The copy
 made on the way is encrypted like the store. Android's two packages have a
 key each (Keystore keys are an app's own), and the move goes through a
 backup.
+
+The phones copy a picked backup in before it's restored. It may be any size:
+the 100 MB limit is Signal's, for what's sent. The restore screen removes the
+copy as it closes, restored or not, and when another is picked. One left by
+an app that was ended goes at a later start (`client/picked.rs`). Android's
+waits in `noBackupFilesDir`, not in the cache: a phone short of space empties
+that, and the copy went seconds after it was picked. Copying and restoring go
+in pieces, and with too little space each says so and leaves nothing
+half-made.
 
 ## The phones' own backups
 

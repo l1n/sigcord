@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 010ab68f96bf428c0a6f00ecf040e59824be8844933dbd53b7b36910188dc86c # shrinks to at_start = false, after = 4, d = Device { os: Android, sdk: 34 }, steps = [(Set(Change { on: Some(true), after: None, hide: None, incognito: None }), 0), (OutOfSight, 544456), (Able { able: Yes }, 1617), (Answer { id: 1, answer: Yes }, 921), (Look, 1253006)]

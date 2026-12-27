@@ -8,12 +8,12 @@
 use super::*;
 
 impl Sweep {
-    fn gid(&self, name: &str) -> GroupId {
+    pub(super) fn gid(&self, name: &str) -> GroupId {
         let sid = self.demo.server.0.clone();
         self.demo.you.channels(&sid).categories.iter().flat_map(|c| &c.channels).find(|c| c.name == name).and_then(|c| group_id(&c.group).ok()).expect("the channel")
     }
 
-    fn unread(&self, name: &str) -> u32 {
+    pub(super) fn unread(&self, name: &str) -> u32 {
         let g = self.gid(name).to_base64();
         let sid = self.demo.server.0.clone();
         self.demo.you.channels(&sid).categories.iter().flat_map(|c| &c.channels).find(|c| c.group == g).map_or(0, |c| c.unread)
@@ -21,7 +21,7 @@ impl Sweep {
 
     /// Ada says `n` things in `name`, "`what` 1" and on, and we have them.
     /// Core knows them; whether the window has drawn them is the caller's.
-    fn ada_posts(&self, name: &str, what: &str, n: usize) {
+    pub(super) fn ada_posts(&self, name: &str, what: &str, n: usize) {
         let (g, ada) = (self.gid(name), self.demo.bots[0].clone());
         self.runtime.block_on(async {
             for i in 1..=n {
@@ -39,7 +39,7 @@ impl Sweep {
         }
     }
 
-    fn front(&self, on: bool) {
+    pub(super) fn front(&self, on: bool) {
         if on {
             self.update(|_, w, _| w.activate_window());
         } else {
@@ -48,7 +48,7 @@ impl Sweep {
         self.until(if on { "in front" } else { "behind" }, |a| a.window_active == on);
     }
 
-    fn click_note(&self, tag: &str) {
+    pub(super) fn click_note(&self, tag: &str) {
         let resp = SystemNotificationResponse { tag: tag.to_string().into(), action_id: None };
         self.update(|a, w, cx| a.notification_response(resp, w, cx));
         // As a frame goes: what waited for it, then the draw.
@@ -56,7 +56,7 @@ impl Sweep {
         self.draw();
     }
 
-    fn see<R>(&self, f: impl FnOnce(&GuildApp) -> R) -> R {
+    pub(super) fn see<R>(&self, f: impl FnOnce(&GuildApp) -> R) -> R {
         let app = self.app();
         self.cx.read(|cx| f(app.read(cx)))
     }
@@ -69,7 +69,7 @@ impl Sweep {
         })
     }
 
-    fn typed(&self) -> String {
+    pub(super) fn typed(&self) -> String {
         let app = self.app();
         self.cx.read(|cx| app.read(cx).composer.read(cx).value().to_string())
     }

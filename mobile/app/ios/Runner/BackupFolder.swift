@@ -35,6 +35,9 @@ final class BackupFolder: NSObject, UIDocumentPickerDelegate {
     finish(nil)
   }
 
+  /// The picker's being closed for us (AppLock.swift).
+  func giveUp() { finish(nil) }
+
   private func finish(_ path: String?) {
     pending?(path)
     pending = nil

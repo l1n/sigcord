@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'app_lock.dart';
 import 'appearance.dart';
 import 'admin.dart';
 import 'background.dart' show showBackgroundSettings, NativeBackground;
@@ -61,6 +62,7 @@ import 'notify_menu.dart';
 import 'onboarding.dart';
 import 'overrides.dart';
 import 'polls.dart';
+import 'privacy_page.dart';
 import 'people_sheet.dart';
 import 'profiles.dart';
 import 'reaction_notify.dart' show ReactionNotifyTile;
@@ -142,7 +144,9 @@ class _HomeScreenState extends State<HomeScreen> {
     store.refreshPresence();
     // A signal.group invite link the app was opened with (Android).
     NativeFiles.onLink((url) {
-      if (mounted) showJoinServer(context, store, url: url);
+      AppLock.instance.whenOpen(() {
+        if (mounted) showJoinServer(context, store, url: url);
+      });
     });
     NativeFiles.launchLink().then((url) {
       if (url != null && mounted) showJoinServer(context, store, url: url);
@@ -1433,7 +1437,10 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
-  void _takeShare() {
+  void _takeShare() => AppLock.instance.whenOpen(_shareTaken);
+
+  void _shareTaken() {
+    if (!mounted) return;
     NativeFiles.takeShare().then((s) async {
       if (s == null) return;
       await _arrive();
@@ -2362,6 +2369,10 @@ class _SelfBar extends StatelessWidget {
                 HidePlainTile(chats: store.homeChats),
                 ReactionNotifyTile(store: store),
                 ReadAtNewestTile(store: store),
+                PrivacyTile(onTap: () {
+                  Navigator.pop(ctx);
+                  showPrivacy(context);
+                }),
                 EnterSendsTile(store: store),
                 StoriesSettingsTile(
                   store: store,

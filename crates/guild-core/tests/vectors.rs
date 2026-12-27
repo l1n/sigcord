@@ -303,6 +303,7 @@ fn run(name: &str, i: &Value) -> Option<Value> {
         "update_config" => json!(updates::config_view(s("text"))),
         "notify_fold" => {
             let mut state: guild_core::notify_fold::FoldState = serde_json::from_value(i.get("state").cloned().unwrap_or(json!({}))).unwrap();
+            state.lock(i["locked"] == true);
             let f = guild_core::notify_fold::fold(&mut state, serde_json::from_value(i["batch"].clone()).unwrap(), i["open"].as_str(), u("now"));
             json!({"gone": f.gone, "shown": f.shown, "wake_at": f.wake_at, "state": state})
         }

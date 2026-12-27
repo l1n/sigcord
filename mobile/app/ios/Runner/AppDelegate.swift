@@ -37,6 +37,8 @@ import UIKit
     DebugLog.start()
     // Before Dart writes anything.
     keepOutOfBackups()
+    // Before anything's drawn, or Dart runs: locked, if it's on.
+    AppLock.shared.start()
     // Normally Main.storyboard has filled the window by now. Builds made
     // without storyboards (Xcode without the matching iOS platform component
     // can't compile them; see mobile/build.sh ios-sim-app) fill it here.
@@ -46,7 +48,9 @@ import UIKit
     }
     GeneratedPluginRegistrant.register(with: self)
     if let registrar = self.registrar(forPlugin: "SignalGuildsFiles") {
+      AppLock.shared.attach(messenger: registrar.messenger()) { [weak self] in self?.window?.rootViewController }
       files = FilesChannel(messenger: registrar.messenger()) { [weak self] in self?.window?.rootViewController }
+      AppLock.shared.closing = [{ [weak self] in self?.files?.giveUp() }, { BackupFolder.shared.giveUp() }]
       // A notification's Mark read or Reply can launch us in the background:
       // loading the Flutter view starts Dart, which opens the account.
       notify = NotifyChannel(messenger: registrar.messenger()) { [weak self] in
@@ -158,6 +162,8 @@ final class FilesChannel: NSObject, UIDocumentPickerDelegate, UIDocumentInteract
   /// The open picker chooses several (the composers' +): its answer is
   /// {files, failed}.
   private var pickMany = false
+  /// It's for our own backup, which may be any size.
+  private var pickBackup = false
   private var preview: UIDocumentInteractionController?
 
   init(messenger: FlutterBinaryMessenger, root: @escaping () -> UIViewController?) {
@@ -188,10 +194,13 @@ final class FilesChannel: NSObject, UIDocumentPickerDelegate, UIDocumentInteract
       result(FilesChannel.sharedDir.path)
     case "outgoingDir":
       result(FilesChannel.outgoingDir.path)
+    case "pickerDir":
+      result(PickerCopies.dir.path)
     case "pick":
       pick(
         images: args["images"] as? Bool ?? false, media: args["media"] as? Bool ?? false,
-        multiple: args["multiple"] as? Bool ?? false, max: args["max"] as? Int ?? 1, result)
+        multiple: args["multiple"] as? Bool ?? false, max: args["max"] as? Int ?? 1,
+        backup: args["backup"] as? Bool ?? false, result)
     case "pickFolder":
       guard let top = top else { return result(nil) }
       BackupFolder.shared.pick(on: top, result)
@@ -299,8 +308,10 @@ final class FilesChannel: NSObject, UIDocumentPickerDelegate, UIDocumentInteract
   /// `images`: photos only; `media`: photos and videos; else any file.
   /// `multiple`: several, up to `max` in the photo picker (core says how
   /// many may still wait); the documents picker has no limit, and past
-  /// what may wait core says so.
-  private func pick(images: Bool, media: Bool = false, multiple: Bool = false, max: Int = 1, _ result: @escaping FlutterResult) {
+  /// what may wait core says so. `backup`: one of ours, of any size.
+  private func pick(
+    images: Bool, media: Bool = false, multiple: Bool = false, max: Int = 1, backup: Bool = false, _ result: @escaping FlutterResult
+  ) {
     guard pending == nil else {
       result(FlutterError(code: "busy", message: "A picker is already open", details: nil))
       return
@@ -311,6 +322,7 @@ final class FilesChannel: NSObject, UIDocumentPickerDelegate, UIDocumentInteract
     }
     pending = result
     pickMany = multiple
+    pickBackup = backup
     if images || media, #available(iOS 14, *) {
       var config = PHPickerConfiguration()
       config.filter = media ? .any(of: [.images, .videos]) : .images
@@ -328,6 +340,9 @@ final class FilesChannel: NSObject, UIDocumentPickerDelegate, UIDocumentInteract
     picker.allowsMultipleSelection = multiple
     top.present(picker, animated: true)
   }
+
+  /// The picker's being closed for us (AppLock.swift): nothing was picked.
+  func giveUp() { finish(nil) }
 
   private func finish(_ value: Any?) {
     DispatchQueue.main.async {
@@ -357,38 +372,56 @@ final class FilesChannel: NSObject, UIDocumentPickerDelegate, UIDocumentInteract
     if pickMany {
       if urls.isEmpty { return finish(nil) }
       DispatchQueue.global(qos: .userInitiated).async {
-        self.finishMany(urls.map { url in
-          let scoped = url.startAccessingSecurityScopedResource()
-          defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-          return Result { try FilesChannel.copyIn(url, name: url.lastPathComponent, mime: "") }
-        })
+        self.finishMany(urls.map { url in Result { try FilesChannel.takeIn(url) } })
       }
       return
     }
     guard let url = urls.first else { return finish(nil) }
+    let backup = pickBackup
     DispatchQueue.global(qos: .userInitiated).async {
-      let scoped = url.startAccessingSecurityScopedResource()
-      defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-      do { self.finish(try FilesChannel.copyIn(url, name: url.lastPathComponent, mime: "")) } catch { self.fail(error) }
+      do { self.finish(try FilesChannel.takeIn(url, backup: backup)) } catch { self.fail(error) }
     }
+  }
+
+  /// A file chosen in Files, taken in. What the picker gives us is a copy it
+  /// made for us, which it never removes (PickerCopies.swift): it's moved,
+  /// and gone from there even if we can't take it.
+  private static func takeIn(_ url: URL, backup: Bool = false) throws -> [String: Any] {
+    let scoped = url.startAccessingSecurityScopedResource()
+    defer {
+      PickerCopies.drop(url)
+      if scoped { url.stopAccessingSecurityScopedResource() }
+    }
+    return try copyIn(url, name: url.lastPathComponent, mime: "", move: PickerCopies.has(url), limit: backup ? nil : maxBytes)
   }
 
   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
     finish(nil)
   }
 
-  /// Copy a picked file into tmp/outgoing/<uuid>/: the picker's copy (or
-  /// the photo provider's temporary file) goes away.
-  static func copyIn(_ url: URL, name: String, mime: String) throws -> [String: Any] {
+  /// Copy a picked file into tmp/outgoing/<uuid>/, or `move` it there if
+  /// it's ours. The photo picker's temporary file goes away by itself, so
+  /// it's copied; the Files picker's doesn't (`takeIn`). Nothing is left of
+  /// one that couldn't be taken whole.
+  static func copyIn(
+    _ url: URL, name: String, mime: String, move: Bool = false, limit: Int64? = maxBytes
+  ) throws -> [String: Any] {
     let fm = FileManager.default
     let size = (try fm.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
-    if size > maxBytes {
+    if let limit = limit, size > limit {
       throw NSError(domain: "SignalGuilds", code: 1, userInfo: [NSLocalizedDescriptionKey: "Files over 100 MB can't be sent on Signal"])
     }
     let dir = outgoingDir.appendingPathComponent(UUID().uuidString, isDirectory: true)
     try fm.createDirectory(at: dir, withIntermediateDirectories: true)
     let out = dir.appendingPathComponent(safeName(name))
-    try fm.copyItem(at: url, to: out)
+    do {
+      if move { try fm.moveItem(at: url, to: out) } else { try fm.copyItem(at: url, to: out) }
+    } catch {
+      try? fm.removeItem(at: dir)
+      guard case CocoaError.fileWriteOutOfSpace = error else { throw error }
+      throw NSError(domain: "SignalGuilds", code: 3,
+                    userInfo: [NSLocalizedDescriptionKey: "There isn't enough free space on this phone for a copy of it"])
+    }
     return ["path": out.path, "name": out.lastPathComponent, "size": size, "mime": mime]
   }
 
@@ -612,7 +645,15 @@ final class AudioChannel: NSObject {
     let ms = Int(r.currentTime * 1000)
     r.stop()
     recorder = nil
-    return ["path": r.url.path, "ms": ms]
+    // A call stops it before we do (the file is closed, whole), and its time
+    // is 0 then, as if the hold had been too short to send.
+    return ["path": r.url.path, "ms": ms > 0 ? ms : Self.length(of: r.url)]
+  }
+
+  /// How long the recording at [url] is, in ms: 0 without one.
+  static func length(of url: URL) -> Int {
+    guard let f = try? AVAudioFile(forReading: url) else { return 0 }
+    return Int(Double(f.length) / f.fileFormat.sampleRate * 1000)
   }
 
   private func play(_ path: String) throws -> [String: Any] {

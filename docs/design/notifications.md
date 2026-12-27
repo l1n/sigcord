@@ -231,6 +231,8 @@ mean little), Never.
   the phone they wait for the home screen, which they were lost for.
 * **A share from another app** comes the same way, over whatever was open;
   a newer one takes the place of one still asking where to go.
+* **While App lock has sigcord locked** nothing opens until it's unlocked:
+  then the newest of what was tapped does, once ([App lock](app-lock.md)).
 
 ## Mute and notification menus (`notify_menu.rs`, `app/notify_menu.rs`, `lib/notify_menu.dart`)
 

@@ -187,7 +187,7 @@ impl GuildApp {
             tag: toast.tag.clone(),
             title: toast.title.clone(),
             body: toast.body.clone(),
-            buttons: if chat && !toast.ours { notify_buttons::chat(toast.reply) } else { vec![] },
+            buttons: if chat && !toast.plain { notify_buttons::chat(toast.reply) } else { vec![] },
             photo: None,
             kind: if chat { Kind::Chat } else { Kind::Plain },
             quiet: toast.quiet,

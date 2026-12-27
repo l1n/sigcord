@@ -152,7 +152,7 @@ async fn a_picked_file_goes_with_its_message() {
         w.gone(&g, at, "a reply").await;
         let at = w.you.send_attachment(&g, &w.d.pick("Minutes.txt", b"at the owls'"), "").await.unwrap();
         w.gone(&g, at, "one waited for").await;
-        let at = w.you.start_voice(&g, &w.d.pick("voice-message.m4a", &v)).await.unwrap();
+        let at = w.you.start_recorded_voice(&g, &w.d.pick("voice-message.m4a", &v), None).await.unwrap();
         w.gone(&g, at, "a voice message").await;
         let at = w.you.start_view_once(&g, &w.d.pick("once.png", &png)).await.unwrap();
         w.gone(&g, at, "view-once").await;

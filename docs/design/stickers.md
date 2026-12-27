@@ -24,6 +24,12 @@ every display frame, even scrolled away.
 * **One tap sends, through the outbox.** `start_sticker` queues it like a
   text (DESIGN.md, Sending): it's in the chat at once, faded, and a failure
   stays to retry. Sending also puts it first in Recents.
+* **In reply** it carries the quote (`start_sticker_reply`), and "Replying
+  to" closes once core has it; refused, it stays. GIFs do the same. Neither
+  did, on either app: Signal's own turned it on in October 2026 (Desktop
+  has it behind a remote flag). Their apps have shown a sticker with its
+  quote since summer 2026; before that iOS showed the sticker alone, and
+  none dropped it.
 * **Search** matches a sticker's emoji (skin tones folded), its emoji's
   name or shortcodes ("heart", "owl"), or the pack's title. It reads pack
   lists, never pictures.

@@ -38,6 +38,7 @@ mod chat_media;
 mod forward;
 mod in_common;
 mod app_badge;
+mod app_lock;
 mod inbox;
 mod lanes;
 mod map;
@@ -145,6 +146,10 @@ struct Picks {
     /// Where earlier versions put pasted pictures.
     #[serde(default)]
     pasted_before: Option<std::path::PathBuf>,
+    /// Where an iPhone's Files picker leaves copies of its own, and Android
+    /// one of a picked backup.
+    #[serde(default)]
+    picker_dir: Option<std::path::PathBuf>,
 }
 
 fn yes() -> bool {
@@ -212,8 +217,11 @@ impl Session {
     /// Install a started client and forward its changes to the queue.
     fn attach(self: &Arc<Self>, client: Client) {
         let me = client.me();
-        if let Some(Picks { picked_dir: Some(dir), pasted_before }) = self.picks.get() {
+        if let Some(Picks { picked_dir: Some(dir), pasted_before, picker_dir }) = self.picks.get() {
             client.picked_in(dir.clone(), pasted_before.clone());
+            if let Some(d) = picker_dir {
+                client.picker_left_in(d.clone());
+            }
         }
         *self.client.lock().unwrap() = Some(client.clone());
         let tx = self.tx.clone();
@@ -308,7 +316,8 @@ fn new_session(config: Config) -> anyhow::Result<Arc<Session>> {
 fn start(config_json: &str) -> anyhow::Result<u64> {
     let config: Config = serde_json::from_str(config_json)?;
     let picks: Picks = serde_json::from_str(config_json)?;
-    anyhow::ensure!([&picks.picked_dir, &picks.pasted_before].into_iter().flatten().all(|d| guild_core::files::is_absolute(d)), "picked_dir and pasted_before must be absolute");
+    let dirs = [&picks.picked_dir, &picks.pasted_before, &picks.picker_dir];
+    anyhow::ensure!(dirs.into_iter().flatten().all(|d| guild_core::files::is_absolute(d)), "picked_dir, pasted_before and picker_dir must be absolute");
     tracing::info!(demo = matches!(config, Config::Demo { .. }), "session starting");
     let s = new_session(config.clone())?;
     let _ = s.picks.set(picks);
@@ -490,7 +499,7 @@ enum Req {
     SuperReact { group: String, author: String, sent_at: u64, emoji: ReactionEmoji, #[serde(default = "yes")] add: bool },
     SendSticker { group: String, pack_id: String, pack_key: String, sticker_id: u32, #[serde(default)] emoji: String },
     // Stickers: stickers.rs.
-    StartSticker { group: String, pack_id: String, pack_key: String, sticker_id: u32, #[serde(default)] emoji: String },
+    StartSticker { group: String, pack_id: String, pack_key: String, sticker_id: u32, #[serde(default)] emoji: String, #[serde(default)] reply_to: Option<RefJson> },
     StickerShelf { #[serde(default)] server: Option<String> },
     // The expression panel: picker.rs.
     StickerSections { #[serde(default)] server: Option<String> },
@@ -762,6 +771,10 @@ enum Req {
     // ---- "Enter key sends" (guild_core::engine::enter_key)
     EnterSends,
     SetEnterSends { on: bool },
+    // ---- replies that wait for App lock (guild_core::engine::waiting_replies)
+    KeepReply { group: String, text: String },
+    /// [[group, text]], once: for the chats' drafts, now it's unlocked.
+    TakeReplies,
     // ---- texts from the composer (sending.rs)
     StartText { group: String, text: String, #[serde(default)] reply_to: Option<RefJson> },
     StartInThread { server: String, id: String, text: String, #[serde(default)] group: Option<String>, #[serde(default)] reply_to: Option<RefJson> },
@@ -804,8 +817,10 @@ enum Req {
     /// The packs installed in our Signal: [{pack: {pack_id, pack_key}, title}].
     InstalledStickerPacks,
     InstallStickerPack { pack_id: String, pack_key: String, #[serde(default = "yes")] install: bool },
-    /// A recorded voice message (an .m4a).
-    SendVoice { group: String, path: String },
+    /// A recorded voice message (an .m4a), quoting `reply_to` as a file
+    /// does. Once it's queued the file is core's, moved and then removed
+    /// (Client::start_recorded_voice); refused, it's still the app's.
+    SendVoice { group: String, path: String, #[serde(default)] reply_to: Option<RefJson> },
     /// Time a member out until `until` (ms), or lift it with null.
     TimeoutMember { server: String, member: String, #[serde(default)] until: Option<u64>, #[serde(default)] reason: String },
     Events { server: String },
@@ -869,8 +884,9 @@ enum Req {
     /// Save a message's GIF (its `index`th attachment) to the favourites.
     SaveGif { group: String, author: String, sent_at: u64, #[serde(default)] index: usize },
     RemoveGif { id: String },
-    /// Send a favourite GIF (looped, as Signal does).
-    SendGif { group: String, id: String },
+    /// Send a favourite GIF (looped, as Signal does), quoting `reply_to`
+    /// as a file does.
+    SendGif { group: String, id: String, #[serde(default)] reply_to: Option<RefJson> },
     /// A name to join the server by (a member account's Signal username);
     /// null removes it.
     SetVanity { server: String, #[serde(default)] name: Option<String> },
@@ -915,8 +931,9 @@ enum Req {
     SearchGifs { #[serde(default)] query: String, #[serde(default)] offset: u32 },
     /// A found GIF's bytes (GIPHY addresses only), base64.
     GifBytes { url: String },
-    /// Send a found GIF; or save it to the favourites.
-    SendFoundGif { group: String, gif: guild_core::gifsearch::FoundGif },
+    /// Send a found GIF (`reply_to` as send_gif's); or save it to the
+    /// favourites.
+    SendFoundGif { group: String, gif: guild_core::gifsearch::FoundGif, #[serde(default)] reply_to: Option<RefJson> },
     SaveFoundGif { gif: guild_core::gifsearch::FoundGif },
     /// Bots' forms waiting for us.
     Modals,
@@ -1205,6 +1222,11 @@ fn channel_kind(kind: &str) -> ChannelKind {
     }
 }
 
+/// The message in `group` that a request's `reply_to` names.
+fn replied(group: guild_core::GroupId, reply_to: Option<RefJson>) -> anyhow::Result<Option<MessageRef>> {
+    reply_to.map(|r| Ok(MessageRef { group, author: parse_aci(&r.author)?, sent_at: r.sent_at })).transpose()
+}
+
 /// Signal's attachment size limit (core's, for staging too).
 pub const MAX_ATTACHMENT: u64 = guild_core::staging::MAX_FILE_BYTES;
 
@@ -1420,6 +1442,11 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             c.set_enter_sends(on);
             Value::Null
         }
+        Req::KeepReply { group, text } => {
+            c.keep_reply(&group_id(&group)?, &text);
+            Value::Null
+        }
+        Req::TakeReplies => json!(c.take_replies().into_iter().map(|(g, text)| (g.to_base64(), text)).collect::<Vec<_>>()),
         r @ (Req::DeveloperMode | Req::SetDeveloperMode { .. } | Req::CopyItems { .. }) => copy_ids::handle(&c, r)?,
         r @ (Req::UnreadMarker { .. } | Req::MessageDepth { .. } | Req::ActedIn { .. } | Req::MarkServerRead { .. }) => unread::handle(&c, r)?,
         Req::NewMessagePeople => to_value(rt.block_on(c.new_message_people()))?,
@@ -2075,10 +2102,10 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             rt.block_on(c.set_member_nickname(&sid(&server), &parse_aci(&member)?, nickname))?;
             Value::Null
         }
-        Req::SendVoice { group, path } => {
+        Req::SendVoice { group, path, reply_to } => {
             let g = group_id(&group)?;
             check_attachment_path(&path)?;
-            json!(rt.block_on(c.start_voice(&g, &path))?)
+            json!(rt.block_on(c.start_recorded_voice(&g, &path, replied(g, reply_to)?.as_ref()))?)
         }
         Req::TimeoutMember { server, member, until, reason } => {
             let until = until.filter(|u| *u > guild_core::ids::now_ms());
@@ -2132,7 +2159,10 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             c.remove_gif(&id)?;
             Value::Null
         }
-        Req::SendGif { group, id } => json!(rt.block_on(c.start_gif(&group_id(&group)?, &id))?),
+        Req::SendGif { group, id, reply_to } => {
+            let g = group_id(&group)?;
+            json!(rt.block_on(c.start_gif_reply(&g, &id, replied(g, reply_to)?.as_ref()))?)
+        }
         Req::SetVanity { server, name } => {
             anyhow::ensure!(name.as_ref().map_or(true, |n| n.len() <= 64), "that's too long for a Signal username");
             rt.block_on(c.set_vanity(&sid(&server), name.as_deref()))?;
@@ -2172,7 +2202,10 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             anyhow::ensure!(url.len() <= 2048, "not a GIPHY address");
             Value::String(B64.encode(rt.block_on(c.gif_bytes(&url))?))
         }
-        Req::SendFoundGif { group, gif } => json!(rt.block_on(c.start_found_gif(&group_id(&group)?, &gif))?),
+        Req::SendFoundGif { group, gif, reply_to } => {
+            let g = group_id(&group)?;
+            json!(rt.block_on(c.start_found_gif_reply(&g, &gif, replied(g, reply_to)?.as_ref()))?)
+        }
         Req::SaveFoundGif { gif } => to_value(rt.block_on(c.save_found_gif(&gif))?)?,
         Req::Discover { query } => {
             anyhow::ensure!(query.len() <= 200, "search for something shorter");
@@ -2637,7 +2670,8 @@ fn restore_and_start(s: &Arc<Session>, backup: Option<(&String, &String)>) -> an
     let p = pending.as_ref().ok_or_else(|| anyhow::anyhow!("a backup can only be restored right after linking"))?;
     if let Some((path, key)) = backup {
         let f = std::path::Path::new(path);
-        anyhow::ensure!(guild_core::files::is_absolute(f) && guild_core::files::is_file(f), "pick the backup file");
+        anyhow::ensure!(guild_core::files::is_absolute(f), "pick the backup file");
+        anyhow::ensure!(guild_core::files::is_file(f), "that copy is gone, pick the file again");
         anyhow::ensure!(key.len() <= 200, "that isn't a recovery key");
         std::fs::create_dir_all(&p.data_dir)?;
         Client::restore_backup(std::path::Path::new(path), key, &p.data_dir, &p.backend.me(), &p.vault)?;
@@ -3052,7 +3086,8 @@ mod tests {
         assert!(err(h2, json!({"method": "restore_backup", "path": file, "key": "not a key"})).contains("recovery key"));
         let (wrong, _) = guild_core::backup::new_key().unwrap();
         assert!(err(h2, json!({"method": "restore_backup", "path": file, "key": wrong})).len() > 0, "wrong key");
-        assert!(err(h2, json!({"method": "restore_backup", "path": "/nonexistent/x.sgbackup", "key": key})).contains("backup file"));
+        assert!(err(h2, json!({"method": "restore_backup", "path": "/nonexistent/x.sgbackup", "key": key})).contains("copy is gone"));
+        assert!(err(h2, json!({"method": "restore_backup", "path": "", "key": key})).contains("pick the backup file"));
         assert_eq!(ok(h2, json!({"method": "status"}))["ready"], false, "still waiting");
         ok(h2, json!({"method": "restore_backup", "path": file, "key": key.to_uppercase()}));
         let st = ok(h2, json!({"method": "status"}));
@@ -3344,6 +3379,15 @@ mod tests {
     fn err(h: u64, req: Value) -> String {
         let out: Value = serde_json::from_str(&call(h, &req.to_string())).unwrap();
         out["err"].as_str().unwrap_or_else(|| panic!("{req} should fail: {out}")).to_string()
+    }
+
+    /// Whether the server's invite link is on and lets people ask. The
+    /// group's own state, which a preview reads, can trail ours a moment:
+    /// turned off and on, the link we show is the one it had, not on yet.
+    fn link_opens(h: u64, server: &str) -> bool {
+        let Some(url) = ok(h, json!({"method": "channels", "server": server}))["invite_link"].as_str().map(String::from) else { return false };
+        let out: Value = serde_json::from_str(&call(h, &json!({"method": "preview_invite", "url": url}).to_string())).unwrap();
+        out["ok"]["approval"] == true
     }
 
     fn wait_for(f: impl Fn() -> bool) -> bool {
@@ -3686,7 +3730,7 @@ mod tests {
         assert!(wait_for(|| ok(h, json!({"method": "channels", "server": sid}))["invite_link"].is_null()));
         assert!(err(h, json!({"method": "demo.invites"})).contains("invite link"));
         ok(h, json!({"method": "set_invites", "server": sid, "mode": "approval"}));
-        assert!(wait_for(|| ok(h, json!({"method": "channels", "server": sid}))["invite_link"].is_string()));
+        assert!(wait_for(|| link_opens(h, &sid)));
         let d = ok(h, json!({"method": "demo.invites"}));
         assert_eq!(d["requested"], true, "{d}");
         assert!(wait_for(|| ok(h, json!({"method": "channels", "server": sid}))["join_requests"] == 1));
@@ -4160,21 +4204,18 @@ mod tests {
         assert!(wait_for(|| ok(h, json!({"method": "channels", "server": sid}))["invite_link"].is_null()));
         assert!(err(h, json!({"method": "set_invites", "server": sid, "mode": "sometimes"})).contains("approval"));
         ok(h, json!({"method": "set_invites", "server": sid, "mode": "approval"}));
-        assert!(wait_for(|| ok(h, json!({"method": "channels", "server": sid}))["invite_link"].is_string()));
+        assert!(wait_for(|| link_opens(h, &sid)));
         let tree = ok(h, json!({"method": "channels", "server": sid}));
         assert_eq!(tree["invites"], "approval");
         let link = tree["invite_link"].as_str().unwrap().to_string();
-        // The group's own state (which a preview reads) can trail ours a moment.
-        let preview = || ok(h, json!({"method": "preview_invite", "url": link}));
-        assert!(wait_for(|| preview()["approval"] == true), "{}", preview());
-        let p = preview();
+        let p = ok(h, json!({"method": "preview_invite", "url": link}));
         assert_eq!((p["joined"].as_bool(), p["approval"].as_bool()), (Some(true), Some(true)), "{p}");
         // The group's id, never its master key.
         assert!(p["group"].is_string() && p.get("master_key").is_none() && !p.to_string().contains("master"), "{p}");
         assert!(err(h, json!({"method": "preview_invite", "url": "javascript:alert(1)"})).contains("https"));
         assert!(ok(h, json!({"method": "join_requests", "server": sid})).as_array().unwrap().is_empty());
         ok(h, json!({"method": "reset_invite_link", "server": sid}));
-        assert!(wait_for(|| ok(h, json!({"method": "channels", "server": sid}))["invite_link"].as_str() != Some(&link)));
+        assert!(wait_for(|| ok(h, json!({"method": "channels", "server": sid}))["invite_link"].as_str().is_some_and(|l| l != link)));
         assert!(err(h, json!({"method": "preview_invite", "url": link})).len() > 0);
 
         // Its limits: a use count and an expiry, shown in the tree.
@@ -4676,8 +4717,18 @@ mod tests {
         let photo = dir.join("outgoing").join("1").join("owl.png");
         std::fs::create_dir_all(photo.parent().unwrap()).unwrap();
         std::fs::write(&photo, guild_core::png::draw_emoji(64, 0x8E6E53, guild_core::png::Face::Eyes)).unwrap();
-        let h = start_session(&json!({"mode": "demo", "live": false, "data_dir": dir, "picked_dir": dir.join("outgoing")}).to_string()).unwrap();
+        // What an iPhone's own picker left some time ago.
+        let picker = dir.join("app.sigcord-Inbox");
+        std::fs::create_dir_all(&picker).unwrap();
+        std::fs::write(picker.join("owl.heic"), b"x").unwrap();
+        #[cfg(unix)]
+        for p in [picker.join("owl.heic"), picker.clone()] {
+            std::fs::File::open(p).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(7200)).unwrap();
+        }
+        let h = start_session(&json!({"mode": "demo", "live": false, "data_dir": dir, "picked_dir": dir.join("outgoing"), "picker_dir": picker}).to_string()).unwrap();
         assert!(drain_until(h, |v| v["type"] == "ready"));
+        #[cfg(unix)]
+        assert!(wait_for(|| !picker.join("owl.heic").exists()), "cleared at the start");
         let general = channel_named(h, &night_owls(h), "general")["group"].as_str().unwrap().to_string();
         assert!(err(h, json!({"method": "send_attachments", "group": general, "paths": [photo, dir.join("missing")]})).contains("can't read"));
         assert!(photo.exists(), "refused, it's still there");

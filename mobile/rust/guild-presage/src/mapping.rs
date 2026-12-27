@@ -441,27 +441,6 @@ pub fn contact_of(c: &presage::model::contacts::Contact) -> Contact {
     }
 }
 
-/// Best-effort content type from a file name.
-pub fn mime_of(path: &str) -> &'static str {
-    let lower = path.to_lowercase();
-    let ext = lower.rsplit('.').next().unwrap_or("");
-    match ext {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "heic" => "image/heic",
-        "mp4" | "m4v" => "video/mp4",
-        "mov" => "video/quicktime",
-        "mp3" => "audio/mpeg",
-        "m4a" | "aac" => "audio/aac",
-        "ogg" | "oga" => "audio/ogg",
-        "pdf" => "application/pdf",
-        "txt" => "text/plain",
-        _ => "application/octet-stream",
-    }
-}
-
 /// Content type of an image from its magic bytes (sticker uploads).
 pub fn sniff_image(bytes: &[u8]) -> &'static str {
     if bytes.starts_with(b"\x89PNG") {

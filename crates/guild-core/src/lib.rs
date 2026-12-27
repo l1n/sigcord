@@ -22,6 +22,7 @@ extern crate web_crypto as verified_garbage;
 pub mod backend;
 pub mod activity;
 pub mod admin_view;
+pub mod app_lock;
 pub mod asks;
 pub mod at_rest;
 pub mod calls;

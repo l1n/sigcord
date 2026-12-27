@@ -5,7 +5,7 @@
 //! `SIGNAL_GUILDS_SHOTS_ONLY=GLOB[,GLOB...]` (`./dev shots --only`) saves
 //! only the states whose names match (`*`, `?`) and quits once it has them
 //! all. The states before still play out (each builds on the one before),
-//! except the parts kept apart (83 to 94, `APART`): each starts from the
+//! except the parts kept apart (00, 83 to 99, `APART`): each starts from the
 //! demo as it opens, in a run of its own.
 
 use crate::app::GuildApp;
@@ -176,7 +176,9 @@ fn all_names() -> Vec<&'static str> {
         // in our picker, only in macOS's.
         let here = !(cfg!(target_os = "macos") && (s.starts_with("93") || s.starts_with("95") || s.contains("x11") || s.starts_with("97h")))
             && !(cfg!(windows) && ["97c", "97d", "97e"].iter().any(|n| s.starts_with(n)))
-            && !(!cfg!(windows) && s.starts_with("97f"));
+            && !(!cfg!(windows) && s.starts_with("97f"))
+            // No App lock on Linux.
+            && !(cfg!(target_os = "linux") && s.starts_with("00"));
         if shaped && here && !names.contains(&s) {
             names.push(s);
         }
@@ -190,7 +192,7 @@ fn all_names() -> Vec<&'static str> {
 /// for. They used to follow the main run, in what it had left: Night Owls
 /// renamed and left, so the reports found no server and drew nothing
 /// (87*), and groups in common looked for it by its old name (86*).
-const APART: [&str; 17] = ["84", "85", "83", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95", "96", "97", "98", "99"];
+const APART: [&str; 18] = ["00", "84", "85", "83", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95", "96", "97", "98", "99"];
 
 fn apart(name: &str) -> bool {
     APART.iter().any(|p| name.starts_with(p))
@@ -504,6 +506,11 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
         }
         if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("99"))) {
             emoji_lists(handle, &app, &shot, cx).await;
+            finish(&dir, cx);
+            return;
+        }
+        if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("00"))) {
+            app_lock_shown(handle, &app, &shot, cx).await;
             finish(&dir, cx);
             return;
         }
@@ -6893,6 +6900,44 @@ async fn secret_copy_tried(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot
         }
         t.end("95z-secret-copy-tried", shot, cx).await;
     }
+}
+
+/// App lock (app_lock.rs): its settings, off and on, and the lock, in the
+/// dark theme and the light, with nothing of the app, then with a call. The
+/// system's check is made up here.
+async fn app_lock_shown(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl Fn(&str) -> PathBuf, cx: &mut AsyncApp) {
+    use guild_core::app_lock::{Change, Do};
+    let tell = |what: Do, cx: &mut AsyncApp| cx.update(|cx| crate::app_lock::debug_tell(what, cx));
+    let look = |t: crate::theme::ThemeId, cx: &mut AsyncApp| cx.update(|cx| crate::appearance::choose(crate::appearance::Choice::Theme(t), cx));
+    let (dark, light) = (crate::theme::DEFAULT, crate::theme::ThemeId::Light);
+    let form = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_settings(window, cx))).ok();
+    settle(cx, 300).await;
+    frames(handle, cx).await;
+    for (name, on) in [("00-app-lock-settings", false), ("00a-app-lock-settings-on", true)] {
+        if on {
+            tell(Do::Set(Change { on: Some(true), ..Default::default() }), cx);
+            settle(cx, 1500).await;
+        }
+        if let Some(f) = &form {
+            let _ = cx.update_window(handle, |_, _, cx| f.update(cx, |f, cx| f.debug_show_app_lock(cx)));
+        }
+        frames(handle, cx).await;
+        frames(handle, cx).await;
+        let _ = capture(handle, shot(name), cx);
+    }
+    tell(Do::Lock, cx);
+    for (t, name) in [(dark, "00b-app-lock"), (light, "00c-app-lock-light")] {
+        look(t, cx);
+        frames(handle, cx).await;
+        let _ = capture(handle, shot(name), cx);
+    }
+    look(dark, cx);
+    if let Some((calls, grace)) = CALLS.get().zip(BOTS.get().and_then(|b| b.get(1))) {
+        calls.ring(&grace.me());
+    }
+    settle(cx, 600).await;
+    frames(handle, cx).await;
+    let _ = capture(handle, shot("00d-app-lock-call"), cx);
 }
 
 /// The emoji a composer offers as you type (app/emoji_suggest.rs): the

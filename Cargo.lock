@@ -720,6 +720,7 @@ dependencies = [
  "hex",
  "image",
  "imbl",
+ "libc",
  "mp4",
  "png",
  "proptest",

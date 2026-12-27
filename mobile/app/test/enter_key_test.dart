@@ -139,6 +139,7 @@ void main() {
       await tester.showKeyboard(field);
       expect(enter(tester), 'TextInputAction.newline');
       expect((tester.testTextInput.setClientArgs!['inputType'] as Map)['name'], 'TextInputType.multiline');
+      expect(tester.testTextInput.setClientArgs!['textCapitalization'], 'TextCapitalization.sentences');
       const typed = '    one\n\n  two\n- three';
       await tester.enterText(field, typed);
       await tester.testTextInput.receiveAction(TextInputAction.newline);

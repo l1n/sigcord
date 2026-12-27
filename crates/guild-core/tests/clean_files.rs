@@ -7,6 +7,7 @@
 use guild_core::at_rest::Vault;
 use guild_core::backend::*;
 use guild_core::client::{ChannelEdit, Client, ClientOptions, NewEmoji};
+use guild_core::gifsearch::FoundGif;
 use guild_core::ids::*;
 use guild_core::manifest::{ChannelKind, Visibility};
 use guild_core::mock::{MockBackend, MockNetwork};
@@ -45,6 +46,13 @@ fn video() -> Vec<u8> {
     let bx = |kind: &[u8; 4], body: &[u8]| [&(body.len() as u32 + 8).to_be_bytes()[..], kind, body].concat();
     let moov = bx(b"moov", &[bx(b"mvhd", &[0; 100]), bx(b"udta", &bx(b"\xA9xyz", PLACE))].concat());
     [bx(b"ftyp", b"isom\0\0\0\0isom"), bx(b"mdat", &[7; 5000]), moov].concat()
+}
+
+/// A GIF with a place in a comment, before its last byte.
+fn gif() -> Vec<u8> {
+    let b = guild_core::demo::blinking_owl_gif();
+    let (last, rest) = b.split_last().unwrap();
+    [rest, b"!\xFE", &[PLACE.len() as u8], PLACE, b"\0", &[*last]].concat()
 }
 
 /// A folder of its own, gone after the test.
@@ -167,11 +175,18 @@ async fn every_way_to_send_a_file() {
         assert_eq!(w.adas(&g, notes, "a document").await.attachments[0].file_name.as_deref(), Some("Minutes.txt"));
 
         let r = MessageRef { group: g, author: w.you.me(), sent_at: first };
+        w.net.set_http("https://media.giphy.com/media/owl1/", gif());
+        let found = FoundGif { id: "owl".into(), url: "https://media.giphy.com/media/owl1/200w.gif".into(), ..Default::default() };
+        let saved = w.you.save_found_gif(&found).await.unwrap().id;
         for (what, at) in [
             ("a video", w.you.start_attachment(&g, &v, "").await.unwrap()),
             ("in reply", w.you.start_attachment_reply(&g, &p, "", Some(&r)).await.unwrap()),
             ("waited for", w.you.send_attachment(&g, &p, "").await.unwrap()),
-            ("a voice message", w.you.start_voice(&g, &v).await.unwrap()),
+            // (One just recorded goes with its message: a file each.)
+            ("a voice message", w.you.start_recorded_voice(&g, &d.file("voice.mp4", &video()), None).await.unwrap()),
+            ("a voice message in reply", w.you.start_recorded_voice(&g, &d.file("voice2.mp4", &video()), Some(&r)).await.unwrap()),
+            ("a saved GIF in reply", w.you.start_gif_reply(&g, &saved, Some(&r)).await.unwrap()),
+            ("a found GIF in reply", w.you.start_found_gif_reply(&g, &found, Some(&r)).await.unwrap()),
             ("a GIF", w.you.send_gif_file(&g, &v).await.unwrap()),
         ] {
             w.went(&g, at, what).await;

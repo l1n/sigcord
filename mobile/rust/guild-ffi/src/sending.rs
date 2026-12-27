@@ -519,4 +519,68 @@ mod tests {
         stop(h);
         let _ = std::fs::remove_file(&file);
     }
+
+    /// So does a voice message, whose file is core's once it's queued. The
+    /// phones showed the reply and sent none.
+    #[test]
+    fn a_voice_message_sent_in_reply_quotes_it() {
+        let (h, g) = demo();
+        let asked = ok(h, json!({"method": "start_text", "group": g, "text": "how was the owl walk?"}));
+        assert_eq!(ok(h, json!({"method": "send_outcome", "group": g, "sent_at": asked})), "sent");
+        let me = row(h, &g, &asked).unwrap()["author"].clone();
+        let dir = std::env::temp_dir().join(format!("sg-ffi-voice-reply-{}-{}", std::process::id(), guild_core::ids::now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("voice-message.m4a");
+        let send = |reply: Option<&Value>| {
+            std::fs::write(&file, b"\0\0\0\x10ftypM4A \0\0\0\0\0\0\0\x08moov").unwrap();
+            let mut req = json!({"method": "send_voice", "group": g, "path": file.to_string_lossy()});
+            if let Some(at) = reply {
+                req["reply_to"] = json!({"author": me, "sent_at": at});
+            }
+            let at = ok(h, req);
+            assert_eq!(ok(h, json!({"method": "send_outcome", "group": g, "sent_at": at})), "sent");
+            wait_for("the recording is gone", || !file.exists());
+            let m = row(h, &g, &at).unwrap();
+            assert_eq!(m["attachments"][0]["voice"], true, "{m}");
+            m["quote"].clone()
+        };
+        let quote = send(Some(&asked));
+        assert_eq!((quote["sent_at"].clone(), quote["text"].as_str()), (asked, Some("how was the owl walk?")), "{quote}");
+        assert_eq!(send(None), Value::Null);
+        stop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// And a sticker, a favourite GIF and one found by search.
+    #[test]
+    fn stickers_and_gifs_sent_in_reply_quote_it() {
+        let (h, g) = demo();
+        let asked = ok(h, json!({"method": "start_text", "group": g, "text": "owl or moth?"}));
+        assert_eq!(ok(h, json!({"method": "send_outcome", "group": g, "sent_at": asked})), "sent");
+        let me = row(h, &g, &asked).unwrap()["author"].clone();
+        ok(h, json!({"method": "demo.sticker_chat", "count": 1}));
+        let shelf = ok(h, json!({"method": "sticker_shelf"}));
+        let pack = shelf.as_array().unwrap().iter().find(|p| p["title"] == "Bouncy").unwrap()["pack"].clone();
+        let found = ok(h, json!({"method": "search_gifs"}))[0].clone();
+        let saved = ok(h, json!({"method": "save_found_gif", "gif": found}))["id"].clone();
+        for (what, req) in [
+            ("sticker", json!({"method": "start_sticker", "pack_id": pack["pack_id"], "pack_key": pack["pack_key"], "sticker_id": 2, "emoji": "😀"})),
+            ("gif", json!({"method": "send_gif", "id": saved})),
+            ("gif", json!({"method": "send_found_gif", "gif": found})),
+        ] {
+            for reply in [true, false] {
+                let mut req = req.clone();
+                req["group"] = g.clone();
+                if reply {
+                    req["reply_to"] = json!({"author": me, "sent_at": asked});
+                }
+                let at = ok(h, req.clone());
+                assert_eq!(ok(h, json!({"method": "send_outcome", "group": g, "sent_at": at})), "sent", "{req}");
+                let m = row(h, &g, &at).unwrap();
+                assert!(if what == "gif" { m["attachments"][0]["gif"] == true } else { m["sticker"]["sticker_id"] == 2 }, "{m}");
+                assert_eq!(m["quote"]["sent_at"], if reply { asked.clone() } else { Value::Null }, "{m}");
+            }
+        }
+        stop(h);
+    }
 }

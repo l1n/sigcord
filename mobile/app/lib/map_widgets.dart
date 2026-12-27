@@ -11,11 +11,13 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'app_lock.dart';
 import 'friend_map.dart' show FriendMapHub, showFriendMap;
 import 'main.dart' show appNavigator;
 import 'map_host.dart';
 import 'map_looks.dart' show MapLooks;
 import 'native.dart' show NativeError;
+import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -24,6 +26,7 @@ class MapWidgets {
   static Timer? _poll;
   static AppLifecycleListener? _life;
   static StreamSubscription<Json>? _events;
+  static VoidCallback? _lock;
   static String _last = '';
   static bool _busy = false;
   static MapSource? _src;
@@ -63,10 +66,20 @@ class MapWidgets {
     _life?.dispose();
     _last = '';
     _src = src;
+    _lock?.call();
+    // Turned on or off: the widgets empty, or fill again, at once.
+    var on = AppLock.instance.on;
+    void changed() {
+      if (on != AppLock.instance.on) refresh(store);
+      on = AppLock.instance.on;
+    }
+
+    AppLock.instance.addListener(changed);
+    _lock = () => AppLock.instance.removeListener(changed);
     ch.setMethodCallHandler((call) async {
       final a = (call.arguments as Map?)?.cast<String, dynamic>() ?? const {};
-      if (call.method == 'open') _open(store, a['aci'] as String? ?? '');
-      if (call.method == 'buzz') await _buzz(src, a);
+      if (call.method == 'open') AppLock.instance.whenOpen(() => _open(store, a['aci'] as String? ?? ''));
+      if (call.method == 'buzz' && !AppLock.instance.lockedNow()) await _buzz(src, a);
       if (call.method == 'refresh') await refresh(store);
     });
     // What was pressed before we were listening.
@@ -82,6 +95,8 @@ class MapWidgets {
     _poll?.cancel();
     _events?.cancel();
     _life?.dispose();
+    _lock?.call();
+    _lock = null;
     _poll = null;
     _events = null;
     _life = null;
@@ -121,7 +136,7 @@ class MapWidgets {
         _last = '';
         return;
       }
-      final w = await store.guild.call('map_widget') as Json;
+      final Json w = _shown(await store.guild.call('map_widget') as Json);
       final friends = (w['friends'] as List).cast<Json>();
       // Faces without a photo keep their colour from the app.
       final own = [for (final f in friends) {...f, 'color': avatarColor(f['aci'] as String).toARGB32()}];
@@ -154,6 +169,13 @@ class MapWidgets {
       _busy = false;
     }
   }
+
+  /// With App lock on, no friends on the home screen: a widget is there for
+  /// whoever holds the phone, and iOS's can't be told in time when sigcord
+  /// locks.
+  static Json _shown(Json w) => !AppLock.instance.on
+      ? w
+      : {...w, 'friends': const <Json>[], 'title': Pure.lockedWords['widget_title'], 'body': Pure.lockedWords['widget_body']};
 
   static Future<Uint8List?> _map(GuildStore store, Json f, bool dark) async {
     double near(Object? v) => ((v as num) * 1000).round() / 1000;

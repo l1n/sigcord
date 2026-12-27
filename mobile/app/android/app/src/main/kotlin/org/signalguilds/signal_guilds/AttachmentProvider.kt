@@ -28,6 +28,10 @@ class AttachmentProvider : ContentProvider() {
          * and clears what's left at a start (client/picked.rs). */
         fun outgoingDir(ctx: Context): File = File(ctx.cacheDir, "outgoing")
 
+        /** Where a picked backup waits to be restored. Not in the cache: a
+         * phone short of space empties that, under a big one of all things. */
+        fun backupDir(ctx: Context): File = File(ctx.noBackupFilesDir, "picked-backup")
+
         fun uriFor(ctx: Context, file: File): Uri? {
             val root = sharedDir(ctx).canonicalFile
             val f = file.canonicalFile

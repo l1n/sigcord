@@ -858,6 +858,7 @@ impl GuildApp {
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child("Share your screen"))
                         .child(div().pt_1().text_sm().text_color(t::muted()).child(share_note(&choices)))
+                        .children(crate::app_lock::sharing_note(cx).map(|n| div().pt_1().text_sm().text_color(t::muted()).debug_selector(|| "share-hidden".into()).child(n)))
                         .child(list)
                         .child(
                             div().pt_4().flex().justify_end().child(

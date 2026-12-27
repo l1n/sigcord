@@ -75,6 +75,12 @@ final class CaptchaViewController: UIViewController, WKNavigationDelegate, UIAda
     dismiss(animated: true)
   }
 
+  /// Closed for us (AppLock.swift).
+  override func viewDidDisappear(_ animated: Bool) {
+    super.viewDidDisappear(animated)
+    finish(nil)
+  }
+
   /// Swiped down.
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
     finish(nil)

@@ -180,6 +180,15 @@ fn a_message_goes_from_the_card(cx: &mut TestAppContext) {
     until(cx, "it's in the chat", |_| w.demo.you.messages(&chat, 5, None).last().is_some_and(|m| m.body == "on the pier?"));
     until(cx, "and it says so", |cx| cx.debug_bounds("map-banner").is_some());
     assert!(shows(cx, "map-area"), "still on the map");
+
+    // Shift+Enter starts a line, and Enter sends them all.
+    click(cx, "map-message");
+    cx.simulate_input("by the boats");
+    cx.simulate_keystrokes("shift-enter");
+    cx.simulate_input("bring a coat");
+    cx.simulate_keystrokes("enter");
+    until(cx, "both lines", |_| w.demo.you.messages(&chat, 5, None).last().is_some_and(|m| m.body == "by the boats\nbring a coat"));
+    assert_eq!(cx.update(|_, cx| w.map.read(cx).message.read(cx).value().to_string()), "");
 }
 
 /// The answer to what we did stays its few seconds, whatever comes

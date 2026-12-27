@@ -185,7 +185,8 @@ The audit's plan, which skip notes and the lint's reasons name:
   gate naming the server, in place of a channel's or a thread's box, and
   slowmode's note saying whether it holds us, with the box's short "Wait
   9s"); one file-type table (`file_types`: an .m4v goes as video/mp4, and
-  a media post's picture-or-video rule); the limits only the phone kept
+  a media post's picture-or-video rule), which the demo's network and
+  presage's uploads go by too (`sent_type`); the limits only the phone kept
   (a server's 25 rules, a nickname's 32, a custom status's 128, which
   core now refuses past) and the numbers each app wrote twice (the
   older-messages page, 200, the most members share in one, and its 6 s

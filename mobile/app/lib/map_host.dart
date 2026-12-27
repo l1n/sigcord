@@ -12,6 +12,7 @@ import 'dart:typed_data';
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
+import 'enter_key.dart';
 import 'expressions.dart' show pickExpression;
 import 'in_common.dart' show OpenPlace;
 import 'map_native.dart';
@@ -27,6 +28,9 @@ abstract class MapSource {
   Stream<Json> get events;
   Future<Uint8List?> avatar(String aci);
   bool get demo;
+
+  /// What Enter does in a message box.
+  EnterKey get enterKey;
 
   /// Ask for an emoji or a sticker: {emoji, files, sticker?} as core's
   /// shelf has them, or null when it's put away.
@@ -49,6 +53,8 @@ class StoreMapSource implements MapSource {
   Future<Uint8List?> avatar(String aci) => store.avatarOf(aci);
   @override
   bool get demo => store.demo;
+  @override
+  EnterKey get enterKey => store.enterKey;
   @override
   Future<Json?> pickArt(BuildContext context) async {
     // A server's own emoji mean nothing on a map outside it.

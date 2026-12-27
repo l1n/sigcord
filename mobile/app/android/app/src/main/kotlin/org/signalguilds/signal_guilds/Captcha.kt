@@ -108,6 +108,7 @@ object Captcha {
             web.destroy()
         }
         if (!html.isNullOrEmpty()) web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null) else web.loadUrl(url!!)
+        AppLock.dialog(dialog)
         dialog.show()
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
     }

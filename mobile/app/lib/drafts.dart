@@ -22,6 +22,15 @@ class ChatDrafts {
     }
   }
 
+  /// What came for a chat from outside its box, and goes after what's in it.
+  final _added = <String, String>{};
+
+  /// [text] for [chat], whether it's open or not: its box takes it, after
+  /// what's there (messages.dart).
+  void add(String chat, String text) => _added.update(chat, (t) => '$t\n$text', ifAbsent: () => text);
+
+  String? takeAdded(String? chat) => _added.remove(chat);
+
   /// [chat]'s, taken: its box has it now.
   ChatDraft? take(String? chat) => _of.remove(chat);
 

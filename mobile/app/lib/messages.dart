@@ -89,6 +89,7 @@ class _ChannelViewState extends State<ChannelView> {
         _captionStash = null;
       }
     });
+    _takeAdded();
   }
 
   /// A share for this chat (share_in.dart): its text in the box, and its
@@ -97,14 +98,23 @@ class _ChannelViewState extends State<ChannelView> {
     final d = store.shareDraft;
     if (d == null || d.group != store.group) return;
     store.shareDraft = null;
-    if (d.text.isNotEmpty) {
-      // After what was typed here already.
-      final typed = text.text.trim().isEmpty ? '' : '${text.text}\n';
-      setState(() {
-        text.setWithMentions('$typed${d.text}', typed.isEmpty ? const [] : text.mentions);
-      });
-    }
+    if (d.text.isNotEmpty) _append(d.text);
     _stageAll(d.files);
+  }
+
+  /// [more] in the box, after what was typed here already.
+  void _append(String more) {
+    final typed = text.text.trim().isEmpty ? '' : '${text.text}\n';
+    setState(() {
+      text.setWithMentions('$typed$more', typed.isEmpty ? const [] : text.mentions);
+    });
+  }
+
+  /// Replies that waited behind App lock (drafts.dart). Not into an edit's
+  /// text, nor a view-once photo's box, which has none: once that's done.
+  void _takeAdded() {
+    if (store.editing != null || _viewOnce) return;
+    if (store.drafts.takeAdded(store.group) case final String more) _append(more);
   }
 
   /// The box as it is, for when [chat] is opened again (drafts.dart).
@@ -131,10 +141,12 @@ class _ChannelViewState extends State<ChannelView> {
   /// A picked or pasted file (paste.dart) waits above the box.
   void _stage(PickedFile f) => _stageAll([f]);
 
-  /// A recording cut short (voice.dart) waits in the chat it's for: another
-  /// may be open by the time it has stopped.
+  /// A recording cut short or refused (voice.dart) waits in the chat it's
+  /// for: another may be open by the time it has stopped. It isn't asked
+  /// whether files may wait here, as a picked one is (takeFiles): that may be
+  /// why it was refused, and it's the only copy.
   void _keepVoice(String? chat, PickedFile f) =>
-      mounted && chat == _group ? _stage(f) : store.drafts.giveBack(chat, '', const [], [f]);
+      mounted && chat == _group ? _wait([f]) : store.drafts.giveBack(chat, '', const [], [f]);
 
   /// Picked, pasted or shared files wait above the box, after those there,
   /// as many as core lets (paste.dart's takeFiles), as on the computer;
@@ -145,7 +157,10 @@ class _ChannelViewState extends State<ChannelView> {
   void _stageAll(List<PickedFile> files) {
     if (!mounted) return;
     final take = takeFiles(files, waiting: pending, chat: store.channel, editing: store.editing != null, say: _notice.show);
-    if (take.isEmpty) return;
+    if (take.isNotEmpty) _wait(take);
+  }
+
+  void _wait(List<PickedFile> take) {
     setState(() => pending = [...pending, ...take]);
     // View-once is one photo or video alone (core's): a second file turns
     // it off, and the caption comes back (not over an edit's text).
@@ -192,6 +207,7 @@ class _ChannelViewState extends State<ChannelView> {
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _syncEditing();
+      if (mounted) _takeAdded();
       if (mounted) _takeShareDraft();
     });
   }
@@ -215,6 +231,7 @@ class _ChannelViewState extends State<ChannelView> {
       if (_panelOpen) WidgetsBinding.instance.addPostFrameCallback((_) => _dock.currentState?.close(now: true));
     }
     _syncEditing();
+    _takeAdded();
     _takeShareDraft();
   }
 
@@ -618,6 +635,8 @@ class _ChannelViewState extends State<ChannelView> {
                           minLines: 1,
                           maxLines: 5,
                           keyboardType: TextInputType.multiline,
+                          // As Signal's and Discord's boxes ask.
+                          textCapitalization: TextCapitalization.sentences,
                           textInputAction: store.enterKey.action,
                           // The keyboard stays for the next one.
                           onEditingComplete: text.clearComposing,

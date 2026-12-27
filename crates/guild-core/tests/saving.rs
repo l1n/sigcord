@@ -316,6 +316,22 @@ async fn a_day_old_location_is_gone_as_the_app_starts() {
     until("she's back", || b.client.map_view().friends.len() == 1).await;
 }
 
+/// A reply typed while App lock had it locked: the app may be ended as soon
+/// as the press has been taken, and it's there at the next start.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_reply_outlives_a_kill() {
+    let d = Dir::new();
+    let a = app(Some(d.0.clone()), SLOW).await;
+    a.client.keep_reply(&chat(), "on my way");
+    let killed = d.as_it_is();
+    let b = app(Some(killed.0.clone()), SLOW).await;
+    assert_eq!(b.client.take_replies(), vec![(chat(), "on my way".to_string())]);
+    b.client.save_now();
+    let later = killed.as_it_is();
+    let after = app(Some(later.0.clone()), SLOW).await;
+    assert!(after.client.take_replies().is_empty(), "given out once");
+}
+
 /// A message read just after it came is saved so at once, not at the next
 /// tick: it would come again unread.
 #[tokio::test(flavor = "multi_thread")]

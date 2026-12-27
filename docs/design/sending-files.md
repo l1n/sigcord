@@ -7,7 +7,7 @@ core uploaded first and recorded the message after, so nothing showed
 until the upload was done, a failure left no trace, and on mobile every
 later call waited behind the upload on the one FFI worker.
 
-* **The outbox, in core.** `start_attachment`, `start_voice`,
+* **The outbox, in core.** `start_attachment`, `start_recorded_voice`,
   `start_view_once`, `start_gif` and `start_found_gif` check what sending
   checks (`may_post`, automod), queue the message and return once it's
   queued; the upload runs on core's runtime. Queued messages live in
@@ -129,6 +129,14 @@ keeps unsent messages and shows them failed after a restart; so do we.
   if the folder itself is a link: on Linux the temp folder is everyone's,
   and a link put there may lead anywhere. Nor is a picture pasted into
   one, and the folder is open to this account alone.
+* **The iPhone picker's own copy** (`PickerCopies.swift`). What's chosen in
+  Files, iOS first copies into `tmp/<bundle id>-Inbox/` for us, and it
+  stayed there, whole, a photo's with where it was taken. Now it's moved on
+  from there into `outgoing/`, and one we refuse is removed; only a file
+  right in that folder, as any other is the person's own. The next start
+  clears what earlier versions left there, by when the last one came: the
+  copies keep their files' own dates. Photos' picker and Android's leave
+  none.
 * **Copied after the row shows.** Android's file system can't clone a
   file, so copying a large video took seconds, and Send (and every FFI
   call behind it) waited before anything showed. Now the message is

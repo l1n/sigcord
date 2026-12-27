@@ -86,7 +86,8 @@
 #                   app.sigcord (scripts/update-itest.sh)
 #   itest ios|android location   the phone's location on the friend map (emulator 2 on
 #                   Android); itest ios back: iOS's edge swipe; itest ios phone: the icon's
-#                   badge, the photo and document pickers, Paste image, Save (scripts/device-itest.sh)
+#                   badge, the photo and document pickers, Paste image, Save; itest ios lock: App lock with Face
+#                   ID (scripts/device-itest.sh)
 #   emu [1|2] start|stop|install [apk]|demo|shot|ui ...
 #                   headless emulators: 1 = sg_pixel (emulator-5554), 2 = sg_pixel2 (5556)
 #   phone [apk]     install on your phone over its SSH tunnel (settings in .dev.local)

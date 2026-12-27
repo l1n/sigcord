@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'app_badge.dart';
+import 'app_lock.dart';
 import 'map_play/moments.dart' show MapMoments;
 import 'pure.dart';
 import 'store.dart';
@@ -45,6 +46,7 @@ class NativeNotify {
   /// phone lists it in this stack, not in its chat's. [map]: a moment on the friend map
   /// (map_play/moments.dart): {aci, ask?, answers?: [{id, label, opens}]};
   /// its tap opens the map, and an ask's answers are its buttons.
+  /// [locked]: App lock has sigcord locked: no buttons.
   static Future<void> show(
       {required int id,
       required String title,
@@ -58,7 +60,8 @@ class NativeNotify {
       int? message,
       String? stack,
       bool silent = false,
-      bool quiet = false}) async {
+      bool quiet = false,
+      bool locked = false}) async {
     try {
       await ch.invokeMethod('show', {
         'id': id,
@@ -74,6 +77,7 @@ class NativeNotify {
         if (stack != null) 'stack': stack,
         if (quiet) 'quiet': true,
         if (silent) 'silent': true,
+        if (locked) 'locked': true,
       });
     } on MissingPluginException {
       // No native side (tests): nothing to show.
@@ -111,6 +115,16 @@ class NativeNotify {
   static Future<void> hold(Duration wait) async {
     try {
       await ch.invokeMethod('hold', {'ms': wait.inMilliseconds});
+    } on MissingPluginException {
+      // Tests.
+    }
+  }
+
+  /// Those the last run left up say [words] now (Pure.lockedWords), and have
+  /// no buttons: it isn't known any more what they said (App lock).
+  static Future<void> hush(Json words) async {
+    try {
+      await ch.invokeMethod('hush', {'text': words['message'], 'map_title': words['map_title'], 'map_text': words['map_body']});
     } on MissingPluginException {
       // Tests.
     }
@@ -204,8 +218,10 @@ class Notifier with WidgetsBindingObserver {
     _started = true;
     WidgetsBinding.instance.addObserver(this);
     _foreground = WidgetsBinding.instance.lifecycleState == null || WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    _lock.addListener(_onLock);
+    if (_wasLocked = _lock.locked) unawaited(NativeNotify.hush(Pure.lockedWords));
     NativeNotify.ch.setMethodCallHandler((call) async {
-      if (call.method == 'opened') await _go(call.arguments);
+      if (call.method == 'opened') _tapped(call.arguments);
       if (call.method == 'action') await _action(call.arguments);
       // iOS is about to suspend us: what's held comes now, not whenever
       // we're next in front.
@@ -213,11 +229,16 @@ class Notifier with WidgetsBindingObserver {
     });
     _sub = store.notifications.listen(_add);
     unawaited(_fromBefore());
+    // From a run that ended while it was locked, and no lock now.
+    if (!_wasLocked) unawaited(_repliesBack());
     store.addListener(_onStore);
     unawaited(badge.update());
     // A tap that launched us, and Mark read or Reply presses from before.
     try {
-      if (!_asked) await _go(_launch ?? await NativeNotify.ch.invokeMethod('launchTarget'));
+      if (!_asked) {
+        final t = _launch ?? await NativeNotify.ch.invokeMethod('launchTarget');
+        if (t != null) _lock.locked ? _tapped(t) : await _go(t);
+      }
       _launch = null;
       final taken = (await NativeNotify.ch.invokeMethod<List>('takeActions')) ?? const [];
       for (final a in taken) {
@@ -257,9 +278,31 @@ class Notifier with WidgetsBindingObserver {
       _launch = t;
       return false;
     }
+    // Locked: the account opens as it always does, unseen, and goes there
+    // once it's unlocked.
+    if (_lock.locked) {
+      _tapped(t);
+      return false;
+    }
     await _go(t);
     return store.group != null;
   }
+
+  AppLock get _lock => AppLock.instance;
+  bool _wasLocked = false;
+
+  /// Locked or unlocked: what's up says so (core's fold), and a chat's that
+  /// shows our reply goes, as core has nothing more to say of it.
+  void _onLock() {
+    if (_lock.locked == _wasLocked) return;
+    _wasLocked = _lock.locked;
+    if (_wasLocked) [..._answered].forEach(_takeDown);
+    if (!_wasLocked) unawaited(_repliesBack());
+    _flush();
+  }
+
+  /// A tap, from outside: followed now, or once sigcord's unlocked.
+  void _tapped(dynamic target) => _lock.whenOpen(() => unawaited(_go(target)));
 
   /// A tap being followed: coming back in front waits for it, so the chat
   /// that was open isn't read (and told so) on the way to another.
@@ -284,6 +327,36 @@ class Notifier with WidgetsBindingObserver {
     }
   }
 
+  /// The server [group] is in, if it's a channel. A press names only the
+  /// chat, and a tap needs its server too: without one it looked for a
+  /// channel under Signal, and gave up.
+  Future<String?> _serverOf(String group) async =>
+      await store.guild.call('server_of_group', {'group': group}).catchError((_) => null) as String?;
+
+  /// [text] waits for the unlock, in core: the phone may end us before that
+  /// (its waiting_replies).
+  Future<void> _keepReply(String group, String text) async {
+    try {
+      await store.guild.call('keep_reply', {'group': group, 'text': text});
+    } catch (e) {
+      debugPrint('keep_reply: $e');
+      return store.addToDraft(group, text);
+    }
+    // Unlocked in the meantime.
+    if (!_lock.locked) await _repliesBack();
+  }
+
+  /// Unlocked: each reply that waited goes to its own chat's box.
+  Future<void> _repliesBack() async {
+    try {
+      for (final r in (await store.guild.call('take_replies') as List?) ?? const []) {
+        store.addToDraft((r as List)[0] as String, r[1] as String);
+      }
+    } catch (e) {
+      debugPrint('take_replies: $e');
+    }
+  }
+
   /// Mark read or Reply on a chat's notification. Both phones keep us
   /// running until this returns (a live press waits for the answer), and may
   /// suspend or end us right after: so it returns once the read is saved
@@ -291,6 +364,7 @@ class Notifier with WidgetsBindingObserver {
   Future<void> _action(dynamic a) async {
     if (a is! Map) return;
     if (a['kind'] == 'map') {
+      if (_lock.lockedNow()) return _tapped({'map': {'aci': a['aci']}});
       final share = await MapMoments.answered(store.guild.call, a);
       if (share != null) onMap?.call(share, true);
       return;
@@ -301,6 +375,18 @@ class Notifier with WidgetsBindingObserver {
     // that started the app names its chat by the last world's (FFI
     // demo_chat). A real account's ids don't change.
     if (store.demo) group = await store.guild.call('demo_chat', {'group': group}) as String? ?? group;
+    // Locked, there are no buttons; one from before we could take them off
+    // opens the chat after unlocking. A reply waits in that chat's box,
+    // whatever is pressed next.
+    if (_lock.lockedNow()) {
+      final to = group;
+      final text = a['text'] as String? ?? '';
+      _takeDown(group);
+      if (text.trim().isNotEmpty) await _keepReply(to, text);
+      final server = await _serverOf(to);
+      _lock.whenOpen(() => unawaited(_go({'group': to, 'server': server})));
+      return;
+    }
     // The phone took the one pressed down itself, or shows the reply in it.
     _making.remove(group);
     if (a['kind'] == 'reply') {
@@ -310,10 +396,7 @@ class Notifier with WidgetsBindingObserver {
         // Core's notification, as the desktop's: its tap opens the chat,
         // where a reply that failed on its way waits with Retry. Under a
         // tag of its own: the chat's next message would replace it.
-        // The press names only the chat, and a tap needs its server too:
-        // without one it looked for a channel under Signal, and gave up.
-        final server = await store.guild.call('server_of_group', {'group': group}).catchError((_) => null) as String?;
-        final s = Pure.replyFailed(group, server, why);
+        final s = Pure.replyFailed(group, await _serverOf(group), why);
         NativeNotify.show(
             id: idFor(s['tag'] as String),
             title: s['title'] as String? ?? '',
@@ -333,6 +416,7 @@ class Notifier with WidgetsBindingObserver {
   void stop() {
     if (!_started) return;
     _started = false;
+    _lock.removeListener(_onLock);
     WidgetsBinding.instance.removeObserver(this);
     store.removeListener(_onStore);
     _sub?.cancel();
@@ -439,7 +523,8 @@ class Notifier with WidgetsBindingObserver {
     _batch.clear();
     final Json f;
     try {
-      f = Pure.notifyFold(batch, _fold, open: _foreground ? store.group : null, now: DateTime.now().add(ahead));
+      final locked = _lock.lockedNow();
+      f = Pure.notifyFold(batch, _fold, open: _foreground && !locked ? store.group : null, now: DateTime.now().add(ahead), locked: locked);
     } catch (e) {
       debugPrint('notify_fold: $e');
       return;
@@ -485,7 +570,8 @@ class Notifier with WidgetsBindingObserver {
           event: s['event'] as String?,
           message: message,
           quiet: s['quiet'] == true,
-          silent: s['silent'] == true);
+          silent: s['silent'] == true,
+          locked: s['locked'] == true);
       return;
     }
     unawaited(_showChat(group, s));
@@ -525,7 +611,8 @@ class Notifier with WidgetsBindingObserver {
         server: s['server'] as String?,
         chat: conversation(s, photos),
         number: count?.chat,
-        quiet: mine.quiet);
+        quiet: mine.quiet,
+        locked: s['locked'] == true);
     _letGo();
   }
 

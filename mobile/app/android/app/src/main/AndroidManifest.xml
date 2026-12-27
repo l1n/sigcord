@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- Voice messages (asked for the first time the mic button is held). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <!-- App lock (AppLock.kt): the phone's own fingerprint or face prompt. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
     <!-- Calls (Calls.kt): the voice-call audio mode and speaker, the
          incoming ring's vibration, the network watch WebRTC keeps, and a
          foreground service (microphone) that keeps a call going in the
@@ -56,7 +58,7 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/full_backup_content"
         android:label="sigcord"
-        android:name="${applicationName}"
+        android:name=".App"
         android:icon="@mipmap/ic_launcher"
         android:enableOnBackInvokedCallback="true">
         <activity

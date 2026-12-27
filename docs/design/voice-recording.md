@@ -9,7 +9,7 @@ a voice message, not a file.
 
 As the phone and Signal's iPhone app send them: AAC in an MPEG-4 file
 (`voice-message.m4a`), 44.1 kHz mono at 64 kbit/s, content type
-`audio/aac` (what presage's `mime_of` gives `.m4a`, and what Signal-Android
+`audio/aac` (what core's `sent_type` gives `.m4a`, and what Signal-Android
 sends), and the attachment's `VOICE_MESSAGE` flag (`AttachmentSpec`'s
 `voice_note`). Signal's attachments carry no duration or waveform: each
 app reads them from the file. Signal Desktop itself sends MP3; every Signal
@@ -58,8 +58,10 @@ this one makes the phone's 64, the same on both.
   Microphone on Windows; the sound settings on Linux), and what to say
   when there's none or it's busy (on Linux, which ALSA plugin to install).
 
-`start_recorded_voice` (and `_in_thread`) is `start_voice` for a file core
-takes over, with the reply. The phone can move to it too.
+`start_recorded_voice` (and `_in_thread`) sends it, for the phones too
+(guild-ffi's `send_voice`): in reply to a message, if one is given, and
+refused where a file is (a forum's own chat). The phones showed "Replying
+to" and sent no reply.
 
 ## The desktop
 
@@ -89,6 +91,22 @@ deleted once it has. (Signal: Android stops at `onPause` and saves a
 draft, `VoiceMessageRecordingDelegate.onRecorderCanceled(byUser = false)`;
 iOS as the chat goes, `finishRecordingVoiceMessage(sendImmediately: false)`.
 Neither sends it.)
+
+A call on an iPhone stops the recorder itself, before sigcord hears of it:
+the file is closed, whole, but the recorder's time is 0 then, so the length
+is the file's (`AudioChannel.length`; `RunnerTests` in Xcode, which no
+`./dev` command runs). Android's never ends that way: it has no longest
+length here, and one whose media service died leaves no file to play.
+
+Refused as it's let go of (slowmode, a timeout), it waits there too, with
+core's words and the reply it was for, as it's back in review on the
+computer. A picked file is asked whether it may wait in the chat; a
+recording isn't, being the only copy. It never goes to another chat that was
+opened before the recorder had stopped.
+
+As sigcord locks ([App lock](app-lock.md)) it stops as well, and waits: on
+the computer the lock says so (`voice_left`), on the phones the lock counts
+as not being in front.
 
 **The recorder** is behind a trait (`voice_rec/mic.rs`). On a Mac it's
 AVFoundation's `AVAudioRecorder` with core's settings, the recorder Signal's

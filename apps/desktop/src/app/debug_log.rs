@@ -97,6 +97,10 @@ pub fn main_window_opened(handle: AnyWindowHandle, app: WeakEntity<GuildApp>, cx
 /// window's dialog; before linking, when there's no main window and
 /// nothing to send with, the log's folder.
 pub fn open_from_menu(cx: &mut App) {
+    // Its window is the app's, and that's behind App lock.
+    if crate::app_lock::locked() {
+        return;
+    }
     let main = cx.try_global::<MainWindow>().and_then(|m| Some((m.handle, m.app.upgrade()?)));
     match main {
         Some((handle, app)) => {

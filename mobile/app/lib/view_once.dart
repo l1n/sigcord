@@ -21,6 +21,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'app_lock.dart';
 import 'image_viewer.dart';
 import 'native.dart';
 import 'pure.dart';
@@ -68,8 +69,10 @@ class ViewOnceNative {
     }
   }
 
-  /// Play a view-once video once, full screen; done when it closes.
+  /// Play a view-once video once, full screen; done when it closes. Not
+  /// over App lock: once it's open.
   static Future<void> playVideo(String path) async {
+    await AppLock.instance.untilOpen();
     try {
       await _ch.invokeMethod('playVideo', {'path': path});
     } on MissingPluginException {

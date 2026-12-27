@@ -520,10 +520,41 @@ class Pure {
   /// What to show for core's [batch] of notifications (guild_core::notify_fold):
   /// {gone, shown, wake_at, state}: take down gone's tags, then show; pass
   /// the last fold's state back each time.
-  /// [open]: the chat in front of the user, if the app is.
-  static Map<String, dynamic> notifyFold(List<Map<String, dynamic>> batch, Map<String, dynamic> state, {String? open, DateTime? now}) =>
-      (call('notify_fold', {'batch': batch, 'state': state, 'open': open, 'now': (now ?? DateTime.now()).millisecondsSinceEpoch}) as Map)
+  /// [open]: the chat in front of the user, if the app is. [locked]: App
+  /// lock has sigcord locked, and they say who, not what.
+  static Map<String, dynamic> notifyFold(List<Map<String, dynamic>> batch, Map<String, dynamic> state,
+          {String? open, DateTime? now, bool locked = false}) =>
+      (call('notify_fold', {
+        'batch': batch,
+        'state': state,
+        'open': open,
+        'now': (now ?? DateTime.now()).millisecondsSinceEpoch,
+        if (locked) 'locked': true,
+      }) as Map)
           .cast<String, dynamic>();
+
+  // App lock (guild-ffi/src/app_lock.rs, app_lock.dart): one for the
+  // process, which the native code asks too.
+
+  /// Opens it, reading its settings from [dir]; opened already, only how it
+  /// stands. [fresh]: as a new start of the app (tests).
+  static Map<String, dynamic> appLockStart(String? dir, {required String os, int sdk = 0, bool missed = false, bool fresh = false}) =>
+      _ask('app_lock_start', {'dir': dir, 'os': os, 'sdk': sdk, if (missed) 'missed': true, if (fresh) 'fresh': true});
+
+  /// [what] happened, or is wanted: {do: ...}. How it stands then. [now]:
+  /// ms since the phone started, core's own clock without it.
+  static Map<String, dynamic> appLock(Map<String, dynamic> what, {int? now}) => _ask('app_lock', {...what, if (now != null) 'now': now});
+
+  /// Settings' rows, in core's words: {title, about, lock?, no_lock?, hide?, incognito?}.
+  static Map<String, dynamic> appLockPage() => _ask('app_lock_page');
+
+  /// What others won't see of a shared screen, with sigcord hidden.
+  static String? appLockSharing() => call('app_lock_sharing') as String?;
+
+  /// What's said outside the app while it's locked, or App lock is on:
+  /// {message, map_title, map_body, widget_title, widget_body}.
+  static Map<String, dynamic> get lockedWords => _lockedWords ??= _ask('app_lock_words');
+  static Map<String, dynamic>? _lockedWords;
 
   /// The notification for a notification's Reply that didn't go: {tag,
   /// title, body, group, server} (notify_fold::reply_failed).
