@@ -80,7 +80,10 @@ final class BackSwipeUITests: DemoUITestCase {
     shot("switcher-back")
     edgeSwipe()
     XCTAssertTrue(channelList.waitForExistence(timeout: 3), "the second swipe didn't open the channel list")
-    XCTAssertTrue(inChat("general", timeout: 1), "the second swipe changed the chat")
+    // Its message box isn't said behind the open list; its row is, as the
+    // chosen one.
+    let row = labelled(app, "label BEGINSWITH 'general, '")
+    XCTAssertTrue(row.waitForExistence(timeout: 1) && row.isSelected, "the second swipe changed the chat\n\(app.debugDescription)")
   }
 
   func testReturnsAfterNotification() {

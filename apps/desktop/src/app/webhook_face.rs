@@ -86,7 +86,7 @@ impl GuildApp {
         let face = match avatar.clone() {
             Some(a) => {
                 let n = name.clone();
-                div().id("webhook-card-photo").rounded_full().cursor_pointer().child(face).on_click(cx.listener(move |this, _, window, cx| this.view_webhook_face(a.clone(), n.clone(), window, cx))).into_any_element()
+                div().id("webhook-card-photo").rounded_full().cursor_pointer().child(face).says(guild_core::spoken::words().show_picture).on_click(cx.listener(move |this, _, window, cx| this.view_webhook_face(a.clone(), n.clone(), window, cx))).into_any_element()
             }
             None => face.into_any_element(),
         };
@@ -96,7 +96,7 @@ impl GuildApp {
             .flex()
             .items_center()
             .gap_1p5()
-            .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(tw::line(&name, px(20.))))
+            .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words_line(&name, px(20.)))
             .child(crate::webhooks::app_tag());
         let host_link = div()
             .id("webhook-card-host")
@@ -106,6 +106,7 @@ impl GuildApp {
             .cursor_pointer()
             .hover(|s| s.underline())
             .child(SharedString::from(format!("View {host_name}")))
+            .says(format!("View {host_name}"))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.webhook_card = None;
                 this.show_user(host.clone(), at, cx);
@@ -133,10 +134,11 @@ impl GuildApp {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            .closes(cx.listener(|this, _, _, cx| {
                 this.webhook_card = None;
                 cx.notify();
             }))
+            .aria_label(guild_core::spoken::words().profile_of.replace("{}", &name))
             .child(div().h(px(64.)).bg(t::accent()).opacity(0.85))
             .child(body);
         Some(deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).child(card)).with_priority(2).into_any_element())

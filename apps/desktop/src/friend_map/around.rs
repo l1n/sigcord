@@ -1,6 +1,7 @@
 //! Closest friends, and what friends listen to. This computer can't see
 //! what's playing, so it shows theirs and sends none, as an iPhone.
 
+use crate::says::{Says as _, Words as _};
 use super::*;
 use gpui_kit::component::switch::Switch;
 
@@ -13,8 +14,8 @@ impl MapScreen {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(div().flex_1().min_w_0().text_color(t::text_strong()).child(v.switch))
-                .child(div().debug_selector(|| "map-closest-on".into()).child(Switch::new("map-closest-on").checked(on).on_click(cx.listener(|s, on: &bool, _, cx| {
+                .child(div().flex_1().min_w_0().text_color(t::text_strong()).words(v.switch))
+                .child(div().debug_selector(|| "map-closest-on".into()).child(Switch::new("map-closest-on").accessibility_label(v.switch).checked(on).on_click(cx.listener(|s, on: &bool, _, cx| {
                     s.client.map_set_closest(*on);
                     s.reload(cx);
                 })))),
@@ -55,6 +56,6 @@ impl MapScreen {
             .rounded(px(8.))
             .child(face)
             .child(div().flex_1().min_w_0().child(div().truncate().text_color(t::text_strong()).child(SharedString::from(name.to_string()))).children(line.map(note)))
-            .when(there, |d| d.cursor_pointer().hover(|s| s.bg(t::hover_strong())).on_click(cx.listener(move |s, _, _, cx| s.select(Some(who.clone()), cx))))
+            .when(there, |d| d.cursor_pointer().hover(|s| s.bg(t::hover_strong())).says(name.to_string()).on_click(cx.listener(move |s, _, _, cx| s.select(Some(who.clone()), cx))))
     }
 }

@@ -14,7 +14,8 @@ import 'package:signal_guilds/messages.dart' show ChannelView, MessageTile;
 import 'package:signal_guilds/native.dart' show Guild;
 import 'package:signal_guilds/store.dart' show GuildStore, Json;
 
-/// A chat of [count] messages, as core gives it: the newest `limit`.
+/// A chat of [count] messages, as core gives it: the newest `limit` before
+/// `before`.
 class _Guild extends Fake implements Guild {
   int count = 250;
 
@@ -47,12 +48,16 @@ class _Guild extends Fake implements Guild {
   Future<dynamic> call(String method, [Map<String, dynamic> params = const {}]) async {
     switch (method) {
       case 'messages':
-        final limit = params['limit'] as int, all = _all;
+        final limit = params['limit'] as int, before = params['before'] as int?;
+        final all = [for (final i in _all) if (before == null || 1000 + i < before) i];
         limits.add(limit);
         return [for (final i in all.skip(all.length > limit ? all.length - limit : 0)) _msg(i)];
       case 'message_depth':
         final all = _all, at = all.indexOf((params['sent_at'] as int) - 1000);
         return at < 0 ? null : all.length - at;
+      case 'newer_than':
+        final after = [for (final i in _all) if (1000 + i > (params['sent_at'] as int)) i];
+        return {'count': min(200, after.length), 'before': after.length > 200 ? 1000 + after[200] : null, 'others': after.length};
       case 'servers' || 'rail' || 'events' || 'animated_emoji' || 'follow_targets' || 'modals' || 'emoji_catalog' || 'emoji' || 'threads':
         return <dynamic>[];
     }
@@ -149,6 +154,22 @@ void main() {
     }
   });
 
+  testWidgets('one that disappears at the end isn’t a hundred new ones', (tester) async {
+    final tall = {for (var i = 0; i < 100; i++) i: 60.0};
+    await tester.pumpWidget(MaterialApp(home: _Rows(tall: tall, end: 80)));
+    final list = tester.state<_RowsState>(find.byType(_Rows));
+    list.jumps.controller.jumpTo(2000);
+    await tester.pumpAndSettle();
+    tall.remove(99);
+    list.more();
+    await tester.pumpAndSettle();
+    expect(list.jumps.newBelow, 0);
+    tall[100] = 60;
+    list.more();
+    await tester.pumpAndSettle();
+    expect(list.jumps.newBelow, 1);
+  });
+
   late _Guild guild;
   late GuildStore store;
 
@@ -188,8 +209,11 @@ void main() {
       expect(row(i), findsOneWidget, reason: '$n more');
       expect(tester.getRect(row(i)), at, reason: '$n more');
     }
-    // What's above it is there too.
+    expect(store.notice, isNull);
+    // What's above it is there too, and not all that came since.
     expect(store.messages.first['sent_at'], lessThan(1000 + i - 5));
+    expect(store.messages.length, lessThanOrEqualTo(600));
+    expect(tester.widget<JumpList>(find.byType(JumpList)).jumps.newBelow, 692);
     await tester.pumpWidget(const SizedBox());
     store.dispose();
   });

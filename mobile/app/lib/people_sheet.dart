@@ -153,6 +153,7 @@ class _PeopleSheetState extends State<PeopleSheet> {
         selected: on,
         label: t['spoken'] as String,
         excludeSemantics: true,
+        onTap: () => setState(() => tab = t['label'] as String),
         child: Material(
           color: on ? Palette.mention : Palette.input,
           shape: RoundedRectangleBorder(

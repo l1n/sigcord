@@ -138,18 +138,21 @@ fn the_keyboard_opens_one_and_the_small_button_only_removes(cx: &mut TestAppCont
         s.vcx().update(|window, cx| app.read(cx).composer.read(cx).focus_handle(cx).is_focused(window))
     };
     // Off the box to what's before it: the switches and thumbnails above.
-    let mut opened = false;
-    for _ in 0..4 {
+    let on_a_thumbnail = |s: &Sweep| {
+        let at = s.vcx().update(|window, cx| crate::says::focused_at(window, cx));
+        let thumb = s.vcx().debug_bounds("waiting-open-1").expect("the second's");
+        at.is_some_and(|at| thumb.contains(&at.center()))
+    };
+    let mut there = false;
+    for _ in 0..8 {
         keys(&s, "shift-tab");
         assert!(!in_box(&s), "Shift+Tab leaves the box");
-        press_key(&s, "enter");
-        if shows(&s).is_some() {
-            keys(&s, "escape");
-            opened = true;
+        there = on_a_thumbnail(&s);
+        if there {
             break;
         }
     }
-    assert!(opened, "Shift+Tab reaches a thumbnail");
+    assert!(there, "Shift+Tab reaches a thumbnail");
     for key in ["enter", "space"] {
         press_key(&s, key);
         let opened = shows(&s);

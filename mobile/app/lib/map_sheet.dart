@@ -157,6 +157,7 @@ class MapSheetState extends State<MapSheet> {
             button: true,
             label: Pure.mapWord('search'),
             excludeSemantics: true,
+            onTap: openSearch,
             child: InkWell(
               key: const ValueKey('map-search-open'),
               customBorder: const CircleBorder(),
@@ -223,6 +224,7 @@ class MapSheetState extends State<MapSheet> {
       button: true,
       label: [f.name, f.line].where((s) => s.isNotEmpty).join(', '),
       excludeSemantics: true,
+      onTap: () => host.select(f.aci),
       child: InkWell(
         key: ValueKey('map-strip-${f.aci}'),
         borderRadius: BorderRadius.circular(16),
@@ -246,6 +248,7 @@ class MapSheetState extends State<MapSheet> {
       button: true,
       label: playOf(host).word('your_story') ?? s['name'] as String,
       excludeSemantics: true,
+      onTap: () => openStory(context, host, null),
       child: InkWell(
         key: const ValueKey('map-story-mine'),
         borderRadius: BorderRadius.circular(16),

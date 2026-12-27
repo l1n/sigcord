@@ -17,6 +17,7 @@ import 'package:flutter/gestures.dart';
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
+import 'pure.dart';
 import 'theme.dart';
 
 /// Pointers that drag panels: fingers and pens, not a mouse or trackpad
@@ -401,6 +402,10 @@ class TraysState extends State<Trays> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     final panel = Theme.of(context).drawerTheme.backgroundColor ?? Palette.sidebar;
+    // Each is a window of its own to a screen reader, as a drawer is: named
+    // as it opens, and what's under it not read.
+    Widget tray(String name, Widget child) =>
+        Semantics(scopesRoute: true, namesRoute: true, explicitChildNodes: true, label: Pure.spoken(name), child: child);
     return LayoutBuilder(builder: (context, box) {
       final width = box.maxWidth;
       final v = _at.value;
@@ -432,7 +437,7 @@ class TraysState extends State<Trays> with SingleTickerProviderStateMixin {
                 top: 0,
                 bottom: 0,
                 width: Trays.leftWidth(width),
-                child: Material(key: const ValueKey('tray-left'), color: panel, child: SafeArea(right: false, child: widget.left)),
+                child: tray('channels', Material(key: const ValueKey('tray-left'), color: panel, child: SafeArea(right: false, child: widget.left))),
               ),
             if (v < 0 && right != null)
               Positioned(
@@ -441,7 +446,7 @@ class TraysState extends State<Trays> with SingleTickerProviderStateMixin {
                 top: 0,
                 bottom: 0,
                 width: Trays.rightWidth(width),
-                child: Material(key: const ValueKey('tray-right'), color: panel, child: SafeArea(left: false, child: right)),
+                child: tray('members', Material(key: const ValueKey('tray-right'), color: panel, child: SafeArea(left: false, child: right))),
               ),
             Positioned.fill(
               key: const ValueKey('tray-chat'),
@@ -450,9 +455,14 @@ class TraysState extends State<Trays> with SingleTickerProviderStateMixin {
                 child: DecoratedBox(
                   decoration: BoxDecoration(boxShadow: v == 0 ? null : [BoxShadow(color: Palette.rail, blurRadius: 16)]),
                   child: Stack(fit: StackFit.expand, children: [
-                    widget.child,
+                    ExcludeSemantics(excluding: v != 0, child: widget.child),
                     // Out of the way: the chat's edge only slides it back.
-                    if (v != 0) GestureDetector(key: const ValueKey('tray-shut'), behavior: HitTestBehavior.opaque, onTap: () => _settle(0)),
+                    if (v != 0)
+                      Semantics(
+                        button: true,
+                        label: Pure.spoken('back_to_chat'),
+                        child: GestureDetector(key: const ValueKey('tray-shut'), behavior: HitTestBehavior.opaque, onTap: () => _settle(0)),
+                      ),
                   ]),
                 ),
               ),

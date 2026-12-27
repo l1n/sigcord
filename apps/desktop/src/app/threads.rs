@@ -22,6 +22,8 @@ pub(super) struct OpenThread {
     pub scroll: ScrollHandle,
     /// The message a jump went to, kept at the top (hold.rs).
     pub hold: hold::Hold,
+    /// The reader's place, scrolled up (place.rs).
+    pub place: place::Place,
     /// Files waiting above its composer (pasted, see app/paste.rs).
     pub files: Vec<PendingFile>,
 }
@@ -41,7 +43,8 @@ impl GuildApp {
         };
         composer.update(cx, |s, cx| s.focus(window, cx));
         self.close_lists();
-        self.thread = Some(OpenThread { id, server, group, view: None, messages: vec![], composer, reply: None, scroll: ScrollHandle::new(), hold: Default::default(), files });
+        self.composer_picker = None;
+        self.thread = Some(OpenThread { id, server, group, view: None, messages: vec![], composer, reply: None, scroll: ScrollHandle::new(), hold: Default::default(), place: Default::default(), files });
         self.threads_open = false;
         self.search = None;
         self.reload_thread();
@@ -93,9 +96,12 @@ impl GuildApp {
             self.close_lists();
             return;
         }
-        let before = t.messages.len();
+        let last = |t: &OpenThread| t.messages.last().map(|m| (m.author.clone(), m.sent_at));
+        let (at_bottom, before) = (at_newest(&t.scroll), last(t));
         t.messages = self.client.thread_messages(&t.server, &t.id);
-        if t.messages.len() != before {
+        // As a chat's: scrolled up to read, another's doesn't take us down.
+        let newest_changed = last(t) != before;
+        if newest_changed && unread::follow(at_bottom, before.is_none(), newest_changed, t.messages.last().is_some_and(|m| m.is_me)) {
             t.scroll.scroll_to_bottom();
         }
         self.reload_scheduled();
@@ -197,10 +203,11 @@ impl GuildApp {
             .hover(|s| s.border_color(t::faint()))
             .child(tw::icon("messages-square", px(16.)).text_color(t::muted()))
             .child(div().min_w(px(0.)).font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(tw::line(&tv.name, px(16.))))
-            .child(div().text_sm().text_color(t::link()).child(SharedString::from(count)))
+            .child(div().text_sm().text_color(t::link()).child(SharedString::from(count.clone())))
             .when(tv.count > 0, |d| d.child(div().text_xs().text_color(t::faint()).child(SharedString::from(crate::local_time::when_label(tv.last_at)))))
             .when(tv.archived, |d| d.child(div().px_1().rounded(px(3.)).bg(t::hover_strong()).text_xs().text_color(t::muted()).child("Archived")))
             .child(tw::icon("chevron-right", px(14.)).text_color(t::faint()))
+            .says(guild_core::spoken::line([tv.name.clone(), count, if tv.archived { guild_core::forum_words::ARCHIVED.to_string() } else { String::new() }]))
             .on_click(cx.listener(move |this, _, w, cx| this.open_thread(id.clone(), w, cx)))
             // Developer Mode's ids, not the message's (copy_ids.rs).
             .on_mouse_down(MouseButton::Right, {
@@ -251,13 +258,13 @@ impl GuildApp {
                     .items_center()
                     .gap_3()
                     .child(div().size(px(64.)).rounded_full().bg(t::chat()).flex().items_center().justify_center().child(tw::icon("messages-square", px(32.)).text_color(t::faint())))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(thread_words::EMPTY_TITLE))
-                    .child(div().text_center().text_sm().text_color(t::muted()).child(thread_words::EMPTY_BODY)),
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words(thread_words::EMPTY_TITLE))
+                    .child(div().text_center().text_sm().text_color(t::muted()).words(thread_words::EMPTY_BODY)),
             );
         }
         // Core's parts, active then archived (the phone's too).
         let parts = thread_words::sections(&threads.iter().map(|t| t.archived).collect::<Vec<_>>());
-        let heading = |title: String| div().px_1().pt_2().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(SharedString::from(title));
+        let heading = |title: String| div().px_1().pt_2().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(title);
         let mut order: Vec<(Option<String>, usize)> = Vec::new();
         for part in parts {
             for (k, i) in part.rows.into_iter().enumerate() {
@@ -296,6 +303,7 @@ impl GuildApp {
                             .child(div().text_xs().text_color(t::muted()).child(tw::line(&line, px(14.)))),
                     )
                     .when(tv.archived, |d| d.child(div().px_1().rounded(px(3.)).bg(t::hover_strong()).text_xs().text_color(t::muted()).child(guild_core::forum_words::ARCHIVED)))
+                    .says(guild_core::spoken::line([tv.name.clone(), line.clone()]))
                     .on_click(cx.listener(move |this, _, w, cx| this.open_thread(id.clone(), w, cx)))
                     .on_mouse_down(MouseButton::Right, {
                         let tv = tv.clone();
@@ -318,11 +326,12 @@ impl GuildApp {
                 .flex()
                 .flex_col()
                 .occlude()
-                .on_mouse_down_out(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                .closes(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
                     this.threads_open = false;
                     this.closing_press = Some(ev.position);
                     cx.notify();
                 }))
+                .aria_label(thread_words::THREADS)
                 .child(
                     div()
                         .h(px(48.))
@@ -333,7 +342,7 @@ impl GuildApp {
                         .bg(t::rail())
                         .rounded_t(px(8.))
                         .child(tw::icon("messages-square", px(20.)).text_color(t::muted()))
-                        .child(div().flex_1().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(thread_words::THREADS)),
+                        .child(div().flex_1().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(thread_words::THREADS)),
                 )
                 .child(list)
                 .into_any_element(),
@@ -357,10 +366,12 @@ impl GuildApp {
         self.in_thread = root.clone();
         let hold = self.thread.as_ref().map(|t| t.hold.clone()).unwrap_or_default();
         hold.keep(&scroll, |author, at| messages.iter().position(|m| m.sent_at == at && m.author == author).map(unread::thread_item));
+        let place = self.thread.as_ref().map(|t| t.place.clone()).unwrap_or_default();
+        place.note(&scroll, hold.held());
         let mut list = div().id("thread-msgs").flex_1().overflow_y_scroll().track_scroll(&scroll).flex().flex_col().pb_4();
         for (i, m) in messages.iter().enumerate() {
             // Core groups, as in a channel (DESIGN.md, The message view).
-            list = list.child(self.render_message(200_000 + i, m, m.grouped, cx));
+            list = list.child(place.row(unread::thread_item(i), m, self.render_message(200_000 + i, m, m.grouped, cx)));
             if i == 0 {
                 list = list.child(
                     div()
@@ -373,7 +384,7 @@ impl GuildApp {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(t::muted())
                         // Core's line, the phone's too.
-                        .child(SharedString::from(thread_words::panel_line(view.count)))
+                        .words(thread_words::panel_line(view.count))
                         .child(div().flex_1().h(px(1.)).bg(t::hover_strong())),
                 );
             }
@@ -425,8 +436,8 @@ impl GuildApp {
                     .min_w(px(0.))
                     .flex()
                     .flex_col()
-                    .child(div().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(tw::line(&view.name, px(16.))))
-                    .child(div().text_xs().text_color(t::faint()).child(tw::line(&format!("#{chan_name}{}", if view.archived { " · archived" } else { "" }), px(14.)))),
+                    .child(div().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words_line(&view.name, px(16.)))
+                    .child(div().text_xs().text_color(t::faint()).words_line(&format!("#{chan_name}{}", if view.archived { " · archived" } else { "" }), px(14.))),
             )
             .child(self.chat_media_button("thread-media-btn", Some(view.id.clone()), cx))
             .children(tools)
@@ -445,7 +456,7 @@ impl GuildApp {
                 .gap_1()
                 .border_b_1()
                 .border_color(t::border())
-                .children(view.tags.iter().map(|tag| div().px_1p5().py_0p5().rounded(px(10.)).bg(t::hover_strong()).text_xs().text_color(t::text()).child(tw::line(tag, px(14.)))))
+                .children(view.tags.iter().map(|tag| div().px_1p5().py_0p5().rounded(px(10.)).bg(t::hover_strong()).text_xs().text_color(t::text()).words_line(tag, px(14.))))
                 .when(manage, |d| {
                     d.child(
                         div()
@@ -460,6 +471,7 @@ impl GuildApp {
                             .hover(|s| s.underline())
                             .child(tw::icon("tag", px(12.)).text_color(t::link()))
                             .child(if view.tags.is_empty() { thread_words::ADD_TAGS } else { thread_words::EDIT_TAGS })
+                            .says(if view.tags.is_empty() { thread_words::ADD_TAGS } else { thread_words::EDIT_TAGS })
                             .on_click(cx.listener(move |this, _, w, cx| this.open_post_tags(id.clone(), current.clone(), w, cx))),
                     )
                 })
@@ -482,13 +494,17 @@ impl GuildApp {
             Some(send) => send,
             None => self.render_mic_tool(paste::Stage::Thread, cx),
         };
+        let attach = self.render_attach_tool(paste::Stage::Thread, cx);
         let scheduled_bar = self.render_scheduled_bar(paste::Stage::Thread, cx);
         // Core's gate (archived, a post of ours not yet sent, the rules not
         // agreed to), the phone's too; then a timeout, then the channel's
         // own refusal.
         let gate = thread_words::gate(view.archived, view.sending.as_ref().map(|s| s.posted), self.must_agree(), manage);
         let open = gate.is_none() && timed_out.is_none() && can_send;
+        // One over the box at a time, a list before the ⊕'s menu, as in the channel.
         let lists = if open { self.render_lists(&ListsIn::Thread, cx) } else { None };
+        let plus = (open && lists.is_none() && self.composer_picker == Some(ComposerPicker::Plus(paste::Stage::Thread))).then(|| self.render_attach_menu(paste::Stage::Thread, cx));
+        let plus = plus.map(|menu| div().id("thread-picker").occlude().absolute().bottom(relative(1.)).left(px(12.)).closes(cx.listener(|this, _: &MouseDownEvent, _, cx| this.close_composer_picker(cx))).child(menu));
         let composer_el: AnyElement = if let Some(gate) = gate {
             let (sid, id) = (server.clone(), view.id.clone());
             let button = gate.action.map(|a| {
@@ -514,14 +530,14 @@ impl GuildApp {
                 .items_center()
                 .gap_3()
                 .when(view.archived, |d| d.child(tw::icon("archive", px(18.)).text_color(t::muted())))
-                .child(div().flex_1().min_w(px(0.)).text_sm().text_color(t::muted()).child(SharedString::from(gate.text)))
+                .child(div().flex_1().min_w(px(0.)).text_sm().text_color(t::muted()).words(gate.text))
                 .children(button)
                 .into_any_element()
         } else if let Some(until) = timed_out {
             // Core's gate, as in place of the channel's composer (the phone's thread too).
             self.timeout_gate_el(until)
         } else if !can_send {
-            div().rounded(px(8.)).bg(t::input_bg()).px_4().py_3().text_color(t::faint()).child(SharedString::from(refusal)).into_any_element()
+            div().rounded(px(8.)).bg(t::input_bg()).px_4().py_3().text_color(t::faint()).words(refusal).into_any_element()
         } else {
             div()
                 .flex()
@@ -538,8 +554,8 @@ impl GuildApp {
                             .bg(t::sidebar())
                             .text_xs()
                             .text_color(t::muted())
-                            .child(SharedString::from(format!("Replying to {who}")))
-                            .child(div().id("thread-cancel-reply").px_1().cursor_pointer().child("✕").on_click(cx.listener(|this, _, _, cx| {
+                            .words(format!("Replying to {who}"))
+                            .child(div().id("thread-cancel-reply").px_1().rounded(px(4.)).cursor_pointer().hover(|s| s.bg(t::hover_strong())).child(tw::icon("x", px(14.)).text_color(t::muted())).says(guild_core::spoken::words().cancel_reply).on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(t) = this.thread.as_mut() {
                                     t.reply = None;
                                 }
@@ -548,7 +564,7 @@ impl GuildApp {
                     )
                 })
                 // Pasted files and pictures wait above it, as in the channel.
-                .child(div().rounded(px(8.)).bg(t::input_bg()).children(files).children(voice_bar).child(div().debug_selector(|| "thread-composer".into()).flex().when(recording, |d| d.hidden()).items_start().gap_1().pl_3().pr_1().py_1().child(self.with_list_keys(div().flex_1().min_w(px(0.)).py_1(), ListsIn::Thread, cx).child(message_box::frame(message_box::draw(&composer).on_paste({
+                .child(div().rounded(px(8.)).bg(t::input_bg()).children(files).children(voice_bar).child(div().debug_selector(|| "thread-composer".into()).flex().when(recording, |d| d.hidden()).items_start().gap_1().pl_1().pr_1().py_1().child(div().mt(px(6.)).child(attach)).child(self.with_list_keys(div().flex_1().min_w(px(0.)).py_1(), ListsIn::Thread, cx).child(message_box::frame(message_box::draw(&composer).on_paste({
                     let me = cx.entity().downgrade();
                     move |item, _, cx| me.update(cx, |a, cx| a.paste_from_clipboard(paste::Stage::Thread, item, cx)).unwrap_or(false)
                 })))).child(div().mt(px(6.)).child(mic))))
@@ -567,9 +583,9 @@ impl GuildApp {
                 .border_color(t::border())
                 .child(header)
                 .children(tags_row)
-                .child(list)
+                .child(place.list(&scroll, list))
                 .child(hold.after(&scroll))
-                .child(div().relative().px_3().pb_4().pt_1().children(lists.map(|l| div().occlude().absolute().bottom(relative(1.)).left(px(12.)).right(px(12.)).child(l))).children(automod_note).children(scheduled_bar).child(composer_el).children(slow_note))
+                .child(div().relative().px_3().pb_4().pt_1().children(lists.map(|l| div().occlude().absolute().bottom(relative(1.)).left(px(12.)).right(px(12.)).child(l))).children(plus).children(automod_note).children(scheduled_bar).child(composer_el).children(slow_note))
                 .into_any_element(),
         )
     }
@@ -599,7 +615,7 @@ fn prompt_name(window: &mut Window, cx: &mut App, form: guild_core::thread_words
         let _ = &enter;
         d.title(SharedString::from(form.title.clone()))
             .w(px(440.))
-            .when(!form.note.is_empty(), |d| d.child(div().pb_2().text_sm().text_color(t::muted()).child(SharedString::from(form.note.clone()))))
+            .when(!form.note.is_empty(), |d| d.child(div().pb_2().text_sm().text_color(t::muted()).words(form.note.clone())))
             .child(Input::new(&field))
             .footer(submit.footer(form.action.clone(), cx))
     });

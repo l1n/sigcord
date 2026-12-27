@@ -85,7 +85,7 @@ impl GuildApp {
                 ComposerPicker::Emoji => "emoji",
                 ComposerPicker::Gifs => "gifs",
                 ComposerPicker::Stickers => "stickers",
-                ComposerPicker::Plus => "plus",
+                ComposerPicker::Plus(_) => "plus",
             }),
             focus,
             composer: self.composer.read(cx).value().to_string(),

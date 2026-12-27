@@ -168,12 +168,12 @@ class _PutStickerSheetState extends State<PutStickerSheet> {
             note(words['nobody'] as String)
           else ...[
             Center(
-              child: InkWell(
+              child: Semantics(button: true, child: InkWell(
                 key: const ValueKey('map-art'),
                 borderRadius: BorderRadius.circular(16),
                 onTap: _change,
                 child: Padding(padding: const EdgeInsets.all(8), child: MapStickerFace(src: widget.src, s: art!, size: 88)),
-              ),
+              )),
             ),
             const SizedBox(height: 8),
             if (widget.pin == null) widget.who(to, () => setState(() {})),

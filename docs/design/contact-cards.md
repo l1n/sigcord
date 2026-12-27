@@ -36,6 +36,6 @@ in Signal: whom, then what of theirs goes, with the card as they'll get it.
   it can't be read, the card doesn't go without it: that's said.
 * **It goes at once**, by the outbox, as a message of its own: the same
   checks as a file (permissions, slowmode, admins only). In a thread it goes
-  where the thread's files go.
+  where the thread's files go, from both apps' attach menus.
 * **What isn't here**: Signal's nickname and note, which are ours about them
   and not on our cards, and changing the photo.

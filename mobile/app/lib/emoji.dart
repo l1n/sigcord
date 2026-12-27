@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'emoji_use.dart' show showCustomizeReactions;
 import 'expressions.dart' show Expression, pickExpression;
 import 'messages.dart' show PackImage;
+import 'pure.dart';
 import 'source_code.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -94,6 +95,8 @@ class TwemojiImage extends StatelessWidget {
         cacheHeight: px,
         filterQuality: FilterQuality.low,
         gaplessPlayback: true,
+        // Its emoji is its label: "image" after each says nothing more.
+        excludeFromSemantics: true,
         errorBuilder: (_, __, ___) => placeholder,
       ),
     );
@@ -156,6 +159,12 @@ List<InlineSpan> emojiSpans(GuildStore store, List<Json> segs, double size) => [
         },
     ];
 
+/// [text] as it's read out: a server's own emoji by name (":owl:" is read
+/// colon by colon).
+String spokenSegments(String text, List<Json> segs) => !segs.any((s) => s['t'] == 'custom')
+    ? text
+    : [for (final s in segs) s['t'] == 'custom' ? ' ${Pure.spokenEmoji(s['name'] as String? ?? '')} ' : s['text'] ?? ''].join().trim();
+
 /// Any string (names, labels, topics) with its emoji drawn as Twemoji.
 class EmojiText extends StatelessWidget {
   const EmojiText(this.text, {super.key, required this.store, this.style, this.maxLines, this.overflow, this.emojiSize, this.textAlign});
@@ -174,6 +183,8 @@ class EmojiText extends StatelessWidget {
     final segs = store.segmentsOf(text) ?? pendingSegments(text);
     return Text.rich(
       TextSpan(children: emojiSpans(store, segs, size)),
+      // One text for a screen reader: its pictures split it into pieces.
+      semanticsLabel: spokenSegments(text, segs),
       style: style,
       maxLines: maxLines,
       overflow: overflow,

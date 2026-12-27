@@ -1,0 +1,78 @@
+{
+ "about": "Which messages a chat's list keeps (from, to) once it holds more than three pages: a page either side of the one read.",
+ "core": "guild_core::present::held",
+ "pure": "held",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "count": 0,
+    "read": 0
+   },
+   "out": [
+    0,
+    0
+   ]
+  },
+  {
+   "in": {
+    "count": 200,
+    "read": 10
+   },
+   "out": [
+    0,
+    200
+   ]
+  },
+  {
+   "in": {
+    "count": 600,
+    "read": 0
+   },
+   "out": [
+    0,
+    600
+   ]
+  },
+  {
+   "in": {
+    "count": 601,
+    "read": 0
+   },
+   "out": [
+    0,
+    400
+   ]
+  },
+  {
+   "in": {
+    "count": 800,
+    "read": 120
+   },
+   "out": [
+    0,
+    400
+   ]
+  },
+  {
+   "in": {
+    "count": 800,
+    "read": 799
+   },
+   "out": [
+    400,
+    800
+   ]
+  },
+  {
+   "in": {
+    "count": 1800,
+    "read": 1000
+   },
+   "out": [
+    800,
+    1200
+   ]
+  }
+ ]
+}

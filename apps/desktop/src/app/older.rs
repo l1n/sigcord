@@ -27,11 +27,17 @@ pub(super) fn divider_at(msgs: &[MessageView]) -> Option<usize> {
     Some(msgs[..=end].iter().rposition(|m| !m.imported).map_or(0, |i| i + 1))
 }
 
+/// The list's child that shows message `ix`: the header is the first, and
+/// the divider one more.
+pub(super) fn item_at(ix: usize, divider_at: Option<usize>) -> usize {
+    ix + 1 + usize::from(divider_at.is_some_and(|d| d <= ix))
+}
+
 impl GuildApp {
     /// The list child that shows message `ix`: child 0 is the channel's
     /// welcome header, and the shared-history divider takes a slot too.
     pub(super) fn item_of(&self, ix: usize) -> usize {
-        ix + 1 + usize::from(divider_at(&self.messages).is_some_and(|d| d <= ix))
+        item_at(ix, divider_at(&self.messages))
     }
 
     /// Scrolled up to the top of the messages.

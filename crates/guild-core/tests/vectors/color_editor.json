@@ -1,0 +1,289 @@
+{
+ "about": "Making a chat colour of one's own: the words, the colour as it is, and the colours along its sliders.",
+ "core": "guild_core::chat_style::custom::editor",
+ "pure": "color_editor",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "draft": {
+     "gradient": false,
+     "degrees": 180,
+     "first": {
+      "hue": 226,
+      "saturation": 80
+     },
+     "second": {
+      "hue": 286,
+      "saturation": 80
+     }
+    }
+   },
+   "out": {
+    "direction": "Direction",
+    "ends": [
+     "First color",
+     "Second color"
+    ],
+    "hue": "Hue",
+    "kinds": [
+     "Solid",
+     "Gradient"
+    ],
+    "ramp": {
+     "degrees": 180,
+     "from": 1524432,
+     "to": 1524432
+    },
+    "saturation": "Saturation",
+    "save": "Save",
+    "spoken": {
+     "color": "blue",
+     "hue": [
+      {
+       "said": "226, blue",
+       "up": {
+        "said": "236, blue",
+        "to": 236
+       },
+       "down": {
+        "said": "216, blue",
+        "to": 216
+       }
+      },
+      {
+       "said": "286, purple",
+       "up": {
+        "said": "296, pink",
+        "to": 296
+       },
+       "down": {
+        "said": "276, purple",
+        "to": 276
+       }
+      }
+     ],
+     "saturation": [
+      {
+       "said": "80%",
+       "up": {
+        "said": "85%",
+        "to": 85
+       },
+       "down": {
+        "said": "75%",
+        "to": 75
+       }
+      },
+      {
+       "said": "80%",
+       "up": {
+        "said": "85%",
+        "to": 85
+       },
+       "down": {
+        "said": "75%",
+        "to": 75
+       }
+      }
+     ],
+     "direction": {
+      "said": "180 degrees",
+      "up": {
+       "said": "195 degrees",
+       "to": 195
+      },
+      "down": {
+       "said": "165 degrees",
+       "to": 165
+      }
+     }
+    },
+    "title": "New color",
+    "tracks": [
+     {
+      "hues": [
+       15073280,
+       12541952,
+       10066176,
+       5085440,
+       39168,
+       39245,
+       39321,
+       26316,
+       255,
+       7536870,
+       13369548,
+       14221420,
+       15073280
+      ],
+      "saturations": [
+       7631988,
+       14055
+      ]
+     },
+     {
+      "hues": [
+       15073280,
+       12541952,
+       10066176,
+       5085440,
+       39168,
+       39245,
+       39321,
+       26316,
+       255,
+       7536870,
+       13369548,
+       14221420,
+       15073280
+      ],
+      "saturations": [
+       7105644,
+       10879192
+      ]
+     }
+    ],
+    "turn": 15
+   }
+  },
+  {
+   "in": {
+    "draft": {
+     "id": "a",
+     "gradient": true,
+     "degrees": 90,
+     "first": {
+      "hue": 0,
+      "saturation": 100
+     },
+     "second": {
+      "hue": 240,
+      "saturation": 40
+     }
+    }
+   },
+   "out": {
+    "direction": "Direction",
+    "ends": [
+     "First color",
+     "Second color"
+    ],
+    "hue": "Hue",
+    "kinds": [
+     "Solid",
+     "Gradient"
+    ],
+    "ramp": {
+     "degrees": 90,
+     "from": 15073280,
+     "to": 5066163
+    },
+    "saturation": "Saturation",
+    "save": "Save",
+    "spoken": {
+     "color": "red to blue",
+     "hue": [
+      {
+       "said": "0, red",
+       "up": {
+        "said": "10, red",
+        "to": 10
+       },
+       "down": null
+      },
+      {
+       "said": "240, blue",
+       "up": {
+        "said": "250, blue",
+        "to": 250
+       },
+       "down": {
+        "said": "230, blue",
+        "to": 230
+       }
+      }
+     ],
+     "saturation": [
+      {
+       "said": "100%",
+       "up": null,
+       "down": {
+        "said": "95%",
+        "to": 95
+       }
+      },
+      {
+       "said": "40%",
+       "up": {
+        "said": "45%",
+        "to": 45
+       },
+       "down": {
+        "said": "35%",
+        "to": 35
+       }
+      }
+     ],
+     "direction": {
+      "said": "90 degrees",
+      "up": {
+       "said": "105 degrees",
+       "to": 105
+      },
+      "down": {
+       "said": "75 degrees",
+       "to": 75
+      }
+     }
+    },
+    "title": "Edit color",
+    "tracks": [
+     {
+      "hues": [
+       15073280,
+       12541952,
+       10066176,
+       5085440,
+       39168,
+       39245,
+       39321,
+       26316,
+       255,
+       7536870,
+       13369548,
+       14221420,
+       15073280
+      ],
+      "saturations": [
+       7566195,
+       15073280
+      ]
+     },
+     {
+      "hues": [
+       15073280,
+       12541952,
+       10066176,
+       5085440,
+       39168,
+       39245,
+       39321,
+       26316,
+       255,
+       7536870,
+       13369548,
+       14221420,
+       15073280
+      ],
+      "saturations": [
+       8421504,
+       255
+      ]
+     }
+    ],
+    "turn": 15
+   }
+  }
+ ]
+}

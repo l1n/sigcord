@@ -59,7 +59,8 @@ the bubble said to open it on the phone.
   but not forwarded, copied, edited, saved or threaded.
 * **It answers nothing.** Sent while the composer says "Replying to", it
   carries no quote, as from Signal's Android and Desktop apps, and that
-  stays for the next message.
+  stays for the next message, which the composer says while view-once is on
+  (`attach_menu.rs`).
 * **Viewed.** Opening it also sends Signal's viewed sync and, with read
   receipts on, a VIEWED receipt to the sender (see DESIGN.md, Viewed
   receipts); ours then say who viewed them.

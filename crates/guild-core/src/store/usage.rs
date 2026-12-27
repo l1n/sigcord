@@ -70,6 +70,9 @@ impl Store {
             }
         }
         out.loose += left.values().sum::<u64>();
+        for e in r.open_table(WALLPAPERS).map_err(err)?.iter().map_err(err)? {
+            out.loose += e.map_err(err)?.1.value().len() as u64;
+        }
         out.files.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| (b.of.sent_at, &a.file.id).cmp(&(a.of.sent_at, &b.file.id))));
         macro_rules! sizes {
             ($($t:expr),*) => {$({

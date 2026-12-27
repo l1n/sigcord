@@ -551,6 +551,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// With a server and one of its threads, it goes there.
+    #[test]
+    fn a_voice_message_goes_in_a_thread() {
+        let (h, g) = demo();
+        let sid = server(h);
+        let asked = ok(h, json!({"method": "start_text", "group": g, "text": "owl calls, one each"}));
+        assert_eq!(ok(h, json!({"method": "send_outcome", "group": g, "sent_at": asked})), "sent");
+        let me = row(h, &g, &asked).unwrap()["author"].clone();
+        let id = ok(h, json!({"method": "create_thread", "group": g, "author": me, "sent_at": asked, "name": "Calls"}));
+        let dir = std::env::temp_dir().join(format!("sg-ffi-voice-thread-{}-{}", std::process::id(), guild_core::ids::now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("voice-message.m4a");
+        std::fs::write(&file, b"\0\0\0\x10ftypM4A \0\0\0\0\0\0\0\x08moov").unwrap();
+        let at = ok(h, json!({"method": "send_voice", "group": g, "server": sid, "thread": id, "path": file.to_string_lossy()}));
+        let there = ok(h, json!({"method": "thread_messages", "server": sid, "id": id}));
+        let m = there.as_array().unwrap().iter().find(|m| m["sent_at"] == at).unwrap_or_else(|| panic!("{there}"));
+        assert_eq!(m["attachments"][0]["voice"], true, "{m}");
+        assert!(row(h, &g, &at).is_none(), "not in the channel");
+        stop(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// And a sticker, a favourite GIF and one found by search.
     #[test]
     fn stickers_and_gifs_sent_in_reply_quote_it() {

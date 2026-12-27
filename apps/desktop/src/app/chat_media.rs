@@ -300,6 +300,7 @@ impl GuildApp {
                     .cursor_pointer()
                     .hover(|s| s.text_color(t::text_strong()))
                     .child(each.name())
+                    .says_tab(each.name(), on)
                     .on_click(cx.listener(move |this, _, _, cx| this.media_tab(each, cx))),
             );
         }
@@ -319,13 +320,14 @@ impl GuildApp {
                 .flex()
                 .flex_col()
                 .occlude()
-                .on_mouse_down_out(cx.listener(|this, ev: &MouseDownEvent, w, cx| {
+                .closes(cx.listener(|this, ev: &MouseDownEvent, w, cx| {
                     // Not a press in the viewer or the picker it opened.
                     if this.viewing.open.is_none() && !w.has_active_dialog(cx) {
                         this.closing_press = Some(ev.position);
                         this.close_chat_media(cx);
                     }
                 }))
+                .aria_label(words::TITLE)
                 .child(
                     div()
                         .h(px(48.))
@@ -375,7 +377,7 @@ impl GuildApp {
                 let _ = this.update(cx, |this, cx| this.read_chat_media(cx));
             });
         }
-        let says = |s: &'static str| div().text_center().text_sm().text_color(t::muted()).child(s);
+        let says = |s: &'static str| div().text_center().text_sm().text_color(t::muted()).words(s);
         let icon = match tab {
             Tab::Media => "images",
             Tab::Files => "file-text",
@@ -402,7 +404,7 @@ impl GuildApp {
 
     /// Go to Message, Forward and Save, shown over an item under the
     /// pointer.
-    fn media_actions(&mut self, ix: usize, item: &MediaItem, group: SharedString, cx: &mut Context<Self>) -> Div {
+    fn media_actions(&mut self, ix: usize, item: &MediaItem, group: SharedString, cx: &mut Context<Self>) -> says::Shy {
         let btn = |id: &'static str, icon: &'static str, tip: SharedString| {
             div()
                 .id((id, ix))
@@ -414,11 +416,11 @@ impl GuildApp {
                 .rounded(px(4.))
                 .cursor_pointer()
                 .hover(|s| s.bg(t::hover_strong()))
-                .tooltip_text(tip)
                 .child(tw::icon(icon, px(16.)).text_color(t::text()))
+                .says_tip(tip)
         };
         let (go, fwd) = (item.clone(), target(item).filter(|_| item.can_forward));
-        div()
+        let buttons = div()
             .absolute()
             .top(px(6.))
             .right(px(6.))
@@ -428,8 +430,6 @@ impl GuildApp {
             .border_1()
             .border_color(t::border())
             .flex()
-            .invisible()
-            .group_hover(group, |s| s.visible())
             .child(btn("media-goto", "message-square-text", words::GO_TO.into()).on_click(cx.listener(move |this, _, w, cx| {
                 cx.stop_propagation();
                 this.go_to_media(&go, w, cx);
@@ -446,7 +446,8 @@ impl GuildApp {
                     cx.stop_propagation();
                     this.save_attachment(src.clone(), cx);
                 }))
-            }))
+            }));
+        says::shy(("media-does", ix), group, buttons)
     }
 
     /// A photo, a video's first frame or a GIF's: fetched as the chat
@@ -481,7 +482,6 @@ impl GuildApp {
             .overflow_hidden()
             .bg(t::chat())
             .cursor_pointer()
-            .tooltip_text(words::line(Some(a.size), &item.author_name, crate::local_time::local(at), crate::local_time::local(crate::local_time::now_ms()), crate::local_time::clock24()))
             .children(picture.map(|p| img(p).size_full().object_fit(gpui_kit::ObjectFit::Cover)))
             .when(none, |d| {
                 d.child(div().size_full().flex().items_center().justify_center().child(tw::icon(if waits { "arrow-down" } else if still { "image" } else { "film" }, px(32.)).text_color(t::faint())))
@@ -499,6 +499,7 @@ impl GuildApp {
                     .child(SharedString::from(l))
             }))
             .child(self.media_actions(ix, item, group, cx))
+            .says_tip(words::line(Some(a.size), &item.author_name, crate::local_time::local(at), crate::local_time::local(crate::local_time::now_ms()), crate::local_time::clock24()))
             .on_click(cx.listener(move |this, _, w, cx| this.view_chat_media(&open, w, cx)))
             .into_any_element()
     }
@@ -546,10 +547,11 @@ impl GuildApp {
             let url = l.url.clone();
             return row
                 .cursor_pointer()
-                .tooltip_text(l.url.clone())
                 .child(lead)
                 .child(text(&l.title, if l.host.is_empty() { under } else { format!("{} · {under}", l.host) }))
                 .child(actions)
+                .tooltip_text(l.url.clone())
+                .says_row(Role::Link, guild_core::spoken::line([l.title.clone(), l.host.clone()]))
                 .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
                 .into_any_element();
         }
@@ -566,6 +568,7 @@ impl GuildApp {
             .child(lead(tw::icon(icon, px(22.)).text_color(t::muted()).into_any_element()))
             .child(text(&src.name(), under))
             .child(actions)
+            .says(src.name())
             // As a file's in the chat: saved.
             .on_click(cx.listener(move |this, _, _, cx| this.save_attachment(src.clone(), cx)))
             .into_any_element()

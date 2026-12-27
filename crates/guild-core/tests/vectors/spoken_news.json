@@ -1,0 +1,13 @@
+{
+ "about": "Which messages of the open chat a screen reader says by itself as they come: others', at its end; the newest alone when more than three come together.",
+ "core": "guild_core::spoken::news",
+ "pure": "spoken_news",
+ "dart": null,
+ "cases": [
+  {"in": {"was": "2", "now": [{"key": "4"}, {"key": "3", "ours": true}, {"key": "2"}, {"key": "1"}]}, "out": ["4"]},
+  {"in": {"was": "2", "now": [{"key": "2"}, {"key": "1"}, {"key": "0"}]}, "out": []},
+  {"in": {"was": "2", "now": [{"key": "5"}, {"key": "4"}, {"key": "3"}, {"key": "2"}]}, "out": ["5", "4", "3"]},
+  {"in": {"was": "2", "now": [{"key": "6"}, {"key": "5"}, {"key": "4"}, {"key": "3"}, {"key": "2"}]}, "out": ["6"]},
+  {"in": {"was": "2", "now": [{"key": "40"}, {"key": "39"}]}, "out": []}
+ ]
+}

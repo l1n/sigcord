@@ -52,9 +52,10 @@ class ChangedTest(unittest.TestCase):
     def test_files_read_across_crates(self):
         # core's vectors, by the desktop, guild-ffi and Dart.
         self.assertEqual(set(reached("crates/guild-core/tests/vectors/initials.json")), {"core", "desktop", "mobile", "flutter"})
-        # Dart's sources, by guild-ffi's lint and the desktop's theme test.
+        # Dart's sources, by guild-ffi's lint, the desktop's theme test and
+        # core's, which tries wallpapers in every theme.
         self.assertEqual(set(reached("mobile/app/lib/home.dart")), {"mobile", "flutter"})
-        self.assertEqual(set(reached("mobile/app/lib/theme.dart")), {"desktop", "mobile", "flutter"})
+        self.assertEqual(set(reached("mobile/app/lib/theme.dart")), {"core", "desktop", "mobile", "flutter"})
 
     def test_what_nobody_tests_and_what_nobody_knows(self):
         self.assertEqual(reached("docs/design/build-disk.md", "scripts/emu.sh"), {})

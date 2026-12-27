@@ -4953,6 +4953,9 @@ async fn bot_answers_only_you_can_see() {
     assert!(!home(&w.mobile).iter().any(|n| n == "Ada"), "not a 1:1 chat: {:?}", home(&w.mobile));
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(!w.owner.messages(&g, 10, None).iter().any(|m| m.body.contains("owls are not")), "nobody else sees it");
+    // In the page of its time, as a list that isn't at the newest reads it.
+    let page = |before: u64| w.mobile.messages(&g, 10, Some(before)).iter().any(|m| m.ephemeral);
+    assert!(page(at + 1) && !page(at));
     w.mobile.dismiss_ephemeral(&g, &w.ada.me(), at);
     assert!(!w.mobile.messages(&g, 10, None).iter().any(|m| m.ephemeral));
 
@@ -6857,6 +6860,47 @@ async fn unread_marker_is_the_first_unread_message() {
     // Jumps in the channel: the root is there; the reply isn't.
     assert_eq!(w.ada.message_depth(&root), Some(5));
     assert_eq!(w.ada.message_depth(&MessageRef { group: g, author: w.owner.me(), sent_at: reply }), None);
+}
+
+/// A list that has let go of its newest messages gets them back a page at
+/// a time, without a gap or one twice; a thread's replies aren't in it, and
+/// those of one moment aren't parted.
+#[tokio::test]
+async fn the_page_after_a_message() {
+    let page = guild_core::limits::MESSAGE_PAGE;
+    let w = world().await;
+    let g = general(&w);
+    let first = w.owner.send_text(&g, "first", None).await.unwrap();
+    let root = MessageRef { group: g, author: w.owner.me(), sent_at: first };
+    let id = w.owner.create_thread(&root, "Ones").await.unwrap();
+    until("Ada has the thread", || w.ada.threads(&g).iter().any(|t| t.id == id)).await;
+    w.owner.send_in_thread(&w.sid, &id, "in the thread", None).await.unwrap();
+    for i in 0..page * 2 + 9 {
+        let who = if i % 3 == 0 { &w.ada } else { &w.owner };
+        who.send_text(&g, &format!("n {i}"), None).await.unwrap();
+    }
+    let all = || w.ada.messages(&g, page * 4, None);
+    until("Ada has them", || all().iter().filter(|m| m.body.starts_with("n ")).count() == page * 2 + 9).await;
+    let all = all();
+    let from = all.iter().position(|m| m.sent_at == first).unwrap();
+    // A page back from the newest it's all there is.
+    let last = |v: &[guild_core::views::MessageView]| v.last().unwrap().sent_at;
+    let n = w.ada.newer_than(&g, last(&all));
+    assert_eq!((n.count, n.before, n.others), (0, None, 0));
+    // From the first on, page by page.
+    let (mut held, mut pages) = (all[..=from].to_vec(), 0);
+    loop {
+        let n = w.ada.newer_than(&g, last(&held));
+        assert_eq!(n.others, all[held.len()..].iter().filter(|m| !m.is_me).count());
+        held.extend(w.ada.messages(&g, n.count, n.before));
+        pages += 1;
+        if n.before.is_none() {
+            break;
+        }
+        assert!(n.count >= page);
+    }
+    assert_eq!(pages, 3);
+    assert_eq!(held.iter().map(|m| (m.sent_at, m.body.clone())).collect::<Vec<_>>(), all.iter().map(|m| (m.sent_at, m.body.clone())).collect::<Vec<_>>());
 }
 
 /// The marker and jumps reach history that's only on disk, so the apps

@@ -246,7 +246,8 @@ final _menus = <String, _Open>{
   'mute and notifications': _by((ctx, s) => showNotifyMenu(ctx, s, target: 'g', place: {'kind': 'text', 'name': 'general', 'in_category': true})),
   'only ids to copy': _by((ctx, s) => showCopySheet(ctx, s, {'kind': 'category'}, heading: 'TEXT CHANNELS')),
   'an emoji’s': _by((ctx, s) => showEmojiInfo(ctx, s, {'t': 'custom', 'name': 'owl_eyes', 'pack_id': 'p', 'pack_key': 'k', 'sticker_id': 1, 'fallback': '🦉'})),
-  'attaching': _by((ctx, s) => pickAttachments(ctx, waiting: [], poll: () async {}, failed: (_) {})),
+  'attaching': _by((ctx, s) => pickAttachments(ctx, waiting: [], now: true, poll: () async {}, contact: () async {}, failed: (_) {})),
+  'attaching, in a thread': _by((ctx, s) => pickAttachments(ctx, waiting: [], thread: true, now: true, contact: () async {}, failed: (_) {})),
   'a thread’s': _on((s) => ThreadScreen(store: s, thread: _thread), find.byIcon(Icons.more_vert)),
   'an event’s': _on((s) => EventsScreen(store: s), find.byIcon(Icons.more_horiz)),
   'a link’s in Photos, Files and Links': (t, s) async {

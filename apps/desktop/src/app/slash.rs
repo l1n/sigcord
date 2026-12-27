@@ -84,7 +84,7 @@ impl GuildApp {
                     .child(SharedString::from(o.name.clone()))
                     .when(o.required, |d| d.child(div().text_color(if current { t::on_accent() } else { t::danger_text() }).child("*")))
                     .when(addable, |d| {
-                        d.cursor_pointer().hover(|s| s.bg(t::selected())).on_click(cx.listener(move |this, _, w, cx| this.append_to_composer(&format!("{name}: "), 0, w, cx)))
+                        d.cursor_pointer().hover(|s| s.bg(t::selected())).says(o.name.clone()).on_click(cx.listener(move |this, _, w, cx| this.append_to_composer(&format!("{name}: "), 0, w, cx)))
                     }),
             );
         }
@@ -110,6 +110,7 @@ impl GuildApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(SharedString::from(c.clone()))
+                    .says(c.clone())
                     .on_click(cx.listener(move |this, _, w, cx| this.append_to_composer(&format!("{pick} "), typed, w, cx))),
             );
         }
@@ -210,6 +211,7 @@ impl GuildApp {
                             .child(SharedString::from(format!("{} · answers here as you", c.app)))
                             .into_any_element()
                     })
+                    .says_row(Role::ListBoxOption, guild_core::spoken::line([format!("/{}", c.name), c.description.clone()])).aria_selected(on)
                     .on_click(cx.listener(move |this, _, w, cx| this.accept_slash(Some(i), w, cx))),
             );
         }

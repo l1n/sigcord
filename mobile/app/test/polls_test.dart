@@ -145,10 +145,23 @@ void main() {
     final boxes = tester.widgetList<TextField>(find.byType(TextField)).toList();
     expect(boxes.map((b) => b.maxLength), [100, 100, 100]);
     expect(find.text('Post'), findsOneWidget);
+    expect(find.byKey(const ValueKey('no-reply')), findsNothing);
+  });
+
+  testWidgets('Create Poll while replying says the poll goes without the reply', (tester) async {
+    final store = _FormStore()..replying = {'author': 'ada', 'author_name': 'Ada', 'sent_at': 1};
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(body: Builder(builder: (context) => TextButton(onPressed: () => showCreatePoll(context, store), child: const Text('go'))))));
+    await tester.tap(find.text('go'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Your reply to Ada waits for your next message.', findRichText: true), findsOneWidget);
   });
 }
 
 class _FormStore extends _Store {
+  Json? replying;
+  @override
+  Json? get replyTo => replying;
   @override
   Json? get channel => {'kind': 'text', 'name': 'general'};
 }

@@ -13,6 +13,7 @@ import 'core_icons.dart';
 import 'dms.dart' show NoteToSelfAvatar, PersonAvatar;
 import 'emoji.dart' show EmojiText;
 import 'pure.dart';
+import 'screen_reader.dart' show Said;
 import 'store.dart';
 import 'theme.dart';
 import 'threads.dart' show ThreadScreen;
@@ -209,7 +210,7 @@ class _QuickSwitcherState extends State<QuickSwitcher> {
     Widget text(String s, TextStyle st) => store == null
         ? Text(s, maxLines: 1, overflow: TextOverflow.ellipsis, style: st)
         : EmojiText(s, store: store, maxLines: 1, overflow: TextOverflow.ellipsis, style: st);
-    return ListTile(
+    return Said(it['spoken'] as String? ?? name, onTap: () => widget.onPick(it), child: ListTile(
       key: ValueKey('switch:${it['kind']}:${it['id']}'),
       leading: SizedBox(width: 36, child: Center(child: _icon(it))),
       title: text(name, style),
@@ -224,7 +225,7 @@ class _QuickSwitcherState extends State<QuickSwitcher> {
               ? Container(width: 8, height: 8, decoration: BoxDecoration(color: Palette.unread, shape: BoxShape.circle))
               : null,
       onTap: () => widget.onPick(it),
-    );
+    ));
   }
 
   Widget _icon(Json it) {

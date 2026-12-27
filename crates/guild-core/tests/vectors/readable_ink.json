@@ -1,0 +1,74 @@
+{
+ "about": "A role's colour on a chat with a wallpaper: as it is where that's readable, else moved towards white or black until it is.",
+ "core": "guild_core::chat_style::ink::readable",
+ "pure": "readable_ink",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "ink": 16777215,
+    "ground": {
+     "worst": 4210752,
+     "dark": true,
+     "high": false
+    }
+   },
+   "out": 16777215
+  },
+  {
+   "in": {
+    "ink": 2067276,
+    "ground": {
+     "worst": 4210752,
+     "dark": true,
+     "high": false
+    }
+   },
+   "out": 7911827
+  },
+  {
+   "in": {
+    "ink": 192,
+    "ground": {
+     "worst": 4210752,
+     "dark": true,
+     "high": false
+    }
+   },
+   "out": 10855913
+  },
+  {
+   "in": {
+    "ink": 192,
+    "ground": {
+     "worst": 4210752,
+     "dark": true,
+     "high": true
+    }
+   },
+   "out": 13816564
+  },
+  {
+   "in": {
+    "ink": 15844367,
+    "ground": {
+     "worst": 13684944,
+     "dark": false,
+     "high": false
+    }
+   },
+   "out": 7034631
+  },
+  {
+   "in": {
+    "ink": 0,
+    "ground": {
+     "worst": 13684944,
+     "dark": false,
+     "high": false
+    }
+   },
+   "out": 0
+  }
+ ]
+}

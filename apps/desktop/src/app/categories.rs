@@ -50,6 +50,7 @@ impl GuildApp {
                 .cursor_pointer()
                 .hover(move |s| if danger { s.bg(t::danger()).text_color(t::on_fill()) } else { s.bg(t::accent()).text_color(t::on_accent()) })
                 .child(text)
+                .says(text)
         };
         let (m1, m2, m3) = (menu.clone(), menu.clone(), menu.clone());
         let server = self.selected_server.clone();
@@ -85,11 +86,11 @@ impl GuildApp {
             .gap_0p5()
             .text_sm()
             .font_weight(FontWeight::MEDIUM)
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            .closes(cx.listener(|this, _, _, cx| {
                 this.cat_menu = None;
                 cx.notify();
             }))
-            .when(menu.page.is_none(), |d| d.child(div().px_2().pt_1().pb_1().text_xs().text_color(t::faint()).child(tw::line(&menu.name.to_uppercase(), px(14.)))))
+            .when(menu.page.is_none(), |d| d.child(div().px_2().pt_1().pb_1().text_xs().text_color(t::faint()).words_line(&menu.name.to_uppercase(), px(14.))))
             .children(notify)
             .when(manage, |d| {
                 d.child(div().h(px(1.)).mx_1().my_0p5().bg(t::hover_strong()))
@@ -126,7 +127,7 @@ impl GuildApp {
         let enter = submit.on_enter(&name, window, cx);
         window.open_dialog(cx, move |d, _, cx| {
             let _ = &enter;
-            d.title(guild_core::menu_words::EDIT_CATEGORY).w(px(400.)).child(forms::label(guild_core::menu_words::CATEGORY_NAME.to_uppercase())).child(Input::new(&name)).footer(submit.footer("Save", cx))
+            d.title(guild_core::menu_words::EDIT_CATEGORY).w(px(400.)).child(forms::label(guild_core::menu_words::CATEGORY_NAME.to_uppercase())).child(Input::new(&name).aria_label(guild_core::menu_words::CATEGORY_NAME)).footer(submit.footer("Save", cx))
         });
     }
 

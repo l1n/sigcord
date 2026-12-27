@@ -14,7 +14,7 @@ fn only_whats_ticked_goes(cx: &mut TestAppContext) {
     until_drawn(&s, "plus-contact", true);
     let ada = s.demo.bots[0].me();
     // As the menu's row, for its handle.
-    let form = s.vcx().update(|w, cx| s.app().update(cx, |a, cx| a.open_share_contact(w, cx))).expect("a chat");
+    let form = s.vcx().update(|w, cx| s.app().update(cx, |a, cx| a.open_share_contact(paste::Stage::Channel, w, cx))).expect("a chat");
     wait(&s, "the people", || s.cx.read(|cx| form.read(cx).debug_people().iter().any(|p| p.aci == ada.0)));
     s.vcx().update(|w, cx| form.update(cx, |f, cx| f.pick(ada.clone(), w, cx)));
     wait(&s, "her card", || s.cx.read(|cx| form.read(cx).debug_view(cx).is_some()));

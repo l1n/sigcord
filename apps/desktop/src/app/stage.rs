@@ -97,10 +97,10 @@ impl GuildApp {
             div().id(id).size(px(48.)).flex_none().rounded_full().bg(bg).flex().items_center().justify_center().cursor_pointer().hover(move |s| s.bg(hover)).child(tw::icon(icon, px(22.)).text_color(fg))
         };
         let hand = (!speaking).then(|| {
-            round("stage-hand", "hand", up, false).tooltip_text(if up { sw::LOWER_HAND } else { sw::RAISE_HAND }).on_click(cx.listener(|this, _, _, cx| this.toggle_hand(cx))).into_any_element()
+            round("stage-hand", "hand", up, false).says_tip(if up { sw::LOWER_HAND } else { sw::RAISE_HAND }).on_click(cx.listener(|this, _, _, cx| this.toggle_hand(cx))).into_any_element()
         });
         let mute = if speaking {
-            round("call-mic", if muted { "mic-off" } else { "mic" }, false, muted).tooltip_text(if muted { "Unmute" } else { "Mute" }).on_click(cx.listener(|this, _, _, cx| this.toggle_group_mute(cx))).into_any_element()
+            round("call-mic", if muted { "mic-off" } else { "mic" }, false, muted).says_tip(if muted { "Unmute" } else { "Mute" }).on_click(cx.listener(|this, _, _, cx| this.toggle_group_mute(cx))).into_any_element()
         } else {
             div()
                 .id("call-mic")
@@ -127,8 +127,8 @@ impl GuildApp {
             .justify_center()
             .cursor_pointer()
             .hover(|s| s.bg(rgb(0xa12828)))
-            .tooltip_text(sw::LEAVE)
             .child(tw::icon("phone-off", px(22.)).text_color(rgb(0xffffff)))
+            .says_tip(sw::LEAVE)
             .on_click(cx.listener(|this, _, _, cx| this.leave_group_call(cx)))
             .into_any_element();
         Some(StageButtons { hand, mute, leave })
@@ -154,6 +154,7 @@ impl GuildApp {
                 .when(danger, |d| d.border_1().border_color(rgb(0xda373c)).text_color(t::danger_text()).hover(|s| s.bg(rgba(0xda373c33))))
                 .when(!danger, |d| d.bg(t::hover_strong()).text_color(t::text()).hover(|s| s.bg(t::selected())))
                 .child(label)
+                .says(label)
         };
         Some(
             div()
@@ -182,7 +183,7 @@ impl GuildApp {
         let (on, off) = s.stage_order();
         let speakers: Vec<(Aci, bool, bool)> = on.into_iter().map(row).collect();
         let audience: Vec<(Aci, bool, bool)> = off.into_iter().map(row).collect();
-        let heading = |text: String| div().w_full().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(SharedString::from(text));
+        let heading = |text: String| div().w_full().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(text);
         // Speakers: the call's tiles, only theirs.
         let top_h = (h * 0.58).max(120.);
         let mut stage = div().w(px(w)).flex().flex_col().items_center().gap(px(8.));
@@ -190,7 +191,7 @@ impl GuildApp {
         let lines = sw::lines(speakers.len(), audience.len(), audience.iter().filter(|a| a.2).count(), info.moderator);
         stage = stage.child(heading(lines.speakers));
         if speakers.is_empty() {
-            stage = stage.child(div().h(px(top_h - 24.)).flex().items_center().text_sm().text_color(t::muted()).child(lines.empty));
+            stage = stage.child(div().h(px(top_h - 24.)).flex().items_center().text_sm().text_color(t::muted()).words(lines.empty));
         } else {
             let (cols, tw, th) = call_view::fit_tiles(speakers.len(), w, top_h - 24., 8.);
             let local = self.call.local.as_ref().map(|l| l.screen);
@@ -232,6 +233,7 @@ impl GuildApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(0x1a6334)))
                     .child(label)
+                    .says(label)
                     .on_click(cx.listener(move |this, _, _, cx| this.set_speaker(who.clone(), true, cx)))
             });
             crowd = crowd.child(
@@ -242,7 +244,7 @@ impl GuildApp {
                     .items_center()
                     .gap_1()
                     .child(div().relative().child(face).when(*hand, |d| d.child(div().absolute().top(px(-6.)).right(px(-8.)).child(tw::emoji("✋", px(20.))))))
-                    .child(div().max_w(px(92.)).text_xs().text_color(t::text()).child(tw::line(&name, px(14.))))
+                    .child(div().max_w(px(92.)).text_xs().text_color(t::text()).words_line(&name, px(14.)))
                     .children(invite),
             );
         }
@@ -288,6 +290,7 @@ impl GuildApp {
                 .cursor_pointer()
                 .hover(|s| s.bg(rgba(0x000000e0)))
                 .child(sw::MOVE_TO_AUDIENCE)
+                .says(sw::MOVE_TO_AUDIENCE)
                 .on_click(cx.listener(move |this, _, _, cx| this.set_speaker(who.clone(), false, cx)))
         });
         let label = div()
@@ -305,7 +308,7 @@ impl GuildApp {
             .text_color(rgb(0xffffff))
             .when(muted, |d| d.child(tw::icon("mic-off", px(12.)).text_color(rgb(0xf23f43))))
             .when(*who == self.client.me() && self.deafened(), |d| d.child(tw::icon("headphone-off", px(12.)).text_color(rgb(0xf23f43))))
-            .child(tw::line(&name, px(14.)));
+            .words_line(&name, px(14.));
         let floats = self.render_floats(who, (h * 0.8).max(110.), cx);
         let ring = self.talking(who).then(call_view::speaking_ring);
         div().relative().flex_none().w(px(w)).h(px(h)).child(inner).children(ring).child(label).children(down).children(floats).into_any_element()

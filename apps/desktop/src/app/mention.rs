@@ -107,6 +107,7 @@ impl GuildApp {
                     })
                     .child(div().flex_1().min_w(px(0.)).text_color(t::role_color(c.color)).font_weight(FontWeight::MEDIUM).child(tw::line(&if c.is_group() { format!("@{}", c.name) } else { c.name.clone() }, px(16.))))
                     .when(!c.detail.is_empty(), |d| d.child(div().text_xs().text_color(t::muted()).child(SharedString::from(c.detail.clone()))))
+                    .says_row(Role::ListBoxOption, guild_core::spoken::line([c.name.clone(), c.detail.clone()])).aria_selected(on)
                     .on_click(cx.listener(move |this, _, w, cx| this.accept_mention(Some(i), w, cx))),
             );
         }

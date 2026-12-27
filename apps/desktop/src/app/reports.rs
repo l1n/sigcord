@@ -77,8 +77,8 @@ impl Render for ReportForm {
                     .flex()
                     .flex_col()
                     .gap_0p5()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(SharedString::from(a.member_name.clone())))
-                    .child(div().text_color(t::text()).child(tw::line(&a.quote.chars().take(300).collect::<String>(), px(16.)))),
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words(a.member_name.clone()))
+                    .child(div().text_color(t::text()).words_line(&a.quote.chars().take(300).collect::<String>(), px(16.))),
             );
         }
         col = col.child(forms::label(report_words::WHY.to_uppercase()));
@@ -99,6 +99,7 @@ impl Render for ReportForm {
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(radio(on))
                     .child(div().text_sm().text_color(if on { t::text_strong() } else { t::text() }).child(SharedString::from(r.label.clone())))
+                    .says_row(Role::RadioButton, r.label.clone()).aria_toggled(on.into())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.reason = Some(id.clone());
                         cx.notify();
@@ -111,7 +112,7 @@ impl Render for ReportForm {
             _ => None,
         };
         col = col.children(help.map(notice_box));
-        col = col.child(forms::label(report_words::NOTE_LABEL.to_uppercase())).child(Input::new(&self.note));
+        col = col.child(forms::label(report_words::NOTE_LABEL.to_uppercase())).child(Input::new(&self.note).aria_label(report_words::NOTE_LABEL));
         col = col.child(
             div()
                 .id("report-audience")
@@ -120,7 +121,7 @@ impl Render for ReportForm {
                 .gap_2()
                 .items_start()
                 .child(tw::icon("shield-check", px(16.)).text_color(if a.can_send { t::muted() } else { t::danger_text() }))
-                .child(div().flex_1().min_w(px(0.)).text_xs().text_color(if a.can_send { t::muted() } else { t::danger_text() }).child(SharedString::from(a.text.clone()))),
+                .child(div().flex_1().min_w(px(0.)).text_xs().text_color(if a.can_send { t::muted() } else { t::danger_text() }).words(a.text.clone())),
         );
         let ready = self.reason.is_some() && a.can_send;
         col.child(
@@ -198,12 +199,12 @@ impl ReportsInbox {
                     .items_center()
                     .gap_2()
                     .child(tw::icon("flag", px(16.)).text_color(if open { t::danger_text() } else { t::muted() }))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(SharedString::from(v.reason_label.clone())))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words(v.reason_label.clone()))
                     .child(div().flex_1())
-                    .child(div().text_xs().text_color(t::faint()).child(SharedString::from(crate::local_time::when_label(v.at)))),
+                    .child(div().text_xs().text_color(t::faint()).words(crate::local_time::when_label(v.at))),
             )
-            .child(div().text_sm().text_color(t::text()).child(SharedString::from(what)))
-            .child(div().text_xs().text_color(t::muted()).child(SharedString::from(format!("Reported by {}", v.reporter_name))));
+            .child(div().text_sm().text_color(t::text()).words(what))
+            .child(div().text_xs().text_color(t::muted()).words(format!("Reported by {}", v.reporter_name)));
         if !v.quote.is_empty() || v.files > 0 {
             let files = (v.files > 0).then(|| format!("{} file{} (not sent with the report)", v.files, if v.files == 1 { "" } else { "s" }));
             card = card.child(
@@ -218,18 +219,18 @@ impl ReportsInbox {
                     .flex()
                     .flex_col()
                     .gap_0p5()
-                    .when(!v.quote.is_empty(), |d| d.child(div().text_sm().text_color(t::text()).child(tw::line(&v.quote.chars().take(300).collect::<String>(), px(16.)))))
-                    .children(files.map(|f| div().text_xs().text_color(t::faint()).child(SharedString::from(f)))),
+                    .when(!v.quote.is_empty(), |d| d.child(div().text_sm().text_color(t::text()).words_line(&v.quote.chars().take(300).collect::<String>(), px(16.))))
+                    .children(files.map(|f| div().text_xs().text_color(t::faint()).words(f))),
             );
         }
         if !v.note.is_empty() {
-            card = card.child(div().mt_1().text_sm().italic().text_color(t::text()).child(SharedString::from(format!("“{}”", v.note))));
+            card = card.child(div().mt_1().text_sm().italic().text_color(t::text()).words(format!("“{}”", v.note)));
         }
         if open && !v.help.is_empty() {
             card = card.child(notice_box(v.help.clone()));
         }
         if let Some(status) = &v.status {
-            return card.child(div().mt_1().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(t::green()).child(SharedString::from(status.clone())));
+            return card.child(div().mt_1().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(t::green()).words(status.clone()));
         }
         let mut row = div().mt_2().flex().flex_wrap().gap_2();
         if v.message_here {
@@ -239,7 +240,7 @@ impl ReportsInbox {
         for a in &v.actions {
             let Some(action) = Action::parse(&a.id) else { continue };
             let (v2, a2) = (v.clone(), a.clone());
-            let b = Button::new(SharedString::from(format!("report-{ix}-{}", a.id))).small().label(SharedString::from(a.label.clone()));
+            let b = Button::new(SharedString::from(format!("report-{ix}-{}", a.id))).small().label(SharedString::from(a.label.clone())).accessibility_label(says::of(&a.label, &v.member_name));
             // Red where core's question is (Delete, Kick, Ban:
             // `Confirm::danger`), as in the member panel.
             let b = match (action, a.confirm.as_ref().map(|c| c.danger)) {
@@ -263,7 +264,7 @@ impl Render for ReportsInbox {
         let mut list = div().id("reports-list").flex().flex_col().gap_2().max_h(px(520.)).overflow_y_scroll();
         if reports.is_empty() {
             list = list.child(
-                div().py_6().flex().flex_col().items_center().gap_2().child(tw::icon("inbox", px(32.)).text_color(t::faint())).child(div().text_sm().text_color(t::muted()).child("No reports. You're all caught up.")),
+                div().py_6().flex().flex_col().items_center().gap_2().child(tw::icon("inbox", px(32.)).text_color(t::faint())).child(div().text_sm().text_color(t::muted()).words("No reports. You're all caught up.")),
             );
         }
         for (i, v) in reports.iter().enumerate() {
@@ -273,9 +274,9 @@ impl Render for ReportsInbox {
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().text_xs().text_color(t::muted()).child(SharedString::from(format!(
+            .child(div().text_xs().text_color(t::muted()).words(format!(
                 "What members of {server} reported. Only its moderators get reports, and see who sent each: Signal tells every app who sent a message. Other moderators see what you do here."
-            ))))
+            )))
             .child(list)
     }
 }
@@ -381,7 +382,7 @@ impl GuildApp {
                             .text_xs()
                             .font_weight(FontWeight::BOLD)
                             .text_color(t::on_fill())
-                            .child(SharedString::from(open.to_string())),
+                            .words(open.to_string()),
                     )
                 })
                 .into_any_element(),
@@ -403,8 +404,8 @@ impl GuildApp {
                 .rounded(px(4.))
                 .cursor_pointer()
                 .hover(|s| s.bg(t::hover_strong()))
-                .tooltip_text(guild_core::chat_words::REPORT_MESSAGE)
                 .child(tw::icon("flag", px(18.)).text_color(t::muted()))
+                .says_tip(guild_core::chat_words::REPORT_MESSAGE)
                 .on_click(cx.listener(move |this, _, w, cx| {
                     this.open_report_message(target.clone(), w, cx);
                 }))
@@ -507,6 +508,7 @@ impl GuildApp {
             .cursor_pointer()
             .hover(|s| s.bg(t::danger()).text_color(t::on_fill()))
             .child("Report Spam")
+            .says("Report Spam")
             .on_click(cx.listener(move |this, _, w, cx| {
                 this.chan_menu = None;
                 this.report_spam_ui(g.clone(), w, cx);

@@ -114,7 +114,7 @@ fn a_click_on_the_plus_menu_stays_on_it(cx: &mut TestAppContext) {
     let menu = |s: &Sweep, open: bool| {
         s.update(|a, _, cx| {
             a.user_card = None;
-            a.composer_picker = open.then_some(ComposerPicker::Plus);
+            a.composer_picker = open.then_some(ComposerPicker::Plus(paste::Stage::Channel));
             cx.notify()
         });
         s.draw();

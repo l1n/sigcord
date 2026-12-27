@@ -267,8 +267,8 @@ impl GuildApp {
                         div()
                             .id(("pick-search-clear", ix))
                             .cursor_pointer()
-                            .tooltip_text("Clear")
                             .child(tw::icon("x", px(16.)).text_color(t::muted()))
+                            .says_tip("Clear")
                             .on_click(cx.listener(|this, _, w, cx| {
                                 this.clear_emoji_query(w, cx);
                                 this.emoji_search.input.update(cx, |s, cx| s.focus(w, cx));
@@ -321,8 +321,8 @@ impl GuildApp {
                     .border_t_1()
                     .border_color(t::border())
                     .child(tw::icon("search-x", px(40.)).text_color(t::faint()))
-                    .child(div().text_color(t::text_strong()).font_weight(FontWeight::BOLD).text_center().child(SharedString::from(format!("No emoji match {}", quoted(&q)))))
-                    .child(div().text_sm().text_center().text_color(t::muted()).child("Try another word, like “heart” or “owl”. Esc clears the search.")),
+                    .child(div().text_color(t::text_strong()).font_weight(FontWeight::BOLD).text_center().words(format!("No emoji match {}", quoted(&q))))
+                    .child(div().text_sm().text_center().text_color(t::muted()).words("Try another word, like “heart” or “owl”. Esc clears the search.")),
             );
         }
         let mut grid = div()
@@ -338,7 +338,7 @@ impl GuildApp {
             .flex_row()
             .flex_wrap()
             .content_start()
-            .child(div().w_full().px_1().pt_2().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(SharedString::from(format!("RESULTS FOR {}", quoted(&q).to_uppercase()))));
+            .child(div().w_full().px_1().pt_2().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(format!("RESULTS FOR {}", quoted(&q).to_uppercase())));
         for (i, hit) in hits.iter().enumerate() {
             let face = self.hit_face(hit, px(32.), cx);
             let (target, pick) = (target.clone(), hit.pick.clone());
@@ -353,7 +353,6 @@ impl GuildApp {
                     .cursor_pointer()
                     .when(i == at, |d| d.bg(t::hover_strong()))
                     .hover(|s| s.bg(t::hover_strong()))
-                    .tooltip_text(hit.label.clone())
                     .child(face)
                     // As Discord's: pointing at one highlights it.
                     .on_hover(cx.listener(move |this, on: &bool, _, cx| {
@@ -362,6 +361,8 @@ impl GuildApp {
                             cx.notify();
                         }
                     }))
+                    .tooltip_text(hit.label.clone())
+                    .says(guild_core::spoken::emoji(&hit.pick))
                     .on_click(cx.listener(move |this, _, w, cx| this.picked(&target, pick.clone(), w, cx))),
             );
         }
@@ -381,8 +382,8 @@ impl GuildApp {
             .border_t_1()
             .border_color(t::border())
             .child(big)
-            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(SharedString::from(hit.label.clone())))
-            .child(div().flex_1().min_w(px(0.)).truncate().text_xs().text_color(t::muted()).child(SharedString::from(detail)));
+            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words(hit.label.clone()))
+            .child(div().flex_1().min_w(px(0.)).truncate().text_xs().text_color(t::muted()).words(detail));
         frame.child(grid).child(footer)
     }
 

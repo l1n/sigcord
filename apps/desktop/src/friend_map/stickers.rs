@@ -2,6 +2,7 @@
 //! sizes and places these are): drawn under the pins, dragged if they're
 //! ours, put up from a spot's or a friend's card.
 
+use crate::says::{Says as _, Words as _};
 use super::*;
 use guild_core::friend_map::stickers::{editor, At, Shelf, ShelfArt, StickerView};
 
@@ -204,7 +205,7 @@ impl MapScreen {
         let mut sizes = div().flex().gap_1();
         for (i, z) in s.sizes.iter().enumerate() {
             let size = z.size;
-            sizes = sizes.child(div().debug_selector(move || format!("map-sticker-size-{i}")).child(Button::new(("map-sticker-size", i)).small().label(z.label).when(z.chosen, |b| b.primary()).when(!z.chosen, |b| b.outline()).on_click(cx.listener(move |m, _, _, cx| {
+            sizes = sizes.child(div().debug_selector(move || format!("map-sticker-size-{i}")).child(one_of(Button::new(("map-sticker-size", i)), z.chosen).small().label(z.label).on_click(cx.listener(move |m, _, _, cx| {
                 let c = m.client.clone();
                 m.run(cx, async move { c.map_size_sticker(id, size).await }, |_, _, _| {});
             }))));
@@ -240,7 +241,7 @@ impl MapScreen {
                         .items_center()
                         .gap_2()
                         .child(art)
-                        .child(div().flex_1().min_w_0().flex().flex_col().child(div().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(SharedString::from(s.title.clone()))).child(note(s.detail.clone())))
+                        .child(div().flex_1().min_w_0().flex().flex_col().child(div().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(s.title.clone())).child(note(s.detail.clone())))
                         .child(Button::new("map-sticker-close").xsmall().ghost().label(WORDS.close).on_click(cx.listener(|m, _, _, cx| {
                             m.stickers.open = None;
                             cx.notify();
@@ -274,6 +275,7 @@ impl MapScreen {
                     .when(self.stickers.open.as_ref() == Some(&of), |d| d.bg(t::selected()))
                     .child(art)
                     .child(div().flex_1().min_w_0().flex().flex_col().child(div().truncate().text_color(t::text_strong()).child(SharedString::from(s.title.clone()))).child(note(s.detail.clone())))
+                    .says(guild_core::spoken::line([s.title.clone(), s.detail.clone()]))
                     .on_click(cx.listener(move |m, _, _, cx| {
                         if let Some((lat, lon)) = pos {
                             m.go(lat, lon, cx);
@@ -303,6 +305,7 @@ impl MapScreen {
                     .when(i == shelf, |d| d.bg(t::hover_strong()))
                     .hover(|d| d.bg(t::hover_strong()))
                     .child(SharedString::from(s.title.clone()))
+                    .says(s.title.clone())
                     .on_click(cx.listener(move |m, _, _, cx| {
                         m.stickers.shelf = i;
                         cx.notify();
@@ -325,6 +328,7 @@ impl MapScreen {
                     .when(chosen == Some(&a), |d| d.bg(t::accent()))
                     .when(chosen != Some(&a), |d| d.hover(|d| d.bg(t::hover_strong())))
                     .child(art)
+                    .says_tab(guild_core::spoken::sticker(&a.emoji), chosen == Some(&a))
                     .on_click({
                         let on = on.clone();
                         cx.listener(move |m, _, _, cx| {
@@ -353,7 +357,7 @@ impl MapScreen {
             s.stickers.putting = None;
             cx.notify();
         }));
-        let col = div().flex().flex_col().gap_2().child(div().text_color(t::text_strong()).child(SharedString::from(e.title)));
+        let col = div().flex().flex_col().gap_2().child(div().text_color(t::text_strong()).words(e.title));
         if self.view.sticker_friends.is_empty() {
             return Some(col.child(note(e.nobody)).child(div().flex().child(cancel)));
         }

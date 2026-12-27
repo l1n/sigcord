@@ -30,6 +30,7 @@ import 'player.dart';
 import 'pure.dart';
 import 'rich.dart' show openLink;
 import 'store.dart';
+import 'system_bars.dart' show BehindBars;
 
 /// One picture the viewer can show.
 class ViewerItem {
@@ -485,8 +486,9 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
     return Focus(
       focusNode: _focus,
       autofocus: true,
+      includeSemantics: false,
       onKeyEvent: _key,
-      child: Material(
+      child: BehindBars(color: Colors.black, child: Material(
         type: MaterialType.transparency,
         child: LayoutBuilder(builder: (context, c) {
           _view = c.biggest;
@@ -494,9 +496,21 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
           return Stack(children: [
             Positioned.fill(child: ColoredBox(color: Colors.black.withValues(alpha: fade))),
             Positioned.fill(
-              child: GestureDetector(
+              child: Semantics(
+                // The picture by its file's name; up and down go through
+                // them, as a swipe across does.
+                container: true,
+                image: true,
+                label: item.name,
+                value: n > 1 ? '${index + 1} of $n' : null,
+                increasedValue: index + 1 < n ? '${index + 2} of $n' : null,
+                decreasedValue: index > 0 ? '$index of $n' : null,
+                onIncrease: index + 1 < n ? () => go(index + 1) : null,
+                onDecrease: index > 0 ? () => go(index - 1) : null,
+                child: GestureDetector(
                 key: const ValueKey('viewer-gestures'),
                 behavior: HitTestBehavior.opaque,
+                excludeFromSemantics: true,
                 onTap: () => setState(() => chrome = !chrome),
                 onDoubleTapDown: (d) => _tapAt = d.localPosition,
                 onDoubleTap: () => toggleZoom(_tapAt),
@@ -518,9 +532,10 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
                         ),
                   ]),
                 ),
-              ),
+              )),
             ),
-            if (chrome) ..._chrome(context, n),
+            // (Its buttons stay with a screen reader on.)
+            if (chrome || MediaQuery.accessibleNavigationOf(context)) ..._chrome(context, n),
             if (chrome && _video != null && !item.gif)
               Positioned(
                 left: 12,
@@ -549,7 +564,7 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
               ),
           ]);
         }),
-      ),
+      )),
     );
   }
 

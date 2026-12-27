@@ -110,7 +110,10 @@ final class LocationUITests: DemoUITestCase {
     let spot = (parts[0], parts[1])
     print("SGLOC spot \(spot.0),\(spot.1)")
     tapSettled(having("On my way here"))
-    tapSettled(labelled(app, "label == 'Ada'"))
+    // More people than the list has room for: she's searched for.
+    tapSettled(app.textFields["Search people"])
+    app.typeText("Ada")
+    tapSettled(labelled(app, "label CONTAINS 'Ada' AND label CONTAINS '555'"))
     tapSettled(app.buttons["Start"])
     let bar = having("On my way to a spot on the map")
     XCTAssertTrue(bar.waitForExistence(timeout: 10), app.debugDescription)

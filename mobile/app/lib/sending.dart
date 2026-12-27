@@ -171,7 +171,9 @@ class SendingStrip extends StatelessWidget {
       row = [
         // Tap the icon or the words for why.
         Expanded(
-          child: Tooltip(
+          // Said when it happens, wherever the reader is: nothing else tells
+          // of it but the row far down the chat.
+          child: Semantics(container: true, liveRegion: true, label: narrow ? words : null, child: Tooltip(
             // A post without its thread: the reason says it all ("Posted, but…").
             message: why.isEmpty ? words : (s['posted'] == true ? why : '$words: $why'),
             triggerMode: TooltipTriggerMode.tap,
@@ -187,7 +189,7 @@ class SendingStrip extends StatelessWidget {
                       style: small.copyWith(color: over ? Colors.white : Palette.danger, fontWeight: FontWeight.w700)),
                 ),
             ]),
-          ),
+          )),
         ),
         // Held up by Signal's spam check: Verify answers it and sends it
         // again. Retry stays, so it's never stuck if Signal keeps turning

@@ -50,6 +50,7 @@ impl GuildApp {
                             .cursor_pointer()
                             .hover(|s| s.bg(rgb(0x1a6334)))
                             .child("Join")
+                            .says("Join")
                             .on_click(cx.listener(move |this, _, _, cx| this.join_group_call(g.clone(), cx)))
                     });
                 Some(join.into_any_element())

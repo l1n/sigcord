@@ -1,0 +1,10 @@
+{
+ "about": "A server's own emoji for a screen reader, by its name in words: the picture has nothing else to say, and the colons and underscores of :party_parrot: are read out one by one.",
+ "core": "guild_core::spoken::emoji_name",
+ "pure": "spoken_emoji",
+ "dart": null,
+ "cases": [
+  {"in": {"name": "party_parrot"}, "out": "party parrot emoji"},
+  {"in": {"name": "owl"}, "out": "owl emoji"}
+ ]
+}

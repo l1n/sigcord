@@ -10,6 +10,7 @@ import 'people_sheet.dart' show showVoters;
 import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
+import 'webhook_avatar.dart' show replyName;
 
 class PollCard extends StatelessWidget {
   const PollCard({super.key, required this.store, required this.msg});
@@ -57,7 +58,7 @@ class PollCard extends StatelessWidget {
             Expanded(
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: InkWell(
+                child: Semantics(button: voters > 0, child: InkWell(
                   key: const ValueKey('poll-votes'),
                   borderRadius: BorderRadius.circular(6),
                   // Who voted for what, as Signal's View Votes.
@@ -67,7 +68,7 @@ class PollCard extends StatelessWidget {
                     child: Text('${words['tally'] ?? ''}${closed == null ? '' : ' · $closed'}',
                         style: TextStyle(fontSize: 12.5, color: voters == 0 ? Palette.muted : Palette.link)),
                   ),
-                ),
+                )),
               ),
             ),
             if (msg['is_me'] == true && !ended)
@@ -101,7 +102,7 @@ class PollCard extends StatelessWidget {
           color: Palette.input,
           borderRadius: BorderRadius.circular(6),
           clipBehavior: Clip.antiAlias,
-          child: InkWell(
+          child: Semantics(inMutuallyExclusiveGroup: multiple ? null : true, checked: me, enabled: !ended, child: InkWell(
             onTap: ended ? null : onTap,
             child: Stack(children: [
               Positioned.fill(
@@ -128,7 +129,7 @@ class PollCard extends StatelessWidget {
                 ]),
               ),
             ]),
-          ),
+          )),
         ),
       ),
     );
@@ -157,6 +158,10 @@ Future<void> showCreatePoll(BuildContext context, GuildStore store) async {
               Text(w['title'] as String, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
               const SizedBox(height: 4),
               Text(w['note'] as String, style: TextStyle(color: Palette.muted)),
+              if (store.replyTo case final Json r) ...[
+                const SizedBox(height: 8),
+                EmojiText(Pure.noReply('poll', replyName(r)), key: const ValueKey('no-reply'), store: store, style: TextStyle(color: Palette.text)),
+              ],
               const SizedBox(height: 14),
               TextField(
                 controller: question,

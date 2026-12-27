@@ -48,8 +48,9 @@ base64 = "0.22"
 # APNG emoji: GPUI plays GIF and animated WebP but shows an APNG's first
 # frame, so its frames are decoded here (the same image crate GPUI uses).
 # TIFF: pasted pictures from macOS become PNG (app/paste.rs). WebP:
-# stickers, decoded at the size they're drawn (app/stickers.rs).
-image = { version = "0.25", default-features = false, features = ["png", "tiff", "webp"] }
+# stickers, decoded at the size they're drawn (app/stickers.rs). JPEG:
+# chats' wallpapers (app/chat_style.rs).
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "tiff", "webp"] }
 # The friend map's ground, drawn into pictures off the window's thread
 # (friend_map/cells.rs). GPUI's own SVG drawing builds the same version.
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }

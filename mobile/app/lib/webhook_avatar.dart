@@ -82,13 +82,13 @@ class WebhookCard extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(16, 20, 16, 12),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            GestureDetector(
+            Semantics(button: msg['webhook_avatar'] is Map, label: msg['webhook_avatar'] is Map ? Pure.spoken('show_picture') : null, child: GestureDetector(
               key: const ValueKey('webhook-card-photo'),
               onTap: msg['webhook_avatar'] is Map
                   ? () => openViewer(context, store, [attachmentItem(store, (msg['webhook_avatar'] as Map).cast<String, dynamic>(), name: name)])
                   : null,
               child: WebhookAvatar(store: store, name: name, picture: msg['webhook_avatar'] as Json?, radius: 34),
-            ),
+            )),
             const SizedBox(width: 14),
             Expanded(
               child: WebhookName(

@@ -8,6 +8,7 @@ import 'dart:async';
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
+import 'screen_reader.dart' show Ticked;
 import 'store.dart' show Json;
 import 'theme.dart';
 
@@ -161,7 +162,7 @@ class _PeoplePickerState extends State<PeoplePicker> {
       trailing: picked == null ? null : PickedMark(on),
       onTap: () => widget.onTap(p),
     );
-    return picked == null ? row : Semantics(checked: on, child: row);
+    return picked == null ? row : Ticked(on, child: row);
   }
 
   @override

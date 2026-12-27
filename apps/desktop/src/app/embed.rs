@@ -31,6 +31,7 @@ impl GuildApp {
                         .child(img(image).w(px(w)).h(px(h)))
                         // The picture opens in the viewer, with Open link
                         // there, as Discord's embeds do (viewer.rs).
+                        .says(guild_core::spoken::words().show_picture)
                         .on_click(cx.listener(move |this, _, window, cx| this.view_preview(att.clone(), url.clone(), window, cx)))
                         .into_any_element()
                 }
@@ -71,7 +72,8 @@ impl GuildApp {
                             .cursor_pointer()
                             .hover(|s| s.underline())
                             .tooltip_text(tip)
-                            .child(SharedString::from(title))
+                            .child(SharedString::from(title.clone()))
+                            .says_row(Role::Link, title)
                             .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))),
                     )
                     .when(!p.description.trim().is_empty(), |d| {

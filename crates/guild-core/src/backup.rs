@@ -261,9 +261,25 @@ pub(crate) fn why(e: &io::Error) -> String {
     }
 }
 
+/// What the apps say of a restore that stopped. The reasons are the end of
+/// a sentence, so they start small.
+pub fn not_restored(e: &crate::ClientError) -> String {
+    match e {
+        crate::ClientError::Io(m) => format!("Couldn't read the backup: {m}."),
+        e => format!("Couldn't restore: {e}."),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_restore_that_stopped_is_one_sentence() {
+        let full = crate::ClientError::Invalid(why(&io::ErrorKind::StorageFull.into()));
+        assert_eq!(not_restored(&full), "Couldn't restore: there isn't enough free space here for what's in the backup.");
+        assert_eq!(not_restored(&crate::ClientError::Io("no such file".into())), "Couldn't read the backup: no such file.");
+    }
 
     #[test]
     fn a_full_disk_is_said_in_words() {

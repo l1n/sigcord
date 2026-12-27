@@ -376,7 +376,7 @@ impl GuildApp {
             .when_some(file, |d, (path, ms, readable)| {
                 d.cursor_pointer()
                     .hover(|s| s.opacity(0.9))
-                    .tooltip_text(if face.playing && !face.paused { "Pause" } else { "Play" })
+                    .says_tip(if face.playing && !face.paused { "Pause" } else { "Play" })
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_voice(key.clone(), path.clone(), ms, readable, of.clone(), cx)))
             });
         div()
@@ -414,8 +414,8 @@ impl GuildApp {
                     .rounded(px(4.))
                     .cursor_pointer()
                     .hover(|s| s.bg(t::hover_strong()))
-                    .tooltip_text("Save voice message")
                     .child(tw::icon("download", px(16.)).text_color(t::muted()))
+                    .says_tip("Save voice message")
                     .on_click(cx.listener(move |this, _, _, cx| this.save_attachment(save_src.clone(), cx))),
             )
             .into_any_element()

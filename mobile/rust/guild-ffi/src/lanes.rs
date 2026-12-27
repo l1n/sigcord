@@ -70,6 +70,8 @@ pub(crate) const NET: &[&str] = &[
     "link_again",
     // local, but as long as its files take to copy (scheduled.rs)
     "schedule",
+    // local, but decodes a photo and makes our copies of it (chat_style.rs)
+    "set_wallpaper_photo",
     // local, but reads and writes the store through (data_settings.rs)
     "storage_use",
     "delete_files",
@@ -304,6 +306,8 @@ const BY_NAME: &[&str] = &[
     "fetch_ahead",
     "storage_use",
     "delete_files",
+    // chat_style.rs
+    "set_wallpaper_photo",
     // reaction_notes.rs
     "demo_react",
     "demo_ours",

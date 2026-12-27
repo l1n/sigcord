@@ -10,6 +10,8 @@
 # message request they never answered).
 version: 1 backupTimeMs: 12345
 ---
+account { accountSettings { defaultChatStyle { wallpaperPreset: GRADIENT_SKY autoBubbleColor {} dimWallpaperInDarkMode: true } customChatColors { id: 7 solid: 0xFF112233 } customChatColors { id: 8 gradient { angle: 90 colors: 0xFF0000FF colors: 0xFF00FF00 positions: 0 positions: 1 } } } }
+---
 recipient { id: 1 self {} }
 ---
 recipient { id: 2 contact { aci: "\000\000\000\000\000\000\100\000\200\000\000\000\000\000\000\001" profileSharing: true registered {} profileGivenName: "Ada" } }
@@ -28,9 +30,9 @@ recipient { id: 6 contact { aci: "\000\000\000\000\000\000\100\000\200\000\000\0
 ---
 recipient { id: 16 contact { pni: "\000\000\000\000\000\000\100\000\200\000\000\000\000\000\000\106" e164: 15550102 registered {} } }
 ---
-chat { id: 10 recipientId: 2 expirationTimerMs: 604800000 expireTimerVersion: 3 }
+chat { id: 10 recipientId: 2 expirationTimerMs: 604800000 expireTimerVersion: 3 style { customColorId: 8 wallpaperPhoto { contentType: "image/jpeg" locatorInfo { key: "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk" encryptedDigest: "dddddddddddddddddddddddddddddddd" size: 4321 transitCdnKey: "wallKey" transitCdnNumber: 3 } } } }
 ---
-chat { id: 11 recipientId: 4 }
+chat { id: 11 recipientId: 4 style { bubbleColorPreset: GRADIENT_TANGERINE wallpaperPreset: SOLID_SILVER } }
 ---
 chat { id: 12 recipientId: 1 }
 ---
@@ -38,7 +40,7 @@ chat { id: 13 recipientId: 5 }
 ---
 chat { id: 20 recipientId: 8 pinnedOrder: 1 }
 ---
-chat { id: 21 recipientId: 9 }
+chat { id: 21 recipientId: 9 style { bubbleColorPreset: SOLID_CRIMSON wallpaperPhoto { contentType: "image/jpeg" locatorInfo { key: "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk" plaintextHash: "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh" size: 99 } } } }
 ---
 chat { id: 15 recipientId: 6 }
 ---

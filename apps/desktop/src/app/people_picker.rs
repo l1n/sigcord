@@ -17,7 +17,7 @@ pub fn picker(id: &'static str, search: &Entity<InputState>, rows: Vec<AnyElemen
         .flex()
         .flex_col()
         .gap_0p5()
-        .children(empty.map(|e| div().py_6().flex().justify_center().text_color(t::muted()).child(e)))
+        .children(empty.map(|e| div().py_6().flex().justify_center().text_color(t::muted()).words(e)))
         .children(rows);
     div().flex().flex_col().gap_2().child(Input::new(search)).child(list)
 }
@@ -44,6 +44,7 @@ pub fn person_row(id: impl Into<ElementId>, face: Div, name: &str, detail: Optio
                 .child(div().text_color(t::text_strong()).font_weight(FontWeight::MEDIUM).child(tw::line(name, px(16.))))
                 .children(detail.map(|d| div().text_xs().text_color(t::muted()).truncate().child(SharedString::from(d.to_string())))),
         )
+        .says(guild_core::spoken::line([name.to_string(), detail.unwrap_or_default().to_string()]))
 }
 
 /// At a row's end, where several can be picked: whether this one is.

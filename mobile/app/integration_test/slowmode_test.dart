@@ -45,8 +45,8 @@ Finder field(Finder root) => find.descendant(of: root, matching: find.byType(Tex
 Future<void> pickTwo(WidgetTester tester, Finder root, List<PickedFile> files) async {
   answerPicks(files);
   try {
-    // "Attach a file", or "… or start a poll" where a poll may be sent.
-    final plus = find.byWidgetPredicate((w) => w is Tooltip && (w.message ?? '').startsWith('Attach a file'));
+    // "Upload a File", and what else goes where it may be sent.
+    final plus = find.byWidgetPredicate((w) => w is Tooltip && (w.message ?? '').startsWith('Upload a File'));
     await tester.tap(find.descendant(of: root, matching: plus).last);
     await showsUp(tester, find.text('Photo'));
     await pumpFor(tester, const Duration(milliseconds: 500));

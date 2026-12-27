@@ -83,7 +83,8 @@ fn click(cx: &mut VisualTestContext, selector: &str) {
     press(cx, selector, MouseButton::Left)
 }
 
-/// What's waiting in the open chat: its texts and times.
+/// What's waiting in the open chat: its texts and times. Core has it a moment
+/// before the bar shows it, so what presses the bar waits for that.
 fn waiting(w: &World, cx: &mut VisualTestContext) -> Vec<(u64, String, u64)> {
     let app = w.app.clone();
     cx.update(|_, cx| {
@@ -115,7 +116,7 @@ fn a_right_click_on_send_schedules(cx: &mut TestAppContext) {
     press(cx, "send", MouseButton::Right);
     let first = offers()[0].clone();
     click(cx, &format!("menu-item-{}", first.label));
-    until(cx, "it waits", |cx| !waiting(&w, cx).is_empty());
+    until(cx, "it waits", |cx| bounds(cx, "scheduled-bar").is_some());
     let one = waiting(&w, cx);
     assert_eq!((one.len(), one[0].1.as_str(), one[0].2), (1, "good morning", first.at));
     assert_eq!(typed(&w, cx), "", "out of the box");
@@ -162,10 +163,17 @@ fn the_time_can_be_picked_and_changed(cx: &mut TestAppContext) {
     type_in(&w, cx, "later");
     press(cx, "send", MouseButton::Right);
     click(cx, &format!("menu-item-{}", sched::PICK));
+    // Its time is on the person's clock, as the line under it is.
+    cx.simulate_keystrokes("cmd-a cmd-c");
+    let shown = cx.read_from_clipboard().and_then(|c| c.text()).expect("the time");
+    assert!(events::parse_time(&shown).is_some(), "{shown}");
+    assert_eq!(shown.contains('M'), !crate::local_time::clock24(), "{shown}");
+    // Nothing selected: a pretend Enter also types its line break.
+    cx.simulate_keystrokes("end");
     // It opens on the next five minutes, and Enter in the time takes it.
     let soon = sched::first_pick(notify::now_ms());
     cx.simulate_keystrokes("enter");
-    until(cx, "it waits", |cx| !waiting(&w, cx).is_empty());
+    until(cx, "it waits", |cx| bounds(cx, "scheduled-bar").is_some());
     let (id, _, due) = waiting(&w, cx).remove(0);
     assert!(due >= soon - 300_000 && due <= soon + 300_000, "{due} by {soon}");
 
@@ -192,7 +200,7 @@ fn the_time_can_be_picked_and_changed(cx: &mut TestAppContext) {
     draw(cx);
     let off = crate::local_time::offset_at(due);
     let to = waiting(&w, cx)[0].2;
-    assert_eq!((events::date_str(to, off), events::time_str(to, off)), (events::date_str(due, off), "23:59".into()));
+    assert_eq!((events::date_str(to, off), events::time_str(to, off)), (events::date_str(due, off), events::time_str((23 * 60 + 59) * 60_000, 0)));
 }
 
 #[gpui_kit::test]
@@ -200,7 +208,7 @@ fn an_edit_whose_time_came_says_so(cx: &mut TestAppContext) {
     let (w, cx) = open_as(cx, |d| d.you.clone());
     let app = w.app.clone();
     cx.update(|window, cx| app.update(cx, |a, cx| a.debug_schedule("helo", notify::now_ms() + HOUR, window, cx)));
-    until(cx, "it waits", |cx| !waiting(&w, cx).is_empty());
+    until(cx, "it waits", |cx| bounds(cx, "scheduled-bar").is_some());
     let id = waiting(&w, cx)[0].0;
     click(cx, "scheduled-bar");
     click(cx, &format!("scheduled-Edit-{id}"));

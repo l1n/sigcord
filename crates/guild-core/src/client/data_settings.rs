@@ -279,7 +279,7 @@ impl Client {
         Ok(gone.into_iter().map(|f| f.file.id).collect())
     }
 
-    fn store(&self) -> Option<Arc<crate::store::Store>> {
+    pub(super) fn store(&self) -> Option<Arc<crate::store::Store>> {
         self.inner.store.lock().unwrap().clone()
     }
 }

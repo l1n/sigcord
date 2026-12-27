@@ -199,7 +199,7 @@ impl GuildApp {
                         .items_center()
                         .gap_3()
                         .child(div().relative().size(px(80.)).child(pulse).child(face).child(badge))
-                        .child(div().pt_1().text_xl().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(tw::line(&place, px(24.))))
+                        .child(div().pt_1().text_xl().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words_line(&place, px(24.)))
                         .child(
                             div()
                                 .flex()
@@ -208,7 +208,7 @@ impl GuildApp {
                                 .text_sm()
                                 .text_color(t::muted())
                                 .child(tw::icon("phone-incoming", px(14.)).text_color(t::muted()))
-                                .child(SharedString::from(words.body)),
+                                .words(words.body),
                         )
                         .child(
                             div()
@@ -244,7 +244,6 @@ impl GuildApp {
                 .cursor_pointer()
                 .text_color(if on { t::text() } else { t::muted() })
                 .hover(|s| s.bg(t::hover_strong()))
-                .tooltip_text(tip)
                 .child(tw::icon(if on { "bell-ring" } else { "bell-off" }, px(16.)).text_color(if on { t::text() } else { t::muted() }))
                 .child("Ring members")
                 .child(
@@ -260,6 +259,7 @@ impl GuildApp {
                         .when(on, |d| d.justify_end())
                         .child(div().size(px(12.)).rounded_full().bg(rgb(0xffffff))),
                 )
+                .tooltip_text(tip).says_on("Ring members", on)
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_ring_members(&g, cx)))
                 .into_any_element(),
         )

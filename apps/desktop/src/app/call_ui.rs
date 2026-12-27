@@ -94,6 +94,7 @@ pub(super) fn answer_btn(id: &'static str, icon: &'static str, label: &'static s
                 .child(tw::icon(icon, px(24.)).text_color(t::text_strong())),
         )
         .child(div().text_xs().text_color(t::muted()).child(label))
+        .says(label)
 }
 
 impl GuildApp {
@@ -296,9 +297,10 @@ impl GuildApp {
                                 .cursor_pointer()
                                 .hover(|s| s.underline())
                                 .child(tw::line(&name, px(24.)))
+                                .says(name.clone())
                                 .on_click(cx.listener(move |this, _, _, cx| this.open_dm(open.clone(), cx))),
                         )
-                        .child(div().flex().items_center().gap_1p5().text_sm().text_color(t::muted()).child(tw::icon("phone-incoming", px(14.)).text_color(t::muted())).child(SharedString::from(status)))
+                        .child(div().flex().items_center().gap_1p5().text_sm().text_color(t::muted()).child(tw::icon("phone-incoming", px(14.)).text_color(t::muted())).words(status))
                         .child(
                             div()
                                 .pt_3()
@@ -339,7 +341,7 @@ impl GuildApp {
                     .when(danger, |d| d.bg(rgb(0xda373c)).hover(|s| s.bg(rgb(0xa12828))))
                     .when(!danger && on, |d| d.bg(rgba(0xda373c33)).hover(|s| s.bg(rgba(0xda373c55))))
                     .when(!danger && !on, |d| d.hover(|s| s.bg(t::hover_strong())))
-                    .tooltip_text(tip)
+                    .says_tip(tip)
                     .child(tw::icon(icon, px(18.)).text_color(if on && !danger { t::danger_text() } else if danger { t::on_fill() } else { t::text() }))
             };
             let deafen_btn = can_deafen.then(|| {
@@ -357,7 +359,7 @@ impl GuildApp {
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if connected { t::green() } else { t::muted() })
                             .child(tw::icon(if connected { "audio-lines" } else { "phone-outgoing" }, px(16.)).text_color(if connected { t::green() } else { t::muted() }))
-                            .child(SharedString::from(status)),
+                            .words(status),
                     )
                     .child(
                         div()
@@ -402,12 +404,12 @@ impl GuildApp {
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .cursor_pointer()
                                             .hover(|s| s.underline())
-                                            .tooltip_text("Open chat")
                                             .child(tw::line(&name, px(16.)))
+                                            .says_tip("Open chat")
                                             .on_click(cx.listener(move |this, _, _, cx| this.open_dm(open.clone(), cx))),
                                     )
                                     .when(remote_muted, |d| {
-                                        d.child(div().flex().items_center().gap_1().text_xs().text_color(t::danger_text()).child(tw::icon("mic-off", px(11.)).text_color(t::danger_text())).child("muted"))
+                                        d.child(div().flex().items_center().gap_1().text_xs().text_color(t::danger_text()).child(tw::icon("mic-off", px(11.)).text_color(t::danger_text())).words("muted"))
                                     }),
                             )
                             .child(ctl("call-mute", if muted { "mic-off" } else { "mic" }, if muted { "Unmute" } else { "Mute" }, muted, false).on_click(cx.listener(|this, _, _, cx| this.toggle_call_mute(cx))))
@@ -436,9 +438,9 @@ impl GuildApp {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(color)
                         .child(tw::icon("phone-off", px(16.)).text_color(color))
-                        .child(SharedString::from(w.text)),
+                        .words(w.text),
                 )
-                .child(div().text_xs().text_color(t::faint()).child(tw::line(&name, px(14.))))
+                .child(div().text_xs().text_color(t::faint()).words_line(&name, px(14.)))
                 .into_any_element(),
         )
     }

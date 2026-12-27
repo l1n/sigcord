@@ -44,6 +44,8 @@ pub(super) struct Jumps {
     pub waiting: super::reading::Waiting,
     /// The message `want` went to, kept at the top (hold.rs).
     pub hold: hold::Hold,
+    /// The reader's place, scrolled up (place.rs).
+    pub place: place::Place,
 }
 
 pub(super) struct Visit {
@@ -330,6 +332,7 @@ impl GuildApp {
                 .text_color(t::on_accent())
                 .cursor_pointer()
                 .hover(|s| s.bg(t::accent_hover()))
+                .says(text.clone())
                 .on_click(cx.listener(|this, _, _, cx| this.jump_to_new_line(cx)))
                 .child(div().flex_1().min_w(px(0.)).child(tw::line(&text, px(16.))))
                 .child(
@@ -343,6 +346,7 @@ impl GuildApp {
                         .hover(|s| s.underline())
                         .child(guild_core::app_words::MARK_READ)
                         .child(tw::icon("check-check", px(16.)).text_color(t::on_accent()))
+                        .says(guild_core::app_words::MARK_READ)
                         .on_click(cx.listener(|this, _, _, cx| {
                             cx.stop_propagation();
                             this.dismiss_unread(cx);
@@ -396,6 +400,7 @@ impl GuildApp {
                         .text_color(t::on_accent())
                         .cursor_pointer()
                         .hover(|s| s.bg(t::accent_hover()))
+                        .says("Jump to Present")
                         .on_click(cx.listener(|this, _, _, cx| this.jump_to_present(cx)))
                         .child(div().flex_1().min_w(px(0.)).child(tw::line(&label, px(16.))))
                         .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(guild_core::app_words::JUMP_TO_PRESENT))

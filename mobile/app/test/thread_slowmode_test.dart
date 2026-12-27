@@ -217,7 +217,7 @@ void main() {
       : tester.widget<Text>(find.descendant(of: find.byKey(const ValueKey('composer-notice')), matching: find.byType(Text))).data;
 
   Future<void> attachPhoto(WidgetTester tester) async {
-    await tester.tap(find.byTooltip('Attach a file'));
+    await tester.tap(find.byIcon(Icons.add_circle_rounded));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Photo'));
     await tester.pump();

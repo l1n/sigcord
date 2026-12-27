@@ -18,6 +18,7 @@ import 'image_viewer.dart';
 import 'player.dart';
 import 'pure.dart';
 import 'row_sheet.dart';
+import 'screen_reader.dart' show HeldMenu;
 import 'steady.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -66,14 +67,14 @@ class NativeFiles {
   /// The system file picker (or photo picker with [images], photos and
   /// videos with [media]); null if cancelled.
   static Future<PickedFile?> pick({bool images = false, bool media = false}) async {
-    final r = await _ch.invokeMapMethod<String, dynamic>('pick', {'images': images, 'media': media});
+    final r = await _pick({'images': images, 'media': media});
     return r == null ? null : _picked(r);
   }
 
   /// [pick] for a backup of ours, of any size: what's sent on Signal has a
   /// limit. Whoever asks takes the copy away again ([drop]).
   static Future<PickedFile?> pickBackup() async {
-    final r = await _ch.invokeMapMethod<String, dynamic>('pick', {'images': false, 'media': false, 'backup': true});
+    final r = await _pick({'images': false, 'media': false, 'backup': true});
     return r == null ? null : _picked(r);
   }
 
@@ -93,12 +94,22 @@ class NativeFiles {
   /// (the photo pickers), and how many it couldn't read (over 100 MB, say).
   /// Null if cancelled.
   static Future<({List<PickedFile> files, int failed})?> pickMany({bool images = false, bool media = false, int max = 10}) async {
-    final r = await _ch.invokeMapMethod<String, dynamic>('pick', {'images': images, 'media': media, 'multiple': true, 'max': max});
+    final r = await _pick({'images': images, 'media': media, 'multiple': true, 'max': max});
     if (r == null) return null;
     return (
       files: [for (final f in (r['files'] as List? ?? const [])) _picked(f as Map)],
       failed: (r['failed'] as num?)?.toInt() ?? 0,
     );
+  }
+
+  /// One that couldn't (no picker, no room for the copy) throws the
+  /// system side's own words, which the screens show as they are.
+  static Future<Map<String, dynamic>?> _pick(Map<String, dynamic> what) async {
+    try {
+      return await _ch.invokeMapMethod<String, dynamic>('pick', what);
+    } on PlatformException catch (e) {
+      throw e.message ?? e.code;
+    }
   }
 
   static PickedFile _picked(Map r) {
@@ -444,7 +455,7 @@ class _InlineImage extends StatelessWidget {
           } else {
             img = SteadyImage(b, id: id, said: said, max: max, unknown: unknown, cacheWidth: px, error: error);
           }
-          return GestureDetector(
+          return Semantics(button: true, child: GestureDetector(
             onTap: () => viewAttachment(context, store, a, msg: msg, thumb: b),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(8),
@@ -454,7 +465,7 @@ class _InlineImage extends StatelessWidget {
                 child: gif ? GifImageSlot(child: _GifBadge(sending: isSendingFile(a), child: img)) : img,
               ),
             ),
-          );
+          ));
         },
       ),
     );
@@ -494,7 +505,7 @@ class _FileTile extends StatelessWidget {
       child: Material(
         color: Palette.sidebar,
         borderRadius: BorderRadius.circular(8),
-        child: InkWell(
+        child: Semantics(button: true, child: HeldMenu(open: () => store.openAttachment(a, share: true), name: 'Share', child: InkWell(
           borderRadius: BorderRadius.circular(8),
           onTap: () => store.openAttachment(a),
           onLongPress: () => store.openAttachment(a, share: true),
@@ -531,64 +542,52 @@ class _FileTile extends StatelessWidget {
               ],
             ]),
           ),
-        ),
+        ))),
       ),
     );
   }
 }
 
-/// A composer's +, the channel's or a thread's: photos or any files,
+/// A composer's +, the channel's or a [thread]'s: photos or any files,
 /// picked to wait above it, as many as may wait after [waiting] (asked of
 /// core: Pure.stageFiles' room); empty if none were, and [failed] says why
-/// the picker couldn't, or how many it couldn't read. Or a poll or a
-/// contact, offered only with [poll] and [contact], which start them.
+/// the picker couldn't, or how many it couldn't read. Or [poll] or [contact]
+/// is started. The rows are Pure.attachMenu's: what's off there says why,
+/// and a poll and a contact, which go at once, are offered only while we can
+/// send [now].
 Future<List<PickedFile>> pickAttachments(BuildContext context,
-    {required List<PickedFile> waiting, Future<void> Function()? poll, Future<void> Function()? contact, required void Function(String) failed}) async {
+    {required List<PickedFile> waiting,
+    bool thread = false,
+    required bool now,
+    Future<void> Function()? poll,
+    required Future<void> Function() contact,
+    required void Function(String) failed}) async {
   FocusManager.instance.primaryFocus?.unfocus();
-  final images = await showRows<Object>(context, (ctx) => [
+  final menu = Pure.attachMenu(thread: thread, now: now);
+  final pick = await showRows<String>(context, (ctx) => [
     Padding(
       padding: const EdgeInsets.all(16),
-      child: Text('Attach', textAlign: TextAlign.center, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
+      child: Text(menu['title'] as String, textAlign: TextAlign.center, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
     ),
-    ListTile(
-      leading: const Icon(Icons.photo_library_outlined),
-      title: const Text('Photo'),
-      subtitle: const Text('From your photos, one or several'),
-      onTap: () => Navigator.pop(ctx, true),
-    ),
-    // Core's rows and numbers (Signal's 100 MB, a poll's answers), the
-    // computer's menu's too.
-    ListTile(
-      leading: const Icon(Icons.attach_file_rounded),
-      title: Text(Pure.chatWords['upload_file'] as String),
-      subtitle: Text(Pure.chatWords['upload_note'] as String),
-      onTap: () => Navigator.pop(ctx, false),
-    ),
-    if (poll != null)
+    for (final r in (menu['rows'] as List).cast<Map>())
       ListTile(
-        leading: const Icon(Icons.poll_outlined),
-        title: Text(Pure.chatWords['create_poll'] as String),
-        subtitle: Text(Pure.chatWords['poll_note'] as String),
-        onTap: () => Navigator.pop(ctx, 'poll'),
-      ),
-    if (contact != null)
-      ListTile(
-        key: const ValueKey('attach-contact'),
-        leading: const Icon(Icons.contact_page_outlined),
-        title: Text(Pure.shareContactWords['menu'] as String),
-        subtitle: Text(Pure.shareContactWords['menu_note'] as String),
-        onTap: () => Navigator.pop(ctx, 'contact'),
+        key: ValueKey('attach-${r['id']}'),
+        enabled: r['off'] != true,
+        leading: Icon(switch (r['id']) {
+          'photo' => Icons.photo_library_outlined,
+          'poll' => Icons.poll_outlined,
+          'contact' => Icons.contact_page_outlined,
+          _ => Icons.attach_file_rounded,
+        }),
+        title: Text(r['label'] as String),
+        subtitle: Text(r['note'] as String),
+        onTap: () => Navigator.pop(ctx, r['id'] as String),
       ),
   ]);
-  if (images == 'poll') {
-    await poll?.call();
-    return const [];
-  }
-  if (images == 'contact') {
-    await contact?.call();
-    return const [];
-  }
-  if (images is! bool) return const [];
+  if (pick == 'poll') await poll?.call();
+  if (pick == 'contact') await contact();
+  if (pick != 'photo' && pick != 'upload') return const [];
+  final images = pick == 'photo';
   try {
     // At least one: with none left, core says why the pick can't wait.
     final room = Pure.stageFiles(filesJson(waiting), const []).room;
@@ -658,7 +657,8 @@ class PendingAttachment extends StatelessWidget {
         if (onViewOnce != null)
           Tooltip(
             message: viewOnce ? 'View once: on' : 'View once: off',
-            child: InkWell(
+            excludeFromSemantics: true,
+            child: Semantics(label: 'View once', toggled: viewOnce, enabled: true, child: InkWell(
               customBorder: const CircleBorder(),
               onTap: () => onViewOnce!(!viewOnce),
               child: Container(
@@ -672,9 +672,9 @@ class PendingAttachment extends StatelessWidget {
                   border: Border.all(color: viewOnce ? Palette.blurple : Palette.muted, width: 1.6),
                 ),
                 child:
-                    Text('1', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: viewOnce ? Palette.onAccent : Palette.muted)),
+                    Text('1', semanticsLabel: '', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: viewOnce ? Palette.onAccent : Palette.muted)),
               ),
-            ),
+            )),
           ),
         IconButton(tooltip: Pure.chatWords['remove_attachment'] as String, icon: const Icon(Icons.close, size: 18), onPressed: onRemove),
       ]);

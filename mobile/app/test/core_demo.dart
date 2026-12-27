@@ -4,6 +4,7 @@
 // network; no isolates, so it works on a widget test's fake clock.
 import 'dart:convert';
 import 'dart:ffi';
+import 'dart:io' show zlib;
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
@@ -48,6 +49,26 @@ class CoreDemo {
           for (final ch in c['channels'] as List)
             if (ch['name'] == name) ch['group'] as String,
       ].single;
+}
+
+/// A picture of [side] by [side], each pixel as light as [grey] says (0 to
+/// 255).
+Uint8List greyPng(int side, int Function(int x, int y) grey) {
+  final out = BytesBuilder()..add(const [137, 80, 78, 71, 13, 10, 26, 10]);
+  void chunk(String type, List<int> data) {
+    final body = [...ascii.encode(type), ...data];
+    out
+      ..add(_u32(data.length))
+      ..add(body)
+      ..add(_u32(_crc(body)));
+  }
+
+  chunk('IHDR', [..._u32(side), ..._u32(side), 8, 0, 0, 0, 0]);
+  chunk('IDAT', zlib.encode([
+    for (var y = 0; y < side; y++) ...[0, for (var x = 0; x < side; x++) grey(x, y)],
+  ]));
+  chunk('IEND', const []);
+  return out.toBytes();
 }
 
 /// An animated PNG that shows [frames] (PNGs of one size) in turn, as a

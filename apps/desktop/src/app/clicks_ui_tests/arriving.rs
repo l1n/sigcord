@@ -342,6 +342,165 @@ fn a_jump_stays_at_its_message_as_pictures_above_come_in(cx: &mut TestAppContext
     }
 }
 
+/// Scrolled up by hand, what's read stays to the pixel as pictures above it
+/// go back to our box and come in again, in a chat and in a thread
+/// (place.rs); and in a thread, as in a chat, when someone else writes.
+#[gpui_kit::test]
+fn the_place_read_stays_as_pictures_above_come_in(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    s.front(true);
+    let (g, you, sid) = (s.gid("memes"), s.demo.you.clone(), s.demo.server.clone());
+    let file = std::env::temp_dir().join(format!("sigcord-place-{}.png", std::process::id()));
+    std::fs::write(&file, guild_core::png::draw_emoji(64, 0x8E6E53, guild_core::png::Face::Eyes)).unwrap();
+    let ada = s.demo.bots[0].clone();
+    let owl = s.runtime.block_on(ada.send_attachment(&g, file.to_str().unwrap(), "owl")).unwrap();
+    let _ = std::fs::remove_file(&file);
+    s.ada_posts("memes", "and this", 60);
+    you.mark_read(&g);
+    s.update(|a, _, cx| a.debug_select_channel("memes", cx));
+    let there = |s: &Sweep, body: &str| {
+        s.see(|a| {
+            let ix = a.messages.iter().position(|m| m.body == body)?;
+            Some(a.scroll.bounds_for_item(a.item_of(ix))?.top() + a.scroll.offset().y - a.scroll.bounds().top())
+        })
+    };
+    let wheel = |s: &mut Sweep, thread: bool, by: Pixels| {
+        let middle = s.see(|a| if thread { a.thread.as_ref().unwrap().scroll.bounds().center() } else { a.scroll.bounds().center() });
+        s.vcx().simulate_event(ScrollEvent { position: middle, delta: ScrollDelta::Pixels(point(px(0.), by)), ..Default::default() });
+        s.draw();
+    };
+    let loaded = |s: &mut Sweep| s.until("the picture", |a| a.messages.iter().any(|m| m.sent_at == owl && m.attachments.iter().any(|x| matches!(a.attachments.get(&x.id), Some(Loaded::Image(..))))));
+    s.draw();
+    // On their way, each is our box; `had` is what they are once here.
+    let on_their_way = |s: &Sweep| {
+        let had = s.update(|a, _, cx| {
+            let had = std::mem::take(&mut a.attachments);
+            a.pending_attachments = had.keys().cloned().collect();
+            cx.notify();
+            had
+        });
+        s.draw();
+        had
+    };
+    let here = |s: &Sweep, had| {
+        s.update(|a, _, cx| {
+            a.pending_attachments.clear();
+            a.attachments = had;
+            cx.notify();
+        });
+        s.draw();
+    };
+    loaded(&mut s);
+    // Up to the 20th, a little under the top.
+    let to = there(&s, "and this 20").unwrap();
+    wheel(&mut s, false, px(30.5) - to);
+    let (at, height) = (there(&s, "and this 20").unwrap(), s.see(|a| a.scroll.max_offset().y));
+    assert!((at - px(30.5)).abs() < px(0.1), "{at:?}");
+    let near = |a: Pixels, b: Pixels| (a - b).abs() < px(0.1);
+    let had = on_their_way(&s);
+    assert_ne!(s.see(|a| a.scroll.max_offset().y), height, "our boxes, of another height");
+    assert!(near(there(&s, "and this 20").unwrap(), at));
+    here(&s, had);
+    assert_eq!(s.see(|a| a.scroll.max_offset().y), height);
+    assert!(near(there(&s, "and this 20").unwrap(), at), "{:?}", there(&s, "and this 20"));
+
+    // The thread of a picture, scrolled till it's out of sight.
+    let root = MessageRef { group: g.clone(), author: ada.me(), sent_at: owl };
+    let id = s.runtime.block_on(async {
+        let id = you.create_thread(&root, "Which").await.unwrap();
+        for i in 1..=40 {
+            you.send_in_thread(&sid, &id, &format!("of these {i}"), None).await.unwrap();
+        }
+        id
+    });
+    s.update(|a, w, cx| a.open_thread(id.clone(), w, cx));
+    let there = |s: &Sweep, body: &str| {
+        s.see(|a| {
+            let t = a.thread.as_ref()?;
+            let ix = t.messages.iter().position(|m| m.body == body)?;
+            Some(t.scroll.bounds_for_item(unread::thread_item(ix))?.top() + t.scroll.offset().y - t.scroll.bounds().top())
+        })
+    };
+    s.until("the thread", |a| a.thread.as_ref().is_some_and(|t| t.messages.len() > 40 && at_newest(&t.scroll) && t.scroll.max_offset().y > px(200.)));
+    let to = there(&s, "of these 10").unwrap();
+    wheel(&mut s, true, px(12.) - to);
+    let height = s.see(|a| a.thread.as_ref().unwrap().scroll.max_offset().y);
+    let had = on_their_way(&s);
+    assert_ne!(s.see(|a| a.thread.as_ref().unwrap().scroll.max_offset().y), height);
+    assert!(near(there(&s, "of these 10").unwrap(), px(12.)));
+    here(&s, had);
+    assert!(near(there(&s, "of these 10").unwrap(), px(12.)));
+    s.runtime.block_on(ada.send_in_thread(&sid, &id, "that one", None)).unwrap();
+    s.until("Ada's", |a| a.thread.as_ref().is_some_and(|t| t.messages.last().is_some_and(|m| m.body == "that one")));
+    s.draw();
+    assert!(near(there(&s, "of these 10").unwrap(), px(12.)), "still there: {:?}", there(&s, "of these 10"));
+    // Ours takes us to it.
+    s.runtime.block_on(you.send_in_thread(&sid, &id, "agreed", None)).unwrap();
+    s.until("ours", |a| a.thread.as_ref().is_some_and(|t| t.messages.last().is_some_and(|m| m.body == "agreed") && at_newest(&t.scroll)));
+}
+
+/// Replying puts a line over the box and makes the list shorter: at the
+/// newest message, that one is still in full view.
+#[gpui_kit::test]
+fn the_newest_stays_in_view_as_the_list_gets_shorter(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    s.front(true);
+    s.ada_posts("memes", "and this", 60);
+    s.demo.you.mark_read(&s.gid("memes"));
+    s.update(|a, _, cx| a.debug_select_channel("memes", cx));
+    s.draw();
+    let under = |s: &Sweep| s.see(|a| a.scroll.max_offset().y + a.scroll.offset().y);
+    let height = |s: &Sweep| s.see(|a| a.scroll.bounds().size.height);
+    assert_eq!(under(&s), px(0.));
+    let tall = height(&s);
+    s.update(|a, _, cx| {
+        let m = a.messages.last().unwrap();
+        a.reply = Some(Reply { target: a.message_ref(m).unwrap(), author_name: "Ada".into(), text: "and this 60".into() });
+        cx.notify();
+    });
+    s.draw();
+    assert!(height(&s) < tall && under(&s) < px(0.5), "{:?}", under(&s));
+}
+
+/// At the top of what's shown, more come in above it: what's read stays to
+/// the pixel (it went to the top of the view).
+#[gpui_kit::test]
+fn the_place_read_stays_as_older_ones_come_in(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    s.front(true);
+    s.ada_posts("memes", "and this", 150);
+    s.demo.you.mark_read(&s.gid("memes"));
+    s.update(|a, _, cx| {
+        a.debug_select_channel("memes", cx);
+        a.msg_limit = 60;
+        a.reload_messages();
+    });
+    s.draw();
+    let (first, shown) = s.see(|a| (a.messages[0].body.clone(), a.messages.len()));
+    let there = |s: &Sweep| {
+        s.see(|a| {
+            let ix = a.messages.iter().position(|m| m.body == first).unwrap();
+            a.scroll.bounds_for_item(a.item_of(ix)).unwrap().top() + a.scroll.offset().y
+        })
+    };
+    let top = s.see(|a| a.scroll.max_offset().y);
+    // To just under the top, then the rest of the way.
+    s.update(|a, _, cx| {
+        a.scroll.set_offset(point(px(0.), px(-5.)));
+        cx.notify();
+    });
+    s.draw();
+    let (at, middle) = (there(&s), s.see(|a| a.scroll.bounds().center()));
+    s.vcx().simulate_event(ScrollEvent { position: middle, delta: ScrollDelta::Pixels(point(px(0.), px(3.))), ..Default::default() });
+    s.until("more above it", |a| a.messages.len() > shown);
+    s.draw();
+    assert!(s.see(|a| a.scroll.max_offset().y) > top);
+    assert!((there(&s) - at - px(3.)).abs() < px(0.1), "{:?}, from {at:?}", there(&s));
+}
+
 /// One for reactions to a message of ours: at that message, a long way up
 /// or in its thread.
 #[gpui_kit::test]

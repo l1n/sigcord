@@ -440,13 +440,14 @@ class _EmojiChoiceState extends State<EmojiChoice> {
           : sc != null
               ? ':$sc:'
               : (e['name'] as String? ?? e['emoji'] as String),
-      child: InkWell(
+      excludeFromSemantics: true,
+      child: Semantics(button: true, label: custom ? Pure.spokenEmoji(e['name'] as String) : e['emoji'] as String, child: InkWell(
         borderRadius: BorderRadius.circular(8),
         onTap: () => widget.onPick(custom ? PickedEmoji.custom(e) : PickedEmoji.unicode(e['emoji'] as String)),
         child: Center(
-          child: custom ? PackImage.segment(store, e, 32) : TwemojiImage(files: e['files'] as List?, size: 32, text: e['emoji'] as String),
+          child: ExcludeSemantics(child: custom ? PackImage.segment(store, e, 32) : TwemojiImage(files: e['files'] as List?, size: 32, text: e['emoji'] as String)),
         ),
-      ),
+      )),
     );
   }
 
@@ -620,6 +621,7 @@ class _StickerChoiceState extends State<StickerChoice> {
 
   Widget _cell(Json st) => HoldCell(
         sticker: st,
+        // Spoken: as its picture, inside.
         child: InkWell(
           key: ValueKey('sticker ${st['pack_id']} ${st['sticker_id']}'),
           borderRadius: BorderRadius.circular(10),
@@ -691,7 +693,7 @@ class _StickerChoiceState extends State<StickerChoice> {
             color: Palette.input,
             borderRadius: BorderRadius.circular(10),
             clipBehavior: Clip.antiAlias,
-            child: InkWell(
+            child: Semantics(button: true, child: InkWell(
               key: key,
               onTap: onTap,
               child: Center(
@@ -701,7 +703,7 @@ class _StickerChoiceState extends State<StickerChoice> {
                   Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w600, color: Palette.text))),
                 ]),
               ),
-            ),
+            )),
           ),
         );
     return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

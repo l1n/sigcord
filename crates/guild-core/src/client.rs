@@ -24,6 +24,7 @@ mod bridge;
 mod call_links;
 mod challenge;
 mod chat_media;
+pub mod chat_style;
 mod clean_files;
 mod copy_ids;
 pub mod data_settings;
@@ -1118,7 +1119,13 @@ impl Client {
     /// inject events).
     pub async fn apply(&self, ev: BackendEvent) {
         let (mut changes, mut cmds) = (vec![], vec![]);
-        self.take_in(&mut self.inner.engine.lock().unwrap(), ev, &mut changes, &mut cmds);
+        {
+            let mut e = self.inner.engine.lock().unwrap();
+            self.take_in(&mut e, ev, &mut changes, &mut cmds);
+            // Now, not with whatever comes next: a call missed while we were
+            // in another comes this way (`calls::log_busy`).
+            self.tell_notes(&mut e);
+        }
         self.emit(changes);
         self.run(cmds).await;
     }
@@ -2277,7 +2284,7 @@ impl Client {
     /// data directory that already has this app's data.
     pub fn restore_backup(src: &std::path::Path, recovery_key: &str, data_dir: &std::path::Path, me: &Aci, vault: &Vault) -> CResult<()> {
         let io = |e: std::io::Error| ClientError::Io(e.to_string());
-        let key = crate::backup::parse_key(recovery_key).ok_or_else(|| ClientError::Invalid("that isn't a recovery key".into()))?;
+        let key = crate::backup::parse_key(recovery_key).ok_or_else(|| ClientError::Invalid("that isn't a recovery key (13 groups of 4 letters and digits)".into()))?;
         let ours = ["guild-state.json.z", "guild-state.json", "messages.redb"];
         if ours.iter().any(|n| crate::files::exists(data_dir.join(n))) {
             return Err(ClientError::Invalid("this install already has data: restore into a fresh one".into()));
@@ -3255,6 +3262,12 @@ impl Client {
     /// it (gone, in a thread, or too far back).
     pub fn message_depth(&self, target: &MessageRef) -> Option<usize> {
         self.inner.engine.lock().unwrap().message_depth(target)
+    }
+
+    /// The page after `sent_at` in a chat, for a list that has let go of its
+    /// newest end. See [`crate::engine::unread::Newer`].
+    pub fn newer_than(&self, group: &GroupId, sent_at: u64) -> crate::engine::unread::Newer {
+        self.inner.engine.lock().unwrap().newer_than(group, sent_at)
     }
 
     /// Discord's inbox: the newest `limit` messages that mention us (or

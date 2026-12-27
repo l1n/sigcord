@@ -1,0 +1,11 @@
+{
+ "about": "Someone in a call: talking is a ring round them, muted and the rest small icons.",
+ "core": "guild_core::spoken::in_call",
+ "pure": "spoken_in_call",
+ "dart": null,
+ "cases": [
+  {"in": {"person": {"name": "Ada", "talking": true, "muted": false}}, "out": "Ada, talking"},
+  {"in": {"person": {"name": "You", "muted": true, "deafened": true, "video": true}}, "out": "You, camera on, deafened"},
+  {"in": {"person": {"name": "Bo", "hand": true}}, "out": "Bo, hand raised"}
+ ]
+}

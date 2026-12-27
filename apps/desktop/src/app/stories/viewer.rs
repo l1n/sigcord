@@ -368,8 +368,8 @@ impl GuildApp {
                     .min_w(px(0.))
                     .flex()
                     .flex_col()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(SharedString::from(cur.title.clone())))
-                    .child(div().text_xs().text_color(rgba(0xffffffcc)).child(SharedString::from(sub))),
+                    .child(div().font_weight(FontWeight::SEMIBOLD).truncate().words(cur.title.clone()))
+                    .child(div().text_xs().text_color(rgba(0xffffffcc)).words(sub)),
             )
             .when(paused, |d| d.child(tw::icon("pause", px(18.)).text_color(rgb(0xffffff))))
             .when(cur.is_me, |d| {
@@ -380,8 +380,8 @@ impl GuildApp {
                         .rounded(px(4.))
                         .cursor_pointer()
                         .hover(|s| s.bg(rgba(0xffffff33)))
-                        .tooltip_text("Delete for everyone")
                         .child(tw::icon("trash", px(18.)).text_color(rgb(0xffffff)))
+                        .says_tip("Delete for everyone")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(s) = this.stories.open.as_mut() {
                                 s.confirm = Some(Confirm::Delete(r_del));
@@ -409,10 +409,11 @@ impl GuildApp {
                         .when(expanded, |d| d.top_0().flex().flex_col().justify_end().bg(rgba(0x000000b3)))
                         .when(!expanded, |d| d.bg(linear_gradient(0., linear_color_stop(rgba(0x000000a0), 0.), linear_color_stop(rgba(0x00000000), 1.))))
                         .text_color(rgb(0xffffff))
-                        .child(div().child(SharedString::from(text)))
+                        // Cut short, it's one button: what shows, and what a click does.
+                        .child(if more || expanded { div().child(SharedString::from(text.clone())) } else { div().words(text.clone()) })
                         .when(more, |d| d.child(div().font_weight(FontWeight::SEMIBOLD).child("...Read more")))
                         .when(more || expanded, |d| {
-                            d.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
+                            d.cursor_pointer().says(says::of(&text, if expanded { "Read less" } else { "Read more" })).aria_expanded(expanded).on_click(cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
                                 if let Some(v) = this.viewing() {
                                     v.expanded = !v.expanded;
@@ -497,6 +498,7 @@ impl GuildApp {
                             .cursor_pointer()
                             .hover(|s| s.bg(rgba(0xffffff26)))
                             .child(tw::line(&e, px(22.)))
+                            .says(guild_core::spoken::words().react_with.replace("{}", &e))
                             .on_click(cx.listener(move |this, _, _, cx| this.send_story_reaction(e2.clone(), cx)))
                     }))
                     .into_any_element(),
@@ -527,10 +529,11 @@ impl GuildApp {
                             .cursor_pointer()
                             .hover(|s| s.bg(rgba(0xffffff33)))
                             .child(tw::icon("eye", px(16.)).text_color(rgb(0xffffff)))
-                            .child(SharedString::from(label))
+                            .child(SharedString::from(label.clone()))
+                            .says(label)
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_story_views(cx))),
                     )
-                    .children(logic::replies_label(cur.replies).map(|r| div().flex().items_center().gap_1p5().px_3().py_1p5().child(tw::icon("message-circle", px(16.)).text_color(rgb(0xffffff))).child(SharedString::from(r))))
+                    .children(logic::replies_label(cur.replies).map(|r| div().flex().items_center().gap_1p5().px_3().py_1p5().child(tw::icon("message-circle", px(16.)).text_color(rgb(0xffffff))).words(r)))
                     .into_any_element(),
             )
         } else {
@@ -553,6 +556,7 @@ impl GuildApp {
                 .items_center()
                 .justify_center()
                 .child(tw::icon(icon, px(22.)).text_color(rgb(0xffffff)))
+                .says(if next { "Next" } else { "Previous" })
                 .on_click(cx.listener(move |this, _, _, cx| this.story_step(next, cx)))
         };
         let prev = can_prev.then(|| arrow("story-prev", "chevron-left", left - 60., false, cx));
@@ -580,8 +584,8 @@ impl GuildApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .tooltip_text("Close (Esc)")
                     .child(tw::icon("x", px(22.)).text_color(rgb(0xffffff)))
+                    .says_tip("Close (Esc)")
                     .on_click(cx.listener(|this, _, _, cx| this.to_story_list(cx))),
             )
             .children(views)
@@ -594,10 +598,10 @@ impl GuildApp {
         let mut list = div().flex().flex_col().gap_1();
         if !views.receipts_on {
             list = list
-                .child(div().font_weight(FontWeight::SEMIBOLD).child("Views off"))
-                .child(div().text_sm().text_color(rgba(0xffffffb3)).child("Enable view receipts to see who's viewed your stories."));
+                .child(div().font_weight(FontWeight::SEMIBOLD).words("Views off"))
+                .child(div().text_sm().text_color(rgba(0xffffffb3)).words("Enable view receipts to see who's viewed your stories."));
         } else if views.by.is_empty() {
-            list = list.child(div().text_sm().text_color(rgba(0xffffffb3)).child("No views yet"));
+            list = list.child(div().text_sm().text_color(rgba(0xffffffb3)).words("No views yet"));
         } else {
             for p in &views.by {
                 let face = self.face(&p.aci.0, &p.name, 32., cx);
@@ -608,8 +612,8 @@ impl GuildApp {
                         .gap_2()
                         .py_1()
                         .child(face)
-                        .child(div().flex_1().min_w(px(0.)).truncate().child(SharedString::from(p.name.clone())))
-                        .child(div().text_xs().text_color(rgba(0xffffffb3)).child(SharedString::from(p.time.clone()))),
+                        .child(div().flex_1().min_w(px(0.)).truncate().words(p.name.clone()))
+                        .child(div().text_xs().text_color(rgba(0xffffffb3)).words(p.time.clone())),
                 );
             }
         }
@@ -633,12 +637,13 @@ impl GuildApp {
                 div()
                     .flex()
                     .items_center()
-                    .child(div().flex_1().font_weight(FontWeight::BOLD).child(SharedString::from(views.label.clone())))
+                    .child(div().flex_1().font_weight(FontWeight::BOLD).words(views.label.clone()))
                     .child(
                         div()
                             .id("story-views-close")
                             .cursor_pointer()
                             .child(tw::icon("x", px(18.)).text_color(rgb(0xffffff)))
+                            .says("Close")
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_story_views(cx))),
                     ),
             )

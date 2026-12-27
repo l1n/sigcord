@@ -19,10 +19,12 @@ import 'audit.dart';
 import 'calls.dart' show isCallChannel;
 import 'automod.dart';
 import 'chat_media.dart' show chatMediaTile;
+import 'chat_style_page.dart' show chatStyleTile;
 import 'commands.dart';
 import 'copy_ids.dart';
 import 'delete_server.dart';
 import 'row_sheet.dart';
+import 'screen_reader.dart' show Said;
 import 'stickers.dart';
 import 'discover.dart';
 import 'dms.dart';
@@ -97,6 +99,7 @@ Future<void> showServerMenu(BuildContext context, GuildStore store) async {
                 subtitle: can('manage_events') ? const Text('See and schedule events') : null,
                 onTap: () => go(ctx, () => showEvents(context, store))),
             ...notifyTiles(context, ctx, store, notify),
+            chatStyleTile(context, ctx, store, 'server:${store.serverId}'),
             // Core's: some settings page is ours (the computer's rule too),
             // not only its overview. Webhooks and follows are in it.
             if (cap('settings'))
@@ -597,6 +600,7 @@ Future<void> showChannelSheet(BuildContext context, GuildStore store, Json ch) a
     if (ch['timer_note'] is String) timerNoteTile(ch),
     if (ch['age_gate'] != true && (joined || !optIn)) chatMediaTile(context, ctx, store, ch),
     ...notifyTiles(context, ctx, store, notify),
+    chatStyleTile(context, ctx, store, 'chat:${ch['group']}'),
     if (ch['can_follow'] == true)
       ListTile(
         leading: const Icon(Icons.add_circle_outline_rounded),
@@ -714,6 +718,7 @@ Future<void> showRoles(BuildContext context, GuildStore store) async {
                       final editable = r['editable'] == true;
                       final members = r['members'] as int? ?? 0;
                       // A long-press, editable or not: Developer Mode's ids (copy_ids.dart).
+                      // Spoken: as the row inside it. Holding is only Developer Mode's.
                       return GestureDetector(
                         onLongPress: () => showCopySheet(context, store, {'kind': 'role', 'server': store.serverId, 'role': r['id']},
                             heading: r['name'] as String?),
@@ -780,14 +785,14 @@ Future<void> showRoleEditor(BuildContext context, GuildStore store, {Json? role}
             const SizedBox(height: 12),
             Wrap(spacing: 8, runSpacing: 8, children: [
               for (final c in colors)
-                InkWell(
+                Said(Pure.spokenColor(c), selected: c == color, onTap: () => set(() => color = c), child: InkWell(
                   onTap: () => set(() => color = c),
                   child: CircleAvatar(
                     radius: 14,
                     backgroundColor: Color(0xFF000000 | c),
                     child: c == color ? const Icon(Icons.check, size: 16, color: Colors.white) : null,
                   ),
-                ),
+                )),
             ]),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
@@ -1506,7 +1511,7 @@ Future<void> showMemberSheet(BuildContext context, GuildStore store, Map<String,
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
               // Their photo, full size, on a tap (as the profile card's).
-              GestureDetector(
+              Said(Pure.spoken('show_picture'), onTap: () => viewAvatar(ctx, store, aci, name), child: GestureDetector(
                 key: const ValueKey('member-photo'),
                 onTap: () => viewAvatar(ctx, store, aci, name),
                 child: PersonAvatar(
@@ -1517,7 +1522,7 @@ Future<void> showMemberSheet(BuildContext context, GuildStore store, Map<String,
                     color: roleColor(m['color']),
                     presence: m['presence'] as String?,
                     ring: Palette.sidebar),
-              ),
+              )),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1772,6 +1777,8 @@ class EmojiField extends StatelessWidget {
             if (e?.text != null) controller.text = e!.text!;
           }
 
+          // Its label and its emoji, once: the field draws both.
+          Widget once(Widget child) => ExcludeSemantics(child: child);
           return Semantics(
             button: true,
             label: text.isEmpty ? label : '$label: $text',
@@ -1781,7 +1788,7 @@ class EmojiField extends StatelessWidget {
               child: InputDecorator(
                 isEmpty: text.isEmpty,
                 decoration: InputDecoration(
-                  labelText: label,
+                  label: once(Text(label)),
                   helperText: helper,
                   suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
                     if (text.isNotEmpty) IconButton(tooltip: 'Clear', icon: const Icon(Icons.close), onPressed: controller.clear),
@@ -1792,7 +1799,7 @@ class EmojiField extends StatelessWidget {
                     ? const SizedBox(height: 24)
                     : Align(
                         alignment: Alignment.centerLeft,
-                        child: EmojiText(text, store: store, style: const TextStyle(fontSize: 22)),
+                        child: once(EmojiText(text, store: store, style: const TextStyle(fontSize: 22))),
                       ),
               ),
             ),

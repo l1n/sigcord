@@ -27,6 +27,9 @@ unicode-segmentation = "1"
 # as JPEG (dropping EXIF and other metadata). The same image crate and
 # version the desktop app already builds through GPUI.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+# A camera's colours as the screen's (chat_style/photo.rs): the image crate
+# brings it already.
+moxcms = "0.8"
 # Sticker packs (sticker_maker): indexed PNG and APNG, and 256 colours when
 # a sticker won't fit Signal's 300 KB. Both come with the image crate above.
 png = "0.18"

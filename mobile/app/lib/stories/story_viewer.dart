@@ -23,6 +23,7 @@ import '../mod_reason.dart' show confirmAsk;
 import '../player.dart';
 import '../pure.dart';
 import '../store.dart';
+import '../system_bars.dart' show BehindBars;
 import '../theme.dart';
 import 'stories_model.dart';
 import 'stories_screen.dart' show StoryFace;
@@ -104,7 +105,8 @@ class StoryViewerState extends State<StoryViewer> with SingleTickerProviderState
   // so each story would be gone in a quarter of a second.
   late final AnimationController progress = AnimationController(vsync: this, animationBehavior: AnimationBehavior.preserve)
     ..addStatusListener((s) {
-      if (s == AnimationStatus.completed) next();
+      // With a screen reader on it stays until it's been heard.
+      if (s == AnimationStatus.completed && !MediaQuery.accessibleNavigationOf(context)) next();
     });
 
   /// Why it's paused: "hold", "typing", "sheet", "caption", "drag",
@@ -387,7 +389,7 @@ class StoryViewerState extends State<StoryViewer> with SingleTickerProviderState
     if (rows.isEmpty) return const ColoredBox(color: Colors.black);
     final s = shown;
     final file = storyFile(s);
-    return Scaffold(
+    return BehindBars(color: Colors.black, child: Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(
         child: Transform.translate(
@@ -420,7 +422,7 @@ class StoryViewerState extends State<StoryViewer> with SingleTickerProviderState
           ),
         ),
       ),
-    );
+    ));
   }
 
   /// The story itself, and the taps, hold and swipe that move through them.
@@ -434,9 +436,20 @@ class StoryViewerState extends State<StoryViewer> with SingleTickerProviderState
       inside = _StoryPhoto(store: widget.store, file: file, onLoaded: _loaded);
     }
     return LayoutBuilder(
-      builder: (context, c) => GestureDetector(
+      builder: (context, c) => Semantics(
+        container: true,
+        label: file == null ? null : (s['video'] == true ? 'Video' : Pure.spoken('picture')),
+        // Up and down go through them, as the map's stories.
+        slider: true,
+        value: '${at + 1}/${list.length}',
+        increasedValue: '${math.min(at + 2, list.length)}/${list.length}',
+        decreasedValue: '${math.max(at, 1)}/${list.length}',
+        onIncrease: next,
+        onDecrease: previous,
+        child: GestureDetector(
         key: const ValueKey('story-stage'),
         behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
         onTapUp: (d) {
           if (focus.hasFocus) return focus.unfocus();
           d.localPosition.dx < c.maxWidth * 0.2 ? previous() : next();
@@ -456,7 +469,7 @@ class StoryViewerState extends State<StoryViewer> with SingleTickerProviderState
           resume('drag');
         },
         child: KeyedSubtree(key: ValueKey('story-${storyKey(s)}'), child: inside),
-      ),
+      )),
     );
   }
 
@@ -570,7 +583,7 @@ class StoryViewerState extends State<StoryViewer> with SingleTickerProviderState
       child: body,
     );
     if (!more) return IgnorePointer(child: box);
-    return GestureDetector(
+    return Semantics(button: true, child: GestureDetector(
       key: const ValueKey('story-read-more'),
       behavior: HitTestBehavior.opaque,
       onTap: () {
@@ -578,7 +591,7 @@ class StoryViewerState extends State<StoryViewer> with SingleTickerProviderState
         captionOpen ? pause('caption') : resume('caption');
       },
       child: box,
-    );
+    ));
   }
 
   Widget _replies(Json s) {
@@ -602,12 +615,12 @@ class StoryViewerState extends State<StoryViewer> with SingleTickerProviderState
             padding: const EdgeInsets.only(bottom: 8),
             child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
               for (final e in quickReactionsOf(widget.store).emoji.take(6))
-                InkResponse(
+                Semantics(button: true, label: Pure.spoken('react_with', e), child: InkResponse(
                   key: ValueKey('story-react-$e'),
                   radius: 24,
                   onTap: () => _react(e),
-                  child: Padding(padding: const EdgeInsets.all(6), child: EmojiGlyph(e, store: widget.store, size: 30)),
-                ),
+                  child: Padding(padding: const EdgeInsets.all(6), child: ExcludeSemantics(child: EmojiGlyph(e, store: widget.store, size: 30))),
+                )),
             ]),
           ),
         if (canReply)
@@ -811,7 +824,7 @@ class StoryQuote extends StatelessWidget {
     final what = link['what'] as String? ?? '';
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
-      child: InkWell(
+      child: Semantics(button: true, child: InkWell(
         key: const ValueKey('story-quote'),
         borderRadius: BorderRadius.circular(6),
         onTap: () async {
@@ -828,7 +841,7 @@ class StoryQuote extends StatelessWidget {
             if (what.isNotEmpty) Text(what, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: Palette.muted)),
           ]),
         ),
-      ),
+      )),
     );
   }
 }

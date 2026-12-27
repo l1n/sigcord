@@ -77,7 +77,7 @@ pub(super) fn self_line(view: &MyPresenceView) -> AnyElement {
         "status" => line
             .text_color(t::muted())
             .children(view.emoji.as_deref().map(|e| tw::emoji(e, px(12.))))
-            .children(view.text.as_deref().map(|s| div().min_w(px(0.)).child(tw::line(s, px(12.)))))
+            .children(view.text.as_deref().map(|s| div().min_w(px(0.)).words_line(s, px(12.))))
             .into_any_element(),
         _ => line.text_color(t::muted()).child(view.line.clone()).into_any_element(),
     }
@@ -96,7 +96,7 @@ fn status_menu_frame(cx: &mut Context<GuildApp>) -> Stateful<Div> {
         .py_1()
         .flex()
         .flex_col()
-        .on_mouse_down_out(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+        .closes(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
             this.faces.menu = false;
             this.closing_press = Some(ev.position);
             cx.notify();
@@ -330,11 +330,11 @@ impl GuildApp {
                             .min_w(px(0.))
                             .flex()
                             .flex_col()
-                            .child(div().text_sm().text_color(t::text_strong()).child(label))
-                            .when(!hint.is_empty(), |d| d.child(div().text_xs().text_color(t::muted()).child(hint))),
+                            .child(div().text_sm().text_color(t::text_strong()).child(label.clone()))
+                            .when(!hint.is_empty(), |d| d.child(div().text_xs().text_color(t::muted()).child(hint.clone()))),
                     )
                     .when(chosen, |d| d.child(tw::icon("check", px(14.)).text_color(t::text_strong())))
-                    .when(share, |d| d.on_click(cx.listener(move |this, _, _, cx| this.choose_presence(st, cx)))),
+                    .when(share, |d| d.says_row(Role::RadioButton, guild_core::spoken::line([label.to_string(), hint.to_string()])).aria_toggled(chosen.into()).on_click(cx.listener(move |this, _, _, cx| this.choose_presence(st, cx)))),
             );
         }
         let status_line = (text.is_some() || emoji.is_some()).then(|| {
@@ -346,13 +346,13 @@ impl GuildApp {
                 .items_center()
                 .gap_2()
                 .children(emoji.as_deref().map(|e| tw::emoji(e, px(16.))))
-                .child(div().flex_1().min_w(px(0.)).text_sm().text_color(t::text_strong()).child(tw::line(text.as_deref().unwrap_or(""), px(16.))))
+                .child(div().flex_1().min_w(px(0.)).text_sm().text_color(t::text_strong()).words_line(text.as_deref().unwrap_or(""), px(16.)))
                 .child(
                     div()
                         .id("clear-status")
                         .cursor_pointer()
-                        .tooltip_text("Clear Status")
                         .child(tw::icon("circle-x", px(16.)).text_color(t::muted()))
+                        .says_tip("Clear Status")
                         .on_click(cx.listener(|this, _, _, cx| this.set_custom_status(None, None, None, cx))),
                 )
         });
@@ -370,10 +370,10 @@ impl GuildApp {
                             .min_w(px(0.))
                             .flex()
                             .flex_col()
-                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child("Share my status"))
-                            .child(div().text_xs().text_color(t::muted()).child("Tells your servers when you're online. Signal itself never shows this.")),
+                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words("Share my status"))
+                            .child(div().text_xs().text_color(t::muted()).words("Tells your servers when you're online. Signal itself never shows this.")),
                     )
-                    .child(Switch::new("share-status").flex_none().checked(share).on_click(cx.listener(|this, on: &bool, _, cx| this.share_presence(*on, cx)))),
+                    .child(Switch::new("share-status").accessibility_label("Share my status").flex_none().checked(share).on_click(cx.listener(|this, on: &bool, _, cx| this.share_presence(*on, cx)))),
             )
             .child(div().mx_2().h(px(1.)).bg(t::border()))
             .child(items)
@@ -394,6 +394,7 @@ impl GuildApp {
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(tw::icon("face-slightly-smiling-plus", px(14.)).text_color(t::muted()))
                     .child(div().text_sm().text_color(t::text_strong()).child(if text.is_some() || emoji.is_some() { "Edit Custom Status" } else { "Set Custom Status" }))
+                    .says(if text.is_some() || emoji.is_some() { "Edit Custom Status" } else { "Set Custom Status" })
                     .on_click(cx.listener(|this, _, w, cx| {
                         this.faces.menu = false;
                         this.open_custom_status(w, cx);
@@ -413,6 +414,7 @@ impl GuildApp {
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(tw::icon("pencil", px(14.)).text_color(t::muted()))
                     .child(div().text_sm().text_color(t::text_strong()).child("Edit Profile"))
+                    .says("Edit Profile")
                     .on_click(cx.listener(|this, _, w, cx| {
                         this.faces.menu = false;
                         super::safety::open_user_settings(cx.entity(), w, cx);
@@ -484,12 +486,12 @@ impl GuildApp {
         let face = self.face(&aci, &name, 80., cx);
         // A click on the photo: full size in the viewer, as Signal's (viewer.rs).
         let (face_aci, face_name) = (aci.clone(), name.clone());
-        let face = div().id("user-card-photo").rounded_full().cursor_pointer().child(face).on_click(cx.listener(move |this, _, window, cx| this.view_face(face_aci.clone(), face_name.clone(), window, cx)));
+        let face = div().id("user-card-photo").rounded_full().cursor_pointer().child(face).says(guild_core::spoken::words().show_picture).on_click(cx.listener(move |this, _, window, cx| this.view_face(face_aci.clone(), face_name.clone(), window, cx)));
         let photo = div().mt(px(-44.)).relative().size(px(88.)).p(px(4.)).rounded_full().bg(ring).child(face).children(status_dot(&presence, ring, 16.).map(|d| d.bottom(px(2.)).right(px(2.))));
-        let small = |s: &'static str| div().pt_2().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(s);
-        let mut body = div().px_4().pb_4().flex().flex_col().gap_1().child(photo).child(div().pt_1().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(tw::line(&name, px(20.))));
+        let small = |s: &'static str| div().pt_2().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(s);
+        let mut body = div().px_4().pb_4().flex().flex_col().gap_1().child(photo).child(div().pt_1().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words_line(&name, px(20.)));
         if let Some(p) = profile.as_ref().filter(|p| !p.profile_name.is_empty()) {
-            body = body.child(div().text_sm().text_color(t::muted()).child(SharedString::from(format!("@{}", p.profile_name))));
+            body = body.child(div().text_sm().text_color(t::muted()).words(format!("@{}", p.profile_name)));
         }
         if status_text.is_some() || status_emoji.is_some() {
             body = body.child(
@@ -514,7 +516,7 @@ impl GuildApp {
                     .text_sm()
                     .text_color(t::text())
                     .when(!p.about_emoji.is_empty(), |d| d.child(div().flex_none().child(tw::emoji(&p.about_emoji, px(16.)))))
-                    .child(div().flex_1().min_w(px(0.)).child(SharedString::from(p.about.clone()))),
+                    .child(div().flex_1().min_w(px(0.)).words(p.about.clone())),
             );
         }
         if let Some(m) = member.as_ref().filter(|m| !m.roles.is_empty()) {
@@ -533,7 +535,7 @@ impl GuildApp {
                         .text_xs()
                         .text_color(t::text_strong())
                         .child(div().size(px(10.)).rounded_full().bg(color.map(|c| rgb(c)).unwrap_or(t::faint())))
-                        .child(SharedString::from(r.clone())),
+                        .words(r.clone()),
                 );
             }
             body = body.child(small("ROLES")).child(chips);
@@ -603,6 +605,7 @@ impl GuildApp {
                         .hover(|s| s.opacity(0.9))
                         .child(tw::icon("message-circle", px(16.)).text_color(t::text_strong()))
                         .child(if is_me { "Note to Self" } else { "Message" })
+                        .says(if is_me { "Note to Self" } else { "Message" })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.user_card = None;
                             this.open_dm(who.clone(), cx);
@@ -627,6 +630,7 @@ impl GuildApp {
                     .hover(|s| s.underline())
                     .child(tw::icon("shield-check", px(12.)).text_color(t::link()))
                     .child(guild_core::dm_words::VIEW_SAFETY_NUMBER)
+                    .says(guild_core::dm_words::VIEW_SAFETY_NUMBER)
                     .on_click(cx.listener(move |this, _, w, cx| {
                         this.user_card = None;
                         this.open_safety_number(who2.clone(), w, cx);
@@ -647,10 +651,11 @@ impl GuildApp {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            .closes(cx.listener(|this, _, _, cx| {
                 this.user_card = None;
                 cx.notify();
             }))
+            .aria_label(guild_core::spoken::words().profile_of.replace("{}", &name))
             .child(div().h(px(64.)).bg(avatar_color(&aci)).opacity(0.85))
             .child(body);
         Some(deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).child(card)).with_priority(2).into_any_element())
@@ -668,7 +673,7 @@ pub(super) struct StatusForm {
 
 impl Render for StatusForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let label = |s: &'static str| div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(s);
+        let label = |s: &'static str| div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(s);
         let mut chips = div().flex().flex_wrap().gap_1();
         for (i, c) in self.choices.clone().into_iter().enumerate() {
             let on = self.clear == i;
@@ -684,7 +689,8 @@ impl Render for StatusForm {
                     .cursor_pointer()
                     .text_sm()
                     .text_color(if on { t::text_strong() } else { t::muted() })
-                    .child(c)
+                    .child(c.clone())
+                    .says_row(Role::RadioButton, c).aria_toggled(on.into())
                     .on_click(cx.listener(move |f, _, _, cx| {
                         f.clear = i;
                         cx.notify()
@@ -694,9 +700,9 @@ impl Render for StatusForm {
         div()
             .flex()
             .flex_col()
-            .child(div().text_sm().text_color(t::muted()).child("Shown next to your name in your servers' member lists and on your profile card. It's sent to your servers even if you don't share whether you're online."))
+            .child(div().text_sm().text_color(t::muted()).words("Shown next to your name in your servers' member lists and on your profile card. It's sent to your servers even if you don't share whether you're online."))
             .child(label("WHAT'S HAPPENING"))
-            .child(div().flex().gap_2().child(div().w(px(64.)).child(Input::new(&self.emoji))).child(div().flex_1().child(Input::new(&self.text))))
+            .child(div().flex().gap_2().child(div().w(px(64.)).child(Input::new(&self.emoji).aria_label("Emoji"))).child(div().flex_1().child(Input::new(&self.text).aria_label("What's happening"))))
             .child(label("CLEAR AFTER"))
             .child(chips)
     }

@@ -90,6 +90,8 @@ void main() {
     final g = _Guild();
     for (final m in [_msg('viewed'), _msg('sent', me: true), _msg(null)]) {
       await _show(tester, _Store(g), m);
+      final label = onceLook(m).label;
+      if (label.isNotEmpty) expect(find.bySemanticsLabel(label), findsOneWidget, reason: 'said once');
       await tester.tap(find.byType(ViewOnceBubble));
       await tester.pumpAndSettle();
       expect(find.byType(MediaViewer), findsNothing);

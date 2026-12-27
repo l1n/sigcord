@@ -185,7 +185,7 @@ impl GuildApp {
             .bg(rgb(0x111214))
             .child(div().w(px(cw)).h(px(ch)).rounded(px(12.)).overflow_hidden().bg(rgb(0x000000)).child(preview));
 
-        let label = |s: &'static str| div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(s);
+        let label = |s: &'static str| div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(s);
         let tab = |id: &'static str, icon: &'static str, text: &'static str, on: bool| {
             div()
                 .id(id)
@@ -201,6 +201,7 @@ impl GuildApp {
                 .when(!on, |d| d.text_color(t::muted()).hover(|s| s.bg(t::hover())))
                 .child(tw::icon(icon, px(16.)))
                 .child(text)
+                .says_tab(text, on)
         };
         let tabs = div()
             .flex()
@@ -231,11 +232,11 @@ impl GuildApp {
                         // Its kind and length ("Video · 0:04"), never its name:
                         // Android's photo picker keeps that from the phone, so
                         // core names it the same everywhere.
-                        .child(div().flex_1().min_w(px(0.)).truncate().text_color(t::text_strong()).child(SharedString::from(compose::file_label(video, length.map(|l| (l * 1000.) as u64))))),
+                        .child(div().flex_1().min_w(px(0.)).truncate().text_color(t::text_strong()).words(compose::file_label(video, length.map(|l| (l * 1000.) as u64)))),
                 )
-                .when(too_long, |d| d.child(div().pt_1().text_sm().text_color(t::danger_text()).child(SharedString::from(words.too_long.clone()))));
+                .when(too_long, |d| d.child(div().pt_1().text_sm().text_color(t::danger_text()).words(words.too_long.clone())));
             if video {
-                form = form.child(div().pt_2().text_sm().text_color(t::muted()).child(SharedString::from(words.video_note.clone())));
+                form = form.child(div().pt_2().text_sm().text_color(t::muted()).words(words.video_note.clone()));
             } else {
                 form = form.child(label("CAPTION")).child(div().rounded(px(4.)).bg(t::input_bg()).px_2().py_1().child(TextBox::new(&caption_e).appearance(false)));
             }
@@ -244,7 +245,7 @@ impl GuildApp {
             form = form
                 .child(label("TEXT"))
                 .child(div().rounded(px(4.)).bg(t::input_bg()).px_2().py_1().child(TextBox::new(&text_e).appearance(false)))
-                .children(compose::text_count(count).map(|n| div().text_xs().text_color(if count > MAX_TEXT { t::danger_text() } else { t::muted() }).child(SharedString::from(n))))
+                .children(compose::text_count(count).map(|n| div().text_xs().text_color(if count > MAX_TEXT { t::danger_text() } else { t::muted() }).words(n)))
                 .child(label("STYLE"))
                 .child(div().flex().flex_wrap().gap_1().children(words.styles.iter().enumerate().map(|(i, choice)| {
                     let (st, name) = (choice.style, SharedString::from(choice.label.clone()));
@@ -261,7 +262,8 @@ impl GuildApp {
                         .font_family(family(&l.family))
                         .when(l.bold, |d| d.font_weight(FontWeight::BOLD))
                         .text_color(t::text_strong())
-                        .child(name)
+                        .child(name.clone())
+                        .says_tab(name, i == style)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(c) = this.compose() {
                                 c.style = i;
@@ -278,6 +280,7 @@ impl GuildApp {
                         .border_2()
                         .border_color(if i == bg { t::text_strong() } else { t::sidebar() })
                         .cursor_pointer()
+                        .says_tab(guild_core::spoken::words().background.replace("{}", &(i + 1).to_string()), i == bg)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(c) = this.compose() {
                                 c.bg = i;
@@ -295,6 +298,7 @@ impl GuildApp {
                         .border_2()
                         .border_color(if i == color { t::accent() } else { t::border() })
                         .cursor_pointer()
+                        .says_tab(guild_core::spoken::color(*c), i == color)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(c) = this.compose() {
                                 c.color = i;
@@ -336,6 +340,7 @@ impl GuildApp {
                             .child(div().text_color(t::text_strong()).truncate().child(SharedString::from(d.name.clone())))
                             .child(div().text_xs().text_color(t::muted()).truncate().child(SharedString::from(d.detail.clone()))),
                     )
+                    .says_row(Role::CheckBox, guild_core::spoken::line([d.name.clone(), d.detail.clone()])).aria_toggled(on.into())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(c) = this.compose() {
                             if !c.to.remove(&id) {
@@ -365,7 +370,7 @@ impl GuildApp {
                     .border_b_1()
                     .border_color(t::border())
                     .child(Self::icon_btn("story-compose-back", "arrow-left", "Back", false).on_click(cx.listener(|this, _, _, cx| this.to_story_list(cx))))
-                    .child(div().flex_1().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child("New story")),
+                    .child(div().flex_1().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words("New story")),
             )
             .child(
                 div()
@@ -380,7 +385,7 @@ impl GuildApp {
                     .child(form)
                     .child(label("SEND TO"))
                     .child(send_to)
-                    .children(error.map(|e| div().pt_2().text_sm().text_color(t::danger_text()).child(SharedString::from(e)))),
+                    .children(error.map(|e| div().pt_2().text_sm().text_color(t::danger_text()).words(e))),
             )
             .child(
                 div().p_3().border_t_1().border_color(t::border()).flex().justify_end().child(

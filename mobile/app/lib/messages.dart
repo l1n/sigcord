@@ -10,6 +10,7 @@ import 'attachments.dart';
 import 'call_ui.dart';
 import 'calls.dart' show isCallChannel;
 import 'commands.dart';
+import 'chat_style.dart';
 import 'composer_held.dart';
 import 'composer_lists.dart';
 import 'composer_notice.dart';
@@ -26,6 +27,7 @@ import 'expressions.dart';
 import 'sticker_suggest.dart';
 import 'emoji.dart';
 import 'in_common.dart';
+import 'emoji_info.dart' show showEmojiInfo;
 import 'emoji_use.dart' show quickReactionsOf;
 import 'follows.dart';
 import 'jump.dart';
@@ -42,6 +44,7 @@ import 'people_sheet.dart';
 import 'quick_react.dart';
 import 'reports.dart';
 import 'rich.dart';
+import 'screen_reader.dart';
 import 'sending.dart';
 import 'slash_builtin.dart' show newestSeen, runSlash;
 import 'special.dart';
@@ -192,6 +195,9 @@ class _ChannelViewState extends State<ChannelView> {
   /// Where the message list is, and jumps in it (jump.dart).
   final _jumps = ChatJumps();
 
+  /// Which messages a screen reader says as they come (screen_reader.dart).
+  final _news = News();
+
   @override
   void initState() {
     super.initState();
@@ -289,6 +295,8 @@ class _ChannelViewState extends State<ChannelView> {
 
   Future<void> _send() async {
     if (_sending) return;
+    // (Send becomes the microphone once there's nothing to send.)
+    readerTo(focus);
     final seen = newestSeen(store.messages);
     _sending = true;
     final String t;
@@ -376,11 +384,13 @@ class _ChannelViewState extends State<ChannelView> {
       _sending = false;
     }
     if (!mounted) return;
-    final (typed, picked, files, once, reply) = (text.text, text.mentions, pending, _viewOnce, store.replyTo);
+    final (typed, picked, files, once) = (text.text, text.mentions, pending, _viewOnce);
+    // View-once media goes without the reply, which stays.
+    final reply = once ? null : store.replyTo;
     setState(_clearPending);
     _notice.clear();
     text.clear();
-    store.setReply(null);
+    if (reply != null) store.setReply(null);
     if (await store.schedule(due, group: chat, text: once ? '' : t, files: files, reply: reply, viewOnce: once)) return;
     // Refused: all of it comes back, as a send's does.
     if (!mounted || _group != chat) return store.drafts.giveBack(chat, typed, picked, files, once);
@@ -403,16 +413,14 @@ class _ChannelViewState extends State<ChannelView> {
     }
 
     final files = await pickAttachments(context,
-        waiting: pending,
-        poll: now ? () => start(showCreatePoll) : null,
-        contact: now ? () => start(showShareContact) : null,
-        failed: _notice.show);
+        waiting: pending, now: now, poll: () => start(showCreatePoll), contact: () => start(showShareContact), failed: _notice.show);
     _stageAll(files);
   }
 
   @override
   Widget build(BuildContext context) {
     final msgs = store.messages;
+    _news.look(store.group, msgs);
     final ch = store.channel!;
     final timedOut = store.isHome ? null : store.timedOutUntil;
     final request = ch['request'] == true;
@@ -467,6 +475,7 @@ class _ChannelViewState extends State<ChannelView> {
       // Core's words, the computer's too: "Message #general", "Message @Ada".
       hint = Pure.composerPlaceholder(ch['kind'] as String?, ch['name'] as String?, noteToSelf: ch['note_to_self'] == true);
     }
+    final mine = ChatStyles.of(store).mine(ch['group'] as String?);
     final messages = Column(children: [
       if (ch['safety_changed'] == true) SafetyBanner(store: store, ch: ch),
       if (isCallChannel(ch['kind'] as String?)) VoiceJoinBar(store: store, ch: ch),
@@ -477,11 +486,13 @@ class _ChannelViewState extends State<ChannelView> {
             final byHand =
                 (n is ScrollUpdateNotification && n.dragDetails != null) || (n is OverscrollNotification && n.dragDetails != null);
             if (byHand && n.metrics.extentAfter < 400) store.reachedTop();
+            // Back down to the last one here, when newer ones were let go.
+            if (n is ScrollUpdateNotification && n.metrics.extentBefore < 400) store.reachedBottom();
             return false;
           },
           // The NEW line, its bar, Jump to present, and jumps to a
           // reply's original (jump.dart).
-          child: JumpList(
+          child: ChatWallpaper(store: store, child: JumpList(
             jumps: _jumps,
             messages: msgs,
             padding: const EdgeInsets.only(top: 12, bottom: 8),
@@ -493,6 +504,7 @@ class _ChannelViewState extends State<ChannelView> {
             place: store.group,
             spots: store.scrollSpots,
             reachBack: store.reachBack,
+            moreBelow: store.moreBelow,
             back: store.back,
             onNewest: store.readWaits ? (scrolled) => store.reachedNewest(scrolled: scrolled) : null,
             unread: store.unreadDismissed ? null : marker,
@@ -515,18 +527,18 @@ class _ChannelViewState extends State<ChannelView> {
                 child: MessageTile(
                     store: store, msg: m, grouped: grouped, onEdit: _startEdit, onQuote: (q) => _jumps.toOriginal(q, reachBack: store.reachBack)),
               );
-              if (m['imported'] != true) return tile;
+              if (m['imported'] != true) return JustCame(now: _news.has(m), child: tile);
               // History shared with us when we joined (by an admin's client, or
               // by our own phone for a newly linked device): dimmed, with
               // one divider where it ends and our own history starts.
               final newer = idx + 1 < msgs.length ? msgs[idx + 1] : null;
               final last = newer == null || newer['imported'] != true;
               return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Opacity(opacity: 0.62, child: tile),
+                Opacity(opacity: Palette.onPaper ? 1 : 0.62, child: tile),
                 if (last) const ImportedDivider(),
               ]);
             },
-          ),
+          )),
         ),
       ),
     ]);
@@ -604,15 +616,19 @@ class _ChannelViewState extends State<ChannelView> {
             padding: const EdgeInsets.fromLTRB(16, 6, 4, 6),
             child: Row(children: [
               Expanded(
-                child: Row(children: [
-                  Text('Replying to ', style: TextStyle(color: Palette.muted)),
-                  Flexible(
-                    child: EmojiText(replyName(store.replyTo!),
-                        store: store, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
-                  ),
-                ]),
+                // View-once media goes without it (core's attach_menu).
+                child: _viewOnce && pending.isNotEmpty && editing == null
+                    ? EmojiText(Pure.noReply('view_once', replyName(store.replyTo!)),
+                        key: const ValueKey('no-reply'), store: store, style: TextStyle(color: Palette.muted))
+                    : Row(children: [
+                        Text('Replying to ', style: TextStyle(color: Palette.muted)),
+                        Flexible(
+                          child: EmojiText(replyName(store.replyTo!),
+                              store: store, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
+                        ),
+                      ]),
               ),
-              IconButton(icon: const Icon(Icons.close, size: 18), onPressed: () => store.setReply(null)),
+              IconButton(tooltip: Pure.spoken('cancel_reply'), icon: const Icon(Icons.close, size: 18), onPressed: () => store.setReply(null)),
             ]),
           ),
         ComposerListsView(lists: _lists),
@@ -632,7 +648,7 @@ class _ChannelViewState extends State<ChannelView> {
             child: Row(children: [
               if (editing == null && _recording == null)
                 IconButton(
-                  tooltip: canSend ? 'Attach a file or start a poll' : 'Attach a file',
+                  tooltip: Pure.attachMenu(now: canSend)['tip'] as String,
                   onPressed: staging ? () => _attach(context, now: canSend) : null,
                   icon: Icon(Icons.add_circle_rounded, color: Palette.muted),
                 ),
@@ -652,7 +668,7 @@ class _ChannelViewState extends State<ChannelView> {
                 // keyboard with it.
                 key: const ValueKey('composer-box'),
                 child: _recording != null
-                    ? _RecordingBar(elapsed: _recording!, cancelling: _cancelling)
+                    ? RecordingBar(elapsed: _recording!, cancelling: _cancelling)
                     : Actions(
                         // Pictures pasted or from the keyboard wait above it like
                         // an attached file (paste.dart); into an edit too, where
@@ -699,10 +715,13 @@ class _ChannelViewState extends State<ChannelView> {
                 IconButton(
                   tooltip: 'Save edit',
                   onPressed: ready ? _send : null,
-                  icon: Icon(Icons.check_circle_rounded, color: ready ? Palette.blurple : Palette.muted),
+                  icon: ready && mine != null
+                      ? MineIcon(Icons.check_rounded, mine: mine)
+                      : Icon(Icons.check_circle_rounded, color: ready ? Palette.blurple : Palette.muted),
                 )
               else if (ready)
                 SendButton(
+                  mine: mine,
                   onSend: canSend ? _send : null,
                   // Slowmode will be over by then. A voice message goes now.
                   onSchedule: ch['can_send'] == true && !pending.any((f) => f.voice) ? _schedule : null,
@@ -710,11 +729,16 @@ class _ChannelViewState extends State<ChannelView> {
               else
                 MicButton(
                   store: store,
+                  chat: () => store.group,
+                  send: store.sendVoice,
                   enabled: canSend,
-                  onState: (elapsed, cancelling) => setState(() {
-                    _recording = elapsed;
-                    _cancelling = cancelling;
-                  }),
+                  onState: (elapsed, cancelling) {
+                    if (!mounted) return;
+                    setState(() {
+                      _recording = elapsed;
+                      _cancelling = cancelling;
+                    });
+                  },
                   onKept: _keepVoice,
                 ),
             ]),
@@ -949,6 +973,7 @@ class PackImage extends StatelessWidget {
             height: size,
             fit: BoxFit.contain,
             gaplessPlayback: true,
+            excludeFromSemantics: true,
             frameBuilder: placeholder ? (_, child, frame, now) => frame == null && !now ? shape(size) : child : null,
             filterQuality: FilterQuality.medium);
       },
@@ -974,7 +999,7 @@ class ImportedDivider extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
         child: Row(children: [
-          Expanded(child: Divider(color: Palette.divider)),
+          Expanded(child: Divider(color: Palette.line)),
           const SizedBox(width: 8),
           Icon(Icons.history_rounded, size: 14, color: Palette.muted),
           const SizedBox(width: 4),
@@ -984,7 +1009,7 @@ class ImportedDivider extends StatelessWidget {
                 textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Palette.muted)),
           ),
           const SizedBox(width: 8),
-          Expanded(child: Divider(color: Palette.divider)),
+          Expanded(child: Divider(color: Palette.line)),
         ]),
       );
 }
@@ -1082,7 +1107,7 @@ class CallLine extends StatelessWidget {
               border: Border.all(color: state == 'ringing' || state == 'missed' ? color.withValues(alpha: 0.45) : Palette.divider),
             ),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Row(mainAxisSize: MainAxisSize.min, children: [
+              ExcludeSemantics(child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Icon(icon, size: 18, color: color),
                 const SizedBox(width: 8),
                 Flexible(
@@ -1092,9 +1117,9 @@ class CallLine extends StatelessWidget {
                     style: TextStyle(color: color, fontSize: 14.5, fontWeight: FontWeight.w500),
                   ),
                 ),
-              ]),
+              ])),
               const SizedBox(height: 2),
-              Text(Pure.whenLabel(sentAt), style: TextStyle(color: Palette.muted, fontSize: 11.5)),
+              Text(Pure.whenLabel(sentAt), semanticsLabel: '', style: TextStyle(color: Palette.muted, fontSize: 11.5)),
               if (join != null) ...[
                 const SizedBox(height: 6),
                 FilledButton.icon(
@@ -1169,7 +1194,7 @@ class MessageTile extends StatelessWidget {
     // Posted through a webhook: its name (with an APP tag), not its host's.
     final webhook = msg['webhook'] as String?;
     final name = webhook ?? msg['author_name'] as String;
-    final color = webhook != null ? null : roleColor(msg['author_color']);
+    final color = webhook != null ? null : roleColor(msg['author_color']) ?? ChatStyles.of(store).nameOf(msg);
     final spans = spansOf(msg);
     final quote = msg['quote'] as Map<String, dynamic>?;
     final sticker = msg['sticker'] as Map<String, dynamic>?;
@@ -1192,12 +1217,16 @@ class MessageTile extends StatelessWidget {
 
     void openProfile(String aci) => openMember(aci);
 
+    // What the message's own line says already (Pure.spokenMessage) is left
+    // out here for a screen reader; the rest are stops after it.
     final content = <Widget>[
-      if (msg['crosspost'] is String && !deleted) CrosspostLine(store: store, source: msg['crosspost'] as String),
+      if (msg['crosspost'] is String && !deleted) ExcludeSemantics(child: CrosspostLine(store: store, source: msg['crosspost'] as String)),
       // A shared contact, payment, gift badge, story reply or reaction (special.dart).
-      if (specialOf(msg) case final s?) SpecialPart(store: store, special: s),
+      if (specialOf(msg) case final s?)
+        ExcludeSemantics(excluding: s['kind'] != 'contact' && s['story'] == null, child: SpecialPart(store: store, special: s)),
       if (deleted)
-        Text('This message was deleted.', style: TextStyle(color: Palette.muted, fontStyle: FontStyle.italic))
+        ExcludeSemantics(
+            child: Text('This message was deleted.', style: TextStyle(color: Palette.muted, fontStyle: FontStyle.italic)))
       else if (viewOnce)
         Padding(padding: const EdgeInsets.only(top: 2), child: ViewOnceBubble(store: store, msg: msg))
       else if (poll != null)
@@ -1216,15 +1245,18 @@ class MessageTile extends StatelessWidget {
               groupMentions: ((msg['group_mentions'] as List?) ?? const []).cast<Json>()),
         )
       else if (spans.isNotEmpty)
-        SendingFade(
-          sending: sending,
-          child: MessageText(
-              store: store,
-              spans: spans,
-              size: onlyEmoji ? 48 : 22,
-              edited: msg['edited'] == true,
-              onMention: openMember,
-              groupMentions: ((msg['group_mentions'] as List?) ?? const []).cast<Json>()),
+        ExcludeSemantics(
+          child: SendingFade(
+            sending: sending && !Palette.onPaper,
+            child: MessageText(
+                store: store,
+                spans: spans,
+                color: sending && Palette.onPaper ? Palette.muted : null,
+                size: onlyEmoji ? 48 : 22,
+                edited: msg['edited'] == true,
+                onMention: openMember,
+                groupMentions: ((msg['group_mentions'] as List?) ?? const []).cast<Json>()),
+          ),
         ),
       for (final a in files) SendingOver(msg: msg, actions: sendingActions, child: AttachmentView(store: store, a: a, msg: msg)),
       // Ours, opened or played: "Viewed" / "Played by Ada" (viewed.dart).
@@ -1241,11 +1273,13 @@ class MessageTile extends StatelessWidget {
           child: SendingFade(sending: sending, child: ChatSticker(store: store, sticker: sticker)),
         ),
       if (reactions.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.only(top: 6),
-          child: Wrap(spacing: 6, runSpacing: 6, children: [
-            for (final r in reactions) ReactionChip(store: store, msg: msg, r: r),
-          ]),
+        ExcludeSemantics(
+          child: Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final r in reactions) ReactionChip(store: store, msg: msg, r: r),
+            ]),
+          ),
         ),
     ];
 
@@ -1273,20 +1307,29 @@ class MessageTile extends StatelessWidget {
             padding: const EdgeInsets.only(left: 6), child: ExpiryCountdown(expiresIn: expiresIn, expiresAt: msg['expires_at'] as int?)),
     ];
 
-    return Container(
+    final menu = deleted || compact || sending || msg['ephemeral'] == true ? null : () => _actions(context);
+    return MessageStop(
+      msg: msg,
+      onMenu: menu,
+      actions: menu == null ? const {} : _spokenActions(context, reactions, quote, canQuickReact ? quickReact : null),
+      child: Container(
       decoration: mentionsMe
           ? BoxDecoration(
-              color: Palette.mentionBar.withAlpha(0x1A),
+              color: Palette.wash(Palette.mentionBar, 0x1A),
               border: Border(left: BorderSide(color: Palette.mentionBar, width: 2)),
             )
           : null,
       child: InkWell(
-        onLongPress: deleted || compact || sending || msg['ephemeral'] == true ? null : () => _actions(context),
-        child: DoubleTapToReact(onDoubleTap: canQuickReact ? quickReact : null, child: Padding(
+        excludeFromSemantics: true,
+        // A keyboard has no way to hold it, and its focus was a second,
+        // silent stop.
+        canRequestFocus: false,
+        onLongPress: menu,
+        child: DoubleTapToReact(onDoubleTap: canQuickReact ? quickReact : null, child: Parts(child: Padding(
           padding: bare ? const EdgeInsets.symmetric(vertical: 2) : EdgeInsets.fromLTRB(mentionsMe ? 14 : 16, grouped ? 2 : 14, 16, 2),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             if (quote != null)
-              GestureDetector(
+              ExcludeSemantics(child: GestureDetector(
                 key: const ValueKey('quote'),
                 behavior: HitTestBehavior.opaque,
                 onTap: onQuote == null ? null : () => onQuote!(quote),
@@ -1298,10 +1341,11 @@ class MessageTile extends StatelessWidget {
                       height: 12,
                       margin: const EdgeInsets.only(top: 6, right: 6),
                       decoration: BoxDecoration(
-                        border: Border(left: BorderSide(color: Palette.divider, width: 2), top: BorderSide(color: Palette.divider, width: 2)),
+                        border: Border(left: BorderSide(color: Palette.line, width: 2), top: BorderSide(color: Palette.line, width: 2)),
                         borderRadius: const BorderRadius.only(topLeft: Radius.circular(6)),
                       ),
                     ),
+                    // Spoken: by the message, whose action goes to it.
                     GestureDetector(
                       onLongPress: quote['webhook'] == true || quote['author'] is! String ? null : () => openProfile(quote['author'] as String),
                       child: EmojiText('@${quote['author_name']} ',
@@ -1316,9 +1360,9 @@ class MessageTile extends StatelessWidget {
                     ),
                   ]),
                 ),
-              ),
+              )),
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              if (!bare) SizedBox(
+              if (!bare) ExcludeSemantics(child: SizedBox(
                 width: 44,
                 child: grouped
                     ? (meta.isEmpty
@@ -1329,11 +1373,13 @@ class MessageTile extends StatelessWidget {
                           ))
                     : webhook != null
                         ? GestureDetector(
+                            // Spoken: by the message, whose action opens it.
                             key: const ValueKey('webhook-avatar'),
                             onTap: () => showWebhookCard(context, store, msg, onViewHost: openProfile),
                             child: WebhookAvatar(store: store, name: name, picture: msg['webhook_avatar'] as Json?, radius: 20),
                           )
                         : GestureDetector(
+                            // Spoken: by the message, whose action opens it.
                             key: const ValueKey('author-face'),
                             onTap: () => openProfile(msg['author'] as String),
                             onLongPress: () => openProfile(msg['author'] as String),
@@ -1341,12 +1387,12 @@ class MessageTile extends StatelessWidget {
                             // Discord's; the role colour is the name's.
                             child: PersonAvatar(store: store, name: name, seed: msg['author'] as String, radius: 20),
                           ),
-              ),
+              )),
               if (!bare) const SizedBox(width: 10),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   if (!grouped)
-                    Padding(
+                    ExcludeSemantics(child: Padding(
                       padding: const EdgeInsets.only(bottom: 2),
                       child: MessageHeading(who: [
                         Flexible(
@@ -1369,15 +1415,46 @@ class MessageTile extends StatelessWidget {
                         Text(Pure.whenLabel(msg['sent_at'] as int), style: TextStyle(fontSize: 11.5, color: Palette.muted)),
                         ...meta,
                       ]),
-                    ),
+                    )),
                   ...content,
                 ]),
               ),
             ]),
           ]),
-        )),
+        ))),
       ),
-    );
+    ));
+  }
+
+  /// What a screen reader offers beside the menu: all that others reach by
+  /// a swipe, two taps, or a tap on one part of the message.
+  Map<String, VoidCallback> _spokenActions(BuildContext context, List<Json> reactions, Json? quote, VoidCallback? quickReact) {
+    final actions = messageActions(msg);
+    void profile(String aci) => openPerson(context, store, aci);
+    String named(Json r) => r['custom'] is Map ? Pure.spokenEmoji((r['custom'] as Map)['name'] as String? ?? '') : r['label'] as String? ?? '';
+    final quick = quickReactionsOf(store).emoji.first;
+    final webhook = msg['webhook'] as String?;
+    final spans = spansOf(msg);
+    return {
+      if (actions.canReply) Pure.chatWords['reply'] as String: () => onReply != null ? onReply!(msg) : store.setReply(msg),
+      if (quickReact != null && !reactions.any((r) => r['label'] == quick)) Pure.spoken('react_with', quick): quickReact,
+      if (actions.canReact)
+        for (final r in reactions.take(5))
+          Pure.spoken(r['me'] == true || r['me_burst'] == true ? 'take_back' : 'react_with', named(r)): () => reactAs(store, msg, r),
+      if (reactions.isNotEmpty) Pure.chatWords['view_reactions'] as String: () => showReactors(context, store, msg, reactions.first),
+      if (quote != null && onQuote != null) Pure.spoken('go_to_quoted'): () => onQuote!(quote),
+      for (final s in spans)
+        if (s['link'] case final String url) Pure.spoken('open_link', Uri.tryParse(url)?.host ?? url): () => openLink(store, url),
+      Pure.spoken('profile_of', webhook ?? msg['author_name'] as String? ?? ''): webhook != null
+          ? () => showWebhookCard(context, store, msg, onViewHost: profile)
+          : () => profile(msg['author'] as String),
+      for (final s in spans)
+        if (s['mention'] case final String aci)
+          Pure.spoken('profile_of', ((s['segment'] as Map?)?['text'] as String? ?? '').replaceFirst('@', '')): () => profile(aci),
+      for (final s in spans)
+        if (s['segment'] case final Json seg when seg['t'] == 'custom')
+          Pure.spoken('about_emoji', Pure.spokenEmoji(seg['name'] as String? ?? '')): () => showEmojiInfo(context, store, seg),
+    };
   }
 
   Future<void> _actions(BuildContext context) async {
@@ -1434,7 +1511,7 @@ class MessageTile extends StatelessWidget {
                 // Signal's six and its "more": 40 each, to fit a 320 wide phone.
                 Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
                   for (final e in quickReactionsOf(store).emoji)
-                    InkWell(
+                    Semantics(button: true, label: Pure.spoken('react_with', e), child: InkWell(
                       borderRadius: BorderRadius.circular(24),
                       onTap: () {
                         Navigator.pop(ctx);
@@ -1448,11 +1525,11 @@ class MessageTile extends StatelessWidget {
                         child: CircleAvatar(
                           radius: 20,
                           backgroundColor: burst ? const Color(0xFF3B2F4A) : Palette.rail,
-                          child: EmojiGlyph(e, store: store, size: 24),
+                          child: ExcludeSemantics(child: EmojiGlyph(e, store: store, size: 24)),
                         ),
                       ),
-                    ),
-                  InkWell(
+                    )),
+                  Semantics(button: true, label: words['add_reaction'] as String, child: InkWell(
                     borderRadius: BorderRadius.circular(24),
                     onTap: () async {
                       Navigator.pop(ctx);
@@ -1463,7 +1540,7 @@ class MessageTile extends StatelessWidget {
                         radius: 20,
                         backgroundColor: Palette.rail,
                         child: Icon(Icons.add_reaction_outlined, color: Palette.muted, size: 22)),
-                  ),
+                  )),
                 ]),
               if (store.emoji.isNotEmpty && canReact) ...[
                 Padding(
@@ -1474,7 +1551,8 @@ class MessageTile extends StatelessWidget {
                   for (final e in store.emoji)
                     Tooltip(
                       message: ':${e['name']}:',
-                      child: InkWell(
+                      excludeFromSemantics: true,
+                      child: Semantics(button: true, label: Pure.spoken('react_with', Pure.spokenEmoji(e['name'] as String)), child: InkWell(
                         borderRadius: BorderRadius.circular(10),
                         onTap: () {
                           Navigator.pop(ctx);
@@ -1485,7 +1563,7 @@ class MessageTile extends StatelessWidget {
                           decoration: BoxDecoration(color: Palette.rail, borderRadius: BorderRadius.circular(10)),
                           child: PackImage.segment(store, e, 32),
                         ),
-                      ),
+                      )),
                     ),
                 ]),
               ],
@@ -1585,6 +1663,12 @@ class MessageTile extends StatelessWidget {
   }
 }
 
+/// A reaction's chip, tapped: ours is taken back (a super one if that's all
+/// we gave), or a plain one added.
+Future<void> reactAs(GuildStore store, Json msg, Json r) => r['me'] != true && r['me_burst'] == true
+    ? store.react(msg, r['emoji'] as Json, false, burst: true)
+    : store.react(msg, r['emoji'] as Json, r['me'] != true);
+
 /// The colour super reactions glow in.
 const superGlow = Color(0xFFFF73FA);
 
@@ -1641,13 +1725,8 @@ class _ReactionChipState extends State<ReactionChip> with SingleTickerProviderSt
       message: Pure.reactionTip(r),
       child: InkWell(
         borderRadius: BorderRadius.circular(8),
-        // Tapping takes ours back (a super one if that's all we gave), or
-        // adds a plain one.
-        onTap: !messageActions(widget.msg).canReact
-            ? null
-            : () => r['me'] != true && r['me_burst'] == true
-                ? store.react(widget.msg, r['emoji'] as Map<String, dynamic>, false, burst: true)
-                : store.react(widget.msg, r['emoji'] as Map<String, dynamic>, r['me'] != true),
+        onTap: !messageActions(widget.msg).canReact ? null : () => reactAs(store, widget.msg, r),
+        // Spoken: by the message, whose actions add it, take it back and list who.
         onLongPress: () => showReactors(context, store, widget.msg, r),
         child: AnimatedBuilder(
           animation: pulse,
@@ -1704,10 +1783,10 @@ class EphemeralNote extends StatelessWidget {
         Icon(Icons.visibility_outlined, size: 14, color: muted),
         const SizedBox(width: 4),
         Text('Only you can see this · ', style: TextStyle(fontSize: 12, color: muted)),
-        InkWell(
+        Semantics(container: true, button: true, child: InkWell(
           onTap: () => store.dismissEphemeral(msg),
           child: Text('Dismiss message', style: TextStyle(fontSize: 12, color: Palette.link)),
-        ),
+        )),
       ]),
     );
   }
@@ -1922,31 +2001,6 @@ class _ExpiryCountdownState extends State<ExpiryCountdown> {
         Icon(Icons.timer_outlined, size: 13, color: Palette.muted),
         const SizedBox(width: 2),
         Text(label, style: TextStyle(fontSize: 11, color: Palette.muted, fontFeatures: const [FontFeature.tabularFigures()])),
-      ]),
-    );
-  }
-}
-
-/// "Recording 0:03 · slide left to cancel", while the mic is held.
-class _RecordingBar extends StatelessWidget {
-  const _RecordingBar({required this.elapsed, required this.cancelling});
-  final Duration elapsed;
-  final bool cancelling;
-  @override
-  Widget build(BuildContext context) {
-    final s = elapsed.inSeconds;
-    return Container(
-      height: 44,
-      padding: const EdgeInsets.symmetric(horizontal: 14),
-      decoration: BoxDecoration(color: Palette.input, borderRadius: BorderRadius.circular(22)),
-      child: Row(children: [
-        Icon(Icons.fiber_manual_record, size: 14, color: cancelling ? Palette.muted : Palette.dangerFill),
-        const SizedBox(width: 8),
-        Text(Pure.clock(s * 1000),
-            style: TextStyle(fontWeight: FontWeight.w700, color: Palette.header, fontFeatures: const [FontFeature.tabularFigures()])),
-        const Spacer(),
-        Text(cancelling ? 'Release to cancel' : '‹ Slide left to cancel',
-            style: TextStyle(color: cancelling ? Palette.danger : Palette.muted, fontSize: 13)),
       ]),
     );
   }

@@ -22,6 +22,7 @@ class CantLoadHere extends StatelessWidget {
       button: true,
       label: 'Can’t load this picture on this network. Tap to retry',
       excludeSemantics: true,
+      onTap: store.retryFiles,
       child: Material(
         color: Palette.sidebar,
         borderRadius: BorderRadius.circular(8),

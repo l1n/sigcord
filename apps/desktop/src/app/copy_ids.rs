@@ -150,7 +150,7 @@ impl GuildApp {
             .gap_0p5()
             .text_sm()
             .font_weight(FontWeight::MEDIUM)
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            .closes(cx.listener(|this, _, _, cx| {
                 this.copy_menu = None;
                 cx.notify();
             }))
@@ -206,7 +206,7 @@ pub fn settings_section(app: Entity<GuildApp>, on: bool) -> Div {
                             "Adds Copy ID items to right-click menus: servers, categories, channels, threads, messages, people, emoji and sticker packs. IDs only go to your clipboard. Only on this computer.",
                         )),
                 )
-                .child(div().flex_none().debug_selector(|| "developer-mode".into()).child(Switch::new("developer-mode").checked(on).on_click(move |on: &bool, _, cx| {
+                .child(div().flex_none().debug_selector(|| "developer-mode".into()).child(Switch::new("developer-mode").accessibility_label("Developer Mode").checked(on).on_click(move |on: &bool, _, cx| {
                     let on = *on;
                     app.update(cx, |a, cx| a.set_developer_mode(on, cx));
                 }))),

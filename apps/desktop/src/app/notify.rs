@@ -512,6 +512,7 @@ impl GuildApp {
                             .flex_none()
                             .cursor_pointer()
                             .child(tw::icon("x", px(14.)).text_color(t::faint()))
+                            .says("Dismiss")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 if i < this.toasts.len() {
@@ -520,6 +521,7 @@ impl GuildApp {
                                 cx.notify();
                             })),
                     )
+                    .says(guild_core::spoken::line([toast.title.clone(), toast.body.clone()]))
                     .on_click(cx.listener(move |this, _, w, cx| {
                         if i < this.toasts.len() {
                             this.toasts.remove(i);
@@ -597,7 +599,7 @@ impl GuildApp {
                 .gap_0p5()
                 .text_sm()
                 .font_weight(FontWeight::MEDIUM)
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                .closes(cx.listener(|this, _, _, cx| {
                     this.chan_menu = None;
                     cx.notify();
                 }))
@@ -622,6 +624,7 @@ impl GuildApp {
         let manage_items = self.chan_manage_items(&menu, cx);
         // Developer Mode's ids, for any kind of channel or chat (copy_ids.rs).
         let copy_ids = self.copy_rows("chan-menu-copy", &guild_core::engine::copy_ids::CopyTarget::Channel { group: menu.group.clone() }, cx);
+        let style = group_id(&menu.group).ok().map(|g| self.chat_style_row("chan-menu-style", guild_core::chat_style::Place::Chat(g), cx));
         let g = menu.group.clone();
         let panel = div()
             .id("chan-menu")
@@ -638,7 +641,7 @@ impl GuildApp {
             .gap_0p5()
             .text_sm()
             .font_weight(FontWeight::MEDIUM)
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            .closes(cx.listener(|this, _, _, cx| {
                 this.chan_menu = None;
                 cx.notify();
             }))
@@ -656,6 +659,7 @@ impl GuildApp {
                         .cursor_pointer()
                         .hover(|s| s.bg(t::accent()).text_color(t::on_accent()))
                         .child(guild_core::app_words::MARK_READ)
+                        .says(guild_core::app_words::MARK_READ)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Ok(gid) = group_id(&g) {
                                 this.client.mark_read(&gid);
@@ -671,6 +675,7 @@ impl GuildApp {
             .children(dm_items)
             .children(group_items)
             .children(spam_items)
+            .children(style)
             .children(manage_items)
             .children(copy_ids);
         Some(deferred(anchored().position(menu.at).snap_to_window_with_margin(px(8.)).child(panel)).with_priority(2).into_any_element())

@@ -330,7 +330,7 @@ class _FavouritesSheetState extends State<FavouritesSheet> {
         const SizedBox(height: 8),
         Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 8, children: [
           for (var i = 0; i < math.min(most, slots.length + 1); i++)
-            GestureDetector(
+            Semantics(button: true, label: i < slots.length ? null : Pure.spoken('picture'), child: GestureDetector(
               key: ValueKey('quick-slot-$i'),
               onTap: () => _pick(i),
               child: Container(
@@ -340,7 +340,7 @@ class _FavouritesSheetState extends State<FavouritesSheet> {
                 decoration: BoxDecoration(color: keyColor, shape: BoxShape.circle),
                 child: i < slots.length ? MapStickerFace(src: src, s: slots[i], size: 28) : Icon(Icons.add_rounded, color: Palette.muted),
               ),
-            ),
+            )),
         ]),
       ]),
     );

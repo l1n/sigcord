@@ -56,7 +56,7 @@ impl Render for OwnUsernameSection {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let v: OwnUsernameView = self.app.read(cx).client.own_username();
         let code = self.code(v.link.as_deref());
-        let small = |s: &'static str| div().text_xs().text_color(t::faint()).child(s);
+        let small = |s: &'static str| div().text_xs().text_color(t::faint()).words(s);
         div()
             .debug_selector(|| "own-username".into())
             .flex()
@@ -70,7 +70,7 @@ impl Render for OwnUsernameSection {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(div().min_w(px(0.)).text_color(t::text_strong()).font_weight(FontWeight::SEMIBOLD).child(SharedString::from(name.clone())))
+                    .child(div().min_w(px(0.)).text_color(t::text_strong()).font_weight(FontWeight::SEMIBOLD).words(name.clone()))
                     .child(self.copy_button(false, v.copy, name, cx))
             }))
             .child(div().pt_1().child(small(v.note)))
@@ -88,7 +88,7 @@ impl Render for OwnUsernameSection {
                             .flex()
                             .flex_col()
                             .gap_2()
-                            .children(v.link.clone().map(|link| div().text_sm().text_color(t::text()).child(SharedString::from(link))))
+                            .children(v.link.clone().map(|link| div().text_sm().text_color(t::text()).words(link)))
                             .children(v.link.clone().map(|link| div().flex().child(self.copy_button(true, v.copy_link, link, cx))))
                             .child(small(note)),
                     )
@@ -117,6 +117,7 @@ impl GuildApp {
                 .child(tw::icon("copy", px(14.)).text_color(t::muted()))
                 .child(div().flex_none().text_sm().text_color(t::text_strong()).child(v.menu))
                 .child(div().flex_1().min_w(px(0.)).truncate().text_right().text_xs().text_color(t::muted()).child(SharedString::from(name.clone())))
+                .says(guild_core::spoken::line([v.menu.to_string(), name.clone()]))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.faces.menu = false;
                     copy(name.clone(), What::Text, cx);

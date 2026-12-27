@@ -579,6 +579,7 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
           child: Focus(
             focusNode: _keys,
             autofocus: true,
+            includeSemantics: false,
             child: Scaffold(resizeToAvoidBottomInset: false, body: _map(v)),
           ),
         ),
@@ -838,7 +839,7 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
             elevation: 3,
             borderRadius: BorderRadius.circular(24),
             clipBehavior: Clip.antiAlias,
-            child: InkWell(
+            child: Semantics(button: true, child: InkWell(
               key: const ValueKey('map-sharing'),
               onTap: sharing,
               child: Padding(
@@ -856,7 +857,7 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
                   ),
                 ]),
               ),
-            ),
+            )),
           ),
           const SizedBox(height: 6),
           if (_credited)
@@ -927,7 +928,7 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
       key: ValueKey('map-sticker-${s['from'] ?? 'me'}-$id'),
       left: p.dx - half - 2,
       top: p.dy - half - 2,
-      child: GestureDetector(
+      child: Semantics(button: true, label: s['title'] as String?, excludeSemantics: true, onTap: () => _openSticker(s), child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () {
           HapticFeedback.selectionClick();
@@ -953,7 +954,7 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
               borderRadius: BorderRadius.circular(10), border: Border.all(width: 2, color: (s['from'], id) == _sticker ? Palette.accent : Colors.transparent)),
           child: MapStickerFace(src: src, s: s, size: px),
         ),
-      ),
+      )),
     );
   }
 

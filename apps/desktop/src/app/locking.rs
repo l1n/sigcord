@@ -156,8 +156,6 @@ pub fn call_card(app: &Entity<GuildApp>, call: CallScreen) -> AnyElement {
         let (app, what) = (app.clone(), b.id);
         call_ui::answer_btn(id, icon, b.label, rgb(bg), rgb(hover))
             .debug_selector(move || id.into())
-            .role(Role::Button)
-            .aria_label(b.label)
             .on_click(move |_, _, cx| app.update(cx, |a, cx| a.lock_press(what, cx)))
     });
     div()
@@ -172,8 +170,8 @@ pub fn call_card(app: &Entity<GuildApp>, call: CallScreen) -> AnyElement {
         .flex_col()
         .items_center()
         .gap_2()
-        .child(said("app-lock-caller", call.title.clone()).text_xl().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(tw::line(&call.title, px(24.))))
-        .child(said("app-lock-call-status", call.status.clone()).text_sm().text_color(if call.bad { t::danger_text() } else { t::muted() }).child(SharedString::from(call.status)))
+        .child(said("app-lock-caller", call.title.clone()).text_xl().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words_line(&call.title, px(24.)))
+        .child(said("app-lock-call-status", call.status.clone()).text_sm().text_color(if call.bad { t::danger_text() } else { t::muted() }).words(call.status))
         .child(div().pt_3().flex().gap_10().children(buttons))
         .into_any_element()
 }

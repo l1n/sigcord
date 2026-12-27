@@ -4,6 +4,7 @@
 //! the part Signal doesn't have.
 
 use crate::app::GuildApp;
+use crate::says::Words as _;
 use crate::theme as t;
 use crate::twemoji as tw;
 use gpui_kit::component::button::*;
@@ -33,14 +34,7 @@ pub fn needs_restore(dir: &Path) -> bool {
 /// Restore `file` into `dir` (before the client starts there), saying
 /// what went wrong in words.
 pub fn restore(file: &Path, key: &str, dir: &Path, me: &Aci, vault: &Vault) -> Result<(), String> {
-    if guild_core::backup::parse_key(key).is_none() {
-        return Err("That isn't a recovery key: it's 13 groups of 4 letters and digits.".into());
-    }
-    Client::restore_backup(file, key, dir, me, vault).map_err(|e| match e {
-        guild_core::ClientError::Invalid(m) => format!("Couldn't restore: {m}."),
-        guild_core::ClientError::Io(m) => format!("Couldn't read the backup: {m}."),
-        e => format!("Couldn't restore: {e}."),
-    })
+    Client::restore_backup(file, key, dir, me, vault).map_err(|e| guild_core::backup::not_restored(&e))
 }
 
 // ------------------------------------------------------------ making one
@@ -115,7 +109,7 @@ pub fn start(app: Entity<GuildApp>, path: PathBuf, window: &mut Window, cx: &mut
 fn key_grid(key: &str) -> Div {
     let mut grid = div().flex().flex_wrap().gap_x_3().gap_y_1p5().p_3().rounded(px(6.)).bg(t::input_bg()).font_family(crate::theme::MONO).text_color(t::text_strong());
     for g in key.split_whitespace() {
-        grid = grid.child(div().w(px(52.)).child(SharedString::from(g.to_string())));
+        grid = grid.child(div().w(px(52.)).words(g.to_string()));
     }
     grid
 }
@@ -123,8 +117,8 @@ fn key_grid(key: &str) -> Div {
 impl Render for BackupView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         match &self.step {
-            Step::Working => div().py_4().flex().items_center().gap_2().text_color(t::muted()).child(tw::icon("loader", px(16.))).child("Encrypting your servers and messages…").into_any_element(),
-            Step::Failed(e) => div().py_2().text_color(t::danger()).child(SharedString::from(e.clone())).into_any_element(),
+            Step::Working => div().py_4().flex().items_center().gap_2().text_color(t::muted()).child(tw::icon("loader", px(16.))).words("Encrypting your servers and messages…").into_any_element(),
+            Step::Failed(e) => div().py_2().text_color(t::danger()).words(e.clone()).into_any_element(),
             Step::Key { key, path, copied } => {
                 let (k, copied) = (key.clone(), *copied);
                 div()
@@ -139,9 +133,9 @@ impl Render for BackupView {
                             .text_sm()
                             .text_color(t::text())
                             .child(tw::icon("circle-check", px(16.)).text_color(t::green()))
-                            .child(div().min_w(px(0.)).child(SharedString::from(format!("Saved to {}", path.display())))),
+                            .child(div().min_w(px(0.)).words(format!("Saved to {}", path.display()))),
                     )
-                    .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("RECOVERY KEY"))
+                    .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("RECOVERY KEY"))
                     .child(key_grid(key))
                     .child(
                         div()
@@ -157,7 +151,7 @@ impl Render for BackupView {
                             .text_color(t::text_strong())
                             .child(tw::icon("triangle-alert", px(16.)).text_color(t::warning()))
                             .child(div().flex_1().min_w(px(0.)).flex().flex_col().gap_0p5().child(div().font_weight(FontWeight::SEMIBOLD).child(KEY_WARNING)).child(
-                                div().text_xs().text_color(t::muted()).child("Write it down or keep it in a password manager. Without it nobody, including you, can open this backup."),
+                                div().text_xs().text_color(t::muted()).words("Write it down or keep it in a password manager. Without it nobody, including you, can open this backup."),
                             )),
                     )
                     .child(div().flex().child(Button::new("backup-copy").label(if copied { "Copied" } else { "Copy Key" }).on_click(cx.listener(move |v, _, _, cx| {
@@ -178,7 +172,7 @@ pub fn settings_section(app: Entity<GuildApp>) -> Div {
     div()
         .flex()
         .flex_col()
-        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("BACKUPS"))
+        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("BACKUPS"))
         .child(
             div()
                 .pt_1()
@@ -193,7 +187,7 @@ pub fn settings_section(app: Entity<GuildApp>) -> Div {
                         .flex()
                         .flex_col()
                         .gap_0p5()
-                        .child(div().text_color(t::text_strong()).child("Encrypted backup"))
+                        .child(div().text_color(t::text_strong()).words("Encrypted backup"))
                         .child(div().text_sm().text_color(t::muted()).child(
                             "Your servers, messages and settings on this computer, in one encrypted file. Restore it when you link a new install. Your Signal chats and contacts come back from your phone.",
                         )),
@@ -303,7 +297,7 @@ impl Render for RestoreForm {
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).text_color(t::text_strong()).child("Restore from a backup?"))
+            .child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).text_color(t::text_strong()).words("Restore from a backup?"))
             .child(div().text_sm().text_color(t::muted()).child(
                 "If you made an encrypted backup on another install, your servers and messages can come back now. Your Signal chats sync from your phone either way.",
             ))
@@ -325,12 +319,12 @@ impl Render for RestoreForm {
                             .bg(t::input_bg())
                             .text_sm()
                             .child(tw::icon("file-archive", px(16.)).text_color(t::muted()))
-                            .child(div().min_w(px(0.)).truncate().text_color(if file.is_some() { t::text_strong() } else { t::faint() }).child(SharedString::from(file.unwrap_or_else(|| "No file chosen (.sgbackup)".into())))),
+                            .child(div().min_w(px(0.)).truncate().text_color(if file.is_some() { t::text_strong() } else { t::faint() }).words(file.unwrap_or_else(|| "No file chosen (.sgbackup)".into()))),
                     )
                     .child(Button::new("restore-pick").label("Choose File…").on_click(cx.listener(|f, _, _, cx| f.pick(cx)))),
             )
             .child(div().rounded(px(4.)).bg(t::input_bg()).px_2().py_1().font_family(crate::theme::MONO).child(Input::new(&self.key).appearance(false)))
-            .children(self.error.clone().map(|e| div().text_sm().text_color(t::danger()).child(SharedString::from(e))))
+            .children(self.error.clone().map(|e| div().text_sm().text_color(t::danger()).words(e)))
             .child(
                 div()
                     .flex()

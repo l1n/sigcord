@@ -10,6 +10,7 @@ use super::guard::{self, How, Outcome, Resume};
 use super::{cache_dir, key, settings, Build, Installed, Ready, Watcher};
 use crate::app::GuildApp;
 use crate::bridge::Rt;
+use crate::says::Words as _;
 use crate::theme as t;
 use crate::twemoji as tw;
 use gpui_kit::component::button::*;
@@ -443,8 +444,8 @@ impl Render for Banner {
                     .flex()
                     .flex_col()
                     .gap_0p5()
-                    .child(div().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(SharedString::from(title)))
-                    .child(div().text_sm().text_color(t::text()).child(SharedString::from(line)))
+                    .child(div().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(title))
+                    .child(div().text_sm().text_color(t::text()).words(line))
                     .child(buttons),
             )
             .into_any_element()

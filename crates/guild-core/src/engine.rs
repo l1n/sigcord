@@ -23,6 +23,7 @@ mod app_groups;
 pub mod app_badge;
 mod chat_media;
 pub mod bridge;
+mod chat_style;
 mod closeness;
 pub mod in_common;
 pub mod inbox;
@@ -162,6 +163,9 @@ pub enum Change {
     /// Notification profiles changed, or another is on, or none
     /// (engine/notify_profiles.rs).
     NotifyProfiles,
+    /// A chat's colour or wallpaper changed (engine/chat_style.rs): any
+    /// chat's, as one place's choice holds in others.
+    ChatStyle,
 }
 
 /// Which of the follower's devices this is, for a followed post: how long
@@ -562,6 +566,10 @@ pub struct EngineSnapshot {
     /// Notification profiles, Signal's and ours (engine/notify_profiles.rs).
     #[serde(default, skip_serializing_if = "notify_profiles::Profiles::is_empty")]
     pub profiles: notify_profiles::Profiles,
+    /// Chat colours and wallpapers (engine/chat_style.rs). On this device
+    /// only.
+    #[serde(default, skip_serializing_if = "crate::chat_style::Styles::is_empty")]
+    pub styles: crate::chat_style::Styles,
 }
 
 /// How much message history to keep in memory.
@@ -629,6 +637,9 @@ pub struct Engine {
     read_at_newest: bool,
     /// engine/data_settings.rs
     data: crate::data_settings::DataSettings,
+    /// engine/chat_style.rs
+    styles: crate::chat_style::Styles,
+    photos: chat_style::Photos,
     /// Signal's chat folders, pins, archive and mutes (read only), and our
     /// own setting for plain chats.
     chats: crate::chats::ChatsState,
@@ -779,6 +790,8 @@ impl Engine {
             waiting_replies: vec![],
             read_at_newest: false,
             data: Default::default(),
+            styles: Default::default(),
+            photos: Default::default(),
             chats: Default::default(),
             app_groups: HashSet::new(),
             my_name: None,
@@ -874,6 +887,7 @@ impl Engine {
             waiting_replies: self.waiting_replies.clone(),
             read_at_newest: self.read_at_newest,
             data: self.data.clone(),
+            styles: self.styles.clone(),
             webhook_hosts: self.webhook_hosts.clone(),
             buttons: self.buttons.iter().map(|(r, b)| (r.clone(), b.clone())).collect(),
             chats: self.chats.clone(),
@@ -919,6 +933,7 @@ impl Engine {
         self.waiting_replies = s.waiting_replies;
         self.read_at_newest = s.read_at_newest;
         self.data = s.data;
+        self.styles = s.styles;
         self.webhook_hosts = s.webhook_hosts;
         self.buttons = s.buttons.into_iter().collect();
         self.chats = s.chats;
@@ -970,6 +985,9 @@ impl Engine {
         }
         self.load_owed();
         self.saved_before(store.saved_up_to());
+        if let Some(have) = store.wallpapers() {
+            self.settle_wallpapers(have);
+        }
         for (g, list) in std::mem::take(&mut self.messages) {
             self.pending.entry(g).or_default().extend(list);
             self.dirty_activity.insert(g);
@@ -1032,6 +1050,7 @@ impl Engine {
             }
         }
         ops.extend(std::mem::take(&mut self.stories.over).into_iter().map(|file| StoreOp::DoneWith { file }));
+        ops.extend(self.photos.ops());
         ops
     }
 
@@ -1695,6 +1714,7 @@ impl Engine {
                     changes.push(Change::Channels { server: HOME.into() });
                 }
             }
+            BackendEvent::ChatStyles { styles } => changes.extend(self.signals_styles(styles)),
             BackendEvent::TimerBefore { peer, timer } => {
                 changes.extend(self.timer_before(&peer, timer));
             }
@@ -1849,6 +1869,7 @@ impl Engine {
                     g.members.remove(&self.me);
                     g.admins.remove(&self.me);
                 }
+                self.forget_styles(&[crate::chat_style::Place::Chat(group)]);
                 changes.push(Change::Servers);
             }
             BackendEvent::Typing { group, author, started } => {
@@ -2820,6 +2841,7 @@ impl Engine {
             self.log_changes(sid, &old);
             self.note_removals(sid, &old);
             self.forget_place_if_out(sid);
+            self.styles_after(sid, &old);
         }
         for (from, o) in ready {
             if let Ok(Some(_)) = self.accept(&from, o) {
@@ -2898,6 +2920,7 @@ impl Engine {
             self.log_changes(&sid, &old);
             self.note_removals(&sid, &old);
             self.forget_place_if_out(&sid);
+            self.styles_after(&sid, &old);
             Command::SendChanges { server: sid.clone() }
         } else {
             next.check_well_formed()?;
@@ -3709,6 +3732,7 @@ impl Engine {
                     version: m.version,
                     muted: self.server_muted(&m.server_id.0),
                     badge: Badge::for_server(false, unread, mentions),
+                    spoken: String::new(),
                 }
             })
             .collect();
@@ -3736,8 +3760,12 @@ impl Engine {
                 version: 0,
                 muted: self.chats.hide_plain,
                 badge: Badge::for_server(true, unread, mentions),
+                spoken: String::new(),
             },
         );
+        for s in &mut v {
+            s.spoken = crate::spoken::server(s);
+        }
         v
     }
 
@@ -3802,6 +3830,7 @@ impl Engine {
                     can_mark_unread: false,
                     timer_note: None,
                     badge: None,
+                    spoken: String::new(),
                 })
                 .map(crate::admin_view::with_badge)
                 .collect();
@@ -3911,6 +3940,7 @@ impl Engine {
                             can_mark_unread: false,
                             timer_note: None,
                             badge: None,
+                            spoken: String::new(),
                         }
                     })
                     .map(crate::admin_view::with_badge)
@@ -3991,7 +4021,7 @@ impl Engine {
                 .get(who)
                 .and_then(|mm| mm.roles.iter().filter_map(|r| m.role(r)).filter(|r| r.emoji.as_deref().is_some_and(|e| !e.trim().is_empty())).max_by_key(|r| r.position))
                 .and_then(|r| r.emoji.clone());
-            MemberView {
+            let mut v = MemberView {
                 aci: who.0.clone(),
                 name: self.display_name(who, Some(m)),
                 color: m.display_color(who),
@@ -4011,13 +4041,18 @@ impl Engine {
                 presence: self.presence_of(who).0,
                 status_text: self.presence_of(who).1,
                 status_emoji: self.presence_of(who).2,
-            }
+                spoken: String::new(),
+            };
+            v.spoken = crate::spoken::member(&v);
+            v
         };
         let mut pending: Vec<MemberView> = vec![];
         for who in m.members.keys().filter(|a| m.is_member(a)) {
             if let Some(line) = self.pending_line(m, who) {
                 placed.insert(who);
-                pending.push(MemberView { sub_line: line.into(), ..member_view(who) });
+                let mut v = MemberView { sub_line: line.into(), ..member_view(who) };
+                v.spoken = crate::spoken::member(&v);
+                pending.push(v);
             }
         }
         pending.sort_by_key(|a| a.name.to_lowercase());
@@ -4076,11 +4111,11 @@ impl Engine {
 
     pub fn messages_view(&self, group: &GroupId, limit: usize, before: Option<u64>) -> Vec<MessageView> {
         let mut out = self.stored_view(group, limit, before);
-        // Bots' answers for us alone go into the newest page, in time order.
-        if before.is_none() && self.ephemeral.iter().any(|(g, _)| g == group) {
+        // Bots' answers for us alone go into the page of their time.
+        if self.ephemeral.iter().any(|(g, _)| g == group) {
             let manifest = self.server_of_group(group);
             let oldest = if out.len() >= limit { out.first().map(|m| m.sent_at).unwrap_or(0) } else { 0 };
-            for (_, m) in self.ephemeral.iter().filter(|(g, m)| g == group && m.sent_at >= oldest) {
+            for (_, m) in self.ephemeral.iter().filter(|(g, m)| g == group && m.sent_at >= oldest && before.is_none_or(|b| m.sent_at < b)) {
                 let mut v = self.message_view(group, m, manifest);
                 v.ephemeral = true;
                 // Ours alone, kept here: nothing to do on Signal.
@@ -4282,7 +4317,7 @@ impl Engine {
             _ => (vec![], vec![]),
         };
         let spans = if msg.deleted { vec![] } else { rich::render(text, ranges, &name_of, manifest, &group_ranges) };
-        MessageView {
+        crate::spoken::with_message(MessageView {
             ephemeral: false,
             sending: None,
             call,
@@ -4352,7 +4387,8 @@ impl Engine {
                 || self.spam_flagged.contains(&MessageRef { group: *group, author: msg.author.clone(), sent_at: msg.sent_at }),
             thread,
             special: if msg.deleted { None } else { self.special_view(group, msg, manifest) },
-        }
+            spoken: Default::default(),
+        })
     }
 
     // --------------------------------------------------------------- threads

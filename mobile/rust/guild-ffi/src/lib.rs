@@ -44,6 +44,7 @@ mod lanes;
 mod map;
 mod map_extras;
 mod map_picture;
+mod chat_style;
 mod data_settings;
 mod mark_unread;
 mod mention;
@@ -79,6 +80,7 @@ mod backup_import;
 mod history_card;
 mod linking;
 mod areas;
+mod attach_menu;
 mod pure_route;
 mod poll_words;
 mod search_words;
@@ -91,6 +93,7 @@ mod copied;
 mod map_share_editor;
 mod map_stage;
 mod app_words;
+mod spoken;
 mod notify_buttons;
 mod notify_menu;
 mod dm_words;
@@ -794,6 +797,7 @@ enum Req {
     // ---- the "NEW" line and jumps to a message (unread.rs)
     UnreadMarker { group: String },
     MessageDepth { group: String, author: String, sent_at: u64 },
+    NewerThan { group: String, sent_at: u64 },
     ActedIn { group: String },
     MarkServerRead { server: String },
     NewMessagePeople,
@@ -823,9 +827,9 @@ enum Req {
     InstalledStickerPacks,
     InstallStickerPack { pack_id: String, pack_key: String, #[serde(default = "yes")] install: bool },
     /// A recorded voice message (an .m4a), quoting `reply_to` as a file
-    /// does. Once it's queued the file is core's, moved and then removed
+    /// does; in `server`'s `thread` with them. Once it's queued the file is core's, moved and then removed
     /// (Client::start_recorded_voice); refused, it's still the app's.
-    SendVoice { group: String, path: String, #[serde(default)] reply_to: Option<RefJson> },
+    SendVoice { group: String, path: String, #[serde(default)] reply_to: Option<RefJson>, server: Option<String>, thread: Option<String> },
     /// Time a member out until `until` (ms), or lift it with null.
     TimeoutMember { server: String, member: String, #[serde(default)] until: Option<u64>, #[serde(default)] reason: String },
     Events { server: String },
@@ -1453,7 +1457,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         }
         Req::TakeReplies => json!(c.take_replies().into_iter().map(|(g, text)| (g.to_base64(), text)).collect::<Vec<_>>()),
         r @ (Req::DeveloperMode | Req::SetDeveloperMode { .. } | Req::CopyItems { .. }) => copy_ids::handle(&c, r)?,
-        r @ (Req::UnreadMarker { .. } | Req::MessageDepth { .. } | Req::ActedIn { .. } | Req::MarkServerRead { .. }) => unread::handle(&c, r)?,
+        r @ (Req::UnreadMarker { .. } | Req::MessageDepth { .. } | Req::NewerThan { .. } | Req::ActedIn { .. } | Req::MarkServerRead { .. }) => unread::handle(&c, r)?,
         Req::NewMessagePeople => to_value(rt.block_on(c.new_message_people()))?,
         Req::ShareTargets => to_value(c.share_targets())?,
         r @ (Req::OpenViewOnce { .. } | Req::CloseViewOnce) => view_once::handle(s, &c, r)?,
@@ -2107,10 +2111,14 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             rt.block_on(c.set_member_nickname(&sid(&server), &parse_aci(&member)?, nickname))?;
             Value::Null
         }
-        Req::SendVoice { group, path, reply_to } => {
+        Req::SendVoice { group, path, reply_to, server, thread } => {
             let g = group_id(&group)?;
             check_attachment_path(&path)?;
-            json!(rt.block_on(c.start_recorded_voice(&g, &path, replied(g, reply_to)?.as_ref()))?)
+            let r = replied(g, reply_to)?;
+            json!(match (server, thread) {
+                (Some(server), Some(id)) => rt.block_on(c.start_recorded_voice_in_thread(&sid(&server), &id, &path, r.as_ref()))?,
+                _ => rt.block_on(c.start_recorded_voice(&g, &path, r.as_ref()))?,
+            })
         }
         Req::TimeoutMember { server, member, until, reason } => {
             let until = until.filter(|u| *u > guild_core::ids::now_ms());
@@ -2672,14 +2680,14 @@ const DEMO_LINUS_LINK: &str = "https://signal.me/#eu/LinusOwlNightLinusOwlNightL
 
 fn restore_and_start(s: &Arc<Session>, backup: Option<(&String, &String)>) -> anyhow::Result<Value> {
     let mut pending = s.pending.lock().unwrap();
-    let p = pending.as_ref().ok_or_else(|| anyhow::anyhow!("a backup can only be restored right after linking"))?;
+    let p = pending.as_ref().ok_or_else(|| anyhow::anyhow!("A backup can only be restored right after linking."))?;
     if let Some((path, key)) = backup {
         let f = std::path::Path::new(path);
-        anyhow::ensure!(guild_core::files::is_absolute(f), "pick the backup file");
-        anyhow::ensure!(guild_core::files::is_file(f), "that copy is gone, pick the file again");
-        anyhow::ensure!(key.len() <= 200, "that isn't a recovery key");
+        anyhow::ensure!(guild_core::files::is_absolute(f), "Pick the backup file.");
+        anyhow::ensure!(guild_core::files::is_file(f), "That copy is gone: pick the file again.");
         std::fs::create_dir_all(&p.data_dir)?;
-        Client::restore_backup(std::path::Path::new(path), key, &p.data_dir, &p.backend.me(), &p.vault)?;
+        Client::restore_backup(std::path::Path::new(path), key, &p.data_dir, &p.backend.me(), &p.vault)
+            .map_err(|e| anyhow::anyhow!(guild_core::backup::not_restored(&e)))?;
     }
     let p = pending.take().expect("checked above");
     drop(pending);
@@ -2864,6 +2872,9 @@ pub fn call(h: u64, request: &str) -> String {
         return out;
     }
     if let Some(out) = data_settings::session_route(&s, request) {
+        return out;
+    }
+    if let Some(out) = chat_style::session_route(&s, request) {
         return out;
     }
     if let Some(out) = share_contact::session_route(&s, request) {
@@ -3103,11 +3114,11 @@ mod tests {
         let fresh = root.join("b");
         let h2 = just_linked(Arc::new(net.account_with_aci("You", guild_core::Aci(me.clone()))), fresh.clone());
         assert_eq!(ok(h2, json!({"method": "status"}))["restore"], true);
-        assert!(err(h2, json!({"method": "restore_backup", "path": file, "key": "not a key"})).contains("recovery key"));
+        assert!(err(h2, json!({"method": "restore_backup", "path": file, "key": "not a key"})).starts_with("Couldn't restore: that isn't a recovery key"));
         let (wrong, _) = guild_core::backup::new_key().unwrap();
         assert!(err(h2, json!({"method": "restore_backup", "path": file, "key": wrong})).len() > 0, "wrong key");
         assert!(err(h2, json!({"method": "restore_backup", "path": "/nonexistent/x.sgbackup", "key": key})).contains("copy is gone"));
-        assert!(err(h2, json!({"method": "restore_backup", "path": "", "key": key})).contains("pick the backup file"));
+        assert!(err(h2, json!({"method": "restore_backup", "path": "", "key": key})).contains("Pick the backup file"));
         assert_eq!(ok(h2, json!({"method": "status"}))["ready"], false, "still waiting");
         ok(h2, json!({"method": "restore_backup", "path": file, "key": key.to_uppercase()}));
         let st = ok(h2, json!({"method": "status"}));

@@ -54,7 +54,8 @@ class _MapStoryScreenState extends State<MapStoryScreen> with SingleTickerProvid
   // animations off too (as stories/story_viewer.dart's).
   late final AnimationController _time = AnimationController(vsync: this, duration: _each, animationBehavior: AnimationBehavior.preserve)
     ..addStatusListener((s) {
-      if (s == AnimationStatus.completed) _next();
+      // With a screen reader on it stays until it's been heard.
+      if (s == AnimationStatus.completed && !MediaQuery.accessibleNavigationOf(context)) _next();
     });
   static const _each = Duration(seconds: 6);
 

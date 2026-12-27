@@ -1295,6 +1295,7 @@ dependencies = [
  "image",
  "imbl",
  "libc",
+ "moxcms",
  "png",
  "redb",
  "ruaac",

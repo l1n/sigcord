@@ -73,7 +73,8 @@ impl GuildApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(self.emoji_el(&e.picture, px(20.), cx))
-                    .child(div().flex_1().min_w(px(0.)).truncate().text_color(t::text()).child(SharedString::from(e.label)))
+                    .child(div().flex_1().min_w(px(0.)).truncate().text_color(t::text()).child(SharedString::from(e.label.clone())))
+                    .says_row(Role::ListBoxOption, e.label.clone()).aria_selected(i == selected)
                     .on_click(cx.listener(move |this, _, w, cx| this.accept_emoji(Some(i), w, cx))),
             );
         }

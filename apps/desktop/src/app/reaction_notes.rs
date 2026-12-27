@@ -22,6 +22,7 @@ pub fn settings_section(app: Entity<GuildApp>, choices: Vec<guild_core::engine::
                 .cursor_pointer()
                 .child(reports::radio(c.on))
                 .child(div().text_color(t::text_strong()).child(c.label))
+                .says_row(Role::RadioButton, c.label).aria_toggled(c.on.into())
                 .on_click(move |_, _, cx| {
                     app.update(cx, |a, cx| {
                         a.client.set_reaction_notify(c.id);
@@ -34,7 +35,7 @@ pub fn settings_section(app: Entity<GuildApp>, choices: Vec<guild_core::engine::
         .pb_4()
         .flex()
         .flex_col()
-        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("NOTIFICATIONS"))
+        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("NOTIFICATIONS"))
         .child(div().pt_1().text_color(t::text_strong()).child(TITLE))
         .child(div().text_sm().text_color(t::muted()).child(NOTE))
         .child(rows)

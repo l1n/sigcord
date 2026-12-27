@@ -198,9 +198,9 @@ impl MapScreen {
     pub(super) fn render_recap(&mut self, cx: &mut Context<Self>) -> Div {
         let Some(c) = self.recap() else { return div() };
         let (w, names, squares, any) = (c.recap.words, c.names, c.squares, c.recap.names.is_some());
-        let line = |label: &'static str, s: Div| div().flex().items_center().gap_2().child(div().flex_1().min_w_0().text_color(t::text_strong()).child(label)).child(s);
-        let name_switch = div().debug_selector(|| "map-recap-names".into()).child(Switch::new("map-recap-names").checked(names).on_click(cx.listener(move |s, on: &bool, _, cx| s.set_recap(*on, squares, cx))));
-        let square_switch = div().debug_selector(|| "map-recap-squares".into()).child(Switch::new("map-recap-squares").checked(squares).on_click(cx.listener(move |s, on: &bool, _, cx| s.set_recap(names, *on, cx))));
+        let line = |label: &'static str, s: Div| div().flex().items_center().gap_2().child(div().flex_1().min_w_0().text_color(t::text_strong()).words(label)).child(s);
+        let name_switch = div().debug_selector(|| "map-recap-names".into()).child(Switch::new("map-recap-names").accessibility_label(w.names).checked(names).on_click(cx.listener(move |s, on: &bool, _, cx| s.set_recap(*on, squares, cx))));
+        let square_switch = div().debug_selector(|| "map-recap-squares".into()).child(Switch::new("map-recap-squares").accessibility_label(w.squares).checked(squares).on_click(cx.listener(move |s, on: &bool, _, cx| s.set_recap(names, *on, cx))));
         div()
             .flex()
             .flex_col()

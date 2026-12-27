@@ -142,7 +142,7 @@ impl GuildApp {
                     .cursor_pointer();
                 let pill = style_text(pill, &Style { monospace: false, ..st }, &mono);
                 let pill = if hidden {
-                    pill.bg(spoiler_hidden()).text_color(transparent_black()).on_click(cx.listener(move |this, _, _, cx| {
+                    pill.bg(spoiler_hidden()).text_color(transparent_black()).says(guild_core::spoken::words().show_spoilers).on_click(cx.listener(move |this, _, _, cx| {
                         this.revealed.insert(key2.clone());
                         cx.notify();
                     }))
@@ -152,6 +152,7 @@ impl GuildApp {
                         .hover(|s| s.bg(t::accent()).text_color(t::on_accent()))
                         .tooltip_text("Show profile")
                         .on_mouse_down(MouseButton::Right, Self::person_menu_on(Some(aci.clone()), cx))
+                        .says(text.clone())
                         .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.show_user(aci2.clone(), ev.position(), cx)))
                 };
                 out.push(pill.child(SharedString::from(text.clone())).into_any_element());
@@ -201,7 +202,7 @@ impl GuildApp {
                             .rounded(px(4.))
                             .bg(if hidden { spoiler_hidden() } else { spoiler_shown() })
                             .when(hidden, |d| {
-                                d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                                d.cursor_pointer().says(guild_core::spoken::words().show_spoilers).on_click(cx.listener(move |this, _, _, cx| {
                                     this.revealed.insert(key2.clone());
                                     cx.notify();
                                 }))
@@ -212,7 +213,8 @@ impl GuildApp {
                         // A click: the emoji's card, as Discord's (viewer.rs).
                         self.emoji_seq += 1;
                         let (name, pack, id) = (name.clone(), PackRef { pack_id: pack_id.clone(), pack_key: pack_key.clone() }, *sticker_id);
-                        let open = div().id(("emoji-open", self.emoji_seq)).flex_none().cursor_pointer().child(el).on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                        let said = name.clone();
+                        let open = div().id(("emoji-open", self.emoji_seq)).flex_none().cursor_pointer().child(el).says(guild_core::spoken::words().about_emoji.replace("{}", &guild_core::spoken::emoji_name(&said))).on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                             cx.stop_propagation();
                             this.show_emoji_card(name.clone(), pack.clone(), id, ev.position(), cx)
                         }));
@@ -231,7 +233,7 @@ impl GuildApp {
         let pill = div().flex_none().whitespace_nowrap().px(px(2.)).rounded(px(3.)).font_weight(FontWeight::MEDIUM);
         let pill = style_text(pill, &Style { monospace: false, ..*st }, mono);
         let pill = match color.filter(|c| *c != 0) {
-            Some(c) => pill.bg(rgba((c << 8) | 0x24)).text_color(rgb(c)),
+            Some(c) => pill.bg(t::role_tint(c)).text_color(t::role_color(Some(c))),
             None => pill.bg(mention_bg(false)).text_color(mention_text(false)),
         };
         pill.child(SharedString::from(text.to_string())).into_any_element()
@@ -248,8 +250,8 @@ impl GuildApp {
             .text_color(t::link())
             .cursor_pointer()
             .hover(|s| s.underline())
-            .tooltip_text(url.clone())
             .child(SharedString::from(text.to_string()))
+            .says_tip(url.clone())
             .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)));
         let a = if st.spoiler { a.bg(spoiler_shown()) } else { a };
         style_text(a, st, mono).into_any_element()
@@ -273,7 +275,7 @@ impl GuildApp {
                 .text_color(transparent_black())
                 .cursor_pointer()
                 .hover(|s| s.bg(t::faint()))
-                .tooltip_text("Spoiler: click to show")
+                .says_tip(guild_core::spoken::words().show_spoilers)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.revealed.insert(key.clone());
                     cx.notify();

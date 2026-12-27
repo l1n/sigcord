@@ -165,12 +165,12 @@ impl GuildApp {
             .cursor_pointer()
             .when(open || on.is_some(), |d| d.bg(t::hover_strong()))
             .hover(|s| s.bg(t::hover_strong()))
-            .tooltip_text(match on {
+            .child(tw::icon("timer", px(18.)).text_color(if on.is_some() || open { t::text_strong() } else { t::muted() }))
+            .children(on.map(|s| div().text_sm().text_color(t::text()).child(SharedString::from(guild_core::fmt::short_duration(s as u64)))))
+            .says_tip(match on {
                 Some(s) => format!("Disappearing messages: {}", guild_core::fmt::long_duration(s as u64)),
                 None => "Disappearing messages".into(),
             })
-            .child(tw::icon("timer", px(18.)).text_color(if on.is_some() || open { t::text_strong() } else { t::muted() }))
-            .children(on.map(|s| div().text_sm().text_color(t::text()).child(SharedString::from(guild_core::fmt::short_duration(s as u64)))))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.timer_menu = !this.timer_menu;
                 cx.notify();
@@ -206,11 +206,11 @@ impl GuildApp {
             .gap_0p5()
             .text_sm()
             .font_weight(FontWeight::MEDIUM)
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            .closes(cx.listener(|this, _, _, cx| {
                 this.timer_menu = false;
                 cx.notify();
             }))
-            .child(div().px_2().pt_1().pb_1p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("DISAPPEARING MESSAGES"));
+            .child(div().px_2().pt_1().pb_1p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("DISAPPEARING MESSAGES"));
         // Signal's timers, from core (the phone's too), with one set on
         // another device kept among them.
         for (i, c) in guild_core::choices::disappearing_choices(current.map(u64::from)).into_iter().enumerate() {
@@ -229,8 +229,9 @@ impl GuildApp {
                     .text_color(t::text())
                     .cursor_pointer()
                     .hover(|s| s.bg(t::accent()).text_color(t::on_accent()))
-                    .child(label)
+                    .child(label.clone())
                     .when(checked, |d| d.child(tw::icon("check", px(16.)).text_color(t::text_strong())))
+                    .says_row(Role::RadioButton, label.clone()).aria_toggled(checked.into())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.timer_menu = false;
                         this.run(cx, move |c| async move { c.set_dm_timer(&g, secs).await });
@@ -238,7 +239,7 @@ impl GuildApp {
                     })),
             );
         }
-        menu = menu.child(div().px_2().pt_1p5().pb_1().text_xs().text_color(t::faint()).child("Applies to new messages in this chat, for both of you."));
+        menu = menu.child(div().px_2().pt_1p5().pb_1().text_xs().text_color(t::faint()).words("Applies to new messages in this chat, for both of you."));
         Some(menu.into_any_element())
     }
 }
@@ -312,7 +313,7 @@ impl Render for NewMessage {
         let words = guild_core::new_message::words();
         let mut list = div().id("nm-list").max_h(px(320.)).overflow_y_scroll().flex().flex_col().gap_0p5();
         if shown.is_empty() {
-            list = list.child(div().py_6().flex().justify_center().text_color(t::muted()).child(words.empty));
+            list = list.child(div().py_6().flex().justify_center().text_color(t::muted()).words(words.empty));
         }
         for (i, p) in shown.into_iter().enumerate() {
             let app = self.app.clone();
@@ -339,6 +340,7 @@ impl Render for NewMessage {
                             .child(div().text_color(t::text_strong()).font_weight(FontWeight::MEDIUM).child(tw::line(&name, px(16.))))
                             .children(number.map(|n| div().text_xs().text_color(t::muted()).child(SharedString::from(n)))),
                     )
+                    .says(name.clone())
                     .on_click(move |_, window, cx| {
                         window.close_dialog(cx);
                         let who = who.clone();
@@ -350,7 +352,7 @@ impl Render for NewMessage {
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().text_xs().text_color(t::muted()).child(words.intro))
+            .child(div().text_xs().text_color(t::muted()).words(words.intro))
             .child(div().rounded(px(4.)).bg(t::input_bg()).px_2().py_1().child(Input::new(&self.filter).appearance(false)))
             .child(list)
             .child(div().h(px(1.)).bg(t::hover_strong()))
@@ -375,8 +377,8 @@ impl Render for NewMessage {
                             ),
                     )
                     .child(match &self.lookup {
-                        Some(Some(err)) => div().text_xs().text_color(t::danger()).child(SharedString::from(err.clone())),
-                        _ => div().text_xs().text_color(t::faint()).child(words.hint),
+                        Some(Some(err)) => div().text_xs().text_color(t::danger()).words(err.clone()),
+                        _ => div().text_xs().text_color(t::faint()).words(words.hint),
                     }),
             )
     }

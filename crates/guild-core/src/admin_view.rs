@@ -339,6 +339,7 @@ pub(crate) fn with_badge(mut c: crate::views::ChannelView) -> crate::views::Chan
     c.can_mark_read = crate::views::chat_flags::can_mark_read(&c);
     c.can_mark_unread = crate::views::chat_flags::can_mark_unread(&c);
     c.timer_note = crate::views::chat_flags::timer_note(&c);
+    c.spoken = crate::spoken::channel(&c);
     c
 }
 

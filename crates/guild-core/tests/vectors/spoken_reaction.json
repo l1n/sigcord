@@ -1,0 +1,10 @@
+{
+ "about": "A reaction chip for a screen reader: which, how many, and whether one is ours. A custom one by its name, without the colons.",
+ "core": "guild_core::spoken::reaction",
+ "pure": "spoken_reaction",
+ "dart": null,
+ "cases": [
+  {"in": {"label": "👍", "count": 1, "mine": false}, "out": "👍, 1 reaction"},
+  {"in": {"label": ":party_parrot:", "count": 3, "mine": true}, "out": "party parrot emoji, 3 reactions, yours"}
+ ]
+}

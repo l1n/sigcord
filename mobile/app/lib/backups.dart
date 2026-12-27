@@ -7,7 +7,6 @@ import 'dart:io';
 
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show PlatformException;
 
 import 'attachments.dart';
 import 'copied.dart';
@@ -195,7 +194,7 @@ class _RestoreScreenState extends State<RestoreScreen> {
       _drop(file);
       setState(() => file = f);
     } catch (e) {
-      if (mounted) setState(() => error = e is PlatformException ? e.message ?? e.code : '$e');
+      if (mounted) setState(() => error = '$e');
     } finally {
       if (mounted) setState(() => picking = false);
     }

@@ -308,6 +308,7 @@ impl GuildApp {
             .mt_1()
             .cursor_pointer()
             .child(face)
+            .says(guild_core::spoken::sticker(&st.emoji))
             .on_click(cx.listener(move |this, _, _, cx| this.open_sticker_pack(s.pack.clone(), Some(s.sticker_id), cx)))
             .into_any_element()
     }
@@ -376,7 +377,7 @@ impl GuildApp {
         let tabs = self.render_sticker_strip(searching.is_some(), cx);
         let list = self.stickers.sections.list.clone();
         let body: AnyElement = match (searching, list) {
-            (Some((_, found)), _) if found.is_empty() => div().h(px(scroll::VIEW)).p_4().text_sm().text_color(t::muted()).child(guild_core::picker::WORDS.no_stickers).into_any_element(),
+            (Some((_, found)), _) if found.is_empty() => div().h(px(scroll::VIEW)).p_4().text_sm().text_color(t::muted()).words(guild_core::picker::WORDS.no_stickers).into_any_element(),
             (Some((_, found)), _) => self.render_sticker_scroll(vec![scroll::results(found)], self.stickers.sections.found_at.clone(), cx),
             _ if self.stickers.manage => self.render_sticker_manage(cx),
             (None, None) => div().h(px(scroll::VIEW)).into_any_element(),
@@ -390,13 +391,13 @@ impl GuildApp {
                 .gap_2()
                 .px_6()
                 .child(tw::icon("sticker", px(40.)).text_color(t::faint()))
-                .child(div().text_color(t::text_strong()).font_weight(FontWeight::BOLD).child("No stickers yet"))
+                .child(div().text_color(t::text_strong()).font_weight(FontWeight::BOLD).words("No stickers yet"))
                 .child(
                     div()
                         .text_sm()
                         .text_center()
                         .text_color(t::muted())
-                        .child("Sticker packs you install in Signal show here, from your phone. Click a sticker someone sent to add its pack, or add one by its link in Manage."),
+                        .words("Sticker packs you install in Signal show here, from your phone. Click a sticker someone sent to add its pack, or add one by its link in Manage."),
                 )
                 .into_any_element(),
         };
@@ -418,9 +419,9 @@ impl GuildApp {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(div().flex().items_center().gap_1p5().child(tw::emoji(&s.emoji, px(22.))).child(div().text_sm().text_color(t::text_strong()).child(SharedString::from(name))))
-                            .child(div().text_xs().text_color(t::muted()).child(SharedString::from(title)))
-                            .child(div().text_xs().text_color(t::faint()).child("Click to send")),
+                            .child(div().flex().items_center().gap_1p5().child(tw::emoji(&s.emoji, px(22.))).child(div().text_sm().text_color(t::text_strong()).words(name)))
+                            .child(div().text_xs().text_color(t::muted()).words(title))
+                            .child(div().text_xs().text_color(t::faint()).words("Click to send")),
                     )
                     .into_any_element()
             }
@@ -432,7 +433,7 @@ impl GuildApp {
                 .text_sm()
                 .text_color(t::faint())
                 .child(tw::icon("sticker", px(18.)))
-                .child("Point at a sticker to see it big. Click to send.")
+                .words("Point at a sticker to see it big. Click to send.")
                 .into_any_element(),
         };
 
@@ -493,8 +494,8 @@ impl GuildApp {
                             .flex_1()
                             .flex()
                             .flex_col()
-                            .child(div().text_sm().text_color(t::text_strong()).child(SharedString::from(p.title.clone())))
-                            .child(div().text_xs().text_color(t::muted()).child(what)),
+                            .child(div().text_sm().text_color(t::text_strong()).words(p.title.clone()))
+                            .child(div().text_xs().text_color(t::muted()).words(what)),
                     );
                 if can {
                     let (up, down, gone) = (p.pack.clone(), p.pack.clone(), p.pack.clone());
@@ -528,16 +529,16 @@ impl GuildApp {
             }
         }
         if shelf.is_empty() {
-            list = list.child(div().pt_4().text_sm().text_color(t::muted()).child("No sticker packs yet."));
+            list = list.child(div().pt_4().text_sm().text_color(t::muted()).words("No sticker packs yet."));
         }
         list = list
-            .child(div().pt_3().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("ADD A PACK BY ITS LINK"))
+            .child(div().pt_3().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("ADD A PACK BY ITS LINK"))
             .child(
-                div().flex().gap_2().child(div().flex_1().child(Input::new(&self.stickers.link))).child(div().debug_selector(|| "stk-add-link".into()).child(Button::new("stk-add-link").small().primary().label("Open").on_click(cx.listener(
+                div().flex().gap_2().child(div().flex_1().child(Input::new(&self.stickers.link).aria_label("The pack's link"))).child(div().debug_selector(|| "stk-add-link".into()).child(Button::new("stk-add-link").small().primary().label("Open").on_click(cx.listener(
                     |this, _, window, cx| this.open_pack_link(window, cx),
                 )))),
             )
-            .child(div().text_xs().text_color(t::faint()).child("Opens the pack. Add puts it in your Signal's stickers, on all your devices."));
+            .child(div().text_xs().text_color(t::faint()).words("Opens the pack. Add puts it in your Signal's stickers, on all your devices."));
         list.into_any_element()
     }
 
@@ -689,9 +690,9 @@ impl GuildApp {
         let under: AnyElement = match &hover {
             Some(s) if !s.emoji.is_empty() => {
                 let name = guild_core::emoji::shortcode_of(&s.emoji).map(|c| format!(":{c}:")).unwrap_or_default();
-                div().flex().items_center().gap_1p5().child(tw::emoji(&s.emoji, px(20.))).child(div().text_sm().text_color(t::muted()).child(SharedString::from(name))).into_any_element()
+                div().flex().items_center().gap_1p5().child(tw::emoji(&s.emoji, px(20.))).child(div().text_sm().text_color(t::muted()).words(name)).into_any_element()
             }
-            _ => div().text_sm().text_color(t::muted()).child(SharedString::from(view.as_ref().map(|v| v.summary.clone()).unwrap_or_default())).into_any_element(),
+            _ => div().text_sm().text_color(t::muted()).words(view.as_ref().map(|v| v.summary.clone()).unwrap_or_default()).into_any_element(),
         };
         let title = view.as_ref().map(|v| v.title.clone()).unwrap_or_default();
         let head = div()
@@ -707,7 +708,7 @@ impl GuildApp {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(tw::line(&title, px(22.))))
+                    .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words_line(&title, px(22.)))
                     .child(under),
             )
             .child(
@@ -722,8 +723,8 @@ impl GuildApp {
                     .rounded(px(4.))
                     .cursor_pointer()
                     .hover(|s| s.bg(t::hover_strong()))
-                    .tooltip_text("Close (Esc)")
                     .child(tw::icon("x", px(16.)).text_color(t::muted()))
+                    .says_tip("Close (Esc)")
                     .on_click(cx.listener(|this, _, _, cx| this.close_sticker_pack(cx))),
             );
         let body: AnyElement = match &view {
@@ -736,7 +737,7 @@ impl GuildApp {
                 .items_center()
                 .justify_center()
                 .gap_3()
-                .child(div().text_sm().text_center().text_color(t::muted()).child(SharedString::from(v.error.clone().unwrap_or_default())))
+                .child(div().text_sm().text_center().text_color(t::muted()).words(v.error.clone().unwrap_or_default()))
                 .child(Button::new("stk-pack-retry").small().label("Try again").on_click(cx.listener(|this, _, _, cx| this.load_sticker_pack(cx))))
                 .into_any_element(),
             Some(v) => {
@@ -798,6 +799,8 @@ impl GuildApp {
         }
         let card = div()
             .id("sticker-pack")
+            .over()
+            .aria_label("Sticker pack")
             .debug_selector(|| "sticker-pack".into())
             .w(px(480.))
             .rounded(px(8.))
@@ -808,6 +811,7 @@ impl GuildApp {
             .occlude()
             .flex()
             .flex_col()
+            // Spoken: what's in it.
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(head)
             .child(div().border_t_1().border_color(t::border()).child(body))
@@ -827,6 +831,7 @@ impl GuildApp {
             .flex()
             .items_center()
             .justify_center()
+            // Spoken: Close, in it, and Esc.
             .on_click(cx.listener(|this, _, _, cx| this.close_sticker_pack(cx)))
             .child(card);
         Some(deferred(scrim).with_priority(3).into_any_element())
@@ -939,7 +944,7 @@ impl GuildApp {
 mod scroll;
 
 fn note_box(text: &'static str) -> AnyElement {
-    div().h(px(300.)).p_4().text_sm().text_color(t::muted()).child(text).into_any_element()
+    div().h(px(300.)).p_4().text_sm().text_color(t::muted()).words(text).into_any_element()
 }
 
 #[cfg(test)]

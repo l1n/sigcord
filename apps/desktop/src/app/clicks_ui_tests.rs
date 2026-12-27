@@ -24,7 +24,9 @@
 //! "open with" to itself. The friend map draws its fixture tiles.
 
 mod arriving;
+mod attach_menu;
 mod call_links;
+mod chat_style;
 mod chat_words;
 mod core_rules;
 mod data_storage;
@@ -47,7 +49,9 @@ mod reentry_lint;
 mod removing;
 mod reply_sends;
 mod ring_notes;
+mod screen_reader;
 mod screen_words;
+mod spoken_lint;
 mod seen_notes;
 mod several_lines;
 mod share_contact;
@@ -586,4 +590,29 @@ fn every_server_settings_control_clicks(cx: &mut TestAppContext) {
 fn every_channel_settings_control_clicks(cx: &mut TestAppContext) {
     let mut s = Sweep::new(cx);
     s.sweep(Scene::ChannelSettings, dialog(480.), 16., 2);
+}
+
+/// A row of the server menu takes the click, not the channel under it too.
+#[gpui_kit::test]
+fn a_click_in_the_server_menu_stays_in_it(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    let open = |s: &Sweep| s.cx.read(|cx| s.app().read(cx).current_channel().map(|c| c.name.clone()));
+    let before = open(&s);
+    // Down the whole menu, which the channels are under.
+    for y in (60..350).step_by(8) {
+        s.update(|a, w, cx| {
+            use gpui_kit::component::WindowExt as _;
+            // (What the row before opened.)
+            w.close_all_dialogs(cx);
+            a.server_menu = true;
+            a.server_menu_page = None;
+            cx.notify()
+        });
+        s.draw();
+        let at = point(px(SERVER_MENU.0 + 60.), px(y as f32));
+        s.vcx().simulate_click(at, Modifiers::default());
+        s.draw();
+        assert_eq!(open(&s), before, "a click {y} px down");
+    }
 }

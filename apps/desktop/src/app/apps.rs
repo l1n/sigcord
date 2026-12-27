@@ -51,6 +51,7 @@ fn item(id: impl Into<ElementId>, text: &str, detail: &str) -> Stateful<Div> {
         .cursor_pointer()
         .hover(|s| s.bg(t::accent()).text_color(t::on_accent()))
         .child(label(text, detail))
+        .says(guild_core::spoken::line([text.to_string(), detail.to_string()]))
 }
 
 fn panel(id: &'static str, width: f32) -> Stateful<Div> {
@@ -95,11 +96,11 @@ impl GuildApp {
         let menu = self.apps_menu.clone()?;
         let commands = self.menu_commands("message");
         let mut p = panel("apps-menu", 240.)
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            .closes(cx.listener(|this, _, _, cx| {
                 this.apps_menu = None;
                 cx.notify();
             }))
-            .child(div().px_2().pt_1().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::faint()).child("APPS"));
+            .child(div().px_2().pt_1().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::faint()).words("APPS"));
         for (i, c) in commands.into_iter().enumerate() {
             let (target, name) = (menu.target.clone(), c.name.clone());
             let label = if c.description.is_empty() { format!("/{}", c.name) } else { c.description.clone() };
@@ -130,7 +131,7 @@ impl GuildApp {
             .text_xs()
             .text_color(t::muted())
             .child(tw::icon("eye", px(14.)).text_color(t::muted()))
-            .child("Only you can see this ·")
+            .words("Only you can see this ·")
             .child(
                 div()
                     .id(("dismiss-ephemeral", ix))
@@ -138,6 +139,7 @@ impl GuildApp {
                     .cursor_pointer()
                     .hover(|s| s.underline())
                     .child("Dismiss message")
+                    .says("Dismiss message")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Ok(g) = group_id(&group) {
                             this.client.dismiss_ephemeral(&g, &bot, sent_at);
@@ -197,14 +199,14 @@ impl GuildApp {
         let s = self.select_popup.clone()?;
         let max = s.menu.max_picks();
         let single = max <= 1;
-        let mut p = panel("select-popup", 320.).on_mouse_down_out(cx.listener(|this, _, _, cx| {
+        let mut p = panel("select-popup", 320.).closes(cx.listener(|this, _, _, cx| {
             this.select_popup = None;
             cx.notify();
         }));
         if !single {
             // The rule's words are core's, as the phone's are.
             let rule = guild_core::views::message::select_rule(&s.menu);
-            p = p.child(div().px_2().pt_1().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::faint()).child(SharedString::from(rule.to_uppercase())));
+            p = p.child(div().px_2().pt_1().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::faint()).words(rule.to_uppercase()));
         }
         for (i, o) in s.menu.options.iter().enumerate() {
             let on = s.picked.contains(&o.value);
@@ -234,7 +236,7 @@ impl GuildApp {
                     )
                     .child(label(&o.label, &o.description).flex_1())
                     .when(!full, |d| {
-                        d.on_click(cx.listener(move |this, _, _, cx| {
+                        d.says_row(Role::CheckBox, o.label.clone()).aria_toggled(on.into()).on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(sp) = this.select_popup.as_mut() {
                                 if let Some(at) = sp.picked.iter().position(|v| v == &value) {
                                     sp.picked.remove(at);
@@ -262,6 +264,7 @@ impl GuildApp {
                     .bg(t::accent())
                     .text_color(gpui::white())
                     .child("Send")
+                    .says("Send")
                     .when(!ok, |d| d.opacity(0.5).cursor_not_allowed())
                     .when(ok, |d| d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.send_pick(&s2, s2.picked.clone(), cx)))),
             ));

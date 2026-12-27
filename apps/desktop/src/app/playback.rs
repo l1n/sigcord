@@ -310,8 +310,8 @@ impl GuildApp {
                 .rounded(px(4.))
                 .cursor_pointer()
                 .hover(|s| s.bg(t::hover_strong()))
-                .tooltip_text(guild_core::video_play::elsewhere_button(DesktopOs::current()))
                 .child(tw::icon("square-arrow-out-up-right", px(20.)).text_color(t::text()))
+                .says_tip(guild_core::video_play::elsewhere_button(DesktopOs::current()))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.open_video_elsewhere(a.clone(), cx)
@@ -450,8 +450,8 @@ impl GuildApp {
             .child(badge("GIF"))
             .when(still, |d| {
                 d.child(div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().child(play_circle(44.)))
-                    .tooltip_text("Play GIF (Reduce Motion is on)")
             })
+            .says_tip("Play GIF (Reduce Motion is on)")
             .on_click(cx.listener(move |this, _, window, cx| {
                 if this.still(cx) && this.playback.started.insert(a.id.clone()) {
                     this.ensure_ticker(cx);
@@ -489,8 +489,8 @@ impl GuildApp {
             .border_color(t::border())
             .cursor_pointer()
             .hover(|s| s.bg(t::hover_strong()))
-            .tooltip_text(format!("Save {}", src.name()))
             .child(tw::icon("download", px(18.)).text_color(t::text()))
+            .says_tip(format!("Save {}", src.name()))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.save_attachment(save_src.clone(), cx)
@@ -507,7 +507,6 @@ impl GuildApp {
                 .overflow_hidden()
                 .bg(rgb(0x000000))
                 .cursor_pointer()
-                .tooltip_text(format!("{} ({})", src.name(), guild_core::fmt::size_text(src.size())))
                 .children(poster.map(|p| img(p).size_full()))
                 .child(
                     div()
@@ -536,7 +535,8 @@ impl GuildApp {
                         .child(tw::icon("film", px(12.)).text_color(t::on_fill()))
                         .child(SharedString::from(length.unwrap_or_else(|| "Video".into()))),
                 )
-                .child(div().absolute().top(px(6.)).right(px(6.)).invisible().group_hover(group, |s| s.visible()).child(save))
+                .child(says::shy(("video-save", id), group, div().absolute().top(px(6.)).right(px(6.)).child(save)))
+                .says_tip(format!("{} ({})", src.name(), guild_core::fmt::size_text(src.size())))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.view_attachment(AttSrc::Remote(open.clone()), window, cx);
                 }))
@@ -731,6 +731,7 @@ impl GuildApp {
             .bg(rgb(0x000000))
             .child(picture)
             // A click plays or pauses; it never closes the viewer.
+            // Spoken: the controls' Play, and Space (viewer.rs).
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 if !once {
@@ -763,7 +764,7 @@ impl GuildApp {
                 .rounded(px(6.))
                 .cursor_pointer()
                 .hover(|s| s.bg(rgba(0xffffff22)))
-                .tooltip_text(tip)
+                .says_tip(tip)
                 .child(tw::icon(icon, px(20.)).text_color(rgb(0xffffff)))
         };
         let (icon, tip) = if st.playing { ("pause", "Pause (Space)".into()) } else { ("play", "Play (Space)".into()) };
@@ -798,6 +799,7 @@ impl GuildApp {
             .gap_2()
             .text_sm()
             .text_color(rgb(0xffffff))
+            // Spoken: what's in it.
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(btn("viewer-play", icon, tip).on_click(cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
@@ -840,6 +842,7 @@ impl GuildApp {
                     }))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, _| this.scrub_end()))
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, _| this.scrub_end()))
+                    // Spoken: ← and → (viewer.rs).
                     .on_click(|_, _, cx| cx.stop_propagation()),
             )
             .child(match silent {

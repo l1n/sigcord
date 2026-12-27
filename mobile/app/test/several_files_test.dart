@@ -116,7 +116,7 @@ void main() {
   }
 
   Future<void> attach(WidgetTester tester) async {
-    await tester.tap(find.byTooltip('Attach a file or start a poll'));
+    await tester.tap(find.byTooltip('Upload a File, Create a Poll or Send a Contact'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Photo'));
     await tester.pump();
@@ -190,6 +190,25 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('view once while replying: it says it goes without the reply, which stays', (tester) async {
+    picks = [picture('owl.png')];
+    final store = await general(tester);
+    final guild = store.guild as _Guild;
+    store.setReply({'author': 'ada', 'author_name': 'Ada', 'sent_at': 1});
+    await attach(tester);
+    expect(find.text('Replying to '), findsOneWidget);
+    await tester.tap(find.byTooltip('View once: off'));
+    await tester.pump();
+    expect(find.text('Replying to '), findsNothing);
+    expect(find.textContaining('Your reply to Ada waits for your next message.', findRichText: true), findsOneWidget);
+    await tester.tap(find.widgetWithIcon(IconButton, Icons.send_rounded));
+    await tester.pump(const Duration(seconds: 1));
+    expect(guild.sent('send_view_once').single.containsKey('reply_to'), isFalse);
+    expect(store.replyTo, isNotNull);
+    expect(find.text('Replying to '), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a refusal queues none, and they all come back with the text', (tester) async {
     final store = await general(tester);
     final guild = store.guild as _Guild;
@@ -236,7 +255,7 @@ void main() {
     final thread = {'id': 't1', 'name': 'Owls', 'group': 'g', 'root_author': 'ada', 'root_sent_at': 1, 'archived': false, 'can_manage': false};
     await tester.pumpWidget(MaterialApp(theme: buildTheme(), home: ThreadScreen(store: store, thread: thread)));
     await tester.pump();
-    await tester.tap(find.byTooltip('Attach a file'));
+    await tester.tap(find.byTooltip('Upload a File or Send a Contact'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Photo'));
     await tester.pump();

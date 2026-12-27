@@ -2,6 +2,7 @@
 //! they're doing, a message, something to throw, and the rest of what can
 //! be done from the map. The words and lines are core's.
 
+use crate::says::{Says as _, Words as _};
 use super::panel::row;
 use super::pins::{battery, doing_icon, ring_color, ringed};
 use super::*;
@@ -45,6 +46,7 @@ fn action(id: &'static str, icon: &'static str, label: &'static str) -> Stateful
         .hover(|s| s.bg(t::hover_strong()))
         .child(div().size(px(38.)).rounded_full().bg(t::chip()).flex().items_center().justify_center().child(tw::icon(icon, px(18.)).text_color(t::text_strong())))
         .child(div().text_xs().text_center().text_color(t::text()).child(label))
+        .says(label)
 }
 
 impl MapScreen {
@@ -94,8 +96,8 @@ impl MapScreen {
             .rounded_full()
             .bg(t::accent())
             .cursor_pointer()
-            .tooltip_text(WORDS.message)
             .child(tw::icon("send-horizontal", px(14.)).text_color(t::on_accent()))
+            .says_tip(WORDS.message)
             .on_click(cx.listener(|s, _, window, cx| s.send_message(window, cx)));
         let field = message_box::frame(Textarea::new(&self.message).small());
         div().flex().items_end().gap_1().debug_selector(|| "map-message".into()).child(div().flex_1().min_w_0().child(field)).child(send)
@@ -108,7 +110,7 @@ impl MapScreen {
         let l = look::friend(&f, guild_core::ids::now_ms());
         let face = self.face(&f.aci, &f.name, 52.0, cx);
         let step = |id: &'static str, icon: &'static str, tip: &'static str| {
-            div().id(id).debug_selector(move || id.into()).size(px(28.)).flex().items_center().justify_center().rounded(px(6.)).cursor_pointer().hover(|s| s.bg(t::hover_strong())).tooltip_text(tip).child(tw::icon(icon, px(16.)).text_color(t::muted()))
+            div().id(id).debug_selector(move || id.into()).size(px(28.)).flex().items_center().justify_center().rounded(px(6.)).cursor_pointer().hover(|s| s.bg(t::hover_strong())).says_tip(tip).child(tw::icon(icon, px(16.)).text_color(t::muted()))
         };
         let nav = div()
             .flex()
@@ -126,7 +128,7 @@ impl MapScreen {
                 .gap_1()
                 .text_color(t::text())
                 .child(tw::icon(doing_icon(s.icon), px(13.)).text_color(t::muted()))
-                .child(div().min_w_0().child(SharedString::from(format!("{}{lasting}", s.line))))
+                .child(div().min_w_0().words(format!("{}{lasting}", s.line)))
         });
         let head = div()
             .flex()
@@ -144,12 +146,12 @@ impl MapScreen {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(div().min_w_0().truncate().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(SharedString::from(f.name.clone())))
+                            .child(div().min_w_0().truncate().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(f.name.clone()))
                             .children(l.battery.as_ref().map(battery)),
                     )
                     .children(status)
                     .children(f.status.as_ref().and_then(|s| s.aside.clone()).map(note))
-                    .when(!l.near.is_empty(), |d| d.child(div().text_xs().text_color(t::muted()).child(SharedString::from(l.near.clone())))),
+                    .when(!l.near.is_empty(), |d| d.child(div().text_xs().text_color(t::muted()).words(l.near.clone()))),
             );
         let looking = f.looking.clone().map(|line| div().flex().items_center().gap_1p5().child(tw::icon("eye", px(14.)).text_color(t::green())).child(note(line)));
         // It's the player's while a story plays over the map.
@@ -182,7 +184,7 @@ impl MapScreen {
         // What the top doesn't say already; the icons are ours.
         let mut facts = div().flex().flex_col().gap_1();
         for x in &look::rest(&f, &l) {
-            facts = facts.child(div().flex().items_center().gap_2().child(tw::icon(fact_icon(x.icon), px(14.)).text_color(t::muted())).child(div().flex_1().min_w_0().text_sm().child(SharedString::from(x.text.clone()))));
+            facts = facts.child(div().flex().items_center().gap_2().child(tw::icon(fact_icon(x.icon), px(14.)).text_color(t::muted())).child(div().flex_1().min_w_0().text_sm().words(x.text.clone())));
             if let Some((text, url)) = x.credit {
                 facts = facts.child(credit(text, url).pl(px(22.)).text_xs());
             }
@@ -229,8 +231,9 @@ impl MapScreen {
             .cursor_pointer()
             .hover(|s| s.text_color(t::text_strong()))
             .child(tw::icon("clock", px(14.)).text_color(if f.story.unseen > 0 { t::accent() } else { t::muted() }))
-            .child(div().flex_1().min_w_0().child(SharedString::from(title)))
+            .child(div().flex_1().min_w_0().child(SharedString::from(title.clone())))
             .child(tw::icon(if shown { "chevron-down" } else { "chevron-right" }, px(14.)).text_color(t::muted()))
+            .says(title).aria_expanded(shown)
             .on_click(cx.listener(move |s, _, _, cx| {
                 s.story = if shown { None } else { Some(s.client.map_story(Some(&who))) };
                 if !shown {
@@ -252,6 +255,7 @@ impl MapScreen {
             .cursor_pointer()
             .hover(|s| s.bg(t::hover_strong()))
             .child(tw::icon("play", px(12.)).text_color(t::text_strong()))
+            .says("Play")
             .on_click(cx.listener(move |s, _, _, cx| {
                 let story = s.client.map_story(Some(&who));
                 s.play(story, None, cx);
@@ -275,6 +279,7 @@ impl MapScreen {
                         .hover(|s| s.bg(t::hover_strong()))
                         .child(tw::icon(doing_icon(x.kind), px(14.)).text_color(t::muted()))
                         .child(div().flex_1().min_w_0().child(div().text_sm().text_color(t::text_strong()).child(SharedString::from(x.line.clone()))).child(note(line)))
+                        .says(guild_core::spoken::line([x.line.clone(), x.when.clone(), x.detail.clone().unwrap_or_default()]))
                         .on_click(cx.listener(move |s, _, _, cx| s.play(whole.clone(), Some(i), cx))),
                 );
             }

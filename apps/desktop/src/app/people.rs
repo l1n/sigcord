@@ -65,7 +65,7 @@ impl GuildApp {
         match &r.custom {
             Some(seg) => self.emoji_el(seg, px(size), cx),
             None if !r.twemoji.is_empty() => tw::emoji_files(&r.label, &r.twemoji, px(size)),
-            None => div().child(SharedString::from(r.label.clone())).into_any_element(),
+            None => div().words(r.label.clone()).into_any_element(),
         }
     }
 }
@@ -108,6 +108,7 @@ impl PeopleDialog {
                         .cursor_pointer()
                         .hover(|s| s.bg(t::hover_strong()).text_color(t::text()))
                         .child(guild_core::chat_words::REMOVE_REACTION)
+                        .says(guild_core::chat_words::REMOVE_REACTION)
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
                             let (emoji, target) = (emoji.clone(), target.clone());
@@ -157,6 +158,7 @@ impl Render for PeopleDialog {
                         .when(i != at, |d| d.bg(t::chip()).border_color(t::chip()).text_color(t::muted()).hover(|s| s.border_color(t::faint())))
                         .child(face)
                         .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(SharedString::from(tab.count.to_string())))
+                        .says_tab(guild_core::spoken::reaction(&tab.label, tab.count as u32, false), i == at)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.tab = Some(label.clone());
                             cx.notify();

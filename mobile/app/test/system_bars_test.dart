@@ -6,6 +6,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:signal_guilds/image_viewer.dart' show MediaViewer, ViewerItem, viewerRoute;
 import 'package:signal_guilds/system_bars.dart';
 
 void main() {
@@ -80,6 +81,48 @@ void main() {
     await tester.pump();
     r = tester.getRect(body);
     expect(r.bottom, 800 - 300);
+  });
+
+  testWidgets('Android: a picture full screen is black to the edges, bars and all, while it is the screen showing',
+      variant: TargetPlatformVariant.only(TargetPlatform.android), (tester) async {
+    chrome(tester);
+    final light = ThemeData.light(useMaterial3: true);
+    await tester.pumpWidget(app(light));
+    // What's behind the lower bar, and the buttons on it.
+    (Color, Brightness?) bar() {
+      final under = find.descendant(of: find.byType(SystemBars), matching: find.byType(ColoredBox)).first;
+      return (tester.widget<ColoredBox>(under).color, bottomStyle(tester)!.systemNavigationBarIconBrightness);
+    }
+
+    final plain = (light.scaffoldBackgroundColor, Brightness.dark), black = (Colors.black, Brightness.light);
+    expect(bar(), plain);
+    final nav = tester.state<NavigatorState>(find.byType(Navigator));
+    final viewer = MediaViewer(items: [ViewerItem(name: 'owl.png', mime: 'image/png', load: () async => throw 'none')]);
+    nav.push(viewerRoute(nav.context, viewer));
+    await tester.pumpAndSettle();
+    expect(bar(), black);
+    // Something small over it leaves it showing; a whole screen doesn't.
+    showModalBottomSheet<void>(context: nav.context, builder: (_) => const SizedBox(height: 100));
+    await tester.pumpAndSettle();
+    expect(bar(), black);
+    nav.pop();
+    await tester.pumpAndSettle();
+    nav.push(MaterialPageRoute<void>(builder: (_) => const Scaffold()));
+    await tester.pumpAndSettle();
+    expect(bar(), plain);
+    nav.pop();
+    await tester.pumpAndSettle();
+    expect(bar(), black);
+    nav.pop();
+    await tester.pumpAndSettle();
+    expect(bar(), plain);
+    // Taken down whole.
+    nav.push(viewerRoute(nav.context, viewer));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(app(light));
+    await tester.pumpAndSettle();
+    expect(bar(), plain);
   });
 
   testWidgets('elsewhere: nothing asked, nothing added', variant: TargetPlatformVariant.only(TargetPlatform.iOS), (tester) async {

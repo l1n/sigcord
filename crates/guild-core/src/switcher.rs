@@ -60,6 +60,9 @@ pub struct SwitchItem {
     /// (`ChannelView::note_to_self`).
     #[serde(default)]
     pub note_to_self: bool,
+    /// How a screen reader says it (`spoken::switch_item`).
+    #[serde(default)]
+    pub spoken: String,
 }
 
 impl SwitchItem {
@@ -283,6 +286,7 @@ pub fn items(e: &Engine) -> Vec<SwitchItem> {
         muted: false,
         last_activity: 0,
         note_to_self: false,
+        spoken: String::new(),
     };
     for s in e.servers_view() {
         if s.id == HOME {
@@ -310,6 +314,7 @@ pub fn items(e: &Engine) -> Vec<SwitchItem> {
                 muted: ch.muted,
                 last_activity: ch.last_activity,
                 note_to_self: false,
+                spoken: String::new(),
             });
         }
         out.push(SwitchItem {
@@ -326,6 +331,7 @@ pub fn items(e: &Engine) -> Vec<SwitchItem> {
             muted: s.muted,
             last_activity: active,
             note_to_self: false,
+            spoken: String::new(),
         });
         let Some(m) = e.manifest(&ServerId(s.id.clone())) else { continue };
         // Open threads in channels we can see; archived ones stay in the
@@ -346,6 +352,7 @@ pub fn items(e: &Engine) -> Vec<SwitchItem> {
                 muted: false,
                 last_activity: t.created_at,
                 note_to_self: false,
+                spoken: String::new(),
             });
         }
         for aci in m.members.keys().filter(|a| **a != me) {
@@ -372,6 +379,7 @@ pub fn items(e: &Engine) -> Vec<SwitchItem> {
                 muted: ch.muted,
                 last_activity: ch.last_activity,
                 note_to_self: false,
+                spoken: String::new(),
             });
             continue;
         };
@@ -391,6 +399,9 @@ pub fn items(e: &Engine) -> Vec<SwitchItem> {
         people.entry(c.aci.clone()).or_insert_with(|| person(&c.aci, c.name.clone(), String::new()));
     }
     out.extend(people.into_values());
+    for it in &mut out {
+        it.spoken = crate::spoken::switch_item(it);
+    }
     out
 }
 
@@ -413,6 +424,7 @@ mod tests {
             muted: false,
             last_activity: 0,
             note_to_self: false,
+            spoken: String::new(),
         }
     }
 

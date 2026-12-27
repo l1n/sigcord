@@ -174,10 +174,10 @@ class MapButton extends StatelessWidget {
           elevation: 3,
           shape: CircleBorder(side: BorderSide(color: Palette.outline ?? Colors.transparent)),
           clipBehavior: Clip.antiAlias,
-          child: InkWell(
+          child: Semantics(button: true, child: InkWell(
             onTap: onTap,
             child: SizedBox.square(dimension: size, child: IconTheme(data: IconThemeData(color: on ? Palette.onAccent : Palette.header, size: 22), child: icon)),
-          ),
+          )),
         ),
       );
 }

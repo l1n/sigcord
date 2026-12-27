@@ -152,10 +152,11 @@ final class NotifyUITests: XCTestCase {
     return String(d[r].dropFirst(5))
   }
 
-  /// The channel list's row for `channel`: its name, then its count if
-  /// any ("memes\n4", "general\n@1"); not the chat's header.
+  /// The channel list's row for `channel`, by what a screen reader says of
+  /// it: its name, then its count if any ("memes, 4 unread messages, text
+  /// channel", "general, 1 mention, …"); not the chat's header.
   func row(_ channel: String) -> XCUIElement {
-    labelled(app, "label MATCHES %@", "\(channel)(\n@?[0-9]+)?")
+    labelled(app, "label MATCHES %@", "\(channel), .*")
   }
 
   /// Back to the app; the channel list's unread count for `channel` (0: none
@@ -180,8 +181,8 @@ final class NotifyUITests: XCTestCase {
     if !row.exists { shot("no-row-\(channel)") }
     XCTAssertTrue(row.exists, app.debugDescription)
     func count() -> Int {
-      let parts = row.label.split(separator: "\n")
-      return parts.count < 2 ? 0 : Int(parts[1].trimmingCharacters(in: CharacterSet(charactersIn: "@"))) ?? 0
+      let n = row.label.range(of: #"\d+(?= (unread message|mention))"#, options: .regularExpression)
+      return n.flatMap { Int(row.label[$0]) } ?? 0
     }
     let until = Date().addingTimeInterval(wait)
     var n = count()
@@ -610,10 +611,23 @@ final class NotifyUITests: XCTestCase {
     launch("notify-reactions")
     XCUIDevice.shared.press(.home)
     let banner = banners.matching(NSPredicate(format: "label CONTAINS 'reacted'")).firstMatch
-    for _ in 0..<4 where !banner.waitForExistence(timeout: 60) { keepGoing("notify-reactions") }
-    XCTAssertTrue(banner.exists, springboard.debugDescription)
-    print("SGNOTIFY tapped: \(banner.label)")
-    banner.tap()
+    // Tapped where it was seen, at once: a banner is up for some seconds,
+    // and the demo takes its own back, while an element's tap first waits
+    // for the home screen to settle and looks for it again. If it had gone
+    // all the same, the next one.
+    let deadline = Date().addingTimeInterval(240)
+    var opened = false
+    while !opened && Date() < deadline {
+      guard banner.waitForExistence(timeout: 60), let b = try? banner.snapshot() else {
+        keepGoing("notify-reactions")
+        continue
+      }
+      springboard.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: b.frame.midX, dy: b.frame.midY)).tap()
+      print("SGNOTIFY tapped: \(b.label)")
+      opened = app.wait(for: .runningForeground, timeout: 5)
+      if !opened { XCUIDevice.shared.press(.home) }
+    }
+    XCTAssertTrue(opened, springboard.debugDescription)
     atOurMessage("reaction-tap")
   }
 

@@ -151,7 +151,7 @@ class _CustomizeReactionsState extends State<CustomizeReactions> {
           ),
           Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
             for (var i = 0; i < slots.length; i++)
-              InkWell(
+              Semantics(button: true, selected: i == selected, child: InkWell(
                 key: ValueKey('quick-slot-$i'),
                 customBorder: const CircleBorder(),
                 onTap: () => setState(() => selected = i),
@@ -166,7 +166,7 @@ class _CustomizeReactionsState extends State<CustomizeReactions> {
                   ),
                   child: EmojiGlyph(slots[i], store: store, size: 28),
                 ),
-              ),
+              )),
           ]),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
@@ -193,11 +193,11 @@ class _CustomizeReactionsState extends State<CustomizeReactions> {
                   itemCount: store.catalogIn(c).length,
                   itemBuilder: (context, i) {
                     final e = store.catalogIn(c)[i];
-                    return InkWell(
+                    return Semantics(button: true, child: InkWell(
                       borderRadius: BorderRadius.circular(8),
                       onTap: () => _pick(e['emoji'] as String),
                       child: Center(child: TwemojiImage(files: e['files'] as List?, size: 30, text: e['emoji'] as String)),
-                    );
+                    ));
                   },
                 ),
             ]),

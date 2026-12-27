@@ -32,13 +32,13 @@ class MapStoryRing extends StatelessWidget {
       );
     }
     const gap = 0.5;
-    return GestureDetector(
+    return Semantics(button: true, label: 'Story', excludeSemantics: true, onTap: () => openStory(context, host, aci), child: GestureDetector(
       key: ValueKey('map-story-ring-$aci'),
       onTap: () => openStory(context, host, aci),
       child: DecoratedBox(
         decoration: BoxDecoration(color: Palette.chat, shape: BoxShape.circle),
         child: StoryRing(story: story, size: size, gap: gap, width: around(size) - gap, child: child),
       ),
-    );
+    ));
   }
 }

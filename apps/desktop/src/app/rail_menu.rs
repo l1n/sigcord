@@ -127,7 +127,7 @@ impl GuildApp {
             .gap_0p5()
             .text_sm()
             .font_weight(FontWeight::MEDIUM)
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            .closes(cx.listener(|this, _, _, cx| {
                 this.rail_menu = None;
                 cx.notify();
             }));
@@ -201,6 +201,7 @@ impl GuildApp {
                 this.confirm_leave_server(ServerId(s.clone()), &name, w, cx);
             }))
         });
+        let style = self.chat_style_row("rail-menu-style", guild_core::chat_style::Place::Server(ServerId(menu.server.clone())), cx);
         let arrange = self.arrange_rows(&menu.item, &menu.arrange, cx);
         let middle = settings.is_some() || invite.is_some();
         let copy_ids = self.copy_rows("rail-menu-copy", &guild_core::engine::copy_ids::CopyTarget::Server { server: menu.server.clone() }, cx);
@@ -209,6 +210,7 @@ impl GuildApp {
             .child(read)
             .child(line())
             .children(notify)
+            .child(style)
             .when(middle, |d| d.child(line()))
             .children(settings)
             .children(invite)

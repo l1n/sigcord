@@ -86,6 +86,7 @@ impl GuildApp {
                     .id("search-clear")
                     .cursor_pointer()
                     .child(tw::icon("x", px(16.)).text_color(t::muted()))
+                    .says("Close")
                     .on_click(cx.listener(|this, _, w, cx| this.close_search(w, cx)))
                     .into_any_element()
             } else {
@@ -114,7 +115,7 @@ impl GuildApp {
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("SEARCH OPTIONS"));
+            .child(div().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("SEARCH OPTIONS"));
         // Core's options, the phone's help too.
         for o in guild_core::search::options() {
             let (k, v) = (o.key, o.example);
@@ -132,7 +133,7 @@ impl GuildApp {
         }
         // Core's words, the phone's help too.
         let scope = guild_core::search::scope_note((self.selected_server != HOME).then(|| self.server_name()).as_deref());
-        Some(col.child(div().pt_1().text_xs().text_color(t::faint()).child(SharedString::from(scope))).into_any_element())
+        Some(col.child(div().pt_1().text_xs().text_color(t::faint()).words(scope)).into_any_element())
     }
 
     /// The results, in place of the member list.
@@ -155,8 +156,8 @@ impl GuildApp {
                 div()
                     .flex()
                     .flex_col()
-                    .child(div().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(SharedString::from(count)))
-                    .child(div().text_xs().text_color(t::muted()).child(tw::line(&format!("“{query}” in {scope_name}"), px(14.)))),
+                    .child(div().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(count))
+                    .child(div().text_xs().text_color(t::muted()).words_line(&format!("“{query}” in {scope_name}"), px(14.))),
             )
             .child(
                 div()
@@ -168,8 +169,8 @@ impl GuildApp {
                     .rounded(px(4.))
                     .cursor_pointer()
                     .hover(|s| s.bg(t::hover_strong()))
-                    .tooltip_text("Close")
                     .child(tw::icon("x", px(18.)).text_color(t::muted()))
+                    .says_tip("Close")
                     .on_click(cx.listener(|this, _, w, cx| this.close_search(w, cx))),
             );
         let mut list = div().id("search-results").flex_1().overflow_y_scroll().p_3().flex().flex_col().gap_2();
@@ -182,15 +183,15 @@ impl GuildApp {
                     .items_center()
                     .gap_2()
                     .child(tw::icon("search-x", px(48.)).text_color(t::faint()))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text()).child(guild_core::search::NO_RESULTS))
-                    .child(div().text_xs().text_color(t::muted()).child(guild_core::search::NO_RESULTS_NOTE)),
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text()).words(guild_core::search::NO_RESULTS))
+                    .child(div().text_xs().text_color(t::muted()).words(guild_core::search::NO_RESULTS_NOTE)),
             );
         }
         let mut last_title = String::new();
         for (i, hit) in hits.into_iter().enumerate() {
             if hit.title != last_title {
                 last_title = hit.title.clone();
-                list = list.child(div().pt_1().px_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(tw::line(&hit.title, px(14.))));
+                list = list.child(div().pt_1().px_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words_line(&hit.title, px(14.)));
             }
             let m = hit.message.clone();
             // Core's words (the inbox's preview), the phone's too; the icon
@@ -198,6 +199,7 @@ impl GuildApp {
             let extra = hit.preview.clone().map(|p| (preview_icon(&m), p));
             let text = if m.poll.is_none() { self.render_text(&m, cx) } else { vec![] };
             let row_group: SharedString = format!("hit-{i}").into();
+            let said = says::message(&m);
             list = list.child(
                 div()
                     .id(("hit", i))
@@ -247,6 +249,7 @@ impl GuildApp {
                             .group_hover(row_group, |s| s.visible())
                             .child("Jump"),
                     )
+                    .says(said)
                     .on_click(cx.listener(move |this, _, _, cx| this.open_hit(&hit, cx))),
             );
         }

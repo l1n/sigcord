@@ -132,7 +132,7 @@ impl GuildApp {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(SharedString::from(if count > 99 { "99+".to_string() } else { count.to_string() })),
+                        .words(if count > 99 { "99+".to_string() } else { count.to_string() }),
                 )
             })
             .into_any_element()
@@ -147,7 +147,7 @@ impl GuildApp {
         let unread = items.iter().filter(|i| i.unread).count();
         let mut list = div().id("inbox-list").max_h(px(560.)).overflow_y_scroll().p_2().flex().flex_col().gap_2();
         if loading && items.is_empty() {
-            list = list.child(div().py_8().flex().justify_center().text_color(t::muted()).child("Loading…"));
+            list = list.child(div().py_8().flex().justify_center().text_color(t::muted()).words("Loading…"));
         } else if items.is_empty() {
             list = list.child(
                 div()
@@ -159,8 +159,8 @@ impl GuildApp {
                     .gap_3()
                     .child(div().size(px(64.)).rounded_full().bg(t::chat()).flex().items_center().justify_center().child(tw::icon("at-sign", px(32.)).text_color(t::faint())))
                     // Core's words, the phone's too.
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(guild_core::inbox_words::EMPTY))
-                    .child(div().text_center().text_sm().text_color(t::muted()).child(guild_core::inbox_words::EMPTY_NOTE)),
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words(guild_core::inbox_words::EMPTY))
+                    .child(div().text_center().text_sm().text_color(t::muted()).words(guild_core::inbox_words::EMPTY_NOTE)),
             );
         }
         for (i, it) in items.into_iter().enumerate() {
@@ -240,6 +240,7 @@ impl GuildApp {
                             .group_hover(row_group, |s| s.visible())
                             .child("Jump"),
                     )
+                    .says(it.spoken.clone())
                     .on_click(cx.listener(move |this, _, w, cx| this.open_mention(it.clone(), w, cx))),
             );
         }
@@ -252,7 +253,7 @@ impl GuildApp {
             .bg(t::rail())
             .rounded_t(px(8.))
             .child(tw::icon("inbox", px(20.)).text_color(t::muted()))
-            .child(div().flex_1().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child("Mentions"))
+            .child(div().flex_1().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words("Mentions"))
             .when(unread > 0, |d| {
                 d.child(
                     div()
@@ -269,6 +270,7 @@ impl GuildApp {
                         .hover(|s| s.bg(t::hover_strong()))
                         .child(tw::icon("check-check", px(14.)).text_color(t::muted()))
                         .child("Mark all read")
+                        .says("Mark all read")
                         .on_click(cx.listener(|this, _, _, cx| this.mark_inbox_read(cx))),
                 )
             })
@@ -282,13 +284,15 @@ impl GuildApp {
                     .rounded(px(4.))
                     .cursor_pointer()
                     .hover(|s| s.bg(t::hover_strong()))
-                    .tooltip_text("Close")
                     .child(tw::icon("x", px(18.)).text_color(t::muted()))
+                    .says_tip("Close")
                     .on_click(cx.listener(|this, _, _, cx| this.close_inbox(cx))),
             );
         Some(
             div()
                 .id("inbox")
+                .closes_on_esc(cx.listener(|this, _, _, cx| this.close_inbox(cx)))
+                .aria_label("Inbox")
                 .absolute()
                 .top(px(52.))
                 .right(px(16.))

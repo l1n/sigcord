@@ -70,7 +70,7 @@ impl GuildApp {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(div().flex().items_center().gap_2().text_sm().text_color(t::muted()).child(tw::icon("eye-off", px(16.)).text_color(t::faint())).child(SharedString::from(v.hidden_line.clone())))
+                    .child(div().flex().items_center().gap_2().text_sm().text_color(t::muted()).child(tw::icon("eye-off", px(16.)).text_color(t::faint())).words(v.hidden_line.clone()))
                     .child(div().flex().child(Button::new("plain-show").small().label("Show them").on_click(cx.listener(|this, _, _, cx| this.reveal_plain(true, cx)))))
                     .into_any_element(),
             );
@@ -94,6 +94,7 @@ impl GuildApp {
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(tw::icon("chevron-left", px(16.)).text_color(t::muted()))
                     .child("Archived chats")
+                    .says("Archived chats")
                     .on_click(cx.listener(|this, _, _, cx| this.open_archive(false, cx)))
                     .into_any_element(),
             );
@@ -112,8 +113,8 @@ impl GuildApp {
                     .text_xs()
                     .text_color(t::faint())
                     .child(tw::icon("eye", px(14.)).text_color(t::faint()))
-                    .child(div().flex_1().child("Plain chats stay muted."))
-                    .child(div().id("plain-hide").cursor_pointer().text_color(t::link()).hover(|s| s.underline()).child("Hide").on_click(cx.listener(|this, _, _, cx| this.reveal_plain(false, cx)))),
+                    .child(div().flex_1().words("Plain chats stay muted."))
+                    .child(div().id("plain-hide").cursor_pointer().text_color(t::link()).hover(|s| s.underline()).child("Hide").says("Hide").on_click(cx.listener(|this, _, _, cx| this.reveal_plain(false, cx)))),
             );
         }
         if !v.folders.is_empty() {
@@ -137,6 +138,7 @@ impl GuildApp {
                         .when(!on, |d| d.bg(t::rail()).text_color(t::muted()).hover(|s| s.bg(t::hover_strong()).text_color(t::text())))
                         .child(tw::line(&f.name, px(13.)))
                         .when(f.unread > 0, |d| d.child(div().text_color(t::text_strong()).child(SharedString::from(f.unread.to_string()))))
+                        .says_tab(guild_core::spoken::unread(&f.name, f.unread), on)
                         .on_click(cx.listener(move |this, _, _, cx| this.pick_folder(id.clone(), cx))),
                 );
             }
@@ -169,6 +171,7 @@ impl GuildApp {
                 .child(tw::icon("archive", px(18.)).text_color(t::muted()))
                 .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(archive_label(v.archived.len())))
                 .when(unread > 0, |d| d.child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(SharedString::from(unread.to_string()))))
+                .says(guild_core::spoken::unread(&archive_label(v.archived.len()), unread))
                 .on_click(cx.listener(|this, _, _, cx| this.open_archive(true, cx)))
                 .into_any_element(),
         )
@@ -206,7 +209,7 @@ pub fn settings_section(app: Entity<GuildApp>, cx: &App) -> Div {
     div()
         .flex()
         .flex_col()
-        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("SIGNAL CHATS"))
+        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("SIGNAL CHATS"))
         .child(
             div()
                 .pt_1()
@@ -221,12 +224,12 @@ pub fn settings_section(app: Entity<GuildApp>, cx: &App) -> Div {
                         .flex()
                         .flex_col()
                         .gap_0p5()
-                        .child(div().text_color(t::text_strong()).child("Hide and mute plain Signal chats"))
+                        .child(div().text_color(t::text_strong()).words("Hide and mute plain Signal chats"))
                         .child(div().text_sm().text_color(t::muted()).child(
                             "Direct messages and groups that aren't servers leave Home, never notify, and never count towards a badge. Only on this computer: Signal and your phone don't change.",
                         )),
                 )
-                .child(div().flex_none().child(gpui_kit::component::switch::Switch::new("hide-plain").checked(on).on_click(move |on: &bool, _, cx| {
+                .child(div().flex_none().child(gpui_kit::component::switch::Switch::new("hide-plain").accessibility_label("Hide and mute plain Signal chats").checked(on).on_click(move |on: &bool, _, cx| {
                     let on = *on;
                     app.update(cx, |a, cx| a.set_hide_plain(on, cx));
                 }))),

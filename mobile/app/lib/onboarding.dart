@@ -212,6 +212,7 @@ class _OptionChip extends StatelessWidget {
           borderRadius: BorderRadius.circular(14),
           side: BorderSide(color: selected ? Palette.blurple : Palette.divider, width: selected ? 2 : 1),
         ),
+        // Spoken: a button, above, with its words below.
         child: InkWell(
           borderRadius: BorderRadius.circular(14),
           onTap: onTap,

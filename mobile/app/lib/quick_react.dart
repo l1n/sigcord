@@ -60,6 +60,9 @@ class _DoubleTapToReactState extends State<DoubleTapToReact> {
   @override
   Widget build(BuildContext context) => GestureDetector(
         behavior: HitTestBehavior.opaque,
+        // One tap does nothing: a screen reader is offered the reaction by
+        // name instead (messages.dart).
+        excludeFromSemantics: true,
         onTapUp: widget.onDoubleTap == null ? null : _tapped,
         child: widget.child,
       );

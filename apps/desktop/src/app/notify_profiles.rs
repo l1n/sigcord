@@ -33,20 +33,25 @@ fn badge(emoji: &str, color: u32, size: f32) -> Div {
     div().size(px(size)).flex_none().rounded_full().bg(bg).flex().items_center().justify_center().child(tw::emoji(emoji, px(size * 0.55)))
 }
 
+/// Under its name: when it's on.
+fn when(r: &Row) -> String {
+    match &r.from {
+        Some(from) => format!("{from} · {}", r.line),
+        None => r.line.clone(),
+    }
+}
+
 /// Its name, and under it when it's on.
 fn named(r: &Row) -> Div {
     div()
         .flex_1()
         .min_w(px(0.))
         .child(div().text_color(t::text_strong()).child(tw::line(&r.name, px(16.))))
-        .child(div().text_xs().text_color(if r.on { t::green() } else { t::muted() }).truncate().child(SharedString::from(match &r.from {
-            Some(from) => format!("{from} · {}", r.line),
-            None => r.line.clone(),
-        })))
+        .child(div().text_xs().text_color(if r.on { t::green() } else { t::muted() }).truncate().child(SharedString::from(when(r))))
 }
 
 fn heading(text: &str) -> Div {
-    div().pt_4().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(SharedString::from(text.to_uppercase()))
+    div().pt_4().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(text.to_uppercase())
 }
 
 impl GuildApp {
@@ -87,6 +92,7 @@ impl GuildApp {
                     .children(on.map(|s| div().text_xs().text_color(t::green()).truncate().child(SharedString::from(format!("{} · {}", s.name, s.line))))),
             )
             .child(tw::icon("chevron-right", px(14.)).text_color(t::muted()))
+            .says(page::TITLE)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.profiles.open = true;
                 cx.notify();
@@ -123,12 +129,14 @@ impl GuildApp {
                             .justify_center()
                             .hover(|s| s.bg(t::selected()))
                             .child(tw::icon(if open { "chevron-up" } else { "chevron-down" }, px(14.)).text_color(t::muted()))
+                            .says(format!("{}, {}", page::TITLE, r.name)).aria_expanded(open)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.profiles.times = if this.profiles.times.as_ref() == Some(&id) { None } else { Some(id.clone()) };
                                 cx.notify();
                             })),
                     )
+                    .says_on(r.name.clone(), r.on)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.change_profile(&toggle, cx);
                     })),
@@ -136,7 +144,7 @@ impl GuildApp {
             if !open {
                 continue;
             }
-            let sub = |i: usize, label: String| item(format!("profile-for-{i}").into()).debug_selector(move || format!("profile-for-{i}")).pl(px(44.)).text_sm().text_color(t::text()).child(SharedString::from(label));
+            let sub = |i: usize, label: String| item(format!("profile-for-{i}").into()).debug_selector(move || format!("profile-for-{i}")).pl(px(44.)).text_sm().text_color(t::text()).child(SharedString::from(label.clone())).says(label);
             for (i, Press { label, op }) in r.quick.iter().cloned().enumerate() {
                 rows = rows.child(sub(i, label).on_click(cx.listener(move |this, _, _, cx| {
                     this.change_profile(&op, cx);
@@ -156,19 +164,21 @@ impl GuildApp {
                     .debug_selector(|| "profiles-back".into())
                     .child(tw::icon("arrow-left", px(16.)).text_color(t::muted()))
                     .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(SharedString::from(list.title.clone())))
+                    .says("Back")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.profiles = Menu::default();
                         cx.notify();
                     })),
             )
             .child(div().mx_2().my_1().h(px(1.)).bg(t::border()))
-            .when(list.rows.is_empty(), |d| d.child(div().px_3().py_2().text_sm().text_color(t::muted()).child(SharedString::from(list.intro.clone()))))
+            .when(list.rows.is_empty(), |d| d.child(div().px_3().py_2().text_sm().text_color(t::muted()).words(list.intro.clone())))
             .child(rows)
             .child(
                 item("profile-new".into())
                     .debug_selector(|| "profile-new".into())
                     .child(tw::icon("plus", px(16.)).text_color(t::muted()))
-                    .child(div().text_sm().text_color(t::text_strong()).child(SharedString::from(list.new)))
+                    .child(div().text_sm().text_color(t::text_strong()).child(SharedString::from(list.new.clone())))
+                    .says(list.new)
                     .on_click(cx.listener(|this, _, w, cx| {
                         this.faces.menu = false;
                         this.name_profile(None, w, cx);
@@ -187,8 +197,8 @@ impl GuildApp {
                 .flex_none()
                 .rounded_full()
                 .cursor_pointer()
-                .tooltip_text(s.spoken.clone())
                 .child(badge(&s.emoji, s.color, 26.))
+                .says_tip(s.spoken.clone())
                 .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
                     cx.stop_propagation();
                     let closed = this.closed_by_press(ev);
@@ -326,12 +336,13 @@ pub fn settings_section(app: Entity<GuildApp>, list: List) -> Div {
                 .hover(|s| s.bg(t::hover_strong()))
                 .child(badge(&r.emoji, r.color, 32.))
                 .child(named(r))
-                .child(Switch::new(SharedString::from(format!("profile-on-{}", r.id))).flex_none().checked(r.on).on_click(move |_: &bool, _, cx| {
+                .child(Switch::new(SharedString::from(format!("profile-on-{}", r.id))).accessibility_label(r.name.clone()).flex_none().checked(r.on).on_click(move |_: &bool, _, cx| {
                     app2.update(cx, |a, cx| {
                         a.change_profile(&toggle, cx);
                     })
                 }))
                 .child(tw::icon("chevron-right", px(16.)).text_color(t::muted()))
+                .says(crate::says::of(&r.name, &when(r)))
                 .on_click(move |_, w, cx| {
                     app.update(cx, |a, cx| {
                         a.open_profile(&id, w, cx);
@@ -344,13 +355,13 @@ pub fn settings_section(app: Entity<GuildApp>, list: List) -> Div {
         .pb_4()
         .flex()
         .flex_col()
-        .child(div().text_color(t::text_strong()).child(SharedString::from(list.title)))
-        .child(div().text_sm().text_color(t::muted()).child(SharedString::from(list.intro)))
+        .child(div().text_color(t::text_strong()).words(list.title))
+        .child(div().text_sm().text_color(t::muted()).words(list.intro))
         .child(rows)
         .child(div().pt_1().flex().child(div().debug_selector(|| "profile-add".into()).child(Button::new("profile-add").small().label(SharedString::from(list.new)).on_click(move |_, w, cx| {
             new.update(cx, |a, cx| a.name_profile(None, w, cx));
         }))))
-        .children(list.notes.into_iter().map(|n| div().pt_2().text_xs().text_color(t::faint()).child(SharedString::from(n))))
+        .children(list.notes.into_iter().map(|n| div().pt_2().text_xs().text_color(t::faint()).words(n)))
 }
 
 /// A profile's name, emoji and colour.
@@ -392,12 +403,12 @@ impl Render for NameForm {
                 .debug_selector(move || format!("profile-suggested-{name}"))
                 .on_click(cx.listener(move |f, _, w, cx| f.take(&s, w, cx)))
         });
-        let half = |name: &str, field: &Entity<InputState>| div().child(forms::label(name.to_uppercase())).child(Input::new(field));
+        let half = |name: &str, field: &Entity<InputState>| div().child(forms::label(name.to_uppercase())).child(Input::new(field).aria_label(name.to_string()));
         div()
             .flex()
             .flex_col()
             .child(div().flex().gap_2().child(half(&self.s.emoji_label, &self.emoji).w(px(72.))).child(half(&self.s.name_label, &self.name).flex_1()))
-            .children(error.map(|e| div().debug_selector(|| "profile-name-error".into()).pt_1().text_sm().text_color(t::danger_text()).child(SharedString::from(e))))
+            .children(error.map(|e| div().debug_selector(|| "profile-name-error".into()).pt_1().text_sm().text_color(t::danger_text()).words(e)))
             .when(!self.s.suggested.is_empty(), |d| d.child(div().pt_3().flex().flex_wrap().gap_1p5().children(chips)))
             .child(forms::label(self.s.color_label.to_uppercase()))
             .child(self.color.clone())
@@ -421,7 +432,7 @@ pub struct ProfilePage {
 
 impl ProfilePage {
     fn new(app: Entity<GuildApp>, id: String, times: &page::Times, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (start, end) = (forms::input(window, cx, "9:00 AM", &times.start.text), forms::input(window, cx, "5:00 PM", &times.end.text));
+        let (start, end) = (forms::input(window, cx, events::like(9), &times.start.text), forms::input(window, cx, events::like(17), &times.end.text));
         // Typed whole: taken with Enter or on leaving the box.
         let hear = |f: &Entity<InputState>, is_end: bool, cx: &mut Context<Self>| {
             cx.subscribe(f, move |me: &mut ProfilePage, f, ev: &InputEvent, cx| {
@@ -486,15 +497,15 @@ impl ProfilePage {
                 move || format!("{kind}-{name}")
             })
             .map(|d| match a.op.clone() {
-                Some(op) if adding => d.child(people_picker::tick(a.on)).on_click(cx.listener(move |f, _, _, cx| f.does(&op, cx))),
+                Some(op) if adding => d.child(people_picker::tick(a.on)).aria_toggled(a.on.into()).on_click(cx.listener(move |f, _, _, cx| f.does(&op, cx))),
                 // Not the whole row, which would lose one to a stray click.
                 Some(op) => d.cursor_default().child(
                     div()
                         .id(("profile-remove", i))
                         .debug_selector(move || format!("remove-{name}"))
                         .cursor_pointer()
-                        .tooltip_text("Remove")
                         .child(tw::icon("circle-minus", px(18.)).text_color(t::muted()))
+                        .says_tip("Remove")
                         .on_click(cx.listener(move |f, _, _, cx| f.does(&op, cx))),
                 ),
                 None => d.cursor_default(),
@@ -508,8 +519,8 @@ impl ProfilePage {
             .flex()
             .items_center()
             .gap_4()
-            .child(div().flex_1().text_color(t::text_strong()).child(SharedString::from(s.label.clone())))
-            .child(div().flex_none().debug_selector(move || id.into()).child(Switch::new(id).checked(s.on).disabled(!can).on_click(cx.listener(move |f, _: &bool, _, cx| f.does(&op, cx)))))
+            .child(div().flex_1().text_color(t::text_strong()).words(s.label.clone()))
+            .child(div().flex_none().debug_selector(move || id.into()).child(Switch::new(id).accessibility_label(s.label.clone()).checked(s.on).disabled(!can).on_click(cx.listener(move |f, _: &bool, _, cx| f.does(&op, cx)))))
     }
 
     fn picker(&self, title: String, search: &Entity<InputState>, cx: &mut Context<Self>) -> Div {
@@ -526,11 +537,12 @@ impl ProfilePage {
             .cursor_pointer()
             .child(tw::icon("arrow-left", px(16.)).text_color(t::muted()))
             .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(SharedString::from(title)))
+            .says("Back")
             .on_click(cx.listener(|f, _, w, cx| f.pick(false, w, cx)));
         div()
             .child(back)
             .child(people_picker::picker("profile-places", search, rows, none))
-            .children(self.error.clone().map(|e| div().pt_2().text_sm().text_color(t::danger_text()).child(SharedString::from(e))))
+            .children(self.error.clone().map(|e| div().pt_2().text_sm().text_color(t::danger_text()).words(e)))
     }
 
     fn times(&self, v: &Page, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -549,14 +561,15 @@ impl ProfilePage {
             forms::chip(("profile-day", i), d.label.clone(), d.on)
                 .debug_selector(move || format!("profile-day-{label}"))
                 .tooltip_text(d.spoken.clone())
+                .aria_label(d.spoken.clone())
                 .when(v.can_edit, |c| c.on_click(cx.listener(move |f, _, _, cx| f.does(&op, cx))))
         });
         let days = div().pt_1().flex().gap_1().children(days);
-        let half = |name: &str, field: &Entity<InputState>| div().flex_1().child(forms::label(name.to_uppercase())).child(Input::new(field).disabled(!v.can_edit));
+        let half = |name: &str, field: &Entity<InputState>| div().flex_1().child(forms::label(name.to_uppercase())).child(Input::new(field).aria_label(name.to_string()).disabled(!v.can_edit));
         div()
             .child(heading(&s.title))
             .child(self.switch("profile-automatic", &s.on, v.can_edit, cx))
-            .child(div().text_sm().text_color(t::muted()).child(SharedString::from(if s.schedule.on { s.line.clone() } else { s.note.clone() })))
+            .child(div().text_sm().text_color(t::muted()).words(if s.schedule.on { s.line.clone() } else { s.note.clone() }))
             .when(s.schedule.on, |d| d.child(days).child(div().flex().gap_3().child(half(&s.start.label, &self.start)).child(half(&s.end.label, &self.end))))
     }
 }
@@ -567,7 +580,7 @@ impl Render for ProfilePage {
         let max_h = (window.viewport_size().height - px(230.)).max(px(240.));
         let body = div().id("profile-page").max_h(max_h).overflow_y_scroll().track_scroll(&self.scroll).pr_1().flex().flex_col();
         // Deleted, here or on another of our devices.
-        let Some(v) = self.view(cx) else { return body.child(div().py_4().text_color(t::muted()).child(guild_core::notify_profiles::GONE)) };
+        let Some(v) = self.view(cx) else { return body.child(div().py_4().text_color(t::muted()).words(guild_core::notify_profiles::GONE)) };
         if let Some(search) = self.adding.clone() {
             return body.child(self.picker(v.add.clone(), &search, cx));
         }
@@ -584,13 +597,13 @@ impl Render for ProfilePage {
                     f.app.update(cx, |a, cx| a.name_profile(Some(id), w, cx));
                 }))))
             })
-            .child(div().debug_selector(|| "profile-on".into()).child(Switch::new("profile-on").checked(v.row.on).on_click(cx.listener(move |f, _: &bool, _, cx| f.does(&toggle, cx)))));
+            .child(div().debug_selector(|| "profile-on".into()).child(Switch::new("profile-on").accessibility_label(v.row.name.clone()).checked(v.row.on).on_click(cx.listener(move |f, _: &bool, _, cx| f.does(&toggle, cx)))));
         let allowed: Vec<_> = v.allowed.iter().enumerate().map(|(i, a)| self.row(i, a, cx)).collect();
         body.child(top)
-            .children(v.note.clone().map(|n| div().pt_3().text_sm().text_color(t::muted()).child(SharedString::from(n))))
-            .children(self.error.clone().map(|e| div().debug_selector(|| "profile-error".into()).pt_2().text_sm().text_color(t::danger_text()).child(SharedString::from(e))))
+            .children(v.note.clone().map(|n| div().pt_3().text_sm().text_color(t::muted()).words(n)))
+            .children(self.error.clone().map(|e| div().debug_selector(|| "profile-error".into()).pt_2().text_sm().text_color(t::danger_text()).words(e)))
             .child(heading(&v.allowed_title))
-            .when(v.allowed.is_empty(), |d| d.child(div().text_sm().text_color(t::muted()).child(SharedString::from(v.nobody.clone()))))
+            .when(v.allowed.is_empty(), |d| d.child(div().text_sm().text_color(t::muted()).words(v.nobody.clone())))
             .children(allowed)
             .when(v.can_edit, |d| {
                 d.child(div().pt_1().flex().child(div().debug_selector(|| "profile-allow".into()).child(Button::new("profile-allow").small().label(SharedString::from(v.add.clone())).on_click(cx.listener(|f, _, w, cx| f.pick(true, w, cx))))))

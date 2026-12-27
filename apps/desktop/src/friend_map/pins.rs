@@ -2,6 +2,7 @@
 //! those off its edge. Who gathers, where the words go and who's at the
 //! edge are core's (guild_core::map_stage); this draws them.
 
+use crate::says::Says as _;
 use super::*;
 use guild_core::map_stage::look::{self, Battery, Look};
 use guild_core::map_stage::{Edge, Side, Spot, ME};
@@ -258,6 +259,7 @@ impl MapScreen {
             let one = (who.len() == 1).then(|| who[0].aci.clone());
             let selector = if s.keys.len() == 1 { format!("map-pin-{}", who[0].name) } else { format!("map-together-{}", s.keys.len()) };
             let id = SharedString::from(format!("map-spot-{}", s.keys.join(" ")));
+            let said_of = guild_core::spoken::line([name.clone(), said.as_ref().map(|s| s.1.clone()).unwrap_or_default()]);
             out.push(words(&s, wide, tall, name, said).into_any_element());
             let keys = s.keys.clone();
             out.push(
@@ -273,6 +275,7 @@ impl MapScreen {
                     .child(photo)
                     // Not occluding: the wheel over a face still zooms.
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .says(said_of)
                     .on_click(cx.listener(move |m, _, window, cx| {
                         window.blur(cx);
                         match &one {
@@ -307,7 +310,6 @@ impl MapScreen {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .tooltip_text(names)
                     .child(lifted(div().p(px(3.)).rounded_full().bg(t::menu()), 5.).child(face))
                     .child(
                         div().absolute().bottom(px(3.)).left_0().right_0().flex().justify_center().child(
@@ -333,6 +335,7 @@ impl MapScreen {
                         )
                     })
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .says_tip(names)
                     .on_click(cx.listener(move |m, _, _, cx| match &keys[..] {
                         [_] => m.select(Some(f.aci.clone()), cx),
                         _ => m.act(Act::Fit { keys: keys.clone() }, cx),

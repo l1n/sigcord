@@ -37,9 +37,9 @@ impl GuildApp {
                 .text_color(t::text())
                 .cursor_pointer()
                 .hover(|st| st.bg(t::hover_strong()).text_color(t::text_strong()))
-                .tooltip_text("Pass this channel's posts on to a channel in another server")
                 .child(tw::icon("rss", px(14.)).text_color(t::muted()))
                 .child("Follow")
+                .says_tip("Pass this channel's posts on to a channel in another server")
                 .on_click(cx.listener(move |this, _, w, cx| this.open_follow(g, name.clone(), targets.clone(), w, cx)))
                 .into_any_element(),
         )
@@ -107,6 +107,7 @@ impl Render for FollowPicker {
                     .gap_2()
                     .child(div().size(px(16.)).flex_none().rounded_full().border_2().border_color(if on { t::accent() } else { t::faint() }).when(on, |d| d.p(px(3.)).child(div().size_full().rounded_full().bg(t::accent()))))
                     .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).child(tw::line(label, px(16.))))
+                    .says_row(Role::RadioButton, label.clone()).aria_toggled(on.into())
                     .on_click(cx.listener(move |f, _, _, cx| {
                         f.picked = i;
                         cx.notify()
@@ -116,11 +117,11 @@ impl Render for FollowPicker {
         div()
             .flex()
             .flex_col()
-            .child(div().text_sm().text_color(t::muted()).child(SharedString::from(format!(
+            .child(div().text_sm().text_color(t::muted()).words(format!(
                 "New posts in #{} show up in the channel you pick, headed by where they're from. Your app passes them on, so it does that while it's running. Only posts from now on.",
                 self.name
-            ))))
-            .child(div().pt_3().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("POST TO"))
+            )))
+            .child(div().pt_3().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("POST TO"))
             .child(list)
     }
 }

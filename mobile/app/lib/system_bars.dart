@@ -3,6 +3,8 @@
 // for it), and keeps clear of the navigation bar and the camera cutout here,
 // in one place for every screen.
 
+import 'dart:async' show scheduleMicrotask;
+
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
@@ -59,11 +61,23 @@ class SystemBars extends StatelessWidget {
   /// itself and keeps its own things clear of them (the friend map).
   static final through = ValueNotifier(0);
 
+  /// What shows behind the bars instead of the theme's background, while a
+  /// screen of a colour of its own is up ([BehindBars]).
+  static final _behind = ValueNotifier<Color?>(null);
+
   @override
   Widget build(BuildContext context) {
     if (defaultTargetPlatform != TargetPlatform.android) return child;
+    return ValueListenableBuilder(
+      valueListenable: _behind,
+      builder: (context, behind, child) => _bars(context, behind, child!),
+      child: child,
+    );
+  }
+
+  Widget _bars(BuildContext context, Color? behind, Widget child) {
     final theme = Theme.of(context);
-    final dark = theme.brightness == Brightness.dark;
+    final dark = (behind == null ? theme.brightness : ThemeData.estimateBrightnessForColor(behind)) == Brightness.dark;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle(
         systemNavigationBarColor: const Color(0x00000000),
@@ -73,7 +87,7 @@ class SystemBars extends StatelessWidget {
         systemNavigationBarContrastEnforced: false,
       ),
       child: ColoredBox(
-        color: theme.scaffoldBackgroundColor,
+        color: behind ?? theme.scaffoldBackgroundColor,
         child: ValueListenableBuilder(
           valueListenable: through,
           builder: (context, n, child) => SafeArea(top: false, bottom: n == 0, left: n == 0, right: n == 0, child: child!),
@@ -82,4 +96,66 @@ class SystemBars extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A screen of [color] to its edges whatever the theme (a picture on black,
+/// a call): the phone's bars are on it too, and not on a strip of the
+/// theme's, while it's the screen showing.
+class BehindBars extends StatefulWidget {
+  const BehindBars({super.key, required this.color, required this.child});
+
+  final Color color;
+  final Widget child;
+
+  @override
+  State<BehindBars> createState() => _BehindBarsState();
+}
+
+class _BehindBarsState extends State<BehindBars> {
+  static final _up = <_BehindBarsState, Color>{};
+  ModalRoute<Object?>? _route;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route != _route) {
+      _route?.animation?.removeStatusListener(_moved);
+      _route = route;
+      route?.animation?.addStatusListener(_moved);
+    }
+    // Something was put over us, or taken away.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _tell());
+  }
+
+  void _moved(AnimationStatus _) => _tell();
+
+  void _tell() {
+    var on = mounted && _route != null && (_route!.animation?.isForwardOrCompleted ?? true);
+    // A menu or a sheet over us leaves us showing.
+    if (on && !_route!.isCurrent) {
+      Navigator.of(context).popUntil((top) {
+        on = top is PopupRoute;
+        return true;
+      });
+    }
+    _set(on);
+  }
+
+  void _set(bool on) {
+    if (on ? _up[this] == widget.color : !_up.containsKey(this)) return;
+    on ? _up[this] = widget.color : _up.remove(this);
+    SystemBars._behind.value = _up.values.lastOrNull;
+  }
+
+  @override
+  void dispose() {
+    _route?.animation?.removeStatusListener(_moved);
+    // Not while the tree's being taken down.
+    scheduleMicrotask(() => _set(false));
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

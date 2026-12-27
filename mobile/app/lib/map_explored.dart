@@ -382,10 +382,10 @@ class _ExploredScreenState extends State<ExploredScreen> with TickerProviderStat
           ),
         Padding(
           padding: const EdgeInsets.all(16),
-          child: GestureDetector(
+          child: Semantics(link: true, child: GestureDetector(
             onTap: () => NativeFiles.openUrl(credit[1]),
             child: Text(credit[0], style: TextStyle(color: Palette.faint, fontSize: 12)),
-          ),
+          )),
         ),
       ]);
 }

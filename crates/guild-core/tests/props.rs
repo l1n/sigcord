@@ -1229,4 +1229,36 @@ proptest! {
             prop_assert_ne!(s.running(&zone, from - 1), Some((from, to)));
         }
     }
+
+    /// Words on a photo, whatever's in it: at every spot of our copies of
+    /// it, as they're drawn, a message's own text has AAA's contrast and a
+    /// name in any role's colour has AA's.
+    #[test]
+    fn words_are_readable_on_any_photo(
+        pixels in proptest::collection::vec(any::<u32>(), 144),
+        (dark, high, dim) in any::<(bool, bool, bool)>(),
+        role in 0u32..0x100_0000,
+    ) {
+        use guild_core::chat_style::ink::{contrast, look, mix, readable, Paper, Theme, Worn, WornPaper};
+        use guild_core::chat_style::photo;
+        let rgba: Vec<u8> = pixels.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
+        let (copies, about) = photo::make(&guild_core::png::encode_rgba(12, 12, &rgba), (100, 100)).unwrap();
+        // Ash and Light.
+        let t = match dark {
+            true => Theme { dark, high, chat: 0x323338, text: 0xF3F3F4, text_strong: 0xFFFFFF, muted: 0xB0B1B5, ..Theme::default() },
+            false => Theme { dark, high, chat: 0xFBFBFB, text: 0x2F3035, text_strong: 0x202124, muted: 0x56575E, ..Theme::default() },
+        };
+        for (jpeg, blur, reach) in [(&copies.plain, false, about.plain), (&copies.blurred, true, about.blurred)] {
+            let l = look(&Worn { color: None, paper: Some(WornPaper::Photo { id: "p".into(), blur, reach }), dim }, &t);
+            let (Some(Paper::Photo { scrim, .. }), Some(i), Some(ground)) = (l.paper, l.inks, l.ground) else { panic!("a photo") };
+            let role = readable(role, ground);
+            for p in image::load_from_memory(jpeg).unwrap().to_rgb8().pixels() {
+                let on = mix(u32::from_be_bytes([0, p[0], p[1], p[2]]), scrim & 0xffffff, (scrim >> 24) as f64 / 255.0);
+                prop_assert!(contrast(i.text, on) >= if high { 10.0 } else { 7.0 }, "text {:06x} on {on:06x}", i.text);
+                for ink in [i.muted, role] {
+                    prop_assert!(contrast(ink, on) >= if high { 7.0 } else { 4.5 }, "{ink:06x} on {on:06x}");
+                }
+            }
+        }
+    }
 }

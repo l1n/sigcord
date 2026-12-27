@@ -417,7 +417,7 @@ class _StickerPackScreenState extends State<StickerPackScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Wrap(spacing: 8, runSpacing: 8, children: [
             for (final s in stickers)
-              InkWell(
+              Semantics(button: true, label: 'Sticker', selected: s['cover'] == true, child: InkWell(
                 key: ValueKey('maker tile ${s['id']}'),
                 onTap: () => _edit(s),
                 borderRadius: BorderRadius.circular(8),
@@ -437,9 +437,9 @@ class _StickerPackScreenState extends State<StickerPackScreen> {
                       Positioned(left: 4, top: 4, child: Container(width: 8, height: 8, decoration: BoxDecoration(color: Palette.danger, shape: BoxShape.circle))),
                   ]),
                 ),
-              ),
+              )),
             if (v['can_add'] == true)
-              InkWell(
+              Semantics(button: true, child: InkWell(
                 key: const ValueKey('maker add'),
                 onTap: busy == null ? _add : null,
                 borderRadius: BorderRadius.circular(8),
@@ -452,7 +452,7 @@ class _StickerPackScreenState extends State<StickerPackScreen> {
                     Text(l['add'] as String, textAlign: TextAlign.center, style: TextStyle(fontSize: 10.5, color: Palette.muted)),
                   ]),
                 ),
-              ),
+              )),
           ]),
         ),
         if (stickers.isEmpty) Padding(padding: const EdgeInsets.all(16), child: Text(l['empty'] as String, style: TextStyle(color: Palette.faint))),

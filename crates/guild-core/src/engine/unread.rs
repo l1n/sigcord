@@ -35,7 +35,48 @@ pub struct UnreadMarker {
     pub acted: u64,
 }
 
+/// What a chat shows after a message, for a list that has let go of its
+/// newest end ([`crate::present::held`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Newer {
+    /// How many the next page has.
+    pub count: usize,
+    /// `Client::messages`'s `before` for that page; None: it ends with the
+    /// chat's newest.
+    pub before: Option<u64>,
+    /// How many there are from others, in all.
+    pub others: usize,
+}
+
 impl Engine {
+    /// The page after `sent_at` in a chat, oldest first.
+    pub fn newer_than(&mut self, g: &GroupId, sent_at: u64) -> Newer {
+        let none = Newer { count: 0, before: None, others: 0 };
+        if self.age_gated(g) {
+            return none;
+        }
+        self.load_back_to(g, sent_at);
+        let Some(list) = self.messages.get(g) else { return none };
+        let roots = self.server_of_group(g).map(|m| self.thread_roots(m, g)).unwrap_or_default();
+        let mut memo = HashMap::new();
+        let shown = list[list.partition_point(|m| m.sent_at <= sent_at)..].iter().filter(|m| roots.is_empty() || self.thread_of(g, &roots, m, &mut memo).is_none());
+        let (mut out, mut last) = (none, sent_at);
+        for m in shown {
+            // Those of one moment stay together: `before` can't part them.
+            if out.before.is_none() && out.count >= crate::limits::MESSAGE_PAGE && m.sent_at != last {
+                out.before = Some(m.sent_at);
+            }
+            if out.before.is_none() {
+                out.count += 1;
+                last = m.sent_at;
+            }
+            out.others += usize::from(m.author != self.me);
+        }
+        let mine = |t: u64| t > sent_at && out.before.is_none_or(|b| t < b);
+        out.count += self.ephemeral.iter().filter(|(eg, m)| eg == g && mine(m.sent_at)).count();
+        out
+    }
+
     /// Where a chat's unread messages start, or `None` when it has none.
     pub fn unread_marker(&mut self, g: &GroupId) -> Option<UnreadMarker> {
         if self.age_gated(g) {

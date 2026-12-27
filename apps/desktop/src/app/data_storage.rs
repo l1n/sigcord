@@ -34,7 +34,8 @@ fn choices(id: &'static str, of: Vec<Choice>, pick: impl Fn(serde_json::Value, &
                 .text_sm()
                 .map(|d| if c.on { d.bg(t::accent()).text_color(t::on_accent()) } else { d.bg(t::chip()).text_color(t::text()).hover(|s| s.bg(t::hover_strong())) })
                 .when_some(c.note, |d, n| d.tooltip_text(n))
-                .child(SharedString::from(c.label))
+                .child(SharedString::from(c.label.clone()))
+                .says_on(c.label, c.on)
                 .on_click(move |_, w, cx| pick(value.clone(), w, cx)),
         );
     }
@@ -44,8 +45,8 @@ fn choices(id: &'static str, of: Vec<Choice>, pick: impl Fn(serde_json::Value, &
 /// Settings' Data and storage.
 pub fn settings_section(app: Entity<GuildApp>, client: Client) -> Div {
     let page = client.data_page(Device::Computer);
-    let title = |s: &'static str| div().pt_2().text_color(t::text_strong()).child(s);
-    let note = |s: String| div().text_sm().text_color(t::muted()).child(SharedString::from(s));
+    let title = |s: &'static str| div().pt_2().text_color(t::text_strong()).words(s);
+    let note = |s: String| div().text_sm().text_color(t::muted()).words(s);
     let mut kinds = div().pt_1().flex().flex_wrap().gap_4();
     for d in page.downloads {
         for (i, k) in d.kinds.into_iter().enumerate() {
@@ -81,7 +82,7 @@ pub fn settings_section(app: Entity<GuildApp>, client: Client) -> Div {
         .pb_4()
         .flex()
         .flex_col()
-        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(SharedString::from(page.title.to_uppercase())))
+        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(page.title.to_uppercase()))
         .child(div().pt_2().flex().child(Button::new("manage-storage").debug_selector(|| "manage-storage".into()).label(page.storage).on_click(move |_, w, cx| {
             open_storage(a1.clone(), w, cx);
         })))
@@ -268,8 +269,8 @@ impl ManageStorage {
                     .rounded(px(6.))
                     .cursor_pointer()
                     .hover(|s| s.bg(t::hover_strong()))
-                    .tooltip_text("Back")
                     .child(tw::icon("arrow-left", px(18.)).text_color(t::text()))
+                    .says_tip("Back")
                     .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
             )
             .child(
@@ -278,16 +279,16 @@ impl ManageStorage {
                     .min_w(px(0.))
                     .flex()
                     .flex_col()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(tw::line(&title, px(16.))))
-                    .child(div().text_sm().text_color(t::muted()).child(tw::line(&under, px(14.)))),
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words_line(&title, px(16.)))
+                    .child(div().text_sm().text_color(t::muted()).words_line(&under, px(14.))),
             )
     }
 
     /// The whole of it: a bar by kind, the kinds, the chats.
     fn overview(&self, u: &Arc<Use>, cx: &mut Context<Self>) -> Div {
-        let label = |s: &'static str| div().pt_4().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(SharedString::from(s.to_uppercase()));
+        let label = |s: &'static str| div().pt_4().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(s.to_uppercase());
         if u.bytes == 0 {
-            return div().py_8().text_center().text_color(t::muted()).child(words::NOTHING);
+            return div().py_8().text_center().text_color(t::muted()).words(words::NOTHING);
         }
         let color = |k: &words::KindRow| {
             let hex = if t::is_dark() { k.color_dark } else { k.color };
@@ -316,7 +317,7 @@ impl ManageStorage {
                 .flex()
                 .items_center()
                 .gap_1()
-                .child(div().text_color(t::text()).child(SharedString::from(size.to_string())))
+                .child(div().text_color(t::text()).words(size.to_string()))
                 .child(div().w(px(16.)).children(opens.then(|| tw::icon("chevron-right", px(16.)).text_color(t::muted()))))
         };
         let mut kinds = div().flex().flex_col();
@@ -325,11 +326,11 @@ impl ManageStorage {
             kinds = kinds.child(
                 row(("storage-kind", i), k.opens)
                     .child(div().size(px(12.)).flex_none().rounded(px(3.)).bg(color(k)))
-                    .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).child(k.label))
+                    .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).words(k.label))
                     .child(end(&k.size, k.opens))
                     .when_some(which, |d, which| {
                         let title = k.label.to_string();
-                        d.on_click(cx.listener(move |this, _, _, cx| this.open_files(title.clone(), which.clone(), cx)))
+                        d.says(guild_core::spoken::line([k.label.to_string(), k.size.clone()])).on_click(cx.listener(move |this, _, _, cx| this.open_files(title.clone(), which.clone(), cx)))
                     }),
             );
         }
@@ -341,16 +342,17 @@ impl ManageStorage {
                     .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).child(tw::line(&c.title, px(16.))))
                     .child(div().flex_none().text_sm().text_color(t::muted()).child(SharedString::from(c.files.clone())))
                     .child(end(&c.size, true))
+                    .says(guild_core::spoken::line([c.title.clone(), c.files.clone(), c.size.clone()]))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_files(title.clone(), which.clone(), cx))),
             );
         }
         div()
             .flex()
             .flex_col()
-            .child(div().pb_2().text_2xl().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(SharedString::from(u.total.clone())))
+            .child(div().pb_2().text_2xl().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(u.total.clone()))
             .child(bar)
             .child(div().pt_2().child(kinds))
-            .children(u.free.clone().map(|f| div().pt_1().text_sm().text_color(t::muted()).child(SharedString::from(f))))
+            .children(u.free.clone().map(|f| div().pt_1().text_sm().text_color(t::muted()).words(f)))
             .when(!u.chats.is_empty(), |d| d.child(label(words::CHATS)).child(chats))
     }
 
@@ -407,13 +409,14 @@ impl ManageStorage {
                     .justify_center()
                     .rounded(px(6.))
                     .hover(|s| s.bg(t::hover_strong()))
-                    .tooltip_text(words::DELETE)
                     .child(tw::icon("trash", px(16.)).text_color(t::danger_text()))
+                    .says_tip(words::DELETE)
                     .on_click(cx.listener(move |this, _, w, cx| {
                         cx.stop_propagation();
                         this.delete(del.clone(), w, cx);
                     })),
             )
+            .says(guild_core::spoken::line([r.name.clone(), under(&r)]))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.one = Some(open.clone());
                 cx.notify();
@@ -435,7 +438,7 @@ impl ManageStorage {
                 Some(p) => img(p).size_full().object_fit(ObjectFit::Contain).into_any_element(),
                 None => tw::icon(icon_of(&a), px(64.)).text_color(t::faint()).into_any_element(),
             }))
-            .child(div().pt_2().text_sm().text_color(t::muted()).child(words::NOTE))
+            .child(div().pt_2().text_sm().text_color(t::muted()).words(words::NOTE))
             .child(
                 div()
                     .pt_3()
@@ -513,7 +516,7 @@ impl Render for ManageStorage {
                     div().debug_selector(|| "storage-delete-all".into()).child(Button::new("storage-delete-all").small().danger().label(words::DELETE_ALL).on_click(cx.listener(move |this, _, w, cx| this.delete(which.clone(), w, cx)))),
                 ))
                 .child(list(state, cx.processor(|this, ix: usize, _, cx| this.file_line(ix, cx))).w_full().h((max_h - px(80.)).min(px(520.))))
-                .child(div().pt_2().text_sm().text_color(t::muted()).child(words::NOTE))
+                .child(div().pt_2().text_sm().text_color(t::muted()).words(words::NOTE))
                 .into_any_element();
         }
         div()
@@ -523,8 +526,8 @@ impl Render for ManageStorage {
             .track_scroll(&self.scroll)
             .pr_1()
             .child(match self.takes.clone() {
-                None => div().py_8().text_center().text_color(t::muted()).child(words::LOADING),
-                Some(Err(why)) => div().py_8().text_center().text_color(t::muted()).child(SharedString::from(why)),
+                None => div().py_8().text_center().text_color(t::muted()).words(words::LOADING),
+                Some(Err(why)) => div().py_8().text_center().text_color(t::muted()).words(why),
                 Some(Ok(u)) => self.overview(&u, cx),
             })
             .into_any_element()

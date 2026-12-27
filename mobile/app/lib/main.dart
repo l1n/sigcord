@@ -25,6 +25,7 @@ import 'link_screen.dart';
 import 'move.dart';
 import 'native.dart';
 import 'scheduled_alarms.dart';
+import 'screen_reader.dart' show ReaderOn;
 import 'shake.dart';
 import 'store.dart';
 import 'system_bars.dart';
@@ -79,7 +80,7 @@ class SignalGuildsApp extends StatelessWidget {
       // at once, as everything else that reads Palette is.
       theme: buildTheme(),
       themeAnimationDuration: Duration.zero,
-      builder: (context, child) => SystemBars(child: AppLockGate(lock: AppLock.instance, child: child!)),
+      builder: (context, child) => ReaderOn(child: SystemBars(child: AppLockGate(lock: AppLock.instance, child: child!))),
       home: const StartScreen(),
     );
   }

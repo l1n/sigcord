@@ -64,6 +64,8 @@ object Native {
         Feel(app, MethodChannel(messenger, "signal_guilds/feel"))
         // Wi-Fi, mobile data or roaming, for automatic downloads (Connection.kt).
         Connection(app, MethodChannel(messenger, "signal_guilds/connection"))
+        // TalkBack on or off (ScreenReader.kt).
+        ScreenReader(app, MethodChannel(messenger, "signal_guilds/reader"))
         // Videos and GIFs in the chat and the viewer (Player.kt).
         Player(app, MethodChannel(messenger, "signal_guilds/player"), e.renderer)
         // Files are the window's (MainActivity replaces this handler), but

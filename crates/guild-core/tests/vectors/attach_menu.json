@@ -1,0 +1,138 @@
+{
+ "about": "A composer's attach menu, a chat's or a thread's: its button's name and its rows, each with an id, words and whether it's off (its note then says why). A poll can't be a reply on Signal, which a thread's messages are. now: a message may go now, as a poll and a contact do at once. photos: the system has a photo picker of its own.",
+ "core": "guild_core::attach_menu::menu",
+ "pure": "attach_menu",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "thread": false,
+    "now": true,
+    "photos": true
+   },
+   "out": {
+    "tip": "Upload a File, Create a Poll or Send a Contact",
+    "title": "Attach",
+    "rows": [
+     {
+      "id": "photo",
+      "label": "Photo",
+      "note": "From your photos, one or several",
+      "off": false
+     },
+     {
+      "id": "upload",
+      "label": "Upload a File",
+      "note": "Any files, up to 100 MB each",
+      "off": false
+     },
+     {
+      "id": "poll",
+      "label": "Create Poll",
+      "note": "Ask a question with 2 to 10 answers",
+      "off": false
+     },
+     {
+      "id": "contact",
+      "label": "Contact",
+      "note": "Someone's name, and how to reach them",
+      "off": false
+     }
+    ]
+   }
+  },
+  {
+   "in": {
+    "thread": true,
+    "now": true,
+    "photos": true
+   },
+   "out": {
+    "tip": "Upload a File or Send a Contact",
+    "title": "Attach",
+    "rows": [
+     {
+      "id": "photo",
+      "label": "Photo",
+      "note": "From your photos, one or several",
+      "off": false
+     },
+     {
+      "id": "upload",
+      "label": "Upload a File",
+      "note": "Any files, up to 100 MB each",
+      "off": false
+     },
+     {
+      "id": "poll",
+      "label": "Create Poll",
+      "note": "Signal's polls can't be replies, so they can't go in a thread.",
+      "off": true
+     },
+     {
+      "id": "contact",
+      "label": "Contact",
+      "note": "Someone's name, and how to reach them",
+      "off": false
+     }
+    ]
+   }
+  },
+  {
+   "in": {
+    "thread": true,
+    "now": true,
+    "photos": false
+   },
+   "out": {
+    "tip": "Upload a File or Send a Contact",
+    "title": "Attach",
+    "rows": [
+     {
+      "id": "upload",
+      "label": "Upload a File",
+      "note": "Any files, up to 100 MB each",
+      "off": false
+     },
+     {
+      "id": "poll",
+      "label": "Create Poll",
+      "note": "Signal's polls can't be replies, so they can't go in a thread.",
+      "off": true
+     },
+     {
+      "id": "contact",
+      "label": "Contact",
+      "note": "Someone's name, and how to reach them",
+      "off": false
+     }
+    ]
+   }
+  },
+  {
+   "in": {
+    "thread": false,
+    "now": false,
+    "photos": true
+   },
+   "out": {
+    "tip": "Upload a File",
+    "title": "Attach",
+    "rows": [
+     {
+      "id": "photo",
+      "label": "Photo",
+      "note": "From your photos, one or several",
+      "off": false
+     },
+     {
+      "id": "upload",
+      "label": "Upload a File",
+      "note": "Any files, up to 100 MB each",
+      "off": false
+     }
+    ]
+   }
+  }
+ ]
+}

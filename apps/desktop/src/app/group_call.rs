@@ -219,7 +219,7 @@ impl GuildApp {
                     .rounded(px(4.))
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(face)
-                    .child(div().flex_1().min_w(px(0.)).text_sm().text_color(t::muted()).child(tw::line(&name, px(14.))))
+                    .child(div().flex_1().min_w(px(0.)).text_sm().text_color(t::muted()).words_line(&name, px(14.)))
                     .when(hand, |d| d.child(tw::emoji("✋", px(14.))))
                     .when(live, |d| d.child(call_view::live_badge(true)))
                     .when(camera, |d| d.child(tw::icon("video", px(14.)).text_color(t::muted())))
@@ -271,16 +271,16 @@ impl GuildApp {
             .when(here, |d| d.text_color(t::green()))
             .tooltip_text(tip)
             .child(tw::icon(icon, px(16.)).text_color(if green { t::on_fill() } else if here { t::green() } else { t::muted() }))
-            .child(label);
+            .child(label.clone());
         // Starting a group chat's call: it can ring the members.
         let start = b.action == "start";
         let toggle = if start { self.render_ring_toggle(&g, cx) } else { None };
         let btn = match b.action {
             "none" => btn.opacity(0.4).into_any_element(),
-            "start" => btn.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.start_group_call(g.clone(), cx))).into_any_element(),
+            "start" => btn.cursor_pointer().says(label).on_click(cx.listener(move |this, _, _, cx| this.start_group_call(g.clone(), cx))).into_any_element(),
             // Back to the call's view.
-            "open" => btn.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.open_call_view(g.clone(), cx))).into_any_element(),
-            _ => btn.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.join_group_call(g.clone(), cx))).into_any_element(),
+            "open" => btn.cursor_pointer().says(label).on_click(cx.listener(move |this, _, _, cx| this.open_call_view(g.clone(), cx))).into_any_element(),
+            _ => btn.cursor_pointer().says(label).on_click(cx.listener(move |this, _, _, cx| this.join_group_call(g.clone(), cx))).into_any_element(),
         };
         Some(match toggle {
             Some(t) => div().flex().items_center().gap_1().child(t).child(btn).into_any_element(),
@@ -314,7 +314,7 @@ impl GuildApp {
                     .cursor_pointer()
                     .when(on, |d| d.bg(rgba(0xda373c33)).hover(|s| s.bg(rgba(0xda373c55))))
                     .when(!on, |d| d.hover(|s| s.bg(t::hover_strong())))
-                    .tooltip_text(tip)
+                    .says_tip(tip)
                     .child(tw::icon(icon, px(18.)).text_color(if on { t::danger_text() } else { t::text() }))
             };
             // A voice or stage channel, or a call link: the call view opens;
@@ -361,8 +361,8 @@ impl GuildApp {
                                             .text_color(t::muted())
                                             .cursor_pointer()
                                             .hover(|s| s.underline().text_color(t::text()))
-                                            .tooltip_text(if has_view { "Open call" } else { "Open chat" })
                                             .child(tw::line(&place, px(14.)))
+                                            .says_tip(if has_view { "Open call" } else { "Open chat" })
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 if !this.call.links.contains_key(&open.2) {
                                                     this.navigate(open.0.clone(), open.1.clone(), cx);
@@ -386,8 +386,8 @@ impl GuildApp {
                                     .justify_center()
                                     .cursor_pointer()
                                     .hover(|s| s.bg(t::hover_strong()))
-                                    .tooltip_text("Disconnect")
                                     .child(tw::icon("phone-off", px(18.)).text_color(t::text()))
+                                    .says_tip("Disconnect")
                                     .on_click(cx.listener(|this, _, _, cx| this.leave_group_call(cx))),
                             ),
                     )
@@ -409,9 +409,9 @@ impl GuildApp {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(t::danger_text())
                         .child(tw::icon("phone-off", px(16.)).text_color(t::danger_text()))
-                        .child(SharedString::from(e.text.clone())),
+                        .words(e.text.clone()),
                 )
-                .child(div().text_xs().text_color(t::faint()).child(tw::line(&place_label(&channel, server.as_deref()), px(14.))))
+                .child(div().text_xs().text_color(t::faint()).words_line(&place_label(&channel, server.as_deref()), px(14.)))
                 .into_any_element(),
         )
     }

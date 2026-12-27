@@ -136,7 +136,7 @@ class _InCommonViewState extends State<InCommonView> {
       case InCommonLook.memberOf:
         final line = d['member_of'] as String?;
         return Column(key: const ValueKey('in-common'), crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-          InkWell(
+          Semantics(button: any, expanded: any ? open : null, child: InkWell(
             key: const ValueKey('in-common-row'),
             onTap: any ? () => setState(() => open = !open) : null,
             borderRadius: BorderRadius.circular(6),
@@ -149,13 +149,13 @@ class _InCommonViewState extends State<InCommonView> {
                 if (any) Icon(open ? Icons.expand_less : Icons.expand_more, size: 18, color: Palette.muted),
               ]),
             ),
-          ),
+          )),
           if (caution != null) cautionLine(),
           if (open) _few(indent: 0),
         ]);
       case InCommonLook.compact:
         return Column(key: const ValueKey('in-common'), crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-          InkWell(
+          Semantics(button: any, expanded: any ? open : null, child: InkWell(
             key: const ValueKey('in-common-row'),
             onTap: any ? () => setState(() => open = !open) : null,
             borderRadius: BorderRadius.circular(6),
@@ -168,7 +168,7 @@ class _InCommonViewState extends State<InCommonView> {
                 if (any) Icon(open ? Icons.expand_less : Icons.expand_more, size: 18, color: Palette.muted),
               ]),
             ),
-          ),
+          )),
           // Kept short on the map's card: servers with many channels
           // scroll, over the way to all of it, which always shows.
           if (open) ...[
@@ -265,14 +265,14 @@ Widget? _showAllRow(Json d, {required double indent, required VoidCallback onAll
 
 Widget _row(Key key, Widget lead, String text, VoidCallback onTap,
     {required double indent, double pad = 0, String? sub, bool strong = false, Color? color}) =>
-    InkWell(
+    Semantics(button: true, child: InkWell(
       key: key,
       onTap: onTap,
       borderRadius: BorderRadius.circular(6),
       child: Padding(
         padding: EdgeInsets.fromLTRB(indent + pad, 6, indent, 6),
         child: Row(children: [
-          SizedBox(width: 22, child: Center(child: lead)),
+          SizedBox(width: 22, child: Center(child: ExcludeSemantics(child: lead))),
           const SizedBox(width: 8),
           Flexible(
             child: Text(text,
@@ -286,7 +286,7 @@ Widget _row(Key key, Widget lead, String text, VoidCallback onTap,
           ],
         ]),
       ),
-    );
+    ));
 
 /// Everything in common, with a search over it.
 class _AllInCommon extends StatefulWidget {

@@ -3,7 +3,8 @@
 //! or ask to).
 //! Join requests are a page in `settings.rs`.
 
-use crate::app::{GuildApp, TooltipText as _};
+use crate::app::GuildApp;
+use crate::says::{Says as _, Words as _};
 use crate::theme as t;
 use crate::twemoji as tw;
 use gpui_kit::component::button::*;
@@ -109,7 +110,7 @@ impl Render for LinkSection {
             let expires = expires_at.filter(|t| *t > now + 1000);
             uses_row = uses_row.child(crate::forms::chip(("invite-uses", i), c.label.clone(), on).on_click(cx.listener(move |f, _, _, cx| f.set_limits(expires, max, cx))));
         }
-        let small = |s: &'static str| div().pt_2().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(s);
+        let small = |s: &'static str| div().pt_2().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(s);
         let limits_ui = (mode != "off").then(|| {
             div()
                 .flex()
@@ -128,13 +129,13 @@ impl Render for LinkSection {
                         .text_xs()
                         .text_color(if spent { t::danger_text() } else { t::muted() })
                         .child(tw::icon(if spent { "circle-alert" } else { "clock" }, px(12.)).text_color(if spent { t::danger_text() } else { t::muted() }))
-                        .child(SharedString::from(if spent { format!("{status}. {}", guild_core::invite_words::spent_advice(can_set)) } else { status })),
+                        .words(if spent { format!("{status}. {}", guild_core::invite_words::spent_advice(can_set)) } else { status }),
                 )
         });
         let link_row: AnyElement = match (&link, mode.as_str()) {
-            (_, "off") => div().pt_2().text_sm().text_color(t::muted()).child(words.link_off).into_any_element(),
+            (_, "off") => div().pt_2().text_sm().text_color(t::muted()).words(words.link_off).into_any_element(),
             (None, _) if spent => div().into_any_element(),
-            (None, _) => div().pt_2().flex().items_center().gap_2().text_sm().text_color(t::muted()).child(tw::icon("loader", px(14.)).text_color(t::muted())).child(words.link_coming).into_any_element(),
+            (None, _) => div().pt_2().flex().items_center().gap_2().text_sm().text_color(t::muted()).child(tw::icon("loader", px(14.)).text_color(t::muted())).words(words.link_coming).into_any_element(),
             (Some(url), _) => {
                 let (url2, app, sid) = (url.clone(), self.app.clone(), self.sid.clone());
                 div()
@@ -154,7 +155,7 @@ impl Render for LinkSection {
                             .bg(t::input_bg())
                             .text_sm()
                             .text_color(t::text_strong())
-                            .child(div().truncate().child(SharedString::from(url.clone()))),
+                            .child(div().truncate().words(url.clone())),
                     )
                     .child(Button::new("copy-link").primary().label(if self.copied { "Copied" } else { "Copy" }).on_click(cx.listener(move |f, _, _, cx| {
                         crate::copied::copy(url2.clone(), crate::copied::What::Link, cx);
@@ -171,8 +172,8 @@ impl Render for LinkSection {
                             .rounded(px(4.))
                             .cursor_pointer()
                             .hover(|s| s.bg(t::hover_strong()))
-                            .tooltip_text("Reset link: the old one stops working")
                             .child(tw::icon("refresh-cw", px(16.)).text_color(t::muted()))
+                            .says_tip("Reset link: the old one stops working")
                             .on_click(cx.listener(move |_, _, w, cx| {
                                 // Core's question, the phone's too: the old link stops working.
                                 let (app, sid, this) = (app.clone(), sid.clone(), cx.entity());
@@ -271,7 +272,7 @@ impl Render for CodesSection {
             (a.invite_codes(), a.invite_state().0, a.tree().can.manage_server)
         };
         let choices = guild_core::admin_view::invite_choices(None);
-        let small = |s: &'static str| div().pt_2().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(s);
+        let small = |s: &'static str| div().pt_2().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(s);
         let mut expire_row = div().flex().flex_wrap().gap_1();
         for (i, c) in choices.expiries.iter().enumerate() {
             expire_row = expire_row.child(crate::forms::chip(("code-expiry", i), c.label.clone(), self.expiry == i).on_click(cx.listener(move |f, _, _, cx| {
@@ -312,8 +313,8 @@ impl Render for CodesSection {
                     cx.notify()
                 })))
             })
-            .when(off, |d| d.child(div().text_xs().text_color(t::faint()).child("Turn the invite link on first.")))
-            .children(self.error.clone().map(|e| div().text_xs().text_color(t::danger_text()).child(SharedString::from(e))));
+            .when(off, |d| d.child(div().text_xs().text_color(t::faint()).words("Turn the invite link on first.")))
+            .children(self.error.clone().map(|e| div().text_xs().text_color(t::danger_text()).words(e)));
         let maker = div()
             .flex()
             .flex_col()
@@ -322,7 +323,7 @@ impl Render for CodesSection {
             .child(buttons);
         let mut list = div().pt_1().flex().flex_col().gap_1();
         if codes.is_empty() {
-            list = list.child(div().text_xs().text_color(t::faint()).child("No invites yet."));
+            list = list.child(div().text_xs().text_color(t::faint()).words("No invites yet."));
         }
         for (i, c) in codes.iter().enumerate() {
             let (status, spent) = status_line(&c.status);
@@ -349,10 +350,10 @@ impl Render for CodesSection {
                                     .flex()
                                     .items_center()
                                     .gap_2()
-                                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(if spent { t::muted() } else { t::text_strong() }).child(SharedString::from(c.code.clone())))
-                                    .child(div().text_xs().text_color(t::faint()).child(SharedString::from(format!("by {}", c.by_name)))),
+                                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(if spent { t::muted() } else { t::text_strong() }).words(c.code.clone()))
+                                    .child(div().text_xs().text_color(t::faint()).words(format!("by {}", c.by_name))),
                             )
-                            .child(div().text_xs().text_color(if spent { t::danger_text() } else { t::muted() }).child(SharedString::from(status))),
+                            .child(div().text_xs().text_color(if spent { t::danger_text() } else { t::muted() }).words(status)),
                     )
                     .when_some(url.filter(|_| !spent), |d, url| {
                         let code = c.code.clone();
@@ -373,8 +374,8 @@ impl Render for CodesSection {
                                 .rounded(px(4.))
                                 .cursor_pointer()
                                 .hover(|s| s.bg(t::hover_strong()))
-                                .tooltip_text("Delete invite")
                                 .child(tw::icon("trash", px(14.)).text_color(t::muted()))
+                                .says_tip("Delete invite")
                                 .on_click(cx.listener(move |_, _, w, cx| {
                                     // Core's question, the phone's too.
                                     let (app, sid, code) = (app.clone(), sid.clone(), code.clone());
@@ -564,8 +565,8 @@ fn card(p: &InvitePreview, status: Option<(&'static str, &'static str, Rgba)>) -
                 .flex()
                 .flex_col()
                 .gap_0p5()
-                .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(tw::line(&p.title, px(22.))))
-                .when(!p.description.trim().is_empty(), |d| d.child(div().text_sm().text_color(t::muted()).child(tw::line(&p.description, px(18.)))))
+                .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words_line(&p.title, px(22.)))
+                .when(!p.description.trim().is_empty(), |d| d.child(div().text_sm().text_color(t::muted()).words_line(&p.description, px(18.))))
                 .child(
                     div()
                         .pt_1()
@@ -574,9 +575,9 @@ fn card(p: &InvitePreview, status: Option<(&'static str, &'static str, Rgba)>) -
                         .gap_3()
                         .text_xs()
                         .text_color(t::muted())
-                        .child(div().flex().items_center().gap_1().child(div().size(px(8.)).rounded_full().bg(t::faint())).child(SharedString::from(facts))),
+                        .child(div().flex().items_center().gap_1().child(div().size(px(8.)).rounded_full().bg(t::faint())).words(facts)),
                 )
-                .when_some(status, |d, (icon, text, color)| d.child(div().pt_1().flex().items_center().gap_1p5().text_sm().text_color(color).child(tw::icon(icon, px(14.)).text_color(color)).child(text))),
+                .when_some(status, |d, (icon, text, color)| d.child(div().pt_1().flex().items_center().gap_1p5().text_sm().text_color(color).child(tw::icon(icon, px(14.)).text_color(color)).words(text))),
         )
 }
 
@@ -584,7 +585,7 @@ impl Render for JoinForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let result: AnyElement = match &self.look {
             Look::Idle => div().into_any_element(),
-            Look::Looking => div().mt_3().text_sm().text_color(t::muted()).child(guild_core::invite_words::WORDS.looking_up).into_any_element(),
+            Look::Looking => div().mt_3().text_sm().text_color(t::muted()).words(guild_core::invite_words::WORDS.looking_up).into_any_element(),
             Look::Resolving(name) => div()
                 .mt_3()
                 .flex()
@@ -593,9 +594,9 @@ impl Render for JoinForm {
                 .text_sm()
                 .text_color(t::muted())
                 .child(spinner())
-                .child(SharedString::from(guild_core::invite_words::resolving(name)))
+                .words(guild_core::invite_words::resolving(name))
                 .into_any_element(),
-            Look::Failed(e) => div().mt_3().text_sm().text_color(t::danger_text()).child(SharedString::from(e.clone())).into_any_element(),
+            Look::Failed(e) => div().mt_3().text_sm().text_color(t::danger_text()).words(e.clone()).into_any_element(),
             Look::Found(p) => card(p, None).into_any_element(),
             // Core's words, the phone's too.
             Look::Joining(p) => card(p, Some(("loader", guild_core::invite_words::WORDS.joining, t::muted()))).into_any_element(),
@@ -605,12 +606,12 @@ impl Render for JoinForm {
         div()
             .flex()
             .flex_col()
-            .child(div().text_sm().text_color(t::muted()).child("Paste an invite link, or type a server's name, to see the server and join it."))
-            .child(div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("INVITE LINK OR NAME"))
+            .child(div().text_sm().text_color(t::muted()).words("Paste an invite link, or type a server's name, to see the server and join it."))
+            .child(div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("INVITE LINK OR NAME"))
             .child(
-                div().flex().gap_2().child(div().flex_1().child(Input::new(&self.link))).child(Button::new("look-up").label("Look Up").on_click(cx.listener(|f, _, _, cx| f.look_up(cx)))),
+                div().flex().gap_2().child(div().flex_1().child(Input::new(&self.link).aria_label("Invite link or name"))).child(Button::new("look-up").label("Look Up").on_click(cx.listener(|f, _, _, cx| f.look_up(cx)))),
             )
-            .child(div().pt_1().text_xs().text_color(t::faint()).child("Links look like https://signal.group/#CjQKI…; names like nightowls.01"))
+            .child(div().pt_1().text_xs().text_color(t::faint()).words("Links look like https://signal.group/#CjQKI…; names like nightowls.01"))
             .child(result)
     }
 }

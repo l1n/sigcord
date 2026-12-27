@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show mapEquals;
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
@@ -122,6 +123,49 @@ class SigPalette {
 
   /// Nested only: the open channel's inset outline.
   final Color? ring;
+
+  /// With the colours core gives for words on a chat's wallpaper ([inks],
+  /// from `chat_look`). Its green and yellow stay: here
+  /// they're under white words more than they're words.
+  SigPalette onPaper(Map<String, dynamic> inks) {
+    Color ink(String k) => Color(0xFF000000 | (inks[k] as int));
+    return SigPalette(
+        id: id,
+        label: label,
+        dark: dark,
+        rail: rail,
+        sidebar: sidebar,
+        chat: chat,
+        input: input,
+        panel: panel,
+        modal: modal,
+        menu: menu,
+        hover: hover,
+        hoverStrong: hoverStrong,
+        selected: selected,
+        divider: divider,
+        chip: chip,
+        text: ink('text'),
+        header: ink('text_strong'),
+        muted: ink('muted'),
+        faint: ink('faint'),
+        accent: accent,
+        accentHover: accentHover,
+        onAccent: onAccent,
+        link: ink('link'),
+        mentionText: mentionText,
+        unread: unread,
+        mentionBar: mentionBar,
+        danger: danger,
+        dangerHover: dangerHover,
+        dangerText: ink('danger_text'),
+        green: green,
+        warning: warning,
+        spoiler: ink('spoiler'),
+        outline: outline,
+        ring: ring,
+    );
+  }
 }
 
 // Discord's values are its CSS custom properties: rail is
@@ -371,7 +415,46 @@ SigPalette? paletteById(String id) {
 /// The current theme's tokens. Widgets read them as they build;
 /// appearance.dart switches the palette and rebuilds everything.
 class Palette {
-  static SigPalette current = defaultPalette;
+  /// The theme that's on.
+  static SigPalette get theme => _theme;
+  static SigPalette _theme = defaultPalette;
+
+  /// Its tokens. While the open chat has a wallpaper they're the ones that
+  /// can be read on it, all over the app: a shade stronger, and no widget
+  /// in a message has to know (chat_style.dart).
+  static SigPalette get current => _current;
+  static set current(SigPalette p) => wear(p);
+  static SigPalette _current = defaultPalette;
+  static Map<String, dynamic>? _look;
+
+  /// Puts [theme] on, with the open chat's [look] (guild_core::chat_style::
+  /// ink::Look; null, or one without a wallpaper: none). Whether anything's
+  /// colour changed: then everything is to be built again (appearance.dart).
+  static bool wear(SigPalette theme, [Map<String, dynamic>? look]) {
+    final on = look?['inks'] == null ? null : look;
+    if (identical(theme, _theme) && mapEquals(_flat(on), _flat(_look))) return false;
+    _theme = theme;
+    _look = on;
+    _roles.clear();
+    _current = on == null ? theme : theme.onPaper((on['inks'] as Map).cast<String, dynamic>());
+    return true;
+  }
+
+  static Map<String, dynamic>? _flat(Map<String, dynamic>? look) => look == null ? null : {...look['inks'] as Map, ...look['ground'] as Map};
+
+  /// What's being drawn may lie on a wallpaper: what's usually faded isn't.
+  static bool get onPaper => _look != null;
+
+  /// A line across the messages themselves.
+  static Color get line => onPaper ? Color(0xFF000000 | ((_look!['inks'] as Map)['line'] as int)) : divider;
+
+  /// [c] over the messages, faintly. Not over a wallpaper: there it's
+  /// solid, as it would be on the theme's own pane.
+  static Color wash(Color c, int alpha) => onPaper ? Color.alphaBlend(c.withAlpha(alpha), chat) : c.withAlpha(alpha);
+
+  static final _roles = <int, Color>{};
+
+  static Color _role(int c) => _roles[c] ??= Color(0xFF000000 | (onPaper ? Pure.readableInk(c, (_look!['ground'] as Map).cast()) : c));
 
   static Color get rail => current.rail;
   static Color get sidebar => current.sidebar;
@@ -409,7 +492,7 @@ class Palette {
   static Color get dangerFill => current.danger;
 
   /// A mention pill's background.
-  static Color get mention => current.accent.withAlpha(0x33);
+  static Color get mention => wash(current.accent, 0x33);
   static Color? get outline => current.outline;
   static Color? get ring => current.ring;
 
@@ -418,7 +501,7 @@ class Palette {
 }
 
 ThemeData buildTheme([SigPalette? palette]) {
-  final p = palette ?? Palette.current;
+  final p = palette ?? Palette.theme;
   final base = p.dark ? ThemeData.dark(useMaterial3: true) : ThemeData.light(useMaterial3: true);
   // Nested frames its sheets and dialogs, and its panes sit on the window
   // (the rail's colour) inside frames of their own (NestFrame).
@@ -528,7 +611,7 @@ const avatarColors = [Color(0xFF5865F2), Color(0xFF3BA55D), Color(0xFFFAA61A), C
 Color avatarColor(String seed) => avatarColors[Pure.avatarIndex(seed)];
 
 /// Role colours arrive as 24-bit ints in view JSON; anything else means no colour.
-Color? roleColor(dynamic v) => v is int ? Color(0xFF000000 | (v & 0xFFFFFF)) : null;
+Color? roleColor(dynamic v) => v is int ? Palette._role(v & 0xFFFFFF) : null;
 
 /// The letters on an avatar with no picture ("AL", "🦉", or "?" for no
 /// name): asked of core, the same on every device.

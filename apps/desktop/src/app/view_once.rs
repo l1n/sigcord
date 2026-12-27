@@ -32,6 +32,7 @@ impl GuildApp {
         let (icon, label, sub, opens) = look(m.once.as_ref());
         let opens = opens && r.is_some();
         let id = SharedString::from(format!("view-once-{}-{}", m.author, m.sent_at));
+        let said = guild_core::spoken::line([label.to_string(), sub.as_ref().map(|s| s.to_string()).unwrap_or_default()]);
         div()
             .id(id)
             .w(px(260.))
@@ -74,7 +75,7 @@ impl GuildApp {
             )
             .when(!marks.is_empty(), |d| d.child(div().flex_none().flex().items_center().children(marks)))
             .when_some(r.filter(|_| opens && !opening), |d, r| {
-                d.on_click(cx.listener(move |this, _, window, cx| {
+                d.says(said).on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     this.open_view_once(r.clone(), window, cx);
                 }))

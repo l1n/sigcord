@@ -3,6 +3,7 @@
 //! leaves, and a reply goes to our chat with them. The moments and their
 //! words are core's (guild_core::friend_map::story).
 
+use crate::says::{Says as _, Words as _};
 use super::panel::GAP;
 use super::pins::{doing_icon, lifted, ringed};
 use super::*;
@@ -175,17 +176,17 @@ impl MapScreen {
             .items_center()
             .gap_2()
             .child(face)
-            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(SharedString::from(view.title.clone())))
+            .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(view.title.clone()))
             .when(n > 0, |d| {
-                d.child(button("map-play-back", "chevron-left").on_click(cx.listener(|s, _, _, cx| s.play_step(-1, cx))))
-                    .child(button("map-play-pause", if paused { "play" } else { "pause" }).on_click(cx.listener(move |s, _, _, cx| s.pause(!paused, cx))))
-                    .child(button("map-play-on", "chevron-right").on_click(cx.listener(|s, _, _, cx| s.play_step(1, cx))))
+                d.child(button("map-play-back", "chevron-left").says("Previous").on_click(cx.listener(|s, _, _, cx| s.play_step(-1, cx))))
+                    .child(button("map-play-pause", if paused { "play" } else { "pause" }).says(if paused { "Play" } else { "Pause" }).on_click(cx.listener(move |s, _, _, cx| s.pause(!paused, cx))))
+                    .child(button("map-play-on", "chevron-right").says("Next").on_click(cx.listener(|s, _, _, cx| s.play_step(1, cx))))
             })
-            .child(button("map-play-close", "x").tooltip_text(WORDS.close).on_click(cx.listener(|s, _, _, cx| {
+            .child(button("map-play-close", "x").says_tip(WORDS.close).on_click(cx.listener(|s, _, _, cx| {
                 s.stop_playing(cx);
             })));
         let words = match view.items.get(at) {
-            None => div().py_3().text_color(t::text()).child(SharedString::from(view.empty.clone().unwrap_or_default())),
+            None => div().py_3().text_color(t::text()).words(view.empty.clone().unwrap_or_default()),
             Some(i) => {
                 // Still going on: its length says when it began.
                 let when = if i.until.is_none() && i.detail.is_some() { String::new() } else { i.when.clone() };
@@ -193,9 +194,9 @@ impl MapScreen {
                     .debug_selector(move || format!("map-moment-{at}"))
                     .flex()
                     .flex_col()
-                    .child(div().flex().items_center().gap_1p5().child(tw::icon(doing_icon(i.kind), px(16.)).text_color(t::accent())).child(div().text_sm().text_color(t::muted()).child(SharedString::from(when))))
-                    .child(div().text_size(px(24.)).line_height(px(28.)).font_weight(FontWeight::EXTRA_BOLD).text_color(t::text_strong()).child(SharedString::from(i.line.clone())))
-                    .children(i.detail.clone().map(|d| div().text_color(t::text()).child(SharedString::from(d))))
+                    .child(div().flex().items_center().gap_1p5().child(tw::icon(doing_icon(i.kind), px(16.)).text_color(t::accent())).child(div().text_sm().text_color(t::muted()).words(when)))
+                    .child(div().text_size(px(24.)).line_height(px(28.)).font_weight(FontWeight::EXTRA_BOLD).text_color(t::text_strong()).words(i.line.clone()))
+                    .children(i.detail.clone().map(|d| div().text_color(t::text()).words(d)))
             }
         };
         let reply = view.aci.clone().filter(|_| n > 0).map(|who| {

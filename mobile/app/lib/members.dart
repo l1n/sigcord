@@ -7,6 +7,7 @@ import 'emoji.dart';
 import 'profiles.dart';
 import 'pure.dart';
 import 'removing.dart';
+import 'screen_reader.dart' show Said;
 import 'store.dart';
 import 'theme.dart';
 
@@ -46,9 +47,9 @@ class MemberPanel extends StatelessWidget {
               for (final s in sections) ...[
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 18, 16, 6),
-                  child: EmojiText('${(s['title'] as String).toUpperCase()} — ${(s['members'] as List).length}',
+                  child: Semantics(header: true, child: EmojiText('${(s['title'] as String).toUpperCase()} — ${(s['members'] as List).length}',
                       store: store,
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: 0.3, color: Palette.muted)),
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: 0.3, color: Palette.muted))),
                 ),
                 for (final mem in (s['members'] as List).cast<Map<String, dynamic>>()) _MemberRow(store: store, m: mem),
               ],
@@ -75,8 +76,9 @@ class _MemberRow extends StatelessWidget {
     // Core's words and check: null once it's over.
     final until = m['timed_out_until'] as int?;
     final timedOut = until == null ? null : Pure.timedOutLine(until);
-    return InkWell(
-      onTap: () => showMemberSheet(context, store, m),
+    void open() => showMemberSheet(context, store, m);
+    return Said(m['spoken'] as String? ?? name, onTap: open, child: InkWell(
+      onTap: open,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         child: Row(children: [
@@ -126,6 +128,6 @@ class _MemberRow extends StatelessWidget {
           ),
         ]),
       ),
-    );
+    ));
   }
 }

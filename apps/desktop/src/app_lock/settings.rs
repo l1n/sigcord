@@ -2,6 +2,7 @@
 //! (`app_lock::words`), drawn.
 
 use super::{lock_now, set, the};
+use crate::says::{Says as _, Words as _};
 use crate::theme as t;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::switch::Switch;
@@ -35,10 +36,10 @@ fn row(id: &'static str, r: Row, change: fn(bool) -> Change) -> Div {
                 .flex()
                 .flex_col()
                 .gap_0p5()
-                .child(div().text_color(t::text_strong()).child(r.title))
-                .child(div().text_sm().text_color(t::muted()).child(SharedString::from(r.note))),
+                .child(div().text_color(t::text_strong()).words(r.title))
+                .child(div().text_sm().text_color(t::muted()).words(r.note)),
         )
-        .child(div().flex_none().debug_selector(move || id.into()).child(Switch::new(id).checked(r.on).disabled(!r.enabled).on_click(move |on: &bool, _, cx| set(change(*on), cx))))
+        .child(div().flex_none().debug_selector(move || id.into()).child(Switch::new(id).accessibility_label(r.title).checked(r.on).disabled(!r.enabled).on_click(move |on: &bool, _, cx| set(change(*on), cx))))
 }
 
 /// Shown while App lock is on: when it locks by itself, and "Lock sigcord".
@@ -50,8 +51,6 @@ fn when(rows: LockRows) -> Div {
             div()
                 .id(("app-lock-after", i))
                 .debug_selector(move || format!("app-lock-after-{secs}"))
-                .role(Role::Button)
-                .aria_label(c.label)
                 .px_3()
                 .py_1()
                 .rounded_full()
@@ -63,13 +62,14 @@ fn when(rows: LockRows) -> Div {
                 .cursor_pointer()
                 .hover(|s| s.bg(t::hover_strong()))
                 .child(c.label)
+                .says_tab(c.label, on)
                 .on_click(move |_, _, cx| set(Change { after: Some(secs), ..Default::default() }, cx)),
         );
     }
     div()
         .pb_4()
-        .child(div().text_color(t::text_strong()).child(rows.after_title))
-        .child(div().text_sm().text_color(t::muted()).child(rows.after_note))
+        .child(div().text_color(t::text_strong()).words(rows.after_title))
+        .child(div().text_sm().text_color(t::muted()).words(rows.after_note))
         .child(picks)
         .child(div().pt_3().flex().debug_selector(|| "app-lock-now".into()).child(Button::new("app-lock-now").small().label(LOCK_NOW).on_click(|_, _, cx| lock_now(cx))))
 }
@@ -80,14 +80,14 @@ pub fn settings_section(cx: &App) -> Option<Div> {
     let mut all = div().flex().flex_col().debug_selector(|| "app-lock-settings".into());
     if let Some(l) = page.lock {
         let on = l.switch.on;
-        all = all.child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(SharedString::from(l.switch.title.to_uppercase())));
+        all = all.child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(l.switch.title.to_uppercase()));
         all = all.child(row("app-lock-on", l.switch.clone(), |on| Change { on: Some(on), ..Default::default() }));
         if on {
             all = all.child(when(l));
         }
     }
     if let Some(why) = page.no_lock {
-        all = all.child(div().pb_4().text_sm().text_color(t::muted()).child(why));
+        all = all.child(div().pb_4().text_sm().text_color(t::muted()).words(why));
     }
     if let Some(h) = page.hide {
         all = all.child(row("app-lock-hide", h, |on| Change { hide: Some(on), ..Default::default() }));

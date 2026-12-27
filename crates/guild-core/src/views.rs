@@ -30,6 +30,9 @@ pub struct ServerView {
     /// Home (see [`Badge`]).
     #[serde(default)]
     pub badge: Option<Badge>,
+    /// How a screen reader says it (`spoken::server`).
+    #[serde(default)]
+    pub spoken: String,
 }
 
 /// A count on a server or a chat, as Discord draws it: red, "99+" at
@@ -353,6 +356,9 @@ pub struct ChannelView {
     /// the timer's badge and the phone's menus.
     #[serde(default)]
     pub timer_note: Option<String>,
+    /// How a screen reader says it in its list (`spoken::channel`).
+    #[serde(default)]
+    pub spoken: String,
 }
 
 /// Home's list of plain chats (see [`crate::client::Client::home`]).
@@ -570,6 +576,9 @@ pub struct MemberView {
     pub status_text: Option<String>,
     #[serde(default)]
     pub status_emoji: Option<String>,
+    /// How a screen reader says them in the list (`spoken::member`).
+    #[serde(default)]
+    pub spoken: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -713,6 +722,9 @@ pub struct MessageView {
     /// a message from a newer Signal: its lines (see [`crate::special`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub special: Option<crate::special::SpecialView>,
+    /// How a screen reader says it (`spoken::message`).
+    #[serde(default)]
+    pub spoken: crate::spoken::Said,
 }
 
 /// A thread, for a channel's thread list or the chip on its root message.

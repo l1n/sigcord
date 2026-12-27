@@ -98,10 +98,10 @@ impl VerifyView {
 
 impl Render for VerifyView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let para = |s: &'static str| div().text_sm().text_color(t::text()).child(s);
+        let para = |s: &'static str| div().text_sm().text_color(t::text()).words(s);
         let mut body = div().flex().flex_col().gap_3();
         let status = self.status.clone().map(|(text, err)| {
-            div().id("verify-status").text_sm().text_color(if err { t::danger_text() } else { t::green() }).child(SharedString::from(text))
+            div().id("verify-status").text_sm().text_color(if err { t::danger_text() } else { t::green() }).words(text)
         });
         if self.done() {
             return body.children(status).into_any_element();
@@ -125,6 +125,7 @@ impl Render for VerifyView {
                 .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child("I'm human"))
                 .child(div().flex_1())
                 .child(div().text_xs().text_color(t::faint()).child("demo check"))
+                .says("I'm human")
                 .on_click(cx.listener(|v, _, _, cx| v.answer(DEMO_ANSWER.into(), cx)));
             body = body.child(check).child(div().text_xs().text_color(t::faint()).child(
                 "The demo makes this check up and sends nothing anywhere. On real Signal, Signal's captcha opens in your browser.",
@@ -147,11 +148,11 @@ impl Render for VerifyView {
                     div()
                         .flex()
                         .gap_2()
-                        .child(div().flex_1().min_w(px(0.)).child(Input::new(&self.paste)))
+                        .child(div().flex_1().min_w(px(0.)).child(Input::new(&self.paste).aria_label("The copied link")))
                         .child(Button::new("verify-submit").label("Submit").disabled(!self.ready(cx)).on_click(cx.listener(|v, _, _, cx| v.submit(cx)))),
                 );
         }
-        body.when(self.busy, |d| d.child(div().flex().items_center().gap_2().text_sm().text_color(t::muted()).child(crate::invites::spinner()).child("Checking with Signal…")))
+        body.when(self.busy, |d| d.child(div().flex().items_center().gap_2().text_sm().text_color(t::muted()).child(crate::invites::spinner()).words("Checking with Signal…")))
             .children(status)
             .into_any_element()
     }

@@ -155,17 +155,17 @@ impl Render for BotForm {
                 .rounded(px(6.))
                 .bg(t::sidebar())
                 .child(div().pt(px(2.)).child(tw::icon("shield-alert", px(16.)).text_color(t::warning())))
-                .child(div().flex_1().min_w(px(0.)).text_sm().text_color(t::text()).child(SharedString::from(format!(
+                .child(div().flex_1().min_w(px(0.)).text_sm().text_color(t::text()).words(format!(
                     "From {}, a bot in {}. Never give a form your Signal PIN or a password.",
                     self.view.bot_name, self.view.server_name
-                )))),
+                ))),
         );
         for (i, (f, b)) in self.view.fields.iter().zip(&self.fields).enumerate() {
             let len = b.text(cx).chars().count();
             let count = count_text(f, len).or_else(|| (len > MAX_VALUE as usize).then(|| (format!("{len}/{MAX_VALUE}"), true)));
             let input: AnyElement = match b {
-                Field::Line(e) => Input::new(e).into_any_element(),
-                Field::Para(e) => Textarea::new(e).into_any_element(),
+                Field::Line(e) => Input::new(e).aria_label(f.label.clone()).into_any_element(),
+                Field::Para(e) => Textarea::new(e).aria_label(f.label.clone()).into_any_element(),
             };
             body = body.child(
                 div()
@@ -181,15 +181,15 @@ impl Render for BotForm {
                             .text_xs()
                             .font_weight(FontWeight::BOLD)
                             .text_color(t::muted())
-                            .child(SharedString::from(f.label.to_uppercase()))
+                            .words(f.label.to_uppercase())
                             .when(f.required, |d| d.child(div().text_color(t::danger()).child("*"))),
                     )
                     .child(input)
-                    .children(count.map(|(text, over)| div().flex().justify_end().text_xs().text_color(if over { t::danger() } else { t::faint() }).child(SharedString::from(text)))),
+                    .children(count.map(|(text, over)| div().flex().justify_end().text_xs().text_color(if over { t::danger() } else { t::faint() }).words(text))),
             );
         }
         if let Some(e) = &self.error {
-            body = body.child(div().text_sm().text_color(t::danger()).child(SharedString::from(e.clone())));
+            body = body.child(div().text_sm().text_color(t::danger()).words(e.clone()));
         }
         body
     }

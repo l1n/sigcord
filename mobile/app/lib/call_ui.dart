@@ -23,7 +23,9 @@ import 'emoji_use.dart' show quickReactionsOf;
 import 'mod_reason.dart' show confirmAsk;
 import 'pure.dart';
 import 'row_sheet.dart';
+import 'screen_reader.dart' show Said;
 import 'store.dart';
+import 'system_bars.dart' show BehindBars;
 import 'theme.dart';
 import 'video.dart';
 
@@ -363,7 +365,7 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
   Widget build(BuildContext context) {
     final group = calls.group != null;
     final incoming = calls.ringingUs;
-    return Scaffold(
+    return BehindBars(color: const Color(0xFF17181B), child: Scaffold(
       backgroundColor: const Color(0xFF17181B),
       body: Container(
         decoration: const BoxDecoration(
@@ -415,7 +417,7 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
           ]),
         ),
       ),
-    );
+    ));
   }
 
   Widget _direct() {
@@ -843,7 +845,7 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
           for (final r in quickReactionsOf(store).call)
-            InkResponse(
+            Semantics(button: true, label: Pure.spoken('react_with', r), child: InkResponse(
               radius: 24,
               onTap: () {
                 if (group) {
@@ -853,8 +855,8 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
                 }
                 setState(() => picking = false);
               },
-              child: Padding(padding: const EdgeInsets.all(6), child: EmojiText(r, store: store, style: const TextStyle(fontSize: 26))),
-            ),
+              child: Padding(padding: const EdgeInsets.all(6), child: ExcludeSemantics(child: EmojiText(r, store: store, style: const TextStyle(fontSize: 26)))),
+            )),
         ]),
         if (sounds.isNotEmpty) ...[
           Padding(
@@ -932,7 +934,16 @@ class _PersonTile extends StatelessWidget {
       );
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Said(
+        Pure.spokenInCall(aci == store.me ? 'You' : store.nameOf(aci),
+            talking: speaking, hand: hand, video: feed != null, muted: muted, deafened: deafened),
+        button: onTap != null,
+        onTap: onTap,
+        actions: {if (onFlip != null) 'Flip camera': onFlip!},
+        child: _tile(context),
+      );
+
+  Widget _tile(BuildContext context) {
     final name = store.nameOf(aci);
     final label = aci == store.me ? 'You' : name;
     final f = feed;
@@ -946,6 +957,7 @@ class _PersonTile extends StatelessWidget {
           borderRadius: BorderRadius.circular(14),
           child: Material(
             color: Colors.black,
+            // Spoken: the tile, above.
             child: InkWell(
               onTap: onTap,
               child: Stack(fit: StackFit.expand, children: [
@@ -991,6 +1003,7 @@ class _PersonTile extends StatelessWidget {
     return Material(
       color: _bg,
       borderRadius: BorderRadius.circular(14),
+      // Spoken: the tile, above.
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
         onTap: onTap,
@@ -1029,6 +1042,7 @@ class _FlipButton extends StatelessWidget {
   Widget build(BuildContext context) => Material(
         color: const Color(0x99000000),
         shape: const CircleBorder(),
+        // Spoken: an action of the tile it's on.
         child: InkWell(
           customBorder: const CircleBorder(),
           onTap: onTap,
@@ -1048,6 +1062,7 @@ List<Widget> micButtons(CallController calls, {required void Function(Object) on
           _RoundButton(
             icon: calls.muted ? Icons.mic_off_rounded : Icons.mic_rounded,
             label: calls.muted ? 'Unmute' : 'Mute',
+            turns: true,
             on: calls.muted,
             onTap: () => calls.toggleMute().catchError(onError),
           ),
@@ -1055,6 +1070,7 @@ List<Widget> micButtons(CallController calls, {required void Function(Object) on
         _RoundButton(
           icon: calls.deafened ? Icons.headset_off_rounded : Icons.headset_rounded,
           label: calls.deafened ? 'Undeafen' : 'Deafen',
+          turns: true,
           on: calls.deafened,
           onTap: () => calls.toggleDeafen().catchError(onError),
         ),
@@ -1062,9 +1078,12 @@ List<Widget> micButtons(CallController calls, {required void Function(Object) on
 
 class _RoundButton extends StatelessWidget {
   const _RoundButton(
-      {required this.icon, required this.label, required this.onTap, this.color, this.on = false, this.size = 60, this.dim = false});
+      {required this.icon, required this.label, required this.onTap, this.color, this.on = false, this.size = 60, this.dim = false, this.turns = false});
   final IconData icon;
   final String label;
+
+  /// Its label turns with it, to what a tap does then.
+  final bool turns;
   final VoidCallback onTap;
   final Color? color;
   final bool on;
@@ -1079,7 +1098,11 @@ class _RoundButton extends StatelessWidget {
     final button = Semantics(
       button: true,
       label: label,
-      toggled: color == null ? on : null,
+      // Mute and Deafen say what a tap does ("Unmute"): "on" beside that
+      // would say the opposite.
+      toggled: color == null && !turns ? on : null,
+      enabled: true,
+      onTap: onTap,
       excludeSemantics: true,
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         Material(
@@ -1308,11 +1331,11 @@ class _InCallBarState extends State<InCallBar> with _Ticking {
                   size: 18),
               const SizedBox(width: 8),
               Expanded(
-                child: EmojiText('$what · $when',
+                child: ExcludeSemantics(child: EmojiText('$what · $when',
                     store: store,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14)),
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14))),
               ),
               IconButton(
                 tooltip: c.muted ? 'Unmute' : 'Mute',
@@ -1360,7 +1383,13 @@ class VoicePeople extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 2),
             child: Builder(builder: (_) {
               final talking = ours && calls.talking(p['aci'] as String, muted: p['muted'] == true);
-              return Row(children: [
+              final you = p['aci'] == store.me;
+              return Said(Pure.spokenInCall(you ? 'You' : store.nameOf(p['aci'] as String),
+                  talking: talking,
+                  presenting: p['presenting'] == true,
+                  video: p['video'] == true,
+                  muted: p['muted'] == true,
+                  deafened: ours && you && calls.deafened), button: false, child: Row(children: [
                 SpeakingRing(
                   speaking: talking,
                   width: 2,
@@ -1388,7 +1417,7 @@ class VoicePeople extends StatelessWidget {
                 // Only ours: Signal's calls don't say whether others deafened.
                 if (ours && p['aci'] == store.me && calls.deafened)
                   Padding(padding: const EdgeInsets.only(left: 4), child: Icon(Icons.headset_off_rounded, size: 15, color: Palette.muted)),
-              ]);
+              ]));
             }),
           ),
       ]),
@@ -1516,7 +1545,7 @@ class _GroupRingScreenState extends State<GroupRingScreen> {
     final sid = chat?['server'] as String?;
     final words = Pure.ringWords(
         from: from, place: chat?['name'] as String? ?? '', server: store.servers.where((s) => s['id'] == sid).firstOrNull?['name'] as String?);
-    return Scaffold(
+    return BehindBars(color: const Color(0xFF17181B), child: Scaffold(
       backgroundColor: const Color(0xFF17181B),
       body: Container(
         decoration: const BoxDecoration(
@@ -1587,7 +1616,7 @@ class _GroupRingScreenState extends State<GroupRingScreen> {
           ]),
         ),
       ),
-    );
+    ));
   }
 }
 

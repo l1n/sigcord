@@ -256,6 +256,38 @@ fn a_trip_is_told_to_those_ticked(cx: &mut TestAppContext) {
     assert_eq!(picks(cx).unwrap().len(), all.len());
 }
 
+/// What's pressed in a share's editor doesn't move from under the pointer,
+/// whatever's chosen.
+#[gpui_kit::test]
+fn a_shares_editor_stays_put_as_its_choices_change(cx: &mut TestAppContext) {
+    let (w, cx) = open_map(cx);
+    let you = w.demo.you.clone();
+    let ada = w.demo.bots[0].me();
+    let name = you.display_name(&ada);
+    w.runtime.block_on(you.map_share(&ada, Share::default())).unwrap();
+    cx.update(|_, cx| w.map.update(cx, |m, cx| m.debug_edit_share(&name, cx)));
+    let mode = |cx: &mut VisualTestContext| cx.update(|_, cx| w.map.read(cx).share_of(&ada).mode);
+    let places = |cx: &mut VisualTestContext| -> Vec<(&'static str, Bounds<Pixels>)> {
+        draw(cx);
+        ["map-mode-0", "map-mode-1", "map-mode-2", "map-mode-3", "map-mode-4", "map-until-0", "map-until-1", "map-until-2", "map-close-friend"]
+            .into_iter()
+            .filter_map(|s| cx.debug_bounds(s).map(|b| (s, b)))
+            .collect()
+    };
+    until(cx, "its editor", |cx| shows(cx, "map-mode-4"));
+    let mut seen: std::collections::BTreeMap<&str, Bounds<Pixels>> = places(cx).into_iter().collect();
+    for (i, m) in [(1, Some(ShareMode::Precise)), (2, Some(ShareMode::Approximate)), (3, Some(ShareMode::Frozen)), (4, Some(ShareMode::Ghost)), (0, None), (2, Some(ShareMode::Approximate))] {
+        click(cx, &format!("map-mode-{i}"));
+        until(cx, "the mode", |cx| mode(cx) == m && you.map_view().shares.iter().any(|s| s.aci == ada && s.on) == m.is_some());
+        // The view's read again a moment after core has it.
+        until(cx, "the row above it", |cx| cx.update(|_, cx| w.map.read(cx).view.shares.iter().any(|s| s.aci == ada && s.on)) == m.is_some());
+        for (what, at) in places(cx) {
+            assert_eq!(*seen.entry(what).or_insert(at), at, "{what}, at {m:?}");
+        }
+    }
+    assert_eq!(seen.len(), 9, "all were there at some time");
+}
+
 /// The rules: a close friend and a protected place from the settings, what
 /// they make of a share in its editor, and what's asked before a trip.
 #[gpui_kit::test]
@@ -286,10 +318,11 @@ fn protected_areas_and_close_friends(cx: &mut TestAppContext) {
         })
     });
     until(cx, "the area", |_| you.map_view().shares.iter().any(|s| s.name == name && s.rule.is_some()));
+    cx.update(|_, cx| w.map.update(cx, |m, cx| m.debug_tab(Tab::Sharing, false, cx)));
+    let rule: &'static str = Box::leak(format!("map-share-rule-{name}").into_boxed_str());
+    until(cx, "what the rule makes of it, in their row", |cx| shows(cx, rule));
     cx.update(|_, cx| w.map.update(cx, |m, cx| m.debug_edit_share(&name, cx)));
-    until(cx, "what the rule makes of it", |cx| shows(cx, "map-rule-now") && shows(cx, "map-share-rule"));
-    // Their row above says it once the view is read again, a moment after the
-    // editor does, and moves the switch: pressed in between, it's missed.
+    until(cx, "what the rule makes of it, in the editor alone", |cx| shows(cx, "map-rule-now") && !shows(cx, rule));
     let row = |cx: &mut VisualTestContext| cx.update(|_, cx| w.map.read(cx).view.shares.iter().any(|s| s.name == name && s.rule.is_some()));
     click(cx, "map-close-friend");
     until(cx, "nothing holds for a close friend", |cx| !shows(cx, "map-rule-now") && !row(cx));

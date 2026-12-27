@@ -83,9 +83,10 @@ pub(super) fn text_card(t: &TextStory, layout: Option<&TextLayout>, w: f32, h: f
                     .min_w(px(0.))
                     .flex()
                     .flex_col()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_sm().truncate().child(SharedString::from(title)))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_sm().truncate().child(SharedString::from(title.clone())))
                     .child(div().text_xs().text_color(rgb(0x5e5e5e)).truncate().child(SharedString::from(host))),
             )
+            .says_row(Role::Link, title)
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 cx.open_url(&url);

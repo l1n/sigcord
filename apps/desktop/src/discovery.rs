@@ -3,6 +3,7 @@
 //! gathers the listings in all your servers' directories.
 
 use crate::app::GuildApp;
+use crate::says::{Says as _, Words as _};
 use crate::theme as t;
 use crate::twemoji as tw;
 use gpui_kit::component::button::*;
@@ -16,17 +17,20 @@ use guild_core::views::ListingView;
 use guild_core::{ClientError, ServerId};
 use std::collections::HashMap;
 
+#[track_caller]
 fn heading(text: &'static str) -> Div {
-    div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(text)
+    div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(text)
 }
+#[track_caller]
 fn section(text: &'static str) -> Div {
-    div().pt_4().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(text)
+    div().pt_4().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(text)
 }
+#[track_caller]
 fn note(text: impl Into<SharedString>) -> Div {
-    div().text_xs().text_color(t::faint()).child(text.into())
+    div().text_xs().text_color(t::faint()).words(text)
 }
 fn chip(text: &str) -> Div {
-    div().px_2().py_0p5().rounded(px(10.)).bg(t::hover_strong()).text_xs().text_color(t::text()).child(SharedString::from(text.to_string()))
+    div().px_2().py_0p5().rounded(px(10.)).bg(t::hover_strong()).text_xs().text_color(t::text()).words(text.to_string())
 }
 
 /// Core's reasons as a sentence: a capital, and a full stop.
@@ -47,7 +51,7 @@ fn sentence(e: &ClientError) -> String {
 type Said = Option<(String, bool)>;
 
 fn said(s: &Said) -> Option<Div> {
-    s.as_ref().map(|(text, err)| div().pt_1().text_sm().text_color(if *err { t::danger_text() } else { t::green() }).child(SharedString::from(text.clone())))
+    s.as_ref().map(|(text, err)| div().pt_1().text_sm().text_color(if *err { t::danger_text() } else { t::green() }).words(text.clone()))
 }
 
 fn input(window: &mut Window, cx: &mut App, placeholder: impl Into<SharedString>, value: &str) -> Entity<InputState> {
@@ -176,7 +180,7 @@ impl Render for InvitesPage {
                     .bg(t::input_bg())
                     .px_2()
                     .child(tw::icon("at-sign", px(16.)).text_color(t::faint()))
-                    .child(div().flex_1().child(Input::new(&self.vanity).appearance(false))),
+                    .child(div().flex_1().child(Input::new(&self.vanity).aria_label("Vanity name").appearance(false))),
             )
             .when(can_name, |d| {
                 d.child(Button::new("vanity-save").primary().label(if self.busy { "Saving…" } else { "Save" }).disabled(self.to_save(cx).is_none()).on_click(cx.listener(|p, _, _, cx| p.save(cx))))
@@ -194,7 +198,7 @@ impl Render for InvitesPage {
                 .text_xs()
                 .text_color(t::muted())
                 .child(tw::icon("circle-check", px(12.)).text_color(t::green()))
-                .child(SharedString::from(format!("People can join with {}. {host}'s app answers with the invite link.", v.name))),
+                .words(format!("People can join with {}. {host}'s app answers with the invite link.", v.name)),
             _ => note("Off: people need the link."),
         };
         div()
@@ -335,11 +339,12 @@ impl Render for DiscoveryPage {
                     .child(tw::icon("compass", px(14.)).text_color(t::muted()))
                     .child(div().text_sm().child(SharedString::from(d.server.clone())))
                     .child(div().text_sm().text_color(t::muted()).child(SharedString::from(format!("#{}", d.channel))))
+                    .says(place.clone())
                     .on_click(cx.listener(move |p, _, _, cx| p.post(group.clone(), place2.clone(), cx))),
             );
         }
         if dirs.is_empty() {
-            menu = menu.child(div().p_2().text_xs().text_color(t::muted()).child("None of your servers has a directory channel yet. Turn one on in a channel's settings."));
+            menu = menu.child(div().p_2().text_xs().text_color(t::muted()).words("None of your servers has a directory channel yet. Turn one on in a channel's settings."));
         }
         let can_post = listing.is_some() && link_on && !self.busy;
         let post = div()
@@ -371,10 +376,10 @@ impl Render for DiscoveryPage {
                 "List the server in directory channels; people in those servers find it under Discover (the compass), with its name, description and tags, and join by its link.",
             )))
             .child(section("DESCRIPTION"))
-            .child(Textarea::new(&self.desc))
-            .child(div().pt_1().flex().justify_end().text_xs().text_color(if desc_len > MAX_LISTING { t::danger_text() } else { t::faint() }).child(SharedString::from(format!("{desc_len}/{MAX_LISTING}"))))
+            .child(Textarea::new(&self.desc).aria_label("Description"))
+            .child(div().pt_1().flex().justify_end().text_xs().text_color(if desc_len > MAX_LISTING { t::danger_text() } else { t::faint() }).words(format!("{desc_len}/{MAX_LISTING}")))
             .child(section("TAGS"))
-            .child(Input::new(&self.tags))
+            .child(Input::new(&self.tags).aria_label("Tags"))
             .child(tag_row)
             .child(div().pt_1().child(note("Letters, digits and dashes; five at most.")))
             .child(buttons)
@@ -471,7 +476,7 @@ impl DiscoverView {
     fn app_card(&mut self, i: usize, l: &guild_core::views::AppListingView, cx: &mut Context<Self>) -> AnyElement {
         let mut commands = div().flex().flex_wrap().gap_1();
         for c in &l.commands {
-            commands = commands.child(div().px_1p5().rounded(px(3.)).bg(t::hover_strong()).text_xs().font_family(crate::theme::MONO).text_color(t::text()).child(SharedString::from(format!("/{c}"))));
+            commands = commands.child(div().px_1p5().rounded(px(3.)).bg(t::hover_strong()).text_xs().font_family(crate::theme::MONO).text_color(t::text()).words(format!("/{c}")));
         }
         let mut adds = div().flex().flex_col().items_end().gap_1();
         for (k, target) in l.addable.iter().enumerate() {
@@ -540,10 +545,10 @@ impl DiscoverView {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().flex().items_center().gap_1p5().child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(tw::line(&l.name, px(22.)))).child(div().px_1().rounded(px(3.)).bg(t::accent()).text_xs().font_weight(FontWeight::BOLD).text_color(t::on_accent()).child("APP")))
-                    .when(!l.description.is_empty(), |d| d.child(div().text_sm().text_color(t::text()).child(SharedString::from(l.description.clone()))))
+                    .child(div().flex().items_center().gap_1p5().child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words_line(&l.name, px(22.))).child(div().px_1().rounded(px(3.)).bg(t::accent()).text_xs().font_weight(FontWeight::BOLD).text_color(t::on_accent()).words("APP")))
+                    .when(!l.description.is_empty(), |d| d.child(div().text_sm().text_color(t::text()).words(l.description.clone())))
                     .child(commands)
-                    .child(div().pt_1().text_xs().text_color(t::muted()).child(SharedString::from(facts))),
+                    .child(div().pt_1().text_xs().text_color(t::muted()).words(facts)),
             )
             .child(div().flex_none().child(adds))
             .into_any_element()
@@ -574,14 +579,16 @@ impl DiscoverView {
         }
         let (app, url) = (self.app.clone(), l.url.clone());
         let join: AnyElement = if joined {
-            Button::new(("discover-join", i)).ghost().small().label("Joined").disabled(true).into_any_element()
+            Button::new(("discover-join", i)).ghost().small().label("Joined").accessibility_label(crate::says::of("Joined", &l.name)).disabled(true).into_any_element()
         } else if requested {
-            Button::new(("discover-join", i)).ghost().small().label("Asked").disabled(true).into_any_element()
+            Button::new(("discover-join", i)).ghost().small().label("Asked").accessibility_label(crate::says::of("Asked", &l.name)).disabled(true).into_any_element()
         } else {
+            let does = if p.is_some_and(|p| p.approval) { "Ask to Join" } else { "Join" };
             Button::new(("discover-join", i))
                 .primary()
                 .small()
-                .label(if p.is_some_and(|p| p.approval) { "Ask to Join" } else { "Join" })
+                .label(does)
+                .accessibility_label(crate::says::of(does, &l.name))
                 .disabled(matches!(preview, Some(Err(_))))
                 .on_click(move |_, w, cx| {
                     crate::invites::open_join(app.clone(), Some(url.clone()), w, cx);
@@ -610,10 +617,10 @@ impl DiscoverView {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(div().min_w(px(0.)).text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(tw::line(&name, px(22.))))
-                            .children(l.vanity.as_ref().map(|v| div().flex_none().flex().items_center().gap_0p5().text_xs().text_color(t::muted()).child(tw::icon("at-sign", px(11.)).text_color(t::muted())).child(SharedString::from(v.clone())))),
+                            .child(div().min_w(px(0.)).text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words_line(&name, px(22.)))
+                            .children(l.vanity.as_ref().map(|v| div().flex_none().flex().items_center().gap_0p5().text_xs().text_color(t::muted()).child(tw::icon("at-sign", px(11.)).text_color(t::muted())).words(v.clone()))),
                     )
-                    .when(!l.description.trim().is_empty(), |d| d.child(div().text_sm().text_color(t::text()).child(SharedString::from(l.description.clone()))))
+                    .when(!l.description.trim().is_empty(), |d| d.child(div().text_sm().text_color(t::text()).words(l.description.clone())))
                     .when(!l.tags.is_empty(), |d| d.child(tags))
                     .child(
                         div()
@@ -624,7 +631,7 @@ impl DiscoverView {
                             .text_xs()
                             .text_color(t::muted())
                             .child(div().flex().items_center().gap_1().child(div().size(px(8.)).rounded_full().bg(if joined { t::green() } else { t::faint() })).child(facts))
-                            .child(SharedString::from(format!("Listed in {} #{}", l.directory, l.channel))),
+                            .words(format!("Listed in {} #{}", l.directory, l.channel)),
                     ),
             )
             .child(div().flex_none().child(join))
@@ -644,6 +651,7 @@ impl DiscoverView {
             .when(on, |d| d.bg(t::selected()).text_color(t::text_strong()))
             .when(!on, |d| d.text_color(t::muted()).cursor_pointer().hover(|s| s.bg(t::hover_strong())))
             .child(label)
+            .says_tab(label, on)
             .on_click(cx.listener(move |v, _, _, cx| {
                 v.apps = apps;
                 cx.notify();
@@ -673,8 +681,8 @@ impl Render for DiscoverView {
                     .gap_2()
                     .text_color(t::muted())
                     .child(tw::icon("bot", px(40.)).text_color(t::faint()))
-                    .child(SharedString::from(if q.trim().is_empty() { "No apps are listed in your directories yet." } else { "No listed app matches that." }))
-                    .child(div().text_xs().text_color(t::faint()).child("A bot lists itself with guild-admind --listing.")),
+                    .words(if q.trim().is_empty() { "No apps are listed in your directories yet." } else { "No listed app matches that." })
+                    .child(div().text_xs().text_color(t::faint()).words("A bot lists itself with guild-admind --listing.")),
             );
         }
         for (i, l) in listings.iter().enumerate() {
@@ -691,14 +699,14 @@ impl Render for DiscoverView {
                     .gap_2()
                     .text_color(t::muted())
                     .child(tw::icon("compass", px(40.)).text_color(t::faint()))
-                    .child(SharedString::from(if !has_dirs {
+                    .words(if !has_dirs {
                         "None of your servers has a directory channel yet."
                     } else if q.trim().is_empty() {
                         "No servers are listed in your directories yet."
                     } else {
                         "No listed server matches that."
-                    }))
-                    .child(div().text_xs().text_color(t::faint()).child("Servers list themselves from Server Settings → Discovery.")),
+                    })
+                    .child(div().text_xs().text_color(t::faint()).words("Servers list themselves from Server Settings → Discovery.")),
             );
         }
         div()

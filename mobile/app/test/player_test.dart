@@ -16,6 +16,8 @@ import 'package:signal_guilds/player.dart';
 import 'package:signal_guilds/store.dart' show GuildStore, Json;
 import 'package:signal_guilds/theme.dart';
 
+import 'screen_reader.dart';
+
 /// A 1×1 PNG.
 final png = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
 
@@ -130,6 +132,8 @@ void main() {
     await tester.pumpWidget(_chat(store, [_gif('g1')]));
     await _settle(tester);
     expect(find.text('GIF'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('GIF')), findsOneWidget);
+    expect(find.bySemanticsLabel('GIF'), findsOneWidget, reason: 'and once');
     final made = native.of('create');
     expect(made, hasLength(1));
     expect(made.single, {'path': '/data/play/g1.mp4', 'loop': true, 'muted': true, 'play': true});
@@ -169,6 +173,8 @@ void main() {
     await _settle(tester);
     // Its length, from the file; no player yet.
     expect(find.text('0:04'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp(r'^Video .*, 0:04$')), findsOneWidget, reason: 'said once');
+    expect(wrong(tester), isEmpty, reason: 'one button, not one inside another');
     expect(native.of('create'), isEmpty);
     await tester.tap(find.byKey(const ValueKey('video-v1')));
     await _settle(tester);

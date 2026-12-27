@@ -110,6 +110,7 @@ impl Engine {
         self.notify.retain(|k, _| crate::notify_menu::parse_category_target(k).is_none_or(|(s, _)| s != sid.0));
         self.webhook_hosts.remove(sid);
         self.forget_place(sid);
+        self.forget_styles(&[crate::chat_style::Place::Server(sid.clone())]);
         // The device deleting it knows; everyone else, the owner's other
         // devices too, is told.
         if finishing.is_none() && m.is_member(&self.me) {
@@ -157,6 +158,7 @@ impl Engine {
         self.loaded.remove(g);
         self.activity.remove(g);
         self.pins.remove(g);
+        self.forget_styles(&[crate::chat_style::Place::Chat(*g)]);
     }
 
     /// An event from one of a deleted server's groups: handled here, so

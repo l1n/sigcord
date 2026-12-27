@@ -44,7 +44,7 @@ impl GuildApp {
                     .items_center()
                     .gap_3()
                     .child(div().size(px(64.)).rounded_full().bg(t::chat()).flex().items_center().justify_center().child(tw::icon("pin", px(32.)).text_color(t::faint())))
-                    .child(div().text_center().text_color(t::muted()).child("This channel doesn't have any pinned messages... yet.")),
+                    .child(div().text_center().text_color(t::muted()).words("This channel doesn't have any pinned messages... yet.")),
             );
         }
         for (pi, m) in pinned.iter().enumerate() {
@@ -88,22 +88,20 @@ impl GuildApp {
                                     .items_baseline()
                                     .gap_2()
                                     .child(webhook_face::row_name(m))
-                                    .child(div().text_xs().text_color(t::faint()).child(SharedString::from(crate::local_time::when_label(m.sent_at)))),
+                                    .child(div().text_xs().text_color(t::faint()).words(crate::local_time::when_label(m.sent_at))),
                             )
                             .child(div().flex().flex_row().flex_wrap().items_center().text_color(t::text()).children(text))
                             .children(extra.map(|e| {
-                                div().mt_1().flex().items_center().gap_1().text_sm().text_color(t::muted()).child(tw::icon("paperclip", px(14.)).text_color(t::faint())).child(tw::line(&e, px(14.)))
+                                div().mt_1().flex().items_center().gap_1().text_sm().text_color(t::muted()).child(tw::icon("paperclip", px(14.)).text_color(t::faint())).words_line(&e, px(14.))
                             })),
                     )
                     .child(
-                        div()
+                        says::shy(("pin-does", pi), group, div()
                             .absolute()
                             .top(px(8.))
                             .right(px(8.))
                             .flex()
                             .gap_1()
-                            .invisible()
-                            .group_hover(group, |s| s.visible())
                             .child(
                                 div()
                                     .id(("pin-jump", pi))
@@ -116,6 +114,7 @@ impl GuildApp {
                                     .cursor_pointer()
                                     .hover(|s| s.bg(t::accent()))
                                     .child("Jump")
+                                    .says("Jump")
                                     .on_click(cx.listener(move |this, _, _, cx| this.jump_to(&jump, cx))),
                             )
                             // Only where core's can_pin says, as the
@@ -133,17 +132,22 @@ impl GuildApp {
                                         .bg(t::hover_strong())
                                         .cursor_pointer()
                                         .hover(|s| s.bg(t::danger()))
-                                        .tooltip_text("Unpin")
                                         .child(tw::icon("x", px(14.)).text_color(t::text()))
+                                        .says_tip("Unpin")
                                         .on_click(cx.listener(move |this, _, _, cx| this.set_pinned(unpin.clone(), false, cx))),
                                 )
-                            }),
+                            })),
                     ),
             );
         }
         Some(
             div()
                 .id("pins")
+                .closes_on_esc(cx.listener(|this, _, _, cx| {
+                    this.pins_open = false;
+                    cx.notify();
+                }))
+                .aria_label(guild_core::app_words::PINNED_MESSAGES)
                 .absolute()
                 .top(px(52.))
                 .right(px(16.))
@@ -166,12 +170,12 @@ impl GuildApp {
                         .bg(t::rail())
                         .rounded_t(px(8.))
                         .child(tw::icon("pin", px(20.)).text_color(t::muted()))
-                        .child(div().flex_1().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(guild_core::app_words::PINNED_MESSAGES))
-                        .child(div().text_xs().text_color(t::muted()).child(SharedString::from(match pinned.len() {
+                        .child(div().flex_1().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(guild_core::app_words::PINNED_MESSAGES))
+                        .child(div().text_xs().text_color(t::muted()).words(match pinned.len() {
                             0 => String::new(),
                             1 => "1 pinned".into(),
                             n => format!("{n} pinned"),
-                        }))),
+                        })),
                 )
                 .child(list)
                 .into_any_element(),

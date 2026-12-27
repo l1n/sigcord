@@ -50,7 +50,7 @@ fn runs_later(callee: &str) -> bool {
 
 /// The source with comments and string and char literals blanked to
 /// spaces (newlines kept, so offsets and lines still match).
-fn scrub(src: &str) -> String {
+pub(super) fn scrub(src: &str) -> String {
     let b: Vec<char> = src.chars().collect();
     let mut out = String::with_capacity(src.len());
     let blank = |c: char| if c == '\n' { '\n' } else { ' ' };
@@ -157,7 +157,7 @@ fn scrub(src: &str) -> String {
     out
 }
 
-fn ident_char(c: char) -> bool {
+pub(super) fn ident_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
@@ -432,7 +432,7 @@ fn split_top(params: &str) -> Vec<String> {
     out
 }
 
-fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+pub(super) fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in std::fs::read_dir(dir).unwrap().flatten() {
         let p = e.path();
         if p.is_dir() {

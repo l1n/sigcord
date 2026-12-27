@@ -15,6 +15,7 @@ import 'native.dart' show Guild;
 import 'message_view.dart' show messageActions;
 import 'pure.dart';
 import 'row_sheet.dart';
+import 'screen_reader.dart' show HeldMenu;
 import 'steady.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -334,12 +335,11 @@ class _GifTile extends StatelessWidget {
     return Semantics(
       button: true,
       label: 'Favourite GIF',
-      hint: 'Tap to send, long-press to remove',
       child: Material(
         color: Palette.rail,
         borderRadius: BorderRadius.circular(8),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
+        child: HeldMenu(open: onLongPress, name: 'Remove', child: InkWell(
           onTap: onTap,
           onLongPress: onLongPress,
           child: Stack(fit: StackFit.expand, children: [
@@ -359,11 +359,11 @@ class _GifTile extends StatelessWidget {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                 decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(4)),
-                child: const Text('GIF', style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w800)),
+                child: const Text('GIF', semanticsLabel: '', style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w800)),
               ),
             ),
           ]),
-        ),
+        )),
       ),
     );
   }
@@ -418,12 +418,11 @@ class _FoundGifTileState extends State<_FoundGifTile> {
     return Semantics(
       button: true,
       label: title.isEmpty ? 'GIF' : 'GIF: $title',
-      hint: 'Tap to send, long-press to save',
       child: Material(
         color: Palette.rail,
         borderRadius: BorderRadius.circular(6),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
+        child: HeldMenu(open: widget.onLongPress, child: InkWell(
           onTap: widget.onTap,
           onLongPress: widget.onLongPress,
           child: Loaded<Uint8List>(
@@ -443,7 +442,7 @@ class _FoundGifTileState extends State<_FoundGifTile> {
                   errorBuilder: (_, __, ___) => Center(child: Icon(Icons.broken_image_outlined, color: Palette.muted)));
             },
           ),
-        ),
+        )),
       ),
     );
   }

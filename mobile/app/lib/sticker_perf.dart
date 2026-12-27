@@ -38,7 +38,7 @@ Future<(T, double)> _stalls<T>(Future<T> Function() f) async {
 }
 
 /// Frames drawn while [f] runs: how many, and the slow ones.
-Future<String> _frames(Future<void> Function() f) async {
+Future<String> frames(Future<void> Function() f) async {
   final got = <FrameTiming>[];
   void on(List<FrameTiming> t) => got.addAll(t);
   SchedulerBinding.instance.addTimingsCallback(on);
@@ -73,13 +73,13 @@ Future<void> openStickerShot(BuildContext context, GuildStore store, String open
   switch (open) {
     case 'sticker-chat':
       // The chat's stickers loading and playing; the script scrolls it.
-      final f = await _frames(() => Future<void>.delayed(const Duration(seconds: 10)));
+      final f = await frames(() => Future<void>.delayed(const Duration(seconds: 10)));
       _perf('chat of stickers, loading, playing and scrolled for 10 s: $f; RSS ${rss0.round()} -> ${_rssMb.round()} MB');
     case 'sticker-picker' || 'sticker-preview':
       await Future<void>.delayed(const Duration(seconds: 2));
       if (!context.mounted) return;
       final rss = _rssMb;
-      final f = await _frames(() async {
+      final f = await frames(() async {
         PanelDock.showOn(Expression.stickers);
         await Future<void>.delayed(const Duration(seconds: 4));
       });

@@ -113,7 +113,7 @@ impl GuildApp {
         let target = group_id(group).ok().map(|g| (g, sent_at));
         let base = base.flex().items_center().gap_2().text_xs();
         let link = |key: &'static str, label: &'static str| {
-            div().id((key, id)).flex_none().text_color(t::link()).cursor_pointer().hover(|s| s.underline()).child(label)
+            div().id((key, id)).flex_none().text_color(t::link()).cursor_pointer().hover(|s| s.underline()).child(label).says(label)
         };
         if s.failed() {
             let (retry, delete) = (target.clone(), target);
@@ -183,8 +183,8 @@ impl GuildApp {
                         .rounded(px(4.))
                         .cursor_pointer()
                         .hover(|s| s.bg(t::hover_strong()))
-                        .tooltip_text("Cancel upload")
                         .child(tw::icon("x", px(14.)).text_color(fg))
+                        .says_tip("Cancel upload")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             if let Some((g, at)) = &target {
@@ -200,7 +200,7 @@ impl GuildApp {
 }
 
 /// Core's reasons as a sentence: a capital, and a full stop.
-fn sentence(s: &str) -> String {
+pub(super) fn sentence(s: &str) -> String {
     let s = s.trim().trim_end_matches('.');
     let mut c = s.chars();
     match c.next() {

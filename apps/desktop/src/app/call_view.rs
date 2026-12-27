@@ -129,7 +129,7 @@ pub(super) fn live_badge(small: bool) -> Div {
         .text_size(px(if small { 10. } else { 12. }))
         .font_weight(FontWeight::BOLD)
         .text_color(rgb(0xffffff))
-        .child("LIVE")
+        .words("LIVE")
 }
 
 /// How a round call button looks.
@@ -162,7 +162,7 @@ fn round_btn(id: &'static str, icon: &'static str, tip: impl Into<SharedString>,
         .flex()
         .items_center()
         .justify_center()
-        .tooltip_text(tip)
+        .says_tip(tip)
         .when(look != Look::Resting, |d| d.cursor_pointer().hover(move |s| s.bg(hover)))
         .when(look == Look::Resting, |d| d.opacity(0.4))
         .child(tw::icon(icon, px(22.)).text_color(fg))
@@ -332,7 +332,7 @@ impl GuildApp {
                 .items_center()
                 .gap_0p5()
                 .child(tw::emoji(&r.value, px(34.)))
-                .child(div().max_w(px(116.)).px_1p5().rounded(px(4.)).bg(rgba(0x000000b0)).text_xs().text_color(rgb(0xffffff)).child(tw::line(&name, px(14.))));
+                .child(div().max_w(px(116.)).px_1p5().rounded(px(4.)).bg(rgba(0x000000b0)).text_xs().text_color(rgb(0xffffff)).words_line(&name, px(14.)));
             layer = layer.child(if still {
                 el.bottom(px(rise * 0.3)).into_any_element()
             } else {
@@ -377,7 +377,7 @@ impl GuildApp {
             .when(tile.hand, |d| d.child(tw::emoji("✋", px(14.))))
             .when(tile.muted, |d| d.child(tw::icon("mic-off", px(12.)).text_color(rgb(0xf23f43))))
             .when(tile.deafened, |d| d.child(tw::icon("headphone-off", px(12.)).text_color(rgb(0xf23f43))))
-            .child(div().min_w(px(0.)).child(tw::line(&tile.name, px(14.))));
+            .child(div().min_w(px(0.)).words_line(&tile.name, px(14.)));
         let live = (big && tile.presenting).then(|| div().absolute().top(px(8.)).left(px(8.)).child(live_badge(false)));
         // Talking: Discord's green ring round the tile (not round a screen).
         let ring = (!(big && tile.presenting) && self.talking(&tile.who)).then(speaking_ring);
@@ -509,6 +509,7 @@ impl GuildApp {
                             .cursor_pointer()
                             .hover(|s| s.bg(t::hover_strong()))
                             .child(tw::emoji(&e, px(28.)))
+                            .says(guild_core::spoken::words().react_with.replace("{}", &e))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if this.call.state.live.is_some() {
                                     this.react_in_call(&e, cx)
@@ -539,13 +540,14 @@ impl GuildApp {
                             .hover(|st| st.bg(t::selected()))
                             .child(tw::emoji(e, px(20.)))
                             .child(div().text_sm().text_color(t::text_strong()).child(s.name))
+                            .says(s.name)
                             .on_click(cx.listener(move |this, _, _, cx| this.react_in_call(e, cx))),
                     );
                 }
-                card.child(div().pb_1p5().px_0p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("SOUNDBOARD")).child(grid)
+                card.child(div().pb_1p5().px_0p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("SOUNDBOARD")).child(grid)
             }
             Tray::Activities => {
-                let head = |s: &'static str| div().pt_1().pb_1p5().px_0p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(s);
+                let head = |s: &'static str| div().pt_1().pb_1p5().px_0p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(s);
                 let (offered, running) = self.call.shelf.clone();
                 let mut col = div().w(px(340.)).flex().flex_col().gap_1();
                 if !running.is_empty() {
@@ -566,8 +568,8 @@ impl GuildApp {
                                     div()
                                         .flex_1()
                                         .min_w(px(0.))
-                                        .child(div().text_sm().text_color(t::text_strong()).child(tw::line(&r.name, px(14.))))
-                                        .child(div().text_xs().text_color(t::muted()).child(tw::line(&format!("Started by {} · {}", r.by_name, r.host), px(13.)))),
+                                        .child(div().text_sm().text_color(t::text_strong()).words_line(&r.name, px(14.)))
+                                        .child(div().text_xs().text_color(t::muted()).words_line(&format!("Started by {} · {}", r.by_name, r.host), px(13.))),
                                 )
                                 .child(Button::new(("activity-running", i)).small().primary().label("Join").on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))),
                         );
@@ -580,7 +582,7 @@ impl GuildApp {
                             .px_0p5()
                             .text_sm()
                             .text_color(t::muted())
-                            .child("No activities here yet. Apps list theirs in Discover → Apps: add one to this server, or install one that works anywhere."),
+                            .words("No activities here yet. Apps list theirs in Discover → Apps: add one to this server, or install one that works anywhere."),
                     );
                 }
                 for (i, a) in offered.into_iter().enumerate() {
@@ -604,7 +606,7 @@ impl GuildApp {
                                     .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(tw::line(&a.name, px(14.))))
                                     .child(div().text_xs().text_color(t::muted()).child(tw::line(&format!("{} · {}", a.app, a.host), px(13.)))),
                             )
-                            .tooltip_text(a.url.clone())
+                            .says_tip(a.url.clone())
                             .on_click(cx.listener(move |this, _, _, cx| this.start_activity(bot.clone(), name.clone(), true, cx))),
                     );
                 }
@@ -639,7 +641,7 @@ impl GuildApp {
             .items_center()
             .gap_2()
             .child(tw::icon(if link.is_some() { "link" } else if stage_kind { "radio-tower" } else { "volume-2" }, px(22.)).text_color(t::faint()))
-            .child(div().font_weight(FontWeight::BOLD).text_color(t::text_strong()).text_base().child(tw::line(&name, px(18.))))
+            .child(div().font_weight(FontWeight::BOLD).text_color(t::text_strong()).text_base().words_line(&name, px(18.)))
             .when(connecting, |d| d.child(div().text_sm().text_color(rgb(0xf0b232)).child(waiting.unwrap_or("Connecting…"))))
             .child(div().flex_1())
             .children(self.render_stage_header_tools(&g, cx))
@@ -657,9 +659,9 @@ impl GuildApp {
                     .text_color(t::text())
                     .cursor_pointer()
                     .hover(|s| s.bg(t::selected()))
-                    .tooltip_text("Copy the link to share")
                     .child(tw::icon("copy", px(16.)).text_color(t::muted()))
                     .child("Copy link")
+                    .says_tip("Copy the link to share")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         crate::copied::copy(link.clone(), crate::copied::What::Link, cx);
                         this.show_call_note("Call link copied", cx);
@@ -676,8 +678,8 @@ impl GuildApp {
                         .rounded(px(4.))
                         .cursor_pointer()
                         .hover(|s| s.bg(t::hover_strong()))
-                        .tooltip_text("Open Chat")
                         .child(tw::icon("message-circle", px(20.)).text_color(t::muted()))
+                        .says_tip("Open Chat")
                         .on_click(cx.listener(move |this, _, _, cx| this.select_channel(gb.clone(), cx)))
                         .into_any_element()
                 }
@@ -689,6 +691,8 @@ impl GuildApp {
         let asking = self.render_requests(cx);
         div()
             .id("call-view")
+            .key_context(by_keyboard::Part::Stage.context())
+            .child(self.part(by_keyboard::Part::Stage, cx))
             .flex_1()
             .min_w(px(0.))
             .h_full()
@@ -736,7 +740,7 @@ impl GuildApp {
             Some(p) => fill().child(img(p).size_full().object_fit(ObjectFit::Contain)).into_any_element(),
             None => {
                 let face = self.face(&peer.0, &name, 88., cx);
-                fill().flex().flex_col().items_center().justify_center().gap_2().child(face).child(div().text_color(t::text_strong()).font_weight(FontWeight::SEMIBOLD).child(tw::line(&name, px(18.)))).into_any_element()
+                fill().flex().flex_col().items_center().justify_center().gap_2().child(face).child(div().text_color(t::text_strong()).font_weight(FontWeight::SEMIBOLD).words_line(&name, px(18.))).into_any_element()
             }
         };
         let label = div()
@@ -754,7 +758,7 @@ impl GuildApp {
             .text_color(rgb(0xffffff))
             .when(remote_screen, |d| d.child(live_badge(true)))
             .when(remote_muted, |d| d.child(tw::icon("mic-off", px(12.)).text_color(rgb(0xf23f43))))
-            .child(tw::line(&name, px(14.)));
+            .words_line(&name, px(14.));
         // Ours, small in the corner.
         let pip = ours.map(|p| {
             let (pw, ph) = (192., 108.);
@@ -828,6 +832,7 @@ impl GuildApp {
                             }))
                             .child(div().text_xs().text_color(t::muted()).truncate().child(SharedString::from(c.detail()))),
                     )
+                    .says(guild_core::spoken::line([c.name.clone(), c.detail()]))
                     .on_click(cx.listener(move |this, _, _, cx| this.choose_screen(i, cx))),
             );
         }
@@ -843,6 +848,7 @@ impl GuildApp {
                 .flex()
                 .items_center()
                 .justify_center()
+                // Spoken: Cancel, in it.
                 .on_click(cx.listener(|this, _, _, cx| this.close_screen_picker(cx)))
                 .child(
                     div()
@@ -855,6 +861,7 @@ impl GuildApp {
                         .border_color(t::border())
                         .shadow_lg()
                         .occlude()
+                        // Spoken: what's in it.
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child("Share your screen"))
                         .child(div().pt_1().text_sm().text_color(t::muted()).child(share_note(&choices)))
@@ -872,6 +879,7 @@ impl GuildApp {
                                     .cursor_pointer()
                                     .hover(|s| s.underline())
                                     .child("Cancel")
+                                    .says("Cancel")
                                     .on_click(cx.listener(|this, _, _, cx| this.close_screen_picker(cx))),
                             ),
                         ),
@@ -903,7 +911,7 @@ impl GuildApp {
                         .shadow_lg()
                         .text_sm()
                         .text_color(t::text_strong())
-                        .child(SharedString::from(text.clone())),
+                        .words(text.clone()),
                 )
                 .into_any_element(),
         )
@@ -934,6 +942,7 @@ impl GuildApp {
                 .hover(|s| s.bg(t::selected()))
                 .child(tw::icon(icon, px(16.)).text_color(if on { t::green() } else { t::text() }))
                 .child(label)
+                .says_on(label, on)
         };
         Some(
             div()

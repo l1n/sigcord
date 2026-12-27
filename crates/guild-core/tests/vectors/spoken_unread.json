@@ -1,0 +1,11 @@
+{
+ "about": "A name with a bare number beside it (a chat folder's tab, the archive, the inbox): the number says what it counts.",
+ "core": "guild_core::spoken::unread",
+ "pure": "spoken_unread",
+ "dart": null,
+ "cases": [
+  {"in": {"name": "Mentions", "n": 3}, "out": "Mentions, 3 unread"},
+  {"in": {"name": "Family", "n": 0}, "out": "Family"},
+  {"in": {"name": "All", "n": 120}, "out": "All, 99+ unread"}
+ ]
+}

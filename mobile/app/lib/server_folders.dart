@@ -8,10 +8,12 @@
 import 'package:flutter/gestures.dart' show kTouchSlop;
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 import 'emoji.dart';
 import 'pure.dart';
 import 'row_sheet.dart';
+import 'screen_reader.dart' show Said;
 import 'store.dart';
 import 'theme.dart';
 
@@ -245,11 +247,15 @@ class _RailSpotState extends State<_RailSpot> {
       builder: (context, _, __) => Stack(children: [
         // A screen reader's long press, which the drag's isn't.
         Semantics(
-          onLongPress: widget.onMenu,
+          container: folder != null,
+          onLongPress: folder == null ? null : widget.onMenu,
+          // A server's own says its menu itself (home.dart).
           // All it says, and not the small icons' initials as well.
           excludeSemantics: folder != null,
           label: folder?['spoken'] as String?,
           button: folder != null ? true : null,
+          onLongPressHint: folder == null ? null : Pure.spoken('menu_hint'),
+          customSemanticsActions: folder == null ? null : {CustomSemanticsAction(label: Pure.spoken('menu')): widget.onMenu},
           onTap: folder == null ? null : () => widget.store.openFolder(folder['id'] as String, folder['open'] != true),
           child: LongPressDraggable<RailRef>(
             data: widget.item,
@@ -453,9 +459,10 @@ class _FolderSettingsState extends State<_FolderSettings> {
             const SizedBox(height: 8),
             Wrap(spacing: 8, runSpacing: 8, children: [
               for (final c in _colors)
-                Semantics(
+                Said(
+                  Pure.spokenColor(c),
                   selected: c == _color,
-                  button: true,
+                  onTap: () => setState(() => _color = c),
                   child: InkWell(
                     key: ValueKey('folder-color-$c'),
                     customBorder: const CircleBorder(),

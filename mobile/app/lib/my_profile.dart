@@ -14,6 +14,7 @@ import 'attachments.dart' show NativeFiles;
 import 'own_username.dart';
 import 'pure.dart';
 import 'store.dart' show GuildStore, Json;
+import 'system_bars.dart' show BehindBars;
 import 'theme.dart';
 
 /// Core's JSON API, as `guild.call` (tests pass a fake).
@@ -112,7 +113,7 @@ class _PhotoCropScreenState extends State<PhotoCropScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return BehindBars(color: Colors.black, child: Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
         backgroundColor: Colors.black,
@@ -151,7 +152,7 @@ class _PhotoCropScreenState extends State<PhotoCropScreen> {
           ),
         );
       }),
-    );
+    ));
   }
 }
 

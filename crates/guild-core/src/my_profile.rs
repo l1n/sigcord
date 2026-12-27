@@ -209,6 +209,11 @@ fn format_of(bytes: &[u8]) -> Result<ImageFormat, ProfileError> {
 
 /// The picture, the right way up (its first frame, if it moves).
 pub(crate) fn decode(bytes: &[u8]) -> Result<DynamicImage, ProfileError> {
+    decode_with(bytes).map(|(img, _)| img)
+}
+
+/// [`decode`], and the colour profile its numbers are in, if it names one.
+pub(crate) fn decode_with(bytes: &[u8]) -> Result<(DynamicImage, Option<Vec<u8>>), ProfileError> {
     if bytes.len() > PHOTO_MAX_INPUT {
         return Err(ProfileError::PhotoTooBig);
     }
@@ -225,12 +230,13 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<DynamicImage, ProfileError> {
     let mut decoder = reader.into_decoder().map_err(unreadable)?;
     // A broken EXIF block only costs the rotation.
     let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let icc = decoder.icc_profile().ok().flatten();
     let mut img = DynamicImage::from_decoder(decoder).map_err(unreadable)?;
     img.apply_orientation(orientation);
     if img.width() == 0 || img.height() == 0 {
         return Err(ProfileError::PhotoUnreadable("it has no pixels".into()));
     }
-    Ok(img)
+    Ok((img, icc))
 }
 
 /// Pixels only, as JPEG. Transparent parts go on white, as JPEG has no

@@ -239,7 +239,7 @@ impl GuildApp {
                 .cursor_pointer()
                 .when(on, |d| d.bg(t::hover_strong()))
                 .hover(|s| s.bg(t::hover_strong()))
-                .tooltip_text(tip)
+                .says_tip(tip).aria_selected(on)
         };
         let mut strip = div().id("sticker-strip").flex_1().min_w(px(0.)).flex().items_center().gap_1().overflow_x_scroll().track_scroll(&self.stickers.sections.strip);
         for (i, s) in list.into_iter().enumerate() {
@@ -273,7 +273,7 @@ impl GuildApp {
             let s = &list[r.section];
             let row = div().absolute().left_0().top(px(r.at)).w_full().h(px(r.height)).flex();
             all = all.child(match r.what {
-                What::Title => row.px_1().pt_2().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(div().min_w(px(0.)).truncate().child(SharedString::from(s.title.clone()))),
+                What::Title => row.px_1().pt_2().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(div().min_w(px(0.)).truncate().words(s.title.clone())),
                 What::Blank => row.children((0..COLUMNS).map(|_| div().size(px(CELL)).p_2().child(div().size_full().rounded(px(12.)).bg(t::hover())))),
                 What::Failed => {
                     let key = s.key.clone();
@@ -286,6 +286,7 @@ impl GuildApp {
                             .cursor_pointer()
                             .hover(|s| s.underline())
                             .child("Couldn't load this pack. Click to try again.")
+                            .says("Couldn't load this pack. Click to try again.")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.stickers.sections.change(|s| {
                                     s.failed.remove(&key);
@@ -341,6 +342,7 @@ impl GuildApp {
                 }
                 cx.notify();
             }))
+            .says(guild_core::spoken::sticker(&st.emoji))
             .on_click(cx.listener(move |this, _, _, cx| this.send_sticker(send.clone(), cx)))
     }
 }

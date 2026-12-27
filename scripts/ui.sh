@@ -6,7 +6,9 @@
 #   scripts/ui.sh SERIAL wait REGEX [SECS]  wait (default 60 s) until a label matches
 #
 # A label is a node's content-desc, else its text (Flutter puts its
-# semantics labels in content-desc). SERIAL is adb's, e.g. emulator-5554.
+# semantics labels in content-desc). An empty text field is "(text field)":
+# what it says while it's empty isn't in what uiautomator gives. SERIAL is
+# adb's, e.g. emulator-5554.
 set -euo pipefail
 serial="${1:?usage: scripts/ui.sh SERIAL dump|tap REGEX|wait REGEX [SECS]}"
 cmd="${2:-dump}"
@@ -27,6 +29,8 @@ except ET.ParseError:
     sys.exit(1)
 for n in root.iter('node'):
     lab = (n.get('content-desc') or n.get('text') or '').replace('\n', ' ').strip()
+    if not lab and n.get('class', '').endswith('EditText'):
+        lab = '(text field)'
     b = [int(v) for v in re.findall(r'\d+', n.get('bounds', ''))]
     if lab and len(b) == 4:
         print(f'{(b[0] + b[2]) // 2},{(b[1] + b[3]) // 2}\t{lab}')
@@ -49,5 +53,5 @@ case "$cmd" in
       sleep 2
     done
     echo "found $re after $((SECONDS - t0))s" ;;
-  *) sed -n '2,9p' "$0"; exit 2 ;;
+  *) sed -n '2,11p' "$0"; exit 2 ;;
 esac

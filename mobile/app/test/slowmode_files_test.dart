@@ -127,7 +127,7 @@ void main() {
 
   testWidgets('in slowmode the + picks a file to wait, and offers no poll, which would go at once', (tester) async {
     final store = await slowed(tester);
-    await tester.tap(find.byTooltip('Attach a file'));
+    await tester.tap(find.byTooltip('Upload a File'));
     await tester.pumpAndSettle();
     expect(find.text('Photo'), findsOneWidget);
     expect(find.text('Upload a File'), findsOneWidget);
@@ -143,7 +143,7 @@ void main() {
     // Its countdown ends it at the next tick.
     store.slowUntil = DateTime.now();
     await tester.pump(const Duration(seconds: 1));
-    await tester.tap(find.byTooltip('Attach a file or start a poll'));
+    await tester.tap(find.byTooltip('Upload a File, Create a Poll or Send a Contact'));
     await tester.pumpAndSettle();
     expect(find.text('Create Poll'), findsOneWidget);
     await tester.tapAt(const Offset(10, 10));

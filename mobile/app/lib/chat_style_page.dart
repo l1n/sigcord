@@ -1,0 +1,540 @@
+// "Chat color & wallpaper" (docs/design/chat-colours.md): for all chats, a
+// server or one chat. What's on it, and every word, is core's (guild-ffi's
+// chat_style.rs; guild_core::chat_style::page), the computer's too.
+
+import 'dart:async';
+
+// ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
+import 'package:flutter/material.dart';
+
+import 'attachments.dart' show NativeFiles, PickedFile;
+import 'chat_style.dart';
+import 'mod_reason.dart' show confirmAsk;
+import 'native.dart' show NativeError;
+import 'pure.dart';
+import 'screen_reader.dart';
+import 'store.dart';
+import 'theme.dart';
+
+Color _rgb(Object? c) => Color(0xFF000000 | (c as int));
+
+/// A menu's row to it, for [place]: "" (all chats, in Settings),
+/// "server:" and its id, or "chat:" and its group. [sheet] closes first.
+Widget chatStyleTile(BuildContext context, BuildContext sheet, GuildStore store, String place) => ListTile(
+      key: const ValueKey('chat-style'),
+      leading: const Icon(Icons.wallpaper_rounded),
+      title: Text(Pure.chatStyleWords[place.isEmpty ? 'title' : 'menu'] as String),
+      subtitle: place.isEmpty ? Text(Pure.chatStyleWords['note'] as String) : null,
+      onTap: () {
+        Navigator.pop(sheet);
+        unawaited(showChatStyle(context, store, place));
+      },
+    );
+
+Future<void> showChatStyle(BuildContext context, GuildStore store, String place) =>
+    Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => ChatStylePage(store: store, place: place)));
+
+class ChatStylePage extends StatefulWidget {
+  const ChatStylePage({super.key, required this.store, required this.place, this.pick});
+  final GuildStore store;
+  final String place;
+
+  /// Tests give the photo here.
+  final Future<PickedFile?> Function()? pick;
+
+  @override
+  State<ChatStylePage> createState() => _ChatStylePageState();
+}
+
+class _ChatStylePageState extends State<ChatStylePage> {
+  /// guild_core::chat_style::page::Page.
+  Json? _page;
+  Map<String, dynamic>? _theme;
+  final _photo = WallpaperPhoto();
+  late final StreamSubscription<Json> _changes;
+
+  /// The custom colour that was held, for its three buttons; else they're
+  /// the chosen one's.
+  String? _about;
+  bool _busy = false;
+
+  /// Why a photo couldn't be used.
+  String? _said;
+
+  @override
+  void initState() {
+    super.initState();
+    _changes = widget.store.guild.changes.listen((c) {
+      if (c['type'] == 'chat_style') unawaited(_load());
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    MediaQuery.highContrastOf(context);
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    unawaited(_changes.cancel());
+    _photo.dispose();
+    super.dispose();
+  }
+
+  Future<dynamic> _call(String method, Json params) => widget.store.guild.call(method, params);
+
+  Future<void> _load() async {
+    _theme = lookTheme();
+    final Object? p;
+    try {
+      p = await _call('chat_style_page', {'place': widget.place, 'theme': _theme});
+    } catch (_) {
+      return; // The session is going.
+    }
+    if (!mounted || p is! Json) return;
+    setState(() => _page = p as Json);
+    if (await _photo.show(widget.store, (p['look'] as Json)['paper'] as Json?) && mounted) setState(() {});
+  }
+
+  /// A choice; its change (`chat_style`) draws the page again.
+  Future<void> _set(String method, Json params) async {
+    if (_said != null) setState(() => _said = null);
+    try {
+      await _call(method, {'place': widget.place, ...params});
+    } catch (e) {
+      if (mounted) setState(() => _said = e is NativeError ? e.text ?? e.message : '$e');
+    }
+  }
+
+  Future<void> _pickPhoto() async {
+    final screen = View.of(context).physicalSize;
+    final f = await (widget.pick ?? () => NativeFiles.pick(images: true))();
+    if (f == null || !mounted) return;
+    setState(() => _busy = true);
+    // Core makes a copy of its own; the picker's goes.
+    await _set('set_wallpaper_photo', {'path': f.path, 'width': screen.width.round(), 'height': screen.height.round()});
+    await NativeFiles.drop(f);
+    if (mounted) setState(() => _busy = false);
+  }
+
+  Future<void> _edit(String? id) async {
+    final draft = await _call('color_draft', {if (id != null) 'id': id}) as Json;
+    if (!mounted) return;
+    await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => ColorEditorPage(store: widget.store, place: widget.place, draft: draft)));
+  }
+
+  Future<void> _delete(String id) async {
+    final ask = await _call('delete_color_ask', {'id': id}) as Json?;
+    if (!mounted || (ask != null && !await confirmAsk(context, widget.store, ask))) return;
+    _about = null;
+    await _set('delete_color', {'id': id});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = _page;
+    return Scaffold(
+      appBar: AppBar(title: Text(Pure.chatStyleWords['title'] as String)),
+      body: p == null
+          ? const SizedBox.shrink()
+          : ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 24), children: [
+              Text(p['whom'] as String, style: TextStyle(color: Palette.muted)),
+              const SizedBox(height: 10),
+              _Preview(page: p, photo: _photo),
+              _heading(p['color'] as Json),
+              _colors(p),
+              _heading(p['wallpaper'] as Json),
+              _papers(p),
+              for (final s in (p['switches'] as List).cast<Json>())
+                SwitchListTile(
+                  key: ValueKey('wallpaper-${s['id']}'),
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(s['label'] as String),
+                  value: s['on'] == true,
+                  onChanged: (on) => _set('set_wallpaper_switch', {'which': s['id'], 'on': on}),
+                ),
+              for (final r in (p['resets'] as List).cast<Json>())
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    key: ValueKey('reset-${r['what']}'),
+                    onPressed: () async {
+                      if (await confirmAsk(context, widget.store, r['confirm'] as Json)) await _set('reset_chat_style', {'what': r['what']});
+                    },
+                    child: Text(r['label'] as String),
+                  ),
+                ),
+              const SizedBox(height: 12),
+              Text(p['note'] as String, style: TextStyle(fontSize: 13, color: Palette.muted, height: 1.35)),
+            ]),
+    );
+  }
+
+  Widget _heading(Json section) => Padding(
+        padding: const EdgeInsets.fromLTRB(0, 22, 0, 10),
+        child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Text((section['title'] as String).toUpperCase(), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
+          Text(section['value'] as String, style: TextStyle(fontSize: 14, color: Palette.text)),
+        ]),
+      );
+
+  Widget _colors(Json p) {
+    final colors = (p['colors'] as List).cast<Json>();
+    String? own(Json s) => (s['pick'] as Json)['kind'] == 'custom' ? (s['pick'] as Json)['id'] as String : null;
+    final about = colors.where((s) => own(s) != null && (_about == null ? s['on'] == true : own(s) == _about)).firstOrNull;
+    final [edit, duplicate, delete] = (p['custom_menu'] as List).cast<String>();
+    String whose(String does) => '$does, ${about?['name']}';
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final (i, s) in colors.indexed)
+          _Swatch(
+            key: ValueKey('color-$i'),
+            label: s['spoken'] as String,
+            on: s['on'] == true,
+            circle: true,
+            also: own(s) == null
+                ? const {}
+                : {
+                    edit: () => _edit(own(s)),
+                    if (p['add'] != null) duplicate: () => _set('duplicate_color', {'id': own(s)}),
+                    delete: () => _delete(own(s)!),
+                  },
+            onTap: () {
+              _about = null;
+              _set('set_chat_color', {'color': s['pick']});
+            },
+            onHold: own(s) == null ? null : () => setState(() => _about = own(s)),
+            child: Container(
+              width: 40,
+              height: 40,
+              alignment: Alignment.center,
+              decoration: s['ramp'] == null
+                  ? BoxDecoration(shape: BoxShape.circle, color: Palette.accent)
+                  : BoxDecoration(shape: BoxShape.circle, gradient: rampGradient(s['ramp'] as Json)),
+              child: (s['pick'] as Json)['kind'] == 'auto'
+                  ? const Text('A', textScaler: TextScaler.noScaling, style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w800))
+                  : null,
+            ),
+          ),
+        if (p['add'] != null)
+          _Swatch(
+            key: const ValueKey('color-new'),
+            label: p['add'] as String,
+            on: false,
+            circle: true,
+            onTap: () => _edit(null),
+            child: Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(shape: BoxShape.circle, color: Palette.chip),
+              child: Icon(Icons.add_rounded, color: Palette.header),
+            ),
+          ),
+      ]),
+      if (about != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Text(about['name'] as String, style: TextStyle(color: Palette.text)),
+            const SizedBox(width: 6),
+            TextButton(key: const ValueKey('color-edit'), onPressed: () => _edit(own(about)), child: Text(edit, semanticsLabel: whose(edit))),
+            TextButton(
+              key: const ValueKey('color-duplicate'),
+              onPressed: p['add'] == null ? null : () => _set('duplicate_color', {'id': own(about)}),
+              child: Text(duplicate, semanticsLabel: whose(duplicate)),
+            ),
+            TextButton(
+              key: const ValueKey('color-delete'),
+              onPressed: () => _delete(own(about)!),
+              child: Text(delete, semanticsLabel: whose(delete), style: TextStyle(color: Palette.danger)),
+            ),
+          ]),
+        ),
+    ]);
+  }
+
+  Widget _papers(Json p) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final (i, s) in (p['papers'] as List).cast<Json>().indexed)
+            _Swatch(
+              key: ValueKey('paper-$i'),
+              label: s['spoken'] as String,
+              on: s['on'] == true,
+              onTap: () => _set('set_wallpaper', {'paper': s['pick']}),
+              child: Container(
+                width: 56,
+                height: 80,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(8),
+                  color: Palette.theme.chat,
+                  border: s['ramp'] == null ? Border.all(color: Palette.divider) : null,
+                  gradient: s['ramp'] == null ? null : rampGradient(s['ramp'] as Json),
+                ),
+                child: s['ramp'] == null
+                    ? FittedBox(fit: BoxFit.scaleDown, child: Text(s['name'] as String, style: TextStyle(fontSize: 13, color: Palette.muted)))
+                    : null,
+              ),
+            ),
+        ]),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          key: const ValueKey('wallpaper-photo'),
+          onPressed: _busy ? null : _pickPhoto,
+          icon: const Icon(Icons.photo_outlined, size: 18),
+          label: Text((p['photo'] as Json)['label'] as String),
+        ),
+        if (_said != null)
+          Padding(padding: const EdgeInsets.only(top: 8), child: Semantics(liveRegion: true, child: Text(_said!, style: TextStyle(color: Palette.danger)))),
+      ]);
+}
+
+/// One to choose. The chosen one has a ring and a tick: not by colour alone.
+class _Swatch extends StatelessWidget {
+  const _Swatch({super.key, required this.label, required this.on, required this.onTap, required this.child, this.onHold, this.circle = false, this.also = const {}});
+  final String label;
+  final bool on, circle;
+  final VoidCallback onTap;
+  final VoidCallback? onHold;
+
+  /// What holding it offers, for a screen reader to do from here.
+  final Map<String, VoidCallback> also;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final round = BorderRadius.circular(circle ? 24 : 12);
+    return Said(
+      label,
+      selected: on,
+      onTap: onTap,
+      actions: also,
+      child: InkWell(
+        borderRadius: round,
+        onTap: onTap,
+        onLongPress: onHold,
+        child: Stack(clipBehavior: Clip.none, children: [
+          Container(
+            padding: const EdgeInsets.all(2),
+            decoration: BoxDecoration(borderRadius: round, border: Border.all(color: on ? Palette.accent : Colors.transparent, width: 2)),
+            child: child,
+          ),
+          if (on)
+            Positioned(
+              right: -2,
+              bottom: -2,
+              child: Container(
+                width: 20,
+                height: 20,
+                decoration: BoxDecoration(color: Palette.accent, shape: BoxShape.circle, border: Border.all(color: Palette.theme.chat, width: 2)),
+                child: Icon(Icons.check_rounded, size: 12, color: Palette.onAccent),
+              ),
+            ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Two messages and the Send button, as they'll look there.
+class _Preview extends StatelessWidget {
+  const _Preview({required this.page, required this.photo});
+  final Json page;
+  final WallpaperPhoto photo;
+
+  @override
+  Widget build(BuildContext context) {
+    final look = page['look'] as Json;
+    final (inks, mine) = (look['inks'] as Json?, look['mine'] as Json?);
+    final p = Palette.theme;
+    Color ink(String k, Color plain) => inks == null ? plain : _rgb(inks[k]);
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(12), color: p.chat, border: Border.all(color: p.divider)),
+      child: Stack(children: [
+        Positioned.fill(
+            child: LayoutBuilder(builder: (_, box) => Wallpaper(paper: look['paper'] as Json?, photo: photo.image, height: box.maxHeight))),
+        Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            for (final m in (page['preview'] as List).cast<Json>())
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                // Each as the one stop a message is.
+                child: MergeSemantics(
+                    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  CircleAvatar(radius: 18, backgroundColor: p.hoverStrong, child: Icon(Icons.person_rounded, size: 20, color: p.muted)),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text.rich(TextSpan(children: [
+                        TextSpan(
+                            text: m['name'] as String,
+                            style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 15.5,
+                                color: m['mine'] == true && mine != null ? _rgb(mine['name']) : ink('text_strong', p.header))),
+                        TextSpan(text: '  ${m['when']}', style: TextStyle(fontSize: 11.5, color: ink('muted', p.muted))),
+                      ])),
+                      Text(m['text'] as String, style: TextStyle(fontSize: 15.5, height: 1.35, color: ink('text', p.text))),
+                    ]),
+                  ),
+                ])),
+              ),
+            Container(
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(color: p.input, borderRadius: BorderRadius.circular(22)),
+              alignment: Alignment.centerRight,
+              child: mine == null
+                  ? SizedBox(width: 32, height: 32, child: Icon(Icons.send_rounded, color: p.accent))
+                  : MineIcon(Icons.send_rounded, mine: mine),
+            ),
+          ]),
+        ),
+      ]),
+    );
+  }
+}
+
+/// A colour of one's own (guild_core::chat_style::custom): one, or two and
+/// a direction.
+class ColorEditorPage extends StatefulWidget {
+  const ColorEditorPage({super.key, required this.store, required this.place, required this.draft});
+  final GuildStore store;
+  final String place;
+  final Json draft;
+
+  @override
+  State<ColorEditorPage> createState() => _ColorEditorPageState();
+}
+
+class _ColorEditorPageState extends State<ColorEditorPage> {
+  late Json _draft = widget.draft;
+
+  /// Which of a gradient's two the sliders are for.
+  bool _second = false;
+
+  String get _end => _second ? 'second' : 'first';
+
+  void _tone(String k, double v) => setState(() => _draft = {
+        ..._draft,
+        _end: {...(_draft[_end] as Json), k: v.round()}
+      });
+
+  Future<void> _save() async {
+    final store = widget.store;
+    final ask = await store.guild.call('save_color_ask', {'draft': _draft}) as Json?;
+    if (!mounted || (ask != null && !await confirmAsk(context, store, ask))) return;
+    await store.guild.call('save_color', {'place': widget.place, 'draft': _draft});
+    if (mounted) Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final e = Pure.colorEditor(_draft);
+    final gradient = _draft['gradient'] == true;
+    final tone = _draft[_end] as Json;
+    final tracks = (e['tracks'] as List)[_second ? 1 : 0] as Json;
+    final said = e['spoken'] as Json;
+    Json slide(String k) => (said[k] as List)[_second ? 1 : 0] as Json;
+    final (kinds, ends) = ((e['kinds'] as List).cast<String>(), (e['ends'] as List).cast<String>());
+    Widget two(List<String> labels, bool second, ValueChanged<bool> pick) => Padding(
+          padding: const EdgeInsets.only(top: 16),
+          child: SegmentedButton<bool>(
+            showSelectedIcon: false,
+            // Beside each other, large words are cut in two.
+            direction: MediaQuery.textScalerOf(context).scale(10) < 16 ? Axis.horizontal : Axis.vertical,
+            style: SegmentedButton.styleFrom(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+            segments: [for (final (i, l) in labels.indexed) ButtonSegment(value: i == 1, label: Text(l))],
+            selected: {second},
+            onSelectionChanged: (s) => pick(s.first),
+          ),
+        );
+    return Scaffold(
+      appBar: AppBar(title: Text(e['title'] as String), actions: [
+        TextButton(key: const ValueKey('color-save'), onPressed: _save, child: Text(e['save'] as String)),
+      ]),
+      body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+        Semantics(
+          label: said['color'] as String,
+          child: Container(height: 96, decoration: BoxDecoration(borderRadius: BorderRadius.circular(12), gradient: rampGradient(e['ramp'] as Json))),
+        ),
+        two(kinds, gradient, (on) => setState(() {
+              _draft = {..._draft, 'gradient': on};
+              _second = false;
+            })),
+        if (gradient) two(ends, _second, (on) => setState(() => _second = on)),
+        _Track(label: e['hue'] as String, said: slide('hue'), colors: (tracks['hues'] as List).cast<int>(), value: tone['hue'] as int, max: 359, onChanged: (v) => _tone('hue', v)),
+        _Track(
+            label: e['saturation'] as String,
+            said: slide('saturation'),
+            colors: (tracks['saturations'] as List).cast<int>(),
+            value: tone['saturation'] as int,
+            max: 100,
+            onChanged: (v) => _tone('saturation', v)),
+        if (gradient)
+          _Track(
+            label: e['direction'] as String,
+            said: said['direction'] as Json,
+            value: _draft['degrees'] as int,
+            max: 360 - (e['turn'] as int),
+            step: e['turn'] as int,
+            onChanged: (v) => setState(() => _draft = {..._draft, 'degrees': v.round()}),
+          ),
+      ]),
+    );
+  }
+}
+
+/// A slider under the colours it goes through.
+class _Track extends StatelessWidget {
+  const _Track({required this.label, required this.said, required this.value, required this.max, required this.onChanged, this.colors = const [], this.step});
+  final String label;
+
+  /// guild_core::chat_style::custom::Slide.
+  final Json said;
+  final List<int> colors;
+  final int value, max;
+  final int? step;
+  final ValueChanged<double> onChanged;
+
+  Json? _step(String way) => said[way] as Json?;
+
+  /// To the step one way. (By one, as it slides, is for a finger.)
+  VoidCallback? _go(String way) => _step(way) == null ? null : () => onChanged((_step(way)!['to'] as int).toDouble());
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 20),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          ExcludeSemantics(child: Text(label, style: TextStyle(fontWeight: FontWeight.w600, color: Palette.header))),
+          if (colors.isNotEmpty)
+            Container(
+              height: 12,
+              // As far as the thumb goes.
+              margin: const EdgeInsets.fromLTRB(24, 10, 24, 0),
+              decoration: BoxDecoration(borderRadius: BorderRadius.circular(6), gradient: LinearGradient(colors: [for (final c in colors) _rgb(c)])),
+            ),
+          Semantics(
+            slider: true,
+            container: true,
+            excludeSemantics: true,
+            label: label,
+            value: said['said'] as String,
+            increasedValue: _step('up')?['said'] as String?,
+            decreasedValue: _step('down')?['said'] as String?,
+            onIncrease: _go('up'),
+            onDecrease: _go('down'),
+            child: Slider(
+              key: ValueKey('slide-$label'),
+              value: value.clamp(0, max).toDouble(),
+              max: max.toDouble(),
+              divisions: max ~/ (step ?? 1),
+              onChanged: onChanged,
+            ),
+          ),
+        ]),
+      );
+}

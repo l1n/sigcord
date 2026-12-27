@@ -176,20 +176,40 @@
     A picture stands in its box from the start: the size its sender said, or
     the one it had when it was last drawn. Only one nobody has measured
     changes height, once, when it's first drawn.
+  * Desktop (`app/place.rs`): GPUI counts a list's place in pixels from its
+    first row, so it's what's *above* that pushes: a picture nobody said the
+    size of, a preview, older messages coming in. The same rule as the
+    phone's: scrolled up, the first row edge under the top of the view stays
+    where it is, in the channel's list and a thread's, whatever the cause.
+    The list is moved between its layout and its drawing, so no frame shows
+    it slid. A thread also stays put when someone else writes; it went to
+    the newest at every message. At the newest, that one stays in view when
+    the list gets shorter, as a reply's line comes over the box.
   * Desktop: the list shows the newest `msg_limit` messages, so a new one
     would push the oldest off the top. When the view is staying put, the
     limit grows to keep the oldest message (`message_depth`).
     It draws every message it shows, with pictures, opened spoilers and GIFs
     kept by file or message, so nothing loads again when one comes in.
     The phone's limit grows too, only as far as the message being read
-    (`_loadMessages` in `lib/store.dart`), when enough have come in to push
-    it out of what's shown.
+    (`lib/held_messages.dart`), when enough have come in to push it out of
+    what's shown.
+  * The phone lets go of what's far from the reader. Every message it holds
+    is made again in core, sent across and read at each change in the chat,
+    so scrolling up for long, or staying up in a busy chat, made it slower
+    and slower. Past three pages it keeps one on either side of the message
+    being read (`present::held`), and gets the rest back a page at a time
+    at either end (`Client::newer_than`). While the newest aren't held, the
+    end of the list isn't the chat's: Jump to present stays, counting what
+    came by core's count, and goes to the newest page at once; nothing
+    there reads the chat as seen to its end; our own message goes down to
+    it. A jump far back holds what's around its message instead of all
+    that came since.
 * **A jump holds its message** (computer, `app/hold.rs`). A picture whose
   size its sender didn't say is a box of ours until it has loaded, then its
   own height, and the message list keeps its place in pixels: a notification,
   a pin, a search hit or a quote went to its message and then slid some rows
   past it, as the pictures above came in. So the message gone to is put back
-  at the top at each draw, in the channel's list and a thread's, until the
+  at the top at each draw (near the end of a list, where it can't be yet, too), in the channel's list and a thread's, until the
   list is scrolled in any other way. The phone's list counts from the newest,
   so nothing above moves it, and `_Keeper` holds it for what's below.
 * **Each channel's place, for the session.** Leaving a channel scrolled

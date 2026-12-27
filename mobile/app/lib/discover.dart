@@ -260,7 +260,7 @@ class _ListingCardState extends State<ListingCard> {
             CircleAvatar(
               radius: 22,
               backgroundColor: avatarColor(l['url'] as String),
-              child: Text(initialOf(name), style: const TextStyle(fontWeight: FontWeight.w800, color: Colors.white)),
+              child: Text(initialOf(name), semanticsLabel: '', style: const TextStyle(fontWeight: FontWeight.w800, color: Colors.white)),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -366,7 +366,7 @@ class AppCard extends StatelessWidget {
             CircleAvatar(
               radius: 22,
               backgroundColor: blurple,
-              child: Text(initialOf(name), style: TextStyle(fontWeight: FontWeight.w800, color: Palette.onAccent)),
+              child: Text(initialOf(name), semanticsLabel: '', style: TextStyle(fontWeight: FontWeight.w800, color: Palette.onAccent)),
             ),
             const SizedBox(width: 12),
             Flexible(child: _text(name, TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, color: Palette.header))),
@@ -604,7 +604,7 @@ class _DiscoverySettingsScreenState extends State<DiscoverySettingsScreen> {
                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
               const SizedBox(height: 6),
               Wrap(spacing: 6, runSpacing: 4, children: [
-                for (final t in tags) InputChip(label: Text(t), onDeleted: busy ? null : () => setState(() => tags.remove(t))),
+                for (final t in tags) InputChip(label: Text(t), deleteButtonTooltipMessage: Pure.spoken('remove', t), onDeleted: busy ? null : () => setState(() => tags.remove(t))),
               ]),
               if (tags.length < maxListingTags)
                 TextField(

@@ -270,6 +270,7 @@ class SectionScrollState extends State<SectionScroll> {
           selected: on,
           label: s.title,
           excludeSemantics: true,
+          onTap: () => jumpTo(s.key),
           child: InkWell(
             key: ValueKey('strip ${s.key}'),
             borderRadius: BorderRadius.circular(8),

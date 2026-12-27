@@ -83,8 +83,18 @@ pub(super) fn date_str(ms: u64, off: i32) -> String {
 }
 
 pub(super) fn time_str(ms: u64, off: i32) -> String {
-    let s = ((ms / 1000) as i64 + i64::from(off)).rem_euclid(86_400);
-    format!("{:02}:{:02}", s / 3600, s / 60 % 60)
+    time_on(ms, off, crate::local_time::clock24())
+}
+
+/// On the person's own clock, as every time is said; [`parse_time`] takes
+/// either.
+fn time_on(ms: u64, off: i32, clock24: bool) -> String {
+    guild_core::when::time_of_day(Local::new(ms, off), clock24)
+}
+
+/// An hour as a time box's example, on the clock its own time is on.
+pub(super) fn like(hour: u64) -> String {
+    time_str(hour * 3_600_000, 0)
 }
 
 impl GuildApp {
@@ -116,8 +126,9 @@ impl GuildApp {
             .cursor_pointer()
             .hover(|s| s.bg(t::hover_strong()).text_color(t::text()))
             .child(div().w(px(20.)).flex().justify_center().child(tw::icon("calendar", px(18.)).text_color(t::faint())))
-            .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(sum.label))
+            .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(sum.label.clone()))
             .when(sum.live, |d| d.child(div().px_1p5().rounded(px(8.)).bg(t::green()).text_xs().font_weight(FontWeight::BOLD).text_color(t::on_fill()).child("LIVE")))
+            .says(guild_core::spoken::line([sum.label.to_string(), if sum.live { "live".into() } else { String::new() }]))
             .on_click(cx.listener(|this, _, w, cx| this.open_events(w, cx)))
             .into_any_element()
     }
@@ -148,8 +159,8 @@ impl GuildApp {
                 .gap_2()
                 .child(tw::icon("radio", px(18.)).text_color(t::green()))
                 .child(div().font_weight(FontWeight::BOLD).text_color(t::green()).child(ev::words().live))
-                .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).child(tw::line(&e.name, px(16.))))
-                .children(ev::interested_line(e.interested).map(|n| div().text_xs().text_color(t::muted()).child(SharedString::from(n))))
+                .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).words_line(&e.name, px(16.)))
+                .children(ev::interested_line(e.interested).map(|n| div().text_xs().text_color(t::muted()).words(n)))
                 .child(Button::new("live-details").small().ghost().label(ev::words().details).on_click(cx.listener(|this, _, w, cx| this.open_events(w, cx))))
                 .into_any_element(),
         )
@@ -177,9 +188,9 @@ impl GuildApp {
             // Core's cap is said on Save: a box of lines can't refuse a key.
             description: crate::forms::lines(window, cx, w.description_hint, existing.as_ref().map(|e| e.description.as_str()).unwrap_or(""), (2, 4)),
             start_date: input(window, cx, "YYYY-MM-DD", &date_str(start, offset_at(start))),
-            start_time: input(window, cx, "9:00 PM", &time_str(start, offset_at(start))),
+            start_time: input(window, cx, like(21), &time_str(start, offset_at(start))),
             end_date: input(window, cx, "YYYY-MM-DD (optional)", &end.map(|e| date_str(e, offset_at(e))).unwrap_or_default()),
-            end_time: input(window, cx, "HH:MM (optional)", &end.map(|e| time_str(e, offset_at(e))).unwrap_or_default()),
+            end_time: input(window, cx, format!("{} (optional)", like(23)), &end.map(|e| time_str(e, offset_at(e))).unwrap_or_default()),
             location: capped(window, cx, w.location_hint, existing.as_ref().and_then(|e| e.location.as_deref()).unwrap_or(""), guild_core::event_rules::LOCATION_MAX),
             channel: existing.as_ref().map(|e| e.channel.clone()).unwrap_or_else(|| channels.first().map(|c| c.0.clone())),
             channels,
@@ -246,8 +257,8 @@ impl Render for EventsList {
                     .items_center()
                     .gap_2()
                     .child(tw::icon("calendar", px(40.)).text_color(t::faint()))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(w.empty))
-                    .child(div().text_sm().text_color(t::muted()).child(lines.empty)),
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words(w.empty))
+                    .child(div().text_sm().text_color(t::muted()).words(lines.empty)),
             );
         }
         let app = self.app.clone();
@@ -259,7 +270,7 @@ impl Render for EventsList {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().text_color(t::muted()).child(SharedString::from(lines.line)))
+                    .child(div().text_color(t::muted()).words(lines.line))
                     .when(can_create, |d| {
                         d.child(Button::new("create-event").primary().small().label(w.create).on_click(move |_, w, cx| app.update(cx, |a, cx| a.open_event_form(None, w, cx))))
                     }),
@@ -342,22 +353,22 @@ impl EventsList {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(status_color)
                     .child(tw::icon(status_icon, px(16.)).text_color(status_color))
-                    .child(SharedString::from(status_text))
+                    .words(status_text)
                     .child(div().flex_1())
                     .children(lines.interested.map(|n| {
-                        div().flex().items_center().gap_1().text_xs().font_weight(FontWeight::NORMAL).text_color(t::muted()).child(tw::icon("users", px(14.)).text_color(t::muted())).child(SharedString::from(n))
+                        div().flex().items_center().gap_1().text_xs().font_weight(FontWeight::NORMAL).text_color(t::muted()).child(tw::icon("users", px(14.)).text_color(t::muted())).words(n)
                     })),
             )
-            .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).when(e.status == "cancelled", |d| d.line_through()).child(tw::line(&e.name, px(20.))))
-            .when(!e.description.trim().is_empty(), |d| d.child(div().text_sm().text_color(t::text()).line_clamp(3).text_ellipsis().child(SharedString::from(e.description.clone()))))
-            .when_some(place, |d, (icon, text)| d.child(div().flex().items_center().gap_1p5().text_sm().text_color(t::muted()).child(tw::icon(icon, px(14.)).text_color(t::muted())).child(tw::line(&text, px(16.)))))
+            .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).when(e.status == "cancelled", |d| d.line_through()).words_line(&e.name, px(20.)))
+            .when(!e.description.trim().is_empty(), |d| d.child(div().text_sm().text_color(t::text()).line_clamp(3).text_ellipsis().words(e.description.clone())))
+            .when_some(place, |d, (icon, text)| d.child(div().flex().items_center().gap_1p5().text_sm().text_color(t::muted()).child(tw::icon(icon, px(14.)).text_color(t::muted())).words_line(&text, px(16.))))
             .child(
                 div()
                     .pt_1p5()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().min_w(px(0.)).text_xs().text_color(t::faint()).child(tw::line(&lines.created_by, px(14.))))
+                    .child(div().flex_1().min_w(px(0.)).text_xs().text_color(t::faint()).words_line(&lines.created_by, px(14.)))
                     .child(manage)
                     .when(active, |d| d.child(interest)),
             )
@@ -382,13 +393,13 @@ pub struct EventForm {
 impl EventForm {
     fn spec(&self, cx: &App) -> Result<EventSpec, String> {
         let name = value(&self.name, cx);
-        let start = to_ms(&value(&self.start_date, cx), &value(&self.start_time, cx)).ok_or("Start: use a date like 2026-12-20 and a time like 9:00 PM.")?;
+        let start = to_ms(&value(&self.start_date, cx), &value(&self.start_time, cx)).ok_or_else(|| format!("Start: use a date like 2026-12-20 and a time like {}.", like(21)))?;
         let (ed, et) = (value(&self.end_date, cx), value(&self.end_time, cx));
         let end = match (ed.is_empty(), et.is_empty()) {
             (true, true) => None,
             // Just a time: the same day it starts.
-            (true, false) => Some(to_ms(&date_str(start, offset_at(start)), &et).ok_or("End: use a time like 11:00 PM.")?),
-            (false, _) => Some(to_ms(&ed, if et.is_empty() { "23:59" } else { &et }).ok_or("End: use a date like 2026-12-20 and a time like 11:00 PM.")?),
+            (true, false) => Some(to_ms(&date_str(start, offset_at(start)), &et).ok_or_else(|| format!("End: use a time like {}.", like(23)))?),
+            (false, _) => Some(to_ms(&ed, if et.is_empty() { "23:59" } else { &et }).ok_or_else(|| format!("End: use a date like 2026-12-20 and a time like {}.", like(23)))?),
         };
         let (location, description) = (value(&self.location, cx), self.description.read(cx).value().trim().to_string());
         // Core's rule and words, the phone's too (what typed dates mean is ours).
@@ -422,29 +433,31 @@ impl Render for EventForm {
             f.channel = None;
             cx.notify()
         })));
-        let pair = |a: &Entity<InputState>, b: &Entity<InputState>| div().flex().gap_2().child(div().flex_1().child(Input::new(a))).child(div().w(px(150.)).child(Input::new(b)));
+        let pair = |of: &str, a: &Entity<InputState>, b: &Entity<InputState>| {
+            div().flex().gap_2().child(div().flex_1().child(Input::new(a).aria_label(format!("{of}, date")))).child(div().w(px(150.)).child(Input::new(b).aria_label(format!("{of}, time"))))
+        };
         div()
             .flex()
             .flex_col()
             .child(label(w.topic.to_uppercase()))
-            .child(Input::new(&self.name))
+            .child(Input::new(&self.name).aria_label(w.topic))
             .child(label(w.description.to_uppercase()))
-            .child(div().debug_selector(|| "event-description".into()).child(Textarea::new(&self.description)))
+            .child(div().debug_selector(|| "event-description".into()).child(Textarea::new(&self.description).aria_label(w.description)))
             .child(label(w.start.to_uppercase()))
-            .child(pair(&self.start_date, &self.start_time))
+            .child(pair(w.start, &self.start_date, &self.start_time))
             .child(label(w.end.to_uppercase()))
-            .child(pair(&self.end_date, &self.end_time))
+            .child(pair(w.end, &self.end_date, &self.end_time))
             .child(label(w.where_.to_uppercase()))
             .child(wheres)
-            .when(self.channel.is_none(), |d| d.child(div().pt_2().child(Input::new(&self.location))))
-            .child(div().pt_2().text_xs().text_color(t::faint()).child(w.note))
-            .when_some(self.error.clone(), |d, e| d.child(div().pt_2().text_sm().text_color(t::danger_text()).child(SharedString::from(e))))
+            .when(self.channel.is_none(), |d| d.child(div().pt_2().child(Input::new(&self.location).aria_label(w.where_))))
+            .child(div().pt_2().text_xs().text_color(t::faint()).words(w.note))
+            .when_some(self.error.clone(), |d, e| d.child(div().pt_2().text_sm().text_color(t::danger_text()).words(e)))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{date_str, local_secs, parse_date, parse_time, time_str};
+    use super::{date_str, local_secs, parse_date, parse_time, time_on, to_ms};
 
     #[test]
     fn dates_round_trip() {
@@ -457,10 +470,17 @@ mod tests {
         // UTC-5: 9 PM local on Dec 20 is 02:00 UTC on Dec 21.
         let ms = (local_secs("2026-12-20", "9:00 PM").unwrap() + 5 * 3600) as u64 * 1000;
         assert_eq!(date_str(ms, -5 * 3600), "2026-12-20");
-        assert_eq!(time_str(ms, -5 * 3600), "21:00");
+        assert_eq!(time_on(ms, -5 * 3600, true), "21:00");
+        assert_eq!(time_on(ms, -5 * 3600, false), "9:00 PM");
         assert_eq!(date_str(ms, 0), "2026-12-21");
         // And back, in whatever zone this runs: the boxes read as typed.
-        let back = super::to_ms("2026-07-04", "12:00").unwrap();
-        assert_eq!((date_str(back, super::offset_at(back)), time_str(back, super::offset_at(back))), ("2026-07-04".into(), "12:00".into()));
+        for (h, m) in [(0, 0), (0, 5), (9, 7), (12, 0), (12, 30), (23, 59)] {
+            let ms = to_ms("2026-07-04", &format!("{h}:{m}")).unwrap();
+            let off = super::offset_at(ms);
+            assert_eq!(date_str(ms, off), "2026-07-04");
+            for clock24 in [true, false] {
+                assert_eq!(parse_time(&time_on(ms, off, clock24)), Some((h, m)));
+            }
+        }
     }
 }

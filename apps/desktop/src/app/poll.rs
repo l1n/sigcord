@@ -33,6 +33,7 @@ impl GuildApp {
             let target = mref.clone();
             // Core's: what this click makes our vote.
             let next = o.vote.clone();
+            let (said, voted) = (guild_core::spoken::poll_option(&o.text, o.votes, o.percent as u32), o.me);
             options = options.child(
                 div()
                     .id(("poll-opt", ix * 100 + i))
@@ -45,7 +46,7 @@ impl GuildApp {
                     .overflow_hidden()
                     .tooltip_text(tip)
                     .when(open, |d| {
-                        d.cursor_pointer().hover(|s| s.border_color(t::faint())).on_click(cx.listener(move |this, _, _, cx| {
+                        d.cursor_pointer().hover(|s| s.border_color(t::faint())).says_row(if poll.allow_multiple { Role::CheckBox } else { Role::RadioButton }, said).aria_toggled(voted.into()).on_click(cx.listener(move |this, _, _, cx| {
                             let (next, target) = (next.clone(), target.clone());
                             this.run(cx, move |c| async move { c.vote(&target, &next).await });
                         }))
@@ -61,7 +62,7 @@ impl GuildApp {
                             .items_center()
                             .gap_2()
                             .when(open || o.me, |d| d.child(indicator))
-                            .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).font_weight(FontWeight::MEDIUM).child(tw::line(&o.text, px(18.))))
+                            .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).font_weight(FontWeight::MEDIUM).words_line(&o.text, px(18.)))
                             .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(SharedString::from(o.votes.to_string())))
                             .child(div().w(px(40.)).text_right().text_xs().text_color(t::muted()).child(SharedString::from(format!("{pct}%")))),
                     ),
@@ -84,6 +85,7 @@ impl GuildApp {
                 .hover(|s| s.bg(t::danger()).text_color(t::on_fill()))
                 // Its question's button (core's), the phone's too.
                 .child(SharedString::from(guild_core::asks::end_poll_confirm().action))
+                .says(guild_core::asks::end_poll_confirm().action)
                 .on_click(cx.listener(move |this, _, w, cx| this.confirm_end_poll(target.clone(), w, cx)))
         });
         div()
@@ -108,7 +110,7 @@ impl GuildApp {
                     .child(tw::icon("chart-bar", px(14.)).text_color(t::muted()))
                     .child("POLL"),
             )
-            .child(div().pt_1().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(tw::line(&poll.question, px(20.))))
+            .child(div().pt_1().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words_line(&poll.question, px(20.)))
             .child(div().text_xs().text_color(t::muted()).child(SharedString::from(words.hint.clone())))
             .child(options)
             .child(
@@ -129,6 +131,7 @@ impl GuildApp {
                                 d.cursor_pointer()
                                     .text_color(t::link())
                                     .hover(|s| s.underline())
+                                    .says(words.tally.clone())
                                     .on_click(cx.listener(move |this, _, w, cx| this.open_people(m.clone(), people::What::Votes, None, w, cx)))
                             }),
                     )
@@ -184,7 +187,8 @@ impl GuildApp {
         let question = field(words.question_hint.clone(), words.question_max, q0, window, cx);
         let n = opts0.len().clamp(MIN_OPTIONS, MAX_OPTIONS);
         let options: Vec<Entity<InputState>> = (0..n).map(|i| field(words.answer_hint.clone(), words.option_max, opts0.get(i).cloned().unwrap_or_default(), window, cx)).collect();
-        let form = cx.new(|_| PollForm { question: question.clone(), options, multiple, error: None });
+        let alone = self.poll_reply_line();
+        let form = cx.new(|_| PollForm { question: question.clone(), options, multiple, alone, error: None });
         let app = cx.entity();
         window.open_dialog(cx, move |d, _, _| {
             let (form2, app2) = (form.clone(), app.clone());
@@ -225,6 +229,8 @@ pub struct PollForm {
     question: Entity<InputState>,
     options: Vec<Entity<InputState>>,
     multiple: bool,
+    /// Written while replying: it goes without the reply.
+    alone: Option<String>,
     error: Option<&'static str>,
 }
 
@@ -243,7 +249,7 @@ impl PollForm {
 impl Render for PollForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ent = cx.entity();
-        let label = |text: &'static str| div().pt_2().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(text);
+        let label = |text: &'static str| div().pt_2().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(text);
         let n = self.options.len();
         let words = poll_words::form(n, "", "");
         let mut answers = div().flex().flex_col().gap_1p5();
@@ -254,7 +260,7 @@ impl Render for PollForm {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().child(Input::new(o)))
+                    .child(div().flex_1().child(Input::new(o).aria_label(format!("Answer {}", i + 1))))
                     .when(n > MIN_OPTIONS, |d| {
                         d.child(
                             div()
@@ -267,8 +273,8 @@ impl Render for PollForm {
                                 .rounded(px(4.))
                                 .cursor_pointer()
                                 .hover(|s| s.bg(t::hover_strong()))
-                                .tooltip_text("Remove answer")
                                 .child(tw::icon("x", px(16.)).text_color(t::muted()))
+                                .says_tip("Remove answer")
                                 .on_click(move |_, _, cx| {
                                     ent.update(cx, |f, cx| {
                                         f.options.remove(i);
@@ -296,7 +302,8 @@ impl Render for PollForm {
                     .cursor_pointer()
                     .hover(|s| s.bg(t::hover_strong()).text_color(t::text()))
                     .child(tw::icon("plus", px(16.)).text_color(t::muted()))
-                    .child(SharedString::from(add))
+                    .child(SharedString::from(add.clone()))
+                    .says(add)
                     .on_click(move |_, w, cx| {
                         ent.update(cx, |f, cx| {
                             let input = cx.new(|cx| InputState::new(w, cx).placeholder(hint.clone()).validate(move |s, _| s.chars().count() <= max));
@@ -311,12 +318,13 @@ impl Render for PollForm {
         div()
             .flex()
             .flex_col()
-            .child(div().text_sm().text_color(t::muted()).child(SharedString::from(words.note.clone())))
+            .child(div().text_sm().text_color(t::muted()).words(words.note.clone()))
+            .children(self.alone.clone().map(|line| div().debug_selector(|| "poll-alone".into()).pt_1().text_sm().text_color(t::text()).words(line)))
             .child(label("QUESTION"))
-            .child(Input::new(&self.question))
+            .child(Input::new(&self.question).aria_label("Question"))
             .child(label("ANSWERS"))
             .child(answers)
-            .child(div().pt_1().text_xs().text_color(t::faint()).child(SharedString::from(words.count.clone())))
+            .child(div().pt_1().text_xs().text_color(t::faint()).words(words.count.clone()))
             .child(div().pt_3().child(Checkbox::new("poll-multiple").label(SharedString::from(words.multiple.clone())).checked(self.multiple).on_click(move |v, _, cx| {
                 let v = *v;
                 ent2.update(cx, |f, cx| {
@@ -324,6 +332,6 @@ impl Render for PollForm {
                     cx.notify()
                 })
             })))
-            .children(self.error.map(|e| div().pt_2().text_sm().text_color(t::danger_text()).child(e)))
+            .children(self.error.map(|e| div().pt_2().text_sm().text_color(t::danger_text()).words(e)))
     }
 }

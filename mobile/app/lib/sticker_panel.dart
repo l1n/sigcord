@@ -39,7 +39,7 @@ class ChatSticker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pack = sticker['pack'] as Json;
-    return GestureDetector(
+    return Semantics(button: true, child: GestureDetector(
       key: const ValueKey('sticker'),
       onTap: () => showStickerPack(context, store, pack, marked: sticker['sticker_id'] as int?),
       child: Semantics(
@@ -54,7 +54,7 @@ class ChatSticker extends StatelessWidget {
           fallback: sticker['emoji'] as String?,
         ),
       ),
-    );
+    ));
   }
 }
 

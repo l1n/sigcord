@@ -247,6 +247,16 @@ class Pure {
   static Map<String, dynamic> pollForm(int answers, {Map<String, dynamic>? ch}) =>
       (call('poll_form', {'answers': answers, 'kind': ch?['kind'] ?? '', 'name': ch?['name'] ?? ''}) as Map).cast<String, dynamic>();
 
+  /// A composer's + ([thread]: a thread's): {tip, title, rows: [{id, label,
+  /// note, off}]}. [now]: a message may go now, as a poll and a contact do
+  /// at once.
+  static Map<String, dynamic> attachMenu({bool thread = false, required bool now}) =>
+      (call('attach_menu', {'thread': thread, 'now': now, 'photos': true}) as Map).cast<String, dynamic>();
+
+  /// Said before [what] ("poll" or "view_once") goes while replying to
+  /// [who]: it carries no reply, which waits for the next message.
+  static String noReply(String what, String who) => call('no_reply', {'what': what, 'who': who}) as String;
+
   /// Search's options while the box is empty ({key, example}, Discord's,
   /// as the desktop's popup lists them) and the filters a chip puts in.
   static ({List<Map<String, dynamic>> options, List<String> filters}) searchOptions() {
@@ -327,6 +337,13 @@ class Pure {
   /// Messages to read so the one [depth] back shows with read ones above
   /// it, given [limit] read now.
   static int jumpLimit(int depth, int limit) => call('jump_limit', {'depth': depth, 'limit': limit}) as int;
+
+  /// Which of [count] messages, oldest first, a list keeps (from, to) as
+  /// the one at [read] is read (`guild_core::present::held`).
+  static (int, int) held(int count, int read) {
+    final r = call('held', {'count': count, 'read': read}) as List;
+    return (r[0] as int, r[1] as int);
+  }
 
   /// Logical pixels from the newest message that count as there.
   static double get presentAtNewest => _atNewest ??= (call('present_at_newest') as num).toDouble();
@@ -936,6 +953,57 @@ class Pure {
   static Map<String, dynamic> get appWords => _appWords ??= (call('app_words') as Map).cast<String, dynamic>();
   static Map<String, dynamic>? _appWords;
 
+  // What a screen reader says (guild_core::spoken).
+
+  /// "Ada, 8:55 PM, are you coming?, 2 reactions, 👍 2": a message as the
+  /// one thing it is, from its view's `spoken`. [shown]: with its spoilers.
+  static String spokenMessage(Map<String, dynamic> msg, {bool shown = false, DateTime? now}) {
+    final s = msg['spoken'] is Map ? msg['spoken'] as Map : const {};
+    return call('spoken_message', {
+      ..._times(msg['sent_at'] as int? ?? 0, now),
+      'who': s['who'] ?? '',
+      'said': (shown ? s['shown'] : null) ?? s['said'] ?? '',
+    }) as String;
+  }
+
+  /// "👍, 2 reactions, yours".
+  static String spokenReaction(Map<String, dynamic> r) => call('spoken_reaction', {
+        'label': r['label'] ?? '',
+        'count': r['count'] ?? 0,
+        'mine': r['me'] == true || r['me_burst'] == true,
+      }) as String;
+
+  /// "Mentions, 3 unread": a name with a count drawn beside it, or the name
+  /// alone at none.
+  static String spokenUnread(String name, int n) => call('spoken_unread', {'name': name, 'n': n}) as String;
+
+  /// "dark teal", for a swatch. [rgb]: any alpha is left out.
+  static String spokenColor(int rgb) => call('spoken_color', {'rgb': rgb & 0xFFFFFF}) as String;
+
+  /// "Ada, talking, camera on, muted".
+  static String spokenInCall(String name,
+          {bool talking = false, bool hand = false, bool presenting = false, bool video = false, bool muted = false, bool deafened = false}) =>
+      call('spoken_in_call', {
+        'person': {'name': name, 'talking': talking, 'hand': hand, 'presenting': presenting, 'video': video, 'muted': muted, 'deafened': deafened},
+      }) as String;
+
+  /// Which of the open chat's messages ([now], newest first) are said by
+  /// themselves, as they come. [was]: its newest a moment ago.
+  static List<String> spokenNews(String was, List<({String key, bool ours})> now) =>
+      (call('spoken_news', {'was': was, 'now': [for (final m in now) {'key': m.key, 'ours': m.ours}]}) as List).cast<String>();
+
+  /// "party parrot emoji".
+  static String spokenEmoji(String name) => call('spoken_emoji', {'name': name}) as String;
+
+  /// Names for what shows only a picture (guild_core::spoken::Words), [name]
+  /// in the place kept for one. Asked once.
+  static String spoken(String key, [String? name]) {
+    final s = (_spoken ??= (call('spoken_words') as Map).cast<String, dynamic>())[key] as String;
+    return name == null ? s : s.replaceFirst('{}', name);
+  }
+
+  static Map<String, dynamic>? _spoken;
+
   // A 1:1 chat's, New Message's and a plain group's words
   // (guild_core::dm_words, new_message, plain_group).
 
@@ -1184,6 +1252,19 @@ class Pure {
   /// 1): "before", "after", "on", or null where it can't go.
   static String? dropSide(List<Map<String, dynamic>> rail, Map<String, dynamic> item, Map<String, dynamic> target, double y) =>
       call('drop_side', {'rail': rail, 'item': item, 'target': target, 'y': y}) as String?;
+
+  // Chat colours and wallpapers (guild_core::chat_style).
+
+  /// {title, note, menu}: what leads to a chat's color and wallpaper.
+  static Map<String, dynamic> get chatStyleWords => _chatStyleWords ??= (call('chat_style_words') as Map).cast<String, dynamic>();
+  static Map<String, dynamic>? _chatStyleWords;
+
+  /// The editor of a colour of one's own, for [draft] as it is
+  /// (guild_core::chat_style::custom).
+  static Map<String, dynamic> colorEditor(Map<String, dynamic> draft) => (call('color_editor', {'draft': draft}) as Map).cast<String, dynamic>();
+
+  /// [ink] as it can be read on a wallpaper whose hardest spot is [ground].
+  static int readableInk(int ink, Map<String, dynamic> ground) => call('readable_ink', {'ink': ink, 'ground': ground}) as int;
 
   // Messages to go later (guild_core::scheduled).
 

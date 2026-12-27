@@ -4,6 +4,8 @@
 //! sees it is its visibility (group membership). Changes apply at once.
 
 use crate::app::GuildApp;
+use crate::popup::Closes as _;
+use crate::says::{Says as _, Words as _};
 use crate::theme as t;
 use crate::twemoji as tw;
 use gpui_kit::prelude::*;
@@ -92,6 +94,7 @@ fn switch(id: (&'static str, usize), now: Tri, cx: &mut Context<ChannelPerms>, o
             .when(on_this, |d| d.bg(color))
             .when(!on_this, |d| d.hover(|s| s.bg(t::hover_strong())))
             .child(tw::icon(icon, px(14.)).text_color(if on_this { t::on_fill() } else { t::muted() }))
+            .says_tab(match tri { Tri::Allow => "Allow", Tri::Deny => "Deny", Tri::Inherit => "As the role" }, on_this)
             .on_click(cx.listener(move |f, _, _, cx| {
                 if !on_this {
                     on(f, tri, cx)
@@ -148,7 +151,7 @@ impl Render for ChannelPerms {
                         .items_center()
                         .gap_2()
                         .child(tw::icon(icon, px(16.)).text_color(color.map(rgb).unwrap_or(t::muted())))
-                        .child(div().flex_1().min_w(px(0.)).font_weight(FontWeight::SEMIBOLD).text_color(color.map(rgb).unwrap_or(t::text_strong())).child(tw::line(&name, px(16.))))
+                        .child(div().flex_1().min_w(px(0.)).font_weight(FontWeight::SEMIBOLD).text_color(color.map(rgb).unwrap_or(t::text_strong())).words_line(&name, px(16.)))
                         .when(o.kind != "everyone", |d| {
                             d.child(
                                 div()
@@ -157,6 +160,7 @@ impl Render for ChannelPerms {
                                     .cursor_pointer()
                                     .tooltip(|_, cx| cx.new(|_| Tip("Remove override")).into())
                                     .child(tw::icon("trash", px(14.)).text_color(t::danger_text()))
+                                    .says("Remove override")
                                     .on_click(cx.listener(move |f, _, _, cx| f.remove(&o2, cx))),
                             )
                         }),
@@ -169,7 +173,7 @@ impl Render for ChannelPerms {
                         .flex()
                         .items_center()
                         .gap_3()
-                        .child(div().flex_1().min_w(px(0.)).flex().flex_col().child(div().text_sm().text_color(t::text_strong()).child(c.label)).child(div().text_xs().text_color(t::faint()).child(c.help)))
+                        .child(div().flex_1().min_w(px(0.)).flex().flex_col().child(div().text_sm().text_color(t::text_strong()).words(c.label)).child(div().text_xs().text_color(t::faint()).words(c.help)))
                         .child(switch(("ovr", i * 2 + pi), state(o, &c.key), cx, move |f, to, cx| f.set(&o3, &perm, to, cx))),
                 );
             }
@@ -183,6 +187,10 @@ impl Render for ChannelPerms {
         let menu = self.picking.then(|| {
             let mut m = div()
                 .id("ovr-menu")
+                .closes_on_esc(cx.listener(|f, _, _, cx| {
+                    f.picking = false;
+                    cx.notify()
+                }))
                 .debug_selector(|| "ovr-menu".into())
                 .mt_1()
                 .w(px(260.))
@@ -196,7 +204,7 @@ impl Render for ChannelPerms {
                 .shadow_lg()
                 .flex()
                 .flex_col();
-            m = m.child(div().px_2().pt_1().pb_0p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("ROLES"));
+            m = m.child(div().px_2().pt_1().pb_0p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("ROLES"));
             for (i, r) in roles.iter().filter(|r| !listed("role", &r.id)).enumerate() {
                 let o = OverrideView { kind: "role".into(), id: r.id.clone(), name: r.name.clone(), allow: vec![], deny: vec![] };
                 m = m.child(pick_row(("ovr-pick-role", i), &r.name, Some(r.color).filter(|c| *c != 0)).on_click(cx.listener(move |f, _, _, cx| {
@@ -205,7 +213,7 @@ impl Render for ChannelPerms {
                     cx.notify()
                 })));
             }
-            m = m.child(div().px_2().pt_2().pb_0p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("MEMBERS"));
+            m = m.child(div().px_2().pt_2().pb_0p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("MEMBERS"));
             for (i, (aci, name)) in members.iter().filter(|(a, _)| !listed("member", a)).enumerate() {
                 let o = OverrideView { kind: "member".into(), id: aci.clone(), name: name.clone(), allow: vec![], deny: vec![] };
                 m = m.child(pick_row(("ovr-pick-member", i), name, None).on_click(cx.listener(move |f, _, _, cx| {
@@ -253,6 +261,7 @@ impl Render for ChannelPerms {
                                 .hover(|s| s.bg(t::hover_strong()))
                                 .child(tw::icon("plus", px(14.)).text_color(t::muted()))
                                 .child("Add role or member")
+                                .says("Add role or member")
                                 .on_click(cx.listener(|f, _, _, cx| {
                                     f.picking = !f.picking;
                                     cx.notify()
@@ -279,6 +288,7 @@ fn pick_row(id: (&'static str, usize), name: &str, color: Option<u32>) -> Statef
         .text_color(color.map(rgb).unwrap_or(t::text()))
         .hover(|s| s.bg(t::accent()).text_color(t::on_accent()))
         .child(tw::line(name, px(16.)))
+        .says(name.to_string())
 }
 
 struct Tip(&'static str);

@@ -79,6 +79,7 @@ class MapColours extends StatelessWidget {
               selected: id == looks.chosen,
               label: words,
               excludeSemantics: true,
+              onTap: () => unawaited(looks.choose(id)),
               child: InkWell(
                 key: ValueKey('map-colours-$id'),
                 borderRadius: BorderRadius.circular(16),

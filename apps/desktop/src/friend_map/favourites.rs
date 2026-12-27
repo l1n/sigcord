@@ -1,6 +1,7 @@
 //! What's offered to throw at a friend: up to core's most, each an emoji or
 //! a sticker (guild_core's burst favourites), kept on this device.
 
+use crate::says::Says as _;
 use super::*;
 use guild_core::friend_map::stickers::{Art, ShelfArt};
 
@@ -53,6 +54,7 @@ impl MapScreen {
                     .cursor_pointer()
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(what)
+                    .says(rules.quick.get(i).map_or("Add".to_string(), |a| guild_core::spoken::sticker(&a.emoji)))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.slot = if s.slot == Some(i) { None } else { Some(i) };
                         s.load_shelves(cx);

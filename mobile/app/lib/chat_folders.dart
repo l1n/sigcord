@@ -10,6 +10,8 @@
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
+import 'pure.dart';
+import 'screen_reader.dart' show Said;
 import 'store.dart' show Json;
 import 'theme.dart';
 
@@ -102,7 +104,7 @@ class HomeFolderBar extends StatelessWidget {
     if (archive) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
-        child: InkWell(
+        child: Semantics(button: true, child: InkWell(
           borderRadius: BorderRadius.circular(6),
           onTap: () => onArchive(false),
           child: Padding(
@@ -113,7 +115,7 @@ class HomeFolderBar extends StatelessWidget {
               Text('Archived chats', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: Palette.header)),
             ]),
           ),
-        ),
+        )),
       );
     }
     final folders = ((view['folders'] as List?) ?? const []).cast<Json>();
@@ -135,7 +137,8 @@ class HomeFolderBar extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(right: 6),
                 child: ChoiceChip(
-                  label: Text(((f['unread'] as int?) ?? 0) > 0 ? '${f['name']}  ${f['unread']}' : f['name'] as String),
+                  label: Text(((f['unread'] as int?) ?? 0) > 0 ? '${f['name']}  ${f['unread']}' : f['name'] as String,
+                      semanticsLabel: Pure.spokenUnread(f['name'] as String, (f['unread'] as int?) ?? 0)),
                   selected: f['id'] == view['folder'],
                   showCheckmark: false,
                   visualDensity: VisualDensity.compact,
@@ -162,7 +165,7 @@ class ArchivedEntry extends StatelessWidget {
     final unread = (view['archived_unread'] as int?) ?? 0;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
-      child: InkWell(
+      child: Said(Pure.spokenUnread('Archived chats ($n)', unread), onTap: onOpen, child: InkWell(
         borderRadius: BorderRadius.circular(6),
         onTap: onOpen,
         child: Padding(
@@ -176,7 +179,7 @@ class ArchivedEntry extends StatelessWidget {
             if (unread > 0) Text('$unread', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.header)),
           ]),
         ),
-      ),
+      )),
     );
   }
 }

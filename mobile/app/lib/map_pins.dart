@@ -409,6 +409,7 @@ class MapEdges extends StatelessWidget {
                 button: true,
                 label: '${Pure.mapTogether([for (final k in e.keys) friends[k]?.name ?? ''])}, ${e.away}',
                 excludeSemantics: true,
+                onTap: () => e.keys.length == 1 ? host.select(f.aci) : onSeveral(e.keys),
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: () => e.keys.length == 1 ? host.select(f.aci) : onSeveral(e.keys),

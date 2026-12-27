@@ -40,6 +40,7 @@ mod overrides;
 mod pixels;
 mod places;
 mod player;
+mod popup;
 #[cfg(all(target_os = "macos", any(test, feature = "presage")))]
 #[cfg_attr(test, allow(dead_code))]
 mod mac_frames;
@@ -51,6 +52,7 @@ mod webcam;
 // Making sticker packs, The model).
 #[cfg(all(test, target_os = "macos"))]
 mod vision_reference;
+mod says;
 mod settings;
 #[cfg(feature = "screenshot")]
 mod real_input;

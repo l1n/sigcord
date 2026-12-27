@@ -185,7 +185,7 @@ class _PostCard extends StatelessWidget {
       color: Palette.sidebar,
       margin: const EdgeInsets.only(bottom: 10),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: Palette.rail)),
-      child: InkWell(
+      child: Semantics(button: true, child: InkWell(
         borderRadius: BorderRadius.circular(10),
         onTap: () => openThread(context, store, post),
         onLongPress: () => showThreadIds(context, store, post),
@@ -234,7 +234,7 @@ class _PostCard extends StatelessWidget {
               ]),
           ]),
         ),
-      ),
+      )),
     );
   }
 }
@@ -258,7 +258,7 @@ class _MediaTile extends StatelessWidget {
       color: Palette.sidebar,
       borderRadius: BorderRadius.circular(10),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
+      child: Semantics(button: true, child: InkWell(
         onTap: () => openThread(context, store, post),
         onLongPress: () => showThreadIds(context, store, post),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -295,7 +295,7 @@ class _MediaTile extends StatelessWidget {
             ]),
           ),
         ]),
-      ),
+      )),
     );
   }
 }
@@ -432,7 +432,7 @@ Future<void> showNewMediaPost(BuildContext context, GuildStore store) async {
                 color: Palette.rail,
                 borderRadius: BorderRadius.circular(10),
                 clipBehavior: Clip.antiAlias,
-                child: InkWell(
+                child: Semantics(button: true, child: InkWell(
                   key: const ValueKey('post-file'),
                   // Once chosen, it opens full size; Change chooses another.
                   onTap: file == null
@@ -475,7 +475,7 @@ Future<void> showNewMediaPost(BuildContext context, GuildStore store) async {
                             ),
                           ]),
                   ),
-                ),
+                )),
               ),
               const SizedBox(height: 12),
               ..._postFields(store, form, title, body, tags, picked, (v) => set(() => picked = v), set, error, bodyLines: 2),
@@ -685,7 +685,7 @@ class _TagEditorState extends State<TagEditor> {
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Wrap(spacing: 6, runSpacing: 4, children: [
           for (final t in widget.tags)
-            InputChip(label: EmojiText(t, store: widget.store), onDeleted: () => widget.onChanged([...widget.tags]..remove(t))),
+            InputChip(label: EmojiText(t, store: widget.store), deleteButtonTooltipMessage: Pure.spoken('remove', t), onDeleted: () => widget.onChanged([...widget.tags]..remove(t))),
         ]),
         TextField(
           controller: add,

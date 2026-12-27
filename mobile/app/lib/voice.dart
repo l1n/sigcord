@@ -10,6 +10,7 @@ import 'dart:io';
 
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 
 import 'attachments.dart' show PickedFile;
@@ -119,6 +120,12 @@ class _VoicePlayerState extends State<VoicePlayer> with AutomaticKeepAliveClient
     }
   }
 
+  void _seek(int to) {
+    final ms = to.clamp(0, duration);
+    NativeAudio.seek(ms);
+    setState(() => position = ms);
+  }
+
   void _apply(AudioStatus st) {
     if (!mounted) return;
     setState(() {
@@ -165,17 +172,27 @@ class _VoicePlayerState extends State<VoicePlayer> with AutomaticKeepAliveClient
           ),
           const SizedBox(width: 10),
           Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            // How far along, as one stop: up and down go five seconds.
+            child: Semantics(
+              container: true,
+              excludeSemantics: true,
+              slider: duration > 0,
+              label: duration > 0 ? null : 'Voice message, $size',
+              value: duration > 0 ? '${Pure.clock(position)} / ${Pure.clock(duration)}' : null,
+              increasedValue: duration > 0 ? Pure.clock((position + 5000).clamp(0, duration)) : null,
+              decreasedValue: duration > 0 ? Pure.clock((position - 5000).clamp(0, duration)) : null,
+              onIncrease: duration <= 0 || path == null ? null : () => _seek(position + 5000),
+              onDecrease: duration <= 0 || path == null ? null : () => _seek(position - 5000),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
               GestureDetector(
+                // Spoken: as a slider, above.
                 // Tap along the bar to jump there.
                 onTapDown: duration <= 0 || path == null
                     ? null
                     : (d) {
                         final box = context.findRenderObject() as RenderBox?;
                         final w = (box?.size.width ?? 200) - 70;
-                        final ms = (d.localPosition.dx / w * duration).clamp(0, duration).toInt();
-                        NativeAudio.seek(ms);
-                        setState(() => position = ms);
+                        _seek((d.localPosition.dx / w * duration).toInt());
                       },
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(3),
@@ -192,7 +209,7 @@ class _VoicePlayerState extends State<VoicePlayer> with AutomaticKeepAliveClient
                 duration > 0 ? '${Pure.clock(position)} / ${Pure.clock(duration)}' : 'Voice message · $size',
                 style: TextStyle(fontSize: 12, color: Palette.muted, fontFeatures: const [FontFeature.tabularFigures()]),
               ),
-            ]),
+            ])),
           ),
         ]),
       ),
@@ -202,11 +219,18 @@ class _VoicePlayerState extends State<VoicePlayer> with AutomaticKeepAliveClient
 
 /// Hold to record, release to send, slide left to cancel. [onState] gets
 /// the elapsed time while recording (and whether letting go cancels), then
-/// null. [onKept] gets one that was cut short or refused, and the chat it's
+/// null. [onKept] gets one that was cut short or refused, and where it's
 /// for.
 class MicButton extends StatefulWidget {
-  const MicButton({super.key, required this.store, required this.onState, required this.onKept, this.enabled = true});
+  const MicButton({super.key, required this.store, required this.chat, required this.send, required this.onState, required this.onKept, this.enabled = true});
   final GuildStore store;
+
+  /// Where it's for, as its box is kept (drafts.dart): the chat or thread
+  /// open now.
+  final String? Function() chat;
+
+  /// Send the recording there; false if it was refused.
+  final Future<bool> Function(String path) send;
   final void Function(String? chat, PickedFile recording) onKept;
   final void Function(Duration? elapsed, bool cancelling) onState;
   final bool enabled;
@@ -221,6 +245,9 @@ class _MicButtonState extends State<MicButton> with WidgetsBindingObserver {
 
   /// This hold is over, maybe before the recorder has started.
   bool _gone = false;
+
+  /// Where this one's for, whatever opens under the finger.
+  String? _chat;
   DateTime? _since;
   Timer? _tick;
 
@@ -228,6 +255,7 @@ class _MicButtonState extends State<MicButton> with WidgetsBindingObserver {
     if (starting || recording) return;
     starting = true;
     _gone = false;
+    _chat = widget.chat();
     HapticFeedback.mediumImpact();
     try {
       final path = await NativeAudio.record();
@@ -260,6 +288,12 @@ class _MicButtonState extends State<MicButton> with WidgetsBindingObserver {
     if (recording && _since != null) widget.onState(DateTime.now().difference(_since!), cancelling);
   }
 
+  /// Thrown away, as letting go off to the left does.
+  Future<void> _cancel() {
+    cancelling = true;
+    return _end();
+  }
+
   Future<void> _end() async {
     _gone = true;
     if (!recording) return;
@@ -268,13 +302,13 @@ class _MicButtonState extends State<MicButton> with WidgetsBindingObserver {
       await NativeAudio.cancelRecord();
       return;
     }
-    final (store, kept, chat) = (widget.store, widget.onKept, widget.store.group);
+    final (store, kept, open, send, chat) = (widget.store, widget.onKept, widget.chat, widget.send, _chat);
     final path = await _stop();
     if (path == null) return store.showNotice('Hold the mic button to record a voice message.');
-    // Refused (slowmode, a timeout), the store has said why, and it waits as
+    // Refused (slowmode, a timeout), it has been said why, and it waits as
     // one that was cut short does. So it does if another chat is open by
     // now: it isn't for that one.
-    if (store.group == chat && await store.sendVoice(path)) return;
+    if (open() == chat && await send(path)) return;
     _waits(kept, chat, path);
   }
 
@@ -287,7 +321,10 @@ class _MicButtonState extends State<MicButton> with WidgetsBindingObserver {
   /// Its file, or null if it's too short for one.
   Future<String?> _stop() async {
     _over();
-    final r = await NativeAudio.stopRecord();
+    return _path(await NativeAudio.stopRecord());
+  }
+
+  static String? _path(Map<String, dynamic>? r) {
     final ms = (r?['ms'] as num?)?.toInt() ?? 0;
     return ms < 600 ? null : r?['path'] as String?;
   }
@@ -314,8 +351,18 @@ class _MicButtonState extends State<MicButton> with WidgetsBindingObserver {
   }
 
   Future<void> _keep() async {
-    final (kept, chat) = (widget.onKept, widget.store.group);
+    final (kept, chat) = (widget.onKept, _chat);
     final path = await _stop();
+    if (path != null) _waits(kept, chat, path);
+  }
+
+  /// The button goes from under the finger: its thread was closed, or a
+  /// share put something else to send in the box. As if taken away.
+  Future<void> _closed() async {
+    final (kept, state, chat, away) = (widget.onKept, widget.onState, _chat, cancelling);
+    final path = away ? null : _path(await NativeAudio.stopRecord());
+    if (away) await NativeAudio.cancelRecord();
+    state(null, false);
     if (path != null) _waits(kept, chat, path);
   }
 
@@ -330,7 +377,10 @@ class _MicButtonState extends State<MicButton> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _tick?.cancel();
-    if (recording) NativeAudio.cancelRecord();
+    if (recording) unawaited(_closed());
+    // The finger's still on it, maybe: letting go does nothing more.
+    recording = false;
+    _gone = true;
     super.dispose();
   }
 
@@ -338,12 +388,24 @@ class _MicButtonState extends State<MicButton> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     // One under way is let go of all the same, sending refused meanwhile.
     final on = widget.enabled || starting || recording;
-    return Tooltip(
+    return Semantics(
+      // A screen reader's taps can't be held: one starts it, the next sends
+      // it, and its other action throws it away.
+      container: true,
+      excludeSemantics: true,
+      button: true,
+      enabled: on,
+      liveRegion: recording ? true : null,
+      label: recording ? '${Pure.spoken('recording')}, ${Pure.spoken('record_send')}' : Pure.spoken('record'),
+      onTap: !on ? null : () => recording ? _end() : _start(),
+      customSemanticsActions: {if (recording) CustomSemanticsAction(label: Pure.spoken('record_cancel')): _cancel},
+      child: Tooltip(
       message: 'Hold to record a voice message',
       child: Listener(
         // (onLongPressCancel tells of every tap too.)
         onPointerCancel: (_) => _taken(),
         child: GestureDetector(
+          // Spoken: above, where a tap starts and sends it.
           onTap: on ? () => widget.store.showNotice('Hold the mic button to record, release to send.') : null,
           onLongPressStart: on ? (_) => _start() : null,
           onLongPressMoveUpdate: on
@@ -366,6 +428,31 @@ class _MicButtonState extends State<MicButton> with WidgetsBindingObserver {
           ),
         ),
       ),
+    ));
+  }
+}
+
+/// In the box's place while the mic is held: how long, and how to cancel.
+class RecordingBar extends StatelessWidget {
+  const RecordingBar({super.key, required this.elapsed, required this.cancelling});
+  final Duration elapsed;
+  final bool cancelling;
+  @override
+  Widget build(BuildContext context) {
+    final s = elapsed.inSeconds;
+    return Container(
+      height: 44,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      decoration: BoxDecoration(color: Palette.input, borderRadius: BorderRadius.circular(22)),
+      child: Row(children: [
+        Icon(Icons.fiber_manual_record, size: 14, color: cancelling ? Palette.muted : Palette.dangerFill),
+        const SizedBox(width: 8),
+        Text(Pure.clock(s * 1000),
+            style: TextStyle(fontWeight: FontWeight.w700, color: Palette.header, fontFeatures: const [FontFeature.tabularFigures()])),
+        const Spacer(),
+        Text(cancelling ? 'Release to cancel' : '‹ Slide left to cancel',
+            style: TextStyle(color: cancelling ? Palette.danger : Palette.muted, fontSize: 13)),
+      ]),
     );
   }
 }

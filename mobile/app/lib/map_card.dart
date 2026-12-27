@@ -270,7 +270,9 @@ class _MessageState extends State<_Message> {
         builder: (context, _) => GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: _focus.requestFocus,
-          child: AbsorbPointer(absorbing: !_focus.hasFocus && _text.text.isEmpty, child: _field()),
+          excludeFromSemantics: true,
+          // (A screen reader presses the box itself.)
+          child: AbsorbPointer(absorbing: !_focus.hasFocus && _text.text.isEmpty && !MediaQuery.accessibleNavigationOf(context), child: _field()),
         ),
       );
 

@@ -111,7 +111,7 @@ impl GuildApp {
         let idle = scope == Scope::All && words.is_empty();
         let mut list = div().id("switcher-list").flex().flex_col().max_h(px(380.)).overflow_y_scroll().track_scroll(&scroll);
         if idle && !results.is_empty() {
-            list = list.child(div().px_2().pt_1().pb_1p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("RECENT AND UNREAD"));
+            list = list.child(div().px_2().pt_1().pb_1p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("RECENT AND UNREAD"));
         }
         if results.is_empty() {
             list = list.child(div().py_6().flex().justify_center().text_color(t::muted()).child(empty_words(&query)));
@@ -140,6 +140,7 @@ impl GuildApp {
                             cx.notify();
                         }
                     }))
+                    .says_row(Role::ListBoxOption, it.spoken.clone()).aria_selected(on)
                     .on_click(cx.listener(move |this, _, w, cx| this.pick_switcher(Some(i), w, cx)))
                     .child(lead)
                     .child(
@@ -191,6 +192,7 @@ impl GuildApp {
                 .flex_col()
                 .items_center()
                 .pt(px(96.))
+                // Spoken: Esc.
                 .on_click(cx.listener(|this, _, w, cx| this.close_switcher(w, cx)))
                 .child(
                     div()
@@ -206,6 +208,7 @@ impl GuildApp {
                         .border_color(t::border())
                         .shadow_lg()
                         .occlude()
+                        // Spoken: what's in it.
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .child(
                             div()

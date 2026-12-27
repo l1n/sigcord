@@ -10,7 +10,8 @@
 //! (deafen) and Ctrl/⌘+Enter in calls, Ctrl/⌘+Shift+L for the debug log
 //! (debug_log.rs: the phone's shake, on a computer),
 //! and Ctrl/⌘+/ for the list of them. Typing with nothing focused types in
-//! the composer, and Tab goes there.
+//! the composer, and Tab goes there. What the keys do on a control is in
+//! by_keyboard.rs.
 //!
 //! Keys are caught before GPUI's key bindings (an interceptor), so they
 //! work wherever focus is, even on nothing, and win over the text box's own
@@ -72,6 +73,15 @@ pub enum Nav {
     /// Ctrl/⌘+V with nothing focused: a paste into the composer, files and
     /// pictures too (app/paste.rs).
     Paste,
+    /// To the next part of the window, or the one before (by_keyboard.rs).
+    Part { forward: bool },
+    /// To the next control: past a message's own buttons; to any; and round
+    /// an open menu.
+    Step { forward: bool },
+    Leave { forward: bool },
+    Around { forward: bool },
+    /// What a right click opens on the control with the keyboard.
+    Menu,
 }
 
 /// The composer's pickers the keys open.
@@ -94,6 +104,8 @@ pub enum Focus {
     Switcher,
     /// Any other text field: search, an edit, a thread's composer.
     Field,
+    /// A button, a channel, a message: whatever has a line round it.
+    Control,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -118,6 +130,8 @@ pub struct KeyState {
     /// The composer's open picker has the keyboard (its search box): its
     /// own key shuts it, another's switches, as in Discord.
     pub picker: bool,
+    /// The keyboard is in an open menu or panel (popup.rs).
+    pub popup: bool,
 }
 
 /// Which of our keys `k` is, if any.
@@ -180,7 +194,7 @@ pub fn route(k: &Keystroke, st: &KeyState) -> Option<Nav> {
     }
     // The composer's pickers fill the composer: not from another field
     // (but from their own search box).
-    let composing = matches!(st.focus, Focus::Nothing | Focus::Composer { .. });
+    let composing = matches!(st.focus, Focus::Nothing | Focus::Composer { .. }) || (st.focus == Focus::Control && !st.popup);
     if cmd && !m.alt && !m.shift && (composing || st.picker) && st.composer {
         match key {
             "e" => return Some(Nav::Picker(Pick::Emoji)),
@@ -197,6 +211,9 @@ pub fn route(k: &Keystroke, st: &KeyState) -> Option<Nav> {
             (true, true) => Some(Nav::OldestUnread),
             (false, true) => None,
         };
+    }
+    if let Some(nav) = super::by_keyboard::route(k, st) {
+        return Some(nav);
     }
     if key == "up" || key == "down" {
         let forward = key == "down";
@@ -223,6 +240,8 @@ pub fn route(k: &Keystroke, st: &KeyState) -> Option<Nav> {
         return match st.focus {
             // Search clears itself, an edit is cancelled, a list closes.
             Focus::Field | Focus::Composer { popup: true, .. } => None,
+            // Closes itself.
+            Focus::Control if st.popup => None,
             _ if m.shift => Some(Nav::MarkServerRead),
             _ if st.inbox => Some(Nav::CloseInbox),
             _ if st.media => Some(Nav::CloseMedia),
@@ -232,13 +251,14 @@ pub fn route(k: &Keystroke, st: &KeyState) -> Option<Nav> {
     }
     // Nothing focused (just opened, a thread closed): a paste goes to the
     // composer too, as in Discord.
-    if st.focus == Focus::Nothing && st.composer && cmd && !m.alt && !m.shift && key == "v" {
+    let nothing = st.focus == Focus::Nothing || (st.focus == Focus::Control && !st.popup);
+    if nothing && st.composer && cmd && !m.alt && !m.shift && key == "v" {
         return Some(Nav::Paste);
     }
     // Nothing focused: typing goes to the composer, as in Discord, and Tab
     // goes there.
-    if st.focus == Focus::Nothing && st.composer && !m.control && !m.alt && !m.platform && !m.function {
-        if key == "tab" && !m.shift {
+    if nothing && st.composer && !m.control && !m.alt && !m.platform && !m.function {
+        if key == "tab" && !m.shift && st.focus == Focus::Nothing {
             return Some(Nav::FocusComposer);
         }
         return printable(k).map(Nav::Type);
@@ -347,6 +367,10 @@ pub fn shortcuts(mac: bool) -> Vec<(&'static str, String)> {
         ("Mute or unmute yourself (in a call)", chord(mac, &["cmd", "shift", "M"])),
         ("Deafen or undeafen yourself (in a call)", chord(mac, &["cmd", "shift", "D"])),
         ("Answer an incoming call", chord(mac, &["cmd", "enter"])),
+        ("Next or previous part of the window", format!("F6 / {}", chord(mac, &["shift", "F6"]))),
+        ("Next or previous button", format!("Tab / {}", chord(mac, &["shift", "Tab"]))),
+        ("Next or previous message or channel (on one)", format!("{} / {}", chord(mac, &["down"]), chord(mac, &["up"]))),
+        ("What a right click opens", if mac { "⌃↩".to_string() } else { chord(mac, &["shift", "F10"]) }),
         ("Debug log", chord(mac, &["cmd", "shift", "L"])),
         ("Show these shortcuts", chord(mac, &["cmd", "/"])),
     ]
@@ -362,6 +386,7 @@ pub struct NavState {
     pub(super) going: u32,
     pub(super) inbox: Option<super::inbox::Inbox>,
     keys: Option<Subscription>,
+    pub(super) by_keyboard: super::by_keyboard::ByKeyboard,
     /// The member list put away (Ctrl/⌘+U, or the header's button).
     pub(super) members_hidden: bool,
     /// The composer was drawn at the last frame, and we may post there.
@@ -373,6 +398,7 @@ pub struct NavState {
 impl GuildApp {
     /// Catch our keys in this window before anything else sees them.
     pub(super) fn watch_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.bind_keys(crate::popup::keys());
         let me = cx.entity().downgrade();
         let win = window.window_handle();
         self.nav.keys = Some(cx.intercept_keystrokes(move |ev, window, cx| {
@@ -384,6 +410,12 @@ impl GuildApp {
                 return;
             }
             let Some(app) = me.upgrade() else { return };
+            // A picture, a story or a pack over everything: Tab stays in it.
+            let over = app.read(cx).viewing.open.is_some() || app.read(cx).stories.open.is_some() || app.read(cx).stickers.pack_open();
+            if over && ev.keystroke.key == "tab" && !ev.keystroke.modifiers.control && !ev.keystroke.modifiers.alt && !ev.keystroke.modifiers.platform {
+                cx.stop_propagation();
+                return crate::popup::step(!ev.keystroke.modifiers.shift, window, cx);
+            }
             // The image viewer has the keyboard while it's open (viewer.rs):
             // its keys, and none of ours.
             if app.read(cx).viewing.open.is_some() {
@@ -429,16 +461,20 @@ impl GuildApp {
                 }
                 return;
             }
-            let st = app.read(cx).key_state(dialog, in_field, window, cx);
+            let popup = ev.context_stack.iter().any(|c| c.contains(crate::popup::CONTEXT));
+            let control = !in_field && (popup || ev.context_stack.iter().any(|c| c.contains(super::PART)));
+            let st = KeyState { popup, ..app.read(cx).key_state(dialog, in_field, control, window, cx) };
             let Some(nav) = route(&ev.keystroke, &st) else { return };
             cx.stop_propagation();
             app.update(cx, |this, cx| this.do_nav(nav, window, cx));
         }));
     }
 
-    fn key_state(&self, dialog: bool, in_field: bool, window: &Window, cx: &App) -> KeyState {
+    fn key_state(&self, dialog: bool, in_field: bool, control: bool, window: &Window, cx: &App) -> KeyState {
         let switcher = self.nav.switcher.as_ref().is_some_and(|s| s.input.read(cx).focus_handle(cx).is_focused(window));
-        let focus = if !in_field {
+        let focus = if control {
+            Focus::Control
+        } else if !in_field {
             Focus::Nothing
         } else if switcher {
             Focus::Switcher
@@ -455,9 +491,9 @@ impl GuildApp {
             Some(ComposerPicker::Emoji) => self.emoji_search.has_keyboard(window, cx),
             Some(ComposerPicker::Gifs) => self.gif.has_keyboard(window, cx),
             Some(ComposerPicker::Stickers) => self.stickers.has_keyboard(window, cx),
-            Some(ComposerPicker::Plus) | None => false,
+            Some(ComposerPicker::Plus(_)) | None => false,
         };
-        KeyState { mac: cfg!(target_os = "macos"), focus, reply: self.reply.is_some(), dialog, inbox: self.nav.inbox.is_some(), media: self.chat_media.is_some(), composer: self.nav.composer_live, call, ringing, picker }
+        KeyState { mac: cfg!(target_os = "macos"), focus, reply: self.reply.is_some(), dialog, inbox: self.nav.inbox.is_some(), media: self.chat_media.is_some(), composer: self.nav.composer_live, call, ringing, picker, popup: false }
     }
 
     pub(super) fn do_nav(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
@@ -508,7 +544,7 @@ impl GuildApp {
             Nav::EditLast => self.edit_last(window, cx),
             Nav::Upload => {
                 if self.can_upload() {
-                    self.pick_files(cx);
+                    self.pick_files(paste::Stage::Channel, cx);
                 }
             }
             Nav::Shortcuts => self.show_shortcuts(window, cx),
@@ -566,6 +602,13 @@ impl GuildApp {
                 self.update_lists(ListsIn::Chat, cx);
                 cx.notify();
             }
+            Nav::Part { forward } => self.go_part(forward, window, cx),
+            Nav::Step { forward } => self.step_control(forward, window, cx),
+            Nav::Leave { forward } => {
+                if forward { window.focus_next(cx) } else { window.focus_prev(cx) }
+            }
+            Nav::Around { forward } => crate::popup::step(forward, window, cx),
+            Nav::Menu => self.menu_by_key(window, cx),
             Nav::FocusComposer => {
                 self.composer.update(cx, |s, cx| s.focus(window, cx));
                 cx.notify();
@@ -687,6 +730,9 @@ impl GuildApp {
                     .py_1p5()
                     .border_b_1()
                     .border_color(t::border())
+                    .id(*what)
+                    .role(Role::Label)
+                    .aria_value(says::of(what, keys))
                     .child(div().text_color(t::text()).child(*what))
                     .child(div().px_2().py_0p5().rounded(px(4.)).bg(t::rail()).text_sm().text_color(t::text_strong()).child(SharedString::from(keys.clone())))
             }));
@@ -702,7 +748,7 @@ mod tests {
     use core::prelude::v1::test;
 
     fn st(focus: Focus) -> KeyState {
-        KeyState { mac: true, focus, reply: false, dialog: false, inbox: false, media: false, composer: true, call: false, ringing: false, picker: false }
+        KeyState { mac: true, focus, reply: false, dialog: false, inbox: false, media: false, composer: true, call: false, ringing: false, picker: false, popup: false }
     }
     fn on(k: &'static str, s: KeyState) -> Option<Nav> {
         route(&Keystroke::parse(k).unwrap(), &s)
@@ -996,9 +1042,9 @@ mod tests {
         assert_eq!(on("alt-a->å", none), None, "⌥ letters aren't typing here");
         assert_eq!(on("cmd-a->a", none), None);
         // Something else has the keyboard, or there's no composer.
-        for f in [EMPTY, TYPED, Focus::Field, Focus::Switcher] {
+        for (f, tab) in [(EMPTY, Some(Nav::Leave { forward: true })), (TYPED, Some(Nav::Leave { forward: true })), (Focus::Field, None), (Focus::Switcher, Some(Nav::Select(1)))] {
             assert_eq!(on("a->a", st(f)), None, "{f:?}: the field types it");
-            assert_eq!(on("tab", st(f)), if f == Focus::Switcher { Some(Nav::Select(1)) } else { None }, "{f:?}");
+            assert_eq!(on("tab", st(f)), tab, "{f:?}");
         }
         assert_eq!(on("a->a", KeyState { composer: false, ..none }), None, "nowhere to type");
         assert_eq!(on("a->a", KeyState { dialog: true, ..none }), None, "the dialog's");

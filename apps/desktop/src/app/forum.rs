@@ -92,7 +92,7 @@ impl GuildApp {
                     .gap_3()
                     .text_xs()
                     .text_color(t::faint())
-                    .child(div().flex().items_center().gap_1().child(tw::icon("message-square", px(14.)).text_color(t::faint())).child(SharedString::from(foot.replies)))
+                    .child(div().flex().items_center().gap_1().child(tw::icon("message-square", px(14.)).text_color(t::faint())).words(foot.replies))
                     .child(tw::line(&foot.line, px(14.)))
                     .into_any_element(),
             };
@@ -122,6 +122,7 @@ impl GuildApp {
                     .when(!p.tags.is_empty(), |d| d.child(div().flex().flex_wrap().gap_1().children(p.tags.iter().map(|t| tag_pill(t)))))
                     .when(!preview_of(p).is_empty(), |d| d.child(div().text_sm().text_color(t::muted()).line_clamp(2).text_ellipsis().child(SharedString::from(preview_of(p)))))
                     .child(footer)
+                    .says(guild_core::spoken::line([p.name.clone(), preview_of(p), guild_core::forum_words::replies(p.count), p.created_by_name.clone()]))
                     .on_click(cx.listener(move |this, _, w, cx| this.open_thread(id.clone(), w, cx)))
                     // Developer Mode's ids (copy_ids.rs).
                     .on_mouse_down(MouseButton::Right, {
@@ -141,8 +142,8 @@ impl GuildApp {
                     .gap_3()
                     .w_full()
                     .child(div().size(px(72.)).rounded_full().bg(t::sidebar()).flex().items_center().justify_center().child(tw::icon(if media { "image" } else { "message-square-text" }, px(36.)).text_color(t::faint())))
-                    .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(SharedString::from(empty.title)))
-                    .child(div().text_sm().text_color(t::muted()).child(SharedString::from(empty.body))),
+                    .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(empty.title))
+                    .child(div().text_sm().text_color(t::muted()).words(empty.body)),
             );
         }
         div().flex_1().min_h(px(0.)).flex().flex_col().child(top).child(list).into_any_element()
@@ -211,6 +212,7 @@ impl GuildApp {
                             .child(SharedString::from(format!("{replies} · {}", p.created_by_name))),
                     ),
             )
+            .says(guild_core::spoken::line([p.name.clone(), forum_words::replies(p.count), p.created_by_name.clone()]))
             .on_click(cx.listener(move |this, _, w, cx| this.open_thread(id.clone(), w, cx)))
             .on_mouse_down(MouseButton::Right, {
                 let p = ThreadView::clone(p);
@@ -402,9 +404,9 @@ impl Render for PostForm {
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .child(div().text_sm().text_color(t::text()).child(SharedString::from(
+                        .child(div().text_sm().text_color(t::text()).words(
                             self.file.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| self.words.no_file.clone()),
-                        )))
+                        ))
                         .child(
                             Button::new("post-file")
                                 .small()
@@ -417,7 +419,7 @@ impl Render for PostForm {
         // where it was as a list opens.
         let (body, whose) = (self.body.clone(), ListsIn::Post(self.body.downgrade()));
         let (body, lists) = self.app.update(cx, |a, cx| {
-            let field = Textarea::new(&body).token(|ctx, _, _| rich::token_pill(ctx.token().label().clone(), ctx.is_selected(), ctx.line_height()));
+            let field = Textarea::new(&body).aria_label(self.words.body.clone()).token(|ctx, _, _| rich::token_pill(ctx.token().label().clone(), ctx.is_selected(), ctx.line_height()));
             let lists = a.render_lists(&whose, cx);
             (a.with_list_keys(div(), whose, cx).debug_selector(|| "post-body".into()).child(field), lists)
         });
@@ -429,13 +431,13 @@ impl Render for PostForm {
             .when(self.media, |d| d.child(label(w.file.to_uppercase())))
             .children(file_row)
             .child(label(w.name.to_uppercase()))
-            .child(Input::new(&self.title))
+            .child(Input::new(&self.title).aria_label(w.name.clone()))
             .child(label(w.body.to_uppercase()))
             .child(body)
             .children(lists.map(|l| div().pt_1().child(l)))
             .when(!self.tags.is_empty(), |d| d.child(label(w.tags.to_uppercase())).child(chips))
-            .child(div().pt_2().text_xs().text_color(t::faint()).child(SharedString::from(w.note.clone())))
-            .when_some(self.error.clone(), |d, e| d.child(div().pt_2().text_sm().text_color(t::danger_text()).child(SharedString::from(e))))
+            .child(div().pt_2().text_xs().text_color(t::faint()).words(w.note.clone()))
+            .when_some(self.error.clone(), |d, e| d.child(div().pt_2().text_sm().text_color(t::danger_text()).words(e)))
     }
 }
 

@@ -15,6 +15,8 @@ import 'background.dart' show showBackgroundSettings, NativeBackground;
 import 'age_gate.dart';
 import 'arrive.dart';
 import 'attachments.dart';
+import 'chat_style_page.dart' show chatStyleTile;
+import 'chat_style_shots.dart' show openChatStyleShot;
 import 'core_icons.dart';
 import 'history_card.dart';
 import 'image_viewer.dart' show viewAttachment;
@@ -33,6 +35,7 @@ import 'enter_key.dart' show EnterSendsTile;
 import 'pure.dart';
 import 'row_sheet.dart';
 import 'scheduled.dart';
+import 'screen_reader.dart';
 import 'stickers.dart';
 import 'sticker_perf.dart' show openStickerShot;
 import 'sticker_pack.dart' show showStickerPack;
@@ -1203,6 +1206,9 @@ class _HomeScreenState extends State<HomeScreen> {
       case 'sticker-chat' || 'sticker-picker' || 'sticker-preview' || 'sticker-manage' || 'sticker-card' || 'sticker-perf':
         await openStickerShot(context, store, open);
         ready();
+      case _ when open == 'chat-style' || open == 'chat-color' || open.startsWith('wallpaper-'):
+        await openChatStyleShot(context, store, open);
+        ready();
       case 'sticker-add' || 'sticker-pack' || 'sticker-packs':
         await _extrasPosted();
         final st = await store.guild.call('demo.stickers') as Json;
@@ -1490,6 +1496,7 @@ class _HomeScreenState extends State<HomeScreen> {
             icon: const Icon(Icons.menu),
             onPressed: () => scaffold.currentState?.openDrawer(),
           ),
+          // Spoken: a heading that opens the menu, on its row.
           title: InkWell(
             // Channel options (follow, edit, delete), like long-pressing it
             // in the list; a chat's menu under Signal.
@@ -1683,7 +1690,7 @@ class ServerAndChannels extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Center(
-                  child: InkWell(
+                  child: Semantics(button: true, label: Pure.spoken('add_server'), child: InkWell(
                     customBorder: const CircleBorder(),
                     onTap: () => _addServer(context, store),
                     child: CircleAvatar(
@@ -1691,7 +1698,7 @@ class ServerAndChannels extends StatelessWidget {
                       backgroundColor: Palette.sidebar,
                       child: Icon(Icons.add, color: Palette.green),
                     ),
-                  ),
+                  )),
                 ),
               ),
               // Discord's compass: servers listed in our directory channels.
@@ -1700,7 +1707,7 @@ class ServerAndChannels extends StatelessWidget {
                 child: Center(
                   child: Tooltip(
                     message: 'Discover servers',
-                    child: InkWell(
+                    child: Semantics(button: true, child: InkWell(
                       customBorder: const CircleBorder(),
                       onTap: () => showDiscover(context, store),
                       child: CircleAvatar(
@@ -1708,7 +1715,7 @@ class ServerAndChannels extends StatelessWidget {
                         backgroundColor: Palette.sidebar,
                         child: Icon(Icons.explore_rounded, color: Palette.green),
                       ),
-                    ),
+                    )),
                   ),
                 ),
               ),
@@ -1720,7 +1727,7 @@ class ServerAndChannels extends StatelessWidget {
                 child: Center(
                   child: Tooltip(
                     message: 'Friend Map',
-                    child: InkWell(
+                    child: Semantics(button: true, child: InkWell(
                       customBorder: const CircleBorder(),
                       onTap: () => showFriendMap(context, store),
                       child: CircleAvatar(
@@ -1728,7 +1735,7 @@ class ServerAndChannels extends StatelessWidget {
                         backgroundColor: Palette.sidebar,
                         child: Icon(Icons.share_location, color: Palette.green),
                       ),
-                    ),
+                    )),
                   ),
                 ),
               ),
@@ -1740,13 +1747,18 @@ class ServerAndChannels extends StatelessWidget {
     );
   }
 
-  Widget _icon(BuildContext context, Json s) => _ServerIcon(
-        store: store,
-        server: s,
-        selected: s['id'] == store.serverId,
-        // The channel list stays out to pick from, as in Discord.
-        onTap: () => keepTrayOpen(context, () => store.selectServer(s['id'] as String, openFirst: true)),
-      );
+  Widget _icon(BuildContext context, Json s) {
+    // The channel list stays out to pick from, as in Discord.
+    void open() => keepTrayOpen(context, () => store.selectServer(s['id'] as String, openFirst: true));
+    final selected = s['id'] == store.serverId;
+    return Said(
+      s['spoken'] as String? ?? s['name'] as String,
+      selected: selected,
+      onTap: open,
+      onMenu: s['id'] == 'home' ? null : () => showServerActions(context, store, s),
+      child: _ServerIcon(store: store, server: s, selected: selected, onTap: open),
+    );
+  }
 }
 
 class _ServerIcon extends StatelessWidget {
@@ -1780,6 +1792,7 @@ class _ServerIcon extends StatelessWidget {
             message: name,
             // Holding a server lifts it (server_folders.dart).
             triggerMode: home ? null : TooltipTriggerMode.manual,
+            // Spoken: by _icon, with its menu.
             child: InkWell(
               onTap: onTap,
               borderRadius: BorderRadius.circular(selected ? 16 : 24),
@@ -1920,6 +1933,7 @@ class _ChannelListState extends State<ChannelList> {
       child: Container(
         color: Palette.sidebar,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          // Spoken: its name below, a heading.
           InkWell(
             onTap: store.serverId == 'home' ? null : () => showServerMenu(context, store),
             child: Container(
@@ -1928,11 +1942,17 @@ class _ChannelListState extends State<ChannelList> {
               decoration: BoxDecoration(border: Border(bottom: BorderSide(color: Palette.rail))),
               child: Row(children: [
                 Expanded(
-                  child: EmojiText(store.isHome ? 'Direct messages' : tree['name'] as String? ?? '',
-                      store: store,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: Palette.header)),
+                  // At Home it's only a title; in a server its menu too.
+                  child: Semantics(
+                    header: true,
+                    button: store.isHome ? null : true,
+                    onTapHint: store.isHome ? null : Pure.spoken('menu_hint'),
+                    child: EmojiText(store.isHome ? 'Direct messages' : tree['name'] as String? ?? '',
+                        store: store,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: Palette.header)),
+                  ),
                 ),
                 if (store.isHome) ...[
                   IconButton(
@@ -1962,7 +1982,7 @@ class _ChannelListState extends State<ChannelList> {
             child: Material(
               color: Palette.rail,
               borderRadius: BorderRadius.circular(6),
-              child: InkWell(
+              child: Semantics(button: true, child: InkWell(
                 key: const ValueKey('open-switcher'),
                 borderRadius: BorderRadius.circular(6),
                 onTap: () => showQuickSwitcher(context, store, onJumped: onPicked),
@@ -1977,7 +1997,7 @@ class _ChannelListState extends State<ChannelList> {
                     ),
                   ]),
                 ),
-              ),
+              )),
             ),
           ),
           Expanded(child: _list(context, cats)),
@@ -1990,8 +2010,20 @@ class _ChannelListState extends State<ChannelList> {
   // Where we don't manage channels a long-press opens its sheet (its mute
   // and notification rows, Developer Mode's ids); where we do, it drags,
   // and letting go opens the same sheet with the managers' rows.
-  Widget _categoryHeader(BuildContext context, Json cat, {bool reorderable = false}) => GestureDetector(
-      onLongPress: reorderable || cat['id'] == null ? null : () => showCategorySheet(context, store, cat),
+  Widget _categoryHeader(BuildContext context, Json cat, {bool reorderable = false, Map<String, VoidCallback> moves = const {}}) {
+    final menu = reorderable || cat['id'] == null ? null : () => showCategorySheet(context, store, cat);
+    void add() => showCreateChannel(context, store, category: cat['id'] as String?);
+    return Semantics(
+      header: true,
+      child: Said(
+      // As it's named, not in the capitals it's drawn in: those are spelled out.
+      cat['name'] as String,
+      button: false,
+      stop: !reorderable,
+      onMenu: menu,
+      actions: {if (store.canManage && !reorderable) Pure.menuWords['create_channel'] as String: add, ...moves},
+      child: GestureDetector(
+      onLongPress: menu,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 16, 8, 4),
         child: Row(children: [
@@ -2005,15 +2037,17 @@ class _ChannelListState extends State<ChannelList> {
                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: 0.4, color: Palette.muted)),
           ),
           if (store.canManage)
+            // Spoken: an action of the category it adds to.
             InkWell(
-              onTap: () => showCreateChannel(context, store, category: cat['id'] as String?),
+              onTap: add,
               child: Icon(Icons.add, size: 18, color: Palette.muted),
             ),
         ]),
-      ));
+      ))));
+  }
 
-  Widget _channelRow(BuildContext context, Json ch, {bool reorderable = false}) {
-    final row = _channelRowOnly(context, ch, reorderable: reorderable);
+  Widget _channelRow(BuildContext context, Json ch, {bool reorderable = false, Map<String, VoidCallback> moves = const {}}) {
+    final row = _channelRowOnly(context, ch, reorderable: reorderable, moves: moves);
     if (!isCallChannel(ch['kind'] as String?)) return row;
     // Who's in voice, under it, as on Discord.
     return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -2022,10 +2056,11 @@ class _ChannelListState extends State<ChannelList> {
     ]);
   }
 
-  Widget _channelRowOnly(BuildContext context, Json ch, {bool reorderable = false}) => _ChannelRow(
+  Widget _channelRowOnly(BuildContext context, Json ch, {bool reorderable = false, Map<String, VoidCallback> moves = const {}}) => _ChannelRow(
         store: store,
         ch: ch,
         selected: ch['group'] == store.group,
+        moves: moves,
         onTap: () async {
           if (ch['joined'] != true) {
             if (ch['opt_in'] == true && ch['following'] != true) {
@@ -2059,7 +2094,7 @@ class _ChannelListState extends State<ChannelList> {
       if (!store.isHome && (store.events.isNotEmpty || store.can('manage_events')))
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
-          child: InkWell(
+          child: Semantics(button: true, child: InkWell(
             borderRadius: BorderRadius.circular(6),
             onTap: () => showEvents(context, store),
             child: Padding(
@@ -2079,12 +2114,12 @@ class _ChannelListState extends State<ChannelList> {
                   ),
               ]),
             ),
-          ),
+          )),
         ),
       if (store.isHome)
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
-          child: InkWell(
+          child: Semantics(button: true, child: InkWell(
             borderRadius: BorderRadius.circular(6),
             onTap: () => showCallLinks(context, store),
             child: Padding(
@@ -2095,7 +2130,7 @@ class _ChannelListState extends State<ChannelList> {
                 Text('Call links', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: Palette.muted)),
               ]),
             ),
-          ),
+          )),
         ),
       if (store.homeChats.view['unfinished'] case final Json left when store.isHome) RemovingCard(store: store, view: left),
       if (store.homeChats.view['scheduled'] case final String line when store.isHome)
@@ -2130,10 +2165,22 @@ class _ChannelListState extends State<ChannelList> {
     }
     // People who manage channels drag them (and categories) into place:
     // long-press and move. Long-press and let go is the channel's sheet.
-    if (store.isHome || !store.can('manage_channels')) {
+    // With a screen reader on there's no dragging: the same moves are
+    // actions of the row, beside its sheet.
+    final manages = !store.isHome && store.can('manage_channels');
+    if (!manages || MediaQuery.accessibleNavigationOf(context)) {
+      Map<String, VoidCallback> moves(int i) => !manages
+          ? const {}
+          : {
+              if (i > 0) Pure.spoken('move_up'): () => _onReorder(entries, cats, i, i - 1),
+              if (i < entries.length - 1) Pure.spoken('move_down'): () => _onReorder(entries, cats, i, i + 1),
+            };
       return ListView(padding: const EdgeInsets.only(top: 8, bottom: 16), children: [
         ...header,
-        for (final e in entries) e['kind'] == 'cat' ? _categoryHeader(context, e['cat'] as Json) : _channelRow(context, e['ch'] as Json),
+        for (final (i, e) in entries.indexed)
+          e['kind'] == 'cat'
+              ? _categoryHeader(context, e['cat'] as Json, moves: moves(i))
+              : _channelRow(context, e['ch'] as Json, moves: moves(i)),
         if (store.isHome)
           ArchivedEntry(view: store.homeChats.view, archive: store.homeChats.archive, onOpen: () => store.homeChats.openArchive(true)),
       ]);
@@ -2183,15 +2230,33 @@ class _ChannelListState extends State<ChannelList> {
 }
 
 class _ChannelRow extends StatelessWidget {
-  const _ChannelRow({required this.store, required this.ch, required this.selected, required this.onTap, this.onLongPress});
+  const _ChannelRow(
+      {required this.store, required this.ch, required this.selected, required this.onTap, this.onLongPress, this.moves = const {}});
   final GuildStore store;
   final Map<String, dynamic> ch;
   final bool selected;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
 
+  /// Up and down the list, for a screen reader.
+  final Map<String, VoidCallback> moves;
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Said(
+        ch['spoken'] as String? ?? ch['name'] as String,
+        selected: selected,
+        onTap: onTap,
+        onMenu: onLongPress,
+        // While it can be dragged its words go on the list's own node.
+        stop: onLongPress != null,
+        actions: {
+          if (ch['can_follow'] == true && onLongPress != null) Pure.spoken('follow'): () => store.follow(ch, true),
+          ...moves,
+        },
+        child: _row(context),
+      );
+
+  Widget _row(BuildContext context) {
     final unread = (ch['unread'] as int?) ?? 0;
     final mentions = (ch['mentions'] as int?) ?? 0;
     final muted = ch['muted'] == true;
@@ -2216,6 +2281,7 @@ class _ChannelRow extends StatelessWidget {
         shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(6),
             side: selected && Palette.ring != null ? BorderSide(color: Palette.ring!, width: 1.5) : BorderSide.none),
+        // Spoken: by build, above.
         child: InkWell(
           borderRadius: BorderRadius.circular(6),
           onTap: onTap,
@@ -2314,7 +2380,7 @@ class _SelfBar extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       child: Row(children: [
         Expanded(
-          child: InkWell(
+          child: Semantics(button: true, child: InkWell(
             borderRadius: BorderRadius.circular(8),
             onTap: () => showMyStatus(context, store),
             child: Row(children: [
@@ -2347,7 +2413,7 @@ class _SelfBar extends StatelessWidget {
                 ]),
               ),
             ]),
-          ),
+          )),
         ),
         NotifyProfileSign(store: store),
         IconButton(
@@ -2377,6 +2443,7 @@ class _SelfBar extends StatelessWidget {
                     showAppearanceSettings(context);
                   },
                 ),
+                chatStyleTile(context, ctx, store, ''),
                 ListTile(
                   leading: const Icon(Icons.block_rounded),
                   title: const Text('Blocked'),

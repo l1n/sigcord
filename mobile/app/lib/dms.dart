@@ -6,6 +6,7 @@ import 'dart:typed_data';
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
+import 'chat_style_page.dart' show chatStyleTile;
 import 'copy_ids.dart';
 import 'emoji.dart';
 import 'in_common.dart';
@@ -54,8 +55,11 @@ class PersonAvatar extends StatelessWidget {
   /// The background around the dot (the message pane's when null).
   final Color? ring;
 
+  /// A picture of a name that's read beside it: its initial isn't.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ExcludeSemantics(child: _face(context));
+
+  Widget _face(BuildContext context) {
     final initial = CircleAvatar(
       radius: radius,
       backgroundColor: color ?? avatarColor(seed.isEmpty ? name : seed),
@@ -566,6 +570,7 @@ Future<void> showChatMenu(BuildContext context, GuildStore store, Json ch) async
     // A timer we can't change here: what would let us, from core.
     if (ch['timer_note'] is String) timerNoteTile(ch),
     ...notifyTiles(context, ctx, store, notify),
+    chatStyleTile(context, ctx, store, 'chat:${ch['group']}'),
     // From core: a safety number and Block only with someone else,
     // never in Note to Self.
     if (ch['has_safety_number'] == true && peer != null)

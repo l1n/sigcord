@@ -5,6 +5,8 @@
 
 use crate::app::GuildApp;
 use crate::forms;
+use crate::popup::Closes as _;
+use crate::says::{Says as _, Words as _};
 use crate::theme as t;
 use crate::twemoji as tw;
 use gpui_kit::component::button::*;
@@ -33,7 +35,7 @@ pub enum Tab {
     Audit,
 }
 
-const TABS: [Tab; 13] = [
+pub(crate) const TABS: [Tab; 13] = [
     Tab::Overview,
     Tab::Roles,
     Tab::Emoji,
@@ -170,12 +172,14 @@ fn value(e: &Entity<InputState>, cx: &App) -> String {
     e.read(cx).value().trim().to_string()
 }
 
+#[track_caller]
 fn heading(text: impl Into<SharedString>) -> Div {
-    div().text_base().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(text.into())
+    div().text_base().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(text)
 }
 
+#[track_caller]
 fn section(text: impl Into<SharedString>) -> Div {
-    div().pt_4().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(text.into())
+    div().pt_4().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(text)
 }
 
 /// A page's (or a part's) name, from core.
@@ -183,8 +187,9 @@ fn page(key: &str) -> &'static str {
     guild_core::server_pages::label(key)
 }
 
+#[track_caller]
 fn note(text: impl Into<SharedString>) -> Div {
-    div().text_xs().text_color(t::faint()).child(text.into())
+    div().text_xs().text_color(t::faint()).words(text)
 }
 
 fn icon_button(id: impl Into<ElementId>, icon: &'static str, tip: &'static str, danger: bool) -> Stateful<Div> {
@@ -199,6 +204,7 @@ fn icon_button(id: impl Into<ElementId>, icon: &'static str, tip: &'static str, 
         .hover(|s| s.bg(t::hover_strong()))
         .tooltip(move |_, cx| cx.new(|_| Tip(tip)).into())
         .child(tw::icon(icon, px(16.)).text_color(if danger { t::danger_text() } else { t::muted() }))
+        .says(tip)
 }
 
 struct Tip(&'static str);
@@ -222,8 +228,8 @@ fn removable(id: impl Into<ElementId>, text: &str, on_remove: impl Fn(&ClickEven
         .bg(t::hover_strong())
         .text_xs()
         .text_color(t::text())
-        .child(tw::line(text, px(14.)))
-        .child(div().id(id).cursor_pointer().child(tw::icon("x", px(12.)).text_color(t::muted())).on_click(on_remove))
+        .words_line(text, px(14.))
+        .child(div().id(id).cursor_pointer().child(tw::icon("x", px(12.)).text_color(t::muted())).says(guild_core::spoken::words().remove.replace("{}", text)).on_click(on_remove))
 }
 
 /// Discord's "Careful — you have unsaved changes" bar.
@@ -237,7 +243,7 @@ fn save_bar(id: &'static str, on_reset: impl Fn(&ClickEvent, &mut Window, &mut A
         .flex()
         .items_center()
         .gap_2()
-        .child(div().flex_1().text_sm().text_color(t::text_strong()).child("Careful — you have unsaved changes!"))
+        .child(div().flex_1().text_sm().text_color(t::text_strong()).words("Careful — you have unsaved changes!"))
         .child(Button::new((id, 0usize)).ghost().small().label("Reset").on_click(on_reset))
         .child(Button::new((id, 1usize)).primary().small().label("Save Changes").on_click(on_save))
 }
@@ -409,7 +415,7 @@ impl Render for ServerSettings {
             (a.manifest().cloned(), a.client.clone(), TABS.iter().copied().filter(|t| shown(a, *t)).collect::<Vec<_>>(), a.members_list().bans.clone(), a.tree().caps.delete)
         };
         let Some(m) = m else {
-            return div().p_4().text_color(t::muted()).child("You're no longer in this server.").into_any_element();
+            return div().p_4().text_color(t::muted()).words("You're no longer in this server.").into_any_element();
         };
         if !allowed.contains(&self.tab) {
             if let Some(first) = allowed.first() {
@@ -417,7 +423,7 @@ impl Render for ServerSettings {
             }
         }
         let mut nav = div().w(px(190.)).flex_none().flex().flex_col().gap_0p5().pr_3().border_r_1().border_color(t::hover_strong());
-        nav = nav.child(div().px_2().pb_2().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).truncate().child(SharedString::from(m.name.to_uppercase())));
+        nav = nav.child(div().px_2().pb_2().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).truncate().words(m.name.to_uppercase()));
         for (i, tab) in allowed.iter().copied().enumerate() {
             let on = tab == self.tab;
             nav = nav.child(
@@ -435,6 +441,7 @@ impl Render for ServerSettings {
                     .hover(|s| s.bg(t::hover_strong()).text_color(t::text()))
                     .child(tw::icon(tab.icon(), px(16.)).text_color(if on { t::text_strong() } else { t::muted() }))
                     .child(tab.label())
+                    .says_tab(tab.label(), on)
                     .on_click(cx.listener(move |f, _, _, cx| {
                         f.tab = tab;
                         cx.notify()
@@ -458,6 +465,7 @@ impl Render for ServerSettings {
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(tw::icon("trash", px(16.)).text_color(t::danger_text()))
                     .child("Delete Server")
+                    .says("Delete Server")
                     .on_click(move |_, w, cx| {
                         w.close_dialog(cx);
                         app.update(cx, |a, cx| {
@@ -528,14 +536,14 @@ impl ServerSettings {
                             .flex()
                             .flex_col()
                             .child(section("SERVER NAME"))
-                            .child(Input::new(&self.name))
+                            .child(Input::new(&self.name).aria_label("Server name"))
                             .child(section("ICON"))
-                            .child(Input::new(&self.icon))
+                            .child(Input::new(&self.icon).aria_label("Icon, one emoji"))
                             .child(div().pt_1().child(note("One emoji. Leave it empty to show the server's initials."))),
                     ),
             )
             .child(section("DESCRIPTION"))
-            .child(div().debug_selector(|| "server-description".into()).child(Textarea::new(&self.description)))
+            .child(div().debug_selector(|| "server-description".into()).child(Textarea::new(&self.description).aria_label("Description")))
             .child(div().pt_1().child(note(format!("Owned by {owner} · {members} members. The name and description are also the titles of the server's Signal groups."))))
             .child(
                 div().pt_4().flex().justify_end().child(div().debug_selector(|| "save-server".into()).child(Button::new("save-server").primary().label("Save Changes").on_click(move |_, _, cx| {
@@ -567,19 +575,19 @@ impl ServerSettings {
             let label = format!("{}{}", r.emoji.clone().map(|e| e + " ").unwrap_or_default(), r.name);
             let mut line = row()
                 .child(div().size(px(12.)).flex_none().rounded_full().bg(rgb(if r.color == 0 { guild_core::admin_view::NO_ROLE_COLOR } else { r.color })))
-                .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).child(tw::line(&label, px(16.))))
-                .child(div().w(px(90.)).text_xs().text_color(t::muted()).child(SharedString::from(match holders {
+                .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).words_line(&label, px(16.)))
+                .child(div().w(px(90.)).text_xs().text_color(t::muted()).words(match holders {
                     1 => "1 member".to_string(),
                     n => format!("{n} members"),
-                })));
+                }));
             if editable {
                 let (a1, a2, id1, id2) = (app.clone(), app.clone(), r.id.0.clone(), r.id.0.clone());
                 line = line
-                    .child(icon_button(("role-edit", i), "pencil", "Edit Role", false).on_click(move |_, w, cx| {
+                    .child(icon_button(("role-edit", i), "pencil", "Edit Role", false).aria_label(crate::says::of("Edit Role", &r.name)).on_click(move |_, w, cx| {
                         let ent = a1.clone();
                         a1.update(cx, |a, cx| forms::open_edit_role(ent, a, id1.clone(), w, cx));
                     }))
-                    .child(icon_button(("role-delete", i), "trash", "Delete Role", true).on_click(move |_, w, cx| {
+                    .child(icon_button(("role-delete", i), "trash", "Delete Role", true).aria_label(crate::says::of("Delete Role", &r.name)).on_click(move |_, w, cx| {
                         let ent = a2.clone();
                         a2.update(cx, |a, cx| forms::confirm_delete_role(ent, a, id2.clone(), w, cx));
                     }));
@@ -595,7 +603,7 @@ impl ServerSettings {
             list = list.child(line);
         }
         if m.roles.is_empty() {
-            list = list.child(div().py_4().text_color(t::muted()).child("No roles yet."));
+            list = list.child(div().py_4().text_color(t::muted()).words("No roles yet."));
         }
         let app2 = self.app.clone();
         div()
@@ -622,14 +630,14 @@ impl ServerSettings {
             list = list.child(
                 row()
                     .child(div().size(px(36.)).flex_none().flex().items_center().justify_center().child(face))
-                    .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).child(SharedString::from(format!(":{}:", e.name))))
-                    .when(animated.contains(&e.name), |d| d.child(div().px_1p5().py_0p5().rounded(px(4.)).bg(t::hover_strong()).text_xs().text_color(t::muted()).child("Animated")))
-                    .child(div().flex().items_center().gap_1().text_xs().text_color(t::muted()).child("Signal app shows").child(tw::emoji(&e.fallback, px(16.))))
-                    .child(icon_button(("emoji-remove", i), "trash", "Remove Emoji", true).on_click(move |_, w, cx| forms::confirm_remove_emoji(app.clone(), sid.clone(), name.clone(), w, cx))),
+                    .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).words(format!(":{}:", e.name)))
+                    .when(animated.contains(&e.name), |d| d.child(div().px_1p5().py_0p5().rounded(px(4.)).bg(t::hover_strong()).text_xs().text_color(t::muted()).words("Animated")))
+                    .child(div().flex().items_center().gap_1().text_xs().text_color(t::muted()).words("Signal app shows").child(tw::emoji(&e.fallback, px(16.))))
+                    .child(icon_button(("emoji-remove", i), "trash", "Remove Emoji", true).aria_label(crate::says::of("Remove Emoji", &e.name)).on_click(move |_, w, cx| forms::confirm_remove_emoji(app.clone(), sid.clone(), name.clone(), w, cx))),
             );
         }
         if m.emoji.is_empty() {
-            list = list.child(div().py_2().text_color(t::muted()).child("No custom emoji yet."));
+            list = list.child(div().py_2().text_color(t::muted()).words("No custom emoji yet."));
         }
         let mut packs = div().flex().flex_col().gap_0p5().pt_1();
         for p in &m.sticker_packs {
@@ -637,8 +645,8 @@ impl ServerSettings {
             packs = packs.child(
                 row()
                     .child(tw::icon("sticker", px(20.)).text_color(t::muted()))
-                    .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).truncate().child(SharedString::from(p.title.clone())))
-                    .child(div().text_xs().text_color(t::faint()).child(SharedString::from(format!("{kind} · {}…", p.pack.pack_id.chars().take(8).collect::<String>())))),
+                    .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).truncate().words(p.title.clone()))
+                    .child(div().text_xs().text_color(t::faint()).words(format!("{kind} · {}…", p.pack.pack_id.chars().take(8).collect::<String>()))),
             );
         }
         let app_up = self.app.clone();
@@ -663,7 +671,7 @@ impl ServerSettings {
                 div()
                     .flex()
                     .gap_2()
-                    .child(div().flex_1().child(Input::new(&self.pack_link)))
+                    .child(div().flex_1().child(Input::new(&self.pack_link).aria_label("The sticker pack's link")))
                     .child(div().w(px(150.)).child(Input::new(&self.pack_title)))
                     .child(Button::new("add-pack").label("Add").on_click(cx.listener(|f, _, window, cx| f.add_pack(window, cx)))),
             )
@@ -716,24 +724,24 @@ impl ServerSettings {
             .flex()
             .items_center()
             .gap_3()
-            .child(gpui_kit::component::switch::Switch::new("am-mention-on").checked(limit.is_some()).on_click(cx.listener(move |f, on: &bool, _, cx| {
+            .child(gpui_kit::component::switch::Switch::new("am-mention-on").accessibility_label(row.title.clone()).checked(limit.is_some()).on_click(cx.listener(move |f, on: &bool, _, cx| {
                 let on = *on;
                 e1(f, &|x| x.mention_limit = on.then_some(n));
                 cx.notify()
             })))
-            .child(div().text_color(t::text_strong()).child(SharedString::from(row.title)))
+            .child(div().text_color(t::text_strong()).words(row.title))
             .when(limit.is_some(), |d| {
-                d.child(stepper("am-mention-down", "minus", n > min).on_click(cx.listener(move |f, _, _, cx| {
+                d.child(stepper("am-mention-down", "minus", n > min).says("Fewer").on_click(cx.listener(move |f, _, _, cx| {
                     e2(f, &|x| x.mention_limit = Some(guild_core::automod_mentions::clamp(n as i64 - 1)));
                     cx.notify()
                 })))
-                .child(div().w(px(24.)).text_center().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(SharedString::from(n.to_string())))
-                .child(stepper("am-mention-up", "plus", n < max).on_click(cx.listener(move |f, _, _, cx| {
+                .child(div().w(px(24.)).text_center().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words(n.to_string()))
+                .child(stepper("am-mention-up", "plus", n < max).says("More").on_click(cx.listener(move |f, _, _, cx| {
                     e3(f, &|x| x.mention_limit = Some(guild_core::automod_mentions::clamp(n as i64 + 1)));
                     cx.notify()
                 })))
             });
-        let mentions = div().flex().flex_col().gap_1().child(mentions).child(div().text_sm().text_color(t::muted()).child(SharedString::from(row.summary)));
+        let mentions = div().flex().flex_col().gap_1().child(mentions).child(div().text_sm().text_color(t::muted()).words(row.summary));
         // Alerts: a channel, or none.
         let mut alerts = div().flex().flex_wrap().gap_1().pt_1();
         alerts = alerts.child(forms::chip("am-alert-none", "Don't send alerts", a.alert_channel.is_none()).on_click(cx.listener({
@@ -841,7 +849,7 @@ impl ServerSettings {
             .pt_2()
             .flex()
             .gap_2()
-            .child(div().flex_1().child(Input::new(&self.am_allow_input)))
+            .child(div().flex_1().child(Input::new(&self.am_allow_input).aria_label("Allowed server")))
             .child(Button::new("am-allow-add").label("Add").on_click(cx.listener(move |me, _, w, cx| {
                 let typed = value(&me.am_allow_input, cx);
                 // Core's rule: commas or new lines, lowercased, no repeats.
@@ -861,10 +869,10 @@ impl ServerSettings {
                     .min_w(px(0.))
                     .flex()
                     .flex_col()
-                    .child(div().text_sm().text_color(t::text_strong()).child("Block suspected spam"))
+                    .child(div().text_sm().text_color(t::text_strong()).words("Block suspected spam"))
                     .child(note("Flooding, the same message in several channels, and links from people who joined in the last 10 minutes")),
             )
-            .child(div().flex_none().child(gpui_kit::component::switch::Switch::new("am-spam").checked(f.spam).on_click(cx.listener(move |me, on: &bool, _, cx| {
+            .child(div().flex_none().child(gpui_kit::component::switch::Switch::new("am-spam").accessibility_label("Block suspected spam").checked(f.spam).on_click(cx.listener(move |me, on: &bool, _, cx| {
                 me.am_filters.get_or_insert_with(|| s_spam.clone()).spam = *on;
                 cx.notify()
             }))));
@@ -908,7 +916,7 @@ impl ServerSettings {
             .pt_2()
             .flex()
             .gap_2()
-            .child(div().flex_1().child(Input::new(&self.am_input)))
+            .child(div().flex_1().child(Input::new(&self.am_input).aria_label("Blocked word")))
             .child(Button::new("am-add").label("Add").on_click(cx.listener(move |f, _, w, cx| {
                 let typed = value(&f.am_input, cx);
                 let list = f.am_words.get_or_insert_with(|| saved.clone());
@@ -1012,8 +1020,8 @@ impl ServerSettings {
             let n = rules.len();
             list = list.child(
                 row()
-                    .child(div().size(px(24.)).flex_none().rounded_full().bg(t::accent()).flex().items_center().justify_center().text_xs().font_weight(FontWeight::BOLD).text_color(t::on_accent()).child(SharedString::from((i + 1).to_string())))
-                    .child(div().flex_1().min_w(px(0.)).text_sm().text_color(t::text_strong()).child(tw::line(r, px(18.))))
+                    .child(div().size(px(24.)).flex_none().rounded_full().bg(t::accent()).flex().items_center().justify_center().text_xs().font_weight(FontWeight::BOLD).text_color(t::on_accent()).words((i + 1).to_string()))
+                    .child(div().flex_1().min_w(px(0.)).text_sm().text_color(t::text_strong()).words_line(r, px(18.)))
                     .when(i > 0, |d| {
                         d.child(icon_button(("rule-up", i), "arrow-up", "Move Up", false).on_click(cx.listener(move |f, _, _, cx| {
                             f.rules.get_or_insert_with(|| s_up.clone()).swap(i, i - 1);
@@ -1034,7 +1042,7 @@ impl ServerSettings {
         }
         if rules.is_empty() {
             list = list.child(
-                div().py_6().flex().flex_col().items_center().gap_2().text_color(t::muted()).child(tw::icon("list-checks", px(40.)).text_color(t::faint())).child("No rules, so members can post right away."),
+                div().py_6().flex().flex_col().items_center().gap_2().text_color(t::muted()).child(tw::icon("list-checks", px(40.)).text_color(t::faint())).words("No rules, so members can post right away."),
             );
         }
         let saved = m.rules.clone();
@@ -1044,7 +1052,7 @@ impl ServerSettings {
             .pt_2()
             .flex()
             .gap_2()
-            .child(div().flex_1().child(Input::new(&self.rule_input)))
+            .child(div().flex_1().child(Input::new(&self.rule_input).aria_label("New rule")))
             .child(Button::new("rule-add").label("Add Rule").disabled(full).on_click(cx.listener(move |f, _, w, cx| {
                 let typed = value(&f.rule_input, cx);
                 if !typed.is_empty() && !full {
@@ -1125,9 +1133,9 @@ impl ServerSettings {
                         .text_xs()
                         .text_color(t::text())
                         .when_some(o.emoji.clone(), |d, e| d.child(tw::emoji(&e, px(12.))))
-                        .child(SharedString::from(o.label.clone()))
+                        .words(o.label.clone())
                         .when(!o.roles.is_empty() || !o.channels.is_empty(), |d| {
-                            d.child(div().text_color(t::faint()).child(SharedString::from(format!("· {} role{}, {} channel{}", o.roles.len(), if o.roles.len() == 1 { "" } else { "s" }, o.channels.len(), if o.channels.len() == 1 { "" } else { "s" }))))
+                            d.child(div().text_color(t::faint()).words(format!("· {} role{}, {} channel{}", o.roles.len(), if o.roles.len() == 1 { "" } else { "s" }, o.channels.len(), if o.channels.len() == 1 { "" } else { "s" })))
                         }),
                 );
             }
@@ -1144,9 +1152,9 @@ impl ServerSettings {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(div().size(px(22.)).flex_none().rounded_full().bg(t::accent()).flex().items_center().justify_center().text_xs().font_weight(FontWeight::BOLD).text_color(t::on_accent()).child(SharedString::from((i + 1).to_string())))
-                            .child(div().flex_1().min_w(px(0.)).font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(tw::line(&q.title, px(16.))))
-                            .child(div().text_xs().text_color(t::muted()).child(SharedString::from(format!("{}{}", if q.multiple { "Any number" } else { "Pick one" }, if q.required { " · Required" } else { "" }))))
+                            .child(div().size(px(22.)).flex_none().rounded_full().bg(t::accent()).flex().items_center().justify_center().text_xs().font_weight(FontWeight::BOLD).text_color(t::on_accent()).words((i + 1).to_string()))
+                            .child(div().flex_1().min_w(px(0.)).font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words_line(&q.title, px(16.)))
+                            .child(div().text_xs().text_color(t::muted()).words(format!("{}{}", if q.multiple { "Any number" } else { "Pick one" }, if q.required { " · Required" } else { "" })))
                             .child(icon_button(("ob-edit", i), "pencil", "Edit Question", false).on_click(move |_, w, cx| {
                                 crate::onboarding::open_question_editor(Some(q2.clone()), r2.clone(), c2.clone(), on_save.clone(), w, cx)
                             }))
@@ -1172,7 +1180,7 @@ impl ServerSettings {
         }
         if qs.is_empty() {
             list = list.child(
-                div().py_6().flex().flex_col().items_center().gap_2().text_color(t::muted()).child(tw::icon("signpost", px(40.)).text_color(t::faint())).child("No questions, so new members go straight in."),
+                div().py_6().flex().flex_col().items_center().gap_2().text_color(t::muted()).child(tw::icon("signpost", px(40.)).text_color(t::faint())).words("No questions, so new members go straight in."),
             );
         }
         let add_save = editor(None, m.onboarding.clone());
@@ -1264,7 +1272,7 @@ impl ServerSettings {
         }
         let mut list = div().flex().flex_col().gap_2().pt_1();
         if by_bot.is_empty() {
-            list = list.child(div().py_2().text_sm().text_color(t::muted()).child("No commands yet."));
+            list = list.child(div().py_2().text_sm().text_color(t::muted()).words("No commands yet."));
         }
         for (i, (bot, name, cmds)) in by_bot.into_iter().enumerate() {
             let (app, sid) = (self.app.clone(), self.sid.clone());
@@ -1287,9 +1295,9 @@ impl ServerSettings {
                         .text_xs()
                         .text_color(if c.roles.is_empty() && c.channels.is_empty() { t::muted() } else { t::text_strong() })
                         .child(tw::icon("lock", px(11.)).text_color(t::faint()))
-                        .child(SharedString::from(c.access.clone()))
+                        .map(|d| if can_remove { d.child(SharedString::from(c.access.clone())) } else { d.words(c.access.clone()) })
                         .when(can_remove, |d| {
-                            d.cursor_pointer().hover(|s| s.bg(t::hover_strong())).child(tw::icon("chevron-down", px(11.)).text_color(t::faint())).on_click(cx.listener(move |f, _, _, cx| {
+                            d.cursor_pointer().hover(|s| s.bg(t::hover_strong())).child(tw::icon("chevron-down", px(11.)).text_color(t::faint())).says(c.access.clone()).aria_expanded(editing).on_click(cx.listener(move |f, _, _, cx| {
                                 f.cmd_access = if f.cmd_access.as_ref().is_some_and(|a| a.0 == name) { None } else { Some((name.clone(), roles.clone(), channels.clone())) };
                                 cx.notify()
                             }))
@@ -1301,12 +1309,12 @@ impl ServerSettings {
                         .items_baseline()
                         .gap_1p5()
                         .text_sm()
-                        .child(div().flex_none().font_family(crate::theme::MONO).text_color(t::text_strong()).child(SharedString::from(format!("/{}", c.name))))
+                        .child(div().flex_none().font_family(crate::theme::MONO).text_color(t::text_strong()).words(format!("/{}", c.name)))
                         .when(c.kind == "message" || c.kind == "user", |d| {
                             d.child(div().flex_none().px_1().rounded(px(3.)).bg(t::hover_strong()).text_xs().text_color(t::muted()).child(if c.kind == "message" { "on messages" } else { "on members" }))
                         })
-                        .when(!c.usage.is_empty(), |d| d.child(div().flex_none().font_family(crate::theme::MONO).text_color(t::muted()).child(SharedString::from(c.usage.clone()))))
-                        .when(!c.description.is_empty(), |d| d.child(div().min_w(px(0.)).text_color(t::muted()).child(SharedString::from(format!("— {}", c.description)))))
+                        .when(!c.usage.is_empty(), |d| d.child(div().flex_none().font_family(crate::theme::MONO).text_color(t::muted()).words(c.usage.clone())))
+                        .when(!c.description.is_empty(), |d| d.child(div().min_w(px(0.)).text_color(t::muted()).words(format!("— {}", c.description))))
                         .child(div().flex_1())
                         .child(access),
                 );
@@ -1324,7 +1332,7 @@ impl ServerSettings {
                     .child(
                         row()
                             .child(div().size(px(32.)).flex_none().rounded_full().bg(t::accent()).flex().items_center().justify_center().child(tw::icon("bot", px(16.)).text_color(t::on_accent())))
-                            .child(div().flex_1().min_w(px(0.)).flex().items_center().gap_1p5().child(div().text_color(t::text_strong()).font_weight(FontWeight::MEDIUM).child(tw::line(&name, px(16.)))).child(crate::webhooks::app_tag()).child(div().text_xs().text_color(t::muted()).child(SharedString::from(format!("{} command{}", cmds.len(), if cmds.len() == 1 { "" } else { "s" })))))
+                            .child(div().flex_1().min_w(px(0.)).flex().items_center().gap_1p5().child(div().text_color(t::text_strong()).font_weight(FontWeight::MEDIUM).words_line(&name, px(16.))).child(crate::webhooks::app_tag()).child(div().text_xs().text_color(t::muted()).words(format!("{} command{}", cmds.len(), if cmds.len() == 1 { "" } else { "s" }))))
                             .when(can_remove, |d| {
                                 d.child(Button::new(("commands-remove", i)).small().danger().label("Remove Commands").on_click(move |_, w, cx| {
                                     let (app, sid, bot) = (app.clone(), sid.clone(), bot.clone());
@@ -1391,10 +1399,10 @@ impl ServerSettings {
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("ROLES"))
+            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("ROLES"))
             .child(note(if roles.is_empty() { "Everyone can use it. Pick roles to allow only them." } else { "Only these roles can use it, and whoever can manage commands." }))
             .child(role_chips)
-            .child(div().pt_2().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("CHANNELS"))
+            .child(div().pt_2().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("CHANNELS"))
             .child(note(if channels.is_empty() { "Usable in every channel. Pick channels to allow only them." } else { "Only in these channels." }))
             .child(channel_chips)
             .child(
@@ -1441,8 +1449,8 @@ impl ServerSettings {
                             .min_w(px(0.))
                             .flex()
                             .flex_col()
-                            .child(div().flex().items_center().gap_1().text_color(t::text_strong()).child(tw::line(&f.source, px(16.))).child(tw::icon("arrow-right", px(12.)).text_color(t::faint())).child(tw::line(&format!("#{}", f.target), px(16.))))
-                            .child(div().text_xs().text_color(t::muted()).child(SharedString::from(if f.mine { "Passed on by your app".to_string() } else { format!("Passed on by {}'s app", f.by) }))),
+                            .child(div().flex().items_center().gap_1().text_color(t::text_strong()).words_line(&f.source, px(16.)).child(tw::icon("arrow-right", px(12.)).text_color(t::faint())).words_line(&format!("#{}", f.target), px(16.)))
+                            .child(div().text_xs().text_color(t::muted()).words(if f.mine { "Passed on by your app".to_string() } else { format!("Passed on by {}'s app", f.by) })),
                     )
                     .child(Button::new(("follow-remove", i)).small().danger().label("Remove").on_click(move |_, w, cx| {
                         // Core's question, the phone's too.
@@ -1456,7 +1464,7 @@ impl ServerSettings {
         }
         if follows.is_empty() {
             list = list.child(
-                div().py_6().flex().flex_col().items_center().gap_2().text_color(t::muted()).child(tw::icon("rss", px(40.)).text_color(t::faint())).child("No followed channels. Follow an announcement channel from another server with Follow in its header."),
+                div().py_6().flex().flex_col().items_center().gap_2().text_color(t::muted()).child(tw::icon("rss", px(40.)).text_color(t::faint())).words("No followed channels. Follow an announcement channel from another server with Follow in its header."),
             );
         }
         let _ = cx;
@@ -1519,7 +1527,7 @@ impl ServerSettings {
             rows = rows.child(
                 row()
                     .child(div().size(px(32.)).flex_none().rounded_full().bg(t::hover_strong()).text_color(t::text_strong()).text_xs().font_weight(FontWeight::BOLD).flex().items_center().justify_center().child(SharedString::from(initials)))
-                    .child(div().flex_1().min_w(px(0.)).flex().flex_col().child(div().text_color(t::text_strong()).child(tw::line(&r.name, px(16.)))).child(note("Asked through the invite link")))
+                    .child(div().flex_1().min_w(px(0.)).flex().flex_col().child(div().text_color(t::text_strong()).words_line(&r.name, px(16.))).child(note("Asked through the invite link")))
                     .child(act("Let in", 0, |c, s, w| Box::pin(async move { c.approve_join(&s, &w, true).await })).primary())
                     .child(act("Let in (Signal app only)", 1, |c, s, w| Box::pin(async move { c.approve_join(&s, &w, false).await })).outline())
                     .child(act("Turn down", 2, |c, s, w| Box::pin(async move { c.deny_join(&s, &w).await })).ghost()),
@@ -1558,7 +1566,7 @@ impl ServerSettings {
             list = list.child(
                 row()
                     .child(div().size(px(32.)).flex_none().rounded_full().bg(t::hover_strong()).text_color(t::text_strong()).text_xs().font_weight(FontWeight::BOLD).flex().items_center().justify_center().child(SharedString::from(initials)))
-                    .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).child(tw::line(&name, px(16.))))
+                    .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).words_line(&name, px(16.)))
                     .child(Button::new(("unban", i)).small().label("Unban").on_click(move |_, w, cx| {
                         // Core's question, the phone's too.
                         let (app, who, sid) = (app.clone(), who.clone(), sid.clone());
@@ -1571,7 +1579,7 @@ impl ServerSettings {
         }
         if bans.is_empty() {
             list = list.child(
-                div().py_8().flex().flex_col().items_center().gap_2().text_color(t::muted()).child(tw::icon("gavel", px(40.)).text_color(t::faint())).child("No bans. Banned people show up here."),
+                div().py_8().flex().flex_col().items_center().gap_2().text_color(t::muted()).child(tw::icon("gavel", px(40.)).text_color(t::faint())).words("No bans. Banned people show up here."),
             );
         }
         div()
@@ -1619,14 +1627,14 @@ impl ServerSettings {
                                     .flex()
                                     .flex_wrap()
                                     .text_color(t::text())
-                                    .child(div().mr_1().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(SharedString::from(e.by_name.clone())))
+                                    .child(div().mr_1().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words(e.by_name.clone()))
                                     .child(div().mr_1().child(verb))
-                                    .children(target.map(|tg| div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(SharedString::from(tg))))
+                                    .children(target.map(|tg| div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words(tg)))
                                     .children(reason.map(|r| div().child(r))),
                             )
-                            .when(!detail.trim().is_empty(), |d| d.child(div().text_xs().text_color(t::muted()).child(SharedString::from(detail)))),
+                            .when(!detail.trim().is_empty(), |d| d.child(div().text_xs().text_color(t::muted()).words(detail))),
                     )
-                    .child(div().flex_none().text_xs().text_color(t::faint()).child(SharedString::from(crate::app::fmt_when_pub(e.at)))),
+                    .child(div().flex_none().text_xs().text_color(t::faint()).words(crate::app::fmt_when_pub(e.at))),
             );
         }
         if shown.is_empty() {
@@ -1651,7 +1659,7 @@ impl ServerSettings {
                 .shadow_lg()
                 .flex()
                 .flex_col()
-                .on_mouse_down_out(cx.listener(|f, _, _, cx| {
+                .closes(cx.listener(|f, _, _, cx| {
                     f.audit_menu = false;
                     cx.notify()
                 }));
@@ -1674,6 +1682,7 @@ impl ServerSettings {
                         .hover(|s| s.bg(t::accent()).text_color(t::on_accent()))
                         .child(text)
                         .when(on, |d| d.child(tw::icon("check", px(14.)).text_color(t::text_strong())))
+                        .says_tab(text, on)
                         .on_click(cx.listener(move |f, _, _, cx| {
                             f.audit_filter = key;
                             f.audit_menu = false;
@@ -1710,6 +1719,7 @@ impl ServerSettings {
                             .child(tw::icon("list-filter", px(14.)).text_color(t::muted()))
                             .child(SharedString::from(format!("Filter: {label}")))
                             .child(tw::icon("chevron-down", px(14.)).text_color(t::muted()))
+                            .says(format!("Filter: {label}"))
                             .on_click(cx.listener(|f, _, _, cx| {
                                 f.audit_menu = !f.audit_menu;
                                 cx.notify()

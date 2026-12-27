@@ -105,7 +105,8 @@ pub struct Found {
     pub files: Vec<StoredFile>,
     /// Stickers, their packs, and GIPHY's.
     pub stickers: u64,
-    /// Files no message here has: a webhook's face, a group's photo.
+    /// Files no message here has: a webhook's face, a group's photo, a
+    /// chat's wallpaper.
     pub loose: u64,
     /// The messages themselves, with what finds them.
     pub messages: u64,

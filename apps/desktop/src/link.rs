@@ -2,6 +2,7 @@
 //! the QR code your phone scans (Signal → Settings → Linked devices → +),
 //! then hands the new client to the main window.
 
+use crate::says::Words as _;
 use crate::theme as t;
 use gpui_kit::*;
 use guild_core::Client;
@@ -38,14 +39,15 @@ impl LinkView {
 
 impl Render for LinkView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        crate::says::afresh();
         if let LinkState::Restore(form) = &self.state {
             return div().size_full().bg(t::chat()).text_color(t::text()).flex().items_center().justify_center().child(form.clone()).into_any_element();
         }
         let body: AnyElement = match &self.state {
-            LinkState::Waiting => div().text_color(t::muted()).child("Asking Signal for a link code…").into_any_element(),
-            LinkState::Finishing => div().text_color(t::muted()).child(guild_core::linking::SETTING_UP).into_any_element(),
+            LinkState::Waiting => div().text_color(t::muted()).words("Asking Signal for a link code…").into_any_element(),
+            LinkState::Finishing => div().text_color(t::muted()).words(guild_core::linking::SETTING_UP).into_any_element(),
             LinkState::Restore(_) => unreachable!(),
-            LinkState::Failed(e) => div().text_color(t::danger()).max_w(px(420.)).child(SharedString::from(e.clone())).into_any_element(),
+            LinkState::Failed(e) => div().text_color(t::danger()).max_w(px(420.)).words(e.clone()).into_any_element(),
             LinkState::Url { size, modules, .. } => qr_grid(*size, modules, 6.0).into_any_element(),
         };
         let scanning = !matches!(self.state, LinkState::Finishing);
@@ -58,9 +60,9 @@ impl Render for LinkView {
             .items_center()
             .justify_center()
             .gap_4()
-            .child(div().text_size(px(24.)).font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(self.title))
+            .child(div().text_size(px(24.)).font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(self.title))
             // Once the phone said yes there's nothing left to scan.
-            .children(scanning.then(|| div().text_color(t::muted()).max_w(px(460.)).text_center().child(guild_core::linking::SCAN)))
+            .children(scanning.then(|| div().text_color(t::muted()).max_w(px(460.)).text_center().words(guild_core::linking::SCAN)))
             .child(body)
             .children(scanning.then(|| div().text_xs().text_color(t::faint()).max_w(px(460.)).text_center().child(
                 "This computer becomes a linked device, like Signal Desktop. When your phone asks, choose Transfer to bring your message history here too; otherwise it sees new messages from now on.",

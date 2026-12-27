@@ -117,8 +117,8 @@ impl GuildApp {
                 .border_color(if unviewed > 0 { t::accent() } else { t::chat() })
                 .cursor_pointer()
                 .hover(|st| st.rounded(px(16.)).bg(t::green()))
-                .tooltip_text(tip)
                 .child(tw::icon("circle-dashed", px(22.)).text_color(t::green()))
+                .says_tip(tip)
                 .on_click(cx.listener(|this, _, window, cx| this.open_stories(None, window, cx)))
                 .into_any_element(),
         )
@@ -276,12 +276,14 @@ impl GuildApp {
                 .right_0()
                 .flex()
                 .justify_center()
-                .child(div().px_4().py_2().rounded(px(8.)).bg(rgba(0x202225ee)).text_color(rgb(0xffffff)).text_sm().child(SharedString::from(n.clone())))
+                .child(div().px_4().py_2().rounded(px(8.)).bg(rgba(0x202225ee)).text_color(rgb(0xffffff)).text_sm().words(n.clone()))
         });
         let confirm = s.confirm.clone().map(|c| self.render_story_confirm(c, cx));
         let overlay = div()
             .id("stories-screen")
             .track_focus(&focus)
+            .over()
+            .aria_label("Stories")
             .absolute()
             .top_0()
             .left_0()
@@ -315,6 +317,7 @@ impl GuildApp {
             .flex()
             .items_center()
             .justify_center()
+            // Spoken: Cancel, in it.
             .on_click(cx.listener(|this, _, _, cx| {
                 if let Some(s) = this.stories.open.as_mut() {
                     s.confirm = None;
@@ -332,6 +335,7 @@ impl GuildApp {
                     .flex()
                     .flex_col()
                     .gap_3()
+                    // Spoken: what's in it.
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(SharedString::from(title)))
                     .child(div().text_sm().text_color(t::text()).child(SharedString::from(body)))
@@ -451,7 +455,7 @@ pub(super) fn settings_section(app: Entity<GuildApp>, cx: &App) -> AnyElement {
         .flex_col()
         .gap_1()
         .pb_4()
-        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("STORIES"))
+        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("STORIES"))
         .child(
             div()
                 .flex()
@@ -464,10 +468,10 @@ pub(super) fn settings_section(app: Entity<GuildApp>, cx: &App) -> AnyElement {
                         .flex()
                         .flex_col()
                         .gap_0p5()
-                        .child(div().text_color(t::text_strong()).child("Share & view stories"))
-                        .child(div().text_sm().text_color(t::muted()).child("Signal's stories: photos, videos and text that disappear after 24 hours. Your phone has the same setting.")),
+                        .child(div().text_color(t::text_strong()).words("Share & view stories"))
+                        .child(div().text_sm().text_color(t::muted()).words("Signal's stories: photos, videos and text that disappear after 24 hours. Your phone has the same setting.")),
                 )
-                .child(div().flex_none().child(gpui_kit::component::switch::Switch::new("stories-on").checked(on).on_click(move |on: &bool, window, cx| {
+                .child(div().flex_none().child(gpui_kit::component::switch::Switch::new("stories-on").accessibility_label("Share & view stories").checked(on).on_click(move |on: &bool, window, cx| {
                     if *on {
                         app.update(cx, |a, cx| a.set_stories(true, cx));
                     } else {

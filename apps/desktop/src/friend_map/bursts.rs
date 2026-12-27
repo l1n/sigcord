@@ -4,6 +4,7 @@
 //! and sent, and every word, are core's (guild_core::friend_map::shape).
 //! With reduced motion nothing flies: the count alone shows.
 
+use crate::says::Says as _;
 use super::pins::lifted;
 use super::*;
 use guild_core::friend_map::shape::{Answer, AskKind, AskView, Burst, BurstArt, BurstView};
@@ -375,6 +376,7 @@ impl MapScreen {
             out.push(self.render_from(ask, burst, cx));
         }
         if let Some(more) = more {
+            let more = if all { WORDS.close.to_string() } else { more };
             out.push(
                 div()
                     .id("map-incoming-more")
@@ -387,7 +389,8 @@ impl MapScreen {
                     .text_color(t::text_strong())
                     .cursor_pointer()
                     .occlude()
-                    .child(SharedString::from(if all { WORDS.close.to_string() } else { more }))
+                    .child(SharedString::from(more.clone()))
+                    .says(more)
                     .on_click(cx.listener(|m, _, _, cx| {
                         m.bursts.all = !m.bursts.all;
                         cx.notify();
@@ -468,8 +471,8 @@ impl MapScreen {
                     .rounded_full()
                     .cursor_pointer()
                     .hover(|s| s.bg(t::hover_strong()))
-                    .tooltip_text(WORDS.close)
                     .child(tw::icon("x", px(14.)).text_color(t::muted()))
+                    .says_tip(WORDS.close)
                     .on_click(cx.listener(move |m, _, _, cx| {
                         m.bursts.away.extend(keys.iter().cloned());
                         cx.notify();

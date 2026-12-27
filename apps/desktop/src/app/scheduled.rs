@@ -119,25 +119,17 @@ impl GuildApp {
         if !on {
             return None;
         }
+        let mine = self.chat_mine(at == Stage::Thread);
         let (id, size, icon) = match at {
             Stage::Channel => ("send", 32., 20.),
             Stage::Thread => ("thread-send", 28., 17.),
         };
+        let button = div().id(id).debug_selector(move || id.into()).size(px(size)).flex_none().flex().items_center().justify_center().rounded(px(4.)).cursor_pointer();
         Some(
-            div()
-                .id(id)
-                .debug_selector(move || id.into())
-                .size(px(size))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(4.))
-                .cursor_pointer()
-                .hover(|s| s.bg(t::hover_strong()))
+            chat_style::send_icon(mine, button, px(icon))
                 // Not over its menu: a press leaves one about to show.
                 .when(self.schedules.menu.is_none(), |d| d.tooltip_text("Send Message"))
-                .child(tw::icon("send-horizontal", px(icon)).text_color(t::link()))
+                .says("Send Message")
                 .on_click(cx.listener(move |this, _, w, cx| match at {
                     Stage::Channel => this.send(w, cx),
                     Stage::Thread => this.send_in_thread(w, cx),
@@ -164,6 +156,7 @@ impl GuildApp {
                 .gap_2()
                 .child(tw::icon(icon, px(16.)))
                 .child(SharedString::from(label.to_string()))
+                .says(label.to_string())
         };
         let mut panel = div()
             .id("schedule-menu")
@@ -180,7 +173,7 @@ impl GuildApp {
             .gap_0p5()
             .text_sm()
             .font_weight(FontWeight::MEDIUM)
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            .closes(cx.listener(|this, _, _, cx| {
                 this.close_schedule_menu();
                 cx.notify();
             }))
@@ -271,6 +264,7 @@ impl GuildApp {
     }
 
     fn scheduled_line(&self, id: &'static str, text: String, alert: bool, place: Where, cx: &mut Context<Self>) -> AnyElement {
+        let said = guild_core::spoken::line([text.clone(), sched::SEE_ALL.to_string()]);
         div()
             .id(id)
             .debug_selector(move || id.into())
@@ -288,6 +282,7 @@ impl GuildApp {
             .child(tw::icon(if alert { "clock-alert" } else { "calendar-clock" }, px(16.)).text_color(if alert { t::danger_text() } else { t::muted() }))
             .child(div().flex_1().min_w(px(0.)).truncate().child(SharedString::from(text)))
             .child(div().flex_none().text_color(t::link()).child(sched::SEE_ALL))
+            .says(said)
             .on_click(cx.listener(move |this, _, w, cx| this.open_scheduled_list(place.clone(), w, cx)))
             .into_any_element()
     }
@@ -609,7 +604,7 @@ impl Render for Picker {
 fn pick_time(title: &'static str, start: u64, held: Option<Entity<Held>>, ok: impl Fn(u64, &mut Window, &mut App) -> Result<(), String> + 'static, window: &mut Window, cx: &mut App) {
     let off = crate::local_time::offset_at(start);
     let date = forms::input(window, cx, "YYYY-MM-DD", &events::date_str(start, off));
-    let time = forms::input(window, cx, "9:00 PM", &events::time_str(start, off));
+    let time = forms::input(window, cx, events::like(21), &events::time_str(start, off));
     let picker = cx.new(|cx| {
         let hear = |f: &Entity<InputState>, cx: &mut Context<Picker>| {
             cx.subscribe(f, |me: &mut Picker, _, ev: &InputEvent, cx| {

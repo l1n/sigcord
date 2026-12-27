@@ -169,7 +169,9 @@ async fn calls_ring_or_leave_word() {
     w.turn_on(&work);
     heard(&mut notes);
     let line = |who: &Client| you.messages(&dm(who), 50, None).into_iter().rev().find_map(|m| m.call).map(|c| (c.state, c.text));
-    let rings = |who: &Client, id| BackendEvent::Call { group: dm(who), peer: who.me(), at: now_ms(), id, update: CallUpdate::Ringing { video: true } };
+    // Each at its own time: two of one person's at the same one are one line.
+    let start = now_ms();
+    let rings = |who: &Client, id| BackendEvent::Call { group: dm(who), peer: who.me(), at: start + id, id, update: CallUpdate::Ringing { video: true } };
 
     // Linus isn't in it: the calling engine never hears of his call, and
     // there's word of it in the chat at once, as in Signal.
@@ -193,6 +195,22 @@ async fn calls_ring_or_leave_word() {
     you.apply(rings(&w.linus, 3)).await;
     assert_eq!(within("Linus' offer", signals.recv()).await.unwrap().signal, offer(3));
     assert_eq!(heard(&mut notes), ["Linus: 📞 Incoming video call"]);
+}
+
+/// A call missed while we were in another notifies as it's logged, not at
+/// the next save or with the next thing to come (here neither does).
+#[tokio::test]
+async fn a_call_missed_while_busy_notifies_at_once() {
+    use guild_core::backend::Backend;
+    let net = MockNetwork::new();
+    let (you_b, ada_b) = (net.account("You"), net.account("Ada"));
+    let you = Client::start(Arc::new(you_b.clone()), ClientOptions { save_interval: Duration::from_secs(3600), ..opts(None) }).await;
+    let chat = dm_group(&ada_b.me()).unwrap();
+    // We write first, so it isn't a message request.
+    you.send_text(&chat, "hello", None).await.unwrap();
+    let mut notes = you.notifications();
+    guild_core::calls::log_busy(&you, &ada_b.me(), 1, now_ms()).await;
+    assert_eq!(heard(&mut notes), ["Ada: 📞 Missed voice call"]);
 }
 
 #[tokio::test]

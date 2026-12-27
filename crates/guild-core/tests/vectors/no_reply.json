@@ -1,0 +1,22 @@
+{
+ "about": "What's said before a poll or view-once media goes while a reply is being written: neither carries one on Signal, and the reply waits for the next message.",
+ "core": "guild_core::attach_menu::no_reply",
+ "pure": "no_reply",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "what": "poll",
+    "who": "Ada"
+   },
+   "out": "A Signal poll can't be a reply. Your reply to Ada waits for your next message."
+  },
+  {
+   "in": {
+    "what": "view_once",
+    "who": "Bo"
+   },
+   "out": "View-once media can't be a reply. Your reply to Bo waits for your next message."
+  }
+ ]
+}

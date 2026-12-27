@@ -4,6 +4,7 @@
 
 use crate::app::GuildApp;
 use crate::media;
+use crate::says::Words as _;
 use crate::theme as t;
 use crate::twemoji as tw;
 use gpui_kit::component::button::*;
@@ -141,10 +142,10 @@ impl TemplateForm {
 
 impl Render for TemplateForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let label = |s: &'static str| div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(s);
+        let label = |s: &'static str| div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(s);
         let parsed: AnyElement = match &self.parsed {
-            None => div().pt_1().text_xs().text_color(t::faint()).child("Paste a template someone shared, or open a .json file.").into_any_element(),
-            Some(Err(e)) => div().pt_1().text_xs().text_color(t::danger_text()).child(SharedString::from(e.clone())).into_any_element(),
+            None => div().pt_1().text_xs().text_color(t::faint()).words("Paste a template someone shared, or open a .json file.").into_any_element(),
+            Some(Err(e)) => div().pt_1().text_xs().text_color(t::danger_text()).words(e.clone()).into_any_element(),
             Some(Ok(t)) => div()
                 .pt_1()
                 .flex()
@@ -153,7 +154,7 @@ impl Render for TemplateForm {
                 .text_xs()
                 .text_color(t::green())
                 .child(tw::icon("circle-check", px(12.)).text_color(t::green()))
-                .child(SharedString::from(format!("{} — {}", t.name, t.summary())))
+                .words(format!("{} — {}", t.name, t.summary()))
                 .into_any_element(),
         };
         let progress: Option<AnyElement> = match &self.step {
@@ -175,18 +176,18 @@ impl Render for TemplateForm {
                                 .flex_1()
                                 .flex()
                                 .flex_col()
-                                .child(div().text_sm().text_color(t::text_strong()).child(SharedString::from(format!("Creating {n} Signal group{} for the channels…", if *n == 1 { "" } else { "s" }))))
-                                .child(div().text_xs().text_color(t::muted()).child(SharedString::from(format!("Each channel is its own Signal group, made one at a time. {secs}s so far.")))),
+                                .child(div().text_sm().text_color(t::text_strong()).words(format!("Creating {n} Signal group{} for the channels…", if *n == 1 { "" } else { "s" })))
+                                .child(div().text_xs().text_color(t::muted()).words(format!("Each channel is its own Signal group, made one at a time. {secs}s so far."))),
                         )
                         .into_any_element(),
                 )
             }
-            Step::Failed(e) => Some(div().mt_3().text_sm().text_color(t::danger_text()).child(SharedString::from(format!("Couldn't create the server: {e}"))).into_any_element()),
+            Step::Failed(e) => Some(div().mt_3().text_sm().text_color(t::danger_text()).words(format!("Couldn't create the server: {e}")).into_any_element()),
         };
         div()
             .flex()
             .flex_col()
-            .child(div().text_sm().text_color(t::muted()).child("A template brings channels, categories, roles, permissions, AutoMod and rules. Not members, messages or emoji."))
+            .child(div().text_sm().text_color(t::muted()).words("A template brings channels, categories, roles, permissions, AutoMod and rules. Not members, messages or emoji."))
             .child(
                 div()
                     .pt_3()
@@ -194,13 +195,13 @@ impl Render for TemplateForm {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("TEMPLATE"))
+                    .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("TEMPLATE"))
                     .child(Button::new("open-template").ghost().label("Open File…").on_click(cx.listener(|f, _, w, cx| f.open_file(w, cx)))),
             )
-            .child(div().h(px(150.)).child(Textarea::new(&self.json).h_full()))
+            .child(div().h(px(150.)).child(Textarea::new(&self.json).aria_label("Template").h_full()))
             .child(parsed)
             .child(label("SERVER NAME"))
-            .child(Input::new(&self.name))
+            .child(Input::new(&self.name).aria_label("Server name"))
             .children(progress)
     }
 }
@@ -247,7 +248,7 @@ pub fn open_from_template(app: Entity<GuildApp>, json: Option<String>, window: &
 pub fn settings_body(app: &Entity<GuildApp>, sid: &guild_core::ServerId, cx: &mut App) -> (AnyElement, Option<String>) {
     let json = app.read(cx).client.export_template(sid);
     let body: AnyElement = match &json {
-        Err(e) => div().text_sm().text_color(t::danger_text()).child(SharedString::from(e.to_string())).into_any_element(),
+        Err(e) => div().text_sm().text_color(t::danger_text()).words(e.to_string()).into_any_element(),
         Ok(j) => {
             let summary_line = Template::parse(j).map(|t| t.summary()).unwrap_or_default();
             let preview: String = j.lines().take(40).collect::<Vec<_>>().join("\n");
@@ -255,7 +256,7 @@ pub fn settings_body(app: &Entity<GuildApp>, sid: &guild_core::ServerId, cx: &mu
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(div().flex().items_center().gap_2().text_sm().text_color(t::text_strong()).child(tw::icon("layout-template", px(16.)).text_color(t::muted())).child(SharedString::from(summary_line)))
+                .child(div().flex().items_center().gap_2().text_sm().text_color(t::text_strong()).child(tw::icon("layout-template", px(16.)).text_color(t::muted())).words(summary_line))
                 .child(
                     div()
                         .id("template-json")
@@ -267,7 +268,7 @@ pub fn settings_body(app: &Entity<GuildApp>, sid: &guild_core::ServerId, cx: &mu
                         .text_xs()
                         .font_family(crate::theme::MONO)
                         .text_color(t::muted())
-                        .child(SharedString::from(preview)),
+                        .words(preview),
                 )
                 .into_any_element()
         }

@@ -12,9 +12,13 @@ use guild_core::new_message::NewMessagePerson;
 use guild_core::share_contact::{view, words, Draft, Field, View, EMAIL_MAX, NAME_MAX, NUMBER_MAX};
 
 impl GuildApp {
-    /// The ⊕ menu's Contact.
-    pub(super) fn open_share_contact(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<ShareContact>> {
+    /// The ⊕ menu's Contact, in that composer's chat or thread.
+    pub(super) fn open_share_contact(&mut self, at: paste::Stage, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<ShareContact>> {
         let group = self.selected_gid()?;
+        let thread = match at {
+            paste::Stage::Channel => None,
+            paste::Stage::Thread => Some(self.thread.as_ref().map(|t| (t.server.clone(), t.id.clone()))?),
+        };
         self.composer_picker = None;
         let w = words();
         let field = |hint: &'static str, max: usize, window: &mut Window, cx: &mut Context<Self>| cx.new(|cx| InputState::new(window, cx).placeholder(hint).validate(move |s, _| s.chars().count() <= max));
@@ -33,7 +37,7 @@ impl GuildApp {
                     _ => cx.notify(),
                 }));
             }
-            let mut f = ShareContact { app, client, rt, group, search: search.clone(), name, number, email, people: vec![], loaded: false, fields: None, said: None, busy: false, _subs: subs };
+            let mut f = ShareContact { app, client, rt, group, thread, search: search.clone(), name, number, email, people: vec![], loaded: false, fields: None, said: None, busy: false, _subs: subs };
             f.load(cx);
             f
         });
@@ -46,7 +50,7 @@ impl GuildApp {
 
     #[allow(dead_code)]
     pub fn debug_share_contact(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<ShareContact>> {
-        self.open_share_contact(window, cx)
+        self.open_share_contact(paste::Stage::Channel, window, cx)
     }
 }
 
@@ -57,6 +61,8 @@ pub struct ShareContact {
     rt: crate::bridge::Rt,
     /// Where it goes: the chat it was opened over.
     group: GroupId,
+    /// Or that server's thread.
+    thread: Option<(ServerId, String)>,
     search: Entity<InputState>,
     name: Entity<InputState>,
     number: Entity<InputState>,
@@ -145,8 +151,14 @@ impl ShareContact {
         if self.busy || self.fields.is_none() || draft.card().is_err() {
             return;
         }
-        let (c, g) = (self.client.clone(), self.group);
-        let h = self.rt.spawn(async move { c.share_contact(&g, &draft).await });
+        let (c, g, thread) = (self.client.clone(), self.group, self.thread.clone());
+        let in_thread = thread.is_some();
+        let h = self.rt.spawn(async move {
+            match thread {
+                Some((sid, id)) => c.share_contact_in_thread(&sid, &id, &draft).await,
+                None => c.share_contact(&g, &draft).await,
+            }
+        });
         (self.busy, self.said) = (true, None);
         let app = self.app.clone();
         cx.spawn_in(window, async move |this, cx| {
@@ -164,6 +176,8 @@ impl ShareContact {
                 cx.notify();
             });
             let _ = app.update(cx, |a, cx| match (r, here.is_ok()) {
+                // (A thread goes to its end by itself: reload_thread.)
+                (Ok(()), _) if in_thread => {}
                 (Ok(()), _) => a.scroll.scroll_to_bottom(),
                 (Err(e), false) => a.notify_error(e, cx),
                 (Err(_), true) => {}
@@ -210,6 +224,7 @@ impl ShareContact {
                     .child(div().text_color(t::text_strong()).font_weight(FontWeight::MEDIUM).child(w.type_in))
                     .child(div().text_xs().text_color(t::muted()).child(w.type_in_note)),
             )
+            .says(guild_core::spoken::line([w.type_in.to_string(), w.type_in_note.to_string()]))
             .on_click(cx.listener(|f, _, w, cx| f.begin(Draft::default(), w, cx)));
         people_picker::picker("sc-list", &self.search, rows, (self.loaded && self.people.is_empty()).then_some(w.nobody)).child(div().h(px(1.)).bg(t::border())).child(type_in)
     }
@@ -230,7 +245,7 @@ impl ShareContact {
                         }
                         cx.notify();
                     })))
-                    .child(div().pl(px(26.)).text_xs().text_color(t::muted()).child(SharedString::from(r.note.clone()))),
+                    .child(div().pl(px(26.)).text_xs().text_color(t::muted()).words(r.note.clone())),
             );
         }
         let face = v.photo.as_deref().map(|who| self.face(who, &v.preview.name, 48., cx));
@@ -238,8 +253,8 @@ impl ShareContact {
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().text_sm().text_color(t::muted()).child(w.note))
-            .child(div().flex().flex_col().child(forms::label(w.name.to_uppercase())).child(Input::new(&self.name)))
+            .child(div().text_sm().text_color(t::muted()).words(w.note))
+            .child(div().flex().flex_col().child(forms::label(w.name.to_uppercase())).child(Input::new(&self.name).aria_label(w.name)))
             .when(!v.rows.is_empty(), |d| d.child(div().flex().flex_col().child(forms::label(w.choose.to_uppercase())).child(ticks)))
             .child(div().flex().flex_col().gap_2().child(Input::new(&self.number)).child(Input::new(&self.email)))
             .child(div().flex().flex_col().child(forms::label(w.preview.to_uppercase())).child(div().debug_selector(|| "sc-preview".into()).child(special::contact_preview(&v.preview, face))))
@@ -267,7 +282,7 @@ impl ShareContact {
 
 impl Render for ShareContact {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let said = |why: String, red: bool| div().text_sm().text_color(if red { t::danger_text() } else { t::muted() }).child(SharedString::from(why));
+        let said = |why: String, red: bool| div().text_sm().text_color(if red { t::danger_text() } else { t::muted() }).words(why);
         let body = div().flex().flex_col().gap_3();
         let Some(fields) = self.fields.clone() else {
             return body.child(self.render_list(cx)).children(self.said.clone().map(|e| said(e, true)));

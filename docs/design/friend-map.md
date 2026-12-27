@@ -654,6 +654,10 @@ the settings, so a face is never under two layers; the stage is told its
 width (`View::left`) and keeps whoever we follow in the middle of the rest.
 ←/→ go from friend to friend, a drag with Shift turns the map, and bursts
 and asks show on the map instead of as notifications while it's in front.
+What's pressed in a share's editor stays under the pointer as its choices
+change: the words under the modes take the room of the longest, the line over
+them in their row keeps its place, and a chosen button is as wide as the
+others.
 
 The ground is made of pictures (`friend_map/cells.rs`), as on the phone and
 for the same reason: drawn anew each frame, a city's streets take most of

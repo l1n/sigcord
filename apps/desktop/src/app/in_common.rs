@@ -73,7 +73,7 @@ impl Render for AllInCommon {
                     .debug_selector(|| "in-common-all".into())
                     .h(px(420.))
                     .overflow_y_scroll()
-                    .children(empty.map(|e| div().py_6().flex().justify_center().text_color(t::muted()).child(SharedString::from(e))))
+                    .children(empty.map(|e| div().py_6().flex().justify_center().text_color(t::muted()).words(e)))
                     .child(list(&found, self.open.clone(), None)),
             )
     }
@@ -82,7 +82,7 @@ impl Render for AllInCommon {
 /// "Show all 71", or a server's "+9 more": the way to the whole list.
 fn more(d: Stateful<Div>, label: &str, all: &All) -> Stateful<Div> {
     let all = all.clone();
-    d.cursor_pointer().text_color(t::link()).hover(|s| s.underline()).child(SharedString::from(label.to_string())).on_click(move |_, w, cx| all(w, cx))
+    d.cursor_pointer().text_color(t::link()).hover(|s| s.underline()).child(SharedString::from(label.to_string())).says(label.to_string()).on_click(move |_, w, cx| all(w, cx))
 }
 
 /// A channel kind's icon (a channel editor key): core's, as the channel
@@ -119,8 +119,9 @@ pub fn summary(id: &'static str, ic: &InCommon, open: bool) -> Stateful<Div> {
         .text_color(t::text())
         .when(any, |d| d.cursor_pointer().hover(|s| s.text_color(t::text_strong())))
         .child(tw::icon("users", px(14.)).text_color(t::muted()))
-        .child(div().flex_1().min_w(px(0.)).child(SharedString::from(ic.summary.clone())))
-        .when(any, |d| d.child(tw::icon(if open { "chevron-down" } else { "chevron-right" }, px(14.)).text_color(t::muted())))
+        // Read with the button below, when there's something to open.
+        .child(if any { div().flex_1().min_w(px(0.)).child(SharedString::from(ic.summary.clone())) } else { div().flex_1().min_w(px(0.)).words(ic.summary.clone()) })
+        .when(any, |d| d.child(tw::icon(if open { "chevron-down" } else { "chevron-right" }, px(14.)).text_color(t::muted())).says(ic.summary.clone()).aria_expanded(open))
 }
 
 /// Each server (with the channels we share under it, as chips) and each
@@ -146,6 +147,7 @@ pub fn list(ic: &InCommon, open: Open, all: Option<All>) -> Div {
             .child(badge(s.icon_emoji.as_deref(), &s.name, 20.))
             .child(div().min_w(px(0.)).text_sm().font_weight(FontWeight::MEDIUM).text_color(t::text_strong()).child(tw::line(&s.name, px(16.))))
             .children(s.nickname.as_deref().map(|n| div().min_w(px(0.)).text_xs().text_color(t::muted()).child(tw::line(&format!("as {n}"), px(14.)))))
+            .says(s.name.clone())
             .on_click(move |_, w, cx| o(sid.clone(), first.clone(), w, cx));
         let mut chips = div().flex().flex_wrap().gap_1().pl(px(32.));
         for (j, c) in s.channels.iter().take(few(s.few_channels)).enumerate() {
@@ -166,6 +168,7 @@ pub fn list(ic: &InCommon, open: Open, all: Option<All>) -> Div {
                     .hover(|s| s.bg(t::selected()).text_color(t::text_strong()))
                     .child(tw::icon(kind_icon(&c.kind), px(11.)).text_color(t::muted()))
                     .child(SharedString::from(c.name.clone()))
+                    .says(c.name.clone())
                     .on_click(move |_, w, cx| o(Some(sid.clone()), Some(group.clone()), w, cx)),
             );
         }
@@ -190,6 +193,7 @@ pub fn list(ic: &InCommon, open: Open, all: Option<All>) -> Div {
                 .hover(|s| s.bg(t::hover_strong()))
                 .child(div().size(px(20.)).flex_none().rounded_full().bg(t::hover_strong()).flex().items_center().justify_center().child(tw::icon("users", px(12.)).text_color(t::text())))
                 .child(div().min_w(px(0.)).text_sm().text_color(t::text_strong()).child(tw::line(&g.name, px(16.))))
+                .says(g.name.clone())
                 .on_click(move |_, w, cx| o(None, Some(group.clone()), w, cx)),
         );
     }
@@ -226,6 +230,7 @@ fn intro(ic: &InCommon, request: bool, open: Open, all: All) -> Div {
             .hover(|s| s.bg(t::selected()).text_color(t::text_strong()))
             .child(lead)
             .child(tw::line(name, px(16.)))
+            .says(name.to_string())
             .on_click(move |_, w, cx| open(server.clone(), group.clone(), w, cx))
     };
     for (i, s) in ic.servers.iter().take(ic.few_servers).enumerate() {
@@ -254,7 +259,7 @@ fn intro(ic: &InCommon, request: bool, open: Open, all: All) -> Div {
                 .text_sm()
                 .text_color(color)
                 .child(tw::icon(if warn { "triangle-alert" } else { "users" }, px(14.)).text_color(color))
-                .child(SharedString::from(line)),
+                .words(line),
         )
         .when(ic.count() > 0, |d| d.child(chips))
 }
@@ -309,7 +314,7 @@ impl GuildApp {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(div().pt_2().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("IN COMMON"))
+                .child(div().pt_2().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("IN COMMON"))
                 .child(head)
                 .when(open, |d| d.child(list(&ic, opener, Some(all))))
                 .into_any_element(),

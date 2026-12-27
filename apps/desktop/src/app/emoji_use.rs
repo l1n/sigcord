@@ -14,6 +14,7 @@ impl GuildApp {
     /// The hover bar's quick reactions, before Add Reaction, as Signal's
     /// row of six: a click puts one on, or takes ours back.
     pub(super) fn quick_bar(&mut self, ix: usize, mref: &MessageRef, m: &MessageView, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let words = guild_core::spoken::words();
         let mut bar: Vec<AnyElement> = self
             .client
             .quick_reactions()
@@ -32,8 +33,9 @@ impl GuildApp {
                     .cursor_pointer()
                     .when(mine, |d| d.bg(t::chip_me()))
                     .hover(|s| s.bg(t::hover_strong()))
-                    .tooltip_text(tip)
                     .child(tw::emoji(&e, px(18.)))
+                    .tooltip_text(tip)
+                    .says(if mine { words.take_back } else { words.react_with }.replace("{}", &e))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_reaction(target.clone(), emoji.clone(), !mine, cx)))
                     .into_any_element()
             })
@@ -69,8 +71,8 @@ impl GuildApp {
             .rounded(px(4.))
             .cursor_pointer()
             .hover(|s| s.bg(t::hover_strong()))
-            .tooltip_text("Customize Reactions")
             .child(tw::icon("pencil", px(18.)).text_color(t::muted()))
+            .says_tip("Customize Reactions")
             .on_click(cx.listener(|this, _, w, cx| this.open_customize_reactions(w, cx)))
             .into_any_element()
     }
@@ -185,6 +187,7 @@ impl Render for QuickEditor {
                     .bg(t::chip())
                     .cursor_pointer()
                     .child(tw::emoji(e, px(28.)))
+                    .says_tab(e.clone(), on)
                     .on_click(cx.listener(move |q, _, _, cx| {
                         q.selected = i;
                         cx.notify()
@@ -205,8 +208,8 @@ impl Render for QuickEditor {
                     .cursor_pointer()
                     .when(on, |d| d.bg(t::hover_strong()))
                     .hover(|s| s.bg(t::hover_strong()))
-                    .tooltip_text(CATEGORIES[k])
                     .child(tw::icon(icon, px(18.)).text_color(if on { t::text_strong() } else { t::muted() }))
+                    .says_tip(CATEGORIES[k])
                     .on_click(cx.listener(move |q, _, _, cx| {
                         q.category = k + 1;
                         cx.notify()
@@ -227,8 +230,8 @@ impl Render for QuickEditor {
                     .rounded(px(4.))
                     .cursor_pointer()
                     .hover(|s| s.bg(t::hover_strong()))
-                    .tooltip_text(e.shortcode.as_ref().map(|c| format!(":{c}:")).unwrap_or_else(|| e.name.clone()))
                     .child(tw::emoji_files(&e.emoji, &e.files, px(26.)))
+                    .says_tip(e.shortcode.as_ref().map(|c| format!(":{c}:")).unwrap_or_else(|| e.name.clone()))
                     .on_click(cx.listener(move |q, _, _, cx| {
                         q.pick(emoji.clone());
                         cx.notify()
@@ -238,11 +241,11 @@ impl Render for QuickEditor {
         div()
             .flex()
             .flex_col()
-            .child(div().text_sm().text_color(t::muted()).child("Pick a reaction, then the emoji to put in its place. They show when you hover a message and in calls."))
+            .child(div().text_sm().text_color(t::muted()).words("Pick a reaction, then the emoji to put in its place. They show when you hover a message and in calls."))
             .child(slots)
-            .child(div().pb_2().text_xs().text_color(t::faint()).child(SharedString::from(format!(
+            .child(div().pb_2().text_xs().text_color(t::faint()).words(format!(
                 "{note} Saved on this computer only: sigcord can't change the list your phone keeps in Signal yet, and a change there takes over again."
-            ))))
+            )))
             .child(tabs)
             .child(grid)
     }

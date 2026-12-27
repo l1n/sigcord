@@ -57,10 +57,10 @@ pub(crate) fn type_to_confirm(window: &mut Window, cx: &mut App, ask: guild_core
         let go = go.clone();
         d.title(SharedString::from(ask.title.clone()))
             .w(px(440.))
-            .child(div().text_color(t::text()).child(SharedString::from(ask.body.clone())))
-            .child(div().pt_4().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(SharedString::from(ask.label.to_uppercase())))
-            .child(Input::new(&i))
-            .children(bad.get().then(|| div().pt_1().text_xs().text_color(t::danger_text()).child(SharedString::from(ask.wrong.clone()))))
+            .child(div().text_color(t::text()).words(ask.body.clone()))
+            .child(div().pt_4().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(ask.label.to_uppercase()))
+            .child(Input::new(&i).aria_label(ask.label.clone()))
+            .children(bad.get().then(|| div().pt_1().text_xs().text_color(t::danger_text()).words(ask.wrong.clone())))
             .footer(
                 div()
                     .flex()

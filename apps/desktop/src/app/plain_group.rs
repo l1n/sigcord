@@ -27,6 +27,7 @@ fn menu_item(id: &'static str, label: &'static str) -> Stateful<Div> {
         .cursor_pointer()
         .hover(|s| s.bg(t::accent()).text_color(t::on_accent()))
         .child(label)
+        .says(label)
 }
 
 fn header_button(id: &'static str, icon: &'static str, tip: &'static str) -> Stateful<Div> {
@@ -40,7 +41,7 @@ fn header_button(id: &'static str, icon: &'static str, tip: &'static str) -> Sta
         .rounded(px(4.))
         .cursor_pointer()
         .hover(|s| s.bg(t::hover_strong()))
-        .tooltip_text(tip)
+        .says_tip(tip)
         .child(tw::icon(icon, px(20.)).text_color(t::muted()))
 }
 
@@ -314,7 +315,7 @@ impl GroupSettings {
             .rounded(px(4.))
             .hover(|s| s.bg(t::hover_strong()))
             .child(face)
-            .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).child(tw::line(&m.name, px(16.))))
+            .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).words_line(&m.name, px(16.)))
             .children(chips.into_iter().map(|c| div().px_1p5().rounded(px(3.)).bg(t::hover_strong()).text_xs().text_color(t::muted()).child(c)))
             .children(buttons)
             .into_any_element()
@@ -324,7 +325,7 @@ impl GroupSettings {
 impl Render for GroupSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(v) = self.gid().and_then(|g| self.client.plain_group(&g).ok()) else {
-            return div().text_color(t::muted()).child("You're no longer in this group.").into_any_element();
+            return div().text_color(t::muted()).words("You're no longer in this group.").into_any_element();
         };
         self.load_photo(&v.photo, cx);
         let me = cx.entity();
@@ -357,9 +358,9 @@ impl Render for GroupSettings {
                 );
         } else {
             fields = fields
-                .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(tw::line(&v.title, px(20.))))
-                .when(!v.description.is_empty(), |d| d.child(div().text_sm().text_color(t::text()).child(SharedString::from(v.description.clone()))))
-                .child(div().text_xs().text_color(t::faint()).child("Only admins can change this group's name, description or photo."));
+                .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words_line(&v.title, px(20.)))
+                .when(!v.description.is_empty(), |d| d.child(div().text_sm().text_color(t::text()).words(v.description.clone())))
+                .child(div().text_xs().text_color(t::faint()).words("Only admins can change this group's name, description or photo."));
         }
         details = details.child(fields);
 
@@ -395,6 +396,7 @@ impl Render for GroupSettings {
                         .small()
                         .ghost()
                         .label("Remove as admin")
+                        .accessibility_label(says::of("Remove as admin", &m.name))
                         .on_click(move |_, w, cx| {
                             let who = who.clone();
                             me2.update(cx, |s, cx| s.ask_then(q.clone(), w, cx, move |c, g| {
@@ -412,6 +414,7 @@ impl Render for GroupSettings {
                         .small()
                         .danger()
                         .label("Remove")
+                        .accessibility_label(says::of("Remove", &m.name))
                         .on_click(move |_, w, cx| {
                             let who = who.clone();
                             me2.update(cx, |s, cx| s.ask_then(q.clone(), w, cx, move |c, g| {
@@ -464,7 +467,7 @@ impl Render for GroupSettings {
 
         // The group link.
         let l = &v.link;
-        let mut link = div().flex().flex_col().gap_1().child(div().text_sm().text_color(t::text()).child(SharedString::from(l.line.clone())));
+        let mut link = div().flex().flex_col().gap_1().child(div().text_sm().text_color(t::text()).words(l.line.clone()));
         if l.can_change {
             let (m1, m2) = (me.clone(), me.clone());
             let on = l.on;
@@ -486,7 +489,7 @@ impl Render for GroupSettings {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().id("group-link-url").flex_1().min_w(px(0.)).px_2().py_1().rounded(px(4.)).bg(t::chat()).text_xs().text_color(t::text()).truncate().child(SharedString::from(url.clone())))
+                    .child(div().id("group-link-url").flex_1().min_w(px(0.)).px_2().py_1().rounded(px(4.)).bg(t::chat()).text_xs().text_color(t::text()).truncate().words(url.clone()))
                     .child(Button::new("group-link-copy").small().ghost().label("Copy").on_click(move |_, _, cx| {
                         crate::copied::copy(url.clone(), crate::copied::What::Link, cx);
                     }))
@@ -507,8 +510,8 @@ impl Render for GroupSettings {
                     .min_w(px(0.))
                     .flex()
                     .flex_col()
-                    .child(div().text_sm().text_color(t::text_strong()).child(SharedString::from(pv.title.clone())))
-                    .child(div().text_xs().text_color(t::faint()).child(SharedString::from(pv.description.clone()))),
+                    .child(div().text_sm().text_color(t::text_strong()).words(pv.title.clone()))
+                    .child(div().text_xs().text_color(t::faint()).words(pv.description.clone())),
             );
             if pv.can_change {
                 // Core's answers, in Signal's words (the phone's too).
@@ -521,7 +524,7 @@ impl Render for GroupSettings {
                     }));
                 }
             } else {
-                row = row.child(div().text_sm().text_color(t::muted()).child(SharedString::from(pv.label.clone())));
+                row = row.child(div().text_sm().text_color(t::muted()).words(pv.label.clone()));
             }
             perms = perms.child(row);
         }
@@ -542,7 +545,7 @@ impl Render for GroupSettings {
                     app.update(cx, |a, cx| a.run(cx, move |c| async move { c.leave_plain_group(&group_id(&g).map_err(|e| guild_core::ClientError::Invalid(e.to_string()))?).await }));
                 })
             }))
-            .when(blocked, |d| d.child(div().text_xs().text_color(t::faint()).child(SharedString::from(v.leave_first.clone()))));
+            .when(blocked, |d| d.child(div().text_xs().text_color(t::faint()).words(v.leave_first.clone())));
 
         let _ = window;
         div()
@@ -553,16 +556,16 @@ impl Render for GroupSettings {
             .flex_col()
             .gap_1()
             .when_some(self.said.clone(), |d, (text, bad)| {
-                d.child(div().px_3().py_2().rounded(px(6.)).bg(if bad { t::danger_tint() } else { t::chip_me() }).text_xs().text_color(t::text_strong()).child(SharedString::from(text)))
+                d.child(div().px_3().py_2().rounded(px(6.)).bg(if bad { t::danger_tint() } else { t::chip_me() }).text_xs().text_color(t::text_strong()).words(text))
             })
-            .when(self.busy > 0, |d| d.child(div().text_xs().text_color(t::faint()).child("Saving…")))
+            .when(self.busy > 0, |d| d.child(div().text_xs().text_color(t::faint()).words("Saving…")))
             .child(details)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .child(forms::label("MEMBERS"))
-                    .child(div().pl_2().pt_1().text_xs().text_color(t::faint()).child(SharedString::from(v.member_line.clone())))
+                    .child(div().pl_2().pt_1().text_xs().text_color(t::faint()).words(v.member_line.clone()))
                     .child(div().flex_1())
                     .when(p.add, |d| {
                         let app = self.app.clone();
@@ -654,7 +657,7 @@ impl Render for AddPeople {
         let me = cx.entity();
         let mut list = div().flex().flex_col().gap_1();
         if !self.loaded {
-            list = list.child(div().text_color(t::muted()).child("Loading contacts…"));
+            list = list.child(div().text_color(t::muted()).words("Loading contacts…"));
         } else if self.found.is_empty() {
             let typed = !self.search.read(cx).value().trim().is_empty();
             list = list.child(div().text_color(t::muted()).child(if typed { "No one matches." } else { "Everyone you know is already here." }));
@@ -675,13 +678,13 @@ impl Render for AddPeople {
                         div()
                             .flex()
                             .flex_col()
-                            .child(div().text_color(t::text_strong()).child(SharedString::from(c.label.clone())))
-                            .when_some(c.number.clone(), |d, n| d.child(div().text_xs().text_color(t::faint()).child(SharedString::from(n)))),
+                            .child(div().text_color(t::text_strong()).words(c.label.clone()))
+                            .when_some(c.number.clone(), |d, n| d.child(div().text_xs().text_color(t::faint()).words(n))),
                     )
                     .child(if done {
-                        div().text_xs().text_color(t::green()).child("Added").into_any_element()
+                        div().text_xs().text_color(t::green()).words("Added").into_any_element()
                     } else {
-                        Button::new(("group-add", i)).small().primary().label("Add").on_click(move |_, _, cx| me2.update(cx, |f, cx| f.add(who.clone(), cx))).into_any_element()
+                        Button::new(("group-add", i)).small().primary().label("Add").accessibility_label(says::of("Add", &c.label)).on_click(move |_, _, cx| me2.update(cx, |f, cx| f.add(who.clone(), cx))).into_any_element()
                     }),
             );
         }
@@ -690,10 +693,10 @@ impl Render for AddPeople {
             .flex_col()
             .gap_2()
             .when_some(self.said.clone(), |d, (text, bad)| {
-                d.child(div().px_3().py_2().rounded(px(6.)).bg(if bad { t::danger_tint() } else { t::chip_me() }).text_xs().text_color(t::text_strong()).child(SharedString::from(text)))
+                d.child(div().px_3().py_2().rounded(px(6.)).bg(if bad { t::danger_tint() } else { t::chip_me() }).text_xs().text_color(t::text_strong()).words(text))
             })
             .child(Input::new(&self.search))
-            .child(div().text_xs().text_color(t::faint()).child("Signal adds them at once, or invites them if it can't yet."))
+            .child(div().text_xs().text_color(t::faint()).words("Signal adds them at once, or invites them if it can't yet."))
             .child(div().id("add-people-list").max_h(px(320.)).overflow_y_scroll().child(list))
     }
 }

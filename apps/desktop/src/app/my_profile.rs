@@ -329,7 +329,7 @@ impl MyProfileSettings {
         let short = p.width.min(p.height).max(1) as f64;
         let room = |long: u32| 1.0 - crop.size * short / long.max(1) as f64 > 0.001;
         let slider = |label: &'static str, s: &Entity<SliderState>, on: bool| {
-            div().flex().flex_col().gap_1().child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(label)).child(Slider::new(s).disabled(!on))
+            div().flex().flex_col().gap_1().child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(label)).child(Slider::new(s).accessibility_label(label).disabled(!on))
         };
         div()
             .pt_3()
@@ -357,7 +357,7 @@ impl MyProfileSettings {
                     .child(slider("ZOOM", &self.zoom, true))
                     .child(slider("LEFT ↔ RIGHT", &self.pan_x, room(p.width)))
                     .child(slider("UP ↕ DOWN", &self.pan_y, room(p.height)))
-                    .child(div().text_xs().text_color(t::faint()).child("The circle is how Signal shows it.")),
+                    .child(div().text_xs().text_color(t::faint()).words("The circle is how Signal shows it.")),
             )
             .into_any_element()
     }
@@ -372,8 +372,8 @@ fn counted(label: &'static str, text: &str, max: usize) -> Div {
         .flex()
         .justify_between()
         .text_xs()
-        .child(div().font_weight(FontWeight::BOLD).text_color(t::muted()).child(label))
-        .when(n > 0, |d| d.child(div().text_color(if n > max { t::danger_text() } else { t::faint() }).child(SharedString::from(format!("{n}/{max}")))))
+        .child(div().font_weight(FontWeight::BOLD).text_color(t::muted()).words(label))
+        .when(n > 0, |d| d.child(div().text_color(if n > max { t::danger_text() } else { t::faint() }).words(format!("{n}/{max}"))))
 }
 
 impl Render for MyProfileSettings {
@@ -401,8 +401,8 @@ impl Render for MyProfileSettings {
             .flex()
             .flex_col()
             .pb_4()
-            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("MY PROFILE"))
-            .child(div().pt_0p5().text_sm().text_color(t::muted()).child("Your Signal profile. Everyone you chat with on Signal sees it, here and in the Signal apps."))
+            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("MY PROFILE"))
+            .child(div().pt_0p5().text_sm().text_color(t::muted()).words("Your Signal profile. Everyone you chat with on Signal sees it, here and in the Signal apps."))
             .child(
                 div()
                     .pt_3()
@@ -440,16 +440,16 @@ impl Render for MyProfileSettings {
                 div()
                     .flex()
                     .gap_3()
-                    .child(div().flex_1().min_w(px(0.)).flex().flex_col().child(counted("FIRST NAME", &given, mp::NAME_MAX_CHARS)).child(Input::new(&self.given)))
-                    .child(div().flex_1().min_w(px(0.)).flex().flex_col().child(counted("LAST NAME", &family, mp::NAME_MAX_CHARS)).child(Input::new(&self.family))),
+                    .child(div().flex_1().min_w(px(0.)).flex().flex_col().child(counted("FIRST NAME", &given, mp::NAME_MAX_CHARS)).child(Input::new(&self.given).aria_label("First name")))
+                    .child(div().flex_1().min_w(px(0.)).flex().flex_col().child(counted("LAST NAME", &family, mp::NAME_MAX_CHARS)).child(Input::new(&self.family).aria_label("Last name"))),
             )
             .child(counted("ABOUT", &about, mp::ABOUT_MAX_CHARS))
             .child(
                 div()
                     .flex()
                     .gap_2()
-                    .child(div().w(px(64.)).flex_none().child(Input::new(&self.emoji)))
-                    .child(div().flex_1().min_w(px(0.)).child(Input::new(&self.about))),
+                    .child(div().w(px(64.)).flex_none().child(Input::new(&self.emoji).aria_label("About, emoji")))
+                    .child(div().flex_1().min_w(px(0.)).child(Input::new(&self.about).aria_label("About"))),
             )
             .child(
                 div()
@@ -459,9 +459,9 @@ impl Render for MyProfileSettings {
                     .gap_2()
                     .child(Button::new("profile-save").primary().label(if self.busy { "Saving…" } else { "Save Profile" }).disabled(!ready || !changed).on_click(cx.listener(|f, _, w, cx| f.save(w, cx))))
                     .when(changed && ready, |d| d.child(Button::new("profile-reset").ghost().label("Reset").on_click(cx.listener(|f, _, w, cx| f.reset(w, cx)))))
-                    .when(self.loaded.is_none() && self.said.is_none(), |d| d.child(div().text_sm().text_color(t::faint()).child("Loading your profile…"))),
+                    .when(self.loaded.is_none() && self.said.is_none(), |d| d.child(div().text_sm().text_color(t::faint()).words("Loading your profile…"))),
             )
-            .children(self.said.as_ref().map(|(text, err)| div().pt_1().text_sm().text_color(if *err { t::danger_text() } else { t::green() }).child(SharedString::from(text.clone()))))
+            .children(self.said.as_ref().map(|(text, err)| div().pt_1().text_sm().text_color(if *err { t::danger_text() } else { t::green() }).words(text.clone())))
             .child(div().pt_5().child(self.username.clone()))
     }
 }

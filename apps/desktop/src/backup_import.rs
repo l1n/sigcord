@@ -5,6 +5,7 @@
 
 use crate::app::GuildApp;
 use crate::bridge::Rt;
+use crate::says::Words as _;
 use crate::theme as t;
 use crate::twemoji as tw;
 use gpui_kit::component::button::*;
@@ -103,7 +104,7 @@ impl ImportView {
 
 impl Render for ImportView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let d = div().flex().flex_col().gap_4().child(div().text_sm().text_color(t::text()).child(WORDS.how));
+        let d = div().flex().flex_col().gap_4().child(div().text_sm().text_color(t::text()).words(WORDS.how));
         if self.checking {
             return d.child(
                 div()
@@ -112,7 +113,7 @@ impl Render for ImportView {
                     .gap_2()
                     .text_color(t::muted())
                     .child(tw::icon("loader", px(16.)))
-                    .child(div().flex_1().child(WORDS.checking))
+                    .child(div().flex_1().words(WORDS.checking))
                     .child(Button::new("import-cancel").ghost().label(WORDS.cancel).on_click(cx.listener(|v, _, _, _| v.client.stop_import()))),
             );
         }
@@ -125,7 +126,7 @@ impl Render for ImportView {
                 .flex_col()
                 .gap_1()
                 .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(r.title()))
-                .child(div().text_sm().text_color(t::muted()).child(SharedString::from(r.detail())))
+                .child(div().text_sm().text_color(t::muted()).words(r.detail()))
         }))
         .when(needs_key, |d| d.child(Input::new(&self.key).mask_toggle()))
         .child(
@@ -153,8 +154,8 @@ pub fn settings_row(app: Entity<GuildApp>) -> Option<Div> {
                     .flex()
                     .flex_col()
                     .gap_0p5()
-                    .child(div().text_color(t::text_strong()).child(WORDS.title))
-                    .child(div().text_sm().text_color(t::muted()).child(WORDS.about)),
+                    .child(div().text_color(t::text_strong()).words(WORDS.title))
+                    .child(div().text_sm().text_color(t::muted()).words(WORDS.about)),
             )
             .child(div().flex_none().child(Button::new("backup-import").label("Import…").on_click(move |_, w, cx| {
                 let a = app.read(cx);

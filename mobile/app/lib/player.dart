@@ -428,7 +428,7 @@ mixin _GifSlot<T extends StatefulWidget> on State<T> {
   /// Under Reduce Motion, ▶ over it; a tap starts it.
   Widget slot(Widget child) {
     if (!_still || _started) return child;
-    return GestureDetector(
+    return Semantics(button: true, label: 'Play', child: GestureDetector(
       onTap: () {
         setState(() => _started = true);
         GifHub.instance._plan();
@@ -437,7 +437,7 @@ mixin _GifSlot<T extends StatefulWidget> on State<T> {
         child,
         const Positioned.fill(child: Center(child: _PlayCircle(key: ValueKey('gif-play'), size: 48))),
       ]),
-    );
+    ));
   }
 }
 
@@ -458,14 +458,15 @@ Widget _badge(String text, {IconData? icon, bool top = false}) => Positioned(
       left: 6,
       top: top ? 6 : null,
       bottom: top ? null : 6,
-      child: Container(
+      // What it's on says it already.
+      child: ExcludeSemantics(child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
         decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.65), borderRadius: BorderRadius.circular(4)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           if (icon != null) ...[Icon(icon, size: 12, color: Colors.white), const SizedBox(width: 3)],
           Text(text, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Colors.white)),
         ]),
-      ),
+      )),
     );
 
 /// The box a video shows in, in the chat.
@@ -558,7 +559,7 @@ class _InlineGifVideoState extends State<InlineGifVideo> with _GifSlot<InlineGif
     final poster = info?.poster == null ? null : Image.memory(info!.poster!, fit: BoxFit.cover, gaplessPlayback: true);
     return Padding(
       padding: const EdgeInsets.only(top: 6),
-      child: GestureDetector(
+      child: Semantics(button: true, child: GestureDetector(
         onTap: () => viewAttachment(context, widget.store, widget.a, msg: widget.msg, thumb: info?.poster),
         child: Semantics(
           label: 'GIF',
@@ -579,7 +580,7 @@ class _InlineGifVideoState extends State<InlineGifVideo> with _GifSlot<InlineGif
             ),
           ),
         ),
-      ),
+      )),
     );
   }
 }
@@ -619,11 +620,10 @@ class _InlineVideoState extends State<InlineVideo> {
           final length = info != null && info.length > Duration.zero ? Pure.clock(info.length.inMilliseconds) : null;
           return Padding(
             padding: const EdgeInsets.only(top: 6),
-            child: GestureDetector(
+            child: Semantics(button: true, child: GestureDetector(
               onTap: () => viewAttachment(context, widget.store, widget.a, msg: widget.msg, thumb: info?.poster),
               child: Semantics(
                 label: 'Video ${attachmentName(widget.a)}${length == null ? '' : ', $length'}',
-                button: true,
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(8),
                   child: SizedBox(
@@ -645,7 +645,7 @@ class _InlineVideoState extends State<InlineVideo> {
                   ),
                 ),
               ),
-            ),
+            )),
           );
         },
       );
@@ -739,7 +739,7 @@ class _VideoStageState extends State<VideoStage> {
           listenable: _ctl!,
           builder: (context, _) => _ctl!.playing || !_ctl!.ready
               ? const SizedBox()
-              : Center(child: GestureDetector(key: const ValueKey('viewer-video-big-play'), onTap: _ctl!.play, child: const _PlayCircle(size: 72))),
+              : Center(child: Semantics(button: true, label: 'Play', child: GestureDetector(key: const ValueKey('viewer-video-big-play'), onTap: _ctl!.play, child: const _PlayCircle(size: 72)))),
         ),
     ]);
   }

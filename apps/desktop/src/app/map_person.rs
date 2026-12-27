@@ -79,7 +79,7 @@ impl GuildApp {
     /// is there, comes along.
     pub(super) fn render_map_place(&mut self, map: Entity<crate::friend_map::MapScreen>, cx: &mut Context<Self>) -> AnyElement {
         let call = self.render_call_panel(cx).map(|p| div().absolute().top_3().right_3().w(px(240.)).rounded(px(10.)).overflow_hidden().shadow_lg().occlude().child(p));
-        div().relative().flex_1().min_w_0().h_full().child(map).children(call).into_any_element()
+        div().relative().flex_1().min_w_0().h_full().key_context(by_keyboard::Part::Stage.context()).child(self.part(by_keyboard::Part::Stage, cx)).child(map).children(call).into_any_element()
     }
 
     /// The same two on their profile card and member panel.
@@ -111,7 +111,8 @@ impl GuildApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(t::selected()).text_color(t::text_strong()))
                     .child(tw::icon(icon, px(12.)).text_color(t::muted()))
-                    .child(SharedString::from(row.label))
+                    .child(SharedString::from(row.label.clone()))
+                    .says(row.label)
                     .on_click(cx.listener(move |a, _, w, cx| match id {
                         "person-buzz" => a.buzz_person(who.clone(), cx),
                         _ => a.share_location_with(who.clone(), w, cx),

@@ -42,6 +42,7 @@ use aes::cipher::BlockCipherDecrypt as _;
 use anyhow::{anyhow, bail, ensure, Context as _};
 use flate2::read::GzDecoder;
 use guild_core::backend::{Attachment, BackendEvent, CallInfo, LinkPreview, Quote, Sticker, TransferStatus};
+use guild_core::chat_style::FromSignal;
 use guild_core::engine::{Poll, Vote};
 use guild_core::history::{HistoryItem, HistoryPin, HistoryReaction};
 use guild_core::ids::{dm_group, dm_peer, now_ms, Aci, GroupId, PackRef};
@@ -65,6 +66,7 @@ use crate::{mapping, Mgr};
 
 pub(crate) mod backup;
 pub(crate) mod run;
+mod style;
 #[cfg(test)]
 mod resume_tests;
 
@@ -317,6 +319,8 @@ fn read_varint(r: &mut impl Read) -> io::Result<Option<u64>> {
 mod pb {
     #[derive(Clone, PartialEq, prost::Message)]
     pub struct Frame {
+        #[prost(message, optional, tag = "1")]
+        pub account: Option<super::style::proto::AccountData>,
         #[prost(message, optional, tag = "2")]
         pub recipient: Option<Recipient>,
         #[prost(message, optional, tag = "3")]
@@ -386,6 +390,8 @@ mod pb {
         pub pinned_order: Option<u32>,
         #[prost(uint64, optional, tag = "5")]
         pub expiration_timer_ms: Option<u64>,
+        #[prost(message, optional, tag = "9")]
+        pub style: Option<super::style::proto::ChatStyle>,
         #[prost(uint32, tag = "10")]
         pub expire_timer_version: u32,
     }
@@ -903,6 +909,8 @@ pub struct Importer {
     /// 1:1 chats by the archive's chat id.
     dms: HashMap<u64, DmChat>,
     pub skipped: Skipped,
+    /// Its chat colours and wallpapers.
+    pub styles: FromSignal,
     /// An on-device backup's files.
     locals: Option<backup::Locals>,
 }
@@ -920,6 +928,7 @@ impl Importer {
             people: vec![],
             dms: HashMap::new(),
             skipped: Skipped::default(),
+            styles: FromSignal::default(),
             locals: None,
         }
     }
@@ -937,6 +946,10 @@ impl Importer {
     /// One frame: a message to add, if it's one we keep.
     pub fn frame(&mut self, bytes: &[u8]) -> Result<Option<(GroupId, HistoryItem)>, prost::DecodeError> {
         let f = pb::Frame::decode(bytes)?;
+        if let Some(a) = f.account {
+            style::of_account(&a, &mut self.styles);
+            return Ok(None);
+        }
         if let Some(r) = f.recipient {
             let who = if r.myself.is_some() {
                 Who::Me
@@ -979,6 +992,9 @@ impl Importer {
             };
             if let Some(g) = g {
                 self.chats.insert(c.id, g);
+                if let Some(s) = &c.style {
+                    style::of_chat(g, s, &mut self.styles);
+                }
                 if dm_peer(&g).is_some() {
                     self.dms.insert(c.id, DmChat { group: g, pinned: c.pinned_order.is_some(), items: 0 });
                 }
@@ -1433,6 +1449,10 @@ fn import_as(what: &str, mut frames: Frames<impl Read>, me: Aci, now: u64, ev: &
     for peer in std::mem::take(&mut imp.accepted) {
         let _ = ev.send(BackendEvent::AcceptedBefore { peer });
     }
+    let styles = std::mem::take(&mut imp.styles);
+    if !styles.is_empty() {
+        let _ = ev.send(BackendEvent::ChatStyles { styles });
+    }
     // Counts only, never what's in them.
     let skipped = std::mem::take(&mut imp.skipped);
     if skipped.unreadable > 0 {
@@ -1609,6 +1629,8 @@ pub(super) mod tests {
                     assert!(done > last && done <= total, "{done} of {total}");
                     last = done;
                 }
+                // transfer/style.rs's test.
+                BackendEvent::ChatStyles { .. } => {}
                 other => panic!("{other:?}"),
             }
         }

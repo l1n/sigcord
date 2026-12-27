@@ -193,6 +193,7 @@ class _MeetingState extends State<Meeting> with SingleTickerProviderStateMixin {
       liveRegion: true,
       label: '${e['title'] ?? ''} ${e['body'] ?? ''}',
       excludeSemantics: true,
+      onTap: widget.done,
       child: GestureDetector(
         key: const ValueKey('meeting'),
         behavior: HitTestBehavior.opaque,

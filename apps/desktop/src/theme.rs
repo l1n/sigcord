@@ -9,6 +9,8 @@
 //! keeps the two in step.
 
 use gpui_kit::{px, rgb, rgba, Hsla, Rgba, Styled};
+use guild_core::chat_style::ink::{mix, readable, Ground, Look};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -76,7 +78,7 @@ pub const MONO: &str = if cfg!(target_arch = "wasm32") {
 };
 
 /// One theme's tokens, as 0xRRGGBB.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
     pub dark: bool,
     /// The server rail and the window behind everything.
@@ -389,13 +391,88 @@ pub fn current() -> ThemeId {
     ThemeId::ALL[CURRENT.load(Ordering::Relaxed) as usize]
 }
 
-fn p() -> &'static Palette {
-    current().palette()
+fn p() -> Palette {
+    ON_PAPER.get().map_or(*current().palette(), |on| on.palette)
 }
 
-/// A token with an alpha byte.
+/// What the tokens are while a chat's messages are drawn on its wallpaper
+/// (docs/design/chat-colours.md, Washes).
+#[derive(Clone, Copy)]
+struct Worn {
+    palette: Palette,
+    line: u32,
+    ground: Ground,
+}
+
+thread_local! {
+    static ON_PAPER: Cell<Option<Worn>> = const { Cell::new(None) };
+}
+
+/// Until it's dropped, the tokens are core's for words on that wallpaper,
+/// and a wash is solid: laid over the theme's pane, not over the picture.
+pub struct OnPaper(Option<Worn>);
+
+impl Drop for OnPaper {
+    fn drop(&mut self) {
+        ON_PAPER.set(self.0);
+    }
+}
+
+/// Nothing changes for a look with no wallpaper.
+pub fn on_paper(look: &Look) -> OnPaper {
+    let was = ON_PAPER.get();
+    if let (Some(i), Some(ground)) = (look.inks, look.ground) {
+        let palette = Palette {
+            text: i.text,
+            text_strong: i.text_strong,
+            muted: i.muted,
+            faint: i.faint,
+            link: i.link,
+            danger_text: i.danger_text,
+            green: i.green,
+            warning: i.warning,
+            spoiler: i.spoiler,
+            ..*current().palette()
+        };
+        ON_PAPER.set(Some(Worn { palette, line: i.line, ground }));
+    }
+    OnPaper(was)
+}
+
+/// A wallpaper is under what's being drawn: what's usually faded isn't.
+pub fn is_on_paper() -> bool {
+    ON_PAPER.get().is_some()
+}
+
+/// The theme that's on, as core works a chat's look out from it.
+pub fn for_looks(high: bool) -> guild_core::chat_style::ink::Theme {
+    let p = current().palette();
+    guild_core::chat_style::ink::Theme {
+        dark: p.dark,
+        high,
+        chat: p.chat,
+        hover: p.hover,
+        mention_bar: p.mention_bar,
+        accent: p.accent,
+        text: p.text,
+        text_strong: p.text_strong,
+        muted: p.muted,
+        faint: p.faint,
+        link: p.link,
+        danger_text: p.danger_text,
+        green: p.green,
+        warning: p.warning,
+        border: p.border,
+        spoiler: p.spoiler,
+    }
+}
+
+/// A token with an alpha byte: a wash.
 fn alpha(c: u32, a: u8) -> Rgba {
-    rgba((c << 8) | a as u32)
+    match ON_PAPER.get() {
+        Some(on) => rgb(mix(on.palette.chat, c, a as f64 / 255.)),
+        None => rgba((c << 8) | a as u32),
+    }
 }
 
 pub fn is_dark() -> bool {
@@ -497,6 +574,10 @@ pub fn chip_me_border() -> Rgba {
 pub fn border() -> Rgba {
     rgb(p().border)
 }
+/// A line across the messages themselves.
+pub fn line() -> Rgba {
+    rgb(ON_PAPER.get().map_or(p().border, |on| on.line))
+}
 /// Red text for destructive menu items.
 pub fn danger_text() -> Rgba {
     rgb(p().danger_text)
@@ -539,15 +620,20 @@ pub fn spoiler() -> Rgba {
 /// A spoiler once shown: a faint wash over the text.
 pub fn spoiler_shown() -> Rgba {
     if p().dark {
-        rgba(0xffffff1a)
+        alpha(0xffffff, 0x1a)
     } else {
-        rgba(0x0000000f)
+        alpha(0x000000, 0x0f)
     }
+}
+
+/// Behind a mention of a role, in its colour.
+pub fn role_tint(c: u32) -> Rgba {
+    alpha(c, 0x24)
 }
 
 pub fn role_color(c: Option<u32>) -> Hsla {
     match c {
-        Some(c) if c != 0 => rgb(c).into(),
+        Some(c) if c != 0 => rgb(ON_PAPER.get().map_or(c, |on| readable(c, on.ground))).into(),
         _ => text_strong().into(),
     }
 }
@@ -614,6 +700,35 @@ mod tests {
             }
         };
         0.2126 * ch(c >> 16 & 0xff) + 0.7152 * ch(c >> 8 & 0xff) + 0.0722 * ch(c & 0xff)
+    }
+
+    /// On a wallpaper the words are core's and a wash is solid; after it,
+    /// and with none, they're the theme's.
+    #[test]
+    fn on_a_wallpaper_and_off_it() {
+        use guild_core::chat_style::ink::{look, WornPaper, Worn};
+        let worn = Worn { paper: Some(WornPaper::Colors(guild_core::chat_style::palette::Ramp { degrees: 180, from: 0xffffff, to: 0x000000 })), ..Default::default() };
+        let (on, off) = (look(&worn, &for_looks(false)), look(&Worn::default(), &for_looks(false)));
+        let plain = (faint(), mention_row(false), line(), role_color(Some(0x203040)));
+        assert!(plain.1.a < 1.0);
+        {
+            let _a = on_paper(&on);
+            assert!(is_on_paper());
+            assert_eq!(faint(), rgb(on.inks.unwrap().faint));
+            assert_eq!(line(), rgb(on.inks.unwrap().line));
+            for wash in [mention_row(true), accent_tint(), chip_me(), mention_pill(true), danger_tint(), warning_tint(), green_tint(), spoiler_shown()] {
+                assert_eq!(wash.a, 1.0);
+            }
+            assert_ne!(role_color(Some(0x203040)), plain.3, "a role's colour that can't be read there");
+            {
+                let _b = on_paper(&off);
+                assert!(is_on_paper(), "a plain chat inside changes nothing");
+            }
+            assert!(is_on_paper());
+        }
+        assert_eq!((faint(), mention_row(false), line(), role_color(Some(0x203040))), plain);
+        let _c = on_paper(&off);
+        assert!(!is_on_paper());
     }
 
     /// WCAG 2's contrast ratio.

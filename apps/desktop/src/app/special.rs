@@ -60,7 +60,8 @@ fn story_link(l: &guild_core::special::StoryLink, id: (&'static str, u64), cx: &
         .cursor_pointer()
         .hover(|s| s.bg(t::hover_strong()))
         .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(SharedString::from(l.label.clone())))
-        .child(div().text_color(t::muted()).child(SharedString::from(what)))
+        .child(div().text_color(t::muted()).child(SharedString::from(what.clone())))
+        .says(guild_core::spoken::line([l.label.clone(), what]))
         .on_click(cx.listener(move |this, _, window, cx| this.open_stories(Some(r.clone()), window, cx)))
         .into_any_element()
 }

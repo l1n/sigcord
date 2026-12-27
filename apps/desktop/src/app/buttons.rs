@@ -50,6 +50,7 @@ impl GuildApp {
                     .hover(|s| s.border_color(t::faint()))
                     .child(tw::line(&b.label, px(16.)))
                     .child(tw::icon(if open { "chevron-up" } else { "chevron-down" }, px(16.)).text_color(t::muted()))
+                    .says_row(Role::ComboBox, b.label.clone()).aria_expanded(open)
                     .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                         let at = ev.position();
                         this.open_select(group.clone(), author.clone(), sent_at, menu.clone(), at, cx)
@@ -78,7 +79,7 @@ impl GuildApp {
                     .child(tw::line(&b.label, px(16.)))
                     .when(resting, |d| d.opacity(0.5).cursor_not_allowed())
                     .when(!resting, |d| {
-                        d.cursor_pointer().hover(move |s| s.bg(hover)).on_click(cx.listener(move |this, _, _, cx| {
+                        d.cursor_pointer().hover(move |s| s.bg(hover)).says(b.label.clone()).on_click(cx.listener(move |this, _, _, cx| {
                             this.press_button(group.clone(), author.clone(), sent_at, id.clone(), cx)
                         }))
                     }),

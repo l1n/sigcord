@@ -132,6 +132,7 @@ impl GuildApp {
             .when(self.rail_menu.is_none(), |d| d.tooltip_text(if s.muted { format!("{} (muted)", s.name) } else { s.name.clone() }))
             .when(s.muted && !selected, |d| d.opacity(0.55))
             .child(face(s, 30.))
+            .says_tab(s.spoken.clone(), selected)
             .on_click(cx.listener(move |this, _, _, cx| this.select_server(id.clone(), cx)))
             // The phone's long-press sheet, for any server, open or not
             // (rail_menu.rs).
@@ -177,6 +178,8 @@ impl GuildApp {
                 true => tw::icon("folder", px(24.)).text_color(color).into_any_element(),
                 false => div().w(px(38.)).flex().flex_wrap().gap(px(2.)).children(inside.iter().take(4).map(small)).into_any_element(),
             })
+            .says(f.spoken.clone())
+            .aria_expanded(open)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.client.open_folder(&id, !open);
                 this.rail.items = this.client.rail();
@@ -377,7 +380,7 @@ impl GuildApp {
             d.title(s.title.clone())
                 .w(px(420.))
                 .child(forms::label(s.name_label.to_uppercase()))
-                .child(Input::new(&name))
+                .child(Input::new(&name).aria_label(s.name_label.clone()))
                 .child(forms::label(s.color_label.to_uppercase()))
                 .child(picked.clone())
                 .footer(submit.footer(s.save.clone(), cx))
@@ -436,6 +439,7 @@ impl Render for Swatches {
                 .cursor_pointer()
                 .bg(rgb(c))
                 .when(c == self.on, |d| d.border_2().border_color(t::text_strong()))
+                .says_tab(guild_core::spoken::color(c), c == self.on)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.on = c;
                     cx.notify();

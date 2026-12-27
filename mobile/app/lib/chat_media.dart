@@ -24,6 +24,7 @@ import 'player.dart';
 import 'pure.dart';
 import 'rich.dart' show openLink;
 import 'row_sheet.dart';
+import 'screen_reader.dart' show HeldMenu;
 import 'store.dart';
 import 'theme.dart';
 import 'voice.dart' show VoicePlayer;
@@ -315,7 +316,7 @@ class _MediaListState extends State<_MediaList> with AutomaticKeepAliveClientMix
       final link = (i['link'] as Map).cast<String, dynamic>();
       final image = (link['image'] as Map?)?.cast<String, dynamic>();
       final host = link['host'] as String? ?? '';
-      return ListTile(
+      return HeldMenu(open: () => _more(i), child: ListTile(
         key: key,
         leading: ClipRRect(
           borderRadius: BorderRadius.circular(6),
@@ -330,7 +331,7 @@ class _MediaListState extends State<_MediaList> with AutomaticKeepAliveClientMix
         trailing: more,
         onTap: () => openLink(widget.store, link['url'] as String),
         onLongPress: () => _more(i),
-      );
+      ));
     }
     if (a['kind'] == 'voice') {
       return Padding(
@@ -348,7 +349,7 @@ class _MediaListState extends State<_MediaList> with AutomaticKeepAliveClientMix
         ]),
       );
     }
-    return ListTile(
+    return HeldMenu(open: () => _more(i), child: ListTile(
       key: key,
       leading: Icon(fileIcon(attachmentMime(a)), size: 34, color: Palette.blurple),
       title: Text(attachmentName(a), maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -356,7 +357,7 @@ class _MediaListState extends State<_MediaList> with AutomaticKeepAliveClientMix
       trailing: more,
       onTap: () => widget.store.openAttachment(a),
       onLongPress: () => _more(i),
-    );
+    ));
   }
 }
 
@@ -463,7 +464,7 @@ class _SquareState extends State<MediaSquare> {
       label: [if (widget.onTap != null) attachmentName(widget.a), widget.label].where((s) => s.isNotEmpty).join(', '),
       image: true,
       button: widget.onTap != null,
-      child: GestureDetector(
+      child: HeldMenu(open: widget.onLongPress, child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
         onLongPress: widget.onLongPress,
@@ -480,7 +481,7 @@ class _SquareState extends State<MediaSquare> {
               ),
             ),
         ]),
-      ),
+      )),
     );
   }
 }

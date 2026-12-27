@@ -36,8 +36,9 @@ mod recap;
 mod seen_as;
 mod stickers;
 
-use crate::app::{message_box, people_picker, GuildApp, TooltipText as _};
+use crate::app::{message_box, people_picker, GuildApp};
 use crate::bridge::Rt;
+use crate::says::{Says as _, Words as _};
 use crate::theme as t;
 use crate::twemoji as tw;
 use bursts::Bursts;
@@ -1272,8 +1273,9 @@ fn alpha(c: Rgba, a: f32) -> Rgba {
     Rgba { a, ..c }
 }
 
+#[track_caller]
 fn section(text: impl Into<SharedString>) -> Div {
-    div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(text.into())
+    div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(text)
 }
 
 /// A saved place's icon.
@@ -1287,11 +1289,18 @@ fn place_icon(kind: PlaceKind) -> &'static str {
 
 /// Whose data we show, linked to them, as their licences ask.
 fn credit(text: &'static str, url: &'static str) -> Stateful<Div> {
-    div().id(text).text_color(t::muted()).cursor_pointer().hover(|s| s.underline()).child(text).on_click(move |_, _, cx| cx.open_url(url))
+    div().id(text).text_color(t::muted()).cursor_pointer().hover(|s| s.underline()).child(text).says_row(Role::Link, text).on_click(move |_, _, cx| cx.open_url(url))
+}
+
+#[track_caller]
+/// One of a row to choose from. The chosen one has the others' border, in
+/// its own colour: 2 px narrower without, it moved those after it.
+fn one_of(b: Button, chosen: bool) -> Button {
+    if chosen { b.primary().border_1() } else { b.outline() }
 }
 
 fn note(text: impl Into<SharedString>) -> Div {
-    div().text_xs().text_color(t::faint()).child(text.into())
+    div().text_xs().text_color(t::faint()).words(text)
 }
 
 // ------------------------------------------------------------------ render
@@ -1316,7 +1325,7 @@ impl MapScreen {
                 .gap_3()
                 .py_2()
                 .child(div().pt_0p5().child(tw::icon(icon, px(20.)).text_color(t::green())))
-                .child(div().flex_1().min_w_0().flex().flex_col().gap_0p5().child(div().text_color(t::text_strong()).font_weight(FontWeight::SEMIBOLD).child(title)).child(div().text_sm().text_color(t::muted()).child(body)))
+                .child(div().flex_1().min_w_0().flex().flex_col().gap_0p5().child(div().text_color(t::text_strong()).font_weight(FontWeight::SEMIBOLD).words(title)).child(div().text_sm().text_color(t::muted()).words(body)))
         };
         let close = div()
             .id("map-onboarding-close")
@@ -1324,8 +1333,8 @@ impl MapScreen {
             .rounded(px(6.))
             .cursor_pointer()
             .hover(|s| s.bg(t::hover_strong()))
-            .tooltip_text(WORDS.back)
             .child(tw::icon("x", px(18.)).text_color(t::muted()))
+            .says_tip(WORDS.back)
             .on_click(cx.listener(|s, _, _, cx| s.leave(cx)));
         let page = div()
             .flex()
@@ -1336,8 +1345,8 @@ impl MapScreen {
             .px_4()
             .py_4()
             .child(div().flex().justify_end().child(close))
-            .child(div().text_xl().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child("See where your friends are"))
-            .child(div().pt_1().pb_3().text_color(t::muted()).child("A map of the friends who choose to share with you, and you with them. It's off until you turn it on, and even then nobody sees anything until you pick them, one at a time."))
+            .child(div().text_xl().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words("See where your friends are"))
+            .child(div().pt_1().pb_3().text_color(t::muted()).words("A map of the friends who choose to share with you, and you with them. It's off until you turn it on, and even then nobody sees anything until you pick them, one at a time."))
             .children(intro.iter().map(|l| {
                 let icon = match l.icon {
                     "pick" => "users",
@@ -1538,12 +1547,12 @@ impl MapScreen {
     /// looking, that we're live, and why parts of the map are missing.
     fn render_notices(&mut self, w: f64, cx: &mut Context<Self>) -> Div {
         let incoming = self.render_incoming(cx);
-        let pill = |text: String| lifted(div().max_w_full().px_4().py_1p5().rounded(px(18.)).bg(alpha(t::menu(), 0.96)), 8.).text_sm().text_color(t::text_strong()).child(SharedString::from(text));
+        let pill = |text: String| lifted(div().max_w_full().px_4().py_1p5().rounded(px(18.)).bg(alpha(t::menu(), 0.96)), 8.).text_sm().text_color(t::text_strong()).words(text);
         let banner = self.over_the_map().map(|text| pill(text.to_string()).debug_selector(|| "map-banner".into()));
         let looking = self.view.looking.clone().map(|text| {
-            div().flex().items_center().gap_1p5().px_3().py_1().rounded(px(14.)).bg(alpha(t::menu(), 0.96)).text_xs().text_color(t::text()).child(tw::icon("eye", px(13.)).text_color(t::green())).child(SharedString::from(text))
+            div().flex().items_center().gap_1p5().px_3().py_1().rounded(px(14.)).bg(alpha(t::menu(), 0.96)).text_xs().text_color(t::text()).child(tw::icon("eye", px(13.)).text_color(t::green())).words(text)
         });
-        let live = (self.view.capture == guild_core::friend_map::Capture::Live).then(|| div().px_3().py_1().rounded(px(14.)).bg(t::green()).text_xs().text_color(t::on_fill()).child("Live: sharing every few seconds"));
+        let live = (self.view.capture == guild_core::friend_map::Capture::Live).then(|| div().px_3().py_1().rounded(px(14.)).bg(t::green()).text_xs().text_color(t::on_fill()).words("Live: sharing every few seconds"));
         let trouble = tiles_trouble().map(|t| pill(t.words().to_string()).text_xs());
         div()
             .absolute()
@@ -1574,7 +1583,7 @@ impl MapScreen {
                 .hover(|s| s.bg(t::hover_strong()))
                 .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .tooltip_text(tip)
+                .says_tip(tip)
                 .child(tw::icon(icon, px(17.)).text_color(t::text_strong()))
         };
         let me = self.view.me.as_ref().map(|m| (m.lat, m.lon));

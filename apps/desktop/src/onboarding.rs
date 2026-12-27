@@ -3,6 +3,7 @@
 //! step, picking answers that give roles and follow opt-in channels.
 
 use crate::app::GuildApp;
+use crate::says::{Says as _, Words as _};
 use crate::theme as t;
 use crate::twemoji as tw;
 use gpui_kit::component::button::*;
@@ -20,8 +21,9 @@ use std::rc::Rc;
 pub const MAX_QUESTIONS: usize = guild_core::manifest::ONBOARDING_MAX_QUESTIONS;
 pub const MAX_OPTIONS: usize = guild_core::manifest::ONBOARDING_MAX_OPTIONS;
 
+#[track_caller]
 fn label(s: &'static str) -> Div {
-    div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(s)
+    div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(s)
 }
 
 fn input(window: &mut Window, cx: &mut App, placeholder: &str, value: &str) -> Entity<InputState> {
@@ -55,7 +57,8 @@ fn pick_chip(id: impl Into<ElementId>, text: String, on: bool, color: Option<u32
         .text_xs()
         .text_color(if on { t::text_strong() } else { t::muted() })
         .when_some(color, |d, c| d.child(div().size(px(8.)).rounded_full().bg(rgb(c))))
-        .child(SharedString::from(text))
+        .child(SharedString::from(text.clone()))
+        .says_on(text, on)
 }
 
 // ---------------------------------------------------------- the editor
@@ -152,7 +155,7 @@ impl Render for QuestionForm {
                     cx.notify()
                 })));
             }
-            let small = |s: &'static str| div().pt_1().text_xs().text_color(t::faint()).child(s);
+            let small = |s: &'static str| div().pt_1().text_xs().text_color(t::faint()).words(s);
             opts = opts.child(
                 div()
                     .p_2()
@@ -166,8 +169,8 @@ impl Render for QuestionForm {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(div().w(px(56.)).flex_none().child(Input::new(&o.emoji)))
-                            .child(div().flex_1().min_w(px(0.)).child(Input::new(&o.label)))
+                            .child(div().w(px(56.)).flex_none().child(Input::new(&o.emoji).aria_label(format!("Answer {}, emoji", i + 1))))
+                            .child(div().flex_1().min_w(px(0.)).child(Input::new(&o.label).aria_label(format!("Answer {}", i + 1))))
                             .child(
                                 div()
                                     .id(("opt-remove", i))
@@ -180,13 +183,14 @@ impl Render for QuestionForm {
                                     .cursor_pointer()
                                     .hover(|s| s.bg(t::hover_strong()))
                                     .child(tw::icon("x", px(14.)).text_color(t::muted()))
+                                    .says(guild_core::spoken::words().remove.replace("{}", &(i + 1).to_string()))
                                     .on_click(cx.listener(move |f, _, _, cx| {
                                         f.options.remove(i);
                                         cx.notify()
                                     })),
                             ),
                     )
-                    .child(Input::new(&o.desc))
+                    .child(Input::new(&o.desc).aria_label(format!("Answer {}, description", i + 1)))
                     .child(small("GIVES ROLES"))
                     .child(if self.roles.is_empty() { small("No roles qualify: only roles without permissions beyond @everyone's can be picked.").into_any_element() } else { roles.into_any_element() })
                     .child(small("FOLLOWS CHANNELS"))
@@ -198,7 +202,7 @@ impl Render for QuestionForm {
             .flex()
             .flex_col()
             .child(label("QUESTION"))
-            .child(Input::new(&self.title))
+            .child(Input::new(&self.title).aria_label("Question"))
             .child(
                 div()
                     .pt_2()
@@ -227,7 +231,7 @@ impl Render for QuestionForm {
                     cx.notify()
                 }))),
             )
-            .when_some(self.error.clone(), |d, e| d.child(div().pt_2().text_sm().text_color(t::danger_text()).child(SharedString::from(e))))
+            .when_some(self.error.clone(), |d, e| d.child(div().pt_2().text_sm().text_color(t::danger_text()).words(e)))
     }
 }
 
@@ -372,7 +376,7 @@ impl OnboardFlow {
 impl Render for OnboardFlow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let n = self.view.questions.len().max(1);
-        let Some(q) = self.question().cloned() else { return div().child("No questions.").into_any_element() };
+        let Some(q) = self.question().cloned() else { return div().words("No questions.").into_any_element() };
         let picked = self.picks.get(&q.id).cloned().unwrap_or_default();
         let mut grid = div().flex().flex_wrap().gap_2();
         for (i, o) in q.options.iter().enumerate() {
@@ -406,6 +410,7 @@ impl Render for OnboardFlow {
                             .when(!gives.is_empty(), |d| d.child(div().pt_0p5().text_xs().text_color(t::faint()).child(SharedString::from(gives.join("  "))))),
                     )
                     .child(div().flex_none().size(px(18.)).rounded(px(if q.multiple { 4. } else { 9. })).border_2().border_color(if on { t::accent() } else { t::faint() }).when(on, |d| d.bg(t::accent()).flex().items_center().justify_center().child(tw::icon("check", px(12.)).text_color(t::on_accent()))))
+                    .says_on(guild_core::spoken::line([o.label.clone(), o.description.clone()]), on)
                     .on_click(cx.listener(move |f, _, _, cx| {
                         f.toggle(&q2, &oid);
                         cx.notify()
@@ -421,18 +426,18 @@ impl Render for OnboardFlow {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(SharedString::from(format!("QUESTION {} OF {n}", self.step + 1))))
+                    .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(format!("QUESTION {} OF {n}", self.step + 1)))
                     .child(div().flex_1().h(px(4.)).rounded_full().bg(t::hover_strong()).child(div().h_full().w(relative((self.step + 1) as f32 / n as f32)).rounded_full().bg(t::accent()))),
             )
-            .child(div().pt_2().text_xl().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(SharedString::from(q.title.clone())))
-            .child(div().text_sm().text_color(t::muted()).child(SharedString::from(format!(
+            .child(div().pt_2().text_xl().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(q.title.clone()))
+            .child(div().text_sm().text_color(t::muted()).words(format!(
                 "{}{}",
                 if q.multiple { "Pick as many as you like." } else { "Pick one." },
                 if q.required { " An answer is needed before you can post." } else { "" }
-            ))))
+            )))
             .child(div().id("ob-options").pt_2().max_h(px(360.)).overflow_y_scroll().child(grid))
-            .when_some(self.error.clone(), |d, e| d.child(div().text_sm().text_color(t::danger_text()).child(SharedString::from(e))))
-            .child(div().text_xs().text_color(t::faint()).child(SharedString::from(format!("Answers give you roles and channels in {}. Change them any time from the server menu: Channels & Roles.", self.server))))
+            .when_some(self.error.clone(), |d, e| d.child(div().text_sm().text_color(t::danger_text()).words(e)))
+            .child(div().text_xs().text_color(t::faint()).words(format!("Answers give you roles and channels in {}. Change them any time from the server menu: Channels & Roles.", self.server)))
             .into_any_element()
     }
 }

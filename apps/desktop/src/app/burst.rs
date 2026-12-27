@@ -115,9 +115,9 @@ impl GuildApp {
             .cursor_pointer()
             .when(on, |d| d.bg(ring()))
             .when(!on, |d| d.hover(|s| s.bg(t::hover_strong())))
-            .tooltip_text(if on { "Super reaction: on. Pick an emoji to send one." } else { "Super reaction" })
             .child(tw::emoji("✨", px(16.)))
             .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(if on { t::text_strong() } else { t::muted() }).child("Super"))
+            .says_tip(if on { "Super reaction: on. Pick an emoji to send one." } else { "Super reaction" })
             .on_click(cx.listener(|this, _, _, cx| {
                 this.super_mode = !this.super_mode;
                 cx.notify();

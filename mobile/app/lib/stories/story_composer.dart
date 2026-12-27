@@ -14,6 +14,7 @@ import '../attachments.dart';
 import '../player.dart' show Videos;
 import '../pure.dart';
 import '../store.dart';
+import '../system_bars.dart' show BehindBars;
 import '../theme.dart';
 import 'stories_model.dart';
 import 'story_card.dart';
@@ -143,7 +144,7 @@ class StoryComposerState extends State<StoryComposer> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => BehindBars(color: Colors.black, child: Scaffold(
         backgroundColor: Colors.black,
         appBar: AppBar(
           backgroundColor: Colors.black,
@@ -172,7 +173,7 @@ class StoryComposerState extends State<StoryComposer> {
             _audience(),
           ]),
         ),
-      );
+      ));
 
   /// The text card, typed on.
   Widget _card() {
@@ -270,7 +271,7 @@ class StoryComposerState extends State<StoryComposer> {
             height: 36,
             child: ListView(scrollDirection: Axis.horizontal, children: [
               for (final (i, c) in _colors.indexed)
-                GestureDetector(
+                Semantics(button: true, selected: i == color, label: Pure.spokenColor(c), child: GestureDetector(
                   key: ValueKey('story-color-$i'),
                   onTap: () => setState(() => color = i),
                   child: Container(
@@ -279,10 +280,10 @@ class StoryComposerState extends State<StoryComposer> {
                     margin: const EdgeInsets.all(4),
                     decoration: BoxDecoration(color: Color(c), shape: BoxShape.circle, border: Border.all(color: i == color ? Palette.accent : Colors.white38, width: 2)),
                   ),
-                ),
+                )),
               const SizedBox(width: 12),
               for (final (i, b) in backgrounds.indexed)
-                GestureDetector(
+                Semantics(button: true, selected: i == bg, label: Pure.spoken('background', '${i + 1}'), child: GestureDetector(
                   key: ValueKey('story-bg-$i'),
                   onTap: () => setState(() => bg = i),
                   child: Container(
@@ -291,7 +292,7 @@ class StoryComposerState extends State<StoryComposer> {
                     margin: const EdgeInsets.all(4),
                     decoration: storyBackground(b).copyWith(shape: BoxShape.circle, border: Border.all(color: i == bg ? Colors.white : Colors.white24, width: 2)),
                   ),
-                ),
+                )),
             ]),
           ),
         ]),

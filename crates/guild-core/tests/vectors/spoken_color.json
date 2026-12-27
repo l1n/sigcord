@@ -1,0 +1,12 @@
+{
+ "about": "A colour's name, for the swatches of a role's or a folder's colour: to a screen reader they were all the same nameless button.",
+ "core": "guild_core::spoken::color",
+ "pure": "spoken_color",
+ "dart": null,
+ "cases": [
+  {"in": {"rgb": 1752220}, "out": "teal"},
+  {"in": {"rgb": 15158332}, "out": "red"},
+  {"in": {"rgb": 1146986}, "out": "dark teal"},
+  {"in": {"rgb": 0}, "out": "black"}
+ ]
+}

@@ -10,6 +10,7 @@ import 'dms.dart';
 import 'emoji.dart';
 import 'pure.dart';
 import 'rich.dart';
+import 'screen_reader.dart' show Said;
 import 'store.dart';
 import 'theme.dart';
 import 'webhook_avatar.dart';
@@ -227,11 +228,13 @@ class SearchHitRow extends StatelessWidget {
     // A webhook or bridged author shows as in the chat: their name, picture
     // and APP tag, not their host's.
     final webhook = m['webhook'] as String?;
-    return InkWell(
-      onTap: () async {
-        Navigator.of(context).pop();
-        await store.openGroup(m['group'] as String, server: hit['server'] as String?);
-      },
+    Future<void> open() async {
+      Navigator.of(context).pop();
+      await store.openGroup(m['group'] as String, server: hit['server'] as String?);
+    }
+
+    return Said('${Pure.spokenMessage(m)}, ${hit['title'] ?? ''}'.replaceAll(' · ', ', '), onTap: open, child: InkWell(
+      onTap: open,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -275,6 +278,6 @@ class SearchHitRow extends StatelessWidget {
           ]),
         ]),
       ),
-    );
+    ));
   }
 }

@@ -70,10 +70,13 @@ class Appearance with WidgetsBindingObserver {
 
   void _apply() {
     final p = resolve(_choice, WidgetsBinding.instance.platformDispatcher.platformBrightness);
-    if (identical(p, Palette.current)) return;
-    Palette.current = p;
-    // Widgets read Palette as they build, and most don't otherwise depend
-    // on anything that changed: rebuild them all (the app's theme too).
+    if (identical(p, Palette.theme)) return;
+    if (Palette.wear(p)) rebuildAll();
+  }
+
+  /// Widgets read Palette as they build, and most don't otherwise depend
+  /// on anything that changed: rebuild them all (the app's theme too).
+  static void rebuildAll() {
     void mark(Element e) {
       e.markNeedsBuild();
       e.visitChildren(mark);
@@ -128,6 +131,7 @@ class _Swatch extends StatelessWidget {
       selected: on,
       label: choice == 'system' ? 'Sync with the system' : label,
       excludeSemantics: true,
+      onTap: () => Appearance.instance.choose(choice),
       child: InkWell(
         key: ValueKey('theme-$choice'),
         borderRadius: BorderRadius.circular(12),

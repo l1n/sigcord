@@ -16,6 +16,7 @@ import 'dms.dart' show PersonAvatar;
 import 'emoji.dart' show EmojiText;
 import 'pure.dart';
 import 'rich.dart' show MessageText, spansOf;
+import 'screen_reader.dart' show Said;
 import 'store.dart';
 import 'theme.dart';
 import 'threads.dart' show ThreadScreen;
@@ -74,7 +75,7 @@ class InboxRailButton extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Center(
-        child: Stack(clipBehavior: Clip.none, children: [
+        child: Said(Pure.spokenUnread('Mentions', n), onTap: () => showInbox(context, store, onJumped: onJumped), child: Stack(clipBehavior: Clip.none, children: [
           Tooltip(
             message: 'Mentions',
             child: InkWell(
@@ -99,7 +100,7 @@ class InboxRailButton extends StatelessWidget {
                 child: Text(n > 99 ? '99+' : '$n', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white)),
               ),
             ),
-        ]),
+        ])),
       ),
     );
   }
@@ -262,7 +263,8 @@ class InboxRow extends StatelessWidget {
               border: Border(left: BorderSide(color: Palette.mentionBar, width: 2)),
             )
           : null,
-      child: InkWell(
+      // Its Jump button is what a tap does.
+      child: Said('${item['spoken'] ?? ''}, ${Pure.spokenMessage(m)}', onTap: onJump, child: InkWell(
         onTap: onJump,
         child: Padding(
           padding: EdgeInsets.fromLTRB(unread ? 14 : 16, 10, 8, 10),
@@ -317,7 +319,7 @@ class InboxRow extends StatelessWidget {
             ]),
           ]),
         ),
-      ),
+      )),
     );
   }
 

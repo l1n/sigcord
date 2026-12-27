@@ -200,10 +200,12 @@ unread_in_list() {
   ui wait 'Open navigation menu' 30 >/dev/null || fail "the app didn't come back"
   ui tap 'Open navigation menu' >/dev/null
   local row
-  row="$(ui dump | grep -E $'\t'"$1( [0-9]+)?\$" | head -1 | cut -f2)"
+  # As a screen reader says it: "memes, 4 unread messages, text channel".
+  ui wait "$1, " 10 >/dev/null || fail "no row for #$1"
+  row="$(ui dump | grep -E $'\t'"$1, " | head -1 | cut -f2)"
   [ -n "$row" ] || fail "no row for #$1"
   echo "  #$1 in the list: $row" >&2
-  local n="${row##* }"; [[ "$n" =~ ^[0-9]+$ ]] || n=0
+  local n=0; [[ ! "$row" =~ ([0-9]+)\ (unread\ message|mention) ]] || n="${BASH_REMATCH[1]}"
   echo "$n"
 }
 

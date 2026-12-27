@@ -428,6 +428,10 @@ pub enum BackendEvent {
     /// A 1:1 chat's timer as a phone's history or backup had it, newer
     /// than what we knew; it brings back no chat deleted here.
     TimerBefore { peer: Aci, timer: Option<u32> },
+    /// The chat colours and wallpapers a Signal app had when it gave us its
+    /// history: only there, as nothing tells our devices of them later
+    /// (docs/design/chat-colours.md, What Signal tells us).
+    ChatStyles { styles: crate::chat_style::FromSignal },
     /// We answered a message request on another device.
     RequestAnswered { peer: Aci, answer: RequestAnswer },
     /// A phone's history says it had accepted this person, as of when it

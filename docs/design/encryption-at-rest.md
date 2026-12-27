@@ -229,7 +229,8 @@ copy as it closes, restored or not, and when another is picked. One left by
 an app that was ended goes at a later start (`client/picked.rs`). Android's
 waits in `noBackupFilesDir`, not in the cache: a phone short of space empties
 that, and the copy went seconds after it was picked. Copying and restoring go
-in pieces, and with too little space each says so and leaves nothing
+in pieces, and with too little space each says so (a stopped restore in one
+sentence of core's, `backup::not_restored`, on every app) and leaves nothing
 half-made.
 
 ## The phones' own backups

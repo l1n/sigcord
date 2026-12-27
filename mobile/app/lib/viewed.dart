@@ -45,6 +45,7 @@ class ViewedMark extends StatelessWidget {
         button: by.length > 1,
         label: by.isEmpty ? label : '$verb ${by.join(', ')}',
         excludeSemantics: true,
+        onTap: by.length > 1 ? () => showViewers(context, store, msg) : null,
         child: InkWell(
           key: const ValueKey('viewed-mark'),
           borderRadius: BorderRadius.circular(6),

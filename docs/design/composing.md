@@ -150,6 +150,21 @@ their own.
   scheduled message is edited in has them too, from the chat it's for:
   it's opened from Home as well, with another chat behind it.
 
+## The attach menu (`attach_menu.rs`, `app/attach_menu.rs`, `lib/attachments.dart`)
+
+* **One menu**, the computer's ⊕ and the phones' +, a chat's and a
+  thread's: its rows, the button's name and why a row is off are core's.
+  The computer's thread had none, and the phones' button named only files.
+* **In a thread.** It takes files, a contact and a voice message, all
+  as replies to its first message, which is what puts them in it. Not a
+  poll: Signal's carry no reply (its Android app drops one that a poll
+  has), so it would land in the channel; the row is there, off, saying so.
+  Slowmode leaves only the files, which wait for Send.
+* **What can't be a reply says so.** A poll or view-once media sent while
+  the composer says "Replying to" goes without it, as from Signal's apps,
+  and the reply stays for the next message. Create Poll says that under its
+  title, and view-once in place of "Replying to" (`no_reply`).
+
 ## Drafts (`lib/drafts.dart`, `app/drafts.rs`)
 
 * **Each chat its own.** What's typed and not sent (the text with its

@@ -40,7 +40,8 @@ pub(super) fn menu_item(id: impl Into<ElementId>, label: impl Into<SharedString>
         .text_color(if danger { t::danger() } else { t::text() })
         .cursor_pointer()
         .hover(move |s| if danger { s.bg(t::danger()).text_color(t::on_fill()) } else { s.bg(t::accent()).text_color(t::on_accent()) })
-        .child(label)
+        .child(label.clone())
+        .says(label)
 }
 
 fn separator() -> Div {
@@ -430,7 +431,7 @@ impl GuildApp {
             .gap_0p5()
             .text_sm()
             .font_weight(FontWeight::MEDIUM)
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            .closes(cx.listener(|this, _, _, cx| {
                 this.member_menu = None;
                 cx.notify();
             }))
@@ -480,6 +481,7 @@ impl GuildApp {
             .hover(|s| s.bg(t::hover_strong()).text_color(t::text()))
             .child(tw::icon("chevron-left", px(16.)).text_color(t::muted()))
             .child(guild_core::person_menu::INVITE_TO_SERVER)
+            .says(guild_core::person_menu::INVITE_TO_SERVER)
             .on_click(cx.listener(|this, _, _, cx| {
                 if let Some(m) = this.member_menu.as_mut() {
                     m.inviting = false;

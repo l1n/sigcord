@@ -3,6 +3,7 @@
 //! to choose before a trip they'd hide part of. Core has the words and says
 //! what holds.
 
+use crate::says::Words as _;
 use super::*;
 use gpui_kit::component::switch::Switch;
 use guild_core::friend_map::gates::{AreaView, Choice, City, Instead, PersonRules, Spot, TripAsk};
@@ -32,11 +33,9 @@ impl MapScreen {
             let (pick, name) = (pick.clone(), format!("{id}-{}", c.id));
             row = row.child(
                 div().debug_selector(move || name.clone()).child(
-                    Button::new(SharedString::from(format!("{id}{i}")))
+                    one_of(Button::new(SharedString::from(format!("{id}{i}"))), c.chosen)
                         .small()
                         .label(SharedString::from(c.label))
-                        .when(c.chosen, |b| b.primary())
-                        .when(!c.chosen, |b| b.outline())
                         .on_click(cx.listener(move |s, _, _, cx| pick(s, c.id, cx))),
                 ),
             );
@@ -68,12 +67,12 @@ impl MapScreen {
             .flex()
             .items_center()
             .gap_2()
-            .child(div().flex_1().min_w_0().text_sm().child(v.close.label))
-            .child(div().debug_selector(|| "map-close-friend".into()).child(Switch::new("map-close-friend").checked(v.close.on).on_click(cx.listener(move |s, on: &bool, _, cx| s.switch_close(aci.clone(), *on, cx)))));
+            .child(div().flex_1().min_w_0().text_sm().words(v.close.label))
+            .child(div().debug_selector(|| "map-close-friend".into()).child(Switch::new("map-close-friend").accessibility_label(v.close.label).checked(v.close.on).on_click(cx.listener(move |s, on: &bool, _, cx| s.switch_close(aci.clone(), *on, cx)))));
         let mut col = div().pt_1().flex().flex_col().gap_1().child(close).child(note(v.close.note));
         if v.city_shown {
             let (aci, share, close) = (who.clone(), share.clone(), v.close.on);
-            col = col.child(div().pt_1().text_sm().child(v.city.label)).child(self.render_choices("map-person-city".into(), v.city.choices, cx, move |s, id, cx| {
+            col = col.child(div().pt_1().text_sm().words(v.city.label)).child(self.render_choices("map-person-city".into(), v.city.choices, cx, move |s, id, cx| {
                 let (c, who, share) = (s.client.clone(), aci.clone(), share.clone());
                 let rules = PersonRules { close, city: city(id) };
                 s.run(cx, async move { c.map_share_as(&who, share, Some(rules)).await }, |_, _, _| {});
@@ -99,7 +98,7 @@ impl MapScreen {
             for p in &v.close {
                 let face = self.face(&p.aci, &p.name, 24.0, cx);
                 let name = p.name.clone();
-                col = col.child(div().debug_selector(move || format!("map-close-{name}")).flex().items_center().gap_2().py_1().child(face).child(div().flex_1().min_w_0().truncate().text_color(t::text_strong()).child(SharedString::from(p.name.clone()))));
+                col = col.child(div().debug_selector(move || format!("map-close-{name}")).flex().items_center().gap_2().py_1().child(face).child(div().flex_1().min_w_0().truncate().text_color(t::text_strong()).words(p.name.clone())));
             }
             let close: BTreeSet<Aci> = v.close.iter().map(|p| p.aci.clone()).collect();
             col = col.child(div().flex().child(div().debug_selector(|| "map-close-add".into()).child(Button::new("map-close-add").small().outline().label(v.close_add).on_click(cx.listener(move |s, _, _, cx| {
@@ -137,7 +136,7 @@ impl MapScreen {
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().flex().items_center().gap_2().child(tw::icon(place_icon(a.kind), px(16.)).text_color(t::muted())).child(div().min_w_0().truncate().text_color(t::text_strong()).child(SharedString::from(a.name))))
+            .child(div().flex().items_center().gap_2().child(tw::icon(place_icon(a.kind), px(16.)).text_color(t::muted())).child(div().min_w_0().truncate().text_color(t::text_strong()).words(a.name)))
             .child(self.render_choices(format!("map-area-{i}"), a.choices, cx, move |s, id, cx| set(to.clone(), None, instead(id))(s, cx)));
         if !a.sizes.is_empty() {
             let mut sizes = div().flex().flex_wrap().items_center().gap_1().child(note(size_label));
@@ -161,7 +160,7 @@ impl MapScreen {
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().text_color(t::text_strong()).font_weight(FontWeight::SEMIBOLD).child(SharedString::from(ask.title)))
+            .child(div().text_color(t::text_strong()).font_weight(FontWeight::SEMIBOLD).words(ask.title))
             .child(note(ask.text))
             .child(div().debug_selector(|| "map-trip-keep".into()).child(Button::new("map-trip-keep").w_full().small().primary().label(ask.keep).on_click(cx.listener(|s, _, _, cx| s.set_off(false, cx)))))
             .child(div().debug_selector(|| "map-trip-open".into()).child(Button::new("map-trip-open").w_full().small().outline().label(ask.open).on_click(cx.listener(|s, _, _, cx| s.set_off(true, cx)))))

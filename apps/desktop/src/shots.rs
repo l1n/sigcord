@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
+mod chat_style;
 /// The README's GIFs (`./dev gifs`), on the same demo and renderer.
 mod reel;
 
@@ -1459,6 +1460,8 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             use gpui_kit::component::WindowExt as _;
             window.close_all_dialogs(cx);
         });
+        let styled = ["13o-chat-wallpaper", "13p-chat-wallpaper-light", "13q-chat-style", "13r-chat-color"].map(shot);
+        chat_style::shots(handle, &app, &you, &rt, general, styled, cx).await;
         // A channel's right-click, for who manages channels: Edit Channel,
         // Permissions and Delete Channel (app/chan_manage.rs).
         let _ = cx.update_window(handle, |_, _, cx| {

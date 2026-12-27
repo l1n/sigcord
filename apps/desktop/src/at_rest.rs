@@ -5,6 +5,7 @@
 
 use crate::theme as t;
 use crate::Start;
+use crate::says::Words as _;
 use gpui_kit::component::button::*;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -147,6 +148,7 @@ impl OpeningView {
 
 impl Render for OpeningView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::says::afresh();
         let (title, text, buttons) = match &self.show {
             Show::Busy(text) => ("sigcord".to_string(), text.clone(), vec![]),
             Show::Stopped(s) if self.asking => {
@@ -169,8 +171,8 @@ impl Render for OpeningView {
             .justify_center()
             .gap_4()
             .p_8()
-            .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(SharedString::from(title)))
-            .child(div().max_w(px(440.)).text_center().text_color(t::muted()).child(SharedString::from(text)))
+            .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(title))
+            .child(div().max_w(px(440.)).text_center().text_color(t::muted()).words(text))
             .child(div().flex().flex_wrap().justify_center().gap_2().children(row))
     }
 }
@@ -183,8 +185,8 @@ pub fn status_line() -> Option<Div> {
         div()
             .flex()
             .flex_col()
-            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("ENCRYPTION ON THIS COMPUTER"))
-            .child(div().pt_1().pb_4().text_sm().text_color(t::muted()).child(SharedString::from(line))),
+            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("ENCRYPTION ON THIS COMPUTER"))
+            .child(div().pt_1().pb_4().text_sm().text_color(t::muted()).words(line)),
     )
 }
 

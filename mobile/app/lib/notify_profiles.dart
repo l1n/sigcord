@@ -15,6 +15,7 @@ import 'dms.dart' show PersonAvatar;
 import 'emoji.dart';
 import 'people_picker.dart';
 import 'row_sheet.dart';
+import 'screen_reader.dart' show Ticked;
 import 'store.dart';
 import 'theme.dart';
 
@@ -697,8 +698,8 @@ class _PlacesState extends State<_Places> {
                           itemCount: places.length,
                           itemBuilder: (_, i) {
                             final a = places[i];
-                            return Semantics(
-                              checked: a['on'] == true,
+                            return Ticked(
+                              a['on'] == true,
                               child: _PlaceTile(
                                 key: ValueKey('place-${(a['place'] as Json)['name']}'),
                                 store: widget.store,

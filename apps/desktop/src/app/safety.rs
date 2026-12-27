@@ -85,8 +85,8 @@ impl GuildApp {
                             .min_w(px(0.))
                             .flex()
                             .flex_col()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(tw::line(&gate.title, px(16.))))
-                            .child(div().text_sm().text_color(t::muted()).child(SharedString::from(gate.body.clone()))),
+                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words_line(&gate.title, px(16.)))
+                            .child(div().text_sm().text_color(t::muted()).words(gate.body.clone())),
                     )
                     .child(Button::new("unblock").primary().label(label("unblock")).on_click(cx.listener(move |this, _, w, cx| this.set_blocked_ui(peer.clone(), false, w, cx))))
                     .into_any_element(),
@@ -126,8 +126,8 @@ impl GuildApp {
                                 .min_w(px(0.))
                                 .flex()
                                 .flex_col()
-                                .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(tw::line(&gate.title, px(16.))))
-                                .child(div().text_sm().text_color(t::muted()).child(SharedString::from(gate.body.clone()))),
+                                .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words_line(&gate.title, px(16.)))
+                                .child(div().text_sm().text_color(t::muted()).words(gate.body.clone())),
                         ),
                 )
                 .child(
@@ -161,7 +161,7 @@ impl GuildApp {
             .rounded(px(4.))
             .cursor_pointer()
             .hover(move |s| if danger { s.bg(t::danger()) } else { s.bg(t::hover_strong()) })
-            .tooltip_text(tip)
+            .says_tip(tip)
             .child(tw::icon(icon, px(20.)).text_color(t::muted()))
     }
 
@@ -209,7 +209,8 @@ impl GuildApp {
                 .text_color(if danger { t::danger() } else { t::text() })
                 .cursor_pointer()
                 .hover(move |s| if danger { s.bg(t::danger()).text_color(t::on_fill()) } else { s.bg(t::accent()).text_color(t::on_accent()) })
-                .child(SharedString::from(label))
+                .child(SharedString::from(label.clone()))
+                .says(label)
         };
         let (g, n) = (group.to_string(), name.to_string());
         let mut v = vec![div().h(px(1.)).mx_1().my_0p5().bg(t::hover_strong()).into_any_element()];
@@ -335,9 +336,9 @@ impl UserSettings {
             .justify_center()
             .child(match (on, pic) {
                 (true, Some(p)) => img(p).size_full().object_fit(ObjectFit::Cover).into_any_element(),
-                (true, None) => div().text_sm().text_color(t::muted()).child("Starting the camera…").into_any_element(),
+                (true, None) => div().text_sm().text_color(t::muted()).words("Starting the camera…").into_any_element(),
                 (false, _) if trouble.is_some() => div().debug_selector(|| "camera-trouble".into()).px_4().text_sm().text_center().text_color(t::on_fill()).children(trouble).into_any_element(),
-                (false, _) => div().flex().flex_col().items_center().gap_2().child(tw::icon("video", px(32.)).text_color(t::faint())).child(div().text_sm().text_color(t::muted()).child("Camera preview")).into_any_element(),
+                (false, _) => div().flex().flex_col().items_center().gap_2().child(tw::icon("video", px(32.)).text_color(t::faint())).child(div().text_sm().text_color(t::muted()).words("Camera preview")).into_any_element(),
             });
         let note: SharedString = if capture == super::Capture::MadeUp {
             "The demo shows a made-up picture: it never opens your camera.".into()
@@ -350,8 +351,8 @@ impl UserSettings {
                 .flex_col()
                 .gap_1()
                 .pb_4()
-                .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("VOICE & VIDEO"))
-                .child(div().text_sm().text_color(t::muted()).child(note))
+                .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("VOICE & VIDEO"))
+                .child(div().text_sm().text_color(t::muted()).words(note))
                 .child(
                     div()
                         .pt_1()
@@ -390,7 +391,7 @@ impl Render for UserSettings {
                     .rounded(px(4.))
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(face)
-                    .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).child(tw::line(&name, px(16.))))
+                    .child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).words_line(&name, px(16.)))
                     .child(Button::new(("unblock", i)).small().label(guild_core::dm_words::UNBLOCK).on_click(move |_, w, cx| {
                         let who = who.clone();
                         app.update(cx, |a, cx| a.set_blocked_ui(who, false, w, cx));
@@ -399,13 +400,14 @@ impl Render for UserSettings {
         }
         if blocked.is_empty() {
             list = list.child(
-                div().py_8().flex().flex_col().items_center().gap_2().text_color(t::muted()).child(tw::icon("shield-check", px(40.)).text_color(t::faint())).child("You haven't blocked anyone."),
+                div().py_8().flex().flex_col().items_center().gap_2().text_color(t::muted()).child(tw::icon("shield-check", px(40.)).text_color(t::faint())).words("You haven't blocked anyone."),
             );
         }
         let share = client.my_presence().share;
         let app = self.app.clone();
         div()
             .id("user-settings-body")
+            .debug_selector(|| "user-settings-body".into())
             .max_h(max_h)
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
@@ -414,7 +416,8 @@ impl Render for UserSettings {
             .flex_col()
             .child(self.profile.clone())
             .child(crate::appearance::settings_section(cx))
-            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("ONLINE STATUS"))
+            .child(super::chat_style::page::settings_row(self.app.clone()))
+            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("ONLINE STATUS"))
             .child(
                 div()
                     .pt_1()
@@ -429,12 +432,12 @@ impl Render for UserSettings {
                             .flex()
                             .flex_col()
                             .gap_0p5()
-                            .child(div().text_color(t::text_strong()).child("Share my status with my servers"))
+                            .child(div().text_color(t::text_strong()).words("Share my status with my servers"))
                             .child(div().text_sm().text_color(t::muted()).child(
                                 "Tells everyone in your servers when you're online, idle, or set to Do Not Disturb, as Discord does. Signal has nothing like it, so it's off until you turn it on. Members on the regular Signal app never see it.",
                             )),
                     )
-                    .child(div().flex_none().child(gpui_kit::component::switch::Switch::new("share-presence").checked(share).on_click(move |on: &bool, _, cx| {
+                    .child(div().flex_none().child(gpui_kit::component::switch::Switch::new("share-presence").accessibility_label("Share my status with my servers").checked(share).on_click(move |on: &bool, _, cx| {
                         let on = *on;
                         app.update(cx, |a, cx| a.share_presence(on, cx));
                     }))),
@@ -450,8 +453,8 @@ impl Render for UserSettings {
             .children(crate::app_lock::settings_section(cx))
             .children(crate::at_rest::status_line())
             .child(crate::backup::settings_section(self.app.clone()))
-            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(SharedString::from(format!("BLOCKED USERS — {}", blocked.len()))))
-            .child(div().pt_1().text_sm().text_color(t::muted()).child("Blocked people can't message or call you, and their messages are hidden in every chat and server. Signal syncs this list with your phone."))
+            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(format!("BLOCKED USERS — {}", blocked.len())))
+            .child(div().pt_1().text_sm().text_color(t::muted()).words("Blocked people can't message or call you, and their messages are hidden in every chat and server. Signal syncs this list with your phone."))
             .child(list)
             .child(div().pt_4().child(self.debug_log.clone()))
             .child(div().pt_4().child(super::copy_ids::settings_section(self.app.clone(), self.app.read(cx).client.developer_mode())))
@@ -529,7 +532,7 @@ impl GuildApp {
                 .items_center()
                 .gap_3()
                 .child(tw::icon("shield-alert", px(20.)).text_color(t::warning()))
-                .child(div().flex_1().min_w(px(0.)).text_sm().text_color(t::text_strong()).child(SharedString::from(guild_core::dm_words::safety_changed(&ch.name))))
+                .child(div().flex_1().min_w(px(0.)).text_sm().text_color(t::text_strong()).words(guild_core::dm_words::safety_changed(&ch.name)))
                 .child(Button::new("safety-view").small().label("View").on_click(cx.listener(move |this, _, w, cx| this.open_safety_number(peer.clone(), w, cx))))
                 .child(Button::new("safety-dismiss").small().ghost().label("Dismiss").on_click(cx.listener(move |this, _, _, cx| {
                     this.client.ack_safety(&p2);
@@ -544,7 +547,7 @@ impl Render for SafetyNumber {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mono = cx.theme().mono_font_family.clone();
         let body: AnyElement = match &self.state {
-            Safety::Loading => div().py_6().flex().justify_center().text_color(t::muted()).child("Loading…").into_any_element(),
+            Safety::Loading => div().py_6().flex().justify_center().text_color(t::muted()).words("Loading…").into_any_element(),
             Safety::Failed(e) => div()
                 .py_4()
                 .px_3()
@@ -555,12 +558,12 @@ impl Render for SafetyNumber {
                 .gap_2()
                 .text_color(t::muted())
                 .child(tw::icon("shield-alert", px(18.)).text_color(t::faint()))
-                .child(SharedString::from(e.clone()))
+                .words(e.clone())
                 .into_any_element(),
             Safety::Ready(n) => {
                 let mut grid = div().py_4().px_6().rounded(px(8.)).bg(t::chat()).flex().flex_wrap().justify_center().gap_x_6().gap_y_2();
                 for g in digit_groups(n) {
-                    grid = grid.child(div().w(px(72.)).font_family(mono.clone()).text_lg().text_color(t::text_strong()).child(SharedString::from(g)));
+                    grid = grid.child(div().w(px(72.)).font_family(mono.clone()).text_lg().text_color(t::text_strong()).words(g));
                 }
                 grid.into_any_element()
             }
@@ -569,9 +572,9 @@ impl Render for SafetyNumber {
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().flex().items_center().gap_3().child(dm::avatar(&self.peer.0, &self.name, 40.)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(tw::line(&self.name, px(16.)))))
+            .child(div().flex().items_center().gap_3().child(dm::avatar(&self.peer.0, &self.name, 40.)).child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words_line(&self.name, px(16.))))
             .child(body)
-            .child(div().text_sm().text_color(t::muted()).child(SharedString::from(guild_core::dm_words::safety_compare(&self.name))))
+            .child(div().text_sm().text_color(t::muted()).words(guild_core::dm_words::safety_compare(&self.name)))
     }
 }
 

@@ -8,6 +8,7 @@
 import 'package:flutter/material.dart';
 
 import 'admin.dart' show showServerSettings;
+import 'chat_style_page.dart' show chatStyleTile;
 import 'copied.dart';
 import 'copy_ids.dart' show CopyTiles;
 import 'emoji.dart' show EmojiText;
@@ -75,7 +76,7 @@ Future<void> showServerActions(BuildContext context, GuildStore store, Json serv
     info,
     title: EmojiText(info.name, store: store, maxLines: 1, style: _titleStyle),
     onMarkRead: () => store.markServerRead(id),
-    notify: (sheet) => notifyTiles(context, sheet, store, notify),
+    notify: (sheet) => [...notifyTiles(context, sheet, store, notify), chatStyleTile(context, sheet, store, 'server:$id')],
     // Its folder and its place, for whoever doesn't drag.
     arrange: (sheet) => arrangeTiles(context, sheet, store, {'server': id}),
     onSettings: () async {

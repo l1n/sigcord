@@ -146,7 +146,7 @@ pub fn settings_section(app: Entity<GuildApp>, on: bool) -> Div {
     div()
         .flex()
         .flex_col()
-        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("READING"))
+        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("READING"))
         .child(
             div()
                 .pt_1()
@@ -161,10 +161,10 @@ pub fn settings_section(app: Entity<GuildApp>, on: bool) -> Div {
                         .flex()
                         .flex_col()
                         .gap_0p5()
-                        .child(div().text_color(t::text_strong()).child(w.read_at_newest))
-                        .child(div().text_sm().text_color(t::muted()).child(w.read_at_newest_note)),
+                        .child(div().text_color(t::text_strong()).words(w.read_at_newest))
+                        .child(div().text_sm().text_color(t::muted()).words(w.read_at_newest_note)),
                 )
-                .child(div().flex_none().debug_selector(|| "read-at-newest".into()).child(gpui_kit::component::switch::Switch::new("read-at-newest").checked(on).on_click(move |on: &bool, _, cx| {
+                .child(div().flex_none().debug_selector(|| "read-at-newest".into()).child(gpui_kit::component::switch::Switch::new("read-at-newest").accessibility_label(w.read_at_newest).checked(on).on_click(move |on: &bool, _, cx| {
                     let on = *on;
                     app.update(cx, |a, cx| a.set_read_at_newest(on, cx));
                 }))),

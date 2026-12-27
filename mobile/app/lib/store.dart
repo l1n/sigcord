@@ -15,12 +15,14 @@ import 'attachments.dart';
 import 'background.dart';
 import 'calls.dart';
 import 'chat_folders.dart';
+import 'chat_style.dart';
 import 'emoji.dart' show maybeHasEmoji;
 import 'drafts.dart';
 import 'downloads.dart';
 import 'enter_key.dart';
 import 'forward.dart' show Forwarding;
-import 'jump.dart' show ScrollSpots, actedSince, messageKey;
+import 'held_messages.dart';
+import 'jump.dart' show MoreBelow, ScrollSpots, actedSince;
 import 'lock_call.dart';
 import 'native.dart';
 import 'notify.dart';
@@ -403,6 +405,10 @@ class GuildStore extends ChangeNotifier {
         // What may come by itself changed (downloads.dart).
         Downloads.of(this).changed();
         return;
+      case 'chat_style':
+        // A chat's colour or wallpaper (chat_style.dart).
+        unawaited(ChatStyles.of(this).again());
+        return;
       case 'profile':
         // A new photo or name: fetched again when next shown.
         _avatars.remove(c['who']);
@@ -556,11 +562,38 @@ class GuildStore extends ChangeNotifier {
     emoji = ((await guild.call('emoji', {'server': serverId})) as List).cast<Json>();
   }
 
-  /// How many of the open channel's newest messages to show; scrolling to
-  /// the top shows a page more (core's page, the desktop's too: as many as
-  /// members share in one).
-  late int _messageLimit = _page;
-  static int get _page => Pure.limits['message_page'] as int;
+  /// Which of the open channel's messages are here, null with none open;
+  /// scrolling to the top shows a page more (core's page, the desktop's
+  /// too: as many as members share in one).
+  HeldMessages? _held;
+  HeldMessages _holding(String g) => HeldMessages(g, (method, params) => guild.call(method, params));
+
+  /// Where a NEW line is.
+  static Far _farOf(Json line) => (depth: (line['depth'] as int?) ?? 0, sentAt: line['sent_at'] as int);
+
+  /// The newest of them aren't: what the list wants to know of those
+  /// (jump.dart).
+  MoreBelow? get moreBelow {
+    final h = _held;
+    return h == null || !h.moreBelow ? null : (newestAt: h.newestAt, came: h.came, toNewest: () => _show((h) => h.present()));
+  }
+
+  Future<void> _show(Future<List<Json>?> Function(HeldMessages h) go) async {
+    await _loadMessages(go: go);
+    notifyListeners();
+  }
+
+  /// Scrolled down to the last message here, with newer ones let go: a page
+  /// of those.
+  Future<void> reachedBottom() async {
+    if (_paging || moreBelow == null) return;
+    _paging = true;
+    try {
+      await _show((h) => h.newer(scrollSpots.reading));
+    } finally {
+      _paging = false;
+    }
+  }
 
   /// Older shared history for the open channel: 'asking' just after asking
   /// for the page before the oldest shown, 'done' if nothing came.
@@ -587,15 +620,10 @@ class GuildStore extends ChangeNotifier {
 
   Future<void> _reachedTop() async {
     final g = group;
-    if (g == null || isHome || historyState == 'asking') return;
-    if (messages.length >= _messageLimit) {
-      _messageLimit += _page;
-      await _loadMessages();
-      notifyListeners();
-      return;
-    }
+    if (g == null || historyState == 'asking') return;
+    if (_held?.full == true) return _show((h) => h.older(scrollSpots.reading));
     final oldest = messages.firstOrNull;
-    if (oldest == null || oldest['imported'] != true) return;
+    if (isHome || oldest == null || oldest['imported'] != true) return;
     final before = oldest['sent_at'] as int;
     bool asked;
     try {
@@ -612,7 +640,7 @@ class GuildStore extends ChangeNotifier {
       return;
     }
     _historyAsked[g] = before;
-    _messageLimit = messages.length + _page;
+    _held?.room();
     historyState = 'asking';
     notifyListeners();
     _historyTimer?.cancel();
@@ -625,27 +653,13 @@ class GuildStore extends ChangeNotifier {
     });
   }
 
-  Future<void> _loadMessages({bool markRead = false}) async {
-    final g = group;
-    if (g == null) return;
-    Future<List<Json>> newest() async => ((await guild.call('messages', {'group': g, 'limit': _messageLimit})) as List).cast<Json>();
-    var now = await newest();
-    // So many came in that what's being read, scrolled up, is further back
-    // than what's shown: show more, or the place is lost (the computer keeps
-    // its oldest, app.rs).
-    final at = scrollSpots.reading;
-    bool here(Json m) => messageKey(m) == at;
-    final read = at == null || group != g || now.any(here) ? null : messages.where(here).firstOrNull;
-    if (read != null) {
-      final depth = await guild.call('message_depth', {'group': g, 'author': read['author'], 'sent_at': read['sent_at']}) as int?;
-      // Null: it's gone.
-      if (depth != null && group == g) {
-        _messageLimit = Pure.jumpLimit(depth, _messageLimit);
-        now = await newest();
-      }
-    }
+  /// [go]: other ones of them than are held now (held_messages.dart).
+  Future<void> _loadMessages({bool markRead = false, Future<List<Json>?> Function(HeldMessages h)? go}) async {
+    final g = group, h = _held;
+    if (g == null || h == null) return;
+    final now = await (go == null ? h.now(scrollSpots.reading) : go(h));
     // Another chat was opened meanwhile: these aren't its messages.
-    if (group != g) return;
+    if (now == null || group != g || _held != h) return;
     messages = now;
     await _forgetMarkerOnAct(g);
     // What's on screen is read, unless it was marked unread during this
@@ -653,6 +667,9 @@ class GuildStore extends ChangeNotifier {
     if (markRead && inFront) await _read(g);
     _watchRinging();
   }
+
+  /// The open chat's colour is another (chat_style.dart).
+  void restyled() => notifyListeners();
 
   // ---- when a chat is read (DESIGN.md, Navigation: When a chat is read)
 
@@ -719,9 +736,10 @@ class GuildStore extends ChangeNotifier {
         unreadDismissed = false;
         back++;
       }
-      _messageLimit = Pure.jumpLimit((line['depth'] as int?) ?? 0, _messageLimit);
     }
-    await _loadMessages(markRead: true);
+    // Scrolled up past a few pages, what's read there stays.
+    final reach = line is Json && (toLine || moreBelow == null);
+    await _loadMessages(markRead: true, go: reach ? (h) => h.to(_farOf(line)) : null);
     if (toLine && group == g) {
       jumpTarget = null;
       visit++;
@@ -845,28 +863,38 @@ class GuildStore extends ChangeNotifier {
     final g = ch['group'] as String?;
     final fresh = g != channel?['group'];
     final jump = fresh && _jumping?.group == g ? _jumping : null;
-    // Tapped again, its limit stays; and it's a new visit, which opens at
+    // Tapped again, what's here stays; and it's a new visit, which opens at
     // its own line, not at the last one's jump (a jump within the chat sets
     // its own after this).
-    var limit = fresh ? _page : _messageLimit;
+    final held = fresh || _held == null ? (g == null ? null : _holding(g)) : _held;
     // Before reading it marks it read. A tap on the open chat is coming
     // to it again too: what was marked unread there is read now, and its
     // line is core's anew (none once read), as on the computer.
     _opening = g;
     Json? line;
-    var now = const <Json>[];
+    List<Json>? now;
+    final styles = ChatStyles.of(this);
+    final look = await styles.read(g);
     try {
       line = await _lineAt(g);
-      limit = Pure.jumpLimit((line?['depth'] as int?) ?? 0, limit);
-      // A message jumped to that's further back: show enough to reach it.
-      if (jump != null) limit = Pure.jumpLimit(jump.depth, limit);
-      if (fresh && g != null) now = ((await guild.call('messages', {'group': g, 'limit': limit})) as List).cast<Json>();
+      // Enough to show its line, or a message jumped to that's further back.
+      final its = line == null ? null : _farOf(line);
+      if (jump?.at ?? its case final there?) {
+        now = await held?.to(there, also: its);
+      } else if (fresh) {
+        now = await held?.now(null);
+      }
     } finally {
       if (move == _move) _opening = null;
     }
     if (move != _move) return;
+    styles.show(g, look);
+    if (now != null || fresh) messages = now ?? [];
+    if (held != _held) {
+      _held?.left();
+      _held = held;
+    }
     if (fresh) {
-      messages = now;
       historyState = null;
       _historyTimer?.cancel();
       // Opened by hand: Back opens the channel list again (a jump sets
@@ -875,7 +903,6 @@ class GuildStore extends ChangeNotifier {
       _jumping = null;
     }
     jumpTarget = jump?.key;
-    _messageLimit = limit;
     unreadMarker = line;
     unreadDismissed = false;
     readWaits = false;
@@ -954,9 +981,8 @@ class GuildStore extends ChangeNotifier {
   /// (the inbox's Jump). Set for one visit.
   String? jumpTarget;
 
-  /// The jump on its way: the chat, the message, and the `messages` limit
-  /// that reaches it.
-  ({String group, String key, int depth})? _jumping;
+  /// The jump on its way: the chat, the message, and how far back it is.
+  ({String group, String key, Far at})? _jumping;
 
   /// Where Back goes from a chat reached by a jump: the chat we were in.
   /// One step; any chat opened by hand clears it.
@@ -1010,7 +1036,7 @@ class GuildStore extends ChangeNotifier {
     } catch (_) {}
     final key = '$author:$sentAt';
     final already = this.group == group;
-    _jumping = depth == null ? null : (group: group, key: key, depth: depth);
+    _jumping = depth == null ? null : (group: group, key: key, at: (depth: depth, sentAt: sentAt));
     try {
       await jumpToChat(group, server: server);
     } finally {
@@ -1024,19 +1050,15 @@ class GuildStore extends ChangeNotifier {
     if (already) {
       // The chat was open: no new visit, so make one that reaches it.
       // Far enough back to show it with read ones above (core's count).
-      final reach = Pure.jumpLimit(depth, _messageLimit);
-      if (reach > _messageLimit) {
-        _messageLimit = reach;
-        await _loadMessages();
-      }
+      await reachBack(author, sentAt);
       jumpTarget = key;
       visit++;
       notifyListeners();
     }
   }
 
-  /// Show enough of the open chat to reach a message further back than
-  /// what's shown (a reply's original). False if the chat doesn't show it.
+  /// Show enough of the open chat to reach a message that isn't among those
+  /// shown (a reply's original). False if the chat doesn't show it.
   Future<bool> reachBack(String author, int sentAt) async {
     final g = group;
     bool here() => messages.any((m) => m['author'] == author && m['sent_at'] == sentAt);
@@ -1049,9 +1071,8 @@ class GuildStore extends ChangeNotifier {
       return false;
     }
     if (depth == null || group != g) return false;
-    _messageLimit = Pure.jumpLimit(depth, _messageLimit);
-    await _loadMessages();
-    notifyListeners();
+    final far = (depth: depth, sentAt: sentAt);
+    await _show((h) => h.to(far));
     return here();
   }
 

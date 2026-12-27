@@ -92,6 +92,11 @@ draft, `VoiceMessageRecordingDelegate.onRecorderCanceled(byUser = false)`;
 iOS as the chat goes, `finishRecordingVoiceMessage(sendImmediately: false)`.
 Neither sends it.)
 
+A thread's box has the same button, and what's said there goes in the
+thread, or waits there. Closing the thread, or a share that puts something
+in the box, takes the button from under the finger: that's a hold cut
+short too.
+
 A call on an iPhone stops the recorder itself, before sigcord hears of it:
 the file is closed, whole, but the recorder's time is 0 then, so the length
 is the file's (`AudioChannel.length`; `RunnerTests` in Xcode, which no

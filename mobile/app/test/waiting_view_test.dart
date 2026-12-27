@@ -315,7 +315,7 @@ void main() {
     final thread = {'id': 't1', 'name': 'Owls', 'group': 'g', 'root_author': 'ada', 'root_sent_at': 1, 'archived': false, 'can_manage': false};
     await tester.pumpWidget(MaterialApp(theme: buildTheme(), home: ThreadScreen(store: store, thread: thread)));
     await tester.pump();
-    await tester.tap(find.byTooltip('Attach a file'));
+    await tester.tap(find.byTooltip('Upload a File or Send a Contact'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Photo'));
     await tester.pump();

@@ -95,7 +95,7 @@ void _tests(bool android) {
     expect(find.textContaining('250 MB'), findsOneWidget);
     await tester.enterText(find.byType(TextField), 'abcd');
     await tester.pump();
-    guild.error = 'that isn’t a recovery key';
+    guild.error = 'Couldn’t restore: that isn’t a recovery key.';
     await tester.tap(find.text('Restore and continue'));
     await tester.pumpAndSettle();
     expect(left(), 1, reason: 'the key may be typed again');
@@ -123,13 +123,13 @@ void _tests(bool android) {
     await tester.enterText(find.byType(TextField), 'abcd');
     await tester.pump();
     out.listSync().single.deleteSync(recursive: true);
-    guild.error = 'that copy is gone, pick the file again';
+    guild.error = 'That copy is gone: pick the file again.';
     await tester.tap(find.text('Restore and continue'));
     await tester.pumpAndSettle();
-    expect(find.text('that copy is gone, pick the file again'), findsOneWidget);
+    expect(find.text('That copy is gone: pick the file again.'), findsOneWidget);
     expect(find.text('Pick the backup file'), findsOneWidget);
     await pick(tester);
-    expect(find.textContaining('that copy is gone'), findsNothing);
+    expect(find.textContaining('That copy is gone'), findsNothing);
     expect(find.text('owls-$n.sgbackup'), findsOneWidget);
     guild.error = null;
     await tester.tap(find.text('Restore and continue'));
@@ -143,6 +143,13 @@ void _tests(bool android) {
     await pick(tester);
     expect(find.text('There isn’t enough free space on this phone for a copy of it'), findsOneWidget);
     expect(find.byIcon(Icons.folder_open_rounded), findsOneWidget, reason: 'to try again');
+  });
+
+  test('a picker that couldn’t says why in words wherever it’s shown', () async {
+    refused = PlatformException(code: 'read_failed', message: 'Files over 100 MB can’t be sent on Signal');
+    for (final pick in [NativeFiles.pick, NativeFiles.pickBackup, NativeFiles.pickMany]) {
+      await expectLater(pick, throwsA(predicate((e) => '$e' == 'Files over 100 MB can’t be sent on Signal')));
+    }
   });
 
   test('only our own copy is ever removed', () async {

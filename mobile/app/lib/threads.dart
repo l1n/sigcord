@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'attachments.dart';
 import 'automod.dart' show showRulesSheet;
 import 'chat_media.dart' show showChatMedia;
+import 'chat_style.dart';
 import 'composer_held.dart';
 import 'composer_lists.dart';
 import 'composer_notice.dart';
@@ -27,12 +28,14 @@ import 'paste.dart';
 import 'pure.dart';
 import 'row_sheet.dart';
 import 'scheduled.dart';
+import 'screen_reader.dart' show JustCame, News, readerTo;
 import 'share_contact.dart';
 import 'slash_builtin.dart' show newestSeen, runSlash;
 import 'staging.dart';
 import 'store.dart';
 import 'swipe_reply.dart';
 import 'theme.dart';
+import 'voice.dart' show MicButton, RecordingBar;
 import 'webhook_avatar.dart' show replyName;
 
 /// "🧵 name · N messages" under a thread's root.
@@ -49,7 +52,7 @@ class ThreadChip extends StatelessWidget {
       child: Material(
         color: Palette.sidebar,
         borderRadius: BorderRadius.circular(6),
-        child: InkWell(
+        child: Semantics(button: true, child: InkWell(
           borderRadius: BorderRadius.circular(6),
           onTap: () => openThread(context, store, thread),
           onLongPress: () => showThreadIds(context, store, thread),
@@ -75,7 +78,7 @@ class ThreadChip extends StatelessWidget {
               Icon(Icons.chevron_right, size: 18, color: Palette.muted),
             ]),
           ),
-        ),
+        )),
       ),
     );
   }
@@ -219,6 +222,9 @@ class _ThreadScreenState extends State<ThreadScreen> {
   GuildStore get store => widget.store;
   late Json thread = widget.thread;
   List<Json>? msgs;
+
+  /// Which of them a screen reader says as they come (screen_reader.dart).
+  final _news = News();
   Json? replyTo;
 
   /// Ours, being edited in this composer (Edit, as in the channel's).
@@ -249,6 +255,10 @@ class _ThreadScreenState extends State<ThreadScreen> {
   /// While core takes a send, before the box clears: a second tap on
   /// Send doesn't send it twice.
   bool _sending = false;
+
+  /// While holding the mic: time recorded, and whether letting go cancels.
+  Duration? _recording;
+  bool _cancelling = false;
 
   /// Jumps to a reply's original (oldest first, as the thread reads).
   final _jumps = ChatJumps(reverse: false);
@@ -335,16 +345,60 @@ class _ThreadScreenState extends State<ThreadScreen> {
   String? _pasteRefused() => Pure.pasteRefusal(_channel, thread: thread, editing: editing != null);
 
   /// The +: photos or files, to wait above the box (_stageAll), or a
-  /// contact, offered only while we can send [now]: it goes at once.
+  /// contact, which goes at once. Core says which, and why not a poll.
   Future<void> _attach({required bool now}) async {
-    _stageAll(await pickAttachments(context,
-        waiting: staged,
-        contact: now
-            ? () async {
-                if (mounted) await showShareContact(context, store, server: server, thread: thread['id'] as String);
-              }
-            : null,
-        failed: _notice.show));
+    _stageAll(await pickAttachments(context, waiting: staged, thread: true, now: now, contact: () async {
+      if (mounted) await showShareContact(context, store, server: server, thread: thread['id'] as String);
+    }, failed: _notice.show));
+  }
+
+  /// A recording that didn't go waits above the box, as in the chat's
+  /// composer (messages.dart); with the thread closed by now, for when it's
+  /// opened again.
+  void _keepVoice(String? key, PickedFile f) =>
+      mounted ? setState(() => staged = [...staged, f]) : store.drafts.giveBack(key, '', const [], [f]);
+
+  /// A recording, sent as this thread's other messages are; false if it
+  /// was refused, and it's still ours.
+  Future<bool> _sendVoice(String path) async {
+    final r = replyTo;
+    final taken = await _take('send_voice', {
+      'group': thread['group'],
+      'thread': thread['id'],
+      'path': path,
+      if (r != null) 'reply_to': {'author': r['author'], 'sent_at': r['sent_at']},
+    });
+    if (!taken || !mounted) return taken;
+    setState(() {
+      if (identical(replyTo, r)) replyTo = null;
+    });
+    await _sent();
+    return true;
+  }
+
+  /// A send given to core, which says whether it took it.
+  Future<bool> _take(String method, Json params) async {
+    var taken = false;
+    await store.run(() async {
+      try {
+        await store.guild.call(method, {'server': server, ...params});
+        taken = true;
+      } on NativeError catch (e) {
+        if (e.code != 'slowmode') rethrow;
+        // A wait we hadn't counted: core's words on the composer's line,
+        // not a SnackBar over the box, and its countdown on the box.
+        mounted ? _notice.show(e.text ?? e.message) : store.showNotice(e.text ?? e.message);
+        if (store.group == thread['group']) store.slowUntil = DateTime.now().add(Duration(seconds: e.wait ?? 0));
+      }
+    });
+    return taken;
+  }
+
+  /// Our wait starts now: the channel's, from core, as the channel's
+  /// composer has it after a send.
+  Future<void> _sent() async {
+    if (_slowmode > 0) await store.reload();
+    await _load();
   }
 
   Future<void> _load() async {
@@ -394,6 +448,8 @@ class _ThreadScreenState extends State<ThreadScreen> {
 
   Future<void> _send() async {
     if (_sending) return;
+    // (Send becomes the microphone once there's nothing to send.)
+    readerTo(focus);
     _sending = true;
     try {
       await _sendNow(newestSeen(msgs ?? const []));
@@ -447,37 +503,32 @@ class _ThreadScreenState extends State<ThreadScreen> {
       // the channel; several go a message each (core's
       // start_attachments_in_thread), and a refusal queues none.
       final photos = PhotoQualityRow.picked(files);
-      await store.run(() async {
-        try {
-          await store.guild.call(
+      final reply = {
+        if (r != null) ...{
+          'group': thread['group'],
+          'reply_to': {'author': r['author'], 'sent_at': r['sent_at']},
+        },
+      };
+      // A recording that waited goes as the voice message it is.
+      final voice = files.length == 1 && files.single.voice && full.trim().isEmpty;
+      taken = voice
+          ? await _take('send_voice', {'group': thread['group'], 'thread': thread['id'], 'path': files.single.path, ...reply})
+          : await _take(
               files.isEmpty
                   ? 'start_in_thread'
                   : files.length == 1 && photos == null
                       ? 'start_attachment_in_thread'
                       : 'start_attachments_in_thread',
               {
-            'server': server,
-            'id': thread['id'],
-            if (files.isEmpty)
-              'text': full
-            else if (files.length == 1 && photos == null)
-              ...{'path': files.single.path, 'caption': full}
-            else
-              ...{'paths': [for (final f in files) f.path], 'caption': full, if (photos != null) 'photos': photos},
-            if (r != null) ...{
-              'group': thread['group'],
-              'reply_to': {'author': r['author'], 'sent_at': r['sent_at']},
-            },
-          });
-          taken = true;
-        } on NativeError catch (e) {
-          if (e.code != 'slowmode') rethrow;
-          // A wait we hadn't counted: core's words on the composer's line,
-          // not a SnackBar over the box, and its countdown on the box.
-          _notice.show(e.text ?? e.message);
-          if (store.group == thread['group']) store.slowUntil = DateTime.now().add(Duration(seconds: e.wait ?? 0));
-        }
-      });
+                'id': thread['id'],
+                if (files.isEmpty)
+                  'text': full
+                else if (files.length == 1 && photos == null)
+                  ...{'path': files.single.path, 'caption': full}
+                else
+                  ...{'paths': [for (final f in files) f.path], 'caption': full, if (photos != null) 'photos': photos},
+                ...reply,
+              });
     }
     if (!mounted) {
       // Closed meanwhile, its box kept: it went.
@@ -494,10 +545,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
       staged = [];
     });
     if (files.isNotEmpty) _notice.clear();
-    // Our wait starts now: the channel's, from core, as the channel's
-    // composer has it after a send.
-    if (_slowmode > 0) await store.reload();
-    await _load();
+    await _sent();
   }
 
   /// Send, held: it goes in this thread at a time picked (scheduled.dart).
@@ -638,6 +686,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
 
   Widget _screen(BuildContext context) {
     final m = msgs;
+    if (m != null) _news.look(thread['id'] as String, m);
     final channel = _channel;
     // A post of ours not sent yet: nobody else has it to reply to.
     final pending = thread['sending'] != null;
@@ -669,6 +718,9 @@ class _ThreadScreenState extends State<ThreadScreen> {
         ? null
         : Pure.slowmodeNote(_slowmode, slowLeft, channel?['slowmode_exempt'] == true);
     final canSend = ready && boxOpen && (editing != null || slowLeft <= 0);
+    // What goes at once (a contact, a recording) may: Send is free.
+    final now = canReply && editing == null && slowLeft <= 0 && timedOut == null && gate == null;
+    final mine = ChatStyles.of(store).mine(thread['group'] as String?);
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 0,
@@ -727,14 +779,17 @@ class _ThreadScreenState extends State<ThreadScreen> {
                       SwipeToReply(
                         enabled: canReply && msg['deleted'] != true && msg['ephemeral'] != true && msg['call'] == null,
                         onReply: () => setState(() => replyTo = msg),
-                        child: MessageTile(
-                            store: store,
-                            msg: msg,
-                            grouped: msg['grouped'] == true,
-                            inThread: true,
-                            onEdit: _startEdit,
-                            onReply: (r) => setState(() => replyTo = r),
-                            onQuote: (q) => _jumps.toOriginal(q)),
+                        child: JustCame(
+                          now: _news.has(msg),
+                          child: MessageTile(
+                              store: store,
+                              msg: msg,
+                              grouped: msg['grouped'] == true,
+                              inThread: true,
+                              onEdit: _startEdit,
+                              onReply: (r) => setState(() => replyTo = r),
+                              onQuote: (q) => _jumps.toOriginal(q)),
+                        ),
                       ),
                       if (i == 0)
                         Padding(
@@ -797,7 +852,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
                 Expanded(
                     child: EmojiText(replyName(replyTo!),
                         store: store, style: const TextStyle(fontWeight: FontWeight.w700))),
-                IconButton(icon: const Icon(Icons.close, size: 18), onPressed: () => setState(() => replyTo = null)),
+                IconButton(tooltip: Pure.spoken('cancel_reply'), icon: const Icon(Icons.close, size: 18), onPressed: () => setState(() => replyTo = null)),
               ]),
             ),
           if (boxOpen) ComposerListsView(lists: _lists),
@@ -806,10 +861,10 @@ class _ThreadScreenState extends State<ThreadScreen> {
             child: Padding(
               padding: EdgeInsets.fromLTRB(editing == null ? 8 : 12, 4, 8, 8),
               child: Row(children: [
-                if (editing == null)
+                if (editing == null && _recording == null)
                   IconButton(
-                    tooltip: 'Attach a file',
-                    onPressed: staging ? () => _attach(now: canReply && editing == null && slowLeft <= 0 && timedOut == null && gate == null) : null,
+                    tooltip: Pure.attachMenu(thread: true, now: now)['tip'] as String,
+                    onPressed: staging ? () => _attach(now: now) : null,
                     icon: Icon(Icons.add_circle_rounded, color: Palette.muted),
                   ),
                 Expanded(
@@ -817,58 +872,79 @@ class _ThreadScreenState extends State<ThreadScreen> {
                   // away), and a box made anew would lose its focus, and the
                   // keyboard with it.
                   key: const ValueKey('composer-box'),
-                  child: Actions(
-                    // Pictures pasted or from the keyboard wait above the box,
-                    // as in the channel's composer (paste.dart); into an edit
-                    // too, where core says what becomes of them (_stage).
-                    actions: {
-                      if (boxOpen) PasteTextIntent: PastePictureAction(_stage, refused: _pasteRefused, failed: _notice.show)
-                    },
-                    child: TextField(
-                      controller: text,
-                      focusNode: focus,
-                      minLines: 1,
-                      maxLines: 5,
-                      enabled: boxOpen,
-                      contentInsertionConfiguration:
-                          boxOpen ? keyboardPictures(_stage, failed: _notice.show, refused: _pasteRefused) : null,
-                      contextMenuBuilder: (context, state) => pasteMenu(context, state,
-                          onPicture: boxOpen ? _stage : null, failed: _notice.show, refused: _pasteRefused),
-                      keyboardType: TextInputType.multiline,
-                      textCapitalization: TextCapitalization.sentences,
-                      textInputAction: store.enterKey.action,
-                      // The keyboard stays for the next one.
-                      onEditingComplete: text.clearComposing,
-                      onSubmitted: (_) => _send(),
-                      decoration: InputDecoration(
-                        isDense: true,
-                        fillColor: Palette.input,
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                        hintText: slowNote?['hint'] != null
-                            ? slowNote!['hint'] as String
-                            : staged.isNotEmpty && editing == null
-                                ? 'Add a caption'
-                                : Pure.composerPlaceholder('thread', thread['name'] as String?),
-                        // One line beside the buttons, however narrow the phone.
-                        hintMaxLines: 1,
-                        hintStyle: TextStyle(color: Palette.muted, overflow: TextOverflow.ellipsis),
-                        border: fieldBorder(22),
-                        enabledBorder: fieldBorder(22),
-                        focusedBorder: fieldBorder(22),
-                      ),
-                    ),
-                  ),
+                  child: _recording != null
+                      ? RecordingBar(elapsed: _recording!, cancelling: _cancelling)
+                      : Actions(
+                          // Pictures pasted or from the keyboard wait above the box,
+                          // as in the channel's composer (paste.dart); into an edit
+                          // too, where core says what becomes of them (_stage).
+                          actions: {
+                            if (boxOpen) PasteTextIntent: PastePictureAction(_stage, refused: _pasteRefused, failed: _notice.show)
+                          },
+                          child: TextField(
+                            controller: text,
+                            focusNode: focus,
+                            minLines: 1,
+                            maxLines: 5,
+                            enabled: boxOpen,
+                            contentInsertionConfiguration:
+                                boxOpen ? keyboardPictures(_stage, failed: _notice.show, refused: _pasteRefused) : null,
+                            contextMenuBuilder: (context, state) => pasteMenu(context, state,
+                                onPicture: boxOpen ? _stage : null, failed: _notice.show, refused: _pasteRefused),
+                            keyboardType: TextInputType.multiline,
+                            textCapitalization: TextCapitalization.sentences,
+                            textInputAction: store.enterKey.action,
+                            // The keyboard stays for the next one.
+                            onEditingComplete: text.clearComposing,
+                            onSubmitted: (_) => _send(),
+                            decoration: InputDecoration(
+                              isDense: true,
+                              fillColor: Palette.input,
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                              hintText: slowNote?['hint'] != null
+                                  ? slowNote!['hint'] as String
+                                  : staged.isNotEmpty && editing == null
+                                      ? 'Add a caption'
+                                      : Pure.composerPlaceholder('thread', thread['name'] as String?),
+                              // One line beside the buttons, however narrow the phone.
+                              hintMaxLines: 1,
+                              hintStyle: TextStyle(color: Palette.muted, overflow: TextOverflow.ellipsis),
+                              border: fieldBorder(22),
+                              enabledBorder: fieldBorder(22),
+                              focusedBorder: fieldBorder(22),
+                            ),
+                          ),
+                        ),
                 ),
                 if (editing != null)
                   IconButton(
                     tooltip: 'Save edit',
                     onPressed: canSend ? _send : null,
-                    icon: Icon(Icons.check_circle_rounded, color: canSend ? Palette.blurple : Palette.muted),
+                    icon: canSend && mine != null
+                        ? MineIcon(Icons.check_rounded, mine: mine)
+                        : Icon(Icons.check_circle_rounded, color: canSend ? Palette.blurple : Palette.muted),
+                  )
+                else if (ready)
+                  SendButton(
+                    mine: mine,
+                    onSend: canSend ? _send : null,
+                    // A voice message goes now.
+                    onSchedule: boxOpen && !staged.any((f) => f.voice) ? _schedule : null,
                   )
                 else
-                  SendButton(
-                    onSend: canSend ? _send : null,
-                    onSchedule: boxOpen && (staged.isNotEmpty || text.text.trim().isNotEmpty) ? _schedule : null,
+                  MicButton(
+                    store: store,
+                    chat: () => _draftKey,
+                    send: _sendVoice,
+                    enabled: now,
+                    onState: (elapsed, cancelling) {
+                      if (!mounted) return;
+                      setState(() {
+                        _recording = elapsed;
+                        _cancelling = cancelling;
+                      });
+                    },
+                    onKept: _keepVoice,
                   ),
               ]),
             ),

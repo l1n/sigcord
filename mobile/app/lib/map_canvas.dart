@@ -275,6 +275,8 @@ class _MapTouchState extends State<MapTouch> {
           // The map answers a finger sooner than a list does.
           data: MediaQuery.of(context).copyWith(gestureSettings: const DeviceGestureSettings(touchSlop: 6)),
           child: GestureDetector(
+            // A picture of the map: who's on it is in the list below it.
+            excludeFromSemantics: true,
             onScaleStart: _start,
             onScaleUpdate: _update,
             onScaleEnd: _end,

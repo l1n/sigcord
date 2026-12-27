@@ -52,10 +52,18 @@ class ScrollSpots {
   /// The open chat's list, for where it's read to now.
   ChatJumps? _open;
 
-  /// The message read in the open chat while scrolled up, by its key; null
-  /// at the newest.
-  String? get reading => _open?.spot?.key;
+  /// What's read in the open chat now.
+  Reading get reading => (key: _open?.spot?.key, newest: _open?.atNewest ?? false);
 }
+
+/// The message read in a chat while scrolled up, by its key; null at the
+/// [newest], or while nothing says.
+typedef Reading = ({String? key, bool newest});
+
+/// A list that's let go of its chat's newest messages (held_messages.dart):
+/// when the newest was sent, how many came from others since they were let
+/// go, and how to have them again.
+typedef MoreBelow = ({int newestAt, int came, Future<void> Function() toNewest});
 
 /// We acted in the chat since its [marker] was taken (sent, reacted, voted
 /// or edited, here or on another device): it's read, so the NEW line and
@@ -116,6 +124,9 @@ class ChatJumps extends ChangeNotifier implements RowsHolder {
   Timer? _noteTimer;
   int _newBelow = 0;
   bool _far = false;
+
+  /// The list's end isn't the chat's.
+  MoreBelow? _more;
   bool _disposed = false;
 
   String? get flashing => _flashing;
@@ -134,8 +145,10 @@ class ChatJumps extends ChangeNotifier implements RowsHolder {
   /// more than a screen, or newer messages came in below.
   String? get presentLabel {
     if (!controller.hasClients) return null;
-    // Core's rule and words, the desktop's too.
-    return Pure.presentLabel(_fromNewest, controller.position.viewportDimension, _newBelow);
+    final view = controller.position.viewportDimension;
+    // Core's rule and words, the desktop's too. With more messages below
+    // than are here, it's more than a screen.
+    return Pure.presentLabel(_more == null ? _fromNewest : view * 2, view, _newBelow);
   }
 
   @override
@@ -157,7 +170,7 @@ class ChatJumps extends ChangeNotifier implements RowsHolder {
   }
 
   /// The newest message is in view, as near as counts.
-  bool get atNewest => controller.hasClients && controller.position.hasContentDimensions && _fromNewest < nearNewest;
+  bool get atNewest => _more == null && controller.hasClients && controller.position.hasContentDimensions && _fromNewest < nearNewest;
 
   void _scrolled() {
     if (!controller.hasClients) return;
@@ -165,7 +178,7 @@ class ChatJumps extends ChangeNotifier implements RowsHolder {
     final far = _fromNewest > p.viewportDimension;
     var changed = far != _far;
     _far = far;
-    if (_fromNewest < nearNewest && _newBelow > 0) {
+    if (_more == null && _fromNewest < nearNewest && _newBelow > 0) {
       _newBelow = 0;
       changed = true;
     }
@@ -202,23 +215,23 @@ class ChatJumps extends ChangeNotifier implements RowsHolder {
 
   /// The messages changed (oldest first). Ours, new at the bottom, take
   /// us down to them. Away from the newest the view stays put, and what
-  /// came in from others is counted for Jump to present.
-  void _listChanged(List<Json> before, List<Json> now) {
-    if (before.isEmpty || now.isEmpty || !controller.hasClients) return;
-    final last = messageKey(before.last);
-    final newer = messageKey(now.last) != last;
-    if (newer && now.last['is_me'] == true) {
+  /// came in from others is counted for Jump to present: by core while the
+  /// newest aren't here.
+  void _listChanged(JumpList was, JumpList now) {
+    if (was.messages.isEmpty || now.messages.isEmpty || !controller.hasClients) return;
+    int at(Json m) => m['sent_at'] as int;
+    final last = was.moreBelow?.newestAt ?? at(was.messages.last);
+    final more = now.moreBelow;
+    if (more == null && at(now.messages.last) > last && now.messages.last['is_me'] == true) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!_disposed) toNewest();
       });
       return;
     }
-    if (!newer || _fromNewest < nearNewest) return;
-    var n = 0;
-    for (final m in now.reversed) {
-      if (messageKey(m) == last) break;
-      if (m['is_me'] != true) n++;
-    }
+    if (more == null && was.moreBelow == null && _fromNewest < nearNewest) return;
+    final n = more == null
+        ? now.messages.reversed.takeWhile((m) => at(m) > last).where((m) => m['is_me'] != true).length
+        : more.came - (was.moreBelow?.came ?? 0);
     if (n > 0) {
       _newBelow += n;
       _changed();
@@ -295,6 +308,15 @@ class ChatJumps extends ChangeNotifier implements RowsHolder {
   Future<void> toNewest({bool animate = true}) async {
     _newBelow = 0;
     _changed();
+    if (_more case final more?) {
+      await more.toNewest();
+      // The list draws them on its next frames.
+      for (var i = 0; i < 20 && _more != null && !_disposed; i++) {
+        await _frame();
+      }
+      animate = false;
+      if (_disposed) return;
+    }
     if (!controller.hasClients) return;
     final p = controller.position;
     final to = reverse ? p.minScrollExtent : p.maxScrollExtent;
@@ -382,22 +404,14 @@ class ChatJumps extends ChangeNotifier implements RowsHolder {
   /// [reachBack] shows more of the chat when it's further back than what's
   /// shown (true once it is); without it everything is already here, as
   /// in a thread.
-  Future<void> toOriginal(Json quote, {Future<bool> Function(String author, int sentAt)? reachBack}) async {
+  Future<void> toOriginal(Json quote, {ReachBack? reachBack}) async {
     final author = quote['author'] as String?;
     final at = quote['sent_at'] as int?;
     if (author == null || at == null) return;
     final key = '$author:$at';
-    Json? find() => _messages.where((m) => messageKey(m) == key).firstOrNull;
-    var m = find();
-    if (m == null && reachBack != null && await reachBack(author, at)) {
-      // The list draws the longer history on its next frames.
-      for (var i = 0; i < 20 && find() == null && !_disposed; i++) {
-        await _frame();
-      }
-      m = find();
-    }
+    final here = await _held(key, reachBack);
     if (_disposed) return;
-    if (m == null || m['deleted'] == true) {
+    if (!here || _messages.any((m) => messageKey(m) == key && m['deleted'] == true)) {
       showNote('Original message was deleted');
       return;
     }
@@ -405,23 +419,31 @@ class ChatJumps extends ChangeNotifier implements RowsHolder {
   }
 
   /// The row of the NEW line went out of view above: jump back to it.
-  Future<void> toNewLine(String key) => reveal(key, top: true);
+  Future<void> toNewLine(String key, {ReachBack? reachBack}) async {
+    if (await _held(key, reachBack)) await reveal(key, top: true);
+  }
 
-  /// Back to where a chat was left ([ScrollSpots]): the same row at the
-  /// top, its bottom edge as far below the top of the view as it was.
-  /// [reachBack] shows more of the chat when that row is further back than
-  /// what's shown now. False if it isn't there any more.
-  Future<bool> restore(ChatSpot spot, {Future<bool> Function(String author, int sentAt)? reachBack}) async {
-    bool here() => _messages.any((m) => messageKey(m) == spot.key);
-    final colon = spot.key.lastIndexOf(':');
-    final sentAt = int.tryParse(spot.key.substring(colon + 1));
-    if (!here() && reachBack != null && colon > 0 && sentAt != null && await reachBack(spot.key.substring(0, colon), sentAt)) {
+  /// Whether the list has [key]'s message, once [reachBack] has had it
+  /// shown if it wasn't.
+  Future<bool> _held(String key, ReachBack? reachBack) async {
+    bool here() => _messages.any((m) => messageKey(m) == key);
+    final colon = key.lastIndexOf(':');
+    final sentAt = int.tryParse(key.substring(colon + 1));
+    if (!here() && reachBack != null && colon > 0 && sentAt != null && await reachBack(key.substring(0, colon), sentAt)) {
       // The list draws the longer history on its next frames.
       for (var i = 0; i < 20 && !here() && !_disposed; i++) {
         await _frame();
       }
     }
-    if (_disposed || !here() || !await reveal(spot.key, top: true, animate: false)) return false;
+    return !_disposed && here();
+  }
+
+  /// Back to where a chat was left ([ScrollSpots]): the same row at the
+  /// top, its bottom edge as far below the top of the view as it was.
+  /// [reachBack] shows more of the chat when that row is further back than
+  /// what's shown now. False if it isn't there any more.
+  Future<bool> restore(ChatSpot spot, {ReachBack? reachBack}) async {
+    if (!await _held(spot.key, reachBack) || !await reveal(spot.key, top: true, animate: false)) return false;
     // Built and laid out now: line its edge up exactly.
     await _frame();
     final edge = _disposed || !controller.hasClients ? null : _edgeOf(_rows[spot.key]);
@@ -436,6 +458,9 @@ class ChatJumps extends ChangeNotifier implements RowsHolder {
     return SchedulerBinding.instance.endOfFrame;
   }
 }
+
+/// Shows more of a chat, to have one's message in its list. True once it is.
+typedef ReachBack = Future<bool> Function(String author, int sentAt);
 
 /// A row's message, place in the list and bottom edge, as laid out.
 typedef _Edge = ({String key, int index, double edge});
@@ -485,7 +510,7 @@ class _Keeper extends ScrollPositionWithSingleContext {
   bool get holds => _place != null && activity is! DrivenScrollActivity;
 
   /// On one of our jumps, or at the beginning by one.
-  bool get sent => activity is DrivenScrollActivity || (activity is IdleScrollActivity && hasContentDimensions && pixels <= minScrollExtent);
+  bool get sent => jumps._more == null && (activity is DrivenScrollActivity || (activity is IdleScrollActivity && hasContentDimensions && pixels <= minScrollExtent));
 
   @override
   void correctBy(double correction) {
@@ -527,7 +552,7 @@ class _Keeper extends ScrollPositionWithSingleContext {
       }
     }
     if (!super.applyContentDimensions(minScrollExtent, maxScrollExtent)) return false;
-    final away = jumps.reverse && pixels - minScrollExtent > ChatJumps.keepPlaceFrom;
+    final away = jumps.reverse && (jumps._more != null || pixels - minScrollExtent > ChatJumps.keepPlaceFrom);
     final edges = away ? jumps._edgesNearTop(this) : const <_Edge>[];
     _place = edges.isEmpty ? null : (edges: edges, view: viewportDimension);
     // The same edge is where the chat was read to, if it's left now.
@@ -556,6 +581,7 @@ class JumpList extends StatefulWidget {
     this.place,
     this.spots,
     this.reachBack,
+    this.moreBelow,
     this.back,
     this.onNewest,
   });
@@ -606,7 +632,10 @@ class JumpList extends StatefulWidget {
   final ScrollSpots? spots;
 
   /// Shows more of the chat, for a place further back than what's shown.
-  final Future<bool> Function(String author, int sentAt)? reachBack;
+  final ReachBack? reachBack;
+
+  /// The chat has newer messages than are here; null: these are the newest.
+  final MoreBelow? moreBelow;
 
   @override
   State<JumpList> createState() => _JumpListState();
@@ -646,7 +675,7 @@ class _JumpListState extends State<JumpList> {
     } else if (old.back != widget.back && widget.newKey != null && jumps.atNewest) {
       _toLine(widget.newKey!);
     } else if (!identical(old.messages, widget.messages)) {
-      jumps._listChanged(old.messages, widget.messages);
+      jumps._listChanged(old, widget);
     }
   }
 
@@ -732,6 +761,7 @@ class _JumpListState extends State<JumpList> {
   Widget build(BuildContext context) {
     final msgs = widget.messages;
     jumps._drew(msgs);
+    jumps._more = widget.moreBelow;
     if (_placed) _seen(false);
     final n = msgs.length;
     final unread = widget.unread;
@@ -742,7 +772,7 @@ class _JumpListState extends State<JumpList> {
       if (unread != null)
         UnreadBar(
           text: Pure.unreadBar(unread['count'] as int? ?? 0, unread['more'] == true, unread['sent_at'] as int? ?? 0),
-          onTap: newKey == null ? null : () => jumps.toNewLine(newKey),
+          onTap: newKey == null ? null : () => jumps.toNewLine(newKey, reachBack: widget.reachBack),
           onMarkRead: widget.onMarkRead,
         ),
       Expanded(
@@ -768,7 +798,7 @@ class _JumpListState extends State<JumpList> {
                   // Always the same box, so a row's state survives its flash.
                   AnimatedContainer(
                     duration: const Duration(milliseconds: 400),
-                    color: jumps.flashing == key ? Palette.accent.withAlpha(0x33) : Palette.accent.withAlpha(0),
+                    color: jumps.flashing == key ? Palette.wash(Palette.accent, 0x33) : Palette.wash(Palette.accent, 0x33).withAlpha(0),
                     child: widget.row(context, idx),
                   ),
                 ]),
@@ -878,7 +908,7 @@ class UnreadBar extends StatelessWidget {
         child: Material(
           color: Palette.accent,
           borderRadius: BorderRadius.circular(8),
-          child: InkWell(
+          child: Semantics(button: true, child: InkWell(
             key: const ValueKey('unread-bar'),
             borderRadius: BorderRadius.circular(8),
             onTap: onTap,
@@ -900,7 +930,7 @@ class UnreadBar extends StatelessWidget {
                 ),
               ]),
             ),
-          ),
+          )),
         ),
       );
 }
@@ -917,7 +947,7 @@ class JumpToPresentBar extends StatelessWidget {
         color: Palette.accent,
         elevation: 3,
         borderRadius: BorderRadius.circular(8),
-        child: InkWell(
+        child: Semantics(button: true, child: InkWell(
           key: const ValueKey('jump-to-present'),
           borderRadius: BorderRadius.circular(8),
           onTap: onTap,
@@ -932,7 +962,7 @@ class JumpToPresentBar extends StatelessWidget {
               Icon(Icons.arrow_downward_rounded, size: 18, color: Palette.onAccent),
             ]),
           ),
-        ),
+        )),
       );
 }
 

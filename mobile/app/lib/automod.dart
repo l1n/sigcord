@@ -96,7 +96,7 @@ Future<void> showAutomod(BuildContext context, GuildStore store) async {
             Text('Words the lists above shouldn’t catch here.', style: TextStyle(fontSize: 12.5, color: Palette.muted)),
             const SizedBox(height: 6),
             Wrap(spacing: 6, runSpacing: 4, children: [
-              for (final w in allow) InputChip(label: Text(w), onDeleted: () => set(() => allow.remove(w))),
+              for (final w in allow) InputChip(label: Text(w), deleteButtonTooltipMessage: Pure.spoken('remove', w), onDeleted: () => set(() => allow.remove(w))),
             ]),
             TextField(
               controller: allowInput,
@@ -407,7 +407,7 @@ class _FlaggedCoverState extends State<FlaggedCover> {
   @override
   Widget build(BuildContext context) {
     if (shown) return widget.child;
-    return InkWell(
+    return Semantics(button: true, child: InkWell(
       borderRadius: BorderRadius.circular(6),
       onTap: () => setState(() => shown = true),
       child: Container(
@@ -420,6 +420,6 @@ class _FlaggedCoverState extends State<FlaggedCover> {
           Flexible(child: Text('Flagged by AutoMod, tap to show', style: TextStyle(color: Palette.muted, fontStyle: FontStyle.italic))),
         ]),
       ),
-    );
+    ));
   }
 }

@@ -1,6 +1,7 @@
 //! "How Ada sees you": our own pin exactly as core sends it to that friend,
 //! alone on the map, with what their card of us says.
 
+use crate::says::Words as _;
 use super::card::fact_icon;
 use super::panel::GAP;
 use super::pins::{doing_icon, ringed};
@@ -32,7 +33,7 @@ impl MapScreen {
             _ => t::text_strong(),
         };
         let status = pin.status.as_ref().map(|s| {
-            div().px_1p5().rounded(px(8.)).bg(alpha(t::menu(), 0.94)).text_size(px(11.5)).text_color(t::text()).flex().items_center().gap_1().child(tw::icon(doing_icon(s.icon), px(11.)).text_color(t::muted())).child(div().min_w_0().truncate().child(SharedString::from(s.line.clone())))
+            div().px_1p5().rounded(px(8.)).bg(alpha(t::menu(), 0.94)).text_size(px(11.5)).text_color(t::text()).flex().items_center().gap_1().child(tw::icon(doing_icon(s.icon), px(11.)).text_color(t::muted())).child(div().min_w_0().truncate().words(s.line.clone()))
         });
         Some(
             div()
@@ -72,20 +73,20 @@ impl MapScreen {
                 .justify_center()
                 .gap_2()
                 .child(tw::icon(if s.pin.is_some() { "ghost" } else { "eye-off" }, px(44.)).text_color(t::muted()))
-                .child(div().text_color(t::text()).child(SharedString::from(s.line.clone()))),
+                .child(div().text_color(t::text()).words(s.line.clone())),
         )
     }
 
     pub(super) fn render_seen_page(&mut self, cx: &mut Context<Self>) -> Div {
         let Some(s) = self.seen.clone() else { return div() };
         let words = self.view.play_words;
-        let mut col = div().debug_selector(|| "map-seen".into()).flex().flex_col().gap_2().child(div().text_color(t::text_strong()).font_weight(FontWeight::SEMIBOLD).child(SharedString::from(s.line.clone())));
+        let mut col = div().debug_selector(|| "map-seen".into()).flex().flex_col().gap_2().child(div().text_color(t::text_strong()).font_weight(FontWeight::SEMIBOLD).words(s.line.clone()));
         if let Some(p) = &s.pin {
             if let Some(x) = &p.status {
-                col = col.child(div().flex().items_center().gap_2().child(tw::icon(doing_icon(x.icon), px(14.)).text_color(t::muted())).child(div().min_w_0().text_sm().child(SharedString::from(x.line.clone())))).children(x.aside.clone().map(note));
+                col = col.child(div().flex().items_center().gap_2().child(tw::icon(doing_icon(x.icon), px(14.)).text_color(t::muted())).child(div().min_w_0().text_sm().words(x.line.clone()))).children(x.aside.clone().map(note));
             }
             for x in &p.facts {
-                col = col.child(div().flex().items_center().gap_2().child(tw::icon(fact_icon(x.icon), px(14.)).text_color(t::muted())).child(div().text_sm().child(SharedString::from(x.text.clone()))));
+                col = col.child(div().flex().items_center().gap_2().child(tw::icon(fact_icon(x.icon), px(14.)).text_color(t::muted())).child(div().text_sm().words(x.text.clone())));
             }
         }
         let who = s.aci.clone();

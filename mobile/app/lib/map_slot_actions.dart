@@ -57,7 +57,7 @@ class MapActions extends StatelessWidget {
   Widget build(BuildContext context) => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         for (final a in mapActions(context, host, friend))
           Expanded(
-            child: InkWell(
+            child: Semantics(button: true, child: InkWell(
               key: ValueKey('map-action-${a.id}'),
               borderRadius: BorderRadius.circular(14),
               onTap: () {
@@ -77,7 +77,7 @@ class MapActions extends StatelessWidget {
                   Text(a.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.text, fontSize: 12)),
                 ]),
               ),
-            ),
+            )),
           ),
       ]);
 }

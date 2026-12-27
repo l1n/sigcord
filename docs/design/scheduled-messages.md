@@ -40,6 +40,8 @@ and the order of a scheduled message's menu are Signal's.
   twice only has core look. After the machine slept, nothing goes until the
   backend has connected and caught up again: we may have been removed
   meanwhile.
+  The desktop's time box, as an event's and a profile's, is filled and
+  exampled on the person's own clock (12- or 24-hour), and takes either.
 * **What it may do is judged when it goes**: membership, permissions,
   slowmode, the channel's and thread's existence, disappearing messages. What
   can't go stays in the list with why, and a notification says that a

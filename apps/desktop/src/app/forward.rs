@@ -82,8 +82,8 @@ impl GuildApp {
             .rounded(px(4.))
             .cursor_pointer()
             .hover(|s| s.bg(t::hover_strong()))
-            .tooltip_text(WORDS.action)
             .child(tw::icon("forward", px(18.)).text_color(t::muted()))
+            .says_tip(WORDS.action)
             .on_click(cx.listener(move |this, _, w, cx| {
                 this.open_forward(r.clone(), w, cx);
             }))
@@ -209,14 +209,14 @@ impl Render for ForwardForm {
             .gap_3()
             .child(people_picker::picker("forward-list", &self.search, rows, shown.is_empty().then_some(NOBODY)))
             .child(div().debug_selector(|| "forward-note".into()).child(Input::new(&self.note)))
-            .children(self.said.clone().map(|(text, bad)| div().text_sm().text_color(if bad { t::danger() } else { t::muted() }).child(SharedString::from(text))))
+            .children(self.said.clone().map(|(text, bad)| div().text_sm().text_color(if bad { t::danger() } else { t::muted() }).words(text)))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
                     .pt_1()
-                    .child(div().flex_1().min_w(px(0.)).text_sm().text_color(t::muted()).child(SharedString::from(picked_line(self.picked.len()))))
+                    .child(div().flex_1().min_w(px(0.)).text_sm().text_color(t::muted()).words(picked_line(self.picked.len())))
                     .child(
                         div().debug_selector(|| "forward-send".into()).child(
                             Button::new("forward-send")

@@ -3,7 +3,7 @@
 //! it's kept in `appearance.json` beside the app's data, read before any
 //! window opens, and applied at once when changed.
 
-use crate::app::TooltipText as _;
+use crate::says::{Says as _, Words as _};
 use crate::theme::{self as t, Palette, ThemeId};
 use crate::twemoji as tw;
 use gpui_kit::component::{Theme, ThemeMode};
@@ -202,10 +202,6 @@ pub fn settings_section(cx: &App) -> Div {
             .items_center()
             .gap_1()
             .cursor_pointer()
-            .tooltip_text(match c {
-                Choice::System => if cfg!(target_os = "macos") { "Sync with the system: Light or Dark, as your Mac is" } else { "Sync with the system: Light or Dark, as your computer is" },
-                Choice::Theme(id) => id.label(),
-            })
             .child(
                 div()
                     .relative()
@@ -233,6 +229,10 @@ pub fn settings_section(cx: &App) -> Div {
                     }),
             )
             .child(div().text_xs().text_color(if on { t::text_strong() } else { t::muted() }).child(c.label()))
+            .says_tip(match c {
+                Choice::System => if cfg!(target_os = "macos") { "Sync with the system: Light or Dark, as your Mac is" } else { "Sync with the system: Light or Dark, as your computer is" },
+                Choice::Theme(id) => id.label(),
+            })
             .on_click(move |_, _, cx| choose(c, cx))
     };
     let row = |cs: &[Choice]| div().flex().flex_wrap().gap_2().children(cs.iter().map(|c| swatch(*c)));
@@ -241,8 +241,8 @@ pub fn settings_section(cx: &App) -> Div {
         .flex()
         .flex_col()
         .pb_4()
-        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("APPEARANCE"))
-        .child(div().pt_1().text_sm().text_color(t::muted()).child("Discord's themes, and Nested: frames inside frames, as the logo's speech bubbles are. Only on this computer."))
+        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("APPEARANCE"))
+        .child(div().pt_1().text_sm().text_color(t::muted()).words("Discord's themes, and Nested: frames inside frames, as the logo's speech bubbles are. Only on this computer."))
         .child(div().pt_3().flex().flex_col().gap_3().child(row(&[sync, light, ash, dark, onyx])).child(row(&[nested, nested_light])))
 }
 

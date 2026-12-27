@@ -30,6 +30,10 @@
   and the viewers already pad for it.
 - The bar's buttons get the theme's contrast (light on a dark theme), and
   no scrim, since our own background is behind them.
+- A screen of one colour to its edges whatever the theme (the image viewer,
+  stories, a photo's crop, a call) wraps itself in `BehindBars`: the bar is
+  on that colour while it's the screen showing. It was on a grey strip of
+  the theme's, under a picture on black.
 - Native windows pad themselves: the view-once video's ✕ by the bars and
   cutout (`ViewOnceActivity`); the captcha page was already
   `fitsSystemWindows`.

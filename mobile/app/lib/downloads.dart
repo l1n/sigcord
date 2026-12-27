@@ -218,7 +218,7 @@ class DownloadPill extends StatelessWidget {
         color: Palette.chat,
         shape: StadiumBorder(side: BorderSide(color: Palette.rail)),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
+        child: Semantics(button: true, child: InkWell(
           key: ValueKey('download-${a['id']}'),
           onTap: onTap,
           child: Padding(
@@ -232,7 +232,7 @@ class DownloadPill extends StatelessWidget {
               ),
             ]),
           ),
-        ),
+        )),
       );
 }
 

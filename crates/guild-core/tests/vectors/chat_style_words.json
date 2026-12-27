@@ -1,0 +1,16 @@
+{
+ "about": "What opens \"Chat color & wallpaper\" in Settings and in the menus.",
+ "core": "guild_core::chat_style::page::words",
+ "pure": "chat_style_words",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": {
+    "menu": "Chat Color & Wallpaper",
+    "note": "Your name and the Send button in a chat, and what's behind its messages. Only you see it, on this device.",
+    "title": "Chat color & wallpaper"
+   }
+  }
+ ]
+}

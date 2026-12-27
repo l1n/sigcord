@@ -565,6 +565,7 @@ impl GuildApp {
                     .when(zoom > 1.001, |d| d.cursor_grab())
                     .child(img(image).size_full())
                     // A double click zooms; the first click mustn't close.
+                    // Spoken: the toolbar's zoom, and its keys (viewer.rs).
                     .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
                         cx.stop_propagation();
                         if ev.click_count() == 2 {
@@ -573,13 +574,13 @@ impl GuildApp {
                     }))
                     .into_any_element()
             }
-            Ok(None) => centred(ax, ay, aw, ah, div().flex().flex_col().items_center().gap_2().child(tw::icon("loader", px(32.)).text_color(rgba(0xffffffaa))).child("Loading…")),
+            Ok(None) => centred(ax, ay, aw, ah, div().flex().flex_col().items_center().gap_2().child(tw::icon("loader", px(32.)).text_color(rgba(0xffffffaa))).words("Loading…")),
             Err(()) => centred(
                 ax,
                 ay,
                 aw,
                 ah,
-                div().flex().flex_col().items_center().gap_2().child(tw::icon("image-off", px(40.)).text_color(rgba(0xffffffaa))).child("Couldn't load this picture"),
+                div().flex().flex_col().items_center().gap_2().child(tw::icon("image-off", px(40.)).text_color(rgba(0xffffffaa))).words("Couldn't load this picture"),
             ),
         };
 
@@ -594,8 +595,8 @@ impl GuildApp {
                 .cursor_pointer()
                 .text_color(rgb(0xffffff))
                 .hover(|s| s.bg(rgba(0xffffff22)))
-                .tooltip_text(tip)
                 .child(tw::icon(icon, px(20.)).text_color(rgb(0xffffff)))
+                .says_tip(tip)
         };
         let file = matches!(item.pic, Pic::File(_)) && !locked;
         // The keys' names on this platform (keys.rs reads Ctrl off a Mac).
@@ -623,8 +624,8 @@ impl GuildApp {
                     .text_center()
                     .text_sm()
                     .cursor_pointer()
-                    .tooltip_text(if mac { "Fit (⌘0)" } else { "Fit (Ctrl+0)" })
                     .child(SharedString::from(zoom_label(zoom)))
+                    .says_tip(if mac { "Fit (⌘0)" } else { "Fit (Ctrl+0)" })
                     .on_click(cx.listener(|this, _, _, cx| this.viewer_fit(cx))),
             )
             .child(btn("viewer-zoom-in", "zoom-in", if mac { "Zoom in (⌘+)" } else { "Zoom in (Ctrl++)" }).on_click(cx.listener(|this, _, w, cx| this.viewer_zoom(1.5, None, w, cx))));
@@ -632,7 +633,7 @@ impl GuildApp {
         if !locked {
             if !video {
                 actions = actions.child(div().w(px(1.)).h(px(20.)).mx_1().bg(rgba(0xffffff33))).child(if copied {
-                    div().px_2().text_sm().child("Copied").into_any_element()
+                    div().px_2().text_sm().words("Copied").into_any_element()
                 } else {
                     btn("viewer-copy", "copy", if mac { "Copy picture (⌘C)" } else { "Copy picture (Ctrl+C)" }).on_click(cx.listener(|this, _, _, cx| this.viewer_copy(cx))).into_any_element()
                 });
@@ -675,8 +676,8 @@ impl GuildApp {
                     .min_w(px(0.))
                     .flex()
                     .flex_col()
-                    .child(div().truncate().font_weight(FontWeight::SEMIBOLD).text_color(rgb(0xffffff)).child(SharedString::from(item.name.clone())))
-                    .child(div().text_xs().text_color(rgba(0xffffffaa)).child(SharedString::from(details(dims, item.size, index, n)))),
+                    .child(div().truncate().font_weight(FontWeight::SEMIBOLD).text_color(rgb(0xffffff)).words(item.name.clone()))
+                    .child(div().text_xs().text_color(rgba(0xffffffaa)).words(details(dims, item.size, index, n))),
             )
             .child(actions);
         let arrow = |id: &'static str, icon: &'static str, left: bool, by: isize| {
@@ -695,6 +696,7 @@ impl GuildApp {
                 .items_center()
                 .justify_center()
                 .child(tw::icon(icon, px(24.)).text_color(rgb(0xffffff)))
+                .says(if left { "Previous" } else { "Next" })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.viewer_step(by, cx)
@@ -703,6 +705,8 @@ impl GuildApp {
         let overlay = div()
             .id("viewer")
             .track_focus(&focus)
+            .over()
+            .aria_label(guild_core::spoken::words().picture)
             .absolute()
             .top_0()
             .left_0()
@@ -742,6 +746,7 @@ impl GuildApp {
                 }),
             )
             // A click beside the picture closes it, as Discord's does.
+            // Spoken: its Close, and Esc.
             .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
                 if ev.click_count() == 1 && !this.viewing.open.as_ref().is_some_and(|v| v.dragged) {
                     this.close_viewer(cx);
@@ -792,7 +797,7 @@ impl GuildApp {
             .shadow_lg()
             .flex()
             .flex_col()
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            .closes(cx.listener(|this, _, _, cx| {
                 this.viewing.emoji = None;
                 cx.notify();
             }))
@@ -804,8 +809,8 @@ impl GuildApp {
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .child(div().text_base().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(tw::line(&title, px(18.))))
-                        .children(lines.into_iter().flatten().map(|l| div().text_sm().text_color(t::muted()).child(SharedString::from(l)))),
+                        .child(div().text_base().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words_line(&title, px(18.)))
+                        .children(lines.into_iter().flatten().map(|l| div().text_sm().text_color(t::muted()).words(l))),
                 ),
             )
             .children(ids);

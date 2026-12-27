@@ -9,6 +9,10 @@
 //!   has been read since: the line and bar go. See core's engine/acted.rs)
 //! message_depth {group, author, sent_at} → int or null
 //!   (the `messages` limit that reaches it; null if the chat doesn't show it)
+//! newer_than {group, sent_at} → {count, before?, others}
+//!   (the page after it, for a list that has let go of its newest messages:
+//!   how many, and `messages`' `before` for it, null once it ends with the
+//!   newest; others: how many came since from others, in all)
 //! mark_server_read {server} → int
 //!   (every channel of it with something unread read, as Shift+Esc and the
 //!   server menu on the desktop: how many; never Home's chats. From
@@ -25,6 +29,7 @@ pub(crate) fn handle(c: &Client, req: Req) -> anyhow::Result<Value> {
     Ok(match req {
         Req::UnreadMarker { group } => to_value(c.unread_marker(&group_id(&group)?))?,
         Req::ActedIn { group } => json!(c.acted_in(&group_id(&group)?)),
+        Req::NewerThan { group, sent_at } => to_value(c.newer_than(&group_id(&group)?, sent_at))?,
         Req::MarkServerRead { server } => json!(c.mark_server_read(&server)),
         Req::MessageDepth { group, author, sent_at } => {
             json!(c.message_depth(&MessageRef { group: group_id(&group)?, author: parse_aci(&author)?, sent_at }))

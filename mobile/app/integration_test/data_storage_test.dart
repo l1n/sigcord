@@ -33,7 +33,7 @@ Future<void> _attach(WidgetTester tester, [List<PickedFile> files = const []]) a
         });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
   }
-  await tapStill(tester, find.byWidgetPredicate((w) => w is Tooltip && (w.message ?? '').startsWith('Attach a file')).last);
+  await tapStill(tester, find.byWidgetPredicate((w) => w is Tooltip && (w.message ?? '').startsWith('Upload a File')).last);
   await showsUp(tester, find.text('Photo'));
 }
 

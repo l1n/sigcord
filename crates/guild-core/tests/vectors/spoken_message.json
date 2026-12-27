@@ -1,0 +1,12 @@
+{
+ "about": "A message as a screen reader says it, one stop for all of it: who, when (the time alone for today), then what its view says of itself (spoken.said).",
+ "core": "guild_core::spoken::message_line",
+ "pure": "spoken_message",
+ "dart": null,
+ "cases": [
+  {"in": {"who": "Ada", "said": "are you coming?, 2 reactions, 👍 2", "at": {"ms": 1798318500000, "offset": 0}, "now": {"ms": 1798318800000, "offset": 0}, "clock24": false}, "out": "Ada, 8:55 PM, are you coming?, 2 reactions, 👍 2"},
+  {"in": {"who": "Dee, app", "said": "photo", "at": {"ms": 1798232100000, "offset": 0}, "now": {"ms": 1798318800000, "offset": 0}, "clock24": true}, "out": "Dee, app, Yesterday at 20:55, photo"},
+  {"in": {"who": "Ada", "said": "from Night Owls #news · Bo, hi", "at": {"ms": 1798318500000, "offset": 0}, "now": {"ms": 1798318800000, "offset": 0}, "clock24": false}, "out": "Ada, 8:55 PM, from Night Owls #news, Bo, hi", "note": "a middle dot is read out as one"},
+  {"in": {"who": "Ada", "said": "", "at": {"ms": 1798318500000, "offset": 0}, "now": {"ms": 1798318800000, "offset": 0}, "clock24": false}, "out": "Ada, 8:55 PM"}
+ ]
+}

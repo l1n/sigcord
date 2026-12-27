@@ -16,6 +16,7 @@ import 'emoji_info.dart' show showEmojiInfo;
 import 'image_viewer.dart' show openViewer, attachmentItem;
 import 'messages.dart' show PackImage;
 import 'pure.dart';
+import 'screen_reader.dart' show SpoilersShown;
 import 'steady.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -48,6 +49,7 @@ class MessageText extends StatefulWidget {
     this.onMention,
     this.maxLines,
     this.groupMentions = const [],
+    this.color,
   });
   final GuildStore store;
   final List<Json> spans;
@@ -57,6 +59,9 @@ class MessageText extends StatefulWidget {
   final bool edited;
   final void Function(String aci)? onMention;
   final int? maxLines;
+
+  /// Another than the theme's.
+  final Color? color;
 
   /// @everyone, @here and @role mentions that counted: [{name, color}],
   /// which a span's `group` names by its place.
@@ -93,6 +98,7 @@ class _MessageTextState extends State<MessageText> {
     final store = widget.store;
     final size = widget.size;
     final out = <InlineSpan>[];
+    final asked = SpoilersShown.of(context);
     var run = -1;
     var inSpoiler = false;
     for (final span in widget.spans) {
@@ -102,7 +108,7 @@ class _MessageTextState extends State<MessageText> {
       if (spoiler && !inSpoiler) run++;
       inSpoiler = spoiler;
       final thisRun = run;
-      final hidden = spoiler && !_revealed.contains(thisRun) && !screenshotFlags.contains('spoiler');
+      final hidden = spoiler && !asked && !_revealed.contains(thisRun) && !screenshotFlags.contains('spoiler');
       void reveal() => setState(() => _revealed.add(thisRun));
 
       var style = TextStyle(
@@ -120,12 +126,12 @@ class _MessageTextState extends State<MessageText> {
       }
       final mention = span['mention'] as String?;
       if (mention != null) {
-        style = style.copyWith(color: Palette.mentionText, fontWeight: FontWeight.w600, backgroundColor: Palette.accent.withAlpha(0x4D));
+        style = style.copyWith(color: Palette.mentionText, fontWeight: FontWeight.w600, backgroundColor: Palette.wash(Palette.accent, 0x4D));
       }
       if (spoiler) {
         style = hidden
             ? style.copyWith(color: Colors.transparent, backgroundColor: Palette.spoiler)
-            : style.copyWith(backgroundColor: Palette.current.dark ? const Color(0x1AFFFFFF) : const Color(0x0F000000));
+            : style.copyWith(backgroundColor: Palette.current.dark ? Palette.wash(Colors.white, 0x1A) : Palette.wash(Colors.black, 0x0F));
       }
 
       switch (seg['t']) {
@@ -133,7 +139,9 @@ class _MessageTextState extends State<MessageText> {
           // A custom emoji opens its card on a tap (emoji_info.dart).
           final img = seg['t'] == 'emoji'
               ? TwemojiImage(files: seg['files'] as List?, size: size, text: seg['text'] as String?)
-              : GestureDetector(onTap: () => showEmojiInfo(context, store, seg), child: PackImage.segment(store, seg, size));
+              : Semantics(
+                  label: Pure.spokenEmoji(seg['name'] as String? ?? ''),
+                  child: GestureDetector(onTap: () => showEmojiInfo(context, store, seg), child: PackImage.segment(store, seg, size)));
           out.add(WidgetSpan(
             alignment: PlaceholderAlignment.middle,
             child: Padding(
@@ -167,8 +175,8 @@ class _MessageTextState extends State<MessageText> {
           } else if (group != null) {
             // In the role's colour; the accent for @everyone and @here.
             final c = group < groups.length ? groups[group]['color'] as int? : null;
-            final fg = c == null || c == 0 ? Palette.mentionText : Color(0xFF000000 | c);
-            out.add(TextSpan(text: text, style: style.copyWith(color: fg, fontWeight: FontWeight.w600, backgroundColor: fg.withValues(alpha: 0.18))));
+            final fg = c == null || c == 0 ? Palette.mentionText : roleColor(c)!;
+            out.add(TextSpan(text: text, style: style.copyWith(color: fg, fontWeight: FontWeight.w600, backgroundColor: Palette.wash(fg, 0x2E))));
           } else {
             out.add(TextSpan(text: text, style: style));
           }
@@ -179,7 +187,7 @@ class _MessageTextState extends State<MessageText> {
       TextSpan(children: out),
       maxLines: widget.maxLines,
       overflow: widget.maxLines == null ? null : TextOverflow.ellipsis,
-      style: TextStyle(fontSize: 15.5, height: 1.35, color: Palette.text),
+      style: TextStyle(fontSize: 15.5, height: 1.35, color: widget.color ?? Palette.text),
     );
   }
 }
@@ -205,7 +213,7 @@ class LinkPreviewCard extends StatelessWidget {
       child: Material(
         color: Palette.sidebar,
         borderRadius: BorderRadius.circular(6),
-        child: InkWell(
+        child: Semantics(link: true, child: InkWell(
           borderRadius: BorderRadius.circular(6),
           onTap: () => openLink(store, url),
           child: Container(
@@ -251,20 +259,20 @@ class LinkPreviewCard extends StatelessWidget {
                       }
                       // The picture opens in the viewer (Open link is there),
                       // as Discord's embeds do; the rest of the card opens the page.
-                      return GestureDetector(
+                      return Semantics(button: true, label: Pure.spoken('picture'), child: GestureDetector(
                         key: const ValueKey('preview-image'),
                         onTap: () => openViewer(context, store, [attachmentItem(store, image, thumb: b, link: url)]),
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(4),
                           child: Semantics(image: true, child: SteadyImage(b, id: id, said: said, max: max, error: (_) => const SizedBox())),
                         ),
-                      );
+                      ));
                     },
                   ),
                 ),
             ]),
           ),
-        ),
+        )),
       ),
     );
   }

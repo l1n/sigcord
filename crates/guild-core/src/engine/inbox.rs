@@ -60,6 +60,10 @@ pub struct InboxItem {
     /// "2 attachments", "This message was deleted.".
     #[serde(default)]
     pub preview: Option<String>,
+    /// How a screen reader says where it was, before the message's own
+    /// words (`spoken::inbox`).
+    #[serde(default)]
+    pub spoken: String,
 }
 
 /// A mention found, before it's made a view.
@@ -203,9 +207,12 @@ impl Engine {
         let message = self.message_view(&h.group, &h.msg, manifest);
         let thread_name = h.thread.as_ref().and_then(|t| manifest?.threads.get(t)).map(|t| t.name.clone());
         let server_name = manifest.map(|m| m.name.clone());
+        let place = crate::inbox_words::place(&chat, chat_kind, thread_name.as_deref(), server_name.as_deref());
+        let (why, unread) = (crate::inbox_words::why(h.kind), h.msg.sent_at > read);
         InboxItem {
-            place: crate::inbox_words::place(&chat, chat_kind, thread_name.as_deref(), server_name.as_deref()),
-            why: crate::inbox_words::why(h.kind).map(str::to_string),
+            spoken: crate::spoken::inbox(&place, why, unread),
+            place,
+            why: why.map(str::to_string),
             preview: crate::inbox_words::preview(&message),
             message,
             kind: h.kind,
@@ -215,7 +222,7 @@ impl Engine {
             chat_kind: chat_kind.into(),
             thread_name,
             thread: h.thread,
-            unread: h.msg.sent_at > read,
+            unread,
         }
     }
 }

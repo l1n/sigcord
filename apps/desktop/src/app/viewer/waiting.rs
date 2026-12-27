@@ -70,16 +70,9 @@ fn thumb(id: impl Into<ElementId>, selector: String, name: &str, preview: impl I
         .items_center()
         .justify_center()
         .rounded(px(4.))
-        // Drawn over the picture, so it takes no room.
-        .border_2()
-        .border_color(gpui_kit::transparent_black())
-        .focus_visible(|s| s.border_color(t::accent()))
-        .tab_index(0)
-        .role(Role::Button)
-        .aria_label(guild_core::chat_words::open_waiting(name))
         .cursor_pointer()
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .child(preview)
+        .says(guild_core::chat_words::open_waiting(name))
 }
 
 /// New Post's picture or video, if one is chosen, as [`thumb`].

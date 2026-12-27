@@ -83,7 +83,8 @@ impl GuildApp {
                 .text_color(t::text())
                 .cursor_pointer()
                 .hover(|s| s.bg(t::accent()).text_color(t::on_accent()))
-                .child(label)
+                .child(label.clone())
+                .says(label)
         };
         let back_selector = format!("{prefix}-notify-back");
         let mut v: Vec<AnyElement> = vec![div()
@@ -100,6 +101,7 @@ impl GuildApp {
             .hover(|s| s.bg(t::hover_strong()).text_color(t::text()))
             .child(tw::icon("chevron-left", px(16.)).text_color(t::muted()))
             .child(SharedString::from(e.label.clone()))
+            .says(e.label.clone())
             .on_click(cx.listener(move |this, _, _, cx| {
                 back(this);
                 cx.notify();
@@ -125,6 +127,7 @@ impl GuildApp {
                             .justify_center()
                             .when(on, |d| d.child(div().size(px(6.)).rounded_full().bg(t::text_strong()))),
                     )
+                    .aria_toggled(on.into())
                     .on_click(cx.listener(move |this, _, _, cx| this.set_level(&tg, level, cx)))
                     .into_any_element(),
             );

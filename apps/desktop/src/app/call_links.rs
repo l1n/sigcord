@@ -332,6 +332,7 @@ impl CallLinks {
                     .child(div().text_xs().text_color(t::muted()).child(SharedString::from(v.note.clone()))),
             )
             .child(tw::icon(if open { "chevron-down" } else { "chevron-right" }, px(16.)).text_color(t::muted()))
+            .says(guild_core::spoken::line([v.title.clone(), v.note.clone()])).aria_expanded(open)
             .on_click(cx.listener(move |me, _, _, cx| me.show(room, cx)));
         let card = div().flex_none().rounded(px(8.)).bg(t::rail()).child(row);
         if !open {
@@ -339,7 +340,7 @@ impl CallLinks {
         }
         let mut body = div().px_3().pb_3().flex().flex_col().gap_2();
         if let Some(why) = &v.warning {
-            body = body.child(div().text_xs().text_color(t::warning()).child(SharedString::from(why.clone())));
+            body = body.child(div().text_xs().text_color(t::warning()).words(why.clone()));
         }
         let (copied, join) = (v.link.clone(), v.clone());
         let mut act = div().flex().flex_wrap().gap_2();
@@ -362,12 +363,12 @@ impl CallLinks {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(WORDS.rename_label))
+                    .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(WORDS.rename_label))
                     .child(
                         div()
                             .flex()
                             .gap_2()
-                            .child(div().flex_1().child(Input::new(f)))
+                            .child(div().flex_1().child(Input::new(f).aria_label(WORDS.rename_label)))
                             .child(Button::new("call-link-save").primary().label(WORDS.save).disabled(busy).on_click(cx.listener(move |me, _, _, cx| me.save_name(room, cx)))),
                     )
             }));
@@ -380,10 +381,10 @@ impl CallLinks {
                         div()
                             .flex_1()
                             .min_w(px(0.))
-                            .child(div().text_sm().text_color(t::text()).child(WORDS.approval))
-                            .child(div().text_xs().text_color(t::muted()).child(WORDS.approval_about)),
+                            .child(div().text_sm().text_color(t::text()).words(WORDS.approval))
+                            .child(div().text_xs().text_color(t::muted()).words(WORDS.approval_about)),
                     )
-                    .child(Switch::new("call-link-approval").flex_none().checked(v.approval).disabled(busy).on_click(cx.listener(move |me, on: &bool, _, cx| me.change(room, LinkChange::Approval { on: *on }, cx)))),
+                    .child(Switch::new("call-link-approval").accessibility_label(WORDS.approval).flex_none().checked(v.approval).disabled(busy).on_click(cx.listener(move |me, on: &bool, _, cx| me.change(room, LinkChange::Approval { on: *on }, cx)))),
             );
         }
         if v.can_delete {
@@ -394,7 +395,7 @@ impl CallLinks {
             act = act.child(Button::new("call-link-remove").small().label(WORDS.remove).on_click(cx.listener(move |me, _, _, cx| me.remove(room, cx))));
         }
         let said = self.said.as_ref().filter(|(r, ..)| *r == room).map(|(_, text, bad)| {
-            div().text_sm().text_color(if *bad { t::danger_text() } else { t::green() }).child(SharedString::from(text.clone()))
+            div().text_sm().text_color(if *bad { t::danger_text() } else { t::green() }).words(text.clone())
         });
         card.child(body.child(act).children(said)).into_any_element()
     }
@@ -402,13 +403,13 @@ impl CallLinks {
 
 impl Render for CallLinks {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let label = |s: &'static str| div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child(s);
+        let label = |s: &'static str| div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(s);
         let typed = self.link.read(cx).value().trim().to_string();
         let good = looks_like_link(&typed);
         let mut can_join = good;
         let looked = match &self.looked {
             Some((t, r)) if *t == typed => Some(match r {
-                None => div().text_sm().text_color(t::muted()).child(WORDS.looking),
+                None => div().text_sm().text_color(t::muted()).words(WORDS.looking),
                 Some(Ok(v)) => {
                     can_join = v.can_join;
                     div()
@@ -416,12 +417,12 @@ impl Render for CallLinks {
                         .items_center()
                         .gap_2()
                         .child(tw::icon("phone", px(16.)).text_color(if v.can_join { t::green() } else { t::faint() }))
-                        .child(div().text_color(t::text_strong()).font_weight(FontWeight::SEMIBOLD).child(tw::line(&v.title, px(18.))))
-                        .child(div().text_xs().text_color(if v.can_join { t::muted() } else { t::danger_text() }).child(SharedString::from(format!("· {}", v.note))))
+                        .child(div().text_color(t::text_strong()).font_weight(FontWeight::SEMIBOLD).words_line(&v.title, px(18.)))
+                        .child(div().text_xs().text_color(if v.can_join { t::muted() } else { t::danger_text() }).words(format!("· {}", v.note)))
                 }
-                Some(Err(e)) => div().text_sm().text_color(t::danger_text()).child(SharedString::from(e.clone())),
+                Some(Err(e)) => div().text_sm().text_color(t::danger_text()).words(e.clone()),
             }),
-            _ if !typed.is_empty() && !good => Some(div().text_sm().text_color(t::danger_text()).child(WORDS.not_a_link)),
+            _ if !typed.is_empty() && !good => Some(div().text_sm().text_color(t::danger_text()).words(WORDS.not_a_link)),
             _ => None,
         };
         let ours = self.links.iter().map(|v| self.render_ours(v, cx)).collect::<Vec<_>>();
@@ -429,7 +430,7 @@ impl Render for CallLinks {
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().text_sm().text_color(t::muted()).child(WORDS.about))
+            .child(div().text_sm().text_color(t::muted()).words(WORDS.about))
             .child(div().pt_2().child(label(WORDS.create)))
             .child(
                 div()
@@ -438,18 +439,18 @@ impl Render for CallLinks {
                     .child(div().flex_1().child(Input::new(&self.name)))
                     .child(Button::new("call-link-create").primary().label(if self.making { "Creating…" } else { "Create" }).disabled(self.making).on_click(cx.listener(|me, _, w, cx| me.create(w, cx)))),
             )
-            .children(self.made_error.clone().map(|e| div().text_sm().text_color(t::danger_text()).child(SharedString::from(e))))
+            .children(self.made_error.clone().map(|e| div().text_sm().text_color(t::danger_text()).words(e)))
             .child(div().pt_2().child(label(WORDS.join_with)))
             .child(
                 div()
                     .flex()
                     .gap_2()
-                    .child(div().flex_1().child(Input::new(&self.link)))
+                    .child(div().flex_1().child(Input::new(&self.link).aria_label(WORDS.join_with)))
                     .child(Button::new("call-link-join").primary().label("Join").disabled(!can_join).on_click(cx.listener(|me, _, w, cx| me.join(w, cx)))),
             )
             .children(looked.map(|d| div().pt_1().child(d)))
             .child(div().mt_3().pt_3().border_t_1().border_color(t::border()).child(label(WORDS.yours)))
-            .when(ours.is_empty(), |d| d.child(div().text_sm().text_color(t::muted()).child(WORDS.none)))
+            .when(ours.is_empty(), |d| d.child(div().text_sm().text_color(t::muted()).words(WORDS.none)))
             .child(div().id("call-links-ours").pt_1().max_h(px(360.)).overflow_y_scroll().track_scroll(&self.scroll).flex().flex_col().gap_1p5().children(ours))
     }
 }

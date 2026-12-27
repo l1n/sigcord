@@ -233,10 +233,12 @@ void main() {
 
   testWidgets('the thread’s + picks a photo, which waits above the box and goes in the thread with its caption', (tester) async {
     await open(tester);
-    await tester.tap(find.byTooltip('Attach a file'));
+    await tester.tap(find.byTooltip('Upload a File or Send a Contact'));
     await tester.pumpAndSettle();
     expect(find.text('Photo'), findsOneWidget);
-    expect(find.text('Create Poll'), findsNothing, reason: 'polls go in a channel');
+    // Shown, off, with why (core's attach_menu).
+    expect(tester.widget<ListTile>(find.byKey(const ValueKey('attach-poll'))).enabled, isFalse);
+    expect(find.textContaining('so they can\'t go in a thread'), findsOneWidget);
     await tester.tap(find.text('Photo'));
     await tester.pump();
     expect(find.byType(PendingAttachment), findsOneWidget);
@@ -268,7 +270,7 @@ void main() {
 
   testWidgets('what’s half typed waits for its thread to be opened again, and goes once', (tester) async {
     await open(tester);
-    await tester.tap(find.byTooltip('Attach a file'));
+    await tester.tap(find.byTooltip('Upload a File or Send a Contact'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Photo'));
     await tester.pump();
@@ -356,7 +358,7 @@ void main() {
   testWidgets('pasted into an edit in a thread: the picture waits, the edit stays, and core’s words are on the composer’s line', (tester) async {
     await open(tester);
     await edit(tester);
-    expect(find.byTooltip('Attach a file'), findsNothing, reason: 'an edit is text, as in the channel');
+    expect(find.byTooltip('Upload a File or Send a Contact'), findsNothing, reason: 'an edit is text, as in the channel');
 
     await pasteImageFromMenu(tester, until: pictureWaits, what: 'the pasted picture to wait');
     expect(notice(tester), _waits, reason: 'core’s words, as the desktop’s');
@@ -451,7 +453,7 @@ void main() {
     expect(notice().bottom, closeTo(under - 8, 0.5), reason: '8 px above the composer');
     expect(notice().bottom, lessThan(tester.getRect(field()).top), reason: 'never over the box');
 
-    await tester.tap(find.byTooltip('Attach a file'));
+    await tester.tap(find.byTooltip('Upload a File or Send a Contact'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Photo'));
     await tester.pumpAndSettle();

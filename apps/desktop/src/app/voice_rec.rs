@@ -451,8 +451,8 @@ impl GuildApp {
             .justify_center()
             .rounded(px(4.))
             .cursor_pointer()
-            .tooltip_text("Record a Voice Message")
             .child(tw::icon("mic", px(icon)).text_color(t::muted()).group_hover(id, |s| s.text_color(t::text_strong())))
+            .says_tip("Record a Voice Message")
             .on_click(cx.listener(move |this, _, _, cx| this.voice_mic_pressed(at, cx)))
             .into_any_element()
     }
@@ -475,7 +475,7 @@ impl GuildApp {
                 .rounded(px(4.))
                 .cursor_pointer()
                 .hover(|s| s.bg(t::hover_strong()))
-                .tooltip_text(tip)
+                .says_tip(tip)
                 .child(tw::icon(icon, px(20.)).text_color(t::muted()).group_hover(id, |s| s.text_color(t::text_strong())))
         };
         let round = |id: &'static str, icon: &'static str, tip: &'static str| {
@@ -490,7 +490,7 @@ impl GuildApp {
                 .justify_center()
                 .cursor_pointer()
                 .hover(|s| s.bg(t::accent_hover()))
-                .tooltip_text(tip)
+                .says_tip(tip)
                 .child(tw::icon(icon, px(16.)).text_color(t::on_accent()))
         };
         let (p1, p2, p3) = (place.clone(), place.clone(), place.clone());

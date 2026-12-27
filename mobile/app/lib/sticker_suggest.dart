@@ -78,6 +78,7 @@ class _StickerSuggestionsState extends State<StickerSuggestions> {
             button: true,
             label: 'Sticker ${s['fallback']}',
             excludeSemantics: true,
+            onTap: () => widget.onSend(s),
             child: InkWell(
               key: ValueKey('suggested ${s['pack_id']} ${s['sticker_id']}'),
               borderRadius: BorderRadius.circular(10),

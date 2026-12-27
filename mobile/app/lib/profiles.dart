@@ -16,6 +16,7 @@ import 'notify_profiles.dart' show NotifyProfilesTile, showNotifyProfiles;
 import 'own_username.dart';
 import 'person_menu.dart' show personActions, personTiles;
 import 'pure.dart';
+import 'screen_reader.dart' show Said;
 import 'store.dart';
 import 'theme.dart';
 
@@ -138,11 +139,11 @@ class ProfileHeader extends StatelessWidget {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
         // Their photo, full size, on a tap (as Signal; nothing without one).
-        GestureDetector(
+        Said(Pure.spoken('show_picture'), onTap: () => viewAvatar(context, store, aci, name), child: GestureDetector(
           key: const ValueKey('profile-photo'),
           onTap: () => viewAvatar(context, store, aci, name),
           child: PersonAvatar(store: store, name: name, seed: aci, radius: 34, presence: presence, ring: Palette.sidebar),
-        ),
+        )),
         const SizedBox(width: 14),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -280,12 +281,16 @@ Future<void> showCustomStatus(BuildContext context, GuildStore store) async {
                     final v = picked?.reaction['v'];
                     if (picked != null && picked.reaction['t'] == 'unicode' && v is String) set(() => emoji = v);
                   },
-                  child: CircleAvatar(
-                    radius: 24,
-                    backgroundColor: Palette.rail,
-                    child: emoji.isEmpty
-                        ? Icon(Icons.add_reaction_outlined, color: Palette.muted)
-                        : EmojiGlyph(emoji, store: store, size: 26),
+                  child: Semantics(
+                    button: true,
+                    label: Pure.spoken('set_status_emoji'),
+                    child: CircleAvatar(
+                      radius: 24,
+                      backgroundColor: Palette.rail,
+                      child: emoji.isEmpty
+                          ? Icon(Icons.add_reaction_outlined, color: Palette.muted)
+                          : EmojiGlyph(emoji, store: store, size: 26),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 10),

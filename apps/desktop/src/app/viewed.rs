@@ -18,10 +18,10 @@ impl GuildApp {
                 .gap_1()
                 .text_xs()
                 .text_color(t::muted())
-                .tooltip_text(tip)
+                .tooltip_text(tip.clone())
                 .when(v.people.len() > 1, |d| {
                     let m = m.clone();
-                    d.cursor_pointer().on_click(cx.listener(move |this, _, w, cx| this.open_people(m.clone(), people::What::Viewers, None, w, cx)))
+                    d.cursor_pointer().says(tip).on_click(cx.listener(move |this, _, w, cx| this.open_people(m.clone(), people::What::Viewers, None, w, cx)))
                 })
                 .child(tw::icon(if v.played { "headphones" } else { "eye" }, px(12.)).text_color(t::muted()))
                 .child(SharedString::from(v.label.clone()))

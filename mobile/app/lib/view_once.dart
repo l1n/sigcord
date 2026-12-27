@@ -127,7 +127,7 @@ class _ViewOnceBubbleState extends State<ViewOnceBubble> {
               else
                 Icon(look.icon, size: 18, color: fg),
               const SizedBox(width: 8),
-              Text(look.label, style: TextStyle(color: fg, fontWeight: open ? FontWeight.w600 : FontWeight.w500, fontStyle: open ? null : FontStyle.italic)),
+              Text(look.label, semanticsLabel: '', style: TextStyle(color: fg, fontWeight: open ? FontWeight.w600 : FontWeight.w500, fontStyle: open ? null : FontStyle.italic)),
             ]),
           ),
         ),

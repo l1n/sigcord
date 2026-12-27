@@ -134,8 +134,8 @@ ios() {
 
 # ----------------------------------------------------------------- Android
 
-# Emulator 2 only: emulator 1 is the integrator's.
-serial=emulator-5556
+# Emulator 2, unless the integrator, whose emulator 1 is, says SG_EMU=1.
+serial=emulator-$((5552 + 2 * ${SG_EMU:-2}))
 adb() { "$SG_ADB" -s "$serial" "$@"; }
 ui() { "$root/scripts/ui.sh" "$serial" "$@"; }
 shot() { adb exec-out screencap -p > "$out/itest-android-location-$1.png"; echo "  shot $out/itest-android-location-$1.png"; }
@@ -214,7 +214,7 @@ android() {
   [ -n "$pkg" ] || { echo "✗ can't read the package of $apk" >&2; exit 1; }
   started=0
   if ! "$SG_ADB" devices | grep -q "^$serial[[:space:]]"; then
-    "$root/scripts/emu.sh" 2 start
+    "$root/scripts/emu.sh" "${SG_EMU:-2}" start
     started=1
   fi
   # Leave the emulator as found: test providers gone, mock locations
@@ -223,7 +223,7 @@ android() {
     local p
     for p in fused network; do adb shell cmd location providers remove-test-provider "$p" >/dev/null 2>&1 || true; done
     adb shell appops set com.android.shell android:mock_location deny >/dev/null 2>&1 || true
-    [ $started = 0 ] || "$root/scripts/emu.sh" 2 stop
+    [ $started = 0 ] || "$root/scripts/emu.sh" "${SG_EMU:-2}" stop
   }
   trap cleanup EXIT
   rm -f "$out"/itest-android-location-*.png
@@ -341,7 +341,10 @@ android() {
   [ -n "$card" ] || fail "no card for the spot pressed"
   local to_lat="${card%%,*}" to_lon="${card##*, }"
   ui tap 'On my way here' >/dev/null; sleep 2
-  ui tap 'Ada' >/dev/null; sleep 1
+  # More people than the list has room for: she's searched for.
+  ui tap '[(]text field[)]' >/dev/null; sleep 1
+  adb shell input text Ada; sleep 2
+  ui tap 'Ada [+]1' >/dev/null; sleep 1
   ui tap 'Start' >/dev/null
   ui wait 'On my way to a spot on the map' 10 >/dev/null || fail "the trip didn't start"
   local trip; trip="$(label_at '^On my way to a spot' 2)"

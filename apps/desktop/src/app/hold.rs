@@ -29,6 +29,11 @@ impl Hold {
         *self.0.borrow_mut() = Some(Held { author: author.into(), sent_at, ..Default::default() });
     }
 
+    /// The list is at a jump's message, or on its way.
+    pub(super) fn held(&self) -> bool {
+        self.0.borrow().is_some()
+    }
+
     pub(super) fn release(&self) {
         *self.0.borrow_mut() = None;
     }

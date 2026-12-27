@@ -7,6 +7,7 @@
 //! Ctrl/⌘+Shift+L (keys.rs), which open it in a dialog of its own.
 
 use super::GuildApp;
+use crate::says::Words as _;
 use crate::theme as t;
 use crate::twemoji as tw;
 use gpui_kit::component::button::*;
@@ -251,10 +252,10 @@ impl Render for DebugLogSettings {
             .flex()
             .flex_col()
             .pb_4()
-            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).child("DEBUG LOG"))
-            .child(div().pt_1().text_color(t::text_strong()).child("What the app did, to help find a problem"))
-            .child(div().text_sm().text_color(t::muted()).child(guild_log::NOTE))
-            .child(div().pt_1().text_xs().text_color(t::faint()).child(SharedString::from(where_)))
+            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("DEBUG LOG"))
+            .child(div().pt_1().text_color(t::text_strong()).words("What the app did, to help find a problem"))
+            .child(div().text_sm().text_color(t::muted()).words(guild_log::NOTE))
+            .child(div().pt_1().text_xs().text_color(t::faint()).words(where_))
             .child(
                 div()
                     .id("debug-log-tail")
@@ -268,7 +269,7 @@ impl Render for DebugLogSettings {
                     .text_color(t::text())
                     .max_h(px(120.))
                     .overflow_y_scroll()
-                    .child(SharedString::from(tail)),
+                    .words(tail),
             )
             .child(buttons)
             .children(self.status.clone().map(|(text, bad)| {
@@ -280,7 +281,7 @@ impl Render for DebugLogSettings {
                     .text_sm()
                     .text_color(if bad { t::danger() } else { t::muted() })
                     .child(tw::icon(if bad { "triangle-alert" } else { "circle-check" }, px(14.)))
-                    .child(SharedString::from(text))
+                    .words(text)
             }))
     }
 }

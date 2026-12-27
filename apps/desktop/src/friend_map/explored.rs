@@ -3,6 +3,7 @@
 //! (recap.rs) and totals compared with friends. The words and numbers are
 //! core's (guild_core::friend_map::explored).
 
+use crate::says::{Says as _, Words as _};
 use super::recap::Card;
 use super::*;
 use gpui_kit::component::switch::Switch;
@@ -23,7 +24,7 @@ pub(super) struct Explored {
 
 pub(super) fn stats(all: &[Stat]) -> Div {
     div().flex().flex_wrap().gap_x_4().gap_y_1().children(all.iter().map(|s| {
-        div().child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(SharedString::from(s.value.clone()))).child(note(s.label.clone()))
+        div().child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(s.value.clone())).child(note(s.label.clone()))
     }))
 }
 
@@ -82,7 +83,7 @@ impl MapScreen {
         let (v, open) = (e.view.clone(), e.open);
         let mut col = div().debug_selector(|| "map-explored".into()).flex().flex_col().gap_2().child(note(v.empty.unwrap_or(v.intro)));
         if v.empty.is_none() {
-            col = col.child(stats(&v.stats)).children(v.around.clone().map(|a| div().text_sm().text_color(t::text()).child(SharedString::from(a))));
+            col = col.child(stats(&v.stats)).children(v.around.clone().map(|a| div().text_sm().text_color(t::text()).words(a)));
         }
         let world = v.most.map(|(_, lon, _)| lon).unwrap_or(0.0);
         col = col.child(div().flex().child(Button::new("map-explored-world").small().outline().label(v.world).on_click(cx.listener(move |s, _, _, cx| s.act(Act::Go { lat: 20.0, lon: world, zoom: Some(2.0) }, cx)))));
@@ -106,6 +107,7 @@ impl MapScreen {
                             .cursor_pointer()
                             .hover(|s| s.bg(t::hover_strong()))
                             .child(SharedString::from(m.name.clone()))
+                            .says(m.name.clone())
                             .on_click(cx.listener(move |s, _, _, cx| s.open_recap(id, cx))),
                     );
                 }
@@ -130,9 +132,9 @@ impl MapScreen {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().w(px(16.)).flex_none().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(SharedString::from(r.rank.map(|n| n.to_string()).unwrap_or_default())))
+                        .child(div().w(px(16.)).flex_none().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(r.rank.map(|n| n.to_string()).unwrap_or_default()))
                         .child(face)
-                        .child(div().flex_1().min_w_0().child(div().truncate().text_color(t::text_strong()).child(SharedString::from(r.name.clone()))).when(!r.line.is_empty(), |d| d.child(note(r.line.clone()))))
+                        .child(div().flex_1().min_w_0().child(div().truncate().text_color(t::text_strong()).words(r.name.clone())).when(!r.line.is_empty(), |d| d.child(note(r.line.clone()))))
                         .children(switch),
                 );
             }
@@ -166,6 +168,7 @@ impl MapScreen {
             .text_color(t::text_strong())
             .child(tw::icon(if open { "chevron-down" } else { "chevron-right" }, px(14.)).text_color(t::muted()))
             .child(SharedString::from(format!("{title} ({})", names.len())))
+            .says(format!("{title} ({})", names.len()))
             .on_click(cx.listener(move |s, _, _, cx| {
                 if let Some(e) = s.explored.as_mut() {
                     e.open = (!open).then_some(title);
@@ -175,7 +178,7 @@ impl MapScreen {
         let list = open.then(|| {
             div().pl_4().flex().flex_col().gap_1().children(names.iter().map(|n| {
                 let flag = if n.icon.is_empty() { div().w(px(20.)).into_any_element() } else { tw::emoji(&n.icon, px(20.)) };
-                div().flex().items_center().gap_2().child(flag).child(div().min_w_0().child(div().text_sm().child(SharedString::from(n.name.clone()))).when(!n.line.is_empty(), |d| d.child(note(n.line.clone()))))
+                div().flex().items_center().gap_2().child(flag).child(div().min_w_0().child(div().text_sm().words(n.name.clone())).when(!n.line.is_empty(), |d| d.child(note(n.line.clone()))))
             }))
         });
         Some(div().child(head).children(list))
@@ -183,7 +186,7 @@ impl MapScreen {
 
     fn compare_switch(&self, id: (&'static str, usize), r: &CompareRow, cx: &mut Context<Self>) -> Div {
         let who = r.aci.clone().unwrap_or_default();
-        div().flex_none().child(Switch::new(id).checked(r.on).on_click(cx.listener(move |s, on: &bool, _, cx| {
+        div().flex_none().child(Switch::new(id).accessibility_label(r.name.clone()).checked(r.on).on_click(cx.listener(move |s, on: &bool, _, cx| {
             let (c, who, on) = (s.client.clone(), who.clone(), *on);
             let to = who.clone();
             s.run(cx, async move { c.map_compare(&to, on).await; Ok(()) }, move |s, _, cx| {

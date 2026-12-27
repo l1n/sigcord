@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import '../mod_reason.dart' show confirmAsk;
 import '../pure.dart';
 import '../row_sheet.dart';
+import '../screen_reader.dart' show HeldMenu;
 import '../steady.dart';
 import '../store.dart';
 import '../theme.dart';
@@ -47,7 +48,7 @@ class StoriesRailButton extends StatelessWidget {
             child: Stack(clipBehavior: Clip.none, children: [
               Tooltip(
                 message: n > 0 ? 'Stories, $n new' : 'Stories',
-                child: InkWell(
+                child: Semantics(button: true, child: InkWell(
                   key: const ValueKey('open-stories'),
                   customBorder: const CircleBorder(),
                   onTap: () => showStories(context, store),
@@ -61,7 +62,7 @@ class StoriesRailButton extends StatelessWidget {
                       child: Icon(Icons.donut_large_rounded, size: n > 0 ? 20 : 24, color: Palette.header),
                     ),
                   ),
-                ),
+                )),
               ),
               if (n > 0)
                 Positioned(
@@ -278,7 +279,7 @@ class _RowTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final ring = row['unviewed'] == true;
     final list = stories(row);
-    return ListTile(
+    return HeldMenu(open: onLongPress, child: ListTile(
       key: ValueKey('story-row-${row['chat']}'),
       leading: StoryFace(store: store, row: row, ring: ring),
       title: Text(row['name'] as String? ?? '',
@@ -287,7 +288,7 @@ class _RowTile extends StatelessWidget {
       trailing: list.isEmpty ? null : StoryThumb(store: store, story: list.last, width: 30),
       onTap: onTap,
       onLongPress: onLongPress,
-    );
+    ));
   }
 }
 
@@ -310,7 +311,7 @@ class StoryFace extends StatelessWidget {
           backgroundColor: avatarColor(seed),
           child: row['is_group'] == true
               ? Icon(Icons.group_rounded, size: radius, color: Colors.white)
-              : Text(initialOf(name), style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: radius * 0.9)),
+              : Text(initialOf(name), semanticsLabel: '', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: radius * 0.9)),
         );
     final face = aci == null
         ? initial()

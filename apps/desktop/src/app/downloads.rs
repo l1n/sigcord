@@ -93,6 +93,7 @@ impl GuildApp {
             .text_color(t::text_strong())
             .child(tw::icon("arrow-down", px(16.)).text_color(t::text_strong()))
             .child(SharedString::from(guild_core::auto_download::download_label(a.size)))
+            .says(guild_core::auto_download::download_label(a.size))
             .on_click({
                 let src = src.clone();
                 cx.listener(move |this, _, _, cx| {
@@ -156,7 +157,7 @@ impl GuildApp {
     pub(super) fn quality_row(&mut self, at: paste::Stage, cx: &mut Context<Self>) -> Option<AnyElement> {
         let picked = picked_quality(self.staged(at)).unwrap_or_else(|| self.client.photo_quality());
         let choice = guild_core::data_settings::quality_choice(&staged_files(self.staged(at)), picked)?;
-        let mut row = div().px_3().pb_2().flex().items_center().gap_2().child(tw::icon("image", px(14.)).text_color(t::muted())).child(div().text_sm().text_color(t::text()).child(photo_quality::CHOICE));
+        let mut row = div().px_3().pb_2().flex().items_center().gap_2().child(tw::icon("image", px(14.)).text_color(t::muted())).child(div().text_sm().text_color(t::text()).words(photo_quality::CHOICE));
         for (q, c) in Quality::ALL.into_iter().zip(choice.choices) {
             row = row.child(
                 div()
@@ -168,8 +169,8 @@ impl GuildApp {
                     .text_sm()
                     .cursor_pointer()
                     .map(|d| if c.on { d.bg(t::accent()).text_color(t::on_accent()) } else { d.bg(t::chip()).text_color(t::text()).hover(|s| s.bg(t::hover_strong())) })
-                    .tooltip_text(c.note.unwrap_or_default())
                     .child(SharedString::from(c.label))
+                    .says_tip(c.note.unwrap_or_default())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         for f in this.staged_mut(at).into_iter().flatten() {
                             f.photos = Some(q);

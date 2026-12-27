@@ -340,7 +340,7 @@ impl NewGroupForm {
                         .on_click(cx.listener(|f, _, w, cx| f.find(w, cx))),
                 ),
             )
-            .children(self.lookup.clone().map(|s| div().text_xs().text_color(t::danger()).child(SharedString::from(s))))
+            .children(self.lookup.clone().map(|s| div().text_xs().text_color(t::danger()).words(s)))
     }
 
     /// Those picked, each with a click to take them out again.
@@ -417,7 +417,7 @@ impl Render for NewGroupForm {
             }
             body = body.child(div().flex().flex_col().child(forms::label(w.message.to_uppercase())).child(Textarea::new(&self.message)));
             if !self.in_existing {
-                body = body.child(self.render_name(cx)).child(div().text_xs().text_color(t::muted()).child(SharedString::from(r.note.clone())));
+                body = body.child(self.render_name(cx)).child(div().text_xs().text_color(t::muted()).words(r.note.clone()));
             }
             foot = foot.child(Button::new("ng-back").ghost().label(w.back).disabled(self.busy).on_click(cx.listener(|f, _, _, cx| f.back(cx)))).child(
                 Button::new("ng-go").primary().label(if self.busy { w.introducing } else { w.introduce }).disabled(!self.ready(cx)).on_click(cx.listener(|f, _, w, cx| f.go(w, cx))),
@@ -425,7 +425,7 @@ impl Render for NewGroupForm {
         } else if self.introducing.is_some() {
             body = body.child(self.render_picker(cx));
         } else {
-            body = body.child(div().text_xs().text_color(t::muted()).child(w.intro)).child(self.render_name(cx));
+            body = body.child(div().text_xs().text_color(t::muted()).words(w.intro)).child(self.render_name(cx));
             if !self.picked.is_empty() {
                 body = body.child(self.render_picked(cx));
             }
@@ -437,7 +437,7 @@ impl Render for NewGroupForm {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().flex_1().min_w(px(0.)).text_sm().text_color(t::text()).child(tw::line(&e.label, px(14.))))
+                        .child(div().flex_1().min_w(px(0.)).text_sm().text_color(t::text()).words_line(&e.label, px(14.)))
                         .child(Button::new("ng-open-existing").small().ghost().label(w.open_existing).on_click(cx.listener(move |f, _, window, cx| {
                             window.close_dialog(cx);
                             let _ = f.app.update(cx, |a, cx| a.open_home_chat(g.clone(), cx));
@@ -449,7 +449,7 @@ impl Render for NewGroupForm {
             );
         }
         if let Some(e) = self.said.clone() {
-            body = body.child(div().text_sm().text_color(t::danger()).child(SharedString::from(e)));
+            body = body.child(div().text_sm().text_color(t::danger()).words(e));
         }
         let footed = self.review.is_some() || self.introducing.is_none();
         body.when(footed, |d| d.child(foot))

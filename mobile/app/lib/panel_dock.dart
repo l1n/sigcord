@@ -301,6 +301,7 @@ class PanelDockState extends State<PanelDock> with WidgetsBindingObserver, Singl
                           child: Padding(
                             padding: EdgeInsets.only(bottom: rest),
                             child: GestureDetector(
+                              // Spoken: the grip, inside.
                               onVerticalDragStart: _dragStart,
                               onVerticalDragUpdate: _drag,
                               onVerticalDragEnd: _dragEnd,

@@ -85,6 +85,8 @@ class _StickerHoldState extends State<StickerHold> {
     // the big one covers it.
     return Stack(children: [
       GestureDetector(
+        // Only a bigger look at what's under the finger.
+        excludeFromSemantics: true,
         onLongPressStart: (d) {
           HapticFeedback.mediumImpact();
           _at(d.globalPosition);

@@ -80,6 +80,12 @@ const LINK_PASSKEYS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("link_
 /// [`crate::calls::links::KeptLink`].
 const CALL_LINKS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("call_links");
 
+/// Chats' wallpaper photos (engine/chat_style.rs): (id, the blurred one?) →
+/// JPEG. Never sent, and no message's, so nothing else here counts them.
+const WALLPAPERS: TableDefinition<(&str, bool), &[u8]> = TableDefinition::new("wallpapers");
+/// The most of them a backup takes: it's made for the messages.
+const WALLPAPERS_IN_BACKUP: usize = 16 << 20;
+
 /// What the channel list needs about a channel without loading its
 /// messages.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,6 +119,8 @@ pub enum StoreOp {
     Remove { target: MessageRef },
     /// A story that's over is done with its file.
     DoneWith { file: String },
+    /// A wallpaper's photo, or that nothing uses it any more.
+    Wallpaper { id: String, copies: Option<std::sync::Arc<crate::chat_style::photo::Copies>> },
     /// All the backend gave up to this one is in this write
     /// (engine/saving.rs).
     Saved { up_to: u64 },
@@ -255,6 +263,10 @@ pub trait MessageSource: Send + Sync {
     fn over_limits(&self, _before: Option<u64>, _most: Option<usize>) -> BTreeSet<MessageRef> {
         BTreeSet::new()
     }
+    /// The wallpaper photos there are; `None` if that can't be told.
+    fn wallpapers(&self) -> Option<BTreeSet<String>> {
+        None
+    }
     /// Walk a group's messages newest first until `f` returns false.
     fn scan_newest(&self, _group: &GroupId, _f: &mut dyn FnMut(StoredMessage) -> bool) {}
 }
@@ -342,6 +354,22 @@ impl Store {
                 dst.insert(item.map_err(err)?.0.value(), ()).map_err(err)?;
             }
         }
+        {
+            // Those left out leave their chats without one
+            // (chat_style's `only_photos`).
+            let (src, mut dst, mut room) = (r.open_table(WALLPAPERS).map_err(err)?, w.open_table(WALLPAPERS).map_err(err)?, WALLPAPERS_IN_BACKUP);
+            for item in src.range(("", true)..).map_err(err)? {
+                let (k, small) = item.map_err(err)?;
+                let (id, true) = k.value() else { continue };
+                let Some(big) = src.get((id, false)).map_err(err)? else { continue };
+                let size = small.value().len() + big.value().len();
+                if size <= room {
+                    room -= size;
+                    dst.insert((id, true), small.value()).map_err(err)?;
+                    dst.insert((id, false), big.value()).map_err(err)?;
+                }
+            }
+        }
         w.commit().map_err(err)?;
         Ok(())
     }
@@ -378,6 +406,7 @@ impl Store {
             w.open_table(UNSEEN).map_err(err)?;
             w.open_table(LINK_PASSKEYS).map_err(err)?;
             w.open_table(CALL_LINKS).map_err(err)?;
+            w.open_table(WALLPAPERS).map_err(err)?;
             w.open_table(usage::LET_GO).map_err(err)?;
             media_index::check(&w)?;
         }
@@ -448,6 +477,19 @@ impl Store {
                         }
                     }
                     StoreOp::DoneWith { file } => files.done_with(file)?,
+                    StoreOp::Wallpaper { id, copies } => {
+                        let mut t = w.open_table(WALLPAPERS).map_err(err)?;
+                        match copies {
+                            Some(c) => {
+                                t.insert((id.as_str(), false), &c.plain[..]).map_err(err)?;
+                                t.insert((id.as_str(), true), &c.blurred[..]).map_err(err)?;
+                            }
+                            None => {
+                                t.remove((id.as_str(), false)).map_err(err)?;
+                                t.remove((id.as_str(), true)).map_err(err)?;
+                            }
+                        }
+                    }
                     StoreOp::Reaction { target, state } => {
                         let k = (&target.group.0[..], target.sent_at, target.author.0.as_str());
                         if state.is_empty() {
@@ -472,6 +514,13 @@ impl Store {
         w.commit().map_err(err)?;
         *cached = cached.saturating_add_signed(changed);
         Ok(())
+    }
+
+    /// A wallpaper's photo, or its blurred copy.
+    pub fn wallpaper(&self, id: &str, blurred: bool) -> Option<Vec<u8>> {
+        let t = self.db.begin_read().ok()?.open_table(WALLPAPERS).ok()?;
+        let v = t.get((id, blurred)).ok()??;
+        Some(v.value().to_vec())
     }
 
     /// A download, if we have it.
@@ -878,6 +927,15 @@ fn now_secs() -> u64 {
 }
 
 impl MessageSource for Store {
+    fn wallpapers(&self) -> Option<BTreeSet<String>> {
+        let t = self.db.begin_read().ok()?.open_table(WALLPAPERS).ok()?;
+        let mut out = BTreeSet::new();
+        for e in t.iter().ok()? {
+            out.insert(e.ok()?.0.value().0.to_string());
+        }
+        Some(out)
+    }
+
     fn recent(&self, group: &GroupId, before: Option<(u64, &Aci)>, limit: usize) -> Vec<StoredMessage> {
         if limit == 0 {
             return vec![];

@@ -43,11 +43,11 @@ impl GuildApp {
         for (i, (who, name)) in asking.iter().enumerate() {
             let face = self.face(&who.0, name, 32., cx);
             let text = if one { requests_line(&names) } else { name.clone() };
-            rows = rows.child(row().child(face).child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).child(tw::line(&text, px(16.)))).child(pair(i + 1, vec![who.clone()], WORDS.refuse, WORDS.let_in, cx)));
+            rows = rows.child(row().child(face).child(div().flex_1().min_w(px(0.)).text_color(t::text_strong()).words_line(&text, px(16.))).child(pair(i + 1, vec![who.clone()], WORDS.refuse, WORDS.let_in, cx)));
         }
         let all = (!one).then(|| {
             row()
-                .child(div().flex_1().min_w(px(0.)).font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(SharedString::from(requests_line(&names))))
+                .child(div().flex_1().min_w(px(0.)).font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words(requests_line(&names)))
                 .child(pair(0, asking.iter().map(|(a, _)| a.clone()).collect(), WORDS.refuse_all, WORDS.let_all_in, cx))
         });
         Some(div().flex_none().flex().justify_center().px_4().pt_2().child(div().w_full().max_w(px(560.)).p_3().rounded(px(8.)).bg(t::menu()).border_1().border_color(t::border()).flex().flex_col().gap_2().children(all).child(rows)).into_any_element())
@@ -70,6 +70,7 @@ impl GuildApp {
                 .cursor_pointer()
                 .hover(|s| s.bg(t::selected()))
                 .child(tw::line(&requests_line(&names), px(14.)))
+                .says(requests_line(&names))
                 .on_click(cx.listener(move |a, _, _, cx| a.open_call_view(g, cx)))
                 .into_any_element()
         })
@@ -95,10 +96,9 @@ impl GuildApp {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .invisible()
-                .group_hover(TILE, |s| s.visible())
-                .tooltip_text(WORDS.remove_person)
+                .shows_over(TILE)
                 .child(tw::icon("user-minus", px(16.)).text_color(rgb(0xffffff)))
+                .says_tip(WORDS.remove_person)
                 .on_click(cx.listener(move |a, _, w, cx| a.ask_remove(who.clone(), w, cx)))
                 .into_any_element(),
         )
@@ -115,7 +115,7 @@ impl GuildApp {
                     w.close_dialog(cx);
                 }
             };
-            d.title(ask.title.clone()).w(px(440.)).child(div().text_color(t::text()).child(ask.body.clone())).footer(
+            d.title(ask.title.clone()).w(px(440.)).child(div().text_color(t::text()).words(ask.body.clone())).footer(
                 div()
                     .flex()
                     .justify_end()

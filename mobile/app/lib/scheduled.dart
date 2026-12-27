@@ -10,9 +10,11 @@ import 'dart:async';
 
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 import 'attachments.dart' show PickedFile;
 import 'background.dart' show NativeBackground;
+import 'chat_style.dart' show MineIcon;
 import 'composer_lists.dart';
 import 'copied.dart';
 import 'downloads.dart' show PhotoQualityRow;
@@ -73,9 +75,12 @@ extension Scheduling on GuildStore {
 /// Send: a long press on it schedules instead ([onSchedule], where that can
 /// be). [onSend] null: it can't go now; it may still be scheduled.
 class SendButton extends StatelessWidget {
-  const SendButton({super.key, required this.onSend, this.onSchedule});
+  const SendButton({super.key, required this.onSend, this.onSchedule, this.mine});
   final VoidCallback? onSend;
   final VoidCallback? onSchedule;
+
+  /// The chat's colour (chat_style.dart), or the theme's.
+  final Json? mine;
 
   @override
   Widget build(BuildContext context) => TooltipTheme(
@@ -84,6 +89,8 @@ class SendButton extends StatelessWidget {
         child: MergeSemantics(
           child: Semantics(
             onLongPressHint: onSchedule == null ? null : _words['schedule'] as String,
+            // (VoiceOver has no way to hold it.)
+            customSemanticsActions: onSchedule == null ? null : {CustomSemanticsAction(label: _words['schedule'] as String): onSchedule!},
             // Around the button: a disabled one (slowmode's) takes no long
             // press itself.
             child: GestureDetector(
@@ -96,7 +103,10 @@ class SendButton extends StatelessWidget {
               child: IconButton(
                 tooltip: 'Send',
                 onPressed: onSend,
-                icon: Icon(Icons.send_rounded, color: onSend != null ? Palette.blurple : Palette.muted),
+                icon: switch (mine) {
+                  final m? when onSend != null => MineIcon(Icons.send_rounded, mine: m),
+                  _ => Icon(Icons.send_rounded, color: onSend != null ? Palette.blurple : Palette.muted),
+                },
               ),
             ),
           ),
@@ -291,7 +301,7 @@ class ScheduledLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Material(
         color: alert ? Palette.danger.withValues(alpha: 0.18) : Palette.sidebar,
-        child: InkWell(
+        child: Semantics(button: true, child: InkWell(
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
@@ -303,7 +313,7 @@ class ScheduledLine extends StatelessWidget {
               Text(_words['see_all'] as String, style: TextStyle(color: Palette.link, fontWeight: FontWeight.w600)),
             ]),
           ),
-        ),
+        )),
       );
 }
 
@@ -459,7 +469,7 @@ class _ScheduledSheetState extends State<_ScheduledSheet> {
   Widget _row(Json v) {
     final small = TextStyle(fontSize: 13, color: Palette.muted);
     final missed = v['missed'] as String?;
-    return InkWell(
+    return Semantics(button: true, child: InkWell(
       key: ValueKey('scheduled-${v['id']}'),
       onTap: () => _menu(v),
       child: Padding(
@@ -481,7 +491,7 @@ class _ScheduledSheetState extends State<_ScheduledSheet> {
           IconButton(tooltip: MaterialLocalizations.of(context).showMenuTooltip, icon: const Icon(Icons.more_vert_rounded), onPressed: () => _menu(v)),
         ]),
       ),
-    );
+    ));
   }
 }
 

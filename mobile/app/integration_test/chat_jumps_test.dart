@@ -14,6 +14,9 @@
 // A notice (a SnackBar) floats just above Jump to present while it shows,
 // never over it (notice_lift.dart), and goes back once it's gone: to just
 // above the composer, as the desktop's toasts rest, not over it.
+// A chat of over four pages is scrolled to its first message and back: what's
+// far from the reader is let go (held_messages.dart), and none is missing,
+// there twice or skipped on the way.
 
 import 'dart:math' as math;
 
@@ -446,4 +449,73 @@ void main() {
     expect(find.descendant(of: tileOf(far), matching: find.text('the very first')), findsOneWidget);
     await shot(tester, 'reply-paged-back');
   });
+
+  testWidgets('a long chat, to its first message and back', (tester) async {
+    final store = await openDemo(tester);
+    final page = Pure.limits['message_page'] as int;
+    final n = page * 4 + 50;
+    await store.guild.call('create_channel', {'server': store.serverId, 'name': 'long-chat'});
+    await store.reload();
+    await pumpUntil(tester, () => store.allChannels.any((c) => c['name'] == 'long-chat' && c['group'] != null), '#long-chat');
+    await fill(store, channel(store, 'long-chat')['group'] as String, n, 'line');
+    int numberOf(Json m) => int.tryParse((m['body'] as String? ?? '').split(' ').last) ?? 0;
+    await openOnce(tester, store, 'long-chat',
+        ready: () => numberOf(store.messages.last) == n, what: 'the last line', timeout: const Duration(seconds: 120));
+    final jumps = jumpsOf(tester);
+
+    /// The lines in view, by their numbers.
+    List<int> seen() {
+      final v = tester.getRect(chatList);
+      return [
+        for (final e in find.byType(MessageTile).evaluate())
+          if (e.renderObject case final RenderBox b when b.attached && b.hasSize && b.size.height > 0)
+            if (b.localToGlobal(Offset.zero) & b.size case final r when r.bottom > v.top + 1 && r.top < v.bottom - 1)
+              numberOf((e.widget as MessageTile).msg),
+      ].where((i) => i > 0).toList()
+        ..sort();
+    }
+
+    /// A drag by [dy] (down: to older ones), and that it went on from
+    /// what was in view.
+    var most = 0;
+    Future<void> dragBy(double dy) async {
+      final was = seen();
+      await tester.drag(chatList, Offset(0, dy));
+      await pumpFor(tester, const Duration(milliseconds: 400));
+      final held = store.messages.map(numberOf).where((i) => i > 0).toList();
+      expect(held, [for (var i = held.first; i <= held.last; i++) i], reason: 'each line held once, in order');
+      most = math.max(most, held.length);
+      final now = seen();
+      // A line is over 15 px high: a drag can't pass more than these.
+      expect((now.first - was.first).abs(), lessThan(dy.abs() / 15), reason: 'from $was to $now');
+    }
+
+    for (var i = 0; i < 200 && seen().first > 1; i++) {
+      await dragBy(900);
+    }
+    expect(seen().first, 1, reason: 'the first line in view');
+    expect(most, inInclusiveRange(page * 2, page * 3), reason: 'a page either side, and room to the next');
+    expect(store.moreBelow, isNotNull, reason: 'the newest were let go');
+    expect(jumps.presentLabel, isNotNull);
+    await shot(tester, 'long-chat-first');
+
+    for (var i = 0; i < 200 && !jumps.atNewest; i++) {
+      await dragBy(-900);
+    }
+    expect(seen().last, n, reason: 'the last line in view');
+    expect(store.moreBelow, isNull);
+    expect(most, lessThanOrEqualTo(page * 3));
+    await shot(tester, 'long-chat-last');
+
+    // Far up again, and Jump to present is one tap.
+    for (var i = 0; i < 200 && store.moreBelow == null; i++) {
+      await dragBy(900);
+    }
+    expect(store.moreBelow, isNotNull);
+    final button = find.byKey(const ValueKey('jump-to-present'));
+    await showsUp(tester, button);
+    await tester.tap(find.descendant(of: button, matching: find.text(Pure.appWords['jump_to_present'] as String)));
+    await pumpUntil(tester, () => jumps.atNewest && seen().isNotEmpty && seen().last == n, 'the last line again');
+    expect(store.messages.length, lessThanOrEqualTo(page + 1));
+  }, timeout: const Timeout(Duration(minutes: 8)));
 }
