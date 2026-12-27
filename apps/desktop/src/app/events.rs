@@ -60,7 +60,7 @@ fn local_secs(date: &str, time: &str) -> Option<i64> {
 }
 
 /// A date and a time typed, in UTC ms, with the offset that day has.
-fn to_ms(date: &str, time: &str) -> Option<u64> {
+pub(super) fn to_ms(date: &str, time: &str) -> Option<u64> {
     utc_of_local(local_secs(date, time)?).filter(|ms| *ms > 0)
 }
 
@@ -77,12 +77,12 @@ pub(super) fn capped(window: &mut Window, cx: &mut App, placeholder: impl Into<S
 }
 
 /// What the form's date and time boxes start with.
-fn date_str(ms: u64, off: i32) -> String {
+pub(super) fn date_str(ms: u64, off: i32) -> String {
     let (y, m, d) = Local::new(ms, off).date();
     format!("{y}-{m:02}-{d:02}")
 }
 
-fn time_str(ms: u64, off: i32) -> String {
+pub(super) fn time_str(ms: u64, off: i32) -> String {
     let s = ((ms / 1000) as i64 + i64::from(off)).rem_euclid(86_400);
     format!("{:02}:{:02}", s / 3600, s / 60 % 60)
 }

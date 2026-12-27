@@ -16,6 +16,7 @@ import 'composer_notice.dart';
 import 'copy_ids.dart' show copyItems, copyTile;
 import 'core_icons.dart' show chatIcon;
 import 'pure.dart';
+import 'scheduled.dart';
 import 'sticker_panel.dart' show ChatSticker;
 import 'automod.dart';
 import 'dms.dart';
@@ -358,6 +359,40 @@ class _ChannelViewState extends State<ChannelView> {
     if (!await store.send(t)) back();
   }
 
+  /// Send, held: it goes at a time picked instead (scheduled.dart).
+  Future<void> _schedule() async {
+    final chat = _group;
+    final due = await showScheduleTimes(context);
+    if (due == null || !mounted || chat == null || _group != chat || _sending) return;
+    _sending = true;
+    final String t;
+    try {
+      t = await encodeMentions(store, text);
+    } catch (e) {
+      store.showNotice('$e');
+      return;
+    } finally {
+      _sending = false;
+    }
+    if (!mounted) return;
+    final (typed, picked, files, once, reply) = (text.text, text.mentions, pending, _viewOnce, store.replyTo);
+    setState(_clearPending);
+    _notice.clear();
+    text.clear();
+    store.setReply(null);
+    if (await store.schedule(due, group: chat, text: once ? '' : t, files: files, reply: reply, viewOnce: once)) return;
+    // Refused: all of it comes back, as a send's does.
+    if (!mounted || _group != chat) return store.drafts.giveBack(chat, typed, picked, files, once);
+    if (pending.isEmpty) {
+      setState(() {
+        pending = files;
+        _viewOnce = once;
+      });
+    }
+    if (text.text.isEmpty) text.setWithMentions(typed, picked);
+    if (store.replyTo == null) store.setReply(reply);
+  }
+
   /// The +: photos or files wait above the box (_stageAll), or a poll is
   /// started, offered only while we [poll] (slowmode holds a poll, which
   /// goes at once, but not a file, which waits for Send).
@@ -512,6 +547,7 @@ class _ChannelViewState extends State<ChannelView> {
             ),
           ]),
         ),
+      ScheduledBar(store: store, group: ch['group'] as String),
       if (blocked)
         BlockedBar(store: store, ch: ch)
       else if (request)
@@ -657,12 +693,17 @@ class _ChannelViewState extends State<ChannelView> {
                         ),
                       ),
               ),
-              if (ready || editing != null)
+              if (editing != null)
                 IconButton(
-                  tooltip: editing != null ? 'Save edit' : 'Send',
-                  onPressed: (canSend || editing != null) && ready ? _send : null,
-                  icon: Icon(editing != null ? Icons.check_circle_rounded : Icons.send_rounded,
-                      color: (canSend || editing != null) && ready ? Palette.blurple : Palette.muted),
+                  tooltip: 'Save edit',
+                  onPressed: ready ? _send : null,
+                  icon: Icon(Icons.check_circle_rounded, color: ready ? Palette.blurple : Palette.muted),
+                )
+              else if (ready)
+                SendButton(
+                  onSend: canSend ? _send : null,
+                  // Slowmode will be over by then. A voice message goes now.
+                  onSchedule: ch['can_send'] == true && !pending.any((f) => f.voice) ? _schedule : null,
                 )
               else
                 MicButton(
@@ -1209,6 +1250,9 @@ class MessageTile extends StatelessWidget {
     // Double-tap: the quick reaction (the actions sheet's first), or ours
     // taken back, where reacting is allowed (as the sheet decides).
     final canQuickReact = !compact && actions.canReact;
+    // What it says and no more, in a list of its own (scheduled.dart): no
+    // room for a face it hasn't got.
+    final bare = compact && grouped;
     void quickReact() {
       final quick = quickReactionsOf(store).emoji.first;
       final mine = reactions.any((r) => r['me'] == true && (r['emoji'] as Map?)?['t'] == 'unicode' && (r['emoji'] as Map?)?['v'] == quick);
@@ -1237,7 +1281,7 @@ class MessageTile extends StatelessWidget {
       child: InkWell(
         onLongPress: deleted || compact || sending || msg['ephemeral'] == true ? null : () => _actions(context),
         child: DoubleTapToReact(onDoubleTap: canQuickReact ? quickReact : null, child: Padding(
-          padding: EdgeInsets.fromLTRB(mentionsMe ? 14 : 16, grouped ? 2 : 14, 16, 2),
+          padding: bare ? const EdgeInsets.symmetric(vertical: 2) : EdgeInsets.fromLTRB(mentionsMe ? 14 : 16, grouped ? 2 : 14, 16, 2),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             if (quote != null)
               GestureDetector(
@@ -1245,7 +1289,7 @@ class MessageTile extends StatelessWidget {
                 behavior: HitTestBehavior.opaque,
                 onTap: onQuote == null ? null : () => onQuote!(quote),
                 child: Padding(
-                  padding: const EdgeInsets.only(left: 20, bottom: 4),
+                  padding: EdgeInsets.only(left: bare ? 0 : 20, bottom: 4),
                   child: Row(children: [
                     Container(
                       width: 30,
@@ -1272,7 +1316,7 @@ class MessageTile extends StatelessWidget {
                 ),
               ),
             Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              SizedBox(
+              if (!bare) SizedBox(
                 width: 44,
                 child: grouped
                     ? (meta.isEmpty
@@ -1296,7 +1340,7 @@ class MessageTile extends StatelessWidget {
                             child: PersonAvatar(store: store, name: name, seed: msg['author'] as String, radius: 20),
                           ),
               ),
-              const SizedBox(width: 10),
+              if (!bare) const SizedBox(width: 10),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   if (!grouped)

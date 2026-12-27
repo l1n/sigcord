@@ -1,0 +1,13 @@
+{
+ "about": "When a scheduled message goes.",
+ "core": "guild_core::scheduled::label",
+ "pure": "schedule_label",
+ "dart": null,
+ "cases": [
+  {"in": {"at": {"ms": 1798059600000, "offset": 0}, "now": {"ms": 1798012740000, "offset": 0}, "clock24": false}, "out": "Tonight at 9:00 PM"},
+  {"in": {"at": {"ms": 1798027200000, "offset": 0}, "now": {"ms": 1798012740000, "offset": 0}, "clock24": false}, "out": "Today at 12:00 PM"},
+  {"in": {"at": {"ms": 1798142400000, "offset": 0}, "now": {"ms": 1798012740000, "offset": 0}, "clock24": true}, "out": "Tomorrow at 20:00"},
+  {"in": {"at": {"ms": 1798444800000, "offset": 0}, "now": {"ms": 1798012740000, "offset": 0}, "clock24": false}, "out": "Mon, Dec 28 at 8:00 AM"},
+  {"in": {"at": {"ms": 1798005600000, "offset": 0}, "now": {"ms": 1798012740000, "offset": 0}, "clock24": false}, "out": "Today at 6:00 AM", "note": "passed"}
+ ]
+}

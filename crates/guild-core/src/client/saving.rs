@@ -43,6 +43,12 @@ impl Client {
             self.repair_soon();
         }
         self.profile_event(e, &ev);
+        if let BackendEvent::AppPayload { from, bytes, .. } = &ev {
+            if crate::server_folders::is_folders(bytes) {
+                changes.extend(self.folders_payload(e, from, bytes));
+                return;
+            }
+        }
         if let Some(ev) = self.call_signal(e, ev) {
             let (c, k) = e.handle(ev);
             changes.extend(c);

@@ -180,6 +180,10 @@
         <receiver
             android:name=".NotifyActionReceiver"
             android:exported="false" />
+        <!-- When a scheduled message is due (Later.kt). -->
+        <receiver
+            android:name=".LaterReceiver"
+            android:exported="false" />
         <!-- The friend map's home screen widgets (MapWidgets.kt). -->
         <receiver
             android:name=".FriendWidget"

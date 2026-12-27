@@ -18,6 +18,7 @@ import 'plain_group.dart' show PlainGroupTiles;
 import 'pure.dart';
 import 'reports.dart';
 import 'row_sheet.dart';
+import 'scheduled.dart' show Scheduling;
 import 'steady.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -588,8 +589,11 @@ Future<void> showChatMenu(BuildContext context, GuildStore store, Json ch) async
         subtitle: const Text('Removes it and its history from this device'),
         onTap: () async {
           Navigator.pop(ctx);
-          // The question from core (delete_chat_confirm), the computer's too.
-          if (await confirmAsk(context, store, Pure.deleteChatConfirm(name))) await store.deleteChat(ch['group'] as String);
+          // The question from core, the computer's too: what's scheduled
+          // there goes along.
+          final group = ch['group'] as String;
+          final ask = await store.askDeletingChat(group, name);
+          if (context.mounted && await confirmAsk(context, store, ask)) await store.deleteChat(group);
         },
       ),
     // Developer Mode's ids: the person's for a 1:1 chat (copy_ids.dart).

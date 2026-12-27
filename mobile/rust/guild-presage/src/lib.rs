@@ -520,6 +520,10 @@ impl Backend for PresageBackend {
         true
     }
 
+    fn tells_connected(&self) -> bool {
+        true
+    }
+
     async fn react(&self, group: &GroupId, target: &MessageRef, emoji: &str, remove: bool) -> BResult<u64> {
         let (g, t, e) = (*group, target.clone(), emoji.to_string());
         self.call(move |r| Cmd::React(g, t, e, remove, r)).await

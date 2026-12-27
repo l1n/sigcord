@@ -146,7 +146,9 @@ their own.
   (`commands_at`): /thread and /giphy, which are the channel's, and installed
   apps' commands, as a use in a reply isn't sent to the app.
   New Post's message has the first two, and whom it mentions goes out as a
-  mention; "/" isn't offered, as a post starts with a message.
+  mention; "/" isn't offered, as a post starts with a message. The box a
+  scheduled message is edited in has them too, from the chat it's for:
+  it's opened from Home as well, with another chat behind it.
 
 ## Drafts (`lib/drafts.dart`, `app/drafts.rs`)
 

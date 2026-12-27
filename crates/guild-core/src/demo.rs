@@ -362,17 +362,21 @@ pub async fn start(data_dir: Option<PathBuf>, live: bool) -> anyhow::Result<Demo
 
 /// The demo's world is made anew at each start, under new ids; but what
 /// you were sending when it last closed comes back, failed, as it would on
-/// a real account (see DESIGN.md, Sending files): taken from the last
+/// a real account (see DESIGN.md, Sending files), and so does what was
+/// scheduled (Scheduled messages): taken from the last
 /// world's store at `old_dir` into the same chat, by name, of this one.
 /// Returns how many came back.
 pub fn carry_sends(you: &Client, old_dir: &std::path::Path) -> usize {
-    let mut saved = match crate::store::Store::open(&old_dir.join("messages.redb")) {
-        Ok(store) => store.sends(),
+    let (mut saved, scheduled) = match crate::store::Store::open(&old_dir.join("messages.redb")) {
+        Ok(store) => (store.sends(), store.scheduled()),
         Err(e) => {
             tracing::debug!("no unsent messages from the last demo: {e}");
             return 0;
         }
     };
+    if !scheduled.is_empty() {
+        you.adopt_scheduled(&old_dir.join("outbox"), scheduled);
+    }
     if saved.is_empty() {
         return 0;
     }

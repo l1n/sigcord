@@ -15,6 +15,7 @@ import 'mod_reason.dart' show confirmAsk;
 import 'notify_menu.dart' show NotifyMenu, notifyTiles;
 import 'pure.dart';
 import 'row_sheet.dart';
+import 'server_folders.dart' show arrangeTiles;
 import 'store.dart';
 import 'theme.dart';
 
@@ -75,6 +76,8 @@ Future<void> showServerActions(BuildContext context, GuildStore store, Json serv
     title: EmojiText(info.name, store: store, maxLines: 1, style: _titleStyle),
     onMarkRead: () => store.markServerRead(id),
     notify: (sheet) => notifyTiles(context, sheet, store, notify),
+    // Its folder and its place, for whoever doesn't drag.
+    arrange: (sheet) => arrangeTiles(context, sheet, store, {'server': id}),
     onSettings: () async {
       // Its settings work on the open server.
       if (store.serverId != id) await store.selectServer(id, openFirst: true);
@@ -93,14 +96,15 @@ Future<void> showServerActions(BuildContext context, GuildStore store, Json serv
 TextStyle get _titleStyle => TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header);
 
 /// The sheet itself: each goes to its action once the sheet is down
-/// (`onLeave` asks first), [notify]'s rows after Mark As Read, with
-/// [footer] below them.
+/// (`onLeave` asks first), [notify]'s rows after Mark As Read, [arrange]'s
+/// above Leave, with [footer] below them.
 Future<void> showServerSheet(
   BuildContext context,
   ServerSheetInfo info, {
   Widget? title,
   required Future<void> Function() onMarkRead,
   List<Widget> Function(BuildContext sheet)? notify,
+  List<Widget> Function(BuildContext sheet)? arrange,
   required Future<void> Function() onSettings,
   required void Function() onCopyInvite,
   required Future<void> Function() onLeave,
@@ -139,6 +143,7 @@ Future<void> showServerSheet(
         title: Text(Pure.appWords['copy_invite_link'] as String),
         onTap: () => go(ctx, onCopyInvite),
       ),
+    ...?arrange?.call(ctx),
     if (info.leave)
       ListTile(
         key: const ValueKey('server-leave'),

@@ -559,8 +559,9 @@ class Notifier with WidgetsBindingObserver {
   void _post(Json s) {
     final group = s['group'] as String?;
     final message = s['message'] as int?;
-    if (group == null || message != null) {
-      // An event reminder, many chats at once, or reactions to a message.
+    if (group == null || message != null || (s['messages'] as List? ?? const []).isEmpty) {
+      // An event reminder, many chats at once, reactions to a message, or
+      // a scheduled one that couldn't go: there's nothing in it to answer.
       NativeNotify.show(
           id: idFor(s['tag'] as String),
           title: s['title'] as String? ?? '',
@@ -569,6 +570,7 @@ class Notifier with WidgetsBindingObserver {
           server: s['server'] as String?,
           event: s['event'] as String?,
           message: message,
+          stack: s['stack'] as String?,
           quiet: s['quiet'] == true,
           silent: s['silent'] == true,
           locked: s['locked'] == true);

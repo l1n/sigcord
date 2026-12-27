@@ -27,10 +27,10 @@ const LIMIT: usize = 12;
 use guild_core::mention::query_at;
 
 impl GuildApp {
-    /// Members of the open channel to offer, best matches first, then
+    /// Members of the chat being written in to offer, best matches first, then
     /// group mentions: core's rule, the same in every app.
     pub(super) fn mention_candidates(&self, query: &str) -> Vec<Candidate> {
-        self.selected_gid().map(|g| self.client.mention_candidates(&g, query, LIMIT)).unwrap_or_default()
+        self.list_chat().map(|g| self.client.mention_candidates(&g, query, LIMIT)).unwrap_or_default()
     }
 
     /// After the composer changes: open, update or close the popup.

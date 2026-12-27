@@ -1139,6 +1139,48 @@ class Pure {
   /// The audit log's {title, all, empty, empty_filtered}. Asked once.
   static Map<String, dynamic> get auditLogWords => _auditLogWords ??= (call('audit_log_words') as Map).cast<String, dynamic>();
   static Map<String, dynamic>? _auditLogWords;
+
+  // Servers and folders on the rail (guild_core::server_folders).
+
+  /// The rows that arrange [item] ({server: id} or {folder: id}), for its
+  /// menu: [{kind: "op" | "mark_read" | "settings" | "into", label, op?,
+  /// rows?, danger?}], [rail] as `rail` gives it.
+  static List<Map<String, dynamic>> railMenu(List<Map<String, dynamic>> rail, Map<String, dynamic> item) =>
+      (call('rail_menu', {'rail': rail, 'item': item}) as List).cast<Map<String, dynamic>>();
+
+  /// What dropping [item] on [target] does, [y] of the way down it (0 to
+  /// 1): "before", "after", "on", or null where it can't go.
+  static String? dropSide(List<Map<String, dynamic>> rail, Map<String, dynamic> item, Map<String, dynamic> target, double y) =>
+      call('drop_side', {'rail': rail, 'item': item, 'target': target, 'y': y}) as String?;
+
+  // Messages to go later (guild_core::scheduled).
+
+  /// {schedule, pick, title, see_all, schedule_send, editing, reschedule,
+  /// save, none, delete (a Confirm), note}; [runs]:
+  /// "phone" while we stay connected closed, else "open", or "unreminded"
+  /// with our notifications off (laterRuns).
+  static Map<String, dynamic> scheduleWords(String runs) => (call('schedule_words', {'runs': runs}) as Map).cast<String, dynamic>();
+
+  /// The times on offer, soonest first: [{at, label, night}].
+  static List<Map<String, dynamic>> scheduleOffers({DateTime? now}) {
+    final n = _at((now ?? DateTime.now()).millisecondsSinceEpoch);
+    return (call('schedule_offers', {
+      'now': n,
+      'probes': [for (final ms in call('schedule_probes', {'now': n}) as List) _at(ms as int)],
+      'clock24': PlatformDispatcher.instance.alwaysUse24HourFormat,
+    }) as List)
+        .cast<Map<String, dynamic>>();
+  }
+
+  /// "Tonight at 9:00 PM", "Mon, Dec 28 at 8:00 AM": when one goes.
+  static String scheduleLabel(int ms, {DateTime? now}) => call('schedule_label', _times(ms, now)) as String;
+
+  /// Where the date and time picker opens (ms).
+  static int scheduleFirstPick({DateTime? now}) => call('schedule_first_pick', {'now': (now ?? DateTime.now()).millisecondsSinceEpoch}) as int;
+
+  /// Why it can't be scheduled for [due] (ms), or null: it can.
+  static String? scheduleRefusal(int due, {DateTime? now}) =>
+      call('schedule_refusal', {'now': (now ?? DateTime.now()).millisecondsSinceEpoch, 'due': due}) as String?;
 }
 
 /// Answers kept for a list's rebuilds (an avatar's colour and letters

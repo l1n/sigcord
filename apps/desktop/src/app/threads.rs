@@ -62,7 +62,10 @@ impl GuildApp {
                         this.send_in_thread(window, cx)
                     }
                 }
-                InputEvent::Change => this.update_lists(ListsIn::Thread, cx),
+                InputEvent::Change => {
+                    this.update_lists(ListsIn::Thread, cx);
+                    this.sendable_changed(paste::Stage::Thread, cx);
+                }
                 _ => {}
             }
         })
@@ -95,9 +98,10 @@ impl GuildApp {
         if t.messages.len() != before {
             t.scroll.scroll_to_bottom();
         }
+        self.reload_scheduled();
     }
 
-    fn send_in_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn send_in_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(t) = self.thread.as_ref() else { return };
         let text = rich::content_to_source(&t.composer.read(cx).content());
         if text.trim().is_empty() && t.files.is_empty() {
@@ -473,7 +477,11 @@ impl GuildApp {
         // A voice message recorded or reviewed here takes the box's place (voice_rec.rs).
         let voice_bar = self.render_voice_bar(paste::Stage::Thread, cx);
         let recording = voice_bar.is_some();
-        let mic = self.render_mic_tool(paste::Stage::Thread, cx);
+        let mic = match self.render_send_tool(paste::Stage::Thread, cx) {
+            Some(send) => send,
+            None => self.render_mic_tool(paste::Stage::Thread, cx),
+        };
+        let scheduled_bar = self.render_scheduled_bar(paste::Stage::Thread, cx);
         // Core's gate (archived, a post of ours not yet sent, the rules not
         // agreed to), the phone's too; then a timeout, then the channel's
         // own refusal.
@@ -560,7 +568,7 @@ impl GuildApp {
                 .children(tags_row)
                 .child(list)
                 .child(hold.after(&scroll))
-                .child(div().relative().px_3().pb_4().pt_1().children(lists.map(|l| div().occlude().absolute().bottom(relative(1.)).left(px(12.)).right(px(12.)).child(l))).children(automod_note).child(composer_el).children(slow_note))
+                .child(div().relative().px_3().pb_4().pt_1().children(lists.map(|l| div().occlude().absolute().bottom(relative(1.)).left(px(12.)).right(px(12.)).child(l))).children(automod_note).children(scheduled_bar).child(composer_el).children(slow_note))
                 .into_any_element(),
         )
     }

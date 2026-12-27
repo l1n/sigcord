@@ -30,8 +30,15 @@ class NativeBackground {
   }
 
   /// {stay, battery_exempt, full_screen}, or null where there's no such thing.
-  static Future<Json?> state() async => (await _call<Map>('state'))?.cast<String, dynamic>();
-  static Future<Json?> setStay(bool on) async => (await _call<Map>('setStay', {'on': on}))?.cast<String, dynamic>();
+  static Future<Json?> state() async => _heard((await _call<Map>('state'))?.cast<String, dynamic>());
+  static Future<Json?> setStay(bool on) async => _heard((await _call<Map>('setStay', {'on': on}))?.cast<String, dynamic>());
+
+  /// Stay connected is on, as last heard (never on iOS).
+  static final stays = ValueNotifier(false);
+  static Json? _heard(Json? s) {
+    if (s != null) stays.value = s['stay'] == true;
+    return s;
+  }
 
   /// A linked account opened: stay connected unless the user said not to.
   static Future<void> defaultOn() => _call('defaultOn');

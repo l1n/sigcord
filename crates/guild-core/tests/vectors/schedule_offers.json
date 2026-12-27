@@ -1,0 +1,12 @@
+{
+ "about": "The times on offer for a message to go later: Signal's next three, and Monday morning before a weekend.",
+ "core": "guild_core::scheduled::offers",
+ "pure": "schedule_offers",
+ "dart": null,
+ "cases": [
+  {"in": {"now": {"ms": 1798012740000, "offset": 0}, "clock24": false}, "out": [{"at": 1798012800000, "label": "Today at 8:00 AM", "night": false}, {"at": 1798027200000, "label": "Today at 12:00 PM", "night": false}, {"at": 1798048800000, "label": "Tonight at 6:00 PM", "night": true}]},
+  {"in": {"now": {"ms": 1798049100000, "offset": 0}, "clock24": true}, "out": [{"at": 1798059600000, "label": "Tonight at 21:00", "night": true}, {"at": 1798099200000, "label": "Tomorrow at 08:00", "night": false}, {"at": 1798113600000, "label": "Tomorrow at 12:00", "night": false}], "note": "in the evening"},
+  {"in": {"now": {"ms": 1798210800000, "offset": -18000}, "clock24": false}, "out": [{"at": 1798218000000, "label": "Today at 12:00 PM", "night": false}, {"at": 1798239600000, "label": "Tonight at 6:00 PM", "night": true}, {"at": 1798250400000, "label": "Tonight at 9:00 PM", "night": true}, {"at": 1798462800000, "label": "Mon, Dec 28 at 8:00 AM", "night": false}], "note": "a Friday in New York"},
+  {"in": {"now": {"ms": 1774731600000, "offset": 3600}, "probes": [{"ms": 1774767600000, "offset": 7200}, {"ms": 1774782000000, "offset": 7200}, {"ms": 1774803600000, "offset": 7200}, {"ms": 1774854000000, "offset": 7200}], "clock24": true}, "out": [{"at": 1774764000000, "label": "Tomorrow at 08:00", "night": false}, {"at": 1774778400000, "label": "Tomorrow at 12:00", "night": false}, {"at": 1774800000000, "label": "Tomorrow at 18:00", "night": true}, {"at": 1774850400000, "label": "Mon, Mar 30 at 08:00", "night": false}], "note": "Berlin, the night the clocks go forward: eight is eight by the clock there then"}
+ ]
+}

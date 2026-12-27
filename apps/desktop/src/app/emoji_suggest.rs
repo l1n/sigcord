@@ -23,7 +23,7 @@ impl GuildApp {
             (s.value().to_string(), s.cursor(), s.tokens().iter().map(|t| t.range()).collect::<Vec<_>>())
         };
         let old = self.emoji_popup.take();
-        let next = query_at(&text, cursor, &tokens).zip(self.selected_gid());
+        let next = query_at(&text, cursor, &tokens).zip(self.list_chat());
         self.emoji_popup = next.and_then(|((start, query), g)| match old {
             Some(old) if old.start == start && old.query == query => Some(old),
             _ => {

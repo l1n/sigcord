@@ -384,6 +384,11 @@ pub struct HomeView {
     /// chats ([`crate::unfinished`]), with [`crate::Client::retry_unfinished`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unfinished: Option<crate::removals::RemovingView>,
+    /// Scheduled messages that weren't sent, in any chat, one that's gone
+    /// too, or that couldn't be read back: the line that opens them all
+    /// ([`crate::Client::scheduled`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduled: Option<String>,
 }
 
 /// One of Signal's chat folders, as a tab.
@@ -492,6 +497,10 @@ pub struct Notification {
     /// `engine/reaction_notes.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reacted: Option<Reacted>,
+    /// Not a message: shown as it is, by itself (a scheduled message that
+    /// didn't go: [`crate::scheduled::not_sent`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown: Option<Box<crate::notify_fold::Shown>>,
 }
 
 /// What's new about the reactions to a message of ours.

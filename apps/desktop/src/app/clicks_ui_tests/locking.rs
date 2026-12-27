@@ -224,6 +224,68 @@ fn a_notification_waits(cx: &mut TestAppContext) {
     assert_eq!(s.see(|a| a.selected_group.clone()), here);
 }
 
+/// A scheduled message goes while it's locked. The box one was being changed
+/// in isn't drawn or read out, nor is a folder's name, and what was typed
+/// is there after.
+#[gpui_kit::test]
+fn a_scheduled_message_goes_and_its_dialog_waits(cx: &mut TestAppContext) {
+    use guild_core::scheduled::Draft;
+    use guild_core::server_folders::Op;
+    let (s, check) = start(cx, Scene::General, true);
+    let you = s.demo.you.clone();
+    let general = s.gid("general");
+    let later = |text: &str| {
+        let draft = Draft { text: text.into(), ..Default::default() };
+        s.runtime.block_on(you.schedule(&general, draft, notify::now_ms() + 3_600_000)).unwrap()
+    };
+    let (goes, edited) = (later("while it's locked"), later("helo"));
+    let folder = you.arrange(&Op::NewFolder { server: s.demo.server.0.clone() }).unwrap().expect("a folder");
+    you.arrange(&Op::Style { folder, name: "Moth club".into(), color: None }).unwrap();
+    let there = |selector: &'static str| {
+        let from = Instant::now();
+        while !see(&s, selector) {
+            assert!(from.elapsed() < crate::test_wait::WAIT, "{selector} never came");
+            s.cx.executor().advance_clock(Duration::from_millis(50));
+            s.draw();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    there("scheduled-bar");
+    there("rail-folder-Moth club");
+    click_on(&s, "scheduled-bar");
+    click_on(&s, Box::leak(format!("scheduled-Edit-{edited}").into_boxed_str()));
+    there("scheduled-editing");
+    s.vcx().simulate_keystrokes("cmd-a");
+    s.vcx().simulate_input("hello, changed");
+    s.draw();
+
+    tell(&s, Do::Lock);
+    covered(&s);
+    let hidden = |when: &str| {
+        for of_ours in ["scheduled-editing", "scheduled-bar", "rail-folder-Moth club"] {
+            assert!(!see(&s, of_ours), "{of_ours} is drawn {when}");
+        }
+        let heard = read_out(&s);
+        assert!(!heard.contains("hello, changed") && !heard.contains("Moth club"), "{when}: {heard}");
+    };
+    hidden("while locked");
+    you.debug_scheduled_due(goes, notify::now_ms()).unwrap();
+    s.until("it goes, locked or not", |_| you.messages(&general, 50, None).iter().any(|m| m.is_me && m.body == "while it's locked"));
+    covered(&s);
+    hidden("as it went");
+    assert!(s.cx.delivered_system_notifications().iter().all(|n| !n.body.contains("while it's locked")));
+
+    tell(&s, Do::Unlock);
+    check.answers(&s, Answer::Yes);
+    assert!(see(&s, "scheduled-editing"), "as it was left");
+    // The box has the keyboard again, not only its dialog.
+    s.vcx().simulate_input("!");
+    s.vcx().simulate_keystrokes("enter");
+    s.draw();
+    let left = you.scheduled(Some(&general), None).items;
+    assert_eq!(left.iter().map(|v| (v.id, v.source.as_str())).collect::<Vec<_>>(), [(edited, "hello, changed!")]);
+}
+
 /// Pressed before it locked and fetched only now, a file would open another
 /// app's window over the lock: after unlocking, once.
 #[gpui_kit::test]

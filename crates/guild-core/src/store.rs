@@ -55,6 +55,16 @@ const SAVED: TableDefinition<(), u64> = TableDefinition::new("saved");
 /// backups: its files are this device's, and a restored backup mustn't
 /// offer to send old messages again.
 const OUTBOX: TableDefinition<(&[u8], u64), &[u8]> = TableDefinition::new("outbox");
+/// Messages waiting for their time (scheduled.rs): id → JSON of a
+/// [`crate::scheduled::Scheduled`]. Not in backups either: two devices
+/// would then both send it.
+const SCHEDULED: TableDefinition<u64, &[u8]> = TableDefinition::new("scheduled");
+/// Scheduled messages that couldn't be read back, once the person has been
+/// told: id → what was there. Nothing reads them; they're kept in case
+/// they can be mended. Not in backups, like the rest.
+const UNREADABLE: TableDefinition<u64, &[u8]> = TableDefinition::new("scheduled_unreadable");
+/// Which of those the person hasn't seen in the app yet: Home's line.
+const UNSEEN: TableDefinition<u64, ()> = TableDefinition::new("scheduled_unseen");
 /// The admin passkeys of the call links we made (client/link_passkeys.rs):
 /// room → passkey. Signal gives none out again, so one goes only once the
 /// call server has said its link is no more, and backups carry them.
@@ -347,6 +357,9 @@ impl Store {
             w.open_table(SAVED).map_err(err)?;
             w.open_table(BY_KEY).map_err(err)?;
             w.open_table(OUTBOX).map_err(err)?;
+            w.open_table(SCHEDULED).map_err(err)?;
+            w.open_table(UNREADABLE).map_err(err)?;
+            w.open_table(UNSEEN).map_err(err)?;
             w.open_table(LINK_PASSKEYS).map_err(err)?;
             w.open_table(CALL_LINKS).map_err(err)?;
             media_index::check(&w)?;
@@ -617,6 +630,139 @@ impl Store {
             tracing::warn!("{e}");
             vec![]
         })
+    }
+
+    /// Keep (or update) a message waiting for its time.
+    pub fn put_scheduled(&self, s: &crate::scheduled::Scheduled) -> Result<(), StoreError> {
+        let v = serde_json::to_vec(s).map_err(err)?;
+        let w = self.db.begin_write().map_err(err)?;
+        {
+            let mut t = w.open_table(SCHEDULED).map_err(err)?;
+            t.insert(s.id, &v[..]).map_err(err)?;
+        }
+        w.commit().map_err(err)
+    }
+
+    /// Forget one that was deleted.
+    pub fn remove_scheduled(&self, id: u64) -> Result<(), StoreError> {
+        let w = self.db.begin_write().map_err(err)?;
+        {
+            let mut t = w.open_table(SCHEDULED).map_err(err)?;
+            t.remove(id).map_err(err)?;
+        }
+        w.commit().map_err(err)
+    }
+
+    /// A scheduled message's time has come: it's on its way out from now,
+    /// as `sends`. All in one write, so after a crash it's one or the
+    /// other: still scheduled, or a send that never goes again by itself.
+    /// This, before anything is sent, is what keeps it from going twice.
+    pub fn hand_over(&self, id: u64, sends: &[crate::outbox::Saved]) -> Result<(), StoreError> {
+        let w = self.db.begin_write().map_err(err)?;
+        {
+            let mut from = w.open_table(SCHEDULED).map_err(err)?;
+            if from.remove(id).map_err(err)?.is_none() {
+                return Err(err("that message isn't scheduled any more"));
+            }
+            let mut to = w.open_table(OUTBOX).map_err(err)?;
+            for s in sends {
+                let v = serde_json::to_vec(s).map_err(err)?;
+                to.insert((&s.group.0[..], s.sent_at), &v[..]).map_err(err)?;
+            }
+        }
+        w.commit().map_err(err)
+    }
+
+    /// Every message waiting for its time.
+    pub fn scheduled(&self) -> Vec<crate::scheduled::Scheduled> {
+        self.read_scheduled().0
+    }
+
+    /// Every message waiting for its time, and what's known of those that
+    /// can't be read back.
+    pub fn read_scheduled(&self) -> (Vec<crate::scheduled::Scheduled>, Vec<crate::scheduled::Unreadable>) {
+        let read = || -> Result<_, StoreError> {
+            let r = self.db.begin_read().map_err(err)?;
+            let t = r.open_table(SCHEDULED).map_err(err)?;
+            let (mut out, mut bad) = (vec![], vec![]);
+            for e in t.iter().map_err(err)? {
+                let (id, v) = e.map_err(err)?;
+                match serde_json::from_slice(v.value()) {
+                    Ok(s) => out.push(s),
+                    Err(e) => {
+                        // Where, not what: serde's words may quote it.
+                        tracing::warn!("a scheduled message couldn't be read back (line {}, column {})", e.line(), e.column());
+                        bad.push(crate::scheduled::Unreadable::of(id.value(), v.value()));
+                    }
+                }
+            }
+            Ok((out, bad))
+        };
+        read().unwrap_or_else(|e| {
+            tracing::warn!("{e}");
+            Default::default()
+        })
+    }
+
+    /// The person has been notified of these: kept aside as they are, so
+    /// the next start doesn't do it again. `seen`: they've seen them in the
+    /// app too, these and any put aside before, and Home needn't say it.
+    pub fn put_unreadable_aside(&self, ids: &[u64], seen: bool) -> Result<(), StoreError> {
+        let w = self.db.begin_write().map_err(err)?;
+        {
+            let mut from = w.open_table(SCHEDULED).map_err(err)?;
+            let mut to = w.open_table(UNREADABLE).map_err(err)?;
+            let mut unseen = w.open_table(UNSEEN).map_err(err)?;
+            for id in ids {
+                if let Some(v) = from.remove(id).map_err(err)? {
+                    to.insert(id, v.value()).map_err(err)?;
+                    unseen.insert(id, ()).map_err(err)?;
+                }
+            }
+            if seen {
+                unseen.retain(|_, _| false).map_err(err)?;
+            }
+        }
+        w.commit().map_err(err)
+    }
+
+    /// Those put aside that the person hasn't seen in the app yet.
+    pub fn unseen_unreadable(&self) -> Vec<crate::scheduled::Unreadable> {
+        let read = || -> Result<_, StoreError> {
+            let r = self.db.begin_read().map_err(err)?;
+            let (unseen, kept) = (r.open_table(UNSEEN).map_err(err)?, r.open_table(UNREADABLE).map_err(err)?);
+            let mut out = vec![];
+            for e in unseen.iter().map_err(err)? {
+                let id = e.map_err(err)?.0.value();
+                if let Some(v) = kept.get(id).map_err(err)? {
+                    out.push(crate::scheduled::Unreadable::of(id, v.value()));
+                }
+            }
+            Ok(out)
+        };
+        read().unwrap_or_else(|e| {
+            tracing::warn!("{e}");
+            vec![]
+        })
+    }
+
+    /// Tests: a scheduled message's record, damaged.
+    #[doc(hidden)]
+    pub fn debug_put_scheduled(&self, id: u64, record: &[u8]) -> Result<(), StoreError> {
+        let w = self.db.begin_write().map_err(err)?;
+        {
+            let mut t = w.open_table(SCHEDULED).map_err(err)?;
+            t.insert(id, record).map_err(err)?;
+        }
+        w.commit().map_err(err)
+    }
+
+    /// Tests: what's been put aside.
+    #[doc(hidden)]
+    pub fn debug_unreadable(&self) -> Vec<(u64, Vec<u8>)> {
+        let r = self.db.begin_read().unwrap();
+        let t = r.open_table(UNREADABLE).unwrap();
+        t.iter().unwrap().map(|e| e.map(|(k, v)| (k.value(), v.value().to_vec())).unwrap()).collect()
     }
 
     /// Keep call links' admin passkeys, on the disk when this returns: all
@@ -939,6 +1085,7 @@ mod tests {
             copying: false,
             // A new forum post, its thread to come.
             post: Some(crate::outbox::NewPost { id: "t1".into(), title: "Dark mode".into(), tags: vec!["idea".into()], posted: false }),
+            scheduled: None,
         };
         let file = Saved {
             group: h,
@@ -953,6 +1100,7 @@ mod tests {
             // Its file still being copied when it was kept.
             copying: true,
             post: None,
+            scheduled: None,
         };
         s.put_send(&text).unwrap();
         s.put_send(&file).unwrap();
@@ -969,5 +1117,58 @@ mod tests {
         assert_eq!(s.sends(), vec![file.clone()]);
         s.remove_send(&h, file.sent_at).unwrap();
         assert!(s.sends().is_empty());
+    }
+
+    /// A scheduled message leaves the schedule as it enters the outbox, in
+    /// one write; and only once, whoever asks again.
+    #[test]
+    fn a_scheduled_message_is_handed_over_once() {
+        use crate::scheduled::{Draft, Scheduled};
+        let s = Store::in_memory().unwrap();
+        let g = GroupId([1; 32]);
+        let one = Scheduled {
+            id: 7,
+            group: g,
+            server: None,
+            draft: Draft { text: "later".into(), files: vec!["/data/outbox/7-0/a.jpg".into()], ..Default::default() },
+            due: 900,
+            asked: 1,
+            missed: None,
+            open: false,
+            making: false,
+            title: "Friends".into(),
+            place: "group/Friends".into(),
+        };
+        s.put_scheduled(&one).unwrap();
+        s.put_scheduled(&Scheduled { id: 8, due: 950, ..one.clone() }).unwrap();
+        assert_eq!(s.scheduled().len(), 2);
+        let send = Saved {
+            group: g,
+            sent_at: 901,
+            msg: OutgoingMessage { body: "later".into(), attachments: one.draft.files.clone(), ..Default::default() },
+            queued_at: 901,
+            seen: 0,
+            temp: vec!["/data/outbox/7-0/a.jpg".into()],
+            error: None,
+            place: "group/Friends".into(),
+            challenge: None,
+            copying: false,
+            post: None,
+            scheduled: Some(crate::outbox::Was { id: 7, alone: true }),
+        };
+        s.hand_over(7, std::slice::from_ref(&send)).unwrap();
+        assert_eq!(s.sends(), vec![send.clone()]);
+        assert_eq!(s.scheduled().iter().map(|x| x.id).collect::<Vec<_>>(), [8]);
+        // Not again, and nothing changed by asking.
+        assert!(s.hand_over(7, &[Saved { sent_at: 902, ..send.clone() }]).is_err());
+        assert_eq!(s.sends(), vec![send]);
+        // Backups leave both behind.
+        let dir = std::env::temp_dir().join(format!("sg-store-later-{}-{}", std::process::id(), crate::now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        s.copy_to(&dir.join("copy.redb"), &Vault::plain()).unwrap();
+        let copy = Store::open(&dir.join("copy.redb")).unwrap();
+        assert!(copy.scheduled().is_empty() && copy.sends().is_empty());
+        drop(copy);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

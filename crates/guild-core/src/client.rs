@@ -56,8 +56,10 @@ mod refusal;
 mod report_spam;
 mod reports;
 mod saving;
+mod scheduled;
 mod send_rules;
 mod sending;
+mod server_folders;
 mod server_read;
 mod share;
 mod slash_builtin;
@@ -362,6 +364,9 @@ struct Inner {
     map: friend_map_glue::MapCell,
     /// Messages with files on their way out (client/sending.rs).
     outbox: Mutex<crate::outbox::Outbox>,
+    /// Messages waiting for their time (client/scheduled.rs).
+    schedule: Mutex<scheduled::Schedule>,
+    folders: Mutex<server_folders::Telling>,
     /// Where the app copies picked files (client/picked.rs).
     picked: Mutex<Option<PathBuf>>,
     /// Whether Signal's file servers answer (see DESIGN.md, Slow networks).
@@ -547,6 +552,8 @@ impl Client {
                 save_soon: tokio::sync::Notify::new(),
                 map: friend_map_glue::MapCell::new(opts_dir.as_deref(), &vault, map_source),
                 outbox: Default::default(),
+                schedule: Default::default(),
+                folders: Default::default(),
                 picked: Mutex::default(),
                 cdn: crate::cdn::Breaker::new(files_pause),
                 places: Mutex::default(),
@@ -558,6 +565,7 @@ impl Client {
         };
         // What was on its way out when the app last closed (client/sending.rs).
         client.restore_sends();
+        client.restore_scheduled();
         client.refresh().await;
         if let Ok(acis) = client.inner.backend.blocked().await {
             client.apply(BackendEvent::BlockedList { acis }).await;
@@ -670,6 +678,7 @@ impl Client {
         self.stop_import();
         self.inner.shutdown.notify_waiters();
         self.save_now();
+        self.drop_unkept();
         friend_map_glue::save(self);
         // Close the database so another client (a restart in the same
         // process) can open it.
@@ -786,6 +795,8 @@ impl Client {
             };
             self.emit(card.into_iter().collect());
             self.run(cmds).await;
+            self.go_due();
+            self.tell_folders();
             self.resume_deleting(false);
             self.resume_unfinished();
             self.resume_repairs();
@@ -858,6 +869,7 @@ impl Client {
     pub fn home(&self, folder: &str, reveal: bool, open: Option<&GroupId>) -> crate::views::HomeView {
         let mut home = self.inner.engine.lock().unwrap().home_view(folder, reveal, open);
         home.unfinished = self.unfinished_view();
+        home.scheduled = self.missed_line();
         home
     }
 
@@ -958,7 +970,9 @@ impl Client {
     /// Its Link Again button, once confirmed: the app then stops this
     /// client and starts over, which shows a code.
     pub async fn link_again(&self) -> CResult<()> {
-        Ok(self.inner.backend.link_again().await?)
+        self.inner.backend.link_again().await?;
+        self.inner.engine.lock().unwrap().ask_folders();
+        Ok(())
     }
 
     /// A phone's history came, or it's known why not: once that's on our
@@ -1109,6 +1123,7 @@ impl Client {
             }
             BackendEvent::Connection { connected: true } => {
                 self.tell_links();
+                self.heard_connected();
                 Some(ev)
             }
             ev => Some(ev),
@@ -2408,6 +2423,7 @@ impl Client {
     pub fn delete_chat(&self, group: &GroupId) {
         let ch = self.inner.engine.lock().unwrap().delete_chat(group);
         self.emit(ch);
+        self.drop_scheduled(group);
     }
 
     /// Turn a 1:1 chat's disappearing messages on (seconds) or off.
@@ -2687,7 +2703,7 @@ impl Client {
     }
 
     pub async fn attachment(&self, id: &str) -> CResult<Vec<u8>> {
-        if let Some(b) = self.sending_file(id) {
+        if let Some(b) = self.sending_file(id).or_else(|| self.scheduled_file(id)) {
             return b;
         }
         let blob_key = format!("a:{id}");

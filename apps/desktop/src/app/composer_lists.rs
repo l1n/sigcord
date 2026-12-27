@@ -1,8 +1,8 @@
 //! The lists a composer opens as you type: "/" commands and what one takes
 //! (slash.rs), "@" (mention.rs) and ":" (emoji_suggest.rs). The channel's
-//! composer, the open thread's (or post's) and New Post's message have them;
-//! one is typed in at a time, so there's one of each list, and `lists_in`
-//! says whose they are.
+//! composer, the open thread's (or post's), New Post's message and a
+//! scheduled message being edited have them; one is typed in at a time, so
+//! there's one of each list, and `lists_in` says whose they are.
 
 use super::*;
 
@@ -15,6 +15,17 @@ pub(super) enum ListsIn {
     /// New Post's message, in its dialog (forum.rs): no "/" commands, as a
     /// post starts with a message.
     Post(WeakEntity<MessageBox>),
+    /// A scheduled message being edited, in its dialog (scheduled.rs): no
+    /// "/" commands either, which can't be scheduled. With the chat it's
+    /// for, as Home lists every chat's.
+    Scheduled(WeakEntity<MessageBox>, GroupId),
+}
+
+impl ListsIn {
+    /// In a dialog: no "/" commands.
+    fn dialog(&self) -> bool {
+        matches!(self, ListsIn::Post(_) | ListsIn::Scheduled(..))
+    }
 }
 
 impl GuildApp {
@@ -23,18 +34,26 @@ impl GuildApp {
         match &self.lists_in {
             ListsIn::Chat => None,
             ListsIn::Thread => self.thread.as_ref().map(|t| t.composer.clone()),
-            ListsIn::Post(b) => b.upgrade(),
+            ListsIn::Post(b) | ListsIn::Scheduled(b, _) => b.upgrade(),
         }
         .unwrap_or_else(|| self.composer.clone())
     }
 
+    /// The chat it writes in, whose people and emoji are offered.
+    pub(super) fn list_chat(&self) -> Option<GroupId> {
+        match &self.lists_in {
+            ListsIn::Scheduled(_, g) => Some(*g),
+            _ => self.selected_gid(),
+        }
+    }
+
     /// Something was typed in that composer: open, update or close them.
     pub(super) fn update_lists(&mut self, whose: ListsIn, cx: &mut Context<Self>) {
-        if matches!(whose, ListsIn::Post(_)) {
+        if whose.dialog() {
             (self.slash, self.command_hint) = (None, None);
         }
         self.lists_in = whose;
-        if !matches!(self.lists_in, ListsIn::Post(_)) {
+        if !self.lists_in.dialog() {
             self.update_slash(cx);
         }
         self.update_mention(cx);

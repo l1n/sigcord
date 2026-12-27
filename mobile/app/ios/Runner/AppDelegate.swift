@@ -8,6 +8,7 @@ import UIKit
 @objc class AppDelegate: FlutterAppDelegate {
   private var files: FilesChannel?
   private var notify: NotifyChannel?
+  private var later: LaterChannel?
   private var audio: AudioChannel?
   private var calls: CallsChannel?
   private var location: LocationChannel?
@@ -56,6 +57,8 @@ import UIKit
       notify = NotifyChannel(messenger: registrar.messenger()) { [weak self] in
         self?.window?.rootViewController?.loadViewIfNeeded()
       }
+      // Reminders of scheduled messages (Later.swift).
+      later = LaterChannel(messenger: registrar.messenger())
       audio = AudioChannel(messenger: registrar.messenger())
       calls = CallsChannel(messenger: registrar.messenger(), textures: registrar.textures()) { [weak self] in
         self?.window?.rootViewController

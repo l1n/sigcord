@@ -71,7 +71,9 @@ of no text by itself, so on the computer the lock says each: `said`.)
 * **Computers.** A plugin of the window's root returns the lock instead of
   the app's view (`app_lock/gate.rs`), which then isn't drawn at all: no
   accessibility nodes, no listeners, no text input. Our key handlers stop at
-  the lock; only Quit, Hide, Tab and Enter do anything.
+  the lock; only Quit, Hide, Tab and Enter do anything. What had the keyboard
+  as it locked has it again after: a dialog takes it from a box of its own
+  that's no longer drawn.
 * **No frame of a chat at the return.** What a window showed last is what
   the system shows first. Android covers the window with a plain view as it
   starts, iOS puts a window of ours over the app before the system takes its

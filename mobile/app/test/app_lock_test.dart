@@ -563,6 +563,54 @@ void main() {
       await close(tester);
     });
 
+    testWidgets('a scheduled message goes while it’s locked; the sheet over the box and a folder’s name aren’t drawn', (tester) async {
+      final reading = tester.ensureSemantics();
+      final folder = core.call('arrange', {
+        'op': {'op': 'new_folder', 'server': core.server},
+      });
+      core.call('arrange', {
+        'op': {'op': 'style', 'folder': folder, 'name': 'Moth club'},
+      });
+      start();
+      await open(tester);
+      nothingButTheLock(tester, 'with a folder on the rail');
+      await phone.answer('yes');
+      await tester.pump(const Duration(seconds: 1));
+      final general = core.channel('general');
+      await go(tester, general);
+      tester.state<TraysState>(find.byType(Trays)).openDrawer();
+      // Once the opening cover has faded and the drawer slid out.
+      bool read() => spoken(tester).join('\n').contains('Moth club');
+      for (var i = 0; i < 5 && !read(); i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      expect(read(), true, reason: 'it is there to hide');
+      tester.state<TraysState>(find.byType(Trays)).closeDrawer();
+      await tester.pump(const Duration(seconds: 1));
+      box()!.text = 'half a thought';
+      await tester.pump(const Duration(seconds: 1));
+      await tester.longPress(find.byTooltip('Send'));
+      await tester.pump(const Duration(seconds: 1));
+      final sheet = find.byKey(const ValueKey('schedule-pick'), skipOffstage: false);
+      expect(sheet, findsOneWidget);
+
+      core.call('schedule', {'group': general, 'text': 'while it’s locked', 'due': DateTime.now().millisecondsSinceEpoch + 1000});
+      lock.tell(const {'do': 'lock'});
+      await tester.pump();
+      nothingButTheLock(tester, 'over the schedule sheet');
+      bool went() => (core.call('messages', {'group': general, 'limit': 5}) as List).any((m) => m['body'] == 'while it’s locked' && m['sending'] == null);
+      await pumpUntil(tester, went, 'it goes, locked or not');
+      nothingButTheLock(tester, 'as it went');
+      expect('${notified.map((c) => c.arguments)}', isNot(contains('while it’s locked')));
+
+      await phone.answer('yes');
+      await tester.pump(const Duration(seconds: 1));
+      expect(sheet, findsOneWidget, reason: 'as it was left');
+      expect(box()!.text, 'half a thought');
+      reading.dispose();
+      await close(tester);
+    });
+
     testWidgets('notifications while it’s locked say who, not what', (tester) async {
       start();
       await open(tester);

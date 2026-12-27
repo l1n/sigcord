@@ -167,6 +167,10 @@ class GuildStore extends ChangeNotifier {
   String myName = '';
   Json caps = {};
   List<Json> servers = [];
+
+  /// The rail below Home, folders and all (server_folders.dart): servers by
+  /// id, in the order [servers] has them.
+  List<Json> rail = [];
   String? serverId;
   Json? tree;
   Json? channel;
@@ -381,6 +385,11 @@ class GuildStore extends ChangeNotifier {
         // How a forward's files are coming: its picker says (forward.dart).
         Forwarding.apply(c);
         return;
+      case 'scheduled':
+        // Home's line says what couldn't go; a chat's hears for itself
+        // (scheduled.dart).
+        if (!isHome) return;
+        _dirty.add('tree');
       case 'profile':
         // A new photo or name: fetched again when next shown.
         _avatars.remove(c['who']);
@@ -425,6 +434,7 @@ class GuildStore extends ChangeNotifier {
 
   Future<void> _loadServers() async {
     servers = ((await guild.call('servers')) as List).cast<Json>();
+    rail = ((await guild.call('rail')) as List).cast<Json>();
   }
 
   Future<void> _loadTree() async {

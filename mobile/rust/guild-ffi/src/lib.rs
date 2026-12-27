@@ -56,7 +56,9 @@ mod reaction_notes;
 mod read_elsewhere;
 mod refusal;
 mod reports;
+mod scheduled;
 mod sending;
+mod server_folders;
 mod share;
 mod stickers;
 mod sticker_maker;
@@ -2850,6 +2852,12 @@ pub fn call(h: u64, request: &str) -> String {
         return out;
     }
     if let Some(out) = history_card::route(&s, request) {
+        return out;
+    }
+    if let Some(out) = scheduled::session_route(&s, request) {
+        return out;
+    }
+    if let Some(out) = server_folders::session_route(&s, request) {
         return out;
     }
     if let Some(out) = mark_unread::route(&s, request) {

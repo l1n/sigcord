@@ -1,0 +1,11 @@
+{
+ "about": "Why a message can't be scheduled for a time that was picked, if it can't.",
+ "core": "guild_core::scheduled::time_refusal",
+ "pure": "schedule_refusal",
+ "dart": null,
+ "cases": [
+  {"in": {"now": 1798019880000, "due": 1798020000000}, "out": null},
+  {"in": {"now": 1798020000000, "due": 1798020000000}, "out": "That time has passed. Pick a later one."},
+  {"in": {"now": 1798020000000, "due": 1840000000000}, "out": "Pick a time within a year from now."}
+ ]
+}

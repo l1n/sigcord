@@ -85,7 +85,9 @@ impl GuildApp {
     /// the phone's too).
     pub fn link_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let app = cx.entity();
-        forms::confirm_asked(window, cx, guild_core::asks::link_again_confirm(), None, move |_, cx| {
+        // With what it means for scheduled messages, if any wait.
+        let ask = self.client.scheduled_leaving(guild_core::scheduled::Leaving::Relink).unwrap_or_else(guild_core::asks::link_again_confirm);
+        forms::confirm_asked(window, cx, ask, None, move |_, cx| {
             app.update(cx, |a, cx| {
                 let c = a.client.clone();
                 let done = a.rt.spawn(async move { c.link_again().await });

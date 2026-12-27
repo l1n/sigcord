@@ -32,6 +32,7 @@ import 'copy_ids.dart' show DeveloperModeTile;
 import 'enter_key.dart' show EnterSendsTile;
 import 'pure.dart';
 import 'row_sheet.dart';
+import 'scheduled.dart';
 import 'stickers.dart';
 import 'sticker_perf.dart' show openStickerShot;
 import 'sticker_pack.dart' show showStickerPack;
@@ -69,6 +70,7 @@ import 'reaction_notify.dart' show ReactionNotifyTile;
 import 'read_at_newest.dart' show ReadAtNewestTile;
 import 'removing.dart';
 import 'search.dart';
+import 'server_folders.dart' show RailItems;
 import 'server_sheet.dart';
 import 'shake.dart';
 import 'share_in.dart';
@@ -692,10 +694,11 @@ class _HomeScreenState extends State<HomeScreen> {
       case 'update-demo':
         // Android's updater on the demo's update group (scripts/update-itest.sh).
         await openUpdateDemo(store);
-      case 'notify-actions' || 'notify-fail':
+      case 'notify-actions' || 'notify-fail' || 'notify-scheduled':
         // Mark read and Reply in the notifications (scripts/notify-itest.sh):
         // a quiet channel open, so #general's messages notify; with
-        // notify-fail our next text fails on its way, as a reply then would.
+        // notify-fail our next text fails on its way, as a reply then would;
+        // with notify-scheduled one goes to #general a little later.
         await clearLeft();
         final quiet = store.allChannels.where((c) => c['name'] == 'announcements').firstOrNull;
         if (quiet != null) await store.selectChannel(quiet);
@@ -705,6 +708,10 @@ class _HomeScreenState extends State<HomeScreen> {
               [0, true]
             ]
           });
+        }
+        if (open == 'notify-scheduled' && general != null) {
+          final due = DateTime.now().add(const Duration(seconds: 75));
+          await store.schedule(due.millisecondsSinceEpoch, group: general['group'] as String, text: 'sent at its time');
         }
       case 'notify-away':
         await notifyAwayDemo(store);
@@ -1606,7 +1613,7 @@ class _HomeScreenState extends State<HomeScreen> {
           bottom: PreferredSize(preferredSize: const Size.fromHeight(1), child: Divider(height: 1, thickness: 1, color: Palette.rail)),
         ),
         body: Column(children: [
-          UpdateBanner(updates: store.updates, backup: (c) => showCreateBackup(c, store), me: store.me, demo: store.demo),
+          UpdateBanner(updates: store.updates, backup: (c) => showCreateBackup(c, store, leaving: 'move'), me: store.me, demo: store.demo),
           InCallBar(store: store),
           HistoryCard(call: store.guild.call, changes: store.guild.changes, onLinkAgain: () => linkAgain(store), onImport: () => showBackupImport(context, store.guild.call)),
           Expanded(child: NestFrame(color: Palette.chat, margin: const EdgeInsets.fromLTRB(6, 0, 6, 6), child: _body(ch))),
@@ -1653,24 +1660,22 @@ class ServerAndChannels extends StatelessWidget {
           child: ListView(
             padding: const EdgeInsets.symmetric(vertical: 10),
             children: [
-              for (final s in store.servers) ...[
-                _ServerIcon(
-                    store: store,
-                    server: s,
-                    selected: s['id'] == store.serverId,
-                    // The channel list stays out to pick from, as in Discord.
-                    onTap: () => keepTrayOpen(context, () => store.selectServer(s['id'] as String, openFirst: true)),
-                    // Mark as read, mute, settings, invite, leave (server_sheet.dart).
-                    onLongPress: s['id'] == 'home' ? null : () => showServerActions(context, store, s)),
-                if (s['id'] == 'home') ...[
-                  // Discord's inbox: recent mentions everywhere.
-                  InboxRailButton(store: store, onJumped: onPicked),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 6),
-                    child: Divider(color: Palette.divider, thickness: 2),
-                  ),
-                ],
+              for (final s in store.servers.where((s) => s['id'] == 'home')) ...[
+                _icon(context, s),
+                // Discord's inbox: recent mentions everywhere.
+                InboxRailButton(store: store, onJumped: onPicked),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 6),
+                  child: Divider(color: Palette.divider, thickness: 2),
+                ),
               ],
+              // Servers and their folders, to drag about (server_folders.dart).
+              RailItems(
+                store: store,
+                tile: (s) => _icon(context, s),
+                // Mark as read, mute, settings, invite, leave (server_sheet.dart).
+                onServerMenu: (s) => showServerActions(context, store, s),
+              ),
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Center(
@@ -1730,15 +1735,22 @@ class ServerAndChannels extends StatelessWidget {
       ]),
     );
   }
+
+  Widget _icon(BuildContext context, Json s) => _ServerIcon(
+        store: store,
+        server: s,
+        selected: s['id'] == store.serverId,
+        // The channel list stays out to pick from, as in Discord.
+        onTap: () => keepTrayOpen(context, () => store.selectServer(s['id'] as String, openFirst: true)),
+      );
 }
 
 class _ServerIcon extends StatelessWidget {
-  const _ServerIcon({required this.store, required this.server, required this.selected, required this.onTap, this.onLongPress});
+  const _ServerIcon({required this.store, required this.server, required this.selected, required this.onTap});
   final GuildStore store;
   final Map<String, dynamic> server;
   final bool selected;
   final VoidCallback onTap;
-  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -1762,9 +1774,10 @@ class _ServerIcon extends StatelessWidget {
         Stack(clipBehavior: Clip.none, children: [
           Tooltip(
             message: name,
+            // Holding a server lifts it (server_folders.dart).
+            triggerMode: home ? null : TooltipTriggerMode.manual,
             child: InkWell(
               onTap: onTap,
-              onLongPress: onLongPress,
               borderRadius: BorderRadius.circular(selected ? 16 : 24),
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 150),
@@ -2081,6 +2094,8 @@ class _ChannelListState extends State<ChannelList> {
           ),
         ),
       if (store.homeChats.view['unfinished'] case final Json left when store.isHome) RemovingCard(store: store, view: left),
+      if (store.homeChats.view['scheduled'] case final String line when store.isHome)
+        ScheduledLine(text: line, alert: true, onTap: () => showScheduled(context, store)),
       if (store.isHome)
         HomeFolderBar(
           view: store.homeChats.view,

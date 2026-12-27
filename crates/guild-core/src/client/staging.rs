@@ -31,6 +31,11 @@ impl Client {
     }
 
     fn start_files(&self, group: &GroupId, paths: &[String], caption: &str, first: Option<Quote>, rest: Option<Quote>) -> CResult<Vec<u64>> {
+        Ok(self.file_messages(group, paths, caption, first, rest)?.into_iter().map(|m| self.queue_send(group, m, vec![]).0).collect())
+    }
+
+    /// The messages they go as, all checked, none queued.
+    pub(super) fn file_messages(&self, group: &GroupId, paths: &[String], caption: &str, first: Option<Quote>, rest: Option<Quote>) -> CResult<Vec<OutgoingMessage>> {
         if paths.is_empty() {
             return Err(ClientError::Invalid("no files to send".into()));
         }
@@ -42,6 +47,6 @@ impl Client {
             let (caption, quote) = if i == 0 { (caption, first.clone()) } else { ("", rest.clone()) };
             msgs.push(self.file_message(group, path, caption, OutgoingMessage { quote, ..Default::default() })?);
         }
-        Ok(msgs.into_iter().map(|m| self.queue_send(group, m, vec![]).0).collect())
+        Ok(msgs)
     }
 }

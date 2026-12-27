@@ -25,6 +25,7 @@ import 'notice_lift.dart';
 import 'paste.dart';
 import 'pure.dart';
 import 'row_sheet.dart';
+import 'scheduled.dart';
 import 'slash_builtin.dart' show newestSeen, runSlash;
 import 'staging.dart';
 import 'store.dart';
@@ -488,6 +489,32 @@ class _ThreadScreenState extends State<ThreadScreen> {
     await _load();
   }
 
+  /// Send, held: it goes in this thread at a time picked (scheduled.dart).
+  Future<void> _schedule() async {
+    final due = await showScheduleTimes(context);
+    if (due == null || !mounted || _sending || editing != null) return;
+    _sending = true;
+    try {
+      final full = await encodeMentions(store, text);
+      // Core takes it before the box clears, as in _sendNow.
+      if (!await store.schedule(due, group: thread['group'] as String, thread: thread['id'] as String, text: full, files: staged, reply: replyTo)) return;
+      if (!mounted) {
+        store.drafts.take(_draftKey);
+        return;
+      }
+      text.clear();
+      setState(() {
+        replyTo = null;
+        staged = [];
+      });
+      _notice.clear();
+    } catch (e) {
+      store.showNotice('$e');
+    } finally {
+      _sending = false;
+    }
+  }
+
   /// The gate's button: Unarchive, or the server's rules.
   Future<void> _gateAction(String id) async {
     if (id == 'rules') return showRulesSheet(context, store);
@@ -716,6 +743,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
         // Where the messages end: notices rest above the composer
         // (notice_lift.dart), as in the channel.
         const NoticeClear.composerTop(),
+        ScheduledBar(store: store, group: thread['group'] as String, thread: thread['id'] as String),
         // Timed out: core's gate in its place, as under the channel (and the
         // desktop's thread).
         if (gate != null)
@@ -820,12 +848,17 @@ class _ThreadScreenState extends State<ThreadScreen> {
                     ),
                   ),
                 ),
-                IconButton(
-                  tooltip: editing != null ? 'Save edit' : 'Send',
-                  onPressed: canSend ? _send : null,
-                  icon: Icon(editing != null ? Icons.check_circle_rounded : Icons.send_rounded,
-                      color: canSend ? Palette.blurple : Palette.muted),
-                ),
+                if (editing != null)
+                  IconButton(
+                    tooltip: 'Save edit',
+                    onPressed: canSend ? _send : null,
+                    icon: Icon(Icons.check_circle_rounded, color: canSend ? Palette.blurple : Palette.muted),
+                  )
+                else
+                  SendButton(
+                    onSend: canSend ? _send : null,
+                    onSchedule: boxOpen && (staged.isNotEmpty || text.text.trim().isNotEmpty) ? _schedule : null,
+                  ),
               ]),
             ),
           ),

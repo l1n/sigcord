@@ -100,9 +100,11 @@ mod reports;
 mod rich;
 mod ring_note;
 mod safety;
+mod scheduled;
 mod screening;
 mod search;
 mod sending;
+mod server_folders;
 mod slash;
 mod special;
 mod spots;
@@ -276,6 +278,10 @@ pub struct GuildApp {
     pub client: Client,
     pub rt: Rt,
     servers: Vec<ServerView>,
+    /// All below Home: servers and folders (server_folders.rs).
+    rail: server_folders::Rail,
+    /// Messages to go later (scheduled.rs).
+    schedules: scheduled::Schedules,
     selected_server: String,
     tree: ChannelTree,
     selected_group: Option<String>,
@@ -479,6 +485,7 @@ impl GuildApp {
             InputEvent::Change => {
                 this.typed(cx);
                 this.update_lists(ListsIn::Chat, cx);
+                this.sendable_changed(paste::Stage::Channel, cx);
             }
             _ => {}
         })
@@ -655,6 +662,8 @@ impl GuildApp {
             stickers,
             maker: None,
             dock_badge: 0,
+            rail: Default::default(),
+            schedules: Default::default(),
             real_account: false,
             revealed: HashSet::new(),
             mention: None,
@@ -750,6 +759,7 @@ impl GuildApp {
 
     fn reload_servers(&mut self) {
         self.servers = self.client.servers();
+        self.rail.items = self.client.rail();
         // The Dock badge: core's app badge, what the rail badges (every
         // unread message at home, mentions in servers), the phone's icon's
         // too. Kept up while the window is closed too.
@@ -786,6 +796,7 @@ impl GuildApp {
     }
 
     fn reload_messages(&mut self) {
+        self.reload_scheduled();
         let Some(g) = self.selected_gid() else {
             self.messages.clear();
             self.typing.clear();
@@ -898,6 +909,11 @@ impl GuildApp {
                 Change::Stories => self.stories_changed(cx),
                 Change::CallLinks => self.call_links_changed(cx),
                 Change::Reports { .. } => cx.notify(),
+                Change::Scheduled => {
+                    self.reload_scheduled();
+                    // Its line about what couldn't go.
+                    tree |= self.selected_server == HOME;
+                }
                 Change::HistoryCard => self.history_card = self.client.history_card(),
                 Change::Forwarding { text, .. } => self.forward_progress(text, cx),
                 Change::Upload { group, sent_at, sending } => {
@@ -1238,6 +1254,7 @@ impl GuildApp {
         self.member_menu = None;
         self.copy_menu = None;
         self.rail_menu = None;
+        self.close_schedule_menu();
         self.apps_menu = None;
         self.select_popup = None;
         self.threads_open = false;
@@ -2005,6 +2022,7 @@ impl Render for TextTip {
             .bg(t::menu())
             .text_color(t::text_strong())
             .text_xs()
+            .debug_selector(|| "tip".into())
             .child(self.0.clone())
     }
 }
@@ -2093,6 +2111,7 @@ impl Render for GuildApp {
         let member_menu = self.render_member_menu(window, cx);
         let copy_menu = self.render_copy_menu(cx);
         let rail_menu = self.render_rail_menu(cx);
+        let schedule_menu = self.render_schedule_menu(cx);
         let apps_menu = self.render_apps_menu(cx);
         let select_popup = self.render_select_popup(cx);
         let status_menu = self.render_status_menu(window, cx);
@@ -2149,6 +2168,7 @@ impl Render for GuildApp {
             .children(member_menu)
             .children(copy_menu)
             .children(rail_menu)
+            .children(schedule_menu)
             .children(apps_menu)
             .children(select_popup)
             .children(status_menu)
@@ -2179,80 +2199,36 @@ impl GuildApp {
             .gap_2()
             .py_3()
             .bg(t::rail())
-            .overflow_y_scroll();
-        for (ix, s) in self.servers.clone().into_iter().enumerate() {
+            .overflow_y_scroll()
+            .track_scroll(&self.rail.scroll)
+            .on_drag_move(cx.listener(|this, ev: &DragMoveEvent<server_folders::DraggedRail>, _, cx| this.rail_pull(ev, cx)));
+        // Signal's own chats, then the servers and their folders
+        // (server_folders.rs).
+        if let Some(s) = self.servers.iter().find(|s| s.id == HOME).cloned() {
             let selected = self.map.is_none() && s.id == self.selected_server;
-            let is_home = s.id == HOME;
-            let label: AnyElement = if is_home {
-                div().child("S").into_any_element()
-            } else {
-                match s.icon_emoji.clone() {
-                    Some(e) if guild_core::emoji::is_emoji_grapheme(&e) => tw::emoji(&e, px(30.)),
-                    other => div().child(SharedString::from(other.unwrap_or_else(|| initials(&s.name)))).into_any_element(),
-                }
-            };
-            let id = s.id.clone();
             let icon = div()
-                .id(("server", ix))
+                .id("server-home")
                 .size(px(48.))
                 .flex()
                 .items_center()
                 .justify_center()
                 .rounded(if selected { px(16.) } else { px(24.) })
-                .bg(if is_home { t::signal_blue() } else if selected { t::accent() } else { t::chat() })
-                .text_color(if is_home { t::on_fill() } else if selected { t::on_accent() } else { t::text_strong() })
-                .text_size(if is_home { px(20.) } else { px(22.) })
+                .bg(t::signal_blue())
+                .text_color(t::on_fill())
+                .text_size(px(20.))
                 .font_weight(FontWeight::BOLD)
                 .cursor_pointer()
-                .hover(|st| st.rounded(px(16.)).bg(if is_home { t::signal_blue() } else { t::accent() }).text_color(if is_home { t::on_fill() } else { t::on_accent() }))
-                .tooltip_text(if s.muted { format!("{} (muted)", s.name) } else { s.name.clone() })
-                .when(s.muted && !selected, |d| d.opacity(0.55))
-                .child(label)
-                .on_click(cx.listener(move |this, _, _, cx| this.select_server(id.clone(), cx)))
-                // The phone's long-press sheet, for any server, open or not
-                // (rail_menu.rs).
-                .when(!is_home, |d| {
-                    let (server, name) = (s.id.clone(), s.name.clone());
-                    let selector = format!("rail-server-{name}");
-                    d.debug_selector(move || selector.clone()).on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.open_rail_menu(server.clone(), name.clone(), ev.position, cx)),
-                    )
-                });
-            // Core's count: a server's mentions; the Signal home's unread messages.
-            let badge = s.badge.clone().filter(|_| !selected).map(|b| {
-                div()
-                    .absolute()
-                    .bottom(px(-2.))
-                    .right(px(-4.))
-                    .min_w(px(18.))
-                    .h(px(18.))
-                    .px_1()
-                    .rounded_full()
-                    .bg(t::danger())
-                    .border_2()
-                    .border_color(t::rail())
-                    .text_color(t::on_fill())
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(SharedString::from(b.text))
-            });
-            let pill = div()
-                .absolute()
-                .left(px(-12.))
-                .top(px(if selected { 4. } else { 18. }))
-                .w(px(4.))
-                .h(px(if selected { 40. } else if s.unread > 0 { 8. } else { 0. }))
-                .rounded_r(px(4.))
-                .bg(t::unread());
-            col = col.child(div().relative().child(pill).child(icon).children(badge));
-            if is_home {
-                col = col.child(div().w(px(32.)).h(px(2.)).rounded_full().bg(t::sidebar()));
-            }
+                .hover(|st| st.rounded(px(16.)))
+                .tooltip_text(s.name.clone())
+                .child("S")
+                .on_click(cx.listener(|this, _, _, cx| this.select_server(HOME.into(), cx)));
+            // Core's count: its unread messages.
+            let count = s.badge.clone().filter(|_| !selected).map(|b| server_folders::badge(b.text));
+            col = col
+                .child(server_folders::spot().my(px(-4.)).child(server_folders::pill(selected, s.unread > 0)).child(icon).children(count))
+                .child(div().w(px(32.)).h(px(2.)).flex_none().rounded_full().bg(t::sidebar()));
         }
+        col = col.child(self.render_rail_items(cx));
         if can_create {
             col = col.child(
                 div()
@@ -2440,6 +2416,7 @@ impl GuildApp {
                 );
             }
             body = body.children(self.home.view.unfinished.clone().map(|v| div().mx_1().mt_2().child(self.removing_card(&v, cx))));
+            body = body.children(self.render_scheduled_home(cx).map(|l| div().mx_1().mt_2().child(l)));
             body = body.children(self.render_home_bar(cx));
         }
         // Under Signal: the picked folder's chats, or the archive.
@@ -3153,6 +3130,8 @@ impl GuildApp {
             .clone()
             .and_then(|ch| self.render_chat_gate(&ch, cx).or_else(|| self.render_timeout_gate(&ch)).or_else(|| self.render_rules_gate(&ch, cx)).or_else(|| self.render_onboard_gate(&ch, cx)));
         let automod_note = channel.as_ref().and_then(|ch| self.render_automod_note(&ch.group, None, cx));
+        // Also where we may no longer write: what couldn't go is there.
+        let scheduled_bar = self.render_scheduled_bar(paste::Stage::Channel, cx);
         // A gate (rules, timeout, request) says more than slowmode's timer.
         let slow_note = if gate.is_some() { None } else { channel.as_ref().and_then(|ch| self.render_slowmode_note(ch)) };
         let can_send = gate.is_none() && channel.as_ref().map(|c| c.can_send).unwrap_or(false);
@@ -3185,6 +3164,7 @@ impl GuildApp {
             .flex_col()
             .children(popup)
             .children(automod_note)
+            .children(scheduled_bar)
             .when_some(self.reply.as_ref().map(|r| (r.author_name.clone(), r.text.clone())), |d, (who, text)| {
                 d.child(
                     div()
@@ -3234,7 +3214,10 @@ impl GuildApp {
                 // A voice message recorded or reviewed here takes the row's place (voice_rec.rs).
                 let voice_bar = self.render_voice_bar(paste::Stage::Channel, cx);
                 let recording = voice_bar.is_some();
-                let mic = self.render_mic_tool(paste::Stage::Channel, cx);
+                let mic = match self.render_send_tool(paste::Stage::Channel, cx) {
+                    Some(send) => send,
+                    None => self.render_mic_tool(paste::Stage::Channel, cx),
+                };
                 div()
                     .rounded(px(8.))
                     .bg(t::input_bg())

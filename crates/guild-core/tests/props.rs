@@ -909,3 +909,169 @@ proptest! {
         prop_assert!(again.iter().enumerate().all(|(i, p)| p.reuse == Some(i)), "{again:?}");
     }
 }
+
+proptest! {
+    /// A scheduled message, looked at by a clock that jumps about as it
+    /// likes (a flight, daylight saving, one put right) on a connection
+    /// that comes and goes: it goes at most once, never before its time
+    /// nor an hour after it by the clock then, and if it doesn't it's
+    /// either still waiting or known to be late (scheduled.rs).
+    #[test]
+    fn a_scheduled_message_goes_once_and_in_its_hour(
+        due in 10u64..1_000,
+        looks in prop::collection::vec((0u64..2_000, any::<bool>()), 1..60),
+    ) {
+        use guild_core::scheduled::{step, Step, GRACE_MS};
+        let minute = 60_000;
+        let due = due * minute;
+        let mut went = vec![];
+        let mut late = false;
+        for (at, ready) in looks {
+            let now = at * minute;
+            match step(due, now, ready) {
+                Step::Go => {
+                    prop_assert!(ready && now >= due && now < due + GRACE_MS);
+                    went.push(now);
+                    // It's the outbox's now.
+                    break;
+                }
+                Step::Late => {
+                    prop_assert!(now >= due + GRACE_MS);
+                    late = true;
+                    // The person's, from here.
+                    break;
+                }
+                Step::Wait(ms) => {
+                    prop_assert!(now < due || (!ready && now < due + GRACE_MS));
+                    // Looked at again then, something else is to be done.
+                    prop_assert!(ms > 0 && !matches!(step(due, now + ms, true), Step::Wait(_)));
+                }
+            }
+        }
+        prop_assert!(went.len() <= 1 && !(late && !went.is_empty()));
+    }
+
+    /// The times on offer are all to come, in order, on the hour by the
+    /// clock there then, whatever the zone and wherever its clocks change.
+    #[test]
+    fn times_on_offer_are_to_come_and_on_the_hour(
+        now in 1_600_000_000_000u64..2_000_000_000_000,
+        zone in -48i32..=56,
+        change in 0u64..96,
+        shift in prop_oneof![Just(-3600), Just(0), Just(3600)],
+    ) {
+        use guild_core::scheduled::{offers, probes};
+        use guild_core::when::Local;
+        // Clocks change at most at 3 in the night, as they do.
+        let before = zone * 900;
+        let at = {
+            let day = (now as i64 / 1000 + i64::from(before)).div_euclid(86_400) + (change / 24) as i64;
+            ((day * 86_400 + 2 * 3600 - i64::from(before)) * 1000) as u64
+        };
+        let local = |ms: u64| Local::new(ms, if ms < at { before } else { before + shift });
+        let here = local(now);
+        let probed: Vec<Local> = probes(here).into_iter().map(local).collect();
+        let got = offers(here, &probed, true);
+        prop_assert!(got.len() == 3 || got.len() == 4);
+        let mut last = now;
+        for o in &got {
+            prop_assert!(o.at > last, "{} after {last}", o.at);
+            last = o.at;
+            let secs = o.at as i64 / 1000 + i64::from(local(o.at).offset);
+            prop_assert!([8, 12, 18, 21].map(|h| h * 3600).contains(&secs.rem_euclid(86_400)), "{}", o.label);
+            prop_assert_eq!(o.night, secs.rem_euclid(86_400) >= 18 * 3600);
+        }
+    }
+}
+
+/// What three of someone's devices do to their servers' order and folders,
+/// by turns, and which hears from which on the way.
+#[derive(Clone, Debug)]
+enum Arranging {
+    Do(usize, u8, u8, u8),
+    Hears(usize, usize),
+    Out(usize, u8),
+}
+
+proptest! {
+    /// Whatever each of three devices did, in whatever order they heard of
+    /// it (some twice, some of it late, clocks apart), once each has heard
+    /// all of it they show the same; and at every moment each of them shows
+    /// every server once and no empty folder (server_folders.rs).
+    #[test]
+    fn our_devices_settle_on_the_same_folders(
+        steps in proptest::collection::vec(prop_oneof![
+            6 => (0usize..3, any::<u8>(), any::<u8>(), any::<u8>()).prop_map(|(d, a, b, c)| Arranging::Do(d, a, b, c)),
+            2 => (0usize..3, 0usize..3).prop_map(|(a, b)| Arranging::Hears(a, b)),
+            1 => (0usize..3, any::<u8>()).prop_map(|(d, s)| Arranging::Out(d, s)),
+        ], 1..60),
+        skew in proptest::collection::vec(0u64..100, 3),
+        last in Just(vec![(0usize, 1usize), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)]).prop_shuffle(),
+    ) {
+        use guild_core::server_folders::{decode, encode, flat, Item, Layout, Op, Row, Side};
+        let here: Vec<String> = (0..7).map(|i| format!("s{i}")).collect();
+        let mut l = vec![Layout::default(); 3];
+        let check = |l: &Layout| {
+            let rows = l.rows(&here);
+            let mut all: Vec<&String> = flat(&rows);
+            all.sort();
+            prop_assert_eq!(all, here.iter().collect::<Vec<_>>());
+            let empty = rows.iter().any(|r| matches!(r, Row::Folder { servers, .. } if servers.is_empty()));
+            prop_assert!(!empty);
+            Ok(())
+        };
+        for (t, step) in steps.iter().enumerate() {
+            match step {
+                Arranging::Do(d, a, b, c) => {
+                    let rows = l[*d].rows(&here);
+                    let folders: Vec<String> = rows.iter().filter_map(|r| match r { Row::Folder { id, .. } => Some(id.clone()), _ => None }).collect();
+                    let server = |n: u8| here[n as usize % here.len()].clone();
+                    let folder = |n: u8| folders.get(n as usize % folders.len().max(1)).cloned();
+                    let item = |n: u8| folder(n / 2).filter(|_| n % 2 == 0).map_or_else(|| Item::Server(server(n / 2)), Item::Folder);
+                    let side = [Side::Before, Side::After, Side::On][*c as usize % 3];
+                    let op = match (c / 3 % 8, folder(*b)) {
+                        (0, _) => Op::NewFolder { server: server(*a) },
+                        (1, Some(folder)) => Op::Put { server: server(*a), folder },
+                        (2, _) => Op::TakeOut { server: server(*a) },
+                        (3, _) => Op::Step { item: item(*a), up: b % 2 == 0 },
+                        (4, Some(folder)) => Op::Style { folder, name: format!("n{a}"), color: (c % 2 == 0).then_some(*a as u32) },
+                        (5, Some(folder)) => Op::Remove { folder },
+                        _ => Op::Drop { item: item(*a), side, target: item(*b) },
+                    };
+                    let before = l[*d].clone();
+                    let done = l[*d].apply(&op, &here, t as u64 + skew[*d], &format!("d{d}"));
+                    if done.is_err() {
+                        prop_assert_eq!(&l[*d], &before);
+                    }
+                    // Dropped beside something: it's right there.
+                    if let (Op::Drop { item: Item::Server(s), side: Side::Before, target: Item::Server(t) }, Ok(_)) = (&op, &done) {
+                        let rows = l[*d].rows(&here);
+                        let order = flat(&rows);
+                        let at = |x: &String| order.iter().position(|y| *y == x).unwrap();
+                        prop_assert!(s == t || at(s) + 1 == at(t), "{op:?} gave {rows:?}");
+                    }
+                }
+                Arranging::Hears(a, b) => {
+                    let said = decode(&encode(&l[*b])).expect("what we made is taken");
+                    l[*a].merge(&said);
+                    prop_assert!(!l[*a].merge(&said), "a second time changes nothing");
+                }
+                Arranging::Out(d, s) => {
+                    l[*d].forget(&here[*s as usize % here.len()]);
+                }
+            }
+            for x in &l {
+                check(x)?;
+            }
+        }
+        // Everyone hears from everyone, twice round: what each had, then
+        // what they made of it.
+        for (a, b) in last.iter().chain(&last) {
+            let said = l[*b].clone();
+            l[*a].merge(&said);
+        }
+        prop_assert_eq!(&l[0], &l[1]);
+        prop_assert_eq!(&l[1], &l[2]);
+        prop_assert_eq!(l[0].rows(&here), l[2].rows(&here));
+    }
+}

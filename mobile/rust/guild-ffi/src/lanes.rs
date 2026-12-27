@@ -64,6 +64,8 @@ pub(crate) const NET: &[&str] = &[
     "chat_media_again",
     // unlinks from Signal first
     "link_again",
+    // local, but as long as its files take to copy (scheduled.rs)
+    "schedule",
     // calls
     "call_signal_send",
     "call_keys",
@@ -287,6 +289,8 @@ const LOCAL: &[(&str, &str)] = &[
 const BY_NAME: &[&str] = &[
     // chat_media.rs
     "chat_media_again",
+    // scheduled.rs
+    "schedule",
     // reaction_notes.rs
     "demo_react",
     "demo_ours",

@@ -54,6 +54,8 @@ object Native {
         Voice(app, MethodChannel(messenger, "signal_guilds/audio"))
         calls = Calls(app, MethodChannel(messenger, "signal_guilds/calls"), EventChannel(messenger, "signal_guilds/calls/events"), e.renderer)
         background = Background(app, MethodChannel(messenger, "signal_guilds/background"))
+        // Alarms for scheduled messages (Later.kt).
+        Later.start(app, MethodChannel(messenger, "signal_guilds/later"))
         // The build's own: the direct build's updater, nothing on Play's.
         Flavour.start(app, messenger)
         Whereabouts(app, MethodChannel(messenger, "signal_guilds/location"))

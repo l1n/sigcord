@@ -248,7 +248,7 @@ impl MockNetwork {
                 }
             }
         }
-        MockBackend { net: self.clone(), me: aci, device: dev, caps: Capabilities { group_admin: true, sticker_upload: true, member_labels: true }, pni: None, relinks: false, unclean: false }
+        MockBackend { net: self.clone(), me: aci, device: dev, caps: Capabilities { group_admin: true, sticker_upload: true, member_labels: true }, pni: None, relinks: false, unclean: false, tells: false }
     }
 
     /// Link another device to an existing account. New devices don't get
@@ -361,7 +361,7 @@ impl MockNetwork {
     pub fn link_device(&self, of: &MockBackend) -> MockBackend {
         let dev = Arc::new(Device { queue: Mutex::new(VecDeque::new()), notify: Notify::new(), closed: Mutex::new(false) });
         self.net.lock().unwrap().accounts.get_mut(&of.me).expect("account").devices.push(dev.clone());
-        MockBackend { net: self.clone(), me: of.me.clone(), device: dev, caps: of.caps.clone(), pni: of.pni.clone(), relinks: of.relinks, unclean: of.unclean }
+        MockBackend { net: self.clone(), me: of.me.clone(), device: dev, caps: of.caps.clone(), pni: of.pni.clone(), relinks: of.relinks, unclean: of.unclean, tells: of.tells }
     }
 
     pub fn group(&self, g: &GroupId) -> Option<GroupInfo> {
@@ -971,6 +971,8 @@ pub struct MockBackend {
     relinks: bool,
     /// An app that sends files as they are ([`MockBackend::sending_as_is`]).
     unclean: bool,
+    /// What `tells_connected` says ([`MockBackend::telling`]).
+    tells: bool,
 }
 
 impl MockBackend {
@@ -997,6 +999,13 @@ impl MockBackend {
     /// come to hold another account.
     pub fn relinking(mut self) -> Self {
         self.relinks = true;
+        self
+    }
+
+    /// Say when we're connected and caught up, as the apps' backend does:
+    /// with [`MockNetwork::set_connected`], never by itself.
+    pub fn telling(mut self) -> Self {
+        self.tells = true;
         self
     }
 
@@ -1275,6 +1284,10 @@ impl Backend for MockBackend {
 
     fn may_change_account(&self) -> bool {
         self.relinks
+    }
+
+    fn tells_connected(&self) -> bool {
+        self.tells
     }
 
     fn made_up(&self) -> bool {

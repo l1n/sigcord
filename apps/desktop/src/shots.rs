@@ -1362,6 +1362,63 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             frames(handle, cx).await;
             let _ = capture(handle, shot(name), cx);
         }
+        // Two servers in a folder, closed and open; its menu, and its name
+        // and colour (app/server_folders.rs). Put back after.
+        let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_close_menus(cx)));
+        for (name, open) in [("13f-folder-closed", false), ("13g-folder-open", true)] {
+            let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_folder(Some(open), cx)));
+            frames(handle, cx).await;
+            let _ = capture(handle, shot(name), cx);
+        }
+        for (name, settings) in [("13h-folder-menu", false), ("13i-folder-settings", true)] {
+            let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_folder_menu(settings, point(px(52.), px(100.)), window, cx)));
+            settle(cx, 400).await;
+            frames(handle, cx).await;
+            let _ = capture(handle, shot(name), cx);
+        }
+        let _ = cx.update_window(handle, |_, window, cx| {
+            use gpui_kit::component::WindowExt as _;
+            window.close_all_dialogs(cx);
+            app.update(cx, |a, cx| a.debug_folder(None, cx));
+        });
+        // Scheduled messages (app/scheduled.rs): the send button's menu, the
+        // date and time to pick, the line over the box, and the list, one of
+        // them too late to go by itself. Gone after.
+        let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_schedule_menu("Doors open at eight!", point(px(900.), px(560.)), window, cx)));
+        frames(handle, cx).await;
+        let _ = capture(handle, shot("13j-schedule-menu"), cx);
+        let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_pick_time(window, cx)));
+        settle(cx, 400).await;
+        frames(handle, cx).await;
+        let _ = capture(handle, shot("13k-schedule-pick"), cx);
+        let _ = cx.update_window(handle, |_, window, cx| {
+            use gpui_kit::component::WindowExt as _;
+            window.close_all_dialogs(cx);
+        });
+        let hour = 3_600_000;
+        let now = guild_core::ids::now_ms();
+        for (text, due) in [("Doors open at eight!", now + 5 * hour), ("Who's bringing the **telescope**?", now + 30 * hour)] {
+            let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_schedule(text, due, window, cx)));
+            settle(cx, 200).await;
+        }
+        frames(handle, cx).await;
+        let _ = capture(handle, shot("13l-schedule-line"), cx);
+        let waiting: Vec<u64> = you.scheduled(None, None).items.iter().map(|v| v.id).collect();
+        if let Some(id) = waiting.first() {
+            let _ = you.debug_scheduled_due(*id, now - 2 * hour);
+            you.go_due();
+        }
+        let _ = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_scheduled_list(window, cx)));
+        settle(cx, 400).await;
+        frames(handle, cx).await;
+        let _ = capture(handle, shot("13m-schedule-list"), cx);
+        for id in waiting {
+            let _ = you.delete_scheduled(id);
+        }
+        let _ = cx.update_window(handle, |_, window, cx| {
+            use gpui_kit::component::WindowExt as _;
+            window.close_all_dialogs(cx);
+        });
         // A channel's right-click, for who manages channels: Edit Channel,
         // Permissions and Delete Channel (app/chan_manage.rs).
         let _ = cx.update_window(handle, |_, _, cx| {

@@ -1,0 +1,9 @@
+{
+ "about": "A scheduled message's reminder where the chat isn't known: after a restart, Android's alarms have only the times. Kotlin asks core itself (Later.kt, through guild-ffi's JNI door), as Dart may not be running.",
+ "core": "guild_core::scheduled::plain_reminder",
+ "pure": "schedule_reminder",
+ "dart": null,
+ "cases": [
+  {"in": {}, "out": {"title": "Scheduled message", "body": "Open sigcord to send it."}}
+ ]
+}

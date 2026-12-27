@@ -464,9 +464,10 @@ pub enum BackendEvent {
     AppPayload { from: Aci, device: u32, at: u64, bytes: Vec<u8> },
 }
 
-/// How our apps' payloads start: one magic per kind (only the friend map's
-/// so far). Anything else in a NullMessage is Signal's own random padding.
-pub const APP_PAYLOAD_MAGICS: &[&[u8]] = &[crate::friend_map::wire::MAGIC, crate::report::MAGIC];
+/// How our apps' payloads start: one magic per kind. Anything else in a
+/// NullMessage is Signal's own random padding, or a newer sigcord's: both
+/// are dropped unseen, so a new kind needs no word with older ones.
+pub const APP_PAYLOAD_MAGICS: &[&[u8]] = &[crate::friend_map::wire::MAGIC, crate::report::MAGIC, crate::server_folders::MAGIC];
 /// The biggest app payload sent or taken (a handover between our own
 /// devices; a friend's is at most 1 KiB).
 pub const MAX_APP_PAYLOAD: usize = 61440;
@@ -1020,6 +1021,12 @@ pub trait Backend: Send + Sync + 'static {
     /// The demo's made-up network: nothing leaves this device, and our own
     /// line says so rather than "Connected to Signal".
     fn made_up(&self) -> bool {
+        false
+    }
+    /// It says when it's connected and has everything that waited for us
+    /// ([`BackendEvent::Connection`]), at start too: until then our copy of
+    /// a chat may be hours old, and nothing goes out by itself.
+    fn tells_connected(&self) -> bool {
         false
     }
     /// Get ready to link anew: unlink from Signal if it can be done now,

@@ -454,11 +454,11 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
         const val PERMISSION = "android.permission.POST_NOTIFICATIONS"
         private const val TAG = "SGNotify"
         /** sigcord's coral (assets/brand). */
-        private const val CORAL = 0xFFE8503A.toInt()
+        const val CORAL = 0xFFE8503A.toInt()
         private const val MAX_MESSAGES = 8
         const val EXTRA_GROUP = "sg_group"
         const val EXTRA_ID = "sg_id"
-        private const val EXTRA_SERVER = "sg_server"
+        const val EXTRA_SERVER = "sg_server"
         private const val EXTRA_EVENT = "sg_event"
         private const val EXTRA_MESSAGE = "sg_message"
         const val EXTRA_MAP = "sg_map"

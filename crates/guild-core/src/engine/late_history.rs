@@ -76,6 +76,11 @@ impl Engine {
         }
     }
 
+    /// When this 1:1 chat was last deleted, if it was.
+    pub(crate) fn cleared_at(&self, g: &GroupId) -> Option<u64> {
+        self.late.cleared.get(g).copied()
+    }
+
     pub(super) fn was_cleared(&self, g: &GroupId) -> bool {
         self.late.cleared.contains_key(g)
     }

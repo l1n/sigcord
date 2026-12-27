@@ -318,6 +318,8 @@ final class NotifyChannel: NSObject, UNUserNotificationCenterDelegate {
   /// process started, it can't be posted again by what's in it.
   private static func hush(_ text: String, map: (title: String, text: String)) {
     for n in up() {
+      // A scheduled message's reminder says which chat, and no more.
+      if n.request.identifier.hasPrefix(LaterChannel.prefix) { continue }
       guard let content = n.request.content.mutableCopy() as? UNMutableNotificationContent else { continue }
       content.body = text
       // The friend map's say it all in the title.
@@ -476,6 +478,8 @@ final class NotifyChannel: NSObject, UNUserNotificationCenterDelegate {
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
+    // We're in front, so core sends that message now (Later.swift).
+    if notification.request.identifier.hasPrefix(LaterChannel.prefix) { return completionHandler([]) }
     if notification.request.content.interruptionLevel == .passive {
       completionHandler([.list])
     } else if #available(iOS 14.0, *) {

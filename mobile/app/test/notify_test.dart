@@ -369,6 +369,31 @@ void main() {
       n.stop();
     });
 
+    test('a scheduled message that wasn’t sent: where and why, with nothing to answer', () async {
+      final store = _Store();
+      final n = Notifier(store);
+      await n.start();
+      const tag = 'scheduled:g';
+      store.notes.add({
+        'group': 'g',
+        'server': 's',
+        'title': 'Scheduled message not sent',
+        'body': '#general: you’re not in it any more.',
+        'sent_at': 5,
+        // As core's Shown goes over the bridge.
+        'shown': {
+          'tag': tag, 'stack': tag, 'title': 'Scheduled message not sent', 'body': '#general: you’re not in it any more.', 'group': 'g', 'server': 's', //
+          'event': null, 'chat': '', 'mention': false, 'request': false, 'direct': false, 'reply': false, 'messages': <Json>[],
+        },
+      });
+      await gathered();
+      final one = calls.singleWhere((c) => c.method == 'show').arguments as Map;
+      expect((one['id'], one['title'], one['group'], one['server'], one['stack']), (Notifier.idFor(tag), 'Scheduled message not sent', 'g', 's', tag));
+      // A chat's has Mark As Read and Reply; this isn't its messages.
+      expect((one['messages'], one['conversation'], one['number']), (null, null, null));
+      n.stop();
+    });
+
     test('with another device in use a message waits, the phone kept running for it, and never shows once read there', () async {
       final store = _Store();
       final n = Notifier(store);

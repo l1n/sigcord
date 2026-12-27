@@ -34,7 +34,7 @@ store what we ask, or read our memory.
 | the friend map's widgets (Android) | `map-widgets`, the app's no-backup folder | the same | whole file, always, by a Keystore key of its own |
 | map tiles | the cache folder | maps (their names say where was looked at) | **no** |
 | the debug log | the log folder | scrubbed of what was said and who | **no**: made to be shared |
-| `device-id`, `updates.json`, `appearance.json`, `shake.json`, `privacy.json` ([App lock](app-lock.md), read before anything opens), Android's preferences, the update cache | | settings | **no** |
+| `device-id`, `updates.json`, `appearance.json`, `shake.json`, `privacy.json` ([App lock](app-lock.md), read before anything opens), Android's preferences, the update cache | | settings; when scheduled messages are due | **no** |
 
 Android's widgets draw in our own process, so their copy can be encrypted
 (`MapWidgets.kt`). Android hands files to other apps through

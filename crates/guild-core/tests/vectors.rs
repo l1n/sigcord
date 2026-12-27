@@ -276,6 +276,19 @@ fn run(name: &str, i: &Value) -> Option<Value> {
             let level = serde_json::from_value(i["level"].clone()).unwrap();
             json!(guild_core::notify_menu::entries(&place, level, b("muted"), until, at("now"), b("clock24")))
         }
+        "schedule_probes" => json!(guild_core::scheduled::probes(at("now"))),
+        "schedule_offers" => json!(guild_core::scheduled::offers(at("now"), &probes(i), b("clock24"))),
+        "schedule_label" => json!(guild_core::scheduled::label(at("at"), at("now"), b("clock24"))),
+        "schedule_first_pick" => json!(guild_core::scheduled::first_pick(u("now"))),
+        "schedule_refusal" => json!(guild_core::scheduled::time_refusal(u("now"), u("due"))),
+        "schedule_reminder" => json!(guild_core::scheduled::plain_reminder()),
+        "schedule_words" => json!(guild_core::scheduled::words(serde_json::from_value(i["runs"].clone()).unwrap())),
+        "rail_menu" | "drop_side" => {
+            use guild_core::server_folders::{menu, side, Item, RailItem};
+            let rail: Vec<RailItem> = serde_json::from_value(i["rail"].clone()).unwrap();
+            let item = |k: &str| -> Item { serde_json::from_value(i[k].clone()).unwrap() };
+            if name == "rail_menu" { json!(menu(&rail, &item("item"))) } else { json!(side(&rail, &item("item"), &item("target"), i["y"].as_f64().unwrap() as f32)) }
+        }
         "category_target" => json!(guild_core::notify_menu::category_target(s("server"), s("category"))),
         "type_of_name" => json!(guild_core::file_types::type_of_name(s("name"))),
         "ext_of_type" => json!(guild_core::file_types::ext_of_type(s("mime"))),

@@ -312,6 +312,7 @@ pub fn home_view(
         hidden_count: 0,
         hidden_line: String::new(),
         unfinished: None,
+        scheduled: None,
     }
 }
 

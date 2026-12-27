@@ -75,7 +75,8 @@ pub(super) struct Toast {
     /// News, but no banner for it: into the system's list (`Shown::silent`).
     pub silent: bool,
     /// No buttons: it's about one message of ours, not the chat's messages
-    /// (`Shown::message`), or sigcord is locked (`Shown::locked`).
+    /// (`Shown::message`, or a scheduled one that wasn't sent), or sigcord
+    /// is locked (`Shown::locked`).
     pub plain: bool,
 }
 
@@ -83,6 +84,7 @@ impl From<Shown> for Toast {
     fn from(s: Shown) -> Self {
         let sender = s.messages.last().map(|m| (m.author.clone(), m.name.clone(), m.webhook_avatar.clone()));
         Toast {
+            plain: s.message.is_some() || s.locked || s.tag.starts_with(guild_core::scheduled::TAG),
             tag: s.tag,
             title: s.title,
             body: s.body,
@@ -95,7 +97,6 @@ impl From<Shown> for Toast {
             sender,
             quiet: s.quiet,
             silent: s.silent,
-            plain: s.message.is_some() || s.locked,
         }
     }
 }

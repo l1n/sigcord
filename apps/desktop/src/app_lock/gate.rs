@@ -18,6 +18,10 @@ pub struct Gate {
     /// The lock's own buttons have had the keyboard, and what had it before
     /// them: for after.
     had: Option<Option<FocusHandle>>,
+    /// What had it as the lock came down. A dialog takes the keyboard from
+    /// the box in it as that stops being drawn, so by the time of `had` it
+    /// may be the dialog's, and what's typed after would go nowhere.
+    before: Option<FocusHandle>,
     locked: bool,
     _subs: Vec<Subscription>,
 }
@@ -36,7 +40,7 @@ impl Gate {
         }
         // A window that comes later is kept out of pictures as the rest are.
         cx.defer(|_| super::keep_private());
-        Gate { lock, me: cx.weak_entity(), had: None, locked: locked(), _subs: subs }
+        Gate { lock, me: cx.weak_entity(), had: None, before: None, locked: locked(), _subs: subs }
     }
 
     fn turned(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -44,8 +48,10 @@ impl Gate {
         if self.locked && !was {
             // Its picture would go on being drawn, over the lock.
             cx.stop_active_drag(window);
+            self.before = window.focused(cx);
         } else if was && !self.locked {
-            match self.had.take() {
+            let had = self.had.take();
+            match self.before.take().map(Some).or(had) {
                 Some(Some(had)) => window.focus(&had, cx),
                 Some(None) => window.blur(cx),
                 None => {}

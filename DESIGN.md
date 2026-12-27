@@ -28,6 +28,7 @@ gets its own file and a line here.
 - [Calls (`BackendEvent::Call`, `guild_core::calls`, `crates/guild-calls`)](docs/design/calls.md)
 - [Vanity names and discovery (`Manifest::vanity`, `listing`, `directories`)](docs/design/vanity-and-discovery.md)
 - [Favourite GIFs (`Client::save_gif`)](docs/design/reactions-and-gifs.md#favourite-gifs-clientsave_gif)
+- [Server folders (`server_folders.rs`)](docs/design/server-folders.md): the server list's order and folders, the same on all our own devices
 - [Signal's chat organisation (`chats.rs`, `Backend::chat_organisation`)](docs/design/chat-organisation.md)
 - [Sending to groups on presage (`guild-presage/src/group_send.rs`)](docs/design/presage-sending-and-linking.md#sending-to-groups-on-presage-guild-presagesrcgroup_sendrs)
 - [What a linked device restores (`restore.rs`, `chats.rs`, `transfer.rs`)](docs/design/presage-sending-and-linking.md#what-a-linked-device-restores-restorers-chatsrs-transferrs)
@@ -70,6 +71,7 @@ gets its own file and a line here.
   - [Drafts (`lib/drafts.dart`, `app/drafts.rs`)](docs/design/composing.md#drafts-libdraftsdart-appdraftsrs): each chat its own, while the app runs
 - [The message view (`views/message.rs`, `engine/message_actions.rs`, `rich.rs`, `media::kind`, `lib/message_view.dart`)](docs/design/message-view.md) (cited as "The message view")
 - [Forwarding a message to other chats (`forward.rs`, `engine/forward.rs`, `client/forward.rs`, `app/forward.rs`, `lib/forward.dart`)](docs/design/forwarding.md): what goes with it, and that nothing says where it came from
+- [Scheduled messages (`scheduled.rs`, `client/scheduled.rs`)](docs/design/scheduled-messages.md): sent at their time by the device they were written on, once, and not when they're over an hour late
 - [Unsent messages kept across restarts (`outbox::Saved`, `Store::put_send`)](docs/design/sending-files.md#kept-across-restarts-outboxsaved-storeput_send)
 - [Notification replies and thread replies through the outbox (`send_outcome`, `start_in_thread`)](docs/design/sending-files.md#notification-replies-and-threads)
 - [Pasting pictures (`app/paste.rs`, `lib/paste.dart`, `ClipboardPictures.kt`)](docs/design/sending-files.md#pasting-pictures-apppasters-libpastedart-clipboardpictureskt)

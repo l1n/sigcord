@@ -1,0 +1,10 @@
+{
+ "about": "Where the date and time picker opens: the next whole five minutes.",
+ "core": "guild_core::scheduled::first_pick",
+ "pure": "schedule_first_pick",
+ "dart": null,
+ "cases": [
+  {"in": {"now": 1798019880000}, "out": 1798020000000},
+  {"in": {"now": 1798020000000}, "out": 1798020300000}
+ ]
+}

@@ -14,6 +14,7 @@ import 'copied.dart';
 import 'main.dart' show appDataDir;
 import 'native.dart';
 import 'pure.dart';
+import 'scheduled.dart' show Scheduling;
 import 'store.dart';
 import 'theme.dart';
 
@@ -22,8 +23,10 @@ typedef BackupMade = ({String path, String key});
 
 /// Settings → Create backup: write it to app storage, show the recovery
 /// key once, offer the share sheet. Returns it (the move hands both to the
-/// new app: move.dart), or null if it wasn't made.
-Future<BackupMade?> showCreateBackup(BuildContext context, GuildStore store) async {
+/// new app: move.dart), or null if it wasn't made. First, that scheduled
+/// messages don't come along, if any wait ([leaving]: "backup" or "move").
+Future<BackupMade?> showCreateBackup(BuildContext context, GuildStore store, {String leaving = 'backup'}) async {
+  if (!await store.askLeavingScheduled(context, leaving) || !context.mounted) return null;
   final go = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(

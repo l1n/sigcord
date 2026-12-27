@@ -656,6 +656,74 @@ final class NotifyUITests: XCTestCase {
     }
   }
 
+  // MARK: scheduled messages (Later.swift)
+
+  /// The reminder of the message notify-scheduled has for #general, which
+  /// names the chat and never says the message.
+  var reminder: XCUIElement { listed("Open sigcord to send it to #general") }
+
+  /// #general is open, and the message has gone.
+  func sentAtItsTime(_ name: String) {
+    XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
+    XCTAssertTrue(labelled(app, "label CONTAINS 'Message #general'").waitForExistence(timeout: 60), app.debugDescription)
+    toPresent()
+    XCTAssertTrue(inChat("sent at its time"), "it isn't in #general:\n\(app.debugDescription)")
+    shot(name)
+  }
+
+  /// iOS runs no app at a set time: ended before it, the app is opened from
+  /// the reminder, and sends it.
+  func testScheduledReminderAfterTerminated() {
+    launch("notify-scheduled")
+    sleep(8)
+    XCUIDevice.shared.press(.home)
+    sleep(1)
+    terminate()
+    XCTAssertTrue(reminder.waitForExistence(timeout: 120), springboard.debugDescription)
+    let said = reminder.label
+    print("SGNOTIFY reminded: \(said)")
+    sleep(1)
+    shot("scheduled-reminder")
+    XCTAssertTrue(said.contains("Scheduled message"), said)
+    XCTAssertFalse(said.contains("sent at its time"), said)
+    XCTAssertEqual(app.state, .notRunning)
+    XCTAssertTrue(inCenter { self.reminder.exists }, springboard.debugDescription)
+    tapListed(reminder)
+    sentAtItsTime("scheduled-killed")
+  }
+
+  /// In the background: sent if iOS still lets the app run by then, else
+  /// the reminder opens its chat.
+  func testScheduledInBackground() {
+    launch("notify-scheduled")
+    sleep(8)
+    XCUIDevice.shared.press(.home)
+    // The banner itself: looking in the list has the app in front now and
+    // then (keepGoing), which sends the message and takes the reminder down.
+    let banner = banners.matching(NSPredicate(format: "label CONTAINS 'Open sigcord to send it to #general'")).firstMatch
+    let reminded = banner.waitForExistence(timeout: 120)
+    print("SGNOTIFY in the background: \(reminded ? "reminded" : "no reminder") (state \(app.state.rawValue))")
+    if reminded {
+      banner.tap()
+    } else {
+      _ = unreadInList("general")
+      openChannel("general")
+    }
+    sentAtItsTime("scheduled-background")
+    XCUIDevice.shared.press(.home)
+    openNotificationCenter()
+    XCTAssertFalse(reminder.exists, "the reminder stayed though the message has gone")
+  }
+
+  /// In front, it goes by itself, and nothing reminds of it.
+  func testScheduledInFront() {
+    launch("notify-scheduled")
+    XCTAssertFalse(reminder.waitForExistence(timeout: 90), "reminded over the open app")
+    _ = unreadInList("general")
+    openChannel("general")
+    sentAtItsTime("scheduled-front")
+  }
+
   // MARK: the app terminated: iOS starts it in the background for the press
 
   func waitForBackgroundLaunch() {

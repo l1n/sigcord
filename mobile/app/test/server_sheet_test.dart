@@ -31,6 +31,8 @@ class _Store extends Fake implements GuildStore {
   List<Json>? segmentsOf(String text) => null;
   @override
   Future<void> markServerRead(String server) async => log.add('read $server');
+  @override
+  List<Json> get rail => const [];
   /// Muted (for good, at Only @mentions), or nothing set.
   bool muted = false;
   @override

@@ -21,6 +21,7 @@ class _Guild extends Fake implements Guild {
             {'id': 'home', 'name': 'Home'},
             {'id': 's1', 'name': 'Night Owls'},
           ],
+        'rail' => const <Json>[],
         'channels' => {
             'categories': [
               {

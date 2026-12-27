@@ -1,4 +1,5 @@
-//! Our apps' own payloads (the friend map's), carried invisibly.
+//! Our apps' own payloads (the friend map's, reports, server folders),
+//! carried invisibly.
 //!
 //! They ride in a 1:1 NullMessage's padding. Signal sends NullMessages to
 //! mend sessions (see retry.rs) and every Signal app drops them without
@@ -90,5 +91,32 @@ mod tests {
         assert_eq!(event_of(&me, &me, 2, 7, &ContentBody::SynchronizeMessage(SyncMessage::with_padding(&mut rand::rng()))), None);
         let busy = SyncMessage { padding: Some(ours), read: vec![Default::default()], ..Default::default() };
         assert_eq!(event_of(&me, &me, 2, 7, &ContentBody::SynchronizeMessage(busy)), None);
+    }
+
+    /// A kind of payload only a newer sigcord knows, from another of our
+    /// devices or a friend: nothing at all comes of it (so a new kind needs
+    /// no word with the versions before it).
+    #[test]
+    fn a_newer_versions_payload_passes_unseen() {
+        let me = Aci::new("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d");
+        let ada = Aci::new("5d1f0c2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f");
+        let new = [&b"sgnew9"[..], &[0; 506]].concat();
+        let sync = ContentBody::SynchronizeMessage(SyncMessage { padding: Some(new.clone()), ..Default::default() });
+        let null = ContentBody::NullMessage(NullMessage { padding: Some(new) });
+        for (from, body) in [(&me, &sync), (&ada, &null)] {
+            assert_eq!(event_of(&me, from, 2, 7, body), None);
+            assert_eq!(crate::mapping::map_content(&me, from.clone(), 7, body), vec![]);
+        }
+    }
+
+    /// Our servers' order and folders go to our own devices as this does.
+    #[test]
+    fn server_folders_are_ours() {
+        let me = Aci::new("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d");
+        let bytes = guild_core::server_folders::encode(&Default::default());
+        let sync = ContentBody::SynchronizeMessage(SyncMessage { padding: Some(bytes.clone()), ..Default::default() });
+        assert_eq!(event_of(&me, &me, 2, 7, &sync), Some(BackendEvent::AppPayload { from: me.clone(), device: 2, at: 7, bytes }));
+        // The send log leaves out what this says yes to.
+        assert!(is_app_payload(&guild_core::server_folders::encode(&Default::default())));
     }
 }

@@ -48,6 +48,7 @@ class _Guild extends Fake implements Guild {
       'servers' => [
           for (final s in servers.keys) {'id': s, 'name': s}
         ],
+      'rail' => const <Json>[],
       'channels' => {
           'name': params['server'],
           'categories': [

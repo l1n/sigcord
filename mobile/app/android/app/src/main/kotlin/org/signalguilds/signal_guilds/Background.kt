@@ -319,13 +319,14 @@ class StayConnectedService : Service() {
         private const val ID = 0x5305
         private const val LINKING = "linking"
 
-        fun start(context: Context, linking: Boolean = false) {
-            try {
-                val i = Intent(context, StayConnectedService::class.java).putExtra(LINKING, linking)
-                if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i)
-            } catch (e: Exception) {
-                DebugLog.w("SGBackground", "start: $e")
-            }
+        /** Whether Android let it start. */
+        fun start(context: Context, linking: Boolean = false): Boolean = try {
+            val i = Intent(context, StayConnectedService::class.java).putExtra(LINKING, linking)
+            if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i)
+            true
+        } catch (e: Exception) {
+            DebugLog.w("SGBackground", "start: $e")
+            false
         }
 
         fun stop(context: Context) {
@@ -339,6 +340,8 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         if (Background.wanted(context)) StayConnectedService.start(context)
+        // An update leaves alarms as they were.
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED) Later.restarted(context)
     }
 }
 

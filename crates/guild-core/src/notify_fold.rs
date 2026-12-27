@@ -18,7 +18,9 @@
 //! - More than [`BURST`] chats at once (say, back after being offline)
 //!   become one: "7 new messages / In #a, #b and 3 more".
 //! - The chat in front of the user is skipped, and forgotten.
-//! - An event reminder stands alone, never held or folded.
+//! - An event reminder stands alone, never held or folded, and so does
+//!   what comes ready to show (`Notification::shown`: a scheduled message
+//!   that wasn't sent).
 //! - A chat that's read, here or on another device, takes its notification
 //!   down ([`Folded::gone`]) and what it had held is never shown. Read in
 //!   part, its notification says what's left, without alerting again
@@ -230,7 +232,9 @@ impl Chat {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Shown {
     /// What it replaces: the chat's group, "event:<id>", "summary",
-    /// "reply-failed:<group>" ([`reply_failed`]), "reactions:<group>:<our
+    /// "reply-failed:<group>" ([`reply_failed`]), "scheduled:<group>"
+    /// ([`crate::scheduled::not_sent`]; "scheduled:unread:<group>",
+    /// [`crate::scheduled::unreadable`]), "reactions:<group>:<our
     /// message's time>" or "reactions". [`tag_chat`] and [`tag_message`]
     /// read it back.
     pub tag: String,
@@ -349,6 +353,10 @@ pub fn fold(state: &mut FoldState, batch: Vec<Notification>, open: Option<&str>,
     state.reactions.start(open, now);
     let mut reacted = vec![];
     for n in batch {
+        if let Some(s) = n.shown {
+            shown.push(*s);
+            continue;
+        }
         if let Some(what) = n.reacted {
             state.reactions.take(n, what, open, now, &mut reacted, &mut gone);
             continue;
@@ -531,8 +539,8 @@ pub fn reply_failed(group: &str, server: Option<String>, why: String) -> Shown {
 }
 
 /// The chat a notification's tag stands for, for an app that gets only the
-/// tag back when it's pressed: a chat's own, a failed reply's, or that of
-/// reactions in it. None for a summary or an event's reminder. (Groups are
+/// tag back when it's pressed: a chat's own, a failed reply's, a scheduled
+/// message's that wasn't sent, or that of reactions in it. None for a summary or an event's reminder. (Groups are
 /// base64: no colons.)
 pub fn tag_chat(tag: &str) -> Option<&str> {
     if tag == SUMMARY || tag == reactions::MANY || tag.starts_with("event:") {
@@ -540,6 +548,9 @@ pub fn tag_chat(tag: &str) -> Option<&str> {
     }
     if let Some((group, _)) = tag_message(tag) {
         return Some(group);
+    }
+    if let Some(rest) = tag.strip_prefix(crate::scheduled::TAG) {
+        return crate::scheduled::tag_chat(rest);
     }
     Some(tag.strip_prefix(REPLY_FAILED).unwrap_or(tag))
 }

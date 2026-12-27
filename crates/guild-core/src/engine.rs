@@ -56,6 +56,7 @@ mod names;
 mod pending;
 mod removals;
 mod saving;
+pub mod server_folders;
 mod unsent;
 pub mod waiting_replies;
 mod who_runs;
@@ -148,6 +149,9 @@ pub enum Change {
     /// The card about older messages coming in changed
     /// (`Client::history_card`, history_progress.rs).
     HistoryCard,
+    /// Scheduled messages came, went, changed or weren't sent
+    /// (`Client::scheduled`; the chat list too, for Home's line).
+    Scheduled,
 }
 
 /// Which of the follower's devices this is, for a followed post: how long
@@ -538,6 +542,9 @@ pub struct EngineSnapshot {
     /// Who runs sigcord in servers we don't know yet (engine/who_runs.rs).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub heard: BTreeMap<GroupId, BTreeSet<Aci>>,
+    /// Our servers' order and folders (engine/server_folders.rs).
+    #[serde(default, skip_serializing_if = "server_folders::Arranged::is_empty")]
+    pub arranged: server_folders::Arranged,
 }
 
 /// How much message history to keep in memory.
@@ -620,6 +627,8 @@ pub struct Engine {
     /// Who runs sigcord, by control group, until we know the server or
     /// that they're in it (engine/who_runs.rs).
     heard: BTreeMap<GroupId, BTreeSet<Aci>>,
+    /// Our servers' order and folders (engine/server_folders.rs).
+    arranged: server_folders::Arranged,
     /// Commands from recording our own sends (see `take_deferred`).
     deferred: Vec<Command>,
     /// Our own actions in each chat, which read it (engine/acted.rs).
@@ -752,6 +761,7 @@ impl Engine {
             invites_checked: 0,
             asked_unknown: HashMap::new(),
             heard: BTreeMap::new(),
+            arranged: Default::default(),
             deferred: vec![],
             acting: Default::default(),
             call_lines: HashMap::new(),
@@ -854,6 +864,7 @@ impl Engine {
             saved: self.taken_so_far(),
             progress: self.progress.saved(),
             heard: self.heard.clone(),
+            arranged: self.arranged.clone(),
         }
     }
 
@@ -897,6 +908,7 @@ impl Engine {
         self.progress = s.progress;
         self.import_cut_short();
         self.heard = s.heard;
+        self.arranged = s.arranged;
         self.servers.retain(|sid, _| !self.deleted.contains_key(sid));
         self.edits_from_save();
         self.clients_from_save();
@@ -2771,6 +2783,7 @@ impl Engine {
         if let Some(old) = old {
             self.log_changes(sid, &old);
             self.note_removals(sid, &old);
+            self.forget_place_if_out(sid);
         }
         for (from, o) in ready {
             if let Ok(Some(_)) = self.accept(&from, o) {
@@ -2848,6 +2861,7 @@ impl Engine {
             let old = std::mem::replace(&mut entry.manifest, next);
             self.log_changes(&sid, &old);
             self.note_removals(&sid, &old);
+            self.forget_place_if_out(&sid);
             Command::SendChanges { server: sid.clone() }
         } else {
             next.check_well_formed()?;
@@ -3477,7 +3491,7 @@ impl Engine {
 
     /// Where a group is, for lists that mix channels: "#general · Night
     /// Owls", or the group's name.
-    fn place_title(&self, group: &GroupId) -> String {
+    pub(crate) fn place_title(&self, group: &GroupId) -> String {
         if let Some(peer) = dm_peer(group) {
             return self.dm_name(&peer);
         }
@@ -3649,6 +3663,7 @@ impl Engine {
             })
             .collect();
         v.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        self.arrange_views(&mut v);
         let managed: BTreeSet<GroupId> = self
             .servers
             .values()
@@ -5121,6 +5136,16 @@ impl Engine {
         let (head, _) = rest.split_once('\n').unwrap_or((rest, ""));
         let bridged = m.bridges.iter().any(|b| &b.host == author);
         (bridged || m.webhooks.iter().any(|w| w.channel == ch.id && &w.host == author)).then(|| head.to_string())
+    }
+
+    /// Connected to Signal, as far as the backend has said.
+    pub(crate) fn is_connected(&self) -> bool {
+        self.connected
+    }
+
+    /// Notifications come without a sound (Do Not Disturb).
+    pub(crate) fn hushed(&self) -> bool {
+        self.my_presence.do_not_disturb()
     }
 
     pub(crate) fn set_made_up(&mut self, made_up: bool) {

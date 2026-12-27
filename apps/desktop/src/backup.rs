@@ -56,7 +56,16 @@ pub struct BackupView {
 }
 
 /// Settings → Backups → Create backup…: where to save, then the key, once.
+/// First, that scheduled messages don't come along, if any wait.
 pub fn create(app: Entity<GuildApp>, window: &mut Window, cx: &mut App) {
+    // Deferred, so that a click inside the app's own update may call this.
+    window.defer(cx, move |window, cx| match app.read(cx).client.scheduled_leaving(guild_core::scheduled::Leaving::Backup) {
+        Some(ask) => crate::forms::confirm_asked(window, cx, ask, None, move |w, cx| save_as(app.clone(), w, cx)),
+        None => save_as(app, window, cx),
+    });
+}
+
+fn save_as(app: Entity<GuildApp>, window: &mut Window, cx: &mut App) {
     let rx = crate::dialogs::save(&crate::media::downloads_dir(), Some(&default_name(&crate::app::local_date())), cx);
     let handle = window.window_handle();
     cx.spawn(async move |cx| {

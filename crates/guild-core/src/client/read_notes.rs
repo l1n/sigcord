@@ -14,9 +14,12 @@ impl Client {
 
     /// What an app folds first once it listens: chats read when nothing
     /// here could take their notification down, and messages the last run
-    /// ended before showing (engine/elsewhere.rs; those once).
+    /// ended before showing (engine/elsewhere.rs; those once), and
+    /// scheduled messages that weren't sent (client/scheduled.rs).
     pub fn notes_at_start(&self) -> Vec<Notification> {
-        self.inner.engine.lock().unwrap().notes_at_start(now_ms())
+        let mut out = self.inner.engine.lock().unwrap().notes_at_start(now_ms());
+        out.extend(self.untold_scheduled());
+        out
     }
 
     /// Every chat with nothing unread, as `notifications` would say it had

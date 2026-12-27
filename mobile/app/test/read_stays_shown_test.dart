@@ -53,7 +53,7 @@ class _Guild extends Fake implements Guild {
       case 'message_depth':
         final all = _all, at = all.indexOf((params['sent_at'] as int) - 1000);
         return at < 0 ? null : all.length - at;
-      case 'servers' || 'events' || 'animated_emoji' || 'follow_targets' || 'modals' || 'emoji_catalog' || 'emoji' || 'threads':
+      case 'servers' || 'rail' || 'events' || 'animated_emoji' || 'follow_targets' || 'modals' || 'emoji_catalog' || 'emoji' || 'threads':
         return <dynamic>[];
     }
     return null;

@@ -350,6 +350,8 @@ pub(crate) struct Pending {
     pub moving: Option<PathBuf>,
     /// A new forum post: the thread made once it has gone.
     pub post: Option<NewPost>,
+    /// It was scheduled (client/scheduled.rs).
+    pub scheduled: Option<Was>,
 }
 
 impl Pending {
@@ -367,6 +369,7 @@ impl Pending {
             challenge: None,
             copying: self.copying,
             post: self.post.clone(),
+            scheduled: self.scheduled,
         }
     }
 
@@ -404,6 +407,7 @@ impl Pending {
             copying: s.copying,
             moving: None,
             post: s.post,
+            scheduled: s.scheduled,
         }
     }
 
@@ -502,6 +506,19 @@ pub struct Saved {
     /// A new forum post, whose thread comes once it has gone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post: Option<NewPost>,
+    /// It was scheduled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduled: Option<Was>,
+}
+
+/// What's left to know of a message that was scheduled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Was {
+    /// Its files are in the outbox under this, not its own timestamp.
+    pub id: u64,
+    /// It went by itself at its time: if it fails, nobody may be looking,
+    /// so that's told in a notification.
+    pub alone: bool,
 }
 
 /// Why [`take_files`] stopped short.
@@ -667,7 +684,15 @@ pub(crate) fn follow_the_folder(dir: &Path, s: &mut Saved) {
     let Some(data) = dir.parent() else { return };
     for (i, p) in s.msg.attachments.iter_mut().enumerate() {
         let was = PathBuf::from(p.as_str());
-        let now = place_in(dir, s.sent_at, i, &was);
+        let named = s.scheduled.map_or(s.sent_at, |w| w.id);
+        let now = match s.scheduled {
+            // One of several files scheduled together: which, its folder says.
+            Some(_) => match scheduled_index(&was, named) {
+                Some(i) => place_in(dir, named, i, &was),
+                None => continue,
+            },
+            None => place_in(dir, named, i, &was),
+        };
         let ours = now.strip_prefix(data).is_ok_and(|tail| was.ends_with(tail));
         if was.starts_with(dir) || !ours || !crate::files::is_file(&now) {
             continue;
@@ -677,6 +702,49 @@ pub(crate) fn follow_the_folder(dir: &Path, s: &mut Saved) {
         }
         *p = now.to_string_lossy().into_owned();
     }
+}
+
+/// Which file of the message scheduled as `id` this is, by its folder.
+fn scheduled_index(p: &Path, id: u64) -> Option<usize> {
+    p.parent()?.file_name()?.to_str()?.strip_prefix(&format!("{id}-"))?.parse().ok()
+}
+
+/// A scheduled message's files, after a restart: where they are now
+/// ([`follow_the_folder`]).
+pub(crate) fn scheduled_follow(dir: &Path, id: u64, files: &mut [String]) {
+    for f in files.iter_mut() {
+        let was = PathBuf::from(f.as_str());
+        let Some(i) = scheduled_index(&was, id) else { continue };
+        let now = place_in(dir, id, i, &was);
+        if !was.starts_with(dir) && crate::files::is_file(&now) {
+            *f = now.to_string_lossy().into_owned();
+        }
+    }
+}
+
+/// Our own copy of a file to be sent later, in the outbox under `id`:
+/// cleaned of where and with what it was taken right away (crate::
+/// clean_media), while the person who picked it is there to hear that it
+/// can't be. The file it's made from stays: the caller's to remove, once
+/// the message is kept.
+pub(crate) fn keep_for_later(dir: &Path, id: u64, i: usize, src: &str, vault: &Vault) -> Result<String, crate::clean_media::Trouble> {
+    use crate::clean_media::Trouble;
+    let src = Path::new(src);
+    let to = place_in(dir, id, i, src);
+    let folder = to.parent().unwrap_or(dir).to_path_buf();
+    let made = match crate::clean_media::ready(src, false, &|| folder.clone(), vault, &|| false)? {
+        Some(copy) => copy,
+        None => {
+            copy_one(src, &to, false, &|| None, vault).map_err(|h| {
+                Trouble::Io(match h {
+                    Some(_) => std::io::ErrorKind::NotFound.into(),
+                    None => std::io::Error::other("no room to keep a copy of it"),
+                })
+            })?;
+            to
+        }
+    };
+    Ok(made.to_string_lossy().into_owned())
 }
 
 /// After a restart, a message whose files were still being copied when the
@@ -1022,6 +1090,7 @@ mod tests {
             challenge: None,
             copying: false,
             post: None,
+            scheduled: None,
         };
         let lost = Saved { sent_at: 4000, error: Some("connection lost".into()), ..going.clone() };
         let mut o = Outbox::default();
@@ -1091,6 +1160,7 @@ mod tests {
             challenge: None,
             copying: true,
             post: None,
+            scheduled: None,
         });
         let before = p.attachments();
         assert!(before[0].size > 0 && before[0].width == 64, "{before:?}");
@@ -1163,12 +1233,31 @@ mod tests {
             challenge: None,
             copying: false,
             post: None,
+            scheduled: None,
         };
         follow_the_folder(&now, &mut s);
         let mut want = named.clone();
         want[0] = now.join("9-0/a.jpg");
         assert_eq!(s.msg.attachments.iter().map(PathBuf::from).collect::<Vec<_>>(), want);
         assert_eq!(s.temp, want[..4]);
+
+        // One that was scheduled as 7: its file is there under that name,
+        // the third of those it was scheduled with.
+        let named = [was.join("7-2/c.jpg"), was.join("9-1/b.jpg")];
+        let mut s = Saved {
+            msg: OutgoingMessage { attachments: named.iter().cloned().map(says).collect(), ..s.msg.clone() },
+            temp: named.to_vec(),
+            scheduled: Some(Was { id: 7, alone: true }),
+            ..s
+        };
+        follow_the_folder(&now, &mut s);
+        let want = [now.join("7-2/c.jpg"), was.join("9-1/b.jpg")];
+        assert_eq!(s.msg.attachments.iter().map(PathBuf::from).collect::<Vec<_>>(), want);
+        assert_eq!(s.temp, want);
+        // And while it's still scheduled.
+        let mut files = named.clone().map(says);
+        scheduled_follow(&now, 7, &mut files);
+        assert_eq!(files, want.map(says));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1201,6 +1290,7 @@ mod tests {
             challenge: None,
             copying: true,
             post: None,
+            scheduled: None,
         };
         settle(&outbox, &mut s);
         let copy = |i: usize, n: &str| outbox.join(format!("9-{i}")).join(n).to_string_lossy().into_owned();

@@ -87,6 +87,49 @@ pub fn line(text: &str, size: Pixels) -> Div {
 
 /// Lucide icon (bundled by gpui-kit) tinted with the current text colour,
 /// for Discord-style channel glyphs.
-pub fn icon(name: &str, size: Pixels) -> Svg {
-    svg().path(SharedString::from(format!("icons/{name}.svg"))).size(size).flex_none()
+pub fn icon(name: &str, size: Pixels) -> Icon {
+    Icon(svg().path(SharedString::from(format!("icons/{name}.svg"))).size(size).flex_none())
+}
+
+/// See [`icon`]. GPUI's own svg takes no colour from what it's in, and
+/// without one it isn't drawn at all.
+#[derive(IntoElement)]
+pub struct Icon(Svg);
+
+impl Styled for Icon {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.0.style()
+    }
+}
+
+impl InteractiveElement for Icon {
+    fn interactivity(&mut self) -> &mut Interactivity {
+        self.0.interactivity()
+    }
+}
+
+impl Icon {
+    fn tinted(mut self, around: Hsla) -> Svg {
+        self.style().text.color.get_or_insert(around);
+        self.0
+    }
+}
+
+impl RenderOnce for Icon {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        self.tinted(window.text_style().color)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn an_icon_has_a_colour() {
+        let of = |i: Icon| i.tinted(red()).style().text.color;
+        assert_eq!(of(icon("sun", px(16.))), Some(red()));
+        assert_eq!(of(icon("sun", px(16.)).text_color(blue())), Some(blue()));
+    }
 }

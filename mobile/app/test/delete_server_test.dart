@@ -37,7 +37,7 @@ class _Guild extends Fake implements Guild {
         return servers;
       case 'channels':
         return {'name': params['server'] == 'home' ? 'Signal' : 'Night Owls', 'categories': <dynamic>[], 'can': <String, dynamic>{}, 'caps': <String, dynamic>{}};
-      case 'events' || 'animated_emoji' || 'emoji':
+      case 'rail' || 'events' || 'animated_emoji' || 'emoji':
         return <dynamic>[];
       case 'members':
         return {'sections': <dynamic>[]};

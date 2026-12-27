@@ -3,12 +3,14 @@
 //! As Read, core's mute and notification rows (Mute Server or Unmute
 //! Server, Notification Settings: notify_menu.rs, each row's page a page
 //! of the menu), Server Settings, Copy Invite Link and Leave Server, in
-//! the sheet's order and by the core flags it reads, then Developer
+//! the sheet's order and by the core flags it reads, with the rows that put
+//! it in a folder or move it (server_folders.rs) above Leave, then Developer
 //! Mode's ids. The words and the lines between are Discord's.
 //! Server Settings opens the server first, as the phone's does; Leave asks
 //! core's question and leaves it from wherever we are.
 
 use super::*;
+use guild_core::server_folders::{Item, MenuRow};
 use moderation::menu_item;
 
 #[cfg(test)]
@@ -19,7 +21,13 @@ mod ui_tests;
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct RailMenu {
     pub server: String,
+    /// It, or the folder the menu is about.
+    pub item: Item,
     pub name: String,
+    /// The rows that arrange it (server_folders.rs).
+    pub arrange: Vec<MenuRow>,
+    /// Add to Folder's page shows instead.
+    pub into: Option<Vec<MenuRow>>,
     pub at: Point<Pixels>,
     /// Mark As Read does something (`can_mark_read`, as the server menu's
     /// and the sheet's); it rests otherwise.
@@ -38,10 +46,13 @@ pub(super) struct RailMenu {
 
 impl RailMenu {
     /// From `tree`, the server's channels as core gives them.
-    pub fn of(server: String, name: String, tree: &ChannelTree, at: Point<Pixels>) -> Self {
+    pub fn of(server: String, name: String, tree: &ChannelTree, arrange: Vec<MenuRow>, at: Point<Pixels>) -> Self {
         RailMenu {
+            item: Item::Server(server.clone()),
             server,
             name,
+            arrange,
+            into: None,
             at,
             mark_read: tree.can_mark_read,
             settings: crate::settings::available_in(&tree.caps),
@@ -52,6 +63,15 @@ impl RailMenu {
             page: None,
         }
     }
+
+    /// A folder's: only what arranges it.
+    pub fn folder(item: Item, name: String, arrange: Vec<MenuRow>, at: Point<Pixels>) -> Self {
+        RailMenu { server: String::new(), item, name, arrange, into: None, at, mark_read: false, settings: false, invite: None, leave: false, page: None }
+    }
+}
+
+fn title(name: &str) -> Div {
+    div().px_2().pt_1().pb_1().text_xs().text_color(t::faint()).child(tw::line(name, px(14.)))
 }
 
 fn line() -> Div {
@@ -64,7 +84,11 @@ impl GuildApp {
         // Core's as it is now: `tree` may be a moment behind, and offer to
         // read what was just read.
         let tree = self.client.channels(&server);
-        let menu = RailMenu::of(server, name, &tree, at);
+        let arrange = self.client.rail_menu(&Item::Server(server.clone()));
+        self.show_rail_menu(RailMenu::of(server, name, &tree, arrange, at), cx);
+    }
+
+    pub(super) fn show_rail_menu(&mut self, menu: RailMenu, cx: &mut Context<Self>) {
         self.chan_menu = None;
         self.cat_menu = None;
         self.copy_menu = None;
@@ -114,6 +138,9 @@ impl GuildApp {
                 }
             }, cx);
             panel.children(items)
+        } else if menu.into.is_some() || menu.server.is_empty() {
+            let rows = self.arrange_rows(&menu.item, menu.into.as_ref().unwrap_or(&menu.arrange), cx);
+            panel.child(title(&menu.name)).children(rows)
         } else {
             self.rail_menu_items(&menu, panel, cx)
         };
@@ -174,16 +201,18 @@ impl GuildApp {
                 this.confirm_leave_server(ServerId(s.clone()), &name, w, cx);
             }))
         });
+        let arrange = self.arrange_rows(&menu.item, &menu.arrange, cx);
         let middle = settings.is_some() || invite.is_some();
         let copy_ids = self.copy_rows("rail-menu-copy", &guild_core::engine::copy_ids::CopyTarget::Server { server: menu.server.clone() }, cx);
         panel
-            .child(div().px_2().pt_1().pb_1().text_xs().text_color(t::faint()).child(tw::line(&menu.name, px(14.))))
+            .child(title(&menu.name))
             .child(read)
             .child(line())
             .children(notify)
             .when(middle, |d| d.child(line()))
             .children(settings)
             .children(invite)
+            .when(!arrange.is_empty(), |d| d.child(line()).children(arrange))
             .when_some(leave, |d, leave| d.child(line()).child(leave))
             .children(copy_ids)
     }

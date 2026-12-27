@@ -43,11 +43,11 @@ impl GuildApp {
     }
 
     /// Delete a 1:1 chat from this computer (after core's question,
-    /// `asks::delete_chat_confirm`, as the phone's menu).
+    /// `Client::delete_chat_ask`, as the phone's menu).
     pub(super) fn confirm_delete_chat(&mut self, group: String, name: String, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(g) = group_id(&group) else { return };
         let app = cx.entity();
-        forms::confirm_asked(window, cx, guild_core::asks::delete_chat_confirm(&name), None, move |_, cx| {
+        forms::confirm_asked(window, cx, self.client.delete_chat_ask(&g, &name), None, move |_, cx| {
             app.update(cx, |a, cx| {
                 a.client.delete_chat(&g);
                 cx.notify();

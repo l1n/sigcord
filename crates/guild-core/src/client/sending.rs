@@ -14,7 +14,7 @@
 use super::*;
 use crate::clean_media::Trouble;
 use crate::engine::StoredMessage;
-use crate::outbox::{image_size, files_size, remove_files, Halt, NewPost, Pending, Report, Saved, SendProgress, SendStage, SendingView, FILE_GONE, NO_THREAD};
+use crate::outbox::{image_size, files_size, remove_files, Halt, NewPost, Pending, Report, Saved, SendProgress, SendStage, SendingView, Was, FILE_GONE, NO_THREAD};
 use std::time::Instant;
 
 /// Progress goes to the apps at most this often (stages at once).
@@ -268,6 +268,10 @@ impl Client {
             let p = ob.get_mut(group, sent_at).ok_or_else(not_sending)?;
             p.turn = turn;
             p.seen = p.seen.max(seen);
+            // Theirs from here, scheduled or not.
+            if let Some(w) = p.scheduled.as_mut() {
+                w.alone = false;
+            }
             p.progress = Some(if posted {
                 // Nothing to upload or cancel: past the point of no return.
                 let pr = SendProgress::none();
@@ -449,13 +453,51 @@ impl Client {
 
     /// [`Client::queue_send`], for a new forum post too, or `in_line` with
     /// the texts whatever it carries.
-    fn queue_with(&self, group: &GroupId, mut msg: OutgoingMessage, temp: Vec<PathBuf>, post: Option<NewPost>, in_line: bool) -> (u64, tokio::task::JoinHandle<CResult<u64>>) {
+    fn queue_with(&self, group: &GroupId, msg: OutgoingMessage, temp: Vec<PathBuf>, post: Option<NewPost>, in_line: bool) -> (u64, tokio::task::JoinHandle<CResult<u64>>) {
+        // Before the upload: what comes in during it stays unread.
+        let seen = self.acting(group);
+        let p = Pending { post, ..self.pending(group, msg, temp, in_line, seen, None) };
+        let sent_at = p.sent_at;
+        self.inner.outbox.lock().unwrap().items.push(p);
+        self.save_send(group, sent_at);
+        self.emit(vec![Change::Messages { group: *group }]);
+        (sent_at, self.spawn_attempt(*group, sent_at))
+    }
+
+    /// Scheduled message `was.id`, on its way out now as `msgs`: its row
+    /// becomes theirs in one write (`Store::hand_over`) before anything is
+    /// sent. An error leaves it scheduled, with nothing under way.
+    pub(super) fn send_scheduled(&self, group: &GroupId, msgs: Vec<OutgoingMessage>, seen: u64, was: Was) -> Result<Vec<u64>, crate::store::StoreError> {
+        let going: Vec<Pending> = msgs
+            .into_iter()
+            .map(|m| {
+                let ours = m.attachments.iter().map(PathBuf::from).collect();
+                // Already in the outbox's folder, and cleaned.
+                Pending { copying: false, ..self.pending(group, m, ours, false, seen, Some(was)) }
+            })
+            .collect();
+        let store = self.inner.store.lock().unwrap().clone();
+        if let Some(store) = store {
+            let saving = self.inner.outbox.lock().unwrap().saving.clone();
+            let _one = saving.lock().unwrap_or_else(|e| e.into_inner());
+            store.hand_over(was.id, &going.iter().map(Pending::saved).collect::<Vec<_>>())?;
+        }
+        let at: Vec<u64> = going.iter().map(|p| p.sent_at).collect();
+        self.inner.outbox.lock().unwrap().items.extend(going);
+        self.emit(vec![Change::Messages { group: *group }]);
+        for a in &at {
+            drop(self.spawn_attempt(*group, *a));
+        }
+        Ok(at)
+    }
+
+    /// A message about to be on its way out: its timestamp, its place in
+    /// line. Not in the outbox yet, nor kept.
+    fn pending(&self, group: &GroupId, mut msg: OutgoingMessage, temp: Vec<PathBuf>, in_line: bool, seen: u64, scheduled: Option<Was>) -> Pending {
         // Our newest message here: a new one goes after it.
         let floor = self.messages(group, 20, None).iter().filter(|m| m.is_me).map(|m| m.sent_at).max().unwrap_or(0);
         let total = files_size(&msg.attachments);
         let now = crate::now_ms();
-        // Before the upload: what comes in during it stays unread.
-        let seen = self.acting(group);
         let place = self.place_of(group);
         // The app's copies of picked files are this message's now.
         let mut temp = temp;
@@ -476,28 +518,23 @@ impl Client {
         // not outlive the app. Copied by its attempt, not here: where the
         // copy can't clone (Android), a big video would hold up Send.
         let copying = !msg.attachments.is_empty() && self.outbox_dir().is_some();
-        {
-            let mut ob = self.inner.outbox.lock().unwrap();
-            ob.items.push(Pending {
-                group: *group,
-                sent_at,
-                msg,
-                queued_at: now,
-                seen,
-                temp,
-                view: SendingView { stage: SendStage::Preparing, total, can_cancel: true, ..Default::default() },
-                progress: Some(self.progress_for(*group, sent_at)),
-                turn,
-                last_emit: Instant::now(),
-                place,
-                copying,
-                moving: None,
-                post,
-            });
+        Pending {
+            group: *group,
+            sent_at,
+            msg,
+            queued_at: now,
+            seen,
+            temp,
+            view: SendingView { stage: SendStage::Preparing, total, can_cancel: true, ..Default::default() },
+            progress: Some(self.progress_for(*group, sent_at)),
+            turn,
+            last_emit: Instant::now(),
+            place,
+            copying,
+            moving: None,
+            post: None,
+            scheduled,
         }
-        self.save_send(group, sent_at);
-        self.emit(vec![Change::Messages { group: *group }]);
-        (sent_at, self.spawn_attempt(*group, sent_at))
     }
 
     /// Where a send's backend reports. It holds the client weakly, so an
@@ -519,9 +556,9 @@ impl Client {
     async fn attempt(&self, group: &GroupId, sent_at: u64) -> CResult<u64> {
         let found = {
             let mut ob = self.inner.outbox.lock().unwrap();
-            ob.get_mut(group, sent_at).and_then(|p| Some((p.progress.clone()?, p.seen, p.turn.take(), p.copying, p.post.clone())))
+            ob.get_mut(group, sent_at).and_then(|p| Some((p.progress.clone()?, p.seen, p.turn.take(), p.copying, p.post.clone(), p.scheduled.is_some_and(|w| w.alone))))
         };
-        let Some((progress, seen, turn, copying, post)) = found else { return Err(not_sending()) };
+        let Some((progress, seen, turn, copying, post, alone)) = found else { return Err(not_sending()) };
         if let Some(post) = post.as_ref().filter(|p| p.posted) {
             // Its message went before: only its thread is left to make.
             return self.finish_post(group, sent_at, sent_at, post).await;
@@ -611,8 +648,11 @@ impl Client {
                 ch.push(Change::Messages { group: *group });
                 self.emit(ch);
                 // Sent: read up to where it was pressed (not on failure or
-                // cancel, when nothing was said).
-                self.acted(group, seen);
+                // cancel, when nothing was said; nor by a scheduled one
+                // that went by itself, with nobody here).
+                if !alone {
+                    self.acted(group, seen);
+                }
                 self.run_deferred().await;
                 Ok(at)
             }
@@ -669,10 +709,13 @@ impl Client {
         // a refusal (a spam check too) stays as the backend gave it.
         let err = self.send_refusal(group, e);
         let why = err.user_text(crate::now_ms());
+        let mut alone = false;
         let view = {
             let mut ob = self.inner.outbox.lock().unwrap();
             let verify = matches!(&err, ClientError::Backend(e) if super::challenge::held_up(&mut ob, e));
             ob.get_mut(group, sent_at).map(|p| {
+                // Told now, so not again after a restart.
+                alone = p.scheduled.as_mut().is_some_and(|w| std::mem::take(&mut w.alone));
                 p.progress = None;
                 p.view = SendingView { stage: SendStage::Failed, total: p.view.total, error: Some(why), verify, file_gone, ..Default::default() };
                 p.view.clone()
@@ -681,6 +724,9 @@ impl Client {
         self.save_send(group, sent_at);
         if let Some(sending) = view {
             self.emit(vec![Change::Upload { group: *group, sent_at, sending }, Change::Messages { group: *group }]);
+        }
+        if alone {
+            self.tell_not_sent(group, crate::scheduled::FAILED);
         }
         Err(err)
     }
@@ -973,7 +1019,18 @@ impl Client {
         }
         if !saved.is_empty() {
             tracing::info!("{} unsent message(s) kept from before", saved.len());
+            // Scheduled ones the app closed on as they went: nobody saw.
+            let mut alone = vec![];
+            for s in saved.iter_mut() {
+                if s.scheduled.as_mut().is_some_and(|w| std::mem::take(&mut w.alone)) {
+                    alone.push((s.group, s.sent_at));
+                }
+            }
             self.inner.outbox.lock().unwrap().restore(saved);
+            for (g, at) in alone {
+                self.save_send(&g, at);
+                self.tell_not_sent(&g, crate::scheduled::MAYBE);
+            }
         }
     }
 

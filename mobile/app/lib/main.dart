@@ -24,6 +24,7 @@ import 'home.dart';
 import 'link_screen.dart';
 import 'move.dart';
 import 'native.dart';
+import 'scheduled_alarms.dart';
 import 'shake.dart';
 import 'store.dart';
 import 'system_bars.dart';
@@ -314,6 +315,7 @@ class _StartScreenState extends State<StartScreen> {
     final db = '${appDataDir()}/signal/presage.db';
     if (FileSystemEntity.typeSync(db) == FileSystemEntityType.notFound) {
       unawaited(NativeBackground.idle());
+      unawaited(LaterAlarms.stop());
       return;
     }
     setState(() => busy = true);
@@ -328,6 +330,7 @@ class _StartScreenState extends State<StartScreen> {
       // Never linked (or unlinked): nothing to open, nothing sent.
       await g.stop();
       unawaited(NativeBackground.idle());
+      unawaited(LaterAlarms.stop());
     } catch (e) {
       error = '$e';
     }
@@ -344,6 +347,8 @@ class _StartScreenState extends State<StartScreen> {
     FriendMapHub.start(store);
     MapExtrasHub.start(store);
     if (!store.demo) NativeBackground.defaultOn();
+    // After it: whether we stay connected is said to the alarms' words.
+    LaterAlarms.start(store);
     // The old app: stop once sigcord has moved (move.dart).
     watchForMove(store);
     // Locked, the account is open (messages come, calls ring) and its home

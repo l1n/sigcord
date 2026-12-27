@@ -92,7 +92,7 @@ impl Submit {
         Submit { ready: Rc::new(ready), ..self }
     }
 
-    fn press(&self, window: &mut Window, cx: &mut App) {
+    pub(crate) fn press(&self, window: &mut Window, cx: &mut App) {
         if (self.ready)(cx) {
             (self.go)(window, cx)
         }
@@ -137,10 +137,10 @@ fn ask_footer(ok: SharedString, danger: bool, on_ok: Rc<dyn Fn(&mut Window, &mut
         .gap_2()
         .pt_3()
         .child(Button::new("cancel").ghost().label("Cancel").on_click(|_, w, cx| w.close_dialog(cx)))
-        .child(Button::new("ok").with_variant(if danger { ButtonVariant::Danger } else { ButtonVariant::Primary }).label(ok).on_click(move |_, w, cx| {
+        .child(div().debug_selector(|| "ask-ok".into()).child(Button::new("ok").with_variant(if danger { ButtonVariant::Danger } else { ButtonVariant::Primary }).label(ok).on_click(move |_, w, cx| {
             on_ok(w, cx);
             w.close_dialog(cx);
-        }))
+        })))
 }
 
 /// Ask before doing something hard to undo: core's question (a Confirm

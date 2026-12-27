@@ -54,7 +54,7 @@ fn handle(s: &Arc<Session>, req: CardReq) -> anyhow::Result<Value> {
             c.dismiss_history_card();
             Value::Null
         }
-        CardReq::LinkAgainAsk => serde_json::to_value(guild_core::asks::link_again_confirm())?,
+        CardReq::LinkAgainAsk => serde_json::to_value(c.scheduled_leaving(guild_core::scheduled::Leaving::Relink))?,
         CardReq::LinkAgain => {
             s.rt.block_on(c.link_again())?;
             Value::Null

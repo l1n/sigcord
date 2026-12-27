@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'background.dart' show NativeBackground;
 import 'backups.dart' show BackupMade;
 import 'main.dart' show appNavigator;
+import 'scheduled_alarms.dart';
 import 'store.dart' show GuildStore, Json;
 import 'theme.dart';
 import 'updates.dart';
@@ -40,6 +41,7 @@ Future<void> stopHere(GuildStore store) async {
     (_) => false,
   );
   unawaited(NativeBackground.setStay(false));
+  unawaited(LaterAlarms.stop());
   try {
     await store.guild.stop();
   } catch (e) {
