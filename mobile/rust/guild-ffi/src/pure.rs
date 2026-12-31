@@ -62,6 +62,9 @@
 //!   guild_core::notify_fold)
 //! reply_failed {group, server?, why} → Shown (a notification's Reply that didn't go;
 //!   notify_fold::reply_failed)
+//! unopened {group?, text?}           → {reply: Shown, buzz, away: Shown} (a notification's
+//!   Reply, a widget's Buzz, and that nothing comes in, while the account's files can't
+//!   be opened; notify_fold::reply_unopened)
 //! verify_words                       → {text, not_asking} (Verify's, guild_core::challenge)
 //! limits                             → {profile_name, report_note, listing_chars, poll_max_options, …}
 //!   (guild_core::limits: what the apps' boxes and counters allow)
@@ -71,6 +74,7 @@
 //! status_clear_at {choice, now, probes?} → ms, or null (MyPresenceView.clear_after's index;
 //!   probes: midnight_probes' moments with their offsets, for Today on a night the clocks change)
 //! search_count {hits}                → "1 Result", "50+ Results"
+//! account_here {db}                  → whether an account's files are here (its database's path)
 //! switch_empty {query}               → what an empty quick switcher says
 //! view_once_ext {path, name?, mime?} → "jpg", or null: it can't go view-once
 //! stage_files {waiting, adding}      → {take, notice?} (files: {path, name?, size?, mime?};
@@ -209,6 +213,7 @@ enum PureReq {
     UpdateConfig { text: String },
     NotifyFold { batch: Vec<Notification>, #[serde(default)] state: FoldState, #[serde(default)] open: Option<String>, now: u64, #[serde(default)] locked: bool },
     ReplyFailed { group: String, #[serde(default)] server: Option<String>, why: String },
+    Unopened { #[serde(default)] group: String, #[serde(default)] text: Option<String> },
     VerifyWords,
     Limits,
     VerifyAnswered { sent: usize },
@@ -216,6 +221,7 @@ enum PureReq {
     StatusLine { #[serde(default)] text: Option<String>, #[serde(default)] emoji: Option<String> },
     StatusClearAt { choice: usize, now: Local, #[serde(default)] probes: Vec<Local> },
     SearchCount { hits: usize },
+    AccountHere { db: String },
     SwitchEmpty { query: String },
     ViewOnceExt { path: String, #[serde(default)] name: String, #[serde(default)] mime: String },
     StageFiles { #[serde(default)] waiting: Vec<staging::File>, adding: Vec<staging::File> },
@@ -348,6 +354,7 @@ fn answer(r: PureReq) -> Option<Value> {
             json!({"gone": f.gone, "shown": f.shown, "wake_at": f.wake_at, "state": state})
         }
         PureReq::ReplyFailed { group, server, why } => json!(notify_fold::reply_failed(&group, server, why)),
+        PureReq::Unopened { group, text } => json!({"reply": notify_fold::reply_unopened(&group, text.as_deref()), "buzz": notify_fold::BUZZ_UNOPENED, "away": notify_fold::unopened()}),
         PureReq::Limits => json!(guild_core::limits::limits()),
         PureReq::VerifyWords => json!({"text": guild_core::challenge::VERIFY_TEXT, "not_asking": guild_core::challenge::NOT_ASKING}),
         PureReq::VerifyAnswered { sent } => json!(guild_core::challenge::answered(sent)),
@@ -355,6 +362,7 @@ fn answer(r: PureReq) -> Option<Value> {
         PureReq::StatusLine { text, emoji } => json!(guild_core::presence::status_line(text.as_deref(), emoji.as_deref())),
         PureReq::StatusClearAt { choice, now, probes } => json!(guild_core::presence::clear_at(choice, now, &probes)),
         PureReq::SearchCount { hits } => json!(guild_core::search::count_label(hits)),
+        PureReq::AccountHere { db } => json!(guild_core::at_rest::account_here(std::path::Path::new(&db))),
         PureReq::SwitchEmpty { query } => json!(guild_core::switcher::empty_words(&query)),
         PureReq::ViewOnceExt { path, name, mime } => json!(guild_core::outbox::view_once_ext(&path, &name, &mime)),
         PureReq::StageFiles { waiting, adding } => json!(staging::stage(&waiting, &adding)),

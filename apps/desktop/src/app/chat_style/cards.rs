@@ -5,6 +5,7 @@
 //! goes to one): what's widest is known once all are laid out, and they're
 //! painted after that.
 
+use super::super::rows::{self, Key};
 use super::*;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -16,14 +17,19 @@ const PAD: Pixels = px(8.);
 /// A draw's cards.
 pub(in crate::app) struct Cards {
     color: Rgba,
-    /// How far right each reaches.
-    right: Rc<RefCell<Vec<Pixels>>>,
+    /// How wide each is.
+    wide: Rc<RefCell<Vec<Pixels>>>,
+    /// How wide each message's words are, kept by the list (rows.rs): one
+    /// out of sight isn't made, and may be the widest.
+    known: Rc<RefCell<HashMap<Key, Pixels>>>,
 }
 
 /// A message's part of one.
 pub(in crate::app) struct Row {
     color: Rgba,
-    right: Rc<RefCell<Vec<Pixels>>>,
+    wide: Rc<RefCell<Vec<Pixels>>>,
+    known: Rc<RefCell<HashMap<Key, Pixels>>>,
+    key: Key,
     run: usize,
     first: bool,
     last: bool,
@@ -39,29 +45,32 @@ pub(in crate::app) struct Tints {
 }
 
 impl Cards {
-    pub(in crate::app) fn new(color: Rgba) -> Cards {
-        Cards { color, right: Default::default() }
+    pub(in crate::app) fn new(color: Rgba, known: Rc<RefCell<HashMap<Key, Pixels>>>) -> Cards {
+        Cards { color, wide: Default::default(), known }
     }
 
-    /// The next message's: the `first` of a run, and the `last`.
-    pub(in crate::app) fn row(&mut self, first: bool, last: bool) -> Row {
-        let mut right = self.right.borrow_mut();
-        if first || right.is_empty() {
-            right.push(px(0.));
+    /// The part of `m`, the `first` of a run or the `last`. `unmade`: this
+    /// begins a card, with these of its messages not made.
+    pub(in crate::app) fn row<'a>(&mut self, m: &MessageView, first: bool, last: bool, unmade: Option<impl Iterator<Item = &'a MessageView>>) -> Row {
+        let mut wide = self.wide.borrow_mut();
+        if let Some(unmade) = unmade {
+            let known = self.known.borrow();
+            wide.push(unmade.filter_map(|m| known.get(&rows::key(m)).copied()).fold(px(0.), Pixels::max));
         }
-        Row { color: self.color, right: self.right.clone(), run: right.len() - 1, first, last }
+        Row { color: self.color, wide: self.wide.clone(), known: self.known.clone(), key: rows::key(m), run: wide.len().saturating_sub(1), first, last }
     }
 }
 
 impl Row {
     /// `content` on it, in the message's `row`.
     pub(in crate::app) fn holds(self, row: Stateful<Div>, tints: Tints, content: Div) -> Stateful<Div> {
-        let Row { color, right, run, first, last } = self;
-        let widest = right.clone();
+        let Row { color, wide, known, key, run, first, last } = self;
+        let widest = wide.clone();
         let measure = canvas(
             move |b, _, _| {
-                let mut right = widest.borrow_mut();
-                right[run] = right[run].max(b.right());
+                let mut wide = widest.borrow_mut();
+                wide[run] = wide[run].max(b.size.width);
+                known.borrow_mut().insert(key, b.size.width);
             },
             |_, _, _, _| {},
         );
@@ -74,7 +83,7 @@ impl Row {
                 let by = window.scale_factor();
                 let snap = |y: Pixels| px((f32::from(y) * by).round() / by);
                 let (top, bottom) = (snap(b.top()), snap(b.bottom()));
-                let whole = Bounds::from_corners(point(b.left(), top), point(right.borrow()[run], bottom));
+                let whole = Bounds::from_corners(point(b.left(), top), point(b.left() + wide.borrow()[run], bottom));
                 let round = |on: bool| if on { ROUND } else { px(0.) };
                 let corners = Corners { top_left: round(first), top_right: round(first), bottom_left: round(last), bottom_right: round(last) };
                 let tint = if hitbox.is_hovered(window) { Some(tints.hover) } else { tints.bg };

@@ -1,10 +1,11 @@
 # Encryption at rest (`guild_core::at_rest`, `crates/guild-keystore`)
 
 What sigcord keeps on a device is encrypted there, as Signal's own apps do
-it. **It's built and switched off** (`at_rest::ENCRYPT_STORES`): turning it
-on moves people's real messages under a key, and that's the user's to
-decide. Off, no build moves a store, makes an encrypted one or makes a key;
-one that is encrypted already still opens.
+it. **It's on** (`at_rest::ENCRYPT_STORES`), the user's decision of 27
+December 2026: a new account is encrypted from its first byte, and one from
+before is moved over at one of its next starts. Off, no build moves a
+store, makes an encrypted one or makes a key; one that is encrypted already
+still opens.
 
 What it's for: a copy of the files without the device. A stolen disk with
 no FileVault or BitLocker, a backup, a synced or shared home folder, a
@@ -16,16 +17,19 @@ store what we ask, or read our memory.
 | What | Where | Holds | Encrypted |
 |---|---|---|---|
 | presage's `store.db` (`presage.db` on phones) | beside the rest | our keys and sessions, messages, contacts, groups | SQLCipher |
-| `messages.redb` | core's folder | every message; downloaded attachments, stickers, photos; unsent messages; our call links' admin passkeys | under redb, a block at a time |
+| `messages.redb` | core's folder | every message; downloaded attachments, stickers, photos; chats' wallpapers; unsent messages; our call links' admin passkeys | under redb, a block at a time |
 | `guild-state.json.z`, `friend-map.json.z` | core's folder | servers, groups, settings; friends' places | whole file |
-| `stickers`, `emoji`, `reports`, `apps`, `gif-search` (`.json`) | core's folder | habits, reports about people, a GIPHY key | whole file |
+| `stickers`, `emoji`, `picker`, `reports`, `apps`, `gif-search` (`.json`) | core's folder | habits, reports about people, a GIPHY key | whole file |
 | `gifs/`, `sticker_drafts/` | core's folder | saved GIFs, drafts | whole files |
 | `outbox/`, `outgoing/` | core's folder | files on their way out | whole files |
 | `send-log.jsonl` | beside `store.db` | a day of what we sent, whole | a record at a time |
 | `spam-tokens.json`, `sticker-packs.json` | beside `store.db` | who wrote to us; packs | whole file |
+| `other-account-<time>/` | core's folder | all of the above of an account linked here before (`linking::set_aside`) | as each file is |
 | the history transfer's archive | beside `store.db` | the phone's history | already, by Signal's format |
 | `history-transfer` | beside `store.db`, for at most an hour or so | that archive's key | whole file; one from before the switch stays plain until its transfer ends |
+| `restore-part-<id>/` | core's folder, until a restore is done | what a backup held | as each file is |
 | backups (`.sgbackup`) | where the person says | servers and messages | already, by their own key |
+| `move-in/` (Android) | our files, until it's restored | what the old app handed over ([updates](updates.md), The move) | already, as a backup; its key is only ever in memory |
 | `play/`, `view-once/` | core's folder | a video being played | **no**: players take a file. Emptied at each start; a view-once one as it closes |
 | files opened, shared, pasted, recorded or picked | the system's temp or cache folder | what another app or a player needs as a file | **no**, as Signal's aren't once handed over |
 | notification pictures (Mac, Windows) | the cache folder | senders' photos, an hour | **no**: the system reads them |
@@ -34,7 +38,7 @@ store what we ask, or read our memory.
 | the friend map's widgets (Android) | `map-widgets`, the app's no-backup folder | the same | whole file, always, by a Keystore key of its own |
 | map tiles | the cache folder | maps (their names say where was looked at) | **no** |
 | the debug log | the log folder | scrubbed of what was said and who | **no**: made to be shared |
-| `device-id`, `updates.json`, `appearance.json`, `shake.json`, `privacy.json` ([App lock](app-lock.md), read before anything opens), Android's preferences, the update cache | | settings; when scheduled messages are due | **no** |
+| `device-id`, `updates.json`, `appearance.json`, `zoom.json`, `shake.json`, `privacy.json` ([App lock](app-lock.md), read before anything opens), Android's preferences, the update cache | | settings; when scheduled messages are due; which account moved | **no** |
 
 Android's widgets draw in our own process, so their copy can be encrypted
 (`MapWidgets.kt`). Android hands files to other apps through
@@ -66,10 +70,10 @@ platform does.
 
 | | How |
 |---|---|
-| macOS, signed by a team | an item in the login keychain |
+| macOS, signed by a team | an item in the login keychain; one an ad hoc build left in `keys/` is found there and copied |
 | macOS, signed ad hoc (today) | wrapped by the Secure Enclave, into `keys/` |
 | iOS | a keychain item, this phone only, after its first unlock |
-| Android | wrapped by a key in Android Keystore (`Keys.kt`), into `keys/` |
+| Android | wrapped by a key in Android Keystore (`Keys.kt`), into `keys/`. A Keystore key for each of ours, so that making one can't replace the one another needs |
 | Windows | wrapped by DPAPI, into `keys/` |
 | Linux | the Secret Service's default keyring; in a sandbox, the portal's |
 
@@ -113,6 +117,13 @@ So an ad-hoc build uses the Enclave, and one signed by a team the keychain
   Holder can make, on the Mac that builds; and `bundle.sh` signing with it.
   Only our app reads the key without a question, and it moves with
   Migration Assistant.
+  The accounts encrypted before that day have their key in `keys/`, wrapped
+  by the Enclave, which asks who runs it nothing: the team's build finds it
+  there, copies it into the keychain and leaves it, so the ad hoc build
+  could still come back (`guild_keystore::Since`).
+  The App Store's build is another app, never given the direct one's files
+  ([mac-store](mac-store.md), Moving an existing install), so nothing has to
+  open there but what it made itself.
 - **A keychain access group** (the data protection keychain): the same
   certificate, and a provisioning profile in the app. Nothing over the last.
 - **A helper that never changes**: no certificate, but it gives the key to
@@ -127,16 +138,43 @@ Never plain by itself, and nothing is deleted. The words are core's
 | | What happens | The way on |
 |---|---|---|
 | Linux, no Secret Service, new account | asks before anything is kept | set one up and try again, or go on without encryption, by choice |
-| the same, an account in plain files | stays as it is; Privacy & Safety says why | tried at each start |
+| the same, an account in plain files | stays as it is; Privacy & Safety says why | tried again each time it has run a minute |
+| the same, gone on without by choice | plain, and Privacy & Safety says so | the same: with a keyring set up later, it's moved over |
 | the same, encrypted already | doesn't open, says so | start the keyring, try again |
 | a locked keychain or keyring | the system asks; closed, it doesn't open | try again |
 | a phone before its first unlock | iOS: waits, and tries again by itself every 5 s. Android starts nothing of ours before then (no `directBootAware`) | unlock it |
 | a phone's files on another device | the key isn't there | link again |
 | a key deleted, or another in its place | the same | bring it back and try again, or link again |
+| a key store that fails now and then (Android's is known for it) | asked again twice, within a second | |
+| one that refuses or fails three starts or tries in a row | says so, and offers to link again too | try again, or link again |
 
 Link again (`start_over`) sets the locked files aside in
 `locked-<time>/`, with the journal that names their key, so they open if
 the key turns up.
+
+### Outside the app
+
+Notifications, their buttons and the home screen's widgets are there while
+the account isn't (`lib/shut.dart`, both phones).
+
+* **A button pressed then** waits for the account to open, and the phone
+  keeps us running for it (Android two minutes, iOS half of one). If it
+  can't open, or hasn't just before that ends (a big account being
+  encrypted), a reply isn't dropped unsaid: a notification says it wasn't
+  sent and has what was typed, as no chat could keep it. With App lock on
+  it says only that. Android shows a reply in its chat's notification at
+  once, as if it had gone, and goes on after we've cancelled that one, so
+  another first takes its place. A widget's Buzz says so in its line. Mark
+  As Read says nothing: the chat is unread still.
+* **Nothing comes in** meanwhile, and with Stay connected on Android goes on
+  saying "Connected for messages and calls". So a notification says it can't
+  open them, unless sigcord is in front and does; once, though every start
+  finds it again, until one opens the account.
+* **Widgets** have a copy of their own, under a key of its own (Android's
+  `MapWidgets.kt`), and go on showing it, with its age.
+* **After Link again** nothing may show whom the old account knew: the
+  widgets' copy, our notifications, and the chats the launcher and the share
+  sheet offer all go. So they do at any start with no account here.
 
 ## Moving a store over
 
@@ -153,7 +191,9 @@ sure nothing else has them open.
 
 - **`store.db`**: SQLCipher's own `sqlcipher_export`, then every table's
   rows compared by a hash, `integrity_check`, and an open as the app opens
-  it (`guild-presage/src/at_rest.rs`).
+  it (`guild-presage/src/at_rest.rs`). An app that ended with it open, as
+  the desktop's always does, leaves a `-shm` beside it, and SQLite, alone
+  with a database, neither uses that nor deletes it; so we do, once closed.
 - **`messages.redb`**: its bytes, block by block, compared after. `pages.rs`
   says how a block torn by a power cut can't lose the store.
 
@@ -172,6 +212,12 @@ which couldn't open encrypted files. So:
 
 A new account is encrypted from the first byte, with no steps.
 
+**A move that never finishes** (it fails, or the system ends the app each
+time) mustn't keep the account from opening. The journal counts each one
+before it begins; after three the account opens as it is, and it's tried
+once a day until one finishes. A disk without the room isn't counted: that
+is seen before anything is written.
+
 **An older build by hand** after that finds `store.db` "not a database",
 says so (on a Mac only in the terminal: it quits), and changes nothing.
 Installing the newer one again carries on.
@@ -186,6 +232,40 @@ reuses them, and nothing we write can reach them. File-system snapshots
 (APFS, Btrfs) and backups (Time Machine) keep the plain files for as long
 as they keep anything. Only the disk's own encryption (FileVault,
 BitLocker, LUKS; phones have it) covers what was plain before.
+
+## Trying it by hand
+
+guild-presage's `a_made_up_account` (`src/made_up.rs`) makes the folder of a
+linked account that never was, in plain files as the apps kept them, of any
+size. Its keys are made up, so nothing may open it with a network: they
+mustn't be tried on Signal's servers.
+
+- **Android**: `scripts/at_rest_itest.py`, on an emulator with its network
+  cut off: an update across the move, kills, a key that's gone, a full
+  disk, a start with no window, a restart with a PIN, two gigabytes.
+- **The desktop**: `at_rest/by_hand.rs` in `sandbox-exec`: one start as far
+  as the account being open, with no window, as often as wanted.
+
+## If it goes wrong for people
+
+The next release can stop it: set `ENCRYPT_STORES` back to false (the commit
+that turned it on does nothing else, so `git revert` it). Then
+
+- an account not moved yet stays in plain files, whether or not its key was
+  made;
+- one that's moved, or was stopped half way, opens as before, goes on being
+  written encrypted, and its plain copy goes once it has proved itself;
+- a new account is plain, as before the switch.
+
+Turned on once more, the rest are moved at their next starts.
+(`switched_off_again_moves_no_one_and_leaves_the_moved`.) What no release can
+do is turn an encrypted account back into a plain one, or go back to a build
+from before `at_rest`: that one can't read them.
+
+Updates reach a device through its own account ([updates](updates.md)), so
+one whose account doesn't open gets no next release by itself: its person
+has to install that by hand. That's why no failure of the move keeps an
+account shut, and only a key that can't be had does.
 
 ## What it costs
 
@@ -213,7 +293,12 @@ GB of store.db (8 to encrypt, 15 to compare). It needs as much free room
 again, and 200 MB. The start waits for it, off the UI thread: anything over
 half a second shows a window (on phones, the start screen) with how far it
 is. Signal's servers hold what comes meanwhile. Files grow by under 1%.
-Not measured on a phone's storage at this size.
+An account of 3.1 GB (2.1 of them messages.redb) took 19 s on the Mac, the
+whole start, and 62 s on an Android emulator. The app can't be used
+meanwhile. The move itself holds about 100 MB in memory. (Using that
+messages.redb took 1.2 GB on the Mac, plain or encrypted, all of it redb's
+own cache: now 32 MB, see [picture-memory](picture-memory.md), Core's own.)
+Not measured on a phone.
 
 ## Backups, and Android's move
 
@@ -284,15 +369,40 @@ database and its folder among them (`GRDBDatabaseStorageAdapter.swift`,
   client whose words are searched for in the bytes of every file; backups
   plain to encrypted, to another key, and back.
 - The real SQLCipher (`guild-presage/tests/encrypted_store.rs`): made-up
-  tables of every type compared both ways, a write-ahead log left by a
-  kill, a database open elsewhere, an older build's attempt.
+  tables of every type compared both ways, all that a kill leaves beside it
+  (log and index), a database open elsewhere, an older build's attempt.
+- The desktop's real start over made-up accounts (`by_hand.rs`), its network
+  cut off: before, during and after the move; ended in its first minute;
+  the next build, signed anew; the key gone, damaged and back; a full disk,
+  before it and half way. 3.1 GB, killed at 24 random moments, opened
+  whole each time: 18 fell in the copying, one among the renames, five when
+  it was over. (Core's tests stop it at every rename.)
+- Every suite with all vaults encrypted (`Vault::plain` made to give one
+  with a key, on a branch never merged): what failed read files' raw bytes,
+  but for one real fault, an upload's size taken from our encrypted copy.
 - Key stores: a throwaway keychain and the Enclave on a Mac; a stand-in
   Secret Service on a private D-Bus, and once by hand GNOME Keyring 51 on
   one (`a_real_secret_service`); DPAPI under Wine.
-- On devices, `--dart-define=SG_AT_REST_SELFTEST=true` moves a made-up
-  account with the phone's own key store and says PASS: Android 14's
-  emulator and iOS 26.3's simulator.
+- Android 14's emulator, as `scripts/at_rest_itest.py` goes through it,
+  over the APKs of releases 97 and 98: the new build ended in its first
+  minute, the old one back, the move, the next update; the key gone, spoilt
+  and given up on; started by Android with no window; restarted with a PIN;
+  a full disk, before and half way; 3.1 GB, killed at random
+  in three moves running, then left plain, and moved a day later.
+- The same emulator, by hand, over a made-up account of the demo's servers
+  and chats that the app had encrypted itself, no network, sigcord ended
+  first: App lock at a start; the widgets; a text and a picture shared to
+  it; messages scheduled, Stay connected on and off, and over a restart; a
+  notification's Mark As Read and Reply, from the lock screen too; most of
+  them with the key gone as well. Backups from 98 into 99 and back, and the
+  move to `com.noblejury.sigcord` with either side encrypted and the other
+  not. (The demo has no files, so `./dev itest` says nothing of these.)
+- iOS 26.3's simulator, by `--dart-define=SG_AT_REST_SELFTEST=true`: a
+  made-up account moved with its own keychain. By hand, a build that can
+  reach nothing: App lock, a picture shared from Photos, the widgets with
+  sigcord ended and with the key gone, Link again.
 
-Untried: a real account; a real Windows; KWallet and KeePassXC; a phone
-restarted and still locked; a restore to another phone; a build signed by a
-team; a self-update across the move.
+Untried: a real account; a real phone, with its own idea of how much memory
+and time an app may take; an iPhone restarted and still locked (a simulator
+has no such state); a real Windows; KWallet and KeePassXC; a restore to
+another phone; a build signed by a team.

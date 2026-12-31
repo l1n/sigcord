@@ -13,6 +13,7 @@ import 'dms.dart' show PersonAvatar;
 import 'emoji.dart' show EmojiText;
 import 'native.dart' show NativeError;
 import 'people_picker.dart';
+import 'pictures.dart';
 import 'pure.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -245,7 +246,7 @@ class _NewGroupScreenState extends State<NewGroupScreen> {
             onPressed: _pickPhoto,
             icon: photo == null
                 ? CircleAvatar(radius: 22, backgroundColor: Palette.input, child: Icon(Icons.add_a_photo_outlined, size: 20, color: Palette.muted))
-                : CircleAvatar(radius: 22, backgroundImage: FileImage(File(photo!))),
+                : CircleAvatar(radius: 22, backgroundImage: filling(FileImage(File(photo!)), 44, context)),
           ),
           const SizedBox(width: 8),
           Expanded(

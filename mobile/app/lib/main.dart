@@ -27,10 +27,12 @@ import 'move.dart';
 import 'move_in.dart';
 import 'move_restore.dart' show wantWords;
 import 'native.dart';
+import 'pictures.dart' show PictureMemory;
 import 'pure.dart';
 import 'scheduled_alarms.dart';
 import 'screen_reader.dart' show ReaderOn;
 import 'shake.dart';
+import 'shut.dart';
 import 'slow_wait.dart';
 import 'store.dart';
 import 'system_bars.dart';
@@ -49,6 +51,7 @@ Future<void> main() async {
   Appearance.instance.load(File('${appDataDir()}/appearance.json'));
   // Shaking opens Debug log, from wherever the app is (shake.dart).
   ShakeToOpen.instance.start(File('${appDataDir()}/shake.json'), appNavigator);
+  PictureMemory.instance.start();
   Twemoji.registerLicense();
   await Twemoji.load();
   NativeFiles.listen();
@@ -123,7 +126,7 @@ String androidPackage() {
 }
 
 class StartScreen extends StatefulWidget {
-  const StartScreen({super.key, this.release = kReleaseMode, this.flavour = buildFlavour, this.linkNow = false});
+  const StartScreen({super.key, this.release = kReleaseMode, this.flavour = buildFlavour, this.linkNow = false, this.files});
 
   /// Straight to a code: the person chose Link Again (link_again.dart).
   final bool linkNow;
@@ -131,6 +134,9 @@ class StartScreen extends StatefulWidget {
   /// The build's mode and flavour (tests set them).
   final bool release;
   final String flavour;
+
+  /// The folder an account's files are looked for in (tests have their own).
+  final String? files;
 
   @override
   State<StartScreen> createState() => _StartScreenState();
@@ -220,6 +226,7 @@ class _StartScreenState extends State<StartScreen> {
         call: (m, [args = const {}]) => g.call(m, args),
         changes: g.changes,
         show: (o) {
+          Shut.opening(o);
           _openingGuild = g;
           if (mounted) setState(() => opening = o);
         },
@@ -374,6 +381,7 @@ class _StartScreenState extends State<StartScreen> {
   /// now (it isn't kept: the old app has to hand it over again).
   void _noAccount() {
     unawaited(MoveNative().account(false));
+    unawaited(Shut.forget());
     if (OldApp.instance.refused) {
       OldApp.instance.refused = false;
       if (mounted) setState(() => error = notTakenWords(const {}));
@@ -463,8 +471,8 @@ class _StartScreenState extends State<StartScreen> {
 
   /// Open the linked account, if this phone has one; otherwise stay here.
   Future<void> _resume() async {
-    final db = '${appDataDir()}/signal/presage.db';
-    if (FileSystemEntity.typeSync(db) == FileSystemEntityType.notFound) {
+    final db = _db;
+    if (!Pure.accountHere(db)) {
       unawaited(NativeBackground.idle());
       unawaited(LaterAlarms.stop());
       _noAccount();
@@ -596,8 +604,11 @@ class _StartScreenState extends State<StartScreen> {
 
   /// An account's files are here, from the first frame on: its opening, and
   /// what's in the way of that, are in the app's own look. Somebody who
-  /// linked long ago isn't shown the way in.
-  late bool _has = FileSystemEntity.typeSync('${appDataDir()}/signal/presage.db') != FileSystemEntityType.notFound;
+  /// linked long ago isn't shown the way in. Core looks: a move to encrypted
+  /// files, cut short, has the database under another name.
+  late bool _has = Pure.accountHere(_db);
+
+  String get _db => '${widget.files ?? '${appDataDir()}/signal'}/presage.db';
 
   bool get _demoOffered => flavourShows(name: widget.flavour, release: widget.release)['demo'] == true;
 

@@ -175,7 +175,10 @@ fn a_video_in_the_chat_then_the_viewer(cx: &mut TestAppContext) {
     cx.update(|_, cx| {
         let Some(Info::Ready(i)) = w.app.read(cx).playback.infos.get(&a.id) else { panic!("it couldn't be read") };
         assert_eq!((i.dims, i.duration.map(|d| d.round())), ((320, 180), Some(120.)));
-        assert_eq!(i.poster.as_deref().map(colour), Some("red"));
+        let poster = w.runtime.block_on(i.poster.as_ref().unwrap().bytes(cx)).unwrap();
+        let poster = guild_core::pictures::decode(&poster, |own| own, true, 0).unwrap().frames.remove(0);
+        let poster = RenderImage::new(vec![image::Frame::new(image::RgbaImage::from_raw(poster.width, poster.height, poster.pixels).unwrap())]);
+        assert_eq!(colour(&poster), "red");
     });
     assert!(status(&w, cx).is_none(), "in the chat it doesn't play");
 

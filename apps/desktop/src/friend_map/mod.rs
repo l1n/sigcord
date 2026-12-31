@@ -47,6 +47,7 @@ use gpui_kit::component::button::*;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::*;
+use crate::pictures::img;
 use gpui_kit::*;
 use guild_core::friend_map::no_location::NoLocation;
 use guild_core::friend_map::person::{Pick, TickFor};
@@ -78,6 +79,8 @@ static TILES: OnceLock<Arc<Tiles>> = OnceLock::new();
 
 /// Disk space map tiles may take.
 const TILE_CACHE: u64 = 200 << 20;
+/// Tiles kept drawn up: many windows' worth.
+const MOST_SLOTS: usize = 400;
 /// Tiles fetched at once.
 const LOADS: usize = 6;
 /// Where the demo opens: its friends are around the Marina.
@@ -949,9 +952,6 @@ impl MapScreen {
                 };
                 s.slots.insert((z, x, y), slot);
                 s.names.tiles += 1;
-                if s.slots.len() > 400 {
-                    s.slots.retain(|_, v| !matches!(v, Slot::Failed(_)));
-                }
                 cx.notify();
             });
         })
@@ -977,6 +977,10 @@ impl MapScreen {
                 }
             }
         }
+        // Far from here, or another zoom's: `Tiles` has them on the disk.
+        if self.slots.len() > MOST_SLOTS {
+            self.slots.retain(|k, s| matches!(s, Slot::Loading) || all.contains(k));
+        }
         self.want_tiles(all, cx);
     }
 
@@ -992,7 +996,7 @@ impl MapScreen {
     }
 
     /// The app's, so one that comes late or changes shows here too.
-    fn photo(&mut self, aci: &Aci, cx: &mut Context<Self>) -> Option<Arc<Image>> {
+    fn photo(&mut self, aci: &Aci, cx: &mut Context<Self>) -> Option<crate::pictures::Held> {
         self.app.update(cx, |a, cx| a.photo(&aci.0, cx)).ok().flatten()
     }
 

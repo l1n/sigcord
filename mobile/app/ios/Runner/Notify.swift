@@ -156,6 +156,7 @@ final class NotifyChannel: NSObject, UNUserNotificationCenterDelegate {
         DispatchQueue.main.async { result(granted) }
       }
     case "show":
+      if args["away"] as? Bool == true, UIApplication.shared.applicationState == .active { return result(nil) }
       posting.async { NotifyChannel.show(args) }
       result(nil)
     // The last run's, of which Dart knows nothing (App lock).
@@ -199,6 +200,11 @@ final class NotifyChannel: NSObject, UNUserNotificationCenterDelegate {
       result(launchTarget)
       launchTarget = nil
     // Mark read and Reply presses from before Dart was listening.
+    // No account here any more: nothing says whom it knew (lib/shut.dart).
+    case "forget":
+      posting.async { center.removeAllDeliveredNotifications() }
+      INInteraction.deleteAll(completion: nil)
+      result(nil)
     case "takeActions":
       dartReady = true
       result(pending.map { $0.action })

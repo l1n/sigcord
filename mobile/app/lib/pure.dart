@@ -51,6 +51,10 @@ class Pure {
     return DynamicLibrary.open(hostLibrary);
   }
 
+  /// Bytes of decoded pictures to keep that aren't on the screen
+  /// (pictures::KEPT_ON_A_PHONE).
+  static int get pictureBudget => call('picture_budget') as int;
+
   /// [method] with [params], answered by core: its `ok`. Throws
   /// [PureError] if core refuses.
   static dynamic call(String method, [Map<String, dynamic> params = const {}]) {
@@ -583,6 +587,15 @@ class Pure {
   static Map<String, dynamic> replyFailed(String group, String? server, String why) =>
       (call('reply_failed', {'group': group, 'server': server, 'why': why}) as Map).cast<String, dynamic>();
 
+  /// While the account's files can't be opened: the notification for a
+  /// notification's Reply, with what was typed ([text]), a widget's Buzz's
+  /// line, and the notification that nothing comes in
+  /// (notify_fold::reply_unopened, unopened).
+  static ({Map<String, dynamic> reply, String buzz, Map<String, dynamic> away}) unopened([String group = '', String? text]) {
+    final r = call('unopened', {'group': group, 'text': text}) as Map;
+    return (reply: (r['reply'] as Map).cast<String, dynamic>(), buzz: r['buzz'] as String, away: (r['away'] as Map).cast<String, dynamic>());
+  }
+
   /// Core's limits for boxes, counters and buttons (guild_core::limits):
   /// {profile_name, profile_about, report_note, gif_page, listing_chars,
   /// listing_tags, form_value, webhook_name, poll_min_options,
@@ -675,6 +688,10 @@ class Pure {
 
   /// Message search's heading: "1 Result", "50+ Results".
   static String searchCount(int hits) => call('search_count', {'hits': hits}) as String;
+
+  /// Whether an account's files are here, [db] its database: one whose move
+  /// to encrypted files was cut short may have it under another name.
+  static bool accountHere(String db) => call('account_here', {'db': db}) as bool;
 
   /// What an empty quick switcher says for [query].
   static String switchEmpty(String query) => call('switch_empty', {'query': query}) as String;

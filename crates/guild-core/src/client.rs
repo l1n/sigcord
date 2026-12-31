@@ -416,6 +416,8 @@ fn save_snapshot(dir: &PathBuf, snap: &EngineSnapshot, vault: &Vault) -> std::io
 
 /// How long a profile is taken to be as it was.
 const PROFILE_FRESH: std::time::Duration = std::time::Duration::from_secs(600);
+/// Bytes of people's photos kept once that has passed.
+const PHOTOS_KEPT: usize = 8 << 20;
 
 /// When to say a profile was asked for: one that couldn't be had `misses`
 /// times running is asked for again in 20 seconds, then after twice as long
@@ -2515,7 +2517,9 @@ impl Client {
         if changes() != asked {
             return (p, avatar);
         }
-        if cache.len() > 2000 {
+        // Old ones are asked for again anyway.
+        let photos: usize = cache.values().filter_map(|c| c.1.as_ref()).map(|b| b.len()).sum();
+        if cache.len() > 2000 || photos > PHOTOS_KEPT {
             cache.retain(|_, (_, _, at)| at.elapsed() < FRESH);
         }
         let misses = {
@@ -2530,6 +2534,13 @@ impl Client {
         };
         cache.insert(who.clone(), (p.clone(), avatar.clone(), asked_at(std::time::Instant::now(), misses)));
         (p, avatar)
+    }
+
+    /// The system is short of memory: let go of what's on the disk, or can
+    /// be asked for again.
+    pub fn let_go_of_memory(&self) {
+        self.inner.sticker_cache.lock().unwrap().clear();
+        self.inner.profiles.lock().unwrap().retain(|_, (_, _, at)| at.elapsed() < PROFILE_FRESH);
     }
 
     /// Share our presence (online, idle, do not disturb), or stop.

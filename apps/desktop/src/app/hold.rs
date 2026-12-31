@@ -5,6 +5,7 @@
 //! message under the one gone to. So it's put back, in the draw that would
 //! move it, until something else scrolls the list.
 
+use super::rows::Scroll;
 use super::*;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -40,7 +41,7 @@ impl Hold {
 
     /// Drawing the list: its message to the top again, unless the list has
     /// been scrolled since, or the message (`item` finds it) is gone.
-    pub(super) fn keep(&self, scroll: &ScrollHandle, item: impl FnOnce(&str, u64) -> Option<usize>) {
+    pub(super) fn keep(&self, scroll: &Scroll, item: impl FnOnce(&str, u64) -> Option<usize>) {
         let mut held = self.0.borrow_mut();
         let Some(h) = held.as_mut() else { return };
         // To the last bit: a trackpad begins a scroll by less than a pixel.
@@ -57,7 +58,7 @@ impl Hold {
     /// Goes after the list, in the same parent: notes where it ended up.
     /// Anywhere else than its message (sent to the bottom in this draw),
     /// it's let go.
-    pub(super) fn after(&self, scroll: &ScrollHandle) -> impl IntoElement {
+    pub(super) fn after(&self, scroll: &Scroll) -> impl IntoElement {
         let (held, scroll) = (self.0.clone(), scroll.clone());
         canvas(
             move |_, _, _| {

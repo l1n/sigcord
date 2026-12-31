@@ -13,6 +13,10 @@ pub(super) struct Downloads {
     comes: HashMap<String, bool>,
     /// Asked for here: fetched whatever the settings say.
     asked: HashSet<String>,
+    /// Fetched before they were drawn ([`GuildApp::fetch_unseen`]).
+    fetched: HashSet<String>,
+    /// How often what may come changed.
+    turn: u64,
 }
 
 impl GuildApp {
@@ -50,14 +54,66 @@ impl GuildApp {
     /// `Change::Downloads`: what may come is asked again as it's drawn.
     pub(super) fn downloads_changed(&mut self, cx: &mut Context<Self>) {
         self.downloads.comes.clear();
+        self.downloads.turn += 1;
         cx.notify();
+    }
+
+    /// What drawing a message does besides, for all that are held: those out
+    /// of sight aren't drawn (rows.rs). A burst on one is over by the time
+    /// it's scrolled to, and its files come now: Signal's servers keep one
+    /// for some 45 days. Once each time what's held changes.
+    pub(super) fn see_held(&mut self, held: &rows::Shared, scroll: &rows::Scroll, cx: &mut Context<Self>) {
+        if !scroll.files_wanted(self.downloads.turn) {
+            return;
+        }
+        for m in held {
+            for r in &m.reactions {
+                self.burst_started(m, r);
+            }
+            if m.deleted || m.view_once || self.flagged_hidden(m) {
+                continue;
+            }
+            for a in &m.attachments {
+                if !self.comes(a) {
+                    continue;
+                }
+                match guild_core::media::kind(a) {
+                    // (On its way since `comes` was asked.)
+                    Kind::Voice | Kind::File => {}
+                    Kind::Picture if !a.content_type.eq_ignore_ascii_case("image/gif") => {
+                        self.attachment_image(&AttSrc::Remote(a.clone()), cx);
+                    }
+                    _ => self.fetch_unseen(a),
+                }
+            }
+            let contacts = m.special.iter().flat_map(|s| &s.contacts).filter_map(|c| c.avatar.as_ref());
+            for a in m.previews.iter().filter_map(|p| p.image.as_ref()).chain(contacts).chain(&m.webhook_avatar) {
+                self.attachment_image(&AttSrc::Remote(a.clone()), cx);
+            }
+        }
+    }
+
+    /// A video or GIF: its player's copy is made once it's drawn.
+    fn fetch_unseen(&mut self, a: &Attachment) {
+        if !self.downloads.fetched.insert(a.id.clone()) {
+            return;
+        }
+        let (c, a, chat) = (self.client.clone(), a.clone(), self.selected_gid());
+        self.rt.spawn(async move {
+            if let Err(e) = c.fetch_ahead(&a, chat.as_ref()).await {
+                tracing::debug!("not fetched ahead: {e}");
+            }
+        });
     }
 
     /// Deleted from this computer: what was made of them goes too.
     pub(super) fn files_deleted(&mut self, ids: &[String], cx: &mut Context<Self>) {
         for id in ids {
             self.downloads.asked.remove(id);
-            self.attachments.remove(id);
+            self.downloads.fetched.remove(id);
+            if let Some(Loaded::Image(p, _)) = self.attachments.remove(id) {
+                pictures::forget(&p, cx);
+            }
             self.voice_files.remove(id);
             self.forget_played(id);
         }

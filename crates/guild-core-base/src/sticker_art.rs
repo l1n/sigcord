@@ -1,12 +1,8 @@
 //! Decoding a sticker for the screen (see DESIGN.md, Stickers): every
 //! frame of a PNG, APNG, WebP or GIF (still or animated), scaled down to the
 //! size it's drawn at. Signal's stickers are 512 px; a picker cell needs a
-//! quarter of that, so decoding at full size held 16 times the memory.
-//! Here rather than in the desktop app so it's built optimised there even
-//! in a debug build (the image crate's generic code is compiled where it's
-//! used), and tested once.
-
-use image::AnimationDecoder as _;
+//! quarter of that, so decoding at full size held 16 times the memory. The
+//! decoding itself is every picture's (pictures.rs).
 
 /// One frame, ready to draw.
 #[derive(Clone, Debug)]
@@ -19,60 +15,14 @@ pub struct Frame {
     pub delay_ms: u32,
 }
 
-/// Frames shorter than this show for 100 ms instead, as browsers treat
-/// GIFs that ask for 0 or 10 ms.
-const MIN_DELAY_MS: u32 = 20;
-
 /// Decode `bytes` to fit `px` square (never enlarged).
 pub fn decode(bytes: &[u8], px: u32, bgra: bool) -> Result<Vec<Frame>, String> {
-    let cursor = || std::io::Cursor::new(bytes);
-    let frames: Vec<image::Frame> = match crate::emoji::image_format(bytes) {
-        Some(crate::emoji::ImageFormat::Apng) => image::codecs::png::PngDecoder::new(cursor())
-            .and_then(|d| d.apng())
-            .and_then(|d| d.into_frames().collect_frames())
-            .map_err(|e| e.to_string())?,
-        Some(crate::emoji::ImageFormat::Webp) => {
-            let d = image::codecs::webp::WebPDecoder::new(cursor()).map_err(|e| e.to_string())?;
-            if d.has_animation() {
-                d.into_frames().collect_frames().map_err(|e| e.to_string())?
-            } else {
-                vec![image::Frame::new(image::DynamicImage::from_decoder(d).map_err(|e| e.to_string())?.to_rgba8())]
-            }
-        }
-        // A GIF sent as a picture (the chat's GIFs, playback.rs on the desktop).
-        _ if bytes.starts_with(b"GIF8") => image::codecs::gif::GifDecoder::new(cursor())
-            .and_then(|d| d.into_frames().collect_frames())
-            .map_err(|e| e.to_string())?,
-        _ => vec![image::Frame::new(image::load_from_memory(bytes).map_err(|e| e.to_string())?.to_rgba8())],
+    let fit = |(w, h): (u32, u32)| {
+        let scale = (px as f32 / w.max(h) as f32).min(1.0);
+        let side = |n: u32| ((n as f32 * scale).round() as u32).max(1);
+        (side(w), side(h))
     };
-    if frames.is_empty() {
-        return Err("no frames".into());
-    }
-    Ok(frames
-        .into_iter()
-        .map(|f| {
-            let (n, d) = f.delay().numer_denom_ms();
-            let ms = if d == 0 { 0 } else { n / d };
-            let buf = f.into_buffer();
-            let (w, h) = buf.dimensions();
-            let scale = (px as f32 / w.max(h) as f32).min(1.0);
-            let mut buf = if scale < 1.0 {
-                let (nw, nh) = (((w as f32 * scale).round() as u32).max(1), ((h as f32 * scale).round() as u32).max(1));
-                // Area averaging: as smooth as a filter when shrinking, and
-                // several times quicker than resize's Triangle.
-                image::imageops::thumbnail(&buf, nw, nh)
-            } else {
-                buf
-            };
-            if bgra {
-                for p in buf.chunks_exact_mut(4) {
-                    p.swap(0, 2);
-                }
-            }
-            let (width, height) = buf.dimensions();
-            Frame { width, height, pixels: buf.into_raw(), delay_ms: if ms < MIN_DELAY_MS { 100 } else { ms } }
-        })
-        .collect())
+    Ok(crate::pictures::decode(bytes, fit, bgra, usize::MAX)?.frames)
 }
 
 #[cfg(test)]

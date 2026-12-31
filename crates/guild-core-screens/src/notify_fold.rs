@@ -538,6 +538,32 @@ pub fn reply_failed(group: &str, server: Option<String>, why: String) -> Shown {
     }
 }
 
+/// A reply typed in a notification that no chat can keep, as the account's
+/// files can't be opened, or not in time: the notification has what was
+/// typed (`text`; none where App lock is on, which shows nothing of a chat).
+pub fn reply_unopened(group: &str, text: Option<&str>) -> Shown {
+    let why = "sigcord couldn't open your messages, so it wasn't sent.";
+    reply_failed(group, None, match text {
+        Some(t) => format!("{why} You wrote: “{t}”"),
+        None => why.into(),
+    })
+}
+
+/// Nothing comes in then, and a phone that has sigcord running in its
+/// pocket would show no sign of it.
+pub fn unopened() -> Shown {
+    Shown {
+        tag: "unopened".into(),
+        stack: Some("unopened".into()),
+        title: "sigcord can't open your messages".into(),
+        body: "No messages or calls come in until it can. Open sigcord to see why.".into(),
+        ..Default::default()
+    }
+}
+
+/// And a widget's Buzz then, in its friend's line.
+pub const BUZZ_UNOPENED: &str = "Not sent: open sigcord";
+
 /// The chat a notification's tag stands for, for an app that gets only the
 /// tag back when it's pressed: a chat's own, a failed reply's, a scheduled
 /// message's that wasn't sent, or that of reactions in it. None for a summary or an event's reminder. (Groups are
@@ -612,6 +638,11 @@ mod tests {
         assert_ne!(reply_failed("g2", None, "No".into()).stack, failed.stack);
         assert_eq!(tag_chat(&chat.tag), Some("g1+/="));
         assert_eq!(tag_chat(&failed.tag), Some("g1+/="));
+        // One no chat can keep has what was typed, unless App lock is on.
+        let lost = reply_unopened("g1+/=", Some("on my way"));
+        assert_eq!((&lost.tag, &lost.title), (&failed.tag, &failed.title));
+        assert!(lost.body.ends_with("You wrote: “on my way”"), "{}", lost.body);
+        assert_eq!(reply_unopened("g1+/=", None).body, "sigcord couldn't open your messages, so it wasn't sent.");
         let event = fold(&mut s, vec![Notification { event: Some("e1".into()), title: "Movie night".into(), ..Default::default() }], None, T).shown.remove(0);
         assert_eq!(tag_chat(&event.tag), None);
         assert_eq!(tag_chat("summary"), None);

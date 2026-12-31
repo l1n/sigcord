@@ -11,6 +11,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../attachments.dart';
+import '../pictures.dart';
 import '../player.dart' show Videos;
 import '../pure.dart';
 import '../store.dart';
@@ -223,7 +224,7 @@ class StoryComposerState extends State<StoryComposer> {
               Padding(padding: const EdgeInsets.only(top: 8), child: Text(_w['too_long'] as String, style: const TextStyle(color: Colors.redAccent))),
             Padding(padding: const EdgeInsets.only(top: 8), child: Text(_w['video_note'] as String, style: const TextStyle(color: Colors.white54))),
           ])
-        : Image.file(File(f.path), fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined, color: Colors.white54, size: 48));
+        : Image(image: within(FileImage(File(f.path)), MediaQuery.sizeOf(context), context), fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined, color: Colors.white54, size: 48));
     return Column(children: [
       Expanded(child: Center(child: picture)),
       if (!video)

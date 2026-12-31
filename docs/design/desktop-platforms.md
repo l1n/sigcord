@@ -15,7 +15,7 @@ Mac build is unchanged by any of it.
 | The app's folders are this account's alone | Library already is; ours too | ours are made so at start (0700): a home folder may be open to others | AppData already is | `places.rs` |
 | Linked device's name | "sigcord on" the Mac's name (`scutil`) | the pretty hostname (`/etc/machine-info`), else the hostname | `COMPUTERNAME` | `places.rs` |
 | Notifications | our own (UserNotifications), with Reply, Mark As Read and the sender's photo | our own (org.freedesktop.Notifications over D-Bus), the same, as far as the desktop's server goes | our own (toasts), the same | `app/notify.rs`, `app/notify/` |
-| The key to encrypted files (switched off) | the Secure Enclave; the login keychain once signed by a team | the Secret Service | DPAPI | `crates/guild-keystore`, encryption-at-rest.md |
+| The key to encrypted files | the Secure Enclave; the login keychain once signed by a team | the Secret Service | DPAPI | `crates/guild-keystore`, encryption-at-rest.md |
 | Unread count | the Dock badge | the window title, "(3) sigcord" | the window title | `dock.rs` |
 | Closing the window | hides it; the Dock brings it back | quits | quits | `main.rs` |
 | Shortcuts | ⌘ | Ctrl (Ctrl+Q quits) | Ctrl | `app/keys.rs`, `main.rs` |
@@ -269,9 +269,8 @@ messages have no one listening and are dropped (`Client::call_signal`).
   Wine. `tests/encrypted_store.rs` is the store's: written with a key, it
   isn't SQLite to look at, opens again with that key, and with no other.
 
-The app itself opens its store without a key, here as on every platform,
-so `store.db` is plain SQLite kept safe by the person's own account on the
-computer, while encrypting is switched off (encryption-at-rest.md).
+The app itself keeps its store encrypted, with a key DPAPI wraps
+(encryption-at-rest.md).
 
 What stops the app before it has a window (the store won't open, it's
 already running) shows in a message box on Windows, whose release build

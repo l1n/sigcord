@@ -302,15 +302,28 @@ fn file(path: &Path) -> io::Result<FileBackend> {
     Ok(FileBackend::new(std::fs::OpenOptions::new().read(true).write(true).open(path)?))
 }
 
-/// redb's own plain file at `path`, made if it isn't there.
+/// What redb may hold in memory of a store that's opened only to be mended
+/// or checked. By itself it takes up to 1 GB, and a phone may end us for that.
+pub(crate) const PASSING: usize = 32 << 20;
+
+fn redb_with(cache: Option<usize>) -> redb::Builder {
+    let mut b = Database::builder();
+    if let Some(n) = cache {
+        b.set_cache_size(n);
+    }
+    b
+}
+
+/// redb's own plain file at `path`, made if it isn't there. `cache`: at
+/// most so many bytes of it in memory (none: redb's own choice).
 #[cfg(not(any(test, target_arch = "wasm32")))]
-pub(crate) fn plain_db(path: &Path) -> Result<Database, DatabaseError> {
-    Database::create(path)
+pub(crate) fn plain_db(path: &Path, cache: Option<usize>) -> Result<Database, DatabaseError> {
+    redb_with(cache).create(path)
 }
 #[cfg(any(test, target_arch = "wasm32"))]
-pub(crate) fn plain_db(path: &Path) -> Result<Database, DatabaseError> {
+pub(crate) fn plain_db(path: &Path, cache: Option<usize>) -> Result<Database, DatabaseError> {
     let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path).map_err(|e| DatabaseError::Storage(redb::StorageError::Io(e)))?;
-    Database::builder().create_with_backend(FileBackend::new(f))
+    redb_with(cache).create_with_backend(FileBackend::new(f))
 }
 
 /// A new, empty one at `path`, there only once whole.
@@ -320,26 +333,26 @@ fn make(path: &Path, key: &Key) -> io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
-pub fn database<B: StorageBackend>(b: Sealed<B>) -> Result<Database, DatabaseError> {
+pub fn database<B: StorageBackend>(b: Sealed<B>, cache: Option<usize>) -> Result<Database, DatabaseError> {
     let opening = b.opening.clone();
-    let db = Database::builder().create_with_backend(b)?;
+    let db = redb_with(cache).create_with_backend(b)?;
     opening.store(false, Ordering::Release);
     Ok(db)
 }
 
 /// The encrypted store at `path`, made if it isn't there.
-pub(crate) fn open_db(path: &Path, key: &Key) -> Result<Database, DatabaseError> {
+pub(crate) fn open_db(path: &Path, key: &Key, cache: Option<usize>) -> Result<Database, DatabaseError> {
     let of = |e: io::Error| DatabaseError::Storage(redb::StorageError::Io(e));
     if super::kind(path).map_err(of)? == super::Kind::Absent {
         make(path, key).map_err(of)?;
     }
-    database(Sealed::open(file(path).map_err(of)?, key).map_err(of)?)
+    database(Sealed::open(file(path).map_err(of)?, key).map_err(of)?, cache)
 }
 
 /// Encrypt a plain redb file's bytes (`len` of them, from `from`) into a
 /// new one at `to`, on the disk when it returns. Nobody may have either
 /// open. `said` hears how many bytes are done.
-pub(crate) fn copy_in(mut from: impl Read, len: u64, to: &Path, key: &Key, said: &dyn Fn(u64)) -> io::Result<()> {
+pub fn copy_in(mut from: impl Read, len: u64, to: &Path, key: &Key, said: &dyn Fn(u64)) -> io::Result<()> {
     make(to, key)?;
     let s = Sealed::open(file(to)?, key)?;
     s.set_plain_len(len)?;
@@ -358,7 +371,7 @@ pub(crate) fn copy_in(mut from: impl Read, len: u64, to: &Path, key: &Key, said:
 
 /// An encrypted store's redb file, as plain bytes to read (a backup's, and
 /// to compare). Nobody may have it open to write.
-pub(crate) struct PlainBytes {
+pub struct PlainBytes {
     s: Sealed<FileBackend>,
     pub len: u64,
     at: u64,

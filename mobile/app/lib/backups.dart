@@ -5,10 +5,11 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show TargetPlatform, ValueListenable, defaultTargetPlatform;
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
+import 'admin.dart' show confirm;
 import 'attachments.dart';
 import 'copied.dart';
 import 'main.dart' show appDataDir;
@@ -19,9 +20,14 @@ import 'scheduled.dart' show Scheduling;
 import 'store.dart';
 import 'theme.dart';
 
+/// Where backups made here stay until they're deleted. What hands them on
+/// lets through this folder by its name (AttachmentProvider.kt, the iOS
+/// FilesChannel's shared).
+String backupsDir() => '${appDataDir()}/backups';
+
 /// Settings → Create backup: write it to app storage, show the recovery
-/// key once, offer the share sheet. First, that scheduled messages don't
-/// come along, if any wait.
+/// key once, offer the ways off the phone. First, that scheduled messages
+/// don't come along, if any wait.
 Future<void> showCreateBackup(BuildContext context, GuildStore store) async {
   if (!await store.askLeavingScheduled(context, 'backup') || !context.mounted) return;
   final go = await showDialog<bool>(
@@ -29,10 +35,13 @@ Future<void> showCreateBackup(BuildContext context, GuildStore store) async {
     builder: (ctx) => AlertDialog(
       scrollable: true,
       title: const Text('Create backup'),
-      content: const Text(
-        'A backup holds your servers, settings and message history, encrypted with a new recovery key. Signal’s own '
-        'keys aren’t in it: to restore, link this app to the same Signal account again and pick the backup.',
-      ),
+      content: const Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(
+          'A backup holds your servers, settings and message history, encrypted with a new recovery key. Signal’s own '
+          'keys aren’t in it: to restore, link this app to the same Signal account again and pick the backup.',
+        ),
+        KeptBackups(),
+      ]),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
         FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Create')),
@@ -42,7 +51,7 @@ Future<void> showCreateBackup(BuildContext context, GuildStore store) async {
   if (go != true || !context.mounted) return;
   final now = DateTime.now();
   String two(int n) => n.toString().padLeft(2, '0');
-  final dir = Directory('${appDataDir()}/backups');
+  final dir = Directory(backupsDir());
   // As the desktop names it (sigcord-YYYY-MM-DD), with the time: no save
   // dialog here to stop a second backup the same day overwriting the first.
   final path = '${dir.path}/sigcord-${now.year}-${two(now.month)}-${two(now.day)}-${two(now.hour)}${two(now.minute)}.sgbackup';
@@ -122,19 +131,134 @@ class RecoveryKeyDialog extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 4),
-            Text('Saved as ${path.split('/').last} in this app’s storage. Share it somewhere safe, off this device.',
+            Text('Your backup is ${path.split('/').last}, in this app’s storage, which goes if the app or the phone does. Put a copy somewhere else.',
                 style: TextStyle(fontSize: 12.5, color: Palette.muted)),
+            BackupWays(path: path),
           ]),
         ),
         actions: [
-          TextButton.icon(
-            onPressed: () => NativeFiles.share(path, 'application/octet-stream'),
-            icon: const Icon(Icons.ios_share_rounded, size: 18),
-            label: const Text('Share backup'),
-          ),
           FilledButton(onPressed: () => Navigator.pop(context), child: const Text('I’ve saved the key')),
         ],
       );
+}
+
+/// A backup's ways off this phone, and how the last one went. Only Android's
+/// share sheet has no way to keep a file: iOS's has Save to Files.
+class BackupWays extends StatefulWidget {
+  const BackupWays({super.key, required this.path, this.more = const []});
+  final String path;
+  final List<Widget> more;
+
+  @override
+  State<BackupWays> createState() => _BackupWaysState();
+}
+
+class _BackupWaysState extends State<BackupWays> {
+  bool _busy = false;
+  String? _said;
+  bool _failed = false;
+
+  Future<void> _do(Future<bool?> Function() f, {String? done, required String failed}) async {
+    setState(() {
+      _busy = true;
+      _said = null;
+    });
+    bool? ok;
+    try {
+      ok = await f();
+    } catch (e) {
+      debugPrint('backup: $e');
+      ok = false;
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _failed = ok == false;
+      _said = switch (ok) { true => done, false => failed, null => null };
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Wrap(children: [
+          if (defaultTargetPlatform == TargetPlatform.android)
+            TextButton.icon(
+              onPressed: _busy ? null : () => _do(() => NativeFiles.saveCopy(widget.path), done: 'Saved a copy.', failed: 'Couldn’t save a copy there. Is there room for it?'),
+              icon: const Icon(Icons.save_alt_rounded, size: 18),
+              label: Text(_busy ? 'Saving…' : 'Save a copy'),
+            ),
+          TextButton.icon(
+            onPressed: _busy
+                ? null
+                : () => _do(() async {
+                      await NativeFiles.share(widget.path, 'application/octet-stream');
+                      return null;
+                    }, failed: 'Couldn’t share it.'),
+            icon: const Icon(Icons.ios_share_rounded, size: 18),
+            label: const Text('Share'),
+          ),
+          ...widget.more,
+        ]),
+        if (_said case final said?)
+          Semantics(liveRegion: true, child: Text(said, style: TextStyle(fontSize: 12.5, color: _failed ? Palette.danger : Palette.green))),
+      ]);
+}
+
+/// The backups still in this app's storage: each takes as much room as it
+/// did, and would else be there for good, out of reach.
+class KeptBackups extends StatefulWidget {
+  const KeptBackups({super.key, this.dir});
+
+  /// Where they are, if not in [backupsDir] (a test's).
+  final String? dir;
+
+  @override
+  State<KeptBackups> createState() => _KeptBackupsState();
+}
+
+class _KeptBackupsState extends State<KeptBackups> {
+  late List<File> _kept = _look();
+
+  List<File> _look() {
+    try {
+      return [
+        for (final f in Directory(widget.dir ?? backupsDir()).listSync())
+          if (f is File && f.path.endsWith('.sgbackup')) f
+      ]..sort((a, b) => b.path.compareTo(a.path));
+    } on FileSystemException {
+      return []; // none made yet
+    }
+  }
+
+  Future<void> _delete(File f) async {
+    if (!await confirm(context, 'Delete this backup?', '${f.path.split('/').last} goes from this phone. Copies you’ve put somewhere else stay.', 'Delete')) return;
+    try {
+      f.deleteSync();
+    } on FileSystemException catch (e) {
+      debugPrint('backup: $e');
+    }
+    if (mounted) setState(() => _kept = _look());
+  }
+
+  @override
+  Widget build(BuildContext context) => _kept.isEmpty
+      ? const SizedBox.shrink()
+      : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const SizedBox(height: 16),
+          Text('Still in this app’s storage. Each opens only with its own recovery key.', style: TextStyle(fontSize: 12.5, color: Palette.muted)),
+          for (final f in _kept) ...[
+            const SizedBox(height: 10),
+            Text('${f.path.split('/').last} · ${Pure.sizeText(f.statSync().size)}', style: TextStyle(fontSize: 13.5, color: Palette.text)),
+            BackupWays(key: ValueKey(f.path), path: f.path, more: [
+              TextButton.icon(
+                onPressed: () => _delete(f),
+                icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                label: const Text('Delete'),
+                style: TextButton.styleFrom(foregroundColor: Palette.danger),
+              ),
+            ]),
+          ],
+        ]);
 }
 
 /// The old app's copy of everything and its key (move_in.dart). [early]: from

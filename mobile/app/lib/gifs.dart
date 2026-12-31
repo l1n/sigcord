@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 
 import 'native.dart' show Guild;
 import 'message_view.dart' show messageActions;
+import 'pictures.dart' show Kept;
 import 'pure.dart';
 import 'row_sheet.dart';
 import 'screen_reader.dart' show HeldMenu;
@@ -378,23 +379,18 @@ class _GifTile extends StatelessWidget {
   }
 }
 
-/// GIPHY's previews, by address, for this run (the newest 160).
-final _previews = <String, Future<Uint8List?>>{};
+/// GIPHY's previews, by address, for this run.
+final _previews = Kept.bytes(most: 16 << 20, count: 160);
 
-Future<Uint8List?> gifPreviewBytes(GuildStore store, String url) {
-  final hit = _previews.remove(url);
-  if (hit != null) return _previews[url] = hit;
-  if (_previews.length >= 160) _previews.remove(_previews.keys.first);
-  return _previews[url] = () async {
-    try {
-      // Fetching can take a moment: off the worker the other calls use.
-      return base64Decode(await store.guild.callApart('gif_bytes', {'url': url}) as String);
-    } catch (_) {
-      _previews.remove(url);
-      return null;
-    }
-  }();
-}
+Future<Uint8List?> gifPreviewBytes(GuildStore store, String url) => _previews.putIfAbsent(url, () async {
+      try {
+        // Fetching can take a moment: off the worker the other calls use.
+        return base64Decode(await store.guild.callApart('gif_bytes', {'url': url}) as String);
+      } catch (_) {
+        _previews.remove(url);
+        return null;
+      }
+    });
 
 /// GIPHY's attribution, which its terms ask for.
 class PoweredByGiphy extends StatelessWidget {

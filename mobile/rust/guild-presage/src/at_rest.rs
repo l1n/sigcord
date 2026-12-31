@@ -10,7 +10,7 @@ use presage_store_sqlite::{OnNewIdentity, SqliteStore};
 use sha2::{Digest, Sha256};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
 use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Row};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// presage's SQLite store, for [`guild_core::at_rest::open`].
@@ -37,6 +37,13 @@ fn quoted(s: &str) -> String {
 
 fn name(s: impl AsRef<str>) -> String {
     format!("\"{}\"", s.as_ref().replace('"', "\"\""))
+}
+
+/// SQLite's own file beside the database at `path`.
+fn beside(path: &Path, more: &str) -> PathBuf {
+    let mut n = path.as_os_str().to_os_string();
+    n.push(more);
+    n.into()
 }
 
 async fn run(c: &mut SqliteConnection, sql: String) -> sqlx::Result<()> {
@@ -99,6 +106,16 @@ async fn seal(from: &Path, to: &Path, key: &str, said: &dyn Fn(u64)) -> anyhow::
     anyhow::ensure!(whole == "ok", "the encrypted Signal database: {whole}");
     run(&mut c, "DETACH DATABASE enc".into()).await?;
     c.close().await?;
+    // Alone with it (exclusive), SQLite keeps no index of its log in a file,
+    // and leaves the one of an app that ended with the database open, as the
+    // desktop's always does. It means nothing without the log, which closing
+    // has just emptied and deleted.
+    if !beside(from, "-wal").try_exists()? {
+        match std::fs::remove_file(beside(from, "-shm")) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+    }
     // And as the app will open it.
     let store = SqliteStore::open_with_passphrase(&format!("sqlite://{path}"), Some(key), OnNewIdentity::Trust).await?;
     store.close().await?;

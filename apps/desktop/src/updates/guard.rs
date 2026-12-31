@@ -389,8 +389,11 @@ pub fn outcome() -> Outcome {
 /// and would be put back should it crash (at_rest waits for that).
 #[cfg_attr(not(feature = "presage"), allow(dead_code))]
 pub fn would_go_back() -> Option<String> {
-    let r = RUN.get().filter(|r| matches!(r.outcome, Outcome::Updated { .. } | Outcome::Again))?;
-    read(&r.dir).map(|s| s.from.to_string())
+    RUN.get().and_then(|r| goes_back_to(&r.outcome, &r.dir))
+}
+
+pub(super) fn goes_back_to(found: &Outcome, dir: &Path) -> Option<String> {
+    matches!(found, Outcome::Updated { .. } | Outcome::Again).then(|| read(dir))?.map(|s| s.from.to_string())
 }
 
 /// What to put back, after a restart (not after a quit: the next launch

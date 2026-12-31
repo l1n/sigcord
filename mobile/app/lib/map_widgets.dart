@@ -91,6 +91,15 @@ class MapWidgets {
     _life = AppLifecycleListener(onHide: () => refresh(store), onResume: () => refresh(store));
   }
 
+  /// The account can't be opened (shut.dart): Buzz says [words].
+  static void shut(String words) {
+    ch.setMethodCallHandler((call) async {
+      final a = (call.arguments as Map?) ?? const {};
+      if (call.method == 'buzz') await _call('buzzed', {'aci': a['aci'], 'n': a['n'], 'text': words});
+    });
+    _call('ready');
+  }
+
   static Future<void> stop() async {
     _poll?.cancel();
     _events?.cancel();

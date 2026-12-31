@@ -8,7 +8,7 @@ use guild_core::at_rest::{Stopped, Trouble};
 #[gpui_kit::test]
 fn starting_over_is_asked_first(cx: &mut TestAppContext) {
     let (act, mut acts) = tokio::sync::mpsc::unbounded_channel();
-    let gone = Show::Stopped(words::stopped(&Stopped { trouble: Trouble::Missing, fresh: false }, Os::Linux));
+    let gone = Show::Stopped(words::stopped(&Stopped::new(Trouble::Missing), Os::Linux));
     let v = cx.new(|_| OpeningView::new(gone.clone(), act));
     v.update(cx, |v, cx| v.press(Do::StartOver, cx));
     assert!(acts.try_recv().is_err() && v.read_with(cx, |v, _| v.asking), "asked, not done");

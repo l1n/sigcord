@@ -475,7 +475,7 @@ impl GuildApp {
     /// A file on the storage page: its picture, or a video's first frame.
     /// Only what's here: drawn once more after it was deleted, it would be
     /// fetched again.
-    fn storage_picture(&mut self, a: &Attachment, cx: &mut Context<Self>) -> Option<ImageSource> {
+    fn storage_picture(&mut self, a: &Attachment, cx: &mut Context<Self>) -> Option<pictures::Source> {
         if !self.client.is_here(&a.id) {
             return None;
         }

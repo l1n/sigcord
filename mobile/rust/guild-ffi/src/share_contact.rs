@@ -132,7 +132,12 @@ mod tests {
         let m = msgs.as_array().unwrap().iter().find(|m| m["sent_at"] == at).expect("it's in the chat").clone();
         assert_eq!(m["special"]["contacts"][0]["numbers"][0]["value"], who["number"]);
         assert!(ask(json!({"method": "share_contact", "group": group, "server": "none", "thread": "none", "draft": draft}))["err"].is_string());
-        // While replying, it's that reply.
+        // While replying, it's that reply; to one that has been sent.
+        let t = std::time::Instant::now();
+        while !ok(json!({"method": "messages", "group": group, "limit": 20})).as_array().unwrap().iter().any(|m| m["sent_at"] == at && m["sending"].is_null()) {
+            assert!(t.elapsed().as_secs() < 20, "never sent");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         let reply_to = json!({"author": m["author"], "sent_at": at});
         let at = ok(json!({"method": "share_contact", "group": group, "draft": draft, "reply_to": reply_to}));
         let msgs = ok(json!({"method": "messages", "group": group, "limit": 20}));

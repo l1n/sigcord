@@ -38,7 +38,7 @@ pub(super) enum Pic {
     /// Someone's profile photo (their ACI).
     Face(String),
     /// A view-once photo, held only here, and its size if known.
-    Once(Arc<Image>, Option<(u32, u32)>),
+    Once(Held),
     /// A video or a GIF sent as one (playback.rs).
     Video(AttSrc),
     /// A view-once video: its private file, deleted when the view ends.
@@ -118,8 +118,8 @@ impl Item {
     }
 
     /// A view-once photo: nothing to go to, no size to show.
-    pub(super) fn once(image: Arc<Image>, dims: Option<(u32, u32)>) -> Self {
-        Item { pic: Pic::Once(image, dims), name: "View-once photo".into(), size: 0, at: None, link: None, forward: None }
+    pub(super) fn once(image: Held) -> Self {
+        Item { pic: Pic::Once(image), name: "View-once photo".into(), size: 0, at: None, link: None, forward: None }
     }
 
     /// A view-once video, from its private file.
@@ -351,6 +351,11 @@ impl GuildApp {
             if v.once() {
                 self.view_once_closed();
             }
+            for i in &v.items {
+                if let Pic::Once(p) = &i.pic {
+                    pictures::forget(p, cx);
+                }
+            }
             if let Some(u) = v.unsent {
                 u.give_back_focus(v.focus, cx);
             }
@@ -367,7 +372,7 @@ impl GuildApp {
     }
 
     /// The shown picture: Ok(None) while it loads, Err if it can't be had.
-    fn viewer_image(&mut self, pic: &Pic, cx: &mut Context<Self>) -> Result<Option<(Arc<Image>, (u32, u32))>, ()> {
+    fn viewer_image(&mut self, pic: &Pic, cx: &mut Context<Self>) -> Result<Option<(Held, (u32, u32))>, ()> {
         match pic {
             Pic::File(src) => match self.asked_image(src, cx) {
                 Some(Loaded::Image(i, d)) => Ok(Some((i, d))),
@@ -375,11 +380,11 @@ impl GuildApp {
                 Some(_) => Err(()),
             },
             Pic::Face(aci) => match self.photo(aci, cx) {
-                Some(i) => media::image_dims(&i.bytes).map(|d| Some((i, d))).ok_or(()),
+                Some(i) => i.dims().map(|d| Some((i, d))).ok_or(()),
                 None if self.photo_pending(aci) => Ok(None),
                 None => Err(()),
             },
-            Pic::Once(i, d) => d.map(|d| Some((i.clone(), d))).ok_or(()),
+            Pic::Once(i) => i.dims().map(|d| Some((i.clone(), d))).ok_or(()),
             // Drawn by its player (playback.rs).
             Pic::Video(_) | Pic::OnceVideo(_) => Err(()),
         }
@@ -507,13 +512,19 @@ impl GuildApp {
     fn viewer_copy(&mut self, cx: &mut Context<Self>) {
         let Some(item) = self.viewer_item().filter(|i| matches!(i.pic, Pic::File(_) | Pic::Face(_))) else { return };
         let Ok(Some((image, _))) = self.viewer_image(&item.pic, cx) else { return };
-        cx.write_to_clipboard(ClipboardItem::new_image(&image));
-        if let Some(v) = self.viewing.open.as_mut() {
-            v.copied = Some(Instant::now());
-        }
-        cx.notify();
-        // Take "Copied" away again.
+        let bytes = image.bytes(cx);
         cx.spawn(async move |this, cx| {
+            // As it came, not as it's drawn.
+            let Ok(bytes) = bytes.await else { return };
+            let Some(format) = media::image_format(&bytes) else { return };
+            let _ = this.update(cx, |this, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(format, bytes)));
+                if let Some(v) = this.viewing.open.as_mut() {
+                    v.copied = Some(Instant::now());
+                }
+                cx.notify();
+            });
+            // Take "Copied" away again.
             cx.background_executor().timer(Duration::from_millis(1600)).await;
             let _ = this.update(cx, |_, cx| cx.notify());
         })
@@ -527,12 +538,14 @@ impl GuildApp {
             Pic::File(src) | Pic::Video(src) => self.save_attachment(src, cx),
             Pic::Face(ref aci) => {
                 let Some(image) = self.photo(aci, cx) else { return };
-                let ext = media::image_format(&image.bytes).map(media::extension).unwrap_or("jpg");
-                let name = media::safe_name(Some(&format!("{}.{ext}", item.name)), "image/jpeg");
-                let rx = crate::dialogs::save(&media::downloads_dir(), Some(&name), cx);
+                let bytes = image.bytes(cx);
                 cx.spawn(async move |this, cx| {
+                    let Ok(bytes) = bytes.await else { return };
+                    let ext = media::image_format(&bytes).map(media::extension).unwrap_or("jpg");
+                    let name = media::safe_name(Some(&format!("{}.{ext}", item.name)), "image/jpeg");
+                    let rx = cx.update(|cx| crate::dialogs::save(&media::downloads_dir(), Some(&name), cx));
                     let Ok(Ok(Some(path))) = rx.await else { return };
-                    match std::fs::write(&path, &image.bytes) {
+                    match std::fs::write(&path, &bytes) {
                         Ok(()) => crate::dialogs::saved(&path),
                         Err(e) => {
                             let _ = this.update(cx, |app, cx| app.notify_error(format!("Couldn't save {}: {e}", path.display()), cx));

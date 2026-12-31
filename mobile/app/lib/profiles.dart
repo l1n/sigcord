@@ -55,11 +55,16 @@ class PresenceKeeper with WidgetsBindingObserver {
     switch (state) {
       case AppLifecycleState.paused || AppLifecycleState.detached:
         store.guild.call('go_offline').catchError((_) => null);
+        didHaveMemoryPressure();
       case AppLifecycleState.resumed:
         store.refreshPresence(resume: true);
       default:
     }
   }
+
+  /// Core's own pictures (pictures.dart has the screen's).
+  @override
+  void didHaveMemoryPressure() => store.guild.call('let_go_of_memory').catchError((_) => null);
 }
 
 /// Someone's profile: photo, names, about, presence; Message and Safety

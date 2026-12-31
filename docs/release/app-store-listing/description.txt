@@ -29,8 +29,8 @@ PRIVATE, AND YOURS
 • Free and open source (AGPL-3.0)
 
 BEFORE YOU START
-• You need a Signal account on your phone. sigcord shows a code; scan it in Signal under Settings › Linked devices, the way you'd link a computer
-• Just looking? Just look around on the first screen shows it all, with made-up people and no account
+• You need a Signal account on your phone. On a Mac, scan the code it shows; on an iPhone you need a second screen for a minute (a computer, a tablet or a friend's phone), and sigcord shows you each step
+• Just looking? Choose "Just look around" on the first screen: it's all there, with made-up people and no account needed
 • Roles, rules and filters are kept by sigcord, so they work best when your group uses it too
 • Keep Signal on your iPhone: it sends notifications only to its own app, so messages and calls reach sigcord on an iPhone while sigcord is open. sigcord on a Mac gets them while it runs
 

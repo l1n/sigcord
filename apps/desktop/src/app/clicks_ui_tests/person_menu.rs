@@ -43,7 +43,7 @@ impl Sweep {
     fn someones(&self, hook: bool) -> Option<MessageView> {
         self.draw();
         let (app, me) = (self.app(), self.demo.you.me().0);
-        let all = self.cx.read(|cx| app.read(cx).messages.clone());
+        let all = self.cx.read(|cx| app.read(cx).messages.to_vec());
         all.into_iter().rev().find(|m| m.webhook.is_some() == hook && m.author != me && self.shows(Box::leak(format!("author-{}", m.sent_at).into_boxed_str())))
     }
 }

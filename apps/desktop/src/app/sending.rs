@@ -42,11 +42,15 @@ impl GuildApp {
     pub(super) fn carry_previews(&mut self, before: Vec<MessageView>) {
         for old in before {
             let Some(new) = self.messages.iter().find(|m| m.is_me && m.sent_at == old.sent_at && m.sending.is_none()) else { continue };
-            let pairs: Vec<(String, String)> = old.attachments.iter().zip(&new.attachments).map(|(a, b)| (a.id.clone(), b.id.clone())).collect();
+            let pairs: Vec<(String, Attachment)> = old.attachments.iter().zip(&new.attachments).map(|(a, b)| (a.id.clone(), b.clone())).collect();
             for (from, to) in pairs {
-                if let Some(l) = self.attachments.get(&from).cloned() {
-                    self.attachments.entry(to).or_insert(l);
+                let Some(mut l) = self.attachments.get(&from).cloned() else { continue };
+                if let Loaded::Image(p, _) = &mut l {
+                    // The same picture, read from the sent copy from now on:
+                    // the waiting one is done with.
+                    *p = p.clone().read_from(&self.att_picture(&AttSrc::Remote(to.clone())));
                 }
+                self.attachments.entry(to.id).or_insert(l);
             }
         }
     }

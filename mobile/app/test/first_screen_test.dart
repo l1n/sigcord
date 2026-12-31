@@ -3,6 +3,9 @@
 // in the stores' builds (guild_core::flavour), and all of it can be reached
 // on the smallest phone with the largest text. The steps after it:
 // entry_view_test.dart and link_flow_test.dart.
+import 'dart:async';
+import 'dart:io';
+
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show MethodChannel, PlatformException;
@@ -83,6 +86,29 @@ void main() {
       expect(find.byType(FilledButton), findsOneWidget);
       expect(demo, offered ? findsOneWidget : findsNothing, reason: '$flavour, release: $release');
       if (offered) expect(tester.getTopLeft(start).dy, lessThan(tester.getTopLeft(demo).dy), reason: flavour);
+    }
+  });
+
+  testWidgets('an account whose files are here is never shown the way in, not for a frame', (tester) async {
+    // Its opening stops here: a real one would ask this computer's key store.
+    const files = MethodChannel('signal_guilds/files');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(files, (c) => Completer<Object?>().future);
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(files, null));
+    for (final (what, name, here) in [
+      ('plain or encrypted', 'presage.db', true),
+      // A move to encrypted files, ended between its two renames
+      // (docs/design/encryption-at-rest.md).
+      ('half way through a move', 'presage.db.sigcord-checked', true),
+      ('a move that hadn\'t checked its copy, and no account', 'presage.db.sigcord-sealing', false),
+      ('nothing', 'other', false),
+    ]) {
+      final dir = Directory.systemTemp.createTempSync('sg-first');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      File('${dir.path}/$name').writeAsStringSync('made up');
+      await tester.pumpWidget(MaterialApp(home: StartScreen(key: UniqueKey(), files: dir.path)));
+      expect(start, here ? findsNothing : findsOneWidget, reason: what);
+      await settle(tester);
+      expect(start, here ? findsNothing : findsOneWidget, reason: '$what, later');
     }
   });
 

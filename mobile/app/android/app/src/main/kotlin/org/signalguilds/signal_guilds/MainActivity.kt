@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import io.flutter.embedding.android.FlutterActivity
@@ -22,6 +23,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
+import kotlin.concurrent.thread
 
 /**
  * The "signal_guilds/files" channel (see lib/attachments.dart): pick a file
@@ -215,6 +217,7 @@ class MainActivity : FlutterActivity() {
                     if (path == null) result.error("args", "path missing", null)
                     else hand(File(path), call.argument<String>("mime"), call.method == "share", result)
                 }
+                "saveCopy" -> saveCopy(File(call.argument<String>("path") ?: ""), result)
                 else -> result.notImplemented()
             }
         }
@@ -467,6 +470,38 @@ class MainActivity : FlutterActivity() {
         } catch (e: ActivityNotFoundException) {
             // Nothing views this type: the caller offers sharing instead.
             result.success(false)
+        }
+    }
+
+    /** A copy of one of our files to where the person says, which the share
+     * sheet has no way to do: whether all of it got there, null if they
+     * chose nowhere. */
+    private fun saveCopy(file: File, result: MethodChannel.Result) {
+        if (AttachmentProvider.uriFor(this, file) == null || !file.isFile) {
+            result.error("not_shared", "Only files in the app's shared cache can be opened", null)
+            return
+        }
+        val ask = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(AttachmentProvider.typeOf(file.name)).putExtra(Intent.EXTRA_TITLE, file.name)
+        askActivity(ask) { code, data ->
+            val to = data?.data
+            if (code != RESULT_OK || to == null) {
+                result.success(null)
+                return@askActivity
+            }
+            val files = applicationContext.contentResolver
+            // Not [io]'s: a big one takes a while, and that draws thumbnails.
+            thread(name = "save-copy") {
+                val all = try {
+                    files.openOutputStream(to, "w")?.use { out -> file.inputStream().use { it.copyTo(out, 1 shl 16) } } == file.length()
+                } catch (e: Exception) {
+                    DebugLog.w("sigcord", "a copy wasn't saved: ${e.javaClass.simpleName}")
+                    false
+                }
+                // Part of a backup is none.
+                if (!all) try { DocumentsContract.deleteDocument(files, to) } catch (e: Exception) { }
+                main.post { result.success(all) }
+            }
         }
     }
 

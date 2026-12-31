@@ -11,19 +11,21 @@
 //! writes plain files, as before, with one rule: it never writes over an
 //! encrypted one.
 
-mod moving;
+pub mod aside;
+pub mod moving;
 pub mod pages;
 mod sealed;
 pub mod words;
-
 #[cfg(test)]
 mod tests;
+
 #[cfg(test)]
 mod unflushed;
 #[cfg(target_arch = "wasm32")]
 mod web_file;
 
-pub use moving::{after, after_with, more_after, more_after_with, open, open_as, open_with, start_over, stay_plain, Opened, Place, Ran, SignalDb, Start, State, Stopped};
+pub use moving::{FOLDERS, WHOLE};
+pub use moving::{account_here, after, after_with, more_after, more_after_with, open, open_as, open_with, start_over, stay_plain, Opened, Place, Ran, SignalDb, Start, State, Stopped};
 pub use sealed::{Reader, Writer};
 
 use std::io;
@@ -33,15 +35,17 @@ use verified_garbage::hashes::sha256::Sha256;
 use verified_garbage::kdf::hkdf::Hkdf;
 use zeroize::Zeroize;
 
-/// Whether the apps encrypt what they keep. OFF: the user hasn't decided
-/// yet to do this to people's real messages (losing the key loses them,
-/// and an older build can't read them), so no build moves a store, makes
-/// a new encrypted one, or makes a key. A store that is encrypted already
-/// still opens. Turning it on is this one line.
-pub const ENCRYPT_STORES: bool = false;
+/// Whether the apps encrypt what they keep: a new account from its first
+/// byte, a plain one at one of its next starts. The user decided so on 27
+/// December 2026. Off again, no build moves a store, makes a new encrypted
+/// one or makes a key, and one that is encrypted already still opens: that's
+/// how a release stops it (docs/design/encryption-at-rest.md, If it goes
+/// wrong for people).
+pub const ENCRYPT_STORES: bool = true;
 
 /// Why the system can't give us the key, or keep it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Trouble {
     /// No key store at all: Linux with no Secret Service running.
     NoKeyStore,
@@ -57,8 +61,19 @@ pub enum Trouble {
     WrongKey,
     /// Another start has these files, and is still opening them.
     Busy,
+    /// This device's storage is full.
+    Full,
     /// Anything else, in the system's words (for the log).
     Failed(String),
+}
+
+impl From<io::Error> for Trouble {
+    fn from(e: io::Error) -> Trouble {
+        match e.kind() {
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Trouble::Full,
+            _ => Trouble::Failed(e.to_string()),
+        }
+    }
 }
 
 /// The system's place for secrets. Stores and returns bytes under a name,
@@ -82,7 +97,7 @@ pub type KeyId = [u8; 8];
 /// The account's key.
 pub struct Key {
     pub id: KeyId,
-    bytes: [u8; 32],
+    pub bytes: [u8; 32],
 }
 
 impl Drop for Key {
@@ -197,6 +212,11 @@ pub(crate) fn create_private(path: &Path) -> io::Result<std::fs::File> {
     o.open(path)
 }
 
+/// What redb may hold in memory of the open message store. By itself it
+/// takes up to 1 GB, and a photo's file is one of its pages: every one read
+/// would stay (docs/design/picture-memory.md, Core's own).
+const IN_MEMORY: usize = 32 << 20;
+
 impl Vault {
     /// Plain files, as we always wrote them.
     pub fn plain() -> Vault {
@@ -243,11 +263,17 @@ impl Vault {
 
     /// The message store's database at `path`, made if it isn't there.
     pub fn database(&self, path: &Path) -> Result<redb::Database, redb::DatabaseError> {
+        self.database_holding(path, Some(IN_MEMORY))
+    }
+
+    /// The same with another cache, to measure it (examples/at_rest.rs).
+    #[doc(hidden)]
+    pub fn database_holding(&self, path: &Path, cache: Option<usize>) -> Result<redb::Database, redb::DatabaseError> {
         let of = |e: io::Error| redb::DatabaseError::Storage(redb::StorageError::Io(e));
         match self.key() {
-            Some(k) if kind(path).map_err(of)? != Kind::PlainRedb => pages::open_db(path, k),
+            Some(k) if kind(path).map_err(of)? != Kind::PlainRedb => pages::open_db(path, k, cache),
             None if sealed::file_is_sealed(path) => Err(of(no_key(path))),
-            _ => pages::plain_db(path),
+            _ => pages::plain_db(path, cache),
         }
     }
 

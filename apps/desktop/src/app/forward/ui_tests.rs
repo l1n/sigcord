@@ -85,7 +85,7 @@ pub(in crate::app) fn click(cx: &mut VisualTestContext, selector: &str) {
 /// The newest message with text to forward that's on screen, and its row.
 fn a_message(w: &World, cx: &mut VisualTestContext) -> (MessageView, Bounds<Pixels>) {
     let app = w.app.clone();
-    let (msgs, pane): (Vec<MessageView>, _) = cx.update(|_, cx| (app.read(cx).messages.clone(), app.read(cx).scroll.bounds()));
+    let (msgs, pane): (Vec<MessageView>, _) = cx.update(|_, cx| (app.read(cx).messages.to_vec(), app.read(cx).scroll.bounds()));
     let row = |m: &MessageView, cx: &mut VisualTestContext| bounds(cx, &format!("message-{}", m.sent_at)).filter(|b| b.top() >= pane.top() && b.bottom() <= pane.bottom());
     msgs.iter().rev().filter(|m| m.actions.can_forward && !m.body.is_empty()).find_map(|m| Some((m.clone(), row(m, cx)?))).expect("a message on screen")
 }

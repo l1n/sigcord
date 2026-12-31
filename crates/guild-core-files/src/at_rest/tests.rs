@@ -34,6 +34,10 @@ impl Drop for Tmp {
 struct Keys {
     kept: Mutex<HashMap<String, Vec<u8>>>,
     trouble: Mutex<Option<Trouble>>,
+    /// Fails this many times, then works.
+    hiccups: AtomicUsize,
+    /// How it fails then: it finds no key.
+    lost_for_a_moment: std::sync::atomic::AtomicBool,
 }
 impl Keys {
     fn say(&self, t: Option<Trouble>) {
@@ -46,6 +50,9 @@ impl Keys {
 impl KeyStore for Keys {
     fn load(&self, name: &str) -> Result<Option<Vec<u8>>, Trouble> {
         self.ok()?;
+        if self.hiccups.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
+            return if self.lost_for_a_moment.load(Ordering::SeqCst) { Ok(None) } else { Err(Trouble::Failed("busy".into())) };
+        }
         Ok(self.kept.lock().unwrap().get(name).cloned())
     }
     fn store(&self, name: &str, secret: &[u8]) -> Result<(), Trouble> {
@@ -120,6 +127,7 @@ fn account_of(dir: &Path, phone: bool, text: &str) -> Place {
     drop(s);
     v.write(p.data.join("guild-state.json.z"), text.as_bytes()).unwrap();
     v.write(p.data.join("stickers.json"), text.as_bytes()).unwrap();
+    v.write(p.data.join("picker.json"), text.as_bytes()).unwrap();
     v.write(p.data.join("outbox/5-0/plan.part"), text.as_bytes()).unwrap();
     v.write(p.data.join("gifs/a.gif"), &text.repeat(5000).into_bytes()).unwrap();
     v.log_add(&p.db.with_file_name("send-log.jsonl"), &[text.into(), b"two".to_vec()], true).unwrap();
@@ -131,7 +139,7 @@ fn holds(p: &Place, v: &Vault) -> BTreeMap<String, Vec<u8>> {
     let mut out = BTreeMap::new();
     let raw = std::fs::read(&p.db).unwrap();
     out.insert("db".into(), if raw.starts_with(b"SQLite") { raw } else { raw.iter().map(|b| b ^ 0x5a).collect() });
-    for f in ["guild-state.json.z", "stickers.json", "outbox/5-0/plan.part", "gifs/a.gif"] {
+    for f in ["guild-state.json.z", "stickers.json", "picker.json", "outbox/5-0/plan.part", "gifs/a.gif"] {
         out.insert(f.into(), v.read(p.data.join(f)).unwrap());
     }
     out.insert("log".into(), v.log_read(&p.db.with_file_name("send-log.jsonl")).unwrap().join(&b'|'));
@@ -162,9 +170,12 @@ fn start<'a>(place: &'a Place, keys: &'a Keys) -> Start<'a> {
     Start { place, keys, db: &Db, back: None, free: None }
 }
 
+/// The user decided it, for every build people run. Turning it off stops
+/// moving accounts and starts new ones plain: a release that does so on
+/// purpose changes this too.
 #[test]
-fn off_in_every_build_people_run() {
-    assert!(!ENCRYPT_STORES, "turning this on encrypts people's real messages: only the user decides that");
+fn on_in_every_build_people_run() {
+    assert!(ENCRYPT_STORES, "what people keep on a device would go on being plain");
 }
 
 #[test]
@@ -172,10 +183,10 @@ fn off_nothing_is_made_or_moved() {
     let t = Tmp::new();
     let p = account(&t.0, true);
     let (before, keys) = (all_files(&t.0), Keys::default());
-    let o = open(&start(&p, &keys), &|_, _| {}).unwrap();
+    let o = open_with(false, &start(&p, &keys), &|_, _| {}).unwrap();
     assert!(!o.vault.encrypts() && o.state == State::Off);
-    assert!(!more_after(&p, "1"), "nothing to wait for");
-    after(Ran::Minute, &p, &keys, "1");
+    assert!(!more_after_with(false, &p, "1"), "nothing to wait for");
+    after_with(false, Ran::Minute, &p, &keys, "1");
     assert_eq!(all_files(&t.0), before);
     assert!(keys.kept.lock().unwrap().is_empty());
 }
@@ -311,7 +322,7 @@ fn stop_at_each_step(stale: bool) {
         std::fs::remove_dir_all(&p.data).unwrap();
         std::fs::remove_file(&p.db).unwrap();
         std::fs::remove_file(p.db.with_file_name("send-log.jsonl")).unwrap();
-        assert_eq!(all_files(&first.0.join("before-encryption")).len(), 7);
+        assert_eq!(all_files(&first.0.join("before-encryption")).len(), 8);
         p = account(&first.0, true);
     }
     let was = holds(&p, &Vault::plain());
@@ -324,6 +335,7 @@ fn stop_at_each_step(stale: bool) {
         KILL.set(Some(steps));
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| open_as(true, &start(&p, &keys), "b", &|_, _| {})));
         let stopped = KILL.replace(None).is_none();
+        assert!(account_here(&p.db), "{how}: a phone would think nothing is linked");
         if let Ok(o) = r {
             assert_eq!(differ(&holds(&p, &o.unwrap().vault), &was), [""; 0], "{how}, the same start");
         }
@@ -340,9 +352,46 @@ fn stop_at_each_step(stale: bool) {
         assert_eq!(o.state, State::Encrypted, "{how}");
         steps += 1;
     }
-    // Seven files, each half sealed (the big one more than once), sealed,
+    // Eight files, each half sealed (the big one more than once), sealed,
     // and taken through the swap.
-    assert!(steps >= 7 * 6, "{steps} steps");
+    assert!(steps >= 8 * 6, "{steps} steps");
+}
+
+/// How a release stops all this (the design note, If it goes wrong for
+/// people): with the switch off again, an account not moved yet stays as it
+/// is, key made or not; one that's moved, or stopped half way, opens, is
+/// written to encrypted and loses its plain copy as before. On once more,
+/// the rest are moved.
+#[test]
+fn switched_off_again_moves_no_one_and_leaves_the_moved() {
+    // Nothing yet, a key made, and moves stopped early and late.
+    for stop in [None, Some(None), Some(Some(2)), Some(Some(30)), Some(Some(1000))] {
+        let t = Tmp::new();
+        let (p, keys) = (account(&t.0, true), Keys::default());
+        let was = holds(&p, &Vault::plain());
+        if let Some(at) = stop {
+            after_with(true, Ran::Minute, &p, &keys, "1");
+            if at.is_some() {
+                KILL.set(at);
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| open_as(true, &start(&p, &keys), "a", &|_, _| {}).unwrap()));
+                KILL.set(None);
+            }
+        }
+        let moved = stop.flatten().is_some_and(|n| n >= 30);
+        for run in ["b", "c", "d"] {
+            let o = open_as(false, &start(&p, &keys), run, &|_, _| {}).unwrap();
+            assert_eq!((differ(&holds(&p, &o.vault), &was), o.vault.encrypts()), (vec![], moved), "{stop:?}");
+            o.vault.write(p.data.join("stickers.json"), SECRET.as_bytes()).unwrap();
+            assert_eq!(is_sealed(&p.data.join("stickers.json")), moved, "{stop:?}");
+            after_with(false, Ran::Minute, &p, &keys, "2");
+        }
+        assert_eq!(any_sealed_now(&t.0), moved, "{stop:?}");
+        assert_eq!(t.0.join("before-encryption").exists(), stop == Some(Some(30)), "{stop:?}: only a whole one lets its copy go");
+        after_with(true, Ran::Minute, &p, &keys, "3");
+        let o = open_as(true, &start(&p, &keys), "e", &|_, _| {}).unwrap();
+        assert_eq!((differ(&holds(&p, &o.vault), &was), o.state), (vec![], State::Encrypted), "{stop:?}");
+        assert!(with_text(&t.0, SECRET).iter().all(|f| f.starts_with(t.0.join("before-encryption"))), "{stop:?}");
+    }
 }
 
 /// A file an older build made anew, in the moment its own was away, isn't
@@ -389,13 +438,14 @@ fn without_the_key_nothing_opens_and_nothing_changes() {
     after_with(true, Ran::Minute, &p, &keys, "1");
     let was = holds(&p, &Vault::plain());
     open_as(true, &start(&p, &keys), "b", &|_, _| {}).unwrap();
-    let files = || all_files(&t.0).into_iter().map(|f| (f.clone(), std::fs::read(f).unwrap())).collect::<Vec<_>>();
+    // All but our own note of how often it was so.
+    let files = || all_files(&t.0).into_iter().filter(|f| !f.ends_with("at-rest.json")).map(|f| (f.clone(), std::fs::read(f).unwrap())).collect::<Vec<_>>();
     let bytes = files();
     for on in [true, false] {
         for t in [Trouble::NoKeyStore, Trouble::Locked, Trouble::Refused, Trouble::Failed("x".into())] {
             keys.say(Some(t.clone()));
             let e = open_as(on, &start(&p, &keys), "c", &|_, _| {}).unwrap_err();
-            assert_eq!(e, Stopped { trouble: t, fresh: false });
+            assert_eq!((e.trouble, e.fresh), (t, false));
         }
         keys.say(None);
         let kept = std::mem::take(&mut *keys.kept.lock().unwrap());
@@ -434,7 +484,13 @@ fn a_new_account_starts_encrypted_or_asks() {
     let keys = Keys::default();
     keys.say(Some(Trouble::NoKeyStore));
     let e = open_with(true, &start(&p, &keys), &|_, _| {}).unwrap_err();
-    assert_eq!(e, Stopped { trouble: Trouble::NoKeyStore, fresh: true });
+    assert_eq!(e, Stopped { trouble: Trouble::NoKeyStore, fresh: true, stuck: false });
+    // A full disk isn't the key store's doing, and is said as what it is.
+    for full in [io::ErrorKind::StorageFull, io::ErrorKind::QuotaExceeded] {
+        keys.say(Some(io::Error::from(full).into()));
+        let e = open_with(true, &start(&p, &keys), &|_, _| {}).unwrap_err();
+        assert_eq!(e, Stopped { trouble: Trouble::Full, fresh: true, stuck: false });
+    }
     keys.say(None);
     let o = open_with(true, &start(&p, &keys), &|_, _| {}).unwrap();
     assert!(o.vault.encrypts() && o.vault.signal_db_key(&p.db).unwrap().unwrap().starts_with("x'"));
@@ -442,12 +498,167 @@ fn a_new_account_starts_encrypted_or_asks() {
     let again = open_with(true, &start(&p, &keys), &|_, _| {}).unwrap();
     assert_eq!(again.vault.signal_db_key(&p.db).unwrap(), o.vault.signal_db_key(&p.db).unwrap());
     assert_eq!(keys.kept.lock().unwrap().len(), 1);
-    // Chosen plain, it stays so, and no key is made for it.
-    let q = Place { db: t.0.join("two/presage.db"), data: t.0.join("two/guild") };
-    stay_plain(&q).unwrap();
-    after_with(true, Ran::Minute, &q, &keys, "1");
-    assert_eq!(open_as(true, &start(&q, &keys), "b", &|_, _| {}).unwrap().state, State::Chosen);
+    // Lost before anything was: another is made.
+    keys.kept.lock().unwrap().clear();
+    let new = open_with(true, &start(&p, &keys), &|_, _| {}).unwrap();
+    assert!(new.vault.signal_db_key(&p.db).unwrap() != o.vault.signal_db_key(&p.db).unwrap());
     assert_eq!(keys.kept.lock().unwrap().len(), 1);
+}
+
+/// Gone on plain for want of a keyring, it stays so while there's none,
+/// and says it's by choice; with one it's moved over as any other.
+#[test]
+fn plain_by_choice_lasts_until_there_is_a_keyring() {
+    let t = Tmp::new();
+    let (p, keys) = (Place { db: t.0.join("store.db"), data: t.0.join("guild") }, Keys::default());
+    keys.say(Some(Trouble::NoKeyStore));
+    stay_plain(&p).unwrap();
+    let go = |run| open_as(true, &start(&p, &keys), run, &|_, _| {}).unwrap();
+    assert_eq!(go("a").state, State::Chosen);
+    account(&t.0, true);
+    let was = holds(&p, &Vault::plain());
+    assert!(more_after_with(true, &p, "1"));
+    after_with(true, Ran::Minute, &p, &keys, "1");
+    assert_eq!(go("b").state, State::Chosen);
+    keys.say(None);
+    after_with(true, Ran::Minute, &p, &keys, "1");
+    let o = go("c");
+    assert_eq!((holds(&p, &o.vault), o.state), (was, State::Encrypted));
+}
+
+/// An account in plain files whose key store can't be used says so in
+/// Privacy & Safety, not that it's about to be done.
+#[test]
+fn no_key_to_be_had_says_why() {
+    let t = Tmp::new();
+    let (p, keys) = (account(&t.0, true), Keys::default());
+    let go = |run| open_as(true, &start(&p, &keys), run, &|_, _| {}).unwrap().state;
+    assert_eq!(go("a"), State::Waiting);
+    keys.say(Some(Trouble::NoKeyStore));
+    after_with(true, Ran::Minute, &p, &keys, "1");
+    assert_eq!(go("b"), State::Trouble(Trouble::NoKeyStore));
+    // A reason only a newer build knows is none, and costs nothing else.
+    let j = t.0.join("at-rest.json");
+    std::fs::write(&j, std::fs::read_to_string(&j).unwrap().replace("no_key_store", "eaten_by_an_owl")).unwrap();
+    assert_eq!(go("b"), State::Waiting);
+    assert!(!more_after_with(false, &p, "1"), "the builds it knows are still there");
+    keys.say(None);
+    after_with(true, Ran::Minute, &p, &keys, "1");
+    assert_eq!(go("c"), State::Encrypted);
+}
+
+/// A key store that fails now and then is asked again; one that says no,
+/// or has none, isn't pestered.
+#[test]
+fn a_key_store_with_the_hiccups() {
+    let t = Tmp::new();
+    let (p, keys) = (account(&t.0, true), Keys::default());
+    after_with(true, Ran::Minute, &p, &keys, "1");
+    keys.hiccups.store(2, Ordering::SeqCst);
+    assert_eq!(open_as(true, &start(&p, &keys), "b", &|_, _| {}).unwrap().state, State::Encrypted);
+    keys.hiccups.store(3, Ordering::SeqCst);
+    assert!(matches!(open_as(true, &start(&p, &keys), "c", &|_, _| {}).unwrap_err().trouble, Trouble::Failed(_)));
+    assert_eq!(open_as(true, &start(&p, &keys), "d", &|_, _| {}).unwrap().state, State::Encrypted);
+    keys.lost_for_a_moment.store(true, Ordering::SeqCst);
+    keys.hiccups.store(2, Ordering::SeqCst);
+    assert_eq!(open_as(true, &start(&p, &keys), "e", &|_, _| {}).unwrap().state, State::Encrypted);
+    keys.hiccups.store(3, Ordering::SeqCst);
+    assert_eq!(open_as(true, &start(&p, &keys), "f", &|_, _| {}).unwrap_err().trouble, Trouble::Missing);
+}
+
+/// A key that can't be had time after time, for whatever reason the system
+/// gives: linking again is offered then, and not before; one good start and
+/// it's forgotten.
+#[test]
+fn stuck_only_after_a_few_tries() {
+    let t = Tmp::new();
+    let (p, keys) = (account(&t.0, true), Keys::default());
+    after_with(true, Ran::Minute, &p, &keys, "1");
+    let go = || open_as(true, &start(&p, &keys), "b", &|_, _| {}).map(|o| o.state).map_err(|e| e.stuck);
+    assert_eq!(go(), Ok(State::Encrypted));
+    for _ in 0..2 {
+        keys.say(Some(Trouble::Refused));
+        assert_eq!([go(), go(), go(), go()], [Err(false), Err(false), Err(true), Err(true)]);
+        keys.say(None);
+        assert_eq!(go(), Ok(State::Encrypted));
+    }
+}
+
+/// A move that ends the app each time, or fails each time, doesn't keep the
+/// account from opening: after three it opens as it is, and tries once a day.
+#[test]
+fn a_move_that_never_finishes_lets_the_account_open() {
+    for fail in [false, true] {
+        let t = Tmp::new();
+        let (p, keys) = (account(&t.0, true), Keys::default());
+        after_with(true, Ran::Minute, &p, &keys, "1");
+        let was = holds(&p, &Vault::plain());
+        FAIL.set(fail);
+        let go = |run| {
+            KILL.set(Some(3));
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| open_as(true, &start(&p, &keys), run, &|_, _| {}).unwrap()));
+            (KILL.replace(None).is_none(), r.ok().map(|o| o.state))
+        };
+        for i in 0..3 {
+            let (tried, state) = go("b");
+            assert!(tried && state.is_some() == fail, "{i}: {state:?}");
+        }
+        let (tried, state) = go("c");
+        assert!(!tried && matches!(state, Some(State::Failed(_))), "{state:?}");
+        assert_eq!(holds(&p, &Vault::plain()), was);
+        // A day later, and with a clock that went back meanwhile.
+        let j = t.0.join("at-rest.json");
+        for at in [crate::now_ms() - 25 * 3600 * 1000, crate::now_ms() + 3600 * 1000] {
+            let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&j).unwrap()).unwrap();
+            v["tried_at"] = at.into();
+            std::fs::write(&j, v.to_string()).unwrap();
+            assert!(go("d").0);
+        }
+        // Once it finishes, the next has its three again.
+        let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&j).unwrap()).unwrap();
+        v["tried_at"] = 0.into();
+        std::fs::write(&j, v.to_string()).unwrap();
+        let o = open_as(true, &start(&p, &keys), "e", &|_, _| {}).unwrap();
+        assert_eq!((holds(&p, &o.vault), o.state), (was, State::Encrypted));
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&j).unwrap()).unwrap();
+        assert_eq!(v["tries"], 0);
+    }
+}
+
+/// What another account left here, set aside when this one was linked, is
+/// moved too, and set aside whole if the key is lost.
+#[test]
+fn an_account_set_aside_is_encrypted_too() {
+    for phone in [true, false] {
+        let t = Tmp::new();
+        let (p, keys) = (account(&t.0, phone), Keys::default());
+        let other = Tmp::new();
+        let q = account_of(&other.0, true, "another account's words");
+        super::aside::set_aside(&q.data);
+        let aside = std::fs::read_dir(&q.data).unwrap().flatten().next().unwrap().path();
+        let here = p.data.join(aside.file_name().unwrap());
+        copy_all(&aside, &here);
+        assert!(with_text(&here, "another account's words").len() >= 5, "messages, state, a file and a GIF");
+        after_with(true, Ran::Minute, &p, &keys, "1");
+        let o = open_as(true, &start(&p, &keys), "b", &|_, _| {}).unwrap();
+        after_with(true, Ran::Day, &p, &keys, "1");
+        for text in [SECRET, "another account's words"] {
+            assert_eq!(with_text(&t.0, text), Vec::<PathBuf>::new());
+        }
+        let theirs = Store::open_in(&here.join("messages.redb"), &o.vault).unwrap();
+        assert_eq!(theirs.all(&G).len(), 300);
+        drop(theirs);
+        assert_eq!(open_as(false, &start(&p, &keys), "c", &|_, _| {}).unwrap().state, State::Encrypted);
+        // A restore that was ready, and never finished.
+        let half = p.data.join(format!("{}1", super::aside::RESTORING));
+        std::fs::create_dir_all(&half).unwrap();
+        o.vault.write(half.join("messages.redb"), b"a backup's").unwrap();
+        keys.kept.lock().unwrap().clear();
+        start_over(&p).unwrap();
+        assert!(!half.exists(), "it'd go into the account linked next");
+        assert!(!all_files(&here).iter().any(is_sealed) && kind(&here.join("messages.redb")).unwrap() == Kind::Absent);
+        assert!(open_as(true, &start(&p, &keys), "d", &|_, _| {}).unwrap().vault.encrypts(), "nothing left that needs the old key");
+    }
 }
 
 #[test]
@@ -642,7 +853,7 @@ proptest! {
         Sealed::create(disk.clone(), &key).unwrap();
         let mut now: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
         for (commits, mut seed, open_tx) in rounds {
-            let db = pages::database(Sealed::open(disk.clone(), &key).unwrap()).unwrap();
+            let db = pages::database(Sealed::open(disk.clone(), &key).unwrap(), None).unwrap();
             prop_assert_eq!(&rows(&db), &now);
             let mut could = vec![now.clone()];
             for (k, len, durable) in commits {
@@ -659,7 +870,7 @@ proptest! {
             let _w = (open_tx > 0).then(|| { let w = db.begin_write().unwrap(); w.open_table(ROWS).unwrap().insert(99, &[1u8; 5000][..]).unwrap(); w });
             let mut coin = || { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); seed >> 63 == 1 };
             disk = disk.cut(&mut coin);
-            let after = pages::database(Sealed::open(disk.clone(), &key).unwrap()).unwrap();
+            let after = pages::database(Sealed::open(disk.clone(), &key).unwrap(), None).unwrap();
             now = rows(&after);
             prop_assert!(could.contains(&now), "not what any commit left");
         }
@@ -693,7 +904,7 @@ fn a_power_cut_inside_a_commit() {
     let (disk, cuts) = (Disk::default(), Arc::new(Mutex::new((vec![], 1u64))));
     Sealed::create(disk.clone(), &key).unwrap();
     // From the making of it on.
-    let db = pages::database(Sealed::open(Cutting(disk.clone(), cuts.clone()), &key).unwrap()).unwrap();
+    let db = pages::database(Sealed::open(Cutting(disk.clone(), cuts.clone()), &key).unwrap(), None).unwrap();
     let mut before = BTreeMap::new();
     for i in 0..12u64 {
         let v = vec![i as u8; 3000 * (i as usize % 4 + 1)];
@@ -703,7 +914,7 @@ fn a_power_cut_inside_a_commit() {
         let mut now = before.clone();
         now.insert(i % 5, v);
         for d in std::mem::take(&mut cuts.lock().unwrap().0) {
-            let got = rows(&pages::database(Sealed::open(d, &key).unwrap()).unwrap_or_else(|e| panic!("commit {i}: {e}")));
+            let got = rows(&pages::database(Sealed::open(d, &key).unwrap(), None).unwrap_or_else(|e| panic!("commit {i}: {e}")));
             assert!(got == before || got == now, "commit {i}");
         }
         before = now;
@@ -715,7 +926,7 @@ fn a_damaged_block_is_an_error_not_made_up() {
     let key = Key::random().unwrap();
     let disk = Disk::default();
     Sealed::create(disk.clone(), &key).unwrap();
-    let db = pages::database(Sealed::open(disk.clone(), &key).unwrap()).unwrap();
+    let db = pages::database(Sealed::open(disk.clone(), &key).unwrap(), None).unwrap();
     let w = db.begin_write().unwrap();
     for i in 0..200 {
         w.open_table(ROWS).unwrap().insert(i, &[i as u8; 3000][..]).unwrap();

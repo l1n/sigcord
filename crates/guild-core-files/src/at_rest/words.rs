@@ -78,31 +78,41 @@ pub fn stopped(s: &Stopped, os: Os) -> Screen {
     let (dev, keeper) = (os.device(), os.keeper());
     let kept = "Nothing was deleted.";
     let text = match &s.trouble {
-        Trouble::NoKeyStore if s.fresh => format!("sigcord encrypts your messages on this {dev} with a key kept in a keyring, and no keyring is running. Set one up (GNOME Keyring, KWallet or KeePassXC) and try again, or go on without encryption: anyone who can read this account's files could then read your messages."),
+        Trouble::NoKeyStore if s.fresh => format!("sigcord encrypts your messages on this {dev} with a key kept in a keyring, and no keyring is running. Set one up (GNOME Keyring, KWallet or KeePassXC) and try again, or go on without encryption for now: until there is one, anyone who can read this account's files can read your messages."),
         Trouble::NoKeyStore => format!("Your messages on this {dev} are encrypted, and their key is in your keyring, which isn't running. Start it (GNOME Keyring, KWallet or KeePassXC) and try again. {kept}"),
         Trouble::Locked if matches!(os, Os::Android | Os::Ios) => "Unlock your phone once to open sigcord: its messages stay encrypted until then after a restart.".into(),
+        Trouble::Busy => "sigcord is already opening your messages. Wait a moment and try again.".into(),
+        Trouble::Full if s.fresh => format!("This {dev}'s storage is full, so sigcord can't keep your messages here. Make some room and try again."),
+        Trouble::Full => format!("This {dev}'s storage is full, so sigcord can't open your messages. Make some room and try again. {kept}"),
+        _ if s.fresh => format!("sigcord encrypts your messages on this {dev} with a key kept by {keeper}, and couldn't make one. Try again; if it goes on, restart your {dev}. Or go on without encryption for now: until there's a key, anyone who can read this account's files can read your messages."),
         Trouble::Locked => format!("Your messages on this {dev} are encrypted, and their key is in {keeper}, which is locked. Unlock it and try again. {kept}"),
         Trouble::Refused => format!("sigcord needs its key from {keeper} to open your messages, and was refused. Try again, and allow it when asked. {kept}"),
         Trouble::Missing => format!("Your messages on this {dev} are encrypted, and their key isn't in {keeper} any more: it was deleted, or these files came from another {dev}. If you can bring it back, try again. If not, link sigcord again: the messages kept here can't be read without it. {kept}"),
         Trouble::WrongKey => format!("The key in {keeper} isn't the one your messages on this {dev} were encrypted with. If you can bring the right one back, try again. If not, link sigcord again: the messages kept here can't be read without it. {kept}"),
-        Trouble::Busy => "sigcord is already opening your messages. Wait a moment and try again.".into(),
         Trouble::Failed(_) => format!("sigcord couldn't get the key to your messages from {keeper}. Try again; if it goes on, restart your {dev}. The debug log says why. {kept}"),
     };
     let mut buttons = vec![Button { what: Do::Retry, label: "Try Again".into() }];
-    if s.fresh {
+    // A phone being unlocked, and another start, pass by themselves.
+    let phone = matches!(os, Os::Android | Os::Ios);
+    let passes = s.trouble == Trouble::Busy || s.trouble == Trouble::Locked && phone;
+    let gone = matches!(s.trouble, Trouble::Missing | Trouble::WrongKey);
+    let text = if s.stuck && !gone && !passes && s.trouble != Trouble::Full { format!("{text} If none of that helps, you can link sigcord again; the messages kept here stay unread until the key can be had.") } else { text };
+    if s.trouble == Trouble::Full {
+        // Nothing else would help either.
+    } else if s.fresh {
         buttons.push(Button { what: Do::StayPlain, label: "Go On Without Encryption".into() });
-    } else if matches!(s.trouble, Trouble::Missing | Trouble::WrongKey) {
+    } else if gone || s.stuck && !passes {
         buttons.push(Button { what: Do::StartOver, label: "Link Again".into() });
     }
-    if !matches!(os, Os::Android | Os::Ios) {
+    if !phone {
         buttons.push(Button { what: Do::Quit, label: "Quit".into() });
     }
     Screen {
-        title: if s.fresh { "Can't encrypt your messages" } else { "Can't open your messages" }.into(),
+        title: if s.trouble == Trouble::Full { "Storage full" } else if s.fresh { "Can't encrypt your messages" } else { "Can't open your messages" }.into(),
         text,
         buttons,
         over_ask: format!("sigcord starts empty on this {dev} and you link it to Signal again. The messages it can't read are kept in its folder, in case the key turns up. If you have a backup, you can restore it after linking."),
-        passes: s.trouble == Trouble::Locked && matches!(os, Os::Android | Os::Ios),
+        passes: s.trouble == Trouble::Locked && phone,
     }
 }
 
@@ -112,20 +122,24 @@ pub fn moving(done: u64, total: u64, os: Os) -> String {
     format!("Encrypting the messages on this {}: {pct}%. This happens once. You can close sigcord; it starts again next time, and nothing is lost.", os.device())
 }
 
-/// The line in Privacy & Safety. None: nothing to say (it's off).
+/// The line in Privacy & Safety: whether they're encrypted, and if not, why
+/// and what to do. None: nothing to say (it's off).
 pub fn status(s: &State, os: Os) -> Option<String> {
     let (dev, keeper) = (os.device(), os.keeper());
     let not = format!("Your messages on this {dev} aren't encrypted");
+    let keyring = "With GNOME Keyring, KWallet or KeePassXC set up, sigcord encrypts them at one of its next starts.";
     Some(match s {
         State::Off => return None,
-        State::Encrypted => format!("Your messages on this {dev} are encrypted, with a key kept by {keeper}."),
-        State::Waiting => format!("{not} yet. sigcord does it at one of its next starts."),
-        State::Chosen => format!("{not}: you chose to go on without a keyring."),
-        State::Trouble(Trouble::NoKeyStore) => format!("{not}: no keyring is running to keep the key. With GNOME Keyring, KWallet or KeePassXC set up, sigcord encrypts them at its next start."),
+        State::Encrypted => format!("Your messages on this {dev} are encrypted, with a key kept by {keeper}. On another {dev}, or once this one is erased, only a backup brings them back."),
+        State::Waiting => format!("{not} yet. sigcord does it at one of its next starts: close it and open it again after a minute."),
+        State::Chosen if os == Os::Linux => format!("{not}: you went on without a keyring. {keyring}"),
+        State::Chosen => format!("{not}: you went on without a key. sigcord tries again to make one each time it runs."),
+        State::Trouble(Trouble::NoKeyStore) => format!("{not}: no keyring is running to keep the key. {keyring}"),
         State::Trouble(Trouble::Locked | Trouble::Refused) => format!("{not}: sigcord couldn't use {keeper}. It tries again at its next start."),
+        State::Trouble(Trouble::Full) => format!("{not}: this {dev}'s storage is full. sigcord tries again at its next start."),
         State::Trouble(_) => format!("{not}: {keeper} didn't keep the key. sigcord tries again."),
         State::NoRoom(need) => format!("{not}: that needs {} free for a while. sigcord tries again at its next start.", size(*need)),
-        State::Failed(_) => format!("{not}: something went wrong, and they were left as they were. sigcord tries again at its next start; the debug log says why."),
+        State::Failed(_) => format!("{not}: something went wrong, and they were left as they were. sigcord tries again at a later start. If this goes on, send us the debug log, which says why."),
     })
 }
 
@@ -144,15 +158,21 @@ mod tests {
     #[test]
     fn every_trouble_has_a_sentence_and_a_way_on() {
         for os in [Os::Mac, Os::Linux, Os::Windows, Os::Android, Os::Ios] {
-            for t in [Trouble::NoKeyStore, Trouble::Locked, Trouble::Refused, Trouble::Missing, Trouble::WrongKey, Trouble::Busy, Trouble::Failed("0x5".into())] {
-                for fresh in [true, false] {
-                    let s = stopped(&Stopped { trouble: t.clone(), fresh }, os);
+            for t in [Trouble::NoKeyStore, Trouble::Locked, Trouble::Refused, Trouble::Missing, Trouble::WrongKey, Trouble::Busy, Trouble::Full, Trouble::Failed("0x5".into())] {
+                for (fresh, stuck) in [(true, false), (false, false), (false, true)] {
+                    let s = stopped(&Stopped { trouble: t.clone(), fresh, stuck }, os);
+                    assert!(!(fresh && s.text.contains("Nothing was deleted")), "nothing was there: {s:?}");
                     assert!(s.text.len() > 40 && s.buttons[0].what == Do::Retry, "{s:?}");
                     assert!(!s.text.contains("0x5"), "the system's words are the log's");
                     // Plain is only ever offered where nothing is kept yet,
-                    // and giving up on files only when their key is gone.
-                    assert_eq!(s.buttons.iter().any(|b| b.what == Do::StayPlain), fresh);
-                    assert_eq!(s.buttons.iter().any(|b| b.what == Do::StartOver), !fresh && matches!(t, Trouble::Missing | Trouble::WrongKey));
+                    // and giving up on files only when their key is gone or
+                    // couldn't be had time after time.
+                    // (With no room at all, neither would help.)
+                    let full = t == Trouble::Full;
+                    assert_eq!(s.buttons.iter().any(|b| b.what == Do::StayPlain), fresh && !full);
+                    let passes = t == Trouble::Busy || t == Trouble::Locked && matches!(os, Os::Android | Os::Ios);
+                    assert_eq!(s.buttons.iter().any(|b| b.what == Do::StartOver), !fresh && (matches!(t, Trouble::Missing | Trouble::WrongKey) || stuck && !passes && !full));
+                    assert!(!full || s.text.contains("Make some room") && !s.text.contains("restart"), "{s:?}");
                 }
                 assert!(status(&State::Trouble(t), os).unwrap().contains("aren't encrypted"));
             }

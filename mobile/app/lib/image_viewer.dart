@@ -26,6 +26,7 @@ import 'package:flutter/services.dart';
 import 'attachments.dart';
 import 'forward.dart' show showForward;
 import 'message_view.dart' show messageActions;
+import 'pictures.dart' show within;
 import 'player.dart';
 import 'pure.dart';
 import 'rich.dart' show openLink;
@@ -235,7 +236,7 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
 
   /// A long list's far pictures aren't kept: each is its whole file.
   void _letGo() {
-    bool far(ViewerItem it) => (items.indexOf(it) - index).abs() > 8;
+    bool far(ViewerItem it) => (items.indexOf(it) - index).abs() > 2;
     _bytes.removeWhere((it, _) => far(it));
     _got.removeWhere((it, _) => far(it));
   }
@@ -581,7 +582,7 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
       );
     }
     final small = it.thumb == null ? it.preview : MemoryImage(it.thumb!);
-    final thumb = small == null ? null : Image(image: small, fit: BoxFit.contain, gaplessPlayback: true, errorBuilder: (_, __, ___) => const SizedBox());
+    final thumb = small == null ? null : Image(image: within(small, MediaQuery.sizeOf(context), context), fit: BoxFit.contain, gaplessPlayback: true, errorBuilder: (_, __, ___) => const SizedBox());
     return FutureBuilder<Uint8List?>(
       future: _load(it),
       builder: (context, snap) {

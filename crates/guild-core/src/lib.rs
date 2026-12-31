@@ -21,6 +21,7 @@ extern crate web_crypto as verified_garbage;
 
 pub use guild_core_engine::*;
 pub use guild_core_friends::*;
+pub use guild_core_engine::at_rest;
 pub use guild_core_engine::chats;
 pub use guild_core_engine::clean_media;
 pub use guild_core_engine::notify_profiles;

@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 
 import 'attachments.dart' show NativeFiles;
 import 'own_username.dart';
+import 'pictures.dart';
 import 'pure.dart';
 import 'store.dart' show GuildStore, Json;
 import 'system_bars.dart' show BehindBars;
@@ -309,7 +310,7 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
           child: CircleAvatar(
             radius: 48,
             backgroundColor: avatarColor(widget.me),
-            backgroundImage: shown == null ? null : MemoryImage(shown),
+            backgroundImage: shown == null ? null : filling(MemoryImage(shown), 96, context),
             child: shown != null
                 ? null
                 : Text(name.isEmpty ? '?' : name.characters.first.toUpperCase(),

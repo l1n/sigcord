@@ -96,7 +96,7 @@ fn general(a: &GuildApp) -> ChannelView {
 /// The newest message from someone else that's on screen, and where.
 fn theirs(w: &World, cx: &mut VisualTestContext) -> (MessageView, Point<Pixels>) {
     let app = w.app.clone();
-    let msgs: Vec<MessageView> = cx.update(|_, cx| app.read(cx).messages.clone());
+    let msgs: Vec<MessageView> = cx.update(|_, cx| app.read(cx).messages.to_vec());
     for m in msgs.iter().rev().filter(|m| !m.is_me && m.actions.can_mark_unread) {
         if let Some(b) = bounds(cx, &format!("message-{}", m.sent_at)).filter(|b| b.size.height > px(0.) && b.top() > px(60.) && b.bottom() < px(760.)) {
             // Low in its row, past the avatar and short of the hover bar.

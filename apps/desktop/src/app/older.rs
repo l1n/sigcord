@@ -33,6 +33,16 @@ pub(super) fn item_at(ix: usize, divider_at: Option<usize>) -> usize {
     ix + 1 + usize::from(divider_at.is_some_and(|d| d <= ix))
 }
 
+/// And the message such a child is of; None for the header and the divider.
+pub(super) fn message_of(item: usize, divider_at: Option<usize>) -> Option<usize> {
+    let ix = item.checked_sub(1)?;
+    match divider_at {
+        Some(d) if ix == d => None,
+        Some(d) if ix > d => Some(ix - 1),
+        _ => Some(ix),
+    }
+}
+
 impl GuildApp {
     /// The list child that shows message `ix`: child 0 is the channel's
     /// welcome header, and the shared-history divider takes a slot too.
@@ -137,5 +147,30 @@ impl GuildApp {
     pub fn debug_at_top(&mut self, cx: &mut Context<Self>) {
         self.scroll.set_offset(point(px(0.), px(0.)));
         self.at_top(cx);
+    }
+
+    /// Measuring (shots/chat_load.rs): how many messages the list holds, the
+    /// chat's or the open thread's.
+    #[allow(dead_code)]
+    pub fn debug_held(&self, thread: bool) -> usize {
+        match thread {
+            true => self.thread.as_ref().map_or(0, |t| t.messages.len()),
+            false => self.messages.len(),
+        }
+    }
+
+    /// What's read from core again when a message comes.
+    #[allow(dead_code)]
+    pub fn debug_reload(&mut self, cx: &mut Context<Self>) {
+        self.reload_messages();
+        self.reload_thread();
+        cx.notify();
+    }
+
+    /// The keyboard in the open thread's message box, or the chat's.
+    #[allow(dead_code)]
+    pub fn debug_focus_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.thread.as_ref().map_or(&self.composer, |t| &t.composer).clone();
+        input.update(cx, |s, cx| s.focus(window, cx));
     }
 }

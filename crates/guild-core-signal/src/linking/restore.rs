@@ -15,7 +15,7 @@ pub const DATA: [&str; 3] = ["guild-state.json.z", "guild-state.json", "messages
 /// Beside them, from before linking until the answer.
 const ASKING: &str = "restore-question";
 /// A restore's folder, until its files are in place...
-const PART: &str = "restore-part-";
+const PART: &str = crate::at_rest::aside::RESTORING;
 /// ...and in it, once the backup was read whole and checked.
 const READY: &str = "ready";
 

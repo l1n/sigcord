@@ -109,11 +109,7 @@ impl GuildApp {
                             }
                         },
                         Ok(o) => match media::image_format(&o.bytes) {
-                            Some(f) => {
-                                let dims = media::image_dims(&o.bytes);
-                                let image = Arc::new(Image::from_bytes(f, o.bytes));
-                                app.view_once_picture(image, dims, window, cx);
-                            }
+                            Some(_) => app.view_once_picture(Held::of(Arc::new(o.bytes)), window, cx),
                             None => {
                                 app.client.close_view_once();
                                 app.notify_error(guild_core::engine::view_once::CANT_SHOW, cx);
@@ -129,8 +125,8 @@ impl GuildApp {
     }
 
     /// The viewer, locked: one picture, no Copy, Save or Open elsewhere.
-    fn view_once_picture(&mut self, image: Arc<Image>, dims: Option<(u32, u32)>, window: &mut Window, cx: &mut Context<Self>) {
-        let item = viewer::Item::once(image, dims);
+    fn view_once_picture(&mut self, image: Held, window: &mut Window, cx: &mut Context<Self>) {
+        let item = viewer::Item::once(image);
         self.open_viewer(vec![item], 0, window, cx);
         crate::app_lock::view_once(true);
     }

@@ -18,6 +18,7 @@ import 'copied.dart';
 import 'dms.dart' show PersonAvatar;
 import 'mod_reason.dart' show confirmAsk;
 import 'native.dart' show NativeError;
+import 'pictures.dart';
 import 'pure.dart';
 import 'row_sheet.dart';
 import 'store.dart';
@@ -314,7 +315,7 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
           child: CircleAvatar(
             radius: 44,
             backgroundColor: avatarColor(widget.group),
-            backgroundImage: pic == null ? null : MemoryImage(pic),
+            backgroundImage: pic == null ? null : filling(MemoryImage(pic), 88, context),
             child: pic != null
                 ? null
                 : Text(title.isEmpty ? '?' : title.characters.first.toUpperCase(), style: const TextStyle(fontSize: 32, color: Colors.white)),

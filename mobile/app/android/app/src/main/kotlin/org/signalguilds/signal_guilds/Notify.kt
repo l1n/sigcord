@@ -83,7 +83,7 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "request" -> request(result)
-                "show" -> {
+                "show" -> if (call.argument<Boolean>("away") == true && Native.foreground) result.success(null) else {
                     val chat = call.argument<List<Map<String, Any?>>>("messages")?.let { msgs ->
                         Chat(
                             name = call.argument<String>("conversation") ?: "",
@@ -166,6 +166,16 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
                         mapOf("id" to it.id, "body" to (said ?: listOf(extras.getCharSequence(Notification.EXTRA_TEXT))).joinToString("\n"))
                     }
                     Handler(Looper.getMainLooper()).post { result.success(up) }
+                }
+                // No account here any more: nothing says whom it knew
+                // (lib/shut.dart).
+                "forget" -> {
+                    post {
+                        shown.clear()
+                        for (up in manager.activeNotifications) if (up.notification.category in ABOUT_CHATS) manager.cancel(up.tag, up.id)
+                    }
+                    AppLock.noShortcuts(app)
+                    result.success(null)
                 }
                 // Mark read and Reply presses from before Dart was listening.
                 "takeActions" -> {
@@ -456,6 +466,8 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
         /** sigcord's coral (assets/brand). */
         const val CORAL = 0xFFE8503A.toInt()
         private const val MAX_MESSAGES = 8
+        /** Chats', the friend map's, and scheduled messages' reminders. */
+        private val ABOUT_CHATS = setOf(Notification.CATEGORY_MESSAGE, Notification.CATEGORY_REMINDER)
         const val EXTRA_GROUP = "sg_group"
         const val EXTRA_ID = "sg_id"
         const val EXTRA_SERVER = "sg_server"

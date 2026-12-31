@@ -34,6 +34,7 @@ import 'map_slot_story_ring.dart';
 import 'map_stage.dart';
 import 'map_stickers.dart';
 import 'people_picker.dart';
+import 'pictures.dart';
 import 'pure.dart';
 import 'shake.dart' show ShakeToOpen;
 import 'store.dart';
@@ -534,7 +535,7 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
     final photo = CircleAvatar(
       radius: size / 2,
       backgroundColor: avatarColor(aci),
-      backgroundImage: p == null ? null : MemoryImage(p),
+      backgroundImage: p == null ? null : filling(MemoryImage(p), size, context),
       child: p == null ? Text(initialOf(name), style: TextStyle(color: Colors.white, fontSize: size * 0.4, fontWeight: FontWeight.bold)) : null,
     );
     return ring == null ? photo : MapStoryRing(host: this, aci: aci, size: size, color: ring, child: photo);

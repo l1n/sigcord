@@ -13,6 +13,7 @@ import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 
 import 'appearance.dart';
+import 'pictures.dart' show PictureMemory;
 import 'skin.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -136,6 +137,9 @@ class ChatStyles extends ChangeNotifier {
 /// A wallpaper's photo, decoded, with the last ones shown: back and forth
 /// between two chats shows no flash of their plain colours.
 class WallpaperPhoto {
+  WallpaperPhoto() {
+    PictureMemory.also.add(_letGoOfTheRest);
+  }
   static const kept = 3;
 
   /// How long opening a chat waits for its photo. It comes in after that.
@@ -204,6 +208,13 @@ class WallpaperPhoto {
   /// Not while a frame may still draw it.
   static void _later(ui.Image image) => WidgetsBinding.instance.addPostFrameCallback((_) => image.dispose());
 
+  /// All but the one it shows: memory is short (pictures.dart).
+  void _letGoOfTheRest() {
+    for (final k in _images.keys.where((k) => k != _key).toList()) {
+      _later(_images.remove(k)!);
+    }
+  }
+
   /// All of them.
   void letGo() {
     _key = null;
@@ -212,6 +223,7 @@ class WallpaperPhoto {
   }
 
   void dispose() {
+    PictureMemory.also.remove(_letGoOfTheRest);
     _gone = true;
     letGo();
   }

@@ -20,6 +20,7 @@ import 'package:flutter/material.dart';
 import '../emoji.dart';
 import '../emoji_use.dart';
 import '../mod_reason.dart' show confirmAsk;
+import '../pictures.dart';
 import '../player.dart';
 import '../pure.dart';
 import '../store.dart';
@@ -724,7 +725,7 @@ class _StoryPhotoState extends State<_StoryPhoto> {
   Widget build(BuildContext context) {
     final b = bytes;
     if (b != null) {
-      return Image.memory(b, key: const ValueKey('story-photo'), fit: BoxFit.contain, gaplessPlayback: true, errorBuilder: (_, __, ___) => const _Failed('Couldn’t show this photo'));
+      return Image(image: within(MemoryImage(b), MediaQuery.sizeOf(context), context), key: const ValueKey('story-photo'), fit: BoxFit.contain, gaplessPlayback: true, errorBuilder: (_, __, ___) => const _Failed('Couldn’t show this photo'));
     }
     return done ? const _Failed('Couldn’t load this photo') : const _Spinner();
   }

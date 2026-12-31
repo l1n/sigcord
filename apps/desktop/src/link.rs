@@ -10,6 +10,7 @@ use crate::says::{Says as _, Words as _};
 use crate::theme as t;
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
+use crate::pictures::img;
 use gpui_kit::*;
 use guild_core::entry::{after, drawings, screen, At, Choice, Facts, Go, Moving, On, Screen, ASKING};
 use guild_core::linking::{Fresh, Registered, Trouble, Waiting, SETTING_UP};

@@ -293,13 +293,13 @@ mod enclave {
 
     impl KeyStore for Enclave {
         fn load(&self, name: &str) -> Result<Option<Vec<u8>>, Trouble> {
-            self.0.read(&format!("{name}.enclave")).map_err(failed)?.map(|f| Enclave::unwrap(&f)).transpose()
+            self.0.read(&format!("{name}.enclave"))?.map(|f| Enclave::unwrap(&f)).transpose()
         }
         fn store(&self, name: &str, secret: &[u8]) -> Result<(), Trouble> {
-            self.0.write(&format!("{name}.enclave"), &Enclave::wrap(secret)?).map_err(failed)
+            Ok(self.0.write(&format!("{name}.enclave"), &Enclave::wrap(secret)?)?)
         }
         fn remove(&self, name: &str) -> Result<(), Trouble> {
-            self.0.remove(&format!("{name}.enclave")).map_err(failed)
+            Ok(self.0.remove(&format!("{name}.enclave"))?)
         }
     }
 }
@@ -387,6 +387,19 @@ mod tests {
         let kc = Keychain { only: Some(k.clone()) };
         let tried = crate::try_out(&kc);
         kc.store("a", b"made up").unwrap();
+        // What an ad hoc build wrapped in the Enclave, as one signed by a
+        // team finds it: `system`'s two, but for the keychain.
+        let dir = PathBuf::from(std::env::var_os("HOME").unwrap()).join("keys");
+        let before = Enclave::new(dir.clone());
+        let moved = match before.store("b", b"an earlier build's") {
+            Err(e) => Err(format!("no Secure Enclave here: {e:?}")),
+            Ok(()) => {
+                let both = crate::Since { now: Keychain { only: Some(k.clone()) }, before };
+                let found = both.load("b");
+                std::fs::remove_dir_all(&dir).unwrap();
+                Ok((found, both.load("b")))
+            }
+        };
         // Locked, with nobody to ask.
         // SAFETY: the keychain above.
         assert_eq!(unsafe { SecKeychainLock(k.as_CFTypeRef()) }, 0);
@@ -395,5 +408,9 @@ mod tests {
         assert_eq!(unsafe { SecKeychainDelete(k.as_CFTypeRef()) }, 0);
         tried.unwrap();
         assert_eq!(locked, Err(Trouble::Locked));
+        match moved {
+            Err(e) => eprintln!("{e}"),
+            Ok(found) => assert_eq!(found, (Ok(Some(b"an earlier build's".to_vec())), Ok(Some(b"an earlier build's".to_vec())))),
+        }
     }
 }

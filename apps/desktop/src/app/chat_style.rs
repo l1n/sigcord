@@ -137,6 +137,15 @@ impl Picture {
         }
     }
 
+    /// All but the one it shows: memory is short.
+    fn let_go_of_the_rest(&mut self, cx: &mut App) {
+        let (kept, gone) = std::mem::take(&mut self.images).into_iter().partition(|(o, _)| Some(o) == self.of.as_ref());
+        self.images = kept;
+        for image in gone.into_iter().filter_map(|i: (Worn, _)| i.1) {
+            cx.drop_image(image, None);
+        }
+    }
+
     /// It's here, or there's none to wait for.
     #[cfg(any(test, feature = "screenshot"))]
     pub(super) fn debug_ready(&self) -> bool {
@@ -146,6 +155,12 @@ impl Picture {
     fn image(&self) -> Option<Arc<RenderImage>> {
         let of = self.of.as_ref()?;
         self.images.iter().find(|(o, _)| o == of)?.1.clone()
+    }
+}
+
+impl ChatStyles {
+    pub(super) fn let_go_of_the_rest(&mut self, cx: &mut App) {
+        self.picture.let_go_of_the_rest(cx);
     }
 }
 

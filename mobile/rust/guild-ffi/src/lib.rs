@@ -83,6 +83,7 @@ mod linking;
 mod areas;
 mod attach_menu;
 mod pure_route;
+mod pictures;
 mod poll_words;
 mod search_words;
 mod debug_log_words;
@@ -762,6 +763,10 @@ enum Req {
     /// message if `dir/owl-hoot.m4a` exists (once per session).
     #[serde(rename = "demo.attachments")]
     DemoAttachments { dir: String },
+    /// Photos by the hundred in #memes (guild_core::demo::photos), by way
+    /// of `dir`, to measure what pictures cost.
+    #[serde(rename = "demo.photos")]
+    DemoPhotos { dir: String, count: usize },
     /// The demo's bots post a poll, pin it, mention you, share a link and
     /// send you a message request (once per session).
     #[serde(rename = "demo.extras")]
@@ -887,6 +892,8 @@ enum Req {
     SetCustomStatus { #[serde(default)] text: Option<String>, #[serde(default)] emoji: Option<String>, #[serde(default)] until: Option<u64> },
     MyPresence,
     GoOffline,
+    /// Short of memory, or off the screen: what can be read again goes.
+    LetGoOfMemory,
     /// Who changed what in a server, newest first.
     AuditLog { server: String },
     /// AutoMod's blocked words (`*` wildcards) and the roles it skips.
@@ -1341,6 +1348,16 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
     if let Req::DemoAttachments { dir } = &req {
         return demo_attachments(s, dir);
     }
+    if let Req::DemoPhotos { dir, count } = &req {
+        let (net, ada, sid) = {
+            let d = s.demo.lock().unwrap();
+            let d = d.as_ref().ok_or_else(|| anyhow::anyhow!("only the demo has bots"))?;
+            (d.network.clone(), d.bots[0].clone(), d.server.clone())
+        };
+        let memes = ada.manifest(&sid).and_then(|m| m.channels.iter().find(|c| c.name == "memes").map(|c| c.group.id.clone())).ok_or_else(|| anyhow::anyhow!("no #memes"))?;
+        s.rt.block_on(guild_core::demo::photos::post(&net, &ada, &memes, *count, std::path::Path::new(dir)))?;
+        return Ok(Value::Null);
+    }
     if let Req::DemoInvites = req {
         return demo_invites(s);
     }
@@ -1546,6 +1563,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         | Req::EmojiCatalog
         | Req::EmojiSegment { server: None, .. }
         | Req::DemoAttachments { .. }
+        | Req::DemoPhotos { .. }
         | Req::DemoExtras { .. }
         | Req::DemoInvites
         | Req::DemoWelcome
@@ -2194,6 +2212,10 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         }
         // As both apps show it (guild_core::presence::MyPresenceView).
         Req::MyPresence => to_value(c.my_presence_view())?,
+        Req::LetGoOfMemory => {
+            c.let_go_of_memory();
+            Value::Null
+        }
         Req::GoOffline => {
             rt.block_on(c.go_offline());
             Value::Null

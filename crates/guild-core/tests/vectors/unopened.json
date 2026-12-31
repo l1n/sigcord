@@ -1,0 +1,85 @@
+{
+ "about": "The account's files can't be opened, or not in time (docs/design/encryption-at-rest.md, Outside the app): what a reply typed in a chat's notification leaves behind (with its words, or without where App lock is on), what a widget's Buzz says, and the notification that nothing comes in.",
+ "core": "guild_core::notify_fold::reply_unopened",
+ "pure": "unopened",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "group": "g1+/=",
+    "text": "on my way"
+   },
+   "out": {
+    "reply": {
+     "tag": "reply-failed:g1+/=",
+     "stack": "reply-failed:g1+/=",
+     "title": "Couldn’t send your reply",
+     "body": "sigcord couldn't open your messages, so it wasn't sent. You wrote: “on my way”",
+     "group": "g1+/=",
+     "server": null,
+     "event": null,
+     "chat": "",
+     "mention": false,
+     "request": false,
+     "direct": false,
+     "reply": false,
+     "messages": []
+    },
+    "buzz": "Not sent: open sigcord",
+    "away": {
+     "tag": "unopened",
+     "stack": "unopened",
+     "title": "sigcord can't open your messages",
+     "body": "No messages or calls come in until it can. Open sigcord to see why.",
+     "group": null,
+     "server": null,
+     "event": null,
+     "chat": "",
+     "mention": false,
+     "request": false,
+     "direct": false,
+     "reply": false,
+     "messages": []
+    }
+   }
+  },
+  {
+   "in": {
+    "group": "dm"
+   },
+   "out": {
+    "reply": {
+     "tag": "reply-failed:dm",
+     "stack": "reply-failed:dm",
+     "title": "Couldn’t send your reply",
+     "body": "sigcord couldn't open your messages, so it wasn't sent.",
+     "group": "dm",
+     "server": null,
+     "event": null,
+     "chat": "",
+     "mention": false,
+     "request": false,
+     "direct": false,
+     "reply": false,
+     "messages": []
+    },
+    "buzz": "Not sent: open sigcord",
+    "away": {
+     "tag": "unopened",
+     "stack": "unopened",
+     "title": "sigcord can't open your messages",
+     "body": "No messages or calls come in until it can. Open sigcord to see why.",
+     "group": null,
+     "server": null,
+     "event": null,
+     "chat": "",
+     "mention": false,
+     "request": false,
+     "direct": false,
+     "reply": false,
+     "messages": []
+    }
+   }
+  }
+ ]
+}

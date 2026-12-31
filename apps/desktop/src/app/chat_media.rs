@@ -10,8 +10,6 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::{list, ListAlignment, ListState};
 use guild_core::chat_media::{self as words, Cursor, Item as MediaItem, Tab, PAGE};
 
-mod thumbs;
-use thumbs::{Thumb, Thumbs};
 
 #[cfg(test)]
 mod ui_tests;
@@ -44,7 +42,6 @@ pub(super) struct ChatMedia {
     /// The chat has changed since it was read; and when that last was.
     stale: bool,
     read_at: Option<Instant>,
-    thumbs: Thumbs,
     /// Told apart from one opened since, or another tab's.
     seq: u64,
 }
@@ -138,14 +135,12 @@ impl GuildApp {
             loading: false,
             stale: false,
             read_at: None,
-            thumbs: Default::default(),
             seq: SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }
     }
 
     pub(super) fn close_chat_media(&mut self, cx: &mut Context<Self>) {
-        if let Some(mut m) = self.chat_media.take() {
-            m.thumbs.clear(cx);
+        if self.chat_media.take().is_some() {
             cx.notify();
         }
     }
@@ -463,9 +458,9 @@ impl GuildApp {
         let Some(a) = item.attachment.clone() else { return div().into_any_element() };
         let moving = guild_core::media::play_kind(&a);
         let still = guild_core::media::kind(&a) == guild_core::media::Kind::Picture;
-        let (picture, length): (Option<ImageSource>, Option<String>) = if still {
-            match self.comes(&a).then(|| self.media_thumb(&a, cx)).flatten() {
-                Some(Thumb::Ready(p)) => (Some(p.into()), None),
+        let (picture, length): (Option<pictures::Source>, Option<String>) = if still {
+            match self.comes(&a).then(|| self.attachment_image(&AttSrc::Remote(a.clone()), cx)).flatten() {
+                Some(Loaded::Image(p, _)) => (Some(p.into()), None),
                 _ => (None, None),
             }
         } else {
@@ -543,8 +538,8 @@ impl GuildApp {
         };
         let actions = self.media_actions(ix, item, group, cx);
         if let Some(l) = item.link.clone() {
-            let picture = l.image.as_ref().and_then(|a| match self.media_thumb(a, cx) {
-                Some(Thumb::Ready(p)) => Some(p),
+            let picture = l.image.as_ref().and_then(|a| match self.attachment_image(&AttSrc::Remote(a.clone()), cx) {
+                Some(Loaded::Image(p, _)) => Some(p),
                 _ => None,
             });
             let lead = lead(match picture {

@@ -242,8 +242,12 @@ impl GuildApp {
     /// Over budget: drop what was drawn longest ago (not in the last two
     /// seconds, so nothing on screen), freeing its GPU textures too.
     fn trim_sticker_art(&mut self, cx: &mut Context<Self>) {
+        self.sticker_art_to(ART_BUDGET, cx);
+    }
+
+    pub(super) fn sticker_art_to(&mut self, most: usize, cx: &mut Context<Self>) {
         let s = &mut self.stickers;
-        while s.art_bytes > ART_BUDGET {
+        while s.art_bytes > most {
             let Some((key, used)) = s.art.iter().min_by_key(|(_, (_, u))| *u).map(|(k, (_, u))| (k.clone(), *u)) else { break };
             if used.elapsed() < Duration::from_secs(2) {
                 break;
@@ -858,6 +862,11 @@ impl GuildApp {
         self.scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
     }
+    /// How far down the chat's list is, and how long it is.
+    #[allow(dead_code)]
+    pub fn debug_chat_place(&self) -> (Pixels, Pixels) {
+        (self.scroll.offset().y, self.scroll.max_offset().y)
+    }
     /// Point at sticker `i` of the pack called `title`, scrolled to.
     #[allow(dead_code)]
     pub fn debug_sticker_hover(&mut self, title: &str, i: u32, cx: &mut Context<Self>) {
@@ -867,9 +876,8 @@ impl GuildApp {
         }
         cx.notify();
     }
-    /// The old way against ours for one sticker: GPUI-era `emoji_source`
-    /// (every frame at full size, on the UI thread) and `decode_art` at
-    /// the sizes we draw.
+    /// Every frame of one sticker at full size against `decode_art` at the
+    /// sizes we draw.
     #[allow(dead_code)]
     pub fn debug_decode_compare(bytes: &[u8]) -> String {
         // The quickest of three each: others' builds share this machine.
@@ -882,8 +890,6 @@ impl GuildApp {
                 })
                 .fold(f64::MAX, f64::min)
         };
-        let old_ms = best(&|| drop(media::emoji_source(bytes.to_vec())));
-        // The same full-size decode, built optimised (as in a release build).
         let full_ms = best(&|| drop(guild_core::sticker_art::decode(bytes, 4096, true)));
         let large_ms = best(&|| drop(decode_art(bytes, LARGE)));
         let small_ms = best(&|| drop(decode_art(bytes, SMALL)));
@@ -893,7 +899,7 @@ impl GuildApp {
         let full = large.frames.len() * (w * h * 4) as usize;
         let mb = |b: usize| b as f64 / (1 << 20) as f64;
         format!(
-            "{} frames of {w}x{h}: old {old_ms:.1} ms on the UI thread in this debug build ({full_ms:.1} ms built optimised), {:.1} MB; now {large_ms:.1} ms for {LARGE} px ({:.1} MB), {small_ms:.1} ms for {SMALL} px ({:.2} MB), both off the UI thread",
+            "{} frames of {w}x{h}: whole {full_ms:.1} ms, {:.1} MB; now {large_ms:.1} ms for {LARGE} px ({:.1} MB), {small_ms:.1} ms for {SMALL} px ({:.2} MB), both off the UI thread",
             large.frames.len(),
             mb(full),
             mb(large.bytes),

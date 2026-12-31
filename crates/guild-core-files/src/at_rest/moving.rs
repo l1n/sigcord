@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 const JOURNAL: &str = "at-rest.json";
+const MESSAGES: &str = "messages.redb";
 const LOCK: &str = "at-rest.lock";
 /// The plain files, kept until the encrypted ones have proved themselves.
 const BEFORE: &str = "before-encryption";
@@ -34,6 +35,13 @@ const SPARE: u64 = 200 << 20;
 const GOOD_RUNS: u32 = 2;
 /// How many builds that can open encrypted files we remember.
 const MAX_PROVEN: usize = 20;
+/// Moves begun and not finished before we stop trying at every start: one
+/// that fails, or takes the app down with it, mustn't keep an account from
+/// opening. From then on it's tried once a day.
+const MAX_TRIES: u32 = 3;
+/// Times in a row the key couldn't be had before we say there's another way.
+const STUCK: u32 = 3;
+const AGAIN_MS: u64 = 24 * 3600 * 1000;
 
 /// An account's folder: presage's database, and core's own files (in the
 /// same folder, or one inside it).
@@ -72,7 +80,7 @@ pub enum State {
     Off,
     /// Not yet: this build has to have run a minute, then start again.
     Waiting,
-    /// The person chose plain, having no key store.
+    /// The person went on plain, having no key store then.
     Chosen,
     /// The key store can't be used, so they stay as they were.
     Trouble(Trouble),
@@ -94,6 +102,15 @@ pub struct Stopped {
     pub trouble: Trouble,
     /// Nothing is kept here yet: the person may choose to go on plain.
     pub fresh: bool,
+    /// The last starts and tries all ended here: linking again may be the
+    /// only way on.
+    pub stuck: bool,
+}
+
+impl Stopped {
+    pub fn new(trouble: Trouble) -> Stopped {
+        Stopped { trouble, fresh: false, stuck: false }
+    }
 }
 
 /// This process, told from an earlier one.
@@ -117,8 +134,23 @@ struct Journal {
     proven: Vec<String>,
     /// Minute-long runs on the encrypted files.
     good_runs: u32,
-    /// The person chose plain files.
+    /// The person went on with plain files, having no key store, until a
+    /// key can be made.
     plain: bool,
+    /// Why there's no key yet, if the last try to make one failed.
+    #[serde(deserialize_with = "if_known")]
+    no_key: Option<Trouble>,
+    /// Moves begun since one last finished, and when the last was.
+    tries: u32,
+    tried_at: u64,
+    /// Times in a row the key to files that need it couldn't be had.
+    stops: u32,
+}
+
+/// One a newer build has a new name for is as good as none: it mustn't cost
+/// the rest of the journal.
+fn if_known<'d, D: serde::Deserializer<'d>>(d: D) -> Result<Option<Trouble>, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).ok())
 }
 
 fn journal_path(p: &Place) -> PathBuf {
@@ -139,12 +171,30 @@ impl Journal {
     }
 }
 
+/// Whether an account's database is here, `db` or what [`settle`] makes it
+/// from: a move ended between its two renames leaves nothing under `db`
+/// itself. The phones ask before they start anything of the account's.
+pub fn account_here(db: &Path) -> bool {
+    db.exists() || super::beside(db, CHECKED).exists()
+}
+
 fn root(p: &Place) -> &Path {
     p.db.parent().unwrap_or(Path::new("."))
 }
 
-fn messages(p: &Place) -> PathBuf {
-    p.data.join("messages.redb")
+/// Core's folder, and those inside it with another account's files, set
+/// aside when this one was linked ([`super::aside::set_aside`]).
+fn homes(p: &Place) -> Vec<PathBuf> {
+    let others = std::fs::read_dir(&p.data).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(super::aside::OTHER_ACCOUNT) && e.path().is_dir());
+    let mut out: Vec<PathBuf> = others.map(|e| e.path()).collect();
+    out.sort();
+    out.insert(0, p.data.clone());
+    out
+}
+
+/// The message stores there may be: this account's, and those set aside.
+fn stores(p: &Place) -> Vec<PathBuf> {
+    homes(p).into_iter().map(|h| h.join(MESSAGES)).collect()
 }
 
 fn suffixed(path: &Path, end: &str) -> bool {
@@ -162,16 +212,21 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The files we encrypt whole, there now (not the two databases).
+/// Core's files that are encrypted whole, and its folders of such files.
+pub const WHOLE: [&str; 9] = ["guild-state.json.z", "guild-state.json", "friend-map.json.z", "stickers.json", "emoji.json", "picker.json", "reports.json", "apps.json", "gif-search.json"];
+pub const FOLDERS: [&str; 4] = ["gifs", "sticker_drafts", "outbox", "outgoing"];
+
+/// The files we encrypt whole, there now (not the databases).
 fn files(p: &Place) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = ["guild-state.json.z", "guild-state.json", "friend-map.json.z", "stickers.json", "emoji.json", "reports.json", "apps.json", "gif-search.json"]
+    let homes = homes(p);
+    let mut out: Vec<PathBuf> = homes
         .iter()
-        .map(|n| p.data.join(n))
+        .flat_map(|h| WHOLE.iter().map(|n| h.join(n)))
         .chain(["send-log.jsonl", "spam-tokens.json", "sticker-packs.json"].iter().map(|n| p.db.with_file_name(n)))
         .filter(|f| f.is_file())
         .collect();
-    for d in ["gifs", "sticker_drafts", "outbox", "outgoing"] {
-        walk(&p.data.join(d), &mut out);
+    for d in homes.iter().flat_map(|h| FOLDERS.iter().map(|d| h.join(d))) {
+        walk(&d, &mut out);
     }
     out.retain(|f| !suffixed(f, SEALING) && !suffixed(f, CHECKED));
     out
@@ -183,8 +238,10 @@ fn plain_files(p: &Place) -> io::Result<Vec<PathBuf>> {
     if kind(&p.db)? == Kind::PlainSqlite {
         out.push(p.db.clone());
     }
-    if kind(&messages(p))? == Kind::PlainRedb {
-        out.push(messages(p));
+    for s in stores(p) {
+        if kind(&s)? == Kind::PlainRedb {
+            out.push(s);
+        }
     }
     out.extend(files(p).into_iter().filter(|f| !sealed::file_is_sealed(f)));
     Ok(out)
@@ -192,7 +249,12 @@ fn plain_files(p: &Place) -> io::Result<Vec<PathBuf>> {
 
 /// Whether anything is encrypted.
 fn any_sealed(p: &Place) -> io::Result<bool> {
-    Ok(kind(&p.db)? == Kind::Other || kind(&messages(p))? == Kind::Other || files(p).iter().any(|f| sealed::file_is_sealed(f)))
+    for f in std::iter::once(p.db.clone()).chain(stores(p)) {
+        if kind(&f)? == Kind::Other {
+            return Ok(true);
+        }
+    }
+    Ok(files(p).iter().any(|f| sealed::file_is_sealed(f)))
 }
 
 fn sync_dir(dir: &Path) {
@@ -287,8 +349,22 @@ fn same_bytes(mut a: impl Read, mut b: impl Read, said: &dyn Fn(u64)) -> io::Res
     }
 }
 
+/// The secret under `name`. A key store that failed for no reason it can
+/// name, or finds nothing (Android's does either, now and then, with the
+/// key there), is asked again, twice.
+fn ask(keys: &dyn KeyStore, name: &str) -> Result<Option<Vec<u8>>, Trouble> {
+    for wait in [200, 800] {
+        match keys.load(name) {
+            Ok(None) | Err(Trouble::Failed(_) | Trouble::Missing) => tracing::warn!("the key store has no key for us; asking again"),
+            answer => return answer,
+        }
+        std::thread::sleep(std::time::Duration::from_millis(if cfg!(test) { 0 } else { wait }));
+    }
+    keys.load(name)
+}
+
 fn load_key(keys: &dyn KeyStore, id: &KeyId, check: &str) -> Result<Key, Trouble> {
-    let secret = zeroize::Zeroizing::new(keys.load(&key_name(id))?.ok_or(Trouble::Missing)?);
+    let secret = zeroize::Zeroizing::new(ask(keys, &key_name(id))?.ok_or(Trouble::Missing)?);
     let key = Key::new(*id, &secret).ok_or(Trouble::WrongKey)?;
     if !check.is_empty() && key.check() != check {
         return Err(Trouble::WrongKey);
@@ -298,12 +374,11 @@ fn load_key(keys: &dyn KeyStore, id: &KeyId, check: &str) -> Result<Key, Trouble
 
 /// A new key, in the key store and read back from it, and in the journal.
 fn make_key(p: &Place, j: &mut Journal, keys: &dyn KeyStore) -> Result<Key, Trouble> {
-    let fail = |e: io::Error| Trouble::Failed(e.to_string());
-    let key = Key::random().map_err(fail)?;
+    let key = Key::random()?;
     keys.store(&key.name(), key.secret())?;
     let back = load_key(keys, &key.id, &key.check())?;
-    (j.key, j.check, j.made_in) = (Some(hex::encode(key.id)), key.check(), RUN.clone());
-    j.save(p).map_err(fail)?;
+    (j.key, j.check, j.made_in, j.no_key, j.plain) = (Some(hex::encode(key.id)), key.check(), RUN.clone(), None, false);
+    j.save(p)?;
     Ok(back)
 }
 
@@ -350,8 +425,12 @@ pub fn open_with(on: bool, s: &Start, said: &dyn Fn(u64, u64)) -> Result<Opened,
 #[doc(hidden)]
 pub fn open_as(on: bool, s: &Start, run: &str, said: &dyn Fn(u64, u64)) -> Result<Opened, Stopped> {
     let p = s.place;
-    let stop = |trouble| Stopped { trouble, fresh: false };
-    let io_stop = |e: io::Error| stop(Trouble::Failed(e.to_string()));
+    let stop = Stopped::new;
+    let io_stop = |e: io::Error| {
+        // An iPhone's files, before it's first unlocked.
+        let locked = cfg!(target_os = "ios") && e.kind() == io::ErrorKind::PermissionDenied;
+        stop(if locked { Trouble::Locked } else { e.into() })
+    };
     let plain = |state| Ok(Opened { vault: Vault::plain(), state });
     // Off, and nothing encrypted was ever here: as if this weren't.
     if !on && !journal_path(p).exists() && !root(p).join(BEFORE).exists() && !any_sealed(p).map_err(io_stop)? {
@@ -368,20 +447,30 @@ pub fn open_as(on: bool, s: &Start, run: &str, said: &dyn Fn(u64, u64)) -> Resul
 
     if any_sealed(p).map_err(io_stop)? {
         // The files say which key, should the journal be lost.
-        let named = || std::iter::once(messages(p)).chain(files(p)).find_map(|f| sealed::key_of(&f));
+        let named = || stores(p).into_iter().chain(files(p)).find_map(|f| sealed::key_of(&f));
         let Some(id) = j.id().or_else(named) else {
             // Only a database that's neither plain nor ever ours: damaged.
             // Opening it says so.
             return plain(State::Off);
         };
-        let key = load_key(s.keys, &id, &j.check).map_err(stop)?;
-        if j.key.is_none() {
-            (j.key, j.check) = (Some(hex::encode(id)), key.check());
-            j.save(p).map_err(io_stop)?;
+        let key = match load_key(s.keys, &id, &j.check) {
+            Ok(k) => k,
+            Err(trouble) => {
+                j.stops = j.stops.saturating_add(1);
+                let _ = j.save(p);
+                return Err(Stopped { stuck: j.stops >= STUCK, ..stop(trouble) });
+            }
+        };
+        if j.key.is_none() || j.stops > 0 {
+            (j.key, j.check, j.stops) = (Some(hex::encode(id)), key.check(), 0);
+            // A full disk doesn't keep them shut.
+            if let Err(e) = j.save(p) {
+                tracing::warn!("noting that our files opened: {e}");
+            }
         }
         // One left plain, by a move that was cut short or an older build.
         let rest = plain_files(p).map_err(io_stop)?;
-        if on && !rest.is_empty() && may(&j) {
+        if on && !rest.is_empty() && may(&j) && !resting(&j) {
             if let Err(e) = move_over(s, &mut j, &key, &rest, said) {
                 tracing::warn!("encrypting the rest of our files: {e:?}");
             }
@@ -401,18 +490,27 @@ pub fn open_as(on: bool, s: &Start, run: &str, said: &dyn Fn(u64, u64)) -> Resul
     }
     if all.is_empty() {
         // Nothing here yet: encrypted from the first byte.
-        let key = match j.id() {
-            Some(id) => load_key(s.keys, &id, &j.check),
-            None => make_key(p, &mut j, s.keys),
+        let key = match j.id().map(|id| load_key(s.keys, &id, &j.check)) {
+            // One the key store has lost, that nothing was encrypted with.
+            None | Some(Err(Trouble::Missing | Trouble::WrongKey)) => make_key(p, &mut j, s.keys),
+            Some(key) => key,
         };
         return match key {
             Ok(key) => Ok(Opened { vault: Vault::with(key), state: State::Encrypted }),
-            Err(trouble) => Err(Stopped { trouble, fresh: true }),
+            Err(trouble) => Err(Stopped { fresh: true, ..stop(trouble) }),
         };
     }
     // An account in plain files: after a minute's run made the key, a later
     // start moves it over.
-    let Some(id) = j.id().filter(|_| !j.proven.is_empty() && j.made_in != run) else { return plain(State::Waiting) };
+    let Some(id) = j.id().filter(|_| !j.proven.is_empty() && j.made_in != run) else {
+        return plain(match j.no_key {
+            Some(t) if j.key.is_none() => State::Trouble(t),
+            _ => State::Waiting,
+        });
+    };
+    if resting(&j) {
+        return plain(State::Failed("it didn't finish at the last starts; not tried again for a day".into()));
+    }
     let key = match load_key(s.keys, &id, &j.check) {
         Ok(k) => k,
         Err(t) => {
@@ -437,6 +535,12 @@ pub fn open_as(on: bool, s: &Start, run: &str, said: &dyn Fn(u64, u64)) -> Resul
     }
 }
 
+/// Moving failed, or never finished, too often to try it at this start.
+fn resting(j: &Journal) -> bool {
+    // A clock put back doesn't stretch it.
+    j.tries >= MAX_TRIES && (j.tried_at..j.tried_at.saturating_add(AGAIN_MS)).contains(&crate::now_ms())
+}
+
 /// Move these plain files over, all checked before the first is swapped.
 fn move_over(s: &Start, j: &mut Journal, key: &Key, all: &[PathBuf], said: &dyn Fn(u64, u64)) -> Result<(), State> {
     let p = s.place;
@@ -449,6 +553,9 @@ fn move_over(s: &Start, j: &mut Journal, key: &Key, all: &[PathBuf], said: &dyn 
     if s.free.is_some_and(|f| f < need) {
         return Err(State::NoRoom(need));
     }
+    // Before it begins, for one that ends the app.
+    (j.tries, j.tried_at) = (j.tries.saturating_add(1), crate::now_ms());
+    j.save(p).map_err(|e| failed(e.into()))?;
     let made = (|| -> anyhow::Result<()> {
         let mut before = 0;
         for f in all {
@@ -473,6 +580,10 @@ fn move_over(s: &Start, j: &mut Journal, key: &Key, all: &[PathBuf], said: &dyn 
         return Err(failed(e.into()));
     }
     sweep_temps(p);
+    j.tries = 0;
+    if let Err(e) = j.save(p) {
+        tracing::warn!("noting that our files are encrypted: {e}");
+    }
     said(bytes * 2, bytes * 2);
     tracing::info!(files = all.len(), bytes, "our files are encrypted now");
     Ok(())
@@ -502,14 +613,14 @@ fn seal_one(s: &Start, key: &Key, f: &Path, said: &dyn Fn(u64)) -> anyhow::Resul
         super::on_disk(&std::fs::File::options().write(true).open(&new)?)?;
         return Ok(());
     }
-    if f == messages(s.place) {
+    if f.file_name() == Some(MESSAGES.as_ref()) && f.parent().is_some_and(|d| homes(s.place).iter().any(|h| h == d)) {
         // Mended and closed as redb would, so its bytes stand still.
-        drop(pages::plain_db(f)?);
+        drop(pages::plain_db(f, Some(pages::PASSING))?);
         let len = std::fs::metadata(f)?.len();
         pages::copy_in(std::fs::File::open(f)?, len, &new, key, said)?;
         let back = pages::PlainBytes::open(&new, key)?;
         anyhow::ensure!(back.len == len && same_bytes(std::fs::File::open(f)?, back, &|n| said(len + n))?, "the encrypted messages aren't the same");
-        drop(pages::open_db(&new, key)?);
+        drop(pages::open_db(&new, key, Some(pages::PASSING))?);
         return Ok(());
     }
     if suffixed(f, ".jsonl") {
@@ -559,7 +670,7 @@ pub fn more_after_with(on: bool, p: &Place, build: &str) -> bool {
         return false;
     }
     let j = Journal::read(p);
-    !j.proven.iter().any(|b| b == build) || root(p).join(BEFORE).exists() || (on && !j.plain && j.key.is_none())
+    !j.proven.iter().any(|b| b == build) || root(p).join(BEFORE).exists() || (on && j.key.is_none())
 }
 
 #[doc(hidden)]
@@ -587,8 +698,13 @@ pub fn after_with(on: bool, ran: Ran, p: &Place, keys: &dyn KeyStore, build: &st
                 std::fs::remove_dir_all(&old)?;
                 tracing::info!("the plain copy of our files is deleted");
             }
-        } else if on && !j.plain && j.key.is_none() {
-            make_key(p, &mut j, keys).map_err(|t| anyhow::anyhow!("making the key: {t:?}"))?;
+        } else if on && j.key.is_none() {
+            if let Err(t) = make_key(p, &mut j, keys) {
+                // For Privacy & Safety. Tried again in a later run.
+                j.no_key = Some(t.clone());
+                j.save(p)?;
+                anyhow::bail!("making the key: {t:?}");
+            }
         }
         Ok(())
     })();
@@ -619,7 +735,7 @@ pub fn start_over(p: &Place) -> io::Result<PathBuf> {
     let mut j = Journal::read(p);
     let to = |f: &Path| aside.join(f.strip_prefix(root(p)).unwrap_or(f));
     let mut out: Vec<PathBuf> = files(p).into_iter().filter(|f| sealed::file_is_sealed(f)).collect();
-    out.extend([p.db.clone(), messages(p)].into_iter().filter(|f| kind(f).is_ok_and(|k| k == Kind::Other)));
+    out.extend(std::iter::once(p.db.clone()).chain(stores(p)).filter(|f| kind(f).is_ok_and(|k| k == Kind::Other)));
     let beside_db: BTreeSet<PathBuf> = ["-wal", "-shm"].iter().map(|m| super::beside(&p.db, m)).filter(|f| f.exists() && out.contains(&p.db)).collect();
     // The journal's copy first, so the files are never aside without it.
     std::fs::create_dir_all(&aside)?;
@@ -630,6 +746,13 @@ pub fn start_over(p: &Place) -> io::Result<PathBuf> {
         let t = to(f);
         std::fs::create_dir_all(t.parent().expect("in a folder"))?;
         std::fs::rename(f, t)?;
+    }
+    // A restore cut short would be finished once this is linked again, with
+    // files under the lost key.
+    for e in std::fs::read_dir(&p.data).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(super::aside::RESTORING)) {
+        let t = to(&e.path());
+        std::fs::create_dir_all(t.parent().expect("in a folder"))?;
+        std::fs::rename(e.path(), t)?;
     }
     let (base, mut keeps) = (root(p).join(BEFORE), vec![]);
     walk(&base, &mut keeps);
@@ -647,7 +770,7 @@ pub fn start_over(p: &Place) -> io::Result<PathBuf> {
     if base.exists() {
         std::fs::rename(&base, aside.join(BEFORE))?;
     }
-    (j.key, j.check, j.made_in, j.good_runs) = (None, String::new(), String::new(), 0);
+    (j.key, j.check, j.made_in, j.good_runs, j.tries, j.stops) = (None, String::new(), String::new(), 0, 0, 0);
     j.save(p)?;
     Ok(aside)
 }

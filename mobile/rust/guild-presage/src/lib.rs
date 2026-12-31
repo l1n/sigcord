@@ -56,6 +56,8 @@ mod viewed;
 #[cfg(test)]
 mod live_map;
 #[cfg(test)]
+mod made_up;
+#[cfg(test)]
 mod offline;
 #[cfg(test)]
 mod props;

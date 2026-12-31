@@ -437,7 +437,7 @@ impl Pending {
                     id: local_id(self.sent_at, i),
                     content_type: content_type_of(p).into(),
                     file_name: std::path::Path::new(p).file_name().map(|f| f.to_string_lossy().into_owned()),
-                    size: at.iter().find_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).unwrap_or(0),
+                    size: at.iter().find_map(|p| crate::at_rest::file_len(p).ok()).unwrap_or(0),
                     width,
                     height,
                     voice: self.msg.voice,
@@ -1134,38 +1134,40 @@ mod tests {
     /// once all of them are in.
     #[test]
     fn a_file_on_its_way_in_is_still_found() {
-        let root = std::env::temp_dir().join(format!("sg-outbox-way-{}", uuid::Uuid::new_v4().simple()));
-        let outbox = root.join("outbox");
-        std::fs::create_dir_all(&root).unwrap();
-        let owl = root.join("owl.png");
-        std::fs::write(&owl, crate::png::draw_emoji(64, 0x8E6E53, crate::png::Face::Eyes)).unwrap();
-        let paths = vec![owl.to_string_lossy().into_owned()];
-        let mut p = Pending::restored(Saved {
-            group: GroupId([3; 32]),
-            sent_at: 77,
-            msg: OutgoingMessage { attachments: paths.clone(), sent_at: Some(77), ..Default::default() },
-            queued_at: 0,
-            seen: 0,
-            temp: vec![owl.clone()],
-            error: None,
-            place: String::new(),
-            challenge: None,
-            copying: true,
-            post: None,
-            scheduled: None,
-        });
-        let before = p.attachments();
-        assert!(before[0].size > 0 && before[0].width == 64, "{before:?}");
-        p.moving = Some(outbox.clone());
-        assert_eq!(p.attachments(), before, "not there yet");
-        let (sent, _) = take_files(&outbox, 77, &paths, &p.temp, &|| None, &Vault::plain()).unwrap();
-        assert!(!owl.exists());
-        assert_eq!(p.attachments(), before, "moved, though the message doesn't say so yet");
-        let mut o = Outbox::default();
-        o.items.push(p);
-        assert_eq!(o.local_places(&local_id(77, 0)), Some(vec![paths[0].clone(), sent[0].clone()]));
-        assert_eq!(o.files(), [owl.clone(), owl]);
-        let _ = std::fs::remove_dir_all(&root);
+        for vault in [Vault::plain(), Vault::made_up()] {
+            let root = std::env::temp_dir().join(format!("sg-outbox-way-{}", uuid::Uuid::new_v4().simple()));
+            let outbox = root.join("outbox");
+            std::fs::create_dir_all(&root).unwrap();
+            let owl = root.join("owl.png");
+            std::fs::write(&owl, crate::png::draw_emoji(64, 0x8E6E53, crate::png::Face::Eyes)).unwrap();
+            let paths = vec![owl.to_string_lossy().into_owned()];
+            let mut p = Pending::restored(Saved {
+                group: GroupId([3; 32]),
+                sent_at: 77,
+                msg: OutgoingMessage { attachments: paths.clone(), sent_at: Some(77), ..Default::default() },
+                queued_at: 0,
+                seen: 0,
+                temp: vec![owl.clone()],
+                error: None,
+                place: String::new(),
+                challenge: None,
+                copying: true,
+                post: None,
+                scheduled: None,
+            });
+            let before = p.attachments();
+            assert!(before[0].size > 0 && before[0].width == 64, "{before:?}");
+            p.moving = Some(outbox.clone());
+            assert_eq!(p.attachments(), before, "not there yet");
+            let (sent, _) = take_files(&outbox, 77, &paths, &p.temp, &|| None, &vault).unwrap();
+            assert!(!owl.exists());
+            assert_eq!(p.attachments(), before, "moved, though the message doesn't say so yet");
+            let mut o = Outbox::default();
+            o.items.push(p);
+            assert_eq!(o.local_places(&local_id(77, 0)), Some(vec![paths[0].clone(), sent[0].clone()]));
+            assert_eq!(o.files(), [owl.clone(), owl]);
+            let _ = std::fs::remove_dir_all(&root);
+        }
     }
 
     /// Cancelled, what was made goes (ours moved in too); stopped (the app

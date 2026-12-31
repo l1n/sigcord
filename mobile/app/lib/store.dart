@@ -28,6 +28,7 @@ import 'native.dart';
 import 'notify.dart';
 import 'notify_profiles.dart';
 import 'peeks.dart';
+import 'pictures.dart' show Kept;
 import 'pure.dart';
 import 'sending.dart' show Uploads, replyThrough;
 import 'share_in.dart';
@@ -231,14 +232,13 @@ class GuildStore extends ChangeNotifier {
   /// When slowmode next lets us post in the open channel.
   DateTime? slowUntil;
 
-  // Sticker and custom emoji bytes by pack and id, most recently used
-  // last, capped (DESIGN.md, Stickers); the drawn frames are Flutter's
-  // image cache's, at the size they're shown.
-  final _images = <String, Future<Uint8List?>>{};
-  // Attachment bytes by id, most recently used last; images only, capped.
-  final _files = <String, Future<Uint8List?>>{};
+  // Sticker and custom emoji bytes by pack and id (DESIGN.md, Stickers);
+  // the drawn frames are Flutter's image cache's, at the size they're shown.
+  final _images = Kept.bytes(most: 16 << 20, count: 240);
+  // Attachment bytes by id; images only.
+  final _files = Kept.bytes(most: 24 << 20, count: 48);
   final _packs = <String, Future<Json?>>{};
-  final _avatars = <String, Future<Uint8List?>>{};
+  final _avatars = Kept.bytes(most: 8 << 20, count: 1000);
   // When there was none: core is asked again before long (it only asks
   // Signal now and then, less often each time).
   final _noAvatar = <String, DateTime>{};
@@ -1466,10 +1466,7 @@ class GuildStore extends ChangeNotifier {
   Future<Uint8List?> attachmentBytes(Json a) {
     final local = a['local_path'] as String?;
     final key = local ?? a['id'] as String? ?? '';
-    final hit = _files.remove(key);
-    if (hit != null) return _files[key] = hit;
-    if (_files.length >= 48) _files.remove(_files.keys.first);
-    return _files[key] = () async {
+    return _files.putIfAbsent(key, () async {
       try {
         if (local != null) return await File(local).readAsBytes();
         final b64 = await guild.call('attachment', {'id': a['id']});
@@ -1486,7 +1483,7 @@ class GuildStore extends ChangeNotifier {
         _fileFailed(e, held ? () => _files.remove(key) : () {});
         return null;
       }
-    }();
+    });
   }
 
   /// Deleted from this phone ([Downloads.deleted]).
@@ -1566,7 +1563,7 @@ class GuildStore extends ChangeNotifier {
     if (aci.isEmpty) return Future.value(null);
     if (_noAvatar[aci] case final at? when DateTime.now().difference(at) > const Duration(seconds: 20)) {
       _noAvatar.remove(aci);
-      unawaited(_avatars.remove(aci));
+      _avatars.remove(aci);
     }
     return _avatars.putIfAbsent(aci, () async {
       try {
@@ -1889,17 +1886,14 @@ class GuildStore extends ChangeNotifier {
   /// and decoded off the UI isolate.
   Future<Uint8List?> image(String packId, String packKey, int stickerId) {
     final key = '$packId:$stickerId';
-    final hit = _images.remove(key);
-    if (hit != null) return _images[key] = hit;
-    if (_images.length >= 240) _images.remove(_images.keys.first);
-    return _images[key] = () async {
+    return _images.putIfAbsent(key, () async {
       try {
         return await guild.bytes('sticker_image', {'pack_id': packId, 'pack_key': packKey, 'sticker_id': stickerId});
       } catch (e) {
         _fileFailed(e, () => _images.remove(key));
         return null;
       }
-    }();
+    });
   }
 
   // ------------------------------------------------------------------ emoji

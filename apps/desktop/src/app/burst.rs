@@ -32,6 +32,12 @@ pub(crate) fn reduced_motion() -> bool {
     })
 }
 
+/// Reduce Motion, here or as GPUI has it from the system. The variable wins
+/// over both.
+pub(crate) fn less_motion(cx: &gpui_kit::App) -> bool {
+    reduced_motion() || (std::env::var_os("SIGNAL_GUILDS_REDUCE_MOTION").is_none() && cx.reduce_motion())
+}
+
 /// SystemParametersInfo's client-area animations: off is Windows' Reduce
 /// Motion (Settings → Accessibility → Visual effects → Animation effects).
 #[cfg(windows)]

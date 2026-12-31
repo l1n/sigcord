@@ -59,6 +59,7 @@ pub(crate) const FILES: &[&str] = &[
     // the demo's bots post four files at each start, each taking the demo's
     // upload time: on the local worker, every call waited behind them
     "demo_attachments",
+    "demo_photos",
     // reads a Signal backup's messages through to check them
     "import_backup",
 ];

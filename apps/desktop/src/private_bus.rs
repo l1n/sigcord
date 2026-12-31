@@ -45,9 +45,11 @@ impl Bus {
         Bus { daemon, address, dir }
     }
 
-    /// A connection of a service's own, or a client's.
-    pub async fn connect(&self) -> zbus::Connection {
-        zbus::connection::Builder::address(self.address.as_str()).unwrap().build().await.unwrap()
+    /// A connection to build. A service is put on it here (`serve_at`, then
+    /// `name`), not once it's up: `object_server().at` returns before zbus
+    /// listens, and a call that comes in between is never answered.
+    pub fn connection(&self) -> zbus::connection::Builder<'_> {
+        zbus::connection::Builder::address(self.address.as_str()).unwrap()
     }
 }
 

@@ -46,8 +46,9 @@ every display frame, even scrolled away.
   target for them); scaling those in Rust first would be the next step.
 * **Bounded caches.** The core keeps 24 MB of sticker bytes in memory
   (least recently used), all of them on disk (`s:` blobs, so stickers show
-  offline). The desktop keeps 48 MB of decoded frames, phones 240 byte
-  buffers plus Flutter's image cache.
+  offline). The desktop keeps 96 MB of decoded frames, phones 240 byte
+  buffers (16 MB at most) plus Flutter's image cache; all but what's shown
+  goes when memory is short (docs/design/picture-memory.md).
 * **Animation only where it's seen.** GPUI's `img` asks for a new frame
   every display refresh for as long as an animated image is laid out,
   which redraws the whole app. Ours draws a decoded frame as a still and

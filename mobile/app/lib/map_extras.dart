@@ -13,6 +13,7 @@ import 'map_gates.dart';
 import 'map_host.dart';
 import 'map_listening.dart';
 import 'map_widgets.dart';
+import 'pictures.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -97,7 +98,7 @@ class _MapFaceState extends State<MapFace> {
   Widget build(BuildContext context) => CircleAvatar(
         radius: widget.size / 2,
         backgroundColor: widget.aci == null ? Palette.accent : avatarColor(widget.aci!),
-        backgroundImage: photo == null ? null : MemoryImage(photo!),
+        backgroundImage: photo == null ? null : filling(MemoryImage(photo!), widget.size, context),
         child: photo != null
             ? null
             : Text(initialOf(widget.name),

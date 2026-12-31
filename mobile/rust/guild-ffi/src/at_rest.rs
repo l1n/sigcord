@@ -44,7 +44,7 @@ pub(crate) fn vault(s: &Session) -> guild_core::at_rest::Vault {
 /// Waits for all of it where there's nothing to encrypt or ask, as before.
 #[cfg(feature = "presage")]
 pub(crate) fn start(s: &Arc<Session>, db: std::path::PathBuf) -> anyhow::Result<()> {
-    use guild_core::at_rest::{self as core, Place, Ran, Stopped, Trouble};
+    use guild_core::at_rest::{self as core, Place, Ran, Stopped};
     use std::time::Duration;
     let dir = db.parent().unwrap_or(Path::new(".")).to_path_buf();
     let place = Place { data: dir.join("guild"), db };
@@ -92,7 +92,7 @@ pub(crate) fn start(s: &Arc<Session>, db: std::path::PathBuf) -> anyhow::Result<
                 Do::Quit => return,
             };
             if let Err(e) = done {
-                let s = Stopped { trouble: Trouble::Failed(e.to_string()), fresh: stopped.fresh };
+                let s = Stopped { trouble: e.into(), ..stopped };
                 show(json!({"screen": words::stopped(&s, Os::here())}));
             } else {
                 show(json!({"busy": "Opening your messages…"}));
@@ -138,8 +138,8 @@ pub(crate) fn start(s: &Arc<Session>, db: std::path::PathBuf) -> anyhow::Result<
 }
 
 /// `--dart-define=SG_AT_REST_SELFTEST=true`: this phone's own key store,
-/// and a made-up account moved over with it, in `dir` (emptied after). As
-/// the switch is off, nothing else ever calls it. Answers "PASS …" or why
+/// and a made-up account moved over with it, in `dir` (emptied after). Only
+/// that build calls it. Answers "PASS …" or why
 /// not; free with `sg_free`.
 ///
 /// # Safety

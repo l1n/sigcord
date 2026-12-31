@@ -100,8 +100,7 @@ async fn the_way_there_is() {
     }
     let dir = Folder::new();
     let desk = Desktop::start(&dir.0, 320, 200).unwrap();
-    let conn = bus.connect().await;
-    portal(&conn, desk.world.clone()).await.unwrap();
+    let _portal = portal(bus.connection(), desk.world.clone()).await.unwrap();
     assert_eq!(names(way_on(here, true, true).await), Ok("portal"));
     assert_eq!(names(way_on(here, false, true).await), Ok("portal"));
     // Without PipeWire its answer is no use.
@@ -141,8 +140,7 @@ impl Desk {
     async fn new() -> Desk {
         let (bus, dir) = (Bus::start(), Folder::new());
         let desktop = Desktop::start(&dir.0, 640, 400).expect("pipewire, and its headers for the stand-in desktop");
-        let conn = bus.connect().await;
-        portal(&conn, desktop.world.clone()).await.unwrap();
+        let conn = portal(bus.connection(), desktop.world.clone()).await.unwrap();
         Desk { bus, conn, desktop, _dir: dir }
     }
     async fn share(&self, h: &Heard) -> Share {

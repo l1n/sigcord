@@ -331,6 +331,13 @@ impl super::safety::UserSettings {
         self.scroll.scroll_to_bottom();
         cx.notify();
     }
+
+    /// The `n`th section from the end at the top.
+    #[allow(dead_code)]
+    pub fn debug_scroll_to_last(&mut self, n: usize, cx: &mut Context<Self>) {
+        self.scroll.scroll_to_top_of_item(self.scroll.children_count().saturating_sub(n));
+        cx.notify();
+    }
 }
 
 #[cfg(test)]

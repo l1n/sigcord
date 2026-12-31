@@ -29,36 +29,6 @@ pub fn image_head(path: &Path) -> Option<ImageFormat> {
     image_format(&head)
 }
 
-/// A custom emoji or sticker for `img()`. GPUI plays GIF and animated
-/// WebP itself but would show an APNG's first frame, so an APNG's frames
-/// are decoded here (and its first frame is what reduced motion shows).
-pub fn emoji_source(bytes: Vec<u8>) -> gpui_kit::ImageSource {
-    use gpui_kit::{Image, ImageSource, RenderImage};
-    use std::sync::Arc;
-    if guild_core::emoji::image_format(&bytes) == Some(guild_core::emoji::ImageFormat::Apng) {
-        match apng_frames(&bytes) {
-            Ok(frames) if !frames.is_empty() => return ImageSource::Render(Arc::new(RenderImage::new(frames))),
-            Ok(_) => {}
-            Err(e) => tracing::warn!("APNG emoji didn't decode, showing its first frame: {e}"),
-        }
-    }
-    let format = image_format(&bytes).unwrap_or(ImageFormat::Png);
-    ImageSource::Image(Arc::new(Image::from_bytes(format, bytes)))
-}
-
-/// An APNG's frames, composed, in GPUI's BGRA order.
-fn apng_frames(bytes: &[u8]) -> image::ImageResult<Vec<image::Frame>> {
-    use image::AnimationDecoder as _;
-    let dec = image::codecs::png::PngDecoder::new(std::io::Cursor::new(bytes))?.apng()?;
-    let mut frames = dec.into_frames().collect_frames()?;
-    for f in &mut frames {
-        for px in f.buffer_mut().chunks_exact_mut(4) {
-            px.swap(0, 2);
-        }
-    }
-    Ok(frames)
-}
-
 /// The image types an emoji may be: PNG, APNG or WebP (by extension, as
 /// the file picker can't filter).
 pub fn emoji_file_ok(path: &Path) -> bool {

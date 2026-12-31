@@ -22,6 +22,7 @@ import 'package:signal_guilds/map_sheet.dart';
 import 'package:signal_guilds/map_slot_status.dart';
 import 'package:signal_guilds/map_stage.dart' show MapSide;
 
+import 'package:signal_guilds/pictures.dart' show Filling;
 import 'package:signal_guilds/pure.dart';
 
 import 'friend_map_test.dart' show FakeSource, sampleList, enabledView;
@@ -139,7 +140,7 @@ void main() {
 
   testWidgets('a photo that comes late, or changes, shows by itself', (tester) async {
     final src = await open(tester, three);
-    MemoryImage? shown() => tester.widget<CircleAvatar>(find.descendant(of: pin('ada'), matching: find.byType(CircleAvatar)).first).backgroundImage as MemoryImage?;
+    MemoryImage? shown() => (tester.widget<CircleAvatar>(find.descendant(of: pin('ada'), matching: find.byType(CircleAvatar)).first).backgroundImage as Filling?)?.picture as MemoryImage?;
     expect(shown(), isNull, reason: 'a letter for now');
     // The smallest picture there is, twice over.
     final png = [for (final h in '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000001e221bc330000000049454e44ae426082'.splitPairs) int.parse(h, radix: 16)];

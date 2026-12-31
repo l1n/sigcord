@@ -8,7 +8,7 @@
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-pub const FILES: [&str; 6] = ["friend-map.json.z", "stickers.json", "emoji.json", "reports.json", "apps.json", "gif-search.json"];
+pub const FILES: [&str; 7] = ["friend-map.json.z", "stickers.json", "emoji.json", "picker.json", "reports.json", "apps.json", "gif-search.json"];
 pub const FOLDERS: [&str; 2] = ["gifs", "sticker_drafts"];
 /// These stay: what's still being sent and what's scheduled (sent from the
 /// old one, or not at all: once), and what's only there while it's shown.
@@ -95,7 +95,7 @@ mod tests {
     #[test]
     fn everything_an_account_keeps_is_accounted_for() {
         let mut all: Vec<&str> = [&super::super::restore::DATA[..], &FILES, &FOLDERS, &STAY].concat();
-        let mut kept = super::super::KEPT.to_vec();
+        let mut kept = super::super::kept();
         all.sort();
         kept.sort();
         assert_eq!(all, kept);

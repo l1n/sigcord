@@ -178,8 +178,9 @@
     changes height, once, when it's first drawn.
   * Desktop (`app/place.rs`): GPUI counts a list's place in pixels from its
     first row, so it's what's *above* that pushes: a picture nobody said the
-    size of, a preview, older messages coming in. The same rule as the
-    phone's: scrolled up, the first row edge under the top of the view stays
+    size of, a preview, older messages coming in, or a row out of sight that's
+    made and isn't as high as it was taken for (docs/design/chat-list.md).
+    The same rule as the phone's: scrolled up, the first row edge under the top of the view stays
     where it is, in the channel's list and a thread's, whatever the cause.
     The list is moved between its layout and its drawing, so no frame shows
     it slid. A thread also stays put when someone else writes; it went to
@@ -188,16 +189,15 @@
   * Desktop: the list shows a number of the newest messages, so a new one
     would push the oldest off the top. When the view is staying put, the
     number grows to keep the oldest message (`message_depth`).
-    It draws every message it shows, with pictures, opened spoilers and GIFs
-    kept by file or message, so nothing loads again when one comes in.
+    Pictures, opened spoilers and GIFs are kept by file or message, so
+    nothing loads again when one comes in.
     The phone's limit grows too, only as far as the message being read
     (`lib/held_messages.dart`), when enough have come in to push it out of
     what's shown.
   * Both let go of what's far from the reader (`lib/held_messages.dart`,
     `app/held.rs`). Every message held is made again in core at each change
-    in the chat (and on the phone sent across and read, on the computer laid
-    out), so scrolling up for long, or staying up in a busy chat, made it
-    slower and slower. Past three pages it keeps one on either side of the message
+    in the chat (and on the phone sent across and read), so scrolling up
+    for long, or staying up in a busy chat, made it slower and slower. Past three pages it keeps one on either side of the message
     being read (`present::held`), and gets the rest back a page at a time
     at either end (`Client::newer_than`). While the newest aren't held, the
     end of the list isn't the chat's: Jump to Present stays, counting what

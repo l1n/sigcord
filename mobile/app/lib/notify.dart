@@ -61,7 +61,8 @@ class NativeNotify {
       String? stack,
       bool silent = false,
       bool quiet = false,
-      bool locked = false}) async {
+      bool locked = false,
+      bool away = false}) async {
     try {
       await ch.invokeMethod('show', {
         'id': id,
@@ -78,6 +79,8 @@ class NativeNotify {
         if (quiet) 'quiet': true,
         if (silent) 'silent': true,
         if (locked) 'locked': true,
+        // Only while we aren't in front.
+        if (away) 'away': true,
       });
     } on MissingPluginException {
       // No native side (tests): nothing to show.

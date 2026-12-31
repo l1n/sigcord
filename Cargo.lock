@@ -869,6 +869,7 @@ dependencies = [
  "image",
  "moxcms",
  "proptest",
+ "redb",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

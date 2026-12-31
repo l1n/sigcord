@@ -15,11 +15,11 @@ pub(super) struct OpenThread {
     pub group: String,
     pub view: Option<ThreadView>,
     /// The root first, then the thread oldest first.
-    pub messages: Vec<MessageView>,
+    pub messages: rows::Shared,
     pub composer: Entity<MessageBox>,
     /// Replying to a message in the thread (else the root).
     pub reply: Option<(MessageRef, String)>,
-    pub scroll: ScrollHandle,
+    pub scroll: rows::Scroll,
     /// The message a jump went to, kept at the top (hold.rs).
     pub hold: hold::Hold,
     /// The reader's place, scrolled up (place.rs).
@@ -45,7 +45,7 @@ impl GuildApp {
         composer.update(cx, |s, cx| s.focus(window, cx));
         self.close_lists();
         self.composer_picker = None;
-        self.thread = Some(OpenThread { id, server, group, view: None, messages: vec![], composer, reply: None, scroll: ScrollHandle::new(), hold: Default::default(), place: Default::default(), files });
+        self.thread = Some(OpenThread { id, server, group, view: None, messages: Default::default(), composer, reply: None, scroll: Default::default(), hold: Default::default(), place: Default::default(), files });
         self.threads_open = false;
         self.search = None;
         self.reload_thread();
@@ -99,7 +99,7 @@ impl GuildApp {
         }
         let last = |t: &OpenThread| t.messages.last().map(|m| (m.author.clone(), m.sent_at));
         let (at_bottom, before) = (at_newest(&t.scroll), last(t));
-        t.messages = self.client.thread_messages(&t.server, &t.id);
+        t.messages = self.client.thread_messages(&t.server, &t.id).into();
         // As a chat's: scrolled up to read, another's doesn't take us down.
         let newest_changed = last(t) != before;
         if newest_changed && unread::follow(at_bottom, before.is_none(), newest_changed, t.messages.last().is_some_and(|m| m.is_me)) {
@@ -351,7 +351,7 @@ impl GuildApp {
     }
 
     /// The thread on the right: its root, its messages, its composer.
-    pub(super) fn render_thread_panel(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_thread_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (view, messages, composer, reply, scroll, server) = {
             let t = self.thread.as_ref()?;
             (t.view.clone()?, t.messages.clone(), t.composer.clone(), t.reply.clone(), t.scroll.clone(), t.server.clone())
@@ -369,27 +369,45 @@ impl GuildApp {
         hold.keep(&scroll, |author, at| messages.iter().position(|m| m.sent_at == at && m.author == author).map(unread::thread_item));
         let place = self.thread.as_ref().map(|t| t.place.clone()).unwrap_or_default();
         place.note(&scroll, at_newest(&scroll), hold.held());
-        let mut list = div().id("thread-msgs").flex_1().overflow_y_scroll().track_scroll(&scroll).flex().flex_col().pb_4();
-        for (i, m) in messages.iter().enumerate() {
-            // Core groups, as in a channel (DESIGN.md, The message view).
-            list = list.child(place.row(unread::thread_item(i), m, self.render_message(200_000 + i, m, m.grouped, cx)));
-            if i == 0 {
-                list = list.child(
-                    div()
-                        .mx_4()
-                        .mt_3()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(t::muted())
-                        // Core's line, the phone's too.
-                        .words(thread_words::panel_line(view.count))
-                        .child(div().flex_1().h(px(1.)).bg(t::hover_strong())),
-                );
+        let others = if messages.is_empty() { vec![] } else { vec![(1, rows::COUNT)] };
+        scroll.hold(&messages, others);
+        let keep = self.kept_rows(&messages, true, unread::thread_item);
+        let read = window.is_a11y_active();
+        let mut list = div().id("thread-msgs").flex_1().overflow_y_scroll().track_scroll(scroll.handle()).flex().flex_col().pb_4();
+        for run in place.runs(&scroll, keep, None, window) {
+            match run {
+                rows::Run::Made(rows) => {
+                    for row in rows {
+                        let el = match scroll.message(row) {
+                            // Core groups, as in a channel (DESIGN.md, The message view).
+                            Some(i) => self.render_row(200_000 + i, &messages[i], messages[i].grouped, cx),
+                            None => div()
+                                .mx_4()
+                                .mt_3()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(t::muted())
+                                // Core's line, the phone's too.
+                                .words(thread_words::panel_line(view.count))
+                                .child(div().flex_1().h(px(1.)).bg(t::hover_strong()))
+                                .into_any_element(),
+                        };
+                        list = list.child(scroll.made(row, el));
+                    }
+                }
+                rows::Run::Not(rows) if read => {
+                    for row in rows {
+                        let i = unread::thread_message(row);
+                        list = list.child(scroll.stands_in(row, |lead, high| self.message_stand_in(200_000 + i, &messages[i], lead, high, cx)));
+                    }
+                }
+                rows::Run::Not(rows) => list = list.child(scroll.empty(rows)),
             }
         }
+        self.see_held(&messages, &scroll, cx);
         self.in_thread = None;
 
         let (s1, i1, n1) = (server.clone(), view.id.clone(), view.name.clone());

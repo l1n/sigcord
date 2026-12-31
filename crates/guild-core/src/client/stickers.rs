@@ -81,6 +81,11 @@ impl ByteLru {
         })
     }
 
+    pub(crate) fn clear(&mut self) {
+        self.map.clear();
+        self.used = 0;
+    }
+
     fn put(&mut self, key: (String, u32), bytes: Vec<u8>) {
         self.tick += 1;
         self.used += bytes.len();

@@ -91,6 +91,9 @@ folder, which it can't see out of, and so another linked device.
 
 What comes along is what a backup has: servers, settings, message history.
 Not scheduled messages (the backup says so first), and no key of Signal's.
+Nor the key to the old one's encrypted files (encryption-at-rest.md): a
+backup has its own, and each app makes one for itself, so it doesn't matter
+that they keep it in different places.
 
 **Never the old one's files.** Two copies of one device would each go on
 from the same place in every encrypted conversation: the first to send

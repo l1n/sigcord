@@ -1,6 +1,6 @@
 <en-US>
-• A friendlier first screen: it asks which other screen you have, and shows each step of linking Signal.
-• Codes last long enough to take a photo of one. Send yours to Note to Self and sigcord on your computer shows it.
-• The Home button shows who's waiting for you.
-• Fixed: the app could close by itself when a call, location sharing or Stay connected stopped right after starting.
+• Your messages are now encrypted on your phone. sigcord does it by itself, the next time or two you open it.
+• No backup yet? Make one: Settings > Create backup, then Save a copy. If you lose or erase this phone, only a backup brings your sigcord messages back.
+• Sharing a backup off the phone never worked. Now it does.
+• Chats full of photos use much less memory.
 </en-US>

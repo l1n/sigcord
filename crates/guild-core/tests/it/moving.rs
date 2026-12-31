@@ -326,11 +326,23 @@ async fn a_backup_from_before_linking_misses_some() {
 /// its own, where it's in another folder. A backup leaves it out.
 #[tokio::test(flavor = "multi_thread")]
 async fn what_a_backup_leaves_out_comes_along() {
+    comes_along(Vault::made_up(), Vault::made_up()).await;
+}
+
+/// The same from an app that keeps plain files to one that encrypts them (97
+/// and 98: neither has to know what the other does), and the other way.
+#[tokio::test(flavor = "multi_thread")]
+async fn it_comes_along_between_plain_and_encrypted() {
+    comes_along(Vault::plain(), Vault::made_up()).await;
+    comes_along(Vault::made_up(), Vault::plain()).await;
+}
+
+async fn comes_along(from: Vault, to: Vault) {
     let d = Dir::new();
     let net = MockNetwork::new();
     let (you_b, ada_b, bo_b) = (net.account("You"), net.account("Ada"), net.account("Bo"));
     let sealed = |dir: &std::path::Path, v: &Vault| ClientOptions { vault: v.clone(), ..opts(Some(dir.to_path_buf())) };
-    let old = Client::start(Arc::new(you_b.clone()), sealed(&d.0.join("old"), &Vault::made_up())).await;
+    let old = Client::start(Arc::new(you_b.clone()), sealed(&d.0.join("old"), &from)).await;
     let ada = Client::start(Arc::new(ada_b.clone()), opts(None)).await;
     let sid = old.create_server("Night Owls", None).await.unwrap();
     old.invite(&sid, &ada.me(), true).await.unwrap();
@@ -353,6 +365,7 @@ async fn what_a_backup_leaves_out_comes_along() {
     until("Ada's report", || !old.reports(&sid).is_empty()).await;
     old.map_enable(true).await;
     old.map_add_place("The roost", guild_core::friend_map::places::PlaceKind::Home, 48.0, 11.0).unwrap();
+    old.set_panel_prefs(guild_core::picker::PanelPrefs { keyboard: 301.0, ..Default::default() }).unwrap();
 
     let shows = |c: &Client| {
         let gifs: Vec<_> = c.gifs().into_iter().map(|g| (g.id.clone(), c.gif_file(&g.id).unwrap())).collect();
@@ -360,7 +373,7 @@ async fn what_a_backup_leaves_out_comes_along() {
         let drafts: Vec<String> = c.sticker_drafts().list().into_iter().map(|d| d.id).collect();
         let places: Vec<String> = map.places.iter().map(|p| p.name.clone()).collect();
         let reports: Vec<String> = c.reports(&sid).into_iter().map(|r| r.id).collect();
-        (gifs, c.gif_search_on(), c.quick_reactions(), c.recent_stickers(), drafts, (map.enabled, places), reports)
+        (gifs, c.gif_search_on(), c.quick_reactions(), c.recent_stickers(), drafts, (map.enabled, places, c.panel_prefs().keyboard), reports)
     };
     let before = shows(&old);
     assert_eq!((before.0.len(), before.0[0].1 == bytes, before.1, before.3.len(), before.4.len()), (1, true, true, 1, 1));
@@ -372,7 +385,7 @@ async fn what_a_backup_leaves_out_comes_along() {
     // Nothing of the old one's own folder can be read from the new one.
     std::fs::rename(d.0.join("old"), d.0.join("gone")).unwrap();
     for (name, file, key, all) in [("new", &file, &key, true), ("restored", &plain, &plain_key, false)] {
-        let (dir, v) = (d.0.join(name), Vault::made_up());
+        let (dir, v) = (d.0.join(name), to.clone());
         Client::restore_backup(file, key, &dir, &you_b.me(), &v).unwrap();
         let new = Client::start(Arc::new(net.link_device(&you_b)), sealed(&dir, &v)).await;
         assert_eq!(shows(&new) == before, all, "{name}: {:?}", shows(&new));

@@ -23,6 +23,7 @@ import 'chat_style_page.dart' show chatStyleTile;
 import 'commands.dart';
 import 'copy_ids.dart';
 import 'delete_server.dart';
+import 'pictures.dart';
 import 'row_sheet.dart';
 import 'screen_reader.dart' show Said;
 import 'stickers.dart';
@@ -1281,7 +1282,7 @@ Future<void> uploadEmoji(BuildContext context, GuildStore store) async {
                 child: Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(color: Palette.rail, borderRadius: BorderRadius.circular(12)),
-                  child: Image.memory(png, width: 72, height: 72),
+                  child: Image(image: filling(MemoryImage(png), 72, context), width: 72, height: 72),
                 ),
               ),
               if (animated)

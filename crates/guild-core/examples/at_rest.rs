@@ -1,6 +1,7 @@
 //! What encrypting messages.redb costs, on a made-up store:
 //!   cargo run --release -p guild-core --example at_rest -- [messages] [picture MB]
-//! (docs/design/encryption-at-rest.md, What it costs).
+//! (docs/design/encryption-at-rest.md, What it costs), and with redb's cache
+//! at several sizes (picture-memory.md, Core's own).
 use guild_core::at_rest::{after_with, open_as, KeyStore, Place, Ran, SignalDb, Start, State, Trouble, Vault};
 use guild_core::engine::StoredMessage;
 use guild_core::ids::GroupId;
@@ -46,7 +47,43 @@ fn ms(t: Instant) -> f64 {
     t.elapsed().as_secs_f64() * 1e3
 }
 
+/// This process, as the Mac counts it against us. 0 elsewhere.
+fn footprint_mb() -> f64 {
+    let out = std::process::Command::new("footprint").arg(std::process::id().to_string()).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    let mut words = out.split("Footprint: ").nth(1).unwrap_or_default().split_whitespace();
+    let n: f64 = words.next().and_then(|n| n.parse().ok()).unwrap_or(0.);
+    n * match words.next() { Some("GB") => 1024., Some("KB") => 1. / 1024., _ => 1. }
+}
+
+/// What a store takes in memory after a search through all of it and its
+/// pictures, in a process of its own (a Mac's allocator keeps what the last
+/// one freed). Plain: redb's cache is above the encryption.
+fn held(file: &Path, cache: Option<usize>, mb: u64) {
+    let start = footprint_mb();
+    let s = Store::open_holding(file, &Vault::plain(), cache).unwrap();
+    let opened = footprint_mb() - start;
+    let mut n = 0;
+    for c in 0..CHATS {
+        s.scan_newest(&chat(c), &mut |_| { n += 1; true });
+    }
+    let searched = footprint_mb() - start;
+    for i in 0..mb {
+        s.blob(&format!("a:{i}")).unwrap();
+    }
+    println!("cache {:>7}: {opened:.0} MB opened, {searched:.0} once {n} messages are searched, {:.0} once {mb} MB of pictures are read", size(cache), footprint_mb() - start);
+}
+
+fn size(cache: Option<usize>) -> String {
+    cache.map_or("redb's".into(), |c| format!("{} MB", c >> 20))
+}
+
+const CACHES: [Option<usize>; 4] = [None, Some(128 << 20), Some(32 << 20), Some(8 << 20)];
+
 fn main() {
+    if let [_, what, file, cache, mb] = &std::env::args().collect::<Vec<_>>()[..] {
+        assert_eq!(what, "held");
+        return held(Path::new(file), CACHES[cache.parse::<usize>().unwrap()], mb.parse().unwrap());
+    }
     let args: Vec<u64> = std::env::args().skip(1).filter_map(|a| a.parse().ok()).collect();
     let (n, mb) = (*args.first().unwrap_or(&1_000_000), *args.get(1).unwrap_or(&500));
     let dir = std::env::temp_dir().join(format!("sg-at-rest-bench-{}", std::process::id()));
@@ -66,9 +103,9 @@ fn main() {
     drop(s);
     println!("{n} messages in {CHATS} chats, {mb} MB of pictures: {:.0} MB on disk", std::fs::metadata(&file).unwrap().len() as f64 / 1e6);
 
-    let measure = |what: &str, file: &Path, v: &Vault| {
+    let measure = |what: &str, file: &Path, v: &Vault, cache: Option<usize>| {
         let t = Instant::now();
-        let s = Store::open_in(file, v).unwrap();
+        let s = Store::open_holding(file, v, cache).unwrap();
         let open = ms(t);
         let t = Instant::now();
         let page = s.recent(&chat(1), None, 300).len();
@@ -84,10 +121,16 @@ fn main() {
         let scroll = ms(t) / f64::from(pages.max(1));
         let t = Instant::now();
         let mut hits = 0;
-        for c in 0..CHATS {
-            s.scan_newest(&chat(c), &mut |m| { hits += usize::from(m.body.contains("lantern")); true });
-        }
+        let mut search_all = || {
+            for c in 0..CHATS {
+                s.scan_newest(&chat(c), &mut |m| { hits += usize::from(m.body.contains("lantern")); true });
+            }
+        };
+        search_all();
         let search = ms(t);
+        let t = Instant::now();
+        search_all();
+        let again = ms(t);
         let t = Instant::now();
         for i in 0..100 {
             s.write(&[StoreOp::Message { group: chat(1), msg: msg(n + 1000 + i) }], true).unwrap();
@@ -100,7 +143,7 @@ fn main() {
         let pics = ms(t) / mb.clamp(1, 50) as f64;
         let t = Instant::now();
         drop(s);
-        println!("{what:9}: open {open:.0} ms, a chat ({page}) {first:.1} ms, a page back {scroll:.2} ms, search all {search:.0} ms ({hits}), a send {send:.2} ms, a 1 MB picture {pics:.2} ms, close {:.0} ms", ms(t));
+        println!("{what:9}, cache {:>7}: open {open:.0} ms, a chat ({page}) {first:.1} ms, a page back {scroll:.2} ms, search all {search:.0} ms ({hits}) and again {again:.0} ms, a send {send:.2} ms, a 1 MB picture {pics:.2} ms, close {:.0} ms", size(cache), ms(t));
     };
     let keys = Keys::default();
     after_with(true, Ran::Minute, &place, &keys, "bench");
@@ -110,9 +153,16 @@ fn main() {
     assert_eq!(o.state, State::Encrypted);
     println!("encrypting it, checking it and swapping it in: {:.1} s", ms(t) / 1e3);
     // In turn, so what else the computer is doing falls on both.
-    for _ in 0..4 {
-        measure("plain", &dir.join("before-encryption/messages.redb"), &Vault::plain());
-        measure("encrypted", &file, &o.vault);
+    for _ in 0..3 {
+        measure("plain", &dir.join("before-encryption/messages.redb"), &Vault::plain(), None);
+        for cache in CACHES {
+            measure("encrypted", &file, &o.vault, cache);
+        }
+    }
+    for i in 0..CACHES.len() {
+        let me = std::env::current_exe().unwrap();
+        let done = std::process::Command::new(me).arg("held").arg(dir.join("before-encryption/messages.redb")).args([i.to_string(), mb.to_string()]).status();
+        assert!(done.unwrap().success());
     }
     println!("{:.0} MB on disk", std::fs::metadata(&file).unwrap().len() as f64 / 1e6);
     std::fs::remove_dir_all(&dir).unwrap();

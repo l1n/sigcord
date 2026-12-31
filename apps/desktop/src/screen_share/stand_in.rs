@@ -153,11 +153,11 @@ impl World {
     }
 }
 
-/// The portal, on the bus `conn` is on; on the tokio runtime this is
-/// called in.
-pub async fn portal(conn: &zbus::Connection, world: World) -> zbus::Result<()> {
-    conn.object_server().at("/org/freedesktop/portal/desktop", ScreenCast(world, tokio::runtime::Handle::current())).await?;
-    conn.request_name("org.freedesktop.portal.Desktop").await
+/// The portal, on the bus `on` is for, as long as its connection is kept;
+/// on the tokio runtime this is called in. Built with the connection, so it
+/// listens before anyone can find its name.
+pub async fn portal(on: zbus::connection::Builder<'_>, world: World) -> zbus::Result<zbus::Connection> {
+    on.serve_at("/org/freedesktop/portal/desktop", ScreenCast(world, tokio::runtime::Handle::current()))?.name("org.freedesktop.portal.Desktop")?.build().await
 }
 
 /// Its answers come from the runtime it was put up in: zbus calls it on a

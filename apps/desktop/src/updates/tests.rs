@@ -424,6 +424,105 @@ fn a_crashed_first_start_puts_the_old_app_back() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+/// Updates across the day encryption is turned on
+/// (docs/design/encryption-at-rest.md, When): build 1 can't read encrypted
+/// files, 2 and 3 make them. Whichever build a crash brings back finds
+/// files it can open.
+#[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "a macOS app: codesign, ditto, open, CoreGraphics")]
+fn a_build_put_back_can_always_open_the_accounts_files() {
+    use guild_core::at_rest::{after_with, open_as, KeyStore, Opened, Place, Ran, SignalDb, Start, State, Trouble, Vault};
+    /// Its own tests move presage's (guild-presage's encrypted_store.rs).
+    struct NoDb;
+    impl SignalDb for NoDb {
+        fn seal(&self, _: &Path, _: &Path, _: &str, _: &dyn Fn(u64)) -> anyhow::Result<()> {
+            unreachable!("there's none here")
+        }
+    }
+    #[derive(Default)]
+    struct Keys(std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>);
+    impl KeyStore for Keys {
+        fn load(&self, n: &str) -> Result<Option<Vec<u8>>, Trouble> {
+            Ok(self.0.lock().unwrap().get(n).cloned())
+        }
+        fn store(&self, n: &str, b: &[u8]) -> Result<(), Trouble> {
+            self.0.lock().unwrap().insert(n.into(), b.into());
+            Ok(())
+        }
+        fn remove(&self, _: &str) -> Result<(), Trouble> {
+            Ok(())
+        }
+    }
+    let (d, me, r, cache) = swap_setup("at-rest");
+    let (keys, dir) = (Keys::default(), d.join("account"));
+    let place = Place { db: dir.join("store.db"), data: dir.clone() };
+    std::fs::create_dir_all(&dir).unwrap();
+    let files = ["stickers.json", "guild-state.json.z"].map(|n| dir.join(n));
+    for f in &files {
+        std::fs::write(f, "the owls meet at nine").unwrap();
+    }
+    // A start of the app that's installed, up to where its account opens.
+    let starts = std::cell::Cell::new(0);
+    let start = || {
+        let me = running(&me.bundle);
+        starts.set(starts.get() + 1);
+        let found = at_start(&me, &cache, starts.get());
+        let back = guard::goes_back_to(&found, &cache);
+        let run = starts.get().to_string();
+        let opened = (found != Outcome::RolledBack).then(|| open_as(me.info.build != b("1"), &Start { place: &place, keys: &keys, db: &NoDb, back: back.clone(), free: None }, &run, &|_, _| {}).unwrap());
+        (found, back, opened)
+    };
+    let minute = |build: &str| {
+        ran_a_minute(&me.bundle, &cache, b(build));
+        after_with(build != "1", Ran::Minute, &place, &keys, build);
+    };
+    let read = |v: &Vault| files.iter().map(|f| v.read(f).unwrap()).collect::<Vec<_>>();
+    let was = read(&Vault::plain());
+    let state = |o: &Option<Opened>| o.as_ref().map(|o| o.state.clone());
+
+    // 1 -> 2, which dies in its first minute: nothing was moved, and 1 is
+    // back with what it left.
+    guard::swap(&r, &me.bundle, &cache, b("1"), How::Auto, None).unwrap();
+    let (found, back, o) = start();
+    assert!(matches!(found, Outcome::Updated { .. }));
+    assert_eq!((back.as_deref(), state(&o)), (Some("1"), Some(State::Waiting)));
+    assert_eq!(start().0, Outcome::RolledBack);
+    assert_eq!(marker_of(&me.bundle), "old");
+    let (found, back, o) = start();
+    assert!(matches!(found, Outcome::WentBack { .. }) && back.is_none());
+    assert_eq!(state(&o), Some(State::Off));
+    assert_eq!(read(&Vault::plain()), was);
+    assert!(!dir.join("at-rest.json").exists() && keys.0.lock().unwrap().is_empty());
+    minute("1");
+
+    // 1 -> 2 again, which gets through its minute: the start after that
+    // one moves them, and not before.
+    let two = ready_at(fake_app(&cache.join("staged-2-8"), "sigcord.app", ID, "0.1.1", "2", "two"), "2");
+    guard::swap(&two, &me.bundle, &cache, b("1"), How::Auto, None).unwrap();
+    assert_eq!(state(&start().2), Some(State::Waiting));
+    minute("2");
+    assert_eq!(read(&Vault::plain()), was, "not in the run that made the key");
+    let (found, back, o) = start();
+    assert_eq!((found, back, state(&o)), (Outcome::Normal, None, Some(State::Encrypted)));
+    assert_eq!(read(&o.unwrap().vault), was);
+    assert!(Vault::plain().read(&files[0]).is_err(), "build 1 couldn't");
+    minute("2");
+
+    // 2 -> 3: 2 can read them, so 3 needs no minute first, and if it dies
+    // half way through moving one, 2 opens what it left.
+    std::fs::write(&files[0], &was[0]).unwrap();
+    let three = ready_at(fake_app(&cache.join("staged-3"), "sigcord.app", ID, "0.1.2", "3", "three"), "3");
+    guard::swap(&three, &me.bundle, &cache, b("2"), How::Quit, None).unwrap();
+    let (_, back, o) = start();
+    assert_eq!((back.as_deref(), state(&o)), (Some("2"), Some(State::Encrypted)));
+    assert!(Vault::plain().read(&files[0]).is_err(), "moved in its first minute");
+    assert_eq!(start().0, Outcome::RolledBack);
+    let (found, _, o) = start();
+    assert!(matches!(found, Outcome::WentBack { .. }));
+    assert_eq!((read(&o.as_ref().unwrap().vault), state(&o)), (was, Some(State::Encrypted)));
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 #[test]
 #[cfg_attr(not(target_os = "macos"), ignore = "a macOS app: codesign, ditto, open, CoreGraphics")]
 fn with_no_backup_a_crashed_build_carries_on() {

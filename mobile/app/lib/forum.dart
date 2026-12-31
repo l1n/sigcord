@@ -18,6 +18,7 @@ import 'copy_ids.dart' show HeldIds;
 import 'downloads.dart';
 import 'emoji.dart';
 import 'mention_field.dart';
+import 'pictures.dart' show Kept;
 import 'pure.dart';
 import 'sending.dart';
 import 'steady.dart';
@@ -311,15 +312,12 @@ class MediaCover extends StatelessWidget {
 
   /// Videos' first frames, once each (a few dozen kept): asked for at every
   /// draw, they were made again at every draw.
-  static final _frames = Expando<Map<String, Future<Uint8List?>>>();
+  static final _frames = Expando<Kept<Uint8List>>();
 
   Future<Uint8List?> _bytes(Json a) {
     if (a['kind'] == 'picture') return store.attachmentBytes(a);
-    final frames = _frames[store] ??= {}, id = a['id'] as String? ?? '';
-    final hit = frames.remove(id);
-    if (hit != null) return frames[id] = hit;
-    if (frames.length >= 48) frames.remove(frames.keys.first);
-    return frames[id] = () async {
+    final frames = _frames[store] ??= Kept.bytes(most: 8 << 20, count: 48), id = a['id'] as String? ?? '';
+    return frames.putIfAbsent(id, () async {
       Uint8List? frame;
       try {
         frame = await NativeFiles.thumbnail((await store.localFile(a)).path);
@@ -327,7 +325,7 @@ class MediaCover extends StatelessWidget {
       // Asked again next time.
       if (frame == null) frames.remove(id);
       return frame;
-    }();
+    });
   }
 
   @override

@@ -45,7 +45,7 @@ fn call(data: &[u8], wrap: bool) -> Result<Vec<u8>, u32> {
 
 impl KeyStore for Dpapi {
     fn load(&self, name: &str) -> Result<Option<Vec<u8>>, Trouble> {
-        let Some(f) = self.0.read(&format!("{name}.dpapi")).map_err(failed)? else { return Ok(None) };
+        let Some(f) = self.0.read(&format!("{name}.dpapi"))? else { return Ok(None) };
         call(&f, false).map(Some).map_err(|e| match e {
             // NTE_BAD_KEY_STATE, ERROR_INVALID_DATA: another person's or
             // another computer's, or the password was reset from outside.
@@ -55,10 +55,10 @@ impl KeyStore for Dpapi {
     }
     fn store(&self, name: &str, secret: &[u8]) -> Result<(), Trouble> {
         let f = call(secret, true).map_err(|e| failed(format!("DPAPI: {e:#x}")))?;
-        self.0.write(&format!("{name}.dpapi"), &f).map_err(failed)
+        Ok(self.0.write(&format!("{name}.dpapi"), &f)?)
     }
     fn remove(&self, name: &str) -> Result<(), Trouble> {
-        self.0.remove(&format!("{name}.dpapi")).map_err(failed)
+        Ok(self.0.remove(&format!("{name}.dpapi"))?)
     }
 }
 

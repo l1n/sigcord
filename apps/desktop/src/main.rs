@@ -37,7 +37,9 @@ mod invites;
 mod link;
 mod local_time;
 mod media;
+mod memory;
 mod onboarding;
+mod pictures;
 mod overrides;
 mod pixels;
 mod places;
@@ -701,6 +703,7 @@ fn open_main(client: Client, rt: Rt, calls: CallEngine, shots: Option<PathBuf>, 
         };
         // For Help → Debug Log.
         let _ = cx.update(|cx| app::debug_log::main_window_opened(handle, view.downgrade(), cx));
+        cx.update(|cx| memory::watch(&view, cx));
         // The screenshots leave its toasts out of other states' pictures.
         if shots.is_none() {
             let _ = cx.update(|cx| friend_map::start(view.clone(), map_client, map_rt, real, cx));

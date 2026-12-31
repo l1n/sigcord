@@ -19,6 +19,7 @@ pub mod faces;
 #[cfg(any(test, feature = "pictures"))]
 pub mod garden;
 pub mod old_backup;
+pub mod photos;
 pub mod reports;
 pub mod stories;
 
@@ -67,9 +68,12 @@ pub async fn start(data_dir: Option<PathBuf>, live: bool) -> anyhow::Result<Demo
     let fast = ClientOptions { data_dir: None, admin_reconcile_delay: Duration::from_millis(300), commands_per_minute: 30, ..Default::default() };
     // GIF search answers from the mock network, with a stand-in key that
     // is never saved.
+    // Measured (apps/desktop/src/shots/picture_load.rs) as people have it.
+    let measuring = ["SIGNAL_GUILDS_PICTURE_LOAD", "SIGNAL_GUILDS_CHAT_LOAD"].iter().any(|v| std::env::var_os(v).is_some());
+    let vault = if measuring { crate::at_rest::Vault::made_up() } else { Default::default() };
     let you = Client::start(
         Arc::new(you_b.clone()),
-        ClientOptions { data_dir: data_dir.clone(), admin_reconcile_delay: Duration::ZERO, gif_key: Some("demo0000demo0000".into()), ..Default::default() },
+        ClientOptions { data_dir: data_dir.clone(), vault, admin_reconcile_delay: Duration::ZERO, gif_key: Some("demo0000demo0000".into()), ..Default::default() },
     )
     .await;
     serve_demo_gifs(&net);

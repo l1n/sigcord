@@ -15,6 +15,7 @@ import 'mark_unread.dart';
 import 'mod_reason.dart' show confirmAsk;
 import 'notify_menu.dart';
 import 'person_menu.dart' show personActions, personTiles;
+import 'pictures.dart';
 import 'plain_group.dart' show PlainGroupTiles;
 import 'pure.dart';
 import 'reports.dart';
@@ -76,7 +77,7 @@ class PersonAvatar extends StatelessWidget {
             future: store.avatarOf(seed),
             builder: (context, snap) => snap.data == null
                 ? initial
-                : CircleAvatar(radius: radius, backgroundColor: Palette.rail, backgroundImage: MemoryImage(snap.data!)),
+                : CircleAvatar(radius: radius, backgroundColor: Palette.rail, backgroundImage: filling(MemoryImage(snap.data!), radius * 2, context)),
           );
     final dot = switch (presence) {
       'online' => Palette.green,

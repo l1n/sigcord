@@ -8,6 +8,7 @@
 use super::keys::{Focus, KeyState, Nav};
 use super::*;
 use crate::popup;
+use gpui_kit::component::WindowExt as _;
 
 /// The key context of each part of the window, for `keys.rs`: a control in
 /// one has the keyboard, not nothing.
@@ -43,6 +44,9 @@ pub(super) struct ByKeyboard {
     rows: std::collections::HashMap<Row, FocusHandle>,
     /// The one it's in, as this frame is drawn.
     row: Option<Row>,
+    /// And the one it goes back to once what it opened (a menu, a question)
+    /// is closed.
+    from: Option<Row>,
     lost: Option<Subscription>,
 }
 
@@ -95,8 +99,13 @@ impl GuildApp {
     pub(super) fn note_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         popup::frame();
         self.nav.by_keyboard.row = self.nav.by_keyboard.rows.iter().find(|(_, h)| h.contains_focused(window, cx)).map(|(k, _)| k.clone());
+        if self.nav.by_keyboard.row.is_some() {
+            self.nav.by_keyboard.from = self.nav.by_keyboard.row.clone();
+        } else if !popup::has_way_back() && !window.has_active_dialog(cx) {
+            self.nav.by_keyboard.from = None;
+        }
         if self.nav.by_keyboard.rows.len() > 1000 {
-            let row = self.nav.by_keyboard.row.clone();
+            let row = self.nav.by_keyboard.from.clone();
             self.nav.by_keyboard.rows.retain(|k, _| Some(k) == row.as_ref());
         }
         if self.nav.by_keyboard.lost.is_none() {
@@ -126,6 +135,51 @@ impl GuildApp {
         (m.author.clone(), m.sent_at, self.in_thread.is_some())
     }
 
+    /// Rows made though they may be out of sight (rows.rs): the one with the
+    /// keyboard, or that it goes back to, and the next stop either way; the
+    /// one being edited; and the one the emoji picker hangs from. (What
+    /// plays, and every other menu, isn't its row's but the app's.)
+    pub(super) fn kept_rows(&self, held: &[MessageView], in_thread: bool, row_of: impl Fn(usize) -> usize) -> Vec<std::ops::Range<usize>> {
+        let mut keep = vec![];
+        let at = |author: &str, sent_at: u64| held.iter().position(|m| m.sent_at == sent_at && m.author == author);
+        let from = self.nav.by_keyboard.from.as_ref().filter(|r| r.2 == in_thread);
+        if let Some(ix) = from.and_then(|r| at(&r.0, r.1)) {
+            // (A call's line isn't a stop.)
+            let stop = |i: &usize| held[*i].call.is_none();
+            let (up, down) = ((0..ix).rev().find(stop).unwrap_or(ix), (ix + 1..held.len()).find(stop).unwrap_or(ix));
+            keep.push(row_of(up)..row_of(down) + 1);
+        }
+        for r in self.editing.iter().map(|e| &e.target).chain(&self.picker_for) {
+            if let Some(ix) = at(&r.author.0, r.sent_at) {
+                keep.push(row_of(ix)..row_of(ix) + 1);
+            }
+        }
+        keep
+    }
+
+    /// In place of a message out of sight, while a screen reader is on: the
+    /// same stop, saying the same. Gone to, it's the message (`kept_rows`).
+    pub(super) fn message_stand_in(&mut self, ix: usize, m: &MessageView, lead: Pixels, high: Pixels, cx: &mut Context<Self>) -> AnyElement {
+        let d = div().id(("msg", ix)).flex_none().mt(lead).h(high);
+        if m.call.is_some() {
+            return d.into_any_element();
+        }
+        let handle = self.row_handle(m, cx);
+        d.track_focus(&handle).role(Role::ListItem).aria_label(says::message(m)).into_any_element()
+    }
+
+    /// The keyboard to a message, made or not, as a screen reader takes it
+    /// there.
+    #[cfg(test)]
+    pub(super) fn debug_keyboard_to(&mut self, m: &MessageView, window: &mut Window, cx: &mut Context<Self>) {
+        self.row_handle(m, cx).focus(window, cx);
+    }
+
+    fn row_handle(&mut self, m: &MessageView, cx: &mut Context<Self>) -> FocusHandle {
+        let key = self.row_key(m);
+        self.nav.by_keyboard.rows.entry(key).or_insert_with(|| cx.focus_handle().tab_index(0).tab_stop(true)).clone()
+    }
+
     /// The keyboard is on this message or in it: its buttons show and are
     /// stops.
     pub(super) fn keyboard_in(&self, m: &MessageView) -> bool {
@@ -134,8 +188,7 @@ impl GuildApp {
 
     /// The whole message as one stop, in core's words.
     pub(super) fn message_stop(&mut self, m: &MessageView, row: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
-        let key = self.row_key(m);
-        let handle = self.nav.by_keyboard.rows.entry(key).or_insert_with(|| cx.focus_handle().tab_index(0).tab_stop(true)).clone();
+        let handle = self.row_handle(m, cx);
         let said = says::message(m);
         says::meanwhile(says::How::Whole, || row.track_focus(&handle).says_row(Role::ListItem, said))
     }

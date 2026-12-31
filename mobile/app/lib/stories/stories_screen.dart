@@ -13,6 +13,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../mod_reason.dart' show confirmAsk;
+import '../pictures.dart';
 import '../pure.dart';
 import '../row_sheet.dart';
 import '../screen_reader.dart' show HeldMenu;
@@ -318,7 +319,7 @@ class StoryFace extends StatelessWidget {
         : Loaded<Uint8List>(
             key: ValueKey(aci),
             future: store.avatarOf(aci),
-            builder: (context, snap) => snap.data == null ? initial() : CircleAvatar(radius: radius, backgroundImage: MemoryImage(snap.data!)),
+            builder: (context, snap) => snap.data == null ? initial() : CircleAvatar(radius: radius, backgroundImage: filling(MemoryImage(snap.data!), radius * 2, context)),
           );
     return Container(
       key: ring ? const ValueKey('story-ring') : null,

@@ -57,7 +57,8 @@ pub(super) struct VideoInfo {
     pub(super) dims: (u32, u32),
     pub(super) duration: Option<f64>,
     turned: bool,
-    poster: Option<Arc<RenderImage>>,
+    /// Its first frame, as a file (100 KB, where its pixels are 2 MB).
+    poster: Option<Held>,
 }
 
 /// A GIF file's frames (decoded as a sticker's are, stickers.rs).
@@ -193,8 +194,7 @@ impl GuildApp {
         if let Some(on) = self.playback.motion_override {
             return on;
         }
-        // SIGNAL_GUILDS_REDUCE_MOTION overrides the system's (burst.rs).
-        burst::reduced_motion() || (std::env::var_os("SIGNAL_GUILDS_REDUCE_MOTION").is_none() && cx.reduce_motion())
+        burst::less_motion(cx)
     }
 
     /// Deleted from this computer (downloads.rs).
@@ -249,7 +249,7 @@ impl GuildApp {
         self.playback.infos.insert(key.to_string(), Info::Loading);
         let (key, path) = (key.to_string(), path.to_path_buf());
         cx.spawn(async move |this, cx| {
-            let probed = cx.background_executor().spawn(async move { player::probe(&path, POSTER_PX) }).await;
+            let probed = cx.background_executor().spawn(async move { player::probe(&path, POSTER_PX).map(with_poster) }).await;
             let _ = this.update(cx, |app, cx| {
                 // A view-once video's frame isn't kept past its view.
                 if key.starts_with("once:") && !app.viewing.open.as_ref().and_then(|v| v.once_video()).is_some_and(|p| format!("once:{}", p.display()) == key) {
@@ -257,7 +257,7 @@ impl GuildApp {
                     return;
                 }
                 let state = match probed {
-                    Ok(p) => Info::Ready(Arc::new(info_of(p))),
+                    Ok((p, poster)) => Info::Ready(Arc::new(info_of(p, poster))),
                     Err(e) => {
                         tracing::warn!("video can't be read here: {e}");
                         Info::Failed(e)
@@ -282,7 +282,7 @@ impl GuildApp {
     /// A video's or GIF's first frame and a video's length ("0:12"), for a
     /// small square (chat_media.rs): fetched as in the chat, one that waits
     /// (downloads.rs) only once it has been asked for.
-    pub(super) fn video_still(&mut self, a: &Attachment, cx: &mut Context<Self>) -> (Option<ImageSource>, Option<String>) {
+    pub(super) fn video_still(&mut self, a: &Attachment, cx: &mut Context<Self>) -> (Option<pictures::Source>, Option<String>) {
         if !self.comes(a) {
             return (None, None);
         }
@@ -401,8 +401,12 @@ impl GuildApp {
     /// Over budget: let go of the frames drawn longest ago (not lately, so
     /// none on screen), their GPU copies too.
     fn trim_gif_art(&mut self, cx: &mut Context<Self>) {
+        self.gif_art_to(GIF_ART_BUDGET, cx);
+    }
+
+    pub(super) fn gif_art_to(&mut self, most: usize, cx: &mut Context<Self>) {
         let p = &mut self.playback;
-        while p.art_bytes > GIF_ART_BUDGET {
+        while p.art_bytes > most {
             let oldest = p.art.iter().filter_map(|(k, a)| if let Art::Ready(_, used) = a { Some((k.clone(), *used)) } else { None }).min_by_key(|(_, u)| *u);
             let Some((key, used)) = oldest else { break };
             if used.elapsed() < Duration::from_secs(2) {
@@ -912,7 +916,7 @@ impl GuildApp {
         if s.once {
             if let Some(Info::Ready(i)) = self.playback.infos.remove(&s.key) {
                 if let Some(p) = &i.poster {
-                    cx.drop_image(p.clone(), None);
+                    pictures::forget(p, cx);
                 }
             }
         }
@@ -1041,9 +1045,14 @@ impl GuildApp {
     }
 }
 
-fn info_of(p: Probe) -> VideoInfo {
-    let poster = p.poster.and_then(|(w, h, px)| image::RgbaImage::from_raw(w, h, px)).map(|buf| Arc::new(RenderImage::new(vec![image::Frame::new(buf)])));
-    VideoInfo { dims: (p.width.max(1), p.height.max(1)), duration: p.duration, turned: p.turned, poster }
+/// Its first frame made a file, off the UI's thread.
+fn with_poster(mut p: Probe) -> (Probe, Option<Vec<u8>>) {
+    let poster = p.poster.take().and_then(|(w, h, px)| guild_core::pictures::as_jpeg(w, h, px));
+    (p, poster)
+}
+
+fn info_of(p: Probe, poster: Option<Vec<u8>>) -> VideoInfo {
+    VideoInfo { dims: (p.width.max(1), p.height.max(1)), duration: p.duration, turned: p.turned, poster: poster.map(|j| Held::of(Arc::new(j))) }
 }
 
 fn centred_note(text: impl Into<SharedString>, icon: &'static str, (ax, ay, aw, ah): (f32, f32, f32, f32)) -> AnyElement {

@@ -3,6 +3,7 @@
 //! `scripts/fetch-twemoji.sh`); graphics CC-BY 4.0, Twitter, Inc and other
 //! contributors.
 
+use crate::pictures::img;
 use gpui_kit::*;
 use guild_core::emoji::{segment, twemoji_files, Segment};
 use std::collections::HashMap;

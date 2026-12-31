@@ -556,8 +556,9 @@ impl MockNetwork {
     }
 
     /// Make messages with files take this long to send, as uploads do.
-    pub fn set_upload_delay(&self, d: std::time::Duration) {
-        self.net.lock().unwrap().upload_delay = d;
+    /// What it was.
+    pub fn set_upload_delay(&self, d: std::time::Duration) -> std::time::Duration {
+        std::mem::replace(&mut self.net.lock().unwrap().upload_delay, d)
     }
 
     /// Make each group call token take `d`, so a call can end before a

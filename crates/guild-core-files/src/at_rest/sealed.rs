@@ -265,7 +265,7 @@ impl Seek for Seeker {
 // ------------------------------------------------------------------- logs
 
 /// Plain, a log is a line per record, as it always was.
-pub(super) fn log_add(path: &Path, key: Option<&Key>, records: &[Vec<u8>], fresh: bool) -> io::Result<()> {
+pub fn log_add(path: &Path, key: Option<&Key>, records: &[Vec<u8>], fresh: bool) -> io::Result<()> {
     if key.is_none() && file_is_sealed(path) {
         return Err(no_key(path));
     }
@@ -315,7 +315,7 @@ fn record(out: &mut Vec<u8>, c: &AesGcmSiv, head: &[u8; HEADER], r: &[u8]) -> io
     Ok(())
 }
 
-pub(super) fn log_read(path: &Path, key: Option<&Key>) -> io::Result<Vec<Vec<u8>>> {
+pub fn log_read(path: &Path, key: Option<&Key>) -> io::Result<Vec<Vec<u8>>> {
     let bytes = std::fs::read(path)?;
     if !is_sealed(&bytes) {
         return Ok(bytes.split(|b| *b == b'\n').filter(|l| !l.is_empty()).map(<[u8]>::to_vec).collect());

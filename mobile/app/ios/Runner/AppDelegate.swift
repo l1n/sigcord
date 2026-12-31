@@ -450,8 +450,13 @@ final class FilesChannel: NSObject, UIDocumentPickerDelegate, UIDocumentInteract
   private func shared(_ path: String) -> URL? {
     let base = FilesChannel.sharedDir.resolvingSymlinksInPath().standardizedFileURL.path + "/"
     let url = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
+    // And the backups made here (lib/backups.dart, backupsDir): the rest of
+    // that folder is the account.
+    let made = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+      .appendingPathComponent("signal-guilds/backups").resolvingSymlinksInPath().standardizedFileURL.path
+    let backup = url.pathExtension == "sgbackup" && url.deletingLastPathComponent().path == made
     var isDir: ObjCBool = false
-    guard url.path.hasPrefix(base), FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue
+    guard backup || url.path.hasPrefix(base), FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue
     else { return nil }
     return url
   }

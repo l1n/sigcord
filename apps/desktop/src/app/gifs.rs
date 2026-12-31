@@ -31,7 +31,7 @@ pub(super) struct GifSearch {
     /// Bumped by each keystroke and each new search; stale answers drop.
     seq: u64,
     /// Preview GIFs by URL (None: still fetching; Err: it didn't come).
-    previews: HashMap<String, Option<Result<ImageSource, ()>>>,
+    previews: HashMap<String, Option<Result<Held, ()>>>,
     /// Found GIFs saved to favourites from here (their stars stay lit).
     saved: HashSet<String>,
     scroll: ScrollHandle,
@@ -485,7 +485,7 @@ impl GuildApp {
             let r = h.await;
             let _ = this.update(cx, |this, cx| {
                 let face = match r {
-                    Ok(Ok(bytes)) if media::image_format(&bytes).is_some() => Ok(media::emoji_source(bytes)),
+                    Ok(Ok(bytes)) if media::image_format(&bytes).is_some() => Ok(Held::of(Arc::new(bytes))),
                     _ => Err(()),
                 };
                 this.gif.previews.insert(url, Some(face));
@@ -538,6 +538,8 @@ impl GuildApp {
                         this.gif.done = found.len() < PAGE;
                         if fresh {
                             this.gif.results = found;
+                            let gif = &mut this.gif;
+                            gif.previews.retain(|url, _| gif.results.iter().any(|g| g.preview_url == *url));
                             this.gif.scroll.set_offset(point(px(0.), px(0.)));
                         } else {
                             // Pages can overlap as trending moves.

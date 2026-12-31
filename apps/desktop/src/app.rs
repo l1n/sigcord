@@ -3,6 +3,7 @@
 use crate::bridge::Rt;
 use crate::forms;
 use crate::media;
+use crate::pictures::{self, img, Held};
 use crate::popup::Closes as _;
 use crate::says::{self, Says, Words as _};
 use crate::theme as t;
@@ -115,6 +116,7 @@ mod reply_sends;
 mod reports;
 mod rich;
 mod ring_note;
+mod rows;
 mod safety;
 mod scheduled;
 mod screening;
@@ -142,6 +144,7 @@ mod viewed;
 mod voice;
 mod voice_rec;
 mod webhook_face;
+pub(crate) use burst::less_motion;
 pub use stickers::ANIMATE_UNFOCUSED;
 pub use video::{Capture, CallSetup};
 pub use voice_rec::MicKind;
@@ -204,10 +207,10 @@ enum ComposerPicker {
     Plus(paste::Stage),
 }
 
-/// An attachment image, once fetched.
+/// An attachment image, once fetched: where to read it, not its bytes.
 #[derive(Clone)]
 enum Loaded {
-    Image(Arc<Image>, (u32, u32)),
+    Image(Held, (u32, u32)),
     /// The bytes aren't an image GPUI can draw: shown as a file instead.
     NotImage,
     /// Asked for again after `until`, or once we're back online.
@@ -215,7 +218,7 @@ enum Loaded {
 }
 
 /// A list of messages is at its newest.
-fn at_newest(scroll: &ScrollHandle) -> bool {
+fn at_newest(scroll: &rows::Scroll) -> bool {
     (scroll.max_offset().y + scroll.offset().y) < px(guild_core::present::AT_NEWEST)
 }
 
@@ -247,6 +250,17 @@ fn staged_files(files: &[PendingFile]) -> Vec<guild_core::staging::File> {
 enum AttSrc {
     Remote(Attachment),
     Local(PendingFile),
+}
+
+/// An attachment's bytes ([`GuildApp::att_bytes`]).
+fn read_att(rt: &Rt, c: &Client, src: &AttSrc) -> JoinHandle<Result<Vec<u8>, String>> {
+    let (c, src) = (c.clone(), src.clone());
+    rt.spawn(async move {
+        match src {
+            AttSrc::Remote(a) => c.attachment(&a.id).await.map_err(|e| e.to_string()),
+            AttSrc::Local(f) => tokio::task::spawn_blocking(move || std::fs::read(&f.path).map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?,
+        }
+    })
 }
 
 impl AttSrc {
@@ -316,7 +330,7 @@ pub struct GuildApp {
     selected_server: String,
     tree: ChannelTree,
     selected_group: Option<String>,
-    messages: Vec<MessageView>,
+    messages: rows::Shared,
     members: MemberList,
     typing: Vec<String>,
     server_emoji: Vec<Segment>,
@@ -340,9 +354,9 @@ pub struct GuildApp {
     /// Older messages coming in, until dismissed (app/history_card.rs).
     history_card: Option<guild_core::history_progress::Card>,
     /// Custom emoji and stickers: images, or decoded APNG frames.
-    images: HashMap<(String, u32), ImageSource>,
+    images: HashMap<(String, u32), Held>,
     pending_images: HashSet<(String, u32)>,
-    scroll: ScrollHandle,
+    scroll: rows::Scroll,
     last_typing_sent: Option<Instant>,
     /// Element ids for inline emoji, so tooltips don't collide.
     emoji_seq: usize,
@@ -671,7 +685,7 @@ impl GuildApp {
             selected_server: HOME.into(),
             tree: ChannelTree::default(),
             selected_group: None,
-            messages: vec![],
+            messages: Default::default(),
             members: MemberList::default(),
             typing: vec![],
             server_emoji: vec![],
@@ -686,7 +700,7 @@ impl GuildApp {
             notice_good: None,
             images: HashMap::new(),
             pending_images: HashSet::new(),
-            scroll: ScrollHandle::new(),
+            scroll: Default::default(),
             last_typing_sent: None,
             emoji_seq: 0,
             picker_category: 0,
@@ -862,7 +876,7 @@ impl GuildApp {
             self.held.moved = false;
         }
         let sending = self.sending_rows();
-        self.messages = self.client.messages(&g, self.held.limit, self.held.before);
+        self.messages = self.client.messages(&g, self.held.limit, self.held.before).into();
         self.carry_previews(sending);
         let newest = far.or_else(|| self.messages.last().cloned());
         let newest_changed = if short { newest.as_ref().is_some_and(|m| m.sent_at != self.held.newest_at) } else { id(self.messages.last()) != last };
@@ -876,7 +890,7 @@ impl GuildApp {
             let oldest = MessageRef { group: g.clone(), author: Aci(author), sent_at };
             if let Some(depth) = self.client.message_depth(&oldest).filter(|d| *d > self.held.limit) {
                 self.held.limit = depth;
-                self.messages = self.client.messages(&g, depth, None);
+                self.messages = self.client.messages(&g, depth, None).into();
             }
         }
         if !fresh && !moved && self.jumps.want.is_none() {
@@ -1873,19 +1887,29 @@ impl GuildApp {
     /// The bytes of an attachment: from the client (which caches them on
     /// disk) or, for our own, from the file we sent.
     fn att_bytes(&self, src: &AttSrc) -> JoinHandle<Result<Vec<u8>, String>> {
-        let c = self.client.clone();
-        let src = src.clone();
-        self.rt.spawn(async move {
-            match src {
-                AttSrc::Remote(a) => c.attachment(&a.id).await.map_err(|e| e.to_string()),
-                AttSrc::Local(f) => tokio::task::spawn_blocking(move || std::fs::read(&f.path).map_err(|e| e.to_string()))
-                    .await
-                    .map_err(|e| e.to_string())?,
-            }
+        read_att(&self.rt, &self.client, src)
+    }
+
+    /// The system is short of memory (memory.rs): what isn't on the screen
+    /// and can be made again goes.
+    pub(crate) fn let_go_of_memory(&mut self, cx: &mut Context<Self>) {
+        pictures::let_go(cx);
+        self.styles.let_go_of_the_rest(cx);
+        self.sticker_art_to(0, cx);
+        self.gif_art_to(0, cx);
+        self.client.let_go_of_memory();
+    }
+
+    /// An attachment as a picture, read again whenever it's decoded.
+    fn att_picture(&self, src: &AttSrc) -> Held {
+        let (rt, c, src) = (self.rt.clone(), self.client.clone(), src.clone());
+        Held::named(src.key(), move || {
+            let h = read_att(&rt, &c, &src);
+            Box::pin(async move { h.await.map_err(|e| e.to_string())? })
         })
     }
 
-    /// The decoded image of an attachment, fetched on first use.
+    /// The image of an attachment, fetched on first use.
     fn attachment_image(&mut self, src: &AttSrc, cx: &mut Context<Self>) -> Option<Loaded> {
         let key = src.key();
         let had = self.attachments.get(&key).cloned();
@@ -1896,14 +1920,15 @@ impl GuildApp {
             None => 0,
         };
         if self.pending_attachments.insert(key.clone()) {
-            let h = self.att_bytes(src);
+            let (bytes, picture) = (self.att_bytes(src), self.att_picture(src));
+            // Only its size is brought back: a chat asks for all it holds at
+            // once, and those near the screen are read again to be drawn.
+            let h = self.rt.spawn(async move { bytes.await.map_err(|e| e.to_string())?.map(|b| media::image_dims(&b)) });
             cx.spawn(async move |this, cx| {
                 let mut failed = None;
                 let loaded = match h.await.map_err(|e| e.to_string()).and_then(|r| r) {
-                    Ok(bytes) => match (media::image_format(&bytes), media::image_dims(&bytes)) {
-                        (Some(f), Some(dims)) => Loaded::Image(Arc::new(Image::from_bytes(f, bytes)), dims),
-                        _ => Loaded::NotImage,
-                    },
+                    Ok(Some(dims)) => Loaded::Image(picture, dims),
+                    Ok(None) => Loaded::NotImage,
                     Err(e) => {
                         tracing::warn!("attachment fetch failed: {e}");
                         let wait = picture_wait(times + 1);
@@ -1913,7 +1938,7 @@ impl GuildApp {
                 };
                 let _ = this.update(cx, |app, cx| {
                     // A loaded image can be taller than its placeholder; stay pinned to the newest message.
-                    let stick: Vec<ScrollHandle> = app.is_at_bottom().then_some(&app.scroll).into_iter().chain(app.thread.as_ref().map(|t| &t.scroll).filter(|s| at_newest(s))).cloned().collect();
+                    let stick: Vec<rows::Scroll> = app.is_at_bottom().then_some(&app.scroll).into_iter().chain(app.thread.as_ref().map(|t| &t.scroll).filter(|s| at_newest(s))).cloned().collect();
                     app.pending_attachments.remove(&key);
                     app.attachments.insert(key, loaded);
                     for list in stick {
@@ -1960,15 +1985,16 @@ impl GuildApp {
     /// Open an image in the system viewer, from a copy whose extension is
     /// taken from its bytes.
     fn open_image(&mut self, src: AttSrc, cx: &mut Context<Self>) {
-        let Some(Loaded::Image(image, _)) = self.attachments.get(&src.key()).cloned() else { return };
-        let key = src.key();
-        let h = self.rt.spawn(async move { tokio::task::spawn_blocking(move || media::viewer_copy(&key, &image.bytes)).await });
+        if !matches!(self.attachments.get(&src.key()), Some(Loaded::Image(..))) {
+            return;
+        }
+        let (key, bytes) = (src.key(), self.att_bytes(&src));
+        let h = self.rt.spawn(async move {
+            let bytes = bytes.await.map_err(|e| e.to_string())??;
+            tokio::task::spawn_blocking(move || media::viewer_copy(&key, &bytes).map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?
+        });
         cx.spawn(async move |this, cx| {
-            let res = match h.await {
-                Ok(Ok(r)) => r.map_err(|e| e.to_string()),
-                Ok(Err(e)) => Err(e.to_string()),
-                Err(e) => Err(e.to_string()),
-            };
+            let res = h.await.map_err(|e| e.to_string()).and_then(|r| r);
             match res {
                 Ok(path) => {
                     let _ = cx.update(|cx| crate::dialogs::open(&path, cx));
@@ -2002,7 +2028,7 @@ impl GuildApp {
     }
 
     /// Image for a custom emoji, fetched (and cached) on first use.
-    fn emoji_image(&mut self, pack_id: &str, pack_key: &str, sticker_id: u32, cx: &mut Context<Self>) -> Option<ImageSource> {
+    fn emoji_image(&mut self, pack_id: &str, pack_key: &str, sticker_id: u32, cx: &mut Context<Self>) -> Option<Held> {
         let key = (pack_id.to_string(), sticker_id);
         if let Some(img) = self.images.get(&key) {
             return Some(img.clone());
@@ -2014,9 +2040,8 @@ impl GuildApp {
             cx.spawn(async move |this, cx| {
                 match h.await {
                     Ok(Ok(bytes)) => {
-                        let source = media::emoji_source(bytes);
                         let r = this.update(cx, |app, cx| {
-                            app.images.insert(key, source);
+                            app.images.insert(key, Held::of(Arc::new(bytes)));
                             cx.notify();
                         });
                         if r.is_err() {
@@ -2146,6 +2171,7 @@ impl Render for GuildApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Linux and Windows: the unread count in the title (dock.rs).
         crate::dock::retitle(window);
+        pictures::drawing(window, cx);
         self.note_keyboard(window, cx);
         self.emoji_seq = 0;
         says::afresh();
@@ -2162,7 +2188,7 @@ impl Render for GuildApp {
         crate::appearance::quiet_words(&look, cx);
         let beside = t::beside_paper(&look);
         // Search results take the member list's place.
-        let thread = if map.is_none() && self.search.is_none() { self.render_thread_panel(cx) } else { None };
+        let thread = if map.is_none() && self.search.is_none() { self.render_thread_panel(window, cx) } else { None };
         let search = if map.is_none() { self.render_search_panel(cx) } else { None };
         let side = if search.is_some() {
             narrow::Side::Search
@@ -3195,7 +3221,7 @@ impl GuildApp {
             .id("messages")
             .flex_1()
             .overflow_y_scroll()
-            .track_scroll(&self.scroll)
+            .track_scroll(self.scroll.handle())
             .flex()
             .flex_col()
             .pb_4()
@@ -3206,10 +3232,10 @@ impl GuildApp {
                     this.at_top(cx);
                 }
             }));
-        if let Some(ch) = &channel {
+        let mut welcome = channel.as_ref().map(|ch| {
             // Core's words, the phone's too.
             let welcome = guild_core::chat_words::welcome(&ch.kind, &ch.name, ch.note_to_self, ch.locked);
-            list = list.child(chat_style::cards::welcome(
+            chat_style::cards::welcome(
                 div()
                     .px_4()
                     .pt_8()
@@ -3237,8 +3263,8 @@ impl GuildApp {
                     .child(div().text_size(px(28.)).font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(SharedString::from(welcome.title)))
                     .child(div().text_color(t::muted()).child(SharedString::from(welcome.body)))
                     .children(self.render_dm_in_common(ch, cx)),
-            ));
-        }
+            )
+        });
         let msgs = self.messages.clone();
         // History an admin shared when we joined: dimmed, and marked off
         // from what came after by one divider.
@@ -3246,20 +3272,57 @@ impl GuildApp {
         // Discord's red NEW line, above the first message that was unread.
         let new_at = self.new_line_at();
         // Core groups (DESIGN.md, The message view); a line above breaks it.
-        let grouped = |ix: usize, m: &MessageView| m.grouped && Some(ix) != divider_at && Some(ix) != new_at;
-        let mut cards = t::card().map(chat_style::cards::Cards::new);
-        for (ix, m) in msgs.iter().enumerate() {
-            let on = grouped(ix, m);
-            self.styles.row = cards.as_mut().map(|c| c.row(!on, msgs.get(ix + 1).is_none_or(|n| !grouped(ix + 1, n))));
-            let el = self.render_message(ix, m, on, cx);
-            if Some(ix) == divider_at {
-                list = list.child(imported_divider());
+        let grouped = |ix: usize| msgs[ix].grouped && Some(ix) != divider_at && Some(ix) != new_at;
+        // Only the rows in view and round it are made (rows.rs).
+        let scroll = self.scroll.clone();
+        let others = welcome.iter().map(|_| (0, rows::HEAD)).chain(divider_at.map(|d| (d + 1, rows::DIVIDER)));
+        scroll.hold(&msgs, others.collect());
+        let keep = self.kept_rows(&msgs, false, |ix| older::item_at(ix, divider_at));
+        let mut cards = t::card().map(|c| chat_style::cards::Cards::new(c, scroll.cards()));
+        let joined = |row: usize| older::message_of(row, divider_at).is_some_and(grouped);
+        let runs = place.runs(&scroll, keep, cards.is_some().then_some(&joined), window);
+        let read = window.is_a11y_active();
+        for run in &runs {
+            let made = match run {
+                rows::Run::Made(made) => made,
+                rows::Run::Not(not) if read => {
+                    for row in not.clone() {
+                        let Some(ix) = scroll.message(row) else { continue };
+                        list = list.child(scroll.stands_in(row, |lead, high| self.message_stand_in(ix, &msgs[ix], lead, high, cx)));
+                    }
+                    continue;
+                }
+                rows::Run::Not(not) => {
+                    list = list.child(scroll.empty(not.clone()));
+                    continue;
+                }
+            };
+            let mut begins = true;
+            for row in made.clone() {
+                let Some(ix) = scroll.message(row) else {
+                    let el = welcome.take().filter(|_| row == 0).map_or_else(imported_divider, IntoElement::into_any_element);
+                    list = list.child(scroll.made(row, el));
+                    continue;
+                };
+                let (m, on) = (&msgs[ix], grouped(ix));
+                self.styles.row = cards.as_mut().map(|c| {
+                    let unmade = (!on || begins).then(|| {
+                        let from = (0..=ix).rev().find(|i| !grouped(*i)).unwrap_or(0);
+                        let to = (ix + 1..msgs.len()).find(|i| !grouped(*i)).unwrap_or(msgs.len());
+                        let made = |ix: usize| runs.iter().any(|r| matches!(r, rows::Run::Made(r) if r.contains(&older::item_at(ix, divider_at))));
+                        msgs[from..to].iter().enumerate().filter(move |(i, _)| !made(from + i)).map(|(_, m)| m)
+                    });
+                    c.row(m, !on, ix + 1 == msgs.len() || !grouped(ix + 1), unmade)
+                });
+                begins = false;
+                let el = self.render_row(ix, m, on, cx);
+                let el = if m.imported && !t::is_on_paper() { div().opacity(0.6).child(el).into_any_element() } else { el };
+                // In the message's own child, so jumps to it land on the line.
+                let el = if Some(ix) == new_at { div().flex().flex_col().child(unread::new_line()).child(el).into_any_element() } else { el };
+                list = list.child(scroll.made(row, el));
             }
-            let el = if m.imported && !t::is_on_paper() { div().opacity(0.6).child(el).into_any_element() } else { el };
-            // In the message's own child, so jumps to it land on the line.
-            let el = if Some(ix) == new_at { div().flex().flex_col().child(unread::new_line()).child(el).into_any_element() } else { el };
-            list = list.child(place.row(older::item_at(ix, divider_at), m, el));
         }
+        self.see_held(&msgs, &scroll, cx);
         self.styles.row = None;
 
         // A message request or a blocked person: answer that first.
@@ -3454,6 +3517,15 @@ impl GuildApp {
                     this.stage_files(paste::Stage::Channel, files, cx);
                 }))
         })
+    }
+
+    /// A message of a list. Its links and emoji are counted from its own
+    /// start (their ids are under its): what's made above it comes and goes.
+    fn render_row(&mut self, ix: usize, m: &MessageView, grouped: bool, cx: &mut Context<Self>) -> AnyElement {
+        let count = std::mem::take(&mut self.emoji_seq);
+        let el = self.render_message(ix, m, grouped, cx);
+        self.emoji_seq = count;
+        el
     }
 
     fn render_message(&mut self, ix: usize, m: &MessageView, grouped: bool, cx: &mut Context<Self>) -> AnyElement {

@@ -27,7 +27,7 @@ pub struct MovingPicture {
 
 /// Reduce Motion, here or in the system's settings (burst.rs).
 pub fn still(cx: &App) -> bool {
-    crate::app::burst::reduced_motion() || (std::env::var_os("SIGNAL_GUILDS_REDUCE_MOTION").is_none() && cx.reduce_motion())
+    crate::app::burst::less_motion(cx)
 }
 
 impl MovingPicture {

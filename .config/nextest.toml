@@ -39,12 +39,12 @@ failure-output = "immediate-final"
 success-output = "never"
 
 # The heavy tests (the click sweeps and the sticker maker's UI test, a
-# property test, the sticker animation): one thread busy for up to a
+# property test, the sticker animation, the chat of 300 photos): one thread busy for up to a
 # minute on a quiet machine, and several times that on a loaded one (other
 # agents' builds and test runs: over four minutes at a load of 100). Three
 # minutes killed the click sweeps there, two of them on both tries, so
 # these get ten. A hang still ends them, and their own waits give up after
 # a minute (crates/guild-core/tests/support/mod.rs).
 [[profile.default.overrides]]
-filter = 'test(/^app::clicks_ui_tests::every_/) | test(=app::sticker_maker::ui_tests::a_pack_is_made_cut_out_and_published) | test(=props::new_groups_decrypt_to_what_was_asked) | test(=sticker_maker::tests::animations_become_apng_that_loops_and_fits)'
+filter = 'test(/^app::clicks_ui_tests::every_/) | test(=app::sticker_maker::ui_tests::a_pack_is_made_cut_out_and_published) | test(=props::new_groups_decrypt_to_what_was_asked) | test(=sticker_maker::tests::animations_become_apng_that_loops_and_fits) | test(=app::clicks_ui_tests::picture_memory::three_hundred_photos_are_scrolled_through_in_little_memory)'
 slow-timeout = { period = "120s", terminate-after = 5 }

@@ -1,0 +1,20 @@
+{
+ "about": "Whether an account's files are on this phone, by its database's path: asked before anything of the account's starts. (One left under its other name by a move cut short: at_rest/tests.rs.)",
+ "core": "guild_core::at_rest::account_here",
+ "pure": "account_here",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "db": "/nowhere/presage.db"
+   },
+   "out": false
+  },
+  {
+   "in": {
+    "db": "/"
+   },
+   "out": true
+  }
+ ]
+}

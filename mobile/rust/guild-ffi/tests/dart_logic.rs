@@ -96,6 +96,7 @@ const DART_LOGIC: &[(&str, &str)] = &[
 
 /// Files that sort a list in Dart, how many times, and why.
 const DART_SORTS: &[(&str, usize, &str)] = &[
+    ("backups.dart", 1, "platform: the backup files in the phone's own storage, newest first; the desktop saves where it's told and keeps none"),
     ("call_ui.dart", 1, "a voice channel's peeked people, speakers first (the call's own order is core's stage_order)"),
     ("jump.dart", 1, "rows by their distance from the top edge, to keep the scroll position"),
     ("map_cells.dart", 1, "draws: which squares of the map's ground are made into pictures first, the middle of the screen before its edges"),

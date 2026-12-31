@@ -16,6 +16,7 @@ const _androidOnly = <String, String>{
   'reader': 'Flutter doesn’t tell TalkBack’s pauses; asked on Android alone (screen_reader.dart)',
   'files launchLink': 'signal.group links open the app on Android alone; no answer is none',
   'files sdkInt': 'Android’s own version, asked there alone (copied.dart)',
+  'files saveCopy': 'the share sheet has Save to Files (backups.dart offers it on Android only)',
 };
 
 /// Not on Android.

@@ -14,8 +14,8 @@ import java.io.FileNotFoundException
 
 /**
  * Hands attachments to other apps (open with, share) as read-only
- * content:// URIs. Serves only files under cacheDir/shared, and only to apps
- * the intent grants access to (not exported).
+ * content:// URIs. Serves only files under cacheDir/shared and the backups
+ * made here, and only to apps the intent grants access to (not exported).
  */
 class AttachmentProvider : ContentProvider() {
     companion object {
@@ -32,12 +32,32 @@ class AttachmentProvider : ContentProvider() {
          * phone short of space empties that, under a big one of all things. */
         fun backupDir(ctx: Context): File = File(ctx.noBackupFilesDir, "picked-backup")
 
-        fun uriFor(ctx: Context, file: File): Uri? {
-            val root = sharedDir(ctx).canonicalFile
+        /** The backups made here, till they're deleted (lib/backups.dart,
+         * backupsDir): the rest of that folder is the account. */
+        private fun madeDir(ctx: Context): File = File(ctx.filesDir, "backups")
+
+        /** Their place in a URI; no attachment's folder has the name. */
+        private const val MADE = ":backups"
+        private const val BACKUP = ".sgbackup"
+
+        /** What names [file] in a URI, if it's one we hand out. */
+        fun named(shared: File, made: File, file: File): List<String>? {
             val f = file.canonicalFile
-            if (!f.path.startsWith(root.path + File.separator)) return null
+            if (f.parentFile == made.canonicalFile) return if (f.name.endsWith(BACKUP)) listOf(MADE, f.name) else null
+            val root = shared.canonicalPath + File.separator
+            return if (f.path.startsWith(root)) f.path.substring(root.length).split(File.separatorChar) else null
+        }
+
+        /** And the file that's named so. */
+        fun file(shared: File, made: File, name: List<String>): File? {
+            val f = if (name.firstOrNull() == MADE) File(made, name.drop(1).joinToString(File.separator)) else File(shared, name.joinToString(File.separator))
+            return f.canonicalFile.takeIf { it.isFile && named(shared, made, it) == name }
+        }
+
+        fun uriFor(ctx: Context, file: File): Uri? {
+            val name = named(sharedDir(ctx), madeDir(ctx), file) ?: return null
             val b = Uri.Builder().scheme("content").authority(authority(ctx))
-            f.path.substring(root.path.length + 1).split(File.separatorChar).forEach { b.appendPath(it) }
+            name.forEach { b.appendPath(it) }
             return b.build()
         }
 
@@ -49,9 +69,7 @@ class AttachmentProvider : ContentProvider() {
 
     private fun fileFor(uri: Uri): File? {
         val ctx = context ?: return null
-        val root = sharedDir(ctx).canonicalFile
-        val f = File(root, uri.pathSegments.joinToString(File.separator)).canonicalFile
-        return if (f.path.startsWith(root.path + File.separator) && f.isFile) f else null
+        return file(sharedDir(ctx), madeDir(ctx), uri.pathSegments)
     }
 
     override fun onCreate() = true

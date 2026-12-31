@@ -150,9 +150,7 @@ impl Location {
 /// GeoClue on `bus`: its connection, to act through, and what it heard.
 async fn geoclue(bus: &Bus, answer: Answer) -> (zbus::Connection, World) {
     let world = World { log: Default::default(), answer: Arc::new(Mutex::new(answer)), agent: Arc::new(watch::channel(true).0) };
-    let conn = bus.connect().await;
-    conn.object_server().at(MANAGER_PATH, Manager(world.clone())).await.unwrap();
-    conn.request_name(SERVICE).await.unwrap();
+    let conn = bus.connection().serve_at(MANAGER_PATH, Manager(world.clone())).unwrap().name(SERVICE).unwrap().build().await.unwrap();
     (conn, world)
 }
 

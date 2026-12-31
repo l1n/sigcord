@@ -94,9 +94,7 @@ pub const KDE: &[&str] = &["body", "body-hyperlinks", "body-markup", "body-image
 impl Fake {
     pub async fn start(bus: &crate::private_bus::Bus, caps: &[&str]) -> Fake {
         let state = Arc::new(Mutex::new(State { caps: caps.iter().map(|c| c.to_string()).collect(), vendor: "sigcord's tests".into(), spec: "1.2".into(), ..Default::default() }));
-        let conn = bus.connect().await;
-        conn.object_server().at(super::PATH, Iface(state.clone())).await.unwrap();
-        conn.request_name(super::SERVICE).await.unwrap();
+        let conn = bus.connection().serve_at(super::PATH, Iface(state.clone())).unwrap().name(super::SERVICE).unwrap().build().await.unwrap();
         Fake { state, conn }
     }
 

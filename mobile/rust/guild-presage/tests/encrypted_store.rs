@@ -4,9 +4,9 @@
 //! encrypted on disk, opens again with that key, and only with it.
 //! `./dev windows test --presage` runs these under Wine.
 //!
-//! While encrypting is off (guild_core::at_rest::ENCRYPT_STORES) the app
-//! opens its store without a key, so its file is plain SQLite; one test
-//! says so. The rest move a plain account over with core's own steps.
+//! An account from before encryption has a store without a key, a plain
+//! SQLite file; one test says so. The rest move one over with core's own
+//! steps.
 
 use presage::libsignal_service::groups_v2::{AccessControl, AccessRequired, Group, Member, Role};
 use presage::libsignal_service::prelude::{ProfileKey, Uuid};
@@ -107,8 +107,8 @@ async fn a_key_encrypts_the_store_and_only_it_opens_it() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// What the app does today: no key, so the file is plain SQLite. (It also
-/// shows that the checks above can fail.)
+/// No key: the file is plain SQLite. (It also shows that the checks above
+/// can fail.)
 #[tokio::test]
 async fn without_a_key_the_store_is_plain() {
     let dir = dir("plain");
@@ -178,7 +178,7 @@ fn exiting_with_the_store_open_is_safe() {
 
 // ----------------------------------------------- moving an account over
 
-use guild_core::at_rest::{self, after_with, open_with, KeyStore, Place, Ran, SignalDb, Start, State, Trouble};
+use guild_core::at_rest::{after_with, open_with, KeyStore, Place, Ran, SignalDb, Start, State, Trouble};
 use guild_presage::at_rest::Sqlite;
 use proptest::prelude::*;
 use sqlx::{AssertSqlSafe, Connection};
@@ -228,12 +228,13 @@ fn an_account_moves_over_and_nothing_plain_is_left() {
     let p = Place { db: dir.join("store.db"), data: dir.join("guild") };
     let rt = db();
     rt.block_on(async {
-        // As a kill leaves it: rows still in the write-ahead log.
+        // As a kill leaves it, or an app that just ends, as the desktop's
+        // does: rows still in the write-ahead log, and its index beside it.
         let live = dir.join("live");
         std::fs::create_dir(&live).unwrap();
         let s = open(&live, None).await.unwrap();
         s.save_group(MASTER, group()).await.unwrap();
-        for f in ["store.db", "store.db-wal"] {
+        for f in ["store.db", "store.db-wal", "store.db-shm"] {
             std::fs::copy(live.join(f), dir.join(f)).unwrap();
         }
         s.close().await.unwrap();
@@ -242,7 +243,7 @@ fn an_account_moves_over_and_nothing_plain_is_left() {
     std::fs::write(dir.join("send-log.jsonl"), format!("{{\"at\":1,\"note\":\"{TITLE}\"}}\n")).unwrap();
     let keys = Keys::default();
     let start = || Start { place: &p, keys: &keys, db: &Sqlite, back: None, free: None };
-    assert_eq!(at_rest::open(&start(), &|_, _| {}).unwrap().state, State::Off);
+    assert_eq!(open_with(false, &start(), &|_, _| {}).unwrap().state, State::Off);
     after_with(true, Ran::Minute, &p, &keys, "1");
     // The key was made in this run; as a later one would find it.
     let journal = std::fs::read_to_string(dir.join("at-rest.json")).unwrap();

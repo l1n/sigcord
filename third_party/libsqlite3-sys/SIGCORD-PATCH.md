@@ -38,6 +38,28 @@ A plain database has no keys on that heap, so it never crashed this way.
 The test is `exiting_with_the_store_open_is_safe` in
 `mobile/rust/guild-presage/tests/encrypted_store.rs`.
 
+**Two of SQLite's own fixes**, in the same file and marked the same way.
+SQLCipher 4.10.0 is built on SQLite 3.50.4; both are copied unchanged from
+SQLite's `src/wal.c`, and nothing else is newer than 3.50.4.
+
+- *The WAL-reset bug* (`walCheckpoint`; from the 3.50 branch, commit
+  `e7987a7a2c42`, released in 3.50.7 and 3.51.3). Two connections that
+  checkpoint and write at the same instant could leave part of a
+  transaction out of the database for good. presage's store has three
+  connections in WAL mode, so it was possible here, encrypted or not. It's
+  rare enough that SQLite's authors needed special code to see it
+  (https://sqlite.org/wal.html#walresetbug), so there's no test here.
+- *CVE-2026-119375, RUSTSEC-2026-0459 and -0502* (`sqlite3WalReadFrame`;
+  commit `e5bf119821f2`, released in 3.54.0). A database opened beside a
+  `-wal` with another page size gave back stale memory as if it were rows.
+  It takes someone who can write to the app's own folder, and sigcord opens
+  no SQLite file but its own `store.db`: backups, Signal's too, hold none.
+  An encrypted page read so fails its check before anyone sees it. So it
+  couldn't be reached; it's five lines, and a scanner that goes by the
+  version (3.50.4) will still name it.
+
+Neither is in the plain `sqlite3/` copy, which no app contains.
+
 ## Left out
 
 Only the upgrade scripts and the README (a link to rusqlite's). Plain
@@ -45,6 +67,9 @@ SQLite (`sqlite3/`) stays: sqlx's macros build it for the computer that
 compiles.
 
 ## Updating
+
+From SQLCipher 4.20.0 (SQLite 3.54.1) the two fixes above are in
+upstream: drop them.
 
 Copy the new commit's `libsqlite3-sys/` here (not from an edited
 `~/.cargo` checkout), apply `patch -p2 < sigcord.patch` in this directory,

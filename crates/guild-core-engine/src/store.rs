@@ -373,10 +373,20 @@ impl Store {
     /// [`Store::open`], encrypted with the vault's key if it has one (a
     /// store that's still plain opens as it is).
     pub fn open_in(path: &Path, vault: &Vault) -> Result<Store, StoreError> {
+        Store::opened(|| vault.database(path))
+    }
+
+    /// The same with another cache, to measure it (examples/at_rest.rs).
+    #[doc(hidden)]
+    pub fn open_holding(path: &Path, vault: &Vault, cache: Option<usize>) -> Result<Store, StoreError> {
+        Store::opened(|| vault.database_holding(path, cache))
+    }
+
+    fn opened(open: impl Fn() -> Result<Database, redb::DatabaseError>) -> Result<Store, StoreError> {
         // A client shutting down in this process may still be closing it.
         let mut tries = 0;
         let db = loop {
-            match vault.database(path) {
+            match open() {
                 Ok(db) => break db,
                 Err(redb::DatabaseError::DatabaseAlreadyOpen) if tries < 30 => {
                     tries += 1;

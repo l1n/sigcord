@@ -27,14 +27,15 @@ impl Wrapped {
     }
 }
 
-/// Keys.kt answers a byte saying how it went, then the bytes.
-fn call(wrap: bool, data: &[u8]) -> Result<Vec<u8>, Trouble> {
+/// Keys.kt answers a byte saying how it went, then the bytes. Each name has
+/// a key of its own there, so making a new one never touches another's.
+fn call(what: &jni::strings::JNIStr, name: &str, data: &[u8]) -> Result<Vec<u8>, Trouble> {
     let (vm, class) = KEYS.get().ok_or(Trouble::NoKeyStore)?;
     let out = vm
         .attach_current_thread(|env| -> jni::errors::Result<Vec<u8>> {
-            let arg = JObject::from(env.byte_array_from_slice(data)?);
-            let name = if wrap { jni_str!("wrap") } else { jni_str!("unwrap") };
-            let r = env.call_static_method(class, name, jni_sig!("([B)[B"), &[JValue::Object(&arg)])?.l()?;
+            let name = JObject::from(env.new_string(name)?);
+            let data = JObject::from(env.byte_array_from_slice(data)?);
+            let r = env.call_static_method(class, what, jni_sig!("(Ljava/lang/String;[B)[B"), &[JValue::Object(&name), JValue::Object(&data)])?.l()?;
             let r = env.cast_local::<JByteArray>(r)?;
             env.convert_byte_array(&r)
         })
@@ -50,12 +51,13 @@ fn call(wrap: bool, data: &[u8]) -> Result<Vec<u8>, Trouble> {
 
 impl KeyStore for Wrapped {
     fn load(&self, name: &str) -> Result<Option<Vec<u8>>, Trouble> {
-        self.0.read(&format!("{name}.wrapped")).map_err(failed)?.map(|f| call(false, &f)).transpose()
+        self.0.read(&format!("{name}.wrapped"))?.map(|f| call(jni_str!("unwrap"), name, &f)).transpose()
     }
     fn store(&self, name: &str, secret: &[u8]) -> Result<(), Trouble> {
-        self.0.write(&format!("{name}.wrapped"), &call(true, secret)?).map_err(failed)
+        Ok(self.0.write(&format!("{name}.wrapped"), &call(jni_str!("wrap"), name, secret)?)?)
     }
     fn remove(&self, name: &str) -> Result<(), Trouble> {
-        self.0.remove(&format!("{name}.wrapped")).map_err(failed)
+        self.0.remove(&format!("{name}.wrapped"))?;
+        call(jni_str!("forget"), name, &[]).map(|_| ())
     }
 }

@@ -10,6 +10,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../map_host.dart' show MapSource;
+import '../pictures.dart';
 import '../store.dart' show Json;
 import '../theme.dart';
 import 'burst_fx.dart';
@@ -110,7 +111,7 @@ class _AwayBurstState extends State<AwayBurst> {
     return CircleAvatar(
       radius: size / 2,
       backgroundColor: Palette.accent,
-      backgroundImage: p,
+      backgroundImage: p == null ? null : filling(p, size, context),
       child: p == null
           ? Text(name.isEmpty ? '?' : name.characters.first.toUpperCase(), style: TextStyle(color: Palette.onAccent, fontSize: size * 0.42, fontWeight: FontWeight.bold))
           : null,

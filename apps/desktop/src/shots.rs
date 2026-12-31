@@ -17,6 +17,10 @@ use std::time::{Duration, Instant, SystemTime};
 
 mod chat_style;
 mod entry;
+/// What a long chat costs a frame (`SIGNAL_GUILDS_CHAT_LOAD`).
+mod chat_load;
+/// What a chat full of photos costs (`SIGNAL_GUILDS_PICTURE_LOAD`).
+mod picture_load;
 /// The README's GIFs (`./dev gifs`), on the same demo and renderer.
 mod reel;
 mod zoom;
@@ -410,7 +414,9 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
     let _ = std::fs::create_dir_all(&dir);
     // Show the super reaction burst even on a Mac with Reduce Motion on
     // (the app honours it otherwise; burst::reduced_motion).
-    std::env::set_var("SIGNAL_GUILDS_REDUCE_MOTION", "0");
+    // Measuring how soon a picture shows, only pictures may change.
+    let measuring = std::env::var("SIGNAL_GUILDS_PICTURE_LOAD").is_ok_and(|s| s.split(',').nth(2).is_none_or(|m| m == "0"));
+    std::env::set_var("SIGNAL_GUILDS_REDUCE_MOTION", if measuring { "1" } else { "0" });
     if let Some(only) = only() {
         if only.hits.is_empty() {
             eprintln!("no screenshot matches {}; the states are:\n  {}", only.globs.join(","), all_names().join("\n  "));
@@ -426,6 +432,12 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
         frames(handle, cx).await;
         if let Ok(script) = std::env::var("SIGNAL_GUILDS_REEL") {
             return reel::play(&script, handle, app, dir, cx).await;
+        }
+        if let Ok(spec) = std::env::var("SIGNAL_GUILDS_CHAT_LOAD") {
+            return chat_load::run(&spec, handle, app, cx).await;
+        }
+        if let Ok(spec) = std::env::var("SIGNAL_GUILDS_PICTURE_LOAD") {
+            return picture_load::run(&spec, handle, app, cx).await;
         }
         if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("83"))) {
             friend_map(handle, &app, &shot, cx).await;
@@ -4500,6 +4512,24 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 use gpui_kit::component::WindowExt as _;
                 window.close_all_dialogs(cx);
             });
+            // How the account's files are kept, above backups: encrypted,
+            // and moving them that didn't work (at_rest.rs).
+            use guild_core::at_rest::State;
+            for (state, name) in [(State::Encrypted, "66j-encrypted-line"), (State::Failed("made up".into()), "66k-not-encrypted-line")] {
+                crate::at_rest::debug_state(Some(state));
+                let form = cx.update_window(handle, |_, window, cx| app.update(cx, |a, cx| a.debug_debug_log(window, cx))).ok();
+                frames(handle, cx).await;
+                if let Some(f) = &form {
+                    let _ = cx.update_window(handle, |_, _, cx| f.update(cx, |f, cx| f.debug_scroll_to_last(8, cx)));
+                }
+                frames(handle, cx).await;
+                let _ = capture(handle, shot(name), cx);
+                let _ = cx.update_window(handle, |_, window, cx| {
+                    use gpui_kit::component::WindowExt as _;
+                    window.close_all_dialogs(cx);
+                });
+            }
+            crate::at_rest::debug_state(None);
             // Temp files only: a backup of the demo account, then the
             // first-run restore screen against a fresh temp dir.
             let tmp = std::env::temp_dir().join(format!("signal-guilds-shots-backup-{}", std::process::id()));
@@ -4559,8 +4589,8 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 if let Ok((h2, view)) = opened.await {
                     frames(h2, cx).await;
                     let _ = capture(h2, shot("66d-encrypting"), cx);
-                    for (name, trouble, fresh) in [("66e-key-missing", Trouble::Missing, false), ("66f-no-keyring", Trouble::NoKeyStore, true)] {
-                        let _ = cx.update_window(h2, |_, _, cx| view.update(cx, |v, cx| v.show(Show::Stopped(words::stopped(&Stopped { trouble, fresh }, os)), cx)));
+                    for (name, trouble, fresh, stuck) in [("66e-key-missing", Trouble::Missing, false, false), ("66f-no-keyring", Trouble::NoKeyStore, true, false), ("66i-key-stuck", Trouble::Refused, false, true)] {
+                        let _ = cx.update_window(h2, |_, _, cx| view.update(cx, |v, cx| v.show(Show::Stopped(words::stopped(&Stopped { trouble, fresh, stuck }, os)), cx)));
                         frames(h2, cx).await;
                         let _ = capture(h2, shot(name), cx);
                     }
@@ -6776,13 +6806,7 @@ async fn share_tried(t: &mut Tries, look: &impl AsyncFn(&Tries, bool, &mut Async
     };
     let world = desktop.world.clone();
     let w = world.clone();
-    let conn = rt
-        .spawn(async move {
-            let conn = zbus::Connection::session().await?;
-            stand_in::portal(&conn, w).await?;
-            zbus::Result::Ok(conn)
-        })
-        .await;
+    let conn = rt.spawn(async move { stand_in::portal(zbus::connection::Builder::session()?, w).await }).await;
     let conn = match conn {
         Ok(Ok(c)) => c,
         e => {

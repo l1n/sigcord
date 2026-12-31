@@ -14,6 +14,7 @@ import 'package:flutter/services.dart';
 import 'copied.dart';
 import 'dms.dart' show PersonAvatar;
 import 'emoji.dart';
+import 'pictures.dart';
 import 'stories/story_viewer.dart' show StoryQuote;
 import 'steady.dart';
 import 'store.dart';
@@ -154,7 +155,7 @@ class ContactCard extends StatelessWidget {
     Widget face(Uint8List? b) => CircleAvatar(
           radius: 24,
           backgroundColor: Palette.blurple,
-          backgroundImage: b == null ? null : MemoryImage(b),
+          backgroundImage: b == null ? null : filling(MemoryImage(b), 48, context),
           child: b == null ? Text(initial, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 18)) : null,
         );
     Widget field(IconData icon, Map f) => Padding(

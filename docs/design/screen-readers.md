@@ -143,9 +143,10 @@ was worth one yet:
   click at the control's middle, so what's scrolled away or covered isn't
   pressed. Focus goes there first and scrolls it into sight.
 - **Where one is in a list** ("3 of 40"): GPUI can say it, the Mac adapter
-  drops it. Only what's drawn is in the tree at all. The chat draws all it
-  has loaded, so it's all there; the long lists that draw a screenful at a
-  time (photos and files, stickers) are reached by scrolling.
+  drops it. Only what's drawn is in the tree at all. A chat's messages out
+  of sight have something there in their place while a reader is on
+  (docs/design/chat-list.md, Screen readers), so they're all there; the
+  long lists that draw a screenful at a time (photos and files, stickers) are reached by scrolling.
 - **Selected on a plain button.** The Mac adapter has it only for tabs, so
   servers, channels and members are tabs.
 - **Headings and landmarks**, for the rotor. The adapter calls a heading

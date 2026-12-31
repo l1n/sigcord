@@ -47,7 +47,7 @@ pub struct Opening {
 /// it was where nothing is encrypted or moved: no window, no waiting.
 #[cfg(feature = "presage")]
 pub fn start(dir: &std::path::Path, next: impl FnOnce(guild_core::at_rest::Vault) -> Start + Send + 'static) -> Start {
-    use guild_core::at_rest::{self as core, Place, Ran, Stopped, Trouble};
+    use guild_core::at_rest::{self as core, Place, Ran, Stopped};
     use std::time::Duration;
     let place = Place { db: dir.join("store.db"), data: dir.into() };
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
@@ -81,7 +81,7 @@ pub fn start(dir: &std::path::Path, next: impl FnOnce(guild_core::at_rest::Vault
             };
             if let Err(e) = done {
                 tracing::warn!("{e}");
-                let s = Stopped { trouble: Trouble::Failed(e.to_string()), fresh: stopped.fresh };
+                let s = Stopped { trouble: e.into(), ..stopped };
                 let _ = tx.send(Said::Show(Show::Stopped(words::stopped(&s, Os::here()))));
             }
         };
@@ -178,6 +178,12 @@ impl Render for OpeningView {
     }
 }
 
+/// For shots, whose demo keeps nothing: as if an account's files were kept so.
+#[allow(dead_code)]
+pub fn debug_state(state: Option<State>) {
+    *STATE.lock().unwrap_or_else(|e| e.into_inner()) = state;
+}
+
 /// Privacy & Safety's line; nothing while it's off.
 pub fn status_line() -> Option<Div> {
     let state = STATE.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
@@ -191,5 +197,7 @@ pub fn status_line() -> Option<Div> {
     )
 }
 
+#[cfg(all(test, feature = "presage"))]
+mod by_hand;
 #[cfg(test)]
 mod ui_tests;

@@ -113,6 +113,11 @@ pub fn frame() {
     ASKED.set(ASKED.get().saturating_sub(1));
 }
 
+/// One that's open has where to take the keyboard back to.
+pub fn has_way_back() -> bool {
+    BACK.with_borrow(|b| !b.is_empty())
+}
+
 /// The keyboard is in one.
 pub fn inside(window: &Window) -> bool {
     window.context_stack().iter().any(|c| c.contains(CONTEXT))

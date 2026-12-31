@@ -9,6 +9,7 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
+use crate::pictures::{img, Held};
 use gpui_kit::*;
 use guild_core::client::NewEmoji;
 use guild_core::views::*;
@@ -1149,7 +1150,7 @@ pub struct EmojiForm {
 
 struct EmojiRow {
     bytes: Vec<u8>,
-    preview: ImageSource,
+    preview: Held,
     animated: bool,
     name: Entity<InputState>,
     fallback: Entity<InputState>,
@@ -1212,7 +1213,7 @@ pub fn open_emoji_dialog(app: Entity<GuildApp>, sid: ServerId, paths: Vec<PathBu
             let fallback = input(window, cx, guild_core::admin_view::EMOJI_FALLBACK, guild_core::admin_view::EMOJI_FALLBACK);
             let bytes = std::fs::read(&p).unwrap_or_default();
             let animated = guild_core::emoji::image_format(&bytes).is_some_and(|f| f.animated());
-            EmojiRow { preview: crate::media::emoji_source(bytes.clone()), bytes, animated, name, fallback }
+            EmojiRow { preview: Held::of(std::sync::Arc::new(bytes.clone())), bytes, animated, name, fallback }
         })
         .collect();
     let form = cx.new(|_| EmojiForm { rows, skipped });

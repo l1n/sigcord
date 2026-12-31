@@ -204,14 +204,18 @@ object AppLock : Application.ActivityLifecycleCallbacks {
         lockLater(v)
         raise()
         // The launcher and the share sheet name nobody, either (Notify.kt).
-        if (v.optBoolean("on") && was?.optBoolean("on") != true && Build.VERSION.SDK_INT >= 25) {
-            try {
-                val shortcuts = app.getSystemService(ShortcutManager::class.java)
-                if (Build.VERSION.SDK_INT >= 30) shortcuts?.removeLongLivedShortcuts(shortcuts.dynamicShortcuts.map { it.id })
-                shortcuts?.removeAllDynamicShortcuts()
-            } catch (e: Exception) {
-                DebugLog.w(TAG, "shortcuts: $e")
-            }
+        if (v.optBoolean("on") && was?.optBoolean("on") != true) noShortcuts(app)
+    }
+
+    /** The chats the launcher and the share sheet offer go (Notify.kt). */
+    fun noShortcuts(app: Context) {
+        if (Build.VERSION.SDK_INT < 25) return
+        try {
+            val shortcuts = app.getSystemService(ShortcutManager::class.java)
+            if (Build.VERSION.SDK_INT >= 30) shortcuts?.removeLongLivedShortcuts(shortcuts.dynamicShortcuts.map { it.id })
+            shortcuts?.removeAllDynamicShortcuts()
+        } catch (e: Exception) {
+            DebugLog.w(TAG, "shortcuts: $e")
         }
     }
 

@@ -1196,7 +1196,8 @@ class _HomeScreenState extends State<HomeScreen> {
           await store.send('/weather Reykjavík');
         }
       case 'backup':
-        final dir = Directory('${await NativeFiles.tempDir()}/backups');
+        // Where a real one goes: from anywhere else it could always be shared.
+        final dir = Directory(backupsDir());
         await dir.create(recursive: true);
         final path = '${dir.path}/sigcord-demo.sgbackup';
         final key = await store.guild.call('export_backup', {'path': path}) as String;

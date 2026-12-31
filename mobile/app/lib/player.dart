@@ -90,6 +90,12 @@ class Videos {
     _had.clear();
   }
 
+  /// Memory is short, or nothing's shown: what's drawn keeps its own.
+  static void letGo() {
+    _infos.clear();
+    _had.clear();
+  }
+
   /// Deleted from this phone.
   static void gone(Iterable<String> ids) {
     for (final id in ids) {

@@ -201,6 +201,12 @@ class NativeFiles {
     await AppLock.instance.untilOpen();
     await _ch.invokeMethod('share', {'path': path, 'mime': mime});
   }
+
+  /// A copy of [path] to where the person says, in Android's own picker (iOS
+  /// has that in its share sheet). Whether all of it got there; null if they
+  /// chose nowhere.
+  static Future<bool?> saveCopy(String path) => _ch.invokeMethod<bool>('saveCopy', {'path': path});
+
   static Future<void> shareText(String text) => _ch.invokeMethod('shareText', {'text': text});
 
   /// A picture into the phone's photos (the image viewer's Save). False

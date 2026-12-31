@@ -5,9 +5,9 @@ pub mod along;
 pub mod codes;
 pub mod restore;
 
+pub use crate::at_rest::aside::{kept, set_aside};
 pub use codes::{Code, Fresh, Waiting};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -115,30 +115,6 @@ impl std::fmt::Display for Trouble {
 }
 
 impl std::error::Error for Trouble {}
-
-/// What of ours an account keeps in its folder, by name: on a computer the
-/// backend's own files are in there too.
-pub const KEPT: [&str; 15] = [
-    "guild-state.json.z", "guild-state.json", "messages.redb", "friend-map.json.z", "stickers.json", "emoji.json", "reports.json", "apps.json", "gif-search.json", "gifs",
-    "sticker_drafts", "outbox", "outgoing", "view-once", "play",
-];
-
-/// Another account was linked than the one whose data is in `dir`: its
-/// files go to a folder of their own in there, and this one starts empty.
-/// Nothing is deleted: it may have been a slip.
-pub fn set_aside(dir: &Path) {
-    let aside = dir.join(format!("other-account-{}", crate::now_ms()));
-    tracing::warn!("another account was linked; the last one's data is set aside in {}", aside.display());
-    if let Err(e) = std::fs::create_dir_all(&aside) {
-        tracing::error!("could not set the last account's data aside: {e}");
-    }
-    for name in KEPT {
-        match std::fs::rename(dir.join(name), aside.join(name)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => tracing::error!("could not set the last account's {name} aside: {e}"),
-            _ => {}
-        }
-    }
-}
 
 #[cfg(test)]
 mod tests {

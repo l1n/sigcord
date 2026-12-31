@@ -31,7 +31,7 @@ impl Sweep {
         self.heard(&g, &format!("{what} {n}"));
     }
 
-    fn heard(&self, g: &GroupId, body: &str) {
+    pub(super) fn heard(&self, g: &GroupId, body: &str) {
         let start = Instant::now();
         while !self.demo.you.messages(g, 5, None).iter().any(|m| m.body == body) {
             assert!(start.elapsed() < crate::test_wait::WAIT, "timed out waiting to hear {body:?}");

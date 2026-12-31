@@ -38,7 +38,7 @@ gets its own file and a line here.
 - [Friend map (`guild_core::friend_map`, `crates/guild-map`)](docs/design/friend-map.md)
 - [Scale and storage (`store.rs`, `engine.rs`, `planner.rs`)](docs/design/scale-and-storage.md)
 - [Importing Signal's own backup (`backup_import.rs`, `transfer/backup.rs`)](docs/design/signal-backup-import.md)
-- [Encryption at rest (`at_rest`, `crates/guild-keystore`)](docs/design/encryption-at-rest.md): what we keep on a device, encrypted; built, switched off
+- [Encryption at rest (`at_rest`, `crates/guild-keystore`)](docs/design/encryption-at-rest.md): what we keep on a device, encrypted
 - [App lock, hiding sigcord, the incognito keyboard (`app_lock.rs`, guild-ffi `app_lock.rs`, `lib/app_lock.dart`, `AppLock.kt`, `AppLock.swift`, desktop `app_lock.rs`)](docs/design/app-lock.md): the system's own check before anything shows, what a locked sigcord says and does, and what each system can hide
 - [Broken sessions and retry receipts (guild-presage `session_lock.rs`, `retry.rs`, `send_log.rs`, `tap.rs`, `sessions_tests.rs`)](docs/design/broken-sessions.md) (cited as "Broken sessions and retry receipts")
 - [Android updates through a Signal group (`lib/updates.dart`, `Updater.kt`)](docs/design/updates.md#android-updates-through-a-signal-group-libupdatesdart-updaterkt) (cited as "Updates")
@@ -87,6 +87,8 @@ gets its own file and a line here.
 - [Several files at once (`staging.rs`, `client/staging.rs`, `lib/staging.dart`)](docs/design/sending-files.md#several-files-at-once-stagingrs-clientstagingrs-libstagingdart) (cited as "Sending files: Several files at once")
 - [Debug log (`crates/guild-log`, `lib/debug_log.dart`, `app/debug_log.rs`)](docs/design/debug-log.md) (cited as "Debug log")
   - [Shake to open (`lib/shake.dart`, `Shake.kt`, `AppDelegate.swift`)](docs/design/debug-log.md#shake-to-open-libshakedart-shakekt-appdelegateswift): the phone's shake, and Help → Debug Log on the desktop
+- [Long chats on the desktop (`app/rows.rs`, `app/place.rs`)](docs/design/chat-list.md): only the rows round the view are made, what stands for the others, and what a frame costs
+- [Memory for pictures (`guild_core::pictures`, `apps/desktop/src/pictures.rs`, `memory.rs`, `lib/pictures.dart`)](docs/design/picture-memory.md): decoded at the size drawn, how much is kept off the screen, and what goes when the system runs short
 - [Image viewer (`lib/image_viewer.dart`, `lib/emoji_info.dart`, `app/viewer.rs`)](docs/design/image-viewer.md) (cited as "Image viewer")
 - [A chat's photos, files and links (`chat_media.rs`, `store/media_index.rs`, `app/chat_media.rs`, `lib/chat_media.dart`)](docs/design/chat-media.md): the lists, the store's index of them, and an old store getting one
 - [Sending a contact card (`share_contact.rs`, `app/share_contact.rs`, `lib/share_contact.dart`, `ContactPicker.kt`, `ContactPicker.swift`)](docs/design/contact-cards.md): whom the list offers, why nothing is ticked, the system's pickers without a permission, sharing a Signal account

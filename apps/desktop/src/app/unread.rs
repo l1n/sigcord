@@ -90,6 +90,11 @@ pub(super) fn thread_item(i: usize) -> usize {
     }
 }
 
+/// And the message such a child is of.
+pub(super) fn thread_message(item: usize) -> usize {
+    item.saturating_sub(1)
+}
+
 /// What the Jump to Present bar says, if it shows: core's rule and words,
 /// the phone's too.
 pub(super) fn present_label(from_bottom: f32, view_height: f32, unseen: usize) -> Option<String> {
@@ -480,12 +485,12 @@ pub(super) fn new_line() -> AnyElement {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     // gpui's glob exports its own `test`; we want Rust's.
     use core::prelude::v1::test;
 
-    fn msg(author: &str, sent_at: u64, me: bool) -> MessageView {
+    pub(in crate::app) fn msg(author: &str, sent_at: u64, me: bool) -> MessageView {
         serde_json::from_value(serde_json::json!({
             "group": "g", "author": author, "author_name": author, "author_color": null, "sent_at": sent_at, "body": "",
             "segments": [], "quote": null, "sticker": null, "attachments": [], "reactions": [], "edited": false, "deleted": false, "is_me": me,
@@ -539,5 +544,16 @@ mod tests {
         assert_eq!(find_quote(&msgs, "ada", 3), QuoteJump::Elsewhere, "same time, someone else");
         // The thread panel: the root, its "N messages" line, then replies.
         assert_eq!((thread_item(0), thread_item(1), thread_item(5)), (0, 2, 6));
+        assert!((0..9).all(|i| thread_message(thread_item(i)) == i));
+    }
+
+    #[test]
+    fn a_message_is_found_again_by_its_row() {
+        use super::super::older::{item_at, message_of};
+        for divider in [None, Some(0), Some(4), Some(8)] {
+            assert!((0..9).all(|ix| message_of(item_at(ix, divider), divider) == Some(ix)), "{divider:?}");
+            assert_eq!(message_of(0, divider), None);
+            assert!(divider.is_none_or(|d| message_of(d + 1, divider).is_none()));
+        }
     }
 }

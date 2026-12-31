@@ -33,6 +33,9 @@ moxcms = "0.8"
 tokio.workspace = true
 verified-garbage = "0.1.1"
 
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+redb = "5"
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-tokio = { path = "../web-tokio" }
 web-std = { path = "../web-std" }

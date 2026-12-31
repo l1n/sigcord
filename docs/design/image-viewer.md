@@ -83,8 +83,8 @@ desktop sent a picture to Preview and phones had a bare zoom page.
   * A camera's own photo can have many times the pixels of one sent through
     Signal, so the phone decodes at most 4096 each way of one waiting: all
     of a 12-megapixel photo, and a 200-megapixel one without its 800 MB. The
-    computer's thumbnail already is the whole picture decoded, which the
-    viewer shares.
+    computer decodes as much as it draws, up to all of it as it's zoomed
+    into (docs/design/picture-memory.md).
   * A phone's portrait photo is stored on its side, with EXIF to turn it.
     Both apps drew it turned, but the computer read its size as stored, so
     it fitted it, sent or not, into a box of the wrong shape and gave its

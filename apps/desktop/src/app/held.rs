@@ -3,8 +3,8 @@
 //! they read (`guild_core::present::held`), the rest given back a page at a
 //! time on the way (`Client::newer_than`). As on the phone
 //! (mobile/app/lib/held_messages.dart; docs/design/navigation.md, Keeping
-//! your place). Every message held is made and laid out again at each change
-//! in the chat, so a long way up made each of them slower. The place read
+//! your place). Core reads every message held again at each change in the
+//! chat, so a long way up made each of them slower. The place read
 //! stays where it is throughout (place.rs).
 
 use super::older::PAGE;

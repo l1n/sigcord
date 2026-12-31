@@ -29,9 +29,9 @@ PRIVATE, AND YOURS
 • Free and open source (AGPL-3.0)
 
 WHAT YOU NEED
-A Signal account on your phone. sigcord shows a code; scan it in Signal under Settings › Linked devices, the way you'd link a computer. Roles, rules and filters are kept by sigcord, so they work best when your group uses it too.
+A Signal account on your phone, and a second screen for a minute while you connect the two: a computer, a tablet or a friend's phone. sigcord shows you each step. Roles, rules and filters are kept by sigcord, so they work best when your group uses it too.
 
-Just looking? Just look around on the first screen shows it all, with made-up people and no account.
+Just looking? Tap "Just look around" on the first screen: it's all there, with made-up people and no account needed.
 
 Source code: https://github.com/l1n/sigcord
 Privacy policy: https://noblejury.com/sigcord/privacy/

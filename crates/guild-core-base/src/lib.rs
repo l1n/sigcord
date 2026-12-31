@@ -45,6 +45,9 @@ pub mod presence;
 pub mod template;
 pub mod rich;
 pub mod soundboard;
+pub mod pictures;
+#[cfg(target_os = "macos")]
+pub mod big_blocks;
 pub mod sticker_art;
 pub mod modal;
 pub mod mod_reason;

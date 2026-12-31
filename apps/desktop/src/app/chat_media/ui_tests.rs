@@ -52,7 +52,7 @@ fn the_header_opens_them_and_the_viewer_goes_through_them(cx: &mut TestAppContex
     assert_eq!(all[..6], sent[..], "newest first");
     // The squares themselves, made small.
     until(cx, "the pictures", |cx| {
-        cx.update(|_, cx| w.app.read(cx).chat_media.as_ref().unwrap().thumbs.ready()) >= 6
+        cx.update(|_, cx| w.app.read(cx).attachments.values().filter(|l| matches!(l, Loaded::Image(..))).count()) >= 6
     });
 
     // The second: the viewer has them all, in the list's order.

@@ -13,6 +13,8 @@ use std::collections::VecDeque;
 
 /// A photo is fetched again after this long (core caches it as long).
 const PHOTO_TTL: Duration = Duration::from_secs(10 * 60);
+/// And let go once no row has wanted it for this long.
+const PHOTO_KEPT: Duration = Duration::from_secs(20 * 60);
 /// At most this many photo fetches at once; the rest wait their turn, in
 /// the order rows asked.
 const PHOTO_FETCHES: usize = 4;
@@ -23,8 +25,15 @@ const IDLE: u32 = 0xf0b232;
 const DND: u32 = 0xf23f43;
 const OFFLINE: u32 = 0x80848e;
 
+/// Someone's photo as last fetched, and when a row last wanted it.
+struct Photo {
+    fetched: Instant,
+    picture: Option<Held>,
+    wanted: Instant,
+}
+
 pub(super) struct Faces {
-    photos: HashMap<String, (Instant, Option<Arc<Image>>)>,
+    photos: HashMap<String, Photo>,
     queue: VecDeque<String>,
     queued: HashSet<String>,
     in_flight: usize,
@@ -156,8 +165,11 @@ impl GuildApp {
         self.faces.queued.contains(aci)
     }
 
-    pub(crate) fn photo(&mut self, aci: &str, cx: &mut Context<Self>) -> Option<Arc<Image>> {
-        let cached = self.faces.photos.get(aci).map(|(at, p)| (at.elapsed() < PHOTO_TTL, p.clone()));
+    pub(crate) fn photo(&mut self, aci: &str, cx: &mut Context<Self>) -> Option<Held> {
+        let cached = self.faces.photos.get_mut(aci).map(|p| {
+            p.wanted = Instant::now();
+            (p.fetched.elapsed() < PHOTO_TTL, p.picture.clone())
+        });
         if let Some((true, p)) = cached {
             return p;
         }
@@ -179,9 +191,10 @@ impl GuildApp {
                 let _ = this.update(cx, |app, cx| {
                     app.faces.in_flight -= 1;
                     app.faces.queued.remove(&aci);
-                    let image = bytes.and_then(|b| media::image_format(&b).map(|f| Arc::new(Image::from_bytes(f, b.to_vec()))));
-                    let changed = image.is_some() || app.faces.photos.get(&aci).is_some_and(|p| p.1.is_some());
-                    app.faces.photos.insert(aci, (Instant::now(), image));
+                    let picture = bytes.filter(|b| media::image_format(b).is_some()).map(Held::of);
+                    let changed = picture.is_some() || app.faces.photos.get(&aci).is_some_and(|p| p.picture.is_some());
+                    app.faces.photos.retain(|_, p| p.wanted.elapsed() < PHOTO_KEPT);
+                    app.faces.photos.insert(aci, Photo { fetched: Instant::now(), picture, wanted: Instant::now() });
                     app.pump_photos(cx);
                     if changed {
                         cx.notify();
