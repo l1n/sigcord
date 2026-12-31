@@ -245,7 +245,8 @@ impl GuildApp {
                 .text_color(if on { t::text() } else { t::muted() })
                 .hover(|s| s.bg(t::hover_strong()))
                 .child(tw::icon(if on { "bell-ring" } else { "bell-off" }, px(16.)).text_color(if on { t::text() } else { t::muted() }))
-                .child("Ring members")
+                // (No room for the words: its tip has them.)
+                .when(!self.tight_header(), |d| d.child("Ring members"))
                 .child(
                     // A switch, as Signal's.
                     div()

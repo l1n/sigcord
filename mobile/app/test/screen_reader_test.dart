@@ -53,6 +53,7 @@ import 'package:signal_guilds/people_picker.dart';
 import 'package:signal_guilds/polls.dart';
 import 'package:signal_guilds/privacy_page.dart';
 import 'package:signal_guilds/profiles.dart';
+import 'package:signal_guilds/pure.dart';
 import 'package:signal_guilds/reports.dart';
 import 'package:signal_guilds/scheduled.dart';
 import 'package:signal_guilds/screen_reader.dart';
@@ -79,6 +80,9 @@ class _Guild extends Fake implements Guild {
   final CoreDemo core;
   final changesOut = StreamController<Json>.broadcast(sync: true);
 
+  /// What the app called.
+  final asked = <String>[];
+
   @override
   Stream<Json> get changes => changesOut.stream;
   /// The last message of a thread hasn't come yet; then it's Ada's.
@@ -86,6 +90,7 @@ class _Guild extends Fake implements Guild {
 
   @override
   Future<dynamic> call(String method, [Json params = const {}]) async {
+    asked.add(method);
     try {
       final r = core.call(method, params);
       final waits = threadWaits;
@@ -169,17 +174,17 @@ class _App {
     expect(store.messages, hasLength(all.length));
   }
 
-  void look(String what, {bool ids = false}) => found.addAll([for (final w in wrong(tester, holdsForIds: ids)) '$what: $w']);
+  void look(String what) => found.addAll([for (final w in wrong(tester)) '$what: $w']);
 
   /// Opens one screen, looks, and goes back to the chat.
-  Future<void> screen(String what, FutureOr<void> Function() open, {Pattern? shows, bool ids = false}) async {
+  Future<void> screen(String what, FutureOr<void> Function() open, {Pattern? shows}) async {
     final before = heardLines(tester);
     final r = open();
     if (r is Future) unawaited(r.catchError((Object e) => found.add('$what didn\'t open: $e')));
     await settle();
     if (listEquals(before, heardLines(tester))) found.add('$what didn\'t open');
     if (shows != null) hear(tester, shows);
-    look(what, ids: ids);
+    look(what);
     Navigator.of(context).popUntil((r) => r.isFirst);
     await settle();
   }
@@ -474,7 +479,7 @@ void main() {
     await screen('the server menu', () => showServerMenu(ctx(), store));
     await screen('server settings', () => showServerSettings(ctx(), store));
     await screen('a server held', () => showServerActions(ctx(), store, store.servers.last));
-    await screen('roles', () => showRoles(ctx(), store), ids: true);
+    await screen('roles', () => showRoles(ctx(), store));
     await screen('a role', () => showRoleEditor(ctx(), store, role: (store.members?['roles'] as List).cast<Json>().first), shows: 'teal');
     await screen('bans', () => showBans(ctx(), store));
     await screen('emoji and stickers', () => showEmojiManager(ctx(), store));
@@ -510,7 +515,7 @@ void main() {
     await screen('a report', () => showReportMessage(ctx(), store, store.messages.firstWhere((m) => m['is_me'] != true)));
     await screen('my profile', () => showMyProfile(ctx(), store));
     await screen('appearance', () => showAppearanceSettings(ctx()));
-    await screen('a chat’s color and wallpaper', () => showChatStyle(ctx(), store, 'chat:${store.group}'), shows: 'Ember, orange to dark red');
+    await screen('a chat’s color and wallpaper', () => showChatStyle(ctx(), store, 'chat:${store.group}'), shows: 'Sunset, yellow to red');
     await screen('a color of my own', () => Navigator.of(ctx()).push(MaterialPageRoute<void>(builder: (_) => ColorEditorPage(store: store, place: '', draft: {...app.core.call('color_draft', const {}) as Json, 'gradient': true}))), shows: 'blue to purple');
     await screen('blocked', () => showBlocked(ctx(), store));
     await screen('data and storage', () => showDataStorage(ctx(), store));
@@ -579,16 +584,14 @@ void main() {
 
     unawaited(showChatStyle(app.context, store, place));
     await app.settle();
+    await press(tester, 'Sunset, yellow to red');
+    await changed();
+    expect(hear(tester, 'Sunset, ').states, contains('selected'));
+    await tester.dragUntilVisible(find.text('Ember'), find.byType(ListView).last, const Offset(0, -80));
     expect(hear(tester, 'Ember, ').states, isNot(contains('selected')));
     await press(tester, 'Ember, orange to dark red');
     await changed();
     expect(hear(tester, 'Ember, ').states, contains('selected'));
-    await tester.dragUntilVisible(find.byKey(const ValueKey('paper-13')), find.byType(ListView).last, const Offset(0, -80));
-    await press(tester, 'Sunset, yellow to red');
-    await changed();
-    expect(hear(tester, 'Sunset, ').states, contains('selected'));
-    await tester.drag(find.byType(ListView).last, const Offset(0, 2000));
-    await app.settle();
 
     // One of our own: its hue by ten, said with what it looks like.
     await press(tester, 'New color');
@@ -649,10 +652,10 @@ void main() {
     final ada = store.messages.firstWhere((m) => m['author_name'] == 'Ada');
     core.call('create_thread', {'group': general, 'author': ada['author'], 'sent_at': ada['sent_at'], 'name': 'Owl watching'});
     await app.again();
-    app.look('a message with a thread', ids: true);
+    app.look('a message with a thread');
     final thread = store.messages.firstWhere((m) => m['thread'] != null)['thread'] as Json;
     await app.screen('a thread', () => openThread(app.context, store, thread), shows: 'Ada, ');
-    await app.screen('the threads', () => showThreads(app.context, store), shows: 'Owl watching', ids: true);
+    await app.screen('the threads', () => showThreads(app.context, store), shows: 'Owl watching');
 
     for (final (kind, name) in [('forum', 'help'), ('media', 'photos')]) {
       core.call('create_channel', {'server': store.serverId, 'name': name, 'forum': true, if (kind == 'media') 'media': true, 'tags': ['Idea']});
@@ -661,7 +664,7 @@ void main() {
       core.call(kind == 'forum' ? 'create_post' : 'create_media_post',
           {'group': group, 'title': 'A nest', 'body': 'where?', 'tags': ['Idea'], if (kind == 'media') 'path': png.path});
       await app.again(group);
-      app.look('a $kind channel', ids: true);
+      app.look('a $kind channel');
       hear(tester, RegExp('.*A nest', dotAll: true));
     }
 
@@ -708,6 +711,65 @@ void main() {
     hear(tester, 'Dismiss message');
 
     expect(app.found, isEmpty);
+    await app.close();
+  });
+
+  testWidgets('a message not sent yet does what its strip does', (tester) async {
+    final app = await _App.open(tester);
+    final mine = app.store.messages.firstWhere((m) => m['is_me'] == true);
+    Json state(String stage, {bool verify = false}) =>
+        withWords({'stage': stage, 'done': 0, 'total': 5000, 'measured': true, 'can_cancel': stage == 'uploading', 'verify': verify});
+    app.store.messages = [
+      {...mine, 'sending': state('uploading'), 'spoken': {'who': 'You', 'said': 'the plan'}, 'attachments': [{'id': 'a1', 'content_type': 'application/pdf', 'file_name': 'plan.pdf', 'size': 5000, 'kind': 'file'}]},
+    ];
+    app.store.notifyListeners();
+    await app.settle();
+    List<String> actions() => hear(tester, RegExp('^You, .*the plan')).actions;
+    expect(actions(), ['Cancel upload']);
+    // A step of the upload changes its strip alone, and what can be done.
+    void becomes(Json s) => app.guild.changesOut.add({'type': 'upload', 'group': mine['group'], 'sent_at': mine['sent_at'], 'sending': s});
+    becomes(state('sending'));
+    await app.settle();
+    expect(actions(), isEmpty);
+    becomes(state('failed', verify: true));
+    await app.settle();
+    expect(actions(), ['Verify', 'Retry', 'Delete']);
+    app.guild.asked.clear();
+    await act(tester, RegExp('^You, .*the plan'), 'Retry');
+    await act(tester, RegExp('^You, .*the plan'), 'Delete');
+    await app.settle();
+    expect(app.guild.asked.where((m) => m.endsWith('_send')), ['retry_send', 'discard_send']);
+    await app.close();
+  });
+
+  for (final on in [false, true]) {
+    testWidgets('Developer Mode ${on ? 'on' : 'off'}: its ids are ${on ? 'an action' : 'nowhere'}', (tester) async {
+      final app = await _App.open(tester);
+      app.core.call('set_developer_mode', {'on': on});
+      final ada = app.store.messages.firstWhere((m) => m['author_name'] == 'Ada');
+      app.core.call('create_thread', {'group': app.store.group, 'author': ada['author'], 'sent_at': ada['sent_at'], 'name': 'Owl watching'});
+      await app.again();
+      final chip = hear(tester, 'Owl watching');
+      expect(chip.actions, on ? ['Copy ID'] : isEmpty);
+      expect(chip.can(SemanticsAction.longPress), on);
+      if (on) {
+        await act(tester, 'Owl watching', 'Copy ID');
+        await app.settle();
+        hear(tester, 'Copy Thread ID');
+      }
+      await app.close();
+    });
+  }
+
+  testWidgets('a spot on the map is picked without holding it', (tester) async {
+    final app = await _App.open(tester, navigates: true);
+    unawaited(showFriendMap(app.context, app.store));
+    await app.settle();
+    final spot = Pure.mapWord('pick_middle');
+    await press(tester, spot);
+    await app.settle();
+    hear(tester, 'On my way here');
+    hear(tester, 'Name this place');
     await app.close();
   });
 

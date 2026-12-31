@@ -12,7 +12,9 @@ import 'package:signal_guilds/messages.dart' show showPinned;
 import 'package:signal_guilds/native.dart' show Guild;
 import 'package:signal_guilds/store.dart';
 
-const _at = 1765800000000;
+/// Four in the morning wherever this runs: the test font is wide, and 12:00 PM
+/// doesn't fit beside a name in it.
+final _at = DateTime(2025, 12, 15, 4).millisecondsSinceEpoch;
 
 class _Guild extends Fake implements Guild {
   final calls = <(String, Map<String, dynamic>)>[];

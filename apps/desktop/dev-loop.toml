@@ -1,14 +1,43 @@
 # Cargo settings for the demo builds and the tests only (build.sh without
 # PRESAGE, ./dev test-all): the app people get is built without them.
 #
-# guild-core isn't a member of this workspace, so Cargo.toml's settings for
-# dependencies (opt-level 2, no line numbers) reach it, and every edit in
-# core cost 200 CPU seconds of optimising here before a test or a picture.
-# Unoptimised, as in the other two workspaces, it's a tenth of that and the
-# tests take no longer (docs/design/build-disk.md, The edit loop).
+# guild-core and its pieces (docs/design/core-crates.md) aren't members of
+# this workspace, so Cargo.toml's settings for dependencies (opt-level 2, no
+# line numbers) reach them, and every edit in core cost 200 CPU seconds of
+# optimising here before a test or a picture. Unoptimised, as in the other
+# two workspaces, it's a tenth of that and the tests take no longer
+# (docs/design/build-disk.md, The edit loop).
 # ./dev test-all and ./dev shots must pass the same settings, or each
 # builds core again for itself.
 [profile.dev.package.guild-core]
+opt-level = 0
+debug = "line-tables-only"
+
+[profile.dev.package.guild-core-base]
+opt-level = 0
+debug = "line-tables-only"
+
+[profile.dev.package.guild-core-files]
+opt-level = 0
+debug = "line-tables-only"
+
+[profile.dev.package.guild-core-signal]
+opt-level = 0
+debug = "line-tables-only"
+
+[profile.dev.package.guild-core-screens]
+opt-level = 0
+debug = "line-tables-only"
+
+[profile.dev.package.guild-core-friends]
+opt-level = 0
+debug = "line-tables-only"
+
+[profile.dev.package.guild-core-calls]
+opt-level = 0
+debug = "line-tables-only"
+
+[profile.dev.package.guild-core-engine]
 opt-level = 0
 debug = "line-tables-only"
 

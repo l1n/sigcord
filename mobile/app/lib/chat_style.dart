@@ -13,6 +13,7 @@ import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 
 import 'appearance.dart';
+import 'skin.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -32,9 +33,11 @@ Map<String, dynamic> lookTheme() {
     'muted': c(p.muted),
     'faint': c(p.faint),
     'link': c(p.link),
+    'mention_text': c(p.mentionText),
     'danger_text': c(p.dangerText),
     'green': c(p.green),
     'warning': c(p.warning),
+    'unread': c(p.unread),
     'border': c(p.divider),
     'spoiler': c(p.spoiler),
   };
@@ -52,8 +55,9 @@ class ChatStyles extends ChangeNotifier {
   String? _group;
   Json? _look;
 
-  /// How many places draw its wallpaper: one, or none.
-  int _places = 0;
+  /// How many places there are that show it, and its wallpaper: one, or
+  /// none.
+  int _places = 0, _papers = 0;
 
   /// What theme it was asked for in.
   Map<String, dynamic>? _theme;
@@ -83,25 +87,34 @@ class ChatStyles extends ChangeNotifier {
     }
   }
 
+  /// [look]'s photo is there to show with it, unless that takes a while.
+  Future<void> ready(Json? look) => photo.ready(_store, look?['paper'] as Json?);
+
   void show(String? group, Json? look) {
     _group = group;
     _look = look;
     _wear(look);
+    _picture(paper);
     notifyListeners();
     // Unless nothing draws it: a forum's list has no wallpaper.
-    placed(0);
+    placed(Shows.nothing, 0);
   }
 
   void _wear(Json? look) {
-    unawaited(photo.show(_store, look?['paper'] as Json?).then((changed) => changed ? notifyListeners() : null));
     if (Palette.wear(Palette.theme, look)) Appearance.rebuildAll();
   }
 
-  /// A place that draws it came (1) or went (-1). The app is in its inks,
-  /// and the photo in memory, only while there is one.
-  void placed(int by) {
-    _places += by;
-    WidgetsBinding.instance.addPostFrameCallback((_) => _wear(_places > 0 ? _look : null));
+  void _picture(Json? paper) => unawaited(photo.show(_store, paper).then((changed) => changed ? notifyListeners() : null));
+
+  /// A place that [shows] it came (1) or went (-1). The app is in its inks,
+  /// and the photos in memory, only while there is one.
+  void placed(Shows shows, int by) {
+    if (shows != Shows.nothing) _places += by;
+    if (shows == Shows.wallpaper) _papers += by;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _wear(_places > 0 ? _look : null);
+      _places > 0 ? _picture(_papers > 0 ? paper : null) : photo.letGo();
+    });
   }
 
   /// `{"type":"chat_style"}`, or another theme.
@@ -120,44 +133,87 @@ class ChatStyles extends ChangeNotifier {
   }
 }
 
-/// A wallpaper's photo, decoded for as long as it's shown.
+/// A wallpaper's photo, decoded, with the last ones shown: back and forth
+/// between two chats shows no flash of their plain colours.
 class WallpaperPhoto {
+  static const kept = 3;
+
+  /// How long opening a chat waits for its photo. It comes in after that.
+  @visibleForTesting
+  static Duration wait = const Duration(milliseconds: 250);
+
   String? _key;
-  ui.Image? image;
+  final _images = <String, ui.Image>{};
+  final _reading = <String, Future<void>>{};
+
+  ui.Image? get image => _images[_key];
+
+  static String? _keyOf(Json? paper) =>
+      paper?['kind'] == 'photo' ? [paper!['id'], paper['blur'], paper['depth']].join(' ') : null;
 
   /// The one in [paper]. True once it's another than before.
   Future<bool> show(GuildStore store, Json? paper) async {
-    final key = paper?['kind'] == 'photo' ? '${paper!['id']} ${paper['blur']}' : null;
-    if (key == _key) return false;
-    _key = key;
-    // Not while a frame may still draw it.
-    final old = image;
-    image = null;
-    if (old != null) WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
-    if (key == null) return old != null;
-    ui.Image? read;
+    final was = image;
+    final key = _key = _keyOf(paper);
+    if (key != null) await _read(store, key, paper!);
+    return key == _key && !identical(was, image);
+  }
+
+  /// Read, or as good as.
+  Future<void> ready(GuildStore store, Json? paper) async {
+    final key = _keyOf(paper);
+    if (key == null || _images.containsKey(key)) return;
+    final done = Completer<void>();
+    final late = Timer(wait, () => done.isCompleted ? null : done.complete());
+    unawaited(_read(store, key, paper!).then((_) => done.isCompleted ? null : done.complete()));
+    await done.future;
+    late.cancel();
+  }
+
+  Future<void> _read(GuildStore store, String key, Json paper) async {
+    if (_images.remove(key) case final here?) {
+      _images[key] = here; // The latest.
+      return;
+    }
+    await (_reading[key] ??= _decode(store, key, paper).whenComplete(() {
+      // Not what it returns: that's the very thing being waited for.
+      _reading.remove(key);
+    }));
+  }
+
+  bool _gone = false;
+
+  Future<void> _decode(GuildStore store, String key, Json paper) async {
     try {
-      final b64 = await store.guild.call('wallpaper', {'id': paper!['id'], 'blur': paper['blur']}) as String?;
-      if (b64 == null) return false;
+      final b64 = await store.guild.call('wallpaper', {'id': paper['id'], 'blur': paper['blur'], 'depth': paper['depth']}) as String?;
+      if (b64 == null) return;
       final codec = await ui.instantiateImageCodec(base64Decode(b64));
-      read = (await codec.getNextFrame()).image;
+      final read = (await codec.getNextFrame()).image;
       codec.dispose();
+      if (_gone) return read.dispose();
+      _images[key] = read;
+      while (_images.length > kept) {
+        final oldest = _images.keys.firstWhere((k) => k != _key);
+        _later(_images.remove(oldest)!);
+      }
     } catch (_) {
       // Its colour stays behind the messages.
-      return false;
     }
-    if (key != _key) {
-      read.dispose();
-      return false;
-    }
-    image = read;
-    return true;
+  }
+
+  /// Not while a frame may still draw it.
+  static void _later(ui.Image image) => WidgetsBinding.instance.addPostFrameCallback((_) => image.dispose());
+
+  /// All of them.
+  void letGo() {
+    _key = null;
+    _images.values.forEach(_later);
+    _images.clear();
   }
 
   void dispose() {
-    _key = null;
-    image?.dispose();
-    image = null;
+    _gone = true;
+    letGo();
   }
 }
 
@@ -171,10 +227,16 @@ Gradient rampGradient(Json ramp) {
   return LinearGradient(begin: Alignment(-x * reach, -y * reach), end: Alignment(x * reach, y * reach), colors: [c('from'), c('to')]);
 }
 
-/// Behind the open chat's messages: its wallpaper, if it has one.
+/// What of the open chat's look there is to show: only its tints in a
+/// forum's list, whose posts are beside a wallpaper.
+enum Shows { nothing, tints, wallpaper }
+
+/// Behind all of the open chat, from the header to the composer: its
+/// wallpaper, if it has one.
 class ChatWallpaper extends StatefulWidget {
-  const ChatWallpaper({super.key, required this.store, required this.child});
+  const ChatWallpaper({super.key, required this.store, this.shows = Shows.wallpaper, required this.child});
   final GuildStore store;
+  final Shows shows;
   final Widget child;
 
   @override
@@ -187,12 +249,20 @@ class _ChatWallpaperState extends State<ChatWallpaper> {
   @override
   void initState() {
     super.initState();
-    styles.placed(1);
+    styles.placed(widget.shows, 1);
+  }
+
+  @override
+  void didUpdateWidget(ChatWallpaper old) {
+    super.didUpdateWidget(old);
+    if (old.shows == widget.shows) return;
+    styles.placed(old.shows, -1);
+    styles.placed(widget.shows, 1);
   }
 
   @override
   void dispose() {
-    styles.placed(-1);
+    styles.placed(widget.shows, -1);
     super.dispose();
   }
 
@@ -202,53 +272,46 @@ class _ChatWallpaperState extends State<ChatWallpaper> {
     // when the theme does.
     MediaQuery.highContrastOf(context);
     WidgetsBinding.instance.addPostFrameCallback((_) => styles.check());
+    final papered = widget.shows == Shows.wallpaper;
     return Stack(fit: StackFit.expand, children: [
       ListenableBuilder(
         listenable: styles,
-        builder: (context, _) => Wallpaper(paper: styles.paper, photo: styles.photo.image, height: MediaQuery.sizeOf(context).height),
+        builder: (context, _) => papered ? Wallpaper(paper: styles.paper, photo: styles.photo.image) : const SizedBox.shrink(),
       ),
-      widget.child,
+      OnPaper(papered ? Ground.over : Ground.beside, child: widget.child),
     ]);
   }
 }
 
-/// A look's Paper, [height] high from the top however high its place is:
-/// the keyboard and a growing composer cover it, instead of squeezing it.
+/// A look's Paper, over all of its place.
 class Wallpaper extends StatelessWidget {
-  const Wallpaper({super.key, required this.paper, required this.photo, required this.height});
+  const Wallpaper({super.key, required this.paper, required this.photo});
   final Json? paper;
   final ui.Image? photo;
-  final double height;
 
   @override
   Widget build(BuildContext context) {
     final p = paper;
     if (p == null) return const SizedBox.shrink();
+    final scrim = Color(p['scrim'] as int? ?? 0);
     return IgnorePointer(
-      child: ClipRect(
-        child: OverflowBox(
-          alignment: Alignment.topCenter,
-          minHeight: height,
-          maxHeight: height,
-          // Of its own, so that scrolling the messages doesn't paint it again.
-          child: RepaintBoundary(
-            child: p['kind'] == 'photo'
-                ? ColoredBox(
-                    color: Color(0xFF000000 | (p['behind'] as int)),
-                    child: photo == null
-                        ? null
-                        : RawImage(
-                            image: photo,
-                            fit: BoxFit.cover,
-                            filterQuality: FilterQuality.medium,
-                            // The scrim, in the same draw.
-                            color: Color(p['scrim'] as int),
-                            colorBlendMode: BlendMode.srcATop,
-                          ),
-                  )
-                : DecoratedBox(decoration: BoxDecoration(gradient: rampGradient(p['ramp'] as Json))),
-          ),
-        ),
+      // Of its own, so that scrolling the messages doesn't paint it again.
+      child: RepaintBoundary(
+        child: p['kind'] == 'photo'
+            ? ColoredBox(
+                color: Color(0xFF000000 | (p['behind'] as int)),
+                child: photo == null
+                    ? null
+                    : RawImage(
+                        image: photo,
+                        fit: BoxFit.cover,
+                        filterQuality: FilterQuality.medium,
+                        // The scrim, in the same draw.
+                        color: scrim.a == 0 ? null : scrim,
+                        colorBlendMode: BlendMode.srcATop,
+                      ),
+              )
+            : DecoratedBox(decoration: BoxDecoration(gradient: rampGradient(p['ramp'] as Json))),
       ),
     );
   }

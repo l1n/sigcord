@@ -100,7 +100,25 @@ impl GuildApp {
             self.nav.by_keyboard.rows.retain(|k, _| Some(k) == row.as_ref());
         }
         if self.nav.by_keyboard.lost.is_none() {
-            self.nav.by_keyboard.lost = Some(cx.on_focus_lost(window, |_, window, cx| popup::back(window, cx)));
+            self.nav.by_keyboard.lost = Some(cx.on_focus_lost(window, Self::keyboard_lost));
+        }
+    }
+
+    /// What had the keyboard is gone. A message's own button (Retry, once
+    /// it's sent): to the message, or, that gone too, to the box under it.
+    fn keyboard_lost(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let row = self.nav.by_keyboard.row.take().filter(|_| popup::by_keyboard(window));
+        popup::back(window, cx);
+        let Some(row) = row.filter(|_| !popup::drawn(window)) else { return };
+        if let Some(at) = self.nav.by_keyboard.rows.get(&row) {
+            at.focus(window, cx);
+        }
+        if !popup::drawn(window) {
+            match self.thread.as_ref().filter(|_| row.2) {
+                Some(t) => t.composer.clone().update(cx, |s, cx| s.focus(window, cx)),
+                None if self.nav.composer_live => self.composer.update(cx, |s, cx| s.focus(window, cx)),
+                None => {}
+            }
         }
     }
 
@@ -246,7 +264,7 @@ mod tests {
     use core::prelude::v1::test;
 
     /// A control has the keyboard, in the main window.
-    const ON: KeyState = KeyState { mac: true, focus: Focus::Control, reply: false, dialog: false, inbox: false, media: false, composer: true, call: false, ringing: false, picker: false, popup: false };
+    const ON: KeyState = KeyState { mac: true, focus: Focus::Control, reply: false, dialog: false, inbox: false, media: false, composer: true, call: false, ringing: false, picker: false, thread: false, popup: false };
 
     fn on(key: &'static str, st: KeyState) -> Option<Nav> {
         route(&Keystroke::parse(key).unwrap(), &st)

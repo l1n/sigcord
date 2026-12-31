@@ -316,6 +316,19 @@ profile() {
   echo "✓ silent while it was on, but for the chat it lets through"
 }
 
+# However the run went, nothing of it stays for the emulator's next use: the
+# app goes, its notifications with it (a failed test leaves both up), and
+# heads-up notifications are as they were.
+tidy() {
+  adb shell cmd statusbar collapse || true
+  adb uninstall "$pkg" >/dev/null 2>&1 || true
+  case "$heads_up" in
+    0|1) adb shell settings put global heads_up_notifications_enabled "$heads_up" || true ;;
+    *) adb shell settings delete global heads_up_notifications_enabled >/dev/null || true ;;
+  esac
+  [ -z "$started" ] || "$root/scripts/emu.sh" "$emu" stop
+}
+
 android() {
   local tests="${*:-away wait profile killed}"
   local apk="$out/sigcord-notify.apk"
@@ -325,10 +338,13 @@ android() {
       bash -c "cd '$app' && flutter build apk --profile --flavor direct --split-per-abi --target-platform android-arm64 --dart-define=SG_AUTODEMO=true"
     /bin/cp -c "$app/build/app/outputs/flutter-apk/app-arm64-v8a-direct-profile.apk" "$apk"
   fi
+  started=""
   if ! "$SG_ADB" devices | grep -q "^$serial[[:space:]]"; then
     "$root/scripts/emu.sh" "$emu" start
-    trap "'$root/scripts/emu.sh' $emu stop" EXIT
+    started=1
   fi
+  heads_up="$(adb shell settings get global heads_up_notifications_enabled | tr -d '\r')"
+  trap tidy EXIT
   # A clean install: notifications allowed, no heads-up over the screen.
   adb uninstall "$pkg" >/dev/null 2>&1 || true
   adb install "$apk" | tail -1

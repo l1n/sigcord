@@ -214,7 +214,7 @@ impl GuildApp {
                             }
                             app2.update(cx, |a, cx| {
                                 a.run(cx, move |c| async move { c.send_poll(&g, &q, &opts, multiple).await });
-                                a.scroll.scroll_to_bottom();
+                                a.to_newest();
                             });
                             w.close_dialog(cx);
                         })),

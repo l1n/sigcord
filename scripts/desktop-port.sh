@@ -187,7 +187,7 @@ tree_of_worktree() {
 
 # What the desktop workspace builds from (apps/desktop's path dependencies,
 # their workspaces' manifests, and the files its tests read).
-paths=(Cargo.toml Cargo.lock rust-toolchain.toml apps/desktop crates third_party/ringrtc third_party/presage third_party/libsqlite3-sys third_party/gpui-pre-windows third_party/gpui-pre-linux
+paths=(Cargo.toml Cargo.lock rust-toolchain.toml apps/desktop crates third_party/ringrtc third_party/presage third_party/libsqlite3-sys third_party/gpui-pre-windows third_party/gpui-pre-linux third_party/gpui-pre third_party/gpui-component
        mobile/rust/Cargo.toml mobile/rust/Cargo.lock mobile/rust/guild-presage mobile/rust/guild-ffi
        mobile/app/lib mobile/app/assets/update.json assets docs)
 

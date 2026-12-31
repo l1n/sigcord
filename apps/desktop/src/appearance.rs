@@ -131,6 +131,15 @@ fn apply(cx: &mut App) {
     Theme::update(cx, components);
 }
 
+/// What a text box says while it's empty is in the library's grey, in every
+/// box: with a wallpaper round the composer it's core's ink for there.
+pub fn quiet_words(look: &guild_core::chat_style::ink::Look, cx: &mut App) {
+    let to: Hsla = look.inks.map_or_else(t::muted, |i| rgb(i.muted)).into();
+    if Theme::global(cx).muted_foreground != to {
+        Theme::global_mut(cx).muted_foreground = to;
+    }
+}
+
 /// The component library's colours, from our tokens, so its dialogs and
 /// controls match the theme around them.
 fn components(th: &mut Theme) {

@@ -136,4 +136,14 @@ void main() {
     expect(calls.last.$1, 'set_my_profile');
     expect(calls.last.$2['photo'], {'kind': 'set', 'path': '/picked/wide.png', 'crop': crop});
   });
+
+  testWidgets('a photo that couldn\'t be picked says why', (tester) async {
+    Future<dynamic> core(String m, [Map<String, dynamic> p = const {}]) async =>
+        m == 'my_profile' ? {'given_name': 'Ada', 'family_name': '', 'about': '', 'about_emoji': '', 'has_avatar': false} : null;
+    await tester.pumpWidget(MaterialApp(home: MyProfileScreen(call: core, me: 'a' * 36, pickPhoto: () async => throw 'No room for the copy')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add photo'));
+    await tester.pumpAndSettle();
+    expect(find.text('No room for the copy'), findsOneWidget);
+  });
 }

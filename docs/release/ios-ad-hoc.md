@@ -45,9 +45,9 @@ filtering, Critical Alerts, CarPlay.
   but needs App Store Connect, a beta review for outside testers, and
   builds that expire after 90 days. Ad Hoc needs no review, but each
   tester's UDID, a rebuild whenever devices are added, and 100 devices a
-  year.
-* *The bundle id* is `app.sigcord`, as Android's package now is
-  (docs/release/google-play.md, The name, and "signal" in the package id):
+  year. What's ready for TestFlight: [apple.md](apple.md).
+* *The bundle id* is `app.sigcord` (Android's package has another name:
+  docs/release/google-play.md, The name, and "signal" in the package id):
   no Signal in a permanent id. It was `org.signalguilds.signalGuilds`. To
   iOS a build under the old id is another app with its own data: on a
   phone that has one, make a backup there (Settings, Create backup, Share
@@ -198,6 +198,12 @@ exports the Ad Hoc IPA:
   entitlements signed in, and any device in `SG_IOS_DEVICES` that the
   profile leaves out (it won't install there);
 * with `SG_IOS_OTA_URL`, `build/out/ios-ota/` (next step).
+
+Before a build goes out, `./dev itest ios start`: both of the first
+screen's buttons, on a simulator, in an app linked as a release is. Builds
+before 612310045 never got past that screen, because the release's link had
+dropped a function only Dart looks up, and only an iPhone would have told.
+(The build now also refuses a library that lacks one.)
 
 Register at least one device before the first build: automatic signing
 archives with a development profile, and Apple makes none for a team with

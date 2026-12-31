@@ -42,6 +42,9 @@ void main() {
     expect(find.textContaining('GNU Affero General Public License'), findsOneWidget);
     expect(find.text('Source code'), findsOneWidget);
     expect(find.text('https://example.org/sigcord'), findsOneWidget);
+    // Not Signal's, in full, with whose trademark it is.
+    expect(find.textContaining("It isn't made, endorsed or supported by Signal."), findsOneWidget);
+    expect(find.textContaining('Signal Technology Foundation'), findsOneWidget);
 
     await tester.tap(find.text('Source code'));
     await tester.pumpAndSettle();

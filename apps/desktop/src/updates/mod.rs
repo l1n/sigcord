@@ -49,6 +49,7 @@ use guild_core::updates::{self as shared, OfferView, Phase, Platform, Timing, Wa
 use guild_core::Client;
 use std::path::{Path, PathBuf};
 
+pub use crate::installed::Installed;
 pub use auto::Saving;
 pub use banner::{place_window, put_back, start, Banner};
 pub use guild_core::updates::{Build, Config};
@@ -81,48 +82,6 @@ pub struct Ready {
     /// The folder the running app is in can't be written (or macOS runs
     /// a translocated copy of it).
     pub blocked: Option<PathBuf>,
-}
-
-/// The running app, as an update sees it.
-#[derive(Clone, Debug)]
-pub struct Installed {
-    /// sigcord.app, or Linux's and Windows' folder.
-    pub bundle: PathBuf,
-    pub info: bundle::BundleInfo,
-}
-
-impl Installed {
-    pub fn running() -> Option<Installed> {
-        if !cfg!(target_os = "macos") {
-            let dir = folder::running()?;
-            return match folder::read_info(&dir) {
-                Ok(info) => Some(Installed { bundle: dir, info }),
-                Err(e) => {
-                    tracing::warn!("updates: {}: {e}", dir.display());
-                    None
-                }
-            };
-        }
-        let bundle = bundle::running_bundle()?;
-        match bundle::read_info(&bundle) {
-            Ok(info) => Some(Installed { bundle, info }),
-            Err(e) => {
-                tracing::warn!("updates: {}: {e}", bundle.display());
-                None
-            }
-        }
-    }
-}
-
-/// Open the app again once this one has quit (linking again). An error to
-/// show if it can't be done.
-pub fn reopen() -> Result<(), String> {
-    let by_hand = |why: &str| {
-        tracing::warn!("couldn't reopen: {why}");
-        "Quit sigcord and open it again to link.".to_string()
-    };
-    let me = Installed::running().ok_or_else(|| by_hand("not running from an installed app"))?;
-    bundle::relaunch_after_exit(&me.bundle, &["-n"]).map_err(|e| by_hand(&e.to_string()))
 }
 
 /// Where downloads and unpacked updates go.

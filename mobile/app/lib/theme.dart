@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 
 import 'pure.dart';
+import 'skin.dart';
 
 /// One theme's colour tokens. The desktop has the same tokens with the
 /// same values (apps/desktop/src/theme.rs), and its tests check that the
@@ -153,8 +154,8 @@ class SigPalette {
         accentHover: accentHover,
         onAccent: onAccent,
         link: ink('link'),
-        mentionText: mentionText,
-        unread: unread,
+        mentionText: ink('mention_text'),
+        unread: ink('unread'),
         mentionBar: mentionBar,
         danger: danger,
         dangerHover: dangerHover,
@@ -437,20 +438,51 @@ class Palette {
     _look = on;
     _roles.clear();
     _current = on == null ? theme : theme.onPaper((on['inks'] as Map).cast<String, dynamic>());
+    themes = Surfaces.of(theme);
+    _surfaces = {if (on != null) for (final g in Ground.values) g: Surfaces.worn(on, g, theme)};
+    _dressed.clear();
     return true;
   }
 
-  static Map<String, dynamic>? _flat(Map<String, dynamic>? look) => look == null ? null : {...look['inks'] as Map, ...look['ground'] as Map};
+  static Map<String, dynamic>? _flat(Map<String, dynamic>? look) => look == null
+      ? null
+      : {
+          ...look['inks'] as Map,
+          ...look['ground'] as Map,
+          for (final MapEntry(key: k, value: v) in (look['skin'] as Map).entries)
+            if (v is Map)
+              for (final MapEntry(:key, :value) in v.entries) '$k.$key': value is Map ? '$value' : value
+            else
+              '$k': v,
+        };
+
+  /// The theme's surfaces, and those the open chat's wallpaper gives what's
+  /// on it and beside it (skin.dart).
+  static Surfaces themes = Surfaces.of(defaultPalette);
+  static Map<Ground, Surfaces> _surfaces = {};
+  static Surfaces surfaces(Ground g) => _surfaces[g] ?? themes;
+
+  /// The theme for the widgets that take their colours from Flutter's, in
+  /// the same place; null: the app's.
+  static ThemeData? dressed(Ground g) => !onPaper ? null : _dressed[g] ??= _dress(surfaces(g));
+  static final _dressed = <Ground, ThemeData>{};
+
+  static ThemeData _dress(Surfaces s) {
+    final t = buildTheme(current);
+    return t.copyWith(
+      scaffoldBackgroundColor: s.bar == null ? s.chat : Colors.transparent,
+      appBarTheme: t.appBarTheme.copyWith(backgroundColor: s.bar ?? s.chat),
+    );
+  }
+
+  /// Those where [context] is.
+  static Surfaces on(BuildContext context) => surfacesOf(context);
 
   /// What's being drawn may lie on a wallpaper: what's usually faded isn't.
   static bool get onPaper => _look != null;
 
   /// A line across the messages themselves.
   static Color get line => onPaper ? Color(0xFF000000 | ((_look!['inks'] as Map)['line'] as int)) : divider;
-
-  /// [c] over the messages, faintly. Not over a wallpaper: there it's
-  /// solid, as it would be on the theme's own pane.
-  static Color wash(Color c, int alpha) => onPaper ? Color.alphaBlend(c.withAlpha(alpha), chat) : c.withAlpha(alpha);
 
   static final _roles = <int, Color>{};
 
@@ -491,8 +523,6 @@ class Palette {
   /// Red under white text: badges and destructive buttons.
   static Color get dangerFill => current.danger;
 
-  /// A mention pill's background.
-  static Color get mention => wash(current.accent, 0x33);
   static Color? get outline => current.outline;
   static Color? get ring => current.ring;
 

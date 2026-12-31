@@ -11,6 +11,8 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
+import 'worker.dart';
+
 typedef _TileC = Pointer<Uint8> Function(Uint64, Uint32, Uint32, Uint32, Pointer<Size>);
 typedef _TileD = Pointer<Uint8> Function(int, int, int, int, Pointer<Size>);
 typedef _FreeC = Void Function(Pointer<Uint8>, Size);
@@ -46,10 +48,7 @@ class NativeTiles {
   int _next = 1;
 
   static Future<NativeTiles> start(int handle) async {
-    final from = ReceivePort();
-    await Isolate.spawn(_tileWorker, from.sendPort, debugName: 'guild-map-tiles');
-    final events = from.asBroadcastStream();
-    final to = await events.first as SendPort;
+    final Worker(:events, :to) = await Worker.start(_tileWorker, name: 'guild-map-tiles');
     final t = NativeTiles._(to, handle);
     events.listen((m) {
       final (int id, TransferableTypedData? data) = m as (int, TransferableTypedData?);

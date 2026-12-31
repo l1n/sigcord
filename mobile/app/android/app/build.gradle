@@ -41,7 +41,7 @@ def appKey = releaseKey("SG_APP")
 def uploadKey = releaseKey("SG_UPLOAD")
 
 // The app signing key's certificate (SHA-256; public): the one key the old
-// package's updater moves to app.sigcord with, "sigcord has moved" (Move.kt,
+// package's updater moves to com.noblejury.sigcord with, "sigcord has moved" (Move.kt,
 // docs/design/updates.md). From app-signing-cert.sha256
 // beside this project, which `./dev keys new` writes; empty, nothing is
 // recognised. SG_APP_SIGNER_SHA256 overrides it (scripts/update-itest.sh).
@@ -55,7 +55,26 @@ if (appSigner && !(appSigner ==~ /[0-9a-f]{64}/)) {
     throw new GradleException("app-signing-cert.sha256 (or SG_APP_SIGNER_SHA256) isn't a SHA-256 in hex: ${appSigner}")
 }
 
-// The Android package: app.sigcord, both flavours, so Google Play's
+// The other certificates the move goes by (Moving.kt), one SHA-256 a line:
+// Google's for Play's com.noblejury.sigcord (play-signing-certs.sha256), and
+// the old package's (old-signing-cert.sha256).
+def certs = { String name ->
+    def lines = rootProject.file(name).readLines().collect { it.trim().toLowerCase() }.findAll { it && !it.startsWith("#") }
+    if (!lines || lines.any { !(it ==~ /[0-9a-f]{64}/) }) throw new GradleException("$name: not SHA-256s in hex, one a line")
+    return lines
+}
+def playSigners = certs("play-signing-certs.sha256")
+def oldSigners = certs("old-signing-cert.sha256")
+if (oldSigners.size() != 1) throw new GradleException("old-signing-cert.sha256: one certificate, the old package's")
+
+// One more key counted as Google's, for scripts/update-itest.sh's stand-in
+// for Play's copy. Only src/debug's and src/profile's manifests carry it, so
+// a release build has nowhere to put it, and Moving.kt reads it only in a
+// debuggable build. Set for a release build, that build stops (below).
+def testPlaySigner = (System.getenv("SG_TEST_PLAY_SIGNER_SHA256") ?: "").trim().toLowerCase()
+if (testPlaySigner && !(testPlaySigner ==~ /[0-9a-f]{64}/)) throw new GradleException("SG_TEST_PLAY_SIGNER_SHA256 isn't a SHA-256 in hex")
+
+// The Android package: com.noblejury.sigcord, both flavours, so Google Play's
 // permanent id doesn't carry Signal's name (docs/release/google-play.md,
 // "The package id"). The Kotlin package and namespace keep the old name, as
 // the data folders do (CLAUDE.md). SG_APP_ID=org.signalguilds.signal_guilds
@@ -63,11 +82,11 @@ if (appSigner && !(appSigner ==~ /[0-9a-f]{64}/)) {
 // build testers' old installs update to, which moves them (Move.kt).
 // Until that move is done (docs/design/updates.md, The move), direct builds
 // default to the old package, so routine updates still reach testers'
-// installs; the move sets SG_APP_ID=app.sigcord, then flips this default.
-// Play builds are always app.sigcord (the play flavour below).
+// installs; the move sets SG_APP_ID=com.noblejury.sigcord, then flips this default.
+// Play builds are always com.noblejury.sigcord (the play flavour below).
 def appId = System.getenv("SG_APP_ID") ?: "org.signalguilds.signal_guilds"
-if (!(appId in ["app.sigcord", "org.signalguilds.signal_guilds"])) {
-    throw new GradleException("SG_APP_ID is app.sigcord or org.signalguilds.signal_guilds (the bridge), not ${appId}")
+if (!(appId in ["com.noblejury.sigcord", "org.signalguilds.signal_guilds"])) {
+    throw new GradleException("SG_APP_ID is com.noblejury.sigcord or org.signalguilds.signal_guilds (the bridge), not ${appId}")
 }
 
 android {
@@ -122,6 +141,8 @@ android {
         targetSdk = 36
         versionCode = flutterVersionCode.toInteger()
         versionName = flutterVersionName
+        manifestPlaceholders.put("sgOldSigner", oldSigners[0])
+        manifestPlaceholders.put("sgTestPlaySigner", testPlaySigner)
     }
 
     signingConfigs {
@@ -156,16 +177,17 @@ android {
         direct {
             dimension = "store"
             manifestPlaceholders.put("sgAppSigner", appSigner)
-            // Release: app.sigcord has the app signing key, once there is
+            manifestPlaceholders.put("sgPlaySigners", playSigners.join(","))
+            // Release: com.noblejury.sigcord has the app signing key, once there is
             // one. The old package always has the debug key: installs of it
             // do, and take no update signed with another
             // (docs/release/google-play.md, "Moving testers").
-            signingConfig = appKey && appId == "app.sigcord" && System.getenv("SG_SIGN") != "debug" ? signingConfigs.app : signingConfigs.debug
+            signingConfig = appKey && appId == "com.noblejury.sigcord" && System.getenv("SG_SIGN") != "debug" ? signingConfigs.app : signingConfigs.debug
         }
         play {
             dimension = "store"
             // Play's permanent id: never the old package.
-            applicationId = "app.sigcord"
+            applicationId = "com.noblejury.sigcord"
             // Release: the upload key. Without one, the debug key, which
             // Play refuses; ./dev aab won't build that.
             signingConfig = uploadKey ? signingConfigs.upload : signingConfigs.debug
@@ -186,6 +208,13 @@ android {
 // no Flutter engine. ./dev aab checks it.
 androidComponents {
     onVariants(selector().all()) { variant ->
+        if (variant.buildType == "release" && testPlaySigner) {
+            // Not here and now: every variant is configured for any build.
+            def refuse = project.tasks.register("noTestSigner${variant.name.capitalize()}") {
+                doLast { throw new GradleException("SG_TEST_PLAY_SIGNER_SHA256 is for debug and profile builds: a release build trusts no test key") }
+            }
+            project.tasks.configureEach { if (it.name == "pre${variant.name.capitalize()}Build") it.dependsOn(refuse) }
+        }
         if (variant.flavorName == "play") {
             variant.packaging.jniLibs.excludes.add("lib/x86_64/**")
             // No update group either: PlayUpdateConfigTask, below.
@@ -268,6 +297,8 @@ if (rootProject.ext.sigcordRingrtcLocal
 }
 
 dependencies {
+    // Kotlin with no Android in it (src/test: ./dev test-kotlin).
+    testImplementation "junit:junit:4.13.2"
     // The version RingRTC's own build desugars with.
     coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.0.4"
     // Calls: Signal's RingRTC, as Signal's own app uses it (see Calls.kt).

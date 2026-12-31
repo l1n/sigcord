@@ -85,6 +85,7 @@ class _SwipeToReplyState extends State<SwipeToReply> with SingleTickerProviderSt
   @override
   Widget build(BuildContext context) {
     final t = (-_shown / SwipeToReply.mark).clamp(0.0, 1.0);
+    final on = Palette.on(context);
     // The same tree whether on or off, so the message isn't rebuilt from
     // scratch when posting opens or closes (slowmode does, every second).
     return RawGestureDetector(
@@ -118,7 +119,7 @@ class _SwipeToReplyState extends State<SwipeToReply> with SingleTickerProviderSt
                     child: CircleAvatar(
                       key: const ValueKey('swipe-reply-icon'),
                       radius: 16,
-                      backgroundColor: _armed ? Palette.accent : Palette.input,
+                      backgroundColor: _armed ? Palette.accent : on.alone(on.input),
                       child: Icon(Icons.reply_rounded, size: 18, color: _armed ? Palette.onAccent : Palette.muted),
                     ),
                   ),

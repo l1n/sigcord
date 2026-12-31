@@ -11,7 +11,7 @@
 //! be older.
 
 use crate::parse::Mapped;
-use guild_core::ids::GroupId;
+use guild_core_signal::ids::GroupId;
 use std::collections::HashMap;
 
 #[derive(Default)]
@@ -40,7 +40,7 @@ impl Revisions {
 mod tests {
     use super::*;
     use crate::parse::envelope;
-    use guild_core::ids::Aci;
+    use guild_core_signal::ids::Aci;
     use serde_json::json;
 
     const G: &str = "Pmpi+EfPWmsxiomLe9Nx2XF9HOE483p6iKiFj65iMwI=";

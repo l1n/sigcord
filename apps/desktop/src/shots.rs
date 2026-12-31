@@ -18,6 +18,7 @@ use std::time::{Duration, Instant, SystemTime};
 mod chat_style;
 /// The README's GIFs (`./dev gifs`), on the same demo and renderer.
 mod reel;
+mod zoom;
 
 static BOTS: OnceLock<Vec<Client>> = OnceLock::new();
 static NET: OnceLock<guild_core::mock::MockNetwork> = OnceLock::new();
@@ -193,7 +194,7 @@ fn all_names() -> Vec<&'static str> {
 /// for. They used to follow the main run, in what it had left: Night Owls
 /// renamed and left, so the reports found no server and drew nothing
 /// (87*), and groups in common looked for it by its old name (86*).
-const APART: [&str; 18] = ["00", "84", "85", "83", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95", "96", "97", "98", "99"];
+const APART: [&str; 19] = ["00", "14", "84", "85", "83", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95", "96", "97", "98", "99"];
 
 fn apart(name: &str) -> bool {
     APART.iter().any(|p| name.starts_with(p))
@@ -450,6 +451,7 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             finish(&dir, cx);
             return;
         }
+        #[cfg(not(feature = "app-store"))]
         if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("88"))) {
             update_cards(handle, &app, &shot, cx).await;
             finish(&dir, cx);
@@ -507,6 +509,26 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
         }
         if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("99"))) {
             emoji_lists(handle, &app, &shot, cx).await;
+            finish(&dir, cx);
+            return;
+        }
+        if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("14"))) {
+            let at = [
+                (50, ["14a-zoom-50-chat", "14b-zoom-50-settings", "14c-zoom-50-dialog", "14d-zoom-50-menu", "14e-zoom-50-thread", "14f-zoom-50-viewer", "14g-zoom-50-map"]),
+                (150, ["14h-zoom-150-chat", "14i-zoom-150-settings", "14j-zoom-150-dialog", "14k-zoom-150-menu", "14l-zoom-150-thread", "14m-zoom-150-viewer", "14n-zoom-150-map"]),
+                (200, ["14o-zoom-200-chat", "14p-zoom-200-settings", "14q-zoom-200-dialog", "14r-zoom-200-menu", "14s-zoom-200-thread", "14t-zoom-200-viewer", "14u-zoom-200-map"]),
+            ];
+            zoom::shots(handle, &app, at.map(|(percent, names)| (percent, names.map(|n| shot(n)))), cx).await;
+            let papers = [
+                (50, ["14zf-zoom-50-photo-deep", "14zg-zoom-50-cards", "14zh-zoom-50-picker", "14zi-zoom-50-cards-members"]),
+                (150, ["14zj-zoom-150-photo-deep", "14zk-zoom-150-cards", "14zl-zoom-150-picker", "14zm-zoom-150-cards-members"]),
+                (200, ["14zn-zoom-200-photo-deep", "14zo-zoom-200-cards", "14zp-zoom-200-picker", "14zq-zoom-200-cards-members"]),
+            ];
+            zoom::wallpapers(handle, &app, papers.map(|(percent, names)| (percent, names.map(|n| shot(n)))), cx).await;
+            let narrow = ["14v-narrow-channels", "14w-narrow-members", "14x-narrow-server-settings", "14y-narrow-switcher", "14z-narrow-search"];
+            zoom::narrow(handle, &app, narrow.map(|n| shot(n)), Some(200), cx).await;
+            let least = ["14za-least-channels", "14zb-least-members", "14zc-least-server-settings", "14zd-least-switcher", "14ze-least-search"];
+            zoom::narrow(handle, &app, least.map(|n| shot(n)), None, cx).await;
             finish(&dir, cx);
             return;
         }
@@ -1460,8 +1482,12 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             use gpui_kit::component::WindowExt as _;
             window.close_all_dialogs(cx);
         });
-        let styled = ["13o-chat-wallpaper", "13p-chat-wallpaper-light", "13q-chat-style", "13r-chat-color"].map(shot);
-        chat_style::shots(handle, &app, &you, &rt, general, styled, cx).await;
+        let papers = [
+            ["13t-wallpaper-sunset", "13t-wallpaper-sunset-cards", "13t-wallpaper-sunset-light", "13t-wallpaper-sunset-light-cards"].map(shot),
+            ["13t-wallpaper-aqua", "13t-wallpaper-aqua-cards", "13t-wallpaper-aqua-light", "13t-wallpaper-aqua-light-cards"].map(shot),
+            ["13t-wallpaper-photo", "13t-wallpaper-photo-cards", "13t-wallpaper-photo-light", "13t-wallpaper-photo-light-cards"].map(shot),
+        ];
+        chat_style::shots(handle, &app, &you, &rt, general, papers, ["13q-chat-style", "13q-chat-style-cards", "13r-chat-color"].map(shot), shot("13s-wallpaper-nested"), cx).await;
         // A channel's right-click, for who manages channels: Edit Channel,
         // Permissions and Delete Channel (app/chan_manage.rs).
         let _ = cx.update_window(handle, |_, _, cx| {
@@ -2315,8 +2341,9 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 let r = rt
                     .spawn(async move {
                         // The sender's app makes the preview (the mock titles it by host).
-                        ada_c.send_text(&general, "notes from last time are up: https://example.org/night-owls/notes", None).await?;
-                        let sent_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+                        let notes = ada_c.send_text(&general, "notes from last time are up: https://example.org/night-owls/notes", None).await?;
+                        // After them, however fast this goes.
+                        let sent_at = notes + 1;
                         let url = "https://rooftop.example.org/events/night-owls";
                         you.apply(guild_core::BackendEvent::Message {
                             group: general,
@@ -2608,6 +2635,8 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 settle(cx, 200).await;
                 frames(handle, cx).await;
                 let _ = capture(handle, shot("46b-thread-panel"), cx);
+                // And beside a wallpaper: tints of it.
+                chat_style::beside(handle, &you, &sid, [shot("46w-thread-wallpaper"), shot("46w-thread-wallpaper-cards")], cx).await;
                 // A picture pasted into the thread's composer waits there.
                 let _ = cx.update_window(handle, |_, _, cx| {
                     app.update(cx, |a, cx| {
@@ -2693,6 +2722,7 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                     settle(cx, 200).await;
                     frames(handle, cx).await;
                     let _ = capture(handle, shot("48-forum-posts"), cx);
+                    chat_style::beside(handle, &you, &sid, [shot("48w-forum-wallpaper"), shot("48w-forum-wallpaper-cards")], cx).await;
                     let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_forum_filter(Some("Question"), cx)));
                     frames(handle, cx).await;
                     let _ = capture(handle, shot("48b-forum-tag-filter"), cx);
@@ -4479,7 +4509,7 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                 gpui_kit::open_window(crate::window_options("Link sigcord", size(px(560.), px(720.)), cx), cx, move |window, cx| {
                     let form = cx.new(|cx| crate::backup::RestoreForm::new(me, fresh, Default::default(), std::rc::Rc::new(|_| {}), window, cx));
                     cx.new(|_| {
-                        let mut v = crate::link::LinkView::new("Link signal-guilds to Signal");
+                        let mut v = crate::link::LinkView::new("Link sigcord to Signal");
                         v.state = crate::link::LinkState::Restore(form);
                         v
                     })
@@ -4508,6 +4538,23 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                     let _ = capture(h2, shot("66c-restore-wrong-key"), cx);
                     let _ = cx.update_window(h2, |_, w, _| w.remove_window());
                 }
+            }
+            // Linking: a code that links nothing. As we hand it out, then a
+            // store's, which offers the demo.
+            let opened = cx.update(|cx| gpui_kit::open_window(crate::window_options("Link sigcord", size(px(560.), px(720.)), cx), cx, |_, cx| cx.new(|_| crate::link::LinkView::new("Link sigcord to Signal"))));
+            if let Ok((h2, view)) = opened.await {
+                let _ = cx.update_window(h2, |_, _, cx| view.update(cx, |v, cx| v.show_url("sgnl://linkdevice?uuid=shots-demo-only&pub_key=BnotARealKey&capabilities=backup5".into(), cx)));
+                frames(h2, cx).await;
+                let _ = capture(h2, shot("66g-link"), cx);
+                let _ = cx.update_window(h2, |_, _, cx| {
+                    view.update(cx, |v, cx| {
+                        v.offer_demo(std::rc::Rc::new(|_, _| {}));
+                        cx.notify()
+                    })
+                });
+                frames(h2, cx).await;
+                let _ = capture(h2, shot("66h-link-store"), cx);
+                let _ = cx.update_window(h2, |_, w, _| w.remove_window());
             }
             // Before the app, while the account's files are being encrypted,
             // or can't be opened (at_rest.rs).
@@ -5461,6 +5508,7 @@ async fn reports(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl Fn
 /// when it didn't start and the old build came back; and "Install updates
 /// automatically" at the foot of Privacy & Safety. Nothing is downloaded,
 /// swapped or opened, and no timer or quit hook is set.
+#[cfg(not(feature = "app-store"))]
 async fn update_cards(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl Fn(&str) -> PathBuf, cx: &mut AsyncApp) {
     use crate::updates::banner::shots::{show, Show};
     let _ = cx.update_window(handle, |_, _, cx| app.update(cx, |a, cx| a.debug_close_menus(cx)));

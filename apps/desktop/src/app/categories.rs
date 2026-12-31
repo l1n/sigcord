@@ -112,7 +112,7 @@ impl GuildApp {
                     })))
             })
             .children(copy_ids);
-        Some(deferred(anchored().position(menu.at).snap_to_window_with_margin(px(8.)).child(panel)).with_priority(2).into_any_element())
+        Some(deferred(anchored().position(menu.at).snap_to_window_with_margin(px(8.)).child(narrow::within(panel, px(self.window_height())))).with_priority(2).into_any_element())
     }
 
     pub(super) fn open_rename_category(&mut self, menu: &CatMenu, window: &mut Window, cx: &mut Context<Self>) {

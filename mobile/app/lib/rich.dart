@@ -99,6 +99,7 @@ class _MessageTextState extends State<MessageText> {
     final size = widget.size;
     final out = <InlineSpan>[];
     final asked = SpoilersShown.of(context);
+    final on = Palette.on(context);
     var run = -1;
     var inSpoiler = false;
     for (final span in widget.spans) {
@@ -121,17 +122,17 @@ class _MessageTextState extends State<MessageText> {
           fontFamily: 'monospace',
           fontFamilyFallback: const ['Menlo', 'Courier', 'monospace'],
           fontSize: 14,
-          backgroundColor: Palette.rail,
+          backgroundColor: on.rail,
         );
       }
       final mention = span['mention'] as String?;
       if (mention != null) {
-        style = style.copyWith(color: Palette.mentionText, fontWeight: FontWeight.w600, backgroundColor: Palette.wash(Palette.accent, 0x4D));
+        style = style.copyWith(color: Palette.mentionText, fontWeight: FontWeight.w600, backgroundColor: on.wash(Palette.accent, 0x4D));
       }
       if (spoiler) {
         style = hidden
             ? style.copyWith(color: Colors.transparent, backgroundColor: Palette.spoiler)
-            : style.copyWith(backgroundColor: Palette.current.dark ? Palette.wash(Colors.white, 0x1A) : Palette.wash(Colors.black, 0x0F));
+            : style.copyWith(backgroundColor: Palette.current.dark ? on.wash(Colors.white, 0x1A) : on.wash(Colors.black, 0x0F));
       }
 
       switch (seg['t']) {
@@ -176,7 +177,7 @@ class _MessageTextState extends State<MessageText> {
             // In the role's colour; the accent for @everyone and @here.
             final c = group < groups.length ? groups[group]['color'] as int? : null;
             final fg = c == null || c == 0 ? Palette.mentionText : roleColor(c)!;
-            out.add(TextSpan(text: text, style: style.copyWith(color: fg, fontWeight: FontWeight.w600, backgroundColor: Palette.wash(fg, 0x2E))));
+            out.add(TextSpan(text: text, style: style.copyWith(color: fg, fontWeight: FontWeight.w600, backgroundColor: on.wash(fg, 0x2E))));
           } else {
             out.add(TextSpan(text: text, style: style));
           }
@@ -211,7 +212,7 @@ class LinkPreviewCard extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(top: 6),
       child: Material(
-        color: Palette.sidebar,
+        color: Palette.on(context).sidebar,
         borderRadius: BorderRadius.circular(6),
         child: Semantics(link: true, child: InkWell(
           borderRadius: BorderRadius.circular(6),

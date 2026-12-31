@@ -272,6 +272,17 @@ void main() {
     expect(find.text('No packs yet.'), findsOneWidget);
   });
 
+  testWidgets('a picture that couldn\'t be picked says why', (tester) async {
+    final core = FakeCore();
+    final host = MakerHost(call: core.call, callApart: core.call, pickPicture: () async => throw 'No room for the copy', pickEmoji: (_) async => null, model: (_) async => null, confirm: (_, __) async => false, openPack: (_, __) async {});
+    await tester.pumpWidget(MaterialApp(home: StickerPackScreen(host: host, draft: 'd1', modelFile: 'silueta.onnx')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('maker add')));
+    await tester.pumpAndSettle();
+    expect(find.text('No room for the copy'), findsOneWidget);
+    expect(core.calls.any((c) => c.$1 == 'maker_add'), isFalse);
+  });
+
   testWidgets('without the model, Remove background says so', (tester) async {
     final core = FakeCore()..stickers.add({'id': 's1', 'emoji': <String>['⭐'], 'cut': false});
     final host = MakerHost(call: core.call, callApart: core.call, pickPicture: () async => null, pickEmoji: (_) async => null, model: (_) async => null, confirm: (_, __) async => false, openPack: (_, __) async {});

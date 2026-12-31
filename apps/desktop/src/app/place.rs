@@ -46,8 +46,7 @@ impl Place {
     /// Before its rows are made: where the reader is, from the last draw
     /// and what's been scrolled since. Not at the newest messages. `held`:
     /// the list is sent somewhere, or kept there (hold.rs).
-    pub(super) fn note(&self, scroll: &ScrollHandle, held: bool) {
-        let at_newest = at_newest(scroll);
+    pub(super) fn note(&self, scroll: &ScrollHandle, at_newest: bool, held: bool) {
         let mut p = self.0.borrow_mut();
         let drawn = std::mem::take(&mut p.drawn);
         let (view, moved) = (scroll.bounds(), scroll.offset().y);
@@ -60,6 +59,21 @@ impl Place {
                 (y > -SAME && y < view.size.height).then(|| Mark { key, y, layout: Default::default() })
             })
             .collect();
+    }
+
+    /// The message being read: the topmost whose row begins in view, or
+    /// the one that fills it. None before anything's drawn.
+    pub(super) fn reading(&self, scroll: &ScrollHandle) -> Option<Key> {
+        let (view, moved) = (scroll.bounds(), scroll.offset().y);
+        let mut above = None;
+        for (item, key) in &self.0.borrow().drawn {
+            let y = scroll.bounds_for_item(*item)?.top() + moved - view.top();
+            if y > -SAME {
+                return if y < view.size.height || above.is_none() { Some(key.clone()) } else { above };
+            }
+            above = Some(key.clone());
+        }
+        above
     }
 
     /// The row of `m`, the list's child `item`.

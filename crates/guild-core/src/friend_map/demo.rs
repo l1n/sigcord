@@ -270,3 +270,51 @@ pub async fn populate(you: &Client, ada: &Client, grace: &Client, linus: &crate:
 fn palace() -> TripDest {
     TripDest::Place { name: "Palace of Fine Arts".into(), lat: 37.80270, lon: -122.44850 }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::map_stage::{look, search};
+
+    #[tokio::test]
+    async fn the_demos_friends_read_well_and_are_found() {
+        let demo = crate::demo::start(None, false).await.unwrap();
+        let start = std::time::Instant::now();
+        let v = loop {
+            let v = demo.you.map_view();
+            let named = |n: &str| v.friends.iter().find(|f| f.name == n && f.lat.is_some());
+            if named("Ada").is_some() && named("Grace").is_some_and(|f| f.trip.is_some()) {
+                break v;
+            }
+            assert!(start.elapsed().as_secs() < 60, "{:?}", v.friends);
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        };
+        let now = crate::ids::now_ms();
+        let look = |name: &str| look::friend(v.friends.iter().find(|f| f.name == name).unwrap(), now);
+        assert_eq!(look("Ada").battery, None, "81% is nobody's news");
+        let grace = look("Grace");
+        assert!(grace.battery.as_ref().unwrap().charging);
+        assert_eq!(grace.doing.as_deref(), v.friends.iter().find(|f| f.name == "Grace").and_then(|f| f.status.as_ref()).map(|s| s.line.as_str()));
+        assert!(grace.doing.is_some() && grace.line == grace.doing.clone().unwrap(), "{grace:?}");
+        assert!(["On the way", "Nearly there"].contains(&grace.pin.as_deref().unwrap()), "{grace:?}");
+        assert!(grace.near.ends_with("just now") && grace.near.contains(" away · "), "{}", grace.near);
+        // Under all that, a card has only what's left to say.
+        let icons = |name: &str| {
+            let f = v.friends.iter().find(|f| f.name == name).unwrap();
+            look::rest(f, &look::friend(f, now)).into_iter().map(|x| x.icon).collect::<Vec<_>>()
+        };
+        let (ada, grace) = (icons("Ada"), icons("Grace"));
+        assert!(ada.contains(&"battery"), "hers isn't said above: {ada:?}");
+        for said in ["distance", "updated", "charging", "trip"] {
+            assert!(!grace.contains(&said) && (said == "charging" || !ada.contains(&said)), "{said}: {ada:?} {grace:?}");
+        }
+        let found = |q: &str| search::search(&v, q, now).into_iter().map(|f| f.name).collect::<Vec<_>>();
+        let all = found("");
+        for n in ["Ada", "Grace", "Studio", "Mountain Lake"] {
+            assert!(all.iter().any(|f| f == n), "{n} in {all:?}");
+        }
+        assert_eq!(found(" GR"), ["Grace"]);
+        assert_eq!(found("lake"), ["Mountain Lake"]);
+        assert_eq!(found("palace"), ["Grace"], "by where she's going");
+        assert!(found("zzz").is_empty());
+    }
+}

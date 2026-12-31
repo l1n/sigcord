@@ -157,7 +157,7 @@ impl GuildApp {
             .children(menu.title.as_deref().map(|t| div().px_2().pt_1().pb_1().text_xs().text_color(t::faint()).child(tw::line(t, px(14.)))))
             .children(mark_unread)
             .children(rows);
-        Some(deferred(anchored().position(menu.at).snap_to_window_with_margin(px(8.)).child(panel)).with_priority(2).into_any_element())
+        Some(deferred(anchored().position(menu.at).snap_to_window_with_margin(px(8.)).child(narrow::within(panel, px(self.window_height())))).with_priority(2).into_any_element())
     }
 
     pub(super) fn set_developer_mode(&mut self, on: bool, cx: &mut Context<Self>) {

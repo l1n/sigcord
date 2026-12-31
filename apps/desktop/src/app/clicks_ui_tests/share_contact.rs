@@ -44,6 +44,38 @@ fn only_whats_ticked_goes(cx: &mut TestAppContext) {
     assert!(v.rows.iter().any(|r| r.kind == Kind::Photo && !r.on), "she has a photo, and it stayed here");
 }
 
+/// While replying it goes as that reply, which is done with then: in a
+/// thread, whose reply it is, and the chat's stays.
+#[gpui_kit::test]
+fn in_reply_in_a_thread(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    s.open_thread_on("owls?");
+    let id = s.see(|a| a.thread.as_ref().unwrap().id.clone());
+    let (ada, sid) = (s.demo.bots[0].clone(), s.demo.server.clone());
+    s.runtime.block_on(ada.send_in_thread(&sid, &id, "who has the keys?", None)).unwrap();
+    s.until("Ada's", |a| a.thread.as_ref().unwrap().messages.len() == 2);
+    let theirs = s.see(|a| a.thread.as_ref().and_then(|t| a.message_ref(&t.messages[1]))).unwrap();
+    let chat = s.see(|a| a.debug_ref_containing("owls?")).unwrap();
+    s.update(|a, _, _| {
+        a.reply = Some(Reply { target: chat.clone(), author_name: "Ada".into(), text: "owls?".into() });
+        a.thread.as_mut().unwrap().reply = Some((theirs.clone(), "Ada".into()));
+    });
+    let form = s.vcx().update(|w, cx| s.app().update(cx, |a, cx| a.open_share_contact(paste::Stage::Thread, w, cx))).expect("a thread");
+    s.settle();
+    click(&s, "sc-type");
+    s.settle();
+    s.vcx().simulate_input("Bo");
+    s.vcx().simulate_keystrokes("tab");
+    s.vcx().simulate_input("555-0199");
+    s.vcx().update(|w, cx| form.update(cx, |f, cx| f.send(w, cx)));
+    s.until("it's there", |a| a.thread.as_ref().is_some_and(|t| t.messages.len() == 3 && t.reply.is_none()));
+    assert!(s.see(|a| {
+        let m = a.thread.as_ref().unwrap().messages.last().unwrap();
+        m.special.is_some() && m.quote.as_ref().is_some_and(|q| q.sent_at == theirs.sent_at) && a.reply.is_some()
+    }));
+}
+
 /// Typed in, and Enter sends it.
 #[gpui_kit::test]
 fn someone_typed_in(cx: &mut TestAppContext) {

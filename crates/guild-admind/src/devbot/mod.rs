@@ -188,13 +188,8 @@ pub fn bind(data: &Path) -> std::io::Result<UnixListener> {
     r
 }
 
-/// One request, a sign-up op or one of [`handle`]'s (the bridge's own
-/// servers' are refused: see [`answer_with`]).
-pub async fn answer(rpc: &dyn Rpc, signups: Option<&signup::Signup>, req: &Value) -> Result<Value, String> {
-    answer_with(rpc, signups, None, req).await
-}
-
-/// [`answer`], with the bridge for its own servers' ops.
+/// One request: a sign-up op, one of [`handle`]'s, or one of the bridge's
+/// for its own servers (refused without it).
 pub async fn answer_with(rpc: &dyn Rpc, signups: Option<&signup::Signup>, own: Option<&dyn Own>, req: &Value) -> Result<Value, String> {
     let op = req.get("op").and_then(Value::as_str).unwrap_or("");
     if OWN_OPS.contains(&op) {

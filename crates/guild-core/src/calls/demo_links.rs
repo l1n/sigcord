@@ -2,7 +2,7 @@
 //! every state a link can be in, and a call people ask to join can be seen
 //! without Signal's.
 
-use super::links::{LinkChange, LinkFail, LinkKey, NOT_A_LINK};
+use crate::calls::links::{LinkChange, LinkFail, LinkKey, NOT_A_LINK};
 use super::*;
 
 /// What the made-up call server has.

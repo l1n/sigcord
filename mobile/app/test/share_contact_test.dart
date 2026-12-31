@@ -48,7 +48,7 @@ class _Guild extends Fake implements Guild {
   }
 }
 
-Future<(GuildStore, _Guild)> _open(WidgetTester tester, {String? server, String? thread}) async {
+Future<(GuildStore, _Guild)> _open(WidgetTester tester, {String? server, Json? thread, Json? reply, void Function(Json)? replied}) async {
   tester.view.physicalSize = const Size(1200, 2600);
   addTearDown(tester.view.reset);
   final guild = _Guild();
@@ -56,7 +56,7 @@ Future<(GuildStore, _Guild)> _open(WidgetTester tester, {String? server, String?
   addTearDown(store.dispose);
   await tester.pumpWidget(MaterialApp(
     theme: buildTheme(),
-    home: Scaffold(body: Builder(builder: (c) => TextButton(onPressed: () => showShareContact(c, store, server: server, thread: thread), child: const Text('open')))),
+    home: Scaffold(body: Builder(builder: (c) => TextButton(onPressed: () => showShareContact(c, store, server: server, thread: thread, reply: reply, replied: replied), child: const Text('open')))),
   ));
   await tester.tap(find.text('open'));
   await tester.pumpAndSettle();
@@ -95,13 +95,16 @@ void main() {
     await tester.pumpAndSettle();
     final sent = guild.calls.lastWhere((c) => c.$1 == 'share_contact').$2;
     expect(sent['group'], 'g1');
+    expect(sent.containsKey('reply_to'), isFalse);
     final fields = ((sent['draft'] as Json)['fields'] as List).cast<Map>();
     expect({for (final f in fields) f['kind']: f['on']}, {'account': false, 'photo': false, 'number': true});
     expect(find.text('open'), findsOneWidget, reason: 'both pages are gone');
   });
 
-  testWidgets('typed in, in a thread; a refusal stays on the form', (tester) async {
-    final (_, guild) = await _open(tester, server: 's1', thread: 't1');
+  testWidgets('typed in, in a thread, replying there; a refusal stays on the form, and the reply', (tester) async {
+    final done = <Json>[];
+    final reply = {'author': _ada, 'sent_at': 42, 'body': 'who has the keys?'};
+    final (_, guild) = await _open(tester, server: 's1', thread: {'id': 't1', 'group': 'g1'}, reply: reply, replied: done.add);
     await tester.tap(find.byKey(const ValueKey('share-contact-type')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('share-contact-name')), 'Bo');
@@ -117,11 +120,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Only admins can post here.'), findsOneWidget);
     expect(tester.widget<TextField>(find.byKey(const ValueKey('share-contact-name'))).controller!.text, 'Bo', reason: 'nothing typed is lost');
+    expect(done, isEmpty);
     guild.refuses = false;
     await tester.tap(find.byKey(const ValueKey('share-contact-send')));
     await tester.pumpAndSettle();
     final sent = guild.calls.lastWhere((c) => c.$1 == 'share_contact').$2;
-    expect((sent['server'], sent['thread'], sent['group']), ('s1', 't1', null));
+    expect((sent['server'], sent['thread'], sent['group']), ('s1', 't1', 'g1'));
+    expect(sent['reply_to'], {'author': _ada, 'sent_at': 42});
+    expect(done.single, same(reply));
     expect(find.text('open'), findsOneWidget);
   });
 

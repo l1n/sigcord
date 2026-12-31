@@ -17,6 +17,8 @@ use std::io::Read as _;
 
 /// The box a square is chosen in.
 const CROP_BOX: f32 = 200.;
+/// The maker's own size, where the window has room.
+const MAKER: (f32, f32) = (900., 660.);
 /// A sticker in the pack's grid.
 const TILE: f32 = 76.;
 /// Signal's size in a chat: the preview shows it so.
@@ -555,8 +557,10 @@ impl GuildApp {
                         .id("sticker-maker")
                         .debug_selector(|| "sticker-maker".into())
                         .relative()
-                        .w(px(900.))
-                        .h(px(660.))
+                        .w(px(MAKER.0))
+                        .h(px(MAKER.1))
+                        .max_w(relative(1.))
+                        .max_h(relative(1.))
                         .flex()
                         .flex_col()
                         .rounded(px(8.))
@@ -746,12 +750,12 @@ impl GuildApp {
                     .child(div().text_xs().child(SharedString::from(l.add.clone()))),
             );
         }
+        // No room for two columns: one above the other, scrolled as one.
+        let stacked = self.narrower_than(MAKER.0);
         let mut left = div()
             .id("maker-pack")
-            .w(px(392.))
             .flex_none()
-            .h_full()
-            .overflow_y_scroll()
+            .map(|d| if stacked { d.w_full() } else { d.w(px(392.)).h_full().overflow_y_scroll() })
             .px_4()
             .py_2()
             .flex()
@@ -801,6 +805,9 @@ impl GuildApp {
             Some(s) => self.render_maker_sticker(&v, s, cx),
             None => div().flex_1().p_4().text_sm().text_color(t::faint()).words(if v.stickers.is_empty() { l.empty.clone() } else { l.pick_one.clone() }).into_any_element(),
         };
+        if stacked {
+            return div().id("maker-both").flex_1().overflow_y_scroll().child(left).child(right).into_any_element();
+        }
         div().flex_1().flex().child(left).child(right).into_any_element()
     }
 
@@ -818,10 +825,7 @@ impl GuildApp {
         };
         let mut col = div()
             .id("maker-sticker")
-            .flex_1()
-            .min_w(px(0.))
-            .h_full()
-            .overflow_y_scroll()
+            .map(|d| if self.narrower_than(MAKER.0) { d.w_full() } else { d.flex_1().min_w(px(0.)).h_full().overflow_y_scroll() })
             .px_4()
             .py_3()
             .flex()

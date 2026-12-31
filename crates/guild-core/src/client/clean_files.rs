@@ -28,15 +28,6 @@ pub(super) fn copies_dir(data: &std::path::Path) -> PathBuf {
     data.join("outgoing").join("outbox")
 }
 
-impl From<Trouble> for BackendError {
-    fn from(t: Trouble) -> Self {
-        match t {
-            Trouble::Stopped => BackendError::Cancelled,
-            t => BackendError::Other(t.to_string()),
-        }
-    }
-}
-
 /// A copy of the photo at `path` as it goes at `q`, under its own name
 /// with the kind it is now; None if it goes as it is.
 fn smaller(path: &std::path::Path, q: Quality, place: &dyn Fn() -> PathBuf, vault: &Vault) -> std::io::Result<Option<PathBuf>> {

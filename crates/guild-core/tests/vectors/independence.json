@@ -1,0 +1,15 @@
+{
+ "about": "sigcord isn't Signal's, said in the apps: the first screen's line (short), and About & licences' with the trademark (full). The listings, the README and the website say it in their own forms; the apps have this one.",
+ "core": "guild_core::independence::words",
+ "pure": "independence",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": {
+    "short": "sigcord is an independent project. It isn't made, endorsed or supported by Signal.",
+    "full": "sigcord is an independent project. It isn't made, endorsed or supported by Signal. \"Signal\" is a trademark of Signal Messenger LLC and the Signal Technology Foundation, used here only to say what sigcord works with."
+   }
+  }
+ ]
+}

@@ -34,6 +34,7 @@ mod dialogs;
 mod dm_words;
 mod enter_submits;
 mod event_notes;
+mod held;
 mod locking;
 mod map_buzz;
 mod map_person;
@@ -55,8 +56,11 @@ mod spoken_lint;
 mod seen_notes;
 mod several_lines;
 mod share_contact;
+mod thread_picks;
 mod typed_shortcut;
 mod unsent;
+mod small_window;
+mod zoom;
 
 use super::*;
 // gpui's glob exports its own `test`; the `#[test]` its macro writes must be

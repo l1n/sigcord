@@ -71,6 +71,8 @@ enum Art {
 /// are ours), when it started and when it was last on screen.
 struct Live {
     player: Option<Player>,
+    /// The pixels its pictures are made at.
+    size: Option<(u32, u32)>,
     epoch: Instant,
     seen: Instant,
 }
@@ -126,6 +128,12 @@ pub(super) fn plan_gifs(seen: &HashMap<String, Instant>, live: &HashSet<String>,
         kept += 1;
     }
     (start, stop)
+}
+
+/// A GIF made at `size` is drawn bigger by now (zoomed in, or on a finer
+/// screen): it starts again at the new one, or it would stay blurred.
+pub(super) fn outgrown(size: Option<(u32, u32)>, drawn: Option<(u32, u32)>) -> bool {
+    size.zip(drawn).is_some_and(|(s, d)| d.0 > s.0 + s.0 / 20)
 }
 
 /// "0:01 / 0:04" under the viewer's video.
@@ -573,6 +581,8 @@ impl GuildApp {
         let covered = self.viewing.open.is_some();
         let still = self.still(cx);
         let seen: HashMap<String, Instant> = if covered { HashMap::new() } else { self.playback.seen.borrow().iter().map(|(k, v)| (k.clone(), v.0)).collect() };
+        let drawn = self.playback.seen.clone();
+        self.playback.gifs.retain(|k, l| !outgrown(l.size, drawn.borrow().get(k).map(|s| s.1)));
         let live: HashSet<String> = self.playback.gifs.keys().cloned().collect();
         let p = &self.playback;
         let video_in = |k: &str| matches!(p.files.get(k), Some(File::Ready(_))) && matches!(p.infos.get(k), Some(Info::Ready(_)));
@@ -585,7 +595,7 @@ impl GuildApp {
         }
         for k in start {
             if matches!(self.playback.art.get(&k), Some(Art::Ready(..))) {
-                self.playback.gifs.insert(k, Live { player: None, epoch: now, seen: now });
+                self.playback.gifs.insert(k, Live { player: None, size: None, epoch: now, seen: now });
                 redraw = true;
                 continue;
             }
@@ -600,7 +610,7 @@ impl GuildApp {
             match Player::open(path, player::Opts { looping: true, muted: true, size, turned }) {
                 Ok(p) => {
                     p.play();
-                    self.playback.gifs.insert(k, Live { player: Some(p), epoch: now, seen: now });
+                    self.playback.gifs.insert(k, Live { player: Some(p), size, epoch: now, seen: now });
                     redraw = true;
                 }
                 Err(e) => {
@@ -1066,6 +1076,14 @@ mod tests {
 
     fn keys(v: &[&str]) -> HashSet<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_gif_zoomed_in_on_is_made_bigger() {
+        let at = |percent: u32| Some((400 * percent / 100, 300 * percent / 100));
+        assert!(outgrown(at(100), at(110)) && outgrown(at(100), at(200)) && outgrown(at(50), at(67)));
+        // Smaller is still sharp, a picture of its own needs nothing.
+        assert!(!outgrown(at(100), at(100)) && !outgrown(at(200), at(100)) && !outgrown(at(100), None) && !outgrown(None, at(200)));
     }
 
     #[test]

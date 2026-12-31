@@ -37,28 +37,54 @@
 #     that key only ever comes with the move
 #   the move (docs/design/updates.md, The move): OLD, the old package
 #     (org.signalguilds.signal_guilds, debug key, knowing the new key: the
-#     bridge), refuses app.sigcord signed with a stranger's key or with its
+#     bridge), refuses com.noblejury.sigcord signed with a stranger's key or with its
 #     own debug key, and the old package signed with another key, no install
-#     session made for any. Offered app.sigcord signed with the new key, it
-#     shows the move: Create backup (the recovery key shown), Install (one
-#     install session, for app.sigcord, which Android installs beside OLD,
-#     signed with the new key), Open the new sigcord. The new app shows
-#     "Moving in", restores the backup into a demo install linked as OLD's
-#     demo account (the real restore: guild-ffi's move_demo.rs) and opens on
-#     OLD's servers; OLD hears it has restored and stops for good: "sigcord
+#     session made for any. Offered com.noblejury.sigcord signed with the new key, it
+#     shows the move: Install (one install session, for com.noblejury.sigcord,
+#     which Android installs beside OLD, signed with the new key), then Open
+#     the new sigcord. That's linked first: to OLD's demo account, on a
+#     stand-in for Signal of its own (guild-ffi's move_demo.rs), as no test
+#     can link a real one. Linked, it asks before it starts; Bring everything
+#     over opens OLD, which makes its copy behind a screen of its own and
+#     hands it over, and it goes in by itself (the real copy and the real
+#     restore). Killed when it has restored and OLD hasn't heard yet (OLD
+#     held still), its next start tells OLD, which stops for good: "sigcord
 #     moved", after a restart too, its account never opened again, with Open
 #     App info (Uninstall) and Open the new sigcord. Then the person's part,
 #     by adb: uninstall OLD; the new app still opens
+#   the move to the sigcord from Google Play: PLAY, the play flavour (no
+#     updater) signed with a key that stands for Google's. A post of it in
+#     the group is refused as any stranger's is: Google's key never installs.
+#     One signed by a stranger, or an old package that is, is offered nothing
+#     in either app. Installed as the Play Store installs, while OLD is open:
+#     OLD offers the move with no post in any group; Later puts the banner off
+#     for a day (Settings still has it). PLAY's first screen offers it too.
+#     PLAY set up already, or linked to another account: OLD says so, and
+#     nothing goes. Asked by a stranger (adb's shell), neither app says or
+#     does anything. Then the move, with PLAY really killed at each step:
+#     linked and not answered (it asks again, and also when Android started
+#     it in the background with Stay connected on: nothing opened); while OLD makes the
+#     copy (it arrives all the same); and again and again with the copy
+#     here, a little later each time, until a start finds it restored: until
+#     then it asks again each time, with no copy left, and OLD gives another.
+#     Messages sent in OLD before PLAY was linked and between that and the
+#     copy are there once. The recovery key is in no file of either, nor in
+#     the log. OLD stops, PLAY offers to uninstall it, no install session
+#     made. PLAY uninstalled: OLD can be used again
 #
 # A, B and C are profile builds of the direct flavour with SG_AUTODEMO,
 # versionCodes 2001 (1.0.0), 2002 (1.0.1) and 2003 (1.0.2), signed with the same debug key
 # as every debug and profile build; OLD is A built as the old package
-# (SG_APP_ID). Profile, as for
+# (SG_APP_ID); PLAY is the play flavour without SG_AUTODEMO, as people
+# first open it. Its key is trusted through a line of the manifest that only
+# debug and profile builds have (app/build.gradle's SG_TEST_PLAY_SIGNER_SHA256:
+# a release build with it set doesn't build). Profile, as for
 # the notification tests: debuggable, so `run-as` can hand the demo its APKs
 # and `sg_open` reaches it; a release build differs in R8 and in not being
 # debuggable. Screenshots: build/out/itest-android-update-*.png. Logs:
 # build/logs/update-android*.log. SG_UPDATE_REUSE=1 skips the builds and takes
-# the last ones (build/update-itest/).
+# the last ones (build/update-itest/). SG_UPDATE_ONLY=play runs only the move
+# to the sigcord from Google Play.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=env.sh
@@ -69,7 +95,7 @@ logs="$root/build/logs"
 work="$root/build/update-itest"
 mkdir -p "$out" "$logs" "$work"
 # sigcord's package, and the old one (the bridge's), which moves to it.
-new_pkg=app.sigcord
+new_pkg=com.noblejury.sigcord
 old_pkg=org.signalguilds.signal_guilds
 # The app under test: the new package, then the old one for the move.
 pkg=$new_pkg
@@ -97,13 +123,32 @@ debug_ks=(--ks "$HOME/.android/debug.keystore" --ks-pass pass:android --ks-key-a
 
 # build N NAME FILE [APP_ID]: a profile APK with build number N (versionCode
 # 2000 + N), knowing the throwaway new key as the app signing key, of
-# APP_ID's package (default app.sigcord).
+# APP_ID's package (default com.noblejury.sigcord).
 build() {
   local id="${4:-$new_pkg}"
   run "APK $2 ($((2000 + $1)); profile, SG_AUTODEMO, $id)" "$logs/update-android-build-$1-$id.log" \
-    env SG_APP_SIGNER_SHA256="$new_fp" SG_APP_ID="$id" bash -c "cd '$app' && flutter build apk --profile --flavor direct --split-per-abi \
+    env SG_APP_SIGNER_SHA256="$new_fp" SG_TEST_PLAY_SIGNER_SHA256="$play_fp" SG_APP_ID="$id" bash -c "cd '$app' && flutter build apk --profile --flavor direct --split-per-abi \
       --target-platform android-arm64 --build-number $1 --build-name $2 --dart-define=SG_AUTODEMO=true"
   /bin/cp -c "$app/build/app/outputs/flutter-apk/app-arm64-v8a-direct-profile.apk" "$work/$3"
+}
+
+# Google Play's build as PLAY (see above), signed with the stand-in key.
+build_play() {
+  run "APK 1.0.1 (2002; profile, the play flavour)" "$logs/update-android-build-play.log" \
+    env -u SG_APP_ID -u SG_TEST_PLAY_SIGNER_SHA256 bash -c "cd '$app' && flutter build apk --profile --flavor play --split-per-abi \
+      --target-platform android-arm64 --build-number 2 --build-name 1.0.1"
+  apksigner sign --ks "$work/play-key.jks" --ks-pass pass:sgitest --ks-key-alias play \
+    --out "$work/play.apk" "$app/build/app/outputs/flutter-apk/app-arm64-v8a-play-profile.apk"
+}
+
+# A throwaway key: throwaway FILE ALIAS NAME.
+throwaway() {
+  "$jhome/bin/keytool" -genkeypair -keystore "$work/$1" -storepass sgitest -keypass sgitest -alias "$2" \
+    -keyalg RSA -keysize 2048 -validity 30 -dname "CN=sigcord update itest $3 (throwaway)" -noprompt 2>/dev/null
+}
+fingerprint() {
+  "$jhome/bin/keytool" -list -v -keystore "$work/$1" -storepass sgitest -alias "$2" 2>/dev/null |
+    sed -n 's/^[[:space:]]*SHA256: //p' | head -1 | tr -d ':' | tr 'A-F' 'a-f'
 }
 
 # An APK's package.
@@ -129,26 +174,27 @@ XML
 signer() { apksigner verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'; }
 
 apks() {
-  if [ -z "${SG_UPDATE_REUSE:-}" ] || [ ! -f "$work/a.apk" ] || [ ! -f "$work/b.apk" ] || [ ! -f "$work/c.apk" ] || [ ! -f "$work/old.apk" ] || [ ! -f "$work/new-key.jks" ]; then
+  if [ -z "${SG_UPDATE_REUSE:-}" ] || [ ! -f "$work/a.apk" ] || [ ! -f "$work/b.apk" ] || [ ! -f "$work/c.apk" ] || [ ! -f "$work/old.apk" ] || [ ! -f "$work/play.apk" ] || [ ! -f "$work/new-key.jks" ] || [ ! -f "$work/play-key.jks" ]; then
     "$root/scripts/mobile.sh" android-lib
-    rm -f "$work"/*.apk "$work/new-key.jks"
-    # The "new release key": throwaway, never committed, made with A and B
-    # (which know it) and kept for SG_UPDATE_REUSE.
-    "$jhome/bin/keytool" -genkeypair -keystore "$work/new-key.jks" -storepass sgitest -keypass sgitest -alias newkey \
-      -keyalg RSA -keysize 2048 -validity 30 -dname "CN=sigcord update itest new key (throwaway)" -noprompt 2>/dev/null
+    rm -f "$work"/*.apk "$work/new-key.jks" "$work/play-key.jks"
+    # The "new release key", and the one that stands for Google's: throwaway,
+    # never committed, made with A and B (which know them) and kept for
+    # SG_UPDATE_REUSE.
+    throwaway new-key.jks newkey "new key"
+    throwaway play-key.jks play "play key"
   fi
-  new_fp="$("$jhome/bin/keytool" -list -v -keystore "$work/new-key.jks" -storepass sgitest -alias newkey 2>/dev/null |
-    sed -n 's/^[[:space:]]*SHA256: //p' | head -1 | tr -d ':' | tr 'A-F' 'a-f')"
+  new_fp="$(fingerprint new-key.jks newkey)" play_fp="$(fingerprint play-key.jks play)"
+  [ ${#new_fp} = 64 ] && [ ${#play_fp} = 64 ] || { echo "✗ no fingerprint for the throwaway keys" >&2; exit 1; }
   if [ ! -f "$work/a.apk" ] || [ ! -f "$work/b.apk" ] || [ ! -f "$work/c.apk" ] || [ ! -f "$work/old.apk" ]; then
     build 1 1.0.0 a.apk
     build 2 1.0.1 b.apk
     build 3 1.0.2 c.apk
     build 1 1.0.0 old.apk "$old_pkg"
   fi
+  [ -f "$work/play.apk" ] || build_play
   # B with a throwaway key: never committed, made again each run.
   rm -f "$work/wrong-key.jks"
-  "$jhome/bin/keytool" -genkeypair -keystore "$work/wrong-key.jks" -storepass sgitest -keypass sgitest -alias wrong \
-    -keyalg RSA -keysize 2048 -validity 30 -dname "CN=sigcord update itest (throwaway)" -noprompt 2>/dev/null
+  throwaway wrong-key.jks wrong "wrong key"
   apksigner sign --ks "$work/wrong-key.jks" --ks-pass pass:sgitest --ks-key-alias wrong --out "$work/b-wrong-key.apk" "$work/b.apk"
   # B with the new key A knows.
   apksigner sign --ks "$work/new-key.jks" --ks-pass pass:sgitest --ks-key-alias newkey --out "$work/b-new-key.apk" "$work/b.apk"
@@ -165,7 +211,7 @@ apks() {
   [ -n "$a" ] && [ "$a" = "$b" ] && [ "$a" = "$c" ] && [ "$a" = "$o" ] && [ "$a" = "$d" ] && [ -n "$w" ] && [ "$w" != "$a" ] && [ "$ow" = "$w" ] &&
     [ "$n" = "$new_fp" ] && [ "$n" != "$a" ] && [ "$n" != "$w" ] ||
     { echo "✗ the test APKs' keys aren't as planned: $a $b $o $d $w $ow $n $new_fp" >&2; exit 1; }
-  for f in a.apk:$new_pkg b.apk:$new_pkg c.apk:$new_pkg b-new-key.apk:$new_pkg b-wrong-key.apk:$new_pkg old.apk:$old_pkg old-wrong-key.apk:$old_pkg; do
+  for f in a.apk:$new_pkg b.apk:$new_pkg c.apk:$new_pkg b-new-key.apk:$new_pkg b-wrong-key.apk:$new_pkg play.apk:$new_pkg old.apk:$old_pkg old-wrong-key.apk:$old_pkg; do
     [ "$(package_of "$work/${f%%:*}")" = "${f#*:}" ] || { echo "✗ ${f%%:*} isn't ${f#*:} but $(package_of "$work/${f%%:*}") (a stale build? rerun without SG_UPDATE_REUSE)" >&2; exit 1; }
   done
   local baked
@@ -173,7 +219,12 @@ apks() {
     baked="$("${bt}aapt2" dump xmltree --file AndroidManifest.xml "$work/$f" | grep -A1 'org.signalguilds.app_signer' | sed -n 's/.*"sha256:\([0-9a-f]*\)".*/\1/p' | head -1)"
     [ "$baked" = "$new_fp" ] || { echo "✗ $f doesn't know the new key: ${baked:-none} (a stale build? rerun without SG_UPDATE_REUSE)" >&2; exit 1; }
   done
-  echo "✓ test APKs: a.apk, b.apk, c.apk ($new_pkg), old.apk ($old_pkg) and other.apk signed by ${a:0:16}…; b-wrong-key.apk and old-wrong-key.apk by ${w:0:16}…; b-new-key.apk by ${n:0:16}… (the new key every build knows)"
+  baked="$("${bt}aapt2" dump xmltree --file AndroidManifest.xml "$work/old.apk" | grep -A1 'org.signalguilds.test_play_signer' | sed -n 's/.*"sha256:\([0-9a-f]*\)".*/\1/p' | head -1)"
+  [ "$baked" = "$play_fp" ] && [ "$(signer "$work/play.apk")" = "$play_fp" ] && [ "$play_fp" != "$new_fp" ] ||
+    { echo "✗ old.apk doesn't know play.apk's key: ${baked:-none}, not $play_fp (a stale build? rerun without SG_UPDATE_REUSE)" >&2; exit 1; }
+  # Google Play's build can't install anything, itself or another.
+  ! "${bt}aapt2" dump permissions "$work/play.apk" | grep -q REQUEST_INSTALL_PACKAGES || { echo "✗ play.apk may install packages" >&2; exit 1; }
+  echo "✓ test APKs: a.apk, b.apk, c.apk ($new_pkg), old.apk ($old_pkg) and other.apk signed by ${a:0:16}…; b-wrong-key.apk and old-wrong-key.apk by ${w:0:16}…; b-new-key.apk by ${n:0:16}… (the new key every build knows); play.apk by ${play_fp:0:16}… (Google's stand-in)"
 }
 
 # Android: adb on that emulator only, and uiautomator through scripts/ui.sh.
@@ -181,7 +232,7 @@ adb() { "$SG_ADB" -s "$serial" "$@"; }
 ui() { "$root/scripts/ui.sh" "$serial" "$@"; }
 shot() { adb exec-out screencap -p > "$out/itest-android-update-$1.png"; echo "  shot $out/itest-android-update-$1.png"; }
 # To stderr: a failure inside $(open_with ...) would vanish into the capture.
-fail() { { echo "✗ $*"; shot failed; ui dump | sed 's/^/    /' | head -40; } >&2; exit 1; }
+fail() { { echo "✗ $*"; shot failed; ui dump | sed 's/^/    /' | head -40; adb logcat -d | grep -E 'SGMove|sigcord: |ANR in' | tail -15 | cut -c1-200; } >&2; exit 1; }
 # The demo's message notifications can push ours below the shade's fold:
 # open the shade and scroll it until a label matching $1 shows.
 in_shade() {
@@ -329,6 +380,12 @@ android() {
     "$root/scripts/emu.sh" "$emu" start
     trap "'$root/scripts/emu.sh' $emu stop" EXIT
   fi
+  if [ "${SG_UPDATE_ONLY:-}" = play ]; then
+    adb shell settings put global heads_up_notifications_enabled 0
+    move_play
+    echo "✓ the move to the sigcord from Google Play (nothing else run: SG_UPDATE_ONLY)"
+    return 0
+  fi
   # A clean install of A: notifications allowed, none popping up over the
   # screen, "Install unknown apps" not yet allowed (a fresh install's).
   adb uninstall "$pkg" >/dev/null 2>&1 || true
@@ -449,6 +506,7 @@ android() {
   adb shell am force-stop "$pkg"
   adb uninstall "$pkg" >/dev/null 2>&1 || true
   move
+  move_play
   silent_reset
   echo "✓ updates on Android"
 }
@@ -583,8 +641,85 @@ scroll_to() {
   ui dump | grep -E -q $'\t'".*($1)"
 }
 
+# Hold an app still, wherever it is, and let it go on: what the other does
+# meanwhile, or a kill at just that moment, isn't left to chance.
+pid_of() { adb shell pidof "$1" | tr -d '\r' || true; }
+hold() { adb shell run-as "$1" kill -STOP "$(pid_of "$1")"; }
+let_go() { adb shell run-as "$1" kill -CONT "$(pid_of "$1")"; }
+# Hold $1 the moment $2 has the file $3. On the phone, with both shells there
+# already: the file's there for a tenth of a second, and a run-as takes a
+# third of that.
+hold_when() {
+  adb shell "run-as $2 sh -c 'n=0; until [ -e $3 ]; do n=\$((n+1)); [ \$n -lt 12000 ] || exit 1; sleep 0.005; done; echo now' | run-as $1 sh -c 'read now && kill -STOP $(pid_of "$1")'" ||
+    fail "$2 never had $3, or $1 couldn't be held"
+}
+# $1 is asking $2 how it stands, and $2 ends before it has said: $1 goes on.
+# (With an ordinary call to a provider Android ends both.)
+survives() {
+  local pid
+  adb shell input keyevent KEYCODE_HOME
+  sleep 1
+  pid="$(pid_of "$1")"
+  [ -n "$pid" ] && [ -n "$(pid_of "$2")" ] || fail "$1 or $2 isn't running"
+  adb logcat -c
+  hold "$2"
+  start_app "$1"
+  sleep 3
+  adb shell am force-stop "$2"
+  sleep 3
+  logged "$2 didn't answer" || fail "$1 wasn't asking $2, so that proves nothing"
+  [ "$(pid_of "$1")" = "$pid" ] || { adb logcat -d | grep -E 'Killing|depends on provider' | tail -5; fail "$1 was ended along with $2"; }
+  echo "✓ $1 goes on when $2 ends in the middle of an answer"
+}
+has() { adb shell run-as "$1" ls "$2" >/dev/null 2>&1; }
+# What OLD keeps in files of its own, beside its state (guild-core's
+# linking/along.rs), by name; and all of that is in the new one's folder.
+beside() {
+  adb shell run-as "$old_pkg" find . -type f 2>/dev/null | tr -d '\r' | grep -v '\.tmp$' |
+    grep -oE '(friend-map\.json\.z|(stickers|emoji|reports|apps|gif-search)\.json|(gifs|sticker_drafts)/.*)$' | sort -u
+}
+came_along() {
+  local n
+  [ -n "$1" ] || fail "OLD had nothing beside its state, so that proves nothing"
+  for n in $1; do has "$new_pkg" "files/sg-demo-moved/$n" || fail "$n didn't come along"; done
+  echo "  came along beside it: $(tr '\n' ' ' <<<"$1")"
+}
+
+# A recovery key as sigcord shows it, 13 groups of four, is in no file of
+# either app and not in the log. $1: when.
+key_re='([a-z2-7]{4} ){12}[a-z2-7]{4}'
+no_key() {
+  local p f log
+  for p in "$old_pkg" "$new_pkg"; do
+    f="$(adb shell run-as "$p" grep -rlaE "'$key_re'" "/data/data/$p" 2>/dev/null | tr -d '\r' || true)"
+    [ -z "$f" ] || fail "$1: a recovery key is in $f"
+  done
+  log="$(adb logcat -d | tr -d '\r')"
+  ! grep -qE "$key_re" <<<"$log" || fail "$1: a recovery key is in the log"
+  echo "  no recovery key in a file or the log ($1)"
+}
+# ... which would find one.
+no_key_works() {
+  adb shell run-as "$old_pkg" sh -c "'echo made $(printf 'abcd %.0s' 1 2 3 4 5 6 7 8 9 10 11 12)efgh up > files/key-control'"
+  local f; f="$(adb shell run-as "$old_pkg" grep -rlaE "'$key_re'" "/data/data/$old_pkg" 2>/dev/null | tr -d '\r' || true)"
+  adb shell run-as "$old_pkg" rm files/key-control
+  [[ "$f" == */files/key-control ]] || fail "looking for a key finds none that's there: ${f:-nothing}"
+}
+
+# The new app, just linked, asks: nothing has opened on this account yet.
+asks_first() {
+  ui wait 'Bring everything over\?' 90 >/dev/null || fail "the new app doesn't ask what to start with ($1)"
+  unopened "$1"
+}
+unopened() {
+  has "$new_pkg" files/sg-demo-moved/restore-question || fail "the question isn't kept ($1)"
+  local f
+  for f in guild-state.json.z guild-state.json messages.redb; do ! has "$new_pkg" "files/sg-demo-moved/$f" || fail "it opened before the answer ($1): $f"; done
+  ! moved_flag || fail "OLD stopped too early ($1)"
+}
+
 # The move: OLD (the old package, debug key, knowing the new key) offered
-# app.sigcord. Strangers' keys and its own debug key on app.sigcord, and a
+# com.noblejury.sigcord. Strangers' keys and its own debug key on com.noblejury.sigcord, and a
 # stranger's key on its own package, are refused before Android is asked;
 # the new key is the move, through to OLD stopping for good.
 installed_new() { adb shell pm list packages "$new_pkg" | tr -d '\r' | grep -qx "package:$new_pkg"; }
@@ -603,6 +738,8 @@ move() {
   adb shell appops set "$pkg" REQUEST_INSTALL_PACKAGES allow
   activity="$(adb shell cmd package resolve-activity --brief "$pkg" | tail -1 | tr -d '\r')"
   [ "$(version)" = 2001 ] || fail "OLD isn't installed as 2001"
+  # A theme of its own, to come along.
+  echo '{"theme":"light"}' | adb shell "run-as $old_pkg sh -c 'mkdir -p files; cat > files/appearance.json'"
   local before line ours new_before f info
   before="$(sessions)" new_before="$(new_sessions)"
 
@@ -635,15 +772,6 @@ move() {
   ui wait 'sigcord has moved' 30 >/dev/null || fail "the move screen didn't open"
   sleep 1
   shot move-screen
-  ui tap 'Create backup$' >/dev/null || fail "no Create backup"
-  ui wait 'Create$' 30 >/dev/null || fail "Settings' Create backup didn't ask"
-  ui tap 'Create$' >/dev/null
-  ui wait 'Your recovery key' 120 >/dev/null || fail "no recovery key: the backup wasn't made"
-  shot move-backup
-  ui tap 'saved the key' >/dev/null || fail "no way out of the recovery key"
-  ui wait 'Backed up' 30 >/dev/null || fail "the backup step isn't done"
-  echo "✓ backed up"
-
   ui tap 'Install$' >/dev/null || fail "no Install on the move screen"
   # Our own Install would match too: Android's question first.
   local t0=$SECONDS
@@ -678,19 +806,39 @@ move() {
 
   scroll_to 'Open the new sigcord' || fail "no Open the new sigcord"
   ui tap 'Open the new sigcord$' >/dev/null
-  ui wait 'Moving in' 60 >/dev/null || fail "the new app didn't open moving in"
+  ui wait 'Moving from the old sigcord' 60 >/dev/null || fail "the new app didn't open offering the move"
   [[ "$(focus)" == "$new_pkg/"* ]] || fail "the new app isn't in front: $(focus)"
-  shot move-in
-  adb shell run-as "$new_pkg" ls files/move-in/backup.sgbackup >/dev/null 2>&1 || fail "the new app didn't take the backup in"
-  ui tap 'Restore into the demo$' >/dev/null || fail "no Restore into the demo"
-  ui wait 'Your backup from the old sigcord' 60 >/dev/null || fail "the restore screen doesn't have the old app's backup"
-  shot move-restore
-  ui tap 'Restore and continue$' >/dev/null || fail "no Restore and continue"
-  ui wait 'Night Owls|#general|general' 90 >/dev/null || fail "the new app didn't open on the restored demo"
+  shot move-start
+  press 'Link to its demo account$' "no Link to its demo account"
+  asks_first "just linked"
+  shot move-linked
+  adb logcat -c
+  local beside held; beside="$(beside)"
+  # OLD held once the copy is with the new app, so that restores and can't
+  # tell it; then both killed. Watching from before the tap: all of it takes
+  # less than a second.
+  hold_when "$old_pkg" "$new_pkg" files/move-in/backup.sgbackup &
+  held=$!
+  press 'Bring everything over$' "no Bring everything over"
+  wait "$held" || exit 1
+  t0=$SECONDS
+  until [ -n "$(pref "$new_pkg" move owed)" ]; do
+    (( SECONDS - t0 < 90 )) || fail "the new app didn't restore OLD's copy"
+    sleep 0.5
+  done
+  has "$new_pkg" files/sg-demo-moved/messages.redb || fail "restored, and nothing's there"
+  came_along "$beside"
+  [[ "$(adb shell run-as "$new_pkg" cat files/appearance.json)" == *light* ]] || fail "OLD's theme didn't come along"
+  # Not let go: it would still get what the new one had begun to say.
+  adb shell am force-stop "$new_pkg"
+  adb shell am force-stop "$old_pkg"
+  ! moved_flag || fail "OLD heard it had moved: held too late"
+  start_app "$new_pkg"
+  ui wait 'Night Owls|#general|general' 90 >/dev/null || fail "the new app didn't open on what it restored"
   sleep 2
   shot move-restored
-  ! adb shell run-as "$new_pkg" ls files/move-in >/dev/null 2>&1 || fail "the new app kept the backup and its key"
-  echo "✓ the new app restored OLD's backup and opened on it"
+  ! has "$new_pkg" files/move-in || fail "the new app kept the copy"
+  echo "✓ the new app, linked, asked OLD for everything and restored it; both killed before OLD heard, its next start told it"
 
   t0=$SECONDS
   until moved_flag; do
@@ -726,13 +874,371 @@ move() {
   adb uninstall "$old_pkg" | tail -1
   adb shell am force-stop "$new_pkg"
   adb shell am start -W -n "$new_pkg/org.signalguilds.signal_guilds.MainActivity" >/dev/null
-  ui wait 'Night Owls|#general|general|Try the demo server' 90 >/dev/null || fail "the new app didn't open without OLD"
+  ui wait 'Night Owls|#general|general' 90 >/dev/null || fail "the new app didn't open without OLD"
   shot move-done
   ours="$(( $(new_sessions) - new_before ))"
   [ "$ours" = 1 ] || fail "$ours install sessions for $new_pkg, not 1"
   adb shell am force-stop "$new_pkg"
   pkg="$new_pkg"
   echo "✓ the move: OLD uninstalled, $new_pkg runs on its own"
+}
+
+# Tap $1 once it's there, or fail with $2.
+press() { ui wait "$1" "${3:-30}" >/dev/null && ui tap "$1" >/dev/null || fail "$2"; }
+front() {
+  local t0=$SECONDS f
+  until f="$(focus)" && [[ "$f" == "$1/"* ]]; do
+    (( SECONDS - t0 < 30 )) || fail "$1 isn't in front, $f is"
+    sleep 1
+  done
+}
+# Whether $1 is in the chat on screen, or a few screens up.
+find_up() {
+  local i
+  for i in 1 2 3 4 5 6; do
+    ui wait "$1" 2 >/dev/null 2>&1 && return 0
+    adb shell input swipe 540 900 540 1700 300
+    sleep 1
+  done
+  return 1
+}
+# A message of ours in OLD's demo, once that has filled in (its own messages
+# come one by one, and push ours up the screen).
+send_in_old() {
+  ui wait 'Night Owls|#general|general' 90 >/dev/null || fail "OLD's demo didn't open"
+  ui wait 'pushing the fix now' 60 >/dev/null || fail "OLD's demo didn't fill in"
+  press 'Message #general|\(text field\)' "no composer in OLD"
+  sleep 1
+  adb shell input text "$1"
+  press 'Send( message)?$' "no Send in OLD"
+  find_up "You.*$1" || fail "OLD didn't send $1"
+}
+main_of() { echo "$1/org.signalguilds.signal_guilds.MainActivity"; }
+start_app() { adb shell am start -W -n "$(main_of "$1")" ${2:+--es sg_open "$2"} >/dev/null; }
+# A boolean or a string of one of an app's preferences: pref PKG FILE NAME.
+pref() { adb shell run-as "$1" cat "shared_prefs/$2.xml" 2>/dev/null | tr -d '\r' | sed -n -E "s/.*name=\"$3\"( value=\"([^\"]*)\"|>([^<]*)<).*/\2\3/p" | head -1; }
+
+# The move to the sigcord Google Play installed (docs/design/updates.md, The
+# move): PLAY, installed as the Play Store does, with no post in any group.
+move_play() {
+  local offer='The new sigcord is on this phone' t0 before before_new line
+  echo "… the move to $new_pkg from Google Play (another key, no updater)"
+  pkg="$old_pkg"
+  adb uninstall "$old_pkg" >/dev/null 2>&1 || true
+  adb uninstall "$new_pkg" >/dev/null 2>&1 || true
+  adb install "$work/old.apk" | tail -1
+  adb shell pm grant "$old_pkg" android.permission.POST_NOTIFICATIONS
+  adb shell appops set "$old_pkg" REQUEST_INSTALL_PACKAGES allow
+  activity="$(main_of "$old_pkg")"
+  before="$(sessions)"
+
+  echo "… refused: PLAY posted in the update group"
+  line="$(open_with '[{"body":"sigcord update 1.0.1 (2002)","apk":"play.apk"}]' play.apk)"
+  [[ "$line" == *"offer=1.0.1 (2002)"* ]] || fail "PLAY wasn't offered: $line"
+  refused "says it.s the new sigcord \($new_pkg\), but isn.t signed with sigcord.s key" play-refused-from-group
+
+  echo "… offered nothing: $new_pkg signed by a stranger, and an old package that is"
+  # As the store installs, all of them: adb's -i.
+  adb install -i com.android.vending "$work/b-wrong-key.apk" | tail -1
+  before_new="$(new_sessions)"
+  adb shell am force-stop "$old_pkg"
+  start_app "$old_pkg"
+  ui wait 'Night Owls|#general|general' 90 >/dev/null || fail "OLD's demo didn't open"
+  sleep 5
+  line="$(ui dump)"
+  ! grep -q "$offer" <<<"$line" || fail "OLD offers to move to a stranger's $new_pkg"
+  adb uninstall "$new_pkg" >/dev/null
+  adb uninstall "$old_pkg" >/dev/null
+  adb install "$work/old-wrong-key.apk" | tail -1
+  adb install -i com.android.vending "$work/play.apk" | tail -1
+  adb shell pm grant "$new_pkg" android.permission.POST_NOTIFICATIONS
+  start_app "$new_pkg"
+  ui wait 'Link your Signal account' 90 >/dev/null || fail "PLAY's first screen isn't the usual one beside a stranger's old package"
+  sleep 3
+  line="$(ui dump)"
+  ! grep -q 'Moving from the old sigcord' <<<"$line" || fail "PLAY offers to move from a stranger's $old_pkg"
+  shot play-start-alone
+  adb uninstall "$new_pkg" >/dev/null
+  adb uninstall "$old_pkg" >/dev/null
+  echo "✓ nothing offered to or from a stranger's package"
+
+  adb install "$work/old.apk" | tail -1
+  adb shell pm grant "$old_pkg" android.permission.POST_NOTIFICATIONS
+  before="$(sessions)"
+  start_app "$old_pkg"
+  ui wait 'Night Owls|#general|general' 90 >/dev/null || fail "OLD's demo didn't open"
+  line="$(ui dump)"
+  ! grep -q "$offer" <<<"$line" || fail "OLD offers a move with no new app here"
+  adb install -i com.android.vending "$work/play.apk" | tail -1
+  adb shell pm grant "$new_pkg" android.permission.POST_NOTIFICATIONS
+  before_new="$(new_sessions)"
+  ui wait "$offer" 30 >/dev/null || fail "OLD didn't offer the move as PLAY was installed"
+  front "$old_pkg"
+  shot play-banner
+  echo "✓ installed while OLD was open: OLD offers the move, with no post in any group"
+
+  press 'Later$' "no Later on the banner"
+  sleep 1
+  line="$(ui dump)"
+  ! grep -q "$offer" <<<"$line" || fail "Later didn't put the banner away"
+  adb shell am force-stop "$old_pkg"
+  start_app "$old_pkg" drawer
+  press 'Settings$' "no Settings" 90
+  sleep 2
+  line="$(ui dump)"
+  ! grep -q "$offer" <<<"$line" || fail "the banner came back within the day"
+  scroll_to 'Move to the new sigcord' || fail "Settings has no way to the move"
+  shot play-settings-old
+  # A day later.
+  adb shell am force-stop "$old_pkg"
+  local later; later="$(pref "$old_pkg" updates move_later)"
+  [ -n "$later" ] || fail "Later wasn't noted"
+  adb shell run-as "$old_pkg" sed -i "s/$later/$((later - 90000000))/" shared_prefs/updates.xml
+  start_app "$old_pkg"
+  ui wait "$offer" 90 >/dev/null || fail "the banner didn't come back a day later"
+  echo "✓ Later: gone for the day, kept in Settings, back a day later"
+  # Something only OLD has: a message of ours, to find in PLAY after the move.
+  local word="itest$RANDOM$RANDOM" word2="gap$RANDOM$RANDOM"
+  send_in_old "$word"
+  shot play-message-old
+
+  # PLAY, first opened: the same offer from its side.
+  start_app "$new_pkg"
+  ui wait 'Moving from the old sigcord' 90 >/dev/null || fail "PLAY's first screen doesn't offer the move"
+  front "$new_pkg"
+  shot play-start
+
+  # PLAY set up by itself (the demo standing for an account).
+  adb shell am force-stop "$new_pkg"
+  start_app "$new_pkg" move-linked
+  press 'Set up without it$' "no Set up without it" 90
+  press 'Try the demo server$' "the usual start didn't come back"
+  ui wait 'still running beside this one' 90 >/dev/null || fail "PLAY doesn't say OLD still runs beside it"
+  shot play-both-running
+  press 'What to do$' "no What to do"
+  ui wait 'Keep this one as it is' 30 >/dev/null || fail "PLAY doesn't say what can be done"
+  shot play-both-running-what
+  press 'Open the old sigcord$' "no Open the old sigcord"
+  front "$old_pkg"
+  ui wait 'The new sigcord is set up already' 30 >/dev/null || fail "OLD doesn't see that PLAY is set up already"
+  ui wait 'Installed, from Google Play' 10 >/dev/null || fail "OLD's install step isn't done"
+  shot play-set-up-already
+  # Started over. First as Play leaves one that was updated from a build before all this
+  # and not opened since: only its files to go by, its process started by
+  # OLD's asking alone.
+  look_again() { adb shell input keyevent KEYCODE_HOME; sleep 1; adb shell am force-stop "$new_pkg"; adb logcat -c; start_app "$old_pkg"; sleep 4; }
+  adb shell pm clear "$new_pkg" >/dev/null
+  adb shell run-as "$new_pkg" mkdir -p files/signal/guild
+  adb shell run-as "$new_pkg" touch files/signal/presage.db files/signal/guild/guild-state.json.z
+  look_again
+  ui wait 'The new sigcord is set up already' 10 >/dev/null || fail "OLD doesn't see that an updated, unopened PLAY has an account"
+  adb shell pidof "$new_pkg" >/dev/null || fail "PLAY wasn't asked"
+  # The code to link shown, never scanned: a database, and no account.
+  adb shell run-as "$new_pkg" rm files/signal/guild/guild-state.json.z
+  look_again
+  line="$(ui dump)"
+  ! grep -q 'is set up already' <<<"$line" || fail "OLD takes a PLAY that only showed the code to link for one set up"
+  adb shell pidof "$new_pkg" >/dev/null || fail "PLAY wasn't asked"
+  shot play-updated-unopened
+  echo "✓ PLAY updated and not opened since: with an account, or only the code shown, told apart"
+  adb shell pm clear "$new_pkg" >/dev/null
+  adb shell pm grant "$new_pkg" android.permission.POST_NOTIFICATIONS
+  # Linked to another account: nothing goes there.
+  adb shell am force-stop "$new_pkg"
+  adb shell run-as "$new_pkg" mkdir -p shared_prefs
+  printf '<?xml version="1.0" encoding="utf-8" standalone="yes" ?>\n<map>\n    <boolean name="account" value="false" />\n    <boolean name="waiting" value="true" />\n    <string name="who">7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f</string>\n</map>\n' > "$work/move.xml"
+  adb push -q "$work/move.xml" /data/local/tmp/sg-move.xml >/dev/null
+  adb shell run-as "$new_pkg" cp /data/local/tmp/sg-move.xml shared_prefs/move.xml
+  adb shell rm -f /data/local/tmp/sg-move.xml
+  look_again
+  ui wait 'is linked to another Signal account' 10 >/dev/null || fail "OLD doesn't see that PLAY is linked to another account"
+  scroll_to 'Bring everything over' || fail "no Bring everything over in OLD"
+  shot play-another-account
+  ui tap 'Bring everything over$' >/dev/null || true
+  sleep 3
+  front "$old_pkg"
+  ! ui wait 'Bringing everything over|Carry on in the new' 2 >/dev/null 2>&1 || fail "OLD brings everything to another account"
+  echo "✓ PLAY linked to another account: OLD says so, and brings nothing"
+  adb shell pm clear "$new_pkg" >/dev/null
+  adb shell pm grant "$new_pkg" android.permission.POST_NOTIFICATIONS
+
+  # Anyone may call the two providers; they answer each other alone. adb's
+  # shell stands for any other app.
+  local m to
+  adb logcat -c
+  for to in "$old_pkg" "$new_pkg"; do
+    for m in state want moved refused; do
+      line="$(adb shell content call --uri "content://$to.move" --method "$m" --arg ACI 2>&1 | tr -d '\r')"
+      [ "$line" = 'Result: null' ] || fail "$to answered a stranger's \"$m\": $line"
+    done
+  done
+  logged 'from someone else' || fail "no word of a stranger's asking"
+  ! moved_flag && [ -z "$(pref "$old_pkg" updates move_refused)" ] || fail "a stranger's word counted in OLD"
+  echo "✓ a stranger's \"state\", \"want\", \"moved\" and \"refused\" get no answer from either, and do nothing"
+
+  # The move. PLAY is linked (to OLD's demo account: a stand-in), and asks
+  # before it starts; killed, it asks again.
+  no_key_works
+  start_app "$new_pkg"
+  press 'Link to its demo account$' "no Link to its demo account" 90
+  asks_first "just linked"
+  shot play-linked
+  adb shell am force-stop "$new_pkg"
+  start_app "$new_pkg"
+  asks_first "killed after linking"
+  # Started by Android and not the person, as after a restart or an update of
+  # its own with Stay connected on.
+  # (Not force-stopped, which Android wouldn't start.)
+  adb shell input keyevent KEYCODE_HOME
+  sleep 1
+  adb shell run-as "$new_pkg" kill -9 "$(pid_of "$new_pkg")"
+  printf '<?xml version="1.0" encoding="utf-8" standalone="yes" ?>\n<map>\n    <boolean name="stay_connected" value="true" />\n</map>\n' > "$work/background.xml"
+  adb push -q "$work/background.xml" /data/local/tmp/sg-background.xml >/dev/null
+  adb shell run-as "$new_pkg" cp /data/local/tmp/sg-background.xml shared_prefs/background.xml
+  adb shell rm -f /data/local/tmp/sg-background.xml
+  adb logcat -c
+  adb install -r -i com.android.vending "$work/play.apk" | tail -1
+  before_new="$(new_sessions)"
+  t0=$SECONDS
+  until logged 'sigcord: linked, and asks what to start with'; do
+    (( SECONDS - t0 < 60 )) || fail "PLAY wasn't started in the background, or didn't get to the question"
+    sleep 1
+  done
+  sleep 5
+  [[ "$(focus)" != "$new_pkg/"* ]] || fail "PLAY came in front by itself"
+  unopened "started in the background"
+  start_app "$new_pkg"
+  asks_first "opened after a start in the background"
+  shot play-asks-again
+  echo "✓ PLAY linked, killed, and started in the background: it asks each time, and nothing has opened"
+
+  # A stranger's hand-over does nothing: any app can start PLAY with these.
+  adb logcat -c
+  adb shell am start -n "$(main_of "$new_pkg")" --ez sg_move_in true --es sg_move_id stranger --es sg_move_key KEY --es sg_move_me ACI >/dev/null
+  t0=$SECONDS
+  until logged "isn't the old app's"; do
+    (( SECONDS - t0 < 20 )) || fail "PLAY didn't notice a handover that isn't OLD's"
+    sleep 1
+  done
+  asks_first "after a stranger's hand-over"
+  echo "✓ a handover that isn't OLD's does nothing"
+
+  # OLD meanwhile: it works, and says the new one waits.
+  # (Not started over: its demo is another account each time.)
+  start_app "$old_pkg"
+  ui wait 'Linked$' 30 >/dev/null || fail "OLD's move screen doesn't say PLAY is linked"
+  shot play-old-waits
+  adb shell input keyevent KEYCODE_BACK
+  ui wait 'The new sigcord is linked, and waits' 30 >/dev/null || fail "OLD doesn't say PLAY waits"
+  shot play-banner-linked
+  send_in_old "$word2"
+
+  # Asked for everything. PLAY killed while OLD makes the copy: it comes all
+  # the same, into a PLAY that OLD's opening started.
+  start_app "$new_pkg"
+  asks_first "before asking OLD"
+  adb logcat -c
+  press 'Bring everything over$' "no Bring everything over"
+  t0=$SECONDS
+  until logged 'asks for everything: yes'; do
+    (( SECONDS - t0 < 30 )) || fail "OLD wasn't asked"
+    sleep 0.1
+  done
+  hold "$old_pkg"
+  adb shell am force-stop "$new_pkg"
+  let_go "$old_pkg"
+  front "$old_pkg"
+  shot play-bringing
+  t0=$SECONDS
+  until [ -n "$(pid_of "$new_pkg")" ]; do
+    (( SECONDS - t0 < 60 )) || fail "OLD didn't start PLAY again"
+    sleep 0.1
+  done
+  hold_when "$new_pkg" "$new_pkg" files/move-in/backup.sgbackup
+  no_key "OLD's copy handed over, in PLAY and not restored yet"
+  has "$old_pkg" cache/shared/move/sigcord-move.sgbackup || fail "OLD's own copy went before PLAY was done"
+  unopened "the copy just here"
+  adb shell am force-stop "$new_pkg"
+  start_app "$new_pkg"
+  asks_first "killed with the copy just here"
+  ! has "$new_pkg" files/move-in || fail "PLAY kept a copy it has no key for"
+  no_key "killed with the copy"
+  echo "✓ PLAY killed as OLD made the copy: it came all the same; killed with it: it asks again, nothing kept"
+
+  survives "$old_pkg" "$new_pkg"
+  start_app "$new_pkg"
+  asks_first "ended in the middle of an answer"
+
+  # Killed again and again, a little later each time, until it has restored.
+  local n=0 asked=0 wait pid beside; pid="$(pid_of "$old_pkg")" beside="$(beside)"
+  while :; do
+    n=$((n + 1)) wait="$(awk "BEGIN { print ($n - 1) * 0.12 }")"
+    [ "$n" -le 25 ] || fail "PLAY never restored in $n tries"
+    adb logcat -c
+    press 'Bring everything over$' "no Bring everything over (try $n)"
+    t0=$SECONDS
+    until logged "took in the old app's copy"; do
+      (( SECONDS - t0 < 90 )) || fail "OLD gave no other copy (try $n)"
+      sleep 0.05
+    done
+    sleep "$wait"
+    adb shell am force-stop "$new_pkg"
+    ! moved_flag || { has "$new_pkg" files/sg-demo-moved/messages.redb || fail "OLD stopped, and PLAY has nothing (try $n)"; }
+    [ "$(pid_of "$old_pkg")" = "$pid" ] || { adb logcat -d | grep -E 'Killing|depends on provider' | tail -5; fail "OLD ended too (try $n)"; }
+    start_app "$new_pkg"
+    ui wait 'Bring everything over\?|Night Owls|#general|general' 90 >/dev/null || fail "PLAY didn't open (try $n)"
+    line="$(ui dump)"
+    grep -q 'Bring everything over?' <<<"$line" || break
+    asks_first "try $n"
+    asked=$((asked + 1))
+  done
+  echo "  killed ${wait}s after the copy came: restored (try $n; before that it asked again $asked times)"
+  [ "$asked" -ge 1 ] || fail "PLAY was never killed before it had restored, so that proves nothing"
+  no_key "restored"
+  came_along "$beside"
+  t0=$SECONDS
+  until moved_flag; do
+    (( SECONDS - t0 < 30 )) || fail "OLD didn't hear it had moved"
+    sleep 1
+  done
+  ui wait 'moved. The old sigcord has stopped' 60 >/dev/null || fail "PLAY doesn't say OLD can go"
+  shot play-moved
+  # Both messages, the one from before PLAY was linked and the one between
+  # that and the copy, once each.
+  for m in "$word2" "$word"; do
+    find_up "You.*$m" || fail "OLD's message $m isn't in PLAY"
+    [ "$(ui dump | grep -c "You.*$m")" = 1 ] || fail "OLD's message $m is in PLAY more than once"
+  done
+  shot play-moved-message
+  ! adb shell run-as "$new_pkg" ls files/move-in >/dev/null 2>&1 || fail "PLAY kept the copy"
+  [ "$(sessions)" = "$before" ] && [ "$(new_sessions)" = "$before_new" ] || fail "an install session was made"
+  press 'Uninstall it$' "no Uninstall it"
+  ui wait '(Uninstall|UNINSTALL)$' 30 >/dev/null || fail "App info (with Uninstall) didn't open"
+  shot play-uninstall-old
+  adb shell input keyevent KEYCODE_BACK
+  # Its Settings: Updates are Play's.
+  adb shell am force-stop "$new_pkg"
+  start_app "$new_pkg" drawer
+  press 'Settings$' "no Settings" 90
+  scroll_to 'From Google Play' || fail "PLAY's Settings doesn't say Google Play updates it"
+  shot play-settings-new
+  echo "✓ the move to PLAY: restored, OLD stopped, no install session, Uninstall offered, updates from Play"
+
+  start_app "$old_pkg"
+  ui wait 'sigcord moved' 60 >/dev/null || fail "OLD doesn't say it moved"
+  shot play-old-stopped
+  survives "$new_pkg" "$old_pkg"
+  # Half-way regrets: PLAY uninstalled, all there is is OLD's.
+  adb uninstall "$new_pkg" >/dev/null
+  adb shell input keyevent KEYCODE_HOME
+  start_app "$old_pkg"
+  press 'Use this copy again$' "OLD can't be used again with PLAY gone"
+  ui wait 'Night Owls|#general|general' 90 >/dev/null || fail "OLD didn't open again"
+  ! moved_flag || fail "OLD still says it moved"
+  shot play-old-again
+  echo "✓ PLAY uninstalled: OLD runs again"
+  adb uninstall "$old_pkg" >/dev/null
+  pkg="$new_pkg"
 }
 
 android

@@ -108,6 +108,7 @@ impl GuildApp {
         let count = badge(&self.servers);
         let mac = cfg!(target_os = "macos");
         div()
+            .debug_selector(|| "header-inbox".into())
             .relative()
             .flex_none()
             .child(
@@ -145,7 +146,7 @@ impl GuildApp {
             (ib.items.clone(), ib.loading)
         };
         let unread = items.iter().filter(|i| i.unread).count();
-        let mut list = div().id("inbox-list").max_h(px(560.)).overflow_y_scroll().p_2().flex().flex_col().gap_2();
+        let mut list = div().id("inbox-list").max_h(self.list_height(560., 116.)).overflow_y_scroll().p_2().flex().flex_col().gap_2();
         if loading && items.is_empty() {
             list = list.child(div().py_8().flex().justify_center().text_color(t::muted()).words("Loading…"));
         } else if items.is_empty() {

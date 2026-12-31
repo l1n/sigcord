@@ -314,7 +314,7 @@ void main() {
 
   testWidgets('its file gone before it was copied: Delete only', (tester) async {
     // The app closed mid-copy and the picked file has gone since.
-    await show(tester, _msg(sending: {..._state('failed', cancel: false, error: 'The file is no longer available'), 'file_gone': true}));
+    await show(tester, _msg(sending: withWords({..._state('failed', cancel: false, error: 'The file is no longer available'), 'file_gone': true})));
     expect(find.text('Couldn\'t send'), findsOneWidget);
     expect(find.byTooltip('Couldn\'t send: The file is no longer available'), findsOneWidget);
     expect(find.text('Retry'), findsNothing, reason: 'it could only fail again');

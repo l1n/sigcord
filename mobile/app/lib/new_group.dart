@@ -175,8 +175,12 @@ class _NewGroupScreenState extends State<NewGroupScreen> {
       });
 
   Future<void> _pickPhoto() async {
-    final path = (await NativeFiles.pick(images: true))?.path;
-    if (path != null && mounted) setState(() => photo = path);
+    try {
+      final path = (await NativeFiles.pick(images: true))?.path;
+      if (path != null && mounted) setState(() => photo = path);
+    } catch (e) {
+      if (mounted) setState(() => said = _why(e));
+    }
   }
 
   /// Filled in enough to send (core checks the rest).

@@ -94,7 +94,7 @@ impl GuildApp {
                     .pr_3()
                     .py_1()
                     .rounded(px(18.))
-                    .bg(t::sidebar())
+                    .bg(t::alone(t::sidebar()))
                     .when(c.state == "ringing", |d| d.border_1().border_color(t::accent()))
                     .child(badge)
                     .child(div().min_w(px(0.)).text_sm().font_weight(FontWeight::MEDIUM).text_color(color).child(tw::line(&call_text(c), px(18.))))

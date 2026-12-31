@@ -15,6 +15,7 @@ import 'background.dart' show showBackgroundSettings, NativeBackground;
 import 'age_gate.dart';
 import 'arrive.dart';
 import 'attachments.dart';
+import 'chat_style.dart' show ChatWallpaper, Shows;
 import 'chat_style_page.dart' show chatStyleTile;
 import 'chat_style_shots.dart' show openChatStyleShot;
 import 'core_icons.dart';
@@ -58,6 +59,10 @@ import 'invites.dart';
 import 'link_again.dart';
 import 'members.dart';
 import 'messages.dart';
+import 'bring_over.dart' show MoveOut;
+import 'move.dart' show openMoveOf;
+import 'move_in.dart';
+import 'move_offer.dart' show MoveTile;
 import 'my_profile.dart';
 import 'new_group.dart';
 import 'notice_lift.dart';
@@ -696,6 +701,11 @@ class _HomeScreenState extends State<HomeScreen> {
         if (general != null) {
           showNotifyMenu(context, store, target: general['group'] as String, place: channelPlace(store, general));
         }
+      case 'move-linked':
+        // The demo as a linked account, which the old app's backup can't go
+        // into (scripts/update-itest.sh).
+        OldApp.standsForAccount = true;
+        OldApp.instance.start(store);
       case 'update-demo':
         // Android's updater on the demo's update group (scripts/update-itest.sh).
         await openUpdateDemo(store);
@@ -1206,7 +1216,7 @@ class _HomeScreenState extends State<HomeScreen> {
       case 'sticker-chat' || 'sticker-picker' || 'sticker-preview' || 'sticker-manage' || 'sticker-card' || 'sticker-perf':
         await openStickerShot(context, store, open);
         ready();
-      case _ when open == 'chat-style' || open == 'chat-color' || open.startsWith('wallpaper-'):
+      case _ when open.startsWith('chat-style') || open == 'chat-color' || open.startsWith('wallpaper-'):
         await openChatStyleShot(context, store, open);
         ready();
       case 'sticker-add' || 'sticker-pack' || 'sticker-packs':
@@ -1471,16 +1481,31 @@ class _HomeScreenState extends State<HomeScreen> {
         key: scaffold,
         resetKey: store.group,
         left: ServerAndChannels(store: store, onPicked: () => scaffold.currentState?.closeDrawer()),
-        right: store.members == null ? null : NestFrame(color: Palette.sidebar, child: MemberPanel(store: store)),
+        leftFoot: const ServerAndChannelsFoot(),
+        right: store.members == null
+            ? null
+            : Builder(builder: (context) => NestFrame(color: Palette.on(context).sidebar, child: MemberPanel(store: store))),
         // iOS's edge swipe, as Android's back in _chat.
         canEdgeBack: () => store.backTo != null,
         onEdgeBack: store.jumpBack,
         // Its notices keep above Jump to present (notice_lift.dart).
-        child: NoticeLift(child: _chat(context)),
+        // Its wallpaper is behind all of it (chat_style.dart).
+        child: NoticeLift(
+          child: ChatWallpaper(store: store, shows: _shows(store.channel), child: Builder(builder: _chat)),
+        ),
       );
+
+  /// What of the open chat's look there is to draw: a forum's posts and an
+  /// age gate aren't on its wallpaper.
+  static Shows _shows(Json? ch) => ch == null
+      ? Shows.nothing
+      : ch['age_gate'] == true || ch['kind'] == 'forum' || ch['kind'] == 'media'
+          ? Shows.tints
+          : Shows.wallpaper;
 
   Widget _chat(BuildContext context) {
     final ch = store.channel;
+    final on = Palette.on(context);
     // Back opens the channel drawer instead of leaving the app, like Discord,
     // or returns to the chat a jump came from (trays.dart's chatBack).
     return PopScope(
@@ -1552,7 +1577,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: OutlinedButton(
                   style: OutlinedButton.styleFrom(
                     foregroundColor: Palette.muted,
-                    side: BorderSide(color: Palette.divider),
+                    side: BorderSide(color: on.divider),
                     visualDensity: VisualDensity.compact,
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                   ),
@@ -1566,7 +1591,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
                     foregroundColor: Palette.text,
-                    side: BorderSide(color: Palette.divider),
+                    side: BorderSide(color: on.divider),
                     visualDensity: VisualDensity.compact,
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                   ),
@@ -1621,13 +1646,17 @@ class _HomeScreenState extends State<HomeScreen> {
                 onPressed: () => scaffold.currentState?.openEndDrawer(),
               ),
           ],
-          bottom: PreferredSize(preferredSize: const Size.fromHeight(1), child: Divider(height: 1, thickness: 1, color: Palette.rail)),
+          bottom: PreferredSize(preferredSize: const Size.fromHeight(1), child: Divider(height: 1, thickness: 1, color: on.bar == null ? on.rail : Colors.transparent)),
         ),
         body: Column(children: [
-          UpdateBanner(updates: store.updates, backup: (c) => showCreateBackup(c, store, leaving: 'move'), me: store.me, demo: store.demo),
+          ColoredBox(color: on.bar ?? Colors.transparent, child: Column(children: [
+          UpdateBanner(updates: store.updates, out: MoveOut(store)),
+          // The new app, with the old one still on the phone (move_in.dart).
+          OldAppBanner(),
           InCallBar(store: store),
           HistoryCard(call: store.guild.call, changes: store.guild.changes, onLinkAgain: () => linkAgain(store), onImport: () => showBackupImport(context, store.guild.call)),
-          Expanded(child: NestFrame(color: Palette.chat, margin: const EdgeInsets.fromLTRB(6, 0, 6, 6), child: _body(ch))),
+          ])),
+          Expanded(child: NestFrame(color: on.bar == null ? on.chat : null, margin: const EdgeInsets.fromLTRB(6, 0, 6, 6), child: _body(ch))),
         ]),
       ),
     );
@@ -1654,6 +1683,22 @@ IconData channelIcon(Map<String, dynamic>? ch) {
   return chatIcon(kind is String ? kind : null, locked: ch?['locked'] == true);
 }
 
+/// The colours at the foot of [ServerAndChannels], to go on under it: the
+/// rail's, and that of the bar with our own name (in a frame of its own in
+/// the themes that have them).
+class ServerAndChannelsFoot extends StatelessWidget {
+  const ServerAndChannelsFoot({super.key});
+
+  /// The rail's width.
+  static const rail = Trays.rail;
+
+  @override
+  Widget build(BuildContext context) => Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        SizedBox(width: rail, child: ColoredBox(color: Palette.rail)),
+        Expanded(child: ColoredBox(color: Palette.outline == null ? Palette.on(context).panel : Palette.rail)),
+      ]);
+}
+
 /// The left panel: server rail plus the selected server's channel list.
 class ServerAndChannels extends StatelessWidget {
   const ServerAndChannels({super.key, required this.store, required this.onPicked});
@@ -1666,7 +1711,7 @@ class ServerAndChannels extends StatelessWidget {
       listenable: store,
       builder: (context, _) => Row(children: [
         Container(
-          width: 72,
+          width: ServerAndChannelsFoot.rail,
           color: Palette.rail,
           child: ListView(
             padding: const EdgeInsets.symmetric(vertical: 10),
@@ -1927,11 +1972,12 @@ class _ChannelListState extends State<ChannelList> {
     final tree = store.tree;
     if (tree == null) return const SizedBox();
     final cats = ((tree['categories'] as List?) ?? []).cast<Map<String, dynamic>>();
+    final on = Palette.on(context);
     return NestFrame(
-      color: Palette.sidebar,
+      color: on.sidebar,
       margin: const EdgeInsets.fromLTRB(0, 6, 6, 6),
       child: Container(
-        color: Palette.sidebar,
+        color: on.sidebar,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           // Spoken: its name below, a heading.
           InkWell(
@@ -1939,7 +1985,7 @@ class _ChannelListState extends State<ChannelList> {
             child: Container(
               height: 52,
               padding: EdgeInsets.only(left: 16, right: store.isHome ? 4 : 16),
-              decoration: BoxDecoration(border: Border(bottom: BorderSide(color: Palette.rail))),
+              decoration: BoxDecoration(border: Border(bottom: BorderSide(color: on.rail))),
               child: Row(children: [
                 Expanded(
                   // At Home it's only a title; in a server its menu too.
@@ -1980,7 +2026,7 @@ class _ChannelListState extends State<ChannelList> {
           Padding(
             padding: const EdgeInsets.fromLTRB(10, 10, 10, 2),
             child: Material(
-              color: Palette.rail,
+              color: on.rail,
               borderRadius: BorderRadius.circular(6),
               child: Semantics(button: true, child: InkWell(
                 key: const ValueKey('open-switcher'),
@@ -2191,7 +2237,7 @@ class _ChannelListState extends State<ChannelList> {
       buildDefaultDragHandles: false,
       itemCount: entries.length,
       proxyDecorator: (child, i, anim) => Material(
-        color: Palette.selected,
+        color: Palette.on(context).selected,
         elevation: 6,
         borderRadius: BorderRadius.circular(6),
         child: child,
@@ -2276,7 +2322,7 @@ class _ChannelRow extends StatelessWidget {
     final row = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
       child: Material(
-        color: selected ? Palette.selected : Colors.transparent,
+        color: selected ? Palette.on(context).selected : Colors.transparent,
         // Nested: the open channel gets the logo's inset outline.
         shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(6),
@@ -2375,8 +2421,9 @@ class _SelfBar extends StatelessWidget {
   final VoidCallback onPicked;
   @override
   Widget build(BuildContext context) {
+    final on = Palette.on(context);
     return Container(
-      color: Palette.panel,
+      color: on.panel,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       child: Row(children: [
         Expanded(
@@ -2391,7 +2438,7 @@ class _SelfBar extends StatelessWidget {
                 radius: 16,
                 // Our presence when shared (core's MyPresenceView.dot).
                 presence: store.myPresence['dot'] as String?,
-                ring: Palette.panel,
+                ring: on.panel,
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -2498,8 +2545,18 @@ class _SelfBar extends StatelessWidget {
                       showBackgroundSettings(context);
                     },
                   ),
-                // Android, where updates come from the update group.
+                // Android, where updates come from the update group, or Play.
                 AutoUpdateTile(updates: store.updates),
+                // The old app and the new one, both on this phone.
+                MoveTile(
+                  offer: store.updates.beside,
+                  offered: store.updates.phase == 'move',
+                  onTap: () {
+                    final nav = Navigator.of(ctx)..pop();
+                    openMoveOf(nav, store);
+                  },
+                ),
+                OldAppTile(),
                 if (store.atRest != null)
                   ListTile(
                     leading: const Icon(Icons.enhanced_encryption_outlined),

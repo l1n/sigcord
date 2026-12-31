@@ -114,8 +114,8 @@ class _ViewOnceBubbleState extends State<ViewOnceBubble> {
       label: look.label,
       child: Material(
         key: ValueKey('view-once-${look.state}'),
-        color: open ? Palette.chip : Palette.sidebar,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: Palette.rail)),
+        color: open ? Palette.on(context).chip : Palette.on(context).sidebar,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: Palette.on(context).rail)),
         child: InkWell(
           borderRadius: BorderRadius.circular(18),
           onTap: open && !_opening ? _open : null,

@@ -43,7 +43,7 @@ use anyhow::{anyhow, bail, ensure, Context as _};
 use flate2::read::GzDecoder;
 use guild_core::backend::{Attachment, BackendEvent, CallInfo, LinkPreview, Quote, Sticker, TransferStatus};
 use guild_core::chat_style::FromSignal;
-use guild_core::engine::{Poll, Vote};
+use guild_core::stored::{Poll, Vote};
 use guild_core::history::{HistoryItem, HistoryPin, HistoryReaction};
 use guild_core::ids::{dm_group, dm_peer, now_ms, Aci, GroupId, PackRef};
 use guild_core::rich;

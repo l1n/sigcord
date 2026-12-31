@@ -8,9 +8,14 @@ Android and iOS. Next read `DESIGN.md` (an index of the design notes) and
 
 ## Layout
 
-- `crates/guild-core`: protocol, manifest and permissions, engine,
-  reconciliation, the `Client` API, the mock Signal network and the demo.
-  Most logic belongs here, where every app shares it.
+- `crates/guild-core`: the `Client` API, the mock Signal network and the demo,
+  on seven smaller crates it gives whole, so everything else names only
+  `guild_core`: `guild-core-base` (ids, manifest and permissions, words),
+  `-files` (encryption at rest, media, voice and video), `-signal` (the
+  `Backend` trait, the outbox), `-screens` (what the apps draw), `-friends`
+  (the friend map), `-calls` and `-engine` (the engine, store and search).
+  Most logic belongs in these, where every app shares it;
+  docs/design/core-crates.md says where a new module goes.
 - `crates/guild-calls` (calls on RingRTC), `crates/guild-admind` (headless
   admin daemon and Discord bridge), `crates/guild-map` (friend map tiles),
   `crates/guild-video-reactions` (reactions drawn into our video),
@@ -41,8 +46,8 @@ The rename to sigcord is only what people see. Folders, crates, the Kotlin
 package and Gradle namespace, data folders, the control marker, the backup
 format, key-derivation labels and the desktop bundle id keep the old name on
 purpose: changing them would cut off linked devices, servers and backups.
-The one exception, by decision: the Android package and the iOS bundle id
-are `app.sigcord`, and the old Android package moves people there
+The exceptions, by decision: the iOS bundle id is `app.sigcord`, and the
+Android package is `com.noblejury.sigcord`, where the old one moves people
 (docs/design/updates.md, The move).
 
 ## Workflow
@@ -133,8 +138,8 @@ machine; they're not taste.
 ## Testing
 
 - New logic gets tests: unit tests beside it, mock-network scenarios in
-  `crates/guild-core/tests/stages.rs`, property tests for invariants
-  (`props.rs`), Flutter widget tests in `mobile/app/test`, and offline tests
+  `crates/guild-core/tests/stages.rs` or a file of their own in `tests/it`,
+  property tests for invariants (`tests/it/props.rs`), Flutter widget tests in `mobile/app/test`, and offline tests
   in `guild-presage` for what it sends Signal.
 - UI changes get a demo smoke test on the Android emulator or iOS simulator
   (`--dart-define=SG_AUTODEMO=true` opens the demo), and `./dev shots --only`

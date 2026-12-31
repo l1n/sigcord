@@ -272,9 +272,12 @@ class PanelDockState extends State<PanelDock> with WidgetsBindingObserver, Singl
     final w = Pure.pickerWords;
     return LayoutBuilder(builder: (context, c) {
       _room = c.maxHeight;
+      final bar = Palette.on(context).bar;
       return CustomMultiChildLayout(
         delegate: _DockLayout(open ? math.max(rest, _height.value - _under) : rest),
         children: [
+          // Over the chat's wallpaper, down to the bottom of the screen.
+          if (bar != null) LayoutId(id: _Part.bar, child: ColoredBox(color: bar)),
           LayoutId(id: _Part.messages, child: widget.messages),
           LayoutId(
             id: _Part.composer,
@@ -337,7 +340,7 @@ class PanelDockState extends State<PanelDock> with WidgetsBindingObserver, Singl
   }
 }
 
-enum _Part { messages, composer, panel }
+enum _Part { bar, messages, composer, panel }
 
 /// The box takes what it needs, the panel what it asks for of the rest,
 /// and the messages what's left: some of them always, where there's room.
@@ -354,6 +357,10 @@ class _DockLayout extends MultiChildLayoutDelegate {
     layoutChild(_Part.panel, BoxConstraints.tight(Size(size.width, panel)));
     final messages = math.max(0.0, size.height - box - panel);
     layoutChild(_Part.messages, BoxConstraints.tight(Size(size.width, messages)));
+    if (hasChild(_Part.bar)) {
+      layoutChild(_Part.bar, BoxConstraints.tight(Size(size.width, box + panel)));
+      positionChild(_Part.bar, Offset(0, messages));
+    }
     positionChild(_Part.messages, Offset.zero);
     positionChild(_Part.composer, Offset(0, messages));
     positionChild(_Part.panel, Offset(0, messages + box));

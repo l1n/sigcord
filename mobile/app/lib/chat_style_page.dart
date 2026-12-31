@@ -3,6 +3,7 @@
 // chat_style.rs; guild_core::chat_style::page), the computer's too.
 
 import 'dart:async';
+import 'dart:math' as math;
 
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
@@ -13,6 +14,7 @@ import 'mod_reason.dart' show confirmAsk;
 import 'native.dart' show NativeError;
 import 'pure.dart';
 import 'screen_reader.dart';
+import 'skin.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -110,7 +112,13 @@ class _ChatStylePageState extends State<ChatStylePage> {
 
   Future<void> _pickPhoto() async {
     final screen = View.of(context).physicalSize;
-    final f = await (widget.pick ?? () => NativeFiles.pick(images: true))();
+    final PickedFile? f;
+    try {
+      f = await (widget.pick ?? () => NativeFiles.pick(images: true))();
+    } catch (e) {
+      if (mounted) setState(() => _said = '$e');
+      return;
+    }
     if (f == null || !mounted) return;
     setState(() => _busy = true);
     // Core makes a copy of its own; the picker's goes.
@@ -139,44 +147,76 @@ class _ChatStylePageState extends State<ChatStylePage> {
       appBar: AppBar(title: Text(Pure.chatStyleWords['title'] as String)),
       body: p == null
           ? const SizedBox.shrink()
-          : ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 24), children: [
-              Text(p['whom'] as String, style: TextStyle(color: Palette.muted)),
-              const SizedBox(height: 10),
-              _Preview(page: p, photo: _photo),
-              _heading(p['color'] as Json),
-              _colors(p),
-              _heading(p['wallpaper'] as Json),
-              _papers(p),
-              for (final s in (p['switches'] as List).cast<Json>())
-                SwitchListTile(
-                  key: ValueKey('wallpaper-${s['id']}'),
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(s['label'] as String),
-                  value: s['on'] == true,
-                  onChanged: (on) => _set('set_wallpaper_switch', {'which': s['id'], 'on': on}),
-                ),
-              for (final r in (p['resets'] as List).cast<Json>())
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton(
-                    key: ValueKey('reset-${r['what']}'),
-                    onPressed: () async {
-                      if (await confirmAsk(context, widget.store, r['confirm'] as Json)) await _set('reset_chat_style', {'what': r['what']});
-                    },
-                    child: Text(r['label'] as String),
-                  ),
-                ),
-              const SizedBox(height: 12),
-              Text(p['note'] as String, style: TextStyle(fontSize: 13, color: Palette.muted, height: 1.35)),
-            ]),
+          : SafeArea(
+              child: LayoutBuilder(builder: (context, room) {
+                // The preview stays in view: over the choices, or beside them
+                // on a phone on its side, where there's no height for both.
+                final beside = room.maxWidth > room.maxHeight && room.maxWidth >= 560;
+                final preview = _Preview(page: p, photo: _photo);
+                final whom = Text(p['whom'] as String, style: TextStyle(color: Palette.muted));
+                if (beside) {
+                  return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 0, 16),
+                        child: SizedBox(width: math.min(300, room.maxWidth * 0.42), child: preview)),
+                    Expanded(child: _choices(p, whom)),
+                  ]);
+                }
+                return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                      child: SizedBox(height: (room.maxHeight * 0.4).clamp(130.0, 320.0), child: preview)),
+                  Expanded(child: _choices(p, whom)),
+                ]);
+              }),
+            ),
     );
   }
 
+  Widget _choices(Json p, Widget whom) => ListView(
+        key: const ValueKey('choices'),
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+        children: [
+          whom,
+          _heading(p['wallpaper'] as Json),
+          _papers(p),
+          for (final s in (p['switches'] as List).cast<Json>())
+            SwitchListTile(
+              key: ValueKey('wallpaper-${s['id']}'),
+              contentPadding: EdgeInsets.zero,
+              title: Text(s['label'] as String),
+              subtitle: s['note'] == null ? null : Text(s['note'] as String, style: TextStyle(fontSize: 13, color: Palette.muted)),
+              value: s['on'] == true,
+              onChanged: (on) => _set('set_wallpaper_switch', {'which': s['id'], 'on': on}),
+            ),
+          const SizedBox(height: 14),
+          Divider(height: 1, color: Palette.divider),
+          _heading(p['color'] as Json),
+          _colors(p),
+          const SizedBox(height: 8),
+          for (final r in (p['resets'] as List).cast<Json>())
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                key: ValueKey('reset-${r['what']}'),
+                onPressed: () async {
+                  if (await confirmAsk(context, widget.store, r['confirm'] as Json)) await _set('reset_chat_style', {'what': r['what']});
+                },
+                child: Text(r['label'] as String),
+              ),
+            ),
+          const SizedBox(height: 12),
+          Text(p['note'] as String, style: TextStyle(fontSize: 13, color: Palette.muted, height: 1.35)),
+        ],
+      );
+
   Widget _heading(Json section) => Padding(
-        padding: const EdgeInsets.fromLTRB(0, 22, 0, 10),
+        padding: const EdgeInsets.fromLTRB(0, 18, 0, 10),
         child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          Text((section['title'] as String).toUpperCase(), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
-          Text(section['value'] as String, style: TextStyle(fontSize: 14, color: Palette.text)),
+          Semantics(
+              header: true,
+              child: Text(section['title'] as String, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Palette.header))),
+          Text(section['value'] as String, style: TextStyle(fontSize: 14, color: Palette.muted)),
         ]),
       );
 
@@ -187,11 +227,12 @@ class _ChatStylePageState extends State<ChatStylePage> {
     final [edit, duplicate, delete] = (p['custom_menu'] as List).cast<String>();
     String whose(String does) => '$does, ${about?['name']}';
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Wrap(spacing: 8, runSpacing: 8, children: [
+      _Swatches(children: [
         for (final (i, s) in colors.indexed)
           _Swatch(
             key: ValueKey('color-$i'),
             label: s['spoken'] as String,
+            name: s['name'] as String,
             on: s['on'] == true,
             circle: true,
             also: own(s) == null
@@ -222,6 +263,7 @@ class _ChatStylePageState extends State<ChatStylePage> {
           _Swatch(
             key: const ValueKey('color-new'),
             label: p['add'] as String,
+            name: p['add'] as String,
             on: false,
             circle: true,
             onTap: () => _edit(null),
@@ -255,48 +297,116 @@ class _ChatStylePageState extends State<ChatStylePage> {
     ]);
   }
 
-  Widget _papers(Json p) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final (i, s) in (p['papers'] as List).cast<Json>().indexed)
-            _Swatch(
-              key: ValueKey('paper-$i'),
-              label: s['spoken'] as String,
-              on: s['on'] == true,
-              onTap: () => _set('set_wallpaper', {'paper': s['pick']}),
-              child: Container(
-                width: 56,
-                height: 80,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(8),
-                  color: Palette.theme.chat,
-                  border: s['ramp'] == null ? Border.all(color: Palette.divider) : null,
-                  gradient: s['ramp'] == null ? null : rampGradient(s['ramp'] as Json),
-                ),
-                child: s['ramp'] == null
-                    ? FittedBox(fit: BoxFit.scaleDown, child: Text(s['name'] as String, style: TextStyle(fontSize: 13, color: Palette.muted)))
-                    : null,
-              ),
-            ),
-        ]),
-        const SizedBox(height: 12),
-        OutlinedButton.icon(
+  Widget _papers(Json p) {
+    final photo = p['photo'] as Json;
+    final chosen = photo['id'] != null;
+    final look = p['look'] as Json;
+    final frame = BoxDecoration(borderRadius: BorderRadius.circular(9), color: Palette.theme.chat);
+    // The person's own is the first of them: a tap picks it, or another one.
+    final own = chosen && look['skin'] != null
+        ? Stack(fit: StackFit.expand, children: [
+            Wallpaper(paper: look['paper'] as Json?, photo: _photo.image),
+            _Mini(bar: Color((look['skin'] as Json)['bar'] as int), card: (look['skin'] as Json)['card'] as int?, ink: _rgb((look['inks'] as Json)['text'])),
+          ])
+        : ColoredBox(color: Palette.theme.chip, child: Icon(Icons.add_photo_alternate_outlined, color: Palette.theme.header, size: 26));
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _Swatches(children: [
+        _Swatch(
           key: const ValueKey('wallpaper-photo'),
-          onPressed: _busy ? null : _pickPhoto,
-          icon: const Icon(Icons.photo_outlined, size: 18),
-          label: Text((p['photo'] as Json)['label'] as String),
+          label: photo['spoken'] as String,
+          name: photo['label'] as String,
+          on: chosen,
+          onTap: _busy ? null : _pickPhoto,
+          child: Opacity(opacity: _busy ? 0.5 : 1, child: _Mini.frame(frame, own)),
         ),
-        if (_said != null)
-          Padding(padding: const EdgeInsets.only(top: 8), child: Semantics(liveRegion: true, child: Text(_said!, style: TextStyle(color: Palette.danger)))),
+        for (final (i, s) in (p['papers'] as List).cast<Json>().indexed)
+          _Swatch(
+            key: ValueKey('paper-$i'),
+            label: s['spoken'] as String,
+            name: s['name'] as String,
+            on: s['on'] == true,
+            onTap: () => _set('set_wallpaper', {'paper': s['pick']}),
+            child: switch (s['mini']) {
+              final Json m => _Mini.frame(frame.copyWith(gradient: rampGradient(m['ramp'] as Json)),
+                  _Mini(bar: Color(m['bar'] as int), card: m['card'] as int?, ink: _rgb(m['ink']))),
+              // None: the theme's own pane.
+              _ => _Mini.frame(frame.copyWith(border: Border.all(color: Palette.theme.divider)),
+                  _Mini(bar: Palette.theme.sidebar, card: null, ink: Palette.theme.text)),
+            },
+          ),
+      ]),
+      if (_said != null)
+        Padding(padding: const EdgeInsets.only(top: 8), child: Semantics(liveRegion: true, child: Text(_said!, style: TextStyle(color: Palette.danger)))),
+    ]);
+  }
+}
+
+/// Swatches in columns as wide as their names need.
+class _Swatches extends StatelessWidget {
+  const _Swatches({required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, room) {
+        final scale = MediaQuery.textScalerOf(context).scale(10) / 10;
+        final columns = math.max(2, room.maxWidth ~/ (74 * math.max(1, scale * 0.8)));
+        final wide = room.maxWidth / columns;
+        return Wrap(runSpacing: 10, children: [for (final c in children) SizedBox(width: wide - 0.01, child: c)]);
+      });
+}
+
+/// A chat with a wallpaper, too small to read: its header, two messages (on
+/// their cards, where they have them) and its composer.
+class _Mini extends StatelessWidget {
+  const _Mini({required this.bar, required this.card, required this.ink});
+  final Color bar, ink;
+  final int? card;
+
+  static Widget frame(BoxDecoration d, Widget child) =>
+      Container(width: 64, height: 88, clipBehavior: Clip.antiAlias, decoration: d, child: child);
+
+  Widget _line(double wide, double alpha) =>
+      Container(width: wide, height: 3, decoration: BoxDecoration(color: ink.withValues(alpha: alpha), borderRadius: BorderRadius.circular(2)));
+
+  Widget _message(double a, double b) => Container(
+        padding: const EdgeInsets.all(3),
+        decoration: card == null ? null : BoxDecoration(color: Color(card!), borderRadius: BorderRadius.circular(5)),
+        child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Container(width: 9, height: 9, decoration: BoxDecoration(color: ink.withValues(alpha: 0.55), shape: BoxShape.circle)),
+          const SizedBox(width: 3),
+          Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const SizedBox(height: 1), _line(a, 0.9), const SizedBox(height: 2), _line(b, 0.6)]),
+        ]),
+      );
+
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Container(height: 13, color: bar, padding: const EdgeInsets.only(left: 6), alignment: Alignment.centerLeft, child: _line(20, 0.9)),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 5),
+            child: Column(mainAxisAlignment: MainAxisAlignment.end, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              _message(14, 28),
+              SizedBox(height: card == null ? 2 : 4),
+              _message(18, 23),
+            ]),
+          ),
+        ),
+        Container(
+          height: 14,
+          color: bar,
+          padding: const EdgeInsets.all(3),
+          child: DecoratedBox(decoration: BoxDecoration(color: ink.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(6))),
+        ),
       ]);
 }
 
-/// One to choose. The chosen one has a ring and a tick: not by colour alone.
+/// One to choose, over its name. The chosen one has a ring and a tick: not
+/// by colour alone.
 class _Swatch extends StatelessWidget {
-  const _Swatch({super.key, required this.label, required this.on, required this.onTap, required this.child, this.onHold, this.circle = false, this.also = const {}});
-  final String label;
+  const _Swatch({super.key, required this.label, required this.name, required this.on, required this.onTap, required this.child, this.onHold, this.circle = false, this.also = const {}});
+  final String label, name;
   final bool on, circle;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final VoidCallback? onHold;
 
   /// What holding it offers, for a screen reader to do from here.
@@ -305,7 +415,7 @@ class _Swatch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final round = BorderRadius.circular(circle ? 24 : 12);
+    final round = BorderRadius.circular(circle ? 24 : 13);
     return Said(
       label,
       selected: on,
@@ -315,7 +425,7 @@ class _Swatch extends StatelessWidget {
         borderRadius: round,
         onTap: onTap,
         onLongPress: onHold,
-        child: Stack(clipBehavior: Clip.none, children: [
+        child: Column(mainAxisSize: MainAxisSize.min, children: [Stack(clipBehavior: Clip.none, children: [
           Container(
             padding: const EdgeInsets.all(2),
             decoration: BoxDecoration(borderRadius: round, border: Border.all(color: on ? Palette.accent : Colors.transparent, width: 2)),
@@ -333,12 +443,20 @@ class _Swatch extends StatelessWidget {
               ),
             ),
         ]),
+          const SizedBox(height: 3),
+          Text(name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 11.5, height: 1.2, fontWeight: on ? FontWeight.w600 : null, color: on ? Palette.header : Palette.muted)),
+        ]),
       ),
     );
   }
 }
 
-/// Two messages and the Send button, as they'll look there.
+/// A small chat as this one is with what's chosen: its header, two messages
+/// and its composer.
 class _Preview extends StatelessWidget {
   const _Preview({required this.page, required this.photo});
   final Json page;
@@ -348,52 +466,92 @@ class _Preview extends StatelessWidget {
   Widget build(BuildContext context) {
     final look = page['look'] as Json;
     final (inks, mine) = (look['inks'] as Json?, look['mine'] as Json?);
-    final p = Palette.theme;
-    Color ink(String k, Color plain) => inks == null ? plain : _rgb(inks[k]);
-    return Container(
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(borderRadius: BorderRadius.circular(12), color: p.chat, border: Border.all(color: p.divider)),
-      child: Stack(children: [
-        Positioned.fill(
-            child: LayoutBuilder(builder: (_, box) => Wallpaper(paper: look['paper'] as Json?, photo: photo.image, height: box.maxHeight))),
-        Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            for (final m in (page['preview'] as List).cast<Json>())
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                // Each as the one stop a message is.
-                child: MergeSemantics(
-                    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  CircleAvatar(radius: 18, backgroundColor: p.hoverStrong, child: Icon(Icons.person_rounded, size: 20, color: p.muted)),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text.rich(TextSpan(children: [
-                        TextSpan(
-                            text: m['name'] as String,
-                            style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 15.5,
-                                color: m['mine'] == true && mine != null ? _rgb(mine['name']) : ink('text_strong', p.header))),
-                        TextSpan(text: '  ${m['when']}', style: TextStyle(fontSize: 11.5, color: ink('muted', p.muted))),
-                      ])),
-                      Text(m['text'] as String, style: TextStyle(fontSize: 15.5, height: 1.35, color: ink('text', p.text))),
-                    ]),
-                  ),
-                ])),
+    final p = inks == null ? Palette.theme : Palette.theme.onPaper(inks);
+    final on = Surfaces.worn(look, Ground.over, Palette.theme);
+    // The theme's own header is a line apart from the messages.
+    final line = Border(bottom: BorderSide(color: on.bar == null ? p.rail : Colors.transparent));
+    Widget message(Json m) => MergeSemantics(
+          child: Container(
+            padding: on.card == null ? const EdgeInsets.only(top: 10) : const EdgeInsets.fromLTRB(9, 8, 11, 8),
+            margin: on.card == null ? null : const EdgeInsets.only(top: 7),
+            decoration: on.card == null ? null : BoxDecoration(color: on.card, borderRadius: BorderRadius.circular(14)),
+            child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              CircleAvatar(radius: 16, backgroundColor: avatarColors[m['mine'] == true ? 1 : 0], child: const Icon(Icons.person_rounded, size: 19, color: Colors.white)),
+              const SizedBox(width: 9),
+              Flexible(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text.rich(TextSpan(children: [
+                    TextSpan(
+                        text: m['name'] as String,
+                        style: TextStyle(
+                            fontWeight: FontWeight.w700, fontSize: 14.5, color: m['mine'] == true && mine != null ? _rgb(mine['name']) : p.header)),
+                    TextSpan(text: '  ${m['when']}', style: TextStyle(fontSize: 11, color: p.muted)),
+                  ])),
+                  Text(m['text'] as String, style: TextStyle(fontSize: 14.5, height: 1.3, color: p.text)),
+                ]),
               ),
+            ]),
+          ),
+        );
+    // It's as high as there's room for: in very large text it shows less,
+    // and larger.
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.5,
+      child: Container(
+        key: const ValueKey('preview'),
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(16), color: p.chat),
+        foregroundDecoration: BoxDecoration(borderRadius: BorderRadius.circular(16), border: Border.all(color: p.divider)),
+        child: Stack(fit: StackFit.expand, children: [
+          Wallpaper(paper: look['paper'] as Json?, photo: photo.image),
+          Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Container(
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(color: p.input, borderRadius: BorderRadius.circular(22)),
-              alignment: Alignment.centerRight,
-              child: mine == null
-                  ? SizedBox(width: 32, height: 32, child: Icon(Icons.send_rounded, color: p.accent))
-                  : MineIcon(Icons.send_rounded, mine: mine),
+              padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
+              decoration: BoxDecoration(color: on.bar, border: line),
+              // Only to be seen, as the composer is: neither does anything.
+              child: Text(page['head'] as String,
+                  semanticsLabel: '',
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: p.header)),
+            ),
+            Expanded(
+              child: ClipRect(
+                // The last message is what's left where there's room for one.
+                child: OverflowBox(
+                  alignment: Alignment.bottomLeft,
+                  minHeight: 0,
+                  maxHeight: double.infinity,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(11, 0, 11, 9),
+                    child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [for (final m in (page['preview'] as List).cast<Json>()) message(m)]),
+                  ),
+                ),
+              ),
+            ),
+            Container(
+              color: on.bar,
+              padding: const EdgeInsets.fromLTRB(10, 6, 8, 7),
+              child: Row(children: [
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+                    decoration: BoxDecoration(color: on.input, borderRadius: BorderRadius.circular(20)),
+                    child: Text(page['hint'] as String,
+                        semanticsLabel: '',
+                        maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13.5, color: p.muted)),
+                  ),
+                ),
+                const SizedBox(width: 7),
+                mine == null
+                    ? SizedBox(width: 32, height: 32, child: Icon(Icons.send_rounded, color: p.accent))
+                    : MineIcon(Icons.send_rounded, mine: mine),
+              ]),
             ),
           ]),
-        ),
-      ]),
+        ]),
+      ),
     );
   }
 }

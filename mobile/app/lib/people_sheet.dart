@@ -155,7 +155,7 @@ class _PeopleSheetState extends State<PeopleSheet> {
         excludeSemantics: true,
         onTap: () => setState(() => tab = t['label'] as String),
         child: Material(
-          color: on ? Palette.mention : Palette.input,
+          color: on ? Palette.on(context).mention : Palette.input,
           shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(24), side: BorderSide(color: on ? Palette.blurple : Colors.transparent)),
           clipBehavior: Clip.antiAlias,

@@ -133,7 +133,10 @@ impl GuildApp {
             .when(s.muted && !selected, |d| d.opacity(0.55))
             .child(face(s, 30.))
             .says_tab(s.spoken.clone(), selected)
-            .on_click(cx.listener(move |this, _, _, cx| this.select_server(id.clone(), cx)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.select_server(id.clone(), cx);
+                this.show_channels(true, cx);
+            }))
             // The phone's long-press sheet, for any server, open or not
             // (rail_menu.rs).
             .debug_selector(move || selector.clone())

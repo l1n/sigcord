@@ -14,6 +14,7 @@ import 'chat_style.dart';
 import 'composer_held.dart';
 import 'composer_lists.dart';
 import 'composer_notice.dart';
+import 'composer_panel.dart';
 import 'copy_ids.dart';
 import 'downloads.dart' show PhotoQualityRow;
 import 'emoji.dart';
@@ -24,14 +25,17 @@ import 'messages.dart';
 import 'mod_reason.dart' show confirmAsk;
 import 'native.dart' show NativeError;
 import 'notice_lift.dart';
+import 'panel_dock.dart';
 import 'paste.dart';
 import 'pure.dart';
 import 'row_sheet.dart';
 import 'scheduled.dart';
 import 'screen_reader.dart' show JustCame, News, readerTo;
 import 'share_contact.dart';
+import 'skin.dart';
 import 'slash_builtin.dart' show newestSeen, runSlash;
 import 'staging.dart';
+import 'sticker_suggest.dart';
 import 'store.dart';
 import 'swipe_reply.dart';
 import 'theme.dart';
@@ -50,16 +54,16 @@ class ThreadChip extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(top: 6),
       child: Material(
-        color: Palette.sidebar,
+        color: Palette.on(context).sidebar,
         borderRadius: BorderRadius.circular(6),
-        child: Semantics(button: true, child: InkWell(
+        child: HeldIds.thread(context, store, thread, builder: (held) => Semantics(button: true, child: InkWell(
           borderRadius: BorderRadius.circular(6),
           onTap: () => openThread(context, store, thread),
-          onLongPress: () => showThreadIds(context, store, thread),
+          onLongPress: held,
           child: Container(
             constraints: const BoxConstraints(maxWidth: 340),
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-            decoration: BoxDecoration(borderRadius: BorderRadius.circular(6), border: Border.all(color: Palette.rail)),
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(6), border: Border.all(color: Palette.on(context).rail)),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               Icon(Icons.forum_outlined, size: 16, color: Palette.muted),
               const SizedBox(width: 6),
@@ -78,7 +82,7 @@ class ThreadChip extends StatelessWidget {
               Icon(Icons.chevron_right, size: 18, color: Palette.muted),
             ]),
           ),
-        )),
+        ))),
       ),
     );
   }
@@ -184,7 +188,7 @@ Future<void> showThreads(BuildContext context, GuildStore store) async {
                               style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Palette.muted)),
                         ),
                         for (final t in [for (final i in (part['rows'] as List).cast<int>()) threads[i]])
-                          ListTile(
+                          HeldIds.thread(ctx, store, t, builder: (held) => ListTile(
                             leading: const Icon(Icons.forum_outlined),
                             title: EmojiText(t['name'] as String? ?? '', store: store, style: const TextStyle(fontWeight: FontWeight.w600)),
                             subtitle: EmojiText(
@@ -196,8 +200,8 @@ Future<void> showThreads(BuildContext context, GuildStore store) async {
                               Navigator.pop(ctx);
                               openThread(context, store, t);
                             },
-                            onLongPress: () => showThreadIds(ctx, store, t),
-                          ),
+                            onLongPress: held,
+                          )),
                       ],
                   ]),
           ),
@@ -259,6 +263,10 @@ class _ThreadScreenState extends State<ThreadScreen> {
   /// While holding the mic: time recorded, and whether letting go cancels.
   Duration? _recording;
   bool _cancelling = false;
+
+  /// The panel under the box (panel_dock.dart).
+  final _dock = GlobalKey<PanelDockState>();
+  bool get _panelOpen => _dock.currentState?.open ?? false;
 
   /// Jumps to a reply's original (oldest first, as the thread reads).
   final _jumps = ChatJumps(reverse: false);
@@ -348,7 +356,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
   /// contact, which goes at once. Core says which, and why not a poll.
   Future<void> _attach({required bool now}) async {
     _stageAll(await pickAttachments(context, waiting: staged, thread: true, now: now, contact: () async {
-      if (mounted) await showShareContact(context, store, server: server, thread: thread['id'] as String);
+      if (mounted) await showShareContact(context, store, server: server, thread: thread, reply: replyTo, replied: _replied);
     }, failed: _notice.show));
   }
 
@@ -376,12 +384,40 @@ class _ThreadScreenState extends State<ThreadScreen> {
     return true;
   }
 
+  /// The reply to [r] went: done with, unless it's another's by now.
+  void _replied(Json? r) {
+    if (mounted && identical(replyTo, r)) setState(() => replyTo = null);
+  }
+
+  /// A sticker or a GIF from the panel, which stays for the next: one tap
+  /// sends it in the thread, as its other messages are.
+  Future<void> _sendPicked(String method, Json params, {bool apart = false}) async {
+    final r = replyTo;
+    final taken = await _take(method, {
+      'group': thread['group'],
+      'thread': thread['id'],
+      ...params,
+      if (r != null) 'reply_to': {'author': r['author'], 'sent_at': r['sent_at']},
+    }, apart: apart);
+    if (!taken || !mounted) return;
+    _replied(r);
+    await _sent();
+  }
+
+  Future<void> _sendSticker(Json s) => _sendPicked('start_sticker',
+      {'pack_id': s['pack_id'], 'pack_key': s['pack_key'], 'sticker_id': s['sticker_id'], 'emoji': s['fallback'] ?? s['emoji'] ?? ''});
+
+  /// (A found one is fetched first, which can take a moment.)
+  Future<void> _sendGif({String? saved, Json? found}) =>
+      saved != null ? _sendPicked('send_gif', {'id': saved}) : _sendPicked('send_found_gif', {'gif': found}, apart: true);
+
   /// A send given to core, which says whether it took it.
-  Future<bool> _take(String method, Json params) async {
+  Future<bool> _take(String method, Json params, {bool apart = false}) async {
     var taken = false;
     await store.run(() async {
       try {
-        await store.guild.call(method, {'server': server, ...params});
+        final all = {'server': server, ...params};
+        await (apart ? store.guild.callApart(method, all) : store.guild.call(method, all));
         taken = true;
       } on NativeError catch (e) {
         if (e.code != 'slowmode') rethrow;
@@ -679,10 +715,18 @@ class _ThreadScreenState extends State<ThreadScreen> {
     await _load();
   }
 
-  // Its notices rest above its composer (notice_lift.dart), as the
-  // channel's.
+  // Beside its chat's wallpaper, if there's one. Its notices rest above its
+  // composer (notice_lift.dart), as the channel's.
   @override
-  Widget build(BuildContext context) => NoticeLift(child: _screen(context));
+  Widget build(BuildContext context) => PopScope(
+        // Android's back closes the panel first, as in the channel; iOS's
+        // swipe leaves, as it does over the keyboard.
+        canPop: !_panelOpen || Theme.of(context).platform == TargetPlatform.iOS,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _dock.currentState?.close();
+        },
+        child: ChatBars(child: OnPaper(Ground.beside, child: NoticeLift(child: Builder(builder: _screen)))),
+      );
 
   Widget _screen(BuildContext context) {
     final m = msgs;
@@ -718,11 +762,12 @@ class _ThreadScreenState extends State<ThreadScreen> {
         ? null
         : Pure.slowmodeNote(_slowmode, slowLeft, channel?['slowmode_exempt'] == true);
     final canSend = ready && boxOpen && (editing != null || slowLeft <= 0);
-    // What goes at once (a contact, a recording) may: Send is free.
+    // What goes at once (a contact, a sticker) may: Send is free.
     final now = canReply && editing == null && slowLeft <= 0 && timedOut == null && gate == null;
     final mine = ChatStyles.of(store).mine(thread['group'] as String?);
     return Scaffold(
       appBar: AppBar(
+        leading: BackButton(onPressed: () => Navigator.of(context).pop()),
         titleSpacing: 0,
         title: Row(children: [
           Icon(Icons.forum_outlined, color: Palette.muted, size: 22),
@@ -751,7 +796,22 @@ class _ThreadScreenState extends State<ThreadScreen> {
             IconButton(tooltip: Pure.threadWords['options'] as String, icon: const Icon(Icons.more_vert), onPressed: _menu),
         ],
       ),
-      body: Column(children: [
+      body: PanelDock(
+        key: _dock,
+        store: store,
+        focus: focus,
+        enabled: gate == null && timedOut == null,
+        onChanged: () => setState(() {}),
+        panel: (context) => composerPanel(
+          store: store,
+          dock: _dock,
+          text: text,
+          editing: editing != null,
+          now: now,
+          onSticker: _sendSticker,
+          sendGif: _sendGif,
+        ),
+        messages: Column(children: [
         if (((thread['tags'] as List?) ?? []).isNotEmpty)
           Container(
             width: double.infinity,
@@ -799,13 +859,15 @@ class _ThreadScreenState extends State<ThreadScreen> {
                                 key: const ValueKey('thread-count'),
                                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Palette.muted)),
                             const SizedBox(width: 8),
-                            const Expanded(child: Divider()),
+                            Expanded(child: Divider(color: Palette.on(context).divider)),
                           ]),
                         ),
                     ]);
                   },
                 ),
         ),
+        ]),
+        composer: Column(mainAxisSize: MainAxisSize.min, children: [
         // Where the messages end: notices rest above the composer
         // (notice_lift.dart), as in the channel.
         const NoticeClear.composerTop(),
@@ -834,7 +896,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
           if (editing != null)
             Container(
               key: const ValueKey('thread-editing'),
-              color: Palette.sidebar,
+              color: Palette.on(context).sidebar,
               padding: const EdgeInsets.fromLTRB(16, 6, 4, 6),
               child: Row(children: [
                 Icon(Icons.edit_rounded, size: 16, color: Palette.blurple),
@@ -845,7 +907,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
             ),
           if (replyTo != null)
             Container(
-              color: Palette.sidebar,
+              color: Palette.on(context).sidebar,
               padding: const EdgeInsets.fromLTRB(16, 6, 4, 6),
               child: Row(children: [
                 Text('Replying to ', style: TextStyle(color: Palette.muted)),
@@ -856,6 +918,15 @@ class _ThreadScreenState extends State<ThreadScreen> {
               ]),
             ),
           if (boxOpen) ComposerListsView(lists: _lists),
+          if (now && staged.isEmpty && !_panelOpen)
+            StickerSuggestions(
+              store: store,
+              text: text,
+              onSend: (s) {
+                text.clear();
+                _sendSticker(s);
+              },
+            ),
           SafeArea(
             top: false,
             child: Padding(
@@ -867,6 +938,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
                     onPressed: staging ? () => _attach(now: now) : null,
                     icon: Icon(Icons.add_circle_rounded, color: Palette.muted),
                   ),
+                if (_recording == null) ExpressionsButton(open: _panelOpen, onPressed: boxOpen ? () => _dock.currentState?.toggle() : null),
                 Expanded(
                   // Keyed: the buttons beside it come and go (editing takes some
                   // away), and a box made anew would lose its focus, and the
@@ -899,7 +971,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
                             onSubmitted: (_) => _send(),
                             decoration: InputDecoration(
                               isDense: true,
-                              fillColor: Palette.input,
+                              fillColor: Palette.on(context).input,
                               contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                               hintText: slowNote?['hint'] != null
                                   ? slowNote!['hint'] as String
@@ -936,7 +1008,8 @@ class _ThreadScreenState extends State<ThreadScreen> {
                     store: store,
                     chat: () => _draftKey,
                     send: _sendVoice,
-                    enabled: now,
+                    // During slowmode too: it waits above the box for Send.
+                    enabled: Pure.voiceRefusal(channel, thread: thread) == null,
                     onState: (elapsed, cancelling) {
                       if (!mounted) return;
                       setState(() {
@@ -950,7 +1023,8 @@ class _ThreadScreenState extends State<ThreadScreen> {
             ),
           ),
         ],
-      ]),
+        ]),
+      ),
     );
   }
 }
@@ -968,7 +1042,7 @@ class _GateBar extends StatelessWidget {
       top: false,
       child: Container(
         key: const ValueKey('thread-gate'),
-        color: Palette.sidebar,
+        color: Palette.on(context).sidebar,
         padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
         child: Row(children: [
           Expanded(child: Text(gate['text'] as String, style: TextStyle(color: Palette.muted))),

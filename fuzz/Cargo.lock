@@ -393,20 +393,149 @@ dependencies = [
  "anyhow",
  "async-trait",
  "base64",
- "color_quant",
  "emojis",
  "flate2",
  "getrandom",
+ "guild-core-engine",
+ "guild-core-files",
+ "guild-core-friends",
+ "guild-core-screens",
+ "hex",
+ "image",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "unicode-segmentation",
+ "uuid",
+ "web-crypto",
+ "web-std",
+ "web-tokio",
+]
+
+[[package]]
+name = "guild-core-base"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "emojis",
+ "flate2",
  "hex",
  "image",
  "imbl",
  "libc",
- "moxcms",
+ "png",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "unicode-segmentation",
+ "uuid",
+ "verified-garbage",
+ "web-crypto",
+ "web-std",
+ "web-tokio",
+]
+
+[[package]]
+name = "guild-core-calls"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "guild-core-screens",
+ "serde",
+ "serde_json",
+ "tokio",
+ "unicode-segmentation",
+ "verified-garbage",
+ "web-crypto",
+ "web-std",
+ "web-tokio",
+]
+
+[[package]]
+name = "guild-core-engine"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "guild-core-calls",
+ "redb",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tracing",
+ "uuid",
+ "web-std",
+]
+
+[[package]]
+name = "guild-core-files"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64",
+ "flate2",
+ "getrandom",
+ "guild-core-base",
+ "hex",
  "png",
  "redb",
  "ruaac",
  "rust_h264",
  "rust_h265",
+ "serde",
+ "serde_json",
+ "tracing",
+ "verified-garbage",
+ "web-crypto",
+ "web-std",
+ "zeroize",
+]
+
+[[package]]
+name = "guild-core-friends"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "getrandom",
+ "guild-core-signal",
+ "serde",
+ "serde_json",
+ "unicode-segmentation",
+ "web-std",
+]
+
+[[package]]
+name = "guild-core-screens"
+version = "0.1.0"
+dependencies = [
+ "color_quant",
+ "guild-core-signal",
+ "image",
+ "png",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tracing",
+ "unicode-segmentation",
+ "uuid",
+ "verified-garbage",
+ "web-crypto",
+ "web-std",
+]
+
+[[package]]
+name = "guild-core-signal"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "base64",
+ "flate2",
+ "guild-core-files",
+ "hex",
+ "image",
+ "moxcms",
  "serde",
  "serde_json",
  "thiserror",
@@ -438,7 +567,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "base64",
- "guild-core",
+ "guild-core-signal",
  "hex",
  "serde",
  "serde_json",

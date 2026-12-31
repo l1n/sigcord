@@ -78,8 +78,9 @@ it on for a friend who sees your precise location, sigcord sends them the
 title and artist of what your music app is playing, end-to-end encrypted
 through Signal.
 
-sigcord installed from outside Google Play also joins an "updates" group
-in Signal, to receive new versions; the version from Google Play doesn't.
+sigcord installed from outside an app store also joins an "updates" group
+in Signal, to receive new versions; the versions from Google Play, the App
+Store and TestFlight don't.
 
 ## Permissions
 

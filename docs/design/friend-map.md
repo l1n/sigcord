@@ -91,7 +91,9 @@ so nobody is told unseen.
 * A location that didn't send doesn't count: it's tried again after 15 s,
   then 30 s, and so on to 15 minutes, and so is a "Stop" (which would
   otherwise leave us on their map). One on its way when the app is closed for
-  good is owed again at the next start (`MapState::stopping`). Each row of
+  good is owed again at the next start (`MapState::stopping`). Who's about to
+  get a location is on disk before it goes (`leaving.rs`): else a Stop owed to
+  someone who got one within seconds of the app's end was never sent. Each row of
   "You share with" says when
   one last went, or that none has (`words::went`): sent is all we know, as
   nothing comes back.
@@ -200,7 +202,9 @@ so nobody is told unseen.
   stranger can't put themselves on our map.
 * Visits, named places, the footprint (zoom-15 tiles we've been in) and
   our own track never leave the device. They're kept in
-  `friend-map.json.z` in the data folder, which backups leave out.
+  `friend-map.json.z` in the data folder, which backups leave out. Only
+  the move to the new Android package takes it along, on the same phone
+  (docs/design/updates.md, The move).
 * "On My Way" shares precisely with the friends picked until arrival
   (100 m) or a stop, with the distance as the crow flies and an ETA from
   the last 5 minutes' speed.

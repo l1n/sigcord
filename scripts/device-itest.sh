@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The phone's own location and iOS's back swipe, driven through the system's
-# UI on the demo (./dev itest android location, ./dev itest ios location|back|phone|lock):
+# UI on the demo (./dev itest android location, ./dev itest ios location|back|phone|lock|start):
 #
 #   android location   on emulator 2 (sg_pixel2, emulator-5556; started and stopped
 #                      as ./dev itest does), through adb and uiautomator: sharing with
@@ -27,6 +27,11 @@
 #   ios lock [TEST...] the same simulator, a face enrolled: App lock turned on, at a
 #                      start, come back to, in the app switcher, from a notification
 #                      and with a call ringing (LockUITests)
+#   ios start          the same simulator, the app linked as a release is (what nothing
+#                      calls stripped, no test exports), with no SG_AUTODEMO: both of the
+#                      first screen's buttons open what they say (StartUITests). It asks
+#                      Signal for a link code, which nobody scans. For each release: the
+#                      simulator can't run a release build, and only debug ones keep all
 #
 # Locations are faked in San Francisco's Marina, where the demo's recorded map
 # tiles are (crates/guild-map/tests/fixtures): the map never goes online. On
@@ -35,7 +40,7 @@
 # emulator's own never feed from it; on iOS, simctl and XCUIDevice.location.
 # The app is a profile (Android) or debug (iOS) build with SG_AUTODEMO.
 # Screenshots: build/out/devchecks/. Logs: build/logs/device-*.log.
-# SG_DEVICE_REUSE=1 skips the build and takes the last one.
+# SG_DEVICE_REUSE=1 skips the build and takes the last one (SG_DEVICE_APP: that Runner.app).
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=env.sh
@@ -86,18 +91,21 @@ phone_media() {
 
 ios() {
   local what="${1:-}"; shift || true
-  local class
+  local class build=(--dart-define=SG_AUTODEMO=true) appdir="$app/build/ios/iphonesimulator/Runner.app"
   case "$what" in
     location) class=LocationUITests ;;
     back) class=BackSwipeUITests ;;
     phone) class=PhoneUITests ;;
     lock) class=LockUITests ;;
-    *) echo "usage: ./dev itest ios location|back|phone|lock [TEST...]" >&2; exit 2 ;;
+    start) class=StartUITests build=()
+      # As the release's link: Flutter hands these to Xcode.
+      export FLUTTER_XCODE_DEAD_CODE_STRIPPING=YES FLUTTER_XCODE_ENABLE_TESTABILITY=NO FLUTTER_XCODE_ENABLE_DEBUG_DYLIB=NO ;;
+    *) echo "usage: ./dev itest ios location|back|phone|lock|start [TEST...]" >&2; exit 2 ;;
   esac
   if [ -z "${SG_DEVICE_REUSE:-}" ]; then
     "$root/scripts/mobile.sh" ios-libs iphonesimulator
-    run "iOS simulator build (SG_AUTODEMO)" "$logs/device-ios-build.log" \
-      bash -c "cd '$app' && flutter build ios --simulator --dart-define=SG_AUTODEMO=true"
+    run "iOS simulator build (${build[*]:-linked as a release})" "$logs/device-ios-build.log" \
+      bash -c "cd '$app' && flutter build ios --simulator ${build[*]:-}"
   fi
   local name="${SG_DEVICE_SIM:-sigcord location}" udid
   udid="$(SG_SIM_DEVICE="$name" "$root/scripts/mobile.sh" sim-udid)"
@@ -115,7 +123,7 @@ ios() {
   xcrun simctl boot "$udid"
   trap "xcrun simctl shutdown '$udid' 2>/dev/null && echo '✓ shut the simulator down'" EXIT
   xcrun simctl bootstatus "$udid" -b >/dev/null
-  xcrun simctl install "$udid" "$app/build/ios/iphonesimulator/Runner.app"
+  xcrun simctl install "$udid" "${SG_DEVICE_APP:-$appdir}"
   xcrun simctl location "$udid" set "${start[0]},${start[1]}"
   [ "$what" != phone ] || phone_media "$udid"
   [ "$what" != lock ] || xcrun simctl spawn "$udid" notifyutil -s com.apple.BiometricKit.enrollmentChanged 1 -p com.apple.BiometricKit.enrollmentChanged
@@ -127,7 +135,7 @@ ios() {
   echo "… $class on \"$name\" ($udid; log: $log)"
   (cd "$app/ios/DeviceUITests" && TEST_RUNNER_SG_SHOTS="$out" xcodebuild -project DeviceUITests.xcodeproj -scheme DeviceUITests \
      -destination "id=$udid" -derivedDataPath "$root/build/device-uitests" test "${only[@]}") > "$log" 2>&1 || rc=$?
-  grep -E "^Test Case .*(passed|failed)|error: -\[|SGLOC|SGITEST shot" "$log" | sed -e 's/^SGITEST shot /  shot /' -e 's/^/  /' | cut -c1-240 || true
+  grep -E "^Test Case .*(passed|failed)|error: -\[|SGLOC|SGITEST (shot|link)" "$log" | sed -e 's/^SGITEST shot /  shot /' -e 's/^/  /' | cut -c1-240 || true
   [ $rc -eq 0 ] || { echo "✗ $what on iOS (see $log)"; exit 1; }
   echo "✓ $what on iOS"
 }
@@ -189,7 +197,7 @@ pin_moves() {
 
 # Location requests the app holds ("fused", "gps", ...), from dumpsys.
 requests() { adb shell dumpsys location | tr -d '\r' | awk -v pkg="/$pkg/" '/^    [a-z]+ provider/ { p = $1 } index($0, pkg) && /^        [0-9]/ { print p }' | sort -u | tr '\n' ' '; }
-# (By class: with SG_APP_ID=app.sigcord the package isn't the classes'.)
+# (By class: with SG_APP_ID=com.noblejury.sigcord the package isn't the classes'.)
 service_up() { adb shell dumpsys activity services "$pkg" | tr -d '\r' | grep -q "[/.]LocationShareService"; }
 service_type() { adb shell dumpsys activity services "$pkg" | tr -d '\r' | sed -n 's/.*isForeground=true .* types=\([0-9a-f]*\).*/\1/p' | head -1; }
 notified() { adb shell dumpsys notification --noredact | tr -d '\r' | grep -c "android.title=String ($1" || true; }

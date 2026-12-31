@@ -21,7 +21,7 @@ and the order of a scheduled message's menu are Signal's.
   restart, and Try Again keeps its time, by which Signal's apps drop a
   second copy.
 * **Never lost without a word.** One that hasn't gone is in the list, or
-  failed in its chat, whatever happened (`tests/scheduled.rs`,
+  failed in its chat, whatever happened (`tests/it/scheduled.rs`,
   `once_or_there_to_see_whatever_comes`). If the app dies while it copies
   the files picked, what was typed is kept and the person hears that the
   files weren't. Deleting a 1:1 chat takes what's scheduled in it along, and

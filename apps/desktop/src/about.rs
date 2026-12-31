@@ -1,6 +1,7 @@
-//! About, at the end of Privacy & Safety: the version, the licence and the
-//! source. sigcord is AGPL-3.0, so every copy we hand out has to offer its
-//! source; the Source code button is that offer.
+//! About, at the end of Privacy & Safety: the version, that sigcord isn't
+//! Signal's (guild_core::independence), the licence and the source. sigcord
+//! is AGPL-3.0, so every copy we hand out has to offer its source; the
+//! Source code button is that offer.
 
 use crate::says::Words as _;
 use crate::theme as t;
@@ -36,6 +37,7 @@ pub fn settings_section() -> Div {
                         .flex_col()
                         .gap_0p5()
                         .child(div().text_color(t::text_strong()).words(format!("sigcord {}", crate::app::debug_log::app_version())))
+                        .child(div().text_sm().text_color(t::muted()).words(guild_core::independence::full()))
                         .child(div().text_sm().text_color(t::muted()).child(LICENCE))
                         .when(!SOURCE_URL.is_empty(), |d| d.child(div().text_sm().text_color(t::muted()).child(SOURCE_URL))),
                 )

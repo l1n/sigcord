@@ -84,7 +84,9 @@ Json _msg({String? webhook}) => {
       'author_color': null,
       'is_me': false,
       'webhook': webhook,
-      'sent_at': 1765800000000,
+      // Four in the morning wherever this runs: the test font is wide, and
+      // 12:00 PM doesn't fit beside a name in it.
+      'sent_at': DateTime(2025, 12, 15, 4).millisecondsSinceEpoch,
       'body': 'hello there',
       'source': 'hello there',
       'spans': [

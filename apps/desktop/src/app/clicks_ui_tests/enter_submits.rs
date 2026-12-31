@@ -73,7 +73,7 @@ fn enter_submits_a_name(cx: &mut TestAppContext) {
 
     let me = s.demo.you.me();
     s.ask(|a, w, cx| crate::forms::open_nickname(cx.entity(), a, me.clone(), w, cx));
-    s.key("cmd-a");
+    s.key("secondary-a");
     s.type_text("Night Heron");
     s.enter();
     assert!(!s.asking(), "the nickname's dialog closed");
@@ -81,7 +81,7 @@ fn enter_submits_a_name(cx: &mut TestAppContext) {
     s.until("the nickname", |a| a.members.sections.iter().flat_map(|s| s.members.iter()).any(|m| m.aci == me && m.name == "Night Heron"));
 
     s.ask(create_thread);
-    s.key("cmd-a");
+    s.key("secondary-a");
     s.type_text("Roof tonight");
     s.enter();
     assert!(!s.asking(), "Create Thread closed");
@@ -95,7 +95,7 @@ fn enter_waits_for_the_button(cx: &mut TestAppContext) {
     let mut s = Sweep::new(cx);
     s.open(Scene::General);
     s.ask(create_thread);
-    s.key("cmd-a");
+    s.key("secondary-a");
     s.type_text("  ");
     s.enter();
     assert!(s.asking(), "a thread needs a name");
@@ -303,7 +303,7 @@ fn descriptions_take_several_lines(cx: &mut TestAppContext) {
     let two_rows = box_at(&s, "server-description");
     assert!(two_rows.size.height > px(44.), "{two_rows:?}");
     click(&s, two_rows.center());
-    s.key("cmd-a");
+    s.key("secondary-a");
     for line in ["For night owls.", "We meet on the roof.", "Bring a telescope."] {
         s.type_text(line);
         s.key("enter");

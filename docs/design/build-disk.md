@@ -177,6 +177,8 @@ What an edit costs, and what was done about it (2026-12-24).
   that stays was built from stays too (`disk.needed`, from cargo's
   fingerprints). `./dev release-all` builds the desktop with its own
   toolchain.
+* **Core's tests are two programs, not sixty** (`tests/it`,
+  core-crates.md): after an edit in core they build in 7 CPU seconds for 85.
 
 * **`./dev release-all`** (`scripts/release.py`) is a release of main in
   one command: the tests, then side by side the Mac app, the emulator's
@@ -190,10 +192,6 @@ What an edit costs, and what was done about it (2026-12-24).
 
 Not done:
 
-* **Merging core's test binaries.** Each of about 30 links all of
-  `guild-core`, a few seconds each on a busy machine. One binary would
-  save perhaps 40 CPU seconds per edit in core and 1 GB per checkout, at
-  the cost of moving every file under `tests/`.
 * **Several Dart test files in one run.** `flutter test` compiles its 94
   files one after another. Four bundles took half the CPU (147 s for 302),
   but a file's statics leak into the next: six tests failed on a cached

@@ -9,7 +9,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:signal_guilds/friend_map.dart';
 import 'package:signal_guilds/location_disclosure.dart';
-import 'package:signal_guilds/main.dart' show StartScreen, demoOnStartScreen;
 
 import 'friend_map_test.dart' show FakeSource, enabledView;
 
@@ -259,25 +258,5 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(seconds: 7));
     });
-  });
-
-  test('the demo is on the first screen in development and Play builds only', () {
-    expect(demoOnStartScreen(release: false), isTrue);
-    expect(demoOnStartScreen(release: false, flavor: 'direct'), isTrue);
-    expect(demoOnStartScreen(release: true, flavor: 'play'), isTrue);
-    expect(demoOnStartScreen(release: true, flavor: 'direct'), isFalse);
-    expect(demoOnStartScreen(release: true), isFalse);
-  });
-
-  testWidgets('a Play release build: link first, then Try the demo server', (tester) async {
-    await tester.pumpWidget(const MaterialApp(home: StartScreen(release: true, flavor: 'play')));
-    final link = find.text('Link your Signal account'), demo = find.text('Try the demo server');
-    expect(link, findsOneWidget);
-    expect(demo, findsOneWidget);
-    expect(tester.getTopLeft(link).dy, lessThan(tester.getTopLeft(demo).dy));
-    expect(find.textContaining('No Signal account needed'), findsOneWidget);
-    await tester.pumpWidget(const MaterialApp(home: StartScreen(release: true, flavor: 'direct')));
-    expect(find.text('Link your Signal account'), findsOneWidget);
-    expect(find.text('Try the demo server'), findsNothing);
   });
 }

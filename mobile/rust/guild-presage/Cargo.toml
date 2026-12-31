@@ -6,7 +6,10 @@ license.workspace = true
 description = "signal-guilds backend on presage/libsignal (mobile and desktop), including group admin and sticker upload"
 
 [dependencies]
-guild-core = { path = "../../../crates/guild-core" }
+# The piece of core a Signal connection needs, under core's name, so that
+# a change in the engine, the screens or the friend map doesn't build this
+# crate again (docs/design/core-crates.md).
+guild-core = { package = "guild-core-signal", path = "../../../crates/guild-core-signal" }
 presage = { git = "https://github.com/whisperfish/presage", rev = "81815ab" }
 presage-store-sqlite = { git = "https://github.com/whisperfish/presage", rev = "81815ab" }
 anyhow = "1"
@@ -43,6 +46,8 @@ log = "0.4"
 tracing-core = "0.1"
 
 [dev-dependencies]
+# All of core: a client on this backend, and the friend map's payloads.
+guild-core-all = { package = "guild-core", path = "../../../crates/guild-core" }
 # The friend map's tiles from the live service, by hand (src/live_map.rs).
 guild-map = { path = "../../../crates/guild-map" }
 proptest = "1"

@@ -36,7 +36,8 @@ impl GuildApp {
         } else {
             Shown::Back
         };
-        let (state, b) = match window.window_bounds() {
+        // Where it is on the screen, whatever the zoom.
+        let (state, b) = match window.window_bounds_on_screen() {
             WindowBounds::Windowed(b) => (FrameState::Windowed, b),
             WindowBounds::Maximized(b) => (FrameState::Maximized, b),
             WindowBounds::Fullscreen(b) => (FrameState::Fullscreen, b),

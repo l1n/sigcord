@@ -281,6 +281,33 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  /// Slowmode holds the send, not the recording, as on the computer.
+  testWidgets('while slowmode counts down: it’s recorded, and Send waits', (tester) async {
+    await open(tester);
+    store.channel!['slowmode'] = 30;
+    store.slowUntil = DateTime.now().add(const Duration(seconds: 30));
+    store.clearNotice();
+    await tester.pump();
+    guild.refuse = () => NativeError('slowmode', code: 'slowmode', wait: 25, text: 'Slowmode is on: you can send another message in 25s.');
+    final finger = await hold(tester);
+    await finger.up();
+    await tester.pump(const Duration(seconds: 1));
+    expect(audio, ['record', 'stopRecord']);
+    expect(find.byType(WaitingFiles), findsOneWidget);
+    expect(store.notice, 'Slowmode is on: you can send another message in 25s.');
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(guild.sent, isEmpty);
+    expect(find.byType(WaitingFiles), findsOneWidget);
+    // It's over.
+    guild.refuse = null;
+    store.slowUntil = null;
+    store.clearNotice();
+    await tester.pump();
+    await waits(tester);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   /// The chat takes no files by then, which stops a picked one from waiting:
   /// not the only copy of what was said.
   testWidgets('timed out mid-hold: it waits until that’s over', (tester) async {

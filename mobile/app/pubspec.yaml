@@ -1,5 +1,5 @@
 name: signal_guilds
-description: "signal-guilds: Discord-style servers, channels, roles and custom emoji on Signal groups."
+description: "sigcord: Discord-style servers, channels, roles and custom emoji on Signal groups."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev

@@ -370,7 +370,7 @@ else
   h="$t/pa"; linked "$h"; with_group "$h"
   bot "$h" publish "$apk"
   code="$(sed -nE 's/.*versionCode ([0-9]+),.*/\1/p' <<<"$out" | head -1)"
-  # Its package: the old one before the move, app.sigcord after.
+  # Its package: the old one before the move, com.noblejury.sigcord after.
   pkg="$(sed -nE 's/^  ([a-z0-9_.]+) [^ ]+, versionCode .*/\1/p' <<<"$out" | head -1)"
   check "Android: shows the post, read from the APK" eval '[ $rc = 0 ] && [ -n "$code" ] && grep -qE "\| sigcord update [^ ]+ \($code\)$" <<<"$out" && has "add --yes" && ! called send'
   check "Android: warns when the APK doesn't trust the bot" has "doesn't name the bot"
@@ -380,17 +380,17 @@ else
   echo "{\"android\":{\"name\":\"1.0.0\",\"code\":1,\"signer\":\"0000\",\"package\":\"$pkg\"}}" >"$h/published.json"
   bot "$h" publish "$apk" --dry-run
   check "Android: refuses another signing certificate" eval '[ $rc != 0 ] && has "another certificate"'
-  if [ "$pkg" = app.sigcord ]; then
-    # Last published before the move (no package: the old one): app.sigcord
+  if [ "$pkg" = com.noblejury.sigcord ]; then
+    # Last published before the move (no package: the old one): com.noblejury.sigcord
     # goes only with the pinned key, which this test's APK isn't signed with.
     echo "{\"android\":{\"name\":\"1.0.0\",\"code\":1,\"signer\":\"0000\"}}" >"$h/published.json"
     bot "$h" publish "$apk" --dry-run
-    check "Android: the move to app.sigcord only with the pinned key" eval '[ $rc != 0 ] && has "must be signed with the key in app-signing-cert.sha256"'
+    check "Android: the move to com.noblejury.sigcord only with the pinned key" eval '[ $rc != 0 ] && has "must be signed with the key in app-signing-cert.sha256"'
   else
-    # An old-package APK after app.sigcord: never back.
-    echo "{\"android\":{\"name\":\"1.0.0\",\"code\":1,\"signer\":\"0000\",\"package\":\"app.sigcord\"}}" >"$h/published.json"
+    # An old-package APK after com.noblejury.sigcord: never back.
+    echo "{\"android\":{\"name\":\"1.0.0\",\"code\":1,\"signer\":\"0000\",\"package\":\"com.noblejury.sigcord\"}}" >"$h/published.json"
     bot "$h" publish "$apk" --dry-run
-    check "Android: never back to the old package after app.sigcord" eval '[ $rc != 0 ] && has "only ever got the bridge"'
+    check "Android: never back to the old package after com.noblejury.sigcord" eval '[ $rc != 0 ] && has "only ever got the bridge"'
   fi
   rm -f "$h/published.json"
   bot "$h" publish "$apk" --yes

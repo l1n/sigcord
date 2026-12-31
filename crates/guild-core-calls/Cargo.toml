@@ -1,0 +1,24 @@
+[package]
+name = "guild-core-calls"
+description = "Calls: links, the stage, what each side shows."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+guild-core-screens = { path = "../guild-core-screens" }
+serde.workspace = true
+serde_json.workspace = true
+async-trait.workspace = true
+unicode-segmentation = "1"
+
+# In a browser, tokio is the page's event loop, std has files and clocks, and
+# the ciphers aren't assembly (docs/design/web.md, The platform layer).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio.workspace = true
+verified-garbage = "0.1.1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-tokio = { path = "../web-tokio" }
+web-std = { path = "../web-std" }
+web-crypto = { path = "../web-crypto" }

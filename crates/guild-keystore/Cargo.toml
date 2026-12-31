@@ -3,7 +3,7 @@ name = "guild-keystore"
 version = "0.1.0"
 edition = "2021"
 license = "AGPL-3.0-only"
-description = "Each system's place for secrets, behind guild_core::at_rest::KeyStore"
+description = "Each system's place for secrets, behind core's at_rest::KeyStore"
 # Built and tested in the desktop's workspace, as guild-map is; the phones'
 # FFI uses it by path.
 workspace = "../../apps/desktop"
@@ -14,7 +14,8 @@ default = ["secret-service"]
 secret-service = ["dep:oo7", "dep:zbus"]
 
 [dependencies]
-guild-core = { path = "../guild-core" }
+# The piece of core this needs, under core's name (docs/design/core-crates.md).
+guild-core = { package = "guild-core-files", path = "../guild-core-files" }
 tracing = "0.1"
 
 # All of these were in the lockfiles already.

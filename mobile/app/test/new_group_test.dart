@@ -277,4 +277,16 @@ void main() {
         () => tester.tap(row('linus')));
     Palette.current = defaultPalette;
   });
+
+  testWidgets('a photo that couldn\'t be picked says why', (tester) async {
+    const files = MethodChannel('signal_guilds/files');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(files, (c) async => c.method == 'pick' ? throw PlatformException(code: 'pick_failed', message: 'No room for the copy') : null);
+    addTearDown(() => messenger.setMockMethodCallHandler(files, null));
+    final store = _Store(_Guild());
+    await show(tester, (ctx) => showNewGroup(ctx, store));
+    await tester.tap(find.byKey(const ValueKey('new-group-photo')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(find.byKey(const ValueKey('new-group-said'))).data, 'No room for the copy');
+  });
 }

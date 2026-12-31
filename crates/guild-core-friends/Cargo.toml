@@ -1,0 +1,24 @@
+[package]
+name = "guild-core-friends"
+description = "The friend map."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+guild-core-signal = { path = "../guild-core-signal" }
+serde.workspace = true
+serde_json.workspace = true
+flate2.workspace = true
+# What we keep on disk, encrypted (at_rest): random bytes, and a key wiped
+# from memory once it's done with. Both already here through others.
+getrandom = "0.4"
+unicode-segmentation = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-std = { path = "../web-std" }
+# The browser's random bytes, for getrandom and uuid.
+getrandom = { version = "0.4", features = ["wasm_js"] }
+
+[dev-dependencies]
+proptest = "1"

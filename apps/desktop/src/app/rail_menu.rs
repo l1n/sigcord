@@ -144,7 +144,7 @@ impl GuildApp {
         } else {
             self.rail_menu_items(&menu, panel, cx)
         };
-        Some(deferred(anchored().position(menu.at).snap_to_window_with_margin(px(8.)).child(panel)).with_priority(2).into_any_element())
+        Some(deferred(anchored().position(menu.at).snap_to_window_with_margin(px(8.)).child(narrow::within(panel, px(self.window_height())))).with_priority(2).into_any_element())
     }
 
     fn rail_menu_items(&mut self, menu: &RailMenu, panel: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {

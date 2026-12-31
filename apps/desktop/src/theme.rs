@@ -9,7 +9,8 @@
 //! keeps the two in step.
 
 use gpui_kit::{px, rgb, rgba, Hsla, Rgba, Styled};
-use guild_core::chat_style::ink::{mix, readable, Ground, Look};
+use guild_core::chat_style::ink::{readable, Ground, Look};
+use guild_core::chat_style::skin::Surfaces;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -395,11 +396,14 @@ fn p() -> Palette {
     ON_PAPER.get().map_or(*current().palette(), |on| on.palette)
 }
 
-/// What the tokens are while a chat's messages are drawn on its wallpaper
-/// (docs/design/chat-colours.md, Washes).
+/// What the tokens are while a chat with a wallpaper is drawn, or what's
+/// beside it (docs/design/chat-colours.md, The whole screen).
 #[derive(Clone, Copy)]
 struct Worn {
     palette: Palette,
+    /// 0xAARRGGBB, in the place of the theme's greys.
+    surfaces: Surfaces,
+    card: Option<u32>,
     line: u32,
     ground: Ground,
 }
@@ -408,8 +412,7 @@ thread_local! {
     static ON_PAPER: Cell<Option<Worn>> = const { Cell::new(None) };
 }
 
-/// Until it's dropped, the tokens are core's for words on that wallpaper,
-/// and a wash is solid: laid over the theme's pane, not over the picture.
+/// Until it's dropped, the tokens are core's for that wallpaper.
 pub struct OnPaper(Option<Worn>);
 
 impl Drop for OnPaper {
@@ -418,25 +421,72 @@ impl Drop for OnPaper {
     }
 }
 
-/// Nothing changes for a look with no wallpaper.
-pub fn on_paper(look: &Look) -> OnPaper {
+fn put_on(look: &Look, over: bool) -> OnPaper {
     let was = ON_PAPER.get();
-    if let (Some(i), Some(ground)) = (look.inks, look.ground) {
+    if let (Some(i), Some(ground), Some(skin)) = (look.inks, look.ground, &look.skin) {
         let palette = Palette {
             text: i.text,
             text_strong: i.text_strong,
             muted: i.muted,
             faint: i.faint,
             link: i.link,
+            mention_text: i.mention_text,
             danger_text: i.danger_text,
             green: i.green,
             warning: i.warning,
+            unread: i.unread,
             spoiler: i.spoiler,
             ..*current().palette()
         };
-        ON_PAPER.set(Some(Worn { palette, line: i.line, ground }));
+        let surfaces = if over { skin.over } else { skin.beside };
+        ON_PAPER.set(Some(Worn { palette, surfaces, card: skin.card.filter(|_| over), line: i.line, ground }));
     }
     OnPaper(was)
+}
+
+/// For what lies on the wallpaper. Nothing changes for a look with none.
+pub fn on_paper(look: &Look) -> OnPaper {
+    put_on(look, true)
+}
+
+/// For what's beside it: the lists, a thread's pane, a forum.
+pub fn beside_paper(look: &Look) -> OnPaper {
+    put_on(look, false)
+}
+
+/// The pane where such a chat has no wallpaper behind it: a forum.
+pub fn beside(look: &Look) -> Rgba {
+    look.skin.map_or_else(chat, |s| argb(s.beside.chat))
+}
+
+/// The theme's own again: for a popup or a menu made while the chat is
+/// drawn, which floats over it.
+pub fn off_paper() -> OnPaper {
+    OnPaper(ON_PAPER.take())
+}
+
+/// What's behind a run of messages, and any words between them, where the
+/// wallpaper is as it is.
+pub fn card() -> Option<Rgba> {
+    ON_PAPER.get()?.card.map(argb)
+}
+
+/// `c` for something that lies on the wallpaper by itself, with no card of
+/// messages under it.
+pub fn alone(c: Rgba) -> Rgba {
+    card().map_or(c, |under| under.blend(c))
+}
+
+/// 0xAARRGGBB.
+pub fn argb(c: u32) -> Rgba {
+    rgba(c << 8 | c >> 24)
+}
+
+fn surface(of: fn(&Surfaces) -> u32, theme: fn(&Palette) -> u32) -> Rgba {
+    match ON_PAPER.get() {
+        Some(on) => argb(of(&on.surfaces)),
+        None => rgb(theme(current().palette())),
+    }
 }
 
 /// A wallpaper is under what's being drawn: what's usually faded isn't.
@@ -459,9 +509,11 @@ pub fn for_looks(high: bool) -> guild_core::chat_style::ink::Theme {
         muted: p.muted,
         faint: p.faint,
         link: p.link,
+        mention_text: p.mention_text,
         danger_text: p.danger_text,
         green: p.green,
         warning: p.warning,
+        unread: p.unread,
         border: p.border,
         spoiler: p.spoiler,
     }
@@ -470,7 +522,7 @@ pub fn for_looks(high: bool) -> guild_core::chat_style::ink::Theme {
 /// A token with an alpha byte: a wash.
 fn alpha(c: u32, a: u8) -> Rgba {
     match ON_PAPER.get() {
-        Some(on) => rgb(mix(on.palette.chat, c, a as f64 / 255.)),
+        Some(on) => argb(on.surfaces.wash.of(c, a as f64 / 255.)),
         None => rgba((c << 8) | a as u32),
     }
 }
@@ -479,31 +531,31 @@ pub fn is_dark() -> bool {
     p().dark
 }
 pub fn rail() -> Rgba {
-    rgb(p().rail)
+    surface(|s| s.rail, |p| p.rail)
 }
 pub fn sidebar() -> Rgba {
-    rgb(p().sidebar)
+    surface(|s| s.sidebar, |p| p.sidebar)
 }
 pub fn chat() -> Rgba {
-    rgb(p().chat)
+    surface(|s| s.chat, |p| p.chat)
 }
 pub fn input_bg() -> Rgba {
-    rgb(p().input)
+    surface(|s| s.input, |p| p.input)
 }
 pub fn panel() -> Rgba {
-    rgb(p().panel)
+    surface(|s| s.panel, |p| p.panel)
 }
 pub fn modal() -> Rgba {
     rgb(p().modal)
 }
 pub fn hover() -> Rgba {
-    rgb(p().hover)
+    surface(|s| s.hover, |p| p.hover)
 }
 pub fn hover_strong() -> Rgba {
-    rgb(p().hover_strong)
+    surface(|s| s.hover_strong, |p| p.hover_strong)
 }
 pub fn selected() -> Rgba {
-    rgb(p().selected)
+    surface(|s| s.selected, |p| p.selected)
 }
 pub fn text() -> Rgba {
     rgb(p().text)
@@ -552,6 +604,10 @@ pub fn danger_tint() -> Rgba {
 pub fn green() -> Rgba {
     rgb(p().green)
 }
+/// Under white words. On a wallpaper `green` is for words, and pale.
+pub fn green_fill() -> Rgba {
+    rgb(current().palette().green)
+}
 pub fn green_tint() -> Rgba {
     alpha(p().green, 0x26)
 }
@@ -563,7 +619,7 @@ pub fn warning_tint() -> Rgba {
     alpha(p().warning, 0x26)
 }
 pub fn chip() -> Rgba {
-    rgb(p().chip)
+    surface(|s| s.chip, |p| p.chip)
 }
 pub fn chip_me() -> Rgba {
     alpha(p().accent, 0x3d)
@@ -572,11 +628,11 @@ pub fn chip_me_border() -> Rgba {
     rgb(p().accent)
 }
 pub fn border() -> Rgba {
-    rgb(p().border)
+    surface(|s| s.border, |p| p.border)
 }
 /// A line across the messages themselves.
 pub fn line() -> Rgba {
-    rgb(ON_PAPER.get().map_or(p().border, |on| on.line))
+    ON_PAPER.get().map_or_else(border, |on| rgb(on.line))
 }
 /// Red text for destructive menu items.
 pub fn danger_text() -> Rgba {
@@ -669,6 +725,24 @@ pub fn nest_pane<E: Styled>(e: E) -> E {
     }
 }
 
+/// What fills a pane, in its rounded corners.
+pub fn nest_inside<E: Styled>(e: E) -> E {
+    if nested() {
+        e.rounded(px(NEST_RADIUS - 2.))
+    } else {
+        e
+    }
+}
+
+/// A see-through bar on a pane's wallpaper, inside its padding.
+pub fn nest_bar<E: Styled>(e: E) -> E {
+    if nested() {
+        e.rounded(px(NEST_RADIUS - 5.))
+    } else {
+        e
+    }
+}
+
 /// A box inside a pane: the composer, your panel.
 pub fn nest_box<E: Styled>(e: E) -> E {
     match p().outline {
@@ -702,31 +776,46 @@ mod tests {
         0.2126 * ch(c >> 16 & 0xff) + 0.7152 * ch(c >> 8 & 0xff) + 0.0722 * ch(c & 0xff)
     }
 
-    /// On a wallpaper the words are core's and a wash is solid; after it,
-    /// and with none, they're the theme's.
+    /// On a wallpaper and beside it the tokens are core's; after it, with
+    /// none, and in what floats over it, they're the theme's.
     #[test]
     fn on_a_wallpaper_and_off_it() {
         use guild_core::chat_style::ink::{look, WornPaper, Worn};
-        let worn = Worn { paper: Some(WornPaper::Colors(guild_core::chat_style::palette::Ramp { degrees: 180, from: 0xffffff, to: 0x000000 })), ..Default::default() };
-        let (on, off) = (look(&worn, &for_looks(false)), look(&Worn::default(), &for_looks(false)));
-        let plain = (faint(), mention_row(false), line(), role_color(Some(0x203040)));
-        assert!(plain.1.a < 1.0);
+        let worn = |dim| Worn { paper: Some(WornPaper::Colors(guild_core::chat_style::palette::Ramp { degrees: 180, from: 0x0090ff, to: 0x104060 })), color: None, dim };
+        let (on, off) = (look(&worn(true), &for_looks(false)), look(&Worn::default(), &for_looks(false)));
+        let all = || (faint(), mention_row(false), line(), role_color(Some(0x203040)), [rail(), sidebar(), chat(), input_bg(), panel(), hover(), hover_strong(), selected(), chip(), border()], card());
+        let plain = all();
+        assert_eq!((plain.4[0], plain.4[1], plain.5), (rgb(ASH.rail), rgb(ASH.sidebar), None));
+        let skin = on.skin.unwrap();
         {
             let _a = on_paper(&on);
             assert!(is_on_paper());
-            assert_eq!(faint(), rgb(on.inks.unwrap().faint));
-            assert_eq!(line(), rgb(on.inks.unwrap().line));
-            for wash in [mention_row(true), accent_tint(), chip_me(), mention_pill(true), danger_tint(), warning_tint(), green_tint(), spoiler_shown()] {
-                assert_eq!(wash.a, 1.0);
-            }
+            assert_eq!((faint(), line()), (rgb(on.inks.unwrap().faint), rgb(on.inks.unwrap().line)));
+            assert_eq!(green_fill(), rgb(ASH.green), "white is on it, there too");
+            assert_eq!((chip(), input_bg(), sidebar(), card()), (argb(skin.over.chip), argb(skin.over.input), argb(skin.over.sidebar), None));
+            assert_eq!(mention_row(false), argb(skin.over.wash.of(ASH.mention_bar, 0x1a as f64 / 255.)));
             assert_ne!(role_color(Some(0x203040)), plain.3, "a role's colour that can't be read there");
             {
                 let _b = on_paper(&off);
                 assert!(is_on_paper(), "a plain chat inside changes nothing");
+                let _c = off_paper();
+                assert_eq!(all(), plain, "a menu over it");
             }
             assert!(is_on_paper());
         }
-        assert_eq!((faint(), mention_row(false), line(), role_color(Some(0x203040))), plain);
+        {
+            let _a = beside_paper(&on);
+            assert_eq!((sidebar(), selected(), sidebar().a), (argb(skin.beside.sidebar), argb(skin.beside.selected), 1.));
+        }
+        {
+            let cards = look(&worn(false), &for_looks(false));
+            let _a = on_paper(&cards);
+            assert_eq!(card(), cards.skin.unwrap().card.map(argb));
+            drop(_a);
+            let _b = beside_paper(&cards);
+            assert_eq!(card(), None, "no wallpaper there to be on");
+        }
+        assert_eq!(all(), plain);
         let _c = on_paper(&off);
         assert!(!is_on_paper());
     }

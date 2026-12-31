@@ -92,7 +92,17 @@ void main() {
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.reset);
     guild = _Guild();
-    store = GuildStore(guild)..serverId = 's';
+    final channel = <String, dynamic>{'group': 'g1', 'name': 'general', 'kind': 'text', 'can_send': true, 'joined': true};
+    store = GuildStore(guild)
+      ..serverId = 's'
+      ..channel = channel
+      ..tree = {
+        'categories': [
+          {
+            'channels': [channel]
+          }
+        ]
+      };
     await show(tester);
   }
 
@@ -152,6 +162,27 @@ void main() {
     expect(guild.sent.single.$1, 'send_voice');
     expect(guild.sent.single.$2, voice({'reply_to': {'author': 'ada', 'sent_at': 1}}));
     expect(find.text('Replying to '), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  /// Slowmode holds the send, not the recording, as on the computer.
+  testWidgets('while slowmode counts down: it’s recorded, and waits there', (tester) async {
+    await open(tester);
+    store.channel!['slowmode'] = 30;
+    store.slowUntil = DateTime.now().add(const Duration(seconds: 30));
+    await show(tester);
+    guild.refuse = () => NativeError('slowmode', code: 'slowmode', wait: 25, text: 'Slowmode is on: you can send another message in 25s.');
+    final finger = await hold(tester);
+    await finger.up();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(WaitingFiles), findsOneWidget);
+    expect(find.text('Slowmode is on: you can send another message in 25s.'), findsOneWidget);
+    guild.refuse = null;
+    store.slowUntil = null;
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(guild.sent.single.$1, 'send_voice');
     await tester.pumpWidget(const SizedBox());
   });
 

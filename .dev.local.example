@@ -6,9 +6,9 @@
 # sshd, and the host key alias it's known by in ~/.ssh/known_hosts.
 SG_PHONE_PORT=<port>
 SG_PHONE_ALIAS=<host-key-alias>
-# Only this app id (default: app.sigcord, or the bridge build's old
+# Only this app id (default: com.noblejury.sigcord, or the bridge build's old
 # org.signalguilds.signal_guilds).
-#SG_PHONE_PACKAGE=app.sigcord
+#SG_PHONE_PACKAGE=com.noblejury.sigcord
 # Seconds before giving up on (and stopping) an install that hangs.
 SG_PHONE_TIMEOUT=900
 

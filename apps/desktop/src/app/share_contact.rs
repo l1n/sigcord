@@ -37,7 +37,7 @@ impl GuildApp {
                     _ => cx.notify(),
                 }));
             }
-            let mut f = ShareContact { app, client, rt, group, thread, search: search.clone(), name, number, email, people: vec![], loaded: false, fields: None, said: None, busy: false, _subs: subs };
+            let mut f = ShareContact { app, client, rt, at, group, thread, search: search.clone(), name, number, email, people: vec![], loaded: false, fields: None, said: None, busy: false, _subs: subs };
             f.load(cx);
             f
         });
@@ -59,6 +59,8 @@ pub struct ShareContact {
     /// As values, as New Group keeps them.
     client: Client,
     rt: crate::bridge::Rt,
+    /// The composer it's from, whose reply it is if that says one.
+    at: paste::Stage,
     /// Where it goes: the chat it was opened over.
     group: GroupId,
     /// Or that server's thread.
@@ -152,11 +154,14 @@ impl ShareContact {
             return;
         }
         let (c, g, thread) = (self.client.clone(), self.group, self.thread.clone());
-        let in_thread = thread.is_some();
+        let (in_thread, at) = (thread.is_some(), self.at);
+        // (That composer's, if it's still over the same chat.)
+        let reply = self.app.read_with(cx, |a, _| a.replying_at(at)).ok().flatten().filter(|r| r.group == g);
+        let to = reply.clone();
         let h = self.rt.spawn(async move {
             match thread {
-                Some((sid, id)) => c.share_contact_in_thread(&sid, &id, &draft).await,
-                None => c.share_contact(&g, &draft).await,
+                Some((sid, id)) => c.share_contact_in_thread(&sid, &id, &draft, to.as_ref()).await,
+                None => c.share_contact(&g, &draft, to.as_ref()).await,
             }
         });
         (self.busy, self.said) = (true, None);
@@ -175,12 +180,17 @@ impl ShareContact {
                 }
                 cx.notify();
             });
-            let _ = app.update(cx, |a, cx| match (r, here.is_ok()) {
-                // (A thread goes to its end by itself: reload_thread.)
-                (Ok(()), _) if in_thread => {}
-                (Ok(()), _) => a.scroll.scroll_to_bottom(),
-                (Err(e), false) => a.notify_error(e, cx),
-                (Err(_), true) => {}
+            let _ = app.update(cx, |a, cx| {
+                if r.is_ok() {
+                    a.replied(at, reply, cx);
+                }
+                match (r, here.is_ok()) {
+                    // (A thread goes to its end by itself: reload_thread.)
+                    (Ok(()), _) if in_thread => {}
+                    (Ok(()), _) => a.to_newest(),
+                    (Err(e), false) => a.notify_error(e, cx),
+                    (Err(_), true) => {}
+                }
             });
         })
         .detach();

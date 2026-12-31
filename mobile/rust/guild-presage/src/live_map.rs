@@ -85,7 +85,7 @@ async fn openfreemap_answers() {
 #[tokio::test]
 #[ignore = "asks Open-Meteo for the weather at three landmarks"]
 async fn open_meteo_answers() {
-    use guild_core::friend_map::weather;
+    use guild_core_all::friend_map::weather;
     for (name, lat, lon) in [("Eiffel Tower", 48.9, 2.3), ("Sydney Opera House", -33.9, 151.2), ("Taveuni", -16.8, 180.0)] {
         let body = super::http_get(&weather::url(lat, lon), weather::MAX).await.unwrap();
         println!("{name}: {}", String::from_utf8_lossy(&body));

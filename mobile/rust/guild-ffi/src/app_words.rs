@@ -5,6 +5,10 @@
 //! composer_placeholder {kind, name, note_to_self?} → "Message #general", "Message @Ada"
 //!   (kind: a channel view's, or "thread")
 //! app_words                          → {mark_read, mark_unread}
+//! independence                       → {short, full} (sigcord isn't Signal's:
+//!   the first screen's line, and About's; guild_core::independence)
+//! flavour {name, release}            → {updates, demo: "first"|"second"|"no", demo_note}
+//!   (what a store's build shows and leaves out; guild_core::flavour)
 //! ```
 
 use guild_core::app_words;
@@ -21,14 +25,21 @@ enum Req {
         note_to_self: bool,
     },
     AppWords,
+    Independence,
+    Flavour {
+        name: String,
+        release: bool,
+    },
 }
 
-pub(crate) const METHODS: [&str; 2] = ["composer_placeholder", "app_words"];
+pub(crate) const METHODS: [&str; 4] = ["composer_placeholder", "app_words", "independence", "flavour"];
 
 pub(crate) fn route(request: &str) -> Option<String> {
     crate::pure_route::route(request, &METHODS, |r: Req| match r {
         Req::ComposerPlaceholder { kind, name, note_to_self } => json!(app_words::placeholder(&kind, &name, note_to_self)),
         Req::AppWords => json!(app_words::words()),
+        Req::Independence => json!(guild_core::independence::words()),
+        Req::Flavour { name, release } => json!(guild_core::flavour::Flavour::parse(&name).shows(release)),
     })
 }
 

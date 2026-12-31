@@ -36,7 +36,7 @@ class ActivityCard extends StatelessWidget {
       padding: const EdgeInsets.only(top: 4),
       child: Container(
         padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(color: Palette.sidebar, borderRadius: BorderRadius.circular(8), border: Border.all(color: Palette.rail)),
+        decoration: BoxDecoration(color: Palette.on(context).sidebar, borderRadius: BorderRadius.circular(8), border: Border.all(color: Palette.on(context).rail)),
         child: Row(children: [
           _rocket(40, 22),
           const SizedBox(width: 12),

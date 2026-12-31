@@ -7,6 +7,7 @@ import 'dart:async';
 
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:signal_guilds/commands.dart' show CommandSuggestions;
 import 'package:signal_guilds/dms.dart' show showChatMenu;
@@ -289,5 +290,21 @@ void main() {
     expect(g.sent('run_command').map((p) => p['confirmed']), [false, true]);
     expect(ran, isTrue);
     expect(store.notice, 'Removed Ada from Family.');
+  });
+
+  testWidgets('a photo that couldn\'t be picked says why', (tester) async {
+    tall(tester);
+    const files = MethodChannel('signal_guilds/files');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(files, (c) async => c.method == 'pick' ? throw PlatformException(code: 'pick_failed', message: 'No room for the copy') : null);
+    addTearDown(() => messenger.setMockMethodCallHandler(files, null));
+    final g = _Guild(family(admin: true));
+    final store = _Store(g);
+    await tester.pumpWidget(MaterialApp(home: GroupSettingsScreen(store: store, group: 'g-family')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('group-photo')));
+    await tester.pumpAndSettle();
+    expect(store.notice, 'No room for the copy');
+    expect(g.sent('set_group_photo'), isEmpty);
   });
 }

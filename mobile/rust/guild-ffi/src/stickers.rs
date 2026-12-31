@@ -2,10 +2,11 @@
 //! picker's shelf of packs, Recents, search, and managing packs.
 //!
 //! ```text
-//! start_sticker {group, pack_id, pack_key, sticker_id, emoji?, reply_to?} → int
+//! start_sticker {group, pack_id, pack_key, sticker_id, emoji?, reply_to?, server?, thread?} → int
 //!   (its timestamp once queued: it shows at once with `sending`, as a
-//!   text does, and quotes `reply_to` as one does; retry_send /
-//!   discard_send work on it. send_sticker stays, for what needs to wait
+//!   text does, and quotes `reply_to` as one does; with `server` and
+//!   `thread` it's in that thread, as start_in_thread's text is;
+//!   retry_send / discard_send work on it. send_sticker stays, for what needs to wait
 //!   for the end)
 //! sticker_shelf {server?} → [{pack: {pack_id, pack_key}, title,
 //!   source: "server" | "mine", installed, emoji, cover}]
@@ -45,10 +46,14 @@ static DEMO_CHAT: Mutex<Option<(usize, String, String)>> = Mutex::new(None);
 pub(crate) fn handle(s: &Arc<Session>, c: &Client, req: Req) -> anyhow::Result<Value> {
     let server = |s: Option<String>| s.filter(|s| !s.is_empty()).map(ServerId);
     Ok(match req {
-        Req::StartSticker { group, pack_id, pack_key, sticker_id, emoji, reply_to } => {
+        Req::StartSticker { group, pack_id, pack_key, sticker_id, emoji, reply_to, server: sv, thread } => {
             let g = group_id(&group)?;
             let st = Sticker { pack: PackRef { pack_id, pack_key }, sticker_id, emoji };
-            json!(s.rt.block_on(c.start_sticker_reply(&g, st, replied(g, reply_to)?.as_ref()))?)
+            let r = replied(g, reply_to)?;
+            json!(match (sv, thread) {
+                (Some(sv), Some(t)) => s.rt.block_on(c.start_sticker_in_thread(&ServerId(sv), &t, st, r.as_ref()))?,
+                _ => s.rt.block_on(c.start_sticker_reply(&g, st, r.as_ref()))?,
+            })
         }
         Req::StickerShelf { server: sv } => to_value(s.rt.block_on(c.sticker_shelf(server(sv).as_ref())))?,
         Req::RecentStickers => to_value(c.recent_stickers())?,

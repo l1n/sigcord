@@ -816,6 +816,10 @@ class _FriendMapScreenState extends State<FriendMapScreen> with TickerProviderSt
         MapButton(icon: const Icon(Icons.add), tip: Pure.mapWord('zoom_in'), onTap: () => zoom(1)),
         MapButton(icon: const Icon(Icons.remove), tip: Pure.mapWord('zoom_out'), onTap: () => zoom(-1)),
       ],
+      // A spot is held; with a screen reader on, the one in the middle of
+      // what's in sight, where a place gone to stands.
+      if (MediaQuery.accessibleNavigationOf(context))
+        MapButton(icon: const Icon(Icons.add_location_alt_outlined), tip: Pure.mapWord('pick_middle'), onTap: () => _pickSpot(stage.covered.deflateSize(size).center(stage.covered.topLeft))),
       MapButton(icon: const Icon(Icons.layers_outlined), tip: Pure.mapWord('settings'), onTap: () => showMapSettings(context, this)),
       if (me != null)
         MapButton(

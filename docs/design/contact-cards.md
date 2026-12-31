@@ -37,5 +37,15 @@ in Signal: whom, then what of theirs goes, with the card as they'll get it.
 * **It goes at once**, by the outbox, as a message of its own: the same
   checks as a file (permissions, slowmode, admins only). In a thread it goes
   where the thread's files go, from both apps' attach menus.
+* **In reply, if one's being written.** Signal's own apps have no such
+  thing: Android sends the card without the quote and leaves the reply in
+  the box (`ConversationFragment`'s contact result), and iOS and Desktop
+  build one with none (`ThreadUtil`'s `withContactShare`, Desktop's
+  `enqueueSharedContactForSend`). But a card may have one, as those in our
+  threads do. Android and Desktop show the two together; an iPhone shows
+  the card and not what it answers (`CVComponentState` builds the card
+  first and stops there), and nothing else is lost. So it goes with it, as
+  a sticker does, and not with a warning, as a poll, whose quote Android
+  drops ([The attach menu](composing.md)).
 * **What isn't here**: Signal's nickname and note, which are ours about them
   and not on our cards, and changing the photo.

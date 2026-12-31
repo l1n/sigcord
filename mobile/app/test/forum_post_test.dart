@@ -43,7 +43,8 @@ class _Guild extends Fake implements Guild {
       case 'thread_messages':
         return root;
     }
-    calls.add('$method ${params['group']} ${params['sent_at']}');
+    // (Whether a card can be held for its ids is asked too.)
+    if (method != 'developer_mode') calls.add('$method ${params['group']} ${params['sent_at']}');
     return null;
   }
 }

@@ -14,8 +14,8 @@
 use anyhow::{anyhow, bail, Context};
 use async_trait::async_trait;
 use base64::Engine as _;
-use guild_core::backend::*;
-use guild_core::ids::*;
+use guild_core_signal::backend::*;
+use guild_core_signal::ids::*;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -571,7 +571,7 @@ impl Backend for SignalCliBackend {
         }
         if !msg.attachments.is_empty() {
             // signal-cli reads them itself, as they are.
-            msg.attachments.iter().try_for_each(guild_core::clean_media::check_file)?;
+            msg.attachments.iter().try_for_each(guild_core_signal::clean_media::check_file)?;
             p["attachments"] = json!(msg.attachments);
         }
         if msg.view_once {
@@ -631,7 +631,7 @@ impl Backend for SignalCliBackend {
         // it again and send what's left (see DESIGN.md, Reconciliation).
         let first = &std::sync::atomic::AtomicBool::new(true);
         let change = &change;
-        guild_core::group_retry::retry_conflicts(move || async move {
+        guild_core_signal::group_retry::retry_conflicts(move || async move {
             if first.swap(false, Ordering::Relaxed) {
                 return self.update_group_once(group, change.clone()).await;
             }
@@ -648,11 +648,11 @@ impl Backend for SignalCliBackend {
     }
 
     async fn join_by_link(&self, url: &str) -> BResult<InvitePreview> {
-        guild_core::group_retry::retry_conflicts(|| self.join_by_link_once(url)).await
+        guild_core_signal::group_retry::retry_conflicts(|| self.join_by_link_once(url)).await
     }
 
     async fn leave_group(&self, group: &GroupId) -> BResult<()> {
-        guild_core::group_retry::retry_conflicts(|| async {
+        guild_core_signal::group_retry::retry_conflicts(|| async {
             self.rpc.call("quitGroup", json!({"groupId": group.to_base64()})).await?;
             Ok(())
         })
@@ -660,7 +660,7 @@ impl Backend for SignalCliBackend {
     }
 
     async fn upload_sticker_pack(&self, upload: StickerUpload) -> BResult<PackRef> {
-        let upload = guild_core::clean_media::clean_pack(upload)?;
+        let upload = guild_core_signal::clean_media::clean_pack(upload)?;
         let dir = std::env::temp_dir().join(format!("sg-pack-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).map_err(|e| BackendError::Other(e.to_string()))?;
         let mut stickers = vec![];
@@ -710,7 +710,7 @@ impl Backend for SignalCliBackend {
         if let Some(e) = emoji {
             p["memberLabelEmoji"] = json!(e);
         }
-        guild_core::group_retry::retry_conflicts(|| async {
+        guild_core_signal::group_retry::retry_conflicts(|| async {
             self.rpc.call("updateGroup", p.clone()).await?;
             Ok(())
         })

@@ -31,24 +31,15 @@ impl Client {
         Draft::of_person(who, name.as_deref().unwrap_or(""), c.as_ref().and_then(|c| c.number.as_deref()), photo.is_some())
     }
 
-    /// Send `draft`'s card to `group`: queued as any message is. Its
-    /// timestamp.
-    pub async fn share_contact(&self, group: &GroupId, draft: &Draft) -> CResult<u64> {
-        self.share_contact_with(group, None, draft).await
-    }
-
-    /// [`Client::share_contact`] in a thread, as its files go there.
-    pub async fn share_contact_in_thread(&self, server: &ServerId, id: &str, draft: &Draft) -> CResult<u64> {
-        let (g, root) = self.thread_target(server, id, None)?;
-        self.share_contact_with(&g, Some(root), draft).await
-    }
-
-    async fn share_contact_with(&self, group: &GroupId, thread: Option<MessageRef>, draft: &Draft) -> CResult<u64> {
+    /// Send `draft`'s card to `group`, in reply to a message if the
+    /// composer says one (what Signal's apps make of that is in
+    /// contact-cards.md): queued as any message is. Its timestamp.
+    pub async fn share_contact(&self, group: &GroupId, draft: &Draft, reply_to: Option<&MessageRef>) -> CResult<u64> {
         let mut card = draft.card().map_err(|e| ClientError::Invalid(e.into()))?;
         let may = || -> CResult<Option<Quote>> {
-            self.may_post_files(group, thread.is_some())?;
+            self.may_post_files(group, reply_to.is_some())?;
             self.slowmode_queued(group)?;
-            thread.as_ref().map(|r| self.quote_of(r)).transpose()
+            reply_to.map(|r| self.quote_of(r)).transpose()
         };
         may()?;
         let mut pictures = vec![];
@@ -62,6 +53,13 @@ impl Client {
         let quote = may()?;
         let msg = self.with_timer(group, OutgoingMessage { contacts: vec![card], pictures, quote, ..Default::default() });
         Ok(self.queue_send(group, msg, vec![]).0)
+    }
+
+    /// [`Client::share_contact`] in a thread, as its files go there: in
+    /// reply to one of its messages, or (by default) its root.
+    pub async fn share_contact_in_thread(&self, server: &ServerId, id: &str, draft: &Draft, reply_to: Option<&MessageRef>) -> CResult<u64> {
+        let (g, target) = self.thread_target(server, id, reply_to)?;
+        self.share_contact(&g, draft, Some(&target)).await
     }
 
     /// Their profile photo, if it comes soon: the form doesn't wait for

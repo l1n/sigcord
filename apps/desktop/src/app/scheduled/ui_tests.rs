@@ -164,7 +164,7 @@ fn the_time_can_be_picked_and_changed(cx: &mut TestAppContext) {
     press(cx, "send", MouseButton::Right);
     click(cx, &format!("menu-item-{}", sched::PICK));
     // Its time is on the person's clock, as the line under it is.
-    cx.simulate_keystrokes("cmd-a cmd-c");
+    cx.simulate_keystrokes("secondary-a secondary-c");
     let shown = cx.read_from_clipboard().and_then(|c| c.text()).expect("the time");
     assert!(events::parse_time(&shown).is_some(), "{shown}");
     assert_eq!(shown.contains('M'), !crate::local_time::clock24(), "{shown}");
@@ -186,14 +186,14 @@ fn the_time_can_be_picked_and_changed(cx: &mut TestAppContext) {
     until(cx, "the picker closed", |cx| bounds(cx, "schedule-when").is_none());
     assert_eq!(waiting(&w, cx)[0].2, due);
     click(cx, &format!("scheduled-Reschedule-{id}"));
-    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_keystrokes("secondary-a");
     cx.simulate_input("25:00");
     draw(cx);
     cx.simulate_keystrokes("enter");
     draw(cx);
     assert!(bounds(cx, "schedule-when").is_some(), "not a time: it stays open");
     assert_eq!(waiting(&w, cx)[0].2, due);
-    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_keystrokes("secondary-a");
     cx.simulate_input("23:59");
     draw(cx);
     cx.simulate_keystrokes("enter");
@@ -212,7 +212,7 @@ fn an_edit_whose_time_came_says_so(cx: &mut TestAppContext) {
     let id = waiting(&w, cx)[0].0;
     click(cx, "scheduled-bar");
     click(cx, &format!("scheduled-Edit-{id}"));
-    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_keystrokes("secondary-a");
     cx.simulate_input("hello");
     draw(cx);
     // Its time comes while it's open: it doesn't go.
@@ -269,11 +269,11 @@ fn an_edit_has_the_composers_lists(cx: &mut TestAppContext) {
     click(cx, &format!("scheduled-Edit-{id}"));
     let asking = |cx: &mut VisualTestContext| cx.update(|_, cx| app.read(cx).mention.is_some());
     let source = || w.demo.you.scheduled(None, None).items.into_iter().find(|v| v.id == id).unwrap().source;
-    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_keystrokes("secondary-a");
     cx.simulate_input("/s");
     draw(cx);
     assert!(cx.update(|_, cx| app.read(cx).slash.is_none()), "commands can't be scheduled");
-    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_keystrokes("secondary-a");
     cx.simulate_input("bring cake @grac");
     draw(cx);
     assert!(asking(cx));

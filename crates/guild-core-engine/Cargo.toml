@@ -1,0 +1,23 @@
+[package]
+name = "guild-core-engine"
+description = "The state machine, the store and search."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+guild-core-calls = { path = "../guild-core-calls" }
+redb = "5"
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+base64.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-std = { path = "../web-std" }
+uuid = { version = "1", features = ["js"] }
+
+[dev-dependencies]
+proptest = "1"

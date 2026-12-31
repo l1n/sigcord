@@ -10,10 +10,10 @@
   {"in": {"seed": "Bob"}, "out": 5},
   {"in": {"seed": "night-owls"}, "out": 2},
   {"in": {"seed": "Zoë"}, "out": 3},
-  {"in": {"seed": "f3a9c2de-1b47-4c8e-9d02-7e5b3a6f1c84"}, "out": 3},
-  {"in": {"seed": "0b8e7d41-5c2a-4f19-a6e3-9d1c0f27b5ea"}, "out": 4},
-  {"in": {"seed": "5d21f0a8-93c4-47be-8a16-c2e94b0d7f35"}, "out": 4},
-  {"in": {"seed": "c9e6a2b1-0d4f-4a73-b8e5-16f3d9c27a40"}, "out": 2},
+  {"in": {"seed": "11111111-1111-4111-8111-111111111111"}, "out": 0},
+  {"in": {"seed": "22222222-2222-4222-8222-222222222222"}, "out": 2},
+  {"in": {"seed": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"}, "out": 3},
+  {"in": {"seed": "12345678-1234-4234-8234-123456789abc"}, "out": 5},
   {"in": {"seed": "webhook:ci-bot"}, "out": 3}
  ]
 }

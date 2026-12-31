@@ -1,0 +1,1 @@
+sigcord on the App Store, for the first time: servers, channels, roles, threads, voice and stage channels, events and moderation, all on Signal groups and end-to-end encrypted. Link it to your Signal account from Signal's Settings › Linked devices, or try the demo server first.

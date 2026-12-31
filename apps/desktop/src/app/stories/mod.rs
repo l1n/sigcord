@@ -437,13 +437,6 @@ impl GuildApp {
     pub fn debug_close_stories(&mut self, cx: &mut Context<Self>) {
         self.close_stories(cx);
     }
-
-    /// Stories on, and rows not yet viewed (the rail's ring).
-    pub fn debug_stories_ring(&mut self) -> (bool, u32) {
-        self.stories.ring.take();
-        let v = self.client.stories();
-        (v.on, v.unviewed)
-    }
 }
 
 /// Settings' Stories section: on or off, as Signal's own setting (turning

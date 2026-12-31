@@ -9,11 +9,21 @@ use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
 use guild_core::chat_style::custom::{self, Draft, Tone};
-use guild_core::chat_style::page::{self as words, Page, PaperSwatch};
+use guild_core::chat_style::page::{self as words, Mini, Page, PaperSwatch};
 use guild_core::chat_style::Color;
 
-const WIDTH: f32 = 560.;
-const PREVIEW: f32 = 184.;
+/// The preview beside the choices, which scroll without it; over them in a
+/// window too narrow for both.
+const WIDTH: f32 = 780.;
+const NARROW: f32 = 540.;
+const PREVIEW: Size<Pixels> = size(px(272.), px(440.));
+/// Its corners, inside its line.
+const INSIDE: Pixels = px(11.);
+/// A swatch, and the room its name has.
+const SWATCH: Size<Pixels> = size(px(58.), px(78.));
+const NAMED: Pixels = px(73.);
+/// A preview as high as its header, a message and the composer.
+const HEADED: Pixels = px(160.);
 
 pub struct ChatStylePage {
     app: Entity<GuildApp>,
@@ -61,12 +71,45 @@ pub fn open(app: Entity<GuildApp>, this: &GuildApp, place: Place, window: &mut W
     let form = cx.new(|cx| {
         // The app is told of every change (`Change::ChatStyle`).
         cx.observe(&app, |_, _, cx| cx.notify()).detach();
-        cx.on_release(|p: &mut ChatStylePage, cx| p.picture.drop_image(cx)).detach();
+        cx.on_release(|p: &mut ChatStylePage, cx| p.picture.let_go(cx)).detach();
         ChatStylePage { app, client, place, picture: Picture::default(), editor: None, about: None, busy: false, said: None }
     });
     let f2 = form.clone();
-    window.open_dialog(cx, move |d, _, _| d.title(words::TITLE).w(px(WIDTH)).child(f2.clone()));
+    window.open_dialog(cx, move |d, w, _| d.title(words::TITLE).w(px(if wide(w) { WIDTH } else { NARROW })).child(f2.clone()));
     form
+}
+
+fn wide(window: &Window) -> bool {
+    window.viewport_size().width >= px(WIDTH + 40.)
+}
+
+/// A chat with this wallpaper, too small to read, in `d`: its header, two
+/// messages (on their cards, where they have them) and its composer.
+fn mini(d: Div, bar: Rgba, card: Option<Rgba>, ink: Rgba) -> Div {
+    let line = |w: f32, a: f32| div().h(px(3.)).w(px(w)).rounded_full().bg(Rgba { a, ..ink });
+    let message = |a: f32, b: f32| {
+        div()
+            .flex()
+            .gap(px(3.))
+            .p(px(3.))
+            .self_start()
+            .rounded(px(5.))
+            .when_some(card, |d, c| d.bg(c))
+            .child(div().size(px(8.)).flex_none().rounded_full().bg(Rgba { a: 0.55, ..ink }))
+            .child(div().pt(px(1.)).flex().flex_col().gap(px(2.)).child(line(a, 0.9)).child(line(b, 0.6)))
+    };
+    d.relative()
+        .flex()
+        .flex_col()
+        .justify_between()
+        .child(div().h(px(12.)).rounded_t(px(7.)).bg(bar).px(px(5.)).flex().items_center().child(line(18., 0.9)))
+        .child(div().flex_1().px(px(3.)).pb(px(4.)).flex().flex_col().justify_end().gap(px(4.)).child(message(14., 26.)).child(message(18., 22.)))
+        .child(div().h(px(13.)).rounded_b(px(7.)).bg(bar).p(px(3.)).child(div().size_full().rounded_full().bg(Rgba { a: 0.18, ..ink })))
+}
+
+/// A swatch with its name under it.
+fn named(name: impl Into<SharedString>, on: bool, swatch: Div) -> Div {
+    div().w(NAMED).flex().flex_col().items_center().gap_1().child(swatch).child(div().w_full().text_center().text_size(px(11.)).truncate().text_color(if on { t::text_strong() } else { t::muted() }).child(name.into()))
 }
 
 /// Chosen: a ring, and a tick (not by colour alone). The tick is beside
@@ -108,13 +151,12 @@ fn slider(label: &'static str, of: &Entity<SliderState>, track: &[u32]) -> Div {
 impl ChatStylePage {
     fn section(title: &'static str, value: String) -> Div {
         div()
-            .pt_4()
-            .pb_2()
+            .pb_3()
             .flex()
             .items_baseline()
             .gap_2()
-            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(title.to_uppercase()))
-            .child(div().text_sm().text_color(t::text()).words(value))
+            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).words(title))
+            .child(div().text_sm().text_color(t::muted()).words(value))
     }
 
     // ------------------------------------------------------------ choosing
@@ -124,7 +166,7 @@ impl ChatStylePage {
         let (rt, client, place) = (self.app.read(cx).rt.clone(), self.client.clone(), self.place.clone());
         // The biggest this window can be.
         let scale = window.scale_factor();
-        let screen = window.display(cx).map_or(window.viewport_size(), |d| d.bounds().size);
+        let screen = window.display(cx).map_or(window.viewport_size(), |d| d.bounds().size.map(|l| l / window.window_zoom()));
         let screen = ((f32::from(screen.width) * scale) as u32, (f32::from(screen.height) * scale) as u32);
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else { return };
@@ -219,6 +261,12 @@ impl ChatStylePage {
         cx.notify();
     }
 
+    /// The shots': the photo's there, if there's one.
+    #[cfg(any(test, feature = "screenshot"))]
+    pub fn debug_ready(&self) -> bool {
+        self.picture.debug_ready()
+    }
+
     /// The shots': the editor, on a gradient.
     #[cfg(any(test, feature = "screenshot"))]
     pub fn debug_edit(&mut self, cx: &mut Context<Self>) {
@@ -228,10 +276,12 @@ impl ChatStylePage {
 
     // ------------------------------------------------------------ drawing
 
-    fn preview(&mut self, page: &Page, cx: &mut Context<Self>) -> Div {
+    /// A small chat as this one is with what's chosen.
+    fn preview(&mut self, page: &Page, high: Pixels, cx: &mut Context<Self>) -> Div {
         let client = self.client.clone();
         let image = self.picture.want(page.look.paper.as_ref(), &client, |p: &mut Self| &mut p.picture, cx);
-        let behind = page.look.paper.as_ref().map(|p| wallpaper(p, image, px(PREVIEW)));
+        let behind = page.look.paper.as_ref().map(|p| wallpaper(p, image, Some(INSIDE)));
+        let bar = page.look.skin.as_ref().map(|s| t::argb(s.bar));
         let mine = page.look.mine;
         let _on = t::on_paper(&page.look);
         let lines = page.preview.iter().map(|l| {
@@ -242,11 +292,15 @@ impl ChatStylePage {
             // Each as the one stop a message is.
             div()
                 .id(("preview", l.mine as usize))
+                .debug_selector(|| "preview-message".into())
                 .role(Role::Label)
                 .aria_value(guild_core::spoken::line([l.name.clone(), l.when.into(), l.text.into()]))
+                .self_start()
+                .max_w_full()
                 .flex()
                 .gap_2()
-                .child(div().size(px(32.)).flex_none().rounded_full().bg(t::hover_strong()).flex().items_center().justify_center().child(tw::icon("user", px(18.)).text_color(t::muted())))
+                .when_some(t::card(), |d, c| d.p_2().rounded(px(12.)).bg(c))
+                .child(div().size(px(30.)).flex_none().rounded_full().bg(rgb(t::AVATAR_COLORS[l.mine as usize])).flex().items_center().justify_center().child(tw::icon("user", px(17.)).text_color(t::on_fill())))
                 .child(
                     div()
                         .flex_1()
@@ -263,18 +317,33 @@ impl ChatStylePage {
                 )
         });
         let send = send_icon(mine, div().id("preview-send").size(px(28.)).rounded(px(4.)).flex().items_center().justify_center(), px(17.));
-        let box_ = div().h(px(36.)).px_2().rounded(px(8.)).bg(t::input_bg()).flex().items_center().justify_end().child(send);
+        let hint = div().flex_1().min_w(px(0.)).truncate().text_color(t::faint()).child(page.hint.clone());
+        let composer = div().h(px(36.)).pl_3().pr_1().rounded(px(8.)).bg(t::input_bg()).flex().items_center().gap_2().child(hint).child(send);
+        let on_bar = |d: Div| d.when_some(bar, |d, b| d.bg(b));
+        let head = div().debug_selector(|| "preview-head".into()).h(px(40.)).flex_none().px_3().flex().items_center().rounded_t(INSIDE).border_b_1().border_color(t::border());
         div()
             .debug_selector(|| "chat-style-preview".into())
             .relative()
-            .h(px(PREVIEW))
-            .rounded(px(8.))
+            .flex_none()
+            .h(high)
             .overflow_hidden()
+            .rounded(INSIDE + px(1.))
             .border_1()
             .border_color(t::border())
             .bg(t::chat())
             .children(behind)
-            .child(div().relative().size_full().p_3().flex().flex_col().justify_between().child(div().flex().flex_col().gap_2().children(lines)).child(box_))
+            .child(
+                div()
+                    .relative()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .text_sm()
+                    // The page says whose chat it is over a lower one.
+                    .when(high >= HEADED, |d| d.child(on_bar(head).child(div().min_w(px(0.)).truncate().font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(page.head.clone()))))
+                    .child(div().flex_1().min_h(px(0.)).overflow_hidden().p_2().flex().flex_col().justify_end().gap_3().children(lines))
+                    .child(on_bar(div().flex_none().p_2().rounded_b(INSIDE)).child(composer)),
+            )
     }
 
     fn colors(&self, page: &Page, cx: &mut Context<Self>) -> Div {
@@ -288,14 +357,12 @@ impl ChatStylePage {
             div()
                 .id(("chat-color", i))
                 .debug_selector(move || format!("chat-color-{i}"))
-                .tooltip_text(name)
                 .cursor_pointer()
-                .rounded_full()
-                .child(ring(
+                .child(named(name, s.on, ring(
                     s.on,
                     div().rounded_full().p(px(2.)).child(
                         div()
-                            .size(px(32.))
+                            .size(px(34.))
                             .rounded_full()
                             .flex()
                             .items_center()
@@ -303,7 +370,7 @@ impl ChatStylePage {
                             .bg(s.ramp.map_or(t::accent().into(), fill))
                             .when(auto, |d| d.child(div().text_size(px(11.)).font_weight(FontWeight::BOLD).text_color(rgb(0xffffff)).child("A"))),
                     ),
-                ))
+                )))
                 .says_tab(s.spoken.clone(), s.on)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.about = None;
@@ -321,16 +388,9 @@ impl ChatStylePage {
             div()
                 .id("chat-color-new")
                 .debug_selector(|| "chat-color-new".into())
-                .size(px(40.))
-                .rounded_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(t::chip())
                 .cursor_pointer()
-                .hover(|s| s.bg(t::hover_strong()))
-                .child(tw::icon("plus", px(18.)).text_color(t::text_strong()))
-                .says_tip(label)
+                .child(named(label, false, div().p(px(4.)).child(div().size(px(34.)).rounded_full().flex().items_center().justify_center().bg(t::chip()).child(tw::icon("plus", px(18.)).text_color(t::text_strong())))))
+                .says(label)
                 .on_click(cx.listener(|this, _, _, cx| this.edit(None, cx)))
         });
         // Its three buttons, for the custom one that's chosen or was
@@ -345,7 +405,7 @@ impl ChatStylePage {
         });
         let [edit, duplicate, delete] = page.custom_menu;
         div()
-            .child(div().flex().flex_wrap().gap_1p5().children(swatches).children(add))
+            .child(div().flex().flex_wrap().gap_y_2().children(swatches).children(add))
             .when_some(row, |d, (name, id)| {
                 let (a, b, c) = (id.clone(), id.clone(), id);
                 let room = page.add.is_some();
@@ -367,30 +427,19 @@ impl ChatStylePage {
     }
 
     fn papers(&self, page: &Page, cx: &mut Context<Self>) -> Div {
+        let small = |d: Div| d.w(SWATCH.width).h(SWATCH.height).rounded(px(7.));
+        let framed = |on: bool, d: Div| ring(on, div().rounded(px(10.)).p(px(2.)).child(d));
         let swatch = |i: usize, s: &PaperSwatch| {
             let pick = s.pick.clone();
+            let look = match s.mini {
+                Some(Mini { ramp, bar, card, ink }) => mini(small(div()).bg(fill(ramp)), t::argb(bar), card.map(t::argb), rgb(ink)),
+                None => mini(small(div()).bg(t::chat()).border_1().border_color(t::border()), t::sidebar(), None, t::text()),
+            };
             div()
                 .id(("wallpaper", i))
                 .debug_selector(move || format!("wallpaper-{i}"))
-                .tooltip_text(s.name)
                 .cursor_pointer()
-                .rounded(px(9.))
-                .child(ring(
-                    s.on,
-                    div().rounded(px(9.)).p(px(2.)).child(
-                        div()
-                            .w(px(46.))
-                            .h(px(64.))
-                            .rounded(px(6.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .map(|d| match s.ramp {
-                                Some(r) => d.bg(fill(r)),
-                                None => d.bg(t::chat()).border_1().border_color(t::border()).child(div().text_xs().text_color(t::muted()).child(s.name)),
-                            }),
-                    ),
-                ))
+                .child(named(s.name, s.on, framed(s.on, look)))
                 .says_tab(s.spoken.clone(), s.on)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.said = None;
@@ -398,11 +447,26 @@ impl ChatStylePage {
                     cx.notify();
                 }))
         };
-        let photo = div().pt_3().flex().items_center().gap_2().child(
-            div().debug_selector(|| "wallpaper-photo".into()).child(
-                Button::new("wallpaper-photo").small().label(page.photo.label).loading(self.busy).disabled(self.busy).on_click(cx.listener(|this, _, w, cx| this.pick_photo(w, cx))),
-            ),
-        );
+        // The person's own is the first of them: a click picks it, or
+        // another one.
+        let chosen = page.photo.id.is_some();
+        let picture = page.look.paper.as_ref().filter(|_| chosen).map(|p| wallpaper(p, self.picture.image(), Some(px(7.))));
+        let tile = match (picture, page.look.skin.as_ref(), page.look.inks) {
+            (Some(p), Some(s), Some(i)) => small(div()).relative().child(p).child(mini(small(div()), t::argb(s.bar), s.card.map(t::argb), rgb(i.text))),
+            _ => small(div()).bg(t::chip()).flex().items_center().justify_center().child(tw::icon("image-plus", px(22.)).text_color(t::text_strong())),
+        };
+        let photo = div()
+            .id("wallpaper-photo")
+            .debug_selector(|| "wallpaper-photo".into())
+            .cursor_pointer()
+            .when(self.busy, |d| d.opacity(0.5))
+            .child(named(page.photo.label, chosen, framed(chosen, tile)))
+            .says_tab(page.photo.spoken, chosen)
+            .on_click(cx.listener(|this, _, w, cx| {
+                if !this.busy {
+                    this.pick_photo(w, cx);
+                }
+            }));
         let switches = page.switches.iter().map(|s| {
             let (id, on, label) = (s.id, s.on, s.label);
             div()
@@ -410,15 +474,15 @@ impl ChatStylePage {
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(div().text_color(t::text_strong()).words(label))
-                .child(div().debug_selector(move || format!("wallpaper-{id:?}")).child(Switch::new(label).accessibility_label(label).checked(on).on_click(cx.listener(move |this, on: &bool, _, cx| {
+                .gap_4()
+                .child(div().flex_1().min_w(px(0.)).child(div().text_color(t::text_strong()).words(label)).children(s.note.map(|n| div().text_sm().text_color(t::muted()).words(n))))
+                .child(div().flex_none().debug_selector(move || format!("wallpaper-{id:?}")).child(Switch::new(label).accessibility_label(label).checked(on).on_click(cx.listener(move |this, on: &bool, _, cx| {
                     this.client.set_wallpaper_switch(&this.place, id, *on);
                     cx.notify();
                 }))))
         });
         div()
-            .child(div().flex().flex_wrap().gap_1p5().children(page.papers.iter().enumerate().map(|(i, s)| swatch(i, s))))
-            .child(photo)
+            .child(div().flex().flex_wrap().gap_y_2().child(photo).children(page.papers.iter().enumerate().map(|(i, s)| swatch(i, s))))
             .children(self.said.clone().map(|s| div().pt_2().text_sm().text_color(t::danger_text()).words(s)))
             .children(switches)
     }
@@ -494,18 +558,27 @@ impl ChatStylePage {
 impl Render for ChatStylePage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let max_h = (window.viewport_size().height - px(200.)).max(px(240.));
-        let body = div().id("chat-style-body").debug_selector(|| "chat-style-body".into()).max_h(max_h).overflow_y_scroll().pr_1().text_color(t::text());
+        let body = div().id("chat-style-body").debug_selector(|| "chat-style-body".into()).overflow_y_scroll().pr_2().text_color(t::text());
         if let Some(e) = self.editor.as_ref() {
-            return body.child(self.editor(e, cx));
+            return div().child(body.max_h(max_h).child(self.editor(e, cx)));
         }
         let page = self.client.chat_style_page(&self.place, &theme());
-        body.child(div().pb_2().text_sm().text_color(t::muted()).words(page.whom.clone()))
-            .child(self.preview(&page, cx))
-            .child(Self::section(page.color.title, page.color.value.clone()))
-            .child(self.colors(&page, cx))
+        let whom = || div().text_sm().text_color(t::muted());
+        let choices = body
             .child(Self::section(page.wallpaper.title, page.wallpaper.value.clone()))
             .child(self.papers(&page, cx))
+            .child(div().my_4().h(px(1.)).bg(t::border()))
+            .child(Self::section(page.color.title, page.color.value.clone()))
+            .child(self.colors(&page, cx))
             .child(self.resets(&page, cx))
-            .child(div().pt_3().text_sm().text_color(t::muted()).words(page.note))
+            .child(div().pt_3().text_sm().text_color(t::muted()).words(page.note));
+        if wide(window) {
+            let high = max_h.min(PREVIEW.height + px(28.));
+            let left = div().w(PREVIEW.width).flex_none().flex().flex_col().gap_2().child(whom().words(page.whom.clone())).child(self.preview(&page, high - px(28.), cx));
+            return div().flex().gap_5().child(left).child(choices.flex_1().min_w(px(0.)).h(high));
+        }
+        // On top, and as low as shows both messages, or one of them.
+        let low = px(236.).min((max_h * 0.5).max(px(130.)));
+        div().flex().flex_col().gap_3().child(whom().words(page.whom.clone())).child(self.preview(&page, low, cx)).child(choices.max_h((max_h - low - px(40.)).max(px(120.))))
     }
 }

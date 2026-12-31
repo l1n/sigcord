@@ -22,7 +22,7 @@ class TimeoutGate extends StatelessWidget {
       top: false,
       child: Container(
         key: const ValueKey('timeout-gate'),
-        color: Palette.sidebar,
+        color: Palette.on(context).sidebar,
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
         child: Row(children: [
           Icon(Icons.timer_off_outlined, color: Palette.danger, size: 20),

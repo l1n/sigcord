@@ -48,10 +48,10 @@ _Windows? _windows;
 /// wrapper rather than each screen's own padding, so none is missed (many
 /// lists pad themselves and would end under the bar). With the keyboard
 /// up there's no bottom padding: the keyboard covers the bar, and screens
-/// make room for it as before. The bar's buttons get the theme's contrast
-/// (light on a dark theme). Wraps the whole app, so its style is the one at
-/// the bottom of the screen, where the bar is; app bars set the status
-/// bar's at the top.
+/// make room for it as before. The bar's buttons, and on both systems the
+/// clock, get the theme's contrast (light on a dark theme): it wraps the
+/// whole app, so its style is the one wherever nothing else has its own, as
+/// an app bar has for the clock.
 class SystemBars extends StatelessWidget {
   const SystemBars({super.key, required this.child});
 
@@ -62,49 +62,76 @@ class SystemBars extends StatelessWidget {
   static final through = ValueNotifier(0);
 
   /// What shows behind the bars instead of the theme's background, while a
-  /// screen of a colour of its own is up ([BehindBars]).
-  static final _behind = ValueNotifier<Color?>(null);
+  /// screen that says so is up ([BehindBars]).
+  static final _behind = ValueNotifier<_Behind>(_plain);
 
   @override
   Widget build(BuildContext context) {
-    if (defaultTargetPlatform != TargetPlatform.android) return child;
+    final android = defaultTargetPlatform == TargetPlatform.android;
     return ValueListenableBuilder(
       valueListenable: _behind,
-      builder: (context, behind, child) => _bars(context, behind, child!),
+      builder: (context, behind, child) => android ? _bars(context, behind, child!) : AnnotatedRegion(value: _on(context, behind.color), child: child!),
       child: child,
     );
   }
 
-  Widget _bars(BuildContext context, Color? behind, Widget child) {
+  /// The bars over [color], or the theme's background. Without a word from
+  /// us the clock stays as the last screen had it: dark on black over a
+  /// story, white on white in the open tray once a light theme came on.
+  static SystemUiOverlayStyle _on(BuildContext context, Color? color) {
+    final dark = (color == null ? Theme.of(context).brightness : ThemeData.estimateBrightnessForColor(color)) == Brightness.dark;
+    final ink = dark ? Brightness.light : Brightness.dark;
+    // An iPhone is told what's behind the clock, not how it looks.
+    if (defaultTargetPlatform != TargetPlatform.android) return SystemUiOverlayStyle(statusBarBrightness: dark ? Brightness.dark : Brightness.light);
+    return SystemUiOverlayStyle(
+      statusBarIconBrightness: ink,
+      systemNavigationBarColor: const Color(0x00000000),
+      systemNavigationBarDividerColor: const Color(0x00000000),
+      systemNavigationBarIconBrightness: ink,
+      // Our background is behind it: no scrim over that.
+      systemNavigationBarContrastEnforced: false,
+    );
+  }
+
+  Widget _bars(BuildContext context, _Behind up, Widget child) {
     final theme = Theme.of(context);
-    final dark = (behind == null ? theme.brightness : ThemeData.estimateBrightnessForColor(behind)) == Brightness.dark;
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle(
-        systemNavigationBarColor: const Color(0x00000000),
-        systemNavigationBarDividerColor: const Color(0x00000000),
-        systemNavigationBarIconBrightness: dark ? Brightness.light : Brightness.dark,
-        // Our background is behind it: no scrim over that.
-        systemNavigationBarContrastEnforced: false,
-      ),
+    final (:color, :foot, :under) = up;
+    final bars = MediaQuery.paddingOf(context);
+    return AnnotatedRegion(
+      value: _on(context, color),
       child: ColoredBox(
-        color: behind ?? theme.scaffoldBackgroundColor,
-        child: ValueListenableBuilder(
-          valueListenable: through,
-          builder: (context, n, child) => SafeArea(top: false, bottom: n == 0, left: n == 0, right: n == 0, child: child!),
-          child: child,
-        ),
+        color: color ?? theme.scaffoldBackgroundColor,
+        child: Stack(fit: StackFit.expand, children: [
+          Positioned(left: bars.left, right: bars.right, bottom: 0, height: bars.bottom, child: foot ?? const SizedBox.shrink()),
+          ValueListenableBuilder(
+            valueListenable: through,
+            builder: (context, n, child) => SafeArea(top: false, bottom: n == 0 && !under, left: n == 0, right: n == 0, child: child!),
+            child: child,
+          ),
+        ]),
       ),
     );
   }
 }
 
+/// A colour for all of what's behind the bars, what's drawn over it under
+/// the screen's foot, and whether the screen goes on under the lower bar
+/// itself.
+typedef _Behind = ({Color? color, Widget? foot, bool under});
+const _Behind _plain = (color: null, foot: null, under: false);
+
 /// A screen of [color] to its edges whatever the theme (a picture on black,
 /// a call): the phone's bars are on it too, and not on a strip of the
-/// theme's, while it's the screen showing.
+/// theme's, while it's the screen showing. Or a screen of several, whose
+/// [foot] is what goes on under it, as wide as it is (the trays). Or one
+/// that draws [under] the lower bar itself, and keeps its own things clear
+/// of it as every screen does on an iPhone (a chat's wallpaper).
 class BehindBars extends StatefulWidget {
-  const BehindBars({super.key, required this.color, required this.child});
+  const BehindBars({super.key, this.color, this.foot, this.under = false, required this.child});
 
-  final Color color;
+  final Color? color;
+  final Widget? foot;
+  final bool under;
   final Widget child;
 
   @override
@@ -112,7 +139,7 @@ class BehindBars extends StatefulWidget {
 }
 
 class _BehindBarsState extends State<BehindBars> {
-  static final _up = <_BehindBarsState, Color>{};
+  static final _up = <_BehindBarsState, _Behind>{};
   ModalRoute<Object?>? _route;
 
   @override
@@ -128,10 +155,17 @@ class _BehindBarsState extends State<BehindBars> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _tell());
   }
 
+  @override
+  void didUpdateWidget(BehindBars old) {
+    super.didUpdateWidget(old);
+    if (old.color != widget.color || old.foot != widget.foot || old.under != widget.under) WidgetsBinding.instance.addPostFrameCallback((_) => _tell());
+  }
+
   void _moved(AnimationStatus _) => _tell();
 
   void _tell() {
-    var on = mounted && _route != null && (_route!.animation?.isForwardOrCompleted ?? true);
+    // (The app lock stops the app's tickers while it's over it.)
+    var on = mounted && _route != null && (_route!.animation?.isForwardOrCompleted ?? true) && TickerMode.valuesOf(context).enabled;
     // A menu or a sheet over us leaves us showing.
     if (on && !_route!.isCurrent) {
       Navigator.of(context).popUntil((top) {
@@ -143,9 +177,10 @@ class _BehindBarsState extends State<BehindBars> {
   }
 
   void _set(bool on) {
-    if (on ? _up[this] == widget.color : !_up.containsKey(this)) return;
-    on ? _up[this] = widget.color : _up.remove(this);
-    SystemBars._behind.value = _up.values.lastOrNull;
+    final now = (color: widget.color, foot: widget.foot, under: widget.under);
+    if (on ? _up[this] == now : !_up.containsKey(this)) return;
+    on ? _up[this] = now : _up.remove(this);
+    SystemBars._behind.value = _up.values.lastOrNull ?? _plain;
   }
 
   @override
@@ -156,6 +191,8 @@ class _BehindBarsState extends State<BehindBars> {
     super.dispose();
   }
 
+  /// Our own word on the clock: the chat is still drawn under a picture, and
+  /// its app bar's would count.
   @override
-  Widget build(BuildContext context) => widget.child;
+  Widget build(BuildContext context) => AnnotatedRegion(value: SystemBars._on(context, widget.color), child: widget.child);
 }

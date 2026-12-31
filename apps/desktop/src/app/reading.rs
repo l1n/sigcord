@@ -68,7 +68,11 @@ impl GuildApp {
         if let Some(marker) = self.client.back_to_chat(&g) {
             let same = self.jumps.visit.take().filter(|v| v.group == group && v.marker.author == marker.author && v.marker.sent_at == marker.sent_at);
             fresh = same.is_none();
-            self.msg_limit = self.msg_limit.max(marker.depth + unread::CONTEXT);
+            // Scrolled up, what's read there stays, and the line is on the
+            // way down.
+            if at_newest || to_line {
+                self.reach(marker.depth, marker.sent_at);
+            }
             self.jumps.visit = Some(unread::Visit { group, marker, dismissed: same.is_some_and(|v| v.dismissed) });
         }
         if fresh {

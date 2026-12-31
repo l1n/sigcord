@@ -1,0 +1,17 @@
+NO LOGIN NEEDED. On the first screen, choose "Try the demo server" (iPhone: below "Link your Signal account"; Mac: below the code). The demo is the whole app with made-up people, on the device: servers, channels, roles, direct messages, calls, stories and the friend map. It contacts no server and uses no camera or microphone.
+
+WHAT IT IS. sigcord turns ordinary Signal groups into servers with channels and roles. It is an independent, open-source client (AGPL-3.0, https://github.com/l1n/sigcord). It isn't made, endorsed or supported by Signal, there is no agreement between its developer and Signal, and the app says so on its first screen and in About.
+
+HOW PEOPLE USE IT. It makes no account. It links as an additional device to a Signal account the person already has, made in Signal's own app: they scan sigcord's code in Signal > Settings > Linked devices, and can remove it there at any time. We can't supply a test account: it belongs to a phone number, and linking needs that phone. Everything a linked account does is in the demo.
+
+DATA. Messages, calls and locations go through Signal's service, end-to-end encrypted. We run no server. No ads, analytics, tracking or purchases.
+
+OTHER PEOPLE'S CONTENT. People can block, and report a message or a person to a server's moderators, or as spam to Signal. Moderators have AutoMod filters, timeouts, kicks, bans and age-restricted channels. Contact: apps@noblejury.com.
+
+LOCATION (iPhone, "Always"). Only for the friend map, which is off until someone turns it on and picks a friend. In the demo: Friend Map > Ada > On my way > Start. Locations go only to the friends picked.
+
+BACKGROUND AUDIO (iPhone): calls and voice channels.
+
+MAC. No updater: the App Store updates it. The network server entitlement is for calls (WebRTC receives audio and video on UDP ports); it serves nothing else. After "Link Again" the app reopens itself, because the person asked it to link anew.
+
+ENCRYPTION. Only published algorithms, in open-source libraries (libsignal, BoringSSL, SQLCipher).

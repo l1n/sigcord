@@ -603,6 +603,23 @@ mod tests {
                 assert_eq!(m["quote"]["sent_at"], if reply { asked.clone() } else { Value::Null }, "{m}");
             }
         }
+        // With a server and one of its threads, each goes there.
+        let sid = server(h);
+        let id = ok(h, json!({"method": "create_thread", "group": g, "author": me, "sent_at": asked, "name": "Moths"}));
+        for (what, mut req) in [
+            ("sticker", json!({"method": "start_sticker", "pack_id": pack["pack_id"], "pack_key": pack["pack_key"], "sticker_id": 2, "emoji": "😀"})),
+            ("gif", json!({"method": "send_gif", "id": saved})),
+            ("gif", json!({"method": "send_found_gif", "gif": found})),
+        ] {
+            req["group"] = g.clone();
+            req["server"] = sid.clone();
+            req["thread"] = id.clone();
+            let at = ok(h, req.clone());
+            let there = ok(h, json!({"method": "thread_messages", "server": sid, "id": id}));
+            let m = there.as_array().unwrap().iter().find(|m| m["sent_at"] == at).unwrap_or_else(|| panic!("{req}: {there}"));
+            assert!(if what == "gif" { m["attachments"][0]["gif"] == true } else { m["sticker"]["sticker_id"] == 2 }, "{m}");
+            assert!(row(h, &g, &at).is_none(), "{req}: not in the channel");
+        }
         stop(h);
     }
 }

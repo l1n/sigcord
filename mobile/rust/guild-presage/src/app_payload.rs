@@ -74,7 +74,7 @@ mod tests {
     #[test]
     fn only_our_payloads_surface() {
         let ada = Aci::new("5d1f0c2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f");
-        let ours = guild_core::friend_map::wire::encode(&guild_core::friend_map::wire::Payload::Buzz).unwrap();
+        let ours = guild_core_all::friend_map::wire::encode(&guild_core_all::friend_map::wire::Payload::Buzz).unwrap();
         let me = Aci::new("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d");
         let ev = event_of(&me, &ada, 3, 7, &ContentBody::NullMessage(NullMessage { padding: Some(ours.clone()) }));
         assert_eq!(ev, Some(BackendEvent::AppPayload { from: ada.clone(), device: 3, at: 7, bytes: ours.clone() }));

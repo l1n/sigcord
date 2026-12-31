@@ -314,12 +314,13 @@ impl GuildApp {
     }
 
     pub(super) fn send_sticker(&mut self, sticker: Sticker, cx: &mut Context<Self>) {
-        let Some(g) = self.selected_gid() else { return };
-        self.composer_picker = None;
         self.stickers.hover = None;
-        self.run_reply(cx, move |c, to| async move { c.start_sticker_reply(&g, sticker, to.as_ref()).await });
-        self.scroll.scroll_to_bottom();
-        cx.notify();
+        self.send_picked(cx, move |c, place, to| async move {
+            match place {
+                composer_tools::Into::Chat(g) => c.start_sticker_reply(&g, sticker, to.as_ref()).await,
+                composer_tools::Into::Thread(server, thread) => c.start_sticker_in_thread(&server, &thread, sticker, to.as_ref()).await,
+            }
+        });
     }
 
     /// The shelf and the scroll again, at most every few seconds while the
@@ -372,18 +373,20 @@ impl GuildApp {
 
     /// The composer's sticker picker.
     pub(super) fn render_sticker_picker(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        // Over the chat, not in it (theme.rs).
+        let _off = t::off_paper();
         self.load_shelf(cx);
         let searching = self.stickers.found.clone().filter(|_| !self.stickers.query.read(cx).value().trim().is_empty());
         let tabs = self.render_sticker_strip(searching.is_some(), cx);
         let list = self.stickers.sections.list.clone();
         let body: AnyElement = match (searching, list) {
-            (Some((_, found)), _) if found.is_empty() => div().h(px(scroll::VIEW)).p_4().text_sm().text_color(t::muted()).words(guild_core::picker::WORDS.no_stickers).into_any_element(),
+            (Some((_, found)), _) if found.is_empty() => div().h(self.stickers_height()).p_4().text_sm().text_color(t::muted()).words(guild_core::picker::WORDS.no_stickers).into_any_element(),
             (Some((_, found)), _) => self.render_sticker_scroll(vec![scroll::results(found)], self.stickers.sections.found_at.clone(), cx),
             _ if self.stickers.manage => self.render_sticker_manage(cx),
-            (None, None) => div().h(px(scroll::VIEW)).into_any_element(),
+            (None, None) => div().h(self.stickers_height()).into_any_element(),
             (None, Some(list)) if !list.is_empty() => self.render_sticker_scroll(list, self.stickers.sections.at.clone(), cx),
             (None, Some(_)) => div()
-                .h(px(scroll::VIEW))
+                .h(self.stickers_height())
                 .flex()
                 .flex_col()
                 .items_center()
@@ -451,7 +454,8 @@ impl GuildApp {
             .child(div().px_2().pt_2().child(Input::new(&self.stickers.query).cleanable(true)))
             .child(tabs)
             .child(div().border_t_1().border_color(t::border()).child(body))
-            .child(div().border_t_1().border_color(t::border()).px_3().py_2().child(preview))
+            // (A low window has no room for it.)
+            .when(self.window_height() >= 620., |d| d.child(div().border_t_1().border_color(t::border()).px_3().py_2().child(preview)))
             .into_any_element()
     }
 
@@ -461,7 +465,7 @@ impl GuildApp {
         let shelf = self.stickers.shelf.clone();
         let manage_server = self.tree.can.manage_emoji;
         let server = self.server_id();
-        let mut list = div().id("sticker-manage").h(px(300.)).overflow_y_scroll().px_3().pb_2().flex().flex_col().gap_1();
+        let mut list = div().id("sticker-manage").h(self.stickers_height()).overflow_y_scroll().px_3().pb_2().flex().flex_col().gap_1();
         // Making our own (app/sticker_maker.rs).
         list = list.child(div().pt_2().debug_selector(|| "stk-create".into()).child(Button::new("stk-create").small().primary().label("Create sticker pack").on_click(cx.listener(|this, _, w, cx| this.open_sticker_maker(w, cx)))));
         for (section, source) in [("THIS SERVER'S", ShelfSource::Server), ("YOURS, IN EVERY CHAT", ShelfSource::Mine)] {
@@ -741,7 +745,7 @@ impl GuildApp {
                 .child(Button::new("stk-pack-retry").small().label("Try again").on_click(cx.listener(|this, _, _, cx| this.load_sticker_pack(cx))))
                 .into_any_element(),
             Some(v) => {
-                let mut g = div().id("sticker-pack-grid").max_h(px(336.)).overflow_y_scroll().track_scroll(&grid).px_3().py_2().flex().flex_row().flex_wrap().content_start();
+                let mut g = div().id("sticker-pack-grid").max_h(self.list_height(336., 220.)).overflow_y_scroll().track_scroll(&grid).px_3().py_2().flex().flex_row().flex_wrap().content_start();
                 for (i, st) in v.stickers.iter().enumerate() {
                     let on = v.marked == Some(i);
                     let face = self.sticker_face(&st.pack, st.sticker_id, &st.emoji, px(64.), SMALL, cx);

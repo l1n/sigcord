@@ -3,7 +3,7 @@
 // painted, read out, focused, pressed or opened, whatever comes in; a call
 // can be answered; and unlocked, everything is as it was, with what was asked
 // for opened once. Core's rules have their own tests
-// (crates/guild-core/src/app_lock/tests.rs): here core is the real one, on
+// (crates/guild-core-base/src/app_lock/tests.rs): here core is the real one, on
 // its demo, and the phone's native side a stand-in that answers its check.
 import 'dart:async';
 import 'dart:convert';

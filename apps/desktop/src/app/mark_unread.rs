@@ -31,7 +31,10 @@ impl GuildApp {
     fn retake_marker(&mut self) {
         let (Some(g), Some(group)) = (self.selected_gid(), self.selected_group.clone()) else { return };
         let Some(marker) = self.client.unread_marker(&g) else { return };
-        self.msg_limit = self.msg_limit.max(marker.depth + unread::CONTEXT);
+        // (While the newest aren't held, the message it's from is.)
+        if !self.more_below() {
+            self.held.limit = self.held.limit.max(marker.depth + unread::CONTEXT);
+        }
         self.jumps.visit = Some(unread::Visit { group, marker, dismissed: false });
     }
 

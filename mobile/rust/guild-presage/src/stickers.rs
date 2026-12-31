@@ -15,7 +15,7 @@ use presage::libsignal_service::sticker_cipher::{derive_key, encrypt_in_place};
 use presage::proto::{pack, Pack};
 
 /// Signal's sticker creator allows at most 200 stickers per pack.
-pub use guild_core::sticker_maker::MAX_STICKERS;
+pub use guild_core::backend::STICKERS_IN_PACK as MAX_STICKERS;
 
 /// The plaintext manifest. Sticker ids are positions; the cover is the one
 /// chosen, else sticker 0.

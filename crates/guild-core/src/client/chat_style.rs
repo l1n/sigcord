@@ -6,6 +6,7 @@
 use super::*;
 use crate::admin_view::Confirm;
 use crate::chat_style::custom::Draft;
+use crate::chat_style::deep::Depth;
 use crate::chat_style::ink::{Look, Theme};
 use crate::chat_style::page::{Page, SwitchId};
 use crate::chat_style::{photo, Color, Paper, Place, Reset, SignalPhoto, Styles};
@@ -110,9 +111,27 @@ impl Client {
         });
     }
 
-    /// A wallpaper's photo, or its blurred copy, as a JPEG. A look into the
-    /// store: not for the UI's thread.
-    pub fn wallpaper(&self, id: &str, blurred: bool) -> Option<Vec<u8>> {
+    /// A wallpaper's photo, or its blurred copy, as a JPEG, and as deep as
+    /// the look says ([`Paper::Photo`](crate::chat_style::ink::Paper)). The
+    /// first time that copy is made, which takes a moment, and then kept:
+    /// not for the UI's thread.
+    pub fn wallpaper(&self, id: &str, blurred: bool, depth: Option<Depth>) -> Option<Vec<u8>> {
+        let Some(depth) = depth else { return self.wallpaper_as_it_is(id, blurred) };
+        let store = self.store();
+        if let Some(made) = store.as_ref().and_then(|s| s.deep_wallpaper(id, blurred, depth)) {
+            return Some(made);
+        }
+        let made = photo::deep_copy(&self.wallpaper_as_it_is(id, blurred)?, depth)?;
+        if let Some(store) = store {
+            let op = crate::store::StoreOp::DeepWallpaper { id: id.into(), blurred, depth, jpeg: made.clone() };
+            if let Err(e) = store.write(&[op], false) {
+                tracing::warn!("a wallpaper's copy wasn't kept: {e}");
+            }
+        }
+        Some(made)
+    }
+
+    fn wallpaper_as_it_is(&self, id: &str, blurred: bool) -> Option<Vec<u8>> {
         if let Some(c) = self.inner.engine.lock().unwrap().held_wallpaper(id) {
             return Some(if blurred { c.blurred.clone() } else { c.plain.clone() });
         }

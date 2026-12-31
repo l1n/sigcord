@@ -110,7 +110,7 @@ pub(super) fn new_below(msgs: &[MessageView], last: Option<(&str, u64)>) -> usiz
     msgs.iter().rev().take_while(|m| (m.author.as_str(), m.sent_at) != (a, t)).filter(|m| !m.is_me).count()
 }
 
-/// The list shows the newest `msg_limit` messages, so while new ones come
+/// The list shows a number of the newest messages, so while new ones come
 /// in below, the oldest shown falls off the top and everything moves up a
 /// row. Scrolled up and staying put, that message (`first`, the oldest
 /// before) is the one to keep showing; None if it's still shown or the
@@ -133,7 +133,7 @@ impl GuildApp {
             self.recall_spot();
             return;
         };
-        self.msg_limit = self.msg_limit.max(marker.depth + CONTEXT);
+        self.reach(marker.depth, marker.sent_at);
         self.jumps.visit = Some(Visit { group, marker, dismissed: false });
     }
 
@@ -175,13 +175,21 @@ impl GuildApp {
         cx.notify();
     }
 
-    fn jump_to_present(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn jump_to_present(&mut self, cx: &mut Context<Self>) {
+        self.to_newest();
         self.jumps.want = Some(Want::Bottom);
         self.jumps.unseen = 0;
         cx.notify();
     }
 
     fn jump_to_new_line(&mut self, cx: &mut Context<Self>) {
+        let Some(v) = self.jumps.visit.as_ref() else { return };
+        // Not held any more, maybe.
+        let line = self.selected_gid().map(|group| MessageRef { group, author: Aci(v.marker.author.clone()), sent_at: v.marker.sent_at });
+        if let Some((line, depth)) = line.filter(|_| self.new_line_at().is_none()).and_then(|l| Some((l.sent_at, self.client.message_depth(&l)?))) {
+            self.reach(depth, line);
+            self.reload_messages();
+        }
         if let Some(ix) = self.new_line_at() {
             self.jumps.want = Some(Want::Item(self.item_of(ix)));
         }
@@ -206,7 +214,7 @@ impl GuildApp {
         let mut found = find(&self.messages);
         if found.is_none() && self.selected_gid() == Some(target.group) {
             if let Some(depth) = self.client.message_depth(target) {
-                self.msg_limit = self.msg_limit.max(depth + CONTEXT);
+                self.reach(depth, target.sent_at);
                 self.reload_messages();
                 found = find(&self.messages);
             }
@@ -241,7 +249,7 @@ impl GuildApp {
             QuoteJump::Elsewhere => {
                 // Further back: show more of the channel, then look again.
                 if let Some(depth) = self.client.message_depth(&target) {
-                    self.msg_limit = self.msg_limit.max(depth + CONTEXT);
+                    self.reach(depth, sent_at);
                     self.reload_messages();
                 }
                 find_quote(&self.messages, &author, sent_at)
@@ -377,7 +385,9 @@ impl GuildApp {
     /// older messages" or "3 new messages", and Jump to Present.
     pub(super) fn render_present_bar(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (off, max, view) = (self.scroll.offset(), self.scroll.max_offset(), self.scroll.bounds());
-        let label = present_label(f32::from(max.y + off.y), f32::from(view.size.height), self.jumps.unseen)?;
+        // (The end of what's held isn't the newest: held.rs.)
+        let from_newest = if self.more_below() { f32::MAX } else { f32::from(max.y + off.y) };
+        let label = present_label(from_newest, f32::from(view.size.height), self.jumps.unseen)?;
         Some(
             div()
                 .absolute()
@@ -448,7 +458,7 @@ impl GuildApp {
 /// The line is the red that reads as text (the fill red is too faint on
 /// Ash's chat for a hairline); the tag is the fill with white on it.
 pub(super) fn new_line() -> AnyElement {
-    div()
+    chat_style::cards::line(div())
         .id("new-line")
         .debug_selector(|| "new-line".into())
         .mx_4()

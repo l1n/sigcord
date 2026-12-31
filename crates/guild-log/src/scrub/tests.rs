@@ -17,7 +17,7 @@ fn plain_lines_are_untouched() {
         "a count of 123456789012345678901234 is a number, not an id",
         "presage::manager::registered: failed to refresh profile, using the stored one",
         "/data/user/0/org.signalguilds.signal_guilds/no_backup/logs",
-        "/data/user/0/app.sigcord/no_backup/logs",
+        "/data/user/0/com.noblejury.sigcord/no_backup/logs",
         "PresageBackendCommandQueue ReconcileManifestGroups",
         "version 1.0.0+1 (1001) on Android 14 (API 34)",
         "connected in 12:34:56 at 10:20:30.5",

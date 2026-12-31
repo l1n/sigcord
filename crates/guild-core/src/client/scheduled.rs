@@ -220,9 +220,15 @@ impl Client {
     }
 
     /// Asked before a backup, the move or linking again, saying what
-    /// doesn't come along or can't go meanwhile. None: nothing to ask.
+    /// doesn't come along or can't go meanwhile; and as this copy stops
+    /// after the move, if something's still going out. None: nothing to ask.
     pub fn scheduled_leaving(&self, leaving: Leaving) -> Option<crate::admin_view::Confirm> {
-        scheduled::leaving_confirm(leaving, self.inner.schedule.lock().unwrap().items.len())
+        let ask = scheduled::leaving_confirm(leaving, self.inner.schedule.lock().unwrap().items.len());
+        match leaving {
+            Leaving::Move => scheduled::leaving_unsent(ask, self.inner.outbox.lock().unwrap().items.len()),
+            Leaving::Moved => scheduled::leaving_last(self.sends_going()),
+            Leaving::Backup | Leaving::Relink => ask,
+        }
     }
 
     /// Delete Chat's question about a 1:1 chat (`name`: what it's called),
@@ -316,6 +322,23 @@ impl Client {
             return false;
         }
         !self.inner.backend.tells_connected() || self.inner.schedule.lock().unwrap().caught_up()
+    }
+
+    /// Everything that waited for this device at Signal by now is in: asked
+    /// for anew, and waited for this long. The move's copy is only made
+    /// then (docs/design/updates.md, The move): what came before the new
+    /// app was linked waits for this one alone.
+    pub async fn catch_up(&self, patience: Duration) -> bool {
+        self.inner.schedule.lock().unwrap().known = Known::Not;
+        self.inner.backend.catch_up();
+        let begun = Instant::now();
+        while !self.may_go_alone() {
+            if begun.elapsed() > patience {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        true
     }
 
     /// The backend is connected and caught up. (Called with the engine

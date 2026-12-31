@@ -14,7 +14,7 @@ import 'package:flutter/material.dart';
 
 import 'attachments.dart';
 import 'composer_lists.dart';
-import 'copy_ids.dart' show showThreadIds;
+import 'copy_ids.dart' show HeldIds;
 import 'downloads.dart';
 import 'emoji.dart';
 import 'mention_field.dart';
@@ -106,7 +106,7 @@ class _ForumViewState extends State<ForumView> {
     final media = ch['kind'] == 'media';
     final columns = (MediaQuery.sizeOf(context).width / 180).floor().clamp(2, 5);
     return Scaffold(
-      backgroundColor: Palette.chat,
+      backgroundColor: Palette.on(context).chat,
       floatingActionButton: canPost
           ? FloatingActionButton.extended(
               onPressed: () => media ? showNewMediaPost(context, store) : showNewPost(context, store),
@@ -182,13 +182,13 @@ class _PostCard extends StatelessWidget {
     // Ours, not sent yet: its first message, as the outbox knows it.
     final root = post['sending'] is Map ? {'group': post['group'], 'sent_at': post['root_sent_at'], 'sending': post['sending']} : null;
     return Card(
-      color: Palette.sidebar,
+      color: Palette.on(context).sidebar,
       margin: const EdgeInsets.only(bottom: 10),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: Palette.rail)),
-      child: Semantics(button: true, child: InkWell(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: Palette.on(context).rail)),
+      child: HeldIds.thread(context, store, post, builder: (held) => Semantics(button: true, child: InkWell(
         borderRadius: BorderRadius.circular(10),
         onTap: () => openThread(context, store, post),
-        onLongPress: () => showThreadIds(context, store, post),
+        onLongPress: held,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -234,7 +234,7 @@ class _PostCard extends StatelessWidget {
               ]),
           ]),
         ),
-      )),
+      ))),
     );
   }
 }
@@ -255,12 +255,12 @@ class _MediaTile extends StatelessWidget {
     // Ours, not sent yet: its first message, as the outbox knows it.
     final root = post['sending'] is Map ? {'group': post['group'], 'sent_at': post['root_sent_at'], 'sending': post['sending']} : null;
     return Material(
-      color: Palette.sidebar,
+      color: Palette.on(context).sidebar,
       borderRadius: BorderRadius.circular(10),
       clipBehavior: Clip.antiAlias,
-      child: Semantics(button: true, child: InkWell(
+      child: HeldIds.thread(context, store, post, builder: (held) => Semantics(button: true, child: InkWell(
         onTap: () => openThread(context, store, post),
-        onLongPress: () => showThreadIds(context, store, post),
+        onLongPress: held,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Expanded(
             child: root == null
@@ -295,7 +295,7 @@ class _MediaTile extends StatelessWidget {
             ]),
           ),
         ]),
-      )),
+      ))),
     );
   }
 }
@@ -333,18 +333,18 @@ class MediaCover extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final a = cover;
-    final blank = ColoredBox(color: Palette.rail, child: Center(child: Icon(Icons.image_outlined, size: 36, color: Palette.muted)));
+    final blank = ColoredBox(color: Palette.on(context).rail, child: Center(child: Icon(Icons.image_outlined, size: 36, color: Palette.muted)));
     if (a == null) return blank;
     final video = a['kind'] == 'video' || a['kind'] == 'gif';
     final px = (240 * MediaQuery.devicePixelRatioOf(context)).ceil();
-    Widget icon(IconData i) => ColoredBox(color: Palette.rail, child: Center(child: Icon(i, size: 36, color: Palette.muted)));
+    Widget icon(IconData i) => ColoredBox(color: Palette.on(context).rail, child: Center(child: Icon(i, size: 36, color: Palette.muted)));
     Widget drawn(BuildContext context) => Loaded<Uint8List>(
       key: ValueKey(a['id']),
       future: _bytes(a),
       builder: (context, snap) {
         final b = snap.data;
         if (b == null) {
-          if (snap.connectionState != ConnectionState.done) return ColoredBox(color: Palette.rail);
+          if (snap.connectionState != ConnectionState.done) return ColoredBox(color: Palette.on(context).rail);
           return icon(video ? Icons.movie_outlined : Icons.broken_image_outlined);
         }
         return Semantics(
@@ -373,7 +373,7 @@ class MediaCover extends StatelessWidget {
       builder: (context, comes, _) => switch (comes) {
         true => drawn(context),
         false => icon(video ? Icons.movie_outlined : Icons.image_outlined),
-        null => ColoredBox(color: Palette.rail),
+        null => ColoredBox(color: Palette.on(context).rail),
       },
     );
   }
@@ -579,7 +579,7 @@ class TagPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-        decoration: BoxDecoration(color: Palette.input, borderRadius: BorderRadius.circular(10)),
+        decoration: BoxDecoration(color: Palette.on(context).input, borderRadius: BorderRadius.circular(10)),
         child: EmojiText(tag, store: store, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Palette.text)),
       );
 }

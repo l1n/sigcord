@@ -102,6 +102,10 @@ gpui-pre-macos = { version = "=0.3.16", optional = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 guild-signalcli = { path = "../../crates/guild-signalcli" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+# gpui-kit's icons go in the binary in a debug build too, as in a release:
+# else it reads them from this Mac's ~/.cargo, and the Mac app we hand out,
+# a debug build, has none on anyone else's (nor in Apple's sandbox).
+rust-embed = { version = "8.7.2", features = ["debug-embed"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-std = { path = "../../crates/web-std" }
@@ -234,6 +238,10 @@ presage = [
 # test-support rasteriser, so it works while the window is hidden).
 screenshot = ["dep:png", "gpui-pre/test-support", "gpui-pre-macos/test-support", "gpui-pre-windows/test-support", "dep:raw-window-handle"]
 
+# The Mac App Store's build (scripts/mac-store.sh): no updater in it, and the
+# demo offered where one links (guild_core::flavour).
+app-store = []
+
 # Debug builds keep only line tables for our code (backtraces still name
 # the file and line) and no debug info for dependencies: full debug info
 # made each build copy several GB of objects on macOS (./dev prune).
@@ -261,6 +269,13 @@ gpui-pre-windows = { path = "../../third_party/gpui-pre-windows" }
 # Our gpui-pre-linux, vendored with a small patch so files copied in a file
 # manager paste as files: see third_party/gpui-pre-linux/SIGCORD-PATCH.md.
 gpui-pre-linux = { path = "../../third_party/gpui-pre-linux" }
+# Our gpui-pre, vendored with a small patch for the app's zoom (window.rs and
+# window/zoom.rs): see third_party/gpui-pre/SIGCORD-PATCH.md. Same version.
+gpui-pre = { path = "../../third_party/gpui-pre" }
+# Our gpui-component, vendored with two small changes for the zoom: where a
+# text field's right-click menu opens, and scrolling in a low dialog: see
+# third_party/gpui-component/SIGCORD-PATCH.md. The version gpui-kit pins.
+gpui-component = { path = "../../third_party/gpui-component" }
 
 # Our RingRTC, vendored with a small patch (Deafen): see
 # third_party/ringrtc/SIGCORD-PATCH.md. Same version as guild-calls asks for.

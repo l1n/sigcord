@@ -25,7 +25,7 @@ dest="$root/docs/release/play-listing"
 work="$root/build/play-listing"
 logs="$root/build/logs"
 app="$root/mobile/app"
-pkg=app.sigcord
+pkg=com.noblejury.sigcord
 serial=emulator-5554
 mkdir -p "$work" "$logs"
 

@@ -83,6 +83,8 @@
 //!   view, when the edit is in its panel, so its composer takes them; guild_core::paste)
 //! upload_refusal {chat, thread?}     → why files can't wait above that composer, or null
 //!   (the chat's, or the thread's when given; slowmode isn't a reason)
+//! voice_refusal {chat, thread?, waiting?} → why a voice message can't be recorded there now
+//!   (a file's reasons, or `waiting` files above the box), or null: slowmode isn't one
 //! paste_refusal {chat, thread?, editing?} → why a paste there (into an edit, with editing)
 //!   can't wait, in its words, or null: asked before the clipboard's picture is read
 //! sticker_link {text}                → {pack_id, pack_key}, or null
@@ -221,6 +223,7 @@ enum PureReq {
     FilesUnread { failed: usize },
     EditPaste { pasted: paste::Pasted, #[serde(default)] chat: Option<paste::Chat>, #[serde(default)] thread: Option<paste::Thread> },
     UploadRefusal { #[serde(default)] chat: Option<paste::Chat>, #[serde(default)] thread: Option<paste::Thread> },
+    VoiceRefusal { #[serde(default)] chat: Option<paste::Chat>, #[serde(default)] thread: Option<paste::Thread>, #[serde(default)] waiting: usize },
     PasteRefusal { #[serde(default)] chat: Option<paste::Chat>, #[serde(default)] thread: Option<paste::Thread>, #[serde(default)] editing: bool },
     StickerLink { text: String },
     StoryTextColors { mode: stories::TextBg, color: u32 },
@@ -360,6 +363,7 @@ fn answer(r: PureReq) -> Option<Value> {
         // The chat's composer, or the open thread's when one is given.
         PureReq::EditPaste { pasted, chat, thread } => json!(paste::edit_paste(pasted, chat.as_ref(), composer(thread))),
         PureReq::UploadRefusal { chat, thread } => json!(paste::upload_refusal(chat.as_ref(), composer(thread))),
+        PureReq::VoiceRefusal { chat, thread, waiting } => json!(guild_core::voice_note::refusal(chat.as_ref(), composer(thread), waiting)),
         PureReq::PasteRefusal { chat, thread, editing } => json!(paste::refusal(chat.as_ref(), composer(thread), editing)),
         PureReq::StickerLink { text } => json!(guild_core::ids::PackRef::from_link(&text)),
         PureReq::StoryTextColors { mode, color } => json!(stories::text_colors(mode, color)),
@@ -503,7 +507,7 @@ mod tests {
     }
 
     /// Every vector file's cases with a `pure` method, through sg_pure: the
-    /// same answers core's own test (crates/guild-core/tests/vectors.rs)
+    /// same answers core's own test (crates/guild-core/tests/it/vectors.rs)
     /// gets calling core directly. And every method here has vectors.
     #[test]
     fn every_pure_method_answers_its_vectors() {

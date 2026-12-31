@@ -15,55 +15,9 @@
 //! unless the app is inside a .app bundle or a packaged folder.
 
 use super::Build;
+pub use crate::installed::{read_info, relaunch_after_exit, BundleInfo};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-
-/// What an Info.plist says about its bundle.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BundleInfo {
-    pub id: String,
-    /// CFBundleShortVersionString, as people read it ("0.1.0").
-    pub name: String,
-    /// CFBundleVersion: what's compared (bundle.sh writes the build time).
-    pub build: Build,
-    pub exe: String,
-}
-
-/// `app`'s Info.plist, read with plutil (XML or binary).
-pub fn read_info(app: &Path) -> Result<BundleInfo, String> {
-    let plist = app.join("Contents/Info.plist");
-    let out = Command::new("/usr/bin/plutil")
-        .args(["-convert", "json", "-o", "-"])
-        .arg(&plist)
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|e| format!("plutil: {e}"))?;
-    if !out.status.success() {
-        return Err("its Info.plist can't be read".into());
-    }
-    let j: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|_| "its Info.plist can't be read")?;
-    let s = |k: &str| j.get(k).and_then(|v| v.as_str()).map(str::to_string).ok_or_else(|| format!("its Info.plist has no {k}"));
-    let build_text = s("CFBundleVersion")?;
-    Ok(BundleInfo {
-        id: s("CFBundleIdentifier")?,
-        name: s("CFBundleShortVersionString")?,
-        build: Build::parse(&build_text).ok_or_else(|| format!("its CFBundleVersion {build_text:?} isn't a version number"))?,
-        exe: s("CFBundleExecutable")?,
-    })
-}
-
-/// The .app this process runs from (…/sigcord.app/Contents/MacOS/exe),
-/// or `None` for a bare binary (cargo run, ./dev ui).
-pub fn running_bundle() -> Option<PathBuf> {
-    bundle_of(&std::env::current_exe().ok()?.canonicalize().ok()?)
-}
-
-pub fn bundle_of(exe: &Path) -> Option<PathBuf> {
-    let macos = exe.parent()?;
-    let contents = macos.parent()?;
-    let app = contents.parent()?;
-    (macos.file_name()? == "MacOS" && contents.file_name()? == "Contents" && app.extension()? == "app").then(|| app.to_path_buf())
-}
 
 /// Why `staged` may not replace `ours` as the update `name (build)`
 /// announced: it must be our app (same bundle id), newer than ours, the
@@ -300,22 +254,6 @@ pub fn put_back(bundle: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Once we've quit, open `bundle` with `open` and `flags` (on Linux and
-/// Windows: start the app in the folder `bundle`, with our own arguments).
-#[cfg_attr(not(any(feature = "presage", feature = "screenshot")), allow(dead_code))]
-pub fn relaunch_after_exit(bundle: &Path, flags: &[&str]) -> std::io::Result<()> {
-    if !cfg!(target_os = "macos") {
-        // The old app, just put back: its own executable does the waiting.
-        let exe = bundle.join(super::folder::read_info(bundle).map_err(std::io::Error::other)?.exe);
-        let job = super::relaunch::Job { pid: std::process::id(), app: bundle.to_path_buf(), dir: None, ticks: 0, cwd: std::env::current_dir().ok() };
-        return super::relaunch::spawn(&exe, &job, &std::env::args_os().skip(1).collect::<Vec<_>>()).map(|_| ());
-    }
-    let mut cmd: Vec<&std::ffi::OsStr> = vec!["/usr/bin/open".as_ref()];
-    cmd.extend(flags.iter().map(|f| std::ffi::OsStr::new(*f)));
-    cmd.push(bundle.as_os_str());
-    run_after_exit(std::process::id(), &cmd).map(|_| ())
-}
-
 /// Once we've quit, open the new build at `bundle` (`open` with `flags`)
 /// and watch its first minute and a half (see [`watch_after_exit`]).
 /// `dir` is the update cache, where its first start leaves its pid.
@@ -386,21 +324,6 @@ done
         .spawn()
 }
 
-/// Run `cmd` once process `pid` has gone (or after a minute), from a
-/// detached shell that outlives us.
-fn run_after_exit(pid: u32, cmd: &[&std::ffi::OsStr]) -> std::io::Result<std::process::Child> {
-    Command::new("/bin/sh")
-        .arg("-c")
-        .arg(r#"pid=$1; shift; i=0; while kill -0 "$pid" 2>/dev/null && [ $i -lt 600 ]; do sleep 0.1; i=$((i + 1)); done; exec "$@""#)
-        .arg("sigcord-relaunch")
-        .arg(pid.to_string())
-        .args(cmd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-}
-
 /// Finder, with `path` selected.
 pub fn show_in_finder(path: &Path) {
     let _ = Command::new("/usr/bin/open").arg("-R").arg(path).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
@@ -446,15 +369,6 @@ pub(crate) mod tests {
 
     fn marker(app: &Path) -> String {
         std::fs::read_to_string(app.join("Contents/Resources/marker")).unwrap()
-    }
-
-    #[test]
-    fn finds_the_bundle() {
-        assert_eq!(bundle_of(Path::new("/Applications/sigcord.app/Contents/MacOS/guild-desktop")), Some(PathBuf::from("/Applications/sigcord.app")));
-        assert_eq!(bundle_of(Path::new("/x/apps/desktop/target/debug/guild-desktop")), None);
-        assert_eq!(bundle_of(Path::new("/x/sigcord/Contents/MacOS/guild-desktop")), None);
-        // Tests run as a bare binary: no updates.
-        assert_eq!(running_bundle(), None);
     }
 
     #[test]
@@ -564,25 +478,6 @@ pub(crate) mod tests {
         assert_eq!(install(&staged, &bundle), Ok(()));
         assert_eq!(marker(&bundle), "new");
         assert_eq!(marker(&backup_of(&bundle)), "old");
-        std::fs::remove_dir_all(&d).unwrap();
-    }
-
-    /// Unix only: the relaunch is a shell script waiting on a process id.
-    #[test]
-    #[cfg(unix)]
-    fn relaunches_only_once_we_have_gone() {
-        let d = tmp("relaunch");
-        std::fs::create_dir_all(&d).unwrap();
-        let mark = d.join("opened");
-        // Stands in for this app: a process that goes when told.
-        let mut app = Command::new("/bin/sleep").arg("30").spawn().unwrap();
-        let mut waiter = run_after_exit(app.id(), &["/usr/bin/touch".as_ref(), mark.as_os_str()]).unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(400));
-        assert!(!mark.exists(), "not while the app runs");
-        app.kill().unwrap();
-        app.wait().unwrap();
-        assert!(waiter.wait().unwrap().success());
-        assert!(mark.exists(), "once it has gone");
         std::fs::remove_dir_all(&d).unwrap();
     }
 

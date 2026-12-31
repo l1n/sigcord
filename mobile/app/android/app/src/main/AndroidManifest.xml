@@ -232,6 +232,23 @@
             </intent-filter>
             <meta-data android:name="android.service.notification.disabled_filter_types" android:value="conversations|alerting|ongoing|silent"/>
         </service>
+        <!-- The move from the old package (Moving.kt). This build knows it:
+             the other side looks for this before it hands anything over. -->
+        <meta-data
+            android:name="org.signalguilds.move"
+            android:value="1" />
+        <!-- The old package's one certificate (old-signing-cert.sha256): a
+             backup is taken from nothing else calling itself that. -->
+        <meta-data
+            android:name="org.signalguilds.old_signer"
+            android:value="sha256:${sgOldSigner}" />
+        <!-- How each hears from the other. Exported, as the two are signed
+             with different keys; Moving.kt checks who calls (Android vouches
+             for the uid) and how it's signed. It serves no one's data. -->
+        <provider
+            android:name=".MoveProvider"
+            android:authorities="${applicationId}.move"
+            android:exported="true" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data
@@ -247,6 +264,8 @@
         <!-- Signal and Molly, to share a link code straight to them. -->
         <package android:name="org.thoughtcrime.securesms"/>
         <package android:name="im.molly.app"/>
+        <!-- The old sigcord, to move from (Moving.kt). -->
+        <package android:name="org.signalguilds.signal_guilds"/>
         <!-- Music apps, to tell one from a browser (NowPlaying.kt). -->
         <intent>
             <action android:name="android.media.browse.MediaBrowserService"/>

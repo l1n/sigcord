@@ -15,20 +15,24 @@ use serde_json::Value;
 
 /// One thing a screen reader stops at.
 #[derive(Clone, Debug)]
-struct Stop {
-    id: String,
-    role: String,
+pub(super) struct Stop {
+    /// The same as long as it's there.
+    pub(super) key: String,
+    /// Where it's drawn, in the display's pixels: left, top, right, bottom.
+    pub(super) at: Option<[f32; 4]>,
+    pub(super) id: String,
+    pub(super) role: String,
     /// What it reads: its name, or for words their value.
-    says: String,
+    pub(super) says: String,
     does: Vec<String>,
     /// Where it's drawn from.
-    from: String,
+    pub(super) from: String,
     aria: Value,
     depth: usize,
 }
 
 impl Stop {
-    fn pressed(&self) -> bool {
+    pub(super) fn pressed(&self) -> bool {
         self.does.iter().any(|a| a == "Click")
     }
 
@@ -39,7 +43,7 @@ impl Stop {
 
 impl Sweep {
     /// All a screen reader gets, in its order.
-    fn stops(&self) -> Vec<Stop> {
+    pub(super) fn stops(&self) -> Vec<Stop> {
         self.vcx().simulate_accessibility_activation();
         self.draw();
         let tree = self.vcx().update(|w, _| w.debug_a11y_tree_json()).expect("the tree");
@@ -97,17 +101,18 @@ fn read(nodes: &Value, key: &str, depth: usize, out: &mut Vec<Stop>) {
     };
     let role = text(&aria["role"]);
     if !matches!(role.as_str(), "Window" | "TextRun" | "GenericContainer" | "") {
-        out.push(Stop { id: text(&n["element_id"]), role, says, does, from: text(&n["source_location"]), aria: aria.clone(), depth });
+        let at = n["bounds"].as_array().map(|b| [0, 1, 2, 3].map(|i| b[i].as_f64().unwrap() as f32));
+        out.push(Stop { key: text(&n["accesskit_id"]), at, id: text(&n["element_id"]), role, says, does, from: text(&n["source_location"]), aria: aria.clone(), depth });
     }
     for c in n["children"].as_array().into_iter().flatten() {
         read(nodes, c.as_str().unwrap(), depth + 1, out);
     }
 }
 
-type Set = fn(&mut GuildApp, &mut Window, &mut Context<GuildApp>);
+pub(super) type Set = fn(&mut GuildApp, &mut Window, &mut Context<GuildApp>);
 
 /// The places read, each with what opens it from #general.
-const PLACES: &[(&str, Scene, Set)] = &[
+pub(super) const PLACES: &[(&str, Scene, Set)] = &[
     ("The main window", Scene::General, |_, _, _| {}),
     ("The server menu", Scene::ServerMenu, |_, _, _| {}),
     ("Our status menu", Scene::StatusMenu, |_, _, _| {}),
@@ -132,11 +137,11 @@ const PLACES: &[(&str, Scene, Set)] = &[
     ("The threads", Scene::General, |a, _, cx| a.debug_threads_list(cx)),
     ("Photos, files and links", Scene::General, |a, _, cx| a.open_chat_media(None, cx)),
     ("The composer's emoji", Scene::General, |a, _, cx| {
-        a.composer_picker = Some(ComposerPicker::Emoji);
+        a.composer_picker = Some(ComposerPicker::Emoji(paste::Stage::Channel));
         cx.notify()
     }),
     ("Every smiley", Scene::General, |a, _, cx| {
-        a.composer_picker = Some(ComposerPicker::Emoji);
+        a.composer_picker = Some(ComposerPicker::Emoji(paste::Stage::Channel));
         a.debug_picker_category(1, cx)
     }),
     ("Its stickers", Scene::General, |a, _, cx| a.debug_composer_picker(true, cx)),
@@ -226,7 +231,7 @@ const PLACES: &[(&str, Scene, Set)] = &[
 ];
 
 /// More, each two steps in: what leads there, then what opens it.
-const FURTHER: &[(&str, Set, Set)] = &[
+pub(super) const FURTHER: &[(&str, Set, Set)] = &[
     ("A picture, large", |a, _, cx| a.debug_select_channel("memes", cx), |a, w, cx| a.debug_view_last_image(w, cx)),
     ("A sticker pack", |a, _, cx| a.debug_select_channel("memes", cx), |a, _, cx| a.debug_sticker_pack(cx)),
     ("A folder on the rail", |a, _, cx| a.debug_folder(Some(true), cx), |_, _, _| {}),
@@ -258,7 +263,7 @@ fn wrong(place: &str, stops: &[Stop]) -> Vec<String> {
 }
 
 /// What a place asks the client for, and a dialog on its way in.
-fn settle(s: &Sweep) {
+pub(super) fn settle(s: &Sweep) {
     for _ in 0..4 {
         s.cx.executor().advance_clock(Duration::from_millis(150));
         s.draw();
@@ -500,6 +505,41 @@ fn a_message_is_one_stop_and_its_buttons_are_inside(cx: &mut TestAppContext) {
     assert!(s.in_the_box(), "and the box has the keyboard");
 }
 
+/// Retry and Delete on a message that didn't go, and the keyboard is still
+/// somewhere of use once they're gone.
+#[gpui_kit::test]
+fn a_message_that_didnt_go_is_sent_again_by_keyboard(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    let last = |s: &Sweep| s.see(|a| says::message(a.messages.last().unwrap()));
+    s.demo.network.fail_sends(&s.demo.you.me(), 2);
+    s.update(|a, w, cx| a.debug_send_text("the owls are back", w, cx));
+    let failed = |a: &GuildApp| a.messages.last().is_some_and(|m| m.body == "the owls are back" && m.sending.as_ref().is_some_and(|x| x.failed()));
+    s.until("not sent", failed);
+    s.update(|a, w, cx| a.debug_focus_composer(w, cx));
+    s.strike("shift-f6");
+    assert_eq!(s.focus_says(), last(&s));
+
+    // Again, and it fails again: still there to press.
+    s.go_to("right", "Retry");
+    s.press_key("enter");
+    s.until("not sent again", failed);
+    assert_eq!(s.focus_says(), "Retry");
+    s.press_key("enter");
+    s.until("sent", |a| a.messages.last().is_some_and(|m| m.body == "the owls are back" && m.sending.is_none()));
+    assert_eq!(s.focus_says(), last(&s));
+
+    s.demo.network.fail_sends(&s.demo.you.me(), 1);
+    s.update(|a, w, cx| a.debug_send_text("never mind", w, cx));
+    s.until("not sent", |a| a.messages.last().is_some_and(|m| m.sending.as_ref().is_some_and(|x| x.failed())));
+    s.update(|a, w, cx| a.debug_focus_composer(w, cx));
+    s.strike("shift-f6");
+    s.go_to("right", "Delete");
+    s.press_key("enter");
+    s.until("gone", |a| a.messages.iter().all(|m| m.body != "never mind"));
+    assert!(s.in_the_box() || s.focus_says() == last(&s), "{:?}", s.focused());
+}
+
 #[gpui_kit::test]
 fn the_menu_key_opens_a_messages_menu_and_esc_comes_back(cx: &mut TestAppContext) {
     let mut s = Sweep::new(cx);
@@ -618,7 +658,7 @@ fn a_picker_takes_the_keyboard_and_gives_it_back(cx: &mut TestAppContext) {
     s.update(|a, w, cx| a.debug_focus_composer(w, cx));
     s.go_to("tab", "Select Emoji");
     s.press_key("enter");
-    assert!(s.see(|a| a.composer_picker == Some(ComposerPicker::Emoji)));
+    assert!(s.see(|a| a.composer_picker == Some(ComposerPicker::Emoji(paste::Stage::Channel))));
     assert_eq!(s.focus_says(), "Search emoji");
     s.strike("tab");
     assert_ne!(s.focus_says(), "Search emoji", "Tab goes on from the search");

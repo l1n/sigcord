@@ -42,9 +42,9 @@ threads too. In Signal it's also what tells yours from theirs.
 * A role's colour wins over it: that one says something to everybody.
 * A gradient fills the button; the name is in its second colour, moved
   towards white or black until it can be read.
-* **Auto** is the wallpaper's own colour, and the theme's where there's no
-  wallpaper or it's a photo. Nobody who chooses nothing sees anything
-  change.
+* **Auto** is the wallpaper's own colour (a photo's is the one there's most
+  of in it), and the theme's where there's no wallpaper. Nobody who chooses
+  nothing sees anything change.
 * It doesn't colour links, mentions, buttons or the unread marks. Those are
   the theme's, and mean the same in every chat. **Themes stay where they
   are**, under Appearance, for the whole app; this page has nothing that
@@ -75,62 +75,106 @@ photo.rs`):
 * Kept in the store, so encrypted as the rest is, and counted under Other in
   Manage storage. A backup carries the choices, and photos up to 16 MB in
   all: sixteen of the biggest there can be.
+* Copies in deep colour (below) are made from it when they're first shown,
+  and kept in the store too. They aren't in backups or that 1 MB: they can
+  be made again, and go when it goes.
 
-### Readable on anything
+### Deep colour
 
-The words lie on the wallpaper itself, so core decides what's between
-(`chat_style::ink::look`), for the theme that's on:
+One black veil over a whole wallpaper made its colours mud and a photo
+nearly black. So each colour is made darker (lighter, in a light theme)
+**on its own** (`chat_style/deep.rs`), in OKLCH: its hue stays, it's as
+colourful as the screen can be that deep, and it goes just as far as a
+message's own text needs for 7:1 (WCAG AAA). Dark yellow is an olive
+nobody chose, so it leans to amber. Words lie right on it.
 
-* **The scrim**: black in a dark theme, white in a light one, just as much
-  as a message's own text needs for 7:1 at the wallpaper's worst spot (WCAG
-  AAA). The worst spot of a photo is the brightest (or darkest) red, green
-  and blue anywhere in it, found when it's made: a little more careful than
-  any one pixel of it. "Dark mode dims wallpaper" is under that, so turned
-  off it changes a wallpaper that was dark already and never what can be
-  read.
-* **The inks**: names, times, links, a system line, the day's and NEW's
-  lines and role colours keep their hue and move towards white or black
-  until they have 4.5:1 there (3:1 for a line).
-* `ink_tests.rs` tries every preset and hard photos (white, black, noise and
-  others), dimmed or not, in all six themes, with the system's higher
-  contrast on and off; without the scrim, or with the theme's plain inks, it
-  fails.
+* A gradient is checked all along, not only at its ends.
+* A photo in a dark theme goes towards one dark blue instead, about two
+  thirds of the way: pink skies made dark on their own were rust, and under
+  the veil they're mauve. What's still too bright gets more of it, just
+  enough, so a cloud keeps its shape and snow its blue. Nothing comes out brighter than
+  white does, and white comes out at the limit: that's the proof for any
+  photo. What's round it is a tint of what it looks like then.
+* In a light theme a photo keeps its hues, its dark parts pressed together
+  over the limit. Where a choice was between more colour and a sky or a face
+  that looks odd, it's less colour.
+* Either is done once, pixel by pixel. JPEG and blending move a colour a
+  little, so the copy is read back and made again, a touch deeper, until no
+  pixel is over.
+* The inks (names, times, links, a system line, NEW, role colours) keep
+  their hue and get lighter or darker until they have 4.5:1 (3:1 for a line)
+  on every ground they can lie on. `ink_tests.rs` tries every preset and
+  hard photos, deep and on cards, in every theme, with higher contrast on
+  and off.
 
-#### Washes
+### The whole screen
 
-What's behind some words only (a message under the pointer, one that
-mentions you, one jumped to, a mention's or a role's pill) is see-through on
-a theme's own pane. On a wallpaper it's opaque, over the theme's own chat
-colour: exactly what it looks like without one, and tested there already.
-Cards, reactions, code and the composer always were. Nothing that's words is
-faded on a wallpaper: imported history isn't paler, and an unsent message is
-in the quiet ink.
+It fills the chat's own screen, behind its header, messages and composer
+and, on a phone, the system's bars. What's beside it (the lists of channels
+and members, a thread, a forum's posts, an age gate) has no wallpaper but
+is a tint of its hue. `chat_style/skin.rs` gives a surface for each of the
+theme's greys by the theme's own name for it, `over` the wallpaper or
+`beside` it: a reaction, a card, code and the composer's box are wells in
+its colour. A row that mentions you or is hovered is a wash over it.
+On a photo a well could be as light as what's under it, so the composer's
+box and a bar's buttons are a step past all that shows through the bar, or in
+a light theme white, unless the photo is.
 
-* On the desktop `t::on_paper(&look)` holds while the message list is built,
-  and the theme's own functions (`t::muted()`, `t::role_color()`) answer for
-  the wallpaper. So a new kind of row is right without knowing.
-* On the phone `Palette.current` is that for as long as the chat is open:
-  its lists are built lazily, when no such guard would hold. The quiet
-  text of the bars around the chat is a shade stronger meanwhile, too. Its
-  green and yellow stay as they are: here they're under white words more
-  than they're words.
+* **Not tinted**: menus, dialogs, sheets, the server rail and settings.
+  They're the app's, not the chat's.
+* On the desktop `t::on_paper(&look)` and `t::beside_paper(&look)` hold while
+  that part is built, and the theme's own functions (`t::muted()`,
+  `t::chip()`) answer for it; `t::off_paper()` is for a menu built there. So
+  a new kind of row is right without knowing.
+* On the phone `Palette.on(context)` has the surfaces of where a widget is
+  (`skin.dart`), and the inks are `Palette.current`'s for as long as the chat
+  is open: its lists are built lazily, when no guard would hold. The bars
+  and buttons of a sheet over it are a shade stronger meanwhile, too.
+* Changing chats doesn't flash: a look comes with the chat, and the last
+  three photos stay decoded. A photo that isn't waits up to 250 ms on a
+  phone, and else comes in over its plain colour.
+* Without a wallpaper it's all as it was: core's looks are held to a file
+  of what they were (`plain_looks.txt`), and the apps have the theme's own
+  colours then, not equal ones.
+
+### Cards
+
+With "Match wallpaper to theme" off the wallpaper is as it is (12% black in
+a dark theme: white sand at night is a lamp), in light themes too. Then
+words need something under them: a see-through card behind each run of
+messages by one person, as wide as its widest, and the header and composer
+are bars of the same. It's as see-through as text can have it over the
+wallpaper's worst spot, at the least 82% there, which is solid enough to
+need no blur.
+
+* The switch is Signal's "Dark mode dims wallpaper", which said neither
+  what off looks like here nor that it does anything by day. It maps to it.
+* The day's line, NEW, a join and a call have small cards of
+  their own. A row that mentions you, is hovered, held or jumped to is
+  washed inside its card.
+* The card is painted by the messages, each its part of it: they stay the
+  list's own children, so a jump finds them.
 
 ### How it's drawn
 
-* Behind the message list only, as high as the window and clipped, so it
-  doesn't move or rescale as the keyboard, a reply bar or a panel comes. A
-  thread's pane and a forum's list have none; the colour is in both.
+* Behind the chat's whole screen, as high as the window and clipped, so it
+  doesn't move or rescale as the keyboard, a reply bar or a panel comes.
 * One picture, decoded once at the size it's kept in and drawn under the
   list, which scrolls over it; nothing about it is worked out per frame.
+* A swatch is a small chat as it'll look, with the switch as it is and in
+  this theme, and the preview stays in view over the choices. Both are
+  core's `page`.
 * No motion of its own, so reduced motion changes nothing. With the system's
   higher contrast on, everything above goes up a step (10:1, 7:1 and 4.5:1):
   told by iOS and Android 14, and read from macOS, GNOME and Windows as the
   app starts.
 * The presets go straight from one colour to the other. Signal's have the
   same two and ease between them in 16 steps.
-* **Scrolling** stays smooth: on the emulator (Pixel, 60 Hz, a profile
-  build, eight flings over 150 messages, `wallpaper-perf`), a frame's median
-  build is 0.5 to 0.8 ms with or without, and its raster 1.1 ms with no
-  wallpaper and 1.6 to 1.7 ms on a photo; none took 16 ms. (On a busy Mac the
-  emulator's raster waits for the screen, 16 ms at the median, wallpaper or
-  not.)
+* **Scrolling**: on the emulator (Pixel, 60 Hz, a profile build, eight
+  flings over 150 messages, `wallpaper-perf`, 30 December 2026) a frame's
+  median build is 1 to 2 ms with or without a wallpaper. Its median raster is
+  3 ms with none, 2.5 to 4.2 ms on a gradient or a photo and 3.6 to 4.3 ms
+  with cards. That's from the 16 of 59 rounds with a median under 5 ms: in
+  the others the busy Mac had the raster wait for the screen, up to 16 ms at
+  the median, wallpaper or not. In the two calmest rounds of each, 3 of 1010
+  frames took over 16 ms with none, and 6 of 987 with cards.

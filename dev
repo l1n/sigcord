@@ -31,13 +31,22 @@
 #                   run: the demo under Wine; shots: UI states under Wine ->
 #                   build/out/windows-shots/; test: the desktop tests under Wine
 # Tests
-#   test [args]     guild-core + guild-signalcli tests (PROPTEST_CASES=5000 ./dev test for a deep run)
+#   test [args]     guild-core (all its crates) + guild-signalcli tests (PROPTEST_CASES=5000 ./dev test for a deep run)
+#   test --test NAME [FILTER]
+#                   one file of core's tests/ (tests/it/NAME.rs), or those of its with FILTER in the name
 #   test-all [group...]  core, desktop, mobile Rust and Flutter suites in parallel (nextest),
 #                   a line per group and only the failures (logs in build/logs/)
 #   test-changed [--since REF] [FILE...]
 #                   the same, but only the tests this branch's changes since REF (default
 #                   main) can reach, for the edit loop: it says which and why. The whole of
 #                   test-all still runs before a merge
+#   ci push|status|wait|log|off [BRANCH]
+#                   the same as test-all, on GitHub's runners: the branch's last commit,
+#                   once scripts/public.py has found nothing in it that mustn't be public,
+#                   since anyone can read it there (scripts/ci.py, docs/design/ci.md)
+#   ci history      looks for the private list in everything ever public
+#   test-kotlin     the Android app's Kotlin that needs no phone (app/src/test): whom the
+#                   move from the old package trusts. Not in test-all; Gradle, a minute or two
 #   quick           what `watch` runs on save: core tests, then the desktop build
 #   watch           rerun `quick` whenever a .rs file under crates/ or apps/desktop/src changes
 #   check           type-check the root workspace and build the desktop app
@@ -49,9 +58,12 @@
 #                   build (no updater) -> sigcord-play-<mode>.apk. Release APKs are signed
 #                   with the release keys once made (./dev keys), else the debug key
 #   apk bridge      the old package's last build (debug key, knows the new key), which
-#                   moves old installs to app.sigcord -> build/out/sigcord-bridge.apk
+#                   moves old installs to com.noblejury.sigcord -> build/out/sigcord-bridge.apk
 #   aab             Google Play's App Bundle (play, release, upload key, checked)
 #                   -> build/out/sigcord-play.aab (docs/release/google-play.md)
+#   play check|upload [--draft]
+#                   Google Play over its API: what each track has, or the bundle to
+#                   internal testing (scripts/play-upload.py)
 #   keys new|status|pepk|copy-password ...
 #                   the Android release keys, kept outside the repo (scripts/signing.sh)
 #   listing graphics|screenshots [STATE...]
@@ -66,6 +78,14 @@
 #                   missing; unsigned: the archive without a team (docs/release/ios-ad-hoc.md);
 #                   sync: iPhone sign-ups from the bot to Apple, a build and their links
 #                   (docs/release/ios-signup.md)
+#   ios-store [unsigned|check]
+#                   the App Store's (and TestFlight's) iPhone build, same app and settings: no
+#                   update notice, the demo on the first screen -> build/out/sigcord-app-store.ipa,
+#                   checked for the update group, not uploaded (docs/release/apple.md)
+#   mac-store [unsigned|try]
+#                   the Mac App Store's build: in Apple's sandbox, no updater in it ->
+#                   build/out/sigcord-mac-store.pkg, not uploaded; try: a sandboxed copy with
+#                   its own bundle id and data, on the demo (scripts/mac-store.sh)
 #   release-all [--yes] [--wait MIN]
 #                   a release of main: test-all, then the Mac app, the APK and their checks
 #                   side by side (emulator 1), and with --yes published once all has passed.
@@ -83,11 +103,12 @@
 #   itest android update         the in-app update installed for real: offer, checks, refusals,
 #                   "Install unknown apps", Android's question, installing by itself (and
 #                   when Android asks anyway), and the move from the old package to
-#                   app.sigcord (scripts/update-itest.sh)
+#                   com.noblejury.sigcord (scripts/update-itest.sh)
 #   itest ios|android location   the phone's location on the friend map (emulator 2 on
 #                   Android); itest ios back: iOS's edge swipe; itest ios phone: the icon's
 #                   badge, the photo and document pickers, Paste image, Save; itest ios lock: App lock with Face
-#                   ID (scripts/device-itest.sh)
+#                   ID; itest ios start: the app linked as a release is, both first buttons
+#                   pressed (scripts/device-itest.sh)
 #   emu [1|2] start|stop|install [apk]|demo|shot|ui ...
 #                   headless emulators: 1 = sg_pixel (emulator-5554), 2 = sg_pixel2 (5556)
 #   phone [apk]     install on your phone over its SSH tunnel (settings in .dev.local)
@@ -137,7 +158,35 @@ desk_build() { "$desk/build.sh" build -q "${feat[@]}"; }
 # The filter never fails the pipe (grep finds nothing to show when all
 # pass), so with pipefail the pipe's status is cargo's. `|| true` after the
 # pipe used to reset PIPESTATUS, and a failing test printed ✓.
-core_test() { (cd "$root" && cargo test -q -p guild-core -p guild-signalcli "$@" 2>&1 | { grep -vE '^(running [0-9]+ tests?|test result: ok\.|\s*$|\.+$)' || true; }); }
+core_test() {
+  # `--test NAME [FILTER]`, for a file in crates/guild-core/tests/it: they
+  # are modules of one program, so its tests are picked there by name.
+  local args=(-p guild-core -p 'guild-core-*' -p guild-signalcli) name="" filter=""
+  while [ $# -gt 0 ]; do
+    if [ "$1" = -- ]; then break
+    elif [ "$1" = --test ] && [ "${2:-main}" != main ] && [ -f "$root/crates/guild-core/tests/it/$2.rs" ]; then
+      name="$2"; shift 2
+    elif [[ "$1" =~ ^(-p|-j|-F|--(package|features|jobs|profile|test|example|color|message-format))$ ]] && [ $# -gt 1 ]; then
+      args+=("$1" "$2"); shift 2
+    elif [ -n "$name" ] && [ -z "$filter" ] && [[ "$1" != -* ]]; then
+      filter="$1"; shift
+    else args+=("$1"); shift; fi
+  done
+  (
+    cd "$root" || exit 1
+    if [ -n "$name" ]; then
+      args+=(--test it)
+      # What it builds, or why it doesn't build, on stderr.
+      list="$(cargo test -q "${args[@]}" -- --list)" || exit 1
+      picked=()
+      while IFS= read -r t; do picked+=("$t"); done < <(sed -n "s/^\($name::.*\): test$/\1/p" <<< "$list" | grep -F -- "$filter")
+      [ ${#picked[@]} -gt 0 ] || { echo "no test in tests/it/$name.rs has \"$filter\" in its name" >&2; exit 1; }
+      [ $# -eq 0 ] || shift
+      set -- -- --exact "${picked[@]}" "$@"
+    fi
+    cargo test -q "${args[@]}" "$@" 2>&1 | { grep -vE '^(running [0-9]+ tests?|test result: ok\.|\s*$|\.+$)' || true; }
+  )
+}
 
 # shots [--only GLOB] [--out DIR]
 shots() {
@@ -166,7 +215,7 @@ shots() {
 
 cmd="${1:-help}"; shift || true
 case "$cmd" in
-  help|-h|--help|worktree|emu|phone|bot|publish|prune|disk|keys|room) ;;
+  help|-h|--help|worktree|emu|phone|bot|publish|prune|disk|keys|room|ci) ;;
   *) [ -d "$root/assets/twemoji/72x72" ] || { echo "fetching Twemoji (first run)…"; "$root/scripts/fetch-twemoji.sh"; }
      # Remove background's model: fetched once into a shared cache (not
      # git), checked, and put in assets/cutout and the Flutter app's assets.
@@ -181,7 +230,7 @@ gate() { [ "${SG_NO_GATE:-}" = 1 ] || python3 -I "$root/scripts/gate.py" --main 
 gate_done() { [ "${SG_NO_GATE:-}" = 1 ] || python3 -I "$root/scripts/gate.py" --main "$main" --checkout "$root" --pid $$ --done || true; }
 case "$cmd" in
   test-all|apk|aab|listing|ios-sim|itest|release|mobile-run|signal|install|mac-build|fuzz|load) gate --slots "${SG_BUILD_SLOTS:-2}" ;;
-  test|quick|ui|shots|check) gate ;;
+  test|test-kotlin|quick|ui|shots|check) gate ;;
   gifs) [ "${1:-}" = phone ] || gate ;;
   # A slot when it's several groups, as much work as test-all; one group
   # goes ahead like `test`, so a small change doesn't wait for big builds,
@@ -193,12 +242,14 @@ case "$cmd" in
       *) gate ;;
     esac ;;
   web)     case "${1:-}" in build|test) gate ;; esac ;;
-  ios-adhoc) case "${1:-build}" in build|unsigned) gate --slots "${SG_BUILD_SLOTS:-2}" ;; esac ;;
+  ios-adhoc|ios-store) case "${1:-build}" in build|unsigned) gate --slots "${SG_BUILD_SLOTS:-2}" ;; esac ;;
+  mac-store) gate --slots "${SG_BUILD_SLOTS:-2}" ;;
 esac
 case "$cmd" in
   test)    timed "tests" core_test "$@" ;;
   test-all) exec "$root/scripts/test-all.sh" "$@" ;;
   test-changed) exec "$root/scripts/test-all.sh" --changed "$@" ;;
+  ci)      exec python3 -I "$root/scripts/ci.py" "$@" ;;
   quick)   timed "tests" core_test && timed "desktop build" desk_build ;;
   ui)      timed "desktop build" desk_build && gate_done && exec "$desk/target/debug/guild-desktop" --demo "$@" ;;
   signal|install)
@@ -221,9 +272,12 @@ case "$cmd" in
     exec watchexec -w "$root/crates" -w "$desk/src" -e rs --on-busy-update restart --clear -- "$root/dev" quick ;;
   check)   timed "root check" bash -c "cd '$root' && cargo check -q --workspace --all-targets" && timed "desktop build" desk_build ;;
   fuzz)    exec "$root/fuzz/run.sh" "$@" ;;
-  apk|aab|ios-sim|release|mobile-run) exec "$root/scripts/mobile.sh" "$cmd" "$@" ;;
+  apk|aab|ios-sim|release|mobile-run|test-kotlin) exec "$root/scripts/mobile.sh" "$cmd" "$@" ;;
   ios-adhoc) exec "$root/scripts/ios-adhoc.sh" "$@" ;;
+  ios-store) exec "$root/scripts/ios-adhoc.sh" store "$@" ;;
+  mac-store) exec "$root/scripts/mac-store.sh" "$@" ;;
   keys)    exec "$root/scripts/signing.sh" "$@" ;;
+  play)    exec python3 -I "$root/scripts/play-upload.py" "$@" ;;
   listing) exec "$root/scripts/play-listing.sh" "$@" ;;
   emu)     exec "$root/scripts/emu.sh" "$@" ;;
   itest)   exec "$root/scripts/itest.sh" "$@" ;;

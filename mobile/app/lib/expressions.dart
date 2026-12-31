@@ -15,7 +15,7 @@ import 'package:flutter/services.dart' show HapticFeedback;
 
 import 'emoji.dart';
 import 'emoji_use.dart' show recentEmojiOf;
-import 'gifs.dart' show GifPanel;
+import 'gifs.dart' show GifPanel, SendGif;
 import 'messages.dart' show PackImage;
 import 'panel_image.dart';
 import 'pure.dart';
@@ -109,6 +109,7 @@ class ExpressionPanel extends StatefulWidget {
     this.onEmoji,
     this.onSticker,
     this.onGif,
+    this.sendGif,
     this.onChoice,
     this.onSearching,
     this.onBackspace,
@@ -137,8 +138,10 @@ class ExpressionPanel extends StatefulWidget {
   final void Function(PickedEmoji)? onEmoji;
   final void Function(Json sticker)? onSticker;
 
-  /// A GIF went (the panel sends those itself).
+  /// A GIF went (the panel sends those itself, to the open chat, or as
+  /// [sendGif] does).
   final VoidCallback? onGif;
+  final SendGif? sendGif;
   final void Function(Expression)? onChoice;
 
   /// The search box opened or closed, and with it the keyboard.
@@ -223,7 +226,7 @@ class ExpressionPanelState extends State<ExpressionPanel> {
               builder: (context, v, _) => switch (choice) {
                 Expression.emoji => EmojiChoice(
                     store: store, query: v.text, recent: widget.recent, customs: widget.customs, place: _place, onPick: (e) => widget.onEmoji?.call(e)),
-                Expression.gifs => GifPanel(store: store, query: v.text, onSent: () => widget.onGif?.call()),
+                Expression.gifs => GifPanel(store: store, query: v.text, onSent: () => widget.onGif?.call(), send: widget.sendGif),
                 Expression.stickers => StickerChoice(store: store, query: v.text, place: _place, onPick: (s) => widget.onSticker?.call(s)),
               },
             ),

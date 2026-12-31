@@ -19,6 +19,14 @@
 #   ios-adhoc ota [IPA]  (re)write build/out/ios-ota/ for IPA (default: the newest
 #                        in build/out), e.g. after SG_IOS_OTA_URL changes
 #   ios-adhoc inspect [IPA]  an IPA's profiles (devices, expiry) and entitlements
+#   ios-adhoc store [build|unsigned|check]  the App Store's build of the same app
+#                        (./dev ios-store; docs/release/apple.md): exported for App
+#                        Store Connect -> build/out/sigcord-app-store.ipa, which this
+#                        script doesn't upload. No update notice, the demo on the first
+#                        screen (guild_core::flavour), and checked for the update group
+#                        (store_check.py). Its own work folder, build/ios-store/
+#   ios-adhoc store export ARCHIVE DEST  export another archive the same way
+#                        (scripts/mac-store.sh's); store ready: whether it could
 #   ios-adhoc sync [--dry-run] [--force] [--release]  iPhone sign-ups from the bot's server:
 #                        register them at Apple (SG_IOS_ASC_KEY), build if one
 #                        isn't in the last build, upload its install page
@@ -53,7 +61,10 @@ app="$root/mobile/app"
 ios="$app/ios"
 out="$root/build/out"
 logs="$root/build/logs"
+# Who the build is for: testers' iPhones, or the App Store.
+flavour=adhoc
 work="$root/build/ios-adhoc"
+if [ "${1:-}" = store ]; then flavour=store; work="$root/build/ios-store"; shift; fi
 mkdir -p "$out" "$logs" "$work"
 
 DEFAULT_BUNDLE=app.sigcord
@@ -118,6 +129,7 @@ problems() {
         echo "SG_IOS_ASC_KEY: no file at $asc_key"
       fi ;;
     manual)
+      [ $flavour = adhoc ] || { echo "SG_IOS_SIGNING: only automatic for the App Store (its profiles have other names)"; return 0; }
       local v
       for v in SG_IOS_PROFILE_APP SG_IOS_PROFILE_SHARE SG_IOS_PROFILE_SCREENSHARE; do
         if [ -z "${!v:-}" ]; then echo "$v: the name of its Ad Hoc provisioning profile (manual signing)"
@@ -142,7 +154,9 @@ require() {
   local p; p="$(problems "$1")"
   [ -z "$p" ] && return 0
   {
-    if [ -z "$team" ] && [ "$1" = build ]; then
+    if [ $flavour = store ]; then
+      echo "✗ ./dev ios-store: the App Store's builds use the Ad Hoc ones' settings."
+    elif [ -z "$team" ] && [ "$1" = build ]; then
       echo "✗ ./dev ios-adhoc signs with your Apple Developer team, and none is set up."
     else
       echo "✗ ./dev ios-adhoc: some settings need fixing."
@@ -156,14 +170,18 @@ require() {
   exit 1
 }
 
-# Xcode 15.3 renamed the export method ad-hoc to release-testing (the old name
-# still works there, deprecated).
+# Xcode 15.3 renamed the export methods: ad-hoc to release-testing, app-store
+# to app-store-connect (the old names still work there, deprecated).
 export_method() {
   local v; v="$(xcodebuild -version 2>/dev/null | awk 'NR == 1 { print $2 }')"
   local major="${v%%.*}" minor; minor="$(echo "$v" | cut -d. -f2)"
   [[ "$major" =~ ^[0-9]+$ ]] || die "✗ xcodebuild doesn't answer (is Xcode installed and selected? xcode-select -p)"
   [[ "$minor" =~ ^[0-9]+$ ]] || minor=0
-  if [ "$major" -gt 15 ] || { [ "$major" -eq 15 ] && [ "$minor" -ge 3 ]; }; then echo release-testing; else echo ad-hoc; fi
+  if [ "$major" -gt 15 ] || { [ "$major" -eq 15 ] && [ "$minor" -ge 3 ]; }; then
+    if [ $flavour = store ]; then echo app-store-connect; else echo release-testing; fi
+  else
+    if [ $flavour = store ]; then echo app-store; else echo ad-hoc; fi
+  fi
 }
 
 # The settings this script overrides, for every target (-xcconfig beats the
@@ -176,6 +194,13 @@ write_xcconfig() {
     echo "// Made by scripts/ios-adhoc.sh from .dev.local; don't edit (it's rewritten each run)."
     echo "DEVELOPMENT_TEAM = $team"
     echo "SG_APP_GROUP = $group"
+    if [ $flavour = store ]; then
+      echo "// The project's Store Build phase leaves the update group out."
+      echo "SG_FLAVOUR = app-store"
+      echo "// iPhone only: an app can take iPads in later, but never drop them"
+      echo "// (docs/release/apple.md)."
+      echo "TARGETED_DEVICE_FAMILY = 1"
+    fi
     echo "// The project leaves device builds unentitled (no team, no app group);"
     echo "// with a team, each target gets its own file back."
     echo "SG_RUNNER_ENTITLEMENTS = $runner_ent"
@@ -211,7 +236,8 @@ write_xcconfig() {
   echo "$f"
 }
 
-# ExportOptions.plist for an Ad Hoc export.
+# ExportOptions.plist for an Ad Hoc export, or the App Store's: a file to
+# upload by hand ("destination" export, never upload), numbered as we built it.
 write_export_options() {
   local f="$work/ExportOptions.plist"
   python3 -I - "$f" "$(export_method)" "$team" "$signing" "$identity" "$bundle" \
@@ -226,6 +252,10 @@ o = {
     "thinning": "<none>",
     "stripSwiftSymbols": True,
 }
+if method.startswith("app-store"):
+    del o["thinning"]
+    o["manageAppVersionAndBuildNumber"] = False
+    o["uploadSymbols"] = True
 if style == "manual":
     o["signingCertificate"] = identity
     o["provisioningProfiles"] = {bundle: p_app, bundle + ".Share": p_share, bundle + ".ScreenShare": p_screen}
@@ -266,11 +296,13 @@ PY
 # signing included, so flutter isn't to pick a signing identity
 # (--no-codesign; it leaves nothing in Generated.xcconfig).
 flutter_config() {
+  local define="SG_ADHOC_BUILD=$1"
+  [ $flavour = adhoc ] || define="SG_FLAVOUR=app-store"
   (cd "$app" && flutter build ios --config-only --release --no-codesign --build-name "$(version_name)" \
-     --build-number "$1" "--dart-define=SG_ADHOC_BUILD=$1")
+     --build-number "$1" "--dart-define=$define")
 }
 
-# archive XCCONFIG SIGN: Runner.xcarchive in build/ios-adhoc/. Its own
+# archive XCCONFIG SIGN: Runner.xcarchive in build/ios-adhoc/ (or ios-store/). Its own
 # DerivedData, so it never mixes with ios-sim's or another checkout's.
 # SIGN 0: no team, signed locally ("-"), which needs no account and still
 # signs in the entitlements (with signing off, Xcode skips them). The export
@@ -329,6 +361,20 @@ show_archive() {
     [ -d "$p" ] || continue
     echo "  extension: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$p/Info.plist") ($(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$p/Info.plist"))"
   done
+}
+
+# Every function of the Rust library that Dart looks up by name is in the
+# archive's app. The linker drops those nothing else calls unless
+# Rust.xcconfig names them, and an app without one of them starts nothing on
+# any iPhone, which no simulator shows (its builds drop nothing).
+check_library() {
+  local looked have missing
+  looked="$(grep -rhoE "'sg_[a-z0-9_]+'" "$app/lib" --include='*.dart' | tr -d "'" | sort -u)"
+  have="$(xcrun nm -gU "$work/Runner.xcarchive/Products/Applications/Runner.app/Runner" | sed -n 's/^.* _\(sg_[a-z0-9_]*\)$/\1/p' | sort -u)"
+  grep -qx sg_start <<< "$looked" || die "✗ found no functions that Dart looks up in $app/lib: check_library needs a look"
+  missing="$(comm -23 <(printf '%s\n' "$looked") <(printf '%s\n' "$have"))"
+  [ -z "$missing" ] || die "✗ the built app lacks $(tr '\n' ' ' <<< "$missing"), which Dart looks up: it wouldn't start on any iPhone. Name it in mobile/app/ios/Flutter/Rust.xcconfig"
+  echo "  the library's $(wc -l <<< "$looked" | tr -d ' ') functions Dart looks up are all in it"
 }
 
 # --- after the export: what the IPA holds -------------------------------------
@@ -529,7 +575,7 @@ check_cmd() {
   fi
   printf '  %-26s %s\n' "export method" "$(export_method)" "update notice" "$(updates_state) (assets/update.json)"
   p="$(problems build)"
-  if [ -n "$p" ]; then echo "Missing or wrong:"; printf '%s\n' "$p" | sed 's/^/  /'; else echo "✓ ready for ./dev ios-adhoc"; fi
+  if [ -n "$p" ]; then echo "Missing or wrong:"; printf '%s\n' "$p" | sed 's/^/  /'; else echo "✓ ready for ./dev ios-$flavour"; fi
   [ -n "$t" ] && [[ "$t" =~ ^[A-Z0-9]{10}$ ]] || t=$PLACEHOLDER_TEAM
   xcc="$(write_xcconfig "$t")"
   [ -d "$ios/Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage" ] ||
@@ -568,49 +614,82 @@ PY
 
 # --- build / unsigned ---------------------------------------------------------
 
+# export_archive ARCHIVE: into build/ios-<adhoc|store>/export, signed as the
+# settings say. With automatic signing this is where Apple is asked for the
+# certificate and the profiles.
+export_archive() {
+  local opts extra=()
+  opts="$(write_export_options)"
+  while IFS= read -r a; do extra+=("$a"); done < <(auth_args)
+  rm -rf "$work/export"
+  step "export ($(export_method))" "ios-$flavour-export" xcodebuild -exportArchive -archivePath "$1" \
+    -exportPath "$work/export" -exportOptionsPlist "$opts" ${extra[@]+"${extra[@]}"}
+}
+
+# Another archive exported for the App Store (scripts/mac-store.sh's): its
+# package goes to DEST.
+export_cmd() {
+  local made
+  [ $flavour = store ] && [ -d "${1:-}" ] && [ -n "${2:-}" ] || die "usage: ios-adhoc store export ARCHIVE DEST"
+  require build
+  export_archive "$1"
+  made="$(find "$work/export" -maxdepth 1 \( -name '*.pkg' -o -name '*.ipa' \) | head -1)"
+  [ -n "$made" ] || die "✗ the export made no package (log: $logs/ios-store-export.log)"
+  /bin/cp "$made" "$2"
+}
+
 build_cmd() {
   local sign="$1" t0=$SECONDS build xcc ver ipa dest
   if [ "$sign" = 1 ]; then require build; else require unsigned; fi
   ver="$(version_name)"
   [ -n "$ver" ] || die "✗ no version in mobile/app/pubspec.yaml"
-  [ "$(updates_state)" = on ] || echo "- assets/update.json is empty: this build won't hear of newer ones (the update notice is off)"
+  [ $flavour = store ] || [ "$(updates_state)" = on ] || echo "- assets/update.json is empty: this build won't hear of newer ones (the update notice is off)"
   "$root/scripts/mobile.sh" ios-libs iphoneos
   build="$("$root/scripts/mobile.sh" build-number)"
-  step "Flutter's release config (build $build)" ios-adhoc-flutter flutter_config "$build"
+  step "Flutter's release config (build $build)" "ios-$flavour-flutter" flutter_config "$build"
   if [ "$sign" = 1 ]; then
     xcc="$(write_xcconfig "$team")"
     if cloud_signed; then
-      step "archive (signed locally; the export signs it as team $team, at Apple)" ios-adhoc-archive archive "$xcc" 0
+      step "archive (signed locally; the export signs it as team $team, at Apple)" "ios-$flavour-archive" archive "$xcc" 0
     else
-      step "archive, signed by team $team ($signing)" ios-adhoc-archive archive "$xcc" 1
+      step "archive, signed by team $team ($signing)" "ios-$flavour-archive" archive "$xcc" 1
     fi
   else
     local t="$team"; [ -n "$t" ] || t=$PLACEHOLDER_TEAM
     xcc="$(write_xcconfig "$t")"
-    step "archive for a generic iOS device, no team (signed locally)" ios-adhoc-archive archive "$xcc" 0
+    step "archive for a generic iOS device, no team (signed locally)" "ios-$flavour-archive" archive "$xcc" 0
   fi
   show_archive
+  check_library
   [ "$widget" = 1 ] || [ ! -d "$work/Runner.xcarchive/Products/Applications/Runner.app/PlugIns/MapWidget.appex" ] ||
     die "✗ the home screen widget is in the archive, though SG_IOS_WIDGET is 0: not exporting it"
   echo "  entitlements signed in:"
   show_entitlements
+  if [ $flavour = store ]; then
+    echo "  the store's rules:"
+    python3 -I "$root/scripts/store_check.py" check "$work/Runner.xcarchive/Products/Applications/Runner.app" --config "$app/assets/update.json" ||
+      die "✗ not a build for the App Store"
+  fi
   if [ "$sign" = 0 ]; then
     echo "✓ archive with no team: $work/Runner.xcarchive ($((SECONDS - t0))s). No IPA: that needs a team (docs/release/ios-ad-hoc.md)."
     return 0
   fi
-  local opts extra=()
-  opts="$(write_export_options)"
-  while IFS= read -r a; do extra+=("$a"); done < <(auth_args)
-  rm -rf "$work/export"
-  step "export ($(export_method))" ios-adhoc-export xcodebuild -exportArchive -archivePath "$work/Runner.xcarchive" \
-    -exportPath "$work/export" -exportOptionsPlist "$opts" ${extra[@]+"${extra[@]}"}
+  export_archive "$work/Runner.xcarchive"
   ipa="$(find "$work/export" -maxdepth 1 -name '*.ipa' | head -1)"
-  [ -n "$ipa" ] || die "✗ the export made no IPA (log: $logs/ios-adhoc-export.log)"
+  [ -n "$ipa" ] || die "✗ the export made no IPA (log: $logs/ios-$flavour-export.log)"
   dest="$out/sigcord-$ver-$build.ipa"
+  [ $flavour = adhoc ] || dest="$out/sigcord-app-store.ipa"
   rm -f "$dest"
   /bin/cp -c "$ipa" "$dest" 2>/dev/null || /bin/cp "$ipa" "$dest"
+  if [ $flavour = store ]; then
+    python3 -I "$root/scripts/store_check.py" check "$dest" --config "$app/assets/update.json" || die "✗ $dest isn't a build for the App Store"
+  fi
   echo "✓ $dest ($((SECONDS - t0))s)"
   inspect_ipa "$dest"
+  if [ $flavour = store ]; then
+    echo "  Not uploaded: that's yours, in Transporter (docs/release/apple.md)."
+    return 0
+  fi
   if [ -n "$ota_url" ]; then ota "$dest"; else
     echo "  Install it from Finder or Apple Configurator, or set SG_IOS_OTA_URL for an install link (docs/release/ios-ad-hoc.md)."
   fi
@@ -726,7 +805,7 @@ sync_cmd() {
     fi
   fi
   [ -x "$admind" ] || admind_build || die "✗ no guild-admind to run, and couldn't build one"
-  t="$(git -C "$root" log -1 --first-parent --format=%ct HEAD -- Cargo.lock crates/guild-core crates/guild-signalcli crates/guild-admind 2>/dev/null || true)"
+  t="$(git -C "$root" log -1 --first-parent --format=%ct HEAD -- Cargo.lock crates/guild-core{,-base,-files,-signal,-screens,-friends,-calls,-engine} crates/guild-signalcli crates/guild-admind 2>/dev/null || true)"
   [ "${t:-0}" -le "$(admind_date)" ] || echo "guild-admind predates HEAD's last change to its Rust: ./dev test-all renews it, or ./dev ios-adhoc sync rebuild"
   exec "$admind" ios-sync "$@"
 }
@@ -736,6 +815,8 @@ case "$cmd" in
   build)    build_cmd 1 ;;
   unsigned) build_cmd 0 ;;
   check)    check_cmd ;;
+  export)   export_cmd "$@" ;;
+  ready)    require build ;;
   devices)  devices_cmd ;;
   sync)     sync_cmd "$@" ;;
   ota|inspect)

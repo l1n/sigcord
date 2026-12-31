@@ -54,7 +54,7 @@ class WaitingFiles extends StatelessWidget {
     }
     return Container(
       key: const ValueKey('waiting-files'),
-      color: Palette.sidebar,
+      color: Palette.on(context).sidebar,
       padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
         SizedBox(
@@ -88,7 +88,7 @@ class WaitingTile extends StatelessWidget {
     final icon = Container(
       width: 64,
       height: 64,
-      color: Palette.input,
+      color: Palette.on(context).input,
       alignment: Alignment.center,
       child: Icon(fileIcon(file.mime), color: Palette.blurple, size: 28),
     );

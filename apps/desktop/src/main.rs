@@ -30,6 +30,7 @@ mod discovery;
 mod dock;
 mod forms;
 mod friend_map;
+mod installed;
 mod invites;
 #[cfg_attr(not(feature = "presage"), allow(dead_code))]
 mod link;
@@ -69,24 +70,35 @@ mod windows_privacy;
 mod private_bus;
 mod theme;
 mod twemoji;
+// The App Store updates its own builds: theirs has no updater in it.
+#[cfg_attr(feature = "app-store", path = "updates/none.rs")]
 mod updates;
 mod video_reactions;
 #[cfg(target_arch = "wasm32")]
 mod web;
 #[cfg(windows)]
 mod wine_exit;
+mod zoom;
 /// Tests' waits, shared with guild-core's tests.
 #[cfg(test)]
 #[path = "../../../crates/guild-core/tests/support/mod.rs"]
 mod test_wait;
 
 use gpui_kit::*;
+use guild_core::flavour::{Demo, Flavour, Shows};
 use guild_core::{Backend, Client, ClientOptions};
-use link::{LinkProgress, LinkView};
+use link::{LinkProgress, LinkView, Linking};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 pub use bridge::Rt;
+
+/// What this build shows, by who hands it out (guild_core::flavour). As
+/// people get it, always: the Mac app they have is a debug build, and the
+/// demo's own build opens it by itself.
+const SHOWS: Shows = if cfg!(feature = "app-store") { Flavour::AppStore } else { Flavour::Direct }.shows(true);
+#[cfg(all(feature = "app-store", not(target_os = "macos")))]
+compile_error!("app-store is the Mac App Store's build");
 
 #[cfg(not(target_arch = "wasm32"))]
 enum Mode {
@@ -233,7 +245,7 @@ impl CallEngine {
 #[cfg_attr(not(feature = "presage"), allow(dead_code))]
 enum Start {
     Ready(Client),
-    Link(tokio::sync::mpsc::UnboundedReceiver<LinkProgress>),
+    Link(Linking),
     /// Its files are being encrypted, or can't be opened (at_rest.rs).
     Opening(at_rest::Opening),
 }
@@ -277,6 +289,7 @@ fn app_keys(cx: &mut App) {
         cx.bind_keys([KeyBinding::new("ctrl-q", Quit, None), KeyBinding::new(DEBUG_LOG_KEY, OpenDebugLog, None)]);
     }
     cx.bind_keys([KeyBinding::new(if cfg!(target_os = "macos") { "ctrl-cmd-l" } else { "ctrl-alt-l" }, LockApp, None)]);
+    zoom::keys(cx);
 }
 
 /// The menus; `locks`: App lock is on, with an item for it.
@@ -289,6 +302,7 @@ pub fn app_menu(locks: bool, cx: &mut App) {
     items.extend([MenuItem::separator(), MenuItem::action("Quit sigcord", Quit)]);
     cx.set_menus(vec![
         Menu { name: "sigcord".into(), items, disabled: false },
+        zoom::menu(),
         Menu { name: "Help".into(), items: vec![MenuItem::action("Debug Log", OpenDebugLog)], disabled: false },
     ]);
 }
@@ -449,6 +463,7 @@ fn launch(application: Application, start: Start, b: Begin) {
         // The theme chosen on this computer; the screenshots always use
         // the default and save nothing.
         appearance::init(shots_off.then(|| data_root().join("appearance.json")), cx);
+        zoom::init(shots_off.then(|| data_root().join("zoom.json")), cx);
         app::own_video::init(shots_off.then(|| data_root().join("camera.json")), cx);
         // Before any window: a locked one shows nothing from the first
         // frame. The demo and the screenshots save nothing, and never raise
@@ -487,7 +502,7 @@ fn begin(start: Start, b: Begin, then: Option<Then>, cx: &mut App) {
         Start::Opening(o) => {
             let first = o.first;
             let act = o.act;
-            let opened = gpui_kit::open_window(window_options("sigcord", size(px(560.), px(420.)), cx), cx, |_, cx| cx.new(|_| at_rest::OpeningView::new(first, act)));
+            let opened = gpui_kit::open_window(window_options("sigcord", zoom::window_size(size(px(560.), px(420.)), cx), cx), cx, |_, cx| cx.new(|_| at_rest::OpeningView::new(first, act)));
             let mut said = o.said;
             cx.spawn(async move |cx| {
                 let Ok((handle, view)) = opened.await else { return };
@@ -509,14 +524,21 @@ fn begin(start: Start, b: Begin, then: Option<Then>, cx: &mut App) {
             })
             .detach();
         }
-        Start::Link(mut progress) => {
-            let opened = gpui_kit::open_window(window_options("Link sigcord", size(px(560.), px(720.)), cx), cx, |_, cx| {
+        Start::Link(Linking { mut progress, stop }) => {
+            let opened = gpui_kit::open_window(window_options("Link sigcord", zoom::window_size(size(px(560.), px(720.)), cx), cx), cx, |_, cx| {
                 cx.new(|_| LinkView::new("Link sigcord to Signal"))
             });
             cx.spawn(async move |cx| {
                 let Ok((handle, view)) = opened.await else { return };
                 if let Some(then) = then {
                     then(cx);
+                }
+                if SHOWS.demo != Demo::No {
+                    let b = b.clone();
+                    let _ = view.update(cx, |v, cx| {
+                        v.offer_demo(std::rc::Rc::new(move |view, cx| try_demo(view.clone(), handle, stop.clone(), b.clone(), cx)));
+                        cx.notify()
+                    });
                 }
                 while let Some(p) = progress.recv().await {
                     match p {
@@ -575,9 +597,48 @@ fn begin(start: Start, b: Begin, then: Option<Then>, cx: &mut App) {
     }
 }
 
+/// The link window's demo, for whoever has no account to link (a store's
+/// reviewers): linking stops, and the demo opens in the window's place, as
+/// `--demo` starts it. Not once the phone has said yes: that link is kept.
+fn try_demo(view: Entity<LinkView>, window: AnyWindowHandle, stop: link::Stop, b: Begin, cx: &mut App) {
+    if !stop.now() {
+        return;
+    }
+    view.update(cx, |v, cx| {
+        v.state = link::LinkState::OpeningDemo;
+        cx.notify()
+    });
+    let dir = std::env::temp_dir().join(format!("signal-guilds-demo-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let rt = b.rt.clone();
+    let started = b.rt.spawn(async move { start_demo(&rt, dir, true).await });
+    cx.spawn(async move |cx| {
+        let e = match started.await {
+            Ok(Ok((demo, calls))) => {
+                let client = demo.you.clone();
+                // Its world lasts as long as the app.
+                std::mem::forget(demo);
+                let close: Then = Box::new(move |cx| {
+                    let _ = window.update(cx, |_, w, _| w.remove_window());
+                });
+                let _ = cx.update(|cx| open_main(client, b.rt, CallEngine::Demo(calls), None, Some(close), false, cx));
+                return;
+            }
+            Ok(Err(e)) => format!("{e:#}"),
+            Err(e) => e.to_string(),
+        };
+        let _ = view.update(cx, |v, cx| {
+            v.state = link::LinkState::Failed(format!("The demo didn't start: {e}"));
+            cx.notify()
+        });
+    })
+    .detach();
+}
+
 pub(crate) fn window_options(title: &'static str, sz: Size<Pixels>, cx: &mut App) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, sz, cx))),
+        window_min_size: Some(zoom::LEAST),
         titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }),
         ..Default::default()
     }
@@ -595,7 +656,7 @@ fn open_main(client: Client, rt: Rt, calls: CallEngine, shots: Option<PathBuf>, 
     let linked = false;
     #[cfg(feature = "screenshot")]
     let linked = linked || updates::demo::active();
-    let updatable = linked && shots.is_none();
+    let updatable = linked && shots.is_none() && SHOWS.updates;
     let (up_client, up_rt) = (client.clone(), rt.clone());
     let engine = app::CallSetup {
         engine: calls.start(&client, &rt),
@@ -735,11 +796,37 @@ fn open_account(rt: &Rt, name: String, dir: PathBuf, vault: guild_core::at_rest:
     use guild_presage::PresageBackend;
     let db = dir.join("store.db");
     match rt.handle().block_on(PresageBackend::open_in(&db, &vault)) {
-        Ok(Some(b)) => Start::Ready(client_for_backend(rt, Arc::new(b), dir, vault)),
+        Ok(Some(b)) => match guild_core::linking::restore::still_asked(&dir) {
+            Ok(false) => Start::Ready(client_for_backend(rt, Arc::new(b), dir, vault)),
+            // sigcord ended before the question about a backup was answered.
+            Ok(true) => {
+                let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+                let registered = guild_core::linking::Registered::default();
+                registered.set();
+                let task = rt.spawn(async move {
+                    let _ = tx.send(LinkProgress::Linked);
+                    ask_and_start(b, dir, vault, tx).await;
+                });
+                Start::Link(Linking { progress: rx, stop: link::Stop::new(registered, task.abort_handle()) })
+            }
+            Err(e) => {
+                say_why(&format!("could not open sigcord's data in {}: {e}", dir.display()));
+                std::process::exit(1);
+            }
+        },
         Ok(None) => {
             let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-            rt.spawn(async move {
-                let registered = guild_core::linking::Registered::default();
+            let registered = guild_core::linking::Registered::default();
+            let stop = registered.clone();
+            let task = rt.spawn(async move {
+                // A fresh install: on disk before there's an account, that a
+                // backup is offered first.
+                if backup::needs_restore(&dir) {
+                    if let Err(e) = guild_core::linking::restore::will_ask(&dir) {
+                        let _ = tx.send(LinkProgress::Failed(format!("Linking failed: {e}")));
+                        return;
+                    }
+                }
                 let linked = guild_core::linking::with_fresh_codes(&registered, || {
                     let url_tx = tx.clone();
                     PresageBackend::link_in(&db, &vault, &name, &registered, move |url| {
@@ -755,26 +842,37 @@ fn open_account(rt: &Rt, name: String, dir: PathBuf, vault: guild_core::at_rest:
                     }
                 };
                 let _ = tx.send(LinkProgress::Linked);
-                // A fresh install: offer a backup before the client starts
-                // on this data dir.
-                if backup::needs_restore(&dir) {
-                    let (reply, answered) = tokio::sync::oneshot::channel();
-                    let me = guild_core::Backend::me(&b);
-                    if tx.send(LinkProgress::OfferRestore { me, dir: dir.clone(), vault: vault.clone(), reply }).is_ok() {
-                        let _ = answered.await;
-                    }
-                }
-                let c = Client::start(Arc::new(b), ClientOptions { data_dir: Some(dir), vault, map_source: false, zone: local_time::zone(), ..Default::default() }).await;
-                c.picked_in(places::pasted_dir(), None);
-                let _ = tx.send(LinkProgress::Ready(c));
+                ask_and_start(b, dir, vault, tx).await;
             });
-            Start::Link(rx)
+            Start::Link(Linking { progress: rx, stop: link::Stop::new(stop, task.abort_handle()) })
         }
         Err(e) => {
             say_why(&format!("could not open the Signal store at {}: {e:#}", db.display()));
             std::process::exit(1);
         }
     }
+}
+
+/// Just linked, or never got further: a fresh install offers a backup before
+/// the client starts on this data dir, and takes nothing from Signal till
+/// then (guild_core::linking::restore).
+#[cfg(feature = "presage")]
+async fn ask_and_start(b: guild_presage::PresageBackend, dir: PathBuf, vault: guild_core::at_rest::Vault, tx: tokio::sync::mpsc::UnboundedSender<LinkProgress>) {
+    use guild_core::linking::restore;
+    if backup::needs_restore(&dir) {
+        let (reply, answered) = tokio::sync::oneshot::channel();
+        let me = guild_core::Backend::me(&b);
+        if tx.send(LinkProgress::OfferRestore { me, dir: dir.clone(), vault: vault.clone(), reply }).is_ok() {
+            let _ = answered.await;
+        }
+    }
+    if let Err(e) = restore::answered(&dir) {
+        let _ = tx.send(LinkProgress::Failed(format!("Could not start in {}: {e}", dir.display())));
+        return;
+    }
+    let c = Client::start(Arc::new(b), ClientOptions { data_dir: Some(dir), vault, map_source: false, zone: local_time::zone(), ..Default::default() }).await;
+    c.picked_in(places::pasted_dir(), None);
+    let _ = tx.send(LinkProgress::Ready(c));
 }
 
 #[cfg(not(feature = "presage"))]

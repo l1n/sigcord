@@ -1,5 +1,5 @@
 {
- "about": "A role's colour on a chat with a wallpaper: as it is where that's readable, else moved towards white or black until it is.",
+ "about": "A role's colour on a chat with a wallpaper: as it is where that's readable, else lighter or darker, and as colourful, until it is.",
  "core": "guild_core::chat_style::ink::readable",
  "pure": "readable_ink",
  "dart": null,
@@ -24,7 +24,7 @@
      "high": false
     }
    },
-   "out": 7911827
+   "out": 6012796
   },
   {
    "in": {
@@ -35,7 +35,7 @@
      "high": false
     }
    },
-   "out": 10855913
+   "out": 8497919
   },
   {
    "in": {
@@ -46,7 +46,7 @@
      "high": true
     }
    },
-   "out": 13816564
+   "out": 12637695
   },
   {
    "in": {
@@ -57,7 +57,7 @@
      "high": false
     }
    },
-   "out": 7034631
+   "out": 7165696
   },
   {
    "in": {

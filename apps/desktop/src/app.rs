@@ -54,6 +54,7 @@ mod delete_server;
 mod dm;
 mod embed;
 mod composer_lists;
+mod composer_tools;
 mod emoji_search;
 mod emoji_suggest;
 mod emoji_use;
@@ -62,6 +63,7 @@ mod follows;
 mod forum;
 mod forward;
 mod gifs;
+mod held;
 mod hold;
 pub mod locking;
 mod group_call;
@@ -91,6 +93,7 @@ mod own_username;
 pub mod own_video;
 mod paste;
 mod new_group;
+mod narrow;
 mod news;
 mod plain_group;
 pub mod people_picker;
@@ -127,6 +130,7 @@ mod sticker_maker;
 mod switcher;
 mod threads;
 mod unread;
+#[cfg(not(feature = "app-store"))]
 mod update_hooks;
 mod video;
 mod stories;
@@ -181,18 +185,20 @@ struct Editing {
 #[derive(Clone, PartialEq)]
 enum PickTarget {
     React(MessageRef),
-    Composer,
+    /// That composer's.
+    Composer(paste::Stage),
     /// A sticker being made: its emoji (app/sticker_maker.rs).
     Sticker(String),
 }
 
-#[derive(Clone, Copy, PartialEq)]
+/// What's open over a composer, and whose (app/composer_tools.rs).
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum ComposerPicker {
-    Emoji,
-    Stickers,
+    Emoji(paste::Stage),
+    Stickers(paste::Stage),
     /// Favourite GIFs.
-    Gifs,
-    /// That composer's ⊕ menu (app/attach_menu.rs).
+    Gifs(paste::Stage),
+    /// Its ⊕ menu (app/attach_menu.rs).
     Plus(paste::Stage),
 }
 
@@ -461,8 +467,8 @@ pub struct GuildApp {
     super_mode: bool,
     /// The staged photo or video goes as view-once.
     view_once: bool,
-    /// How many of the channel's messages we show (grows a page at a time).
-    msg_limit: usize,
+    /// Which of the channel's messages we hold (held.rs).
+    held: held::Held,
     /// An ask for older shared history, while we wait for it.
     older: Option<older::OlderAsk>,
     /// GIFs saved to favourites from here (their stars stay lit).
@@ -750,7 +756,7 @@ impl GuildApp {
             onboard_offered: HashSet::new(),
             super_mode: false,
             view_once: false,
-            msg_limit: older::PAGE,
+            held: Default::default(),
             older: None,
             buttons_pressed: Default::default(),
             last_form: None,
@@ -840,23 +846,36 @@ impl GuildApp {
         let id = |m: Option<&MessageView>| m.map(|m| (m.author.clone(), m.sent_at));
         let (first, last) = (id(self.messages.first()), id(self.messages.last()));
         let was = self.messages.last().map(|m| m.group.clone());
-        let sending = self.sending_rows();
-        self.messages = self.client.messages(&g, self.msg_limit, None);
-        self.carry_previews(sending);
-        let newest_changed = id(self.messages.last()) != last;
         let fresh = was.as_deref() != self.selected_group.as_deref();
-        let mine = self.messages.last().is_some_and(|m| m.is_me);
+        let moved = std::mem::take(&mut self.held.moved);
+        // The newest aren't held, or weren't: that one is asked for.
+        let short = self.more_below() || self.held.short;
+        let far = short.then(|| self.client.messages(&g, 1, None).pop()).flatten();
+        if !fresh && far.as_ref().is_some_and(|m| m.is_me && m.sent_at > self.held.newest_at) {
+            // We wrote: down to it.
+            self.hold_newest();
+            self.held.moved = false;
+        }
+        let sending = self.sending_rows();
+        self.messages = self.client.messages(&g, self.held.limit, self.held.before);
+        self.carry_previews(sending);
+        let newest = far.or_else(|| self.messages.last().cloned());
+        let newest_changed = if short { newest.as_ref().is_some_and(|m| m.sent_at != self.held.newest_at) } else { id(self.messages.last()) != last };
+        let mine = newest.as_ref().is_some_and(|m| m.is_me);
         let follow = unread::follow(at_bottom, fresh, newest_changed, mine);
         // Scrolled up: new ones below would push the oldest shown off the
         // top and slide everything up a row. Show more instead, so nothing
         // above moves.
-        let staying = !fresh && !follow && self.jumps.want.is_none();
+        let staying = !fresh && !follow && !moved && !self.more_below() && self.jumps.want.is_none();
         if let Some((author, sent_at)) = unread::fell_off(first.as_ref(), &self.messages, staying) {
             let oldest = MessageRef { group: g.clone(), author: Aci(author), sent_at };
-            if let Some(depth) = self.client.message_depth(&oldest).filter(|d| *d > self.msg_limit) {
-                self.msg_limit = depth;
-                self.messages = self.client.messages(&g, self.msg_limit, None);
+            if let Some(depth) = self.client.message_depth(&oldest).filter(|d| *d > self.held.limit) {
+                self.held.limit = depth;
+                self.messages = self.client.messages(&g, depth, None);
             }
+        }
+        if !fresh && !moved && self.jumps.want.is_none() {
+            self.let_go(follow);
         }
         self.older_arrived();
         self.typing = self.client.typing(&g);
@@ -866,8 +885,13 @@ impl GuildApp {
             self.jumps.want = Some(unread::Want::Bottom);
         } else if newest_changed {
             // Scrolled up: stay, and Jump to Present counts what came in.
-            self.jumps.unseen += unread::new_below(&self.messages, last.as_ref().map(|(a, t)| (a.as_str(), *t)));
+            self.jumps.unseen += if short || self.more_below() {
+                self.client.newer_than(&g, self.held.newest_at).others
+            } else {
+                unread::new_below(&self.messages, last.as_ref().map(|(a, t)| (a.as_str(), *t)))
+            };
         }
+        self.held.newest_at = newest.map_or(0, |m| m.sent_at);
         self.forget_marker_on_act();
         self.read_shown();
     }
@@ -880,8 +904,10 @@ impl GuildApp {
         }
     }
 
+    /// At the chat's newest message. (The end of the list isn't, while it's
+    /// let go of those: held.rs.)
     fn is_at_bottom(&self) -> bool {
-        at_newest(&self.scroll)
+        !self.more_below() && !self.held.short && at_newest(&self.scroll)
     }
 
     fn on_changes(&mut self, batch: Vec<Change>, cx: &mut Context<Self>) {
@@ -1074,9 +1100,10 @@ impl GuildApp {
     fn clear_channel_state(&mut self) {
         // Going to a chat leaves the map.
         self.map = None;
+        self.nav.narrow.put_away();
         self.call.view = None;
         self.call.tray = None;
-        self.msg_limit = older::PAGE;
+        self.held = Default::default();
         self.reply = None;
         self.picker_for = None;
         self.composer_picker = None;
@@ -1464,8 +1491,11 @@ impl GuildApp {
     fn toggle_composer_picker(&mut self, p: ComposerPicker) {
         let just_closed = self.composer_picker_closed.take().is_some_and(|(q, at)| q == p && at.elapsed() < Duration::from_millis(400));
         self.composer_picker = if self.composer_picker == Some(p) || just_closed { None } else { Some(p) };
-        if self.composer_picker == Some(ComposerPicker::Stickers) {
-            self.sticker_picker_opens();
+        match self.composer_picker {
+            Some(ComposerPicker::Stickers(_)) => self.sticker_picker_opens(),
+            // Opens on Favourites, or on Search with none saved.
+            Some(ComposerPicker::Gifs(_)) => self.gif.on_search = self.client.gifs().is_empty() && self.client.gif_search_on(),
+            _ => {}
         }
     }
 
@@ -1488,7 +1518,7 @@ impl GuildApp {
         if stickers {
             self.sticker_picker_opens();
         }
-        self.composer_picker = Some(if stickers { ComposerPicker::Stickers } else { ComposerPicker::Emoji });
+        self.composer_picker = Some(if stickers { ComposerPicker::Stickers(paste::Stage::Channel) } else { ComposerPicker::Emoji(paste::Stage::Channel) });
         cx.notify();
     }
     #[allow(dead_code)]
@@ -1687,7 +1717,7 @@ impl GuildApp {
             let photos = downloads::picked_quality(&files);
             let restore = screening::Restore { input: self.composer.clone(), text: text.clone(), files: files.clone(), reply: None, thread_reply: None };
             self.run_send(window, cx, group, None, restore, move |c| async move { c.start_view_once_at(&g, &path, photos).await });
-            self.scroll.scroll_to_bottom();
+            self.to_newest();
             cx.notify();
             return;
         }
@@ -1721,7 +1751,7 @@ impl GuildApp {
                 c.start_attachments_at(&g, &paths, &text, reply.as_ref(), photos).await
             });
         }
-        self.scroll.scroll_to_bottom();
+        self.to_newest();
         cx.notify();
     }
 
@@ -1818,13 +1848,13 @@ impl GuildApp {
         match target {
             PickTarget::React(r) if self.super_mode && self.selected_server != HOME => self.super_react(r.clone(), emoji, true, cx),
             PickTarget::React(r) => self.toggle_reaction(r.clone(), emoji, true, cx),
-            PickTarget::Composer => {
+            PickTarget::Composer(at) => {
                 let text = match emoji {
                     ReactionEmoji::Unicode(e) => e,
                     ReactionEmoji::Custom(n) => format!(":{n}: "),
                 };
                 self.composer_picker = None;
-                self.composer.update(cx, |s, cx| {
+                self.box_at(*at).update(cx, |s, cx| {
                     s.focus(window, cx);
                     s.insert(text, window, cx);
                 });
@@ -1877,7 +1907,7 @@ impl GuildApp {
                 };
                 let _ = this.update(cx, |app, cx| {
                     // A loaded image can be taller than its placeholder; stay pinned to the newest message.
-                    let stick: Vec<ScrollHandle> = [&app.scroll].into_iter().chain(app.thread.as_ref().map(|t| &t.scroll)).filter(|s| at_newest(s)).cloned().collect();
+                    let stick: Vec<ScrollHandle> = app.is_at_bottom().then_some(&app.scroll).into_iter().chain(app.thread.as_ref().map(|t| &t.scroll).filter(|s| at_newest(s))).cloned().collect();
                     app.pending_attachments.remove(&key);
                     app.attachments.insert(key, loaded);
                     for list in stick {
@@ -2065,7 +2095,7 @@ fn age_mark() -> Div {
 
 /// Above the messages shared from before we joined.
 fn imported_divider() -> AnyElement {
-    div()
+    chat_style::cards::line(div())
         .mx_4()
         .my_2()
         .flex()
@@ -2115,17 +2145,33 @@ impl Render for GuildApp {
         says::afresh();
         self.sync_draft(window, cx);
         self.sync_emoji_search(window, cx);
+        // Here and not in render_chat: a thread can be in the chat's place.
+        let open = self.current_channel().cloned();
+        self.sync_placeholders(open.as_ref(), window, cx);
         // The friend map takes the place of all but the rail.
         let map = self.map.clone();
+        self.measure(window);
+        // The open chat's wallpaper tints what's beside it too.
+        let look = if map.is_some() || self.call_view_open() { Default::default() } else { self.open_look() };
+        crate::appearance::quiet_words(&look, cx);
+        let beside = t::beside_paper(&look);
         // Search results take the member list's place.
         let thread = if map.is_none() && self.search.is_none() { self.render_thread_panel(cx) } else { None };
         let search = if map.is_none() { self.render_search_panel(cx) } else { None };
+        let side = if search.is_some() {
+            narrow::Side::Search
+        } else if thread.is_some() {
+            narrow::Side::Thread
+        } else {
+            narrow::Side::Members
+        };
         let right = match search.or(thread) {
             _ if map.is_some() => None,
             Some(p) => Some(p),
-            None if self.selected_server != HOME && !self.nav.members_hidden => Some(self.render_members(cx).into_any_element()),
+            None if self.selected_server != HOME && self.members_shown() => Some(self.render_members(cx).into_any_element()),
             None => None,
         };
+        drop(beside);
         if map.is_none() && std::mem::take(&mut self.onboard_check) && self.selected_server != HOME {
             self.maybe_offer_onboarding(window, cx);
         }
@@ -2155,23 +2201,37 @@ impl Render for GuildApp {
         // In a voice or stage channel's call (or a call link's): the call
         // view takes the chat's place, and the member list's.
         let call_view = self.call_view_open();
+        let right = if call_view { None } else { right };
+        let fit = self.fit(right.as_ref().map(|_| side), call_view || map.is_some(), window, cx);
         // The chat shows the inbox under its header; with the call view in
         // its place (⌘I still works), the window's corner does.
-        let inbox = if call_view || map.is_some() { self.render_inbox(cx) } else { None };
-        let right = if call_view { None } else { right };
-        if call_view || map.is_some() {
+        let no_chat = call_view || map.is_some() || !fit.main;
+        let inbox = if no_chat { self.render_inbox(cx) } else { None };
+        if no_chat {
             // No composer or message list on screen (keys.rs, spots.rs).
             self.nav.composer_live = false;
             self.nav.spots.drawn = None;
             self.jumps.present_up = false;
         }
-        let sidebar = map.is_none().then(|| self.render_sidebar(window, cx).into_any_element());
+        let beside = t::beside_paper(&look);
+        let sidebar = (map.is_none() && fit.channels).then(|| self.render_sidebar(window, cx).into_any_element());
+        drop(beside);
         let main = match map {
-            Some(map) => self.render_map_place(map, cx),
-            None if call_view => self.render_call_view(window, cx),
-            None => self.render_chat(window, cx).into_any_element(),
+            Some(map) => Some(self.render_map_place(map, cx)),
+            None if !fit.main => None,
+            None if call_view => Some(self.render_call_view(window, cx)),
+            None => Some(self.render_chat(window, cx).into_any_element()),
         };
+        let right = right.filter(|_| fit.main || side == narrow::Side::Thread && !self.channels_up());
         let right = right.map(|r| div().h_full().flex_none().flex().key_context(Part::Side.context()).child(self.part(Part::Side, cx)).child(r));
+        // Over the chat, under its header, whose button puts it away.
+        let (main, right) = match (main, right) {
+            (Some(main), Some(right)) if fit.over => {
+                let over = div().absolute().top(px(48.)).right_0().bottom_0().occlude().shadow_lg().child(right);
+                (Some(div().relative().flex_1().min_w(px(0.)).h_full().flex().child(main).child(over).into_any_element()), None)
+            }
+            as_they_are => as_they_are,
+        };
         let incoming_call = incoming_call.map(|c| div().key_context(Part::Ring.context()).child(self.part(Part::Ring, cx)).child(c));
         // After the chat: toasts keep above its Jump to Present.
         let toasts = self.render_toasts(window, cx);
@@ -2192,7 +2252,7 @@ impl Render for GuildApp {
             .text_sm()
             .child(self.render_rail(cx))
             .children(sidebar)
-            .child(main)
+            .children(main)
             .children(right)
             .children(toasts)
             .children(news)
@@ -2220,6 +2280,7 @@ impl Render for GuildApp {
             .children(sticker_pack)
             .children(stories)
             .children(viewer)
+            .children(crate::zoom::note(window, cx))
     }
 }
 
@@ -2261,7 +2322,10 @@ impl GuildApp {
                 .tooltip_text(s.name.clone())
                 .child("S")
                 .says_tab(s.spoken.clone(), selected)
-                .on_click(cx.listener(|this, _, _, cx| this.select_server(HOME.into(), cx)));
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.select_server(HOME.into(), cx);
+                    this.show_channels(true, cx);
+                }));
             // Core's count: its unread messages.
             let count = s.badge.clone().filter(|_| !selected).map(|b| server_folders::badge(b.text));
             col = col
@@ -2793,12 +2857,14 @@ impl GuildApp {
                 safety::open_user_settings(cx.entity(), w, cx);
             }))));
         let call_panel = self.render_call_panel(cx);
-        div().relative().w(px(240.)).h_full().flex().flex_col().bg(t::sidebar()).map(t::nest_pane).key_context(Part::Channels.context()).child(self.part(Part::Channels, cx)).child(header).child(body).children(call_panel).child(footer).children(menu)
+        div().relative().map(|d| if self.channels_up() { d.flex_1().min_w(px(0.)) } else { d.w(px(240.)) }).h_full().flex().flex_col().bg(t::sidebar()).map(t::nest_pane).key_context(Part::Channels.context()).child(self.part(Part::Channels, cx)).child(header).child(body).children(call_panel).child(footer).children(menu)
     }
 
     /// Discord's server-name dropdown: Mark As Read, settings, your server
     /// profile, leave.
     fn render_server_menu(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        // Over the chat, not in it (theme.rs).
+        let _off = t::off_paper();
         let item = |id: &'static str, icon: &'static str, label: &'static str, danger: bool| {
             div()
                 .id(id)
@@ -2988,9 +3054,26 @@ impl GuildApp {
 
     fn render_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let channel = self.current_channel().cloned();
-        self.sync_placeholders(channel.as_ref(), window, cx);
+        // A forum lists posts instead of messages, and has no composer:
+        // everything goes in a post's thread.
+        let is_forum = channel.as_ref().is_some_and(|c| matches!(c.kind.as_str(), "forum" | "media") && !c.age_gate);
+        // Its wallpaper is behind all of it, and the colours are the ones
+        // for words on it (chat_style.rs), but for what floats over it. A
+        // forum's list and an age gate are a tint of it.
+        let look = self.open_look();
+        let tint = is_forum || channel.as_ref().is_some_and(|c| c.age_gate);
+        let behind = if tint { None } else { self.chat_wallpaper(&look, cx) };
+        let bar = look.skin.as_ref().filter(|_| !tint).map(|s| t::argb(s.bar));
+        let on_bar = move |e: AnyElement| match bar {
+            Some(b) => div().relative().flex_none().bg(b).map(t::nest_bar).child(e).into_any_element(),
+            None => e,
+        };
+        let on_paper = if tint { t::beside_paper(&look) } else { t::on_paper(&look) };
         // Discord's inbox, at the header's right end, with or without a channel.
         let inbox_btn = self.render_inbox_button(cx);
+        let tight = self.tight_header();
+        // A name cut to a letter or two says less than none.
+        let named = !(tight && self.search_box_open(window, cx));
         let header = div()
             .h(px(48.))
             .px_4()
@@ -2999,6 +3082,8 @@ impl GuildApp {
             .gap_2()
             .border_b_1()
             .border_color(t::border())
+            .when_some(bar, |d, b| d.relative().bg(b).map(t::nest_bar))
+            .children(self.channels_button(cx))
             .when_some(channel.clone(), |d, ch| {
                 let lead: AnyElement = if ch.kind == "dm" {
                     self.chat_face(&ch.group, &ch.name, ch.note_to_self, 24., cx).into_any_element()
@@ -3008,9 +3093,9 @@ impl GuildApp {
                     .into_any_element()
                 };
                 d.child(lead)
-                .child(div().font_weight(FontWeight::BOLD).text_color(t::text_strong()).text_base().child(tw::line(&ch.name, px(18.))))
+                .when(named, |d| d.child(div().debug_selector(|| "chat-name".into()).min_w(px(0.)).overflow_hidden().font_weight(FontWeight::BOLD).text_color(t::text_strong()).text_base().child(tw::line(&ch.name, px(18.)))))
                 .when(ch.age_restricted, |d| d.child(div().ml_1().child(age_mark())))
-                .when(!ch.topic.is_empty(), |d| {
+                .when(!ch.topic.is_empty() && self.topic_fits(), |d| {
                     d.child(div().w(px(1.)).h(px(24.)).bg(t::hover_strong()).mx_2())
                         .child(div().flex_1().min_w(px(0.)).text_color(t::muted()).child(tw::line(ch.topic.lines().next().unwrap_or(""), px(16.))))
                 })
@@ -3043,7 +3128,7 @@ impl GuildApp {
                 let open = self.pins_open;
                 // Discord's member list toggle (Ctrl/⌘+U too), in servers.
                 let members_btn = (self.selected_server != HOME).then(|| {
-                    let shown = !self.nav.members_hidden;
+                    let shown = self.members_shown();
                     div()
                         .id("members-btn")
                         .size(px(32.))
@@ -3057,10 +3142,7 @@ impl GuildApp {
                         .hover(|s| s.bg(t::hover_strong()))
                         .child(tw::icon("users", px(20.)).text_color(if shown { t::text_strong() } else { t::muted() }))
                         .says_tip(if shown { "Hide Member List" } else { "Show Member List" })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.nav.members_hidden = !this.nav.members_hidden;
-                            cx.notify();
-                        }))
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_members(cx)))
                 });
                 // Core's can_set_timer: a 1:1 chat, not someone blocked or a
                 // request. Elsewhere a badge, with core's words for why not.
@@ -3079,10 +3161,10 @@ impl GuildApp {
                 d.child(
                     div()
                         .ml_auto()
-                        .pl_2()
+                        .flex_none()
                         .flex()
                         .items_center()
-                        .gap_2()
+                        .map(|d| if tight { d.gap_0p5() } else { d.pl_2().gap_2() })
                         .children(follow_btn)
                         .children(call_btn)
                         .children(timer)
@@ -3121,15 +3203,11 @@ impl GuildApp {
         let live = channel.as_ref().and_then(|ch| self.render_live_banner(ch, cx));
         let call_top = channel.as_ref().and_then(|ch| self.render_call_top(ch, window, cx));
         let safety = channel.as_ref().and_then(|ch| self.render_safety_banner(ch, cx));
-        // Its wallpaper, and from here to the end of the messages the
-        // colours for words on it (chat_style.rs).
-        let look = self.selected_group.clone().map(|g| self.chat_look(&g)).unwrap_or_default();
-        let behind = self.chat_wallpaper(&look, window, cx);
-        let on_paper = t::on_paper(&look);
+        self.page_down();
         let moved = self.apply_scroll();
         self.read_at_newest(moved, window, cx);
         let place = self.jumps.place.clone();
-        place.note(&self.scroll, moved || self.jumps.hold.held());
+        place.note(&self.scroll, self.is_at_bottom(), moved || self.jumps.hold.held());
         let mut list = div()
             .id("messages")
             .flex_1()
@@ -3148,7 +3226,7 @@ impl GuildApp {
         if let Some(ch) = &channel {
             // Core's words, the phone's too.
             let welcome = guild_core::chat_words::welcome(&ch.kind, &ch.name, ch.note_to_self, ch.locked);
-            list = list.child(
+            list = list.child(chat_style::cards::welcome(
                 div()
                     .px_4()
                     .pt_8()
@@ -3176,7 +3254,7 @@ impl GuildApp {
                     .child(div().text_size(px(28.)).font_weight(FontWeight::BOLD).text_color(t::text_strong()).child(SharedString::from(welcome.title)))
                     .child(div().text_color(t::muted()).child(SharedString::from(welcome.body)))
                     .children(self.render_dm_in_common(ch, cx)),
-            );
+            ));
         }
         let msgs = self.messages.clone();
         // History an admin shared when we joined: dimmed, and marked off
@@ -3184,9 +3262,13 @@ impl GuildApp {
         let divider_at = older::divider_at(&msgs);
         // Discord's red NEW line, above the first message that was unread.
         let new_at = self.new_line_at();
+        // Core groups (DESIGN.md, The message view); a line above breaks it.
+        let grouped = |ix: usize, m: &MessageView| m.grouped && Some(ix) != divider_at && Some(ix) != new_at;
+        let mut cards = t::card().map(chat_style::cards::Cards::new);
         for (ix, m) in msgs.iter().enumerate() {
-            // Core groups (DESIGN.md, The message view); a line above breaks it.
-            let el = self.render_message(ix, m, m.grouped && Some(ix) != divider_at && Some(ix) != new_at, cx);
+            let on = grouped(ix, m);
+            self.styles.row = cards.as_mut().map(|c| c.row(!on, msgs.get(ix + 1).is_none_or(|n| !grouped(ix + 1, n))));
+            let el = self.render_message(ix, m, on, cx);
             if Some(ix) == divider_at {
                 list = list.child(imported_divider());
             }
@@ -3195,7 +3277,7 @@ impl GuildApp {
             let el = if Some(ix) == new_at { div().flex().flex_col().child(unread::new_line()).child(el).into_any_element() } else { el };
             list = list.child(place.row(older::item_at(ix, divider_at), m, el));
         }
-        drop(on_paper);
+        self.styles.row = None;
 
         // A message request or a blocked person: answer that first.
         let gate = channel
@@ -3208,25 +3290,18 @@ impl GuildApp {
         let slow_note = if gate.is_some() { None } else { channel.as_ref().and_then(|ch| self.render_slowmode_note(ch)) };
         let can_send = gate.is_none() && channel.as_ref().map(|c| c.can_send).unwrap_or(false);
         let typing_line = guild_core::views::message::typing_line(&self.typing);
-        let in_server = self.selected_server != HOME;
         // One popup above the composer at a time; mention autocomplete wins.
         let mention_popup = if can_send { self.render_lists(&ListsIn::Chat, cx) } else { None };
-        // A click anywhere else closes the emoji, sticker, GIF or ⊕ pop-up.
-        let close_out = cx.listener(|this, _: &MouseDownEvent, _, cx| this.close_composer_picker(cx));
-        // A click on it stays on it: the messages are right under.
-        let over = || div().id("composer-picker").occlude();
-        let popup: Option<AnyElement> = match (can_send, mention_popup, self.composer_picker) {
-            (_, Some(p), _) => Some(over().absolute().bottom(relative(1.)).left(px(16.)).right(px(16.)).child(p).into_any_element()),
-            (true, None, Some(ComposerPicker::Emoji)) => Some(over().absolute().bottom(relative(1.)).right(px(16.)).closes(close_out).aria_label("Select Emoji").child(self.render_picker(99_999, PickTarget::Composer, in_server, cx)).into_any_element()),
-            (true, None, Some(ComposerPicker::Stickers)) => Some(over().absolute().bottom(relative(1.)).right(px(16.)).closes(close_out).aria_label("Send a Sticker").child(self.render_sticker_picker(cx)).into_any_element()),
-            (true, None, Some(ComposerPicker::Gifs)) => Some(over().absolute().bottom(relative(1.)).right(px(16.)).closes(close_out).aria_label("Send a GIF").child(self.render_gif_picker(cx)).into_any_element()),
-            (true, None, Some(ComposerPicker::Plus(at @ paste::Stage::Channel))) => Some(over().absolute().bottom(relative(1.)).left(px(16.)).closes(close_out).child(self.render_attach_menu(at, cx)).into_any_element()),
-            _ => None,
+        let popup: Option<AnyElement> = match mention_popup {
+            Some(p) => Some(div().id("composer-picker").occlude().absolute().bottom(relative(1.)).left(px(16.)).right(px(16.)).child(p).into_any_element()),
+            None if can_send => self.render_composer_picker(paste::Stage::Channel, cx),
+            None => None,
         };
         let composer = div()
             .relative()
             .px_4()
             .pb_1()
+            .when_some(bar, |d, b| d.pt_2().bg(b).map(t::nest_bar))
             .flex()
             .flex_col()
             .children(popup)
@@ -3264,21 +3339,6 @@ impl GuildApp {
             .child(if let Some(gate) = gate {
                 gate
             } else if can_send {
-                let tool = |id: &'static str, icon: &'static str, tip: &'static str, on: bool| {
-                    div()
-                        .id(id)
-                        .group(id)
-                        .size(px(32.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(4.))
-                        .cursor_pointer()
-                        .says_tip(tip).aria_expanded(on)
-                        .child(tw::icon(icon, px(22.)).text_color(if on { t::text_strong() } else { t::muted() }).group_hover(id, |s| s.text_color(t::text_strong())))
-                };
-                let picker = self.composer_picker;
                 let files = self.render_pending_files(paste::Stage::Channel, cx);
                 // A voice message recorded or reviewed here takes the row's place (voice_rec.rs).
                 let voice_bar = self.render_voice_bar(paste::Stage::Channel, cx);
@@ -3312,23 +3372,8 @@ impl GuildApp {
                                         move |item, _, cx| me.update(cx, |a, cx| a.paste_from_clipboard(paste::Stage::Channel, item, cx)).unwrap_or(false)
                                     }))),
                             )
-                            .child(tool("gifs", "image-play", "Send a GIF", picker == Some(ComposerPicker::Gifs)).on_click(cx.listener(|this, _, _, cx| {
-                                this.toggle_composer_picker(ComposerPicker::Gifs);
-                                // Opens on Favourites, or on Search with none saved.
-                                if this.composer_picker.is_some() {
-                                    this.gif.on_search = this.client.gifs().is_empty() && this.client.gif_search_on();
-                                }
-                                cx.notify();
-                            })))
                             // Our installed packs go everywhere, 1:1 chats too.
-                            .child(tool("stickers", "sticker", "Send a Sticker", picker == Some(ComposerPicker::Stickers)).on_click(cx.listener(|this, _, _, cx| {
-                                this.toggle_composer_picker(ComposerPicker::Stickers);
-                                cx.notify();
-                            })))
-                            .child(tool("emoji", "face-slightly-smiling", "Select Emoji", picker == Some(ComposerPicker::Emoji)).on_click(cx.listener(|this, _, _, cx| {
-                                this.toggle_composer_picker(ComposerPicker::Emoji);
-                                cx.notify();
-                            })))
+                            .children(self.render_pick_tools(paste::Stage::Channel, cx))
                             .child(mic),
                     )
                     .into_any_element()
@@ -3361,10 +3406,18 @@ impl GuildApp {
 
         let notice = self.notice.as_ref().map(|(text, at)| {
             let bg = if self.notice_good == Some(*at) { t::chip_me() } else { t::danger_tint() };
-            div().mx_4().mb_1().px_3().py_2().rounded(px(6.)).bg(bg).text_color(t::text_strong()).text_xs().child(SharedString::from(text.clone()))
+            on_bar(div().mx_4().mb_1().when(bar.is_some(), |d| d.mt_1()).px_3().py_2().rounded(px(6.)).bg(bg).text_color(t::text_strong()).text_xs().child(SharedString::from(text.clone())).into_any_element())
         });
         let _ = window;
         let history_card = self.render_history_card(cx);
+        // Age-restricted and not yet confirmed: the gate instead of messages.
+        let age_gate = channel.clone().filter(|c| c.age_gate).map(|ch| self.render_age_gate(&ch, cx));
+        let forum = channel.clone().filter(|_| is_forum).map(|ch| self.render_forum(&ch, cx));
+        drop(on_paper);
+        // What floats over the messages is its tint, and solid.
+        let on_paper = t::beside_paper(&look);
+        let (older_note, jump_note, present_bar) = (self.render_older_note(), self.render_jump_note(), self.render_present_bar(cx));
+        drop(on_paper);
         let pins = self.render_pins(cx);
         // Under the header's button, as pins are.
         let inbox = self.render_inbox(cx);
@@ -3372,14 +3425,8 @@ impl GuildApp {
         let timer_menu = self.render_dm_timer_menu(cx);
         let search_opts = self.render_search_options(window, cx);
         let threads_list = self.render_threads_list(cx);
-        // A forum lists posts instead of messages, and has no composer:
-        // everything goes in a post's thread.
-        let forum = channel.clone().filter(|c| matches!(c.kind.as_str(), "forum" | "media") && !c.age_gate).map(|ch| self.render_forum(&ch, cx));
-        let is_forum = forum.is_some();
         let unread_bar = self.render_unread_bar(cx);
-        let present_bar = self.render_present_bar(cx);
-        // Age-restricted and not yet confirmed: the gate instead of messages.
-        let age_gate = channel.clone().filter(|c| c.age_gate).map(|ch| self.render_age_gate(&ch, cx));
+        self.held.short = self.more_below();
         let gated = age_gate.is_some();
         // Drawn or not, for the toasts (render_toasts).
         self.jumps.present_up = present_bar.is_some() && !is_forum && !gated;
@@ -3391,7 +3438,7 @@ impl GuildApp {
             let ph = guild_core::search::placeholder((self.selected_server != HOME).then(|| self.server_name()).as_deref());
             self.search_input.update(cx, |s, cx| s.set_placeholder(ph, window, cx));
         }
-        div().relative().flex_1().min_w(px(0.)).h_full().flex().flex_col().bg(t::chat()).map(t::nest_pane).key_context(Part::Messages.context()).child(header).children(call_top).children(history_card).children(safety).children(live).child(match (age_gate, forum) {
+        div().relative().flex_1().min_w(px(0.)).h_full().flex().flex_col().bg(if tint { t::beside(&look) } else { t::chat() }).map(t::nest_pane).key_context(Part::Messages.context()).children(behind).child(header).children(call_top.map(on_bar)).children(history_card.map(on_bar)).children(safety.map(on_bar)).children(live.map(on_bar)).child(match (age_gate, forum) {
             (Some(g), _) => g,
             (None, Some(f)) => f,
             // The older-history note floats over the top of the messages,
@@ -3403,13 +3450,12 @@ impl GuildApp {
                 .min_h(px(0.))
                 .flex()
                 .flex_col()
-                .children(behind)
                 .children(unread_bar)
                 .child(self.jumps.place.list(&self.scroll, list))
                 .child(self.jumps.hold.after(&self.scroll))
                 .child(self.part(Part::Messages, cx))
-                .children(self.render_older_note())
-                .children(self.render_jump_note())
+                .children(older_note)
+                .children(jump_note)
                 .children(present_bar)
                 .into_any_element(),
         }).children(notice).when(!is_forum && !gated, |d| d.child(composer)).children(pins).children(inbox).children(chat_media).children(threads_list).children(timer_menu).children(search_opts)
@@ -3901,7 +3947,8 @@ impl GuildApp {
         } else {
             (None, t::hover())
         };
-        let bar = (m.mentions_me && !m.deleted).then(|| div().absolute().left_0().top_0().bottom_0().w(px(2.)).bg(rich::mention_bar()));
+        let bar = (m.mentions_me && !m.deleted).then(rich::mention_bar);
+        let story = special::story_line(m, cx);
         div()
             .id(("msg", ix))
             .group(group_name)
@@ -3910,13 +3957,18 @@ impl GuildApp {
             .flex_col()
             .pr_4()
             .when(!grouped, |d| d.mt_3())
-            .py_0p5()
-            .when_some(bg, |d, bg| d.bg(bg))
-            .hover(move |s| s.bg(hover_bg))
-            .children(bar)
-            .children(quote)
-            .children(special::story_line(m, cx))
-            .child(content)
+            .map(|d| match self.styles.row.take() {
+                // On a card with the rest of its run (chat_style/cards.rs).
+                Some(on) => on.holds(d, chat_style::cards::Tints { bg, hover: hover_bg, bar }, div().children(quote).children(story).child(content)),
+                None => d
+                    .py_0p5()
+                    .when_some(bg, |d, bg| d.bg(bg))
+                    .hover(move |s| s.bg(hover_bg))
+                    .children(bar.map(|c| div().absolute().left_0().top_0().bottom_0().w(px(2.)).bg(c)))
+                    .children(quote)
+                    .children(story)
+                    .child(content),
+            })
             // Before its buttons, which are over the line round it.
             .map(|d| self.message_stop(m, d, cx))
             // Nothing to react to, reply to or delete until it's sent.
@@ -3949,6 +4001,8 @@ impl GuildApp {
     /// Discord-style reaction picker: server emoji and frequent ones first,
     /// then every standard emoji by category, all drawn with Twemoji.
     fn render_picker(&mut self, ix: usize, target: PickTarget, in_server: bool, cx: &mut Context<Self>) -> Div {
+        // Over the chat, not in it (theme.rs).
+        let _off = t::off_paper();
         use guild_core::emoji::{catalog, CatalogEntry, CATEGORIES};
         use std::sync::LazyLock;
         static CATALOG: LazyLock<Vec<CatalogEntry>> = LazyLock::new(catalog);
@@ -4009,7 +4063,7 @@ impl GuildApp {
             );
         }
 
-        let mut grid = div().id(("pick-grid", ix)).h(px(320.)).overflow_y_scroll().px_2().pb_2().flex().flex_row().flex_wrap().content_start();
+        let mut grid = div().id(("pick-grid", ix)).h(self.list_height(320., 175.)).overflow_y_scroll().px_2().pb_2().flex().flex_row().flex_wrap().content_start();
         if category == 0 {
             if in_server && !self.server_emoji.is_empty() {
                 let server = self.servers.iter().find(|s| s.id == self.selected_server).map(|s| s.name.to_uppercase()).unwrap_or_default();
@@ -4335,7 +4389,7 @@ impl GuildApp {
 
     fn render_members(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let list = self.members.clone();
-        let mut col = div().id("members").w(px(240.)).h_full().bg(t::sidebar()).map(t::nest_pane).overflow_y_scroll().px_2().py_4().flex().flex_col();
+        let mut col = div().id("members").debug_selector(|| "member-list".into()).w(self.side_width(narrow::Side::Members)).h_full().bg(t::sidebar()).map(t::nest_pane).overflow_y_scroll().px_2().py_4().flex().flex_col();
         if let Some(sel) = self.selected_member.clone() {
             if let Some(mv) = list.sections.iter().flat_map(|s| s.members.iter()).find(|m| m.aci == sel).cloned() {
                 col = col.child(forms::member_panel(self, &mv, cx));

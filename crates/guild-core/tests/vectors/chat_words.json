@@ -53,6 +53,9 @@
     "picker": {
      "open": "Emoji, GIFs and stickers",
      "keyboard": "Keyboard",
+     "open_emoji": "Select Emoji",
+     "open_gifs": "Send a GIF",
+     "open_stickers": "Send a Sticker",
      "emoji": "Emoji",
      "gifs": "GIFs",
      "stickers": "Stickers",

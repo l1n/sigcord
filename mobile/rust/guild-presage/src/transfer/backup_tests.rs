@@ -7,7 +7,7 @@ use crate::PresageBackend;
 use guild_core::at_rest::Vault;
 use guild_core::backup_import::DiskFolder;
 use guild_core::linking::Registered;
-use guild_core::{Client, ClientOptions};
+use guild_core_all::{Client, ClientOptions};
 use std::time::{Duration, Instant};
 
 const NEW: &str = "signal-backup-2026-12-20-08-00-00";

@@ -72,7 +72,7 @@ A file per function: what it is, the core function, its `sg_pure` method,
 the Dart copy, and cases, each an input and core's answer. Three tests read
 them:
 
-- core's `tests/vectors.rs` runs each case through core;
+- core's `tests/it/vectors.rs` runs each case through core;
 - guild-ffi's `pure.rs` runs each through `sg_pure`;
 - the phone's `test/vectors_test.dart` runs each through the Dart copy, and
   through `Pure` (from the host library).

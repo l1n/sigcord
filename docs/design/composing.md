@@ -163,7 +163,8 @@ their own.
 * **What can't be a reply says so.** A poll or view-once media sent while
   the composer says "Replying to" goes without it, as from Signal's apps,
   and the reply stays for the next message. Create Poll says that under its
-  title, and view-once in place of "Replying to" (`no_reply`).
+  title, and view-once in place of "Replying to" (`no_reply`). A contact can
+  be one, and is ([contact cards](contact-cards.md)).
 
 ## Drafts (`lib/drafts.dart`, `app/drafts.rs`)
 

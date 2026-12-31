@@ -13,6 +13,7 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 
 import 'lanes.dart';
+import 'worker.dart';
 
 typedef _StartC = Uint64 Function(Pointer<Utf8>);
 typedef _StartD = int Function(Pointer<Utf8>);
@@ -26,19 +27,24 @@ typedef _StopC = Void Function(Uint64);
 typedef _StopD = void Function(int);
 typedef _ErrC = Pointer<Utf8> Function();
 
+DynamicLibrary _library() => Platform.isAndroid
+    ? DynamicLibrary.open('libguild_ffi.so')
+    // iOS: linked statically into Runner, with what's named in
+    // ios/Flutter/Rust.xcconfig alone: a function looked up here and not
+    // named there is in no iPhone's app (test/ios_library_test.dart).
+    : DynamicLibrary.process();
+
+/// What every session needs, and nothing else: one of these missing, and
+/// nothing starts.
 class _Lib {
   _Lib() {
-    final lib = Platform.isAndroid
-        ? DynamicLibrary.open('libguild_ffi.so')
-        // iOS: linked statically into Runner (see ios/Flutter/*.xcconfig).
-        : DynamicLibrary.process();
+    final lib = _library();
     start = lib.lookupFunction<_StartC, _StartD>('sg_start');
     call = lib.lookupFunction<_CallC, _CallD>('sg_call');
     next = lib.lookupFunction<_NextC, _NextD>('sg_next_change');
     free = lib.lookupFunction<_FreeC, _FreeD>('sg_free');
     stop = lib.lookupFunction<_StopC, _StopD>('sg_stop');
     lastError = lib.lookupFunction<_ErrC, _ErrC>('sg_last_error');
-    tlsSelftest = lib.lookupFunction<_ErrC, _ErrC>('sg_tls_selftest');
   }
   late final _StartD start;
   late final _CallD call;
@@ -46,7 +52,6 @@ class _Lib {
   late final _FreeD free;
   late final _StopD stop;
   late final Pointer<Utf8> Function() lastError;
-  late final Pointer<Utf8> Function() tlsSelftest;
 
   String take(Pointer<Utf8> p) {
     final s = p.toDartString();
@@ -147,10 +152,7 @@ class Guild {
   Stream<Map<String, dynamic>> get changes => _changes.stream;
 
   static Future<Guild> start(Map<String, dynamic> config) async {
-    final from = ReceivePort();
-    await Isolate.spawn(_worker, from.sendPort, debugName: 'guild-ffi');
-    final events = from.asBroadcastStream();
-    final to = await events.first as SendPort;
+    final Worker(:from, :events, :to) = await Worker.start(_worker, name: 'guild-ffi');
     final pending = <int, Completer<String>>{};
     final sub = events.listen((m) {
       final (int id, String res) = m as (int, String);
@@ -183,14 +185,11 @@ class Guild {
       return; // An older library: every call stays on the one worker.
     }
     for (var i = 0; i < _pool.size; i++) {
-      final from = ReceivePort();
-      final iso = await Isolate.spawn(_worker, from.sendPort, debugName: 'guild-ffi net $i');
-      final events = from.asBroadcastStream();
-      final to = await events.first as SendPort;
-      events.listen(_answer);
-      _net.add(to);
-      _netPorts.add(from);
-      _netIsolates.add(iso);
+      final w = await Worker.start(_worker, name: 'guild-ffi net $i');
+      w.events.listen(_answer);
+      _net.add(w.to);
+      _netPorts.add(w.from);
+      _netIsolates.add(w.isolate);
     }
   }
 
@@ -313,8 +312,7 @@ class Guild {
 /// This phone's key store, and a made-up account encrypted with it, in
 /// [dir] (`sg_at_rest_selftest`): "PASS …", or why not.
 Future<String> atRestSelftest(String dir) => Isolate.run(() {
-      final lib = Platform.isAndroid ? DynamicLibrary.open('libguild_ffi.so') : DynamicLibrary.process();
-      final test = lib.lookupFunction<Pointer<Utf8> Function(Pointer<Utf8>), Pointer<Utf8> Function(Pointer<Utf8>)>('sg_at_rest_selftest');
+      final test = _library().lookupFunction<Pointer<Utf8> Function(Pointer<Utf8>), Pointer<Utf8> Function(Pointer<Utf8>)>('sg_at_rest_selftest');
       final d = dir.toNativeUtf8();
       try {
         return _Lib().take(test(d));
@@ -326,6 +324,6 @@ Future<String> atRestSelftest(String dir) => Isolate.run(() {
 /// HTTPS from Rust, checked on this device (`sg_tls_selftest`): a page with
 /// a good certificate, then two with bad ones; one line each.
 Future<String> tlsSelftest() => Isolate.run(() {
-      final lib = _Lib();
-      return lib.take(lib.tlsSelftest());
+      final test = _library().lookupFunction<_ErrC, _ErrC>('sg_tls_selftest');
+      return _Lib().take(test());
     });

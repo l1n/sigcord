@@ -247,6 +247,12 @@ pub(super) fn on_payload(c: &Client, e: &Engine, from: Aci, device: u32, sent: u
 
 impl Client {
     async fn map_run(&self, outs: Vec<Out>) {
+        // Who's about to have a location is on disk first (leaving.rs).
+        let leaves = self.inner.map.map.lock().unwrap().leave(&outs, now_ms());
+        if leaves {
+            let c = self.clone();
+            let _ = tokio::task::spawn_blocking(move || save(&c)).await;
+        }
         let mut went: std::collections::BTreeMap<&str, usize> = Default::default();
         for o in outs {
             match o {
@@ -264,6 +270,7 @@ impl Client {
                     };
                     // Someone blocked is only ever told that we stopped.
                     if !matches!(payload, wire::Payload::Stop | wire::Payload::Unstick { .. }) && self.inner.engine.lock().unwrap().is_blocked(&to) {
+                        self.inner.map.map.lock().unwrap().left(&to, &payload);
                         continue;
                     }
                     let sent = self.map_send(&to, &payload, carry).await;

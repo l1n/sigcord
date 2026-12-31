@@ -12,6 +12,7 @@ use super::*;
 // Rust's.
 use core::prelude::v1::test;
 use gpui_kit::{TestAppContext, VisualTestContext};
+use guild_core::backend::{Backend as _, OutgoingMessage};
 
 /// Red, green, blue and white, a second each.
 const COLOURS: &[u8] = include_bytes!("../../../../../crates/guild-core/assets/test/colours.mp4");
@@ -92,6 +93,26 @@ fn ada_sends(w: &World, cx: &mut VisualTestContext, bytes: &[u8], gif: bool) -> 
     let ada = w.demo.bots[0].clone();
     let path = path.to_str().unwrap();
     let at = w.runtime.block_on(async { if gif { ada.send_gif_file(&g, path).await } else { ada.send_attachment(&g, path, "").await } }).unwrap();
+    arrived(w, cx, at)
+}
+
+/// Linus, on official Signal, sends `bytes` as they are: our own apps
+/// refuse a file they can't take the location out of, so a damaged one
+/// only comes from another.
+fn linus_sends(w: &World, cx: &mut VisualTestContext, bytes: &[u8], gif: bool) -> Attachment {
+    let path = w.files.join("sent.mp4");
+    std::fs::write(&path, bytes).unwrap();
+    let tree = w.demo.you.channels(w.demo.server.as_str());
+    let general = tree.categories.iter().flat_map(|c| c.channels.iter()).find(|c| c.name == "general").unwrap();
+    let g = group_id(&general.group).unwrap();
+    let linus = w.demo.vanilla.clone().sending_as_is();
+    let msg = OutgoingMessage { attachments: vec![path.to_str().unwrap().into()], gif, ..Default::default() };
+    let at = w.runtime.block_on(linus.send(&g, msg)).unwrap();
+    arrived(w, cx, at)
+}
+
+/// The attachment of the message sent at `at`, once the app has read it.
+fn arrived(w: &World, cx: &mut VisualTestContext, at: u64) -> Attachment {
     let mut sent = None;
     until(cx, "the app has read it", |cx| {
         sent = cx.update(|_, cx| w.app.read(cx).messages.iter().find(|m| m.sent_at == at).and_then(|m| m.attachments.first()).cloned());
@@ -235,7 +256,7 @@ fn one_that_cant_play_says_why(cx: &mut TestAppContext) {
     let entry = vp9.windows(4).enumerate().filter(|(_, x)| *x == b"avc1").nth(1).unwrap().0;
     vp9[entry..entry + 4].copy_from_slice(b"vp09");
     for (bytes, why) in [(vp9, "This video is VP9, which doesn't play here."), (COLOURS[..1000].to_vec(), "This video is damaged, so it can't play here.")] {
-        let a = ada_sends(&w, cx, &bytes, false);
+        let a = linus_sends(&w, cx, &bytes, false);
         let got = {
             let a = a.clone();
             cx.update(|_, cx| w.app.update(cx, |app, cx| app.unplayable(0, &a, cx).map(|(why, open)| (why.to_string(), open.is_some()))))
@@ -255,7 +276,7 @@ fn one_that_cant_play_says_why(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_gif_that_cant_play_stays_here(cx: &mut TestAppContext) {
     let (w, cx) = open(cx);
-    let a = ada_sends(&w, cx, &COLOURS[..1000], true);
+    let a = linus_sends(&w, cx, &COLOURS[..1000], true);
     let got = cx.update(|_, cx| w.app.update(cx, |app, cx| app.unplayable(0, &a, cx).map(|(_, open)| open.is_some())));
     assert_eq!(got, Some(false));
     draw(cx);

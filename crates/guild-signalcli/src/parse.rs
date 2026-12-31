@@ -1,9 +1,9 @@
 //! Mapping signal-cli's JSON (as of 0.14.2) onto guild-core types. Kept
 //! separate and pure so it can be tested against captured JSON.
 
-use guild_core::rich;
-use guild_core::backend::*;
-use guild_core::ids::*;
+use guild_core_signal::rich;
+use guild_core_signal::backend::*;
+use guild_core_signal::ids::*;
 use serde_json::Value;
 
 #[derive(Debug, Default)]

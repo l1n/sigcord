@@ -300,7 +300,7 @@ class ScheduledLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Material(
-        color: alert ? Palette.danger.withValues(alpha: 0.18) : Palette.sidebar,
+        color: alert ? Palette.danger.withValues(alpha: 0.18) : Palette.on(context).sidebar,
         child: Semantics(button: true, child: InkWell(
           onTap: onTap,
           child: Padding(

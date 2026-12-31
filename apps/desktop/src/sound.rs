@@ -139,7 +139,8 @@ pub fn spawn(path: &Path) -> std::io::Result<Child> {
     Command::new(prog).arg(path).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
 }
 
-/// Play the WAV at `path` and forget it (a sound effect).
+/// Play the WAV at `path` and forget it (a sound effect). Tests make none.
+#[cfg_attr(test, allow(dead_code))]
 pub fn play_wav(path: &Path) {
     #[cfg(windows)]
     {

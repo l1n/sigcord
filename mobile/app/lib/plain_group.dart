@@ -201,7 +201,9 @@ class _GroupSettingsScreenState extends State<GroupSettingsScreen> {
   }
 
   Future<void> _pickPhoto() async {
-    final path = (await NativeFiles.pick(images: true))?.path;
+    String? path;
+    // (What it throws is said, as a refusal is.)
+    await store.run(() async => path = (await NativeFiles.pick(images: true))?.path);
     if (path != null) await _do('set_group_photo', {'path': path});
   }
 

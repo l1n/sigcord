@@ -28,7 +28,7 @@ class MemberPanel extends StatelessWidget {
           Container(
             height: 52,
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: Palette.rail))),
+            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: Palette.on(context).rail))),
             child: Row(children: [
               Expanded(
                 child: Text('Members', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: Palette.header)),
@@ -89,7 +89,7 @@ class _MemberRow extends StatelessWidget {
               radius: 17,
               color: color,
               presence: m['presence'] as String?,
-              ring: Palette.sidebar),
+              ring: Palette.on(context).sidebar),
           const SizedBox(width: 10),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

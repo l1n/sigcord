@@ -32,7 +32,7 @@ class AgeGate extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ColoredBox(
-        color: Palette.chat,
+        color: Palette.on(context).chat,
         child: Center(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(28),

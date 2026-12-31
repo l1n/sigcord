@@ -1,0 +1,6 @@
+# SHA-256 of the certificate the old package, org.signalguilds.signal_guilds,
+# was always signed with: the Mac's debug key (public). com.noblejury.sigcord
+# takes a backup only from the old package signed with it and nothing else
+# (Moving.kt, docs/design/updates.md, The move). It never changes: that
+# package gets no other key.
+ad250cdd365fa9020cd57bd7f73986f4c806f33816768339282ca893f386acd3

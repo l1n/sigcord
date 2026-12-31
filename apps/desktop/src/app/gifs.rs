@@ -156,11 +156,12 @@ impl GuildApp {
     }
 
     pub(super) fn send_gif(&mut self, id: String, cx: &mut Context<Self>) {
-        let Some(g) = self.selected_gid() else { return };
-        self.composer_picker = None;
-        self.run_reply(cx, move |c, to| async move { c.start_gif_reply(&g, &id, to.as_ref()).await });
-        self.scroll.scroll_to_bottom();
-        cx.notify();
+        self.send_picked(cx, move |c, place, to| async move {
+            match place {
+                composer_tools::Into::Chat(g) => c.start_gif_reply(&g, &id, to.as_ref()).await,
+                composer_tools::Into::Thread(server, thread) => c.start_gif_in_thread(&server, &thread, &id, to.as_ref()).await,
+            }
+        });
     }
 
     fn remove_gif(&mut self, id: String, cx: &mut Context<Self>) {
@@ -188,6 +189,8 @@ impl GuildApp {
 
     /// The composer's GIF picker: Favourites and Search tabs.
     pub(super) fn render_gif_picker(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        // Over the chat, not in it (theme.rs).
+        let _off = t::off_paper();
         let on_search = self.gif.on_search;
         let tab = |id: &'static str, icon: &'static str, label: &'static str, active: bool| {
             div()
@@ -239,7 +242,7 @@ impl GuildApp {
 
     fn render_gif_favourites(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let gifs = self.client.gifs();
-        let mut grid = div().id("gif-grid").h(px(372.)).overflow_y_scroll().px_2().pb_2().flex().flex_row().flex_wrap().gap_2().content_start();
+        let mut grid = div().id("gif-grid").h(self.list_height(372., 130.)).overflow_y_scroll().px_2().pb_2().flex().flex_row().flex_wrap().gap_2().content_start();
         grid = grid.child(div().w_full().px_1().pt_2().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(gif_words::FAVOURITES.to_uppercase()));
         if gifs.is_empty() {
             grid = grid.child(
@@ -312,7 +315,7 @@ impl GuildApp {
     fn render_gif_search(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.client.gif_search_on() {
             return div()
-                .h(px(372.))
+                .h(self.list_height(372., 130.))
                 .px_6()
                 .flex()
                 .flex_col()
@@ -353,7 +356,7 @@ impl GuildApp {
         };
         let mut grid = div()
             .id("gif-search-grid")
-            .h(px(300.))
+            .h(self.list_height(372., 130.) - px(72.))
             .overflow_y_scroll()
             .track_scroll(&self.gif.scroll)
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
@@ -554,11 +557,12 @@ impl GuildApp {
     }
 
     pub(super) fn send_found_gif(&mut self, g: FoundGif, cx: &mut Context<Self>) {
-        let Some(group) = self.selected_gid() else { return };
-        self.composer_picker = None;
-        self.run_reply(cx, move |c, to| async move { c.start_found_gif_reply(&group, &g, to.as_ref()).await });
-        self.scroll.scroll_to_bottom();
-        cx.notify();
+        self.send_picked(cx, move |c, place, to| async move {
+            match place {
+                composer_tools::Into::Chat(group) => c.start_found_gif_reply(&group, &g, to.as_ref()).await,
+                composer_tools::Into::Thread(server, thread) => c.start_found_gif_in_thread(&server, &thread, &g, to.as_ref()).await,
+            }
+        });
     }
 
     fn save_found_gif(&mut self, g: FoundGif, cx: &mut Context<Self>) {
@@ -613,7 +617,7 @@ impl GuildApp {
     }
     /// The picker's Search tab, searching for `q` (/giphy).
     pub(super) fn open_gif_search(&mut self, q: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.composer_picker = Some(ComposerPicker::Gifs);
+        self.composer_picker = Some(ComposerPicker::Gifs(paste::Stage::Channel));
         self.gif.on_search = true;
         self.gif.query.update(cx, |s, cx| s.set_value(q.to_string(), window, cx));
         self.gif.seq += 1;
@@ -621,14 +625,14 @@ impl GuildApp {
     }
     #[allow(dead_code)]
     pub fn debug_gif_picker(&mut self, cx: &mut Context<Self>) {
-        self.composer_picker = Some(ComposerPicker::Gifs);
+        self.composer_picker = Some(ComposerPicker::Gifs(paste::Stage::Channel));
         self.gif.on_search = false;
         cx.notify();
     }
     /// The Search tab, searching for `q` at once (the shots do).
     #[allow(dead_code)]
     pub fn debug_gif_search(&mut self, q: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.composer_picker = Some(ComposerPicker::Gifs);
+        self.composer_picker = Some(ComposerPicker::Gifs(paste::Stage::Channel));
         self.gif.on_search = true;
         self.gif.query.update(cx, |s, cx| s.set_value(q.to_string(), window, cx));
         self.gif.seq += 1;

@@ -1,4 +1,4 @@
-## Videos and GIFs (`crates/guild-core/src/media.rs`, `client/play.rs`, `apps/desktop/src/player.rs`, `app/playback.rs`, `lib/player.dart`, `Player.kt`, `Player.swift`)
+## Videos and GIFs (`crates/guild-core-signal/src/media.rs`, `client/play.rs`, `apps/desktop/src/player.rs`, `app/playback.rs`, `lib/player.dart`, `Player.kt`, `Player.swift`)
 
 Videos and GIFs play inside the app, as in Signal, instead of being handed
 to the system's player. The Mac and the phones use their system's own

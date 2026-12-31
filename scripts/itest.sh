@@ -22,6 +22,8 @@
 #                                   image and the viewer's Save, through iOS's own UI
 #                                   (scripts/device-itest.sh)
 #   ./dev itest ios lock [TEST...]  App lock with the simulator's Face ID
+#   ./dev itest ios start           the app linked as a release is starts: the demo opens, and
+#                                   linking gets a code (before each release for iPhones)
 #
 # FILE: test files in integration_test/ (default: every *_test.dart there).
 # Each runs on its own `flutter test` (a debug build, signed ad hoc on the
@@ -61,7 +63,7 @@ if [ "${1:-}" = notify ]; then shift; exec "$root/scripts/notify-itest.sh" "$pla
 # Nor Settings' "Install unknown apps" and Android's installer.
 if [ "${1:-}" = update ]; then shift; exec "$root/scripts/update-itest.sh" "$plat" "$@"; fi
 # Nor the location's questions and Settings, or iOS's edge swipe.
-case "${1:-}" in location|back|phone|lock) exec "$root/scripts/device-itest.sh" "$plat" "$@" ;; esac
+case "${1:-}" in location|back|phone|lock|start) exec "$root/scripts/device-itest.sh" "$plat" "$@" ;; esac
 # One `flutter test` at a time in a checkout: each writes the app's
 # build/test/listener_0.dart, and one finishing took it from under the
 # other (iOS and Android at once: "Error when reading

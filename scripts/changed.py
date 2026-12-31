@@ -13,8 +13,9 @@ sources each time, so nothing here goes out of date with them:
   ones too (and [patch] paths, for the crates that name what's patched);
 - files read across crates (a vector file, a Dart file, an asset), by the
   paths with "../" in the sources that lead to something that exists;
-- a crate's own tests/NAME.rs reaches only that test binary, and the rest
-  of its tests/ and examples/ only its own tests and whoever reads it.
+- a crate's own tests/NAME.rs reaches only that test binary, and
+  tests/PROGRAM/NAME.rs (core's) only that module of it; the rest of its
+  tests/ and examples/ only its own tests and whoever reads it.
 
 When in doubt, more: a path nothing here knows runs everything. So does a
 change to what runs the tests. It isn't the full suite, which still runs
@@ -33,7 +34,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # The crates each group of scripts/test-all.sh tests (its -p's).
 GROUPS = {
-    "core": ["guild-core", "guild-admind", "guild-signalcli", "guild-video-reactions", "guild-log", "web-std", "web-crypto"],
+    "core": ["guild-core", "guild-core-base", "guild-core-files", "guild-core-signal", "guild-core-screens", "guild-core-friends", "guild-core-calls", "guild-core-engine",
+             "guild-admind", "guild-signalcli", "guild-video-reactions", "guild-log", "web-std", "web-crypto"],
     "desktop": ["guild-desktop", "guild-map", "guild-keystore"],
     "mobile": ["guild-presage", "guild-ffi"],
 }
@@ -49,7 +51,7 @@ EVERYTHING = re.compile(r"(Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|flake
 WORKSPACES = {"apps/desktop": ["desktop"], "mobile/rust": ["mobile", "flutter"]}
 # No test reads these (one that does is found by its path first).
 NOTHING = re.compile(r"(docs/.*|.*\.md|LICENSE|\.gitignore|\.dev\.local\.example|deploy/.*|fuzz/.*|dev|scripts/.*)$")
-GATE_TESTS = re.compile(r"scripts/(gate|disk|release|test_gate|test_changed|test_release)\.py$")
+GATE_TESTS = re.compile(r"scripts/((gate|disk|release|store_check|public|public_pictures|ci|test_gate|test_changed|test_release|test_store_check|test_public|test_ci)\.py|public-allow\.toml|ci-setup\.sh)$|\.github/.*")
 SKIP_DIRS = {"target", "build", "out", ".dart_tool", ".git", "node_modules", "Pods"}
 OUTWARD = re.compile(r"""["'](/?(?:[\w./-]*/)?\.\./[\w./-]+)["']""")
 
@@ -136,7 +138,7 @@ class Tree:
 class Plan:
     def __init__(self, tree):
         self.tree = tree
-        self.crates = {}      # crate -> None for all its tests, or a set of its test files
+        self.crates = {}      # crate -> None for all its tests, or a set of its test files: (program or None, file)
         self.flutter = False
         self.gate = False
         self.all = False
@@ -165,11 +167,12 @@ class Plan:
             self.flutter = True
             said.append("the Flutter app")
         elif home:
-            own = re.fullmatch(re.escape(t.dir[home]) + r"/tests/([^/]+)\.rs", path)
-            if own and os.path.exists(os.path.join(t.root, path)):
+            own = re.fullmatch(re.escape(t.dir[home]) + r"/tests/(?:([^/]+)/)?([^/]+)\.rs", path)
+            program = own and own[1] and os.path.exists(os.path.join(t.root, t.dir[home], "tests", own[1], "main.rs"))
+            if own and (program and own[2] != "main" or not own[1]) and os.path.exists(os.path.join(t.root, path)):
                 if self.crates.get(home, 0) is not None:
-                    self.crates.setdefault(home, set()).add(own[1])
-                said.append(f"{home}'s test {own[1]}")
+                    self.crates.setdefault(home, set()).add((own[1], own[2]))
+                said.append(f"{home}'s test {own[2]}")
             elif re.match(re.escape(t.dir[home]) + r"/(tests|examples|benches)/", path):
                 self.crates[home] = None
                 said.append(f"{home}'s tests")
@@ -195,7 +198,8 @@ class Plan:
             elif hit:
                 out.append(group + "\t" + " + ".join(
                     f"package(={c})" if files is None else
-                    " + ".join(f"(package(={c}) & binary(={f}))" for f in sorted(files)) for c, files in hit.items()))
+                    " + ".join(f"(package(={c}) & binary(={p or f}){f' & test(/^{f}::/)' if p else ''})" for p, f in sorted(files, key=str))
+                    for c, files in hit.items()))
             elif group == "core" and self.gate:
                 out.append("core\tnone()")
         if self.all or self.flutter or "flutter" in self.whole:

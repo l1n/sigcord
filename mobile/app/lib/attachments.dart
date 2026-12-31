@@ -432,7 +432,7 @@ class _InlineImage extends StatelessWidget {
             return PictureBox(
               size: box,
               child: DecoratedBox(
-                decoration: BoxDecoration(color: Palette.sidebar, borderRadius: BorderRadius.circular(8)),
+                decoration: BoxDecoration(color: Palette.on(context).sidebar, borderRadius: BorderRadius.circular(8)),
                 child: const Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))),
               ),
             );
@@ -503,7 +503,7 @@ class _FileTile extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(top: 6),
       child: Material(
-        color: Palette.sidebar,
+        color: Palette.on(context).sidebar,
         borderRadius: BorderRadius.circular(8),
         child: Semantics(button: true, child: HeldMenu(open: () => store.openAttachment(a, share: true), name: 'Share', child: InkWell(
           borderRadius: BorderRadius.circular(8),
@@ -512,7 +512,7 @@ class _FileTile extends StatelessWidget {
           child: Container(
             constraints: const BoxConstraints(maxWidth: 340),
             padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
-            decoration: BoxDecoration(borderRadius: BorderRadius.circular(8), border: Border.all(color: Palette.rail)),
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(8), border: Border.all(color: Palette.on(context).rail)),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               Icon(fileIcon(mime), size: 34, color: Palette.blurple),
               const SizedBox(width: 10),
@@ -624,25 +624,25 @@ class PendingAttachment extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: Palette.sidebar,
+      color: Palette.on(context).sidebar,
       padding: const EdgeInsets.fromLTRB(16, 8, 4, 8),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-        _row(),
+        _row(context),
         // Across the whole width: beside the picture its choices don't fit.
         PhotoQualityRow(files: [file]),
       ]),
     );
   }
 
-  Widget _row() => Row(children: [
+  Widget _row(BuildContext context) => Row(children: [
         OpensWaiting(
           file: file,
           onOpen: onOpen,
           child: ClipRRect(
             borderRadius: BorderRadius.circular(6),
             child: file.isImage
-                ? Image(image: waitingThumb(file), width: 56, height: 56, fit: BoxFit.cover, errorBuilder: (_, __, ___) => _icon(file.mime))
-                : _icon(file.mime),
+                ? Image(image: waitingThumb(file), width: 56, height: 56, fit: BoxFit.cover, errorBuilder: (_, __, ___) => _icon(context, file.mime))
+                : _icon(context, file.mime),
           ),
         ),
         const SizedBox(width: 10),
@@ -679,6 +679,6 @@ class PendingAttachment extends StatelessWidget {
         IconButton(tooltip: Pure.chatWords['remove_attachment'] as String, icon: const Icon(Icons.close, size: 18), onPressed: onRemove),
       ]);
 
-  Widget _icon(String mime) =>
-      Container(width: 56, height: 56, color: Palette.input, child: Icon(fileIcon(mime), color: Palette.blurple, size: 30));
+  Widget _icon(BuildContext context, String mime) =>
+      Container(width: 56, height: 56, color: Palette.on(context).input, child: Icon(fileIcon(mime), color: Palette.blurple, size: 30));
 }

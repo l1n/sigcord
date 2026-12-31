@@ -7,7 +7,7 @@
 //! the list holds changes while we're away (new messages, edits, images
 //! loading), and the message is what you were reading.
 
-use super::unread::{Want, CONTEXT};
+use super::unread::Want;
 use super::*;
 
 /// Where a channel was scrolled to.
@@ -71,7 +71,7 @@ impl GuildApp {
         let spot = (!self.is_at_bottom()).then(|| {
             let (item, _) = self.scroll.logical_scroll_top();
             let top = message_at(item, self.messages.len(), |ix| self.item_of(ix)).map(|ix| (self.messages[ix].author.clone(), self.messages[ix].sent_at));
-            Spot { top, limit: self.msg_limit }
+            Spot { top, limit: if self.more_below() { older::PAGE } else { self.held.limit } }
         });
         self.nav.spots.leave(&group, spot);
     }
@@ -81,7 +81,7 @@ impl GuildApp {
     pub(super) fn recall_spot(&mut self) {
         let Some(group) = self.selected_group.as_deref() else { return };
         if let Some(s) = self.nav.spots.back_to(group, false) {
-            self.msg_limit = self.msg_limit.max(s.limit);
+            self.held.limit = self.held.limit.max(s.limit);
         }
     }
 
@@ -97,7 +97,7 @@ impl GuildApp {
             // Messages came in since (ours, from another device): further back now.
             let target = MessageRef { group: self.selected_gid()?, author: Aci(author.clone()), sent_at };
             if let Some(depth) = self.client.message_depth(&target) {
-                self.msg_limit = self.msg_limit.max(depth + CONTEXT);
+                self.reach(depth, sent_at);
                 self.reload_messages();
                 found = find(&self.messages);
             }

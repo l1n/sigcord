@@ -1,8 +1,9 @@
 // Screenshots and timings of chat colours and wallpapers on the demo
 // (`sg_open` chat-style, chat-color, wallpaper-…; docs/design/
 // chat-colours.md): the page, the colour editor, #general on a wallpaper in
-// a theme ("wallpaper-photo-light"), and SGPERF lines in the log for
-// scrolling with none, a gradient and a photo ("wallpaper-perf").
+// a theme ("wallpaper-scene-light"), on cards ("wallpaper-scene-cards-dark"),
+// and SGPERF lines in the log for scrolling with none, a gradient, a photo
+// and cards ("wallpaper-perf").
 
 import 'dart:async';
 import 'dart:io';
@@ -16,6 +17,7 @@ import 'package:flutter/material.dart';
 import 'appearance.dart';
 import 'attachments.dart' show NativeFiles;
 import 'chat_style_page.dart';
+import 'jump.dart' show JumpList, messageKey;
 import 'sticker_perf.dart' show frames;
 import 'store.dart';
 
@@ -34,10 +36,10 @@ Future<void> openChatStyleShot(BuildContext context, GuildStore store, String op
     await File(path).delete();
   }
 
-  await set('set_chat_color', {'color': {'kind': 'preset', 'id': 'fluorescent'}});
   switch (open) {
-    case 'chat-style':
-      await photo('hills');
+    case 'chat-style' || 'chat-style-cards':
+      await photo('scene');
+      await set('set_wallpaper_switch', {'which': 'dim', 'on': open == 'chat-style'});
       if (context.mounted) unawaited(showChatStyle(context, store, place));
     case 'chat-color':
       final draft = await store.guild.call('color_draft', const {}) as Json;
@@ -47,20 +49,35 @@ Future<void> openChatStyleShot(BuildContext context, GuildStore store, String op
     case 'wallpaper-perf':
       await _scrolls(store, screen, set, photo);
     default:
-      final [_, kind, ...theme] = open.split('-');
+      final [_, kind, ...rest] = open.split('-');
+      final cards = rest.firstOrNull == 'cards';
+      final theme = cards ? rest.sublist(1) : rest;
       if (theme.isNotEmpty) Appearance.instance.choose(theme.join('-'));
       switch (kind) {
-        case 'photo' || 'blur':
-          await photo('hills', blur: kind == 'blur');
+        case 'scene' || 'blur':
+          await photo('scene', blur: kind == 'blur');
         case 'white' || 'black' || 'noise':
           await photo(kind);
         default:
           await set('set_wallpaper', {'paper': {'kind': 'preset', 'id': kind}});
       }
+      await set('set_wallpaper_switch', {'which': 'dim', 'on': !cards});
+      await Future<void>.delayed(const Duration(seconds: 2));
+      if (context.mounted) await _toQuestion(context);
   }
 }
 
-/// A picture as big as the [screen]: hills at dusk, or something hard to
+/// #general at Grace's question, as in the desktop's pictures
+/// (shots/chat_style.rs).
+Future<void> _toQuestion(BuildContext context) async {
+  JumpList? list;
+  void look(Element e) => e.widget is JumpList ? list = e.widget as JumpList : e.visitChildren(look);
+  context.visitChildElements(look);
+  final question = list?.messages.where((m) => (m['body'] as String? ?? '').contains('2am build')).firstOrNull;
+  if (question != null) await list!.jumps.reveal(messageKey(question), top: true, animate: false);
+}
+
+/// A picture as big as the [screen]: a lake at dusk, or something hard to
 /// read on.
 Future<String> _picture(String kind, Size screen) async {
   final rec = ui.PictureRecorder();
@@ -79,16 +96,25 @@ Future<String> _picture(String kind, Size screen) async {
         }
       }
     default:
-      fill(const Color(0xFF274690), const Color(0xFFF6AE2D));
-      c.drawCircle(Offset(screen.width * .7, screen.height * .3), screen.width * .12, Paint()..color = const Color(0xFFFFF3C4));
-      for (final (i, color) in const [Color(0xFF7D4E57), Color(0xFF3F612D), Color(0xFF14281D)].indexed) {
-        final top = screen.height * (.55 + i * .13);
-        final hill = Path()..moveTo(0, screen.height);
-        for (var x = 0.0; x <= screen.width; x += 8) {
-          hill.lineTo(x, top + math.sin(x / screen.width * (5 + i * 2) + i * 2) * screen.height * .05 + at.nextDouble() * 6);
-        }
-        c.drawPath(hill..lineTo(screen.width, screen.height), Paint()..color = color);
+      // As the desktop's shots draw it (shots/chat_style.rs), out of 430
+      // by 560.
+      final scale = math.max(screen.width / 430, screen.height / 560);
+      c.translate((screen.width - 430 * scale) / 2, (screen.height - 560 * scale) / 2);
+      c.scale(scale);
+      Paint down(double from, double to, List<int> colors, [List<double>? at]) =>
+          Paint()..shader = ui.Gradient.linear(Offset(0, from), Offset(0, to), [for (final x in colors) Color(x)], at);
+      void shape(int color, List<double> xy) => c.drawPath(
+          Path()..addPolygon([for (var i = 0; i < xy.length; i += 2) Offset(xy[i], xy[i + 1])], true), Paint()..color = Color(color));
+      c.drawRect(const Rect.fromLTWH(0, 0, 430, 560), down(0, 560, const [0xFF3B5FA8, 0xFFE79A8D, 0xFFFFD59B], const [0, .42, .62]));
+      c.drawCircle(const Offset(300, 292), 34, Paint()..color = const Color(0xFFFFF3CF));
+      shape(0xFF7D6A93, const [0, 330, 70, 250, 120, 300, 190, 214, 262, 310, 330, 262, 430, 340, 430, 400, 0, 400]);
+      shape(0xFF4A4A78, const [0, 360, 60, 318, 140, 352, 230, 300, 320, 356, 430, 316, 430, 400, 0, 400]);
+      c.drawRect(const Rect.fromLTWH(0, 380, 430, 180), down(380, 560, const [0xFFE8A489, 0xFF28446F]));
+      for (final r in const [Rect.fromLTWH(270, 392, 60, 3), Rect.fromLTWH(262, 410, 76, 3), Rect.fromLTWH(278, 430, 46, 3)]) {
+        c.drawRect(r, Paint()..color = const Color(0xCCFFE6B8));
       }
+      shape(0xFF1C2742, const [0, 560, 0, 452, 22, 392, 40, 442, 60, 368, 84, 448, 100, 408, 122, 470, 142, 442, 166, 502, 206, 522, 266, 560]);
+      shape(0xFF1C2742, const [430, 560, 430, 470, 410, 418, 394, 462, 372, 404, 352, 478, 326, 494, 286, 560]);
   }
   final picture = await rec.endRecording().toImage(screen.width.round(), screen.height.round());
   final png = await picture.toByteData(format: ui.ImageByteFormat.png);
@@ -133,11 +159,13 @@ Future<void> _scrolls(GuildStore store, Size screen, Future<void> Function(Strin
     final papers = [
       ('no wallpaper', () => set('set_wallpaper', {'paper': {'kind': 'none'}})),
       ('a gradient', () => set('set_wallpaper', {'paper': {'kind': 'preset', 'id': 'sunset'}})),
-      ('a photo', () => photo('hills')),
-      ('a blurred photo', () => photo('hills', blur: true)),
+      ('a photo', () => photo('scene')),
+      ('a blurred photo', () => photo('scene', blur: true)),
+      ('cards on a photo', () => photo('scene')),
     ];
     for (final (what, put) in round.isOdd ? papers : papers.reversed) {
       await put();
+      await set('set_wallpaper_switch', {'which': 'dim', 'on': !what.startsWith('cards')});
       await Future<void>.delayed(const Duration(seconds: 2));
       debugPrint('SGPERF scrolling on $what (round $round): ${await frames(flings)}');
     }

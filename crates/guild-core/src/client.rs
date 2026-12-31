@@ -54,7 +54,6 @@ mod prepare_text;
 mod read_notes;
 mod reconciling;
 mod read_press;
-mod refusal;
 mod report_spam;
 mod reports;
 mod saving;
@@ -84,74 +83,9 @@ pub use typed_shortcut::{Seen, TypedIn};
 pub use call_links::{LinkAsk, LinkJob};
 pub use bridge::{LayoutCategory, LayoutChannel, LayoutThread};
 pub use stickers::{sticker_matches, ShelfPack, ShelfSource, RECENT_STICKERS};
-pub use refusal::Attempt;
-
-#[derive(Debug, thiserror::Error)]
-pub enum ClientError {
-    #[error(transparent)]
-    Backend(#[from] BackendError),
-    #[error("not allowed: {0}")]
-    Rejected(#[from] Rejection),
-    #[error("{0}")]
-    Invalid(String),
-    #[error("unknown server")]
-    NoServer,
-    #[error("local storage: {0}")]
-    Io(String),
-    #[error("you're timed out in this server")]
-    TimedOut { until: u64 },
-    #[error("slowmode: wait {wait} s")]
-    Slowmode { wait: u32 },
-    #[error("agree to the server's rules first")]
-    RulesFirst,
-    #[error("answer the server's onboarding questions first")]
-    OnboardFirst,
-    #[error("you can't post in this channel")]
-    NoSend,
-    #[error("blocked by AutoMod: {reason}")]
-    AutoMod { reason: crate::automod::Reason },
-    /// Not in the chat's Signal group: not yet (a server channel), or no
-    /// longer (a plain group). See client/send_rules.rs for these.
-    #[error("you're not in this chat's Signal group")]
-    NotJoined { server: bool },
-    /// Only its Signal admins post here: an announcement channel, or a
-    /// group set to "Only admins" may send.
-    #[error("only admins can send messages here")]
-    AdminsOnly { server: bool },
-    /// Age-restricted, and we haven't said we're old enough.
-    #[error("this channel is age-restricted")]
-    AgeGate,
-    /// In (or replying into) an archived thread: read-only.
-    #[error("this thread is archived")]
-    ThreadArchived,
-    /// A forum's or media channel's messages, and files, go in posts.
-    #[error("a forum takes posts (create_post), not messages")]
-    PostsOnly { files: bool },
-    #[error("you can't react in this channel")]
-    NoReact,
-    /// A file that waits to be asked for: too big, not chosen for this
-    /// connection, deleted here… (client/data_settings.rs).
-    #[error("not downloaded")]
-    NotDownloaded,
-    /// Signal refused a send (`what`: a message, a pin, a delete…) for a
-    /// reason the chat, as we have it, doesn't show; `cause` is the
-    /// backend's (for the log).
-    #[error("{}", .what.refused())]
-    SendRefused {
-        what: Attempt,
-        #[source]
-        cause: BackendError,
-    },
-    /// A Signal group change failed: `text` is core's words for it
-    /// (`client/group_failed.rs`), `cause` what the backend said.
-    #[error("{text}")]
-    Group {
-        text: String,
-        #[source]
-        cause: BackendError,
-    },
-}
-pub type CResult<T> = Result<T, ClientError>;
+pub use crate::app_invite::{app_answer_text, app_invite_text, find_invite_url, parse_app_invite};
+pub use crate::client_error::{Attempt, CResult, ClientError};
+pub use crate::own_username::username_link;
 
 #[derive(Clone, Debug)]
 pub struct ClientOptions {
@@ -2236,12 +2170,43 @@ impl Client {
     /// message history; never Signal's keys) to `dest`. Returns the
     /// recovery key: show it once, it isn't kept anywhere.
     pub async fn export_backup(&self, dest: &std::path::Path) -> CResult<String> {
-        let c = self.clone();
-        let dest = dest.to_path_buf();
-        tokio::task::spawn_blocking(move || c.write_backup(&dest)).await.map_err(|e| ClientError::Io(e.to_string()))?
+        self.export(dest, false).await
     }
 
-    fn write_backup(&self, dest: &std::path::Path) -> CResult<String> {
+    /// One for another install of ours on this device, that takes over from
+    /// this one: with what a backup leaves out (linking/along.rs).
+    pub async fn export_move(&self, dest: &std::path::Path) -> CResult<String> {
+        self.export(dest, true).await
+    }
+
+    async fn export(&self, dest: &std::path::Path, moving: bool) -> CResult<String> {
+        let c = self.clone();
+        let dest = dest.to_path_buf();
+        tokio::task::spawn_blocking(move || c.write_backup(&dest, moving)).await.map_err(|e| ClientError::Io(e.to_string()))?
+    }
+
+    /// The state and the messages of one moment, for a backup, while more
+    /// may be coming in: what the store hasn't got yet is written first, and
+    /// no other save comes between.
+    fn moment(&self) -> CResult<(EngineSnapshot, Option<crate::store::Moment>)> {
+        let failed = |e: crate::store::StoreError| ClientError::Io(e.to_string());
+        let _one = self.inner.flushing.lock().unwrap_or_else(|e| e.into_inner());
+        let store = self.inner.store.lock().unwrap().clone();
+        let (ops, mut snap) = {
+            let mut e = self.inner.engine.lock().unwrap();
+            (e.outbox(), e.snapshot())
+        };
+        // How far this install's backend has got: no other counts as it does.
+        snap.saved = 0;
+        let Some(store) = store else { return Ok((snap, None)) };
+        if !ops.is_empty() {
+            store.write(&ops, true).map_err(failed)?;
+            self.inner.engine.lock().unwrap().written(&ops);
+        }
+        Ok((snap, Some(store.moment().map_err(failed)?)))
+    }
+
+    fn write_backup(&self, dest: &std::path::Path, moving: bool) -> CResult<String> {
         let io = |e: std::io::Error| ClientError::Io(e.to_string());
         let Some(dir) = self.inner.opts.data_dir.clone() else {
             return Err(ClientError::Invalid("this app keeps nothing on disk to back up".into()));
@@ -2251,16 +2216,15 @@ impl Client {
         std::fs::create_dir_all(&tmp).map_err(io)?;
         let vault = self.vault();
         let result = (|| {
-            let store = self.inner.store.lock().unwrap().clone();
-            if let Some(s) = store {
-                s.copy_to(&tmp.join("messages.redb"), vault).map_err(|e| ClientError::Io(e.to_string()))?;
+            let (snap, messages) = self.moment()?;
+            if let Some(m) = messages {
+                m.copy_to(&tmp.join("messages.redb"), vault).map_err(|e| ClientError::Io(e.to_string()))?;
             }
-            let snap = self.inner.engine.lock().unwrap().snapshot();
             let state = pack_snapshot(&snap).map_err(io)?;
             let about = serde_json::json!({ "me": self.me().0, "made_at": now_ms(), "client": crate::engine::CLIENT_NAME });
             let (shown, key) = crate::backup::new_key().map_err(io)?;
-            let part = dest.with_file_name(format!("{}.part", dest.file_name().and_then(|n| n.to_str()).unwrap_or("backup")));
-            let mut w = crate::backup::Writer::new(std::io::BufWriter::new(std::fs::File::create(&part).map_err(io)?), &key).map_err(io)?;
+            let (part, file) = crate::backup::part_file(dest, &tmp).map_err(io)?;
+            let mut w = crate::backup::Writer::new(std::io::BufWriter::new(file), &key).map_err(io)?;
             for (name, bytes) in [("about.json", about.to_string().as_bytes()), ("guild-state.json.z", &state)] {
                 w.file(name, bytes.len() as u64, bytes).map_err(io)?;
             }
@@ -2270,9 +2234,23 @@ impl Client {
                 let (size, bytes) = vault.database_bytes(&tmp.join("messages.redb")).map_err(io)?;
                 w.file("messages.redb", size, bytes).map_err(io)?;
             }
+            if moving {
+                // The rest is saved as it changes.
+                if !friend_map_glue::save(self) {
+                    return Err(ClientError::Io("the friend map couldn't be saved".into()));
+                }
+                use crate::linking::along;
+                for name in along::names(&dir).map_err(io)? {
+                    match vault.read(dir.join(&name)) {
+                        Ok(b) => w.file(&format!("{}/{name}", along::IN), b.len() as u64, &b[..]).map_err(io)?,
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(e) => return Err(io(e)),
+                    }
+                }
+            }
             let f = w.finish().map_err(io)?.into_inner().map_err(|e| ClientError::Io(e.to_string()))?;
             f.sync_all().map_err(io)?;
-            std::fs::rename(&part, dest).map_err(io)?;
+            crate::backup::put(&part, dest).map_err(io)?;
             Ok(shown)
         })();
         let _ = std::fs::remove_dir_all(&tmp);
@@ -2281,22 +2259,28 @@ impl Client {
 
     /// Restore a backup into `data_dir`, for `me` (the account this
     /// install is linked to), before starting the client there. Refuses a
-    /// data directory that already has this app's data.
+    /// data directory that already has this app's data. All or nothing: the
+    /// app may end at any point of it (linking/restore.rs).
     pub fn restore_backup(src: &std::path::Path, recovery_key: &str, data_dir: &std::path::Path, me: &Aci, vault: &Vault) -> CResult<()> {
         let io = |e: std::io::Error| ClientError::Io(e.to_string());
         let key = crate::backup::parse_key(recovery_key).ok_or_else(|| ClientError::Invalid("that isn't a recovery key (13 groups of 4 letters and digits)".into()))?;
-        let ours = ["guild-state.json.z", "guild-state.json", "messages.redb"];
-        if ours.iter().any(|n| crate::files::exists(data_dir.join(n))) {
+        crate::linking::restore::finish(data_dir).map_err(io)?;
+        if crate::linking::restore::has_data(data_dir) {
             return Err(ClientError::Invalid("this install already has data: restore into a fresh one".into()));
         }
-        let tmp = data_dir.join(format!("restore-{}", uuid::Uuid::new_v4().simple()));
-        std::fs::create_dir_all(&tmp).map_err(io)?;
+        let tmp = crate::linking::restore::begin(data_dir).map_err(io)?;
         let result = (|| {
             let f = std::fs::File::open(src).map_err(io)?;
             crate::backup::read(std::io::BufReader::new(f), &key, |name, size, r| match name {
                 "messages.redb" => vault.put_database(&tmp.join(name), size, r),
                 "about.json" | "guild-state.json.z" => vault.write_from(&tmp.join(name), r, true),
-                _ => Ok(()),
+                _ => match crate::linking::along::path(&tmp, name) {
+                    Some(p) => {
+                        std::fs::create_dir_all(p.parent().expect("in a folder"))?;
+                        vault.write_from(&p, r, true)
+                    }
+                    None => Ok(()),
+                },
             })
             .map_err(|e| ClientError::Invalid(crate::backup::why(&e)))?;
             let about: serde_json::Value =
@@ -2304,15 +2288,18 @@ impl Client {
             if about.get("me").and_then(|v| v.as_str()) != Some(me.0.as_str()) {
                 return Err(ClientError::Invalid("this backup is of another Signal account".into()));
             }
-            for name in ["guild-state.json.z", "messages.redb"] {
-                if crate::files::exists(tmp.join(name)) {
-                    std::fs::rename(tmp.join(name), data_dir.join(name)).map_err(io)?;
-                }
+            // Backups made before `moment` said so: another install's count.
+            if let Some(mut snap) = load_snapshot(&tmp, vault).filter(|s| s.saved > 0) {
+                snap.saved = 0;
+                save_snapshot(&tmp, &snap, vault).map_err(io)?;
             }
-            Ok(())
+            crate::linking::restore::ready(&tmp).map_err(io)
         })();
-        let _ = std::fs::remove_dir_all(&tmp);
-        result
+        if result.is_err() {
+            let _ = std::fs::remove_dir_all(&tmp);
+            return result;
+        }
+        crate::linking::restore::finish(data_dir).map_err(io)
     }
 
     /// Say we're 18 or over, for age-restricted channels (this app only).
@@ -2894,6 +2881,13 @@ impl Client {
         let list = g.get_or_insert_with(|| {
             let index = self.gif_dir().join("index.json");
             let mut list: Vec<crate::views::GifView> = self.vault().read(&index).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+            // Where they are now: the folder may have moved (another
+            // install, updates.md, The move).
+            for v in &mut list {
+                if let Some(name) = std::path::Path::new(&v.path).file_name() {
+                    v.path = self.gif_dir().join(name).to_string_lossy().into_owned();
+                }
+            }
             list.retain(|v| crate::files::exists(&v.path));
             list
         });
@@ -5194,13 +5188,6 @@ pub fn server_preview(mut p: InvitePreview) -> InvitePreview {
     p
 }
 
-/// The first Signal group invite link in `text`.
-pub fn find_invite_url(text: &str) -> Option<String> {
-    let i = text.find("https://signal.group/")?;
-    let url: String = text[i..].chars().take_while(|c| !c.is_whitespace() && !matches!(c, '>' | ')' | '"')).collect();
-    Some(url.trim_end_matches(['.', ',', ';']).to_string())
-}
-
 /// The role an added app gets: manage_webhooks, to register its commands.
 pub const APPS_ROLE: &str = "Apps";
 
@@ -5263,13 +5250,6 @@ pub fn parse_app_listing(body: &str) -> Option<AppListing> {
     Some(l)
 }
 
-/// An installed app's answer, posted under our name where we used it:
-/// "🤖 Ada · /weather Paris", then the answer.
-pub fn app_answer_text(app: &str, used: &str, answer: &str) -> String {
-    let t = format!("🤖 {app} · {used}\n{}", answer.trim());
-    t.chars().take(4000).collect()
-}
-
 /// Whether an installed app's commands go to it from `group`: a chat it
 /// isn't in (a server channel of a server it's not in, a 1:1 or a plain
 /// group), or our 1:1 with it.
@@ -5298,19 +5278,6 @@ fn app_command_view(e: &Engine, a: &crate::views::InstalledAppView, name: &str) 
         access: format!("Your app · {}", a.name),
         ..Default::default()
     }
-}
-
-/// What asks an app's account to join: "🤖 Add to Server: link".
-pub fn app_invite_text(server_name: &str, url: &str) -> String {
-    format!("🤖 Add to {server_name}: {url}")
-}
-
-/// (server name, invite link) of a request to join.
-pub fn parse_app_invite(body: &str) -> Option<(String, String)> {
-    let rest = body.strip_prefix("🤖 Add to ")?;
-    let (name, link) = rest.rsplit_once(": ")?;
-    let url = find_invite_url(link)?;
-    (url == link.trim() && !name.trim().is_empty()).then(|| (name.trim().to_string(), url))
 }
 
 /// A directory post: ours ("🧭 Name", description, "Tags:", "Join:",
@@ -5343,15 +5310,6 @@ pub fn parse_listing(body: &str) -> Option<crate::views::ListingView> {
         l.description = desc.join("\n").trim().to_string();
     }
     Some(l)
-}
-
-/// normalised; or `None` if `s` isn't one.
-pub fn username_link(s: &str) -> Option<String> {
-    let s = s.trim();
-    let rest = s.strip_prefix("https://").or_else(|| s.strip_prefix("http://")).unwrap_or(s);
-    let payload = rest.strip_prefix("signal.me/#eu/")?;
-    (payload.len() == 64 && payload.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
-        .then(|| format!("https://signal.me/#eu/{payload}"))
 }
 
 /// A command as the apps show it, with who may use it and where.

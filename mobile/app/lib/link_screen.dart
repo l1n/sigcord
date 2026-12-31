@@ -9,8 +9,9 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
-import 'attachments.dart';
-import 'background.dart';
+import 'debug_log.dart' show NativeLog, describeError;
+import 'link_native.dart';
+import 'slow_wait.dart';
 import 'theme.dart';
 
 /// Shows the sgnl://linkdevice URL as a QR code to scan from the phone's
@@ -23,8 +24,10 @@ class LinkScreen extends StatefulWidget {
   State<LinkScreen> createState() => _LinkScreenState();
 }
 
-class _LinkScreenState extends State<LinkScreen> {
+class _LinkScreenState extends State<LinkScreen> with WidgetsBindingObserver {
   String? url;
+  /// When it stops working (Unix ms), as core says.
+  int until = 0;
   /// How to scan it, as core says.
   String scan = '';
   String? error;
@@ -33,6 +36,11 @@ class _LinkScreenState extends State<LinkScreen> {
   bool leaving = false;
   /// Share the next code (a fresh one, so it has its whole minute and a half).
   bool shareNext = false;
+  /// Why the last one wasn't shared.
+  String? notShared;
+  /// When we were last back in front, and the new code that may be due.
+  DateTime? back;
+  Timer? renew;
   late final StreamSubscription<Map<String, dynamic>> sub;
 
   @override
@@ -45,12 +53,13 @@ class _LinkScreenState extends State<LinkScreen> {
         case 'link_url':
           setState(() {
             url = c['url'] as String;
+            until = (c['until'] as num).toInt();
             scan = c['text'] as String? ?? '';
             error = null;
           });
           if (shareNext) {
             shareNext = false;
-            NativeFiles.shareToSignal(url!);
+            unawaited(_share(url!));
           }
         case 'link_registered':
           setState(() {
@@ -61,22 +70,66 @@ class _LinkScreenState extends State<LinkScreen> {
         case 'linked':
           Navigator.of(context).pop(true);
         case 'error':
-          setState(() {
-            url = null;
-            settingUp = null;
-            error = c['text'] as String?;
-          });
+          // The connection didn't outlive our time away: a new code, once.
+          if (settingUp == null && back != null && DateTime.now().difference(back!) < const Duration(seconds: 10)) {
+            back = null;
+            return _link();
+          }
+          _failed(c['text'] as String? ?? '');
       }
     });
-    NativeBackground.linking(true);
+    WidgetsBinding.instance.addObserver(this);
+    LinkNative.hold(true);
     _link();
   }
 
-  void _link() {
-    setState(() => error = null);
+  /// A new code. The last one stops working with it.
+  void _link({bool share = false}) {
+    renew?.cancel();
+    setState(() {
+      url = null;
+      error = null;
+      notShared = null;
+      shareNext = share;
+    });
     widget.call('link', {'device_name': 'sigcord (${Platform.operatingSystem})'}).catchError((e) {
-      if (mounted) setState(() => error = '$e');
+      if (mounted) _failed('$e');
       return null;
+    });
+  }
+
+  void _failed(String why) {
+    NativeLog.log(1, 'link', describeError(why, null));
+    setState(() {
+      url = null;
+      shareNext = false;
+      settingUp = null;
+      error = why;
+    });
+  }
+
+  Future<void> _share(String code) async {
+    try {
+      await LinkNative.share(code);
+    } catch (e) {
+      NativeLog.log(1, 'link', 'the code was not shared: ${LinkNative.why(e)}');
+      if (mounted) setState(() => notShared = 'It couldn’t be shared. ${LinkNative.why(e)}');
+    }
+  }
+
+  /// Back from Signal, or a locked phone: iOS stops us there after a while,
+  /// so the code may have run out unnoticed. Then it's gone at once, and a
+  /// new one is asked for; a little later, as the phone's yes may be among
+  /// what came meanwhile.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    back = DateTime.now();
+    if (url == null || back!.millisecondsSinceEpoch < until) return;
+    setState(() => url = null);
+    renew?.cancel();
+    renew = Timer(const Duration(seconds: 4), () {
+      if (mounted && url == null && settingUp == null && error == null) _link();
     });
   }
 
@@ -99,7 +152,9 @@ class _LinkScreenState extends State<LinkScreen> {
   @override
   void dispose() {
     sub.cancel();
-    NativeBackground.linking(false);
+    renew?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    LinkNative.hold(false);
     super.dispose();
   }
 
@@ -142,21 +197,22 @@ class _LinkScreenState extends State<LinkScreen> {
                 OutlinedButton.icon(
                   icon: const Icon(Icons.computer_rounded),
                   label: const Text('Show on my computer'),
-                  onPressed: shareNext
-                      ? null
-                      : () {
-                          setState(() => shareNext = true);
-                          _link();
-                        },
+                  onPressed: () => _link(share: true),
                 ),
                 const SizedBox(height: 6),
-                _small('Opens Signal: pick Note to Self (search for it). sigcord on your computer shows it there as a code to scan.', size: 12),
+                if (notShared != null)
+                  Semantics(liveRegion: true, child: Text(notShared!, textAlign: TextAlign.center, style: TextStyle(color: Palette.danger))),
+                _small(
+                    LinkNative.iphone
+                        ? 'Choose Signal, then Note to Self. sigcord on your computer shows it there as a code to scan.'
+                        : 'Opens Signal: pick Note to Self (search for it). sigcord on your computer shows it there as a code to scan.',
+                    size: 12),
               ] else if (error != null) ...[
                 Text(error!, textAlign: TextAlign.center, style: TextStyle(color: Palette.danger)),
                 const SizedBox(height: 12),
                 FilledButton(onPressed: _link, child: const Text('Try again')),
               ] else
-                const CircularProgressIndicator(),
+                SlowWait('Asking Signal for a code…', again: _link),
             ]),
           ),
         ),

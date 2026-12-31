@@ -271,7 +271,7 @@ impl GuildApp {
             .when(here, |d| d.text_color(t::green()))
             .tooltip_text(tip)
             .child(tw::icon(icon, px(16.)).text_color(if green { t::on_fill() } else if here { t::green() } else { t::muted() }))
-            .child(label.clone());
+            .when(!self.tight_header(), |d| d.child(label.clone()));
         // Starting a group chat's call: it can ring the members.
         let start = b.action == "start";
         let toggle = if start { self.render_ring_toggle(&g, cx) } else { None };

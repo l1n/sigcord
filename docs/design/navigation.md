@@ -185,21 +185,22 @@
     it slid. A thread also stays put when someone else writes; it went to
     the newest at every message. At the newest, that one stays in view when
     the list gets shorter, as a reply's line comes over the box.
-  * Desktop: the list shows the newest `msg_limit` messages, so a new one
+  * Desktop: the list shows a number of the newest messages, so a new one
     would push the oldest off the top. When the view is staying put, the
-    limit grows to keep the oldest message (`message_depth`).
+    number grows to keep the oldest message (`message_depth`).
     It draws every message it shows, with pictures, opened spoilers and GIFs
     kept by file or message, so nothing loads again when one comes in.
     The phone's limit grows too, only as far as the message being read
     (`lib/held_messages.dart`), when enough have come in to push it out of
     what's shown.
-  * The phone lets go of what's far from the reader. Every message it holds
-    is made again in core, sent across and read at each change in the chat,
-    so scrolling up for long, or staying up in a busy chat, made it slower
-    and slower. Past three pages it keeps one on either side of the message
+  * Both let go of what's far from the reader (`lib/held_messages.dart`,
+    `app/held.rs`). Every message held is made again in core at each change
+    in the chat (and on the phone sent across and read, on the computer laid
+    out), so scrolling up for long, or staying up in a busy chat, made it
+    slower and slower. Past three pages it keeps one on either side of the message
     being read (`present::held`), and gets the rest back a page at a time
     at either end (`Client::newer_than`). While the newest aren't held, the
-    end of the list isn't the chat's: Jump to present stays, counting what
+    end of the list isn't the chat's: Jump to Present stays, counting what
     came by core's count, and goes to the newest page at once; nothing
     there reads the chat as seen to its end; our own message goes down to
     it. A jump far back holds what's around its message instead of all

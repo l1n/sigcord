@@ -1,5 +1,5 @@
 // Mute and Deafen, as Discord's buttons have them: core's MuteState
-// (crates/guild-core/src/calls/mute.rs) for the phone, whose calls Dart
+// (crates/guild-core-calls/src/calls/mute.rs) for the phone, whose calls Dart
 // drives. Deafening silences the call for us and turns our microphone off
 // too; undeafening gives the microphone back as it was (still muted if we'd
 // muted first); pressing Mute while deafened undeafens as well.

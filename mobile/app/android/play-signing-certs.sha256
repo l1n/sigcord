@@ -1,0 +1,12 @@
+# SHA-256 of the certificates Google signs Play's com.noblejury.sigcord with
+# (public; from Play Console, App integrity). The old package hands its
+# backup over to a com.noblejury.sigcord signed with these, already installed
+# by Play, as it does to one signed with our own key
+# (app-signing-cert.sha256). It installs only ours, never one of these
+# (Moving.kt, docs/design/updates.md, The move). One per line.
+# Deployment: what phones before Android 17 see.
+a4b54870bd779290926492235efc5d40eb8009c09f65e68cd4fdaf3c0c7cc47f
+# Hybrid, the classical half (RSA).
+47084a1fd176533dd50ef9017e601fb9b202e64b8c8dbbba5a24fc361b56163d
+# Hybrid, the post-quantum half (ML-DSA): what Android 17 and later see.
+464ec398c2523c83c8ad7420552acc67723bc978b8d2b6e49f859dcba2441d1f

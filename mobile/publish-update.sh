@@ -22,11 +22,11 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP="$HERE/app"
-PKG=app.sigcord
+PKG=com.noblejury.sigcord
 # The old package: what testers' installs have until the move. Before it
 # (no key pinned in app-signing-cert.sha256) its builds are routine
 # updates; once a key is pinned, only the bridge (./dev apk bridge), the
-# last one old installs update to, which moves them to app.sigcord
+# last one old installs update to, which moves them to com.noblejury.sigcord
 # (docs/release/google-play.md, "Moving testers").
 OLD_PKG=org.signalguilds.signal_guilds
 apk="${1:-$APP/build/app/outputs/flutter-apk/app-arm64-v8a-direct-release.apk}"

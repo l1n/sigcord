@@ -107,9 +107,9 @@ class _HistoryCardState extends State<HistoryCard> with WidgetsBindingObserver {
           margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
           decoration: BoxDecoration(
-            color: Palette.sidebar,
+            color: Palette.on(context).sidebar,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: failed ? Palette.danger : Palette.divider),
+            border: Border.all(color: failed ? Palette.danger : Palette.on(context).divider),
           ),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             // Read as one, and again only when `spoken` changes: each

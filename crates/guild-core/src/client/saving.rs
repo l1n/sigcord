@@ -17,6 +17,9 @@ impl Client {
             self.inner.backend.saved(id);
             return false;
         }
+        if !again && id > 0 {
+            e.new_one(id);
+        }
         let quiet = again && told;
         e.set_quiet(quiet);
         for ev in events {

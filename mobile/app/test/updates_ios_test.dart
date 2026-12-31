@@ -117,6 +117,15 @@ void main() {
       expect(bridge.log, ['update_watch'], reason: 'nothing to fetch');
     });
 
+    test('an App Store build looks for none, and lists the update group an Ad Hoc build hid', () async {
+      final store = UpdateWatcher(call: bridge.call, callApart: bridge.call, changes: bridge.changes.stream, native: native, config: () async => cfg, flavour: 'app-store');
+      addTearDown(store.dispose);
+      bridge.offer(iosOffer('1.0.1', 612190001, at: 2));
+      await store.start();
+      expect(bridge.log, ['update_off'], reason: 'the store updates it, whatever its files say');
+      expect((store.group, store.offer, store.watching), (null, null, false));
+    });
+
     test('a page that won’t open says so, and Try again tries again', () async {
       bridge.offer(iosOffer('1.0.1', 612190001));
       native.opens = false;

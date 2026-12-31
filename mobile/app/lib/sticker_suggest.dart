@@ -64,7 +64,7 @@ class _StickerSuggestionsState extends State<StickerSuggestions> {
   Widget build(BuildContext context) {
     if (found.isEmpty) return const SizedBox.shrink();
     return Container(
-      color: Palette.sidebar,
+      color: Palette.on(context).sidebar,
       height: 68,
       child: ListView.builder(
         key: const ValueKey('sticker-suggestions'),

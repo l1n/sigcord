@@ -5,7 +5,7 @@
 
 use super::asc::{self, AppleError, Asc, Devices, Registered};
 use super::{env, home, local_path, Ipa, World};
-use crate::devbot::signup::profile::{parse_plist, udid, Plist};
+use crate::devbot::signup::profile::{parse_plist, signed_content, udid, Plist};
 use async_trait::async_trait;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -235,18 +235,12 @@ impl World for Real {
     }
 
     async fn profile_udids(&mut self, ipa: &Ipa) -> Result<BTreeSet<String>, String> {
-        let work = self.root.join("build/ios-adhoc");
-        std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
-        let prof = work.join("sync-profile.mobileprovision");
         let mut c = Command::new("/usr/bin/unzip");
         c.arg("-p").arg(&ipa.path).arg("Payload/Runner.app/embedded.mobileprovision");
         let bytes = run(c, None).map_err(|e| format!("the IPA's profile: {e}"))?;
-        std::fs::write(&prof, bytes).map_err(|e| e.to_string())?;
-        let mut c = Command::new("/usr/bin/security");
-        c.args(["cms", "-D", "-i"]).arg(&prof);
-        let xml = run(c, None).map_err(|e| format!("reading the IPA's profile: {e}"));
-        let _ = std::fs::remove_file(&prof);
-        provisioned(&String::from_utf8_lossy(&xml?))
+        // A plist, signed as an iPhone's answer is.
+        let xml = signed_content(&bytes).map_err(|e| format!("reading the IPA's profile: {e}"))?;
+        provisioned(&String::from_utf8_lossy(&xml))
     }
 
     async fn upload(&mut self, ipa: &Ipa) -> Result<(), String> {

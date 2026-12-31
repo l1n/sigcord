@@ -269,6 +269,13 @@ class Background(private val app: Context, private val channel: MethodChannel) {
             prefs(context).edit().putBoolean(KEY_STAY, false).putBoolean(KEY_CHOSEN, true).apply()
             StayConnectedService.stop(context)
         }
+
+        /** The person had turned it off themselves (before [off] does). */
+        fun chosenOff(context: Context) = prefs(context).getBoolean(KEY_CHOSEN, false) && !wanted(context)
+
+        /** [off] taken back, as this copy runs again (Move.again): on with
+         * the account, as for anyone who hasn't said. */
+        fun offUndone(context: Context) = prefs(context).edit().remove(KEY_CHOSEN).apply()
     }
 }
 

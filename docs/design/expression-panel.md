@@ -51,6 +51,17 @@ meaning by tab, and GIFs were behind another button.
   …)` is the same panel as a sheet; it sends nothing and gives back the
   sticker or the emoji, or null.
 
+* **A thread's box has the same panel** (`lib/composer_panel.dart` is both
+  boxes'; the computer's three buttons, `app/composer_tools.rs`, too). What's
+  picked goes in the thread as its other messages do: a reply to its first
+  message, or to the one being replied to there. Signal's apps send a
+  sticker or a GIF with a quote, so nothing's missing from it.
+* **What may be picked now is core's** (`picker::choices`): while slowmode
+  counts down only the emoji, which go in the words, and not what a tap
+  sends at once; an edit takes only emoji too. Files waiting above the box
+  don't hide the GIFs (the phone's did): one goes by itself, as a sticker
+  does.
+
 The computer keeps three buttons and three popovers, one each for emoji,
 GIFs and stickers. Its stickers are the same one scroll of core's sections
 (`stickers/scroll.rs`): each pack was a page of its own there, behind its

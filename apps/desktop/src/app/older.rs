@@ -44,8 +44,8 @@ impl GuildApp {
     pub(super) fn at_top(&mut self, cx: &mut Context<Self>) {
         let Some(g) = self.selected_gid() else { return };
         // More of what we have first.
-        if self.messages.len() >= self.msg_limit {
-            self.msg_limit += PAGE;
+        if self.messages.len() >= self.held.limit {
+            self.held.limit += PAGE;
             self.reload_messages();
             cx.notify();
             return;
@@ -60,7 +60,7 @@ impl GuildApp {
         }
         let before = oldest.sent_at;
         // Room for the whole page when it comes.
-        self.msg_limit = self.messages.len() + PAGE;
+        self.held.limit = self.messages.len() + PAGE;
         let c = self.client.clone();
         let h = self.rt.spawn(async move { c.load_older_history(&g, before).await });
         cx.spawn(async move |this, cx| {

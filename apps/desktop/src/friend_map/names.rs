@@ -105,12 +105,6 @@ impl MapScreen {
         let names = self.names.showing(now);
         canvas(|_, _, _| {}, move |b, _, window, cx| paint_names(b, &camera, &names, &palette, window, cx)).absolute().size_full()
     }
-
-    /// The names on the map now.
-    #[cfg(test)]
-    pub fn debug_names(&self) -> Vec<String> {
-        self.names.drawn.iter().filter(|d| d.going.is_none()).map(|d| d.name.text.replace('\n', " ")).collect()
-    }
 }
 
 /// Written along its street: how far it's turned on screen, never on its

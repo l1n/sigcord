@@ -7,18 +7,24 @@ use super::*;
 use crate::test_wait::until_blocking as until;
 use crate::webcam::unpack_tests::{assert_corners, bgra};
 use core::prelude::v1::test;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::fs::File;
+use std::sync::{Arc, Mutex};
 use x11rb::protocol::xproto::{ConfigureWindowAux, CreateGCAux, CreateWindowAux, Gravity, PropMode, StackMode};
 use x11rb::wrapper::ConnectionExt as _;
 
-/// One test at a time on the screen: each covers another's windows.
-pub fn alone() -> MutexGuard<'static, ()> {
-    static ONE: Mutex<()> = Mutex::new(());
-    ONE.lock().unwrap_or_else(|e| e.into_inner())
+/// One test at a time on the screen: each covers another's windows. A file's
+/// lock, held until it's dropped, since nextest gives every test a process
+/// of its own, and all of them the one X server.
+pub fn alone() -> File {
+    // SAFETY: only asks.
+    let us = unsafe { libc::getuid() };
+    let one = File::create(std::env::temp_dir().join(format!("sigcord-tests-x11-{us}.lock"))).unwrap();
+    one.lock().unwrap();
+    one
 }
 
 /// None on a desktop that's somebody's, or none.
-fn screen() -> Option<(MutexGuard<'static, ()>, Program)> {
+fn screen() -> Option<(File, Program)> {
     if std::env::var_os("DISPLAY").is_none() || wayland() {
         return None;
     }

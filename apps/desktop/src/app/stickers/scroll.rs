@@ -14,8 +14,8 @@ use guild_core::picker::{SectionKind, StickerSection, WORDS};
 const COLUMNS: usize = 5;
 const CELL: f32 = 83.;
 const TITLE: f32 = 28.;
-/// How tall the scroll is.
-pub(super) const VIEW: f32 = 300.;
+/// How tall the scroll is, where the window has room.
+const VIEW: f32 = 300.;
 
 /// What the scroll shows, and what's known of the packs in it.
 #[derive(Default)]
@@ -88,9 +88,9 @@ impl Layout {
         self.starts.iter().rposition(|s| *s <= top + 1.).unwrap_or(0)
     }
 
-    /// How far down section `i` is shown from.
-    fn jump(&self, i: usize) -> f32 {
-        self.starts[i].min(self.height - VIEW).max(0.)
+    /// How far down section `i` is shown from, with `view` of it seen.
+    fn jump(&self, i: usize, view: f32) -> f32 {
+        self.starts[i].min(self.height - view).max(0.)
     }
 
     /// `top` of `old`'s, where what was shown there is now.
@@ -204,10 +204,11 @@ impl GuildApp {
     }
 
     pub(super) fn jump_to_stickers(&mut self, key: &str, cx: &mut Context<Self>) {
+        let view = f32::from(self.stickers_height());
         let s = &mut self.stickers.sections;
         let list = s.list.as_deref().unwrap_or_default();
         if let Some(i) = list.iter().position(|x| x.key == key) {
-            go(&s.at, Layout::new(list, &s.failed).jump(i));
+            go(&s.at, Layout::new(list, &s.failed).jump(i, view));
             s.jumped = Some(key.to_string());
         }
         self.stickers.manage = false;
@@ -263,11 +264,15 @@ impl GuildApp {
         )
     }
 
+    pub(super) fn stickers_height(&self) -> Pixels {
+        self.list_height(VIEW, 175.)
+    }
+
     /// The scroll itself: of core's sections, or a search's results.
     pub(super) fn render_sticker_scroll(&mut self, list: Vec<StickerSection>, handle: ScrollHandle, cx: &mut Context<Self>) -> AnyElement {
         let l = Layout::new(&list, &self.stickers.sections.failed);
         // A row beyond each edge, to be there as it's scrolled to.
-        let (from, to) = (top_of(&handle) - CELL, top_of(&handle) + VIEW + CELL);
+        let (from, to) = (top_of(&handle) - CELL, top_of(&handle) + f32::from(self.stickers_height()) + CELL);
         let mut all = div().relative().w_full().h(px(l.height));
         for r in l.rows.iter().filter(|r| r.at + r.height > from && r.at < to) {
             let s = &list[r.section];
@@ -306,7 +311,7 @@ impl GuildApp {
         div()
             .id("sticker-grid")
             .debug_selector(|| "sticker-grid".into())
-            .h(px(VIEW))
+            .h(self.stickers_height())
             .px_2()
             .overflow_y_scroll()
             .track_scroll(&handle)
@@ -373,7 +378,8 @@ mod tests {
         assert_eq!(l.starts, [0., 194., 305., 373.]);
         assert_eq!(l.height, 373. + 28. + 83.);
         assert_eq!([0., 193.5, 200., 400.].map(|t| l.section_at(t)), [0, 1, 1, 3]);
-        assert_eq!(l.jump(1), 184., "no further than the end");
+        assert_eq!(l.jump(1, VIEW), 184., "no further than the end");
+        assert_eq!(l.jump(1, 230.), 194., "all the way, with less seen at once");
         assert_eq!(Layout::new(&[], &failed).section_at(0.), 0);
     }
 

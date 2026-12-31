@@ -9,11 +9,13 @@ import 'activities.dart' show ActivityCard;
 import 'attachments.dart';
 import 'call_ui.dart';
 import 'calls.dart' show isCallChannel;
+import 'cards.dart';
 import 'commands.dart';
 import 'chat_style.dart';
 import 'composer_held.dart';
 import 'composer_lists.dart';
 import 'composer_notice.dart';
+import 'composer_panel.dart';
 import 'copy_ids.dart' show copyItems, copyTile;
 import 'core_icons.dart' show chatIcon;
 import 'pure.dart';
@@ -23,7 +25,6 @@ import 'automod.dart';
 import 'dms.dart';
 import 'gifs.dart';
 import 'panel_dock.dart';
-import 'expressions.dart';
 import 'sticker_suggest.dart';
 import 'emoji.dart';
 import 'in_common.dart';
@@ -194,6 +195,9 @@ class _ChannelViewState extends State<ChannelView> {
 
   /// Where the message list is, and jumps in it (jump.dart).
   final _jumps = ChatJumps();
+
+  /// The cards of each chat's messages, where they're on them.
+  final _cards = <String?, Cards>{};
 
   /// Which messages a screen reader says as they come (screen_reader.dart).
   final _news = News();
@@ -413,7 +417,7 @@ class _ChannelViewState extends State<ChannelView> {
     }
 
     final files = await pickAttachments(context,
-        waiting: pending, now: now, poll: () => start(showCreatePoll), contact: () => start(showShareContact), failed: _notice.show);
+        waiting: pending, now: now, poll: () => start(showCreatePoll), contact: () => start((c, s) => showShareContact(c, s, reply: s.replyTo, replied: s.replied)), failed: _notice.show);
     _stageAll(files);
   }
 
@@ -476,9 +480,16 @@ class _ChannelViewState extends State<ChannelView> {
       hint = Pure.composerPlaceholder(ch['kind'] as String?, ch['name'] as String?, noteToSelf: ch['note_to_self'] == true);
     }
     final mine = ChatStyles.of(store).mine(ch['group'] as String?);
+    final on = Palette.on(context);
+    bool grouped(int i) => msgs[i]['grouped'] == true && messageKey(msgs[i]) != newKey && msgs[i]['imported'] == msgs[i - 1]['imported'];
     final messages = Column(children: [
-      if (ch['safety_changed'] == true) SafetyBanner(store: store, ch: ch),
-      if (isCallChannel(ch['kind'] as String?)) VoiceJoinBar(store: store, ch: ch),
+      ColoredBox(
+        color: on.bar ?? Colors.transparent,
+        child: Column(children: [
+          if (ch['safety_changed'] == true) SafetyBanner(store: store, ch: ch),
+          if (isCallChannel(ch['kind'] as String?)) VoiceJoinBar(store: store, ch: ch),
+        ]),
+      ),
       Expanded(
         child: NotificationListener<ScrollNotification>(
           // Dragged up to the top: more history (kept here, or shared).
@@ -492,7 +503,7 @@ class _ChannelViewState extends State<ChannelView> {
           },
           // The NEW line, its bar, Jump to present, and jumps to a
           // reply's original (jump.dart).
-          child: ChatWallpaper(store: store, child: JumpList(
+          child: JumpList(
             jumps: _jumps,
             messages: msgs,
             padding: const EdgeInsets.only(top: 12, bottom: 8),
@@ -510,13 +521,13 @@ class _ChannelViewState extends State<ChannelView> {
             unread: store.unreadDismissed ? null : marker,
             onMarkRead: store.dismissUnread,
             end: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              _ChannelIntro(store: store, channel: ch),
-              if (store.historyState != null) HistoryPagingRow(asking: store.historyState == 'asking'),
+              OwnCard(child: _ChannelIntro(store: store, channel: ch)),
+              if (store.historyState != null) OwnCard(pill: true, child: HistoryPagingRow(asking: store.historyState == 'asking')),
             ]),
             row: (context, idx) {
               final m = msgs[idx];
               // Core groups (DESIGN.md, The message view); the NEW line breaks it.
-              final grouped = m['grouped'] == true && messageKey(m) != newKey;
+              final goesOn = m['grouped'] == true && messageKey(m) != newKey;
               // Swipe left to reply, as in Discord; the actions sheet's Reply otherwise.
               final tile = SwipeToReply(
                 enabled: canSend && m['deleted'] != true && m['ephemeral'] != true && m['call'] == null && m['sending'] == null,
@@ -525,7 +536,13 @@ class _ChannelViewState extends State<ChannelView> {
                   focus.requestFocus();
                 },
                 child: MessageTile(
-                    store: store, msg: m, grouped: grouped, onEdit: _startEdit, onQuote: (q) => _jumps.toOriginal(q, reachBack: store.reachBack)),
+                    store: store,
+                    msg: m,
+                    grouped: goesOn,
+                    card: on.card == null ? null : (_cards[store.group] ??= Cards()).row(msgs, idx, grouped),
+                    flashing: _jumps.flashing == messageKey(m),
+                    onEdit: _startEdit,
+                    onQuote: (q) => _jumps.toOriginal(q, reachBack: store.reachBack)),
               );
               if (m['imported'] != true) return JustCame(now: _news.has(m), child: tile);
               // History shared with us when we joined (by an admin's client, or
@@ -538,7 +555,7 @@ class _ChannelViewState extends State<ChannelView> {
                 if (last) const ImportedDivider(),
               ]);
             },
-          )),
+          ),
         ),
       ),
     ]);
@@ -601,7 +618,7 @@ class _ChannelViewState extends State<ChannelView> {
           ),
         if (editing != null)
           Container(
-            color: Palette.sidebar,
+            color: on.sidebar,
             padding: const EdgeInsets.fromLTRB(16, 6, 4, 6),
             child: Row(children: [
               Icon(Icons.edit_rounded, size: 16, color: Palette.blurple),
@@ -612,7 +629,7 @@ class _ChannelViewState extends State<ChannelView> {
           ),
         if (store.replyTo != null)
           Container(
-            color: Palette.sidebar,
+            color: on.sidebar,
             padding: const EdgeInsets.fromLTRB(16, 6, 4, 6),
             child: Row(children: [
               Expanded(
@@ -652,16 +669,8 @@ class _ChannelViewState extends State<ChannelView> {
                   onPressed: staging ? () => _attach(context, now: canSend) : null,
                   icon: Icon(Icons.add_circle_rounded, color: Palette.muted),
                 ),
-              // One button for emoji, GIFs and stickers, always the same one:
-              // it opens on what was used last, and is the keyboard's while
-              // the panel's open.
-              if (_recording == null)
-                IconButton(
-                  key: const ValueKey('expressions'),
-                  tooltip: Pure.pickerWords[_panelOpen ? 'keyboard' : 'open'] as String,
-                  onPressed: canSend || editing != null ? () => _dock.currentState?.toggle() : null,
-                  icon: Icon(_panelOpen ? Icons.keyboard_outlined : Icons.emoji_emotions_outlined, color: Palette.muted),
-                ),
+              // While slowmode counts down too: an emoji goes in the words.
+              if (_recording == null) ExpressionsButton(open: _panelOpen, onPressed: boxOpen ? () => _dock.currentState?.toggle() : null),
               Expanded(
                 // Keyed: the buttons beside it come and go (editing takes some
                 // away), and a box made anew would lose its focus, and the
@@ -698,7 +707,7 @@ class _ChannelViewState extends State<ChannelView> {
                           onChanged: (_) => store.typed(),
                           decoration: InputDecoration(
                             isDense: true,
-                            fillColor: Palette.input,
+                            fillColor: on.input,
                             contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                             hintText: hint,
                             // One line beside the buttons, however narrow the phone.
@@ -731,7 +740,8 @@ class _ChannelViewState extends State<ChannelView> {
                   store: store,
                   chat: () => store.group,
                   send: store.sendVoice,
-                  enabled: canSend,
+                  // During slowmode too: it waits above the box for Send.
+                  enabled: Pure.voiceRefusal(ch) == null && !request && !blocked,
                   onState: (elapsed, cancelling) {
                     if (!mounted) return;
                     setState(() {
@@ -756,21 +766,15 @@ class _ChannelViewState extends State<ChannelView> {
       onChanged: () => setState(() {}),
       messages: messages,
       composer: composer,
-      panel: (context) => ExpressionPanel(
+      panel: (context) => composerPanel(
         store: store,
-        docked: true,
-        // An edit carries text only; a GIF goes by itself, not with files.
-        choices: editing != null
-            ? const [Expression.emoji]
-            : pending.isNotEmpty
-                ? const [Expression.emoji, Expression.stickers]
-                : Expression.values,
-        initial: _dock.currentState?.choice,
-        onChoice: (c) => _dock.currentState?.chose(c),
-        onSearching: (on) => _dock.currentState?.searching(on),
-        onEmoji: _insertEmoji,
-        onBackspace: _backspace,
+        dock: _dock,
+        text: text,
+        editing: editing != null,
+        now: canSend,
+        onTyped: store.typed,
         onSticker: _sendSticker,
+        sendGif: ({saved, found}) => saved != null ? store.sendGif(saved) : store.sendFoundGif(found!),
       ),
     );
   }
@@ -778,34 +782,8 @@ class _ChannelViewState extends State<ChannelView> {
   /// The panel under the box (panel_dock.dart).
   final _dock = GlobalKey<PanelDockState>();
 
-  /// A standard emoji goes in as the character itself, so several can
-  /// follow each other; a custom one as :name:.
-  void _insertEmoji(PickedEmoji e) {
-    final picked = e.custom != null ? '${e.insertText} ' : e.insertText;
-    final sel = text.selection;
-    final at = sel.isValid ? sel.start : text.text.length;
-    final t = text.text.replaceRange(at, sel.isValid ? sel.end : at, picked);
-    text.value = TextEditingValue(text: t, selection: TextSelection.collapsed(offset: at + picked.length));
-    store.typed();
-  }
-
-  /// The panel's ⌫: the selection, a custom emoji whole, or one character.
-  void _backspace() {
-    final sel = text.selection;
-    final end = sel.isValid ? sel.end : text.text.length;
-    var from = sel.isValid ? sel.start : end;
-    if (from == end) {
-      if (end == 0) return;
-      final before = text.text.substring(0, end);
-      final custom = RegExp(r':(\w+): ?$').firstMatch(before);
-      from = custom != null && store.emoji.any((e) => e['name'] == custom[1]) ? custom.start : before.characters.skipLast(1).toString().length;
-    }
-    text.value = TextEditingValue(text: text.text.replaceRange(from, end, ''), selection: TextSelection.collapsed(offset: from));
-  }
-
   /// One tap sends it; the panel stays for the next.
   void _sendSticker(Json sticker) => store.sendSticker(sticker);
-
 }
 
 class _ChannelIntro extends StatelessWidget {
@@ -829,7 +807,7 @@ class _ChannelIntro extends StatelessWidget {
               : dm
               ? PersonAvatar(store: store, name: name, seed: channel['peer'] as String? ?? name, radius: 30)
               : CircleAvatar(
-                  radius: 30, backgroundColor: Palette.input, child: Icon(Icons.group_rounded, size: 34, color: Palette.header)),
+                  radius: 30, backgroundColor: Palette.on(context).input, child: Icon(Icons.group_rounded, size: 34, color: Palette.header)),
           const SizedBox(height: 12),
           EmojiText(welcome['title'] as String, store: store, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: Palette.header)),
           const SizedBox(height: 4),
@@ -855,7 +833,7 @@ class _ChannelIntro extends StatelessWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         CircleAvatar(
           radius: 30,
-          backgroundColor: Palette.input,
+          backgroundColor: Palette.on(context).input,
           // The icon core names for its kind, the channel list's.
           child: Icon(chatIcon(channel['kind'] as String?, locked: locked), size: 34, color: Palette.header),
         ),
@@ -996,7 +974,7 @@ class AppTag extends StatelessWidget {
 class ImportedDivider extends StatelessWidget {
   const ImportedDivider({super.key});
   @override
-  Widget build(BuildContext context) => Padding(
+  Widget build(BuildContext context) => OwnCard(pill: true, child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
         child: Row(children: [
           Expanded(child: Divider(color: Palette.line)),
@@ -1011,7 +989,7 @@ class ImportedDivider extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(child: Divider(color: Palette.line)),
         ]),
-      );
+      ));
 }
 
 /// An image's first frame only.
@@ -1092,6 +1070,7 @@ class CallLine extends StatelessWidget {
     };
     final text = wording(call);
     final join = state == 'started' ? onJoin : null;
+    final on = Palette.on(context);
     return Semantics(
       container: true,
       label: '$text, ${Pure.whenLabel(sentAt)}',
@@ -1102,9 +1081,9 @@ class CallLine extends StatelessWidget {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             decoration: BoxDecoration(
-              color: Palette.sidebar,
+              color: on.alone(on.sidebar),
               borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: state == 'ringing' || state == 'missed' ? color.withValues(alpha: 0.45) : Palette.divider),
+              border: Border.all(color: state == 'ringing' || state == 'missed' ? color.withValues(alpha: 0.45) : on.divider),
             ),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               ExcludeSemantics(child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -1150,6 +1129,8 @@ class MessageTile extends StatelessWidget {
       this.onEdit,
       this.compact = false,
       this.inThread = false,
+      this.card,
+      this.flashing = false,
       this.onReply,
       this.onQuote});
   final GuildStore store;
@@ -1164,6 +1145,12 @@ class MessageTile extends StatelessWidget {
 
   /// On a thread's screen: no thread chip or Create thread.
   final bool inThread;
+
+  /// Its part of its run's card, on a wallpaper that's as it is.
+  final CardRow? card;
+
+  /// Just jumped to: the card shows it (elsewhere the list does).
+  final bool flashing;
 
   /// Reply somewhere other than the channel composer (a thread's).
   final void Function(Json msg)? onReply;
@@ -1308,25 +1295,46 @@ class MessageTile extends StatelessWidget {
     ];
 
     final menu = deleted || compact || sending || msg['ephemeral'] == true ? null : () => _actions(context);
-    return MessageStop(
+    final (on, card) = (Palette.on(context), this.card);
+    // On a card it's as wide as what's in it.
+    final fit = card == null ? FlexFit.tight : FlexFit.loose;
+    final wide = card == null ? MainAxisSize.max : MainAxisSize.min;
+    final mention = on.wash(Palette.mentionBar, 0x1A);
+    Widget held(Widget child) => card != null
+        ? CardPart(
+            row: card,
+            color: on.card!,
+            tint: flashing ? on.wash(Palette.accent, 0x33) : (mentionsMe ? mention : null),
+            bar: mentionsMe ? Palette.mentionBar : null,
+            child: Material(type: MaterialType.transparency, child: CardInk(row: card, onLongPress: menu, child: child)),
+          )
+        : Container(
+            decoration: mentionsMe ? BoxDecoration(color: mention, border: Border(left: BorderSide(color: Palette.mentionBar, width: 2))) : null,
+            // A keyboard has no way to hold it, and its focus was a second,
+            // silent stop.
+            child: InkWell(excludeFromSemantics: true, canRequestFocus: false, onLongPress: menu, child: child),
+          );
+    return SendingState(
       msg: msg,
-      onMenu: menu,
-      actions: menu == null ? const {} : _spokenActions(context, reactions, quote, canQuickReact ? quickReact : null),
-      child: Container(
-      decoration: mentionsMe
-          ? BoxDecoration(
-              color: Palette.wash(Palette.mentionBar, 0x1A),
-              border: Border(left: BorderSide(color: Palette.mentionBar, width: 2)),
-            )
-          : null,
-      child: InkWell(
-        excludeFromSemantics: true,
-        // A keyboard has no way to hold it, and its focus was a second,
-        // silent stop.
-        canRequestFocus: false,
-        onLongPress: menu,
-        child: DoubleTapToReact(onDoubleTap: canQuickReact ? quickReact : null, child: Parts(child: Padding(
-          padding: bare ? const EdgeInsets.symmetric(vertical: 2) : EdgeInsets.fromLTRB(mentionsMe ? 14 : 16, grouped ? 2 : 14, 16, 2),
+      builder: (state, child) => MessageStop(
+        msg: msg,
+        onMenu: menu,
+        actions: menu == null
+            // Not sent yet: what its strip has.
+            ? {
+                for (final o in offersOf(state))
+                  if (sendingActions.of(context, o) case final does?) o['label'] as String: does,
+              }
+            : _spokenActions(context, reactions, quote, canQuickReact ? quickReact : null),
+        child: child,
+      ),
+      child: held(
+        DoubleTapToReact(onDoubleTap: canQuickReact ? quickReact : null, child: Parts(child: Padding(
+          padding: card != null
+              ? EdgeInsets.fromLTRB(11, card.first ? 10 : 2, 14, card.last ? 10 : 2)
+              : bare
+                  ? const EdgeInsets.symmetric(vertical: 2)
+                  : EdgeInsets.fromLTRB(mentionsMe ? 14 : 16, grouped ? 2 : 14, 16, 2),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             if (quote != null)
               ExcludeSemantics(child: GestureDetector(
@@ -1335,7 +1343,7 @@ class MessageTile extends StatelessWidget {
                 onTap: onQuote == null ? null : () => onQuote!(quote),
                 child: Padding(
                   padding: EdgeInsets.only(left: bare ? 0 : 20, bottom: 4),
-                  child: Row(children: [
+                  child: Row(mainAxisSize: wide, children: [
                     Container(
                       width: 30,
                       height: 12,
@@ -1351,7 +1359,8 @@ class MessageTile extends StatelessWidget {
                       child: EmojiText('@${quote['author_name']} ',
                           store: store, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Palette.muted)),
                     ),
-                    Expanded(
+                    Flexible(
+                      fit: fit,
                       child: EmojiText(quote['text'] as String? ?? '',
                           store: store,
                           maxLines: 1,
@@ -1361,7 +1370,7 @@ class MessageTile extends StatelessWidget {
                   ]),
                 ),
               )),
-            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(mainAxisSize: wide, crossAxisAlignment: CrossAxisAlignment.start, children: [
               if (!bare) ExcludeSemantics(child: SizedBox(
                 width: 44,
                 child: grouped
@@ -1389,7 +1398,8 @@ class MessageTile extends StatelessWidget {
                           ),
               )),
               if (!bare) const SizedBox(width: 10),
-              Expanded(
+              Flexible(
+                fit: fit,
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   if (!grouped)
                     ExcludeSemantics(child: Padding(
@@ -1423,7 +1433,7 @@ class MessageTile extends StatelessWidget {
           ]),
         ))),
       ),
-    ));
+    );
   }
 
   /// What a screen reader offers beside the menu: all that others reach by
@@ -1719,6 +1729,7 @@ class _ReactionChipState extends State<ReactionChip> with SingleTickerProviderSt
     final r = widget.r;
     final me = r['me'] == true || r['me_burst'] == true;
     final glow = bursts > 0;
+    final on = Palette.on(context);
     final still = MediaQuery.disableAnimationsOf(context);
     return Tooltip(
       // Core's words, the computer's too.
@@ -1738,7 +1749,7 @@ class _ReactionChipState extends State<ReactionChip> with SingleTickerProviderSt
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                 decoration: BoxDecoration(
-                  color: glow ? const Color(0xFF3B2F4A) : (me ? Palette.mention : Palette.sidebar),
+                  color: glow ? const Color(0xFF3B2F4A) : (me ? on.mention : on.sidebar),
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: glow ? superGlow.withValues(alpha: 0.85) : (me ? Palette.blurple : Colors.transparent)),
                   boxShadow:
@@ -1869,8 +1880,8 @@ class _BotButtonsState extends State<BotButtons> {
               child: OutlinedButton(
                 style: OutlinedButton.styleFrom(
                   minimumSize: const Size.fromHeight(42),
-                  backgroundColor: Palette.rail,
-                  side: BorderSide(color: Palette.sidebar),
+                  backgroundColor: Palette.on(context).rail,
+                  side: BorderSide(color: Palette.on(context).sidebar),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                 ),
@@ -1893,7 +1904,7 @@ class _BotButtonsState extends State<BotButtons> {
               'primary' => (Palette.accent, Palette.onAccent),
               'success' => (Palette.green, Colors.white),
               'danger' => (Palette.dangerFill, Colors.white),
-              _ => (Palette.rail, Palette.header),
+              _ => (Palette.on(context).rail, Palette.header),
             };
             final busy = pressed == id;
             return FilledButton(

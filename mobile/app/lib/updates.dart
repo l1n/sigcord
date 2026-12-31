@@ -14,7 +14,7 @@
 // and invisible. See
 // DESIGN.md, "Updates". iOS Ad Hoc builds only hear of newer builds and open
 // their install page (updates_ios.dart). The old package offered the new
-// one, app.sigcord, signed with sigcord's release key: that's sigcord
+// one, com.noblejury.sigcord, signed with sigcord's release key: that's sigcord
 // moving, and the person is walked through it (move.dart). Google Play's
 // build (--flavor play) has none of this: Play updates it.
 
@@ -26,9 +26,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'attachments.dart' show NativeFiles;
-import 'backups.dart' show BackupMade;
+import 'bring_over.dart' show MoveOut;
 import 'debug_log.dart' show NativeLog;
+import 'flavour.dart';
 import 'move.dart';
+import 'move_in.dart' show MoveNative;
+import 'move_offer.dart';
 import 'native.dart';
 import 'store.dart' show Json;
 import 'theme.dart';
@@ -90,7 +93,7 @@ class UpdateNative {
   static const ch = MethodChannel('signal_guilds/update');
   static const _none = 'This device can’t install updates.';
 
-  /// What [check] says of the new app, app.sigcord signed with sigcord's
+  /// What [check] says of the new app, com.noblejury.sigcord signed with sigcord's
   /// release key, offered to the old package: not an update but the move
   /// (Updater.kt's MOVE, Move.kt; move.dart).
   static const move = 'move';
@@ -172,18 +175,43 @@ class UpdateNative {
   // ---- the move (Move.kt, move.dart)
 
   /// {old: this is the old package, moved: it has stopped for good,
-  /// installed / pinned: the new app is here / signed with sigcord's key,
-  /// code}; empty where there's no updater.
+  /// installed / pinned: the new app is here / signed with sigcord's key or
+  /// Google's, takes: its build knows the move, play: Google Play installed
+  /// it, code, later: when the banner was put off (ms), refused / need: why
+  /// it couldn't take the last backup in, and the room it wanted}; empty
+  /// where there's no updater.
   Future<Json> moveState() async => (await _call<Map>('moveState'))?.cast<String, dynamic>() ?? const {};
+
+  /// How far the new app is, asked of it (it may have to be started):
+  /// {linked: an account is open there, waiting: it's linked, and asks what
+  /// to start with, same: it's our account, if it has one}; null if it
+  /// doesn't say.
+  Future<Json?> newState() async => (await _call<Map>('newState'))?.cast<String, dynamic>();
+
+  /// The account of a new app that has asked for everything, once (it opens
+  /// us next); null, it hasn't.
+  Future<String?> moveWanted() => _call<String>('moveWanted');
+
+  /// The person came back here: what was handed over is deleted.
+  Future<void> moveBack() => _call('moveBack');
+
+  /// The move's banner put off, at [at] (ms).
+  Future<void> moveLater(int at) => _call('moveLater', {'at': at});
+
+  /// Run this copy again: only while the new app is gone or has no account.
+  /// Whether it may.
+  Future<bool> moveAgain() async => await _call<bool>('moveAgain') ?? false;
 
   /// Checks [path] again as the move, and hands it to Android to install
   /// beside this app: '' once Android is asking, else why not.
   Future<String> moveInstall(String path, int code) async => await _call<String>('moveInstall', {'path': path, 'code': code}) ?? _none;
 
-  /// Opens the new app with [backup] and its [key], of account [me] ([demo]:
-  /// the demo's): '' once it's open, else why not.
-  Future<String> moveOpen({required String backup, required String key, required String me, required bool demo}) async =>
-      await _call<String>('moveOpen', {'backup': backup, 'key': key, 'me': me, 'demo': demo}) ?? _none;
+  /// Opens the new app, linked to account [me] ([demo]: the demo's) and
+  /// waiting, with [backup] and its [key]: '' once it's open, else why not.
+  /// [theme] and [lock] (App lock is on here) are for it to know.
+  Future<String> moveOpen(
+          {required String backup, required String key, required String me, required bool demo, required String theme, required bool lock}) async =>
+      await _call<String>('moveOpen', {'backup': backup, 'key': key, 'me': me, 'demo': demo, 'theme': theme, 'lock': lock}) ?? _none;
 
   /// This copy stops for good (the person says the new app is set up).
   Future<void> moveStop() => _call('moveStop');
@@ -191,17 +219,9 @@ class UpdateNative {
   /// The new app, from the stopped copy.
   Future<bool> openNew() async => await _call<bool>('openNew') ?? false;
 
-  /// The new app's side: the backup the old app handed over, once copied
-  /// in: {path, name, size, key, me, demo}, or null.
-  Future<Json?> takeMoveIn() async => (await _call<Map>('takeMoveIn'))?.cast<String, dynamic>();
-
-  /// Done with it: [restored] tells the old app, which stops. Either way
-  /// the copy and its key are deleted. Whether the old app heard.
-  Future<bool> moveInDone({required bool restored}) async => await _call<bool>('moveInDone', {'restored': restored}) ?? false;
-
   static void Function(Json r)? _result;
   static VoidCallback? _moved;
-  static VoidCallback? _moveIn;
+  static VoidCallback? _refused;
 
   /// How an install ended: {status: success, aborted or failed, message}.
   void onResult(void Function(Json r) f) {
@@ -209,23 +229,22 @@ class UpdateNative {
     _listen();
   }
 
-  /// The new app has restored, and this copy has stopped (Move.kt).
+  /// The new app has restored: this copy is to stop (Move.kt).
   void onMoved(VoidCallback f) {
     _moved = f;
     _listen();
   }
 
-  /// The new app's side: the old one opened us again, already running,
-  /// with its backup ([f] null: no one's listening).
-  void onMoveIn(VoidCallback? f) {
-    _moveIn = f;
+  /// The new app couldn't take the backup in: [moveState] says why.
+  void onRefused(VoidCallback f) {
+    _refused = f;
     _listen();
   }
 
   static void _listen() => ch.setMethodCallHandler((call) async {
         if (call.method == 'result' && call.arguments is Map) _result?.call((call.arguments as Map).cast<String, dynamic>());
         if (call.method == 'moved') _moved?.call();
-        if (call.method == 'moveIn') _moveIn?.call();
+        if (call.method == 'refused') _refused?.call();
       });
 }
 
@@ -243,11 +262,14 @@ class UpdateWatcher extends ChangeNotifier with WidgetsBindingObserver {
       Future<UpdateConfig> Function()? config,
       bool Function()? inCall,
       this.calls,
+      this.flavour = buildFlavour,
       void Function(String line)? log})
       : native = native ?? UpdateNative(),
         _config = config ?? UpdateConfig.load,
         inCall = inCall ?? _never,
-        log = log ?? _debugLog;
+        log = log ?? _debugLog {
+    beside.addListener(_besideChanged);
+  }
 
   /// For a session. Waiting for a download goes on an isolate of its own,
   /// so it doesn't hold up other calls. [inCall] and
@@ -260,6 +282,9 @@ class UpdateWatcher extends ChangeNotifier with WidgetsBindingObserver {
   final Stream<Json> changes;
   final UpdateNative native;
   final Future<UpdateConfig> Function() _config;
+
+  /// This build's (tests set it).
+  final String flavour;
 
   /// A call is ringing or under way: installing would end it.
   final bool Function() inCall;
@@ -325,6 +350,18 @@ class UpdateWatcher extends ChangeNotifier with WidgetsBindingObserver {
   /// The new app has restored, and this copy has stopped (Move.kt).
   bool moved = false;
 
+  /// The new app on this phone, however it got here (the old app:
+  /// move_offer.dart).
+  late final beside = MoveOffer(native);
+
+  /// Uninstalled half-way: it can be installed again.
+  void _besideChanged() {
+    if (beside.gone && newApp == 'installed') {
+      newApp = null;
+      _changed();
+    }
+  }
+
   /// The banner was closed (until the next offer or the next start).
   bool dismissed = false;
 
@@ -374,10 +411,10 @@ class UpdateWatcher extends ChangeNotifier with WidgetsBindingObserver {
       moved = true;
       _changed();
     });
-    // Google Play's build: Play updates it, and may be the only way it
-    // does. It has no Updater.kt either (src/play/.../Flavour.kt).
-    if (appFlavor == 'play') return;
-    config = demo ?? await _config();
+    // A store updates its own build, and may be the only way it does
+    // (guild_core::flavour). Google Play's has no Updater.kt either
+    // (src/play/.../Flavour.kt).
+    config = flavourShows(name: flavour)['updates'] != true ? UpdateConfig.off : demo ?? await _config();
     if (config.text.trim().isEmpty) {
       // Off in this build: an update group a build before hid is listed
       // again (core keeps which across restarts).
@@ -905,30 +942,31 @@ class UpdateWatcher extends ChangeNotifier with WidgetsBindingObserver {
     }
     calls?.removeListener(_callsChanged);
     if (_watching) WidgetsBinding.instance.removeObserver(this);
+    beside.dispose();
     super.dispose();
   }
 }
 
-/// "Update available: 1.2.3 — Install", above the chat (home.dart).
+/// "Update available: 1.2.3 — Install", above the chat (home.dart). In the
+/// old app, with the new one on this phone, the move instead
+/// (move_offer.dart): the group's offer of it would only say so twice, or
+/// again after Later.
 class UpdateBanner extends StatelessWidget {
-  const UpdateBanner({super.key, required this.updates, this.backup, this.me = '', this.demo = false});
+  const UpdateBanner({super.key, required this.updates, this.out});
   final UpdateWatcher updates;
 
-  /// Settings' Create backup, the move's first step (move.dart).
-  final Future<BackupMade?> Function(BuildContext context)? backup;
-
-  /// Our account (its ACI), and whether it's the demo's: the new app
-  /// restores for that account.
-  final String me;
-  final bool demo;
+  /// The account open here, for the move (bring_over.dart).
+  final MoveOut? out;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: updates,
+        listenable: Listenable.merge([updates, updates.beside]),
         builder: (context, _) {
           final u = updates;
           final o = u.offer;
-          if (o == null || u.dismissed) return const SizedBox.shrink();
+          void showMove() => openMove(context, u, out);
+          if (u.beside.banner) return MoveBanner(offer: u.beside, onShow: showMove);
+          if (o == null || u.dismissed || (u.phase == 'move' && u.beside.here)) return const SizedBox.shrink();
           final (String line, String? action) = switch (u.phase) {
             'downloading' => ('Downloading ${o.name}…', null),
             'checking' => ('Checking ${o.name}…', null),
@@ -946,7 +984,7 @@ class UpdateBanner extends StatelessWidget {
           final fg = failed ? Palette.header : Palette.onAccent;
           final white = TextStyle(color: fg);
           return Material(
-            color: failed ? Palette.input : Palette.blurple,
+            color: failed ? Palette.on(context).input : Palette.blurple,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(14, 2, 2, 2),
               child: Row(children: [
@@ -960,10 +998,7 @@ class UpdateBanner extends StatelessWidget {
                   )
                 else ...[
                   TextButton(
-                    onPressed: u.phase == 'move'
-                        ? () => Navigator.of(context)
-                            .push(MaterialPageRoute<void>(builder: (_) => MoveScreen(updates: u, backup: backup, me: me, demo: demo)))
-                        : u.install,
+                    onPressed: u.phase == 'move' ? showMove : u.install,
                     child: Text(action, style: white.copyWith(fontWeight: FontWeight.w700)),
                   ),
                   IconButton(
@@ -982,16 +1017,28 @@ class UpdateBanner extends StatelessWidget {
 
 /// Settings → Install updates automatically (home.dart's settings sheet),
 /// shown where this install watches the update group. Off: as before, the
-/// banner's Install, and Android asks.
+/// banner's Install, and Android asks. Google Play's build says Play updates
+/// it, and nothing else does.
 class AutoUpdateTile extends StatelessWidget {
-  const AutoUpdateTile({super.key, required this.updates});
+  const AutoUpdateTile({super.key, required this.updates, this.store});
   final UpdateWatcher updates;
+
+  /// Opening Play's page (tests set it).
+  final Future<bool> Function()? store;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: updates,
         builder: (context, _) {
           final u = updates;
+          if (u.flavour == 'play') {
+            return ListTile(
+              leading: const Icon(Icons.system_update_rounded),
+              title: const Text('Updates'),
+              subtitle: const Text('From Google Play'),
+              onTap: store ?? MoveNative().store,
+            );
+          }
           if (!u.watching || u.native.opensLinks) return const SizedBox.shrink();
           return SwitchListTile(
             secondary: const Icon(Icons.system_update_rounded),

@@ -255,7 +255,7 @@ fn a_scheduled_message_goes_and_its_dialog_waits(cx: &mut TestAppContext) {
     click_on(&s, "scheduled-bar");
     click_on(&s, Box::leak(format!("scheduled-Edit-{edited}").into_boxed_str()));
     there("scheduled-editing");
-    s.vcx().simulate_keystrokes("cmd-a");
+    s.vcx().simulate_keystrokes("secondary-a");
     s.vcx().simulate_input("hello, changed");
     s.draw();
 

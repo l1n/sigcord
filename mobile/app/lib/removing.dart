@@ -26,7 +26,7 @@ class RemovingCard extends StatelessWidget {
       key: const ValueKey('still-being-removed'),
       margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(color: Palette.wash(Palette.warning, 0x26), borderRadius: BorderRadius.circular(8)),
+      decoration: BoxDecoration(color: Palette.on(context).wash(Palette.warning, 0x26), borderRadius: BorderRadius.circular(8)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Icon(Icons.schedule_rounded, size: 16, color: Palette.warning),

@@ -69,7 +69,8 @@ pub fn encode(bytes: &[u8]) -> String {
 }
 
 /// A `sig=` value: base64 of exactly 64 bytes (read by core, which reads
-/// the post).
+/// the post). Not in sigcord-update-sign, which only makes them.
+#[allow(unused_imports)]
 pub use guild_core::updates::decode_sig;
 
 /// The private key at `path`, made first if there's none there: a new

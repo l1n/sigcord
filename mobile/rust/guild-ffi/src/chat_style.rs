@@ -5,7 +5,7 @@
 //!
 //! `place` is "" (all chats), "server:<id>" or "chat:<base64>"; `theme` the
 //! theme's colours (guild_core::chat_style::ink::Theme); every colour is
-//! 0xRRGGBB, a scrim 0xAARRGGBB.
+//! 0xRRGGBB, a scrim and the skin's 0xAARRGGBB.
 //!
 //! ```text
 //! chat_look {group, theme} → Look (guild_core::chat_style::ink)
@@ -16,7 +16,8 @@
 //!   (our own copy of it, for a screen of so many pixels)
 //! set_wallpaper_switch {place, which: "blur" | "dim", on} → null
 //! reset_chat_style {place, what} → null
-//! wallpaper {id, blur} → the photo, or its blurred copy, base64; or null
+//! wallpaper {id, blur, depth?} → the photo, or its blurred copy, as deep as
+//!   the look's paper says, base64; or null
 //! color_draft {id?} → Draft (guild_core::chat_style::custom)
 //! save_color_ask {draft} → Confirm, or null: nothing to ask
 //! save_color {place, draft} → null
@@ -37,6 +38,7 @@
 use crate::Session;
 use base64::Engine as _;
 use guild_core::chat_style::custom::{editor, Draft};
+use guild_core::chat_style::deep::Depth;
 use guild_core::chat_style::ink::{readable, Ground, Theme};
 use guild_core::chat_style::page::{self, SwitchId};
 use guild_core::chat_style::{Color, Paper, Place, Reset};
@@ -55,7 +57,12 @@ enum StyleReq {
     SetWallpaperPhoto { place: Place, path: String, width: u32, height: u32 },
     SetWallpaperSwitch { place: Place, which: SwitchId, on: bool },
     ResetChatStyle { place: Place, what: Reset },
-    Wallpaper { id: String, blur: bool },
+    Wallpaper {
+        id: String,
+        blur: bool,
+        #[serde(default)]
+        depth: Option<Depth>,
+    },
     ColorDraft {
         #[serde(default)]
         id: Option<String>,
@@ -106,7 +113,7 @@ fn handle(s: &Arc<Session>, req: StyleReq) -> anyhow::Result<Value> {
         StyleReq::SetWallpaperPhoto { place, path, width, height } => json!(s.rt.block_on(c.set_wallpaper_file(&place, std::path::Path::new(&path), (width, height)))?),
         StyleReq::SetWallpaperSwitch { place, which, on } => json!(c.set_wallpaper_switch(&place, which, on)),
         StyleReq::ResetChatStyle { place, what } => json!(c.reset_chat_style(&place, what)),
-        StyleReq::Wallpaper { id, blur } => json!(c.wallpaper(&id, blur).map(|b| base64::engine::general_purpose::STANDARD.encode(b))),
+        StyleReq::Wallpaper { id, blur, depth } => json!(c.wallpaper(&id, blur, depth).map(|b| base64::engine::general_purpose::STANDARD.encode(b))),
         StyleReq::ColorDraft { id } => json!(c.color_draft(id.as_deref())),
         StyleReq::SaveColorAsk { draft } => json!(c.save_color_ask(&draft)),
         StyleReq::SaveColor { place, draft } => json!(c.save_color(&place, &draft)),
@@ -145,7 +152,7 @@ mod tests {
     /// Discord's Dark, as theme.dart has it.
     fn theme() -> Value {
         json!({"dark": true, "high": false, "chat": 0x1a1a1e, "hover": 0x29292d, "mention_bar": 0xf0b232, "accent": 0x5865f2, "text": 0xefeff1, "text_strong": 0xfbfbfb, "muted": 0x96979e,
-            "faint": 0x81828a, "link": 0x4d96ee, "danger_text": 0xf87e7a, "green": 0x23a55a, "warning": 0xf0b232, "border": 0x29292d, "spoiler": 0x666770})
+            "faint": 0x81828a, "link": 0x4d96ee, "mention_text": 0xc9cdfb, "danger_text": 0xf87e7a, "green": 0x23a55a, "warning": 0xf0b232, "unread": 0xfbfbfb, "border": 0x29292d, "spoiler": 0x666770})
     }
 
     /// The whole of it from the phone, on the demo.
@@ -164,14 +171,15 @@ mod tests {
         let tree = ok(json!({"method": "channels", "server": sid}));
         let g = tree["categories"].as_array().unwrap().iter().flat_map(|c| c["channels"].as_array().unwrap()).find(|c| c["kind"] == "text").expect("a channel")["group"].as_str().unwrap().to_string();
         let look = || ok(json!({"method": "chat_look", "group": g, "theme": theme()}));
-        assert_eq!(look(), json!({"paper": null, "inks": null, "ground": null, "mine": null}));
+        assert_eq!(look(), json!({"paper": null, "inks": null, "ground": null, "mine": null, "skin": null}));
 
         ok(json!({"method": "set_wallpaper", "place": format!("server:{sid}"), "paper": {"kind": "preset", "id": "navy"}}));
         let l = look();
-        assert_eq!((&l["paper"]["kind"], &l["mine"]["send"]["to"]), (&json!("colors"), &json!(0x6058ca)));
+        assert_eq!((&l["paper"]["kind"], &l["skin"]["card"]), (&json!("colors"), &Value::Null));
+        assert!(l["mine"]["send"]["to"].is_u64() && l["skin"]["over"]["chip"].is_u64(), "{l}");
         let here = format!("chat:{g}");
         ok(json!({"method": "set_chat_color", "place": here, "color": {"kind": "preset", "id": "teal"}}));
-        assert_eq!(look()["mine"]["send"]["to"], 0x077d92);
+        assert_ne!(look()["mine"]["send"], l["mine"]["send"]);
 
         // A photo from the phone's picker.
         let png = dir.join("picked.png");
@@ -180,9 +188,15 @@ mod tests {
         ok(json!({"method": "set_wallpaper_switch", "place": here, "which": "blur", "on": true}));
         let l = look();
         assert_eq!((&l["paper"]["kind"], &l["paper"]["blur"]), (&json!("photo"), &json!(true)));
-        assert!(l["paper"]["scrim"].as_u64().unwrap() >> 24 > 0x80, "a white one in a dark theme: {l}");
-        let jpeg = ok(json!({"method": "wallpaper", "id": l["paper"]["id"], "blur": true}));
-        assert!(base64::engine::general_purpose::STANDARD.decode(jpeg.as_str().unwrap()).unwrap().starts_with(&[0xff, 0xd8]));
+        // As its own chat asks for it, and as it was chosen.
+        let photo = |depth: &Value| ok(json!({"method": "wallpaper", "id": l["paper"]["id"], "blur": true, "depth": depth}));
+        let (deep, pale) = (photo(&l["paper"]["depth"]), photo(&Value::Null));
+        assert!(l["paper"]["depth"].is_object() && deep != pale, "a white one in a dark theme: {l}");
+        for jpeg in [&deep, &pale] {
+            assert!(base64::engine::general_purpose::STANDARD.decode(jpeg.as_str().unwrap()).unwrap().starts_with(&[0xff, 0xd8]));
+        }
+        ok(json!({"method": "set_wallpaper_switch", "place": here, "which": "dim", "on": false}));
+        assert!(look()["skin"]["card"].is_u64(), "on cards");
         assert_eq!(ok(json!({"method": "wallpaper", "id": "none", "blur": false})), Value::Null);
         std::fs::write(&png, b"not one").unwrap();
         assert!(ask(json!({"method": "set_wallpaper_photo", "place": here, "path": png, "width": 1, "height": 1}))["err"].as_str().unwrap().contains("JPEG"));

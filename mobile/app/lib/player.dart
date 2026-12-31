@@ -571,7 +571,7 @@ class _InlineGifVideoState extends State<InlineGifVideo> with _GifSlot<InlineGif
               width: box.width,
               height: box.height,
               child: ColoredBox(
-                color: Palette.sidebar,
+                color: Palette.on(context).sidebar,
                 child: slot(Stack(fit: StackFit.expand, children: [
                   PlayerView(controller: _ctl, poster: poster),
                   _badge('GIF', top: true),

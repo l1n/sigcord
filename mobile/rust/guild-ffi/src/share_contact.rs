@@ -6,7 +6,7 @@
 //! ```text
 //! shareable_people {query?}      → [{aci, name, number?, me: false}]
 //! contact_draft {aci}            → Draft {name, fields: [{kind, value, label, on}], number, email}
-//! share_contact {group, draft} | {server, thread, draft}
+//! share_contact {group, draft, reply_to?} | {group, server, thread, draft, reply_to?}
 //!                                → its timestamp, queued
 //! ```
 //! and through the pure door:
@@ -16,8 +16,8 @@
 //! share_contact_picked {card}    → a Draft of what the phone's own picker gave
 //! ```
 
-use super::{parse_aci, refusal, Session};
-use guild_core::ids::{GroupId, ServerId};
+use super::{group_id, parse_aci, refusal, replied, RefJson, Session};
+use guild_core::ids::ServerId;
 use guild_core::share_contact::{self, Draft};
 use guild_core::special::ContactCard;
 use serde::Deserialize;
@@ -35,11 +35,12 @@ enum ShareReq {
         aci: String,
     },
     ShareContact {
-        #[serde(default)]
         group: String,
         server: Option<String>,
         thread: Option<String>,
         draft: Draft,
+        #[serde(default)]
+        reply_to: Option<RefJson>,
     },
 }
 
@@ -66,10 +67,13 @@ fn handle(s: &Arc<Session>, r: ShareReq) -> anyhow::Result<Value> {
     Ok(match r {
         ShareReq::ShareablePeople { query } => json!(s.rt.block_on(c.shareable_people(&query))),
         ShareReq::ContactDraft { aci } => json!(s.rt.block_on(c.contact_draft(&parse_aci(&aci)?))),
-        ShareReq::ShareContact { server: Some(server), thread: Some(thread), draft, .. } => json!(s.rt.block_on(c.share_contact_in_thread(&ServerId(server), &thread, &draft))?),
-        ShareReq::ShareContact { group, draft, .. } => {
-            let g = GroupId::from_base64(&group).map_err(|e| anyhow::anyhow!("bad group id: {e}"))?;
-            json!(s.rt.block_on(c.share_contact(&g, &draft))?)
+        ShareReq::ShareContact { group, server, thread, draft, reply_to } => {
+            let g = group_id(&group)?;
+            let r = replied(g, reply_to)?;
+            json!(match (server, thread) {
+                (Some(server), Some(thread)) => s.rt.block_on(c.share_contact_in_thread(&ServerId(server), &thread, &draft, r.as_ref()))?,
+                _ => s.rt.block_on(c.share_contact(&g, &draft, r.as_ref()))?,
+            })
         }
     })
 }
@@ -127,7 +131,13 @@ mod tests {
         let msgs = ok(json!({"method": "messages", "group": group, "limit": 20}));
         let m = msgs.as_array().unwrap().iter().find(|m| m["sent_at"] == at).expect("it's in the chat").clone();
         assert_eq!(m["special"]["contacts"][0]["numbers"][0]["value"], who["number"]);
-        assert!(ask(json!({"method": "share_contact", "server": "none", "thread": "none", "draft": draft}))["err"].is_string());
+        assert!(ask(json!({"method": "share_contact", "group": group, "server": "none", "thread": "none", "draft": draft}))["err"].is_string());
+        // While replying, it's that reply.
+        let reply_to = json!({"author": m["author"], "sent_at": at});
+        let at = ok(json!({"method": "share_contact", "group": group, "draft": draft, "reply_to": reply_to}));
+        let msgs = ok(json!({"method": "messages", "group": group, "limit": 20}));
+        let m = msgs.as_array().unwrap().iter().find(|m| m["sent_at"] == at).expect("it's in the chat").clone();
+        assert_eq!(m["quote"]["sent_at"], reply_to["sent_at"], "{m}");
         crate::stop(h);
     }
 

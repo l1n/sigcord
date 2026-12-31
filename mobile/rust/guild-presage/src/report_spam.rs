@@ -79,7 +79,7 @@ pub(crate) fn build(push: &PushService, sender: &Aci, guid: &str, token: Option<
 /// Report `sender` for these messages. Signal answers 202; a failure
 /// stops there, saying how many went.
 pub(crate) async fn report(m: &Mgr, sender: &Aci, guids: &[String]) -> BResult<()> {
-    if guids.is_empty() || guids.len() > guild_core::engine::report_spam::MAX_GUIDS {
+    if guids.is_empty() || guids.len() > guild_core::report::MAX_GUIDS {
         return Err(other("a spam report names one to three messages"));
     }
     let push = crate::admin::identified_push(m)?;

@@ -479,7 +479,8 @@ impl GuildApp {
             Some(
                 div()
                     .absolute()
-                    .left(px(left))
+                    // (Wider than the card in a low window: kept in it.)
+                    .left(px(left.min(ww - cw.max(360.) - 8.)))
                     .top(px(top + ch + 12.))
                     .w(px(cw.max(360.)))
                     .flex()

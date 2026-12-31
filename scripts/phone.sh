@@ -8,7 +8,7 @@
 # Settings come from .dev.local (git-ignored; copy .dev.local.example):
 #   SG_PHONE_PORT      local port forwarded to the phone's Termux sshd
 #   SG_PHONE_ALIAS     its host key alias in ~/.ssh/known_hosts
-#   SG_PHONE_PACKAGE   only this app id (default: either of sigcord's, app.sigcord
+#   SG_PHONE_PACKAGE   only this app id (default: either of sigcord's, com.noblejury.sigcord
 #                      or the old org.signalguilds.signal_guilds of the bridge build)
 #   SG_PHONE_TIMEOUT   seconds before giving up on a stuck install (default 900)
 #
@@ -40,14 +40,14 @@ apk="${1:-$root/build/out/sigcord-release.apk}"
 [ -f "$apk" ] || { echo "no APK at $apk (./dev apk release)" >&2; exit 1; }
 
 # Only our own app: check the APK's id before it goes anywhere. sigcord is
-# app.sigcord; the old package is the bridge's, which moves an old install
+# com.noblejury.sigcord; the old package is the bridge's, which moves an old install
 # there (docs/release/google-play.md, "Moving testers"). The two install
 # beside each other. Never uninstall the old one from here (it holds the
 # link): once moved, it tells the person to.
 aapt="$(ls -d "$ANDROID_HOME"/build-tools/*/aapt 2>/dev/null | sort -V | tail -1 || true)"
 [ -n "$aapt" ] || { echo "no aapt in the Android SDK's build-tools: can't check the APK's id" >&2; exit 1; }
 got="$("$aapt" dump badging "$apk" 2>/dev/null | sed -n "s/^package: name='\([^']*\)'.*/\1/p" || true)"
-case "$got" in app.sigcord|org.signalguilds.signal_guilds) ;; *) echo "$apk is '$got', not sigcord: not sending it" >&2; exit 1 ;; esac
+case "$got" in com.noblejury.sigcord|org.signalguilds.signal_guilds) ;; *) echo "$apk is '$got', not sigcord: not sending it" >&2; exit 1 ;; esac
 [ -z "$pkg" ] || [ "$got" = "$pkg" ] || { echo "$apk is '$got', not $pkg (SG_PHONE_PACKAGE): not sending it" >&2; exit 1; }
 pkg="$got"
 

@@ -1,0 +1,158 @@
+# ./dev test-all on GitHub's runners (docs/design/ci.md). `./dev ci push`
+# makes the ci/* branches this runs on. The repository is public, and so is
+# every line printed here: nothing prints the environment.
+name: Tests
+
+on:
+  push:
+    branches: ["ci/**"]
+  # By hand, on main: fills the caches every ci/* branch reads.
+  workflow_dispatch:
+
+# Reading the code is all a run can do. It's given no secrets either.
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # Nothing here is built twice, and the disk is small.
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "false"
+  CARGO_NET_RETRY: "5"
+  CARGO_TERM_COLOR: never
+  # scripts/env.sh: the tools are scripts/ci-setup.sh's, not the flake's.
+  SG_NO_NIX: "1"
+  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+
+# A job is named after its group, then its part: `./dev ci` reads that.
+jobs:
+  group:
+    name: ${{ matrix.group }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { group: core, dir: "." }
+          - { group: mobile, dir: mobile/rust }
+          # Builds guild-ffi as mobile does, from mobile's cache.
+          - { group: flutter, dir: mobile/rust }
+    env:
+      GROUP: ${{ matrix.group }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: key
+        run: scripts/ci-setup.sh key "$GROUP"
+      # No restore-keys: a cache carried on from other dependencies only grows.
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git
+            ${{ matrix.dir }}/target
+          key: ${{ steps.key.outputs.key }}
+      - run: scripts/ci-setup.sh "$GROUP"
+      # The mobile group builds with --offline.
+      - run: cargo fetch --locked --target x86_64-unknown-linux-gnu
+        working-directory: ${{ matrix.dir }}
+      - if: matrix.group == 'flutter'
+        run: flutter pub get --enforce-lockfile
+        working-directory: mobile/app
+      - run: scripts/test-all.sh "$GROUP"
+      - id: trim
+        if: ${{ !cancelled() && matrix.group != 'flutter' && steps.cache.outputs.cache-hit != 'true' }}
+        run: scripts/ci-setup.sh trim "$GROUP"
+        # No cache isn't a failed test.
+        continue-on-error: true
+      - if: ${{ !cancelled() && steps.trim.outputs.keep == 'yes' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git
+            ${{ matrix.dir }}/target
+          key: ${{ steps.key.outputs.key }}
+
+  desktop-build:
+    name: desktop build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: key
+        run: scripts/ci-setup.sh key desktop
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git
+            apps/desktop/target
+          key: ${{ steps.key.outputs.key }}
+      - run: scripts/ci-setup.sh desktop
+      - run: cargo fetch --locked --target x86_64-unknown-linux-gnu
+        working-directory: apps/desktop
+      - run: scripts/test-all.sh desktop
+        env:
+          SG_TEST_ARCHIVE: ${{ runner.temp }}/desktop.tar.zst
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-tests
+          path: ${{ runner.temp }}/desktop.tar.zst
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - id: trim
+        if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
+        run: scripts/ci-setup.sh trim desktop
+        continue-on-error: true
+        env:
+          SG_TEST_ARCHIVE: ${{ runner.temp }}/desktop.tar.zst
+      - if: ${{ !cancelled() && steps.trim.outputs.keep == 'yes' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git
+            apps/desktop/target
+          key: ${{ steps.key.outputs.key }}
+
+  desktop:
+    name: desktop ${{ matrix.part }}/3
+    needs: desktop-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/ci-setup.sh desktop run
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-tests
+          path: ${{ runner.temp }}
+      - run: dbus-run-session -- xvfb-run -a -s "-screen 0 1320x840x24 -nolisten tcp -noreset" scripts/test-all.sh desktop
+        env:
+          SG_TEST_ARCHIVE: ${{ runner.temp }}/desktop.tar.zst
+          SG_TEST_PART: ${{ matrix.part }}/3

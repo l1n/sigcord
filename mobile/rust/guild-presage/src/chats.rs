@@ -313,7 +313,7 @@ pub(crate) mod tests {
 
     #[test]
     fn our_username_and_link_follow_the_account_record() {
-        use guild_core::client::username_link;
+        use guild_core::own_username::username_link;
         let read = |username: &str, link: Option<account_record::UsernameLink>| {
             organise(&Aci(ME.into()), [rec(Record::Account(AccountRecord { username: username.into(), username_link: link, ..Default::default() }))]).username.unwrap()
         };

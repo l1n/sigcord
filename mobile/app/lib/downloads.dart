@@ -250,7 +250,7 @@ class WaitingPicture extends StatelessWidget {
         child: Container(
           width: box.width < 180 ? 180 : box.width,
           height: box.height < 56 ? 56 : box.height,
-          decoration: BoxDecoration(color: Palette.sidebar, borderRadius: BorderRadius.circular(8)),
+          decoration: BoxDecoration(color: Palette.on(context).sidebar, borderRadius: BorderRadius.circular(8)),
           child: ask == null
               ? null
               : Column(mainAxisAlignment: MainAxisAlignment.center, children: [
@@ -276,7 +276,7 @@ class WaitingVoice extends StatelessWidget {
         child: Container(
           constraints: const BoxConstraints(maxWidth: 340),
           padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-          decoration: BoxDecoration(color: Palette.sidebar, borderRadius: BorderRadius.circular(8)),
+          decoration: BoxDecoration(color: Palette.on(context).sidebar, borderRadius: BorderRadius.circular(8)),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             Icon(Icons.mic_none_rounded, size: 22, color: Palette.muted),
             const SizedBox(width: 8),

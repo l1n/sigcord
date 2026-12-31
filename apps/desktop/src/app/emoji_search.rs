@@ -105,7 +105,7 @@ impl GuildApp {
     /// picker, else the composer's.
     fn open_emoji_picker(&self) -> Option<PickTarget> {
         let sticker = self.maker.as_ref().and_then(|m| m.emoji_for.clone()).map(PickTarget::Sticker);
-        sticker.or(self.picker_for.clone().map(PickTarget::React)).or((self.composer_picker == Some(ComposerPicker::Emoji)).then_some(PickTarget::Composer))
+        sticker.or(self.picker_for.clone().map(PickTarget::React)).or(self.composer_picker.and_then(|p| if let ComposerPicker::Emoji(at) = p { Some(PickTarget::Composer(at)) } else { None }))
     }
 
     /// From the window's render: a picker that closes leaves an empty box,
@@ -212,14 +212,15 @@ impl GuildApp {
         } else {
             match target {
                 PickTarget::React(_) => self.picker_for = None,
-                PickTarget::Composer => self.composer_picker = None,
+                PickTarget::Composer(_) => self.composer_picker = None,
                 PickTarget::Sticker(_) => {
                     if let Some(m) = self.maker.as_mut() {
                         m.emoji_for = None;
                     }
                 }
             }
-            self.composer.update(cx, |s, cx| s.focus(window, cx));
+            let at = if let PickTarget::Composer(at) = target { *at } else { paste::Stage::Channel };
+            self.box_at(at).update(cx, |s, cx| s.focus(window, cx));
         }
         cx.notify();
     }
@@ -311,7 +312,7 @@ impl GuildApp {
         if hits.is_empty() {
             return frame.child(
                 div()
-                    .h(px(365.))
+                    .h(self.list_height(320., 175.) + px(45.))
                     .flex()
                     .flex_col()
                     .items_center()
@@ -327,7 +328,7 @@ impl GuildApp {
         }
         let mut grid = div()
             .id(("pick-found", ix))
-            .h(px(320.))
+            .h(self.list_height(320., 175.))
             .overflow_y_scroll()
             .track_scroll(&self.emoji_search.grid)
             .px_2()
@@ -391,7 +392,7 @@ impl GuildApp {
     #[allow(dead_code)]
     pub fn debug_emoji_search_state(&mut self, window: &Window, cx: &mut Context<Self>) -> String {
         let open = match &self.emoji_search.open {
-            Some(PickTarget::Composer) => "composer's",
+            Some(PickTarget::Composer(_)) => "composer's",
             Some(PickTarget::React(_)) => "reaction",
             Some(PickTarget::Sticker(_)) => "sticker's",
             None => "no",

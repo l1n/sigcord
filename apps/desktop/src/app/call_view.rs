@@ -21,8 +21,6 @@ const STRIP_H: f32 = 90.;
 /// The call view at the top of a chat.
 const TOP_H: f32 = 340.;
 const CONTROLS_H: f32 = 72.;
-/// The server rail and channel sidebar.
-const LEFT_W: f32 = 72. + 240.;
 
 /// The reaction bar or the soundboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -277,6 +275,7 @@ impl GuildApp {
     pub(super) fn open_call_view(&mut self, g: GroupId, cx: &mut Context<Self>) {
         // It's in the chat's place, under the map.
         self.map = None;
+        self.nav.narrow.put_away();
         self.call.view = Some(g);
         cx.notify();
     }
@@ -619,7 +618,7 @@ impl GuildApp {
     /// The width the chat column has.
     fn chat_width(&self, window: &Window, full: bool) -> f32 {
         let right = if !full && self.selected_server != HOME { 240. } else { 0. };
-        (f32::from(window.viewport_size().width) - LEFT_W - right).max(320.)
+        (f32::from(window.viewport_size().width) - self.left_width() - right).max(320.)
     }
 
     /// The main area's call view: a voice channel's or a call link's.

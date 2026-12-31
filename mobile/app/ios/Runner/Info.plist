@@ -15,7 +15,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>signal_guilds</string>
+	<string>sigcord</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -45,7 +45,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Video calls use the camera.</string>
+	<string>Your camera is used only when you turn on video in a call.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>App lock unlocks sigcord with Face ID, if you turn it on.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
@@ -57,7 +57,7 @@
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Save puts pictures from your chats into Photos.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Calls and voice messages use the microphone.</string>
+	<string>Your microphone is used for calls and voice messages.</string>
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>INSendMessageIntent</string>

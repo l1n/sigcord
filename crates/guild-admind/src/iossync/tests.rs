@@ -219,7 +219,7 @@ impl World for Fake {
     async fn ctl(&mut self, req: Value) -> Result<Value, String> {
         self.ops.push(req["op"].as_str().unwrap().into());
         self.reqs.push(req.clone());
-        crate::devbot::answer(self.rec.as_ref(), Some(&self.server), &req).await
+        crate::devbot::answer_with(self.rec.as_ref(), Some(&self.server), None, &req).await
     }
     async fn apple_devices(&mut self) -> Result<Devices, AppleError> {
         match &self.apple_fail {

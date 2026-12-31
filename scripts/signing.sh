@@ -105,7 +105,7 @@ new_keys() {
   {
     echo "# SHA-256 of sigcord's app signing key's certificate (public). Written by"
     echo "# ./dev keys new; commit it. Builds bake it in: the old package's updater"
-    echo "# moves to app.sigcord signed with this key and no other"
+    echo "# moves to com.noblejury.sigcord signed with this key and no other"
     echo "# (docs/release/google-play.md, \"Moving testers\")."
     echo "$fp"
   } > "$signer_file"

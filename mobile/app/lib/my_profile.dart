@@ -226,7 +226,13 @@ class _MyProfileScreenState extends State<MyProfileScreen> {
   }
 
   Future<void> _pick() async {
-    final path = await (widget.pickPhoto ?? () async => (await NativeFiles.pick(images: true))?.path)();
+    final String? path;
+    try {
+      path = await (widget.pickPhoto ?? () async => (await NativeFiles.pick(images: true))?.path)();
+    } catch (e) {
+      if (mounted) setState(() => error = '$e');
+      return;
+    }
     if (path == null || !mounted) return;
     setState(() {
       busy = true;

@@ -109,10 +109,7 @@ List<String> unnamed(WidgetTester tester) {
 /// What's wrong with the screen for whoever can't see it, each with where:
 /// nothing to say, nothing to press, not said to be pressable, or read
 /// twice. Not whether the words are the right ones.
-///
-/// [holdsForIds]: its rows are held for Developer Mode's ids and nothing
-/// else (copy_ids.dart), which a screen reader isn't told of.
-List<String> wrong(WidgetTester tester, {bool holdsForIds = false}) {
+List<String> wrong(WidgetTester tester) {
   final all = heard(tester);
   final out = [for (final u in unnamed(tester)) 'has no name: $u'];
   for (final (i, h) in all.indexed) {
@@ -134,7 +131,7 @@ List<String> wrong(WidgetTester tester, {bool holdsForIds = false}) {
     if (h.can(SemanticsAction.tap) && h.kind.isEmpty && h.actions.isEmpty && !h.words.contains(RegExp(r'\nTab \d+ of \d+|^Scrim$|^Dismiss$'))) {
       out.add('isn\'t said to be a button: $h');
     }
-    if (!holdsForIds && h.can(SemanticsAction.longPress) && h.actions.isEmpty && h.kind != 'text field') out.add('only does it when held, which VoiceOver can\'t: $h');
+    if (h.can(SemanticsAction.longPress) && h.actions.isEmpty && h.kind != 'text field') out.add('only does it when held, which VoiceOver can\'t: $h');
     // A finger moved over the screen finds what's on top: a part as big as
     // what it's in (a file as its whole message) hides it.
     final around = [for (var n = h.node.parent; n != null; n = n.parent) n];

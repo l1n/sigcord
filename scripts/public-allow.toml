@@ -1,0 +1,1052 @@
+# What scripts/public.py lets through, and why. `./dev ci push` reads this
+# from main, never from the branch it pushes: a new entry counts once it's
+# merged. Three kinds of entry:
+#
+#   [[file]]   a key, an archive or another binary: its path, its contents'
+#              SHA-256 (shasum -a 256 FILE), the kinds of finding, and why.
+#              Changed contents are looked at again.
+#   [[text]]   strings of one kind, spelled as public.py finds them, and why.
+#              With a path they count in that file only; places, phone
+#              numbers, serial numbers, Signal links, ids and random-looking
+#              strings always have one. A place is written 37.8, -122.4, without
+#              zeros at the end.
+#              With coming = "wt/NAME" the file is on that branch and not here
+#              yet; whoever merges it takes that line out.
+#   [[known]]  an object of the public history that `./dev ci history` skips:
+#              looked at, and past taking back.
+#
+# Nothing here can allow a value from the private list. Before adding an
+# entry, know where the string came from; say so in `why`.
+
+# --- keys, archives and other binaries, by their contents ---
+
+[[file]]
+path = 'third_party/ringrtc-android/src/gradle/wrapper/gradle-wrapper.jar'
+sha256 = 'b3a875ddc1f044746e1b1a55f645584505f4a10438c1afea9f15e92a7c42ec13'
+kinds = ["archive"]
+why = "Gradle's own wrapper, as RingRTC ships it"
+
+[[file]]
+path = 'third_party/ringrtc-android/src/src/node/.npmrc'
+sha256 = 'a093bb2fed59d699b7f9a62a5203cc196054c624e9c39c6d908c9e7db5dd2464'
+kinds = ["name"]
+why = "RingRTC's; its one line is legacy-peer-deps"
+
+[[file]]
+path = 'mobile/rust/guild-presage/tests/res/transfer-frames.bin'
+sha256 = 'f8a7baf2d896b9cfe4e6732ca1c64fca436cb55064f93a0333a540d0ce7b9962'
+kinds = ["unknown-binary"]
+why = "a made-up history, encoded from transfer-frames.txtpb beside it"
+
+[[file]]
+path = 'crates/guild-admind/tests/fixtures/ios-signup-answer.p7'
+sha256 = 'f218092ce4ea7cf776fa806411d13528eb28b937062b5def131c496adfba6541'
+kinds = ["unknown-binary"]
+why = "a made-up iPhone's answer, signed by a made-up device (make-ios-signup-answer.sh)"
+
+[[file]]
+path = 'crates/guild-calls/tests/tls/sfu-key.pem'
+sha256 = '0025fc979502df251a78b3fb87278c8785474f613fa7191988b07f695929d04a'
+kinds = ["key"]
+why = "a made-up key for our own stand-in of Signal's call server, signed by our own test CA"
+
+[[file]]
+path = 'crates/guild-map/tests/fixtures/14-200-8000.pbf.gz'
+sha256 = '6523e99520a61cb966bf45081f427153f5d184531b2c046bc5051601f285a3ce'
+kinds = ["archive"]
+why = "a tile of the public map, for the map's tests"
+
+[[file]]
+path = 'crates/guild-map/tests/fixtures/14-2618-6330.pbf.gz'
+sha256 = '5addd90d871506439dc2a96e4a9fceae73bc55d7b1bf57a5013ff8eeae29a2ee'
+kinds = ["archive"]
+why = "a tile of the public map, for the map's tests"
+
+[[file]]
+path = 'crates/guild-map/tests/fixtures/14-2618-6331.pbf.gz'
+sha256 = 'bd7dae7d617e325380719073c411be0e796d1fe34d1e2e6207921a00de8bf58d'
+kinds = ["archive"]
+why = "a tile of the public map, for the map's tests"
+
+[[file]]
+path = 'crates/guild-map/tests/fixtures/14-2619-6330.pbf.gz'
+sha256 = '7267e0a190c7460aa8bda35c8bf8e746c679833b8402c9007ea96f9d2dfc45a9'
+kinds = ["archive"]
+why = "a tile of the public map, for the map's tests"
+
+[[file]]
+path = 'crates/guild-map/tests/fixtures/14-2619-6331.pbf.gz'
+sha256 = '7ab7d2f1a2258590bdc9bfc8313636760710e3806d36a96fbbd12d5d5314b918'
+kinds = ["archive"]
+why = "a tile of the public map, for the map's tests"
+
+[[file]]
+path = 'crates/guild-map/tests/fixtures/2-1-1.pbf.gz'
+sha256 = '0eb393be1b9a59aae3dd8e5cfee2b68f1581abd0ef09fc705e511d0277858ba4'
+kinds = ["archive"]
+why = "a tile of the public map, for the map's tests"
+
+[[file]]
+path = 'crates/guild-map/tests/fixtures/9-0-279.pbf.gz'
+sha256 = 'da6f99667b450f01400243d4e5285022fb613178cd3566f9f148de18fef8e48b'
+kinds = ["archive"]
+why = "a tile of the public map, for the map's tests"
+
+[[file]]
+path = 'crates/guild-map/tests/fixtures/9-292-109.pbf.gz'
+sha256 = '37c5804544f7dc53d18a15e0f61123ee40b9d162d0d594941a8327039c45a12a'
+kinds = ["archive"]
+why = "a tile of the public map, for the map's tests"
+
+[[file]]
+path = 'crates/guild-map/tests/fixtures/9-511-279.pbf.gz'
+sha256 = '974dafd4d0f390985908c0905c661242c8c3df7a2b170758d2af122aad56b87f'
+kinds = ["archive"]
+why = "a tile of the public map, for the map's tests"
+
+[[file]]
+path = 'crates/guild-map/tests/fixtures/demo/0-0-0.pbf.gz'
+sha256 = '2e545b90490c76a7854f834a589a15b536f7c1b54500653accbc2456183bfe8d'
+kinds = ["archive"]
+why = "a tile of the public map, for the map's tests"
+
+[[file]]
+path = 'crates/guild-map/tests/fixtures/demo/10-163-395.pbf.gz'
+sha256 = '65594d682f26e798fc4dfbb5743a6300eb85636043abf1b60900ada56a7aafc6'
+kinds = ["archive"]
+why = "a tile of the public map, for the map's tests"
+
+[[file]]
+path = 'crates/guild-map/tests/fixtures/demo/10-163-396.pbf.gz'
+sha256 = '50fced9b2e915dfbb7f89f11ddd9d709ef5e73295f762b6334e81caa8d6da864'
+kinds = ["archive"]
+why = "a tile of the public map, for the map's tests"
+
+[[file]]
+path = 'crates/guild-map/tests/fixtures/demo/12-1943-1569.pbf.gz'
+sha256 = '1c95eba7aee1019f196bdf234280f687056cef1c5ce1356cc2328c1591c159ac'
+kinds = ["archive"]
+why = "a tile of the public map, for the map's tests"
+
+[[file]]
+path = 'crates/guild-map/tests/fixtures/demo/12-1944-1569.pbf.gz'
+sha256 = '4abba44e6ffbeb560d28971494b5d75b5f05e7eb5f371fa83d9dc9d45c071f4f'
+kinds = ["archive"]
+why = "a tile of the public map, for the map's tests"
+
+[[file]]
+path = 'crates/guild-map/tests/fixtures/demo/12-654-1582.pbf.gz'
+sha256 = 'c252635c8f266b04cfe9d78166e6be38310cecfa4ae0fc5461353dfc66f85232'
+kinds = ["archive"]
+why = "a tile of the public map, for the map's tests"
+
+[[file]]
+path = 'crates/guild-map/tests/fixtures/demo/12-654-1583.pbf.gz'
+sha256 = 'b758a0a571f52e405aa6d240c11e74be030f13e065c609535a052b3f7513bc05'
+kinds = ["archive"]
+why = "a tile of the public map, for the map's tests"
+
+[[file]]
+path = 'crates/guild-map/tests/fixtures/demo/12-655-1582.pbf.gz'
+sha256 = 'd78aa491f589bc3f13f0b95149f65b675e76f25feaf4f63ac7f62bfbcb4ff4f8'
+kinds = ["archive"]
+why = "a tile of the public map, for the map's tests"
+
+[[file]]
+path = 'crates/guild-map/tests/fixtures/demo/12-655-1583.pbf.gz'
+sha256 = 'e137d9dc5db1a18a1187df9a7a33ae0482a45ba95189c876bd1e781b853e7431'
+kinds = ["archive"]
+why = "a tile of the public map, for the map's tests"
+
+[[file]]
+path = 'crates/guild-map/tests/fixtures/demo/14-2619-6333.pbf.gz'
+sha256 = '416ea6b2462410e2b507c781711ca301e2a8a7d37d54c614117915210eaa90d0'
+kinds = ["archive"]
+why = "a tile of the public map, for the map's tests"
+
+[[file]]
+path = 'crates/guild-map/tests/fixtures/demo/14-2620-6333.pbf.gz'
+sha256 = '7774cf46225883e780696b5e885abe89010494abfa8c509b2823a73551fd598d'
+kinds = ["archive"]
+why = "a tile of the public map, for the map's tests"
+
+[[file]]
+path = 'crates/guild-map/tests/fixtures/demo/14-2620-6334.pbf.gz'
+sha256 = 'bd7bfc1d9509eb8ef8520d20dff6d2492f5e5861a158c9b9e7c0c41855c8f495'
+kinds = ["archive"]
+why = "a tile of the public map, for the map's tests"
+
+[[file]]
+path = 'crates/guild-map/tests/fixtures/demo/2-0-1.pbf.gz'
+sha256 = '6f1c06667c8e565b1e3ad636b5d4a2c377714237ccd4033e0d623977703f1d0d'
+kinds = ["archive"]
+why = "a tile of the public map, for the map's tests"
+
+[[file]]
+path = 'crates/guild-map/tests/fixtures/demo/6-10-24.pbf.gz'
+sha256 = '93fc599ca1c00d7f3d4df9558f3071b950261c456a191354a2b476ca23e14fba'
+kinds = ["archive"]
+why = "a tile of the public map, for the map's tests"
+
+[[file]]
+path = 'mobile/rust/guild-presage/tests/res/legacy-account.binproto.encrypted'
+sha256 = 'e27e130cfbc0ede8e5e42f919d4c1e9e08493514777f532f6ed35b4404ae0d02'
+kinds = ["unknown-binary"]
+why = "libsignal's own test backup, of an account of ones and a key of m's"
+
+[[file]]
+path = 'crates/guild-core/assets/places/places.bin'
+sha256 = '6a3b8fef021b72bce1b65b870b7b4a87a3c6c4d6d6f48447d135bd7d69cb146e'
+kinds = ["unknown-binary"]
+why = "names of the world's regions and towns, made from Natural Earth's public data (make.py beside it)"
+
+[[file]]
+path = 'crates/guild-admind/src/devbot/signup/icon.png'
+sha256 = 'e110b2f711b210e86462260dc79305b4ce2432ec2bff6c59afdcf55bd02757ff'
+kinds = ["picture-text"]
+why = "the app's icon; Apple's tool wrote its size and colours beside it, nothing else"
+
+[[file]]
+path = 'mobile/app/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png'
+sha256 = 'c82e0c245cc51031c8fc19a2154780a015585d1ee62e1b4395b6ff2b22a5b10f'
+kinds = ["picture-text"]
+why = "the app's icon; Apple's tool wrote its size and colours beside it, nothing else"
+
+[[file]]
+path = 'mobile/app/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-20x20@1x.png'
+sha256 = 'd1d38326c0a32bffd04659aa712e4a845ce8582fe3d8e9496ff1a62725133c41'
+kinds = ["picture-text"]
+why = "the app's icon; Apple's tool wrote its size and colours beside it, nothing else"
+
+[[file]]
+path = 'mobile/app/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-20x20@2x.png'
+sha256 = '76fc4291a2ac73a293a13402f1d6991e64fb341c43964424e018bc6e72007c35'
+kinds = ["picture-text"]
+why = "the app's icon; Apple's tool wrote its size and colours beside it, nothing else"
+
+[[file]]
+path = 'mobile/app/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-20x20@3x.png'
+sha256 = '6dc5ac7788a2401301f08dbe623701dabdb98756e607c87b7595c01b392929d0'
+kinds = ["picture-text"]
+why = "the app's icon; Apple's tool wrote its size and colours beside it, nothing else"
+
+[[file]]
+path = 'mobile/app/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-29x29@1x.png'
+sha256 = '16d016a206942ae99644e8082ac9881b8bcc22a65f30cd71b4dcbdc604c277e5'
+kinds = ["picture-text"]
+why = "the app's icon; Apple's tool wrote its size and colours beside it, nothing else"
+
+[[file]]
+path = 'mobile/app/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-29x29@2x.png'
+sha256 = 'd6e0b6c7f4c91f2750daed22b3752209a811032470f8bb0383dc258c652d384d'
+kinds = ["picture-text"]
+why = "the app's icon; Apple's tool wrote its size and colours beside it, nothing else"
+
+[[file]]
+path = 'mobile/app/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-29x29@3x.png'
+sha256 = '27b776d0ac0af2c4c308e19b3ada104248c4b158f610d840dd2103154af9b604'
+kinds = ["picture-text"]
+why = "the app's icon; Apple's tool wrote its size and colours beside it, nothing else"
+
+[[file]]
+path = 'mobile/app/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-40x40@1x.png'
+sha256 = '76fc4291a2ac73a293a13402f1d6991e64fb341c43964424e018bc6e72007c35'
+kinds = ["picture-text"]
+why = "the app's icon; Apple's tool wrote its size and colours beside it, nothing else"
+
+[[file]]
+path = 'mobile/app/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-40x40@2x.png'
+sha256 = '23737638fc0bca813bec3f470b833f78f7a0d66149800850a0390620ee52b2dc'
+kinds = ["picture-text"]
+why = "the app's icon; Apple's tool wrote its size and colours beside it, nothing else"
+
+[[file]]
+path = 'mobile/app/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-40x40@3x.png'
+sha256 = '47b0ae3b74ee0117e28157f7e6564a1c4887a85c4c8df739c37aef6837820a0c'
+kinds = ["picture-text"]
+why = "the app's icon; Apple's tool wrote its size and colours beside it, nothing else"
+
+[[file]]
+path = 'mobile/app/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60@2x.png'
+sha256 = '47b0ae3b74ee0117e28157f7e6564a1c4887a85c4c8df739c37aef6837820a0c'
+kinds = ["picture-text"]
+why = "the app's icon; Apple's tool wrote its size and colours beside it, nothing else"
+
+[[file]]
+path = 'mobile/app/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60@3x.png'
+sha256 = '6b236f596f661414d9e1b42f09c1630bd6816a415b4185207efcbcec1bb76697'
+kinds = ["picture-text"]
+why = "the app's icon; Apple's tool wrote its size and colours beside it, nothing else"
+
+[[file]]
+path = 'mobile/app/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-76x76@1x.png'
+sha256 = 'a564026c0087178ea4fb582c72e30d296d85d3f7fee335ba29c37087300eef1e'
+kinds = ["picture-text"]
+why = "the app's icon; Apple's tool wrote its size and colours beside it, nothing else"
+
+[[file]]
+path = 'mobile/app/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-76x76@2x.png'
+sha256 = '329b51bd3a824ec24d9fc102fda8e78c43f9ab9553465f8e438c991001a139be'
+kinds = ["picture-text"]
+why = "the app's icon; Apple's tool wrote its size and colours beside it, nothing else"
+
+[[file]]
+path = 'mobile/app/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-83.5x83.5@2x.png'
+sha256 = '7f92eb143d1996dab164a54913d48aa8dc6ceaccbf4bae0e4bf155e0a0127eb8'
+kinds = ["picture-text"]
+why = "the app's icon; Apple's tool wrote its size and colours beside it, nothing else"
+
+[[file]]
+path = 'mobile/app/assets/demo/owl-hoot.m4a'
+sha256 = '9ec673a58870f4791a5bcd49d38891ec27bd43cc29ea9d89d57882cef9523972'
+kinds = ["picture-text"]
+why = "the demo's owl; the note is where the sound begins and ends"
+
+[[file]]
+path = 'apps/desktop/update-key.pub'
+sha256 = '28c23b3d3726425fc37e8ec37e61fa80f4ac9b2a9e1e3bd69c46bc971dd20a19'
+kinds = ["key"]
+why = "the public half of the update key, which every app checks updates with; its file looks like the private half's"
+
+# --- in any file ---
+
+[[text]]
+kind = "email"
+values = ['callingteam@signal.org', 'ios@signal.org', 'security@signal.org']
+why = "Signal's public contact addresses"
+
+[[text]]
+kind = "email"
+values = [
+  '2891235+caizixian@users.noreply.github.com',
+  'alessandro.ogier@gmail.com',
+  'byronimo@gmail.com',
+  'dyltotheo@gmail.com',
+  'g@leirbag.net',
+  'joachim.schipper@fox-it.com',
+  'lukacs@topgroups.ca',
+  'ruben.de.smet@rubdos.be',
+  'tituswormer@gmail.com',
+]
+why = "authors named in the vendored code we publish with its licences"
+
+[[text]]
+path = "scripts/ci.py"
+kind = "email"
+values = ['1367322+l1n@users.noreply.github.com']
+why = "GitHub's own no-reply address for the repository's owner, on its public commits already"
+
+[[text]]
+kind = "email"
+values = ['git@github.com']
+why = "how git spells GitHub's ssh address: nobody's mailbox"
+
+[[text]]
+kind = "email"
+values = ['alice.smith+tag@example.co.uk', 'me@signal.org', 'me@vip.com', 'p@web.push.apple.com']
+why = "made up, in tests and examples"
+
+[[text]]
+kind = "email"
+values = ['apps@noblejury.com']
+why = "sigcord's public contact address"
+
+[[text]]
+kind = "email"
+values = ['github-actions@signal-build-artifacts.iam.gserviceaccount.com']
+why = "the name of Signal's own build account, in RingRTC's public workflows"
+
+[[text]]
+kind = "home"
+values = ['/Users/me', '/home/bill', '/home/fred', '/home/owl', '/home/user1', '/home/x', 'C:\Users\Zoë']
+why = "made-up people in tests, and in SQLite's and GPUI's docs"
+
+# --- in the file they were looked at in, only ---
+
+[[text]]
+path = 'crates/guild-admind/src/iossync/asc.rs'
+kind = "key"
+values = ['-----BEGIN PRIVATE KEY-----").nth(1']
+why = "code that reads or makes key files names their first line; no key follows"
+
+[[text]]
+path = 'crates/guild-admind/src/iossync/tests.rs'
+kind = "key"
+values = [
+  '-----BEGIN PRIVATE KEY-----\nAAAA\n',
+  '-----BEGIN PRIVATE KEY-----\n{}\n--',
+  '<key>DeveloperCertificates</key><array><',
+  '<key>ProvisionedDevices</key><array><',
+]
+why = "code that reads or makes key files names their first line; no key follows"
+
+[[text]]
+path = 'crates/guild-admind/tests/ios_signup.rs'
+kind = "key"
+values = ['-----BEGIN PRIVATE KEY-----\n{}\n--', "<key>ProvisionedDevices</key><array>'"]
+why = "code that reads or makes key files names their first line; no key follows"
+
+[[text]]
+path = 'mobile/rust/guild-presage/src/link_cards/tests.rs'
+kind = "key"
+values = ['sha256:c5ed997d33674fa489fb6398fd7f354c0b6f0589b9858680cef92fc9b3894848']
+why = "a made-up key for a certificate only these tests use"
+
+[[text]]
+path = 'crates/guild-core-signal/src/special.rs'
+kind = "phone"
+values = ['+44 555 010 0199']
+why = "made up, for the test"
+
+[[text]]
+path = 'crates/guild-log/src/scrub/tests.rs'
+kind = "phone"
+values = ['+33612345678', '+49-30-1234567']
+why = "made up, for the test"
+
+[[text]]
+path = 'crates/guild-signalcli/src/parse.rs'
+kind = "phone"
+values = ['+33123456789']
+why = "made up, for the test"
+
+[[text]]
+path = 'third_party/libsqlite3-sys/sqlcipher/sqlite3.c'
+kind = "phone"
+values = ['+2147483647', '2147483647']
+why = "the biggest 32-bit number, not a phone's"
+
+[[text]]
+path = 'third_party/libsqlite3-sys/sqlcipher/sqlite3.h'
+kind = "phone"
+values = ['2147483647']
+why = "the biggest 32-bit number, not a phone's"
+
+[[text]]
+path = 'third_party/libsqlite3-sys/sqlite3/sqlite3.c'
+kind = "phone"
+values = ['+2147483647', '2147483647']
+why = "the biggest 32-bit number, not a phone's"
+
+[[text]]
+path = 'third_party/libsqlite3-sys/sqlite3/sqlite3.h'
+kind = "phone"
+values = ['2147483647']
+why = "the biggest 32-bit number, not a phone's"
+
+[[text]]
+path = 'third_party/presage/presage/src/manager/registration.rs'
+kind = "phone"
+values = ['+16137827274']
+why = "an example in presage's own docs"
+
+[[text]]
+path = 'third_party/presage/presage/src/model/contacts.rs'
+kind = "phone"
+values = ['+41791234567']
+why = "an example in presage's own docs"
+
+[[text]]
+path = 'apps/desktop/src/friend_map/paint.rs'
+kind = "place"
+values = ['37.8027, -122.4485']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'apps/desktop/src/friend_map/stickers/ui_tests.rs'
+kind = "place"
+values = ['37.8005, -122.45']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'apps/desktop/src/shots.rs'
+kind = "place"
+values = ['37.8015, -122.4442']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'crates/guild-core-files/src/clean_media/tests.rs'
+kind = "place"
+values = ['37.3349, -122.009']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'crates/guild-core-friends/src/friend_map/atlas.rs'
+kind = "place"
+values = [
+  '-33.8568, 151.2153',
+  '35.6586, 139.7454',
+  '37.802, -122.4477',
+  '42.5078, 1.5211',
+  '43.6045, 1.444',
+  '48.8584, 2.2945',
+]
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'crates/guild-core-friends/src/friend_map/extras_tests.rs'
+kind = "place"
+values = ['35.6586, 139.7454', '37.802, -122.4477', '37.859, -122.4852', '48.8584, 2.2945']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'crates/guild-core-friends/src/friend_map/footprint.rs'
+kind = "place"
+values = ['37.7701, -122.416', '37.7701, -122.4501']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'crates/guild-core-friends/src/friend_map/forget.rs'
+kind = "place"
+values = ['37.7712, -122.4534', '37.8111, -122.4111']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'crates/guild-core-friends/src/friend_map/gates_tests.rs'
+kind = "place"
+values = ['37.80195, -122.4477', '38.7139, -9.1394']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'crates/guild-core-friends/src/friend_map/hostile_tests.rs'
+kind = "place"
+values = ['37.7712, -122.4512']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'crates/guild-core-friends/src/friend_map/no_location.rs'
+kind = "place"
+values = ['48.0001']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'crates/guild-core-friends/src/friend_map/places.rs'
+kind = "place"
+values = ['37.7745, -122.45']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'crates/guild-core-friends/src/friend_map/tests.rs'
+kind = "place"
+values = [
+  '0.0001, -122.45',
+  '0.000126, -122.45',
+  '37.7702, -122.45',
+  '37.7705, -122.45',
+  '37.7711, -122.45',
+  '37.77123, -122.45678',
+  '37.7723, -122.45',
+  '37.7826',
+  '37.7826, -122.45',
+]
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'crates/guild-core-friends/src/friend_map/weather.rs'
+kind = "place"
+values = ['48.897175', '48.897175, 2.2927868']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'crates/guild-core-friends/src/friend_map/wire.rs'
+kind = "place"
+values = ['-37.7671, -122.4512']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'crates/guild-core-friends/src/map_stage/tests.rs'
+kind = "place"
+values = ['37.8019, -122.4477']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'crates/guild-core/src/friend_map/demo.rs'
+kind = "place"
+values = [
+  '37.4443, -122.165',
+  '37.7596, -122.4269',
+  '37.75975, -122.42675',
+  '37.7749, -122.21',
+  '37.7875, -122.433',
+  '37.7908, -122.463',
+  '37.7931, -122.4362',
+  '37.7956, -122.439',
+  '37.7982, -122.4425',
+  '37.8002, -122.4405',
+  '37.8005, -122.4456',
+  '37.8009, -122.4456',
+  '37.8018, -122.446',
+  '37.80195, -122.4477',
+  '37.8021, -122.4479',
+  '37.8027',
+  '37.8027, -122.4485',
+  '37.803, -122.4496',
+  '37.8033, -122.4452',
+  '37.8042, -122.449',
+  '37.8044, -122.2712',
+  '37.8045, -122.4468',
+  '37.8048, -122.4515',
+  '38.7139, -9.1394',
+  '38.7155, -9.1445',
+  '38.7369, -9.1427',
+]
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'crates/guild-core/src/friend_map/extras_demo.rs'
+kind = "place"
+values = [
+  '34.9671, 135.7727',
+  '35.0036, 135.778',
+  '35.0394, 135.7292',
+  '35.6595, 139.7005',
+  '35.6702, 139.7027',
+  '35.6852, 139.7528',
+  '35.7148, 139.7967',
+  '37.7456, -119.5936',
+  '37.7599, -122.435',
+  '37.7694, -122.4862',
+  '37.7955, -122.3937',
+  '37.7989, -122.427',
+  '37.8, -122.4376',
+  '37.802, -122.4477',
+  '37.8079, -122.4748',
+  '37.8199, -122.4786',
+  '37.8325, -122.4795',
+  '37.859, -122.4852',
+  '48.8462, 2.346',
+  '48.853, 2.3499',
+  '48.8584, 2.2945',
+  '48.8606, 2.3376',
+  '48.8867, 2.3431',
+  '50.8467, 4.3525',
+  '50.895, 4.3415',
+]
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'crates/guild-core/tests/it/clean_files.rs'
+kind = "place"
+values = ['37.3349, -122.009']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'crates/guild-core/tests/it/picked.rs'
+kind = "place"
+values = ['37.3349, -122.009']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'crates/guild-core/tests/it/saving.rs'
+kind = "place"
+values = ['37.7712', '37.7712, -122.4534']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'crates/guild-core/tests/it/scheduled.rs'
+kind = "place"
+values = ['37.3349, -122.009']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'crates/guild-core/tests/stages.rs'
+kind = "place"
+values = [
+  '2e-05, -122.4477',
+  '37.80195, -122.4477',
+  '37.802, -122.4477',
+  '37.80215, -122.44775',
+  '37.8023, -122.4477',
+  '37.812, -122.4377',
+]
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'crates/guild-map/src/lib.rs'
+kind = "place"
+values = ['-85.05112878, 85.05112878', '37.8027, -122.4485']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'crates/guild-map/tests/tiles.rs'
+kind = "place"
+values = ['37.7596, -122.4269']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'docs/release/google-play.md'
+kind = "place"
+values = ['-122.4477, 37.80195', '37.80413, -122.44214']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'mobile/app/ios/DeviceUITests/LocationUITests.swift'
+kind = "place"
+values = ['37.802, -122.4452', '37.8047, -122.4452']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'mobile/app/lib/map_draw.dart'
+kind = "place"
+values = ['-85.05112878, 85.05112878']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'mobile/app/test/friend_map_test.dart'
+kind = "place"
+values = [
+  '37.80195',
+  '37.80195, -122.4477',
+  '37.8021',
+  '37.8027, -122.4385',
+  '37.8027, -122.4485',
+  '37.80465',
+]
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'mobile/app/test/map_play_test.dart'
+kind = "place"
+values = ['37.8018, -122.446', '37.8021', '37.8021, -122.4479', '37.8042, -122.449']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'mobile/app/test/map_screen_test.dart'
+kind = "place"
+values = [
+  '2.68e-05, -122.4477',
+  '37.802, -122.4477',
+  '37.80394, -122.4462',
+  '37.80394, -122.4492',
+  '37.804, -122.44601',
+  '37.80401, -122.446',
+]
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'mobile/app/test/map_stickers_test.dart'
+kind = "place"
+values = ['37.80195', '37.80195, -122.4477']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'mobile/rust/guild-ffi/src/map_picture.rs'
+kind = "place"
+values = ['37.802, -122.4477']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'mobile/rust/guild-presage/src/live_map.rs'
+kind = "place"
+values = ['-33.8568, 151.2153', '48.8584, 2.2945', '71.171, 25.7837']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'mobile/rust/guild-presage/src/upload.rs'
+kind = "place"
+values = ['37.3349, -122.009']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'scripts/ci-setup.sh'
+kind = "random"
+values = [
+  'a098eed56f2dd88c7fdca1e554a6b99fa1ffbd2a7a1c41b865700112981f6f52',
+  'af27ea66cd26938fe48587804ca7d4817457a08350021a1c6e23a27ccc8c6904',
+  '2e33e549e2dc61593bad95296ca55da2bae072c2d84e9c010d80a982037364ce',
+]
+why = "the SHA-256 of cargo-nextest's, protoc's and Flutter's public downloads"
+
+[[text]]
+path = 'scripts/device-itest.sh'
+kind = "place"
+values = ['37.80195, -122.4477', '37.802, -122.4452', '37.8047, -122.44065', '37.8047, -122.4452']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'scripts/public.py'
+kind = "place"
+values = ['37.802, -122.4477']
+why = "sights, round numbers and the demo's made-up people; nobody's home"
+
+[[text]]
+path = 'apps/desktop/src/link/ui_tests.rs'
+kind = "random"
+values = ['0123456789abcdef0123456789abcdef']
+why = "counts up from 0, twice"
+
+[[text]]
+path = 'crates/guild-admind/src/devbot/signup/tests.rs'
+kind = "serial"
+values = [
+  '00008110-0001020304050607',
+  '00008110-000A0B0C0D0E0F10',
+  '00008110-000a0b0c0d0e0f10',
+  '00008120-0000FACEFEED0001',
+  '00008120-0000facefeed0001',
+]
+why = "made-up iPhones, counting up or spelling words"
+
+[[text]]
+path = 'crates/guild-admind/src/iossync/tests.rs'
+kind = "serial"
+values = ['00008110-00000000000000AB', '00008110-00000000000000ab', '00008110-0000000000000BAD']
+why = "made-up iPhones, counting up or spelling words"
+
+[[text]]
+path = 'crates/guild-admind/tests/fixtures/ios-signup-answer.plist'
+kind = "serial"
+values = ['00008120-0000FACEFEED0001']
+why = "made-up iPhones, counting up or spelling words"
+
+[[text]]
+path = 'crates/guild-admind/tests/ios_signup.rs'
+kind = "serial"
+values = ['00008120-0000FACEFEED0001']
+why = "made-up iPhones, counting up or spelling words"
+
+[[text]]
+path = 'apps/desktop/src/app/clicks_ui_tests/code_here.rs'
+coming = "wt/entry"
+kind = "signal-link"
+values = [
+  'linkdevice?uuid=made-up&pub_key=BmadeupBmadeupBmadeupBmadeupBmadeup',
+]
+why = "made up: nobody shows or waits on such a link code"
+
+[[text]]
+path = 'apps/desktop/src/shots/entry.rs'
+coming = "wt/entry"
+kind = "signal-link"
+values = [
+  'linkdevice?uuid=shots-demo-only-not-a-real-code&pub_key=BnotARealKeyBnotARealKeyBnotARealKeyBnotARe',
+]
+why = "made up: nobody shows or waits on such a link code"
+
+[[text]]
+path = 'crates/guild-core-signal/src/entry.rs'
+coming = "wt/entry"
+kind = "signal-link"
+values = [
+  'linkdevice?uuid=sigcord&pub_key=BYbzZs1wF0Q1WSemhcqQ27eMoE5rlDIp3WNAsMRxgz52',
+]
+why = "opens Signal's app and links nothing; the key is a sentence's SHA-256, so nobody has its other half"
+
+[[text]]
+path = 'crates/guild-core-signal/src/entry.rs'
+coming = "wt/entry"
+kind = "random"
+values = ['BYbzZs1wF0Q1WSemhcqQ27eMoE5rlDIp3WNAsMRxgz52']
+why = "05 and the SHA-256 of a sentence, which entry/tests.rs checks"
+
+[[text]]
+path = 'mobile/app/test/entry_view_test.dart'
+coming = "wt/entry"
+kind = "signal-link"
+values = [
+  'linkdevice?uuid=0123456789abcdef0123456789abcdef&pub_key=BQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+]
+why = "made up: nobody shows or waits on such a link code"
+
+[[text]]
+path = 'mobile/app/test/entry_view_test.dart'
+coming = "wt/entry"
+kind = "random"
+values = ['0123456789abcdef0123456789abcdef']
+why = "counts up from 0, twice"
+
+[[text]]
+path = 'mobile/rust/guild-ffi/src/link_demo.rs'
+coming = "wt/entry"
+kind = "signal-link"
+values = [
+  'linkdevice?uuid=demo-only-{n:08}-not-a-real-code&pub_key=BnotARealKeyBnotARealKeyBnotARealKeyBnotARe',
+]
+why = "made up: nobody shows or waits on such a link code"
+
+[[text]]
+path = 'apps/desktop/src/link/ui_tests.rs'
+kind = "signal-link"
+values = [
+  'linkdevice?uuid=0123456789abcdef0123456789abcdef&pub_key=BQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+]
+why = "made up: no such group, person, call or stickers"
+
+[[text]]
+path = 'apps/desktop/src/shots.rs'
+kind = "signal-link"
+values = [
+  'signal.group/#not-a-real-group',
+  'signal.me/#eu/tbP0sJq2c3TzXhW9vGmYkR7uNdLfA1eQpZo4iC8yBxVwHnMjKgUs6Ia5Er-_D0lF',
+]
+why = "made up: no such group, person, call or stickers"
+
+[[text]]
+path = 'crates/guild-core-signal/src/link_code.rs'
+kind = "signal-link"
+values = ['signal.me/#p/+15555550100']
+why = "made up: no such group, person, call or stickers"
+
+[[text]]
+path = 'crates/guild-core/tests/stages.rs'
+kind = "signal-link"
+values = ['signal.link/call/#key=bcdf-ghkm-npqr-stxz-bcdf-ghkm-npqr-stxz', 'signal.me/#p/+15551234567']
+why = "made up: no such group, person, call or stickers"
+
+[[text]]
+path = 'crates/guild-core/tests/vectors/sticker_link.json'
+kind = "signal-link"
+values = [
+  'pack_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&pack_key=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+]
+why = "made up: no such group, person, call or stickers"
+
+[[text]]
+path = 'crates/guild-core/tests/vectors/username_lookup.json'
+kind = "signal-link"
+values = ['signal.me/#eu/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']
+why = "made up: no such group, person, call or stickers"
+
+[[text]]
+path = 'crates/guild-log/src/scrub/tests.rs'
+kind = "signal-link"
+values = ['signal.group/#CjQKIHq7Rk2mWx9TzPa4Lc8NvB3sYdE1f', 'signal.me/#p/+15551234567']
+why = "made up: no such group, person, call or stickers"
+
+[[text]]
+path = 'mobile/app/integration_test/secret_clipboard_test.dart'
+kind = "signal-link"
+values = ['signal.group/#not-a-real-group']
+why = "made up: no such group, person, call or stickers"
+
+[[text]]
+path = 'mobile/app/lib/home.dart'
+kind = "signal-link"
+values = ['signal.me/#eu/LinusOwlNightLinusOwlNightLinusOwlNightLinusOwlNightLinusOwlNigh']
+why = "made up: no such group, person, call or stickers"
+
+[[text]]
+path = 'mobile/app/test/call_links_test.dart'
+kind = "signal-link"
+values = ['signal.link/call/#key=bcdf-ghkm-npqr-stxz-bcdf-ghkm-npqr-stxz']
+why = "made up: no such group, person, call or stickers"
+
+[[text]]
+path = 'mobile/rust/guild-ffi/src/lib.rs'
+kind = "signal-link"
+values = ['signal.me/#eu/LinusOwlNightLinusOwlNightLinusOwlNightLinusOwlNightLinusOwlNigh']
+why = "made up: no such group, person, call or stickers"
+
+[[text]]
+path = 'scripts/bot-test.sh'
+kind = "signal-link"
+values = ['signal.group/#CjQKIFAKEFAKEFAKEFAKE']
+why = "made up: no such group, person, call or stickers"
+
+[[text]]
+path = 'scripts/test_store_check.py'
+kind = "signal-link"
+values = ['signal.group/#CjQKIAmadeupmadeupmadeup']
+why = "made up: no such group, person, call or stickers"
+
+[[text]]
+path = 'crates/guild-log/src/scrub/tests.rs'
+kind = "token"
+values = ['user:secret']
+why = "a made-up name and password, for the test that hides them"
+
+# --- the public history ---
+
+[[known]]
+object = 'efe14d7f29aeca1b843e9682b3f0fc4091516d52'
+why = "the merge of pull request 1, as GitHub's site made it; public since then"
+
+[[text]]
+path = 'mobile/app/android/play-signing-certs.sha256'
+kind = "random"
+values = [
+  'a4b54870bd779290926492235efc5d40eb8009c09f65e68cd4fdaf3c0c7cc47f',
+  '47084a1fd176533dd50ef9017e601fb9b202e64b8c8dbbba5a24fc361b56163d',
+  '464ec398c2523c83c8ad7420552acc67723bc978b8d2b6e49f859dcba2441d1f',
+]
+why = "SHA-256 of certificates that sign sigcord for Android; every copy of the app shows them"
+
+[[text]]
+path = 'mobile/app/android/old-signing-cert.sha256'
+kind = "random"
+values = ['ad250cdd365fa9020cd57bd7f73986f4c806f33816768339282ca893f386acd3']
+why = "SHA-256 of certificates that sign sigcord for Android; every copy of the app shows them"
+
+[[text]]
+path = 'mobile/app/android/app/src/test/kotlin/org/signalguilds/signal_guilds/MoveTrustTest.kt'
+kind = "random"
+values = [
+  'a4b54870bd779290926492235efc5d40eb8009c09f65e68cd4fdaf3c0c7cc47f',
+  '47084a1fd176533dd50ef9017e601fb9b202e64b8c8dbbba5a24fc361b56163d',
+  '464ec398c2523c83c8ad7420552acc67723bc978b8d2b6e49f859dcba2441d1f',
+  'ad250cdd365fa9020cd57bd7f73986f4c806f33816768339282ca893f386acd3',
+]
+why = "SHA-256 of certificates that sign sigcord for Android; every copy of the app shows them"
+
+[[text]]
+path = 'scripts/update-itest.sh'
+kind = "phone"
+values = ['900 540 1700']
+why = "where a swipe on the emulator starts and ends"
+
+
+# --- our copies of GPUI and its components (./docs/design/zoom.md), as crates.io has them ---
+
+[[text]]
+path = 'third_party/gpui-component/README.md'
+kind = "id"
+values = ['e1ecb9c3-2dd3-431e-bd97-5a819c30e551']
+why = "a picture on GitHub, in gpui-component's own README"
+
+[[text]]
+path = 'third_party/gpui-component/src/menu/popup_menu.rs'
+kind = "random"
+values = ['e6b8a2bdbded8e6fe9b76f8273dd77d278c679df']
+why = "a made-up commit in gpui-component's own test"
+
+[[text]]
+path = 'third_party/gpui-component/src/theme/color.rs'
+kind = "random"
+values = ['85eceb022da0326b47ac2b0d9202c9c9f01835bb']
+why = "a commit of Bevy's on GitHub, in a link of gpui-component's"
+
+[[text]]
+path = 'third_party/gpui-component/src/theme/default-colors.json'
+kind = "random"
+values = ['a46eea77a6680fc40cee9fa1f209e77931068f35']
+why = "a commit of shadcn-ui's on GitHub, in a link of gpui-component's"
+
+[[text]]
+path = 'third_party/gpui-component/src/theme/schema.rs'
+kind = "random"
+values = ['f50041779dcfd7a76c8aec293361c60c53f02d51']
+why = "a commit of Zed's on GitHub, in a link of gpui-component's"
+
+[[text]]
+path = 'third_party/gpui-component/src/window_border.rs'
+kind = "random"
+values = ['56daba28d40301ee4c05546fadb691d070b7b2b6']
+why = "a commit of Zed's on GitHub, in a link of gpui-component's"
+
+[[text]]
+path = 'third_party/gpui-pre/resources/windows/gpui.manifest.xml'
+kind = "id"
+values = ['8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a']
+why = "Microsoft's id for Windows 10 and 11, in every program's manifest"
+
+[[text]]
+path = 'third_party/gpui-pre/src/platform.rs'
+kind = "random"
+values = ['1283c0f5b99a2961673249fa77c6b986efb5086c']
+why = "a commit of Microsoft's terminal on GitHub, in a link of GPUI's"
+
+[[text]]
+path = 'third_party/gpui-pre/src/text_system/line_wrapper.rs'
+kind = "random"
+values = ['abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz']
+why = "the alphabet, the digits and the alphabet, in GPUI's own test"

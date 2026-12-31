@@ -120,13 +120,13 @@ impl GuildApp {
             return None;
         }
         let mine = self.chat_mine(at == Stage::Thread);
-        let (id, size, icon) = match at {
-            Stage::Channel => ("send", 32., 20.),
-            Stage::Thread => ("thread-send", 28., 17.),
+        let id = match at {
+            Stage::Channel => "send",
+            Stage::Thread => "thread-send",
         };
-        let button = div().id(id).debug_selector(move || id.into()).size(px(size)).flex_none().flex().items_center().justify_center().rounded(px(4.)).cursor_pointer();
+        let button = div().id(id).debug_selector(move || id.into()).size(px(32.)).flex_none().flex().items_center().justify_center().rounded(px(4.)).cursor_pointer();
         Some(
-            chat_style::send_icon(mine, button, px(icon))
+            chat_style::send_icon(mine, button, px(20.))
                 // Not over its menu: a press leaves one about to show.
                 .when(self.schedules.menu.is_none(), |d| d.tooltip_text("Send Message"))
                 .says("Send Message")

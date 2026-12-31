@@ -256,6 +256,8 @@ pub(crate) const NET: &[&str] = &[
     "remove_sticker_pack",
     "move_sticker_pack",
     "export_backup",
+    // the move: waits for Signal to say nothing's left (scheduled.rs)
+    "catch_up",
 ];
 
 /// Block on the client, but stay local and quick (reviewed).
@@ -302,6 +304,7 @@ const BY_NAME: &[&str] = &[
     "chat_media_again",
     // scheduled.rs
     "schedule",
+    "catch_up",
     // data_settings.rs
     "fetch_ahead",
     "storage_use",

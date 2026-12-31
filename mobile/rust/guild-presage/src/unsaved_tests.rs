@@ -9,7 +9,7 @@ use crate::sim::{bundle_of, Device};
 use crate::{receive_loop, unsaved, Mgr, State};
 use guild_core::backend::{BResult, Backend, BackendError, BackendEvent, Capabilities, Contact, GroupChange, GroupInfo, OutgoingMessage, StickerUpload};
 use guild_core::ids::{dm_group, Aci, GroupId, GroupRef, MessageRef, PackRef};
-use guild_core::{Client, ClientOptions};
+use guild_core_all::{Client, ClientOptions};
 use presage::libsignal_service::configuration::{ServiceConfiguration, SignalServers};
 use presage::libsignal_service::content::ContentBody;
 use presage::libsignal_service::grpc::GrpcChannels;

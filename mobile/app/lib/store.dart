@@ -875,6 +875,7 @@ class GuildStore extends ChangeNotifier {
     List<Json>? now;
     final styles = ChatStyles.of(this);
     final look = await styles.read(g);
+    await styles.ready(look);
     try {
       line = await _lineAt(g);
       // Enough to show its line, or a message jumped to that's further back.
@@ -1856,6 +1857,11 @@ class GuildStore extends ChangeNotifier {
     if (_lastTyping != null && now.difference(_lastTyping!) < const Duration(seconds: 5)) return;
     _lastTyping = now;
     guild.call('typing_started', {'group': g, 'started': true}).catchError((_) => null);
+  }
+
+  /// The reply to [m] went: done with, unless it's another's by now.
+  void replied(Json m) {
+    if (identical(replyTo, m)) setReply(null);
   }
 
   void setReply(Json? m) {

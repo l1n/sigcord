@@ -317,7 +317,7 @@
   table, which backups carry; with no store, the state file), and a copy
   is refused live, in shared history and in the phone's transfer. Keys
   are kept for good.
-* `tests/store_props.rs` runs random histories through a 3-message window
+* `tests/it/store_props.rs` runs random histories through a 3-message window
   and checks the result matches an engine that keeps everything in
   memory, across flushes, evictions, scrollback and restarts, and with
   saves still on their way while it goes on.

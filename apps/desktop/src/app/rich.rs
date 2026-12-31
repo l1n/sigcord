@@ -62,6 +62,21 @@ fn words(text: &str) -> Vec<&str> {
     out
 }
 
+/// Longer than this many letters, a word or a link can be wider than the
+/// row it's in: a small window's chat has some 40, a card fewer.
+const LONG: usize = 20;
+
+/// A word or a link is on one line. One that's wider than its row breaks at
+/// the row's edge, and doesn't run out of it.
+fn unbroken<E: Styled + InteractiveElement>(d: E, text: &SharedString) -> E {
+    let name = text.clone();
+    let d = d.debug_selector(move || format!("word-{name}"));
+    if text.chars().nth(LONG).is_none() {
+        return d.whitespace_nowrap();
+    }
+    d.max_w_full()
+}
+
 /// Bold, italic, strikethrough and code on one run of text.
 fn style_text<E: Styled>(mut e: E, st: &Style, mono: &SharedString) -> E {
     if st.bold {
@@ -242,15 +257,12 @@ impl GuildApp {
     /// A link core found in the text: opens in the browser.
     fn link(&mut self, text: &str, url: &str, st: &Style, mono: &SharedString, cx: &mut Context<Self>) -> AnyElement {
         self.emoji_seq += 1;
-        let url = url.to_string();
-        let a = div()
-            .id(("link", self.emoji_seq))
-            .flex_none()
-            .whitespace_nowrap()
+        let (text, url) = (SharedString::from(text.to_string()), url.to_string());
+        let a = unbroken(div().id(("link", self.emoji_seq)).flex_none(), &text)
             .text_color(t::link())
             .cursor_pointer()
             .hover(|s| s.underline())
-            .child(SharedString::from(text.to_string()))
+            .child(text)
             .says_tip(url.clone())
             .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)));
         let a = if st.spoiler { a.bg(spoiler_shown()) } else { a };
@@ -262,13 +274,13 @@ impl GuildApp {
     fn word(&mut self, w: &str, st: &Style, edge: Edge, hidden: bool, key: &(String, u64, usize), mono: &SharedString, cx: &mut Context<Self>) -> AnyElement {
         let text = SharedString::from(w.to_string());
         if !st.spoiler {
-            let d = style_text(div().flex_none().whitespace_nowrap(), st, mono);
+            let d = style_text(unbroken(div().flex_none(), &text), st, mono);
             let d = if st.monospace { round_edges(d, edge) } else { d };
             return d.child(text).into_any_element();
         }
         self.emoji_seq += 1;
         let key = key.clone();
-        let d = div().id(("spoiler", self.emoji_seq)).flex_none().whitespace_nowrap();
+        let d = unbroken(div().id(("spoiler", self.emoji_seq)).flex_none(), &text);
         let d = round_edges(style_text(d, st, mono), edge);
         if hidden {
             d.bg(spoiler_hidden())

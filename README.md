@@ -110,6 +110,7 @@ Before working on the code, read [CLAUDE.md](CLAUDE.md).
 
 ```
 crates/guild-core       protocol, permissions, reactions, reconciliation, client, mock network, demo
+crates/guild-core-*     the seven crates it's built on (docs/design/core-crates.md)
 crates/guild-signalcli  backend that drives signal-cli over JSON-RPC (fallback, used by guild-admind)
 crates/guild-admind     headless admin that keeps servers' groups in line, for an always-on box
 apps/desktop            GPUI desktop app
@@ -256,7 +257,7 @@ first run. Graphics © Twitter, Inc and other contributors, CC-BY 4.0.
 
 * `crates/guild-core/tests/stages.rs`: end-to-end scenarios for each
   feature stage on the mock network.
-* `crates/guild-core/tests/props.rs`: property tests (proptest). They cover:
+* `crates/guild-core/tests/it/props.rs`: property tests (proptest). They cover:
   * manifest updates never let anyone escalate
   * control messages survive chunking and reordering
   * emoji segmentation is lossless

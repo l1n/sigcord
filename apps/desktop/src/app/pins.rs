@@ -33,7 +33,7 @@ impl GuildApp {
         }
         let g = self.selected_gid()?;
         let pinned = self.client.pinned(&g);
-        let mut list = div().id("pins-list").max_h(px(520.)).overflow_y_scroll().p_2().flex().flex_col().gap_2();
+        let mut list = div().id("pins-list").max_h(self.list_height(520., 116.)).overflow_y_scroll().p_2().flex().flex_col().gap_2();
         if pinned.is_empty() {
             list = list.child(
                 div()

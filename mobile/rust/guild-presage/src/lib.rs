@@ -64,7 +64,6 @@ mod sessions_tests;
 mod sim;
 
 use async_trait::async_trait;
-use futures::StreamExt;
 use std::ops::ControlFlow;
 use guild_core::at_rest::Vault;
 use guild_core::backend::*;
@@ -150,6 +149,7 @@ pub(crate) fn other(e: impl std::fmt::Display) -> BackendError {
 
 enum Cmd {
     HistorySettled,
+    CatchUp,
     /// Core has this one and all before it on its disk (unsaved.rs).
     Saved(u64),
     /// Someone takes events now: connect and receive.
@@ -525,6 +525,10 @@ impl Backend for PresageBackend {
         true
     }
 
+    fn catch_up(&self) {
+        let _ = self.tx.send(Cmd::CatchUp);
+    }
+
     async fn react(&self, group: &GroupId, target: &MessageRef, emoji: &str, remove: bool) -> BResult<u64> {
         let (g, t, e) = (*group, target.clone(), emoji.to_string());
         self.call(move |r| Cmd::React(g, t, e, remove, r)).await
@@ -854,6 +858,8 @@ pub(crate) struct State {
     misses: profile_misses::Misses,
     /// Groups stored without announcement-only, fetched once (stored_group.rs).
     filled: stored_group::Tried,
+    /// Start the connection over (`Backend::catch_up`).
+    catch_up: tokio::sync::Notify,
 }
 
 /// presage's linking, but for the tests' accounts (offline.rs).
@@ -925,6 +931,10 @@ async fn run_actor(m: Mgr, mut rx: mpsc::UnboundedReceiver<Cmd>, ev: mpsc::Unbou
             transfer::run::settled(&files);
             continue;
         }
+        if let Cmd::CatchUp = cmd {
+            st.catch_up.notify_one();
+            continue;
+        }
         if let Cmd::LinkAgain(r) = cmd {
             let m = cur.borrow().clone();
             if online {
@@ -974,7 +984,7 @@ async fn receive_loop(cur: Rc<RefCell<Mgr>>, ev: mpsc::UnboundedSender<BackendEv
     // Times in a row Signal said this device isn't one of the account's.
     let mut refusals = 0;
     loop {
-        let mut through = false;
+        let (mut through, mut asked) = (false, false);
         // Each time: `m` may be new, started over from scratch.
         m.contact_saved().tell(saved.clone());
         match m.receive_messages().await {
@@ -982,7 +992,15 @@ async fn receive_loop(cur: Rc<RefCell<Mgr>>, ev: mpsc::UnboundedSender<BackendEv
                 refusals = 0;
                 // Taking turns with sends (session_lock.rs).
                 let mut stream = session_lock::serialized(stream, m.hold_messages().clone());
-                while let Some(got) = stream.next().await {
+                loop {
+                    let got = match session_lock::next_until(&mut stream, &st.catch_up).await {
+                        session_lock::Next::Got(got) => got,
+                        session_lock::Next::Ended => break,
+                        session_lock::Next::Asked => {
+                            asked = true;
+                            break;
+                        }
+                    };
                     let handling = async {
                         let (item, seen) = match got {
                             session_lock::Got::Item(item, seen) => (item, seen),
@@ -1088,9 +1106,11 @@ async fn receive_loop(cur: Rc<RefCell<Mgr>>, ev: mpsc::UnboundedSender<BackendEv
                     }
                 }
                 let since = *down_since.get_or_insert_with(Instant::now);
-                report_outage(since.elapsed(), false, "message stream ended");
-                if !through {
-                    retry.failed();
+                if !asked {
+                    report_outage(since.elapsed(), false, "message stream ended");
+                    if !through {
+                        retry.failed();
+                    }
                 }
             }
             Err(e) => {
@@ -1112,7 +1132,7 @@ async fn receive_loop(cur: Rc<RefCell<Mgr>>, ev: mpsc::UnboundedSender<BackendEv
         if ev.send(BackendEvent::Connection { connected: false }).is_err() {
             return;
         }
-        let change = retry.pause(&mut watch).await;
+        let change = if asked { Some(reconnect::Change::Asked) } else { retry.pause(&mut watch, &st.catch_up).await };
         if let Some(c) = change {
             tracing::info!("{c}: reconnecting to Signal now");
         }
@@ -1264,7 +1284,7 @@ async fn revision(m: &Mgr, mk: [u8; 32]) -> u32 {
 async fn handle(m: Mgr, cmd: Cmd, ev: mpsc::UnboundedSender<BackendEvent>, st: Rc<State>) {
     match cmd {
         // `run_actor`'s.
-        Cmd::HistorySettled | Cmd::Saved(_) | Cmd::Listen | Cmd::LinkAgain(_) => {}
+        Cmd::HistorySettled | Cmd::CatchUp | Cmd::Saved(_) | Cmd::Listen | Cmd::LinkAgain(_) => {}
         Cmd::Backup(ask) => transfer::backup::answer(&m, ask).await,
         Cmd::Groups(r) => {
             let _ = r.send(list_groups(&m, &st).await);
@@ -1364,7 +1384,7 @@ async fn handle(m: Mgr, cmd: Cmd, ev: mpsc::UnboundedSender<BackendEvent>, st: R
                     return Ok(b);
                 }
                 // Signal caps a sticker at 300 KB.
-                cdn::within(cdn::limit(Some(guild_core::sticker_maker::MAX_BYTES as u64)), async { m.download_sticker(&pid, &key, id).await.map_err(other) }).await
+                cdn::within(cdn::limit(Some(guild_core::backend::STICKER_FILE_MAX as u64)), async { m.download_sticker(&pid, &key, id).await.map_err(other) }).await
             }
             .await;
             let _ = r.send(res);

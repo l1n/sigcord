@@ -20,8 +20,10 @@ const WIDTH: f32 = 560.;
 const PAD: f32 = 12.;
 const GAP: f32 = 4.;
 const COLUMNS: usize = 4;
-/// A picture's square.
-const TILE: f32 = (WIDTH - 2. * PAD - (COLUMNS as f32 - 1.) * GAP - 2.) / COLUMNS as f32;
+/// A picture's square, in a panel that wide.
+fn tile(width: f32) -> f32 {
+    (width - 2. * PAD - (COLUMNS as f32 - 1.) * GAP - 2.) / COLUMNS as f32
+}
 /// An open list is read again at most this often, however fast messages
 /// come in.
 const REST: Duration = Duration::from_secs(1);
@@ -275,6 +277,11 @@ impl GuildApp {
 
     // ------------------------------------------------------------ drawing
 
+    /// The panel's width: less in a window without the room.
+    fn media_width(&self) -> f32 {
+        WIDTH.min(self.window_width() - 32.)
+    }
+
     pub(super) fn render_chat_media(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         // Another chat's by now, or another thread's.
         let here = self.selected_gid();
@@ -311,7 +318,7 @@ impl GuildApp {
                 .absolute()
                 .top(px(52.))
                 .right(px(16.))
-                .w(px(WIDTH))
+                .w(px(self.media_width()))
                 .rounded(px(8.))
                 .bg(t::sidebar())
                 .border_1()
@@ -476,7 +483,7 @@ impl GuildApp {
             .debug_selector(move || format!("media-{at}-{place}"))
             .group(group.clone())
             .relative()
-            .size(px(TILE))
+            .size(px(tile(self.media_width())))
             .flex_none()
             .rounded(px(4.))
             .overflow_hidden()

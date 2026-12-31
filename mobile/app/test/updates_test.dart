@@ -177,8 +177,9 @@ class FakeNative extends UpdateNative {
   }
 
   @override
-  Future<String> moveOpen({required String backup, required String key, required String me, required bool demo}) async {
-    asked.add('move open $backup $key $me $demo');
+  Future<String> moveOpen(
+      {required String backup, required String key, required String me, required bool demo, required String theme, required bool lock}) async {
+    asked.add('move open $backup $key $me $demo $theme $lock');
     return openProblem;
   }
 
@@ -407,7 +408,7 @@ void main() {
       native.problem = UpdateNative.move;
       await w.start();
       await w.install();
-      native.moveProblem = 'The file says it’s the new sigcord (app.sigcord), but isn’t signed with sigcord’s key.';
+      native.moveProblem = 'The file says it’s the new sigcord (com.noblejury.sigcord), but isn’t signed with sigcord’s key.';
       await w.installNewApp();
       expect((w.newApp, w.moveError), ('failed', native.moveProblem));
       native.moveProblem = '';
@@ -825,7 +826,7 @@ void main() {
     expect(find.text('chat'), findsOneWidget);
   });
 
-  testWidgets('the move: the banner says so, and its screen backs up, installs the new app, opens it with the backup',
+  testWidgets('the move: the banner says so, and its screen installs the new app and opens it to be linked',
       (tester) async {
     // Tall enough for the whole move screen (its list builds what's on screen).
     tester.view.physicalSize = const Size(800, 2400);
@@ -839,19 +840,10 @@ void main() {
       ..problem = UpdateNative.move;
     final w = UpdateWatcher(call: bridge.call, callApart: bridge.apart, changes: bridge.changes.stream, native: native, config: () async => cfg);
     addTearDown(w.dispose);
-    var backups = 0;
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: Column(children: [
-          UpdateBanner(
-            updates: w,
-            backup: (_) async {
-              backups++;
-              return (path: '/data/data/old/files/backups/b.sgbackup', key: 'KEY-$backups');
-            },
-            me: 'ACI',
-            demo: true,
-          ),
+          UpdateBanner(updates: w),
           const Text('chat'),
         ]),
       ),
@@ -867,22 +859,16 @@ void main() {
     await tester.tap(find.text('Show me'));
     await tester.pumpAndSettle();
     expect(find.text('sigcord has moved'), findsOneWidget);
-    for (final step in ['Back up', 'Install the new app', 'Open it', 'Link and restore there']) {
+    for (final step in ['Install the new app', 'Link it', 'Bring everything over', 'This copy stops']) {
       await tester.scrollUntilVisible(find.text(step), 100);
       expect(find.text(step), findsOneWidget);
     }
     Finder button(String label) => find.ancestor(of: find.text(label), matching: find.byWidgetPredicate((w) => w is ButtonStyleButton));
     bool enabled(String label) => tester.widget<ButtonStyleButton>(button(label)).enabled;
 
-    // Nothing to open yet: no backup, no new app.
+    // Nothing to open yet.
     await tester.scrollUntilVisible(find.text('Open the new sigcord'), 100);
     expect(enabled('Open the new sigcord'), false);
-
-    await tester.ensureVisible(find.text('Create backup'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Create backup'));
-    await tester.pumpAndSettle();
-    expect((backups, find.text('Backed up').evaluate().length), (1, 1));
 
     await tester.ensureVisible(find.text('Install'));
     await tester.pumpAndSettle();
@@ -900,38 +886,8 @@ void main() {
     expect(enabled('Open the new sigcord'), true);
     await tester.tap(find.text('Open the new sigcord'));
     await tester.pumpAndSettle();
-    expect(native.asked.last, 'move open /data/data/old/files/backups/b.sgbackup KEY-1 ACI true');
-    expect(find.text('Opened: carry on there.'), findsOneWidget);
+    expect(native.asked.last, 'open new', reason: 'with nothing: it has to be linked first');
     expect(native.asked.where((a) => a.startsWith('install')), isEmpty);
-  });
-
-  testWidgets('the move: opening the new app can fail, and says why', (tester) async {
-    // Tall enough for the whole move screen (its list builds what's on screen).
-    tester.view.physicalSize = const Size(800, 2400);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final dir = Directory.systemTemp.createTempSync('sg-updates-move');
-    addTearDown(() => dir.deleteSync(recursive: true));
-    final native = FakeNative(dir.path)
-      ..openProblem = 'The new sigcord isn’t installed yet, or isn’t signed with sigcord’s key.'
-      ..moveState_ = {'old': true, 'moved': false, 'installed': true, 'pinned': true};
-    final w = UpdateWatcher(call: FakeBridge().call, callApart: FakeBridge().apart, changes: const Stream.empty(), native: native, config: () async => cfg);
-    addTearDown(w.dispose);
-    await tester.pumpWidget(MaterialApp(
-      home: MoveScreen(updates: w, backup: (_) async => (path: '/p', key: 'k'), me: 'ACI'),
-    ));
-    await tester.pumpAndSettle();
-    expect(find.text('Installed'), findsOneWidget, reason: 'installed already (asked natively)');
-    await tester.ensureVisible(find.text('Create backup'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Create backup'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Open the new sigcord'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Open the new sigcord'));
-    await tester.pumpAndSettle();
-    expect(native.asked.last, 'move open /p k ACI false');
-    expect(find.text(native.openProblem), findsOneWidget);
   });
 
   testWidgets('the move: Stop this copy now asks first, then stops it', (tester) async {
@@ -946,7 +902,7 @@ void main() {
     addTearDown(w.dispose);
     await tester.pumpWidget(MaterialApp(home: MoveScreen(updates: w)));
     await tester.pumpAndSettle();
-    expect(find.text('Create backup'), findsNothing, reason: 'no backup offered without a store');
+    expect(find.widgetWithText(FilledButton, 'Bring everything over'), findsNothing, reason: 'without a store');
     await tester.ensureVisible(find.text('Stop this copy now'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Stop this copy now'));
@@ -959,7 +915,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Stop this copy'));
     await tester.pumpAndSettle();
-    expect((native.asked.last, w.moved), ('move stop', true));
+    expect(w.moved, true, reason: 'and stopHere does the rest (bring_over_test.dart)');
   });
 
   // Do Not Disturb and notification profiles (the computer keeps to its

@@ -1,0 +1,46 @@
+{
+ "about": "What a message box's panel offers, a chat's and a thread's: a GIF and a sticker go at once, so not in an edit or while slowmode holds what we send.",
+ "core": "guild_core::picker::choices",
+ "pure": "picker_choices",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "editing": false,
+    "now": true
+   },
+   "out": [
+    "emoji",
+    "gifs",
+    "stickers"
+   ]
+  },
+  {
+   "in": {
+    "editing": false,
+    "now": false
+   },
+   "out": [
+    "emoji"
+   ]
+  },
+  {
+   "in": {
+    "editing": true,
+    "now": true
+   },
+   "out": [
+    "emoji"
+   ]
+  },
+  {
+   "in": {
+    "editing": true,
+    "now": false
+   },
+   "out": [
+    "emoji"
+   ]
+  }
+ ]
+}

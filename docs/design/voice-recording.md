@@ -41,7 +41,10 @@ this one makes the phone's 64, the same on both.
   (`paste::upload_refusal`: permission, a forum's own composer, a
   timeout). It goes alone, as in Signal Desktop: not while files wait
   above the composer (`ALONE`). Slowmode holds the send, not the
-  recording, as it holds files.
+  recording, as it holds files. The phones ask the same rule
+  (`voice_refusal`); their microphone was off while slowmode counted
+  down. Let go of then, it waits above the box, with core's words for how
+  long, and Send is free once it's over.
 - **How long.** Under 0.6 s is a slip, not a message (`TOO_SHORT`). An hour
   is the most, as in Signal Desktop: the recording stops there and waits
   in review (`AT_LIMIT`).

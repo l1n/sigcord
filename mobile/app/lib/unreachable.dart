@@ -24,7 +24,7 @@ class CantLoadHere extends StatelessWidget {
       excludeSemantics: true,
       onTap: store.retryFiles,
       child: Material(
-        color: Palette.sidebar,
+        color: Palette.on(context).sidebar,
         borderRadius: BorderRadius.circular(8),
         child: InkWell(
           borderRadius: BorderRadius.circular(8),

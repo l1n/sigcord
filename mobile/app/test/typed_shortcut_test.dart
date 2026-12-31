@@ -1,7 +1,7 @@
 // +:emoji: and s/old/new typed in a composer, and the emoji suggestions a
 // ":" opens: the app hands core the text and what was newest on screen,
 // and draws its list. Which text and which message are core's (its
-// tests/typed_shortcut.rs). The session is a fake.
+// tests/it/typed_shortcut.rs). The session is a fake.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';

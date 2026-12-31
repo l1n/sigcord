@@ -19,22 +19,6 @@
 use super::*;
 use crate::engine::Hold;
 
-impl From<Hold> for ClientError {
-    fn from(h: Hold) -> Self {
-        match h {
-            Hold::TimedOut { until } => ClientError::TimedOut { until },
-            Hold::Slowmode { wait } => ClientError::Slowmode { wait },
-            Hold::Rules => ClientError::RulesFirst,
-            Hold::Onboarding => ClientError::OnboardFirst,
-            Hold::NoSend => ClientError::NoSend,
-            Hold::NotJoined { server } => ClientError::NotJoined { server },
-            Hold::AdminsOnly { server } => ClientError::AdminsOnly { server },
-            Hold::AgeGate => ClientError::AgeGate,
-            Hold::NoReact => ClientError::NoReact,
-        }
-    }
-}
-
 impl Client {
     /// Whether we may react to `target` (or take ours back, with `add`
     /// false): the chat's `can_react`, its age gate, and not in an

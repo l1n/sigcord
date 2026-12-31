@@ -77,6 +77,14 @@ pub(super) struct Viewer {
     unsent: Option<Unsent>,
 }
 
+#[cfg(test)]
+impl Viewer {
+    /// How far it's zoomed, and whether the picture is in.
+    pub(super) fn debug_zoom(&self) -> (f32, bool) {
+        (self.zoom, self.dims.is_some())
+    }
+}
+
 /// The viewer, and the emoji card (one field on GuildApp).
 #[derive(Default)]
 pub(super) struct Viewing {
@@ -194,14 +202,19 @@ pub(super) fn key(k: &Keystroke, mac: bool) -> Option<VKey> {
     let m = &k.modifiers;
     let cmd = (if mac { m.platform && !m.control } else { m.control && !m.platform }) && !m.alt && !m.function;
     let plain = !m.control && !m.alt && !m.platform && !m.shift && !m.function;
+    // The keys that zoom the app (zoom.rs) zoom the picture here.
+    if let Some(turn) = crate::zoom::key(k, mac) {
+        use guild_core::zoom::Turn;
+        return Some(match turn {
+            Turn::In => VKey::ZoomIn,
+            Turn::Out => VKey::ZoomOut,
+            Turn::Actual => VKey::Fit,
+        });
+    }
     match k.key.as_str() {
         "escape" if plain => Some(VKey::Close),
         "left" if plain => Some(VKey::Prev),
         "right" if plain => Some(VKey::Next),
-        // ⌘+ is ⌘= on most layouts, with or without Shift.
-        "=" | "+" if cmd => Some(VKey::ZoomIn),
-        "-" if cmd && !m.shift => Some(VKey::ZoomOut),
-        "0" if cmd && !m.shift => Some(VKey::Fit),
         "c" if cmd && !m.shift => Some(VKey::Copy),
         "s" if cmd && !m.shift => Some(VKey::Save),
         "space" if plain => Some(VKey::PlayPause),
@@ -826,6 +839,12 @@ impl GuildApp {
         if let Some(a) = last {
             self.view_attachment(AttSrc::Remote(a), window, cx);
         }
+    }
+
+    /// The channel's newest message is a picture, and it's here to draw.
+    #[allow(dead_code)]
+    pub fn debug_last_image_in(&self) -> bool {
+        self.messages.last().and_then(|m| m.attachments.last()).is_some_and(|a| matches!(self.attachments.get(&AttSrc::Remote(a.clone()).key()), Some(Loaded::Image(..))))
     }
 
     /// Zoomed `k` about the area's middle, then panned by `d`.

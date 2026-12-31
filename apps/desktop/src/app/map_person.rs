@@ -40,7 +40,7 @@ impl GuildApp {
 
     /// The open chat is on screen, in front: what comes in it is read.
     pub(super) fn chat_in_sight(&self) -> bool {
-        self.window_active && self.map.is_none()
+        self.window_active && self.map.is_none() && !self.nav.narrow.covered
     }
 
     /// The friend map is on screen, in front.

@@ -145,6 +145,36 @@ pub(crate) fn serialized<S: Stream>(stream: S, held: Arc<AtomicBool>) -> Seriali
     Serialized { inner: Box::pin(stream), failed: VecDeque::new(), ready: VecDeque::new(), held, tap: tap::dispatch(), lock: lock(), guard: None, waiting: None, spawned: LocalSet::new(), done: false }
 }
 
+/// What came of waiting for the stream's next.
+pub(crate) enum Next<T> {
+    Got(Got<T>),
+    Ended,
+    Asked,
+}
+
+/// The next of `stream`, unless we're `asked` to stop first. Then presage
+/// finishes the envelope it's on: it may have told Signal it has it.
+pub(crate) async fn next_until<S: Stream>(stream: &mut Serialized<S>, asked: &tokio::sync::Notify) -> Next<S::Item> {
+    let mut ask = std::pin::pin!(asked.notified());
+    let mut due = false;
+    std::future::poll_fn(move |cx| {
+        due = due || ask.as_mut().poll(cx).is_ready();
+        match Pin::new(&mut *stream).poll_next(cx) {
+            Poll::Ready(Some(got)) => {
+                if due {
+                    // Still to be done, once the caller is back for more.
+                    asked.notify_one();
+                }
+                Poll::Ready(Next::Got(got))
+            }
+            Poll::Ready(None) => Poll::Ready(Next::Ended),
+            Poll::Pending if due && !busy() => Poll::Ready(Next::Asked),
+            Poll::Pending => Poll::Pending,
+        }
+    })
+    .await
+}
+
 /// presage has begun something that only polling its stream ends, and that
 /// others wait for.
 fn busy() -> bool {
@@ -297,6 +327,47 @@ mod tests {
             to.decrypt(&from.addr, &m).await.unwrap();
         }
         (us, friend)
+    }
+
+    /// Asked to start over in the middle of an envelope, the stream ends
+    /// only after it: presage may have told Signal it has it.
+    #[tokio::test]
+    async fn asked_to_stop_it_finishes_the_envelope() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (asked, go) = (Rc::new(tokio::sync::Notify::new()), Rc::new(tokio::sync::Notify::new()));
+                let g = go.clone();
+                let opens = futures::stream::unfold(0, move |n| {
+                    let g = g.clone();
+                    async move {
+                        if n == 1 {
+                            // Only the first ever comes.
+                            std::future::pending::<()>().await;
+                        }
+                        let open = async { g.notified().await };
+                        open.instrument(tracing::info_span!(target: "libsignal_service::cipher", "open_envelope", envelope = "Envelope { source_address: None, source_device: 0, server_guid: None, client_timestamp: 1, content: 1 bytes, }")).await;
+                        Some(("a message", n + 1))
+                    }
+                });
+                let mut s = serialized(opens, Default::default());
+                let a = asked.clone();
+                let next = spawn_local(async move {
+                    let first = next_until(&mut s, &a).await;
+                    let first = matches!(first, Next::Got(Got::Item("a message", _)));
+                    (first, matches!(next_until(&mut s, &a).await, Next::Asked))
+                });
+                for _ in 0..20 {
+                    yield_now().await;
+                }
+                asked.notify_one();
+                for _ in 0..20 {
+                    yield_now().await;
+                }
+                assert!(!next.is_finished(), "it's in the middle of one");
+                go.notify_one();
+                assert_eq!(tokio::time::timeout(std::time::Duration::from_secs(5), next).await.unwrap().unwrap(), (true, true));
+            })
+            .await;
     }
 
     async fn maybe_locked<T>(locked: bool, f: impl Future<Output = T>) -> T {

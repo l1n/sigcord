@@ -127,8 +127,13 @@ class NativeLog implements LogSource {
   @override
   Future<void> clear() async => _lib.clear();
 
+  /// Tests hear the lines here.
+  @visibleForTesting
+  static void Function(String tag, String msg)? heard;
+
   /// A line from Dart; nothing if the library isn't there (tests).
   static void log(int level, String tag, String msg) {
+    heard?.call(tag, msg);
     try {
       final t = tag.toNativeUtf8(), m = msg.toNativeUtf8();
       try {

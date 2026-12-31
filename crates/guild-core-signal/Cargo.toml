@@ -1,0 +1,43 @@
+[package]
+name = "guild-core-signal"
+description = "What a Signal connection needs: the backend's trait, what it sends and gets, the outbox."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+guild-core-files = { path = "../guild-core-files" }
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+base64.workspace = true
+flate2.workspace = true
+thiserror.workspace = true
+async-trait.workspace = true
+tracing.workspace = true
+hex.workspace = true
+anyhow.workspace = true
+zeroize = "1"
+unicode-segmentation = "1"
+# Profile photos: decode what the person picks, crop, scale and re-encode
+# as JPEG (dropping EXIF and other metadata). The same image crate and
+# version the desktop app already builds through GPUI.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+# A camera's colours as the screen's (chat_style/photo.rs): the image crate
+# brings it already.
+moxcms = "0.8"
+
+# In a browser, tokio is the page's event loop, std has files and clocks, and
+# the ciphers aren't assembly (docs/design/web.md, The platform layer).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio.workspace = true
+verified-garbage = "0.1.1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-tokio = { path = "../web-tokio" }
+web-std = { path = "../web-std" }
+web-crypto = { path = "../web-crypto" }
+uuid = { version = "1", features = ["js"] }
+
+[dev-dependencies]
+proptest = "1"

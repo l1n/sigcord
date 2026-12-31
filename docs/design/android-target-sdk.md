@@ -26,14 +26,22 @@
   lists themselves (which turns off the list's own safe padding) and
   their last row would sit under the bar. With the keyboard up the
   wrapper adds nothing (the keyboard covers the bar), so the composer
-  still sits right on the keyboard. The status bar is untouched: app bars
-  and the viewers already pad for it.
+  still sits right on the keyboard. The status bar takes no room of its
+  own: app bars and the viewers already pad for it.
 - The bar's buttons get the theme's contrast (light on a dark theme), and
-  no scrim, since our own background is behind them.
+  no scrim, since our own background is behind them. So does the clock, on
+  iPhones too, where there's no app bar to say it: the open channel list,
+  a story, a call, a picture. Said nowhere, it stayed as the last screen
+  had it, dark on black, or white on white once a light theme came on.
 - A screen of one colour to its edges whatever the theme (the image viewer,
   stories, a photo's crop, a call) wraps itself in `BehindBars`: the bar is
   on that colour while it's the screen showing. It was on a grey strip of
-  the theme's, under a picture on black.
+  the theme's, under a picture on black. The trays (`trays.dart`) are of
+  several colours: they give it what's at their foot, which goes on behind
+  the bar and slides with them, as on an iPhone, whose bar has nothing
+  behind it but the app.
+- A chat with a wallpaper goes on under the bar (`under`) and keeps clear
+  of it by itself, trays and all: a photo has no one colour for a strip.
 - Native windows pad themselves: the view-once video's ✕ by the bars and
   cutout (`ViewOnceActivity`); the captcha page was already
   `fitsSystemWindows`.

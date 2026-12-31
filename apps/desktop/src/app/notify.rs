@@ -218,6 +218,7 @@ pub(super) fn show_system(n: SystemNotification, ring: bool, toast: Option<Toast
 }
 
 /// An update is ready; a click brings the app forward, to its bar.
+#[cfg_attr(feature = "app-store", allow(dead_code))]
 pub fn show_update(title: String, body: String, cx: &mut App) {
     show_system(SystemNotification { tag: "sigcord-update".into(), title: title.into(), body: body.into(), actions: vec![] }, false, None, cx);
 }
@@ -604,7 +605,7 @@ impl GuildApp {
                     cx.notify();
                 }))
                 .children(items);
-            return Some(deferred(anchored().position(menu.at).snap_to_window_with_margin(px(8.)).child(panel)).with_priority(2).into_any_element());
+            return Some(deferred(anchored().position(menu.at).snap_to_window_with_margin(px(8.)).child(narrow::within(panel, px(self.window_height())))).with_priority(2).into_any_element());
         }
         let items = self.notify_rows("chan-menu", &menu.group, &place, |this, page| {
             if let Some(m) = this.chan_menu.as_mut() {
@@ -678,7 +679,7 @@ impl GuildApp {
             .children(style)
             .children(manage_items)
             .children(copy_ids);
-        Some(deferred(anchored().position(menu.at).snap_to_window_with_margin(px(8.)).child(panel)).with_priority(2).into_any_element())
+        Some(deferred(anchored().position(menu.at).snap_to_window_with_margin(px(8.)).child(narrow::within(panel, px(self.window_height())))).with_priority(2).into_any_element())
     }
 }
 

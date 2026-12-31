@@ -475,7 +475,7 @@ fn the_place_read_stays_as_older_ones_come_in(cx: &mut TestAppContext) {
     s.demo.you.mark_read(&s.gid("memes"));
     s.update(|a, _, cx| {
         a.debug_select_channel("memes", cx);
-        a.msg_limit = 60;
+        a.held.limit = 60;
         a.reload_messages();
     });
     s.draw();

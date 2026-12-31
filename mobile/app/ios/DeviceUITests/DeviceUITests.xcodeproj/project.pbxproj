@@ -13,6 +13,7 @@
 		445643480000000000000012 /* PhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 445643480000000000000013 /* PhoneUITests.swift */; };
 		445643480000000000000014 /* PickUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 445643480000000000000015 /* PickUITests.swift */; };
 		445643480000000000000016 /* LockUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 445643480000000000000017 /* LockUITests.swift */; };
+		445643480000000000000018 /* StartUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 445643480000000000000019 /* StartUITests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -22,6 +23,7 @@
 		445643480000000000000013 /* PhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneUITests.swift; sourceTree = "<group>"; };
 		445643480000000000000015 /* PickUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PickUITests.swift; sourceTree = "<group>"; };
 		445643480000000000000017 /* LockUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockUITests.swift; sourceTree = "<group>"; };
+		445643480000000000000019 /* StartUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartUITests.swift; sourceTree = "<group>"; };
 		445643480000000000000003 /* DeviceUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DeviceUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -45,6 +47,7 @@
 				445643480000000000000013 /* PhoneUITests.swift */,
 				445643480000000000000015 /* PickUITests.swift */,
 				445643480000000000000017 /* LockUITests.swift */,
+				445643480000000000000019 /* StartUITests.swift */,
 				445643480000000000000006 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -115,6 +118,7 @@
 				445643480000000000000012 /* PhoneUITests.swift in Sources */,
 				445643480000000000000014 /* PickUITests.swift in Sources */,
 				445643480000000000000016 /* LockUITests.swift in Sources */,
+				445643480000000000000018 /* StartUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

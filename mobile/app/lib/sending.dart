@@ -59,7 +59,19 @@ class SendingActions {
 
   /// Held up by Signal's spam check: answer it (then it goes by itself).
   final void Function(BuildContext)? verify;
+
+  /// What one of core's offers does ([offersOf]).
+  VoidCallback? of(BuildContext context, Json offer) => switch (offer['does']) {
+        'verify' => verify == null ? null : () => verify!(context),
+        'retry' => retry,
+        'delete' => delete,
+        _ => cancel,
+      };
 }
+
+/// What can be done about a message in the state [s], in order: core's
+/// (`guild_core::send_offers`), each {does, label}.
+List<Json> offersOf(Json s) => [for (final o in (s['offers'] as List?) ?? const []) (o as Map).cast<String, dynamic>()];
 
 /// A file of a message: faded, with its strip over it, while the message
 /// is sending. Always the same shape in the tree, so the file's picture
@@ -107,6 +119,23 @@ class SendingFade extends StatelessWidget {
   Widget build(BuildContext context) => Opacity(opacity: sending ? 0.5 : 1, child: child);
 }
 
+/// [builder] with [msg]'s latest state while it's sending ({} once it's
+/// sent), as a screen reader's actions follow it. Always the same shape in
+/// the tree, as [SendingFade].
+class SendingState extends StatelessWidget {
+  const SendingState({super.key, required this.msg, required this.builder, required this.child});
+  final Json msg;
+  final Widget Function(Json state, Widget child) builder;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<Json>(
+        valueListenable: msg['sending'] is Map ? Uploads.of(msg) : const AlwaysStoppedAnimation<Json>({}),
+        builder: (_, s, child) => builder(s, child!),
+        child: child,
+      );
+}
+
 /// For a sending message with no file to put it over: view-once's strip,
 /// or a text's "Couldn't send" once it fails (nothing while it goes).
 class SendingLine extends StatelessWidget {
@@ -131,6 +160,8 @@ class SendingStrip extends StatelessWidget {
 
   /// Drawn over a file (dark, white text) rather than as a line.
   final bool over;
+
+  static const _icons = {'verify': Icons.verified_user_outlined, 'retry': Icons.refresh_rounded, 'delete': Icons.delete_outline_rounded};
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) => _row(context, box.maxWidth < 240));
@@ -191,14 +222,7 @@ class SendingStrip extends StatelessWidget {
             ]),
           )),
         ),
-        // Held up by Signal's spam check: Verify answers it and sends it
-        // again. Retry stays, so it's never stuck if Signal keeps turning
-        // answers down (it may just ask again).
-        if (s['verify'] == true)
-          button('Verify', Icons.verified_user_outlined, actions.verify == null ? null : () => actions.verify!(context), const ValueKey('send-verify')),
-        // Its file gone before our copy was made: there's nothing to retry.
-        if (s['file_gone'] != true) button('Retry', Icons.refresh_rounded, actions.retry, const ValueKey('send-retry')),
-        button('Delete', Icons.delete_outline_rounded, actions.delete, const ValueKey('send-delete')),
+        for (final o in offersOf(s)) button(o['label'] as String, _icons[o['does']]!, actions.of(context, o), ValueKey('send-${o['does']}')),
       ];
     } else {
       final p = (s['percent'] as num?)?.toInt();
@@ -222,11 +246,11 @@ class SendingStrip extends StatelessWidget {
         Expanded(
           child: Text(bytes == null ? label : '$label · $bytes', maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
         ),
-        if (s['can_cancel'] == true)
+        for (final o in offersOf(s))
           IconButton(
-            key: const ValueKey('send-cancel'),
-            tooltip: 'Cancel upload',
-            onPressed: actions.cancel,
+            key: ValueKey('send-${o['does']}'),
+            tooltip: o['label'] as String,
+            onPressed: actions.of(context, o),
             icon: Icon(Icons.close_rounded, size: 18, color: fg),
             visualDensity: VisualDensity.compact,
             constraints: const BoxConstraints(minWidth: 28, minHeight: 32),

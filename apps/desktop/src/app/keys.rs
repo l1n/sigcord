@@ -130,6 +130,9 @@ pub struct KeyState {
     /// The composer's open picker has the keyboard (its search box): its
     /// own key shuts it, another's switches, as in Discord.
     pub picker: bool,
+    /// The open thread's composer has the keyboard: the pickers' keys open
+    /// its.
+    pub thread: bool,
     /// The keyboard is in an open menu or panel (popup.rs).
     pub popup: bool,
 }
@@ -193,9 +196,9 @@ pub fn route(k: &Keystroke, st: &KeyState) -> Option<Nav> {
         }
     }
     // The composer's pickers fill the composer: not from another field
-    // (but from their own search box).
+    // (but from their own search box). A thread's fill its own.
     let composing = matches!(st.focus, Focus::Nothing | Focus::Composer { .. }) || (st.focus == Focus::Control && !st.popup);
-    if cmd && !m.alt && !m.shift && (composing || st.picker) && st.composer {
+    if cmd && !m.alt && !m.shift && (st.thread || ((composing || st.picker) && st.composer)) {
         match key {
             "e" => return Some(Nav::Picker(Pick::Emoji)),
             "g" => return Some(Nav::Picker(Pick::Gif)),
@@ -371,6 +374,8 @@ pub fn shortcuts(mac: bool) -> Vec<(&'static str, String)> {
         ("Next or previous button", format!("Tab / {}", chord(mac, &["shift", "Tab"]))),
         ("Next or previous message or channel (on one)", format!("{} / {}", chord(mac, &["down"]), chord(mac, &["up"]))),
         ("What a right click opens", if mac { "⌃↩".to_string() } else { chord(mac, &["shift", "F10"]) }),
+        (guild_core::zoom::SHORTCUT, format!("{} / {}", chord(mac, &["cmd", "+"]), chord(mac, &["cmd", "−"]))),
+        (guild_core::zoom::SHORTCUT_ACTUAL, chord(mac, &["cmd", "0"])),
         ("Debug log", chord(mac, &["cmd", "shift", "L"])),
         ("Show these shortcuts", chord(mac, &["cmd", "/"])),
     ]
@@ -389,6 +394,8 @@ pub struct NavState {
     pub(super) by_keyboard: super::by_keyboard::ByKeyboard,
     /// The member list put away (Ctrl/⌘+U, or the header's button).
     pub(super) members_hidden: bool,
+    /// What gives way in a narrow window (narrow.rs).
+    pub(super) narrow: super::narrow::Narrow,
     /// The composer was drawn at the last frame, and we may post there.
     pub(super) composer_live: bool,
     /// Where each channel was scrolled to (spots.rs).
@@ -488,12 +495,17 @@ impl GuildApp {
         let call = self.call.state.direct.holds_mic() || self.call.state.live.is_some();
         let ringing = self.call.state.card().is_some();
         let picker = match self.composer_picker {
-            Some(ComposerPicker::Emoji) => self.emoji_search.has_keyboard(window, cx),
-            Some(ComposerPicker::Gifs) => self.gif.has_keyboard(window, cx),
-            Some(ComposerPicker::Stickers) => self.stickers.has_keyboard(window, cx),
+            Some(ComposerPicker::Emoji(_)) => self.emoji_search.has_keyboard(window, cx),
+            Some(ComposerPicker::Gifs(_)) => self.gif.has_keyboard(window, cx),
+            Some(ComposerPicker::Stickers(_)) => self.stickers.has_keyboard(window, cx),
             Some(ComposerPicker::Plus(_)) | None => false,
         };
-        KeyState { mac: cfg!(target_os = "macos"), focus, reply: self.reply.is_some(), dialog, inbox: self.nav.inbox.is_some(), media: self.chat_media.is_some(), composer: self.nav.composer_live, call, ringing, picker, popup: false }
+        KeyState { mac: cfg!(target_os = "macos"), focus, reply: self.reply.is_some(), dialog, inbox: self.nav.inbox.is_some(), media: self.chat_media.is_some(), composer: self.nav.composer_live, call, ringing, picker, thread: self.thread_box_focused(window, cx), popup: false }
+    }
+
+    /// The open thread's composer has the keyboard.
+    fn thread_box_focused(&self, window: &Window, cx: &App) -> bool {
+        self.thread.as_ref().is_some_and(|t| t.composer.read(cx).focus_handle(cx).is_focused(window))
     }
 
     pub(super) fn do_nav(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
@@ -549,7 +561,7 @@ impl GuildApp {
             }
             Nav::Shortcuts => self.show_shortcuts(window, cx),
             Nav::DebugLog => self.open_debug_log(window, cx),
-            Nav::Picker(p) => self.toggle_picker_key(p, cx),
+            Nav::Picker(p) => self.toggle_picker_key(p, window, cx),
             Nav::TogglePins => {
                 if self.current_channel().is_some() && !self.call_view_open() {
                     // As the header's pin button.
@@ -564,14 +576,14 @@ impl GuildApp {
                 // The box is in the chat's header: not there in a call view.
                 if self.current_channel().is_some() && !self.call_view_open() {
                     self.close_switcher(window, cx);
+                    self.uncover_chat(cx);
                     self.search_input.update(cx, |s, cx| s.focus(window, cx));
                     cx.notify();
                 }
             }
             Nav::ToggleMembers => {
                 if self.selected_server != HOME {
-                    self.nav.members_hidden = !self.nav.members_hidden;
-                    cx.notify();
+                    self.toggle_members(cx);
                 }
             }
             Nav::Page { up } => self.scroll_page(up, cx),
@@ -622,23 +634,25 @@ impl GuildApp {
         }
     }
 
-    /// Ctrl/⌘+E, G or S: the composer's picker opens, or closes if open.
-    /// Stickers are a server's.
-    fn toggle_picker_key(&mut self, p: Pick, cx: &mut Context<Self>) {
-        let p = match p {
-            Pick::Emoji => ComposerPicker::Emoji,
-            Pick::Gif => ComposerPicker::Gifs,
-            Pick::Sticker => ComposerPicker::Stickers,
+    /// Ctrl/⌘+E, G or S: that picker opens over the box with the keyboard,
+    /// a thread's or the chat's, or closes if open.
+    fn toggle_picker_key(&mut self, p: Pick, window: &Window, cx: &mut Context<Self>) {
+        let at = match self.composer_picker {
+            Some(open) => open.at(),
+            None if self.thread_box_focused(window, cx) => paste::Stage::Thread,
+            None => paste::Stage::Channel,
         };
-        self.composer_picker = if self.composer_picker == Some(p) { None } else { Some(p) };
-        if self.composer_picker == Some(ComposerPicker::Stickers) {
-            self.sticker_picker_opens();
+        // What goes at once waits for slowmode: the message says how long.
+        let group = if at == paste::Stage::Thread { self.thread.as_ref().map(|t| t.group.clone()) } else { self.selected_group.clone() };
+        if p != Pick::Emoji && !self.may_send_now(at) && group.is_some_and(|g| self.slowmode_holds(&g, cx)) {
+            return;
         }
-        // The GIF picker opens on Favourites, or on Search with none saved,
-        // as its button does.
-        if self.composer_picker == Some(ComposerPicker::Gifs) {
-            self.gif.on_search = self.client.gifs().is_empty() && self.client.gif_search_on();
-        }
+        self.composer_picker_closed = None;
+        self.toggle_composer_picker(match p {
+            Pick::Emoji => ComposerPicker::Emoji(at),
+            Pick::Gif => ComposerPicker::Gifs(at),
+            Pick::Sticker => ComposerPicker::Stickers(at),
+        });
         cx.notify();
     }
 
@@ -704,7 +718,9 @@ impl GuildApp {
     /// ↑ in an empty composer: edit our newest message that can be edited
     /// (core's `can_edit`, as the hover's Edit).
     fn edit_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let last = self.messages.iter().rev().find(|m| m.is_me && m.actions.can_edit).cloned();
+        // (The newest may not be held: held.rs.)
+        let newest = self.selected_gid().filter(|_| self.more_below()).map(|g| self.client.messages(&g, older::PAGE, None));
+        let last = newest.as_ref().unwrap_or(&self.messages).iter().rev().find(|m| m.is_me && m.actions.can_edit).cloned();
         if let Some(m) = last {
             if let Some(r) = self.message_ref(&m) {
                 self.start_edit(r, m.source.clone(), m.body.clone(), window, cx);
@@ -748,7 +764,7 @@ mod tests {
     use core::prelude::v1::test;
 
     fn st(focus: Focus) -> KeyState {
-        KeyState { mac: true, focus, reply: false, dialog: false, inbox: false, media: false, composer: true, call: false, ringing: false, picker: false, popup: false }
+        KeyState { mac: true, focus, reply: false, dialog: false, inbox: false, media: false, composer: true, call: false, ringing: false, picker: false, thread: false, popup: false }
     }
     fn on(k: &'static str, s: KeyState) -> Option<Nav> {
         route(&Keystroke::parse(k).unwrap(), &s)
@@ -904,6 +920,9 @@ mod tests {
             assert_eq!(on(k, st(Focus::Switcher)), None, "{k}");
             assert_eq!(on(k, KeyState { composer: false, ..st(Focus::Nothing) }), None, "{k}: no composer to fill");
         }
+        let in_thread = KeyState { thread: true, ..st(Focus::Field) };
+        assert_eq!(on("cmd-e", in_thread), Some(Nav::Picker(Pick::Emoji)), "a thread's box opens its own");
+        assert_eq!(on("cmd-e", KeyState { composer: false, ..in_thread }), Some(Nav::Picker(Pick::Emoji)), "a forum's post too");
         assert_eq!(on("ctrl-e", st(TYPED)), None, "Ctrl+E on a Mac is the line's end");
         assert_eq!(on("cmd-shift-s", st(TYPED)), None);
         let pc = KeyState { mac: false, ..st(TYPED) };

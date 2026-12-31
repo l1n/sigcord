@@ -10,7 +10,9 @@
 import 'package:flutter/material.dart';
 
 import 'copied.dart';
+import 'pure.dart';
 import 'row_sheet.dart';
+import 'screen_reader.dart' show HeldMenu;
 import 'store.dart';
 import 'theme.dart';
 
@@ -83,6 +85,36 @@ Future<void> showCopySheet(BuildContext context, GuildStore store, Json target, 
   ]);
 }
 
+/// Whether Developer Mode is on, known once it's asked for.
+ValueNotifier<bool> _developerMode(GuildStore store) => _modes[store.guild] ??= () {
+      final on = ValueNotifier(false);
+      store.guild.call('developer_mode').then((v) => on.value = v == true, onError: (_) {});
+      return on;
+    }();
+final _modes = Expando<ValueNotifier<bool>>();
+
+/// Something that only Developer Mode has a use for holding: a thread, a
+/// post, a role. [builder] gets what holding it does, null while the mode
+/// is off, and a screen reader, which may have no way to hold, an action.
+class HeldIds extends StatelessWidget {
+  const HeldIds({super.key, required this.store, required this.open, required this.builder});
+
+  /// A thread's or forum post's ([thread] as `threads` lists it): on its
+  /// row, chip or card.
+  HeldIds.thread(BuildContext context, this.store, Json thread, {super.key, required this.builder})
+      : open = (() => showCopySheet(context, store, {'kind': 'thread', 'group': thread['group'], 'thread': thread['id']}, heading: thread['name'] as String?));
+
+  final GuildStore store;
+  final VoidCallback open;
+  final Widget Function(VoidCallback? held) builder;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+        valueListenable: _developerMode(store),
+        builder: (_, on, __) => HeldMenu(open: on ? open : null, name: Pure.spoken('ids'), child: builder(on ? open : null)),
+      );
+}
+
 /// Settings' switch for Developer Mode, read from and kept in core (on
 /// this phone only).
 class DeveloperModeTile extends StatefulWidget {
@@ -115,12 +147,8 @@ class _DeveloperModeTileState extends State<DeveloperModeTile> {
             ? null
             : (v) {
                 setState(() => _on = v);
+                _developerMode(widget.store).value = v;
                 widget.store.guild.call('set_developer_mode', {'on': v});
               },
       );
 }
-
-/// A thread's or forum post's ids ([thread] as `threads` lists it), from a
-/// long-press on its row, chip or card.
-Future<void> showThreadIds(BuildContext context, GuildStore store, Json thread) =>
-    showCopySheet(context, store, {'kind': 'thread', 'group': thread['group'], 'thread': thread['id']}, heading: thread['name'] as String?);

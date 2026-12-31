@@ -18,9 +18,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 
+import 'cards.dart';
 import 'held_rows.dart';
 import 'notice_lift.dart';
 import 'pure.dart';
+import 'skin.dart';
 import 'store.dart' show Json;
 import 'theme.dart';
 
@@ -768,6 +770,8 @@ class _JumpListState extends State<JumpList> {
     final newKey = widget.newKey;
     final label = widget.present ? jumps.presentLabel : null;
     final note = jumps.note;
+    final on = Palette.on(context);
+    final flash = on.wash(Palette.accent, 0x33);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (unread != null)
         UnreadBar(
@@ -798,14 +802,15 @@ class _JumpListState extends State<JumpList> {
                   // Always the same box, so a row's state survives its flash.
                   AnimatedContainer(
                     duration: const Duration(milliseconds: 400),
-                    color: jumps.flashing == key ? Palette.wash(Palette.accent, 0x33) : Palette.wash(Palette.accent, 0x33).withAlpha(0),
+                    // A message on a card shows it there.
+                    color: jumps.flashing == key && on.card == null ? flash : flash.withAlpha(0),
                     child: widget.row(context, idx),
                   ),
                 ]),
               );
             },
           ),
-          if (note != null) Positioned(top: 8, left: 0, right: 0, child: Center(child: JumpNote(text: note))),
+          if (note != null) Positioned(top: 8, left: 0, right: 0, child: OnPaper(Ground.beside, child: Center(child: JumpNote(text: note)))),
           if (label != null)
             // Notices keep above it (notice_lift.dart).
             Positioned(left: 12, right: 12, bottom: 8, child: NoticeClear(child: JumpToPresentBar(label: label, onTap: () => jumps.toNewest()))),
@@ -879,8 +884,8 @@ class NewDivider extends StatelessWidget {
   const NewDivider({super.key});
 
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 10, 12, 2),
+  Widget build(BuildContext context) => OwnCard(pill: true, child: Padding(
+        padding: Palette.on(context).card == null ? const EdgeInsets.fromLTRB(16, 10, 12, 2) : const EdgeInsets.fromLTRB(14, 5, 8, 5),
         child: Row(children: [
           // The red that reads as text: the fill red is too faint on Ash's
           // chat for a hairline.
@@ -891,7 +896,7 @@ class NewDivider extends StatelessWidget {
             child: const Text('NEW', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w800)),
           ),
         ]),
-      );
+      ));
 }
 
 /// The bar over the messages: "4 new messages since 22:15", Mark as read.
@@ -975,9 +980,9 @@ class JumpNote extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
         decoration: BoxDecoration(
-          color: Palette.sidebar,
+          color: Palette.on(context).sidebar,
           borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: Palette.divider),
+          border: Border.all(color: Palette.on(context).divider),
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           Icon(Icons.speaker_notes_off_outlined, size: 15, color: Palette.muted),

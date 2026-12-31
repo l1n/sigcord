@@ -253,6 +253,11 @@ class Pure {
   static Map<String, dynamic> attachMenu({bool thread = false, required bool now}) =>
       (call('attach_menu', {'thread': thread, 'now': now, 'photos': true}) as Map).cast<String, dynamic>();
 
+  /// What a message box's panel offers ("emoji", "gifs", "stickers"),
+  /// [editing] a message, or while one may go [now].
+  static List<String> pickerChoices({required bool editing, required bool now}) =>
+      (call('picker_choices', {'editing': editing, 'now': now}) as List).cast<String>();
+
   /// Said before [what] ("poll" or "view_once") goes while replying to
   /// [who]: it carries no reply, which waits for the next message.
   static String noReply(String what, String who) => call('no_reply', {'what': what, 'who': who}) as String;
@@ -718,6 +723,11 @@ class Pure {
   static String? uploadRefusal(Map<String, dynamic>? chat, {Map<String, dynamic>? thread}) =>
       call('upload_refusal', {'chat': chat, if (thread != null) 'thread': thread}) as String?;
 
+  /// Why a voice message can't be recorded there now; null if it can.
+  /// Slowmode isn't a reason here either.
+  static String? voiceRefusal(Map<String, dynamic>? chat, {Map<String, dynamic>? thread}) =>
+      call('voice_refusal', {'chat': chat, if (thread != null) 'thread': thread}) as String?;
+
   /// Why a paste into the composer of [chat] (or of [thread], when given;
   /// into an edit over it, with [editing]) can't wait there, in the words
   /// a refused paste gets; null if it can. It never depends on what was
@@ -952,6 +962,11 @@ class Pure {
   /// {mark_read, mark_unread}, Discord's casing. Asked once.
   static Map<String, dynamic> get appWords => _appWords ??= (call('app_words') as Map).cast<String, dynamic>();
   static Map<String, dynamic>? _appWords;
+
+  /// {short, full}: sigcord isn't Signal's, for the first screen and for
+  /// About (guild_core::independence). Asked once.
+  static Map<String, dynamic> get independence => _independence ??= (call('independence') as Map).cast<String, dynamic>();
+  static Map<String, dynamic>? _independence;
 
   // What a screen reader says (guild_core::spoken).
 

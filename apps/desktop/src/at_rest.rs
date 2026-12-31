@@ -52,7 +52,7 @@ pub fn start(dir: &std::path::Path, next: impl FnOnce(guild_core::at_rest::Vault
     let place = Place { db: dir.join("store.db"), data: dir.into() };
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let (act, mut acts) = tokio::sync::mpsc::unbounded_channel();
-    let build = crate::updates::Installed::running().map_or_else(|| "dev".to_string(), |i| i.info.build.to_string());
+    let build = crate::installed::Installed::running().map_or_else(|| "dev".to_string(), |i| i.info.build.to_string());
     let back = crate::updates::guard::would_go_back();
     std::thread::spawn(move || {
         let dir = place.db.parent().expect("in a folder").to_path_buf();
@@ -147,7 +147,7 @@ impl OpeningView {
 }
 
 impl Render for OpeningView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::says::afresh();
         let (title, text, buttons) = match &self.show {
             Show::Busy(text) => ("sigcord".to_string(), text.clone(), vec![]),
@@ -174,6 +174,7 @@ impl Render for OpeningView {
             .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(title))
             .child(div().max_w(px(440.)).text_center().text_color(t::muted()).words(text))
             .child(div().flex().flex_wrap().justify_center().gap_2().children(row))
+            .children(crate::zoom::note(window, cx))
     }
 }
 

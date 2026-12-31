@@ -110,7 +110,7 @@ impl GuildApp {
                 this.run(cx, move |c| async move { c.use_on_message(&target, &name).await.map(|_| ()) });
             })));
         }
-        Some(deferred(anchored().position(menu.at).snap_to_window_with_margin(px(8.)).child(p)).with_priority(2).into_any_element())
+        Some(deferred(anchored().position(menu.at).snap_to_window_with_margin(px(8.)).child(narrow::within(p, px(self.window_height())))).with_priority(2).into_any_element())
     }
 
     /// A user command on a member: `/name @them`.
@@ -269,6 +269,6 @@ impl GuildApp {
                     .when(ok, |d| d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.send_pick(&s2, s2.picked.clone(), cx)))),
             ));
         }
-        Some(deferred(anchored().position(s.at).snap_to_window_with_margin(px(8.)).child(p)).with_priority(2).into_any_element())
+        Some(deferred(anchored().position(s.at).snap_to_window_with_margin(px(8.)).child(narrow::within(p, px(self.window_height())))).with_priority(2).into_any_element())
     }
 }

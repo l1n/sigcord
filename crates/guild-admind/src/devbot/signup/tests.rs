@@ -803,10 +803,10 @@ async fn notes_from_the_page_are_capped_a_day() {
 #[tokio::test]
 async fn ops_without_sign_ups_say_so() {
     let fake = Fake::default();
-    let e = crate::devbot::answer(&fake, None, &json!({"op": "signup-pull"})).await.unwrap_err();
+    let e = crate::devbot::answer_with(&fake, None, None, &json!({"op": "signup-pull"})).await.unwrap_err();
     assert!(e.contains("ios-signup.json"), "{e}");
     assert!(fake.calls.lock().unwrap().is_empty());
-    let e = crate::devbot::answer(&fake, None, &json!({"op": "signup-bogus"})).await.unwrap_err();
+    let e = crate::devbot::answer_with(&fake, None, None, &json!({"op": "signup-bogus"})).await.unwrap_err();
     assert!(e.contains("not an op here"), "{e}");
 }
 

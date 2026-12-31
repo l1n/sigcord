@@ -1,7 +1,7 @@
 // The people still being taken out of Signal's groups, on the member list
 // (removing.dart): core's words as they come, Try Again only where core
 // offers it. guild-core tests who shows and when
-// (crates/guild-core/tests/removals.rs).
+// (crates/guild-core/tests/it/removals.rs).
 import 'dart:io';
 import 'dart:ui' as ui;
 

@@ -112,9 +112,9 @@ class _Notice extends StatelessWidget {
       constraints: const BoxConstraints(maxWidth: 360),
       margin: const EdgeInsets.only(top: 4),
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-      decoration: BoxDecoration(color: Palette.sidebar, borderRadius: BorderRadius.circular(10), border: Border.all(color: Palette.rail)),
+      decoration: BoxDecoration(color: Palette.on(context).sidebar, borderRadius: BorderRadius.circular(10), border: Border.all(color: Palette.on(context).rail)),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        CircleAvatar(radius: 18, backgroundColor: Palette.rail, child: Icon(_icon(kind), size: 20, color: Palette.muted)),
+        CircleAvatar(radius: 18, backgroundColor: Palette.on(context).rail, child: Icon(_icon(kind), size: 20, color: Palette.muted)),
         const SizedBox(width: 10),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -174,7 +174,7 @@ class ContactCard extends StatelessWidget {
       constraints: const BoxConstraints(maxWidth: 360),
       margin: const EdgeInsets.only(top: 4),
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(color: Palette.sidebar, borderRadius: BorderRadius.circular(10), border: Border.all(color: Palette.rail)),
+      decoration: BoxDecoration(color: Palette.on(context).sidebar, borderRadius: BorderRadius.circular(10), border: Border.all(color: Palette.on(context).rail)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           if (photoOf case final who?) PersonAvatar(store: store, name: name, seed: who, radius: 24) else avatar == null ? face(null) : Loaded<Uint8List>(key: ValueKey(avatar['id']), future: store.attachmentBytes(avatar), builder: (context, snap) => face(snap.data)),

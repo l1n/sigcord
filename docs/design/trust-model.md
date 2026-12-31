@@ -49,4 +49,4 @@ The permission rules:
   under the id of a real edit: the apps that took it would hold a different
   server from the rest and never notice, as the ids agree. The cost: a new
   device whose server was last edited by someone who's away waits until they
-  are back, or until any manager edits (`tests/relayed.rs`).
+  are back, or until any manager edits (`tests/it/relayed.rs`).

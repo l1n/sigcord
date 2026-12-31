@@ -1,0 +1,37 @@
+--- a/src/dialog/dialog.rs
++++ b/src/dialog/dialog.rs
+@@ -894,6 +894,10 @@
+                                                                 v_flex()
+                                                                     .size_full()
+                                                                     .overflow_y_scrollbar()
++                                                                    // sigcord: or it takes all of
++                                                                    // the wheel, and a list in it
++                                                                    // never gets any.
++                                                                    .when(view_size.height < px(800.), |body| body.scroll_bounce(false))
+                                                                     .py(FOCUS_RING_WIDTH)
+                                                                     .pl(paddings.left)
+                                                                     .pr(paddings.right)
+--- a/src/native_menu/mod.rs
++++ b/src/native_menu/mod.rs
+@@ -218,6 +218,9 @@
+ 
+         #[cfg(target_os = "macos")]
+         {
++            // sigcord: AppKit takes points, which a zoomed window's pixels
++            // aren't (SIGCORD-PATCH.md).
++            let position = position * window.window_zoom();
+             macos::show(self.items, cx.asset_source().clone(), position, window, cx);
+         }
+         #[cfg(target_os = "windows")]
+--- a/src/scroll/scrollable.rs
++++ b/src/scroll/scrollable.rs
+@@ -216,7 +216,8 @@
+                     &scroll_handle,
+                     scroll_area,
+                 )
+-                .when_some(self.scroll_bounce, |bounce, on| bounce.enabled(on)),
++                // sigcord: off, GPUI scrolls it, and lists in it too.
++                .when_some(self.scroll_bounce, |bounce, on| bounce.enabled(on).scroll_wheel(on)),
+             )
+             // A plain mouse wheel has only a vertical axis, which the locked
+             // horizontal area above would ignore.

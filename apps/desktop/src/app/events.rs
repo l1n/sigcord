@@ -127,7 +127,7 @@ impl GuildApp {
             .hover(|s| s.bg(t::hover_strong()).text_color(t::text()))
             .child(div().w(px(20.)).flex().justify_center().child(tw::icon("calendar", px(18.)).text_color(t::faint())))
             .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(sum.label.clone()))
-            .when(sum.live, |d| d.child(div().px_1p5().rounded(px(8.)).bg(t::green()).text_xs().font_weight(FontWeight::BOLD).text_color(t::on_fill()).child("LIVE")))
+            .when(sum.live, |d| d.child(div().px_1p5().rounded(px(8.)).bg(t::green_fill()).text_xs().font_weight(FontWeight::BOLD).text_color(t::on_fill()).child("LIVE")))
             .says(guild_core::spoken::line([sum.label.to_string(), if sum.live { "live".into() } else { String::new() }]))
             .on_click(cx.listener(|this, _, w, cx| this.open_events(w, cx)))
             .into_any_element()

@@ -9,12 +9,7 @@ use guild_core::attach_menu::{self, Alone, Menu};
 impl GuildApp {
     /// Core's menu for that composer as it is now.
     fn attach_menu(&self, at: Stage) -> Menu {
-        let group = match at {
-            Stage::Channel => self.selected_group.as_ref(),
-            Stage::Thread => self.thread.as_ref().map(|t| &t.group),
-        };
-        let ch = group.and_then(|g| self.tree.categories.iter().flat_map(|c| c.channels.iter()).find(|c| c.group == *g));
-        attach_menu::menu(at == Stage::Thread, ch.is_none_or(|c| self.slowmode_left(c) == 0), false)
+        attach_menu::menu(at == Stage::Thread, self.may_send_now(at), false)
     }
 
     /// The ⊕ button.
@@ -46,6 +41,8 @@ impl GuildApp {
 
     /// Its menu.
     pub(super) fn render_attach_menu(&mut self, at: Stage, cx: &mut Context<Self>) -> AnyElement {
+        // Over the chat, not in it (theme.rs).
+        let _off = t::off_paper();
         let mut rows = div()
             .w(px(240.))
             .p_1p5()

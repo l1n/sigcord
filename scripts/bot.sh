@@ -48,7 +48,7 @@
 # publish refuses an APK whose versionCode isn't above the last one
 # published from here, or that is signed with another certificate (phones
 # refuse those; the one change allowed is the move from the old package to
-# app.sigcord, signed with the key in app-signing-cert.sha256, and never
+# com.noblejury.sigcord, signed with the key in app-signing-cert.sha256, and never
 # back), or whose update config doesn't name the bot as a publisher
 # (whoever installs it would ignore the bot's next post); a Mac build
 # likewise needs a higher build and the same update key. What was published
@@ -717,7 +717,7 @@ plan_android() {
   [ "$code" -gt "$last_code" ] ||
     die "✗ versionCode $code isn't above the last one published, $last_code ($(tilde "$published")). Phones would ignore it: build a new one (./dev apk release)."
   # The one change of package and key: the old package (debug key) to
-  # app.sigcord, signed with sigcord's own key, which the bridge knows and
+  # com.noblejury.sigcord, signed with sigcord's own key, which the bridge knows and
   # moves testers to (docs/release/google-play.md, "Moving testers").
   local new_key
   new_key="$(grep -v '^#' "$root/mobile/app/android/app-signing-cert.sha256" 2>/dev/null | tr -d '[:space:]' || true)"
@@ -726,12 +726,12 @@ plan_android() {
   elif [ "$pkg" = "$last_pkg" ]; then
     [ "$signer" = "$last_signer" ] ||
       die "✗ it's signed with another certificate than the last one published (${last_signer:0:16}…). Phones would refuse it as an update."
-  elif [ "$last_pkg" = org.signalguilds.signal_guilds ] && [ "$pkg" = app.sigcord ]; then
+  elif [ "$last_pkg" = org.signalguilds.signal_guilds ] && [ "$pkg" = com.noblejury.sigcord ]; then
     [ -n "$new_key" ] && [ "$signer" = "$new_key" ] ||
-      die "✗ the move to app.sigcord must be signed with the key in app-signing-cert.sha256 (${new_key:0:16}…), not another certificate: the bridge refuses anything else."
-    echo "  ! the move: testers on the bridge are offered app.sigcord (the new key, ${new_key:0:16}…), installed beside the old app"
+      die "✗ the move to com.noblejury.sigcord must be signed with the key in app-signing-cert.sha256 (${new_key:0:16}…), not another certificate: the bridge refuses anything else."
+    echo "  ! the move: testers on the bridge are offered com.noblejury.sigcord (the new key, ${new_key:0:16}…), installed beside the old app"
   else
-    die "✗ $pkg after $last_pkg: app.sigcord is published already, and the old package only ever got the bridge, before the move."
+    die "✗ $pkg after $last_pkg: com.noblejury.sigcord is published already, and the old package only ever got the bridge, before the move."
   fi
   [ -n "$last_signer" ] || echo "  the first Android build published from here: later ones must have this signer"
   if [ -n "$aci" ]; then

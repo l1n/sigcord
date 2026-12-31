@@ -26,23 +26,20 @@
             </intent-filter>
         </receiver>
         <!-- The app signing key's certificate (SHA-256): the old package
-             moves to app.sigcord signed with it, and with nothing else
-             (Updater.kt, Move.kt; app/build.gradle). -->
+             moves to com.noblejury.sigcord signed with it, and installs no
+             other (Updater.kt, Move.kt; app/build.gradle). -->
         <meta-data
             android:name="org.signalguilds.app_signer"
             android:value="sha256:${sgAppSigner}" />
-        <!-- The move (Move.kt): the new app tells the old one it has
-             restored, and the old one stops. Exported because the two are
-             signed with different keys; Move.kt checks the caller is
-             app.sigcord signed with that key. It serves no data. -->
-        <provider
-            android:name=".MoveProvider"
-            android:authorities="${applicationId}.move"
-            android:exported="true" />
+        <!-- Google's, for the com.noblejury.sigcord Google Play installed: the
+             old package hands over to it too (play-signing-certs.sha256). -->
+        <meta-data
+            android:name="org.signalguilds.play_signers"
+            android:value="sha256:${sgPlaySigners}" />
     </application>
-    <!-- The move: each side sees the other (Android 11+ hides other apps). -->
+    <!-- The move: the old package sees the new one (Android 11+ hides
+         other apps; src/main has the other way round). -->
     <queries>
-        <package android:name="app.sigcord"/>
-        <package android:name="org.signalguilds.signal_guilds"/>
+        <package android:name="com.noblejury.sigcord"/>
     </queries>
 </manifest>

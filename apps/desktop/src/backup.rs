@@ -28,7 +28,7 @@ pub fn default_name(date: &str) -> String {
 /// A data dir with none of our state yet: a backup can go in.
 #[cfg_attr(not(any(feature = "presage", test)), allow(dead_code))]
 pub fn needs_restore(dir: &Path) -> bool {
-    !["guild-state.json.z", "guild-state.json", "messages.redb"].iter().any(|n| dir.join(n).exists())
+    !guild_core::linking::restore::has_data(dir)
 }
 
 /// Restore `file` into `dir` (before the client starts there), saying

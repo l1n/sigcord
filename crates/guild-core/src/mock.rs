@@ -25,6 +25,10 @@ struct Device {
     queue: Mutex<VecDeque<BackendEvent>>,
     notify: Notify,
     closed: Mutex<bool>,
+    /// [`MockNetwork::set_connected`]: it can't be reached.
+    cut_off: std::sync::atomic::AtomicBool,
+    /// [`MockNetwork::go_quiet`]: what waits at Signal until it connects anew.
+    waiting: Mutex<Option<Vec<BackendEvent>>>,
 }
 
 struct Account {
@@ -237,7 +241,7 @@ impl MockNetwork {
     }
 
     pub fn account_with_aci(&self, name: &str, aci: Aci) -> MockBackend {
-        let dev = Arc::new(Device { queue: Mutex::new(VecDeque::new()), notify: Notify::new(), closed: Mutex::new(false) });
+        let dev = Arc::new(Device { queue: Mutex::new(VecDeque::new()), notify: Notify::new(), closed: Mutex::new(false), cut_off: Default::default(), waiting: Default::default() });
         {
             let mut n = self.net.lock().unwrap();
             n.accounts.insert(aci.clone(), Account { name: name.into(), devices: vec![dev.clone()] });
@@ -367,7 +371,7 @@ impl MockNetwork {
     }
 
     pub fn link_device(&self, of: &MockBackend) -> MockBackend {
-        let dev = Arc::new(Device { queue: Mutex::new(VecDeque::new()), notify: Notify::new(), closed: Mutex::new(false) });
+        let dev = Arc::new(Device { queue: Mutex::new(VecDeque::new()), notify: Notify::new(), closed: Mutex::new(false), cut_off: Default::default(), waiting: Default::default() });
         self.net.lock().unwrap().accounts.get_mut(&of.me).expect("account").devices.push(dev.clone());
         MockBackend { net: self.clone(), me: of.me.clone(), device: dev, caps: of.caps.clone(), pni: of.pni.clone(), relinks: of.relinks, unclean: of.unclean, tells: of.tells }
     }
@@ -541,7 +545,14 @@ impl MockNetwork {
 
     /// Tell one device its connection to Signal dropped or came back.
     pub fn set_connected(&self, of: &MockBackend, connected: bool) {
+        of.device.cut_off.store(!connected, std::sync::atomic::Ordering::SeqCst);
         push(&of.device, BackendEvent::Connection { connected });
+    }
+
+    /// One device's connection hangs with nobody the wiser: what comes from
+    /// now on waits at Signal until it's made anew (`Backend::catch_up`).
+    pub fn go_quiet(&self, of: &MockBackend) {
+        of.device.waiting.lock().unwrap().get_or_insert_default();
     }
 
     /// Make messages with files take this long to send, as uploads do.
@@ -793,6 +804,9 @@ impl MockNetwork {
 }
 
 fn push(d: &Device, ev: BackendEvent) {
+    if let (Some(w), false) = (d.waiting.lock().unwrap().as_mut(), matches!(ev, BackendEvent::Connection { .. })) {
+        return w.push(ev);
+    }
     d.queue.lock().unwrap().push_back(ev);
     d.notify.notify_one();
 }
@@ -1296,6 +1310,20 @@ impl Backend for MockBackend {
 
     fn tells_connected(&self) -> bool {
         self.tells
+    }
+
+    fn catch_up(&self) {
+        if !self.tells {
+            return;
+        }
+        push(&self.device, BackendEvent::Connection { connected: false });
+        if !self.device.cut_off.load(std::sync::atomic::Ordering::SeqCst) {
+            let waited = self.device.waiting.lock().unwrap().take().unwrap_or_default();
+            for ev in waited {
+                push(&self.device, ev);
+            }
+            push(&self.device, BackendEvent::Connection { connected: true });
+        }
     }
 
     fn made_up(&self) -> bool {

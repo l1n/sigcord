@@ -11,9 +11,9 @@ class MessageHeading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MediaQuery.textScalerOf(context).scale(10) < 14
-      ? Row(children: [...who, const SizedBox(width: 8), ...when])
+      ? Row(mainAxisSize: MainAxisSize.min, children: [...who, const SizedBox(width: 8), ...when])
       : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: who),
+          Row(mainAxisSize: MainAxisSize.min, children: who),
           Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: when),
         ]);
 }

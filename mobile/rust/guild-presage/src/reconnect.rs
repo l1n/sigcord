@@ -7,7 +7,8 @@
 //! pooled connections, TLS sessions and the system's proxy settings, read
 //! once) and sockets are all new. A wait ends early, and the next attempt
 //! starts from scratch, when the device wakes from sleep or the network it
-//! would use changes.
+//! would use changes, or core asks to catch up (`Backend::catch_up`): that
+//! ends a connection that's up too.
 
 use crate::Mgr;
 use presage::libsignal_service::push_service::ServiceError;
@@ -15,6 +16,7 @@ use std::error::Error;
 use std::fmt;
 use std::net::{IpAddr, UdpSocket};
 use std::time::{Duration, Instant, SystemTime};
+use tokio::sync::Notify;
 
 const FIRST: Duration = Duration::from_secs(1);
 const MOST: Duration = Duration::from_secs(60);
@@ -61,17 +63,20 @@ impl Retry {
         wait
     }
 
-    /// Wait before the next attempt. A wake or a new network ends it at once
-    /// (and is returned): waits start from 1 s again.
-    pub(crate) async fn pause(&mut self, watch: &mut Watch) -> Option<Change> {
+    /// Wait before the next attempt. A wake, a new network or being `asked`
+    /// ends it at once (and is returned): waits start from 1 s again.
+    pub(crate) async fn pause(&mut self, watch: &mut Watch, asked: &Notify) -> Option<Change> {
         let end = tokio::time::Instant::now() + self.next_wait();
         loop {
             let now = tokio::time::Instant::now();
             if now >= end {
                 return None;
             }
-            tokio::time::sleep(LOOK.min(end - now)).await;
-            if let Some(change) = watch.look() {
+            let change = tokio::select! {
+                _ = asked.notified() => Some(Change::Asked),
+                _ = tokio::time::sleep(LOOK.min(end - now)) => watch.look(),
+            };
+            if let Some(change) = change {
                 self.wait = FIRST;
                 return Some(change);
             }
@@ -83,6 +88,7 @@ impl Retry {
 pub(crate) enum Change {
     Woke,
     Network,
+    Asked,
 }
 
 impl fmt::Display for Change {
@@ -90,6 +96,7 @@ impl fmt::Display for Change {
         f.write_str(match self {
             Change::Woke => "woke from sleep",
             Change::Network => "the network changed",
+            Change::Asked => "asked to catch up",
         })
     }
 }

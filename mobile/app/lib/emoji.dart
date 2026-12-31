@@ -250,6 +250,7 @@ void showAbout(BuildContext context, {String sourceUrl = sourceCodeUrl}) => show
       applicationName: 'sigcord',
       applicationVersion: '1.0.0',
       applicationLegalese:
-          'Discord-style servers, channels, roles and custom emoji on ordinary Signal groups.\n\n$licenceNotice\n\n$twemojiAttribution',
+          'Discord-style servers, channels, roles and custom emoji on ordinary Signal groups.\n\n'
+          '${Pure.independence['full']}\n\n$licenceNotice\n\n$twemojiAttribution',
       children: sourceCodeRows(sourceUrl),
     );

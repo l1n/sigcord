@@ -256,7 +256,7 @@ class OnboardBar extends StatelessWidget {
   Widget build(BuildContext context) => SafeArea(
         top: false,
         child: Container(
-          color: Palette.sidebar,
+          color: Palette.on(context).sidebar,
           padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
           child: Row(children: [
             Icon(Icons.checklist_rounded, color: Palette.muted),

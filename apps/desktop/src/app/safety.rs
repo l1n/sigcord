@@ -370,6 +370,15 @@ impl UserSettings {
     }
 }
 
+#[cfg(any(test, feature = "screenshot"))]
+impl GuildApp {
+    /// Settings, scrolled to Appearance's zoom, for the screenshots and
+    /// tests.
+    pub fn debug_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        open_user_settings(cx.entity(), window, cx).read(cx).scroll.scroll_to_item(2);
+    }
+}
+
 impl Render for UserSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Taller than the window would allow: it scrolls.
@@ -416,6 +425,7 @@ impl Render for UserSettings {
             .flex_col()
             .child(self.profile.clone())
             .child(crate::appearance::settings_section(cx))
+            .child(crate::zoom::settings_row(cx))
             .child(super::chat_style::page::settings_row(self.app.clone()))
             .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("ONLINE STATUS"))
             .child(

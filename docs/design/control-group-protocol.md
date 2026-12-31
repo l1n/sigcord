@@ -1,4 +1,4 @@
-## Control group protocol (`crates/guild-core/src/control.rs`)
+## Control group protocol (`crates/guild-core-base/src/control.rs`)
 
 A control message is a normal Signal text message:
 

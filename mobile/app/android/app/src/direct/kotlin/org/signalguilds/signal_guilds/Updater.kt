@@ -28,10 +28,11 @@ import java.util.concurrent.Executors
  * (AutoUpdate.kt) and Android allows that. Android refuses an update signed with
  * another key anyway; checking first means junk never gets that far and
  * the person is told why. One other package is taken, by the old one
- * only: app.sigcord signed with the pinned app signing key
+ * only: com.noblejury.sigcord signed with the pinned app signing key
  * (app-signing-cert.sha256), which is sigcord moving there ([MOVE]; Move.kt,
- * lib/move.dart). Nothing here touches the network. The direct build's only
- * (Flavour.kt): Google Play's has no updater.
+ * lib/move.dart). Never Google's key: Play installs its own. Nothing here
+ * touches the network. The direct build's only (Flavour.kt): Google Play's
+ * has no updater.
  */
 class Updater(private val app: Context, private val channel: MethodChannel) {
     private val manager = app.getSystemService(NotificationManager::class.java)
@@ -95,7 +96,7 @@ class Updater(private val app: Context, private val channel: MethodChannel) {
                     io.execute {
                         val why = try {
                             when (val p = problem(File(path), code)) {
-                                MOVE -> commit(File(path), code, Move.TO)
+                                MOVE -> Move.taken(app, theirs(File(path))) ?: commit(File(path), code, Moving.TO)
                                 null -> "That's an update of this app, not the move."
                                 else -> p
                             }
@@ -106,16 +107,36 @@ class Updater(private val app: Context, private val channel: MethodChannel) {
                     }
                 }
                 "moveState" -> result.success(Move.state(app))
+                // How far the new app is: asked of it.
+                "newState" -> io.execute {
+                    val r = Move.newState(app)
+                    main.post { result.success(r) }
+                }
+                // It has asked for everything (once: Move.takeWanted).
+                "moveWanted" -> result.success(Move.takeWanted())
+                "moveBack" -> io.execute {
+                    Move.back(app)
+                    main.post { result.success(null) }
+                }
+                "moveLater" -> {
+                    Move.later(app, call.argument<Number>("at")?.toLong() ?: 0)
+                    result.success(null)
+                }
+                "moveAgain" -> io.execute {
+                    val r = Move.again(app)
+                    main.post { result.success(r) }
+                }
                 "moveOpen" -> {
                     val backup = File(call.argument<String>("backup") ?: "")
                     val key = call.argument<String>("key") ?: ""
                     val me = call.argument<String>("me") ?: ""
                     val demo = call.argument<Boolean>("demo") == true
-                    val h = Native.host
+                    val theme = call.argument<String>("theme")
+                    val lock = call.argument<Boolean>("lock") == true
                     // Off the main thread: it copies the backup.
                     io.execute {
                         val r = try {
-                            Move.open(app, h, backup, key, me, demo)
+                            Move.open(app, backup, key, me, demo, theme, lock)
                         } catch (e: Exception) {
                             e.message ?: "Couldn't open the new sigcord"
                         }
@@ -127,25 +148,7 @@ class Updater(private val app: Context, private val channel: MethodChannel) {
                     Move.stop(app)
                     result.success(null)
                 }
-                "openNew" -> result.success(Move.openNew(app, Native.host))
-                "takeMoveIn" -> {
-                    val i = Native.host?.intent
-                    io.execute {
-                        val r = try {
-                            Move.takeIn(app, i)
-                        } catch (e: Exception) {
-                            null
-                        }
-                        main.post { result.success(r) }
-                    }
-                }
-                "moveInDone" -> {
-                    val restored = call.argument<Boolean>("restored") == true
-                    io.execute {
-                        val r = Move.doneIn(app, restored)
-                        main.post { result.success(r) }
-                    }
-                }
+                "openNew" -> result.success(Move.openNew(app))
                 "canInstall" -> result.success(Build.VERSION.SDK_INT < 26 || app.packageManager.canRequestPackageInstalls())
                 // Settings → Install unknown apps, for this app (Android 8+;
                 // before that it's a setting for the whole phone).
@@ -170,17 +173,7 @@ class Updater(private val app: Context, private val channel: MethodChannel) {
                     result.success(null)
                 }
                 // Android's App info for us, where Uninstall is.
-                "appInfo" -> {
-                    val h = Native.host
-                    result.success(
-                        h != null && try {
-                            h.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + app.packageName)))
-                            true
-                        } catch (e: Exception) {
-                            false
-                        }
-                    )
-                }
+                "appInfo" -> result.success(Moving.info(app, app.packageName))
                 else -> result.notImplemented()
             }
         }
@@ -192,25 +185,27 @@ class Updater(private val app: Context, private val channel: MethodChannel) {
     @Suppress("DEPRECATION")
     private fun ours(flags: Int): PackageInfo = app.packageManager.getPackageInfo(app.packageName, flags)
 
+    @Suppress("DEPRECATION")
+    private fun read(apk: File): PackageInfo? = app.packageManager.getPackageArchiveInfo(apk.path, SIGNED)
+
+    /** What [apk], already checked, is signed with. */
+    private fun theirs(apk: File) = read(apk)?.let { Moving.signers(it) } ?: emptySet()
+
     /** Why [apk] isn't an update of this app to [code], or null if it is;
-     * [MOVE] if it's the new app, app.sigcord, signed with the pinned key
+     * [MOVE] if it's the new app, com.noblejury.sigcord, signed with the pinned key
      * and we're the old package (Move.kt). */
     private fun problem(apk: File, code: Long): String? {
         if (!apk.isFile || !apk.canonicalPath.startsWith(dir().canonicalPath + File.separator)) return "That isn't a downloaded update."
-        // Both: some Android versions leave signingInfo out for a file.
-        @Suppress("DEPRECATION")
-        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES else PackageManager.GET_SIGNATURES
-        @Suppress("DEPRECATION")
-        val theirs = app.packageManager.getPackageArchiveInfo(apk.path, flags) ?: return "The file isn't an app Android can read."
+        val theirs = read(apk) ?: return "The file isn't an app Android can read."
         // The new app, offered to the old one: the move, if its key is ours.
-        val move = theirs.packageName == Move.TO && Move.isOld(app)
+        val move = theirs.packageName == Moving.TO && Moving.isOld(app)
         if (theirs.packageName != app.packageName && !move) return "The file is another app (${theirs.packageName}), not sigcord."
-        val me = ours(flags)
+        val me = ours(SIGNED)
         if (versionCode(theirs) <= versionCode(me)) return "The file isn't newer than the sigcord installed here."
         if (code > 0 && versionCode(theirs) != code) return "The file is version ${theirs.versionName} (${versionCode(theirs)}), not the ($code) its post names."
-        val a = Move.signers(theirs) ?: return "The file's signature couldn't be read."
+        val a = Moving.signers(theirs) ?: return "The file's signature couldn't be read."
         if (move) return Move.problem(app, a) ?: MOVE
-        val b = Move.signers(me) ?: return "This app's own signature couldn't be read."
+        val b = Moving.signers(me) ?: return "This app's own signature couldn't be read."
         if (a != b) return "The file is signed with a different key from this app, so Android won't install it over this one."
         return null
     }
@@ -240,7 +235,7 @@ class Updater(private val app: Context, private val channel: MethodChannel) {
         // answers STATUS_PENDING_USER_ACTION, and UpdateReceiver drops it.
         // No setRequestUpdateOwnership: it only counts on a first install,
         // which for us is only the move, where it would make the old app
-        // own app.sigcord's updates (docs/design/updates.md, Installing by
+        // own com.noblejury.sigcord's updates (docs/design/updates.md, Installing by
         // itself). Nor setInstallerPackageName: it's us by default.
         if (auto && Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         val id = installer.createSession(params)
@@ -287,16 +282,11 @@ class Updater(private val app: Context, private val channel: MethodChannel) {
         }
     }
 
-    /** The new app has restored and we've stopped (MoveProvider): Dart
-     * stops the account and shows where sigcord went (lib/move.dart). */
-    fun moved() {
-        channel.invokeMethod("moved", null)
-    }
-
-    /** The old app opened us again, already running, with its backup: Dart's
-     * start screen takes it in, if it's still showing (lib/main.dart). */
-    fun newIntent(intent: Intent) {
-        if (Move.handedIn(intent)) channel.invokeMethod("moveIn", null)
+    /** The new app's word (Move.said): it has restored and we've stopped, or
+     * it can't take the backup in. Dart stops the account and shows where
+     * sigcord went, or says why (lib/move.dart). */
+    fun moveSaid(what: String) {
+        channel.invokeMethod(what, null)
     }
 
     /** How the install ended (a successful update ends this process first). */
@@ -340,7 +330,11 @@ class Updater(private val app: Context, private val channel: MethodChannel) {
     }
 
     companion object {
-        /** What check answers for the new app, app.sigcord, signed with the
+        // Both: some Android versions leave signingInfo out for a file.
+        @Suppress("DEPRECATION")
+        private val SIGNED = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES else PackageManager.GET_SIGNATURES
+
+        /** What check answers for the new app, com.noblejury.sigcord, signed with the
          * pinned key, offered to the old package (lib/updates.dart's
          * UpdateNative.move): not an update, the move (Move.kt). */
         const val MOVE = "move"

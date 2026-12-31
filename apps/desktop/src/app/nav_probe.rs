@@ -82,9 +82,9 @@ impl GuildApp {
             pins: self.pins_open,
             members_hidden: self.nav.members_hidden,
             picker: self.composer_picker.map(|p| match p {
-                ComposerPicker::Emoji => "emoji",
-                ComposerPicker::Gifs => "gifs",
-                ComposerPicker::Stickers => "stickers",
+                ComposerPicker::Emoji(_) => "emoji",
+                ComposerPicker::Gifs(_) => "gifs",
+                ComposerPicker::Stickers(_) => "stickers",
                 ComposerPicker::Plus(_) => "plus",
             }),
             focus,

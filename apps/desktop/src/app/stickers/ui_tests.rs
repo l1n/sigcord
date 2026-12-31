@@ -218,7 +218,7 @@ fn the_picker_is_one_scroll(cx: &mut TestAppContext) {
     });
     cx.update(|_, cx| {
         app.update(cx, |a, cx| {
-            a.toggle_composer_picker(ComposerPicker::Stickers);
+            a.toggle_composer_picker(ComposerPicker::Stickers(paste::Stage::Channel));
             cx.notify();
         })
     });

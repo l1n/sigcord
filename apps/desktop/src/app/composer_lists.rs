@@ -136,6 +136,8 @@ impl GuildApp {
 
     /// The one to show above that composer: never two at a time.
     pub(super) fn render_lists(&mut self, whose: &ListsIn, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // Over the chat, not in it (theme.rs).
+        let _off = t::off_paper();
         if self.lists_in != *whose {
             return None;
         }

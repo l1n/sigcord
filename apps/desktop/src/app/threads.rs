@@ -32,6 +32,7 @@ impl GuildApp {
     pub(super) fn open_thread(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(server) = self.server_id() else { return };
         let Some(group) = self.selected_group.clone() else { return };
+        self.show_channels(false, cx);
         if self.thread.as_ref().is_some_and(|t| t.id == id) {
             return;
         }
@@ -247,7 +248,7 @@ impl GuildApp {
         }
         let g = self.selected_gid()?;
         let threads = self.client.threads(&g);
-        let mut list = div().id("threads-list").max_h(px(480.)).overflow_y_scroll().p_2().flex().flex_col().gap_1();
+        let mut list = div().id("threads-list").max_h(self.list_height(480., 116.)).overflow_y_scroll().p_2().flex().flex_col().gap_1();
         if threads.is_empty() {
             list = list.child(
                 div()
@@ -367,7 +368,7 @@ impl GuildApp {
         let hold = self.thread.as_ref().map(|t| t.hold.clone()).unwrap_or_default();
         hold.keep(&scroll, |author, at| messages.iter().position(|m| m.sent_at == at && m.author == author).map(unread::thread_item));
         let place = self.thread.as_ref().map(|t| t.place.clone()).unwrap_or_default();
-        place.note(&scroll, hold.held());
+        place.note(&scroll, at_newest(&scroll), hold.held());
         let mut list = div().id("thread-msgs").flex_1().overflow_y_scroll().track_scroll(&scroll).flex().flex_col().pb_4();
         for (i, m) in messages.iter().enumerate() {
             // Core groups, as in a channel (DESIGN.md, The message view).
@@ -501,10 +502,10 @@ impl GuildApp {
         // own refusal.
         let gate = thread_words::gate(view.archived, view.sending.as_ref().map(|s| s.posted), self.must_agree(), manage);
         let open = gate.is_none() && timed_out.is_none() && can_send;
-        // One over the box at a time, a list before the ⊕'s menu, as in the channel.
+        // One over the box at a time, a list before a panel, as in the channel.
         let lists = if open { self.render_lists(&ListsIn::Thread, cx) } else { None };
-        let plus = (open && lists.is_none() && self.composer_picker == Some(ComposerPicker::Plus(paste::Stage::Thread))).then(|| self.render_attach_menu(paste::Stage::Thread, cx));
-        let plus = plus.map(|menu| div().id("thread-picker").occlude().absolute().bottom(relative(1.)).left(px(12.)).closes(cx.listener(|this, _: &MouseDownEvent, _, cx| this.close_composer_picker(cx))).child(menu));
+        let picker = if open && lists.is_none() { self.render_composer_picker(paste::Stage::Thread, cx) } else { None };
+        let tools = self.render_pick_tools(paste::Stage::Thread, cx);
         let composer_el: AnyElement = if let Some(gate) = gate {
             let (sid, id) = (server.clone(), view.id.clone());
             let button = gate.action.map(|a| {
@@ -564,16 +565,16 @@ impl GuildApp {
                     )
                 })
                 // Pasted files and pictures wait above it, as in the channel.
-                .child(div().rounded(px(8.)).bg(t::input_bg()).children(files).children(voice_bar).child(div().debug_selector(|| "thread-composer".into()).flex().when(recording, |d| d.hidden()).items_start().gap_1().pl_1().pr_1().py_1().child(div().mt(px(6.)).child(attach)).child(self.with_list_keys(div().flex_1().min_w(px(0.)).py_1(), ListsIn::Thread, cx).child(message_box::frame(message_box::draw(&composer).on_paste({
+                .child(div().rounded(px(8.)).bg(t::input_bg()).children(files).children(voice_bar).child(div().debug_selector(|| "thread-composer".into()).flex().when(recording, |d| d.hidden()).items_start().gap_1().px_2().py_1().child(attach).child(self.with_list_keys(div().flex_1().min_w(px(0.)), ListsIn::Thread, cx).child(message_box::frame(message_box::draw(&composer).on_paste({
                     let me = cx.entity().downgrade();
                     move |item, _, cx| me.update(cx, |a, cx| a.paste_from_clipboard(paste::Stage::Thread, item, cx)).unwrap_or(false)
-                })))).child(div().mt(px(6.)).child(mic))))
+                })))).children(tools).child(mic)))
                 .into_any_element()
         };
         Some(
             div()
                 .id("thread-panel")
-                .w(px(440.))
+                .w(self.side_width(narrow::Side::Thread))
                 .flex_none()
                 .h_full()
                 .flex()
@@ -585,7 +586,7 @@ impl GuildApp {
                 .children(tags_row)
                 .child(place.list(&scroll, list))
                 .child(hold.after(&scroll))
-                .child(div().relative().px_3().pb_4().pt_1().children(lists.map(|l| div().occlude().absolute().bottom(relative(1.)).left(px(12.)).right(px(12.)).child(l))).children(plus).children(automod_note).children(scheduled_bar).child(composer_el).children(slow_note))
+                .child(div().relative().px_3().pb_4().pt_1().children(lists.map(|l| div().occlude().absolute().bottom(relative(1.)).left(px(12.)).right(px(12.)).child(l))).children(picker).children(automod_note).children(scheduled_bar).child(composer_el).children(slow_note))
                 .into_any_element(),
         )
     }

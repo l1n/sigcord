@@ -1,0 +1,14 @@
+{
+ "about": "Why a voice message can't be recorded at a composer now, or null if it can: the chat's composer, or a thread's when `thread` is given. A file's reasons (upload_refusal), and it goes alone, so not over `waiting` files. Slowmode isn't a reason: it's recorded during the wait, and Send waits.",
+ "core": "guild_core::voice_note::refusal",
+ "pure": "voice_refusal",
+ "dart": null,
+ "cases": [
+  {"in": {"chat": {"kind": "text", "can_send": true}}, "out": null},
+  {"in": {"chat": {"kind": "text", "can_send": true, "slowmode": 30, "slowmode_wait": 12}}, "out": null},
+  {"in": {"chat": {"kind": "text", "can_send": true, "slowmode": 30, "slowmode_wait": 12}, "thread": {"id": "t1", "name": "ideas", "archived": false}}, "out": null},
+  {"in": {"chat": {"kind": "text", "can_send": true}, "waiting": 2}, "out": "A voice message goes on its own. Send or remove the files waiting first."},
+  {"in": {"chat": {"kind": "text", "can_send": false}}, "out": "You don't have permission to send files here."},
+  {"in": {"chat": {"kind": "forum", "can_send": true}}, "out": "Files go in a post here: start one with New Post."}
+ ]
+}

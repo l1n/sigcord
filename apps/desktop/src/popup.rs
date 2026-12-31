@@ -98,7 +98,7 @@ impl RenderOnce for Start {
 
 /// Nobody's pointing: the last thing used was the keyboard, or it may have
 /// been a screen reader, whose press GPUI makes a click of the mouse.
-fn by_keyboard(window: &Window) -> bool {
+pub fn by_keyboard(window: &Window) -> bool {
     window.last_input_was_keyboard() || window.is_a11y_active()
 }
 

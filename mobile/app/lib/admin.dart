@@ -719,10 +719,11 @@ Future<void> showRoles(BuildContext context, GuildStore store) async {
                       final members = r['members'] as int? ?? 0;
                       // A long-press, editable or not: Developer Mode's ids (copy_ids.dart).
                       // Spoken: as the row inside it. Holding is only Developer Mode's.
-                      return GestureDetector(
-                        onLongPress: () => showCopySheet(context, store, {'kind': 'role', 'server': store.serverId, 'role': r['id']},
+                      return HeldIds(
+                        store: store,
+                        open: () => showCopySheet(context, store, {'kind': 'role', 'server': store.serverId, 'role': r['id']},
                             heading: r['name'] as String?),
-                        child: ListTile(
+                        builder: (held) => GestureDetector(onLongPress: held, child: ListTile(
                         enabled: editable,
                         leading: CircleAvatar(radius: 10, backgroundColor: roleColor(r['color'])),
                         title: roleLabel(store, r),
@@ -734,7 +735,7 @@ Future<void> showRoles(BuildContext context, GuildStore store) async {
                             style: TextStyle(color: Palette.muted)),
                         trailing: editable ? const Icon(Icons.chevron_right_rounded) : const Icon(Icons.lock_outline_rounded, size: 18),
                         onTap: () => showRoleEditor(context, store, role: r),
-                      ));
+                      )));
                     }),
                 ]),
               ),

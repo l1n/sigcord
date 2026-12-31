@@ -4,11 +4,13 @@
 //! decoded off the UI's thread, and both are painted.
 
 use super::*;
+use guild_core::chat_style::deep::Depth;
 use guild_core::chat_style::ink::{Look, Mine, Paper, Theme};
 use guild_core::chat_style::palette::Ramp;
 use guild_core::chat_style::Place;
 use std::rc::Rc;
 
+pub(super) mod cards;
 pub mod page;
 
 /// The system asks for more contrast, read once: macOS's Increase
@@ -69,50 +71,81 @@ fn theme() -> Theme {
 pub(super) struct ChatStyles {
     looks: HashMap<String, (Theme, Rc<Look>)>,
     picture: Picture,
+    /// Which part of which card the message being drawn is on.
+    pub(super) row: Option<cards::Row>,
 }
 
-/// A wallpaper's photo, decoded, for as long as it's shown.
+/// A photo as some chat wears it: which, blurred or not, and how deep.
+type Worn = (String, bool, Option<Depth>);
+
+/// So many photos are kept decoded: back and forth between two chats with
+/// one shows no flash of its plain colour.
+const KEPT: usize = 3;
+
+/// A wallpaper's photo, decoded, with the last ones shown.
 #[derive(Default)]
 pub(super) struct Picture {
-    of: Option<(String, bool)>,
-    image: Option<Arc<RenderImage>>,
+    of: Option<Worn>,
+    /// The latest last. None: it's being read, or can't be.
+    images: Vec<(Worn, Option<Arc<RenderImage>>)>,
 }
 
 impl Picture {
     /// The photo in `paper`, once it's read. `at` finds this one again then.
     fn want<V: 'static>(&mut self, paper: Option<&Paper>, client: &Client, at: fn(&mut V) -> &mut Picture, cx: &mut Context<V>) -> Option<Arc<RenderImage>> {
         let of = match paper {
-            Some(Paper::Photo { id, blur, .. }) => Some((id.clone(), *blur)),
+            Some(Paper::Photo { id, blur, depth, .. }) => Some((id.clone(), *blur, *depth)),
             _ => None,
         };
         if of != self.of {
-            self.drop_image(cx);
             self.of = of.clone();
-            if let Some((id, blur)) = of {
-                let client = client.clone();
-                let read = cx.background_executor().spawn(async move { client.wallpaper(&id, blur).and_then(|b| decoded(&b)) });
-                let of = self.of.clone();
-                cx.spawn(async move |this, cx| {
-                    let image = read.await;
-                    let _ = this.update(cx, |this, cx| {
-                        let p = at(this);
-                        if p.of == of {
-                            p.image = image;
-                            cx.notify();
-                        }
-                    });
-                })
-                .detach();
+            if let Some(of) = of {
+                let had = self.images.iter().position(|(o, _)| *o == of).map(|i| self.images.remove(i));
+                let had = had.unwrap_or_else(|| {
+                    let (client, (id, blur, depth)) = (client.clone(), of.clone());
+                    let read = cx.background_executor().spawn(async move { client.wallpaper(&id, blur, depth).and_then(|b| decoded(&b)) });
+                    let key = of.clone();
+                    cx.spawn(async move |this, cx| {
+                        let image = read.await;
+                        let _ = this.update(cx, |this, cx| {
+                            if let Some(p) = at(this).images.iter_mut().find(|(o, _)| *o == key) {
+                                p.1 = image;
+                                cx.notify();
+                            }
+                        });
+                    })
+                    .detach();
+                    (of, None)
+                });
+                self.images.push(had);
+                while self.images.len() > KEPT {
+                    if let Some(i) = self.images.remove(0).1 {
+                        // And its place among the window's pictures.
+                        cx.drop_image(i, None);
+                    }
+                }
             }
         }
-        self.image.clone()
+        self.image()
     }
 
-    /// And its place among the window's pictures.
-    fn drop_image(&mut self, cx: &mut App) {
-        if let Some(i) = self.image.take() {
-            cx.drop_image(i, None);
+    /// All of them.
+    fn let_go(&mut self, cx: &mut App) {
+        self.of = None;
+        for image in self.images.drain(..).filter_map(|i| i.1) {
+            cx.drop_image(image, None);
         }
+    }
+
+    /// It's here, or there's none to wait for.
+    #[cfg(any(test, feature = "screenshot"))]
+    pub(super) fn debug_ready(&self) -> bool {
+        self.of.is_none() || self.image().is_some()
+    }
+
+    fn image(&self) -> Option<Arc<RenderImage>> {
+        let of = self.of.as_ref()?;
+        self.images.iter().find(|(o, _)| o == of)?.1.clone()
     }
 }
 
@@ -133,19 +166,27 @@ pub(super) fn fill(r: Ramp) -> Background {
     linear_gradient(r.degrees as f32, linear_color_stop(rgb(r.from), 0.), linear_color_stop(rgb(r.to), 1.))
 }
 
-/// The wallpaper, behind everything else in its parent. It's `high` from
-/// the parent's top however high the parent is, so a growing composer
-/// covers it instead of squeezing it.
-fn wallpaper(p: &Paper, image: Option<Arc<RenderImage>>, high: Pixels) -> Div {
-    let all = div().absolute().top_0().left_0().w_full().h(high);
-    let all = match p {
+/// The wallpaper, behind everything else in its parent.
+fn wallpaper(p: &Paper, image: Option<Arc<RenderImage>>, round: Option<Pixels>) -> Div {
+    // A picture isn't cut to the corners of what it's in.
+    fn shaped<E: Styled>(e: E, round: Option<Pixels>) -> E {
+        match round {
+            Some(r) => e.rounded(r),
+            None => t::nest_inside(e),
+        }
+    }
+    let layer = || shaped(div().absolute().inset_0(), round);
+    let all = layer().overflow_hidden();
+    match p {
         Paper::Colors { ramp } => all.bg(fill(*ramp)),
         Paper::Photo { scrim, behind, .. } => all.bg(rgb(*behind)).when_some(image, |d, i| {
-            let scrim = rgba(scrim << 8 | scrim >> 24);
-            d.child(img(ImageSource::Render(i)).size_full().object_fit(ObjectFit::Cover)).child(div().absolute().inset_0().bg(scrim))
+            // Placed over it: in the flow, a photo higher than a low, wide
+            // pane kept its own height, and ran out below.
+            let photo = img(ImageSource::Render(i)).debug_selector(move || format!("paper-photo-{}", round.map_or(0., f32::from))).absolute().inset_0().size_full().object_fit(ObjectFit::Cover);
+            d.child(shaped(photo, round))
+                .when(scrim >> 24 > 0, |d| d.child(layer().bg(t::argb(*scrim))))
         }),
-    };
-    div().absolute().inset_0().overflow_hidden().child(all)
+    }
 }
 
 /// The Send button: the arrow, or in a chat's colour, white on it.
@@ -186,11 +227,16 @@ impl GuildApp {
         cx.notify();
     }
 
-    /// Behind the open chat's messages.
-    pub(super) fn chat_wallpaper(&mut self, look: &Look, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+    /// The open chat's, if one is open.
+    pub(super) fn open_look(&mut self) -> Rc<Look> {
+        self.selected_group.clone().map(|g| self.chat_look(&g)).unwrap_or_default()
+    }
+
+    /// Behind all of the open chat.
+    pub(super) fn chat_wallpaper(&mut self, look: &Look, cx: &mut Context<Self>) -> Option<Div> {
         let client = self.client.clone();
         let image = self.styles.picture.want(look.paper.as_ref(), &client, |a: &mut Self| &mut a.styles.picture, cx);
-        look.paper.as_ref().map(|p| wallpaper(p, image, window.viewport_size().height).debug_selector(|| "wallpaper".into()))
+        look.paper.as_ref().map(|p| wallpaper(p, image, None).debug_selector(|| "wallpaper".into()))
     }
 
     /// Who wrote it, over the message: ours in the chat's colour, unless a
@@ -206,10 +252,16 @@ impl GuildApp {
         }
     }
 
+    /// The open chat's photo is here, or it has none.
+    #[cfg(any(test, feature = "screenshot"))]
+    pub fn debug_wallpaper_ready(&self) -> bool {
+        self.styles.picture.debug_ready()
+    }
+
     /// The open chat's photo, once it's read.
     #[cfg(test)]
     pub(super) fn debug_wallpaper(&self) -> Option<Arc<RenderImage>> {
-        self.styles.picture.image.clone()
+        self.styles.picture.image()
     }
 
     /// The page for `place`, from a menu.

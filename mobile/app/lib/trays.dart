@@ -18,6 +18,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import 'pure.dart';
+import 'skin.dart';
 import 'theme.dart';
 
 /// Pointers that drag panels: fingers and pens, not a mouse or trackpad
@@ -174,10 +175,14 @@ Future<void> chatBack(TraysState? trays, Future<bool> Function() previous) async
 /// The chat over its two panels. Its state has [ScaffoldState]'s drawer
 /// calls (open, close, is open), so callers written for drawers still work.
 class Trays extends StatefulWidget {
-  const Trays({super.key, required this.left, this.right, required this.child, this.resetKey, this.canEdgeBack, this.onEdgeBack});
+  const Trays({super.key, required this.left, this.leftFoot, this.right, required this.child, this.resetKey, this.canEdgeBack, this.onEdgeBack});
 
   /// The server rail and channel list.
   final Widget left;
+
+  /// What goes on under [left] to the screen's edge, behind the phone's own
+  /// bar: the colours at its foot. The panels' own without.
+  final Widget? leftFoot;
 
   /// The member list; none outside servers.
   final Widget? right;
@@ -201,6 +206,9 @@ class Trays extends StatefulWidget {
   /// How far in from the left edge iOS's back swipe starts (as
   /// CupertinoPageRoute's).
   static const backEdge = 20.0;
+
+  /// The server rail's width.
+  static const rail = 72.0;
 
   /// How much of the chat stays in view at the side, as in Discord.
   static const peek = 56.0;
@@ -399,13 +407,45 @@ class TraysState extends State<Trays> with SingleTickerProviderStateMixin {
     }
   }
 
+  Color _panel(BuildContext context) => Theme.of(context).drawerTheme.backgroundColor ?? Palette.sidebar;
+
+  static BoxDecoration _chatOver(double v, [Color? color]) =>
+      BoxDecoration(color: color, boxShadow: v == 0 ? null : [BoxShadow(color: Palette.rail, blurRadius: 16)]);
+
+  /// The same as below, behind Android's bar, where the app doesn't reach
+  /// (system_bars.dart): what's uncovered goes on to the edge there, and the
+  /// chat slides over it.
+  late final Widget _foot = AnimatedBuilder(
+    animation: _at,
+    builder: (context, _) => LayoutBuilder(builder: (context, box) {
+      final v = _at.value, width = box.maxWidth;
+      if (v == 0 || !mounted) return const SizedBox.shrink();
+      final out = v > 0 ? Trays.leftWidth(width) : Trays.rightWidth(width);
+      final under = ColoredBox(color: _panel(context), child: v > 0 ? widget.leftFoot : null);
+      return Stack(clipBehavior: Clip.hardEdge, children: [
+        Positioned(left: v > 0 ? 0 : null, right: v > 0 ? null : 0, top: 0, bottom: 0, width: out, child: under),
+        Positioned(left: v * out, top: 0, bottom: 0, width: width, child: DecoratedBox(decoration: _chatOver(v, Theme.of(context).scaffoldBackgroundColor))),
+      ]);
+    }),
+  );
+
+  /// Clipped while the chat is aside: its shadow would fall on its own strip
+  /// behind the bar.
   @override
-  Widget build(BuildContext context) {
-    final panel = Theme.of(context).drawerTheme.backgroundColor ?? Palette.sidebar;
+  Widget build(BuildContext context) => ChatBars(
+        foot: _foot,
+        child: ClipRect(clipBehavior: _at.value == 0 ? Clip.none : Clip.hardEdge, child: _trays(context)),
+      );
+
+  Widget _trays(BuildContext context) {
+    final panel = _panel(context);
+    // The lists go with the open chat's wallpaper, under the system's bars
+    // too; the server rail and Nested's window behind it all don't.
+    final lists = Palette.onPaper && !Palette.nested ? Palette.surfaces(Ground.beside).sidebar : null;
     // Each is a window of its own to a screen reader, as a drawer is: named
     // as it opens, and what's under it not read.
     Widget tray(String name, Widget child) =>
-        Semantics(scopesRoute: true, namesRoute: true, explicitChildNodes: true, label: Pure.spoken(name), child: child);
+        Semantics(scopesRoute: true, namesRoute: true, explicitChildNodes: true, label: Pure.spoken(name), child: OnPaper(Ground.beside, child: child));
     return LayoutBuilder(builder: (context, box) {
       final width = box.maxWidth;
       final v = _at.value;
@@ -437,7 +477,19 @@ class TraysState extends State<Trays> with SingleTickerProviderStateMixin {
                 top: 0,
                 bottom: 0,
                 width: Trays.leftWidth(width),
-                child: tray('channels', Material(key: const ValueKey('tray-left'), color: panel, child: SafeArea(right: false, child: widget.left))),
+                child: tray(
+                  'channels',
+                  Material(
+                    key: const ValueKey('tray-left'),
+                    color: panel,
+                    child: Stack(fit: StackFit.expand, children: [
+                      if (lists != null) Positioned.fill(left: Trays.rail, child: ColoredBox(color: lists)),
+                      // Under an iPhone's bar.
+                      Positioned(left: MediaQuery.paddingOf(context).left, right: 0, bottom: 0, height: MediaQuery.paddingOf(context).bottom, child: widget.leftFoot ?? const SizedBox.shrink()),
+                      SafeArea(right: false, child: widget.left),
+                    ]),
+                  ),
+                ),
               ),
             if (v < 0 && right != null)
               Positioned(
@@ -446,14 +498,14 @@ class TraysState extends State<Trays> with SingleTickerProviderStateMixin {
                 top: 0,
                 bottom: 0,
                 width: Trays.rightWidth(width),
-                child: tray('members', Material(key: const ValueKey('tray-right'), color: panel, child: SafeArea(left: false, child: right))),
+                child: tray('members', Material(key: const ValueKey('tray-right'), color: lists ?? panel, child: SafeArea(left: false, child: right))),
               ),
             Positioned.fill(
               key: const ValueKey('tray-chat'),
               child: Transform.translate(
                 offset: Offset(dx, 0),
                 child: DecoratedBox(
-                  decoration: BoxDecoration(boxShadow: v == 0 ? null : [BoxShadow(color: Palette.rail, blurRadius: 16)]),
+                  decoration: _chatOver(v),
                   child: Stack(fit: StackFit.expand, children: [
                     ExcludeSemantics(excluding: v != 0, child: widget.child),
                     // Out of the way: the chat's edge only slides it back.

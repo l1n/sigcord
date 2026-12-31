@@ -303,7 +303,7 @@ impl GuildApp {
             None => {
                 let back = self.reply.take();
                 let reply = back.as_ref().map(|r| r.target.clone());
-                self.scroll.scroll_to_bottom();
+                self.to_newest();
                 (self.rt.spawn(async move { c.start_recorded_voice(&g, &path, reply.as_ref()).await }), back, None)
             }
             Some(id) => {
@@ -436,22 +436,22 @@ impl GuildApp {
 
     /// The microphone button in that composer's row.
     pub(super) fn render_mic_tool(&mut self, at: Stage, cx: &mut Context<Self>) -> AnyElement {
-        let (id, size, icon) = match at {
-            Stage::Channel => ("voice-mic", 32., 22.),
-            Stage::Thread => ("thread-voice-mic", 28., 18.),
+        let id = match at {
+            Stage::Channel => "voice-mic",
+            Stage::Thread => "thread-voice-mic",
         };
         div()
             .id(id)
             .group(id)
             .debug_selector(move || id.into())
-            .size(px(size))
+            .size(px(32.))
             .flex_none()
             .flex()
             .items_center()
             .justify_center()
             .rounded(px(4.))
             .cursor_pointer()
-            .child(tw::icon("mic", px(icon)).text_color(t::muted()).group_hover(id, |s| s.text_color(t::text_strong())))
+            .child(tw::icon("mic", px(22.)).text_color(t::muted()).group_hover(id, |s| s.text_color(t::text_strong())))
             .says_tip("Record a Voice Message")
             .on_click(cx.listener(move |this, _, _, cx| this.voice_mic_pressed(at, cx)))
             .into_any_element()

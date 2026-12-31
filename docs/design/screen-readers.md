@@ -37,7 +37,10 @@ decorates.
 - `Said` makes a row one stop in core's words and leaves out what's drawn in
   it. `MessageStop` does it for a message: tapping twice opens its menu, and
   everything a swipe, a hold or a double tap does is a named action (Reply,
-  React with 👍, Go to the message replied to, Show spoilers).
+  React with 👍, Go to the message replied to, Show spoilers). One that isn't
+  sent yet has its strip's buttons as actions instead (Retry, Delete, Verify,
+  Cancel upload): which there are is core's (`send_offers.rs`), for the
+  strip, the actions and the computer alike.
 - What was only behind a hold has an action or a button: a channel's and a
   server's menu, moving a channel or a folder (Move Up, Move Down, in place of
   dragging), recording (tap to start, tap to send, as a tap can't be held).
@@ -58,8 +61,12 @@ decorates.
   puts the cursor on the message box (`readerTo`).
 - A slider goes by steps worth a swipe, core's: a colour's hue by 10 of its
   359, and it says "210, blue", not a percentage.
-- Two things stay behind a hold: Developer Mode's ids, and picking a spot on
-  the friend map (a place can be searched for instead).
+- Developer Mode's ids, where holding is only for them (a thread, a forum
+  post, a role), are an action, "Copy ID" (`HeldIds`). With the mode off
+  there's neither the action nor the hold, which did nothing.
+- A spot on the friend map is picked by holding it. With a screen reader on
+  there's a button that picks the one in the middle, where a place or a
+  friend gone to stands.
 - A tooltip isn't read on top of its button's name (`excludeFromSemantics`).
 
 ## The desktop
@@ -111,6 +118,10 @@ So the app does the rest:
 | Esc | close what's open, then back to the message box |
 | any letter | types it in the message box |
 
+A button that goes as it's pressed (Retry, once the message is sent) gives
+the keyboard back to its message, and a message that goes (Delete) to the
+message box: it was nowhere, and F6 started again from the first part.
+
 A message is one stop. Its buttons show and are stops only while the
 keyboard is on it: as stops always there, a chat of fifty messages would be
 four hundred presses of Tab, and all of them read. A press of the mouse
@@ -148,7 +159,7 @@ was worth one yet:
 
 No screen reader runs in them. They read what the system is handed.
 
-- Core: `tests/spoken.rs` goes through every server, channel, member and
+- Core: `tests/it/spoken.rs` goes through every server, channel, member and
   message of the demo, so a kind of message nobody thought of can't come out
   as nothing; the golden vectors hold for both apps.
 - Phones: `test/screen_reader.dart` lists each stop of a screen in order,

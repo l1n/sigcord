@@ -437,7 +437,7 @@ impl GuildApp {
             }))
             .child(div().px_2().pt_1().pb_1().text_xs().text_color(t::faint()).child(tw::line(&name, px(14.))))
             .children(items);
-        Some(deferred(anchored().position(menu.at).snap_to_window_with_margin(px(8.)).child(panel)).with_priority(2).into_any_element())
+        Some(deferred(anchored().position(menu.at).snap_to_window_with_margin(px(8.)).child(narrow::within(panel, px(self.window_height())))).with_priority(2).into_any_element())
     }
 
     /// A bot's user commands: `/name @them`, where core says (in a

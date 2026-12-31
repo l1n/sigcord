@@ -136,6 +136,9 @@ enum Config {
         /// (an ACI), waiting to restore a backup (move_demo.rs).
         #[serde(default)]
         linked_as: Option<String>,
+        /// That install again, as the app left it.
+        #[serde(default)]
+        resume: bool,
     },
     Presage {
         db_path: String,
@@ -199,11 +202,6 @@ struct PendingStart {
     backend: Arc<dyn guild_core::backend::Backend>,
     data_dir: std::path::PathBuf,
     vault: guild_core::at_rest::Vault,
-}
-
-/// Whether a data dir has none of this app's data (a backup may go in).
-fn fresh_data_dir(dir: &std::path::Path) -> bool {
-    !["guild-state.json.z", "guild-state.json", "messages.redb"].iter().any(|n| guild_core::files::exists(dir.join(n)))
 }
 
 static SESSIONS: LazyLock<Mutex<HashMap<u64, Arc<Session>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -330,7 +328,7 @@ fn start(config_json: &str) -> anyhow::Result<u64> {
     let s = new_session(config.clone())?;
     let _ = s.picks.set(picks);
     match &config {
-        Config::Demo { data_dir, linked_as: Some(aci), .. } => move_demo::linked(&s, aci, data_dir.as_deref())?,
+        Config::Demo { data_dir, linked_as: Some(aci), resume, .. } => move_demo::linked(&s, aci, data_dir.as_deref(), *resume)?,
         Config::Demo { live, data_dir, .. } => {
             // A clean folder each time: the demo's world is made anew.
             let dir = data_dir.as_ref().map(|d| std::path::Path::new(d).join("sg-demo"));
@@ -369,18 +367,20 @@ fn start_presage(s: &Arc<Session>, db_path: &str) -> anyhow::Result<()> {
     at_rest::start(s, std::path::PathBuf::from(db_path))
 }
 
-/// The account at `path`, its files open: its client, or linking.
+/// Our data's folder, beside the account's database.
+#[cfg(feature = "presage")]
+fn data_dir_of(db: &std::path::Path) -> std::path::PathBuf {
+    db.parent().map(|p| p.join("guild")).unwrap_or_else(|| std::path::PathBuf::from("guild"))
+}
+
+/// The account at `path`, its files open: its client, the question whether
+/// to restore a backup if that's still to be answered, or linking.
 #[cfg(feature = "presage")]
 fn open_account(s: &Arc<Session>, path: &std::path::Path) -> anyhow::Result<()> {
     let vault = at_rest::vault(s);
     let opened = s.rt.block_on(guild_presage::PresageBackend::open_in(path, &vault))?;
     if let Some(backend) = opened {
-        let data_dir = path.parent().map(|p| p.join("guild"));
-        let client = s.rt.block_on(Client::start(
-            Arc::new(backend),
-            guild_core::ClientOptions { data_dir, vault, ..Default::default() },
-        ));
-        s.attach(client);
+        s.rt.block_on(linking::open(s, Arc::new(backend), data_dir_of(path), vault))?;
     } else {
         s.push(json!({"type": "needs_link"}));
     }
@@ -400,7 +400,7 @@ fn link(s: &Arc<Session>, device_name: Option<String>) -> anyhow::Result<Value> 
     let name = device_name.unwrap_or(default_name);
     let path = std::path::PathBuf::from(&db_path);
     let vault = at_rest::vault(s);
-    let data_dir = path.parent().map(|p| p.join("guild")).unwrap_or_else(|| std::path::PathBuf::from("guild"));
+    let data_dir = data_dir_of(&path);
     let v2 = vault.clone();
     linking::begin(s, data_dir, vault, move |registered, on_url| {
         let (path, vault, name) = (path.clone(), v2.clone(), name.clone());
@@ -507,7 +507,7 @@ enum Req {
     SuperReact { group: String, author: String, sent_at: u64, emoji: ReactionEmoji, #[serde(default = "yes")] add: bool },
     SendSticker { group: String, pack_id: String, pack_key: String, sticker_id: u32, #[serde(default)] emoji: String },
     // Stickers: stickers.rs.
-    StartSticker { group: String, pack_id: String, pack_key: String, sticker_id: u32, #[serde(default)] emoji: String, #[serde(default)] reply_to: Option<RefJson> },
+    StartSticker { group: String, pack_id: String, pack_key: String, sticker_id: u32, #[serde(default)] emoji: String, #[serde(default)] reply_to: Option<RefJson>, server: Option<String>, thread: Option<String> },
     StickerShelf { #[serde(default)] server: Option<String> },
     // The expression panel: picker.rs.
     StickerSections { #[serde(default)] server: Option<String> },
@@ -895,7 +895,7 @@ enum Req {
     RemoveGif { id: String },
     /// Send a favourite GIF (looped, as Signal does), quoting `reply_to`
     /// as a file does.
-    SendGif { group: String, id: String, #[serde(default)] reply_to: Option<RefJson> },
+    SendGif { group: String, id: String, #[serde(default)] reply_to: Option<RefJson>, server: Option<String>, thread: Option<String> },
     /// A name to join the server by (a member account's Signal username);
     /// null removes it.
     SetVanity { server: String, #[serde(default)] name: Option<String> },
@@ -940,9 +940,9 @@ enum Req {
     SearchGifs { #[serde(default)] query: String, #[serde(default)] offset: u32 },
     /// A found GIF's bytes (GIPHY addresses only), base64.
     GifBytes { url: String },
-    /// Send a found GIF (`reply_to` as send_gif's); or save it to the
-    /// favourites.
-    SendFoundGif { group: String, gif: guild_core::gifsearch::FoundGif, #[serde(default)] reply_to: Option<RefJson> },
+    /// Send a found GIF (`reply_to`, `server` and `thread` as send_gif's);
+    /// or save it to the favourites.
+    SendFoundGif { group: String, gif: guild_core::gifsearch::FoundGif, #[serde(default)] reply_to: Option<RefJson>, server: Option<String>, thread: Option<String> },
     SaveFoundGif { gif: guild_core::gifsearch::FoundGif },
     /// Bots' forms waiting for us.
     Modals,
@@ -1055,8 +1055,13 @@ enum Req {
     /// The announcement channels followed into a server's channels.
     ChannelFollows { server: String },
     /// An encrypted backup of this app's data written to `path`; returns
-    /// the recovery key (shown once, kept nowhere).
-    ExportBackup { path: String },
+    /// the recovery key (shown once, kept nowhere). `moving`: for the other
+    /// sigcord on this phone, with what a backup leaves out.
+    ExportBackup {
+        path: String,
+        #[serde(default)]
+        moving: bool,
+    },
     /// Right after linking, into the fresh data folder: restore a backup
     /// (`key` is its recovery key), then start.
     RestoreBackup { path: String, key: String },
@@ -1386,8 +1391,10 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             Config::Demo { .. } => "demo",
             Config::Presage { .. } => "presage",
         };
-        let restore = s.pending.lock().unwrap().is_some();
-        return Ok(json!({"mode": mode, "ready": c.is_some(), "me": c.map(|c| c.me().0), "restore": restore, "opening": at_rest::showing(s), "at_rest": at_rest::status(s)}));
+        // Linked, and asked whether to restore a backup: whose it must be.
+        let asked = s.pending.lock().unwrap().as_ref().map(|p| p.backend.me());
+        let restore = asked.is_some();
+        return Ok(json!({"mode": mode, "ready": c.is_some(), "me": c.map(|c| c.me()).or(asked).map(|a| a.0), "restore": restore, "opening": at_rest::showing(s), "at_rest": at_rest::status(s)}));
     }
     if let Req::AtRestDo { what } = &req {
         return at_rest::press(s, *what);
@@ -1707,10 +1714,10 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             }
             Value::Null
         }
-        Req::ExportBackup { path } => {
+        Req::ExportBackup { path, moving } => {
             let p = std::path::Path::new(&path);
             anyhow::ensure!(guild_core::files::is_absolute(p) && p.file_name().is_some(), "the backup path must be an absolute file path");
-            json!(rt.block_on(c.export_backup(p))?)
+            json!(rt.block_on(async { if moving { c.export_move(p).await } else { c.export_backup(p).await } })?)
         }
         Req::EmojiSegment { text, server: Some(server) } => {
             to_value(guild_core::emoji::segment(&text, c.manifest(&sid(&server)).as_ref()))?
@@ -2172,9 +2179,13 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             c.remove_gif(&id)?;
             Value::Null
         }
-        Req::SendGif { group, id, reply_to } => {
+        Req::SendGif { group, id, reply_to, server, thread } => {
             let g = group_id(&group)?;
-            json!(rt.block_on(c.start_gif_reply(&g, &id, replied(g, reply_to)?.as_ref()))?)
+            let r = replied(g, reply_to)?;
+            json!(match (server, thread) {
+                (Some(server), Some(t)) => rt.block_on(c.start_gif_in_thread(&sid(&server), &t, &id, r.as_ref()))?,
+                _ => rt.block_on(c.start_gif_reply(&g, &id, r.as_ref()))?,
+            })
         }
         Req::SetVanity { server, name } => {
             anyhow::ensure!(name.as_ref().map_or(true, |n| n.len() <= 64), "that's too long for a Signal username");
@@ -2215,9 +2226,13 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             anyhow::ensure!(url.len() <= 2048, "not a GIPHY address");
             Value::String(B64.encode(rt.block_on(c.gif_bytes(&url))?))
         }
-        Req::SendFoundGif { group, gif, reply_to } => {
+        Req::SendFoundGif { group, gif, reply_to, server, thread } => {
             let g = group_id(&group)?;
-            json!(rt.block_on(c.start_found_gif_reply(&g, &gif, replied(g, reply_to)?.as_ref()))?)
+            let r = replied(g, reply_to)?;
+            json!(match (server, thread) {
+                (Some(server), Some(t)) => rt.block_on(c.start_found_gif_in_thread(&sid(&server), &t, &gif, r.as_ref()))?,
+                _ => rt.block_on(c.start_found_gif_reply(&g, &gif, r.as_ref()))?,
+            })
         }
         Req::SaveFoundGif { gif } => to_value(rt.block_on(c.save_found_gif(&gif))?)?,
         Req::Discover { query } => {
@@ -2689,6 +2704,8 @@ fn restore_and_start(s: &Arc<Session>, backup: Option<(&String, &String)>) -> an
         Client::restore_backup(std::path::Path::new(path), key, &p.data_dir, &p.backend.me(), &p.vault)
             .map_err(|e| anyhow::anyhow!(guild_core::backup::not_restored(&e)))?;
     }
+    // Before anything of this account is taken in.
+    guild_core::linking::restore::answered(&p.data_dir)?;
     let p = pending.take().expect("checked above");
     drop(pending);
     let client = s.rt.block_on(Client::start(p.backend, guild_core::ClientOptions { data_dir: Some(p.data_dir), vault: p.vault, ..Default::default() }));
@@ -3083,7 +3100,7 @@ mod tests {
     /// A session just linked to `backend`, its data folder fresh: as
     /// `link` leaves one, waiting for restore_backup or skip_restore.
     fn just_linked(backend: Arc<dyn guild_core::backend::Backend>, data_dir: std::path::PathBuf) -> u64 {
-        let s = new_session(Config::Demo { live: false, data_dir: None, linked_as: None }).unwrap();
+        let s = new_session(Config::Demo { live: false, data_dir: None, linked_as: None, resume: false }).unwrap();
         *s.pending.lock().unwrap() = Some(PendingStart { backend, data_dir, vault: Default::default() });
         let h = NEXT.fetch_add(1, Ordering::SeqCst);
         SESSIONS.lock().unwrap().insert(h, s);

@@ -11,6 +11,7 @@
 
 use super::*;
 use guild_core::outbox::SendingView;
+use guild_core::send_offers::{offers, SendAct};
 
 impl GuildApp {
     /// A step of an upload in the open channel: patch its row alone, not
@@ -116,43 +117,39 @@ impl GuildApp {
             div().id((key, id)).flex_none().text_color(t::link()).cursor_pointer().hover(|s| s.underline()).child(label).says(label)
         };
         if s.failed() {
-            let (retry, delete) = (target.clone(), target);
             let why = s.error.clone().map(|e| sentence(&e)).unwrap_or_default();
-            // Held up by Signal's spam check: Verify answers it, and then
-            // it goes again by itself. Retry stays, so it's never stuck if
-            // Signal keeps turning answers down (it may just ask again).
-            let verify = s.verify.then(|| {
-                link("send-verify", "Verify").on_click(cx.listener(|this, _, window, cx| {
+            // Core says which there are.
+            let links = offers(s).into_iter().map(|o| {
+                let key = match o.does {
+                    SendAct::Verify => "send-verify",
+                    SendAct::Retry => "send-retry",
+                    SendAct::Delete => "send-delete",
+                    SendAct::Cancel => "send-cancel",
+                };
+                let target = target.clone();
+                link(key, o.label).on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    this.open_verify(window, cx);
+                    let done = match (&target, o.does) {
+                        (_, SendAct::Verify) => {
+                            this.open_verify(window, cx);
+                            Ok(())
+                        }
+                        (Some((g, at)), SendAct::Retry) => this.client.retry_send(g, *at),
+                        (Some((g, at)), SendAct::Delete) => this.client.discard_send(g, *at),
+                        _ => Ok(()),
+                    };
+                    if let Err(e) = done {
+                        this.notify_error(sentence(&e.to_string()), cx);
+                    }
+                    cx.notify();
                 }))
             });
-            // Its file gone before our copy was made: nothing to retry.
-            let retry_link = (!s.file_gone).then(|| link("send-retry", "Retry"));
             return base
                 .id(("send-failed", id))
                 .tooltip_text(why)
                 .child(tw::icon("triangle-alert", px(14.)).text_color(t::danger_text()))
                 .child(div().flex_1().min_w(px(0.)).truncate().font_weight(FontWeight::SEMIBOLD).text_color(t::danger_text()).child(SharedString::from(s.label())))
-                .children(verify)
-                .children(retry_link.map(|l| l.on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    if let Some((g, at)) = &retry {
-                        if let Err(e) = this.client.retry_send(g, *at) {
-                            this.notify_error(sentence(&e.to_string()), cx);
-                        }
-                    }
-                    cx.notify();
-                }))))
-                .child(link("send-delete", "Delete").on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    if let Some((g, at)) = &delete {
-                        if let Err(e) = this.client.discard_send(g, *at) {
-                            this.notify_error(sentence(&e.to_string()), cx);
-                        }
-                    }
-                    cx.notify();
-                })))
+                .children(links.collect::<Vec<_>>())
                 .into_any_element();
         }
         // A real figure gets a bar; otherwise a spinner says it's going.
@@ -171,7 +168,7 @@ impl GuildApp {
             .child(progress)
             .child(div().flex_none().child(SharedString::from(s.label())))
             .child(div().flex_1().min_w(px(0.)).truncate().opacity(0.75).children(s.bytes_label().map(SharedString::from)))
-            .when(s.can_cancel, |d| {
+            .when_some(offers(s).into_iter().find(|o| o.does == SendAct::Cancel), |d, o| {
                 d.child(
                     div()
                         .id(("send-cancel", id))
@@ -184,7 +181,7 @@ impl GuildApp {
                         .cursor_pointer()
                         .hover(|s| s.bg(t::hover_strong()))
                         .child(tw::icon("x", px(14.)).text_color(fg))
-                        .says_tip("Cancel upload")
+                        .says_tip(o.label)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             if let Some((g, at)) = &target {

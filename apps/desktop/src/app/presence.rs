@@ -105,7 +105,7 @@ fn status_menu_frame(cx: &mut Context<GuildApp>) -> Stateful<Div> {
 
 fn over_the_user_panel(menu: Stateful<Div>, window: &Window) -> AnyElement {
     let h = window.viewport_size().height;
-    deferred(anchored().anchor(Anchor::BottomLeft).position(point(px(80.), h - px(58.))).snap_to_window_with_margin(px(8.)).child(menu)).with_priority(3).into_any_element()
+    deferred(anchored().anchor(Anchor::BottomLeft).position(point(px(80.), h - px(58.))).snap_to_window_with_margin(px(8.)).child(narrow::within(menu, h))).with_priority(3).into_any_element()
 }
 
 /// Discord's status dot, for the corner of an avatar: green, a yellow
@@ -658,6 +658,7 @@ impl GuildApp {
             .aria_label(guild_core::spoken::words().profile_of.replace("{}", &name))
             .child(div().h(px(64.)).bg(avatar_color(&aci)).opacity(0.85))
             .child(body);
+        let card = narrow::within(card, px(self.window_height()));
         Some(deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).child(card)).with_priority(2).into_any_element())
     }
 }

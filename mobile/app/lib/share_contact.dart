@@ -19,23 +19,34 @@ import 'theme.dart';
 
 const _files = MethodChannel('signal_guilds/files');
 
-/// Share a contact in the open chat, or in [thread] of [server].
-Future<void> showShareContact(BuildContext context, GuildStore store, {String? server, String? thread}) =>
+/// Share a contact in the open chat, or in [thread] of [server], in reply
+/// to the message being replied to there, if one is: it's [replied] once
+/// core has it.
+Future<void> showShareContact(BuildContext context, GuildStore store, {String? server, Json? thread, Json? reply, void Function(Json reply)? replied}) =>
     Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => ShareContactScreen(
         store: store,
-        to: thread == null ? {'group': store.group} : {'server': server, 'thread': thread},
+        to: {
+          'group': thread == null ? store.group : thread['group'],
+          if (thread != null) ...{'server': server, 'thread': thread['id']},
+          if (reply != null) 'reply_to': {'author': reply['author'], 'sent_at': reply['sent_at']},
+        },
+        onSent: reply == null ? null : () => replied?.call(reply),
       ),
     ));
 
 /// Whom: the first page.
 class ShareContactScreen extends StatefulWidget {
-  const ShareContactScreen({super.key, required this.store, required this.to});
+  const ShareContactScreen({super.key, required this.store, required this.to, this.onSent});
   final GuildStore store;
 
-  /// Where it goes: {group}, or {server, thread}. The chat it was opened
-  /// from, whatever's open by the time it's sent.
+  /// Where it goes: {group}, with {server, thread} for a thread's, and
+  /// {reply_to}. The chat it was opened from, whatever's open by the time
+  /// it's sent.
   final Json to;
+
+  /// Core has it, this page closed by then or not.
+  final VoidCallback? onSent;
   @override
   State<ShareContactScreen> createState() => _ShareContactScreenState();
 }
@@ -83,7 +94,7 @@ class _ShareContactScreenState extends State<ShareContactScreen> {
     try {
       final d = await draft();
       if (d == null || !mounted) return;
-      final sent = await Navigator.of(context).push(MaterialPageRoute<bool>(builder: (_) => ShareContactForm(store: widget.store, to: widget.to, draft: d)));
+      final sent = await Navigator.of(context).push(MaterialPageRoute<bool>(builder: (_) => ShareContactForm(store: widget.store, to: widget.to, draft: d, onSent: widget.onSent)));
       if (sent == true && mounted) Navigator.of(context).pop();
     } catch (e) {
       _say(e);
@@ -160,9 +171,10 @@ class _ShareContactScreenState extends State<ShareContactScreen> {
 
 /// What goes: the second page. Pops true once it's sent.
 class ShareContactForm extends StatefulWidget {
-  const ShareContactForm({super.key, required this.store, required this.to, required this.draft});
+  const ShareContactForm({super.key, required this.store, required this.to, required this.draft, this.onSent});
   final GuildStore store;
   final Json to;
+  final VoidCallback? onSent;
 
   /// Core's Draft; empty for someone typed in.
   final Json draft;
@@ -199,7 +211,9 @@ class _ShareContactFormState extends State<ShareContactForm> {
       _said = null;
     });
     try {
+      final sent = widget.onSent;
       await widget.store.shareContact(widget.to, _draft);
+      sent?.call();
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
       if (mounted) setState(() => _said = '$e');

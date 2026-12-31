@@ -275,7 +275,7 @@ database and its folder among them (`GRDBDatabaseStorageAdapter.swift`,
 
 ## Tested
 
-- Core (`at_rest/tests.rs`, `tests/at_rest.rs`): a kill at each step, and
+- Core (`at_rest/tests.rs`, `tests/it/at_rest.rs`): a kill at each step, and
   each step failing, with and without hard links (Android refuses them),
   and with an earlier move's plain copies still there; a full disk; two starts at
   once; every kind of missing, wrong or refused key; a store's rows after

@@ -265,7 +265,7 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         arrived(intent)
-        Flavour.newIntent(intent)
+        MoveIn.newIntent(intent)
     }
 
     /** Ask for a runtime permission; [done] gets whether it was granted. */

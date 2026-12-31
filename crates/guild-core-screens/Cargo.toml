@@ -1,0 +1,45 @@
+[package]
+name = "guild-core-screens"
+description = "What the apps draw: views, words, menus, pages, drafts."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+guild-core-signal = { path = "../guild-core-signal" }
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+unicode-segmentation = "1"
+# Profile photos: decode what the person picks, crop, scale and re-encode
+# as JPEG (dropping EXIF and other metadata). The same image crate and
+# version the desktop app already builds through GPUI.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+# Sticker packs (sticker_maker): indexed PNG and APNG, and 256 colours when
+# a sticker won't fit Signal's 300 KB. Both come with the image crate above.
+png = "0.18"
+color_quant = "1.1"
+# Remove background (sticker_maker::cutout): an open segmentation model run
+# on the device, the same on every app. Pure Rust, so it builds for iOS and
+# Android with no native library; only the apps turn it on.
+tract-onnx = { version = "=0.23.12", optional = true, default-features = false }
+# Its matrix work spread over a few cores (rayon, which tract brings).
+tract-linalg = { version = "=0.23.12", optional = true, features = ["multithread-mm"] }
+
+# In a browser, tokio is the page's event loop, std has files and clocks, and
+# the ciphers aren't assembly (docs/design/web.md, The platform layer).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+verified-garbage = "0.1.1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-std = { path = "../web-std" }
+web-crypto = { path = "../web-crypto" }
+uuid = { version = "1", features = ["js"] }
+
+[dev-dependencies]
+proptest = "1"
+
+[features]
+cutout = ["dep:tract-onnx", "dep:tract-linalg"]

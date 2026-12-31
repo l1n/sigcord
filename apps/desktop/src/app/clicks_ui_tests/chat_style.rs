@@ -14,10 +14,14 @@ fn click_in(s: &Sweep, body: &'static str, selector: &'static str) {
     until_drawn(s, selector, true);
     for _ in 0..60 {
         let (all, it) = (s.vcx().debug_bounds(body).unwrap(), s.vcx().debug_bounds(selector).unwrap());
-        if it.bottom() <= all.bottom() {
+        let by = if it.bottom() > all.bottom() {
+            -40.
+        } else if it.top() < all.top() {
+            40.
+        } else {
             break;
-        }
-        s.vcx().simulate_event(ScrollEvent { position: all.center(), delta: ScrollDelta::Pixels(point(px(0.), px(-40.))), ..Default::default() });
+        };
+        s.vcx().simulate_event(ScrollEvent { position: all.center(), delta: ScrollDelta::Pixels(point(px(0.), px(by))), ..Default::default() });
         s.draw();
     }
     click(s, selector);
@@ -61,7 +65,14 @@ fn a_color_and_a_wallpaper_are_chosen_and_reset(cx: &mut TestAppContext) {
     let s = &s;
     until_drawn(s, "wallpaper", false);
     let (chat, _form) = open(s);
-    click(s, "chat-color-3");
+    // Once the dialog has come in.
+    for _ in 0..4 {
+        s.cx.executor().advance_clock(Duration::from_millis(150));
+        s.draw();
+    }
+    let preview = s.vcx().debug_bounds("chat-style-preview").unwrap();
+    click_in(s, "chat-style-body", "chat-color-3");
+    assert_eq!(s.vcx().debug_bounds("chat-style-preview").unwrap(), preview, "it stays in view");
     let now = page(s, &chat);
     assert!(now.colors[3].on, "{:?}", now.color);
     click_in(s, "chat-style-body", "wallpaper-5");
@@ -78,6 +89,14 @@ fn a_color_and_a_wallpaper_are_chosen_and_reset(cx: &mut TestAppContext) {
     });
     assert_eq!(ours, Hsla::from(rgb(mine.name)));
     assert_eq!(theirs, Hsla::from(t::text_strong()));
+
+    // As it is, with the messages on cards; and back.
+    until_drawn(s, "message-card", false);
+    click_in(s, "chat-style-body", "wallpaper-Dim");
+    wait(s, "cards", || page(s, &chat).look.skin.unwrap().card.is_some());
+    until_drawn(s, "message-card", true);
+    click_in(s, "chat-style-body", "wallpaper-Dim");
+    until_drawn(s, "message-card", false);
 
     // Reset, once it's asked.
     click_in(s, "chat-style-body", "chat-style-reset-Wallpaper");
@@ -103,6 +122,32 @@ fn a_photo_is_read_once_and_let_go(cx: &mut TestAppContext) {
     s.until("let go", |a| a.debug_wallpaper().is_none());
 }
 
+/// To another chat and back: no moment without the picture, nor of one
+/// chat's colours in the other.
+#[gpui_kit::test]
+fn a_photo_is_there_as_soon_as_its_chat_is(cx: &mut TestAppContext) {
+    let mut s = Sweep::new(cx);
+    s.open(Scene::General);
+    let s = &s;
+    let group = s.update(|a, _, _| a.selected_group.clone()).unwrap();
+    let photo = guild_core::png::draw_emoji(256, 0x8E6E53, guild_core::png::Face::Eyes);
+    s.runtime.block_on(s.demo.you.set_wallpaper_photo(&Place::Chat(guild_core::client::group_id(&group).unwrap()), photo, (640, 480))).unwrap();
+    s.until("the photo's read", |a| a.debug_wallpaper().is_some());
+    s.update(|a, _, cx| {
+        a.selected_group = None;
+        cx.notify();
+    });
+    s.draw();
+    assert!(s.update(|a, _, _| a.debug_wallpaper().is_none()));
+    s.update(|a, _, cx| {
+        a.selected_group = Some(group);
+        cx.notify();
+    });
+    s.vcx().run_until_parked();
+    s.draw();
+    assert!(s.update(|a, _, _| a.debug_wallpaper().is_some()), "in the first draw");
+}
+
 #[gpui_kit::test]
 fn a_color_of_ones_own_is_made_changed_and_deleted(cx: &mut TestAppContext) {
     let mut s = Sweep::new(cx);
@@ -111,7 +156,7 @@ fn a_color_of_ones_own_is_made_changed_and_deleted(cx: &mut TestAppContext) {
     let (chat, form) = open(s);
     let customs = || page(s, &chat).colors.into_iter().filter(|c| matches!(c.pick, Color::Custom { .. })).collect::<Vec<_>>();
     assert!(customs().is_empty());
-    click(s, "chat-color-new");
+    click_in(s, "chat-style-body", "chat-color-new");
     click(s, "color-gradient");
     click(s, "color-save");
     wait(s, "it's made", || !customs().is_empty());

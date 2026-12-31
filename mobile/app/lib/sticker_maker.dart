@@ -320,8 +320,14 @@ class _StickerPackScreenState extends State<StickerPackScreen> {
   }
 
   Future<void> _add() async {
-    final path = await host.pickPicture();
-    if (path == null) return;
+    final String? path;
+    try {
+      path = await host.pickPicture();
+    } catch (e) {
+      if (mounted) setState(() => said = (_said(e), true));
+      return;
+    }
+    if (path == null || !mounted) return;
     setState(() => busy = labels['adding'] as String);
     try {
       final r = await host.call('maker_add', {'draft': widget.draft, 'paths': [path]}) as Json;

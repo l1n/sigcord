@@ -1,6 +1,6 @@
 //! `+:emoji:` and `s/old/new` typed in the composer, and the emoji
 //! suggestions `:` opens there (app/emoji_suggest.rs), by the keyboard and
-//! the mouse. The rules are core's (guild-core's tests/typed_shortcut.rs).
+//! the mouse. The rules are core's (guild-core's tests/it/typed_shortcut.rs).
 
 use super::*;
 

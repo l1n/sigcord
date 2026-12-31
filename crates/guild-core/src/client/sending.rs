@@ -230,6 +230,25 @@ impl Client {
         Ok(self.queue_send(group, msg, vec![]).0)
     }
 
+    /// [`Client::start_gif`] from a thread's composer: in the thread, as a
+    /// reply to one of its messages or (by default) its root.
+    pub async fn start_gif_in_thread(&self, server: &ServerId, thread: &str, id: &str, reply_to: Option<&MessageRef>) -> CResult<u64> {
+        let (g, target) = self.thread_target(server, thread, reply_to)?;
+        self.start_gif_reply(&g, id, Some(&target)).await
+    }
+
+    /// The same of a GIF found by search.
+    pub async fn start_found_gif_in_thread(&self, server: &ServerId, thread: &str, gif: &crate::gifsearch::FoundGif, reply_to: Option<&MessageRef>) -> CResult<u64> {
+        let (g, target) = self.thread_target(server, thread, reply_to)?;
+        self.start_found_gif_reply(&g, gif, Some(&target)).await
+    }
+
+    /// The same of a sticker.
+    pub async fn start_sticker_in_thread(&self, server: &ServerId, thread: &str, sticker: Sticker, reply_to: Option<&MessageRef>) -> CResult<u64> {
+        let (g, target) = self.thread_target(server, thread, reply_to)?;
+        self.start_sticker_reply(&g, sticker, Some(&target)).await
+    }
+
     /// Stop a message whose files are still uploading; it goes from the
     /// chat. Too late once they're up and the message is going out.
     pub fn cancel_send(&self, group: &GroupId, sent_at: u64) -> CResult<()> {

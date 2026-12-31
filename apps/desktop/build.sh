@@ -35,6 +35,9 @@ else
   # The demo build's own settings, never the app people get (dev-loop.toml).
   extra_args=(--config dev-loop.toml)
 fi
+# The App Store build's update.json, without the update group
+# (scripts/mac-store.sh).
+[ -z "${SG_STORE_UPDATE_JSON:-}" ] || extra_env+=(SG_STORE_UPDATE_JSON="$SG_STORE_UPDATE_JSON")
 exec env -i HOME="$HOME" USER="$USER" TERM="${TERM:-xterm}" \
   PATH="/usr/bin:/bin:/usr/sbin:/sbin:$HOME/.cargo/bin$extra_path" \
   DEVELOPER_DIR=$XCODE \

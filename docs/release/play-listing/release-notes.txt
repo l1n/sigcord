@@ -1,3 +1,6 @@
 <en-US>
-sigcord on Google Play, for the first time: servers, channels, roles, threads, voice and stage channels, events and moderation, all on Signal groups and end-to-end encrypted. Link it to your Signal account from Signal's Settings › Linked devices.
+• New chat wallpapers: deep colour, or messages on cards, with your own photo too.
+• Moving from the older sigcord app on this phone: this one asks, and brings your messages and settings along. Nothing to link again.
+• Threads have the emoji, GIF and sticker buttons, and a contact can be a reply.
+• The clock at the top can be read in a light theme too, and a slow start says what it's waiting for.
 </en-US>

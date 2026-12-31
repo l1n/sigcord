@@ -30,6 +30,7 @@ struct Draft {
 
 impl Drafts {
     /// Something is written somewhere, and would go with a restart.
+    #[cfg_attr(feature = "app-store", allow(dead_code))] // Only an update restarts.
     pub(super) fn any(&self) -> bool {
         !self.of.is_empty() || !self.threads.is_empty()
     }
@@ -47,6 +48,9 @@ impl GuildApp {
 
     /// The open thread is being left, whoever closes it: its box stays.
     pub(super) fn leave_thread(&mut self) {
+        if self.composer_picker.is_some_and(|p| p.at() == paste::Stage::Thread) {
+            self.composer_picker = None;
+        }
         if let Some(t) = self.thread.take() {
             self.drafts.threads.insert(t.id, (t.composer, t.files));
         }

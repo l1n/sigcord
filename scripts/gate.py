@@ -61,7 +61,7 @@ GB = 1e9
 # Growth of the checkout's caches a command is expected to cause, in GB,
 # until it has history (measured: docs/design/build-disk.md, Numbers).
 EXPECT = {
-    "test-all": 12, "test-changed": 6, "apk": 6, "aab": 6, "listing": 4, "ios-sim": 6, "ios-adhoc": 6,
+    "test-all": 12, "test-changed": 6, "apk": 6, "aab": 6, "listing": 4, "ios-sim": 6, "ios-adhoc": 6, "ios-store": 6, "mac-store": 4,
     "itest": 6, "release": 12, "mobile-run": 4, "signal": 5, "install": 5, "mac-build": 5,
     "fuzz": 2, "load": 2, "test": 3, "quick": 3, "ui": 3, "shots": 3, "check": 4,
 }

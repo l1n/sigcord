@@ -2,8 +2,8 @@
 # ./dev test-all: every suite at once, four groups in parallel, each into its
 # own log in build/logs/test-<group>.log:
 #
-#   core     guild-core, guild-admind, guild-signalcli, guild-video-reactions, guild-log,
-#            web-std and web-crypto
+#   core     guild-core and its pieces, guild-admind, guild-signalcli,
+#            guild-video-reactions, guild-log, web-std and web-crypto
 #   desktop  apps/desktop: guild-desktop (demo and mock), guild-map and guild-keystore, with the
 #            `screenshot` feature ./dev ui and shots build, so its own unit tests
 #            (real_input.rs) run too, in the same one build
@@ -27,6 +27,11 @@
 #
 # Builds are incremental, and the desktop's take dev-loop.toml's settings as
 # ./dev shots and ui do (docs/design/build-disk.md, The edit loop).
+#
+# On GitHub (docs/design/ci.md) the desktop group is built by one runner and
+# run by several: SG_TEST_ARCHIVE=FILE.tar.zst builds its tests into that
+# file and runs none, and with SG_TEST_PART=1/3 too runs that third of them
+# from it, building nothing.
 #
 # Not here: ./dev web test (core as wasm, in node), guild-calls (needs RingRTC's build: PRESAGE=1 apps/desktop/build.sh
 # test-calls) and the deep property-test run (PROPTEST_CASES=5000 ./dev test).
@@ -59,7 +64,7 @@ filter_of() {
 # Each group's crates and features. The same for every run, filtered or
 # not: cargo resolves features over the crates named, and another set would
 # build everything again beside the first.
-core_args=(-p guild-core -p guild-admind -p guild-signalcli -p guild-video-reactions -p guild-log -p web-std -p web-crypto)
+core_args=(-p guild-core -p guild-core-base -p guild-core-files -p guild-core-signal -p guild-core-screens -p guild-core-friends -p guild-core-calls -p guild-core-engine -p guild-admind -p guild-signalcli -p guild-video-reactions -p guild-log -p web-std -p web-crypto)
 desktop_args=(-p guild-desktop -p guild-map -p guild-keystore --features guild-desktop/screenshot --config dev-loop.toml)
 mobile_args=(-p guild-presage -p guild-ffi --features guild-ffi/presage --offline)
 
@@ -75,7 +80,14 @@ fi
 rust() {
   local filter dir="$2"; filter="$(filter_of "$1")"; shift 2
   cd "$root/$dir" || return 1
-  if [ "$runner" = nextest ]; then
+  if [ -n "${SG_TEST_ARCHIVE:-}" ] && [ "$runner" = nextest ]; then
+    if [ -n "${SG_TEST_PART:-}" ]; then
+      nice -n 10 cargo nextest run --config-file "$root/.config/nextest.toml" --archive-file "$SG_TEST_ARCHIVE" --partition "slice:$SG_TEST_PART"
+    else
+      rm -f "$SG_TEST_ARCHIVE"
+      nice -n 10 cargo nextest archive --config-file "$root/.config/nextest.toml" "$@" --archive-file "$SG_TEST_ARCHIVE"
+    fi
+  elif [ "$runner" = nextest ]; then
     nice -n 10 cargo nextest run --config-file "$root/.config/nextest.toml" "$@" ${filter:+--no-tests warn -E "$filter"}
   else
     nice -n 10 cargo test --no-fail-fast "$@"
@@ -97,14 +109,18 @@ group() {
   case "$1" in
     core)
       # The scripts' own tests, meanwhile: the build gate (a fake disk and
-      # clock), what picks test-changed's tests, the release (stand-ins).
-      local r=0 p=0 t pids=()
-      for t in test_gate test_changed test_release; do
+      # clock), what picks test-changed's tests, the release (stand-ins),
+      # what a store's build mustn't carry (made-up builds), what mustn't
+      # become public (made-up repositories) and the runs on GitHub (a
+      # stand-in for it).
+      local r=0 p=0 t pids=() script_tests=(test_gate test_changed test_release test_store_check test_public test_ci)
+      for t in "${script_tests[@]}"; do
         python3 -I "$root/scripts/$t.py" > "$logs/.$t.log" 2>&1 & pids+=($!)
       done
       [ "$(filter_of core)" = "none()" ] || { rust core . "${core_args[@]}"; r=$?; }
-      for t in "${pids[@]}"; do wait "$t" || p=1; done
-      for t in test_gate test_changed test_release; do echo "== scripts/$t.py"; cat "$logs/.$t.log"; done
+      local i how=()
+      for i in "${!pids[@]}"; do if wait "${pids[i]}"; then how+=(""); else how+=(" failed"); p=1; fi; done
+      for i in "${!script_tests[@]}"; do echo "== scripts/${script_tests[i]}.py${how[i]}"; cat "$logs/.${script_tests[i]}.log"; done
       [ $r -eq 0 ] && [ $p -eq 0 ] ;;
     desktop) rust desktop apps/desktop "${desktop_args[@]}" ;;
     mobile)  rust mobile mobile/rust "${mobile_args[@]}" ;;
@@ -150,11 +166,16 @@ summary() {
       [ -n "${BASH_REMATCH[3]}" ] && tests+=", ${BASH_REMATCH[3]} skipped"
       [ -n "${BASH_REMATCH[5]}" ] && tests+=", ${BASH_REMATCH[5]} failed"
     fi
-    line="analyze: ${analyze:-did not finish}; test: ${tests:-did not finish}"
+    [ -n "$tests" ] || { grep -q '^== flutter test' "$log" && tests="did not finish" || tests="not run, guild-ffi for the host didn't build"; }
+    line="analyze: ${analyze:-did not finish}; test: $tests"
   elif [ "$runner" = nextest ]; then
     [ "$(filter_of "$g")" != "none()" ] || { echo "the scripts' own tests only"; return; }
+    if [ -n "${SG_TEST_ARCHIVE:-}" ] && [ -z "${SG_TEST_PART:-}" ] && [ -f "$SG_TEST_ARCHIVE" ]; then
+      echo "built, not run"; return
+    fi
     line="$(grep -E '^ +Summary \[' "$log" | tail -1 | sed -E 's/^ +Summary \[ *([0-9.]+)s\] /(tests \1s) /')"
     [ -n "$line" ] || line="did not run: $(grep -E -m1 '^error' "$log" || echo 'see the log')"
+    line+="$(sed -nE 's/^== (scripts\/.*) failed$/; \1 failed/p' "$log" | tr -d '\n')"
     # nextest's FLAKY lines come after its summary, LEAK lines as they
     # happen (.config/nextest.toml's status levels).
     local names
@@ -182,17 +203,31 @@ failures() {
   echo
   echo "━━━ $g: failures (full log: $log)"
   if [ "$g" = flutter ]; then
-    # analyze's issues, then each failed test's error (expanded reporter
-    # marks them [E]) up to the next test line.
+    # analyze's issues, then what each failed test threw, less the stack,
+    # and its error (expanded reporter marks them [E]) up to the next test
+    # line.
     sed -n '/^== flutter analyze/,/^== flutter test/p' "$log" | grep -E '^ *(error|warning|info) •' | head -40
-    awk '/^[0-9]+:[0-9]+ \+[0-9]+.* \[E\]$/ { p = 1 } p && /^[0-9]+:[0-9]+ \+[0-9]+/ && !/\[E\]$/ { p = 0 } p' "$log" | head -200
+    awk '
+      /╡ EXCEPTION CAUGHT/ { e = 1; print; next }
+      e { if (/^═/) e = 0; if (!/^(#[0-9]|<asynchronous)/) print; next }
+      /^[0-9]+:[0-9]+ \+[0-9]+.* \[E\]$/ { p = 1 }
+      p && /^[0-9]+:[0-9]+ \+[0-9]+/ && !/\[E\]$/ { p = 0 }
+      p' "$log" | head -300
+    # guild-ffi didn't build, or the tests never got to a result.
+    if ! grep -q '^== flutter test' "$log"; then
+      sed -n '/^== guild-ffi for the host/,$p' "$log" | grep -E -A12 '^error' | head -120
+    elif ! grep -qE '^[0-9]+:[0-9]+ \+[0-9]+' "$log"; then
+      tail -60 "$log"
+    fi
   elif grep -qE '^ +Summary \[' "$log"; then
-    sed -n '/^ \{1,\}Summary \[/,$p' "$log" | sed '1d' | grep -v '^error: test run failed' | head -300
+    sed -n '/^ \{1,\}Summary \[/,/^== scripts\//p' "$log" | sed '1d; /^== scripts\//d' | grep -v '^error: test run failed' | head -300
     flaky_tries "$log" | head -200
   else
     # Didn't compile, or cargo test failed: the errors, else the tail.
     if grep -qE '^error' "$log"; then grep -E -A12 '^error' "$log" | head -120; else tail -60 "$log"; fi
   fi
+  # Of the scripts' own tests (the core group's) those that failed.
+  awk '/^== scripts\// { p = / failed$/ } p' "$log" | head -200
 }
 
 t0=$SECONDS

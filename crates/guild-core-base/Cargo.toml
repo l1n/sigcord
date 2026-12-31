@@ -1,0 +1,45 @@
+[package]
+name = "guild-core-base"
+description = "What needs no Signal and no files: ids, the server document and its rules, texts, words."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+base64.workspace = true
+flate2.workspace = true
+thiserror.workspace = true
+emojis.workspace = true
+hex.workspace = true
+imbl = { version = "7", features = ["serde"] }
+unicode-segmentation = "1"
+# Profile photos: decode what the person picks, crop, scale and re-encode
+# as JPEG (dropping EXIF and other metadata). The same image crate and
+# version the desktop app already builds through GPUI.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+# Sticker packs (sticker_maker): indexed PNG and APNG, and 256 colours when
+# a sticker won't fit Signal's 300 KB. Both come with the image crate above.
+png = "0.18"
+
+# In a browser, tokio is the page's event loop, std has files and clocks, and
+# the ciphers aren't assembly (docs/design/web.md, The platform layer).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio.workspace = true
+verified-garbage = "0.1.1"
+
+# The clock that counts sleep too, for App lock (app_lock::clock): std has none.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-tokio = { path = "../web-tokio" }
+web-std = { path = "../web-std" }
+web-crypto = { path = "../web-crypto" }
+uuid = { version = "1", features = ["js"] }
+
+[dev-dependencies]
+emojis.workspace = true
+proptest = "1"

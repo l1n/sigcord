@@ -61,7 +61,7 @@ class ComposerNoticeLine extends StatelessWidget {
             liveRegion: true,
             child: Container(
               key: const ValueKey('composer-notice'),
-              color: Palette.sidebar,
+              color: Palette.on(context).sidebar,
               padding: const EdgeInsets.fromLTRB(16, 6, 4, 6),
               child: Row(children: [
                 Icon(Icons.info_outline_rounded, size: 16, color: Palette.blurple),

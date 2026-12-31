@@ -422,14 +422,18 @@ impl Render for ServerSettings {
                 self.tab = *first;
             }
         }
-        let mut nav = div().w(px(190.)).flex_none().flex().flex_col().gap_0p5().pr_3().border_r_1().border_color(t::hover_strong());
-        nav = nav.child(div().px_2().pb_2().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).truncate().words(m.name.to_uppercase()));
+        // A low window has less of it: the tabs and the page scroll, each on
+        // its own.
+        let height = (window.viewport_size().height - px(170.)).clamp(px(200.), px(500.));
+        let mut nav = div().id("settings-nav").w(px(190.)).h_full().flex_none().overflow_y_scroll().flex().flex_col().gap_0p5().pr_3().border_r_1().border_color(t::hover_strong());
+        nav = nav.child(div().flex_none().px_2().pb_2().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).truncate().words(m.name.to_uppercase()));
         for (i, tab) in allowed.iter().copied().enumerate() {
             let on = tab == self.tab;
             nav = nav.child(
                 div()
                     .id(("settings-tab", i))
                     .h(px(32.))
+                    .flex_none()
                     .px_2()
                     .flex()
                     .items_center()
@@ -496,7 +500,7 @@ impl Render for ServerSettings {
             Tab::Audit => self.audit(&client, cx).into_any_element(),
         };
         div()
-            .h(px(500.))
+            .h(height)
             .flex()
             .flex_row()
             .child(nav)
@@ -533,6 +537,7 @@ impl ServerSettings {
                     .child(
                         div()
                             .flex_1()
+                            .min_w(px(0.))
                             .flex()
                             .flex_col()
                             .child(section("SERVER NAME"))
@@ -1493,6 +1498,7 @@ impl ServerSettings {
                     .pt_3()
                     .pb_3()
                     .flex()
+                    .flex_wrap()
                     .gap_2()
                     .child(Button::new("tpl-copy").primary().label(if self.tpl_copied { "Copied" } else { "Copy Template" }).on_click(cx.listener(move |f, _, _, cx| {
                         if let Some(j) = &j1 {
@@ -1699,6 +1705,7 @@ impl ServerSettings {
                 div()
                     .relative()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
                     .child(heading(page("audit")))

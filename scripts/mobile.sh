@@ -10,7 +10,7 @@
 #                                there are some (scripts/signing.sh), else the debug key
 #   apk bridge                   the bridge: the old package (org.signalguilds.signal_guilds),
 #                                release, debug key, knowing the new key; it updates old
-#                                installs and moves them to app.sigcord ->
+#                                installs and moves them to com.noblejury.sigcord ->
 #                                build/out/sigcord-bridge.apk (docs/release/google-play.md)
 #   ios-sim [--run]              iOS: the simulator's Rust library if its sources changed,
 #                                then `flutter build ios --simulator`. --run builds with
@@ -26,6 +26,8 @@
 #                                signed with the upload key, -> build/out/sigcord-play.aab;
 #                                checked (its signer, no install permission) before it's
 #                                called done (docs/release/google-play.md)
+#   test-kotlin                  the unit tests of the Kotlin that has no Android in it
+#                                (whom the move from the old package trusts), on this Mac
 #
 # The Rust libraries are always built as the release ships them (FEATURES=presage
 # PROFILE=release), so one build serves every command. apk and ios-sim skip that
@@ -48,7 +50,7 @@ stamps="$root/build/stamps"
 mkdir -p "$out" "$logs" "$stamps"
 
 # What the FFI library is built from (guild-ffi and its path dependencies).
-ffi_srcs=(crates/guild-core crates/guild-keystore crates/guild-map crates/guild-video-reactions
+ffi_srcs=(crates/guild-core{,-base,-files,-signal,-screens,-friends,-calls,-engine} crates/guild-keystore crates/guild-map crates/guild-video-reactions
           mobile/rust/guild-ffi mobile/rust/guild-presage third_party/presage
           third_party/libsqlite3-sys
           mobile/rust/Cargo.toml mobile/rust/Cargo.lock mobile/rust/rust-toolchain
@@ -170,6 +172,25 @@ check_pages() {
   echo "  16 KB pages: all $n native libraries aligned"
 }
 
+# check_pins FILE MANIFEST DIRECT: whom a release build trusts when the old
+# package moves to the new one (Moving.kt). Never the test key of
+# scripts/update-itest.sh; and a direct one (DIRECT=1) knows Google's
+# certificates (play-signing-certs.sha256), or it couldn't hand over to the
+# sigcord Play installed. MANIFEST: its merged manifest's strings.
+check_pins() {
+  local file="$1" manifest="$2" direct="$3" pins
+  if grep -a -q test_play_signer <<<"$manifest"; then
+    echo "✗ $file has the update test's extra key in its manifest: a release trusts no test key (app/build.gradle)" >&2
+    return 1
+  fi
+  [ "$direct" = 1 ] || return 0
+  pins="$(grep -v -e '^#' -e '^$' "$app/android/play-signing-certs.sha256" | paste -sd, -)"
+  grep -q "sha256:$pins" <<<"$manifest" || { echo "✗ $file doesn't know Google's certificates (play-signing-certs.sha256): it couldn't move to the sigcord from Google Play" >&2; return 1; }
+}
+
+# An APK's manifest, readable.
+apk_manifest() { "$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)aapt2" dump xmltree --file AndroidManifest.xml "$1"; }
+
 # Every APK gets a build number above the last, so phones take it as an
 # update: Android offers one only for a higher versionCode, and
 # --split-per-abi makes that 1000 × the ABI's number + the build number
@@ -209,6 +230,7 @@ apk_build() {
   /bin/cp -c "$app/build/app/outputs/flutter-apk/app-arm64-v8a-$flavour-$mode.apk" "$out/$name"
   echo "  $out/$name (versionCode $((2000 + build_no)))"
   check_pages "$out/$name" lib/
+  [ "$mode" != release ] || check_pins "$out/$name" "$(apk_manifest "$out/$name")" "$([ "$flavour" = direct ] && echo 1 || echo 0)"
 }
 
 apk() {
@@ -224,7 +246,7 @@ apk() {
 # The bridge (docs/release/google-play.md, "Moving testers"): the last build
 # of the old package, signed with the debug key as testers' installs are, so
 # it updates them. It knows the new key (app-signing-cert.sha256, baked in)
-# and moves them to app.sigcord (Move.kt), so there must be one.
+# and moves them to com.noblejury.sigcord (Move.kt), so there must be one.
 bridge() {
   local pin name=sigcord-bridge.apk
   pin="$(grep -v '^#' "$app/android/app-signing-cert.sha256" 2>/dev/null | tr -d '[:space:]' || true)"
@@ -237,7 +259,8 @@ bridge() {
     --split-per-abi --target-platform android-arm64 --build-number "$build_no"
   rm -f "$out/$name"
   /bin/cp -c "$app/build/app/outputs/flutter-apk/app-arm64-v8a-direct-release.apk" "$out/$name"
-  echo "  $out/$name (versionCode $((2000 + build_no)); moves to app.sigcord signed by ${pin:0:16}…)"
+  check_pins "$out/$name" "$(apk_manifest "$out/$name")" 1
+  echo "  $out/$name (versionCode $((2000 + build_no)); moves to com.noblejury.sigcord signed by ${pin:0:16}…)"
 }
 
 # Google Play's App Bundle: the play flavour, release, arm64 only (the
@@ -262,6 +285,7 @@ aab() {
   signer="$("$jhome/bin/keytool" -printcert -jarfile "$aab" 2>/dev/null | sed -n 's/^[[:space:]]*SHA256: //p' | head -1 | tr -d ':' | tr 'A-F' 'a-f')"
   upload="$("$root/scripts/signing.sh" fingerprint upload || true)"
   [ -n "$signer" ] && [ "$signer" = "$upload" ] || { echo "✗ $aab isn't signed with the upload key (signer ${signer:-none}, upload key ${upload:-unknown})" >&2; return 1; }
+  check_pins "$aab" "$(unzip -p "$aab" base/manifest/AndroidManifest.xml | LC_ALL=C tr -d '\000')" 0 || return 1
   # The manifest is protobuf in a bundle, its strings plain.
   if unzip -p "$aab" base/manifest/AndroidManifest.xml | LC_ALL=C grep -a -q -e REQUEST_INSTALL_PACKAGES -e UpdateReceiver; then
     echo "✗ $aab asks to install packages: the play flavour mustn't (src/play)" >&2
@@ -272,24 +296,9 @@ aab() {
     return 1
   fi
   check_pages "$aab" base/lib/ || return 1
-  # No update group in Play's build (app/build.gradle, PlayUpdateConfigTask):
-  # its update.json has no invite link or publishers, and no invite link
-  # (signal.group/#, then the group's key) is anywhere in the bundle. The
-  # bare host is fine: the manifest's link filter and the code name it.
-  local config
-  config="$(unzip -p "$aab" base/assets/flutter_assets/assets/update.json 2>/dev/null || true)"
-  if [ -z "$config" ] || ! printf '%s' "$config" | jq -e '(.invite_link // "") == "" and ((.publishers // []) | length) == 0' >/dev/null; then
-    echo "✗ $aab's assets/update.json is missing or still names the update group" >&2
-    return 1
-  fi
-  # grep -c reads it all (-q would stop early, and pipefail would then
-  # take unzip's broken pipe for "not found").
-  local links
-  links="$(unzip -p "$aab" | LC_ALL=C grep -a -c -E 'signal\.group/#[A-Za-z0-9_-]{16}' || true)"
-  if [ "${links:-0}" -gt 0 ]; then
-    echo "✗ $aab carries a Signal group invite link: the play build mustn't" >&2
-    return 1
-  fi
+  # No update group in Play's build (app/build.gradle, PlayUpdateConfigTask),
+  # checked as Apple's builds are.
+  python3 -I "$root/scripts/store_check.py" check "$aab" --config "$app/assets/update.json" || return 1
   echo "  $aab (versionCode $code, signed with the upload key ${signer:0:16}…, no install permission, no update group)"
 }
 
@@ -379,6 +388,22 @@ mobile_run() {
   exec flutter run -d "$serial" --flavor direct "$@"
 }
 
+# The app's Kotlin with no Android in it (app/src/test), on this Mac.
+test_kotlin() {
+  ringrtc_android
+  step "Kotlin unit tests" test-kotlin env JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}" bash -c "cd '$app/android' && ./gradlew --console=plain :app:testDirectDebugUnitTest"
+  grep -h -o '<testsuite [^>]*' "$app"/build/app/test-results/testDirectDebugUnitTest/*.xml | sed -E 's/<testsuite name="([^"]*)" tests="([0-9]*)" skipped="([0-9]*)" failures="([0-9]*)" errors="([0-9]*)".*/  \1: \2 tests, \3 skipped, \4 failed, \5 errors/'
+  # A release build with the update test's extra key set doesn't start.
+  local log="$logs/test-kotlin-release.log" v
+  echo "… release builds refuse the update test's key (log: $log)"
+  env JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}" SG_TEST_PLAY_SIGNER_SHA256="$(printf '%064d' 0)" \
+    bash -c "cd '$app/android' && ./gradlew --console=plain --continue :app:preDirectReleaseBuild :app:prePlayReleaseBuild" > "$log" 2>&1 || true
+  for v in Direct Play; do
+    grep -q "Execution failed for task ':app:noTestSigner${v}Release'" "$log" || { echo "✗ a $v release build would take SG_TEST_PLAY_SIGNER_SHA256: see $log" >&2; return 1; }
+  done
+  echo "✓ release builds refuse the update test's key"
+}
+
 cmd="${1:-}"; shift || true
 case "$cmd" in
   apk) apk "$@" ;;
@@ -386,9 +411,10 @@ case "$cmd" in
   ios-sim) ios_sim "$@" ;;
   ios-libs) [ $# -gt 0 ] || set -- iphoneos iphonesimulator; ios_libs "$@" ;;
   release) release ;;
+  test-kotlin) test_kotlin ;;
   mobile-run) mobile_run "$@" ;;
   build-number) set_build_number; echo "$build_no" ;;   # the next APK's (scripts/bot-test.sh)
   android-lib) ringrtc_android; android_lib ;;          # for scripts/itest.sh
   sim-udid) sim_udid ;;
-  *) sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

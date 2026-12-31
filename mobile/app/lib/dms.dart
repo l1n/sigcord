@@ -280,7 +280,7 @@ class RequestBar extends StatelessWidget {
                     visualDensity: VisualDensity.compact,
                     padding: EdgeInsets.zero,
                     foregroundColor: ask['danger'] == true ? Palette.danger : Palette.text,
-                    side: BorderSide(color: Palette.divider),
+                    side: BorderSide(color: Palette.on(context).divider),
                   ),
                   onPressed: go,
                   child: Text(label(answer), maxLines: 1, overflow: TextOverflow.fade, softWrap: false),
@@ -292,7 +292,7 @@ class RequestBar extends StatelessWidget {
     return SafeArea(
       top: false,
       child: Container(
-        color: Palette.sidebar,
+        color: Palette.on(context).sidebar,
         padding: const EdgeInsets.fromLTRB(13, 12, 13, 10),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
           EmojiText(gate['title'] as String,
@@ -323,7 +323,7 @@ class RequestBar extends StatelessWidget {
                       visualDensity: VisualDensity.compact,
                       padding: EdgeInsets.zero,
                       foregroundColor: Palette.danger,
-                      side: BorderSide(color: Palette.divider),
+                      side: BorderSide(color: Palette.on(context).divider),
                     ),
                     onPressed: () => showReportSpam(context, store, ch['group'] as String),
                     child: Text(label('report_spam'), maxLines: 1, overflow: TextOverflow.fade, softWrap: false),
@@ -351,7 +351,7 @@ class BlockedBar extends StatelessWidget {
     return SafeArea(
       top: false,
       child: Container(
-        color: Palette.sidebar,
+        color: Palette.on(context).sidebar,
         padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
         child: Row(children: [
           Icon(Icons.block_rounded, color: Palette.muted, size: 20),
@@ -382,7 +382,7 @@ class SafetyBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final peer = ch['peer'] as String?;
     return Container(
-      color: Palette.warning.withAlpha(0x33),
+      color: Palette.on(context).wash(Palette.warning, 0x33),
       padding: const EdgeInsets.fromLTRB(14, 8, 6, 8),
       child: Row(children: [
         Icon(Icons.shield_outlined, color: Palette.warning, size: 20),

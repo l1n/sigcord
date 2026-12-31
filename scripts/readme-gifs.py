@@ -8,7 +8,7 @@
                                      docs/media/reels/phone/NAME.reel, on
                                      emulator 2: a debug or profile build is
                                      installed if --apk names one (its package
-                                     in SG_APP_ID, if not app.sigcord). `open`
+                                     in SG_APP_ID, if not com.noblejury.sigcord). `open`
                                      clears that app's data there first
   ... --keep DIR                     keep the frames, and a sheet of them to
                                      look over, in DIR/NAME
@@ -175,7 +175,7 @@ def main():
     names = a.names[1:] if on_phone else a.names
     names = names or sorted(p.stem for p in (REELS / "phone" if on_phone else REELS).glob("*.reel"))
     a.out.mkdir(parents=True, exist_ok=True)
-    pkg = os.environ.get("SG_APP_ID", "app.sigcord")
+    pkg = os.environ.get("SG_APP_ID", "com.noblejury.sigcord")
     if on_phone:
         if a.apk:
             subprocess.run([ROOT / "scripts/emu.sh", "2", "install", a.apk], check=True)

@@ -153,7 +153,7 @@ class _VoicePlayerState extends State<VoicePlayer> with AutomaticKeepAliveClient
       child: Container(
         constraints: const BoxConstraints(maxWidth: 300),
         padding: const EdgeInsets.fromLTRB(6, 6, 14, 6),
-        decoration: BoxDecoration(color: Palette.sidebar, borderRadius: BorderRadius.circular(24), border: Border.all(color: Palette.rail)),
+        decoration: BoxDecoration(color: Palette.on(context).sidebar, borderRadius: BorderRadius.circular(24), border: Border.all(color: Palette.on(context).rail)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           Semantics(
             button: true,
@@ -199,7 +199,7 @@ class _VoicePlayerState extends State<VoicePlayer> with AutomaticKeepAliveClient
                   child: LinearProgressIndicator(
                     value: progress,
                     minHeight: 6,
-                    backgroundColor: Palette.input,
+                    backgroundColor: Palette.on(context).input,
                     valueColor: AlwaysStoppedAnimation(Palette.blurple),
                   ),
                 ),
@@ -443,7 +443,7 @@ class RecordingBar extends StatelessWidget {
     return Container(
       height: 44,
       padding: const EdgeInsets.symmetric(horizontal: 14),
-      decoration: BoxDecoration(color: Palette.input, borderRadius: BorderRadius.circular(22)),
+      decoration: BoxDecoration(color: Palette.on(context).input, borderRadius: BorderRadius.circular(22)),
       child: Row(children: [
         Icon(Icons.fiber_manual_record, size: 14, color: cancelling ? Palette.muted : Palette.dangerFill),
         const SizedBox(width: 8),

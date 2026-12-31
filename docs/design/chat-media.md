@@ -32,7 +32,7 @@ thread.
   many messages there were when it was last right, and how far it had saved
   what Signal gave us: another number at the next open, and it's made
   again. A backup doesn't carry it.
-* **Measured** on a chat of 100,000 messages (`tests/chat_media.rs`,
+* **Measured** on a chat of 100,000 messages (`tests/it/chat_media.rs`,
   `a_hundred_thousand_messages`, run with `--release` and `--ignored`, on a busy
   Mac): a first page takes under 1 ms, all 8199 pictures 21 ms. An old
   store's index takes 0.3 s, its longest write 7 ms; before it's there, a

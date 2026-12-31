@@ -79,9 +79,9 @@ authenticates.
   `android`, so the file alone could sign an update phones accept. They're
   now signed with an app signing key of our own (`./dev keys new`,
   `scripts/signing.sh`: a PKCS12 keystore outside the repo, its password
-  in the macOS Keychain, handed to one build at a time), the same key
-  Google Play signs its installs with (docs/release/google-play.md,
-  Signing). The first such build is also a new package, `app.sigcord`, so
+  in the macOS Keychain, handed to one build at a time). Google Play signs
+  its installs with a key of Google's instead (docs/release/google-play.md,
+  Signing), so a Play install and a direct one can't update each other. The first such build is also a new package, `com.noblejury.sigcord`, so
   it can't update a debug-key install at all: the old app moves people to
   it (The move, below).
   Any other key is still refused: within a package, only its own signer;
@@ -140,7 +140,7 @@ lives once in core, and each app only checks and installs.
   clears downloads of builds already reached.
 * **In each app:** the folder, checking what was downloaded (the Mac's
   Ed25519 signature, its unzip and bundle; Android's package, version and
-  signer, and the move to `app.sigcord`), installing it, and whether now
+  signer, and the move to `com.noblejury.sigcord`), installing it, and whether now
   is a safe moment. When its checks refuse an offer the app says so
   (`refuse`), and core never offers that one again this run but offers
   the next best: the Mac moves straight on; Android's banner keeps the
@@ -161,7 +161,7 @@ lives once in core, and each app only checks and installs.
   phone. The shipped file has neither.
 * Tests: unit tests beside it (the lines, the config, choosing, clearing
   old downloads), the policy on the mock network
-  (`crates/guild-core/tests/updates.rs`: newest wins and is kept across a
+  (`crates/guild-core/tests/it/updates.rs`: newest wins and is kept across a
   restart, a stalled download given up and tried again by the clock, a
   failed one again on reconnecting, refusals, downloading only when
   asked, iOS's page), and in `stages.rs` the group hidden from Home, the
@@ -237,8 +237,8 @@ updates automatically, on by default; off, it's all as above.
   the service on Dart's first word if that's "off").
 * **Update ownership: not requested.** `setRequestUpdateOwnership` only
   counts on a first install, and our only first install is the move, where
-  it would make the old package own `app.sigcord`'s updates: every update
-  `app.sigcord` then installs itself would ask ("update owner reminder").
+  it would make the old package own `com.noblejury.sigcord`'s updates: every update
+  `com.noblejury.sigcord` then installs itself would ask ("update owner reminder").
   It wouldn't block adb (`install -r` from the shell is exempt), but it
   buys nothing either, since updating ourselves needs no ownership.
   `setInstallerPackageName` is left alone too: it's the caller already, and
@@ -266,76 +266,201 @@ updates automatically, on by default; off, it's all as above.
 ### The move (`Move.kt`, `lib/move.dart`)
 
 Testers' installs are `org.signalguilds.signal_guilds` on the debug key;
-sigcord is now `app.sigcord` on its own key (docs/release/google-play.md,
+sigcord is now `com.noblejury.sigcord` on its own key (docs/release/google-play.md,
 Moving testers, for why and the order of builds). To Android that's another
 app, installed beside the old one. The last build of the old package, the
-bridge (`./dev apk bridge`), moves people over:
+bridge (`./dev apk bridge`), moves people over. The new app may come from
+the update group or from Google Play, whichever is there first. The old
+app's side is the direct build's (`src/direct`: `Move.kt`); the new app's
+is in both builds (`src/main`: `Moving.kt`, `MoveIn.kt`), since Play's is
+the new app too.
 
-* **What it takes.** `Updater.kt` in the old package treats one other
-  package as the move: `app.sigcord` signed with only the pinned
-  certificate (`app-signing-cert.sha256`, baked in as meta-data
-  `org.signalguilds.app_signer`). `app.sigcord` on any other key, the old
-  package on another key, and anything else are refused as before, and
-  `moveInstall` checks it all again before the install session.
-* **The steps.** The banner says "sigcord 1.2.3 is a new app", and Show me
-  opens `MoveScreen`: back up (Settings' own backup; its recovery key kept
-  in memory), install the new app (a PackageInstaller session with
-  `setAppPackageName("app.sigcord")`; only an install of our own package
-  counts as "updated"), open it, link and restore there.
-* **The handover.** "Open the new sigcord" starts `app.sigcord`'s launch
-  intent, once it's installed and signed with the pin, with the backup
-  copied to our `AttachmentProvider`'s shared folder and passed as one
+* **Whom the old app trusts** (`MoveTrust.kt`, no Android in it, so its
+  tests run on the Mac: `./dev test-kotlin`). The new package's current
+  signers must all be pinned, and be either exactly our certificate
+  (`app-signing-cert.sha256`) or only Google's
+  (`play-signing-certs.sha256`). Google's are three, and any of them will
+  do, alone or together: Android 17 sees the post-quantum one as the only
+  signer (measured on a phone), older ones should see the deployment one
+  (from the scheme's documentation; not measured), and the current
+  signers never include a key's past, which is why Android's older
+  `signatures` (the *oldest* past one) isn't asked. A stranger's beside
+  one of Google's is refused. Google's key only ever counts for a sigcord
+  that's installed already: what the updater installs is ours alone, and
+  Play's build posted in the group is refused.
+* **Whom the new app trusts.** The copy comes only from
+  `org.signalguilds.signal_guilds`, signed with the debug certificate it
+  always had (`old-signing-cert.sha256`). Whoever had that key's file (one
+  Mac's; its password is no secret) could pass for the old app, as they
+  could for its updates. Any app can start the new one's window with the
+  same extras, so it also asks Android whether it was let read the one file
+  the old app serves for this, which only the old app can allow; otherwise
+  nothing happens. A backup of another account is refused.
+* **What they say to each other** goes through a provider each has
+  (`MoveProvider`: "state", "want", "moved", "refused"). It's exported,
+  since the two are signed with different keys, and answers only the other
+  package, trusted as above, by the caller's uid (Android's word). Anyone
+  else gets nothing. Each calls the other with an unstable client: with an
+  ordinary one Android ends the caller too if the other dies before it has
+  answered, so a new app killed at the wrong moment took the old one along. "State" says whether an account is open, or linked and
+  waiting; which account it is isn't said, only whether it's the caller's.
+* **Two prompts, no post needed.** The old app looks for the new one at
+  start, on coming back and when it's installed meanwhile, and says "The
+  new sigcord is on this phone" (`lib/move_offer.dart`). Later is for a
+  day; Settings keeps "Move to the new sigcord". While it's there, the
+  group's own offer of the move is left out. The new app's first screen
+  asks "Moving from the old sigcord?" before its usual buttons, and links
+  first (below), or "Set up without it" (`lib/move_in.dart`). Both sides
+  say whether they know the move in their manifest
+  (`org.signalguilds.move`), not by a version number, so one that's too old
+  is told to update first.
+* **Link first, then copy.** From the moment the new app is linked, Signal
+  keeps what comes for it, as for any device. So a copy the old one makes
+  after that, together with what Signal kept, is everything, however long
+  either takes. A backup made *before* linking misses what came between.
+  1. The new app is installed (done already if it's here; else a
+     PackageInstaller session with
+     `setAppPackageName("com.noblejury.sigcord")`; only an install of our own
+     package counts as "updated"), opened and linked. The old one goes on
+     as ever.
+  2. Linked, it asks what to start with before it takes anything from
+     Signal ("Bring everything over?", `RestoreScreen`). The question is a
+     file beside its data from before linking until it's answered
+     (guild-core's `linking::restore`), so an app that ends asks again at
+     its next start, also when Android started it in the background. It
+     never opens on an empty history by itself.
+  3. "Bring everything over" asks the old one ("want", with the account)
+     and opens it. The old one checks it's its own account, asks about
+     scheduled and unsent messages, which stay behind, and covers itself
+     ("Bringing everything over…", `bring_over.dart`), so nothing changes
+     here that the copy doesn't have. It connects anew and waits until
+     what Signal still held for it is in (`Client::catch_up`: it may have
+     been closed for days, and that never comes to the new one); if Signal
+     can't be reached it says so and asks. Then it makes the copy and opens
+     the new one with it, and goes on receiving.
+  4. The new one takes the copy in, restores it, tells the old one
+     ("moved"), and starts receiving. What came since step 1 is in the copy
+     and comes again from Signal: it's the same message, reaction, edit,
+     vote or server change by author and sent time, so it counts once.
+* **One moment.** The old one may be receiving while the copy is made. The
+  engine's state and what it has still to write are taken together, that is
+  written, and the message store is copied from one read transaction begun
+  before anything else can be (`Client::moment`). The copy also doesn't say
+  how far the old one's connection had got: that's each install's own.
+* **The handover.** The old app starts `com.noblejury.sigcord`'s launch intent
+  with the copy, moved to its `AttachmentProvider`'s shared folder, as one
   `content://` URI with a read grant, plus the recovery key and the account
-  (ACI) as extras. It's the launcher intent with extras, not an action of
-  our own, so stricter rules for explicit intents leave it alone. The new
-  app copies the file in (`files/move-in`, so a restart before linking
-  keeps it) only from the old package's own provider, shows "Moving in"
-  instead of the start buttons, and fills in "Restore a backup?" after
-  linking. If it's linked already, the backup can't go in and is dropped.
-* **What a restore carries.** Exactly what a backup does
+  (ACI) as extras, once the new one has said it's linked, waiting and of
+  the same account. It's the launcher intent with extras, not an action of
+  our own, so stricter rules for explicit intents leave it alone. Each
+  handover has an id and is taken once: Android opens a window from Recents
+  with the intent it first had. Both check the room first and say how much
+  is missing.
+* **The recovery key is in no file**, on either side: in memory, and in
+  that one intent. So a new app that ends before it has restored has lost
+  its copy's key: it deletes the copy and asks again, and the old one makes
+  another (`MoveBox.kt`).
+* **Killed anywhere.** Until the new one has restored, the old one has
+  everything and works. A restore is put in place by renames once it's
+  whole and checked, and finished or undone at the next start. Killed after
+  that and before the old one heard, the new one says "moved" at its next
+  start (it noted that it owes it).
+* **A copy from an old app of before this order** (a build that hands over
+  before the new one is linked) is still taken: "Moving in", link, and the
+  restore screen says what came since isn't in it.
+* **If the new app is set up already**, the copy can't go in: it only goes
+  into a sigcord that was just linked. The new one refuses before copying
+  anything and tells the old one (`MoveProvider`, "refused"), which also
+  asks it beforehand ("state"). One that was updated and not opened since
+  answers by its files: the engine's data, not Signal's database, which
+  showing the code to link makes already. Both say the two ways on: keep the new one
+  and stop the old, or start the new one over (App info, Storage, Clear
+  storage) and move after all. The new one, with the old one still running
+  beside it, says so over the chat until that's closed.
+* **Each Android user and work profile** moves by itself: an app sees only
+  the apps of its own, so nothing is offered across them.
+* **What the copy carries.** What a backup does
   (`Client::export_backup`): `about.json` (the account, when, the client),
   the engine's state (servers, groups, contacts, pins, notification and
-  other settings) and the message history. Never presage's database or any
+  other settings) and the message history. And, as the old app is then
+  uninstalled, what a backup leaves out (`Client::export_move`,
+  `linking/along.rs`): saved GIFs and the GIF search key, sticker drafts,
+  the stickers and emoji used last and the quick reactions, a moderator's
+  reports, the apps we installed, and the friend map with its places and
+  visits. Those never leave the device, and here they don't: it's the same
+  phone. A test fails when an account keeps a new file and nobody said
+  which of these it is. Never presage's database or any
   Signal key: the new app links as a new device, so the two never share
-  one device's identity. A restore only goes into a just-linked install of
+  one device's identity. It only goes into a just-linked install of
   the same account (guild-core refuses another account's backup, and any
-  folder with data already).
+  folder with data already). Not in it, and said beside the button in both
+  apps: scheduled and unsent messages, what's typed and not sent, and App
+  lock. The theme goes in the handover's intent. So does whether App lock
+  was on: turning it on takes the phone's own check, so the new app doesn't
+  do it by itself, but says over the chat that it's off until it's on or the
+  person leaves it off.
+  A scheduled one goes from the old copy if it's due before that stops, and
+  otherwise doesn't go: the person is told before the copy is made, to send
+  it now or schedule it anew. It's never in both.
 * **How the old app learns it's done.** The new app, after a successful
   restore, calls the old one's `MoveProvider` ("moved", with the account).
-  The old app believes it only from `app.sigcord` (the caller's uid,
-  which Android vouches for), signed with the pinned key, about the
-  account it handed over. Then it writes its own flag, turns Stay connected
+  The old app believes it only from `com.noblejury.sigcord` (the caller's uid,
+  which Android vouches for), trusted as above, about the
+  account it handed over. Then it writes its own flag, lets what's still on
+  its way out go first (or the person stops it: `LastSendsScreen`; a minute
+  at most without a window), turns Stay connected
   off for good, and Dart stops the account and shows only `MovedScreen`.
   A flag the new app wrote couldn't reach the old app's storage, and
-  "`app.sigcord` is installed" says nothing about it being set up. If the
+  "`com.noblejury.sigcord` is installed" says nothing about it being set up. If the
   new app is set up some other way, the move screen's "Stop this copy now"
   does the same, after asking.
 * **Stopped for good.** At every start the old app checks its flag before
   any account opens (also when Android starts it in the background), so
   nothing more is sent or received there. It says "sigcord moved: open the
   new app, then uninstall this one", with Open App info (Uninstall) and
-  Open the new sigcord. Signal still lists it under Linked devices until
-  removed: the screen says so.
+  Open the new sigcord; the new one offers "Uninstall the old sigcord"
+  too (App info: uninstalling is Android's to do). Signal still lists it
+  under Linked devices until removed: the screen says so. Only with the new
+  app gone from the phone, or with no account in it, is there "Use this
+  copy again", since then all there was is here.
+* **After it**, a sigcord from Google Play is updated by Play alone;
+  Settings' Updates says so and opens its page there.
 * **Only Android's package changed.** The Kotlin package and Gradle
   `namespace` (so class names, the `org.signalguilds.*` intent actions and
   meta-data), the data folders' names (`appDataDir()` reads the package at
   run time), the control marker, the backup format and the key-derivation
   labels keep the old name (CLAUDE.md). The FileProvider authority follows
   the package (`${applicationId}.files`).
-* Tests: the screens and the watcher's move phase against a fake
-  `Updater.kt` (`test/updates_test.dart`, `test/move_test.dart`); the
-  restore into an install "linked" as the demo's account (guild-ffi's
-  `move_demo.rs`). On the emulator, `./dev itest android update` builds the
+* Tests: whom to trust with the real pins (`MoveTrustTest.kt`); the key in
+  no file at any stage, and what a new start leaves (`MoveBoxTest.kt`); the
+  screens, both prompts and every order of the above against a fake native
+  side (`test/updates_test.dart`, `test/move_test.dart`,
+  `test/move_offer_test.dart`, `test/bring_over_test.dart`,
+  `test/move_in_test.dart`); something of every kind sent before linking,
+  between that and the copy, and after it, there once afterwards, and a
+  copy of one moment while messages come (guild-core's `tests/it/moving.rs`,
+  with a control: a backup from before linking misses some); the
+  question outliving the app, and a restore into an install "linked" as the
+  demo's account (guild-ffi's `linking.rs`, `move_demo.rs`). On the
+  emulator, `./dev itest android update` builds the
   old package knowing a throwaway new key, and checks it refuses
-  `app.sigcord` signed with a stranger's key and with its own debug key,
+  `com.noblejury.sigcord` signed with a stranger's key and with its own debug key,
   and itself signed with a stranger's key, with no install session for any.
-  Then the move for real: the banner, backup, one install session for
-  `app.sigcord` (installed beside the old app, signed with the new key,
-  installer the old package), Open the new sigcord, Moving in, the restore
-  into the demo, the new app on the old one's servers, and the old app
-  stopped ("sigcord moved", after a restart too, Stay connected off, App
-  info). Untried: a real phone, a real relink of a real account, the real
-  update group.
+  Then the move for real, as posted in the group, and again with Play's
+  build, installed as the store does, on a
+  throwaway key that stands for Google's (a manifest line only debug and
+  profile builds have; a release build with it set fails to build, and
+  `./dev apk release`, `bridge` and `aab` check what they made). The new
+  app is really killed at each step: linked and not answered, started by
+  Android in the background, while the old one makes the copy, with the
+  copy and no restore, at growing delays into the restore, and restored
+  with the old one not told. Messages sent in the old one before linking
+  and after it are there once, no file has the key, a stranger's calls get
+  nothing. In a test the new app is linked to a stand-in for Signal of its
+  own, so what Signal keeps for it meanwhile is tried in guild-core only.
+  Untried: Google's own signature on
+  a phone before Android 17, a real relink of a real account, a work
+  profile, the real update group.
 
 ## Mac updates through the same group (`apps/desktop/src/updates/`, `publish-update.sh`)
 

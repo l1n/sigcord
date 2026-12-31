@@ -15,7 +15,9 @@
 //! reschedule {id, due} → null
 //! send_scheduled_now {id} → [the messages' timestamps]
 //! delete_scheduled {id} → null
-//! scheduled_leaving {leaving: "backup" | "move" | "relink"} → Confirm, or null: nothing to ask
+//! scheduled_leaving {leaving: "backup" | "move" | "moved" | "relink"} → Confirm, or null: nothing to ask
+//! catch_up {seconds} → null once all that waited at Signal is in, or if it isn't by
+//!   then, the Confirm the move asks before going on without it
 //! delete_chat_ask {group, name} → Confirm: pure.rs's delete_chat_confirm, and what's
 //!   scheduled in it going too
 //! scheduled_reminders → [{id, at, remind_at, shown}]  (soonest first: when it's due, and
@@ -78,6 +80,7 @@ enum LaterReq {
     DeleteScheduled { id: u64 },
     UnreadableSeen,
     ScheduledLeaving { leaving: Leaving },
+    CatchUp { seconds: u64 },
     DeleteChatAsk { group: String, name: String },
     ScheduledReminders,
 }
@@ -91,7 +94,7 @@ struct ReplyTo {
     sent_at: u64,
 }
 
-const SESSION: [&str; 12] = [
+const SESSION: [&str; 13] = [
     "schedule",
     "scheduled",
     "open_scheduled",
@@ -102,6 +105,7 @@ const SESSION: [&str; 12] = [
     "delete_scheduled",
     "unreadable_seen",
     "scheduled_leaving",
+    "catch_up",
     "delete_chat_ask",
     "scheduled_reminders",
 ];
@@ -141,6 +145,10 @@ fn handle(s: &Arc<Session>, req: LaterReq) -> anyhow::Result<Value> {
         LaterReq::DeleteScheduled { id } => json!(c.delete_scheduled(id)?),
         LaterReq::UnreadableSeen => json!(c.unreadable_seen()),
         LaterReq::ScheduledLeaving { leaving } => json!(c.scheduled_leaving(leaving)),
+        LaterReq::CatchUp { seconds } => {
+            let through = s.rt.block_on(c.catch_up(std::time::Duration::from_secs(seconds.min(300))));
+            json!((!through).then(guild_core::scheduled::leaving_behind))
+        }
         LaterReq::DeleteChatAsk { group, name } => json!(c.delete_chat_ask(&group_id(&group)?, &name)),
         LaterReq::ScheduledReminders => json!(c.scheduled_reminders()),
     })

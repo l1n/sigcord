@@ -1,0 +1,96 @@
+{
+ "about": "What a build shows by who hands it out: a store's has no updater and offers the demo under linking, for its reviewers; ours updates itself and only links; a development build leads with the demo. A name we don't know is taken for a store's.",
+ "core": "guild_core::flavour::Flavour::shows",
+ "pure": "flavour",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "name": "direct",
+    "release": true
+   },
+   "out": {
+    "updates": true,
+    "demo": "no",
+    "demo_note": "No Signal account needed: made-up servers and friends, and nothing leaves this device."
+   }
+  },
+  {
+   "in": {
+    "name": "",
+    "release": true
+   },
+   "out": {
+    "updates": true,
+    "demo": "no",
+    "demo_note": "No Signal account needed: made-up servers and friends, and nothing leaves this device."
+   }
+  },
+  {
+   "in": {
+    "name": "play",
+    "release": true
+   },
+   "out": {
+    "updates": false,
+    "demo": "second",
+    "demo_note": "No Signal account needed: made-up servers and friends, and nothing leaves this device."
+   }
+  },
+  {
+   "in": {
+    "name": "app-store",
+    "release": true
+   },
+   "out": {
+    "updates": false,
+    "demo": "second",
+    "demo_note": "No Signal account needed: made-up servers and friends, and nothing leaves this device."
+   }
+  },
+  {
+   "in": {
+    "name": "direct",
+    "release": false
+   },
+   "out": {
+    "updates": true,
+    "demo": "first",
+    "demo_note": "No Signal account needed: made-up servers and friends, and nothing leaves this device."
+   }
+  },
+  {
+   "in": {
+    "name": "play",
+    "release": false
+   },
+   "out": {
+    "updates": false,
+    "demo": "first",
+    "demo_note": "No Signal account needed: made-up servers and friends, and nothing leaves this device."
+   }
+  },
+  {
+   "in": {
+    "name": "app-store",
+    "release": false
+   },
+   "out": {
+    "updates": false,
+    "demo": "first",
+    "demo_note": "No Signal account needed: made-up servers and friends, and nothing leaves this device."
+   }
+  },
+  {
+   "in": {
+    "name": "unheard-of",
+    "release": true
+   },
+   "out": {
+    "updates": false,
+    "demo": "second",
+    "demo_note": "No Signal account needed: made-up servers and friends, and nothing leaves this device."
+   }
+  }
+ ]
+}

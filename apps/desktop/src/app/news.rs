@@ -49,9 +49,11 @@ fn key(m: &MessageView) -> String {
     format!("{}:{}", m.author, m.sent_at)
 }
 
-fn seen(chat: Option<String>, messages: &[MessageView]) -> Seen {
+/// `short`: they end before the chat's newest (held.rs), so what comes into
+/// them isn't new.
+fn seen(chat: Option<String>, messages: &[MessageView], short: bool) -> Seen {
     let failed = messages.iter().filter(|m| m.sending.as_ref().is_some_and(|s| s.failed())).map(|m| m.sent_at).collect();
-    Seen { chat, newest: messages.last().map(key), failed }
+    Seen { chat, newest: messages.last().filter(|_| !short).map(key), failed }
 }
 
 /// What's new in `messages` since `was`, oldest first.
@@ -60,7 +62,7 @@ fn new_in(was: &Seen, now: &Seen, messages: &[MessageView]) -> Vec<String> {
     if was.chat != now.chat {
         return out;
     }
-    if let Some(before) = was.newest.as_ref().filter(|_| was.newest != now.newest) {
+    if let Some(before) = was.newest.as_ref().filter(|_| now.newest.is_some() && was.newest != now.newest) {
         let shown: Vec<_> = messages.iter().rev().map(|m| spoken::Shown { key: key(m), ours: m.is_me || m.deleted }).collect();
         let came = spoken::news(before, &shown);
         out.extend(messages.iter().filter(|m| came.contains(&key(m))).map(says::message));
@@ -84,8 +86,8 @@ impl GuildApp {
         let ringing = self.ringing_words();
         let now = Was {
             looked: true,
-            chat: seen(self.selected_group.clone(), &self.messages),
-            thread: self.thread.as_ref().map(|t| seen(Some(t.id.clone()), &t.messages)).unwrap_or_default(),
+            chat: seen(self.selected_group.clone(), &self.messages, self.more_below()),
+            thread: self.thread.as_ref().map(|t| seen(Some(t.id.clone()), &t.messages, false)).unwrap_or_default(),
             notice: self.notice.as_ref().map(|(_, at)| *at),
             toast: self.toasts.last().map(|(_, at)| *at),
             ringing: ringing.clone(),

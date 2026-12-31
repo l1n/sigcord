@@ -14,6 +14,7 @@ import UIKit
   private var calls: CallsChannel?
   private var location: LocationChannel?
   private var feel: FeelChannel?
+  private var linking: LinkingChannel?
   private var captcha: CaptchaChannel?
   private var shareIn: ShareInChannel?
   private var viewOnce: ViewOnceChannel?
@@ -69,6 +70,8 @@ import UIKit
       location = LocationChannel(messenger: registrar.messenger())
       // The friend map's taps and hums (Feel.swift).
       feel = FeelChannel(messenger: registrar.messenger())
+      // Signal's app, and staying awake while a code is out (Linking.swift).
+      linking = LinkingChannel(messenger: registrar.messenger()) { [weak self] in self?.window?.rootViewController }
       // Signal's spam check, in a web view of our own (Captcha.swift).
       captcha = CaptchaChannel(messenger: registrar.messenger()) { [weak self] in self?.window?.rootViewController }
       // View-once media: covered while the screen is captured, and its video player (ViewOnce.swift).

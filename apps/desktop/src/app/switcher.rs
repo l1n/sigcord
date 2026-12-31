@@ -109,7 +109,9 @@ impl GuildApp {
         let query = input.read(cx).value().to_string();
         let (scope, words) = parse(&query);
         let idle = scope == Scope::All && words.is_empty();
-        let mut list = div().id("switcher-list").flex().flex_col().max_h(px(380.)).overflow_y_scroll().track_scroll(&scroll);
+        // In a low window, higher up and less of the list at once.
+        let top = (self.window_height() - 512.).clamp(16., 96.);
+        let mut list = div().id("switcher-list").flex().flex_col().max_h(self.list_height(380., top + 148.)).overflow_y_scroll().track_scroll(&scroll);
         if idle && !results.is_empty() {
             list = list.child(div().px_2().pt_1().pb_1p5().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("RECENT AND UNREAD"));
         }
@@ -191,13 +193,14 @@ impl GuildApp {
                 .flex()
                 .flex_col()
                 .items_center()
-                .pt(px(96.))
+                .pt(px(top))
                 // Spoken: Esc.
                 .on_click(cx.listener(|this, _, w, cx| this.close_switcher(w, cx)))
                 .child(
                     div()
                         .id("switcher")
                         .w(px(560.))
+                        .max_w(relative(1.))
                         .p_4()
                         .flex()
                         .flex_col()

@@ -36,15 +36,21 @@ Future<void> saveGif(GuildStore store, Json msg, {int? index}) async {
   });
 }
 
+/// Sends a GIF: a favourite by its id ([saved]), or one [found] by search.
+typedef SendGif = Future<void> Function({String? saved, Json? found});
+
 /// The panel's GIFs (expressions.dart): Favourites, then GIPHY's trending
 /// ones; or what [query] finds there, with the user's own key, 24 at a time
 /// as it scrolls. A tap sends; a long press removes a favourite, or saves
 /// or sends a found one.
 class GifPanel extends StatefulWidget {
-  const GifPanel({super.key, required this.store, required this.query, required this.onSent});
+  const GifPanel({super.key, required this.store, required this.query, required this.onSent, this.send});
   final GuildStore store;
   final String query;
   final VoidCallback onSent;
+
+  /// Where it goes: without, the open chat.
+  final SendGif? send;
   @override
   State<GifPanel> createState() => _GifPanelState();
 }
@@ -158,14 +164,17 @@ class _GifPanelState extends State<GifPanel> {
     }
   }
 
+  // (Read first: a sheet closes, and this with it.)
   Future<void> _sendSaved(Json g) async {
+    final send = widget.send;
     widget.onSent();
-    await store.sendGif(g['id'] as String);
+    send == null ? await store.sendGif(g['id'] as String) : await send(saved: g['id'] as String);
   }
 
   Future<void> _sendFound(Json g) async {
+    final send = widget.send;
     widget.onSent();
-    await store.sendFoundGif(g);
+    send == null ? await store.sendFoundGif(g) : await send(found: g);
   }
 
   Future<void> _removeSaved(Json g) async {

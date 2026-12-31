@@ -4,4 +4,12 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- The key of the stand-in for Google Play's copy in
+         scripts/update-itest.sh, counted as Google's (Moving.kt); empty
+         otherwise. Release builds have no such line (app/build.gradle). -->
+    <application>
+        <meta-data
+            android:name="org.signalguilds.test_play_signer"
+            android:value="sha256:${sgTestPlaySigner}" />
+    </application>
 </manifest>

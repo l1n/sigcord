@@ -39,7 +39,7 @@ class PollCard extends StatelessWidget {
       child: Container(
         constraints: const BoxConstraints(maxWidth: 380),
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
-        decoration: BoxDecoration(color: Palette.sidebar, borderRadius: BorderRadius.circular(8), border: Border.all(color: Palette.rail)),
+        decoration: BoxDecoration(color: Palette.on(context).sidebar, borderRadius: BorderRadius.circular(8), border: Border.all(color: Palette.on(context).rail)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
           Row(children: [
             Icon(Icons.poll_rounded, size: 18, color: Palette.muted),
@@ -99,7 +99,7 @@ class PollCard extends StatelessWidget {
         // Core's: who voted for it, or "No votes yet".
         message: o['tip'] as String? ?? '',
         child: Material(
-          color: Palette.input,
+          color: Palette.on(context).input,
           borderRadius: BorderRadius.circular(6),
           clipBehavior: Clip.antiAlias,
           child: Semantics(inMutuallyExclusiveGroup: multiple ? null : true, checked: me, enabled: !ended, child: InkWell(

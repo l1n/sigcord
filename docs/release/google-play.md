@@ -20,8 +20,9 @@ Android builds come in two flavours (`productFlavors` in
   `./dev apk release play` gives an APK of the same build to try). Play
   updates it. Its `Flavour.kt` (`src/play`) has no updater, so there's no
   `signal_guilds/update` channel, no receiver and no install permission,
-  and `UpdateWatcher.start` returns at once (`appFlavor == 'play'`), so it
-  never joins the update group or shows its banner or notifications.
+  and `UpdateWatcher` looks for none (`guild_core::flavour`: what a
+  store's build shows, for Apple's too), so it never joins the update
+  group or shows its banner or notifications.
 
 Why: Play's Device and Network Abuse policy says an app from Play may not
 modify, replace or update itself by any means but Play's own update
@@ -30,11 +31,17 @@ mechanism, nor download executable code from elsewhere. And
 stores, file managers, browsers and the like) don't include updating
 yourself.
 
-Both have the same package and, once the release key is in use, the same
-signature (see [Signing](#signing)), so either installs over the other
-without losing data. `./dev aab` gives the bundle the arm64 APK's
-versionCode for the same build (2000 + n), so a Play install and a direct
-one of the same build compare as equal.
+Both have the same package but not the same signature: Google signs Play's
+installs with its own key, we sign the direct ones (see
+[Signing](#signing)). So neither installs over the other: changing a
+`com.noblejury.sigcord` from one to the other is a backup, an uninstall,
+linking again and a restore. The old package is another app, so it moves to
+either, with no uninstall first ([Moving testers](#moving-testers)).
+`./dev aab` gives the bundle the arm64 APK's versionCode for the same build
+(2000 + n). It's the UTC time (`scripts/mobile.sh`, set_build_number), so
+Play warned that it's high for a first release; it stays under Play's limit
+of 2,100,000,000 until the end of 2040, and could count up by one from
+there.
 
 `./dev aab` checks the bundle before calling it done: signed with the
 upload key, no `REQUEST_INSTALL_PACKAGES` or `UpdateReceiver` in its
@@ -52,8 +59,9 @@ which anyone who unpacks a bundle could read and use to join, isn't in
 it. The play build only uses the file's `developer` (Settings › Debug log
 › Send to developer), which stays. The build fails if the file isn't
 where the task looks, and `./dev aab` checks the bundle's copy and
-searches the whole bundle for an invite link (`signal.group/#` and a
-key; the bare host is in the manifest's link filter and the code). Direct
+searches the whole bundle for an invite link (`scripts/store_check.py`,
+as Apple's builds do: `signal.group/#` and a key; the bare host is in the
+manifest's link filter and the code). Direct
 APKs keep the link: their updater needs it.
 
 ## Signing
@@ -66,8 +74,8 @@ accept. Now there are two keys of our own, made by `./dev keys new`
 
 | Key | File (default `~/.config/sigcord/android-signing/`, mode 700) | Signs |
 |---|---|---|
-| App signing key | `app-signing.p12`, alias `sigcord` | direct release APKs; uploaded once to Play (PEPK), which then signs Play's installs with it |
-| Upload key | `upload.p12`, alias `upload` | the AAB sent to Play (Play checks it, then re-signs with the app signing key) |
+| App signing key | `app-signing.p12`, alias `sigcord` | direct release APKs only; Play signs its installs with Google's keys |
+| Upload key | `upload.p12`, alias `upload` | the AAB sent to Play (Play checks it, then re-signs with Google's keys) |
 
 Both are PKCS12, RSA 4096, valid 30 years (Play wants validity past 2033,
 and an app signing key is for the app's lifetime: changing it means a
@@ -91,83 +99,130 @@ environment (`SG_APP_*`, `SG_UPLOAD_*`). What signs what:
 | Build | Signed with |
 |---|---|
 | direct debug and profile (tests, `./dev itest`) | debug key, as before |
-| direct release, `app.sigcord` | app signing key; the debug key if there's none yet, or with `SG_SIGN=debug` |
+| direct release, `com.noblejury.sigcord` | app signing key; the debug key if there's none yet, or with `SG_SIGN=debug` |
 | direct release, the old package (the default until the move, and the bridge) | debug key always: its installs take no update signed with another |
 | play debug and profile | debug key |
 | play release (`./dev aab`, `./dev apk release play`) | upload key; without one the debug key, which `./dev aab` refuses |
 
-### Why our own app signing key (and what it costs)
+### Google's app signing key, quantum-ready (decided 2026-12-27)
 
-Play App Signing is required for new apps. By default Google makes the app
-signing key and keeps it; we instead upload ours (PEPK, "Use a different
-key"), because:
+Play App Signing is required for new apps, and the key can be Google's or
+ours. It's Google's, because that's the only choice Play offered as
+quantum-ready: older phones check a classical key, Android 17 and later a
+classical and an ML-DSA one together (APK signature scheme v3.2).
 
-* **One signature for both channels.** A Play install and an update-group
-  APK can update each other: a tester can move to Play, or back, without
-  reinstalling or losing anything.
+| Google's key | SHA-256 starts |
+|---|---|
+| deployment (older phones; what other services call the app's fingerprint) | `A4:B5:48:70:BD:77` |
+| hybrid, classical half | `47:08:4A:1F:D1:76` |
+| hybrid, post-quantum half (ML-DSA) | `46:4E:C3:98:C2:52` |
+
+We did try ours first. Play took it (PEPK), but then wanted every upload
+signed with it, and refused our upload certificate in a second save ("the
+upload key must be different to the deployment key", which it was). Play's
+help describes an "Upgrade key" that might have added a quantum-ready pair
+to ours, but there's no such button before a release. Changing back means
+giving the PEPK zip and the upload certificate in one save (not tried), and
+everyone who installed from Play reinstalls; after open testing or
+production a key can only be upgraded, not changed.
+
+What it costs:
+
+* **Two signatures.** Changing between Play's `com.noblejury.sigcord` and
+  the direct one is a reinstall. The move from the old package leads to
+  either: it pins Google's three certificates too
+  (`mobile/app/android/play-signing-certs.sha256`, public;
+  [Moving testers](#moving-testers)). If Google ever changes them, that file
+  has to follow, or old installs stop offering the move to Play's.
+  Measured on Android 17: the post-quantum certificate is the app's only
+  current signer, the other two its past. Before Android 17 it should be the
+  deployment one alone: phones without v3.2 skip its block and check the
+  classical signature
+  ([APK Signature Scheme v3.2](https://source.android.com/docs/security/features/apksigning/v3-2)).
 * **Android developer verification.** Google is rolling out a rule that
   apps installed on certified Android devices, sideloaded ones too, come
   from a registered developer, by package name and signing key (first in
-  a few countries from September 2026, more from 2027; check where it
-  stands in Play Console). One package and one key registered through
-  Play covers the direct APKs as well.
+  a few countries from September 2026, more from 2027). Our own key isn't
+  Play's, so direct APKs may need it registered too: check in Play Console.
 
-The costs:
+What it saves: Google keeps the key, so losing this Mac doesn't end Play's
+updates. Direct installs still depend on `app-signing.p12`: lose it and no
+update reaches them, leak it and anyone can sign an APK that installs over
+them.
 
-* **The key lives on this Mac**, not only in Google's hardware. Play's
-  usual promise (lose or leak the upload key and Google resets it; the app
-  key never leaves Google) holds for the upload key only. If the app key
-  leaks, anyone can sign an APK that installs over sigcord: through the
-  update group they'd also need a publisher's Signal account, but a
-  sideloaded file needs nothing more.
-* **Lose it and direct installs are stranded**: no update can ever reach
-  them, and everyone reinstalls. Play keeps its copy for Play's installs
-  but never gives it back. Back it up offline.
-* **Key upgrade later** (Play's rotation for Android 13+) would split the
-  channels again unless direct builds rotate the same way.
+Play also turned on "automatic protection" for our bundles (its default).
+Translation of the app's text and "optimized APKs" are off.
 
-The other choice: let Google make the app signing key. Safer custody and
-one step less, but Play's installs and direct ones then differ in
-signature, so moving between them is a reinstall (backup, restore). If
-the update group is to wind down once Play is live, that's reasonable;
-then skip `./dev keys pepk`, and the app signing key here only ever signs
-direct APKs.
+## Uploading
+
+`./dev play upload` sends `build/out/sigcord-play.aab` to internal testing
+with the notes from `play-listing/release-notes.txt`; `./dev play check` says
+what each track has and changes nothing (`scripts/play-upload.py`). It knows
+no other track: closed testing and production are decided in the Console.
+
+It signs in as a service account of a Google Cloud project with the Google
+Play Developer API turned on, invited in the Console (Users and permissions)
+for this app with "View app information" and "Release apps to testing
+tracks", not production. There's no key file: gcloud's own sign-in may stand
+in for the account (`roles/iam.serviceAccountTokenCreator`) and gets a pass
+for an hour. `~/.config/sigcord/play.json` names the account and the gcloud
+configuration.
+
+The first upload of an app, and every form with something to agree to, only
+work in the Console. An edit made here is dropped if someone changes the app
+there meanwhile: run it again.
 
 ## Moving testers
 
 Testers' installs (and your phone's) are the old package,
 `org.signalguilds.signal_guilds`, signed with the debug key. sigcord is now
-`app.sigcord` (both flavours; [The package id](#the-name-and-signal-in-the-package-id)),
+`com.noblejury.sigcord` (both flavours; [The package id](#the-name-and-signal-in-the-package-id)),
 signed with the app signing key. To Android that's another app: it installs
 beside the old one, no uninstall first, and the two share nothing. Changing
 the package and the key together means testers move once, not twice. The
 old app walks them through it (`Move.kt`, `lib/move.dart`;
 docs/design/updates.md, The move).
 
-**How the old app knows.** Every build bakes in the app signing key's
-certificate, SHA-256, from `app-signing-cert.sha256` (a manifest meta-data
-in the direct flavour, `org.signalguilds.app_signer`). `Updater.kt` in the
-old package takes exactly one other package: `app.sigcord` signed with only
-that certificate. It answers `move` instead of refusing, the banner says
-"sigcord 1.2.3 is a new app. Move to it, with your servers and history",
-and "Show me" opens the move:
+**How the old app knows.** Every direct build bakes in the app signing
+key's certificate, SHA-256, from `app-signing-cert.sha256` (a manifest
+meta-data, `org.signalguilds.app_signer`), and Google's from
+`play-signing-certs.sha256` (`org.signalguilds.play_signers`). There are two
+ways to the move:
 
-1. **Back up**: Settings' Create backup (servers, settings, history,
-   encrypted with a recovery key). The key stays in memory, for step 3.
-2. **Install the new app**: a PackageInstaller session for `app.sigcord`
+* **From Google Play** (or the new app installed any other way): the old
+  app finds `com.noblejury.sigcord` on the phone, signed with our key or
+  Google's, and says "The new sigcord is on this phone. Move your servers
+  and history to it." The new app's first screen offers it as well. No post
+  in the group. Both need builds that know this: the old package's, and
+  Play's from the first upload after 2026-12-27.
+* **From the update group**: `Updater.kt` takes exactly one other package,
+  `com.noblejury.sigcord` signed with only our certificate. It answers
+  `move` instead of refusing, and the banner says "sigcord 1.2.3 is a new
+  app. Move to it, with your servers and history".
+
+"Show me" opens the move:
+
+1. **Install the new app**: a PackageInstaller session for `com.noblejury.sigcord`
    (`setAppPackageName`), after the same checks again; Android asks, and
-   installs it beside this one.
-3. **Open it**: the old app checks `app.sigcord` is installed and signed
-   with the pinned key, then starts it with the backup (a read grant on one
-   `content://` URI of its own provider), its recovery key and the account.
-4. **Link and restore there**: the new app shows "Moving in", links as a
-   new device, and "Restore a backup?" has the backup and key filled in.
-5. **The old app stops**: once restored, the new app tells it, and it
+   installs it beside this one. Done already if it's here.
+2. **Link it**: open it and link it as a new device. It asks before it
+   starts receiving. The old one keeps working.
+3. **Bring everything over**: the new app asks for it and opens the old one,
+   which catches up with Signal, makes a copy (a backup: servers, settings,
+   history, encrypted) and hands it to the new one: a read grant on one
+   `content://` URI of its own provider, the copy's key and the account. It
+   checks before that `com.noblejury.sigcord` is signed with a pinned key and
+   linked to the same account. The new one puts it in place by itself. In
+   this order no message is missed in between (docs/design/updates.md, Link
+   first, then copy).
+4. **The old app stops**: once restored, the new app tells it, and it
    stops for good: "sigcord moved: open the new app, then uninstall this
-   one", with Open App info. People uninstall it themselves.
+   one", with Open App info; the new one offers to uninstall it too. People
+   uninstall it themselves.
 
-Anything else is refused before Android is asked: `app.sigcord` signed
-with any other key (a stranger's, or the debug key), the old package
+Anything else in the group is refused before Android is asked:
+`com.noblejury.sigcord` signed with any other key (a stranger's, the debug key,
+or Google's: Play installs its own), the old package
 signed with another key, and any other package. The pin matters: a
 publisher's post decides what's offered, the key decides what installs,
 and without the pin anyone who could post in the group could talk testers
@@ -183,13 +238,15 @@ the new key):
    `build/out/sigcord-bridge.apk`; `./dev publish build/out/sigcord-bridge.apk`.
    `./dev publish` refuses an old-package APK that doesn't know the key.
 4. Give testers a few days to update to it.
-5. `SG_APP_ID=app.sigcord ./dev apk release` (`app.sigcord`, the app key;
+5. `SG_APP_ID=com.noblejury.sigcord ./dev apk release` (`com.noblejury.sigcord`, the app key;
    direct builds stay the old package by default until the move, so
    routine updates still reach old installs), `./dev publish`. Then flip
-   the default in `app/build.gradle` to `app.sigcord`. `./dev publish`. It
+   the default in `app/build.gradle` to `com.noblejury.sigcord`. `./dev publish`. It
    allows the change of package and signer only from the old package to
-   `app.sigcord` signed with the pinned key, says when it's the move, and
+   `com.noblejury.sigcord` signed with the pinned key, says when it's the move, and
    records the package (`build/published.json`). Never back.
+   Someone who has the new app from Play already needs only step 3's build
+   of the old one, and an update of the new one from Play.
 6. Anyone who skipped the bridge is refused ("is another app"): tell them
    (`./dev bot announce`) to install the new app from the group by hand
    and restore a backup there.
@@ -206,17 +263,22 @@ lineage keeps vouching for it, Android 7 and 8 would still reinstall, and
 Play's handling of a lineage we made adds its own questions.
 
 **Tested** (`./dev itest android update`, emulator, demo): the old package
-(1.0.0, debug key, knowing a throwaway "new" key) refuses `app.sigcord`
+(1.0.0, debug key, knowing a throwaway "new" key) refuses `com.noblejury.sigcord`
 signed with a stranger's key or the debug key, and itself signed with a
-stranger's key, with no install session. Offered `app.sigcord` 1.0.1 signed
-with that key: the banner, Show me, Create backup (a recovery key), Install
-(one session, for `app.sigcord`; Android installs it beside the old one,
+stranger's key, with no install session. Offered `com.noblejury.sigcord` 1.0.1 signed
+with that key: the banner, Show me, Install
+(one session, for `com.noblejury.sigcord`; Android installs it beside the old one,
 signed with the new key, installer the old package), Open the new sigcord;
-the new app shows Moving in and restores the backup into a demo install
-linked as the old one's demo account; the old one stops, after a restart
+the new app is linked to the old one's demo account (a stand-in: no test
+can link a real one), asks for everything, and has it; the old one stops,
+after a restart
 too ("sigcord moved", Open App info, Open the new sigcord); then
-uninstalled, the new app runs on its own. Not tried: a real phone, a real
-relink, the real update group, a release-signed (R8) build of the screens.
+uninstalled, the new app runs on its own. The same with Play's build on a
+throwaway key that stands for Google's: offered by both apps with no post,
+put off for a day, nothing given while it's set up already or linked to
+another account, then moved, the new app killed at every step. Not tried:
+Google's own signature on a phone before Android 17, a real relink, the
+real update group, a release-signed (R8) build of the screens.
 
 ## Policy audit
 
@@ -230,8 +292,11 @@ own wording wins.
   listing drafts never put "Signal" in the title or icon, say "works with
   Signal groups" in the description, and carry a not-affiliated line. The
   icon (coral rings) looks nothing like Signal's.
-* **The package id was the risk, so it's now `app.sigcord`** (both
-  flavours; it was `org.signalguilds.signal_guilds`). The id is public
+* **The package id was the risk, so it's now `com.noblejury.sigcord`** (both
+  flavours; it was `org.signalguilds.signal_guilds`, then for a while
+  `app.sigcord`, as the iPhone app still is: the app was made in Play
+  Console under this one, and no build of `app.sigcord` had reached anyone
+  on Android). The id is public
   (the listing's URL is `play.google.com/store/apps/details?id=...`).
   Play's Impersonation and Intellectual Property policies forbid implying
   an affiliation that doesn't exist or using someone's trademark in a
@@ -244,7 +309,7 @@ own wording wins.
   complaint: Play can remove the app, and **a package id can never be
   changed, nor reused** once published. The only fix then would have been
   a new listing under a new id, everyone reinstalling.
-* Both flavours are `app.sigcord`, so Play and direct installs still update
+* Both flavours are `com.noblejury.sigcord`, so Play and direct installs still update
   each other (one app, one key). Testers move from the old package once,
   with the key change ([Moving testers](#moving-testers)). Only the
   Android package changed: the Kotlin package and Gradle `namespace`, the
@@ -534,7 +599,7 @@ Reviewers can't link a Signal account, and "we couldn't get past the
 login" is a common rejection. So play release builds show **Try the demo
 server** on the first screen, under "Link your Signal account", with "No
 Signal account needed: made-up servers and friends, and nothing leaves
-this phone" (`demoOnStartScreen` in `main.dart`). Direct release builds
+this device" (`guild_core::flavour`). Direct release builds
 still only link; development builds lead with the demo, as before.
 
 The demo is the whole app on the mock network, in the app's process:
@@ -681,7 +746,7 @@ patch), free, from a place named next to the download.
 ## Checklist
 
 1. **Decide** the open questions below (the package id is decided:
-   `app.sigcord`, permanent once uploaded).
+   `com.noblejury.sigcord`, permanent once uploaded).
 2. **Play Console account** at play.google.com/console: personal or
    organisation (an organisation needs a D-U-N-S number but skips the
    closed-test rule); the one-time fee; the developer name (no "Signal").
@@ -689,7 +754,7 @@ patch), free, from a place named next to the download.
    D-U-N-S details), a verified contact email and phone. It can take days.
 4. **Keys**, on the Mac: `./dev keys new`, back up the two keystores and
    the passwords offline, commit `mobile/app/android/app-signing-cert.sha256`.
-5. **Move the testers** to `app.sigcord` ([Moving testers](#moving-testers),
+5. **Move the testers** to `com.noblejury.sigcord` ([Moving testers](#moving-testers),
    steps 3 to 7). This can run alongside the rest.
 6. **targetSdk 36** is done; check it on an Android 15+ phone. Then any
    other decision that changes code (the remoteMessaging fallback; the
@@ -702,14 +767,8 @@ patch), free, from a place named next to the download.
    `privacy_effective` in `docs/_config.yml` and upload it again.
 9. **Create the app** in Play Console: name "sigcord", app (not game),
    free, the declarations (developer program policies, US export laws).
-10. **App signing, our own key**: Test and release › App integrity › App
-    signing › "Use a different key" › "Export and upload a key from Java
-    keystore". Download PEPK and Google's encryption public key there,
-    then `./dev keys pepk <pepk.jar> <encryption_public_key.pem>` (it asks
-    for the key's password: `./dev keys copy-password app`), upload
-    `play-app-signing-key.zip` and `upload_certificate.pem` (both in the
-    keys folder). Delete the zip after. Check that the app signing
-    certificate Play shows matches `./dev keys status`'s app key.
+10. **App signing**: done, Google's quantum-ready key
+    ([why](#googles-app-signing-key-quantum-ready-decided-2026-12-27)).
 11. **App content**: privacy policy URL, app access (above), ads (no),
     content rating, target audience (18+), data safety (above), the
     foreground service, full-screen intent and location declarations
@@ -723,8 +782,9 @@ patch), free, from a place named next to the download.
     repository).
 13. **Internal testing** (no review wait, up to 100 people): `./dev aab`,
     upload `build/out/sigcord-play.aab`, release notes from
-    `play-listing/release-notes.txt`. Install it from Play on a phone and
-    check it updates over, and is updated by, a direct APK.
+    `play-listing/release-notes.txt`. First one out 2026-12-27 (versionCode
+    612274346). Install it from Play on a phone, link it, and check that a
+    second upload updates it.
 14. **Closed testing** (personal accounts): a track with a tester list of
     12 or more, the opt-in link sent to them; they must stay opted in for
     14 days in a row. Upload the same or a newer AAB; fix what they find.
@@ -732,12 +792,11 @@ patch), free, from a place named next to the download.
     questions; once granted, create the production release (staged
     rollout, say 20%), and send it for review.
 16. Each later release: `./dev apk release` + `./dev publish` for the
-    update group, `./dev aab` + upload for Play, same build, tag it in
+    update group, `./dev aab` + `./dev play upload` for Play, same build, tag it in
     the public repository.
 
 ## Open questions
 
-* Our own app signing key (one signature for Play and direct) or Google's.
 * Stay connected on Play: `remoteMessaging`, `specialUse`, or off.
 * A Report action before production (UGC policy).
 * Personal or organisation developer account; who the 12 closed testers

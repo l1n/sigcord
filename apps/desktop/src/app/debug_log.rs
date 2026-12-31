@@ -39,7 +39,7 @@ pub fn log_dir(shots: bool) -> PathBuf {
 
 /// "0.1.0 (20261215.1432)" from sigcord.app; a bare binary is a dev build.
 pub fn app_version() -> String {
-    match crate::updates::Installed::running() {
+    match crate::installed::Installed::running() {
         Some(i) => format!("{} ({})", i.info.name, i.info.build),
         None => format!("{} (dev)", env!("CARGO_PKG_VERSION")),
     }
@@ -56,7 +56,12 @@ pub fn init_logging(terminal: tracing_subscriber::EnvFilter) {
     guild_log::started();
 }
 
+#[cfg(not(feature = "app-store"))]
 const UPDATE_JSON: &str = include_str!("../../../../mobile/app/assets/update.json");
+/// A store build's copy names no update group (scripts/store_check.py
+/// blanks it for scripts/mac-store.sh, which says where it is).
+#[cfg(feature = "app-store")]
+const UPDATE_JSON: &str = include_str!(env!("SG_STORE_UPDATE_JSON"));
 
 /// Who Send to Developer sends to: update.json's "developer", an ACI.
 /// Empty, missing or not an ACI: there's no such button.
