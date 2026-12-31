@@ -157,20 +157,33 @@ Translation of the app's text and "optimized APKs" are off.
 
 `./dev play upload` sends `build/out/sigcord-play.aab` to internal testing
 with the notes from `play-listing/release-notes.txt`; `./dev play check` says
-what each track has and changes nothing (`scripts/play-upload.py`). It knows
-no other track: closed testing and production are decided in the Console.
+what each track has and changes nothing (`scripts/play-upload.py`).
+`./dev play listing [--dry-run]` puts the store page there from
+`play-listing/` ([its README](play-listing/README.md)), sending what differs;
+`--dry-run` has Play check it and throws the edit away. A changed page goes
+to review by itself: asked to wait with it (`changesNotSentForReview`), Play
+refuses, "Changes are sent for review automatically".
+
+These two commands only ever touch internal testing and the store page. No
+command here releases to closed testing or to production, whatever the
+account may do, and the first public release is a step the owner is asked
+about.
 
 It signs in as a service account of a Google Cloud project with the Google
 Play Developer API turned on, invited in the Console (Users and permissions)
 for this app with "View app information" and "Release apps to testing
-tracks", not production. There's no key file: gcloud's own sign-in may stand
+tracks", and for the store page "Manage store presence" and "Edit and delete
+draft apps" (an app only in internal testing still counts as a draft; without
+it, validating a changed page is a 403). There's no key file: gcloud's own sign-in may stand
 in for the account (`roles/iam.serviceAccountTokenCreator`) and gets a pass
 for an hour. `~/.config/sigcord/play.json` names the account and the gcloud
 configuration.
 
 The first upload of an app, and every form with something to agree to, only
-work in the Console. An edit made here is dropped if someone changes the app
-there meanwhile: run it again.
+work in the Console. Google keeps one open edit an account, and a new one
+deletes it: two of these commands at once, `check` and `--dry-run` too, or a
+change in the Console meanwhile, end the first. It says so and publishes
+nothing: run it again.
 
 ## Moving testers
 
@@ -546,7 +559,7 @@ made-up friends, and never contacts Signal or anything else. Then:
 
 | Time | On screen | Do |
 |---|---|---|
-| 0:00 | First screen | Tap **Try the demo server** |
+| 0:00 | First screen | Tap **Just look around, no account needed** |
 | 0:03 | The demo server | Open the menu (top left), tap **Friend Map** (the green location pin): Ada, Grace, and your blue dot by the lagoon |
 | 0:06 | The map | Long-press a street about half a kilometre up and right of your dot, **On my way here**, tick Ada, **Start** |
 | 0:09 | "Your location, while you use the app" | **Continue**; Android asks: **While using the app** |
@@ -575,7 +588,7 @@ map's "together", not part of this feature.
 
 **Tested** (2026-12-19, the play release APK, `./dev apk release play`,
 on a read-only instance of `sg_pixel`, API 34, freshly installed, the
-demo): the first screen shows Try the demo server under linking; Friend
+demo): the first screen showed the demo under linking; Friend
 Map › long-press › On my way here › Start brings, in order, "Your
 location, while you use the app", Android's prompt (While using the app),
 the disclosure, Android's location settings (Allow all the time chosen:
@@ -596,11 +609,10 @@ background (reboot) with sharing on, and the recording itself.
 ### App access (review needs a way in)
 
 Reviewers can't link a Signal account, and "we couldn't get past the
-login" is a common rejection. So play release builds show **Try the demo
-server** on the first screen, under "Link your Signal account", with "No
-Signal account needed: made-up servers and friends, and nothing leaves
-this device" (`guild_core::flavour`). Direct release builds
-still only link; development builds lead with the demo, as before.
+login" is a common rejection. So play release builds show **Just look
+around, no account needed** on the first screen, under "Start with Signal"
+(`guild_core::flavour`). Direct release builds only link; development
+builds show both.
 
 The demo is the whole app on the mock network, in the app's process:
 made-up people and servers, acted-out calls (no microphone or camera),
@@ -615,8 +627,8 @@ In App content › App access, choose that some functionality is restricted
 (real use needs a Signal account), add one set of instructions with no
 username or password, and paste:
 
-> No login is needed to review sigcord. On the first screen, tap "Try the
-> demo server" (below "Link your Signal account"). The demo is a complete
+> No login is needed to review sigcord. On the first screen, tap "Just look
+> around, no account needed" (below "Start with Signal"). The demo is a complete
 > made-up server, with channels, members, direct messages, calls, stories
 > and the friend map, running on the device with simulated people. It
 > never contacts Signal or any other server, and needs no credentials.
@@ -775,9 +787,9 @@ patch), free, from a place named next to the download.
     (text and videos above; record the background location one from its
     script in [Background location](#background-location)),
     news/health/financial (no), government (no).
-12. **Store listing**: from `play-listing/` (its README says which file
-    goes where): title, short and full description, icon, feature
-    graphic, phone screenshots (`./dev listing screenshots` to redo them),
+12. **Store listing**: title, short and full description, icon, feature
+    graphic and phone screenshots with `./dev play listing`, from
+    `play-listing/` (`./dev listing` makes the pictures again); by hand,
     category Communication, contact email, website (the source
     repository).
 13. **Internal testing** (no review wait, up to 100 people): `./dev aab`,

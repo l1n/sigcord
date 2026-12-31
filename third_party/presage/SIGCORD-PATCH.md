@@ -77,6 +77,13 @@ that can be cut short.
   Service. What it does from there is a function of its own,
   `finish_linking`, for tests to start from with a made-up registration
   (guild-presage's `offline.rs`).
+- The same file, `wait_for_scan`: getting a code and waiting for the phone
+  was the first half of `link_secondary_device`, and is a call of its own.
+  Signal keeps a code for 90 seconds and an account's codes don't exclude
+  each other, so guild-presage waits on several at once (docs/design/linking.md,
+  A code lives 90 seconds). `link_secondary_device` then takes what the
+  phone sent, and empties the store only at that point: before, each new
+  code emptied it, scanned or not.
 
 The tests are guild-presage's (`transfer/resume_tests.rs`, `stored_group.rs`, and
 `announcement_only_reaches_the_client_through_presages_store` in

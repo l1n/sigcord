@@ -28,6 +28,7 @@ mod attach_menu;
 mod call_links;
 mod chat_style;
 mod chat_words;
+mod code_here;
 mod core_rules;
 mod data_storage;
 mod dialogs;
@@ -376,7 +377,7 @@ impl Sweep {
     }
 }
 
-// The main window's layout at 1320 × 840: the rail (72 px), the channel
+// The main window's layout at 1320 × 840, under its title bar: the rail (72 px), the channel
 // sidebar (240 px: its header 48, the user panel its bottom 52, a call's
 // panel above that), the chat with its 48 px header and the composer at
 // its foot, and the member list (240 px). Dialogs sit a tenth of the way
@@ -384,16 +385,18 @@ impl Sweep {
 fn area(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
     Bounds { origin: point(px(x), px(y)), size: size(px(w), px(h)) }
 }
+const BAR: f32 = title_bar::HIGH;
+/// With Home, over it in the title bar.
 const RAIL: (f32, f32, f32, f32) = (0., 0., 72., 840.);
-const SIDEBAR_HEADER: (f32, f32, f32, f32) = (72., 0., 240., 48.);
-const SIDEBAR: (f32, f32, f32, f32) = (72., 0., 240., 840.);
+const SIDEBAR_HEADER: (f32, f32, f32, f32) = (72., BAR, 240., 48.);
+const SIDEBAR: (f32, f32, f32, f32) = (72., BAR, 240., 840. - BAR);
 const USER_PANEL: (f32, f32, f32, f32) = (72., 788., 240., 52.);
-const CHANNEL_HEADER: (f32, f32, f32, f32) = (312., 0., 768., 48.);
-const MEMBERS: (f32, f32, f32, f32) = (1080., 0., 240., 840.);
-const MESSAGES: (f32, f32, f32, f32) = (312., 48., 768., 792.);
-const MAIN: (f32, f32, f32, f32) = (312., 0., 1008., 840.);
+const CHANNEL_HEADER: (f32, f32, f32, f32) = (312., BAR, 768., 48.);
+const MEMBERS: (f32, f32, f32, f32) = (1080., BAR, 240., 840. - BAR);
+const MESSAGES: (f32, f32, f32, f32) = (312., BAR + 48., 768., 792. - BAR);
+const MAIN: (f32, f32, f32, f32) = (312., BAR, 1008., 840. - BAR);
 /// The server menu, under the sidebar's header.
-const SERVER_MENU: (f32, f32, f32, f32) = (82., 52., 220., 560.);
+const SERVER_MENU: (f32, f32, f32, f32) = (82., BAR + 52., 220., 560.);
 /// The status menu, its bottom left corner above the user panel.
 const STATUS_MENU: (f32, f32, f32, f32) = (80., 360., 280., 422.);
 
@@ -614,7 +617,7 @@ fn a_click_in_the_server_menu_stays_in_it(cx: &mut TestAppContext) {
             cx.notify()
         });
         s.draw();
-        let at = point(px(SERVER_MENU.0 + 60.), px(y as f32));
+        let at = point(px(SERVER_MENU.0 + 60.), px(BAR + y as f32));
         s.vcx().simulate_click(at, Modifiers::default());
         s.draw();
         assert_eq!(open(&s), before, "a click {y} px down");

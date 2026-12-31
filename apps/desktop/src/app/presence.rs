@@ -272,6 +272,12 @@ impl GuildApp {
         }
     }
 
+    /// Someone's photo was asked for, whatever came of it.
+    #[cfg(test)]
+    pub(super) fn photo_asked(&self, aci: &str) -> bool {
+        self.faces.queued.contains(aci) || self.faces.photos.contains_key(aci)
+    }
+
     /// As if ten idle minutes had set us Idle.
     #[cfg(test)]
     pub(super) fn debug_went_idle(&mut self) {

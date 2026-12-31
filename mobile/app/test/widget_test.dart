@@ -235,7 +235,7 @@ void main() {
 
   testWidgets('start screen offers demo and linking', (tester) async {
     await tester.pumpWidget(const SignalGuildsApp());
-    expect(find.text('Try the demo server'), findsOneWidget);
-    expect(find.text('Link your Signal account'), findsOneWidget);
+    expect(find.text('Just look around, no account needed'), findsOneWidget);
+    expect(find.text('Start with Signal'), findsOneWidget);
   });
 }

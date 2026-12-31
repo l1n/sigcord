@@ -193,15 +193,6 @@ void main() {
   });
 
   group('the new app, moving in', () {
-    testWidgets('with a copy from before it was linked: links, or sets up without it', (tester) async {
-      final did = <String>[];
-      await tester.pumpWidget(MaterialApp(home: Scaffold(body: MoveInCard(onLink: () => did.add('link'), onSkip: () => did.add('skip')))));
-      expect(find.text('Moving in'), findsOneWidget);
-      await tester.tap(find.text('Link your Signal account'));
-      await tester.tap(find.text('Set up without it'));
-      expect(did, ['link', 'skip']);
-    });
-
     // Handed over by an old app of before the new one is linked first: what
     // came between isn't in it, so it doesn't go in by itself.
     final early = (file: PickedFile(path: '/data/move-in/backup.sgbackup', name: 'sigcord-move.sgbackup', size: 4096, mime: ''), key: 'ABCD-EFGH', early: true);

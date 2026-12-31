@@ -466,40 +466,6 @@ class _MovedScreenState extends State<MovedScreen> with WidgetsBindingObserver {
       );
 }
 
-/// The new app, given a backup by an old one from before it was linked first:
-/// link, then it can be restored (main.dart's start screen shows this instead
-/// of its buttons).
-class MoveInCard extends StatelessWidget {
-  const MoveInCard({super.key, required this.onLink, required this.onSkip});
-  final VoidCallback onLink;
-  final VoidCallback onSkip;
-
-  @override
-  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(color: Palette.sidebar, borderRadius: BorderRadius.circular(10)),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Moving in', style: TextStyle(color: Palette.header, fontWeight: FontWeight.w700, fontSize: 16)),
-            const SizedBox(height: 6),
-            Text(
-              'Your backup from the old sigcord is here. Link this app to your Signal account, as you did the old one, '
-              'and you can restore it straight after.',
-              style: TextStyle(color: Palette.muted, height: 1.35),
-            ),
-          ]),
-        ),
-        const SizedBox(height: 16),
-        FilledButton(
-          onPressed: onLink,
-          style: FilledButton.styleFrom(backgroundColor: Palette.blurple, padding: const EdgeInsets.symmetric(vertical: 16)),
-          child: const Text('Link your Signal account'),
-        ),
-        const SizedBox(height: 4),
-        TextButton(onPressed: onSkip, child: Text('Set up without it', style: TextStyle(color: Palette.muted))),
-      ]);
-}
-
 /// A numbered step of the move.
 class MoveStep extends StatelessWidget {
   const MoveStep({super.key, required this.n, required this.title, required this.body, this.action, this.done, this.note, this.error});

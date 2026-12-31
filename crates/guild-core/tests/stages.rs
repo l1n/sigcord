@@ -2790,6 +2790,50 @@ async fn direct_messages() {
     assert_eq!(a.search("fades", None, 10).await[0].title, "Bo");
 }
 
+/// A link code sent to Note to Self from the phone is told to the computer at
+/// once, without its stamp; nobody else's ever is, nor one that has run out,
+/// nor one sent from here.
+#[tokio::test]
+async fn a_link_code_of_our_own_is_told_at_once() {
+    use guild_core::link_code::stamped;
+    use guild_core::Change;
+    let net = MockNetwork::new();
+    let a_b = net.account("Ada");
+    let phone = client(&a_b).await;
+    let computer = client(&net.link_device(&a_b)).await;
+    let bo = client(&net.account("Bo")).await;
+    let mut heard = computer.subscribe();
+    let mut codes = || {
+        let mut all = vec![];
+        while let Ok(c) = heard.try_recv() {
+            if let Change::LinkCode { url, until } = c {
+                all.push((url, until));
+            }
+        }
+        all
+    };
+    let code = |n: u32| format!("sgnl://linkdevice?uuid=made-up-{n}&pub_key=none");
+    let soon = guild_core::ids::now_ms() + 40_000;
+    let me = phone.open_dm(&phone.me()).unwrap();
+    let theirs = |c: &Client, g: &_, n: usize| c.messages(g, 10, None).len() == n;
+
+    // Bo's, in the chat with him, and one that's over.
+    bo.send_text(&bo.open_dm(&phone.me()).unwrap(), &stamped(&code(1), soon), None).await.unwrap();
+    let bos = guild_core::ids::dm_group(&bo.me()).unwrap();
+    until("Bo's code came", || theirs(&computer, &bos, 1)).await;
+    phone.send_text(&me, &stamped(&code(2), soon - 60_000), None).await.unwrap();
+    until("the old one came", || theirs(&computer, &me, 1)).await;
+    assert_eq!(codes(), vec![]);
+
+    phone.send_text(&me, &stamped(&code(3), soon), None).await.unwrap();
+    until("the code came", || theirs(&computer, &me, 2)).await;
+    assert_eq!(codes(), vec![(code(3), soon)]);
+    // Ours to look at, not to be told of.
+    computer.send_text(&me, &stamped(&code(4), soon), None).await.unwrap();
+    until("sent", || theirs(&phone, &me, 3)).await;
+    assert_eq!(codes(), vec![]);
+}
+
 /// Link previews reach the recipient and stay on our own copy.
 #[tokio::test]
 async fn link_previews() {

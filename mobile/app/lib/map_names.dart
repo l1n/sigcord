@@ -13,6 +13,11 @@ import 'package:flutter/scheduler.dart';
 import 'map_draw.dart' show MapLook, land;
 import 'map_stage.dart';
 
+/// The names' typeface: none on a phone, which gives them its own. A test
+/// draws words that name none as boxes, and the stores' pictures are drawn
+/// by one (listing/shots.dart).
+String? mapTypeface;
+
 class _Name {
   _Name(Map j)
       : text = j['text'] as String,
@@ -43,7 +48,7 @@ class _Name {
     ink = look.of(Color(0xFF000000 | (color >> 8)));
     under = look.of(land).withAlpha(0xD9);
     TextPainter of(TextStyle s) => TextPainter(
-          text: TextSpan(text: text, style: s.merge(TextStyle(fontSize: size, height: 1.15, fontWeight: size >= 13 ? FontWeight.w700 : FontWeight.w600))),
+          text: TextSpan(text: text, style: s.merge(TextStyle(fontFamily: mapTypeface, fontSize: size, height: 1.15, fontWeight: size >= 13 ? FontWeight.w700 : FontWeight.w600))),
           textAlign: TextAlign.center,
           textDirection: TextDirection.ltr,
         )..layout();

@@ -15,6 +15,8 @@ then, from OUT:
   - stat.svg at 24 dp to drawable-*dpi/ic_stat_sigcord.png (notifications);
   - glyph.svg at 168 px to mobile/app/assets/brand/glyph.png (the link
     screen's tile);
+  - ios.svg at 192 px to mobile/app/assets/brand/home.png (Home's button on
+    the rail, 48 points at 4x: both apps draw this file and round it);
   - mac.svg at 1024 px to apps/desktop/AppIcon-1024.png (bundle.sh makes
     the .icns; macOS doesn't round icons, so this one comes rounded, on
     Apple's grid: an 824 px square with 185 px corners).

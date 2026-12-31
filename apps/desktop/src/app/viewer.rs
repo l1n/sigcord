@@ -390,9 +390,10 @@ impl GuildApp {
         self.viewing.open.as_ref()?.dims
     }
 
-    /// Where the picture may sit: (left, top, width, height).
+    /// Where the picture may sit under the title bar: (left, top, width,
+    /// height).
     fn viewer_area(&self, window: &Window) -> (f32, f32, f32, f32) {
-        let vp = window.viewport_size();
+        let vp = title_bar::room(window).size;
         let many = self.viewing.open.as_ref().is_some_and(|v| v.items.len() > 1);
         let side = if many { SIDE } else { MARGIN };
         let (w, h) = (f32::from(vp.width), f32::from(vp.height));
@@ -414,7 +415,7 @@ impl GuildApp {
         let base = self.viewer_base((aw, ah));
         let Some(v) = self.viewing.open.as_mut() else { return };
         let z2 = (v.zoom * k).clamp(1., MAX_ZOOM);
-        let f = at.map(|p| (f32::from(p.x) - ax - aw / 2., f32::from(p.y) - ay - ah / 2.)).unwrap_or((0., 0.));
+        let f = at.map(|p| p - title_bar::room(window).origin).map(|p| (f32::from(p.x) - ax - aw / 2., f32::from(p.y) - ay - ah / 2.)).unwrap_or((0., 0.));
         v.pan = if z2 <= 1.001 { (0., 0.) } else { clamp_pan(zoom_about(v.pan, v.zoom, z2, f), base, z2, (aw, ah)) };
         v.zoom = z2;
         cx.notify();

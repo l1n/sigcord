@@ -26,7 +26,51 @@ macro_rules! time {
     }};
 }
 
+/// Home with 500 chats, half of them 1:1, `messages` in each and all on
+/// disk: the servers list, which is made with every message, with nothing
+/// unread and then with everything (the faces on Home's button,
+/// engine/waiting.rs, need whose each newest one is).
+fn home(messages: usize) {
+    let dir = std::env::temp_dir().join(format!("sg-load-home-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = Arc::new(guild_core::store::Store::open(&dir.join("messages.redb")).unwrap());
+    let mut e = Engine::new(Aci::new("00000001-0000-4000-8000-000000000000"));
+    e.attach_store(store.clone(), guild_core::engine::Limits::default());
+    let person = |i: usize| Aci::new(format!("{i:08x}-0000-4000-8000-00000000000a"));
+    let chats: Vec<GroupId> = (0..500).map(|i| if i % 2 == 0 { dm_group(&person(i)).unwrap() } else { gid(i) }).collect();
+    for (i, g) in chats.iter().enumerate() {
+        let members = [Aci::new("00000001-0000-4000-8000-000000000000"), person(i)].into();
+        let _ = e.handle(BackendEvent::GroupUpdated { info: GroupInfo { group: GroupRef { id: *g, master_key: None }, title: format!("Group {i}"), description: String::new(), members, admins: BTreeSet::new(), announcement_only: false, pending: BTreeSet::new(), requesting: BTreeSet::new(), invite_link: None, disappearing_timer: None, access: Default::default(), avatar: String::new() } });
+        for m in 0..messages {
+            let _ = e.handle(BackendEvent::Message { group: *g, author: person(i), sent_at: 1_000_000 + (m * chats.len() + i) as u64, body: format!("message {m} with some text :) 👍"), quote: None, sticker: None, attachments: vec![], edit_of: None, meta: Default::default() });
+        }
+    }
+    store.write(&e.take_outbox(), true).unwrap();
+    e.trim();
+    let took = |e: &Engine| {
+        let t = Instant::now();
+        (0..200).for_each(|_| drop(std::hint::black_box(e.servers_view())));
+        t.elapsed().as_secs_f64() * 1000.0 / 200.0
+    };
+    let unread = took(&e);
+    assert_eq!(e.servers_view()[0].waiting.faces.len(), guild_core::views::waiting::FACES);
+    // One person in every group: no five others end the search early.
+    for g in chats.iter().filter(|g| dm_peer(g).is_none()) {
+        let _ = e.handle(BackendEvent::Message { group: *g, author: person(0), sent_at: 9_000_000, body: "hi all".into(), quote: None, sticker: None, attachments: vec![], edit_of: None, meta: Default::default() });
+    }
+    store.write(&e.take_outbox(), true).unwrap();
+    e.trim();
+    let same = took(&e);
+    for g in &chats {
+        e.mark_read(g);
+    }
+    println!("servers_view, 500 chats under Signal: {:.3} ms read, {unread:.3} ms unread, {same:.3} ms with one person newest in 250 of them\n", took(&e));
+    drop((e, store));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn main() {
+    home(40);
     let args: Vec<usize> = std::env::args().skip(1).filter_map(|a| a.parse().ok()).collect();
     let channels = *args.first().unwrap_or(&100_000);
     let members = *args.get(1).unwrap_or(&1_000);

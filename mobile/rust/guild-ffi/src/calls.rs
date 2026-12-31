@@ -243,8 +243,11 @@ fn demo_calls(s: &Arc<Session>, c: &Client) -> anyhow::Result<Arc<DemoCalls>> {
         let _rt = s.rt.enter();
         Arc::new(DemoCalls::new(c.clone()))
     };
-    // Voice channels in use, as the demo's people would have them.
-    d.seat_regulars();
+    // Voice channels in use, as the demo's people would have them. The
+    // stores' pictures seat their own.
+    if !s.for_pictures() {
+        d.seat_regulars();
+    }
     d.seed_links();
     let tx = s.tx.clone();
     let mut ev = d.events();

@@ -14,6 +14,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'activities.dart';
+import 'call_tiles.dart';
 import 'call_requests.dart';
 import 'calls.dart';
 import 'copied.dart';
@@ -580,18 +581,20 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
     );
   }
 
-  static int _columns(int n, double aspect) => n <= 4 && aspect > 0.9 ? 2 : 3;
-
-  Widget _grid(List<Map<String, dynamic>> people, {double aspect = 0.95}) => SliverPadding(
-        padding: const EdgeInsets.symmetric(horizontal: 18),
-        sliver: SliverGrid.count(
-          crossAxisCount: _columns(people.length, aspect),
-          mainAxisSpacing: 12,
-          crossAxisSpacing: 12,
-          childAspectRatio: aspect,
-          children: [for (final p in people) _tile(p)],
-        ),
-      );
+  /// [room]: none, and the tiles keep their shape (call_tiles.dart).
+  Widget _grid(List<Map<String, dynamic>> people, {double aspect = 0.95, Size room = Size.infinite}) {
+    final shape = callTiles(people.length, room, aspect: aspect);
+    return SliverPadding(
+      padding: const EdgeInsets.symmetric(horizontal: callTileEdge),
+      sliver: SliverGrid.count(
+        crossAxisCount: shape.columns,
+        mainAxisSpacing: callTileGap,
+        crossAxisSpacing: callTileGap,
+        childAspectRatio: shape.aspect,
+        children: [for (final p in people) _tile(p)],
+      ),
+    );
+  }
 
   static const _strip = Size(112, 128);
 
@@ -647,9 +650,8 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
   /// Ask for the video the screen shows, at the size it shows it.
   void _askVideo(TileLayout layout) {
     final width = MediaQuery.sizeOf(context).width;
-    const aspect = 0.95;
-    final cols = _columns(layout.tiles.length, aspect);
-    final w = (width - 36 - 12 * (cols - 1)) / cols;
+    final (columns: cols, :aspect) = callTiles(layout.tiles.length, Size.infinite);
+    final w = (width - 2 * callTileEdge - callTileGap * (cols - 1)) / cols;
     final reqs = videoRequests(layout, me: store.me, tile: Size(w, w / aspect), strip: _strip, dpr: MediaQuery.devicePixelRatioOf(context));
     final big = layout.presenter == null ? 0 : (width * MediaQuery.devicePixelRatioOf(context) * 9 / 16).round();
     WidgetsBinding.instance.addPostFrameCallback((_) => calls.wantVideo(reqs, big));
@@ -721,9 +723,9 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
       Expanded(
         child: layout.presenter != null
             ? _presenting(layout)
-            : CustomScrollView(slivers: [
+            : LayoutBuilder(builder: (context, box) => CustomScrollView(slivers: [
                 if (!calls.stage)
-                  _grid(everyone)
+                  _grid(everyone, room: box.biggest)
                 else ...[
                   _section(stageLines['speakers'] as String),
                   if (speakers.isEmpty)
@@ -737,8 +739,8 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
                   _section(stageLines['audience'] as String),
                   _grid(audience, aspect: 0.85),
                 ],
-                const SliverToBoxAdapter(child: SizedBox(height: 12)),
-              ]),
+                const SliverToBoxAdapter(child: SizedBox(height: callTileGap)),
+              ])),
       ),
       if (calls.people.isEmpty && calls.groupPhase == 'joined')
         Padding(
@@ -1008,17 +1010,24 @@ class _PersonTile extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
         onTap: onTap,
         child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-          Stack(clipBehavior: Clip.none, children: [
-            SpeakingRing(
-                speaking: speaking,
-                width: small ? 2 : 3,
-                child: PersonAvatar(store: store, name: name, seed: aci, radius: small ? 26 : 36)),
-            if (hand)
-              Positioned(left: -6, top: -6, child: _badge(Icons.back_hand_rounded, const Color(0xFFF0B232), fg: const Color(0xFF17181B))),
-            // Deafened is muted too: the headphones say both.
-            if (muted || deafened)
-              Positioned(right: -4, bottom: -4, child: _badge(deafened ? Icons.headset_off_rounded : Icons.mic_off_rounded, Palette.dangerFill)),
-          ]),
+          // The face gives way where the name wouldn't fit under it: three
+          // to a row, or few on a short screen.
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Stack(clipBehavior: Clip.none, children: [
+                SpeakingRing(
+                    speaking: speaking,
+                    width: small ? 2 : 3,
+                    child: PersonAvatar(store: store, name: name, seed: aci, radius: small ? 26 : 36)),
+                if (hand)
+                  Positioned(left: -6, top: -6, child: _badge(Icons.back_hand_rounded, const Color(0xFFF0B232), fg: const Color(0xFF17181B))),
+                // Deafened is muted too: the headphones say both.
+                if (muted || deafened)
+                  Positioned(right: -4, bottom: -4, child: _badge(deafened ? Icons.headset_off_rounded : Icons.mic_off_rounded, Palette.dangerFill)),
+              ]),
+            ),
+          ),
           SizedBox(height: small ? 6 : 10),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),

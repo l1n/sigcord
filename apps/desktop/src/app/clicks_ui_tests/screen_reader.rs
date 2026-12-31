@@ -611,7 +611,7 @@ fn a_menu_a_screen_reader_opens_takes_the_keyboard(cx: &mut TestAppContext) {
     s.open(Scene::General);
     s.update(|a, w, cx| a.debug_focus_composer(w, cx));
     let press = |s: &Sweep| {
-        s.vcx().simulate_click(point(px(190.), px(23.)), Modifiers::default());
+        s.vcx().simulate_click(point(px(190.), px(BAR + 23.)), Modifiers::default());
         s.draw();
         s.draw();
         assert!(s.see(|a| a.server_menu));
@@ -679,7 +679,7 @@ fn what_has_the_keyboard_is_in_sight(cx: &mut TestAppContext) {
         s.strike("up");
         s.draw();
         let at = s.vcx().update(|window, cx| says::focused_at(window, cx)).expect("a message");
-        assert!(at.top() >= px(48.) && at.bottom() <= px(WINDOW.1 - 52.), "{n} up: {at:?} is out of sight");
+        assert!(at.top() >= px(BAR + 48.) && at.bottom() <= px(WINDOW.1 - 52.), "{n} up: {at:?} is out of sight");
         assert_eq!(says::lines(), 1, "{n} up: a line round the message, not round each button in it too");
     }
 }

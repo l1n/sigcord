@@ -26,8 +26,8 @@ A store's build is the same app as testers have, but for
   read a group's invite link in it. On the Mac the updater isn't compiled
   in; on the iPhone, where it only ever gave notice, it's off and the
   group's link is blanked as the app is built.
-* **Try the demo server** on the first screen, under linking: reviewers
-  have no Signal account to link.
+* **Just look around, no account needed** on the first screen, under
+  Start with Signal: the demo, as reviewers have no Signal account to link.
 * **The Mac's is in Apple's sandbox** ([The Mac's sandbox](../design/mac-store.md#the-macs-sandbox)).
 * **iPhone only, no iPad.** Apple lets an app add iPads later but never
   drop them, and nobody has tried sigcord on one.
@@ -114,7 +114,8 @@ for 90 days.
     discovery exists. Answer as it is, not lower.
 13. **App information**: `app-store-listing/`; category Social Networking;
     content rights: it shows other people's content (messages, GIPHY's
-    GIFs by the person's own key). Screenshots are still to be made there.
+    GIFs by the person's own key). The iPhone's pictures are there; the
+    Mac's are still to be made.
 14. **Price and availability**: free. France: see Encryption. Turn off
     "Make this app available" for iPhone apps on Macs with Apple silicon
     (there's a Mac app) and on Apple Vision Pro (nobody has tried it).

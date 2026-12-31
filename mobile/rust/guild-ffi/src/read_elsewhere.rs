@@ -13,11 +13,14 @@
 //!   (the demo's phone reads the chat, up to that message or all of it)
 //! demo_post {group, text, thread?} → sent_at
 //!   (Linus, in the demo's Family or Book Club; or Grace, in a server's thread)
+//! demo_writes {who, text} → sent_at
+//!   (Ada, Grace or Linus to us alone; any other name is someone new, who asks)
 //! ```
 
 use crate::Session;
 use guild_core::backend::{Backend, OutgoingMessage};
 use guild_core::client::group_id;
+use guild_core::ids::dm_group;
 use guild_core::Aci;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -29,12 +32,13 @@ enum ReadReq {
     NotesAtStart,
     DemoReadElsewhere { group: String, #[serde(default)] sent_at: Option<u64> },
     DemoPost { group: String, text: String, #[serde(default)] thread: Option<String> },
+    DemoWrites { who: String, text: String },
 }
 
 /// One of these requests, answered; None for every other method.
 pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
     let head: Value = serde_json::from_str(request).ok()?;
-    if !matches!(head.get("method")?.as_str()?, "notes_at_start" | "demo_read_elsewhere" | "demo_post") {
+    if !matches!(head.get("method")?.as_str()?, "notes_at_start" | "demo_read_elsewhere" | "demo_post" | "demo_writes") {
         return None;
     }
     let out = serde_json::from_value::<ReadReq>(head).map_err(|e| anyhow::anyhow!("bad request: {e}")).and_then(|r| handle(s, r));
@@ -48,10 +52,10 @@ fn handle(s: &Arc<Session>, r: ReadReq) -> anyhow::Result<Value> {
     if let ReadReq::NotesAtStart = r {
         return Ok(serde_json::to_value(s.client()?.notes_at_start())?);
     }
-    let (you, linus, grace, server, net) = {
+    let (you, linus, ada, grace, server, net) = {
         let d = s.demo.lock().unwrap();
         let d = d.as_ref().ok_or_else(|| anyhow::anyhow!("only the demo has others to act"))?;
-        (d.you.clone(), d.vanilla.clone(), d.bots[1].clone(), d.server.clone(), d.network.clone())
+        (d.you.clone(), d.vanilla.clone(), d.bots[0].clone(), d.bots[1].clone(), d.server.clone(), d.network.clone())
     };
     Ok(match r {
         ReadReq::NotesAtStart => unreachable!("answered above"),
@@ -63,6 +67,16 @@ fn handle(s: &Arc<Session>, r: ReadReq) -> anyhow::Result<Value> {
         }
         ReadReq::DemoPost { text, thread: Some(id), .. } => json!(s.rt.block_on(grace.send_in_thread(&server, &id, &text, None))?),
         ReadReq::DemoPost { group, text, .. } => json!(s.rt.block_on(linus.send(&group_id(&group)?, OutgoingMessage { body: text, ..Default::default() }))?),
+        ReadReq::DemoWrites { who, text } => {
+            let us = dm_group(&you.me()).ok_or_else(|| anyhow::anyhow!("bad account id"))?;
+            let m = OutgoingMessage { body: text.clone(), ..Default::default() };
+            json!(match who.as_str() {
+                "Ada" => s.rt.block_on(ada.send_text(&us, &text, None))?,
+                "Grace" => s.rt.block_on(grace.send_text(&us, &text, None))?,
+                "Linus" => s.rt.block_on(linus.send(&us, m))?,
+                new => s.rt.block_on(net.account(new).send(&us, m))?,
+            })
+        }
     })
 }
 
@@ -89,6 +103,29 @@ mod tests {
             }
         }
         panic!("no notification of {group}");
+    }
+
+    /// Whoever writes to us is on Home's button: the newest first, and
+    /// someone new without their photo.
+    #[test]
+    fn who_writes_is_on_homes_button() {
+        let h = start_session(r#"{"mode":"demo","live":false}"#).unwrap();
+        let faces = || -> Vec<(String, bool)> {
+            let home = ok(h, json!({"method": "servers"}))[0].clone();
+            home["waiting"]["faces"].as_array().unwrap().iter().map(|f| (f["name"].as_str().unwrap().into(), f["photo"].as_bool().unwrap())).collect()
+        };
+        for (who, photo) in [("Linus", true), ("Ada", true), ("Rin", false)] {
+            ok(h, json!({"method": "demo_writes", "who": who, "text": "are you there?"}));
+            let start = Instant::now();
+            while faces().first() != Some(&(who.to_string(), photo)) {
+                assert!(start.elapsed() < crate::test_wait::WAIT, "{who} isn't first: {:?}", faces());
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        // Grace waited from the start, and Linus twice: a face each.
+        let names: Vec<String> = faces().into_iter().map(|f| f.0).collect();
+        assert_eq!(names, ["Rin", "Ada", "Linus", "Grace"]);
+        stop(h);
     }
 
     /// What the phone hears as its chat is read on another device, folded

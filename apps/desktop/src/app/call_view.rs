@@ -618,7 +618,7 @@ impl GuildApp {
     /// The width the chat column has.
     fn chat_width(&self, window: &Window, full: bool) -> f32 {
         let right = if !full && self.selected_server != HOME { 240. } else { 0. };
-        (f32::from(window.viewport_size().width) - self.left_width() - right).max(320.)
+        (f32::from(title_bar::room(window).size.width) - self.left_width() - right).max(320.)
     }
 
     /// The main area's call view: a voice channel's or a call link's.
@@ -630,7 +630,7 @@ impl GuildApp {
         let link = self.call.links.get(&g).map(|i| i.link.clone());
         let (name, _, _) = self.call_place(&g);
         let w = self.chat_width(window, true);
-        let h = f32::from(window.viewport_size().height);
+        let h = f32::from(title_bar::room(window).size.height);
         let stage_kind = self.stage_kind(&g);
         let header = div()
             .h(px(48.))

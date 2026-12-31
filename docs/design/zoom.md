@@ -33,8 +33,10 @@ points: clicks, wheels and drops on their way in, the text cursor's place
 for an input method and the traffic lights on their way out. The patch's own
 notes list them.
 
-The title bar is the system's, above our content, so its buttons and our
-layout never meet, at any zoom.
+The main window's title bar is ours, around a Mac's traffic lights, which
+the system draws at one size: there the bar, and Home in it, keep theirs at
+any zoom. On Windows and Linux the window's buttons are drawn in the bar too,
+so all of it zooms ([title-bar.md](title-bar.md)).
 
 A new place where our code hands the system a length has to be turned too
 (`Window::window_zoom`): a window's own frame for a restart is one

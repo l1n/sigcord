@@ -86,7 +86,7 @@ fn read_out(s: &Sweep) -> String {
 fn covered(s: &Sweep) {
     assert!(app_lock::locked());
     assert!(see(s, "app-lock"), "the lock's drawn");
-    for of_the_app in ["self-line", "toasts", "app-lock-settings", "welcome-icon"] {
+    for of_the_app in ["self-line", "toasts", "app-lock-settings", "welcome-icon", "home-button"] {
         assert!(!see(s, of_the_app), "{of_the_app} is drawn");
     }
 }

@@ -1,1 +1,1 @@
-Servers, channels and roles for your group chats. Works with Signal groups.
+A home for your group: channels, calls and events, end-to-end encrypted.

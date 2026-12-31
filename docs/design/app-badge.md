@@ -32,3 +32,34 @@ copy the rule. Core counts it now, and both read it.
   somewhere else).
 * **The demo badges too** on the phone; the desktop badges only a real
   account's window, not the demo's or the screenshots'.
+
+### Who's waiting (`engine/waiting.rs`, `views/waiting.rs`, `app/title_bar.rs`, `lib/home_button.dart`)
+
+Home's button was an "S" on the computer and a speech bubble on the phone.
+It's sigcord's icon now, and while its count shows, the faces of who is
+waiting: on the phone's round button up to three, on the computer, where
+it's in the title bar and has the width, a row of up to five.
+
+* **From the count's own chats.** `servers_view` hands `Engine::waiting` the
+  chats it has just counted, so the two can't disagree. A 1:1 chat gives its
+  person, a group whoever wrote its newest unread message, as its
+  notification does (core reads no group photos). When the count is of
+  mentions in muted chats (it's whichever is more), it's who mentioned us.
+* **One face for each person**, at their newest message, the newest first
+  and in front. The order is by message, so it stays as it is until
+  something new comes or is read.
+* **Initials for a message request**, never the photo, as in its
+  notification. Nobody blocked: what they wrote before still counts, so with
+  only that left the count is beside the icon.
+* **Core places the phone's** (`Spot`, in the button's 48 points), so it's
+  one picture on Android and iPhone. The front one is at the top right:
+  the count has the bottom right corner and grows to the left, so "99+"
+  would be over half of one at the bottom left. There's no "+2", as the
+  count says there's more; a screen reader hears up to five names "and
+  others".
+* **Not while Home is open**, as the count: the chat list beside it says who
+  wrote, and the faces would jump about as each chat is read.
+* **Not slower.** The list is made with every message. Chats are looked at
+  newest first until nobody later can be left, so on a big account that's a
+  few reads, not one for each chat with something unread (`./dev load`
+  times it).

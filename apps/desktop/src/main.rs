@@ -28,6 +28,7 @@ mod demo_bot;
 mod dialogs;
 mod discovery;
 mod dock;
+mod entry;
 mod forms;
 mod friend_map;
 mod installed;
@@ -85,7 +86,7 @@ mod zoom;
 mod test_wait;
 
 use gpui_kit::*;
-use guild_core::flavour::{Demo, Flavour, Shows};
+use guild_core::flavour::{Flavour, Shows};
 use guild_core::{Backend, Client, ClientOptions};
 use link::{LinkProgress, LinkView, Linking};
 use std::path::PathBuf;
@@ -524,16 +525,16 @@ fn begin(start: Start, b: Begin, then: Option<Then>, cx: &mut App) {
             })
             .detach();
         }
-        Start::Link(Linking { mut progress, stop }) => {
-            let opened = gpui_kit::open_window(window_options("Link sigcord", zoom::window_size(size(px(560.), px(720.)), cx), cx), cx, |_, cx| {
-                cx.new(|_| LinkView::new("Link sigcord to Signal"))
+        Start::Link(Linking { mut progress, stop, ask }) => {
+            let opened = gpui_kit::open_window(window_options("sigcord", zoom::window_size(size(px(link::SIZE.0), px(link::SIZE.1)), cx), cx), cx, |_, cx| {
+                cx.new(|_| LinkView::new(Some(ask)))
             });
             cx.spawn(async move |cx| {
                 let Ok((handle, view)) = opened.await else { return };
                 if let Some(then) = then {
                     then(cx);
                 }
-                if SHOWS.demo != Demo::No {
+                if SHOWS.demo {
                     let b = b.clone();
                     let _ = view.update(cx, |v, cx| {
                         v.offer_demo(std::rc::Rc::new(move |view, cx| try_demo(view.clone(), handle, stop.clone(), b.clone(), cx)));
@@ -542,42 +543,33 @@ fn begin(start: Start, b: Begin, then: Option<Then>, cx: &mut App) {
                 }
                 while let Some(p) = progress.recv().await {
                     match p {
-                        LinkProgress::Url(url) => {
-                            let _ = view.update(cx, |v, cx| v.show_url(url, cx));
+                        LinkProgress::Waiting(w) => {
+                            let _ = view.update(cx, |v, cx| v.waiting(w, cx));
                         }
-                        LinkProgress::Linked => {
-                            let _ = view.update(cx, |v, cx| {
-                                v.state = link::LinkState::Finishing;
-                                cx.notify()
-                            });
+                        LinkProgress::Linked { history } => {
+                            let _ = view.update(cx, |v, cx| v.linked(history, cx));
+                        }
+                        LinkProgress::Name(name) => {
+                            let _ = view.update(cx, |v, cx| v.name(name, cx));
                         }
                         LinkProgress::OfferRestore { me, dir, vault, reply } => {
-                            // Restored or skipped: back to "Syncing…", and
-                            // the client starts on the data dir.
+                            // Restored or skipped: back to hello, and the
+                            // client starts on the data dir.
                             let reply = std::cell::RefCell::new(Some(reply));
                             let v2 = view.clone();
                             let on_done: std::rc::Rc<dyn Fn(&mut App)> = std::rc::Rc::new(move |cx| {
                                 if let Some(r) = reply.borrow_mut().take() {
                                     let _ = r.send(());
                                 }
-                                v2.update(cx, |v, cx| {
-                                    v.state = link::LinkState::Finishing;
-                                    cx.notify()
-                                });
+                                v2.update(cx, |v, cx| v.restored(cx));
                             });
                             let _ = handle.update(cx, |_, window, cx| {
                                 let form = cx.new(|cx| backup::RestoreForm::new(me, dir, vault, on_done, window, cx));
-                                view.update(cx, |v, cx| {
-                                    v.state = link::LinkState::Restore(form);
-                                    cx.notify()
-                                });
+                                view.update(cx, |v, cx| v.restore(form, cx));
                             });
                         }
-                        LinkProgress::Failed(e) => {
-                            let _ = view.update(cx, |v, cx| {
-                                v.state = link::LinkState::Failed(e);
-                                cx.notify()
-                            });
+                        LinkProgress::Stopped(t) => {
+                            let _ = view.update(cx, |v, cx| v.stopped(t, cx));
                         }
                         LinkProgress::Ready(client) => {
                             // Close the link window only once the main one
@@ -586,8 +578,9 @@ fn begin(start: Start, b: Begin, then: Option<Then>, cx: &mut App) {
                             let close: Box<dyn FnOnce(&mut AsyncApp)> = Box::new(move |cx| {
                                 let _ = handle.update(cx, |_, w, _| w.remove_window());
                             });
-                            let _ = cx.update(|cx| open_main(client, b.rt.clone(), b.calls.clone(), None, Some(close), b.keep_running, cx));
-                            break;
+                            let b = b.clone();
+                            let enter = Box::new(move |cx: &mut App| open_main(client, b.rt, b.calls, None, Some(close), b.keep_running, cx));
+                            let _ = view.update(cx, |v, cx| v.ready(enter, cx));
                         }
                     }
                 }
@@ -604,10 +597,7 @@ fn try_demo(view: Entity<LinkView>, window: AnyWindowHandle, stop: link::Stop, b
     if !stop.now() {
         return;
     }
-    view.update(cx, |v, cx| {
-        v.state = link::LinkState::OpeningDemo;
-        cx.notify()
-    });
+    view.update(cx, |v, cx| v.opening_demo(cx));
     let dir = std::env::temp_dir().join(format!("signal-guilds-demo-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let rt = b.rt.clone();
@@ -627,10 +617,8 @@ fn try_demo(view: Entity<LinkView>, window: AnyWindowHandle, stop: link::Stop, b
             Ok(Err(e)) => format!("{e:#}"),
             Err(e) => e.to_string(),
         };
-        let _ = view.update(cx, |v, cx| {
-            v.state = link::LinkState::Failed(format!("The demo didn't start: {e}"));
-            cx.notify()
-        });
+        tracing::error!("the demo didn't start: {e}");
+        let _ = view.update(cx, |v, cx| v.no_demo(cx));
     })
     .detach();
 }
@@ -668,7 +656,9 @@ fn open_main(client: Client, rt: Rt, calls: CallEngine, shots: Option<PathBuf>, 
         // Never the screenshots.
         mic: calls.mic(shots.is_none() && std::env::var("SIGNAL_GUILDS_DEMO_MIC").is_ok_and(|v| v == "1")),
     };
-    let mut opts = window_options("sigcord", size(px(1320.), px(840.)), cx);
+    // 28 of its height were the system's title bar.
+    let mut opts = window_options("sigcord", size(px(1320.), px(868.)), cx);
+    app::title_bar::ours(&mut opts);
     // After a restart into an update, where the window was.
     updates::place_window(&mut opts);
     let opened = gpui_kit::open_window(opts, cx, move |window, cx| {
@@ -793,6 +783,7 @@ fn start_presage(rt: &Rt, name: String) -> Start {
 /// The linked store, opened as `vault` says, or linking.
 #[cfg(feature = "presage")]
 fn open_account(rt: &Rt, name: String, dir: PathBuf, vault: guild_core::at_rest::Vault) -> Start {
+    use guild_core::linking::Trouble;
     use guild_presage::PresageBackend;
     let db = dir.join("store.db");
     match rt.handle().block_on(PresageBackend::open_in(&db, &vault)) {
@@ -803,11 +794,13 @@ fn open_account(rt: &Rt, name: String, dir: PathBuf, vault: guild_core::at_rest:
                 let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
                 let registered = guild_core::linking::Registered::default();
                 registered.set();
+                let ask = link::Ask::default();
+                let asked = ask.clone();
                 let task = rt.spawn(async move {
-                    let _ = tx.send(LinkProgress::Linked);
-                    ask_and_start(b, dir, vault, tx).await;
+                    let _ = tx.send(LinkProgress::Linked { history: false });
+                    ask_and_start(Arc::new(b), dir, vault, tx, asked).await;
                 });
-                Start::Link(Linking { progress: rx, stop: link::Stop::new(registered, task.abort_handle()) })
+                Start::Link(Linking { progress: rx, stop: link::Stop::new(registered, task.abort_handle()), ask })
             }
             Err(e) => {
                 say_why(&format!("could not open sigcord's data in {}: {e}", dir.display()));
@@ -817,34 +810,40 @@ fn open_account(rt: &Rt, name: String, dir: PathBuf, vault: guild_core::at_rest:
         Ok(None) => {
             let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
             let registered = guild_core::linking::Registered::default();
-            let stop = registered.clone();
+            let ask = link::Ask::default();
+            let (stop, asked) = (registered.clone(), ask.clone());
             let task = rt.spawn(async move {
                 // A fresh install: on disk before there's an account, that a
                 // backup is offered first.
-                if backup::needs_restore(&dir) {
-                    if let Err(e) = guild_core::linking::restore::will_ask(&dir) {
-                        let _ = tx.send(LinkProgress::Failed(format!("Linking failed: {e}")));
+                while backup::needs_restore(&dir) {
+                    let Err(e) = guild_core::linking::restore::will_ask(&dir) else { break };
+                    if tx.send(LinkProgress::Stopped(Trouble::of(&e.into()))).is_err() {
                         return;
                     }
+                    asked.again.notified().await;
                 }
-                let linked = guild_core::linking::with_fresh_codes(&registered, || {
-                    let url_tx = tx.clone();
-                    PresageBackend::link_in(&db, &vault, &name, &registered, move |url| {
-                        let _ = url_tx.send(LinkProgress::Url(url));
+                let b = loop {
+                    let said = tx.clone();
+                    let linked = PresageBackend::link_in(&db, &vault, &name, &registered, &asked.fresh, move |w| {
+                        let _ = said.send(LinkProgress::Waiting(w));
                     })
-                })
-                .await;
-                let b = match linked {
-                    Ok(b) => b,
-                    Err(e) => {
-                        let _ = tx.send(LinkProgress::Failed(format!("Linking failed: {e:#}")));
-                        return;
+                    .await;
+                    match linked {
+                        Ok(b) => break b,
+                        Err(e) => {
+                            registered.clear();
+                            if tx.send(LinkProgress::Stopped(Trouble::of(&e))).is_err() {
+                                return;
+                            }
+                            asked.again.notified().await;
+                        }
                     }
                 };
-                let _ = tx.send(LinkProgress::Linked);
-                ask_and_start(b, dir, vault, tx).await;
+                let b: Arc<dyn Backend> = Arc::new(b);
+                let _ = tx.send(LinkProgress::Linked { history: registered.history() });
+                ask_and_start(b, dir, vault, tx, asked).await;
             });
-            Start::Link(Linking { progress: rx, stop: link::Stop::new(stop, task.abort_handle()) })
+            Start::Link(Linking { progress: rx, stop: link::Stop::new(stop, task.abort_handle()), ask })
         }
         Err(e) => {
             say_why(&format!("could not open the Signal store at {}: {e:#}", db.display()));
@@ -857,20 +856,30 @@ fn open_account(rt: &Rt, name: String, dir: PathBuf, vault: guild_core::at_rest:
 /// the client starts on this data dir, and takes nothing from Signal till
 /// then (guild_core::linking::restore).
 #[cfg(feature = "presage")]
-async fn ask_and_start(b: guild_presage::PresageBackend, dir: PathBuf, vault: guild_core::at_rest::Vault, tx: tokio::sync::mpsc::UnboundedSender<LinkProgress>) {
-    use guild_core::linking::restore;
+async fn ask_and_start(b: Arc<dyn Backend>, dir: PathBuf, vault: guild_core::at_rest::Vault, tx: tokio::sync::mpsc::UnboundedSender<LinkProgress>, asked: link::Ask) {
+    use guild_core::linking::{restore, Trouble};
+    // To say hello by, whenever it comes.
+    let (hello, theirs) = (tx.clone(), b.clone());
+    tokio::spawn(async move {
+        if let Some(name) = guild_core::linking::name(&*theirs).await {
+            let _ = hello.send(LinkProgress::Name(name));
+        }
+    });
     if backup::needs_restore(&dir) {
         let (reply, answered) = tokio::sync::oneshot::channel();
-        let me = guild_core::Backend::me(&b);
+        let me = b.me();
         if tx.send(LinkProgress::OfferRestore { me, dir: dir.clone(), vault: vault.clone(), reply }).is_ok() {
             let _ = answered.await;
         }
     }
-    if let Err(e) = restore::answered(&dir) {
-        let _ = tx.send(LinkProgress::Failed(format!("Could not start in {}: {e}", dir.display())));
-        return;
+    while let Err(e) = restore::answered(&dir) {
+        tracing::error!("could not start in {}: {e}", dir.display());
+        if tx.send(LinkProgress::Stopped(Trouble::NotOpen)).is_err() {
+            return;
+        }
+        asked.again.notified().await;
     }
-    let c = Client::start(Arc::new(b), ClientOptions { data_dir: Some(dir), vault, map_source: false, zone: local_time::zone(), ..Default::default() }).await;
+    let c = Client::start(b, ClientOptions { data_dir: Some(dir), vault, map_source: false, zone: local_time::zone(), ..Default::default() }).await;
     c.picked_in(places::pasted_dir(), None);
     let _ = tx.send(LinkProgress::Ready(c));
 }

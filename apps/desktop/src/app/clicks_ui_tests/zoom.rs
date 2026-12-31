@@ -492,8 +492,9 @@ fn a_wallpaper_fills_the_chat(cx: &mut TestAppContext) {
         s.zoom_to(percent);
         s.draw();
         let (all, paper) = (s.viewport(), place("wallpaper", percent));
+        let bar = s.vcx().update(|w, _| title_bar::room(w).top());
         let (left, members) = (s.see(|a| a.left_width()), s.shown_at("member-list").map_or(all.width, |b| b.left()));
-        assert!((paper.left() - px(left)).abs() < px(2.) && (paper.right() - members).abs() < px(2.) && paper.top() < px(1.) && (paper.bottom() - all.height).abs() < px(1.), "{paper:?} in {all:?} at {percent}%");
+        assert!((paper.left() - px(left)).abs() < px(2.) && (paper.right() - members).abs() < px(2.) && (paper.top() - bar).abs() < px(1.) && (paper.bottom() - all.height).abs() < px(1.), "{paper:?} in {all:?} at {percent}%");
         let photo = place("paper-photo-0", percent);
         assert!(same(photo, paper), "{photo:?} for {paper:?} at {percent}%");
         let card = place("message-card", percent);
@@ -524,8 +525,8 @@ fn a_wallpaper_fills_the_chat(cx: &mut TestAppContext) {
 fn a_voice_channel_shows_its_call(cx: &mut TestAppContext) {
     let s = sweep(cx);
     s.zoom_to(200);
-    // Tall enough to have it in view.
-    s.vcx().simulate_resize(size(px(WINDOW.0), px(1200.)));
+    // Tall enough to have it in view, under the title bar.
+    s.vcx().simulate_resize(size(px(WINDOW.0), px(1200. + 2. * BAR)));
     s.draw();
     s.press_at(s.middle("to-channels"), MouseButton::Left);
     s.press_at(s.middle("chan-row-Lounge"), MouseButton::Left);

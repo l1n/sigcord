@@ -27,6 +27,7 @@ mod chat_style;
 mod closeness;
 pub mod in_common;
 pub mod inbox;
+mod code_came;
 mod linked;
 mod new_group;
 mod person_menu;
@@ -62,6 +63,7 @@ pub mod notify_profiles;
 pub mod server_folders;
 pub mod told;
 mod unsent;
+mod waiting;
 pub mod waiting_replies;
 mod who_runs;
 
@@ -165,6 +167,10 @@ pub enum Change {
     /// A chat's colour or wallpaper changed (engine/chat_style.rs): any
     /// chat's, as one place's choice holds in others.
     ChatStyle,
+    /// A link code came, from our own phone to Note to Self, and it still
+    /// works until `until`: a computer shows it large over everything
+    /// (engine/code_came.rs; docs/design/linking.md).
+    LinkCode { url: String, until: u64 },
 }
 
 /// Which of the follower's devices this is, for a followed post: how long
@@ -2101,6 +2107,7 @@ impl Engine {
                 self.viewed_arrived(&r, &mut msg);
                 // Ours, from another device: read up to it (engine/acted.rs).
                 self.sent_elsewhere(group, &msg);
+                changes.extend(self.code_came(&group, &msg));
                 // Read on another device before it came here.
                 let read = self.read_arrived(&r, &mut msg);
                 if !quiet && !read {
@@ -3645,6 +3652,7 @@ impl Engine {
                     version: m.version,
                     muted: self.server_muted(&m.server_id.0),
                     badge: Badge::for_server(false, unread, mentions),
+                    waiting: Default::default(),
                     spoken: String::new(),
                 }
             })
@@ -3659,9 +3667,13 @@ impl Engine {
             })
             .collect();
         let home: Vec<&GroupId> = self.groups.keys().filter(|g| !managed.contains(g) && !self.looks_like_control(g) && !self.app_group(g)).collect();
-        let unread = home.iter().filter(|g| !self.is_muted(g)).map(|g| self.unread(g)).sum();
+        let loud: Vec<&GroupId> = home.iter().copied().filter(|g| !self.is_muted(g)).collect();
+        let unread = loud.iter().map(|g| self.unread(g)).sum();
         // "Hide and mute plain Signal chats": nothing counts, mentions included.
-        let mentions = home.iter().filter(|g| !self.plain_hidden(g)).map(|g| self.mentions(g)).sum();
+        let shown: Vec<&GroupId> = home.into_iter().filter(|g| !self.plain_hidden(g)).collect();
+        let mentions = shown.iter().map(|g| self.mentions(g)).sum();
+        // Of the chats the badge is of: whichever is more.
+        let by_mention = mentions > unread;
         v.insert(
             0,
             ServerView {
@@ -3673,6 +3685,7 @@ impl Engine {
                 version: 0,
                 muted: self.chats.hide_plain,
                 badge: Badge::for_server(true, unread, mentions),
+                waiting: self.waiting(if by_mention { &shown } else { &loud }, by_mention),
                 spoken: String::new(),
             },
         );

@@ -506,7 +506,7 @@ pub(crate) fn palette(s: &Arc<Session>, choose: Option<String>) -> String {
             }
             guild_map::palette::load(&file)
         }
-        Config::Demo { .. } => {
+        Config::Demo { .. } | Config::LinkDemo { .. } => {
             let mut now = DEMO.lock().unwrap();
             if choose.is_some() {
                 *now = choose;
@@ -538,7 +538,10 @@ pub fn tile(h: u64, z: u8, x: u32, y: u32) -> anyhow::Result<Arc<Vec<u8>>> {
             // Next to the account's data; the demo's live in memory only.
             let dir = match &s.config {
                 Config::Presage { db_path, .. } => std::path::Path::new(db_path).parent().map(|p| p.join("map-tiles")),
-                Config::Demo { .. } => None,
+                // The stores' pictures have a town of their own.
+                #[cfg(feature = "pictures")]
+                Config::Demo { pictures: Some(art), .. } => Some(std::path::Path::new(art).join("map")),
+                Config::Demo { .. } | Config::LinkDemo { .. } => None,
             };
             (Arc::downgrade(&s), Arc::new(guild_map::Tiles::new(dir, TILE_CACHE)))
         })

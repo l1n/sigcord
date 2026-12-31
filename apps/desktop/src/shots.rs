@@ -5,7 +5,7 @@
 //! `SIGNAL_GUILDS_SHOTS_ONLY=GLOB[,GLOB...]` (`./dev shots --only`) saves
 //! only the states whose names match (`*`, `?`) and quits once it has them
 //! all. The states before still play out (each builds on the one before),
-//! except the parts kept apart (00, 83 to 99, `APART`): each starts from the
+//! except the parts kept apart (00, 82link, 83 to 99, `APART`): each starts from the
 //! demo as it opens, in a run of its own.
 
 use crate::app::GuildApp;
@@ -16,6 +16,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 mod chat_style;
+mod entry;
 /// The README's GIFs (`./dev gifs`), on the same demo and renderer.
 mod reel;
 mod zoom;
@@ -194,7 +195,7 @@ fn all_names() -> Vec<&'static str> {
 /// for. They used to follow the main run, in what it had left: Night Owls
 /// renamed and left, so the reports found no server and drew nothing
 /// (87*), and groups in common looked for it by its old name (86*).
-const APART: [&str; 19] = ["00", "14", "84", "85", "83", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95", "96", "97", "98", "99"];
+const APART: [&str; 20] = ["00", "14", "82link", "84", "85", "83", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95", "96", "97", "98", "99"];
 
 fn apart(name: &str) -> bool {
     APART.iter().any(|p| name.starts_with(p))
@@ -508,7 +509,10 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             return;
         }
         if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("99"))) {
-            emoji_lists(handle, &app, &shot, cx).await;
+            if !only().is_some_and(|o| o.hits.iter().all(|n| n.contains("-home-"))) {
+                emoji_lists(handle, &app, &shot, cx).await;
+            }
+            home_faces(handle, &app, &shot, cx).await;
             finish(&dir, cx);
             return;
         }
@@ -534,6 +538,13 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
         }
         if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("00"))) {
             app_lock_shown(handle, &app, &shot, cx).await;
+            finish(&dir, cx);
+            return;
+        }
+        // The way in (shots/entry.rs), with codes that link nothing.
+        if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("82link"))) {
+            entry::shoot(&LINKING, &shot, cx).await;
+            entry::code_here(&[("82link-here-light", false), ("82link-here-dark", true)], handle, &app, &shot, cx).await;
             finish(&dir, cx);
             return;
         }
@@ -4506,11 +4517,11 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             let fresh = tmp.join("fresh-install");
             let me = you.me();
             let opened = cx.update(|cx| {
-                gpui_kit::open_window(crate::window_options("Link sigcord", size(px(560.), px(720.)), cx), cx, move |window, cx| {
+                gpui_kit::open_window(crate::window_options("sigcord", size(px(crate::link::SIZE.0), px(crate::link::SIZE.1)), cx), cx, move |window, cx| {
                     let form = cx.new(|cx| crate::backup::RestoreForm::new(me, fresh, Default::default(), std::rc::Rc::new(|_| {}), window, cx));
-                    cx.new(|_| {
-                        let mut v = crate::link::LinkView::new("Link sigcord to Signal");
-                        v.state = crate::link::LinkState::Restore(form);
+                    cx.new(|cx| {
+                        let mut v = crate::link::LinkView::new(None);
+                        v.restore(form, cx);
                         v
                     })
                 })
@@ -4522,10 +4533,7 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                     let wrong = guild_core::backup::new_key().map(|k| k.0).unwrap_or_default();
                     let f3 = file.clone();
                     let _ = cx.update_window(h2, |_, window, cx| {
-                        let form = match &view.read(cx).state {
-                            crate::link::LinkState::Restore(f) => Some(f.clone()),
-                            _ => None,
-                        };
+                        let form = view.read(cx).restoring();
                         if let Some(form) = form {
                             form.update(cx, |f, cx| {
                                 f.debug_fill(f3, &wrong, window, cx);
@@ -4538,23 +4546,6 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
                     let _ = capture(h2, shot("66c-restore-wrong-key"), cx);
                     let _ = cx.update_window(h2, |_, w, _| w.remove_window());
                 }
-            }
-            // Linking: a code that links nothing. As we hand it out, then a
-            // store's, which offers the demo.
-            let opened = cx.update(|cx| gpui_kit::open_window(crate::window_options("Link sigcord", size(px(560.), px(720.)), cx), cx, |_, cx| cx.new(|_| crate::link::LinkView::new("Link sigcord to Signal"))));
-            if let Ok((h2, view)) = opened.await {
-                let _ = cx.update_window(h2, |_, _, cx| view.update(cx, |v, cx| v.show_url("sgnl://linkdevice?uuid=shots-demo-only&pub_key=BnotARealKey&capabilities=backup5".into(), cx)));
-                frames(h2, cx).await;
-                let _ = capture(h2, shot("66g-link"), cx);
-                let _ = cx.update_window(h2, |_, _, cx| {
-                    view.update(cx, |v, cx| {
-                        v.offer_demo(std::rc::Rc::new(|_, _| {}));
-                        cx.notify()
-                    })
-                });
-                frames(h2, cx).await;
-                let _ = capture(h2, shot("66h-link-store"), cx);
-                let _ = cx.update_window(h2, |_, w, _| w.remove_window());
             }
             // Before the app, while the account's files are being encrypted,
             // or can't be opened (at_rest.rs).
@@ -4809,6 +4800,25 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
     })
     .detach();
 }
+
+/// Every screen of the first window, light and dark.
+const LINKING: [(&str, bool, entry::Seen); 15] = [
+    ("82link-code-light", false, entry::Seen::Code),
+    ("82link-code-dark", true, entry::Seen::Code),
+    ("82link-store-light", false, entry::Seen::Store),
+    ("82link-store-dark", true, entry::Seen::Store),
+    ("82link-narrow-light", false, entry::Seen::Narrow),
+    ("82link-coming-light", false, entry::Seen::Coming),
+    ("82link-help-light", false, entry::Seen::At(guild_core::entry::At::Help)),
+    ("82link-help-dark", true, entry::Seen::At(guild_core::entry::At::Help)),
+    ("82link-lost-light", false, entry::Seen::At(guild_core::entry::At::Lost)),
+    ("82link-ran-out-light", false, entry::Seen::At(guild_core::entry::At::RanOut)),
+    ("82link-no-room-dark", true, entry::Seen::At(guild_core::entry::At::NoRoom)),
+    ("82link-offline-light", false, entry::Seen::At(guild_core::entry::At::Offline)),
+    ("82link-failed-light", false, entry::Seen::At(guild_core::entry::At::Failed)),
+    ("82link-hello-light", false, entry::Seen::Hello),
+    ("82link-hello-dark", true, entry::Seen::Hello),
+];
 
 /// The parts kept apart (`APART`) this run wants, one after another, each
 /// by a copy of this program on a demo of its own, asked for only that
@@ -7129,6 +7139,80 @@ async fn emoji_lists(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &imp
             }
             let _ = cx.update(|cx| crate::appearance::choose(crate::appearance::Choice::Theme(crate::theme::DEFAULT), cx));
         }
+    }
+}
+
+/// Home in the title bar (app/title_bar.rs): nobody waiting, then one more
+/// each time, then strangers (initials, as their photos wait) with more than
+/// the count can say; under the pointer; Home open; in a full screen; and in
+/// frames.
+async fn home_faces(handle: AnyWindowHandle, app: &Entity<GuildApp>, shot: &impl Fn(&str) -> PathBuf, cx: &mut AsyncApp) {
+    use guild_core::{Backend, OutgoingMessage};
+    let Ok((you, rt)) = cx.update_window(handle, |_, _, cx| (app.read(cx).client.clone(), app.read(cx).rt.clone())) else { return };
+    let (Some(net), Some(bots), Some(linus), Some(dm)) = (NET.get(), BOTS.get(), VANILLA.get(), guild_core::ids::dm_group(&you.me())) else { return };
+    let hi = || OutgoingMessage { body: "are you there?".into(), ..Default::default() };
+    for c in you.channels(guild_core::HOME).categories.into_iter().flat_map(|k| k.channels) {
+        if let Ok(g) = guild_core::client::group_id(&c.group) {
+            you.mark_read(&g);
+        }
+    }
+    let (rin, bo) = (net.account("Rin"), net.account("Bo"));
+    net.set_profile(&rin, None, None, Some(picture(160, 160, 0xff9a8b, 0xff6a88, 0xfff1c1, false)));
+    let states = [
+        ["99h-home-nobody", "99i-home-nobody-light"],
+        ["99j-home-one", "99k-home-one-light"],
+        ["99l-home-two", "99m-home-two-light"],
+        ["99n-home-three", "99o-home-three-light"],
+        ["99p-home-many", "99q-home-many-light"],
+        ["99r-home-pointed-at", "99s-home-pointed-at-light"],
+        ["99t-home-open", "99u-home-open-light"],
+        ["99v-home-full-screen", "99w-home-full-screen-light"],
+        ["99x-home-nested", "99y-home-nested-light"],
+    ];
+    for (i, names) in states.into_iter().enumerate() {
+        let (ada, grace, linus, rin, bo) = (bots.first().cloned(), bots.get(1).cloned(), linus.clone(), rin.clone(), bo.clone());
+        let _ = rt
+            .spawn(async move {
+                match i {
+                    1 => drop(ada?.send_text(&dm, "are you there?", None).await),
+                    2 => drop(linus.send(&dm, hi()).await),
+                    3 => drop(grace?.send_text(&dm, "are you there?", None).await),
+                    4 => {
+                        for _ in 0..120 {
+                            let _ = rin.send(&dm, hi()).await;
+                        }
+                        let _ = bo.send(&dm, hi()).await;
+                    }
+                    _ => {}
+                }
+                Some(())
+            })
+            .await;
+        settle(cx, 500).await;
+        let _ = cx.update_window(handle, |_, window, cx| {
+            // Home, right of the traffic lights.
+            window.simulate_mouse_move(if i == 5 { point(px(94.), px(18.)) } else { point(px(600.), px(400.)) }, cx);
+            match i {
+                6 => app.update(cx, |a, cx| a.select_server(guild_core::HOME.into(), cx)),
+                // As it's drawn then: the screen is in use.
+                7 => {
+                    let server = you.servers().into_iter().find(|s| s.name == "Night Owls").map(|s| s.id);
+                    app.update(cx, |a, cx| server.into_iter().for_each(|s| a.select_server(s, cx)));
+                    crate::app::title_bar::AS_FULL_SCREEN.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                8 => crate::app::title_bar::AS_FULL_SCREEN.store(false, std::sync::atomic::Ordering::Relaxed),
+                _ => {}
+            }
+        });
+        use crate::theme::ThemeId;
+        let themes = if i == 8 { [ThemeId::Nested, ThemeId::NestedLight] } else { [crate::theme::DEFAULT, ThemeId::Light] };
+        for (theme, name) in themes.into_iter().zip(names) {
+            let _ = cx.update(|cx| crate::appearance::choose(crate::appearance::Choice::Theme(theme), cx));
+            frames(handle, cx).await;
+            frames(handle, cx).await;
+            let _ = capture(handle, shot(name), cx);
+        }
+        let _ = cx.update(|cx| crate::appearance::choose(crate::appearance::Choice::Theme(crate::theme::DEFAULT), cx));
     }
 }
 

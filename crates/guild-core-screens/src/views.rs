@@ -10,6 +10,7 @@ pub mod chat_flags;
 pub mod message;
 pub mod people;
 pub mod sticker_pack;
+pub mod waiting;
 pub use message::MessageActions;
 pub use people::PersonRef;
 
@@ -30,6 +31,10 @@ pub struct ServerView {
     /// Home (see [`Badge`]).
     #[serde(default)]
     pub badge: Option<Badge>,
+    /// Home's: who its badge is of, in place of its icon ([`waiting`]).
+    /// Where the badge isn't drawn (it's open), nor are they.
+    #[serde(default)]
+    pub waiting: waiting::Waiting,
     /// How a screen reader says it (`spoken::server`).
     #[serde(default)]
     pub spoken: String,

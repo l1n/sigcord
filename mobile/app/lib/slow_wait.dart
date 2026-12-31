@@ -29,13 +29,22 @@ class NeverCame implements Exception {
 /// A spinner that after some seconds says what it waits for, and after half
 /// a minute what to do about it.
 class SlowWait extends StatefulWidget {
-  const SlowWait(this.what, {super.key, this.again});
+  const SlowWait(this.what, {super.key, this.again, this.color, this.beside = false, this.spins = true});
 
   /// "Opening sigcord’s files on this phone…"
   final String what;
 
   /// Starts it over, where that's possible.
   final VoidCallback? again;
+
+  /// The words': the theme's, unless said.
+  final Color? color;
+
+  /// A small spinner, with the words beside it from the start.
+  final bool beside;
+
+  /// Something else turns already: only the words.
+  final bool spins;
 
   static const slow = Duration(seconds: 5), stuck = Duration(seconds: 30);
 
@@ -66,21 +75,26 @@ class _SlowWaitState extends State<SlowWait> {
     super.dispose();
   }
 
+  String get _words =>
+      stuck ? '${widget.what} This is taking too long. ${widget.again == null ? 'Close sigcord and open it again.' : 'Try again, or close sigcord and open it again.'}' : widget.what;
+
+  Widget _said() => Semantics(
+        liveRegion: true,
+        child: Text(_words, textAlign: TextAlign.center, style: TextStyle(color: widget.color ?? Palette.muted, height: 1.4)),
+      );
+
   @override
   Widget build(BuildContext context) => Column(mainAxisSize: MainAxisSize.min, children: [
-        const CircularProgressIndicator(),
-        if (slow)
-          Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: Semantics(
-              liveRegion: true,
-              child: Text(
-                stuck ? '${widget.what} This is taking too long. ${widget.again == null ? 'Close sigcord and open it again.' : 'Try again, or close sigcord and open it again.'}' : widget.what,
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Palette.muted, height: 1.4),
-              ),
-            ),
-          ),
+        if (widget.beside)
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.4)),
+            const SizedBox(width: 10),
+            Flexible(child: _said()),
+          ])
+        else ...[
+          if (widget.spins) const CircularProgressIndicator(),
+          if (slow) Padding(padding: EdgeInsets.only(top: widget.spins ? 12 : 0), child: _said()),
+        ],
         if (stuck && widget.again != null)
           Padding(padding: const EdgeInsets.only(top: 12), child: FilledButton(onPressed: widget.again, child: const Text('Try again'))),
       ]);

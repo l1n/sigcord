@@ -1,4 +1,4 @@
-NO LOGIN NEEDED. On the first screen, choose "Try the demo server" (iPhone: below "Link your Signal account"; Mac: below the code). The demo is the whole app with made-up people, on the device: servers, channels, roles, direct messages, calls, stories and the friend map. It contacts no server and uses no camera or microphone.
+NO LOGIN NEEDED. On the first screen, choose "Just look around, no account needed" (iPhone: below "Start with Signal"; Mac: below the code). The demo is the whole app with made-up people, on the device: servers, channels, roles, direct messages, calls, stories and the friend map. It contacts no server and uses no camera or microphone.
 
 WHAT IT IS. sigcord turns ordinary Signal groups into servers with channels and roles. It is an independent, open-source client (AGPL-3.0, https://github.com/l1n/sigcord). It isn't made, endorsed or supported by Signal, there is no agreement between its developer and Signal, and the app says so on its first screen and in About.
 

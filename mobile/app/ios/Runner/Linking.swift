@@ -1,14 +1,15 @@
 import Flutter
 import UIKit
 
-/// Linking, the parts only the iPhone needs of its own ("signal_guilds/linking",
-/// see lib/link_native.dart): sharing the code, and staying awake while one
-/// is out. iOS suspends an app soon after another comes to the front, which
-/// is just when Signal scans ours: a background task gives us about half a
+/// Linking, the parts only the phone can do ("signal_guilds/linking", see
+/// lib/link_native.dart; docs/design/linking.md): whether Signal's app is
+/// here, opening it, sharing the code, and staying awake while a code is
+/// out. iOS suspends an app soon after another comes to the front, which is
+/// just when Signal scans ours: a background task gives us about half a
 /// minute more. We let go of it before that's up, as iOS ends an app that
 /// is a moment late, and the person would come back to the first screen.
-/// (Android shares it straight to Signal, and its foreground
-/// service keeps us up.)
+/// What Signal sends after that waits in the connection, if iOS leaves it
+/// open, until they do.
 final class LinkingChannel {
   private let channel: FlutterMethodChannel
   private let root: () -> UIViewController?
@@ -38,8 +39,14 @@ final class LinkingChannel {
   private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     let args = call.arguments as? [String: Any] ?? [:]
     switch call.method {
+    case "signal":
+      // Info.plist's LSApplicationQueriesSchemes lets us ask.
+      result(URL(string: "sgnl://linkdevice").map(UIApplication.shared.canOpenURL) ?? false)
+    case "open":
+      guard let url = (args["url"] as? String).flatMap(URL.init(string:)), url.scheme == "sgnl" else { return result(false) }
+      UIApplication.shared.open(url, options: [:]) { result($0) }
     case "share":
-      share(args["text"] as? String ?? "", result)
+      share(text: args["text"] as? String, picture: args["picture"] as? String, result)
     case "hold":
       holding = args["on"] as? Bool == true
       if !holding { letGo() }
@@ -51,13 +58,16 @@ final class LinkingChannel {
 
   /// iOS's share sheet, where Signal is one of the apps. Whether it was
   /// shared: closing the sheet leaves the person where they were.
-  private func share(_ text: String, _ result: @escaping FlutterResult) {
+  private func share(text: String?, picture: String?, _ result: @escaping FlutterResult) {
+    var items: [Any] = []
+    if let picture { items.append(URL(fileURLWithPath: picture)) }
+    if let text, !text.isEmpty { items.append(text) }
     var top = root()
     while let over = top?.presentedViewController { top = over }
-    guard !text.isEmpty, let top else {
+    guard !items.isEmpty, let top else {
       return result(FlutterError(code: "no_window", message: "There’s nothing to show the share sheet on.", details: nil))
     }
-    let sheet = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+    let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
     sheet.completionWithItemsHandler = { _, shared, _, error in
       if let error {
         DebugLog.e("SGLinking", "sharing the code failed: \(error)")

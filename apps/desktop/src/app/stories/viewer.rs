@@ -282,7 +282,8 @@ impl GuildApp {
     }
 
     pub(super) fn render_story_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let vp = window.viewport_size();
+        let under = title_bar::room(window);
+        let vp = under.size;
         let (ww, wh) = (f32::from(vp.width), f32::from(vp.height));
         let Some(s) = self.stories.open.as_mut() else { return div().into_any_element() };
         let Page::Viewer(v) = &mut s.page else { return div().into_any_element() };
@@ -449,6 +450,7 @@ impl GuildApp {
                 cx.listener(move |this, _: &MouseUpEvent, _, cx| {
                     let Some(v) = this.viewing() else { return };
                     let Some((at, x)) = v.held.take() else { return };
+                    let x = x - f32::from(under.left());
                     if at.elapsed().as_millis() < logic::TAP_MS {
                         let back = logic::tap_back(x, left, cw);
                         this.story_step(!back, cx);

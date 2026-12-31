@@ -42,7 +42,8 @@ type Chat = (String, Option<String>);
 
 #[derive(Default)]
 pub(super) struct Narrow {
-    /// The window's, in its own pixels, as it's drawn; none before.
+    /// The window's under its title bar, in its own pixels, as it's drawn;
+    /// none before.
     width: Option<f32>,
     height: Option<f32>,
     /// The chat the channels were brought from, in whose place they are.
@@ -118,7 +119,7 @@ impl GuildApp {
 
     /// Before anything's drawn.
     pub(super) fn measure(&mut self, window: &Window) {
-        let size = window.viewport_size();
+        let size = title_bar::room(window).size;
         (self.nav.narrow.width, self.nav.narrow.height) = (Some(size.width.into()), Some(size.height.into()));
     }
 

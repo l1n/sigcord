@@ -147,18 +147,20 @@
             android:authorities="${applicationId}.files"
             android:exported="false"
             android:grantUriPermissions="true" />
+        <!-- shortService in these three: a start that was called off before
+             it came up (HeldService.kt). -->
         <service
             android:name=".CallForegroundService"
             android:exported="false"
-            android:foregroundServiceType="microphone|camera|mediaProjection" />
+            android:foregroundServiceType="microphone|camera|mediaProjection|shortService" />
         <service
             android:name=".StayConnectedService"
             android:exported="false"
-            android:foregroundServiceType="remoteMessaging" />
+            android:foregroundServiceType="remoteMessaging|shortService" />
         <service
             android:name=".LocationShareService"
             android:exported="false"
-            android:foregroundServiceType="location" />
+            android:foregroundServiceType="location|shortService" />
         <!-- Holds the process while a notification's Mark As Read or Reply
              is done (PressHold.kt): short, and needs no permission of its
              own beyond FOREGROUND_SERVICE. -->

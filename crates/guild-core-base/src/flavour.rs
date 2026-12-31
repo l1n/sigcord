@@ -44,31 +44,10 @@ impl Flavour {
     pub const fn shows(self, release: bool) -> Shows {
         Shows {
             updates: !self.is_store(),
-            demo: if !release {
-                Demo::First
-            } else if self.is_store() {
-                Demo::Second
-            } else {
-                Demo::No
-            },
-            demo_note: DEMO_NOTE,
+            demo: !release || self.is_store(),
         }
     }
 }
-
-/// Whether the first screen offers the demo.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Demo {
-    /// Before linking: development builds.
-    First,
-    /// Under linking, with [`DEMO_NOTE`]: a store's.
-    Second,
-    No,
-}
-
-/// Under the demo's button, for somebody who doesn't know what it is.
-pub const DEMO_NOTE: &str = "No Signal account needed: made-up servers and friends, and nothing leaves this device.";
 
 /// What this build's app shows that another's doesn't.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -76,8 +55,9 @@ pub struct Shows {
     /// It may update itself, or say there's a newer one: join the update
     /// group, and show the updates' banner, notification and setting.
     pub updates: bool,
-    pub demo: Demo,
-    pub demo_note: &'static str,
+    /// The first screen offers the demo, under linking (guild_core::entry):
+    /// a store's, and development builds.
+    pub demo: bool,
 }
 
 #[cfg(test)]
@@ -97,9 +77,8 @@ mod tests {
 
     #[test]
     fn a_reviewer_gets_into_the_demo() {
-        assert_eq!(Flavour::Direct.shows(true).demo, Demo::No, "people link");
-        assert_eq!(Flavour::Play.shows(true).demo, Demo::Second);
-        assert_eq!(Flavour::AppStore.shows(true).demo, Demo::Second);
-        assert_eq!(Flavour::Direct.shows(false).demo, Demo::First);
+        assert!(!Flavour::Direct.shows(true).demo, "people link");
+        assert!(Flavour::Play.shows(true).demo && Flavour::AppStore.shows(true).demo);
+        assert!(Flavour::Direct.shows(false).demo);
     }
 }

@@ -35,9 +35,11 @@
 # A test prints "SGITEST shot NAME" at a moment worth seeing; this takes the
 # screenshot from the host (simctl io, adb screencap) into
 # build/out/itest-<platform>-NAME.png. Logs: build/logs/itest-<platform>-<file>.log.
+# SG_LINK_PICTURES=1: one of every step of the way in (link_test.dart).
 # Then sg-itest-shot in the app's temp folder says it's taken: the test holds
 # still till then (itest.dart, shot), however far behind the log is read.
 # "SGITEST mic" allows Android's microphone (then sg-itest-mic says so).
+# "SGITEST location" allows Android's location, the rough one.
 # "SGITEST media" and "SGITEST pick photo|video" have scripts/itest-pick.sh
 # put a picture and a video in the photo library, and choose one in the
 # system's picker the test opened.
@@ -124,7 +126,7 @@ for f in "${files[@]}"; do
   allow
   # The results as they come (the reporter's lines), and the screenshots.
   if (cd "$app" && flutter test "integration_test/$f" -d "$device" ${flavour[@]+"${flavour[@]}"} --reporter expanded ${keep[@]+"${keep[@]}"} \
-        --dart-define=SG_AUTODEMO=true "--dart-define=SG_OPEN=$open" --dart-define=SG_SHOT_TAKEN=true 2>&1) |
+        --dart-define=SG_AUTODEMO=true "--dart-define=SG_OPEN=$open" --dart-define=SG_SHOT_TAKEN=true ${SG_LINK_PICTURES:+--dart-define=SG_LINK_PICTURES=true} 2>&1) |
      while IFS= read -r line; do
        printf '%s\n' "$line" >> "$log"
        case "$line" in
@@ -139,6 +141,9 @@ for f in "${files[@]}"; do
          *"SGITEST mic"*)
            pkg="${SG_APP_ID:-org.signalguilds.signal_guilds}"
            "$SG_ADB" -s "$device" shell "pm grant $pkg android.permission.RECORD_AUDIO && run-as $pkg touch code_cache/sg-itest-mic" < /dev/null >> "$log" 2>&1 && echo "  microphone allowed" ;;
+         # Android's location allowed for held_service_test, which looks for itself.
+         *"SGITEST location"*)
+           "$SG_ADB" -s "$device" shell "pm grant ${SG_APP_ID:-org.signalguilds.signal_guilds} android.permission.ACCESS_COARSE_LOCATION" < /dev/null >> "$log" 2>&1 && echo "  location allowed" ;;
          # The system's photo picker, which the test can't reach (itest-pick.sh).
          *"SGITEST media"*|*"SGITEST pick "*)
            act="${line##*SGITEST }"; act="${act//[^a-z ]/}"

@@ -38,6 +38,11 @@ docs/design/broken-sessions.md, "Sessions set aside".
   Signal's own file has had since 2026 (docs/design/contact-cards.md). Drop
   it once upstream's has it.
 
+- `src/provisioning/mod.rs`: `link_device`'s first half, a code and the wait
+  for the phone, is `wait_for_scan`, so several codes can wait at once;
+  `link_device` takes what it gives (`Scanned`) and returns the registration
+  rather than sending both down a channel. See ../SIGCORD-PATCH.md, Linking.
+
 The tests are guild-presage's (`sessions_tests.rs`, `contacts.rs`, and
 `retry.rs`'s), as
 this crate isn't a member of our workspaces.

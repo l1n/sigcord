@@ -39,17 +39,22 @@ pub(crate) fn put(db: &Path, o: Offline) {
     HERE.lock().unwrap().insert(db.to_owned(), o);
 }
 
+/// In place of presage's `wait_for_scan`: a made-up code, scanned when the
+/// test says so.
+pub(crate) async fn wait(o: Offline, on_url: impl FnOnce(url::Url)) -> Result<(), std::convert::Infallible> {
+    on_url("sgnl://linkdevice?uuid=made-up&pub_key=made-up".parse().expect("a URL"));
+    o.scanned.notified().await;
+    Ok(())
+}
+
 /// In place of presage's `link_secondary_device`: the same from where
 /// Signal has registered the device.
 pub(crate) async fn link(
     o: Offline,
     store: SqliteStore,
     name: String,
-    url: futures::channel::oneshot::Sender<url::Url>,
     on_registered: impl FnOnce(&RegistrationData),
 ) -> Result<Mgr, presage::Error<<SqliteStore as presage::store::Store>::Error>> {
-    let _ = url.send("sgnl://linkdevice?uuid=made-up&pub_key=made-up".parse().expect("a URL"));
-    o.scanned.notified().await;
     let mut rng = rand::rng();
     let (a, p) = (KeyPair::generate(&mut rng), KeyPair::generate(&mut rng));
     let data = NewDeviceRegistration {

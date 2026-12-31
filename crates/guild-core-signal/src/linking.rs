@@ -1,74 +1,120 @@
 //! Linking this device, the parts every app shares: how long a code is
-//! kept fresh, when going back still stops it, and the words.
+//! kept fresh (codes.rs), when going back still stops it, and the words.
 
 pub mod along;
+pub mod codes;
 pub mod restore;
 
+pub use codes::{Code, Fresh, Waiting};
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
 
 /// On the link screen, over the code.
 pub const SCAN: &str = "On your phone open Signal → Settings → Linked devices → Link new device, then scan this code.";
 /// The phone said yes: instead of the code, until the app opens.
 pub const SETTING_UP: &str = "Linked. Setting up sigcord…";
 
-/// Codes shown before giving up: about an hour's worth.
-const CODES: u32 = 40;
-/// Signal closes a pairing socket after about 90 s with no scan (sooner if
-/// the connection drops). Anything quicker than this is a real error.
-const EXPIRED: Duration = Duration::from_secs(45);
-/// How long an app shows a code it hears nothing about: a little less than
-/// Signal takes it.
-const SHOWN: Duration = Duration::from_secs(85);
-
-/// When a code that has just come stops working (Unix ms). An app that
-/// slept (a phone's, while Signal was in front) goes by this when it's
-/// back: a connection that died meanwhile may not say so for a while.
-pub fn until() -> i64 {
-    crate::now_ms() as i64 + SHOWN.as_millis() as i64
-}
-
 /// Whether Signal has registered this device. From then on it's on the
 /// phone's list of linked devices, and going back doesn't undo that: the
 /// link is kept, and used when the account is next opened.
 #[derive(Clone, Debug, Default)]
-pub struct Registered(Arc<AtomicBool>);
+pub struct Registered(Arc<Yes>);
+
+#[derive(Debug, Default)]
+struct Yes {
+    said: AtomicBool,
+    history: AtomicBool,
+}
 
 impl Registered {
     pub fn set(&self) {
-        self.0.store(true, Ordering::SeqCst);
+        self.0.said.store(true, Ordering::SeqCst);
+    }
+
+    /// Linking starts over, for another code.
+    pub fn clear(&self) {
+        self.0.said.store(false, Ordering::SeqCst);
+        self.0.history.store(false, Ordering::SeqCst);
     }
 
     pub fn get(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
+        self.0.said.load(Ordering::SeqCst)
+    }
+
+    /// They chose Transfer: the phone is sending its message history.
+    pub fn with_history(&self) {
+        self.0.history.store(true, Ordering::SeqCst);
+    }
+
+    pub fn history(&self) -> bool {
+        self.0.history.load(Ordering::SeqCst)
     }
 }
 
-/// Link with `attempt` (which shows a code and waits for the phone),
-/// showing a fresh code when one runs out, as Signal Desktop does, rather
-/// than a dead one.
-pub async fn with_fresh_codes<T, F: std::future::Future<Output = anyhow::Result<T>>>(registered: &Registered, attempt: impl FnMut() -> F) -> anyhow::Result<T> {
-    fresh_codes(registered, || crate::now_ms() as i64, attempt).await
+/// The account's name, to say hello by: from Signal, so in its own time, or
+/// not at all. Nothing waits for it.
+pub async fn name(b: &dyn crate::Backend) -> Option<String> {
+    let me = b.me();
+    match tokio::time::timeout(std::time::Duration::from_secs(20), b.profile(&me)).await {
+        Ok(Ok(p)) => return p.given_name.or(p.name).filter(|n| !n.trim().is_empty()),
+        Ok(Err(e)) => tracing::info!("no name to say hello by: {e}"),
+        Err(_) => tracing::info!("no name to say hello by in time"),
+    }
+    None
 }
 
-/// By the time of day `now` says, not an `Instant`: that one stands still
-/// while an iPhone or a Mac sleeps, so a code that ran out meanwhile looked
-/// new, and its closed connection a real error.
-async fn fresh_codes<T, F: std::future::Future<Output = anyhow::Result<T>>>(registered: &Registered, now: impl Fn() -> i64, mut attempt: impl FnMut() -> F) -> anyhow::Result<T> {
-    let mut codes = 0;
-    loop {
-        codes += 1;
-        let started = now();
-        match attempt().await {
-            Err(e) if codes < CODES && now() - started > EXPIRED.as_millis() as i64 && !registered.get() => {
-                tracing::info!("link code expired ({e:#}); showing a new one");
-            }
-            other => return other,
+/// Why linking stopped, for the app to say what to do about it, in
+/// [`crate::entry`]'s words. (Most of what goes wrong, only Signal's own app
+/// hears.)
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Trouble {
+    /// Codes came and went for an hour, or the phone said yes too late.
+    RanOut,
+    /// Signal couldn't be reached.
+    Offline,
+    /// The account has as many devices as Signal allows.
+    NoRoom,
+    /// sigcord couldn't write its files: this device's storage is full.
+    Full,
+    /// Signal has this device linked, but the account didn't open here.
+    NotOpen,
+    /// Something else: the debug log has it.
+    #[serde(other)]
+    Other,
+}
+
+impl Trouble {
+    /// What `e` comes down to. Its own words are a library's, and mean
+    /// nothing to who's linking: they go to the debug log, and only there.
+    pub fn of(e: &anyhow::Error) -> Trouble {
+        tracing::error!("linking stopped: {e:#}");
+        if let Some(t) = e.downcast_ref::<Trouble>() {
+            return *t;
         }
+        let full = |c: &(dyn std::error::Error + 'static)| {
+            c.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::StorageFull) || c.to_string().contains("disk is full")
+        };
+        if e.chain().any(full) { Trouble::Full } else { Trouble::Other }
     }
 }
+
+impl std::fmt::Display for Trouble {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Trouble::RanOut => "the code ran out",
+            Trouble::Offline => "can't reach Signal",
+            Trouble::NoRoom => "too many devices are linked to this account",
+            Trouble::Full => "no room for sigcord's files",
+            Trouble::NotOpen => "linked, but the account didn't open",
+            Trouble::Other => "something else went wrong",
+        })
+    }
+}
+
+impl std::error::Error for Trouble {}
 
 /// What of ours an account keeps in its folder, by name: on a computer the
 /// backend's own files are in there too.
@@ -97,25 +143,15 @@ pub fn set_aside(dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
+    use anyhow::Context as _;
 
-    /// How many codes there were when each one's connection ends `after` ms.
-    async fn codes(after: i64) -> u32 {
-        let (clock, n) = (Cell::new(1_000), Cell::new(0));
-        let r: anyhow::Result<()> = fresh_codes(&Registered::default(), || clock.get(), || async {
-            n.set(n.get() + 1);
-            // No time passes for an Instant, as while the phone sleeps.
-            clock.set(clock.get() + if n.get() == 1 { after } else { 0 });
-            anyhow::bail!("the connection closed")
-        })
-        .await;
-        assert!(r.is_err());
-        n.get()
-    }
-
-    #[tokio::test]
-    async fn a_code_that_ran_out_asleep_is_replaced() {
-        assert_eq!(codes(600_000).await, 2);
-        assert_eq!(codes(3_000).await, 1, "an error, not a code that ran out");
+    #[test]
+    fn trouble_is_what_someone_can_do_something_about() {
+        let full = || std::io::Error::from(std::io::ErrorKind::StorageFull);
+        assert_eq!(Trouble::of(&anyhow::Error::from(Trouble::NoRoom)), Trouble::NoRoom);
+        assert_eq!(Trouble::of(&Err::<(), _>(full()).context("the question about a backup").unwrap_err()), Trouble::Full);
+        // SQLite's own words for it, however deep in presage's.
+        assert_eq!(Trouble::of(&anyhow::anyhow!("linking failed: error returned from database: (code: 13) database or disk is full")), Trouble::Full);
+        assert_eq!(Trouble::of(&anyhow::anyhow!("failed to provision device: Websocket error: reqwest error")), Trouble::Other);
     }
 }

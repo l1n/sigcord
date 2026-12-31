@@ -27,13 +27,16 @@ fn counted(n: &str, one: &str) -> String {
 }
 
 /// A server on the rail: "Night Owls, 3 mentions, unread, muted"; Home as
-/// "Home, 9 unread messages" (its picture has only the number).
+/// "Home, 9 unread messages, from Ada and Linus" (its picture has only
+/// their faces and the number).
 pub fn server(s: &ServerView) -> String {
     let home = s.id == crate::HOME;
     let count = s.badge.as_ref().map(|b| counted(&b.text, if b.kind == "unread" { "unread message" } else { "mention" }));
+    let from = s.waiting.names();
     line([
         if home { "Home".into() } else { s.name.clone() },
         count.unwrap_or_default(),
+        if from.is_empty() { from } else { format!("from {from}") },
         if !home && s.unread > 0 { "unread".into() } else { String::new() },
         if s.muted { "muted".into() } else { String::new() },
     ])
@@ -475,7 +478,9 @@ pub fn words() -> Words {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::views::Badge;
+    use crate::ids::Aci;
+    use crate::views::waiting::Waiting;
+    use crate::views::{Badge, PersonRef};
 
     #[test]
     fn news_is_what_others_just_said() {
@@ -508,6 +513,15 @@ mod tests {
         assert_eq!(server(&s(0, 200, true)), "Night Owls, 99+ mentions, muted");
         let home = ServerView { id: crate::HOME.into(), name: "Signal".into(), unread: 9, badge: Badge::for_server(true, 9, 2), ..Default::default() };
         assert_eq!(server(&home), "Home, 9 unread messages");
+        let from = |names: &[&str]| {
+            let who = |n: &&str| (PersonRef::new(&Aci::new(*n), n.to_string(), false), true);
+            server(&ServerView { waiting: Waiting::of(names.iter().map(who)), ..home.clone() })
+        };
+        assert_eq!(from(&["Ada"]), "Home, 9 unread messages, from Ada");
+        assert_eq!(from(&["Ada", "Linus"]), "Home, 9 unread messages, from Ada and Linus");
+        assert_eq!(from(&["Ada", "Linus", "Grace"]), "Home, 9 unread messages, from Ada, Linus and Grace");
+        // Those with no face aren't left out.
+        assert_eq!(from(&["Ada", "Linus", "Grace", "Bo", "Cy", "Dee"]), "Home, 9 unread messages, from Ada, Linus, Grace, Bo, Cy and others");
     }
 
     #[test]

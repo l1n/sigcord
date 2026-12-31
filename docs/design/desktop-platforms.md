@@ -227,6 +227,14 @@ it was. The prefix gets the server's free DejaVu and Liberation fonts,
 standing in for Segoe UI, Consolas, Arial and Courier New through Wine's
 font replacements. Toasts don't show under Wine (it has no WinRT toasts
 or XML), so there they show in the window (below).
+
+Windows gives a program's first thread 1 MB of stack, the Mac and Linux 8.
+That thread draws, and GPUI lays out by recursion: a debug build ran out in
+the settings and just ended. `apps/desktop/build.rs` asks the linker for 8
+there too, and `./dev windows shots` prints what the program got ("its
+stack"). Wine's debugger hung on that crash until the run's timeout, so the
+pictures run without it: when the app dies, the run fails at once and says
+which picture it was at.
 What only a real Windows machine shows is still untried: DirectComposition,
 touchpad gestures, Windows' own fonts, toasts.
 

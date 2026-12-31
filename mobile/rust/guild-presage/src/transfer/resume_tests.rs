@@ -7,7 +7,7 @@ use super::*;
 use crate::offline::{self, Offline};
 use crate::PresageBackend;
 use guild_core::at_rest::Vault;
-use guild_core::linking::Registered;
+use guild_core::linking::{Fresh, Registered, Waiting};
 use guild_core::Backend;
 use guild_core_all::{Client, ClientOptions};
 use std::net::{TcpListener, TcpStream};
@@ -138,7 +138,7 @@ impl Rig {
     async fn link(&self) -> PresageBackend {
         self.let_go().await;
         self.scanned.notify_one();
-        PresageBackend::link_in(&self.db, &self.vault, "test", &Registered::default(), |_| {}).await.unwrap()
+        PresageBackend::link_in(&self.db, &self.vault, "test", &Registered::default(), &Default::default(), |_| {}).await.unwrap()
     }
 
     async fn open(&self) -> PresageBackend {
@@ -213,8 +213,8 @@ async fn stopping_and_starting_carries_on() {
 async fn leaving_once_registered_loses_nothing() {
     let r = rig();
     r.uploaded();
-    let gate = Registered::default();
-    let linking = PresageBackend::link_in(&r.db, &r.vault, "test", &gate, |_| {});
+    let (gate, fresh) = (Registered::default(), Fresh::default());
+    let linking = PresageBackend::link_in(&r.db, &r.vault, "test", &gate, &fresh, |_| {});
     r.scanned.notify_one();
     tokio::select! {
         biased;
@@ -225,15 +225,23 @@ async fn leaving_once_registered_loses_nothing() {
     assert_eq!(ended(&b).await, here());
 }
 
+/// The first code shown, to `shown`.
+fn tell(shown: tokio::sync::oneshot::Sender<String>) -> impl Fn(Waiting) + Send + 'static {
+    let shown = std::sync::Mutex::new(Some(shown));
+    move |w| {
+        if let (Waiting::Code(c), Some(s)) = (w, shown.lock().unwrap().take()) {
+            let _ = s.send(c.url);
+        }
+    }
+}
+
 /// Before that, going back stops it: the code is dead, nothing is linked.
 #[tokio::test(flavor = "multi_thread")]
 async fn leaving_before_that_stops_it() {
     let r = rig();
-    let gate = Registered::default();
+    let (gate, fresh) = (Registered::default(), Fresh::default());
     let (shown, url) = tokio::sync::oneshot::channel();
-    let linking = PresageBackend::link_in(&r.db, &r.vault, "test", &gate, move |u| {
-        let _ = shown.send(u);
-    });
+    let linking = PresageBackend::link_in(&r.db, &r.vault, "test", &gate, &fresh, tell(shown));
     tokio::select! {
         u = url => assert!(u.unwrap().contains("capabilities=backup5")),
         _ = linking => panic!("linked"),
@@ -274,10 +282,10 @@ async fn the_database_is_closed_before_its_let_go() {
         assert!(PresageBackend::open_in(&r.db, &r.vault).await.unwrap().is_none());
         closed("nothing linked", false).await;
         let (shown, url) = tokio::sync::oneshot::channel();
-        let gate = Registered::default();
+        let (gate, fresh) = (Registered::default(), Default::default());
         tokio::select! {
             _ = url => {}
-            _ = PresageBackend::link_in(&r.db, &r.vault, "test", &gate, move |u| drop(shown.send(u))) => panic!("linked"),
+            _ = PresageBackend::link_in(&r.db, &r.vault, "test", &gate, &fresh, tell(shown)) => panic!("linked"),
         }
         closed("a code given up on", false).await;
     }

@@ -268,67 +268,6 @@ void openOldApp(OldApp old, {bool refused = false}) {
       settings: const RouteSettings(name: OldAppScreen.route), builder: (_) => OldAppScreen(old: old, refused: refused))));
 }
 
-/// The new app's first screen, with the old one on this phone: before its
-/// buttons (main.dart). Linking comes first: from then on Signal keeps what
-/// comes for this one, so nothing is missed however long the rest takes.
-class MoveFromOldCard extends StatelessWidget {
-  const MoveFromOldCard({super.key, required this.old, required this.onLink, this.onDemo, required this.onOpen, required this.onSkip});
-
-  /// MoveNative.old's and ask's answers: {knows, moved}.
-  final Json old;
-  final VoidCallback onLink;
-
-  /// Debug and profile builds, when the old app runs the demo: stand for an
-  /// install linked to its account (no account to link in a test).
-  final VoidCallback? onDemo;
-  final VoidCallback onOpen;
-  final VoidCallback onSkip;
-
-  @override
-  Widget build(BuildContext context) {
-    final knows = old['knows'] == true;
-    final body = !knows
-        ? 'It can bring your servers, settings and history, once it’s up to date: this version of it can’t yet. Open it, let it '
-            'update, then come back here.'
-        : old['moved'] == true
-            ? 'It stopped when you moved before, and still has your servers, settings and history. Link this one to your Signal '
-                'account first. Then bring them over.'
-            : 'Link this one to your Signal account first, as you did the old one. Then it brings your servers, settings and '
-                'history over. The old one keeps working until that’s done.';
-    final wide = FilledButton.styleFrom(backgroundColor: Palette.blurple, padding: const EdgeInsets.symmetric(vertical: 16));
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-      Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(color: Palette.sidebar, borderRadius: BorderRadius.circular(10)),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Semantics(
-            header: true,
-            child: Text('Moving from the old sigcord?', style: TextStyle(color: Palette.header, fontWeight: FontWeight.w700, fontSize: 16)),
-          ),
-          const SizedBox(height: 6),
-          Text(body, style: TextStyle(color: Palette.muted, height: 1.35)),
-        ]),
-      ),
-      const SizedBox(height: 16),
-      if (knows)
-        FilledButton(onPressed: onLink, style: wide, child: const Text('Link your Signal account', textAlign: TextAlign.center))
-      else
-        FilledButton(onPressed: onOpen, style: wide, child: const Text('Open the old sigcord', textAlign: TextAlign.center)),
-      if (knows && onDemo != null) ...[
-        const SizedBox(height: 12),
-        OutlinedButton(
-          onPressed: onDemo,
-          style: OutlinedButton.styleFrom(
-              foregroundColor: Palette.header, side: BorderSide(color: Palette.divider), padding: const EdgeInsets.symmetric(vertical: 16)),
-          child: const Text('Link to its demo account'),
-        ),
-      ],
-      const SizedBox(height: 4),
-      TextButton(onPressed: onSkip, child: Text('Set up without it', style: TextStyle(color: Palette.muted))),
-    ]);
-  }
-}
-
 /// A line over the chat with a button and a way to put it off (the move's,
 /// in either app). Nothing's cut off: with very large text the words scroll
 /// in a third of the screen, and the buttons go under them.

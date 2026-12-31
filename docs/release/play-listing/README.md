@@ -1,8 +1,10 @@
-# Google Play store listing (drafts)
+# Google Play store listing
 
-What to paste into Play Console › Grow users › Store presence › Main store
-listing, and the pictures to upload. Nothing here is published anywhere.
-How it fits together: [`../google-play.md`](../google-play.md).
+The store page: its words and its pictures. `./dev play listing --dry-run`
+says what differs from the page on Play and has Play check it; `./dev play
+listing` publishes it, sending only what differs. In the Console it's Grow
+users › Store presence › Main store listing. How it fits together:
+[`../google-play.md`](../google-play.md).
 
 | Field | File | Play's limit |
 |---|---|---|
@@ -26,12 +28,31 @@ Signal groups" and end with the not-affiliated line; keep both. Play reads
 a third-party brand in the title, or an implied endorsement, as
 impersonation.
 
-**The pictures** are made, not drawn: `./dev listing graphics` (the icon
-from `assets/brand/sigcord-icon.svg`, the feature graphic from
-`sigcord-logo.svg` on the brand coral) and `./dev listing screenshots`
-(Google Play's build on the demo, emulator 1, 1080×1920, a clean status
-bar). The demo's people and servers are made up, so the screenshots show
-no one's data. Run them again after a visible change.
+**The words** are for somebody who has never heard of sigcord. Play folds
+the full description after its first lines, so the first two sentences say
+what it is and who it's for. Nothing goes in that the released app doesn't
+do, and no "best", "#1", prices or ratings (Play's metadata policy).
+
+**The pictures** are made by `./dev listing`, with no phone or emulator: the
+app itself (its Flutter code on core, built for this Mac) draws its screens
+at the size they have in the picture (`mobile/app/listing/shots.dart`), and
+`scripts/listing/` puts the captions and boards round them. Only the phone's
+own top line isn't the app's. The same source makes the App Store's:
+`./dev listing iphone`. Run it again after a visible change, and look at the
+contact sheet in `build/listing/`; `--redraw` skips the app for a change to a
+caption (`scripts/listing/words.py`).
+
+What's in them is made up: a community garden with drawn people, drawn
+photos and a drawn wallpaper, in a town that isn't on any map (`people.py`,
+`scenes.py` and `town.py` in `scripts/listing/`). It's a world of its own
+(`crates/guild-core/src/demo/garden.rs`, a cargo feature no released build
+has), so the demo in the app stays as the tests know it. No real person,
+place, brand or photo, and no one's data. The captions' typeface is
+Bricolage Grotesque, the wordmark's (SIL Open Font License, the Latin
+letters only: `assets/listing/`).
+
+The first three carry the page, since most people see no more: a place with
+channels, a lively chat, talking with faces.
 
 **The privacy policy** is at <https://noblejury.com/sigcord/privacy/>,
 beside the demo (`../google-play.md`, Checklist). Play wants it reachable

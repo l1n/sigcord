@@ -34,6 +34,8 @@ pub(super) struct Rail {
     /// As core gives it: all below Home, top to bottom.
     pub items: Vec<RailItem>,
     pub scroll: ScrollHandle,
+    /// The last press on the title bar was on Home (title_bar.rs).
+    pub home_pressed: bool,
     /// Where letting go would put it.
     over: Option<(Item, Side)>,
     /// Or after this open folder, below all it holds.

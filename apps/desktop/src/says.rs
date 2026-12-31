@@ -37,12 +37,23 @@ thread_local! {
     static MARKS: Cell<u32> = const { Cell::new(0) };
     /// How many lines there are since [`afresh`]: one at most.
     static LINES: Cell<usize> = const { Cell::new(0) };
+    /// The line's colour, where the theme's wouldn't show ([`ringed`]).
+    static RING: Cell<Option<Rgba>> = const { Cell::new(None) };
 }
 
 /// Draw with `how` for every [`Says`] under it.
 pub fn meanwhile<R>(how: How, draw: impl FnOnce() -> R) -> R {
     let _until = for_now(how);
     draw()
+}
+
+/// Controls made by `draw` get their line in `colour`: on a screen with
+/// colours of its own (entry.rs).
+pub fn ringed<R>(colour: Rgba, draw: impl FnOnce() -> R) -> R {
+    let was = RING.replace(Some(colour));
+    let r = draw();
+    RING.set(was);
+    r
 }
 
 /// The same, until what it gives is dropped.
@@ -140,11 +151,16 @@ pub trait Words: ParentElement + Sized {
     /// The same for a line that may have emoji in it (`twemoji::line`).
     #[track_caller]
     fn words_line(self, words: &str, size: Pixels) -> Self {
-        let line = crate::twemoji::line(words, size);
+        self.words_as(words, crate::twemoji::line(words, size))
+    }
+
+    /// `drawn`, which reads as `words`.
+    #[track_caller]
+    fn words_as(self, words: &str, drawn: Div) -> Self {
         if HOW.get() != How::Whole || words.trim().is_empty() {
-            return self.child(line);
+            return self.child(drawn);
         }
-        self.child(line.id(words_id(words)).role(Role::Label).aria_value(words.to_string()))
+        self.child(drawn.id(words_id(words)).role(Role::Label).aria_value(words.to_string()))
     }
 }
 
@@ -225,6 +241,7 @@ fn mark() -> Hsla {
 /// The line, on while its parent has the keyboard, which also brings it into
 /// sight: GPUI moves focus to what's scrolled away and leaves it there.
 fn line(mark: Hsla, corners: CornersRefinement<AbsoluteLength>) -> impl IntoElement {
+    let colour = RING.get();
     let here = move |window: &Window| window.text_style().background_color == Some(mark);
     canvas(
         move |bounds, window, cx| {
@@ -264,7 +281,7 @@ fn line(mark: Hsla, corners: CornersRefinement<AbsoluteLength>) -> impl IntoElem
             let round = |c: &Option<AbsoluteLength>| c.map_or(px(2.), |c| c.to_pixels(rem)) + if fits { LINE } else { px(0.) };
             let corners = Corners { top_left: round(&corners.top_left), top_right: round(&corners.top_right), bottom_right: round(&corners.bottom_right), bottom_left: round(&corners.bottom_left) };
             let at = if fits { out } else { bounds };
-            window.paint_quad(quad(at, corners.clamp_radii_for_quad_size(at.size), transparent_black(), LINE, crate::theme::text_strong(), BorderStyle::default()));
+            window.paint_quad(quad(at, corners.clamp_radii_for_quad_size(at.size), transparent_black(), LINE, colour.unwrap_or_else(crate::theme::text_strong), BorderStyle::default()));
         },
     )
     .absolute()

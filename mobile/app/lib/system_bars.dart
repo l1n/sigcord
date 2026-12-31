@@ -84,6 +84,9 @@ class SystemBars extends StatelessWidget {
     // An iPhone is told what's behind the clock, not how it looks.
     if (defaultTargetPlatform != TargetPlatform.android) return SystemUiOverlayStyle(statusBarBrightness: dark ? Brightness.dark : Brightness.light);
     return SystemUiOverlayStyle(
+      // Flutter veils it on Android 14 and before unless told not to (an app
+      // bar tells it), and 15 has none.
+      statusBarColor: const Color(0x00000000),
       statusBarIconBrightness: ink,
       systemNavigationBarColor: const Color(0x00000000),
       systemNavigationBarDividerColor: const Color(0x00000000),

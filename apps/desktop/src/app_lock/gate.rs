@@ -119,8 +119,11 @@ impl RootPlugin for Gate {
         let Some(screen) = screen else { return surface };
         // On the screen once the frame after this one begins.
         window.on_next_frame(|window, _| window.on_next_frame(|_, _| drawn()));
-        // In the app's own window alone.
-        let call = app.filter(|a| a.entity_id() == root.view().entity_id()).and_then(|a| {
+        // In the app's own window alone; its title bar is ours to draw, and
+        // empty now.
+        let app = app.filter(|a| a.entity_id() == root.view().entity_id());
+        let bar = app.as_ref().map(|_| div().absolute().top_0().left_0().w_full().child(crate::app::title_bar::bare(window).bg(t::chat())));
+        let call = app.and_then(|a| {
             let c = a.read(cx).lock_call()?;
             Some(crate::app::locking::call_card(&a, c))
         });
@@ -128,6 +131,7 @@ impl RootPlugin for Gate {
         div()
             .id("app-lock")
             .debug_selector(|| "app-lock".into())
+            .relative()
             .size_full()
             .bg(t::chat())
             .text_color(t::text())
@@ -140,6 +144,7 @@ impl RootPlugin for Gate {
             .items_center()
             .justify_center()
             .gap_10()
+            .children(bar)
             .children(call)
             .child(
                 div()

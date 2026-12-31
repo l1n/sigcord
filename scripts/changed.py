@@ -51,7 +51,7 @@ EVERYTHING = re.compile(r"(Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|flake
 WORKSPACES = {"apps/desktop": ["desktop"], "mobile/rust": ["mobile", "flutter"]}
 # No test reads these (one that does is found by its path first).
 NOTHING = re.compile(r"(docs/.*|.*\.md|LICENSE|\.gitignore|\.dev\.local\.example|deploy/.*|fuzz/.*|dev|scripts/.*)$")
-GATE_TESTS = re.compile(r"scripts/((gate|disk|release|store_check|public|public_pictures|ci|test_gate|test_changed|test_release|test_store_check|test_public|test_ci)\.py|public-allow\.toml|ci-setup\.sh)$|\.github/.*")
+GATE_TESTS = re.compile(r"scripts/((gate|disk|release|store_check|play_listing|public|public_pictures|ci|test_gate|test_changed|test_release|test_store_check|test_play_listing|test_public|test_ci)\.py|public-allow\.toml|ci-setup\.sh)$|\.github/.*")
 SKIP_DIRS = {"target", "build", "out", ".dart_tool", ".git", "node_modules", "Pods"}
 OUTWARD = re.compile(r"""["'](/?(?:[\w./-]*/)?\.\./[\w./-]+)["']""")
 

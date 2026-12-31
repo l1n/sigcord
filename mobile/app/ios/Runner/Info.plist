@@ -87,5 +87,10 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<!-- Whether Signal's app is here, to open it (Linking.swift). -->
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>sgnl</string>
+	</array>
 </dict>
 </plist>

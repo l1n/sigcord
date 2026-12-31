@@ -114,6 +114,164 @@ diff -ruN a/src/messagepipe.rs b/src/messagepipe.rs
      /// Acknowledge this envelope: the server removes it from its queue.
      pub fn ack(mut self) {
          if let Some((responder, response)) = self.0.take() {
+diff -ruN a/src/provisioning/mod.rs b/src/provisioning/mod.rs
+--- a/src/provisioning/mod.rs
++++ b/src/provisioning/mod.rs
+@@ -10,7 +10,7 @@
+ 
+ use base64::Engine;
+ use futures::StreamExt;
+-use futures::{channel::mpsc::Sender, pin_mut, SinkExt};
++use futures::pin_mut;
+ use libsignal_core::curve::CurveError;
+ use libsignal_core::E164;
+ use libsignal_protocol::{
+@@ -139,13 +139,6 @@
+     pub storage_capable: bool,
+ }
+ 
+-#[derive(Debug)]
+-#[allow(clippy::large_enum_variant)]
+-pub enum SecondaryDeviceProvisioning {
+-    Url(Url),
+-    NewDeviceRegistration(NewDeviceRegistration),
+-}
+-
+ #[derive(derive_more::Debug)]
+ pub struct NewDeviceRegistration {
+     pub phone_number: libsignal_core::E164,
+@@ -173,19 +166,17 @@
+     pub read_receipts: Option<bool>,
+ }
+ 
+-pub async fn link_device<
+-    R: rand::Rng + rand::CryptoRng,
+-    Aci: PreKeysStore,
+-    Pni: PreKeysStore,
+->(
+-    aci_store: &mut Aci,
+-    pni_store: &mut Pni,
++/// sigcord: what the phone sent on scanning a code, for [`link_device`].
++pub struct Scanned(ProvisioningStep);
++
++/// sigcord: the first half of [`link_device`], on its own so several codes
++/// can wait at once (see SIGCORD-PATCH.md). Gets a code from Signal, hands
++/// its URL to `on_url`, and waits for the phone to scan it.
++pub async fn wait_for_scan<R: rand::Rng + rand::CryptoRng>(
+     csprng: &mut R,
+     mut push_service: PushService,
+-    password: &str,
+-    device_name: &str,
+-    mut tx: Sender<SecondaryDeviceProvisioning>,
+-) -> Result<(), ProvisioningError> {
++    on_url: impl FnOnce(Url),
++) -> Result<Scanned, ProvisioningError> {
+     // open a websocket without authentication, to receive a tsurl://
+     let ws = push_service
+         .ws(
+@@ -196,9 +187,6 @@
+         )
+         .await?;
+ 
+-    let registration_id = generate_registration_id(csprng);
+-    let pni_registration_id = generate_registration_id(csprng);
+-
+     let provisioning_pipe = ProvisioningPipe::from_socket(ws, csprng);
+     let provision_stream = provisioning_pipe.stream();
+     pin_mut!(provision_stream);
+@@ -208,19 +196,39 @@
+         .await
+         .ok_or(ProvisioningError::MissingUrl)??
+     {
+-        tx.send(SecondaryDeviceProvisioning::Url(url))
+-            .await
+-            .expect("failed to send provisioning Url in channel");
++        on_url(url);
+     } else {
+         return Err(ProvisioningError::InvalidStep);
+     }
+ 
+-    if let ProvisioningStep::Message(message) =
+-        provision_stream
+-            .next()
+-            .await
+-            .ok_or(ProvisioningError::MissingMessage)??
++    match provision_stream
++        .next()
++        .await
++        .ok_or(ProvisioningError::MissingMessage)??
+     {
++        step @ ProvisioningStep::Message(_) => Ok(Scanned(step)),
++        ProvisioningStep::Url(_) => Err(ProvisioningError::InvalidStep),
++    }
++}
++
++pub async fn link_device<
++    R: rand::Rng + rand::CryptoRng,
++    Aci: PreKeysStore,
++    Pni: PreKeysStore,
++>(
++    aci_store: &mut Aci,
++    pni_store: &mut Pni,
++    csprng: &mut R,
++    mut push_service: PushService,
++    password: &str,
++    device_name: &str,
++    // sigcord: scanned already (`wait_for_scan`).
++    scanned: Scanned,
++) -> Result<NewDeviceRegistration, ProvisioningError> {
++    let registration_id = generate_registration_id(csprng);
++    let pni_registration_id = generate_registration_id(csprng);
++
++    if let ProvisioningStep::Message(message) = scanned.0 {
+         let aci_public_key = PublicKey::deserialize(
+             &message
+                 .aci_identity_key_public
+@@ -385,28 +393,22 @@
+             )
+             .await?;
+ 
+-        tx.send(SecondaryDeviceProvisioning::NewDeviceRegistration(
+-            NewDeviceRegistration {
+-                phone_number,
+-                service_ids: ServiceIds { aci, pni },
+-                device_id,
+-                registration_id,
+-                pni_registration_id,
+-                aci_private_key,
+-                aci_public_key,
+-                pni_private_key,
+-                pni_public_key,
+-                profile_key,
+-                account_entropy_pool,
+-                ephemeral_backup_key,
+-                read_receipts,
+-            },
+-        ))
+-        .await
+-        .expect("failed to send provisioning message in rx channel");
++        Ok(NewDeviceRegistration {
++            phone_number,
++            service_ids: ServiceIds { aci, pni },
++            device_id,
++            registration_id,
++            pni_registration_id,
++            aci_private_key,
++            aci_public_key,
++            pni_private_key,
++            pni_public_key,
++            profile_key,
++            account_entropy_pool,
++            ephemeral_backup_key,
++            read_receipts,
++        })
+     } else {
+-        return Err(ProvisioningError::InvalidStep);
++        Err(ProvisioningError::InvalidStep)
+     }
+-
+-    Ok(())
+ }
 diff -ruN a/src/sender.rs b/src/sender.rs
 --- a/src/sender.rs
 +++ b/src/sender.rs

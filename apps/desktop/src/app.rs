@@ -27,7 +27,7 @@ use tokio::task::JoinHandle;
 mod apps;
 mod attach_menu;
 mod builtin_cmds;
-mod burst;
+pub(crate) mod burst;
 mod buttons;
 mod by_keyboard;
 mod categories;
@@ -53,6 +53,7 @@ pub mod debug_log;
 mod delete_server;
 mod dm;
 mod embed;
+mod code_here;
 mod composer_lists;
 mod composer_tools;
 mod emoji_search;
@@ -129,6 +130,7 @@ mod stickers;
 mod sticker_maker;
 mod switcher;
 mod threads;
+pub mod title_bar;
 mod unread;
 #[cfg(not(feature = "app-store"))]
 mod update_hooks;
@@ -484,6 +486,8 @@ pub struct GuildApp {
     last_form: Option<WeakEntity<modal::BotForm>>,
     /// Bot buttons pressed lately (author, sent_at, id): they rest a moment.
     buttons_pressed: std::collections::HashMap<(String, u64, String), Instant>,
+    /// A link code from our phone, large over everything (code_here.rs).
+    code_here: Option<Entity<crate::entry::arrived::Arrived>>,
     /// Super reaction counts per message as last drawn, and bursts playing.
     bursts_seen: HashMap<String, HashMap<String, u32>>,
     bursts_playing: HashMap<String, Instant>,
@@ -765,6 +769,7 @@ impl GuildApp {
             gif,
             call: call_ui::CallUi { engine: calls.engine, capture: calls.capture, sounds: calls.sounds, ..Default::default() },
             voice_rec: voice_rec::VoiceRec::new(calls.mic),
+            code_here: None,
             bursts_seen: HashMap::new(),
             bursts_playing: HashMap::new(),
             onboard_check: false,
@@ -972,6 +977,7 @@ impl GuildApp {
                 Change::NotifyProfiles => cx.notify(),
                 Change::ChatStyle => self.chat_styles_changed(cx),
                 Change::Forwarding { text, .. } => self.forward_progress(text, cx),
+                Change::LinkCode { url, until } => self.code_came(&url, until, cx),
                 Change::Upload { group, sent_at, sending } => {
                     if Some(group) == sel {
                         self.apply_upload(sent_at, sending);
@@ -2236,7 +2242,8 @@ impl Render for GuildApp {
         // After the chat: toasts keep above its Jump to Present.
         let toasts = self.render_toasts(window, cx);
         let news = self.render_news(window, cx);
-        div()
+        let bar = self.title_bar(window, cx);
+        let app = div()
             .relative()
             .size_full()
             .on_mouse_move(cx.listener(|this, _, _, cx| this.note_input(cx)))
@@ -2280,7 +2287,10 @@ impl Render for GuildApp {
             .children(sticker_pack)
             .children(stories)
             .children(viewer)
-            .children(crate::zoom::note(window, cx))
+            // Over all of it: they're standing there with their phone.
+            .children(self.code_here.clone())
+            .children(crate::zoom::note(window, cx));
+        title_bar::under(bar, app)
     }
 }
 
@@ -2296,43 +2306,16 @@ impl GuildApp {
             .flex_col()
             .items_center()
             .gap_2()
-            .py_3()
+            // Right under the title bar, which is its colour.
+            .pt_1()
+            .pb_3()
             .bg(t::rail())
             .overflow_y_scroll()
             .track_scroll(&self.rail.scroll)
             .on_drag_move(cx.listener(|this, ev: &DragMoveEvent<server_folders::DraggedRail>, _, cx| this.rail_pull(ev, cx)))
-            .child(self.part(Part::Rail, cx));
-        // Signal's own chats, then the servers and their folders
-        // (server_folders.rs).
-        if let Some(s) = self.servers.iter().find(|s| s.id == HOME).cloned() {
-            let selected = self.map.is_none() && s.id == self.selected_server;
-            let icon = div()
-                .id("server-home")
-                .size(px(48.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(if selected { px(16.) } else { px(24.) })
-                .bg(t::signal_blue())
-                .text_color(t::on_fill())
-                .text_size(px(20.))
-                .font_weight(FontWeight::BOLD)
-                .cursor_pointer()
-                .hover(|st| st.rounded(px(16.)))
-                .tooltip_text(s.name.clone())
-                .child("S")
-                .says_tab(s.spoken.clone(), selected)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.select_server(HOME.into(), cx);
-                    this.show_channels(true, cx);
-                }));
-            // Core's count: its unread messages.
-            let count = s.badge.clone().filter(|_| !selected).map(|b| server_folders::badge(b.text));
-            col = col
-                .child(server_folders::spot().my(px(-4.)).child(server_folders::pill(selected, s.unread > 0)).child(icon).children(count))
-                .child(div().w(px(32.)).h(px(2.)).flex_none().rounded_full().bg(t::sidebar()));
-        }
-        col = col.child(self.render_rail_items(cx));
+            // The servers and their folders (server_folders.rs); Signal's
+            // own chats are in the title bar (title_bar.rs).
+            .child(self.render_rail_items(cx));
         if can_create {
             col = col.child(
                 div()
@@ -3556,11 +3539,9 @@ impl GuildApp {
                 if let Some(a) = m.activity.clone() {
                     files = files.child(self.render_activity_card(ix, &a, cx));
                 }
-                if let Some(code) = guild_core::link_code::find(&m.body) {
-                    let note_to_self = self.selected_group.as_deref().and_then(dm::dm_peer) == Some(self.client.me());
-                    if guild_core::link_code::drawable(note_to_self, m.is_me, m.sent_at, notify::now_ms()) {
-                        files = files.children(self.render_link_code(code));
-                    }
+                let note_to_self = self.selected_group.as_deref().and_then(dm::dm_peer) == Some(self.client.me());
+                if let Some(d) = guild_core::link_code::drawable(&m.body, note_to_self, m.is_me, m.sent_at, notify::now_ms()) {
+                    files = files.children(self.render_link_code(&d.url));
                 }
             }
             files = files.children(self.viewed_mark(ix, m, cx));

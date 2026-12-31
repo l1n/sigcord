@@ -78,6 +78,7 @@ mod viewed;
 mod stopping;
 mod backup_import;
 mod history_card;
+mod link_demo;
 mod linking;
 mod areas;
 mod attach_menu;
@@ -93,6 +94,7 @@ mod copied;
 mod map_share_editor;
 mod map_stage;
 mod app_words;
+mod entry;
 mod spoken;
 mod notify_buttons;
 mod notify_menu;
@@ -136,10 +138,17 @@ enum Config {
         /// (an ACI), waiting to restore a backup (move_demo.rs).
         #[serde(default)]
         linked_as: Option<String>,
+        /// The world in the stores' pictures instead, with the drawings in
+        /// this folder (guild_core::demo::garden).
+        #[cfg(feature = "pictures")]
+        #[serde(default)]
+        pictures: Option<String>,
         /// That install again, as the app left it.
         #[serde(default)]
         resume: bool,
     },
+    /// Nothing linked yet, and linking made up (link_demo.rs).
+    LinkDemo { data_dir: String },
     Presage {
         db_path: String,
         #[serde(default = "default_device_name")]
@@ -218,6 +227,14 @@ impl Session {
 
     fn client(&self) -> anyhow::Result<Client> {
         self.client.lock().unwrap().clone().ok_or_else(|| anyhow::anyhow!("not ready: link a Signal account first"))
+    }
+
+    /// The world in the stores' pictures, not the demo's.
+    fn for_pictures(&self) -> bool {
+        #[cfg(feature = "pictures")]
+        return matches!(self.config, Config::Demo { pictures: Some(_), .. });
+        #[cfg(not(feature = "pictures"))]
+        false
     }
 
     /// Install a started client and forward its changes to the queue.
@@ -329,6 +346,12 @@ fn start(config_json: &str) -> anyhow::Result<u64> {
     let _ = s.picks.set(picks);
     match &config {
         Config::Demo { data_dir, linked_as: Some(aci), resume, .. } => move_demo::linked(&s, aci, data_dir.as_deref(), *resume)?,
+        #[cfg(feature = "pictures")]
+        Config::Demo { data_dir, pictures: Some(art), .. } => {
+            let demo = s.rt.block_on(guild_core::demo::garden::start(data_dir.as_ref().map(Into::into), art.as_ref()))?;
+            s.attach(demo.you.clone());
+            *s.demo.lock().unwrap() = Some(demo);
+        }
         Config::Demo { live, data_dir, .. } => {
             // A clean folder each time: the demo's world is made anew.
             let dir = data_dir.as_ref().map(|d| std::path::Path::new(d).join("sg-demo"));
@@ -355,6 +378,7 @@ fn start(config_json: &str) -> anyhow::Result<u64> {
             s.attach(demo.you.clone());
             *s.demo.lock().unwrap() = Some(demo);
         }
+        Config::LinkDemo { .. } => s.push(json!({"type": "needs_link"})),
         Config::Presage { db_path, .. } => start_presage(&s, db_path)?,
     }
     let h = NEXT.fetch_add(1, Ordering::SeqCst);
@@ -402,12 +426,9 @@ fn link(s: &Arc<Session>, device_name: Option<String>) -> anyhow::Result<Value> 
     let vault = at_rest::vault(s);
     let data_dir = data_dir_of(&path);
     let v2 = vault.clone();
-    linking::begin(s, data_dir, vault, move |registered, on_url| {
-        let (path, vault, name) = (path.clone(), v2.clone(), name.clone());
-        async move {
-            let b = guild_presage::PresageBackend::link_in(&path, &vault, &name, &registered, on_url).await?;
-            Ok(Arc::new(b) as Arc<dyn guild_core::backend::Backend>)
-        }
+    linking::begin(s, data_dir, vault, move |registered, fresh, say| async move {
+        let b = guild_presage::PresageBackend::link_in(&path, &v2, &name, &registered, &fresh, say).await?;
+        Ok(Arc::new(b) as Arc<dyn guild_core::backend::Backend>)
     });
     Ok(Value::Null)
 }
@@ -730,6 +751,10 @@ enum Req {
     Link { #[serde(default)] device_name: Option<String> },
     /// Leaving the link screen: stop fetching codes.
     LinkCancel,
+    /// A brand new code at once, for one that's about to be sent somewhere.
+    LinkFresh,
+    /// Linking made up: what the phone, or the network, does (link_demo.rs).
+    LinkDemo { play: link_demo::Play },
     /// Demo mode only, once per session: two demo bots post an image and a
     /// file into #general (written to `dir`, an existing absolute
     /// directory), so attachments can be tried without a Signal account.
@@ -1288,11 +1313,24 @@ fn to_value<T: serde::Serialize>(t: T) -> anyhow::Result<Value> {
 }
 
 fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
+    if let (Req::Link { .. }, Config::LinkDemo { data_dir }) = (&req, &s.config) {
+        link_demo::link(s, data_dir)?;
+        return Ok(Value::Null);
+    }
+    if let Req::LinkDemo { play } = req {
+        anyhow::ensure!(matches!(s.config, Config::LinkDemo { .. }), "only the demo makes linking up");
+        link_demo::play(play);
+        return Ok(Value::Null);
+    }
     if let Req::Link { device_name } = req {
         return link(s, device_name);
     }
     if let Req::LinkCancel = req {
         return Ok(json!({"linked": linking::cancel(s)}));
+    }
+    if let Req::LinkFresh = req {
+        linking::fresh(s);
+        return Ok(Value::Null);
     }
     if let Req::EmojiCatalog = req {
         return Ok(emoji_catalog().clone());
@@ -1388,7 +1426,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
     if let Req::Status = req {
         let c = s.client.lock().unwrap().clone();
         let mode = match &s.config {
-            Config::Demo { .. } => "demo",
+            Config::Demo { .. } | Config::LinkDemo { .. } => "demo",
             Config::Presage { .. } => "presage",
         };
         // Linked, and asked whether to restore a backup: whose it must be.
@@ -1503,6 +1541,8 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         | Req::AtRestDo { .. }
         | Req::Link { .. }
         | Req::LinkCancel
+        | Req::LinkFresh
+        | Req::LinkDemo { .. }
         | Req::EmojiCatalog
         | Req::EmojiSegment { server: None, .. }
         | Req::DemoAttachments { .. }

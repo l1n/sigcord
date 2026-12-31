@@ -66,9 +66,13 @@
 #                   internal testing (scripts/play-upload.py)
 #   keys new|status|pepk|copy-password ...
 #                   the Android release keys, kept outside the repo (scripts/signing.sh)
-#   listing graphics|screenshots [STATE...]
-#                   Google Play's icon, feature graphic and phone screenshots (demo,
-#                   emulator 1) -> docs/release/play-listing/ (scripts/play-listing.sh)
+#   play listing [--dry-run]
+#                   the store page's words and pictures into Google Play, what's the
+#                   same left alone; --dry-run: Play checks them, nothing is published
+#   listing [play] [iphone] [--only NAME,...] [--redraw]
+#                   the stores' pictures: the app drawn on this Mac (no emulator), with
+#                   captions, the banner and the icon -> docs/release/play-listing/
+#                   (scripts/listing/make.py)
 #   ios-sim [--run] iOS: simulator Rust library if changed, then the simulator build;
 #                   --run: autodemo smoke test on the simulator -> build/out/ios-sim.png
 #   ios-adhoc [check|unsigned|devices|ota [IPA]|sync [--dry-run|--force|check|agent ...]]
@@ -278,7 +282,7 @@ case "$cmd" in
   mac-store) exec "$root/scripts/mac-store.sh" "$@" ;;
   keys)    exec "$root/scripts/signing.sh" "$@" ;;
   play)    exec python3 -I "$root/scripts/play-upload.py" "$@" ;;
-  listing) exec "$root/scripts/play-listing.sh" "$@" ;;
+  listing) exec python3 -I "$root/scripts/listing/make.py" "$@" ;;
   emu)     exec "$root/scripts/emu.sh" "$@" ;;
   itest)   exec "$root/scripts/itest.sh" "$@" ;;
   phone)   exec "$root/scripts/phone.sh" "$@" ;;

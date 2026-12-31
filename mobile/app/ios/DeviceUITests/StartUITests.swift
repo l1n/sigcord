@@ -2,7 +2,7 @@
 // scripts/device-itest.sh): what nothing in the app itself calls is stripped
 // from it, as on a real iPhone. The simulator's usual build keeps
 // everything, so it never showed that Dart looked up a function every
-// release had lost, and both of these buttons only went grey.
+// release had lost, and both of the first screen's buttons only went grey.
 import XCTest
 
 final class StartUITests: DemoUITestCase {
@@ -20,7 +20,7 @@ final class StartUITests: DemoUITestCase {
   }
 
   func testDemoOpens() {
-    press("Try the demo server", "demo") {
+    press("Just look around, no account needed", "demo") {
       let allow = springboard.alerts.buttons["Allow"]
       if allow.waitForExistence(timeout: 20) { allow.tap() }
       return inChat("general", timeout: 30)
@@ -29,14 +29,18 @@ final class StartUITests: DemoUITestCase {
   }
 
   /// The library, the account's files and Signal's client all start before
-  /// this screen is there. It asks Signal for a code, which nobody scans;
+  /// this step is there. It asks Signal for a code, which nobody scans;
   /// without a network it says so instead. Never neither.
   func testLinkAsksForACode() {
-    press("Link your Signal account", "link") { labelled(app, "label == 'Link Signal'").waitForExistence(timeout: 30) }
-    let code = having("then scan this code"), again = app.buttons["Try again"]
-    for _ in 0..<60 where !code.exists && !again.exists { sleep(1) }
+    press("Start with Signal", "link") { having("Which other screen do you have here?").waitForExistence(timeout: 30) }
+    shot("which")
+    // The simulator has no Signal, so another phone's comes first.
+    tapSettled(having("My Signal is on another phone"))
+    // guild_core::entry's words for the code, and for no way to get one.
+    let code = having("The code, for the other phone"), no = having("Can’t reach Signal")
+    for _ in 0..<60 where !code.exists && !no.exists { sleep(1) }
     shot("link")
-    XCTAssertTrue(code.exists || again.exists, "neither a code nor an error\n\(app.debugDescription)")
+    XCTAssertTrue(code.exists || no.exists, "neither a code nor why not\n\(app.debugDescription)")
     print("SGITEST link: \(code.exists ? "a code came" : "no code, and it says why")")
   }
 }

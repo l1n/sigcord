@@ -175,7 +175,7 @@ impl Rig {
         let scanned = Arc::new(tokio::sync::Notify::new());
         offline::put(&db, Offline { server: "http://127.0.0.1:9".into(), scanned: scanned.clone(), aci: ME, key: None, pool });
         scanned.notify_one();
-        let b = PresageBackend::link_in(&db, &Vault::plain(), "test", &Registered::default(), |_| {}).await.unwrap();
+        let b = PresageBackend::link_in(&db, &Vault::plain(), "test", &Registered::default(), &Default::default(), |_| {}).await.unwrap();
         (Rig { made, db }, b)
     }
 

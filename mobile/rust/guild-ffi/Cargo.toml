@@ -14,6 +14,8 @@ crate-type = ["cdylib", "rlib"]
 default = []
 # Real Signal through presage. Off until guild-presage builds for the target.
 presage = ["dep:guild-presage", "dep:rustls-platform-verifier"]
+# The world in the stores' pictures: `./dev listing` only.
+pictures = ["guild-core/pictures"]
 
 [dependencies]
 # `cutout`: Remove background's model, run in core (src/sticker_maker.rs).

@@ -114,8 +114,8 @@ def phone_step(w, state):
             activity = shell(f"cmd package resolve-activity --brief {pkg}").split()[-1]
             extra = "" if screen == "chat" else f" --es sg_open {screen}"
             shell(f"am start -W -n {activity}{extra}")
-            ui("wait", "Try the demo server", "120")
-            ui("tap", "Try the demo server")
+            ui("wait", "Just look around", "120")
+            ui("tap", "Just look around")
         case ["wait-for", label]:
             ui("wait", label, "90")
         case ["wait", ms]:

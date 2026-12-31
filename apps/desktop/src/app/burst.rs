@@ -6,7 +6,7 @@ use super::*;
 /// The system's Reduce Motion, read once: macOS's (Accessibility →
 /// Display), GNOME's Animations off on Linux, Windows' Animation effects
 /// off. `SIGNAL_GUILDS_REDUCE_MOTION=1` (or 0) overrides it.
-pub(super) fn reduced_motion() -> bool {
+pub(crate) fn reduced_motion() -> bool {
     use std::sync::OnceLock;
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {

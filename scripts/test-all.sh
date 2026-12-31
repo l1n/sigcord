@@ -110,10 +110,10 @@ group() {
     core)
       # The scripts' own tests, meanwhile: the build gate (a fake disk and
       # clock), what picks test-changed's tests, the release (stand-ins),
-      # what a store's build mustn't carry (made-up builds), what mustn't
-      # become public (made-up repositories) and the runs on GitHub (a
-      # stand-in for it).
-      local r=0 p=0 t pids=() script_tests=(test_gate test_changed test_release test_store_check test_public test_ci)
+      # what a store's build mustn't carry (made-up builds), the store
+      # page (a stand-in for Play), what mustn't become public (made-up
+      # repositories) and the runs on GitHub (a stand-in for it).
+      local r=0 p=0 t pids=() script_tests=(test_gate test_changed test_release test_store_check test_play_listing test_public test_ci)
       for t in "${script_tests[@]}"; do
         python3 -I "$root/scripts/$t.py" > "$logs/.$t.log" 2>&1 & pids+=($!)
       done

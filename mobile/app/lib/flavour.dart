@@ -11,6 +11,6 @@ import 'pure.dart';
 /// gives an iPhone build; '' is ours.
 const String buildFlavour = appFlavor ?? String.fromEnvironment('SG_FLAVOUR');
 
-/// {updates, demo: first | second | no, demo_note}.
+/// {updates, demo}: whether it updates itself, and offers the demo.
 Map<String, dynamic> flavourShows({String name = buildFlavour, bool release = kReleaseMode}) =>
     (Pure.call('flavour', {'name': name, 'release': release}) as Map).cast<String, dynamic>();

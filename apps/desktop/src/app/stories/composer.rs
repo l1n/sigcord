@@ -153,7 +153,7 @@ impl GuildApp {
     }
 
     pub(super) fn render_story_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let vp = window.viewport_size();
+        let vp = title_bar::room(window).size;
         let (ww, wh) = (f32::from(vp.width), f32::from(vp.height));
         let Some(s) = self.stories.open.as_ref() else { return div().into_any_element() };
         let (text_e, caption_e) = (s.text.clone(), s.caption.clone());

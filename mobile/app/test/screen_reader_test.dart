@@ -244,7 +244,7 @@ void main() {
     // (Whoever is in voice comes and goes.)
     final voice = RegExp(r'^(Ada|Grace|Linus)$');
     expect([for (final l in heardLines(tester)) if (!voice.hasMatch(l)) l], [
-      'Home, 9 unread messages | button',
+      'Home, 9 unread messages, from Linus and Grace | button',
       'Mentions | button',
       'Night Owls, unread | button | selected | long press | actions: Open the menu',
       'Add a server | button',
@@ -878,7 +878,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(theme: buildTheme(), home: const StartScreen()));
     await tester.pump(const Duration(seconds: 1));
     expect(wrong(tester), isEmpty);
-    hear(tester, RegExp('Link'));
+    hear(tester, RegExp('Start with Signal'));
     reading.dispose();
   });
 }

@@ -536,10 +536,12 @@ class Allowed:
                     raise ValueError
                 self.known.add(e["object"])
             for e in t.get("file", []):
-                if set(e) != {"path", "sha256", "kinds", "why"} or not re.fullmatch(r"[0-9a-f]{64}", e["sha256"]):
+                if set(e) - {"coming"} != {"path", "sha256", "kinds", "why"} or not re.fullmatch(r"[0-9a-f]{64}", e["sha256"]):
                     raise ValueError
                 self.sound(e, e["kinds"])
                 self.files[e["sha256"]] = e
+                if "coming" in e:
+                    self.coming.add(e["path"])
             for e in t.get("text", []):
                 if set(e) - {"path", "coming"} != {"kind", "values", "why"} or not e["values"] or not all(isinstance(v, str) and v for v in e["values"]):
                     raise ValueError

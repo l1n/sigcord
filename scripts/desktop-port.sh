@@ -189,7 +189,7 @@ tree_of_worktree() {
 # their workspaces' manifests, and the files its tests read).
 paths=(Cargo.toml Cargo.lock rust-toolchain.toml apps/desktop crates third_party/ringrtc third_party/presage third_party/libsqlite3-sys third_party/gpui-pre-windows third_party/gpui-pre-linux third_party/gpui-pre third_party/gpui-component
        mobile/rust/Cargo.toml mobile/rust/Cargo.lock mobile/rust/guild-presage mobile/rust/guild-ffi
-       mobile/app/lib mobile/app/assets/update.json assets docs)
+       mobile/app/lib mobile/app/assets/update.json mobile/app/assets/brand mobile/app/assets/entry assets docs)
 
 send() {
   local tree; tree="$(tree_of_worktree)"
@@ -235,6 +235,16 @@ cd "\$base/src/apps/desktop"
 mem_gb() { awk '/MemAvailable/ { printf "%d", \$2 / 1048576 }' /proc/meminfo; }
 load1() { awk '{ printf "%d", \$1 }' /proc/loadavg; }
 health() { echo "  [\$(date +%H:%M:%S)] load \$(cut -d' ' -f1-3 /proc/loadavg), \$(mem_gb) GB available"; }
+# died LOG: a run for pictures that stopped: the log's end, the last picture
+# it saved and the one it was asked for next.
+died() {
+  local log last next
+  log="\$(tr -d '\r' < "\$1" | sed 's/\x1b\[[0-9;]*m//g')"
+  last="\$(sed -n 's|.* saved .*[\\/]\([^\\/]*\)\.png\$|\1|p' <<<"\$log" | tail -1)"
+  next="\$(sed -n 's/.* rendering [0-9]* state(s): //p' <<<"\$log" | tr ' ' '\n' | awk -v last="\$last" 'last == "" || on { print; exit } \$0 == last { on = 1 }')"
+  tail -40 <<<"\$log"
+  echo "✗ the app died \${last:+after \$last, }drawing \${next:-a picture}"
+}
 quiet() {
   local waited=0
   while [ "\$(load1)" -ge 24 ] || [ "\$(mem_gb)" -lt 8 ]; do
@@ -283,7 +293,7 @@ headless=(env -u WAYLAND_DISPLAY -u DISPLAY -u DBUS_SESSION_BUS_ADDRESS -u XDG_S
   HOME="\$home" XDG_DATA_HOME="\$home/.local/share" XDG_CONFIG_HOME="\$home/.config"
   XDG_CACHE_HOME="\$home/.cache" XDG_RUNTIME_DIR="\$home/run"
   VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json LIBGL_ALWAYS_SOFTWARE=1
-  dbus-run-session -- xvfb-run -a -s "-screen 0 \${SG_SCREEN:-1320x840x24} -nolisten tcp -noreset")
+  dbus-run-session -- xvfb-run -a -s "-screen 0 \${SG_SCREEN:-1320x868x24} -nolisten tcp -noreset")
 echo "  rustc \$(rustc --version | cut -d' ' -f2), cargo -j \$jobs, nice 10"
 EOF
 }
@@ -438,7 +448,7 @@ rm -rf \"\$base/shots\"; mkdir -p \"\$base/shots\"
 echo '== screenshots${only:+ ($only)} under Xvfb + lavapipe'
 # The server has no locale (POSIX, a 24-hour clock); the Mac's and
 # Windows' shots show a 12-hour one, so the times match theirs.
-SIGNAL_GUILDS_SHOTS_ONLY='$only' LC_TIME=en_US.UTF-8 RUST_LOG=info niced \"\${headless[@]}\" ./sound-sink.sh \"\$base/sound\" timeout 1200 \"\$CARGO_TARGET_DIR/debug/guild-desktop\" --demo --screenshot \"\$base/shots\" > \"\$base/shots.log\" 2>&1 || { tail -40 \"\$base/shots.log\"; exit 1; }
+SIGNAL_GUILDS_SHOTS_ONLY='$only' LC_TIME=en_US.UTF-8 RUST_LOG=info niced \"\${headless[@]}\" ./sound-sink.sh \"\$base/sound\" timeout 1200 \"\$CARGO_TARGET_DIR/debug/guild-desktop\" --demo --screenshot \"\$base/shots\" > \"\$base/shots.log\" 2>&1 || { died \"\$base/shots.log\"; exit 1; }
 grep -c 'saved ' \"\$base/shots.log\" | sed 's/^/  saved: /'
 grep -E ' (WARN|ERROR) ' \"\$base/shots.log\" | sort | uniq -c | sort -rn | head -20 || true
 sed 's/^/  sound: /' \"\$base/sound.txt\" 2>/dev/null || true"
@@ -462,17 +472,19 @@ sed 's/^/  sound: /' \"\$base/sound.txt\" 2>/dev/null || true"
     # prefix (`windows run`'s): GPUI's Direct3D renderer draws each state off
     # screen, as the Mac's does, through Wine's wined3d on Mesa.
     # SG_WINEDEBUG=+winmm (say) traces those channels into winshots.txt.
+    # Without Wine's debugger: it hangs on a stack overflow, until the timeout.
     run_remote "port-windows-shots" "$wenv
 quiet
 shaders
 niced cargo build -j \$jobs -p guild-desktop --target \$t --features screenshot
 exe=\"\$CARGO_TARGET_DIR/\$t/debug/guild-desktop.exe\"
-export WINEPREFIX=\"\$base/wine\" WINEARCH=win64 WINEDEBUG='${SG_WINEDEBUG:--all}' WINEDLLOVERRIDES='mscoree,mshtml='
+llvm-objdump -p \"\$exe\" | sed -n 's/^ *SizeOfStackReserve[: ]*/  its stack: 0x/p'
+export WINEPREFIX=\"\$base/wine\" WINEARCH=win64 WINEDEBUG='${SG_WINEDEBUG:--all}' WINEDLLOVERRIDES='mscoree,mshtml,winedbg.exe='
 wine_fonts
 niced \"\${headless[@]}\" sh -c 'wineboot -u >/dev/null 2>&1; wine regedit /S \"\$0\" >/dev/null 2>&1; wineserver -w' \"\$WINEPREFIX/fonts.reg\" || true
 rm -rf \"\$base/winshots\"; mkdir -p \"\$base/winshots\"
 echo '== screenshots${only:+ ($only)} under Wine (Xvfb, Mesa)'
-SIGNAL_GUILDS_SHOTS_ONLY='$only' RUST_LOG=info niced \"\${headless[@]}\" ./sound-sink.sh \"\$base/sound\" sh -c 'timeout 1200 wine \"\$0\" --demo --screenshot \"Z:\$1\"; rc=\$?; wineserver -k; exit \$rc' \"\$exe\" \"\$base/winshots\" > \"\$base/winshots.log\" 2>&1 || { tr -d '\r' < \"\$base/winshots.log\" | tail -40; exit 1; }
+SIGNAL_GUILDS_SHOTS_ONLY='$only' RUST_LOG=info niced \"\${headless[@]}\" ./sound-sink.sh \"\$base/sound\" sh -c 'timeout 1200 wine \"\$0\" --demo --screenshot \"Z:\$1\"; rc=\$?; wineserver -k; exit \$rc' \"\$exe\" \"\$base/winshots\" > \"\$base/winshots.log\" 2>&1 || { died \"\$base/winshots.log\"; exit 1; }
 tr -d '\r' < \"\$base/winshots.log\" | sed 's/\x1b\[[0-9;]*m//g' > \"\$base/winshots.txt\"
 grep -ac 'saved ' \"\$base/winshots.txt\" | sed 's/^/  saved: /'
 grep -aE ' (WARN|ERROR) ' \"\$base/winshots.txt\" | sed 's/^[^ ]* *//' | sort | uniq -c | sort -rn | head -20 || true

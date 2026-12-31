@@ -128,7 +128,8 @@ class MainActivity : FlutterActivity() {
                     "sgOpen" -> result.success(intent?.getStringExtra("sg_open") ?: "")
                     // What the clipboard holds, marks included (SecretCopy.kt), for the on-device tests.
                     "clipboard" -> result.success(SecretCopy.describe(this))
-                    else -> result.notImplemented()
+                    // The services that keep us up (HeldService.kt), for the on-device tests.
+                    else -> if (!HeldCheck.handle(this, call, result)) result.notImplemented()
                 }
             }
             // `--es sg_check sfu-tls`: calls' TLS to Signal's SFU (SignalTls.kt).
@@ -140,6 +141,7 @@ class MainActivity : FlutterActivity() {
         ViewOnce.register(this, messenger)
         // Shake to open the debug log, while we're in front (Shake.kt).
         shake = Shake(this, messenger)
+        Linking(this, MethodChannel(messenger, "signal_guilds/linking"))
         val filesChannel = MethodChannel(messenger, "signal_guilds/files")
         files = filesChannel
         filesChannel.setMethodCallHandler { call, result ->
@@ -164,23 +166,6 @@ class MainActivity : FlutterActivity() {
                     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
                     startActivity(AppLock.apart(Intent.createChooser(send, null)))
                     result.success(null)
-                }
-                // Straight to Signal's (or Molly's) own share screen, where
-                // Note to Self is one search away; Android's sheet lists
-                // only a few recent chats. Answers which app, or "chooser".
-                "shareToSignal" -> {
-                    val text = call.argument<String>("text") ?: ""
-                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
-                    val app = listOf("org.thoughtcrime.securesms", "im.molly.app").firstOrNull { pkg ->
-                        try {
-                            startActivity(AppLock.apart(Intent(send).setPackage(pkg)))
-                            true
-                        } catch (e: android.content.ActivityNotFoundException) {
-                            false
-                        }
-                    }
-                    if (app == null) startActivity(AppLock.apart(Intent.createChooser(send, null)))
-                    result.success(app ?: "chooser")
                 }
                 // A signal.group link we were opened with (then cleared).
                 "launchLink" -> {

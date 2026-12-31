@@ -7,7 +7,7 @@
 //! app_words                          → {mark_read, mark_unread}
 //! independence                       → {short, full} (sigcord isn't Signal's:
 //!   the first screen's line, and About's; guild_core::independence)
-//! flavour {name, release}            → {updates, demo: "first"|"second"|"no", demo_note}
+//! flavour {name, release}            → {updates, demo}
 //!   (what a store's build shows and leaves out; guild_core::flavour)
 //! ```
 

@@ -1,18 +1,16 @@
-use futures::channel::{mpsc, oneshot};
-use futures::{future, StreamExt};
 use libsignal_service::configuration::SignalServers;
 use libsignal_service::master_key::MasterKey;
 use libsignal_service::prelude::PushService;
 use libsignal_service::protocol::IdentityKeyPair;
 use libsignal_service::provisioning::{
-    link_device, NewDeviceRegistration, SecondaryDeviceProvisioning,
+    link_device, wait_for_scan, NewDeviceRegistration, Scanned,
 };
 use libsignal_service::utils::phonenumber_from_signal;
 use rand::{
     distr::{Alphanumeric, SampleString},
-    rng, RngCore,
+    rng,
 };
-use tracing::{debug, info};
+use tracing::info;
 use url::Url;
 
 use crate::manager::registered::RegistrationData;
@@ -26,47 +24,27 @@ use super::Registered;
 pub struct Linking;
 
 impl<S: Store> Manager<S, Linking> {
+    /// sigcord: gets a code from Signal, hands its URL to `on_url`, and waits
+    /// for the phone to scan it. Upstream's `link_secondary_device` did this
+    /// first; apart from it, several codes can wait at once, and the store
+    /// is left alone until one is scanned (see SIGCORD-PATCH.md).
+    pub async fn wait_for_scan(
+        signal_servers: SignalServers,
+        on_url: impl FnOnce(Url),
+    ) -> Result<Scanned, Error<S::Error>> {
+        let push_service = PushService::new(signal_servers, None, crate::USER_AGENT);
+        Ok(wait_for_scan(&mut rng(), push_service, on_url).await?)
+    }
+
     /// Links this client as a secondary device from the device used to register the account (usually a phone).
-    /// The URL to present to the user will be sent in the channel given as the argument.
-    /// sigcord: the account's Storage Service isn't read here (see `finish_linking`).
-    ///
-    /// ```no_run
-    /// use futures::{channel::oneshot, future, StreamExt};
-    /// use presage::libsignal_service::configuration::SignalServers;
-    /// use presage::Manager;
-    /// use presage::model::identity::OnNewIdentity;
-    /// use presage_store_sqlite::SqliteStore;
-    ///
-    /// #[tokio::main]
-    /// async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    ///     let store = SqliteStore::open(":memory:", OnNewIdentity::Trust).await?;
-    ///
-    ///     let (mut tx, mut rx) = oneshot::channel();
-    ///     let (manager, err) = future::join(
-    ///         Manager::link_secondary_device(
-    ///             store,
-    ///             SignalServers::Production,
-    ///             "my-linked-client".into(),
-    ///             tx,
-    ///             |_registration| {},
-    ///         ),
-    ///         async move {
-    ///             match rx.await {
-    ///                 Ok(url) => println!("Show URL {} as QR code to user", url),
-    ///                 Err(e) => println!("Error linking device: {}", e),
-    ///             }
-    ///         },
-    ///     )
-    ///     .await;
-    ///
-    ///     Ok(())
-    /// }
-    /// ```
+    /// sigcord: with what that device sent on scanning a code
+    /// ([`Self::wait_for_scan`]). The account's Storage Service isn't read
+    /// here (see `finish_linking`).
     pub async fn link_secondary_device(
         mut store: S,
         signal_servers: SignalServers,
         device_name: String,
-        provisioning_link_channel: oneshot::Sender<Url>,
+        scanned: Scanned,
         // sigcord: called once Signal has registered this device, before
         // anything of it is saved (see SIGCORD-PATCH.md).
         on_registered: impl FnOnce(&RegistrationData),
@@ -79,47 +57,20 @@ impl<S: Store> Manager<S, Linking> {
         let mut rng = rng();
         let password = Alphanumeric.sample_string(&mut rng, 24);
 
-        // generate a 52 bytes signaling key
-        let mut signaling_key = [0u8; 52];
-        rng.fill_bytes(&mut signaling_key);
-
         let push_service = PushService::new(signal_servers, None, crate::USER_AGENT);
 
-        let (tx, mut rx) = mpsc::channel(1);
-
-        let (wait_for_qrcode_scan, registration_data) = future::join(
-            link_device(
-                &mut store.aci_protocol_store(),
-                &mut store.pni_protocol_store(),
-                &mut rng,
-                push_service,
-                &password,
-                &device_name,
-                tx,
-            ),
-            async move {
-                if let Some(SecondaryDeviceProvisioning::Url(url)) = rx.next().await {
-                    debug!("generating qrcode from provisioning link: {}", &url);
-                    if provisioning_link_channel.send(url).is_err() {
-                        return Err(Error::LinkingError);
-                    }
-                } else {
-                    return Err(Error::LinkingError);
-                }
-                if let Some(SecondaryDeviceProvisioning::NewDeviceRegistration(data)) =
-                    rx.next().await
-                {
-                    Ok(data)
-                } else {
-                    Err(Error::NoProvisioningMessageReceived)
-                }
-            },
+        let registration = link_device(
+            &mut store.aci_protocol_store(),
+            &mut store.pni_protocol_store(),
+            &mut rng,
+            push_service,
+            &password,
+            &device_name,
+            scanned,
         )
         .await;
 
-        wait_for_qrcode_scan?;
-
-        match registration_data {
+        match registration {
             Ok(data) => {
                 Self::finish_linking(
                     store,
@@ -133,7 +84,7 @@ impl<S: Store> Manager<S, Linking> {
             }
             Err(e) => {
                 store.clear_registration().await?;
-                Err(e)
+                Err(e.into())
             }
         }
     }

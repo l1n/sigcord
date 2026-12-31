@@ -5,7 +5,7 @@
 #                                   saving, and wait until Android has finished booting
 #   ./dev emu [1|2] stop
 #   ./dev emu [1|2] install [APK]   adb install -r (default build/out/sigcord-profile.apk)
-#   ./dev emu [1|2] demo            open sigcord, tap "Try the demo server", wait for the
+#   ./dev emu [1|2] demo            open sigcord, tap "Just look around", wait for the
 #                                   demo to fill in (needs a debug or profile build)
 #   ./dev emu [1|2] shot [PNG]      screenshot (default build/out/emu<N>.png)
 #   ./dev emu [1|2] ui ARGS...      scripts/ui.sh on it: dump | tap REGEX | wait REGEX [SECS]
@@ -134,11 +134,11 @@ demo() {
   [[ "$activity" == */* ]] || { echo "sigcord isn't installed on $serial: ./dev emu $n install" >&2; exit 1; }
   "${adb[@]}" shell am start -W -n "$activity" >/dev/null
   local ui=("$root/scripts/ui.sh" "$serial")
-  if "${ui[@]}" wait 'Try the demo server' 30 >/dev/null; then
-    "${ui[@]}" tap 'Try the demo server'
+  if "${ui[@]}" wait 'Just look around' 30 >/dev/null; then
+    "${ui[@]}" tap 'Just look around'
   else
     never_drawn
-    echo "no \"Try the demo server\" on screen (a release build, or past the start screen already)"
+    echo "no \"Just look around\" on screen (a release build, or past the start screen already)"
   fi
   "${ui[@]}" wait "${SG_DEMO_READY:-general}" 120
   echo "✓ the demo is up on $serial"

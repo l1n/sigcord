@@ -16,12 +16,11 @@ const _androidOnly = <String, String>{
   'reader': 'Flutter doesn’t tell TalkBack’s pauses; asked on Android alone (screen_reader.dart)',
   'files launchLink': 'signal.group links open the app on Android alone; no answer is none',
   'files sdkInt': 'Android’s own version, asked there alone (copied.dart)',
-  'files shareToSignal': 'the iPhone has linking share (LinkNative.share picks)',
 };
 
 /// Not on Android.
 const _iphoneOnly = <String, String>{
-  'linking': 'the share sheet and a background task; Android has files shareToSignal and background linking (LinkNative picks)',
+  'linking hold': 'a background task while a code is out; Android has background linking, its foreground service (LinkNative.hold picks)',
 };
 
 /// Without lines that are comments.

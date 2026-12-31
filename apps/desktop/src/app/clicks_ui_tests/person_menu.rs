@@ -18,7 +18,7 @@ impl Sweep {
         self.draw();
     }
 
-    fn shows(&self, selector: &'static str) -> bool {
+    pub(super) fn shows(&self, selector: &'static str) -> bool {
         self.vcx().debug_bounds(selector).is_some()
     }
 

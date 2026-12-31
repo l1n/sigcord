@@ -20,6 +20,7 @@ import 'chat_style_page.dart' show chatStyleTile;
 import 'chat_style_shots.dart' show openChatStyleShot;
 import 'core_icons.dart';
 import 'history_card.dart';
+import 'home_button.dart';
 import 'image_viewer.dart' show viewAttachment;
 import 'audit.dart';
 import 'automod.dart';
@@ -1849,11 +1850,11 @@ class _ServerIcon extends StatelessWidget {
                     muted && !selected ? BoxDecoration(color: Palette.rail.withValues(alpha: 0.5), borderRadius: BorderRadius.circular(24)) : null,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: selected || home ? Palette.blurple : Palette.sidebar,
+                  color: home ? null : selected ? Palette.blurple : Palette.sidebar,
                   borderRadius: BorderRadius.circular(selected ? 16 : 24),
                 ),
                 child: home
-                    ? Icon(Icons.chat_bubble_rounded, color: Palette.onAccent, size: 24)
+                    ? HomeButton(store: store, home: server, selected: selected)
                     : icon != null
                         ? EmojiText(icon, store: store, maxLines: 1, emojiSize: 28)
                         : Text(initialOf(name),

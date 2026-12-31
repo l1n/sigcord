@@ -26,7 +26,10 @@ It's Play's text (`../play-listing/`) but for "Before you start", which
 says what an iPhone can't do, and what nobody on an App Store page needs:
 other stores and systems aren't named (guideline 2.3.10).
 
-**Screenshots are still to be made**, on the demo. Apple wants 1 to 10 for
-each: iPhone at 1320 × 2868 (the 6.9-inch simulator; Apple scales it for
-the smaller ones) and Mac at 2880 × 1800 (or 2560 × 1600, 1440 × 900,
-1280 × 800).
+**The iPhone's pictures** are `screenshots/iphone/`, 1320 × 2868 (the
+6.9-inch size; Apple scales it for the smaller ones), made by `./dev listing
+iphone` from the same screens and captions as Play's
+([its README](../play-listing/README.md)). Apple takes 1 to 10.
+
+**The Mac's are still to be made**, on the demo: 2880 × 1800 (or
+2560 × 1600, 1440 × 900, 1280 × 800).

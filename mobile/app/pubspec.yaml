@@ -73,6 +73,10 @@ flutter:
     # Where Android updates come from (lib/updates.dart); empty: off.
     - assets/update.json
     - assets/brand/glyph.png
+    - assets/brand/home.png
+    # The first screen's people (the .svg beside it is what it's made from).
+    - assets/entry/people.png
+    - assets/entry/people-back.png
     # Remove background's model (sticker_maker.dart), put here
     # by ./dev and `mobile/build.sh assets` (scripts/cutout-model.sh).
     - assets/cutout/

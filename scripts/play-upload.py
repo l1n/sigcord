@@ -4,9 +4,14 @@
     ./dev play upload [--draft] [--notes FILE] [--aab FILE]
                                 the App Bundle to internal testing; --draft
                                 leaves the last click to a person in the Console
+    ./dev play listing [--dry-run]
+                                the store page's words and pictures, from
+                                docs/release/play-listing/ (play_listing.py);
+                                --dry-run: what differs, and whether Play would
+                                take it; nothing is published
 
-Only the internal testing track: closed and open testing and production are
-decided in the Console, and the account isn't allowed production.
+Of the tracks, only internal testing, whatever the account is allowed: the
+first public release is a step the owner is asked about.
 
 No key file. An hour's pass for the service account comes from the gcloud
 sign-in, through the configuration ~/.config/sigcord/play.json names:
@@ -14,6 +19,10 @@ sign-in, through the configuration ~/.config/sigcord/play.json names:
 """
 import argparse, json, os, re, shutil, subprocess, sys, urllib.error, urllib.request
 from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.dont_write_bytecode = True  # no __pycache__ in the checkout
+import play_listing  # noqa: E402
 
 PACKAGE = "com.noblejury.sigcord"
 TRACK = "internal"
@@ -48,12 +57,12 @@ class Play:
     def __init__(self, token):
         self.token = token
 
-    def ask(self, method, path, body=None, file=None):
-        """One request. `file`: sent as it is; `body`: as JSON."""
+    def ask(self, method, path, body=None, file=None, kind="application/octet-stream"):
+        """One request. `file`: sent as it is, as `kind`; `body`: as JSON."""
         head = {"Authorization": f"Bearer {self.token}"}
         data = None
         if file:
-            head |= {"Content-Type": "application/octet-stream", "Content-Length": str(file.stat().st_size)}
+            head |= {"Content-Type": kind, "Content-Length": str(file.stat().st_size)}
             data = file.open("rb")
         elif method != "GET":
             head["Content-Type"] = "application/json"
@@ -68,6 +77,9 @@ class Play:
             except (ValueError, KeyError, TypeError):
                 said = said[:400]
             raise Refused(e.code, said) from None
+        finally:
+            if file:
+                data.close()
 
 
 def notes_in(text):
@@ -77,7 +89,13 @@ def notes_in(text):
 
 class Refused(Exception):
     def __init__(self, code, said):
-        super().__init__(f"Google Play says {code}: {said}")
+        # Google keeps one open edit an account: opening another deletes it.
+        if code == 400 and "edit has been deleted" in said.lower():
+            super().__init__("something else opened a change to the app meanwhile, which ends ours (Google keeps one at a time):\n"
+                             "  another ./dev play, here or in another worktree, or somebody in the Console.\n"
+                             "  Nothing was published. Once that one is done, run this again.")
+        else:
+            super().__init__(f"Google Play says {code}: {said}")
         self.code = code
 
 
@@ -95,9 +113,17 @@ def main():
     u.add_argument("--draft", action="store_true")
     u.add_argument("--aab", type=Path, default=ROOT / "build/out/sigcord-play.aab")
     u.add_argument("--notes", type=Path, default=ROOT / "docs/release/play-listing/release-notes.txt")
+    l = sub.add_parser("listing")
+    l.add_argument("--dry-run", action="store_true")
+    l.add_argument("--from", dest="folder", type=Path, default=ROOT / "docs/release/play-listing")
     a = p.parse_args()
 
     notes = []
+    if a.what == "listing":
+        try:
+            texts, pictures = play_listing.read(a.folder)
+        except (OSError, ValueError) as e:
+            stop(e)
     if a.what == "upload":
         if not a.aab.is_file():
             stop(f"no bundle at {a.aab}: ./dev aab")
@@ -113,6 +139,18 @@ def main():
             print("✓ signed in to Google Play")
             show(play, edit)
             return
+        if a.what == "listing":
+            if not play_listing.put(play, f"{APP}/edits/{edit}", texts, pictures):
+                print("✓ the store page is this already")
+                return
+            play.ask("POST", f"{APP}/edits/{edit}:validate")
+            if a.dry_run:
+                print("✓ Play would take it; nothing was published")
+                return
+            play.ask("POST", f"{APP}/edits/{edit}:commit")
+            edit = None
+            print("✓ the store page is out (Play may review it first)")
+            return
         print(f"uploading {a.aab.name} ({a.aab.stat().st_size / 1e6:.0f} MB)…", flush=True)
         code = play.ask("POST", f"/upload{APP}/edits/{edit}/bundles?uploadType=media", file=a.aab)["versionCode"]
         status = "draft" if a.draft else "completed"
@@ -125,6 +163,9 @@ def main():
         edit = None  # A committed edit is gone.
         print(f"✓ {code} is in internal testing" + (" as a draft: roll it out in the Console" if a.draft else ""))
     except Refused as e:
+        if a.what == "listing" and e.code == 403:
+            stop(f"{e}\n  The account needs \"Manage store presence\" and, until the app is out of testing, \"Edit and delete draft apps\":\n"
+                 "  Play Console › Users and permissions (docs/release/google-play.md, Uploading). Nothing was published.")
         stop(e)
     finally:
         # Nothing half done stays open: the Console and a second edit would
@@ -136,4 +177,5 @@ def main():
                 pass
 
 
-main()
+if __name__ == "__main__":
+    main()

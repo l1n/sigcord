@@ -51,12 +51,7 @@
   copy keeps its files. Ad-hoc signatures change with every build, so
   macOS may ask again for camera and microphone after a rebuild; signing
   with a developer certificate would stop that.
-* **Linking codes** (`guild_core::link_code`, the link screens). Signal
-  drops an unscanned code after about 90 s; both apps then show a fresh
-  one, and leaving the screen drops the future, which cancels the code on
-  presage's thread. A phone can't scan itself, so the phone shares a
-  fresh code (to Note to Self, say). The desktop draws your own recent
-  codes in Note to Self as QR codes, and nobody else's.
+* **Linking codes**: see docs/design/linking.md.
 * **Staying connected on Android** (`mobile/app/android/.../Background.kt`,
   `Native.kt`, `lib/background.dart`). Signal's servers push only to
   Signal's own apps, so, as Molly-FOSS does, a foreground service of type

@@ -418,10 +418,20 @@ impl GuildApp {
             }
             let Some(app) = me.upgrade() else { return };
             // A picture, a story or a pack over everything: Tab stays in it.
-            let over = app.read(cx).viewing.open.is_some() || app.read(cx).stories.open.is_some() || app.read(cx).stickers.pack_open();
+            let code = app.read(cx).code_here.clone();
+            let over = code.is_some() || app.read(cx).viewing.open.is_some() || app.read(cx).stories.open.is_some() || app.read(cx).stickers.pack_open();
             if over && ev.keystroke.key == "tab" && !ev.keystroke.modifiers.control && !ev.keystroke.modifiers.alt && !ev.keystroke.modifiers.platform {
                 cx.stop_propagation();
                 return crate::popup::step(!ev.keystroke.modifiers.shift, window, cx);
+            }
+            // A link code from the phone (code_here.rs) has the rest while
+            // it's here: Esc closes it, and nothing types under it.
+            if let Some(code) = code {
+                if ev.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    code.update(cx, |c, cx| c.close(window, cx));
+                }
+                return;
             }
             // The image viewer has the keyboard while it's open (viewer.rs):
             // its keys, and none of ours.

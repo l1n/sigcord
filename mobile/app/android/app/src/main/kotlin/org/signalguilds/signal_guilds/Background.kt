@@ -5,14 +5,12 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Person
-import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
-import android.os.IBinder
 import android.os.PowerManager
 import android.provider.Settings
 import io.flutter.plugin.common.MethodChannel
@@ -85,7 +83,7 @@ class Background(private val app: Context, private val channel: MethodChannel) {
                 // Started with no linked account to open: nothing to stay
                 // connected for (the setting stays as it is).
                 "idle" -> {
-                    if (!accountOpen) StayConnectedService.stop(app)
+                    if (!accountOpen) StayConnectedService.stop()
                     result.success(null)
                 }
                 // Without this, Android pauses the app soon after it leaves
@@ -95,7 +93,7 @@ class Background(private val app: Context, private val channel: MethodChannel) {
                 "linking" -> {
                     linking = call.argument<Boolean>("on") == true
                     // Done with nothing open yet: nothing to stay up for.
-                    if (!linking && !accountOpen) StayConnectedService.stop(app) else sync()
+                    if (!linking && !accountOpen) StayConnectedService.stop() else sync()
                     result.success(null)
                 }
                 "ring" -> {
@@ -132,7 +130,7 @@ class Background(private val app: Context, private val channel: MethodChannel) {
     /** Start or stop the service to match the setting. */
     fun sync() {
         if (linking) StayConnectedService.start(app, linking = true)
-        else if (!prefs.getBoolean(KEY_STAY, false)) StayConnectedService.stop(app)
+        else if (!prefs.getBoolean(KEY_STAY, false)) StayConnectedService.stop()
         else if (accountOpen) StayConnectedService.start(app)
     }
 
@@ -267,7 +265,7 @@ class Background(private val app: Context, private val channel: MethodChannel) {
          * running to say so. Nothing starts it again, not even a reboot. */
         fun off(context: Context) {
             prefs(context).edit().putBoolean(KEY_STAY, false).putBoolean(KEY_CHOSEN, true).apply()
-            StayConnectedService.stop(context)
+            StayConnectedService.stop()
         }
 
         /** The person had turned it off themselves (before [off] does). */
@@ -280,10 +278,8 @@ class Background(private val app: Context, private val channel: MethodChannel) {
 }
 
 /** Keeps the process (and so the Signal connection) up; see Background. */
-class StayConnectedService : Service() {
-    override fun onBind(intent: Intent?): IBinder? = null
-
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+class StayConnectedService : HeldService(holder, ID) {
+    override fun notice(intent: Intent?): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
             val ch = NotificationChannel(CHANNEL, "Background connection", NotificationManager.IMPORTANCE_MIN)
@@ -298,47 +294,40 @@ class StayConnectedService : Service() {
         )
         @Suppress("DEPRECATION")
         val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else Notification.Builder(this)
-        val linking = intent?.getBooleanExtra(LINKING, false) == true
-        val n = b.setSmallIcon(R.drawable.ic_stat_sigcord)
+        val linking = linking(intent)
+        return b.setSmallIcon(R.drawable.ic_stat_sigcord)
             .setContentTitle(if (linking) "Waiting for Signal to link" else "Connected for messages and calls")
             .setContentText(if (linking) "Keeps the link code working while you scan it" else "Turn this off in the app's settings")
             .setOngoing(true)
             .setGroup("sg-connection")
             .setContentIntent(open)
             .build()
-        try {
-            if (Build.VERSION.SDK_INT >= 34) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
-            else startForeground(ID, n)
-        } catch (e: Exception) {
-            DebugLog.w("SGBackground", "can't stay connected: $e")
-            stopSelf()
-            return START_NOT_STICKY
-        }
+    }
+
+    // Before Android 14 it has none.
+    override fun types(intent: Intent?) =
+        if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING else ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST
+
+    override fun up(intent: Intent?): Int {
         // Started by Android (after a restart, or at boot): bring the app up
         // without a window; it opens the linked account by itself.
         Native.engine(this)
         // A restart has no link screen to come back to.
-        return if (linking) START_NOT_STICKY else START_STICKY
+        return if (linking(intent)) START_NOT_STICKY else START_STICKY
     }
+
+    private fun linking(intent: Intent?) = intent?.getBooleanExtra(LINKING, false) == true
 
     companion object {
         private const val CHANNEL = "connection"
         private const val ID = 0x5305
         private const val LINKING = "linking"
+        val holder = Holder(StayConnectedService::class.java, "SGBackground")
 
         /** Whether Android let it start. */
-        fun start(context: Context, linking: Boolean = false): Boolean = try {
-            val i = Intent(context, StayConnectedService::class.java).putExtra(LINKING, linking)
-            if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i)
-            true
-        } catch (e: Exception) {
-            DebugLog.w("SGBackground", "start: $e")
-            false
-        }
+        fun start(context: Context, linking: Boolean = false) = holder.start(context, Intent().putExtra(LINKING, linking))
 
-        fun stop(context: Context) {
-            context.stopService(Intent(context, StayConnectedService::class.java))
-        }
+        fun stop() = holder.stop()
     }
 }
 

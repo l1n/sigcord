@@ -17,11 +17,12 @@ import 'calls.dart';
 import 'copied.dart' show learnAndroidApi;
 import 'debug_log.dart';
 import 'emoji.dart';
+import 'entry/link_flow.dart';
+import 'entry/view.dart';
 import 'flavour.dart';
 import 'friend_map.dart' show FriendMapHub;
 import 'map_extras.dart' show MapExtrasHub;
 import 'home.dart';
-import 'link_screen.dart';
 import 'move.dart';
 import 'move_in.dart';
 import 'move_restore.dart' show wantWords;
@@ -158,8 +159,8 @@ class _StartScreenState extends State<StartScreen> {
   /// Shared to us before an account is open: it waits for one.
   void _shareWaits() {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Link your Signal account (or open the demo) to share there. What you shared waits until then.')));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Start with Signal${_demoOffered ? ' (or look around)' : ''} to share there. What you shared waits until then.')));
   }
 
   @override
@@ -472,6 +473,7 @@ class _StartScreenState extends State<StartScreen> {
     setState(() {
       busy = true;
       waiting = _openingFiles;
+      error = null;
     });
     try {
       final g = await Guild.start({'mode': 'presage', 'db_path': db, 'device_name': 'sigcord', ...await NativeFiles.picks()});
@@ -480,6 +482,7 @@ class _StartScreenState extends State<StartScreen> {
       if (status['ready'] == true || status['restore'] == true) return await _linked(g);
       // Never linked (or unlinked): nothing to open, nothing sent.
       await g.stop();
+      _has = false;
       unawaited(NativeBackground.idle());
       unawaited(LaterAlarms.stop());
       if (mounted) setState(() => busy = false);
@@ -560,14 +563,28 @@ class _StartScreenState extends State<StartScreen> {
       if (status['ready'] == true || status['restore'] == true) return await _linked(g);
       if (!mounted) return;
       setState(() => waiting = null);
-      final linked = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => LinkScreen(call: g.call, changes: g.changes)));
-      if (linked == true) {
-        // A fresh install: what it starts with comes first.
-        if (mounted) setState(() => waiting = _openingFiles);
+      final end = await Navigator.of(context)
+          .push<LinkEnd>(MaterialPageRoute(builder: (_) => LinkFlow(call: g.call, changes: g.changes, demo: _demoOffered, menu: _menu)));
+      if (end == LinkEnd.linked) {
+        if (mounted) {
+          setState(() {
+            // The first screen is behind them.
+            _has = true;
+            waiting = _openingFiles;
+          });
+        }
         await _linked(g);
       } else {
         await g.stop();
-        setState(() => busy = false);
+        // Linked, and didn't open: once more, from the start.
+        if (end == LinkEnd.reopen) return await _resume();
+        if (mounted) {
+          setState(() {
+            busy = false;
+            _has = false;
+          });
+        }
+        if (end == LinkEnd.demo) await _demo();
       }
     } catch (e) {
       setState(() {
@@ -577,10 +594,67 @@ class _StartScreenState extends State<StartScreen> {
     }
   }
 
+  /// An account's files are here, from the first frame on: its opening, and
+  /// what's in the way of that, are in the app's own look. Somebody who
+  /// linked long ago isn't shown the way in.
+  late bool _has = FileSystemEntity.typeSync('${appDataDir()}/signal/presage.db') != FileSystemEntityType.notFound;
+
+  bool get _demoOffered => flavourShows(name: widget.flavour, release: widget.release)['demo'] == true;
+
+  /// Out of the way, in the corner. Linking trouble is the first a tester
+  /// may need to share, so the log is there on every step.
+  List<EntryMenuItem> get _menu => [
+        (label: 'About & licences', onTap: () => showAbout(context)),
+        (label: 'Debug log', onTap: () => showDebugLog(context, backend: notLinked)),
+      ];
+
+  /// The old app, as the first screen has a place for it (guild_core::entry).
+  String? get _oldIs => switch (old.value) {
+        _ when _nothing => 'empty',
+        _ when moveIn?['early'] == true => 'gave',
+        final o? when !_without => o['knows'] != true
+            ? 'behind'
+            : o['moved'] == true
+                ? 'stopped'
+                : 'here',
+        _ => null,
+      };
+
+  /// Its demo account, for a test's build to stand for (_standIn).
+  String? get _demoAccount => widget.release || moveIn != null || _without ? null : old.value?['demo_account'] as String?;
+
+  /// Nobody is linked: the way in's first step (docs/design/linking.md).
+  Widget _welcome() => EntryView(
+        screen: Pure.entryScreen('welcome', {
+          'demo': _demoOffered,
+          if (_oldIs case final String o) 'old': o,
+          'stand_in': _demoAccount != null,
+        }),
+        onGo: _go,
+        busy: busy ? waiting ?? Pure.entryWords['moment'] as String : null,
+        error: error,
+        menu: _menu,
+      );
+
+  void _go(Json go) => unawaited(switch (go['do']) {
+        'demo' => _demo(),
+        'open_old' => _openOld(),
+        'without_old' => _setUpAlone(),
+        'stand_in' => _standIn(_demoAccount!),
+        _ => _link(),
+      });
+
+  /// Without the old one, or here after all.
+  Future<void> _setUpAlone() async {
+    if (_nothing) return setState(() => _nothing = false);
+    if (moveIn != null) return _skipMoveIn();
+    setState(() => _without = true);
+  }
+
   @override
   Widget build(BuildContext context) {
     if (moved) return const MovedScreen();
-    final shows = flavourShows(name: widget.flavour, release: widget.release);
+    if (opening == null && !_has) return _welcome();
     return Scaffold(
       backgroundColor: Palette.rail,
       body: SafeArea(
@@ -623,70 +697,12 @@ class _StartScreenState extends State<StartScreen> {
                     Text(Pure.independence['short'] as String,
                         textAlign: TextAlign.center, style: TextStyle(color: Palette.muted, fontSize: 12, height: 1.4)),
                     const SizedBox(height: 28),
-                    if (opening != null)
-                      OpeningCard(opening: opening!, onDo: (what) => _openingGuild?.call('at_rest_do', {'do': what}).ignore())
-                    else if (moveIn?['early'] == true && !busy)
-                      MoveInCard(onLink: _link, onSkip: _skipMoveIn)
-                    else if (old.value != null && !_without && !busy)
-                      MoveFromOldCard(
-                        old: old.value!,
-                        onLink: _link,
-                        onDemo: !widget.release && old.value!['demo_account'] != null ? () => _standIn(old.value!['demo_account'] as String) : null,
-                        onOpen: _openOld,
-                        onSkip: () => setState(() => _without = true),
-                      )
-                    // Development builds lead with the demo; the stores'
-                    // offer it under linking, as their reviewers can't link;
-                    // ours only link (SG_AUTODEMO still opens it, for smoke
-                    // tests).
-                    else if (shows['demo'] == 'first') ...[
-                      FilledButton(
-                        onPressed: busy ? null : _demo,
-                        style: FilledButton.styleFrom(backgroundColor: Palette.blurple, padding: const EdgeInsets.symmetric(vertical: 16)),
-                        child: const Text('Try the demo server'),
-                      ),
-                      const SizedBox(height: 12),
-                      OutlinedButton(
-                        onPressed: busy ? null : _link,
-                        style: OutlinedButton.styleFrom(
-                            foregroundColor: Palette.header,
-                            side: BorderSide(color: Palette.divider),
-                            padding: const EdgeInsets.symmetric(vertical: 16)),
-                        child: const Text('Link your Signal account'),
-                      ),
-                    ] else ...[
-                      FilledButton(
-                        onPressed: busy ? null : _link,
-                        style: FilledButton.styleFrom(backgroundColor: Palette.blurple, padding: const EdgeInsets.symmetric(vertical: 16)),
-                        child: const Text('Link your Signal account'),
-                      ),
-                      if (shows['demo'] == 'second') ...[
-                        const SizedBox(height: 12),
-                        OutlinedButton(
-                          onPressed: busy ? null : _demo,
-                          style: OutlinedButton.styleFrom(
-                              foregroundColor: Palette.header,
-                              side: BorderSide(color: Palette.divider),
-                              padding: const EdgeInsets.symmetric(vertical: 16)),
-                          child: const Text('Try the demo server'),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(shows['demo_note'] as String,
-                            textAlign: TextAlign.center, style: TextStyle(color: Palette.muted, fontSize: 12)),
-                      ],
-                    ],
-                    if (_nothing) ...[
-                      const SizedBox(height: 16),
-                      Text(
-                        'There’s nothing to move from this sigcord: it has no account. Set the new one up by itself, then uninstall this one.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: Palette.text, height: 1.35),
-                      ),
-                    ],
+                    if (opening != null) OpeningCard(opening: opening!, onDo: (what) => _openingGuild?.call('at_rest_do', {'do': what}).ignore()),
                     const SizedBox(height: 20),
                     if (busy && opening == null)
                       waiting == null ? const Center(child: CircularProgressIndicator()) : SlowWait(waiting!, key: ValueKey(waiting)),
                     if (error != null) Text(error!, textAlign: TextAlign.center, style: TextStyle(color: Palette.danger)),
+                    if (error != null && !busy && moveIn == null && opening == null) TextButton(onPressed: _resume, child: const Text('Try again')),
                     // Side by side: a small phone has no room for another line.
                     Wrap(alignment: WrapAlignment.center, children: [
                       TextButton(

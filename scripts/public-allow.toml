@@ -10,8 +10,8 @@
 #              numbers, serial numbers, Signal links, ids and random-looking
 #              strings always have one. A place is written 37.8, -122.4, without
 #              zeros at the end.
-#              With coming = "wt/NAME" the file is on that branch and not here
-#              yet; whoever merges it takes that line out.
+#              With coming = "wt/NAME", in either, the file is on that branch
+#              and not here yet; whoever merges it takes that line out.
 #   [[known]]  an object of the public history that `./dev ci history` skips:
 #              looked at, and past taking back.
 #
@@ -307,6 +307,12 @@ path = 'apps/desktop/update-key.pub'
 sha256 = '28c23b3d3726425fc37e8ec37e61fa80f4ac9b2a9e1e3bd69c46bc971dd20a19'
 kinds = ["key"]
 why = "the public half of the update key, which every app checks updates with; its file looks like the private half's"
+
+[[file]]
+path = 'assets/listing/caption.ttf'
+sha256 = 'ad422bf254f3e91a45c1ce4e119e8974711d21e2bd4564cfd4ee00de7b7eed58'
+kinds = ["unknown-binary"]
+why = "the store pictures' typeface, Bricolage Grotesque cut to Latin: SIL Open Font License, beside it"
 
 # --- in any file ---
 
@@ -807,7 +813,6 @@ why = "made-up iPhones, counting up or spelling words"
 
 [[text]]
 path = 'apps/desktop/src/app/clicks_ui_tests/code_here.rs'
-coming = "wt/entry"
 kind = "signal-link"
 values = [
   'linkdevice?uuid=made-up&pub_key=BmadeupBmadeupBmadeupBmadeupBmadeup',
@@ -816,7 +821,6 @@ why = "made up: nobody shows or waits on such a link code"
 
 [[text]]
 path = 'apps/desktop/src/shots/entry.rs'
-coming = "wt/entry"
 kind = "signal-link"
 values = [
   'linkdevice?uuid=shots-demo-only-not-a-real-code&pub_key=BnotARealKeyBnotARealKeyBnotARealKeyBnotARe',
@@ -825,7 +829,6 @@ why = "made up: nobody shows or waits on such a link code"
 
 [[text]]
 path = 'crates/guild-core-signal/src/entry.rs'
-coming = "wt/entry"
 kind = "signal-link"
 values = [
   'linkdevice?uuid=sigcord&pub_key=BYbzZs1wF0Q1WSemhcqQ27eMoE5rlDIp3WNAsMRxgz52',
@@ -834,14 +837,12 @@ why = "opens Signal's app and links nothing; the key is a sentence's SHA-256, so
 
 [[text]]
 path = 'crates/guild-core-signal/src/entry.rs'
-coming = "wt/entry"
 kind = "random"
 values = ['BYbzZs1wF0Q1WSemhcqQ27eMoE5rlDIp3WNAsMRxgz52']
 why = "05 and the SHA-256 of a sentence, which entry/tests.rs checks"
 
 [[text]]
 path = 'mobile/app/test/entry_view_test.dart'
-coming = "wt/entry"
 kind = "signal-link"
 values = [
   'linkdevice?uuid=0123456789abcdef0123456789abcdef&pub_key=BQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
@@ -850,14 +851,12 @@ why = "made up: nobody shows or waits on such a link code"
 
 [[text]]
 path = 'mobile/app/test/entry_view_test.dart'
-coming = "wt/entry"
 kind = "random"
 values = ['0123456789abcdef0123456789abcdef']
 why = "counts up from 0, twice"
 
 [[text]]
 path = 'mobile/rust/guild-ffi/src/link_demo.rs'
-coming = "wt/entry"
 kind = "signal-link"
 values = [
   'linkdevice?uuid=demo-only-{n:08}-not-a-real-code&pub_key=BnotARealKeyBnotARealKeyBnotARealKeyBnotARe',
@@ -1050,3 +1049,22 @@ path = 'third_party/gpui-pre/src/text_system/line_wrapper.rs'
 kind = "random"
 values = ['abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz']
 why = "the alphabet, the digits and the alphabet, in GPUI's own test"
+
+[[text]]
+path = 'crates/guild-core/src/demo/garden.rs'
+kind = "place"
+values = [
+  '37.80035, -122.4506',
+  '37.8006, -122.4442',
+  '37.80195, -122.4477',
+  '37.8033, -122.4442',
+  '37.8042, -122.449',
+  '37.8048, -122.4456',
+]
+why = "the store pictures' made-up people, around where the demo's are; nobody's home"
+
+[[text]]
+path = 'scripts/listing/town.py'
+kind = "place"
+values = ['37.80195, -122.4477']
+why = "the middle of the town drawn for the store pictures (demo/garden.rs)"

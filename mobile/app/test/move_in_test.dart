@@ -120,27 +120,29 @@ void main() {
 
   group('the first screen', () {
     const start = StartScreen(release: true, flavour: 'play');
-    const link = 'Link your Signal account';
+    const link = 'Start with Signal', welcome = 'Welcome back!', alone = 'Start fresh instead';
 
     testWidgets('offers the move before its own buttons, and links first', (tester) async {
       final phone = _Phone(tester);
       await tester.pumpWidget(app(start));
       await tester.pumpAndSettle();
-      expect(find.text('Moving from the old sigcord?'), findsOneWidget);
+      expect(find.text(welcome), findsOneWidget);
       expect(find.textContaining('your servers, settings and history'), findsOneWidget);
-      expect(find.text(link), findsOneWidget, reason: 'the one of the offer');
+      expect(find.textContaining('Add this one to your Signal account first'), findsOneWidget);
+      expect(find.text('Bring everything over'), findsOneWidget);
+      expect(find.text(link), findsNothing);
       expect(find.text('Link to its demo account'), findsNothing, reason: 'nor does a release build have it');
       expect(find.text('Open the old sigcord'), findsNothing, reason: 'not before this one is linked');
       expect(phone.asked, isEmpty);
     });
 
-    testWidgets('Set up without it: the usual start, and it stays', (tester) async {
+    testWidgets('Start fresh instead: the usual start, and it stays', (tester) async {
       _Phone(tester);
       await tester.pumpWidget(app(start));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Set up without it'));
+      await tester.tap(find.text(alone));
       await tester.pumpAndSettle();
-      expect(find.text('Moving from the old sigcord?'), findsNothing);
+      expect(find.text(welcome), findsNothing);
       expect(find.text(link), findsOneWidget);
       MoveNative.changed.say();
       await tester.pumpAndSettle();
@@ -168,12 +170,12 @@ void main() {
       await tester.pumpWidget(app(start));
       await tester.pumpAndSettle();
       expect(find.text(link), findsOneWidget);
-      expect(find.text('Moving from the old sigcord?'), findsNothing);
+      expect(find.text(welcome), findsNothing);
       // Linked meanwhile: offered on coming back.
       phone.says = {'linked': true, 'moved': false};
       MoveNative.changed.say();
       await tester.pumpAndSettle();
-      expect(find.text('Moving from the old sigcord?'), findsOneWidget);
+      expect(find.text(welcome), findsOneWidget);
       phone.old = {'here': false, 'knows': false};
       MoveNative.changed.say();
       await tester.pumpAndSettle();
@@ -184,10 +186,11 @@ void main() {
       _Phone(tester).says = {'linked': false, 'moved': true};
       await tester.pumpWidget(app(start));
       await tester.pumpAndSettle();
-      expect(find.textContaining('It stopped when you moved before'), findsOneWidget);
+      expect(find.textContaining('stopped when you moved before'), findsOneWidget);
     });
 
-    testWidgets('its backup comes: Moving in; twice: the later one; no room, or it failed: why', (tester) async {
+    testWidgets('its backup comes; twice: the later one; no room, or it failed: why', (tester) async {
+      const here = 'from the old sigcord are here';
       final phone = _Phone(tester);
       await tester.pumpWidget(app(start));
       await tester.pumpAndSettle();
@@ -195,29 +198,34 @@ void main() {
       MoveNative.arrived.say();
       await tester.pumpAndSettle();
       expect(find.textContaining('didn’t arrive'), findsOneWidget);
-      phone.handed = {..._backup};
-      MoveNative.arrived.say();
+      for (var i = 0; i < 2; i++) {
+        phone.handed = {..._backup};
+        MoveNative.arrived.say();
+        await tester.pumpAndSettle();
+        expect(find.textContaining(here), findsOneWidget);
+        expect(find.textContaining('didn’t arrive'), findsNothing);
+        expect(find.text(link), findsOneWidget, reason: 'it goes in after linking');
+      }
+      await tester.ensureVisible(find.text(alone));
       await tester.pumpAndSettle();
-      expect(find.text('Moving in'), findsOneWidget);
-      expect(find.textContaining('didn’t arrive'), findsNothing);
-      MoveNative.arrived.say();
-      await tester.pumpAndSettle();
-      expect(find.text('Moving in'), findsOneWidget);
-      await tester.ensureVisible(find.text('Set up without it'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Set up without it'));
+      await tester.tap(find.text(alone));
       await tester.pumpAndSettle();
       expect(phone.asked, ['done false']);
+      expect(find.textContaining(here), findsNothing);
       expect(find.text(link), findsOneWidget);
     });
 
-    testWidgets('the old app, asked to move with no account: nothing to move', (tester) async {
+    testWidgets('the old app, asked to move with no account: nothing to move, unless it’s used after all', (tester) async {
       _Phone(tester)
         ..old = {'here': false}
         ..show = true;
       await tester.pumpWidget(app(start));
       await tester.pumpAndSettle();
-      expect(find.textContaining('There’s nothing to move from this sigcord'), findsOneWidget);
+      expect(find.text('There’s nothing to move here'), findsOneWidget);
+      expect(find.text(link), findsNothing);
+      await tester.tap(find.text('Use this one after all'));
+      await tester.pumpAndSettle();
+      expect(find.text(link), findsOneWidget);
     });
 
     testWidgets('with very large text it all fits, scrolled', (tester) async {
@@ -225,11 +233,21 @@ void main() {
       await tester.pumpWidget(app(start, text: 3.1));
       await tester.pumpAndSettle();
       expect(tester.takeException(), null);
-      await tester.ensureVisible(find.text('Set up without it'));
+      await tester.ensureVisible(find.text(alone));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Set up without it'));
+      await tester.tap(find.text(alone));
       await tester.pumpAndSettle();
       expect(find.text(link), findsOneWidget);
+    });
+
+    testWidgets('a test’s build can stand for its demo account', (tester) async {
+      _Phone(tester).old = {'here': true, 'knows': true, 'demo_account': 'ACI'};
+      await tester.pumpWidget(app(const StartScreen(release: false)));
+      await tester.pumpAndSettle();
+      expect(find.text('Link to its demo account'), findsOneWidget);
+      await tester.tap(find.text(alone));
+      await tester.pumpAndSettle();
+      expect(find.text('Link to its demo account'), findsNothing);
     });
   });
 
@@ -513,7 +531,7 @@ void main() {
       MoveNative.arrived.say();
       await tester.pumpAndSettle();
       expect(store.guild.stopped, 1);
-      expect(find.text('Moving in'), findsOneWidget);
+      expect(find.textContaining('from the old sigcord are here'), findsOneWidget);
       expect(phone.asked, isEmpty, reason: 'nothing refused');
     });
 

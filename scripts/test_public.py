@@ -458,6 +458,8 @@ class TheRepositorysOwnList(unittest.TestCase):
             text = f.read()
         a = public.Allowed(text)
         for sha, e in a.files.items():
+            if e["path"] in a.coming:
+                continue
             with open(os.path.join(ROOT, e["path"]), "rb") as f:
                 self.assertEqual(hashlib.sha256(f.read()).hexdigest(), sha, f"{e['path']} changed: look at it again, then change its sha256 in {public.ALLOW}")
         for kind, path in a.paths:
@@ -470,6 +472,9 @@ class TheRepositorysOwnList(unittest.TestCase):
         with self.assertRaises(public.Refused):
             public.Allowed(entry.replace("words", kind))
         self.assertEqual(public.Allowed(entry.replace("words", kind) + 'path = "new.rs"\n').coming, {"new.rs"})
+        binary = f'[[file]]\npath = "new.ttf"\nsha256 = "{"0" * 64}"\nkinds = ["unknown-binary"]\nwhy = "long enough"\n'
+        self.assertEqual(public.Allowed(binary).coming, set())
+        self.assertEqual(public.Allowed(binary + 'coming = "wt/x"\n').coming, {"new.ttf"})
 
 
 if __name__ == "__main__":

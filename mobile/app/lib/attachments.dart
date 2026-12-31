@@ -213,10 +213,6 @@ class NativeFiles {
     }
   }
 
-  /// Share to Signal's own share screen (Molly's if that's what's
-  /// installed), or Android's sheet if neither is.
-  static Future<void> shareToSignal(String text) => _ch.invokeMethod('shareToSignal', {'text': text});
-
   /// A signal.group link the app was opened with (Android), and later ones.
   static Future<String?> launchLink() async {
     try {

@@ -806,7 +806,7 @@ move() {
 
   scroll_to 'Open the new sigcord' || fail "no Open the new sigcord"
   ui tap 'Open the new sigcord$' >/dev/null
-  ui wait 'Moving from the old sigcord' 60 >/dev/null || fail "the new app didn't open offering the move"
+  ui wait 'Welcome back' 60 >/dev/null || fail "the new app didn't open offering the move"
   [[ "$(focus)" == "$new_pkg/"* ]] || fail "the new app isn't in front: $(focus)"
   shot move-start
   press 'Link to its demo account$' "no Link to its demo account"
@@ -953,10 +953,10 @@ move_play() {
   adb install -i com.android.vending "$work/play.apk" | tail -1
   adb shell pm grant "$new_pkg" android.permission.POST_NOTIFICATIONS
   start_app "$new_pkg"
-  ui wait 'Link your Signal account' 90 >/dev/null || fail "PLAY's first screen isn't the usual one beside a stranger's old package"
+  ui wait 'Start with Signal' 90 >/dev/null || fail "PLAY's first screen isn't the usual one beside a stranger's old package"
   sleep 3
   line="$(ui dump)"
-  ! grep -q 'Moving from the old sigcord' <<<"$line" || fail "PLAY offers to move from a stranger's $old_pkg"
+  ! grep -q 'Welcome back' <<<"$line" || fail "PLAY offers to move from a stranger's $old_pkg"
   shot play-start-alone
   adb uninstall "$new_pkg" >/dev/null
   adb uninstall "$old_pkg" >/dev/null
@@ -1004,15 +1004,15 @@ move_play() {
 
   # PLAY, first opened: the same offer from its side.
   start_app "$new_pkg"
-  ui wait 'Moving from the old sigcord' 90 >/dev/null || fail "PLAY's first screen doesn't offer the move"
+  ui wait 'Welcome back' 90 >/dev/null || fail "PLAY's first screen doesn't offer the move"
   front "$new_pkg"
   shot play-start
 
   # PLAY set up by itself (the demo standing for an account).
   adb shell am force-stop "$new_pkg"
   start_app "$new_pkg" move-linked
-  press 'Set up without it$' "no Set up without it" 90
-  press 'Try the demo server$' "the usual start didn't come back"
+  press 'Start fresh instead$' "no Start fresh instead" 90
+  press 'Just look around' "the usual start didn't come back"
   ui wait 'still running beside this one' 90 >/dev/null || fail "PLAY doesn't say OLD still runs beside it"
   shot play-both-running
   press 'What to do$' "no What to do"

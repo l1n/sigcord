@@ -86,9 +86,9 @@ impl GuildApp {
 }
 
 impl GuildApp {
-    /// A link code you shared to Note to Self from the phone (signal-guilds'
-    /// link screen → Show on my computer), drawn to scan with your phone's
-    /// Signal there. See guild_core::link_code.
+    /// A link code you sent to Note to Self from the phone (docs/design/
+    /// linking.md, A computer shows the code), drawn to scan with your
+    /// phone's Signal there. See guild_core::link_code.
     pub(super) fn render_link_code(&self, url: &str) -> Option<AnyElement> {
         let (size, modules) = crate::link::qr_modules(url).ok()?;
         Some(

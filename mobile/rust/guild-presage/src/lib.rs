@@ -25,6 +25,7 @@ mod contacts;
 mod download;
 mod group_send;
 mod link_cards;
+mod linking;
 pub mod mapping;
 mod names;
 mod new_group;
@@ -68,7 +69,6 @@ use std::ops::ControlFlow;
 use guild_core::at_rest::Vault;
 use guild_core::backend::*;
 use guild_core::ids::{now_ms, Aci, GroupId, GroupRef, MessageRef, PackRef};
-use presage::libsignal_service::configuration::SignalServers;
 use presage::libsignal_service::content::ContentBody;
 use presage::libsignal_service::prelude::Uuid;
 use presage::libsignal_service::protocol::ServiceId;
@@ -349,28 +349,37 @@ impl PresageBackend {
         Ok(ready_rx.await??.map(|me| PresageBackend { me, tx, events: tokio::sync::Mutex::new(ev_rx), listening: Default::default() }))
     }
 
-    /// Link as a secondary device. Calls `on_url` with the sgnl://linkdevice
-    /// URL (to show as a QR code), then resolves once the phone has scanned it.
+    /// Link as a secondary device. Calls `on_url` with each sgnl://linkdevice
+    /// URL to show as a QR code, then resolves once the phone has scanned one.
     pub async fn link(
         db_path: &Path,
         device_name: &str,
-        on_url: impl FnOnce(String) + Send + 'static,
+        on_url: impl FnMut(String) + Send + 'static,
     ) -> anyhow::Result<PresageBackend> {
-        Self::link_in(db_path, &Vault::plain(), device_name, &Default::default(), on_url).await
+        let on_url = std::sync::Mutex::new(on_url);
+        Self::link_in(db_path, &Vault::plain(), device_name, &Default::default(), &Default::default(), move |w| {
+            if let guild_core::linking::Waiting::Code(c) = w {
+                (on_url.lock().unwrap())(c.url);
+            }
+        })
+        .await
     }
 
-    /// [`PresageBackend::link`], written as `vault` says. Dropping it gives
-    /// up on the code, until `registered` is set: from then on the link is
+    /// [`PresageBackend::link`], written as `vault` says. `say` hears what to
+    /// show while nobody has scanned a code; `fresh` asks for a new one.
+    /// What goes wrong is a [`guild_core::linking::Trouble`]. Dropping it
+    /// gives up on the codes, until `registered` is set: from then on the link is
     /// kept, whoever still waits for it, and the next `open` uses it.
     pub async fn link_in(
         db_path: &Path,
         vault: &Vault,
         device_name: &str,
         registered: &guild_core::linking::Registered,
-        on_url: impl FnOnce(String) + Send + 'static,
+        fresh: &guild_core::linking::Fresh,
+        say: impl Fn(guild_core::linking::Waiting) + Send + 'static,
     ) -> anyhow::Result<PresageBackend> {
         let vault = vault.clone();
-        let registered = registered.clone();
+        let (registered, fresh) = (registered.clone(), fresh.clone());
         let path: PathBuf = db_path.to_owned();
         let name = device_name.to_string();
         let (ready_tx, ready_rx) = oneshot::channel::<anyhow::Result<Aci>>();
@@ -393,21 +402,14 @@ impl PresageBackend {
                 use presage::store::StateStore as _;
                 store.load_registration_data().await.ok().flatten().map(|r| r.service_ids.aci)
             };
-            let (url_tx, url_rx) = futures::channel::oneshot::channel();
-            let linking = futures::future::join(
-                link_device(&path, store, name, url_tx, |reg| {
-                    registered.set();
-                    transfer::run::registered(&transfer::run::Files::new(&path, &vault), reg);
-                }),
-                async move {
-                    if let Ok(mut url) = url_rx.await {
-                        // So the phone offers to send our message history.
-                        url.query_pairs_mut().append_pair("capabilities", transfer::LINK_CAPABILITIES);
-                        on_url(url.to_string());
-                    }
-                },
-            );
-            let (linked, _) = match futures::future::select(Box::pin(linking), gave_up).await {
+            let linking = linking::link(&path, store, name, &fresh, say, |reg| {
+                if reg.ephemeral_backup_key().is_some() {
+                    registered.with_history();
+                }
+                registered.set();
+                transfer::run::registered(&transfer::run::Files::new(&path, &vault), reg);
+            });
+            let linked = match futures::future::select(Box::pin(linking), gave_up).await {
                 futures::future::Either::Left((done, _)) => done,
                 futures::future::Either::Right((_, linking)) if registered.get() => {
                     // Signal has this device already: finish saving it.
@@ -434,7 +436,7 @@ impl PresageBackend {
                     run_actor(m, rx, ev_tx, &path, &vault).await;
                 }
                 Err(e) => {
-                    let _ = ready_tx.send(Err(anyhow::anyhow!("linking failed: {e}")));
+                    let _ = ready_tx.send(Err(e.into()));
                 }
             }
         });
@@ -860,21 +862,6 @@ pub(crate) struct State {
     filled: stored_group::Tried,
     /// Start the connection over (`Backend::catch_up`).
     catch_up: tokio::sync::Notify,
-}
-
-/// presage's linking, but for the tests' accounts (offline.rs).
-async fn link_device(
-    _db: &Path,
-    store: SqliteStore,
-    name: String,
-    url: futures::channel::oneshot::Sender<url::Url>,
-    on_registered: impl FnOnce(&presage::manager::RegistrationData),
-) -> Result<Mgr, presage::Error<<SqliteStore as presage::store::Store>::Error>> {
-    #[cfg(test)]
-    if let Some(o) = offline::at(_db) {
-        return offline::link(o, store, name, url, on_registered).await;
-    }
-    Manager::link_secondary_device(store, SignalServers::Production, name, url, on_registered).await
 }
 
 /// Take this device off the account, before linking again. If it can't be

@@ -19,6 +19,7 @@ pub mod clean_media;
 pub mod file_types;
 pub mod forward;
 pub mod group_retry;
+pub mod entry;
 pub mod limits;
 pub mod link_code;
 pub mod linking;

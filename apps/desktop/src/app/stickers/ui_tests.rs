@@ -137,7 +137,7 @@ fn a_click_on_a_sticker_opens_its_pack(cx: &mut TestAppContext) {
     assert!(!is_open(&w, cx), "Esc closes it");
     click(cx, sticker.clone());
     until(cx, "the pack view once more", |cx| view(&w, cx).is_some());
-    mouse(cx, point(px(20.), px(20.)), true);
+    mouse(cx, point(px(20.), px(title_bar::HIGH + 20.)), true);
     assert!(!is_open(&w, cx), "a click beside it closes it");
 
     // Add to Night Owls: in the server's picker, under its own title.

@@ -6,7 +6,6 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -18,7 +17,6 @@ import android.location.LocationManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
-import android.os.IBinder
 import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -99,7 +97,7 @@ class Whereabouts(private val app: Context, private val channel: MethodChannel) 
         // version starts it before Dart has said a word (AutoUpdate.kt,
         // replaced), and if sharing ended meanwhile that word is "off".
         val service = want == "background" || want == "live"
-        if (!service) LocationShareService.stop(app)
+        if (!service) LocationShareService.stop()
         if (want == mode) return
         val lm = lm ?: return
         lm.removeUpdates(this)
@@ -176,11 +174,12 @@ class Whereabouts(private val app: Context, private val channel: MethodChannel) 
     }
 }
 
-/** Shown while the friend map shares in the background. */
-class LocationShareService : Service() {
-    override fun onBind(intent: Intent?): IBinder? = null
-
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+/** Shown while the friend map shares in the background. Android 12+ refuses
+ * to start it from the background, and 14+ without the location permission:
+ * updates then come while the app is open (or kept running by the
+ * background connection). */
+class LocationShareService : HeldService(holder, ID) {
+    override fun notice(intent: Intent?): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
             val ch = NotificationChannel(CHANNEL, "Sharing your location", NotificationManager.IMPORTANCE_LOW)
@@ -195,40 +194,22 @@ class LocationShareService : Service() {
         )
         @Suppress("DEPRECATION")
         val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else Notification.Builder(this)
-        val n = b.setSmallIcon(android.R.drawable.ic_menu_mylocation)
+        return b.setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setContentTitle("Sharing your location")
             .setContentText("With the friends you chose on the friend map")
             .setOngoing(true)
             .setContentIntent(open)
             .build()
-        try {
-            if (Build.VERSION.SDK_INT >= 29) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
-            else startForeground(ID, n)
-        } catch (e: Exception) {
-            // Android 12+ refuses to start one from the background, and 14+
-            // without the location permission: updates then come while
-            // the app is open (or kept running by the background connection).
-            DebugLog.w("SGLocation", "can't share in the background: $e")
-            stopSelf()
-        }
-        return START_NOT_STICKY
     }
+
+    override fun types(intent: Intent?) = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
 
     companion object {
         private const val CHANNEL = "location"
         private const val ID = 0x5307
+        val holder = Holder(LocationShareService::class.java, "SGLocation")
 
-        fun start(context: Context) {
-            try {
-                val i = Intent(context, LocationShareService::class.java)
-                if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i)
-            } catch (e: Exception) {
-                DebugLog.w("SGLocation", "start: $e")
-            }
-        }
-
-        fun stop(context: Context) {
-            context.stopService(Intent(context, LocationShareService::class.java))
-        }
+        fun start(context: Context) = holder.start(context)
+        fun stop() = holder.stop()
     }
 }

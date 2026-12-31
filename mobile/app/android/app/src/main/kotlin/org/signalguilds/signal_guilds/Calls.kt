@@ -344,7 +344,7 @@ class Calls(private val app: Context, channel: MethodChannel, events: EventChann
         val mic = (inDirect || inGroup) && granted(Manifest.permission.RECORD_AUDIO)
         val cam = cameraOn && granted(Manifest.permission.CAMERA)
         if (!mic && !cam && !screenOn) {
-            CallForegroundService.stop(app)
+            CallForegroundService.stop()
             ready?.invoke(false)
             return
         }

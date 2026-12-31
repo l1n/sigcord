@@ -311,7 +311,7 @@ impl GuildApp {
                     .on_click(cx.listener(move |this, _, _, cx| this.media_tab(each, cx))),
             );
         }
-        let height = (f32::from(window.viewport_size().height) - 190.).clamp(160., 620.);
+        let height = (f32::from(title_bar::room(window).size.height) - 190.).clamp(160., 620.);
         Some(
             div()
                 .id("chat-media")

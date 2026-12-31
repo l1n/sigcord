@@ -39,6 +39,12 @@ void main() {
         home: Scaffold(appBar: AppBar(title: const Text('general')), body: const SizedBox.expand(key: Key('body'))),
       );
 
+  testWidgets('Android: the clock on a screen without an app bar has no veil behind it', variant: TargetPlatformVariant.only(TargetPlatform.android), (tester) async {
+    await tester.pumpWidget(MaterialApp(builder: (context, child) => SystemBars(child: child!), home: const Scaffold(body: SizedBox.expand())));
+    final style = tester.binding.renderViews.first.debugLayer!.find<SystemUiOverlayStyle>(const Offset(10, 1))!;
+    expect(style.statusBarColor, const Color(0x00000000));
+  });
+
   testWidgets('Android: edge to edge, and nav bar buttons that contrast with the theme', variant: TargetPlatformVariant.only(TargetPlatform.android),
       (tester) async {
     final calls = chrome(tester);

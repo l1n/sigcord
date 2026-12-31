@@ -49,5 +49,6 @@ emojis.workspace = true
 proptest = "1"
 
 [features]
+pictures = []
 cutout = ["guild-core-screens/cutout"]
 video = ["guild-core-files/video"]

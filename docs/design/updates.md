@@ -309,8 +309,9 @@ the new app too.
   new sigcord is on this phone" (`lib/move_offer.dart`). Later is for a
   day; Settings keeps "Move to the new sigcord". While it's there, the
   group's own offer of the move is left out. The new app's first screen
-  asks "Moving from the old sigcord?" before its usual buttons, and links
-  first (below), or "Set up without it" (`lib/move_in.dart`). Both sides
+  says "Welcome back!" and "Bring everything over" in place of its usual
+  words (`guild_core::entry`, `Old`), and links first (below), or "Start
+  fresh instead". Both sides
   say whether they know the move in their manifest
   (`org.signalguilds.move`), not by a version number, so one that's too old
   is told to update first.

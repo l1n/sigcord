@@ -67,6 +67,12 @@
   mediaProjection) starts with a call placed or answered in the app.
 - No dataSync or mediaProcessing service, so 15's six-hour limit on them
   doesn't reach us. `UpdateReceiver` starts nothing.
+- Every `startForegroundService` has to reach `startForeground`, or
+  Android ends the app, and `stopService` cuts short a start still on its
+  way. So the call's service, Stay connected's and location sharing's never
+  use it: `HeldService.kt` lets a start that was called off come up, as a
+  shortService holding nothing (no microphone for a call that's over), and
+  go at once. A press on a notification (`PressHold.kt`) does the same.
 - Audio focus (35) goes only to the app in front or one with a
   foreground service. Calls ask for it as the call starts, from the app.
 

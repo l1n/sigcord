@@ -99,14 +99,14 @@ fn chosen(w: &World, cx: &mut VisualTestContext) -> Option<String> {
     })
 }
 
-/// All but the rail's; Escape closes what's open on it, the newest first,
+/// All but the rail's and the title bar's; Escape closes what's open on it, the newest first,
 /// and then the map, with the chat under it as it was.
 #[gpui_kit::test]
 fn it_fills_the_window_and_escape_leaves_it(cx: &mut TestAppContext) {
     let (w, cx) = open_map(cx);
     let chat = cx.update(|_, cx| w.app.read(cx).debug_selected_group());
     let area = bounds(cx, "map-area");
-    assert_eq!((area.left(), area.top(), area.right(), area.bottom()), (px(72.), px(0.), px(1320.), px(840.)));
+    assert_eq!((area.left(), area.top(), area.right(), area.bottom()), (px(72.), px(crate::app::title_bar::HIGH), px(1320.), px(840.)));
     click(cx, "map-friend-Ada");
     assert_eq!(chosen(&w, cx).as_deref(), Some("Ada"));
     press(cx, area.origin + point(px(700.), px(700.)), MouseButton::Right, area.origin + point(px(700.), px(700.)));

@@ -959,6 +959,31 @@ class Pure {
   static String composerPlaceholder(String? kind, String? name, {bool noteToSelf = false}) =>
       call('composer_placeholder', {'kind': kind ?? '', 'name': name ?? '', 'note_to_self': noteToSelf}) as String;
 
+  /// What to draw at step [at] of the way in (guild_core::entry), for what
+  /// the phone knows.
+  static Map<String, dynamic> entryScreen(String at, Map<String, dynamic> facts) =>
+      (call('entry_screen', {'at': at, 'facts': facts}) as Map).cast<String, dynamic>();
+
+  /// The step a linking `error`'s trouble leads to.
+  static String entryAfter(String trouble) => call('entry_after', {'trouble': trouble}) as String;
+
+  /// A picture that moves, from its phase [from] on.
+  static Map<String, dynamic> entryScene(String scene, int from) => (call('entry_scene', {'scene': scene, 'from': from}) as Map).cast<String, dynamic>();
+
+  /// Its colours, icons and step pictures.
+  static Map<String, dynamic> get entryLook => (call('entry_look') as Map).cast<String, dynamic>();
+
+  /// How long a code still works: {time, before, after, part, over, aloud}.
+  static Map<String, dynamic> entryLeft(int until, int now) => (call('entry_left', {'until': until, 'now': now}) as Map).cast<String, dynamic>();
+
+  /// {opens, getting_code, code, code_coming}: opens takes Signal to its
+  /// linked devices. Asked once.
+  static Map<String, dynamic> get entryWords => _entryWords ??= (call('entry_words') as Map).cast<String, dynamic>();
+  static Map<String, dynamic>? _entryWords;
+
+  /// A code to send to Note to Self, saying until when it works.
+  static String linkStamped(String url, int until) => call('link_stamped', {'url': url, 'until': until}) as String;
+
   /// {mark_read, mark_unread}, Discord's casing. Asked once.
   static Map<String, dynamic> get appWords => _appWords ??= (call('app_words') as Map).cast<String, dynamic>();
   static Map<String, dynamic>? _appWords;

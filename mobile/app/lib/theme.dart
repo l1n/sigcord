@@ -570,6 +570,8 @@ ThemeData buildTheme([SigPalette? palette]) {
       shape: p.outline == null ? null : RoundedRectangleBorder(side: frame, borderRadius: BorderRadius.circular(18)),
     ),
     popupMenuTheme: PopupMenuThemeData(color: p.menu),
+    // Material's own purple otherwise, in every theme.
+    floatingActionButtonTheme: FloatingActionButtonThemeData(backgroundColor: p.accent, foregroundColor: p.onAccent),
     snackBarTheme: SnackBarThemeData(backgroundColor: p.menu, contentTextStyle: TextStyle(color: p.text)),
     dividerColor: p.divider,
     textTheme: base.textTheme.apply(bodyColor: p.text, displayColor: p.header),

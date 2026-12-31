@@ -16,6 +16,8 @@ use std::time::Duration;
 pub mod chats;
 pub mod clips;
 pub mod faces;
+#[cfg(any(test, feature = "pictures"))]
+pub mod garden;
 pub mod old_backup;
 pub mod reports;
 pub mod stories;

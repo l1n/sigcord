@@ -40,4 +40,6 @@ web-crypto = { path = "../web-crypto" }
 uuid = { version = "1", features = ["js"] }
 
 [dev-dependencies]
+# Time that a test turns by hand (linking/codes.rs).
+tokio = { workspace = true, features = ["test-util"] }
 proptest = "1"

@@ -1,6 +1,6 @@
 <en-US>
-• New chat wallpapers: deep colour, or messages on cards, with your own photo too.
-• Moving from the older sigcord app on this phone: this one asks, and brings your messages and settings along. Nothing to link again.
-• Threads have the emoji, GIF and sticker buttons, and a contact can be a reply.
-• The clock at the top can be read in a light theme too, and a slow start says what it's waiting for.
+• A friendlier first screen: it asks which other screen you have, and shows each step of linking Signal.
+• Codes last long enough to take a photo of one. Send yours to Note to Self and sigcord on your computer shows it.
+• The Home button shows who's waiting for you.
+• Fixed: the app could close by itself when a call, location sharing or Stay connected stopped right after starting.
 </en-US>

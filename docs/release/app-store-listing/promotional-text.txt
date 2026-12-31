@@ -1,1 +1,1 @@
-Channels, roles, threads, events, voice and stage channels for group chats, end-to-end encrypted. Free, open source, with no ads and no account of its own to make.
+A place of its own for your group: a channel for every topic, rooms to drop into and talk, events and roles. End-to-end encrypted, free, and no ads.

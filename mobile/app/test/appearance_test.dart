@@ -40,16 +40,17 @@ void main() {
     final file = File('${dir.path}/appearance.json');
     Appearance.instance.load(file);
     await tester.pumpWidget(const SignalGuildsApp());
-    Color title() => tester.widget<Text>(find.text('sigcord')).style!.color!;
-    Color background() => tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor!;
+    // The picker's own title: the start screen behind it has its own look.
+    Color title() => tester.widget<Text>(find.text('Appearance')).style!.color!;
     ThemeData theme() => Theme.of(tester.element(find.byType(StartScreen)));
+    Color background() => theme().scaffoldBackgroundColor;
     // Nothing saved: the app's look before themes (Discord's Ash).
-    expect(title(), ashPalette.header);
-    expect(background(), ashPalette.rail);
+    expect(background(), ashPalette.chat);
     expect(theme().brightness, Brightness.dark);
 
     showAppearanceSettings(tester.element(find.byType(StartScreen)));
     await tester.pumpAndSettle();
+    expect(title(), ashPalette.header);
     for (final c in Appearance.choices) {
       expect(find.byKey(ValueKey('theme-$c')), findsOneWidget);
     }
@@ -58,7 +59,7 @@ void main() {
 
     // Widgets that read Palette, and the Material theme under the rest.
     expect(title(), lightPalette.header);
-    expect(background(), lightPalette.rail);
+    expect(background(), lightPalette.chat);
     expect(theme().brightness, Brightness.light);
     expect(theme().colorScheme.primary, lightPalette.accent);
     expect(jsonDecode(file.readAsStringSync()), {'theme': 'light'});
@@ -104,6 +105,18 @@ void main() {
       expect(_contrast(p.dangerText, p.chat), greaterThanOrEqualTo(4.5), reason: '${p.id} red text');
       expect(_contrast(p.onAccent, p.accent), greaterThanOrEqualTo(4.5), reason: '${p.id} on accent');
       expect(_contrast(Colors.white, p.danger), greaterThanOrEqualTo(4.5), reason: '${p.id} on red');
+    }
+  });
+
+  testWidgets('a floating button is in the theme\'s own colour, not Material\'s purple', (tester) async {
+    for (final p in palettes) {
+      await tester.pumpWidget(MaterialApp(
+          key: ValueKey(p.id),
+          theme: buildTheme(p),
+          home: Scaffold(floatingActionButton: FloatingActionButton.extended(onPressed: () {}, icon: const Icon(Icons.add), label: const Text('Create')))));
+      final on = find.descendant(of: find.byType(FloatingActionButton), matching: find.byType(Material)).first;
+      expect(tester.widget<Material>(on).color, p.accent, reason: p.id);
+      expect(DefaultTextStyle.of(tester.element(find.text('Create'))).style.color, p.onAccent, reason: p.id);
     }
   });
 

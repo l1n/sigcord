@@ -14,7 +14,8 @@
 - Icons come from the logo kit in `assets/brand` (`scripts/app-icon.py`
   makes every size): coral `#E8503A`, ink `#17181C`, yellow `#FFC53D`,
   nested speech bubbles. Small sizes (the status bar) use the kit's
-  two-bubble version, which stays legible at 24 dp.
+  two-bubble version, which stays legible at 24 dp. Home's button has one
+  picture for both apps (`mobile/app/assets/brand/home.png`).
 
 ## Themes (`apps/desktop/src/theme.rs`, `mobile/app/lib/theme.dart`)
 
