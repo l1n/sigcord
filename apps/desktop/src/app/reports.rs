@@ -274,9 +274,7 @@ impl Render for ReportsInbox {
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().text_xs().text_color(t::muted()).words(format!(
-                "What members of {server} reported. Only its moderators get reports, and see who sent each: Signal tells every app who sent a message. Other moderators see what you do here."
-            )))
+            .child(div().text_xs().text_color(t::muted()).words(guild_core::report_words::about(true, &server)))
             .child(list)
     }
 }

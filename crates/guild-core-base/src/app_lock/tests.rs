@@ -408,6 +408,7 @@ fn the_page_for_each() {
         assert!(p.no_lock.is_none() && lock.switch.note.contains("isn’t encryption"), "{os:?}");
         assert_eq!(lock.after.iter().map(|c| c.label).collect::<Vec<_>>(), ["At once", "After 1 minute", "After 5 minutes", "After 15 minutes", "After 30 minutes", "After 1 hour"]);
         assert_eq!(lock.after_label, "After 1 minute");
+        assert_eq!(lock.after.iter().filter(|c| c.on).map(|c| c.secs).collect::<Vec<_>>(), [60]);
         let hide = p.hide.unwrap();
         assert_eq!(hide.title.contains("app switcher"), os.phone(), "{os:?}");
         assert_eq!(p.incognito.is_some(), os == Os::Android);

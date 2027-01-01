@@ -10,6 +10,7 @@
 //! timed_out_line {until, now, clock24} → "Timed out until Today at 2:05 PM", or null once over
 //! member_apps {in_server, can_send}  → whether a member's menu lists the bots' user commands
 //! report_words                       → {report_message, report, why, note_label, note_hint, send}
+//! reports_about {moderator, server}  → who sees a server's reports, over their list
 //! server_pages                       → [{key, label}] (the settings pages, Discord's names)
 //! audit_log_words                    → {title, all, empty, empty_filtered}
 //! ```
@@ -26,11 +27,12 @@ enum Req {
     TimedOutLine { until: Local, now: Local, clock24: bool },
     MemberApps { in_server: bool, can_send: bool },
     ReportWords,
+    ReportsAbout { moderator: bool, server: String },
     ServerPages,
     AuditLogWords,
 }
 
-pub(crate) const METHODS: [&str; 6] = ["menu_words", "timed_out_line", "member_apps", "report_words", "server_pages", "audit_log_words"];
+pub(crate) const METHODS: [&str; 7] = ["menu_words", "timed_out_line", "member_apps", "report_words", "reports_about", "server_pages", "audit_log_words"];
 
 pub(crate) fn route(request: &str) -> Option<String> {
     crate::pure_route::route(request, &METHODS, |r: Req| match r {
@@ -38,6 +40,7 @@ pub(crate) fn route(request: &str) -> Option<String> {
         Req::TimedOutLine { until, now, clock24 } => json!(menu_words::timed_out_line(until, now, clock24)),
         Req::MemberApps { in_server, can_send } => json!(menu_words::apps_shown(in_server, can_send)),
         Req::ReportWords => json!(report_words::words()),
+        Req::ReportsAbout { moderator, server } => json!(report_words::about(moderator, &server)),
         Req::ServerPages => json!(server_pages::pages()),
         Req::AuditLogWords => json!(server_pages::audit_words()),
     })
@@ -55,6 +58,7 @@ mod tests {
     fn through_the_pure_door() {
         assert_eq!(ask(json!({"method": "menu_words"}))["ok"]["edit_channel"], "Edit Channel");
         assert_eq!(ask(json!({"method": "report_words"}))["ok"]["send"], "Send Report");
+        assert_eq!(ask(json!({"method": "reports_about", "moderator": false, "server": "Night Owls"}))["ok"], "Only Night Owls’ moderators see its reports.");
         assert_eq!(ask(json!({"method": "audit_log_words"}))["ok"]["all"], "All Actions");
         assert!(ask(json!({"method": "server_pages"}))["ok"].as_array().unwrap().iter().any(|p| p["key"] == "rules" && p["label"] == "Rules Screening"));
         assert_eq!(ask(json!({"method": "member_apps", "in_server": true, "can_send": true}))["ok"], true);

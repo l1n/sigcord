@@ -39,6 +39,14 @@ class HeldRows extends ListView {
   Widget buildChildLayout(BuildContext context) => _Rows(delegate: childrenDelegate, holder: holder);
 }
 
+/// The far edge of a [HeldRows]' row ([slot]: what the list lays out), as a
+/// scroll offset. The list noted it, so it can be asked during layout, when
+/// a row can't be measured.
+double? farEdgeOf(RenderObject? slot) => switch (slot?.parent) {
+      final _RenderRows rows => rows.farEdge(slot),
+      _ => null,
+    };
+
 class _Rows extends SliverList {
   const _Rows({required super.delegate, required this.holder});
   final RowsHolder holder;
@@ -59,6 +67,13 @@ class _RenderRows extends RenderSliverList {
   final _were = <RenderBox, ({int index, double offset, double tall})>{};
 
   static SliverMultiBoxAdaptorParentData _at(RenderBox row) => row.parentData! as SliverMultiBoxAdaptorParentData;
+
+  /// The far edge (the top, in a list that grows up) of [row] as last laid
+  /// out, from the list's beginning. Null when it wasn't.
+  double? farEdge(RenderObject? row) => switch (_were[row]) {
+        final w? => constraints.precedingScrollExtent + w.offset + w.tall,
+        null => null,
+      };
 
   @override
   void performLayout() {

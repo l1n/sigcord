@@ -15,7 +15,7 @@ use guild_core::capture::{ScreenTrouble, SCREEN_FPS};
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::os::fd::{IntoRawFd, OwnedFd};
 use std::ptr::{null, null_mut};
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 type P = *mut c_void;
 

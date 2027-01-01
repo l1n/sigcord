@@ -35,6 +35,11 @@ pub struct PeopleList {
 /// One choice of the strip along the top (no strip for one tab).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PeopleTab {
+    /// Which it is, in every language and whatever it's called: "all", the
+    /// emoji's label, or the answer's place in the poll. The open one is
+    /// kept by it.
+    #[serde(default)]
+    pub key: String,
     /// "All", or the emoji's label or the poll's answer.
     pub label: String,
     /// The reaction it's for, by its place on the message: the app draws
@@ -97,7 +102,7 @@ pub fn reactors(reactions: &[ReactionView]) -> PeopleList {
         .map(|(i, r)| {
             let row = |burst| move |p: &PersonRef| PeopleRow { person: p.clone(), gave: vec![Gave { reaction: i, burst }] };
             let rows: Vec<PeopleRow> = r.burst_people.iter().map(row(true)).chain(r.people.iter().map(row(false))).collect();
-            PeopleTab { label: r.label.clone(), reaction: Some(i), count: rows.len(), spoken: format!("{}, {}", r.label, times(rows.len(), "reaction")), rows }
+            PeopleTab { key: r.label.clone(), label: r.label.clone(), reaction: Some(i), count: rows.len(), spoken: format!("{}, {}", r.label, times(rows.len(), "reaction")), rows }
         })
         .collect();
     let mut tabs = vec![];
@@ -110,7 +115,7 @@ pub fn reactors(reactions: &[ReactionView]) -> PeopleList {
             }
         }
         let count = each.iter().map(|t| t.count).sum();
-        tabs.push(PeopleTab { label: "All".into(), reaction: None, count, spoken: format!("All, {}", times(count, "reaction")), rows });
+        tabs.push(PeopleTab { key: "all".into(), label: "All".into(), reaction: None, count, spoken: format!("All, {}", times(count, "reaction")), rows });
     }
     tabs.extend(each);
     PeopleList { title: "Reactions".into(), tabs }
@@ -127,7 +132,8 @@ pub fn voters(poll: &PollView) -> PeopleList {
         tabs: poll
             .options
             .iter()
-            .map(|o| PeopleTab { label: o.text.clone(), reaction: None, count: o.people.len(), spoken: format!("{}, {}", o.text, times(o.people.len(), "vote")), rows: plain(&o.people) })
+            .enumerate()
+            .map(|(i, o)| PeopleTab { key: i.to_string(), label: o.text.clone(), reaction: None, count: o.people.len(), spoken: format!("{}, {}", o.text, times(o.people.len(), "vote")), rows: plain(&o.people) })
             .collect(),
     }
 }
@@ -135,7 +141,7 @@ pub fn voters(poll: &PollView) -> PeopleList {
 /// Everyone who has opened or played one of ours.
 pub fn viewers(v: &ViewedView) -> PeopleList {
     let title = if v.played { "Played by" } else { "Viewed by" };
-    PeopleList { title: title.into(), tabs: vec![PeopleTab { label: title.into(), reaction: None, count: v.people.len(), spoken: title.into(), rows: plain(&v.people) }] }
+    PeopleList { title: title.into(), tabs: vec![PeopleTab { key: "viewers".into(), label: title.into(), reaction: None, count: v.people.len(), spoken: title.into(), rows: plain(&v.people) }] }
 }
 
 #[cfg(test)]
@@ -170,6 +176,7 @@ mod tests {
         // Two people called Sam stay two people.
         let l = reactors(&[chip("🔥", vec![who("a", "Sam"), who("me", "Lin")], vec![who("b", "Sam")]), chip("👀", vec![who("a", "Sam")], vec![])]);
         assert_eq!(l.tabs.iter().map(|t| (t.label.as_str(), t.count)).collect::<Vec<_>>(), [("All", 4), ("🔥", 3), ("👀", 1)]);
+        assert_eq!(l.tabs.iter().map(|t| t.key.as_str()).collect::<Vec<_>>(), ["all", "🔥", "👀"]);
         let fire = &l.tabs[1];
         assert_eq!(fire.spoken, "🔥, 3 reactions");
         assert_eq!(fire.rows.iter().map(|r| (r.person.aci.0.as_str(), r.person.name.as_str(), r.gave[0].burst)).collect::<Vec<_>>(), [("b", "Sam", true), ("a", "Sam", false), ("me", "You", false)]);

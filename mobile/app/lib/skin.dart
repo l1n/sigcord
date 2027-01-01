@@ -114,7 +114,7 @@ class OnPaper extends StatelessWidget {
   Widget build(BuildContext context) => _Skin(
         surfaces: Palette.surfaces(ground),
         // Always there, so that putting a wallpaper on keeps what's in it.
-        child: Theme(data: Palette.dressed(ground) ?? Theme.of(context), child: child),
+        child: Theme(data: Palette.dressed(ground, MediaQuery.textScalerOf(context)) ?? Theme.of(context), child: child),
       );
 }
 

@@ -18,7 +18,9 @@ use crate::manifest::Manifest;
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
+mod lines;
 mod source;
+pub use lines::{lines, right_to_left};
 pub use source::source;
 
 /// Signal's placeholder for a mention.

@@ -104,7 +104,7 @@ impl GuildApp {
         if self.view_once && guild_core::staging::view_once_ok(&staged_files(&self.pending_files), guild_core::paste::Composer::Chat) {
             return attach_menu::no_reply(Alone::ViewOnce, who);
         }
-        format!("Replying to {who}: {}", text.chars().take(80).collect::<String>())
+        format!("Replying to {}: {}", guild_core::bidi::apart(who), text.chars().take(80).collect::<String>())
     }
 
     /// The same of a poll, in its dialog.

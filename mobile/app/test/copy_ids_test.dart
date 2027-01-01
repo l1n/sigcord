@@ -18,7 +18,7 @@ import 'package:signal_guilds/native.dart' show Guild;
 import 'package:signal_guilds/store.dart';
 import 'package:signal_guilds/theme.dart';
 
-Json _item(String label, String text, {bool id = true}) => {'label': label, 'text': text, 'id': id};
+Json _item(String label, String text, {bool id = true}) => {'key': label, 'label': label, 'text': text, 'id': id};
 
 /// Core, as far as these sheets ask it: Developer Mode, and what to copy.
 class _Guild extends Fake implements Guild {
@@ -86,7 +86,8 @@ class _Store extends Fake implements GuildStore {
   bool can(String p) => false;
 }
 
-final _sentAt = DateTime(2026, 12, 15, 10).millisecondsSinceEpoch;
+// Just now: another year's date doesn't fit in the tests' wide letters.
+final _sentAt = DateTime.now().millisecondsSinceEpoch - 60000;
 
 Json _msg() => {
       'group': 'g',

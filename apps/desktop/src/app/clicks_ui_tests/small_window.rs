@@ -3,7 +3,7 @@
 //! the screen reader's test opens, all there is to press is in the window,
 //! or a wheel brings it there.
 
-use super::screen_reader::{settle, Stop, FURTHER, PLACES};
+use super::screen_reader::{settle, settle_open, Stop, FURTHER, PLACES};
 use super::*;
 use core::prelude::v1::test;
 use std::collections::HashSet;
@@ -82,6 +82,14 @@ fn name(s: &Stop) -> String {
 /// Places that are the window itself: nothing's behind them.
 const WHOLE: [&str; 5] = ["The main window", "A member's panel", "A voice channel's call", "A 1:1 call", "A plain group"];
 
+/// What was just opened there, once it is.
+fn open(s: &Sweep, place: &str, before: &HashSet<String>, bad: &mut Vec<String>) {
+    if !settle_open(s, |x| !before.contains(&name(x))) {
+        bad.push(format!("{place} didn't open"));
+    }
+    bad.extend(unreachable(s, place, before));
+}
+
 fn walk(cx: &mut TestAppContext, part: usize) {
     let mut s = Sweep::new(cx);
     s.cx.update(|cx| crate::zoom::init(None, cx));
@@ -112,8 +120,7 @@ fn walk(cx: &mut TestAppContext, part: usize) {
             before.extend(keys(&s));
         }
         s.update(|a, w, cx| set(a, w, cx));
-        settle(&s);
-        bad.extend(unreachable(&s, place, &before));
+        open(&s, place, &before, &mut bad);
     }
     if part == 1 {
         let server = s.demo.server.clone();
@@ -123,12 +130,12 @@ fn walk(cx: &mut TestAppContext, part: usize) {
         for (place, go, set) in FURTHER {
             doing(format!("reaching {place}"));
             small(&mut s, Scene::General);
+            let chat = keys(&s);
             s.update(|a, w, cx| go(a, w, cx));
             settle(&s);
-            let before = keys(&s);
+            let before = if place.ends_with("rail") { chat } else { keys(&s) };
             s.update(|a, w, cx| set(a, w, cx));
-            settle(&s);
-            bad.extend(unreachable(&s, place, &before));
+            open(&s, place, &before, &mut bad);
         }
     }
     if part == 0 {
@@ -137,8 +144,7 @@ fn walk(cx: &mut TestAppContext, part: usize) {
             small(&mut s, Scene::General);
             let before = keys(&s);
             s.update(|a, w, cx| crate::settings::open(cx.entity(), a, Some(tab), w, cx));
-            settle(&s);
-            bad.extend(unreachable(&s, &format!("A server's settings, {tab:?}"), &before));
+            open(&s, &format!("A server's settings, {tab:?}"), &before, &mut bad);
         }
     }
     doing(String::new());

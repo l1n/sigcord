@@ -74,6 +74,9 @@ says, on the view, and holds to it.
   (`Manifest::group_mention_ranges`): the longest name wins, so
   "@Night Shift" is never "@Night" too, any case, and none in code, which
   neither notifies nor lights up.
+* **Which edge a line starts at: `right_to_left`.** An answer for each line
+  of a text with Arabic or Hebrew in it, and empty for all others
+  ([right-to-left.md](right-to-left.md)).
 * **Files: `kind`.** Each attachment's JSON has `voice`, `gif` (Signal's
   looping video), `video`, `picture` or `file` (`media::kind`): by its
   type and Signal's flags, never its name. A picture is what every app

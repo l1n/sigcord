@@ -7,7 +7,7 @@ use super::shape::{StoryBadge, StoryHead, StoryItem, StoryView};
 use super::status::{lasting, Reader};
 use super::{words, Person};
 use crate::ids::Aci;
-use crate::report::possessive;
+use crate::tr;
 
 pub const NOTE: &str = "Made on this device from what was shared, and gone after 24 hours.";
 /// Stays shorter than this, and journeys, aren't told.
@@ -62,11 +62,11 @@ fn item(p: &Part, w: &Whose, r: &Reader) -> Option<StoryItem> {
             };
             (kind, line, Some(spent(took)))
         }
-        What::Trip { to } => ("trip", if to.is_empty() { format!("Set out to see {}", r.you) } else { format!("Set out for {to}") }, None),
-        What::Arrived { to } => ("arrived", if to.is_empty() { format!("Got to {}", r.you) } else { format!("Got to {to}") }, None),
+        What::Trip { to } => ("trip", if to.is_empty() { format!("Set out to see {}", r.you()) } else { format!("Set out for {to}") }, None),
+        What::Arrived { to } => ("arrived", if to.is_empty() { format!("Got to {}", r.you()) } else { format!("Got to {to}") }, None),
         What::Met { who } => {
             with.extend(who.as_ref().map(person));
-            ("met", format!("Met {}", who.as_ref().map_or(r.you.into(), |a| (r.name)(a))), stayed)
+            ("met", format!("Met {}", who.as_ref().map_or(r.you().into(), |a| (r.name)(a))), stayed)
         }
     };
     // The same for as long as it's told, whatever is learned of it since (a
@@ -96,7 +96,13 @@ pub fn view(life: Option<&Life>, w: &Whose, r: &Reader) -> StoryView {
         (_, "off") => "Nothing's shared, so there's no story.".into(),
         _ => "Nothing yet. Come back later in the day.".into(),
     });
-    StoryView { aci: w.who.cloned(), title: if w.who.is_some() { format!("{} last 24 hours", possessive(&w.name)) } else { "Your last 24 hours".into() }, name: w.name.clone(), items, empty, note: NOTE }
+    let title = match &w.name {
+        _ if w.who.is_none() => tr!("Your last 24 hours").into(),
+        // English writes a name that ends in "s" its own way.
+        name if name.ends_with('s') => tr!("{name}' last 24 hours"),
+        name => tr!("{name}'s last 24 hours"),
+    };
+    StoryView { aci: w.who.cloned(), title, name: w.name.clone(), items, empty, note: NOTE }
 }
 
 pub fn badge(life: Option<&Life>, w: &Whose, r: &Reader) -> StoryBadge {
@@ -133,7 +139,7 @@ mod tests {
         l.settle(T0 + 90 * MIN);
         l.met(Some(Aci("bea".into())), (37.78, -122.45), T0 + 92 * MIN);
         l.parted(Some(&Aci("bea".into())), T0 + 160 * MIN);
-        let r = Reader { now: T0 + 170 * MIN, places: &[], homes: vec![], name: &name, you: "you" };
+        let r = Reader { now: T0 + 170 * MIN, places: &[], homes: vec![], name: &name, named: None };
         let w = Whose { who: Some(&ada), name: "Ada".into(), mode: "precise", seen: T0 };
         let v = view(Some(&l), &w, &r);
         let said: Vec<(&str, &str, Option<&str>, bool)> = v.items.iter().map(|i| (i.kind, i.line.as_str(), i.detail.as_deref(), i.seen)).collect();

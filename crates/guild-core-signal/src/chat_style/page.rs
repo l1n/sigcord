@@ -6,14 +6,16 @@ use super::ink::{look, plain_send, send, Look, Theme, Worn, WornPaper};
 use super::palette::{self, Ramp};
 use super::{Color, Paper, Place, Reset, Styles, MOST_CUSTOM};
 use crate::confirm::Confirm;
+use crate::lang::Word;
+use crate::word;
 use super::said::swatch;
 use serde::{Deserialize, Serialize};
 
-pub const TITLE: &str = "Chat color & wallpaper";
+pub const TITLE: Word = word!("Chat color & wallpaper");
 /// In a menu, written as its other rows are.
-pub const MENU: &str = "Chat Color & Wallpaper";
+pub const MENU: Word = word!("Chat Color & Wallpaper");
 /// Under it, in Settings.
-pub const NOTE: &str = "Your name and the Send button in a chat, and what's behind its messages. Only you see it, on this device.";
+pub const NOTE: Word = word!("Your name and the Send button in a chat, and what's behind its messages. Only you see it, on this device.");
 
 /// Signal's "Dark mode dims wallpaper", whose setting comes in as this
 /// one: it's for light themes too, and what off does isn't to be guessed.
@@ -24,9 +26,9 @@ const MATCH_NOTE: &str = "Off: the wallpaper as it is, with messages on see-thro
 /// it), and in the menus of a chat, a channel and a server.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Words {
-    pub title: &'static str,
-    pub note: &'static str,
-    pub menu: &'static str,
+    pub title: Word,
+    pub note: Word,
+    pub menu: Word,
 }
 
 pub fn words() -> Words {
@@ -231,7 +233,7 @@ impl Styles {
             (None, None) => from(|c| c.wallpaper.is_some()),
         };
         Page {
-            title: TITLE,
+            title: TITLE.text(),
             whom: whom(&place, names),
             note: "Only you see it, on this device. Auto matches the color to the wallpaper.",
             look: look(&worn, theme),

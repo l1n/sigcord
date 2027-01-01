@@ -16,6 +16,9 @@ use guild_core::engine::unread::UnreadMarker;
 pub(super) const CONTEXT: usize = guild_core::present::CONTEXT;
 /// How long a jump's note ("Original message was deleted") stays.
 const NOTE: Duration = Duration::from_secs(4);
+/// The narrowest the unread bar's words wrap to beside its button: with
+/// less, the button goes under them.
+const WORDS_LEAST: f32 = 170.;
 /// Jump to Present's bar: how far up from the bottom of the messages, and
 /// how high.
 const PRESENT_BOTTOM: f32 = 8.;
@@ -308,19 +311,13 @@ impl GuildApp {
         moved
     }
 
-    /// The bar over the messages: "4 new messages since 10:15 PM", Mark As
-    /// Read. A click on it goes back to the NEW line.
     /// The unread bar is up, above the messages.
     pub(super) fn unread_bar_up(&self) -> bool {
         self.jumps.visit.as_ref().is_some_and(|v| !v.dismissed && self.selected_group.as_deref() == Some(v.group.as_str()))
     }
 
-    /// Where the notes floating over the top of the messages go: under the
-    /// unread bar while it's up (its margin and height), not over it.
-    pub(super) fn notes_top(&self) -> Pixels {
-        px(if self.unread_bar_up() { 10. + 4. + 28. } else { 10. })
-    }
-
+    /// The bar over the messages: "4 new messages since 10:15 PM", Mark As
+    /// Read. A click on it goes back to the NEW line.
     pub(super) fn render_unread_bar(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let v = self.jumps.visit.as_ref().filter(|v| !v.dismissed && self.selected_group.as_deref() == Some(v.group.as_str()))?;
         // Core's words (vectors/unread_bar.json), as on the phone.
@@ -334,10 +331,16 @@ impl GuildApp {
                 .mx_4()
                 .mt_1()
                 .px_3()
-                .h(px(28.))
+                .py(px(2.))
+                .min_h(px(28.))
+                // Its words are never cut: since when is at their end, which
+                // is what a cut would take. They wrap beside the button, or
+                // over it where there's no room for both.
                 .flex()
+                .flex_wrap()
                 .items_center()
-                .gap_2()
+                .justify_end()
+                .gap_x_2()
                 .rounded(px(6.))
                 .bg(t::accent())
                 .text_sm()
@@ -347,19 +350,20 @@ impl GuildApp {
                 .hover(|s| s.bg(t::accent_hover()))
                 .says(text.clone())
                 .on_click(cx.listener(|this, _, _, cx| this.jump_to_new_line(cx)))
-                .child(div().flex_1().min_w(px(0.)).child(tw::line(&text, px(16.))))
+                .child(div().flex_1().min_w(px(WORDS_LEAST)).debug_selector(|| "unread-bar-words".into()).child(SharedString::from(text)))
                 .child(
                     div()
                         .id("unread-mark-read")
+                        .debug_selector(|| "unread-bar-read".into())
                         .flex()
                         .items_center()
                         .gap_1()
                         .flex_none()
                         .cursor_pointer()
                         .hover(|s| s.underline())
-                        .child(guild_core::app_words::MARK_READ)
+                        .child(guild_core::app_words::MARK_READ.text())
                         .child(tw::icon("check-check", px(16.)).text_color(t::on_accent()))
-                        .says(guild_core::app_words::MARK_READ)
+                        .says(guild_core::app_words::MARK_READ.text())
                         .on_click(cx.listener(|this, _, _, cx| {
                             cx.stop_propagation();
                             this.dismiss_unread(cx);
@@ -432,7 +436,7 @@ impl GuildApp {
         Some(
             div()
                 .absolute()
-                .top(self.notes_top())
+                .top(px(10.))
                 .left_0()
                 .right_0()
                 .flex()

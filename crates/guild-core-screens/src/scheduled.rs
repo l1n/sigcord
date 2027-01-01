@@ -89,6 +89,10 @@ pub struct Scheduled {
     /// "#general · Night Owls", for when the chat isn't here any more.
     #[serde(default)]
     pub title: String,
+    /// Its server by name, for when that's gone too. Empty for a chat that
+    /// has none, and in one kept before this was ([`Scheduled::server_name`]).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub server_name: String,
     /// Its chat by name, for the demo's next world
     /// ([`crate::outbox::Saved::place`]).
     #[serde(default)]
@@ -96,6 +100,15 @@ pub struct Scheduled {
 }
 
 impl Scheduled {
+    /// What its server was called. One kept before that had a place of its
+    /// own has it in the title, which was made in English then.
+    pub fn server_name(&self) -> &str {
+        match self.server_name.as_str() {
+            "" => self.title.rsplit_once(" · ").map_or("", |(_, name)| name),
+            name => name,
+        }
+    }
+
     /// Why it isn't going by itself, if it isn't: it couldn't, or its time
     /// came while it was open to be changed.
     pub fn stopped(&self, now: u64) -> Option<&str> {
@@ -221,11 +234,11 @@ pub fn offers(now: Local, probes: &[Local], clock24: bool) -> Vec<Offer> {
 
 /// "Tonight at 9:00 PM", "Tomorrow at 8:00 AM", "Mon, Dec 28 at 8:00 AM".
 pub fn label(at: Local, now: Local, clock24: bool) -> String {
-    let words = when::when_label(at, now, clock24);
     let secs = (at.ms / 1000) as i64 + i64::from(at.offset);
-    match words.strip_prefix("Today at ") {
-        Some(t) if secs.rem_euclid(86_400) / 3600 >= NIGHT => format!("Tonight at {t}"),
-        _ => words,
+    if at.day() == now.day() && secs.rem_euclid(86_400) / 3600 >= NIGHT {
+        crate::tr!("Tonight at {time}", time = when::time_of_day(at, clock24))
+    } else {
+        when::when_label(at, now, clock24)
     }
 }
 
@@ -470,17 +483,7 @@ pub fn bar(count: usize, missed: usize) -> String {
 
 /// Under one that couldn't go.
 pub fn missed_line(why: &str) -> String {
-    format!("Not sent: {}", lower_first(why))
-}
-
-fn lower_first(s: &str) -> String {
-    // "Blocked by AutoMod" and "You're" go on after a colon; a name
-    // (sigcord's own is lower case, Signal's isn't) stays.
-    if s.starts_with("Signal") || s.starts_with("AutoMod") {
-        return s.into();
-    }
-    let mut c = s.chars();
-    c.next().map(|f| f.to_lowercase().chain(c).collect()).unwrap_or_default()
+    crate::tr!("Not sent: {why}", why = crate::lang::after_colon(why))
 }
 
 /// What can be done about one, in the order Signal's menu has them from
@@ -547,7 +550,7 @@ pub fn not_sent(group: &str, server: Option<String>, title: &str, count: usize, 
         stack: Some(tag.clone()),
         tag,
         title: if count == 1 { "Scheduled message not sent".into() } else { format!("{count} scheduled messages not sent") },
-        body: if title.is_empty() { why.into() } else { format!("{title}: {}", lower_first(why)) },
+        body: if title.is_empty() { why.into() } else { crate::tr!("{chat}: {why}", in "a notification: the chat, and why its message wasn't sent", chat = title, why = crate::lang::after_colon(why)) },
         group: Some(group.into()),
         server,
         ..Default::default()
@@ -918,7 +921,7 @@ mod tests {
     /// Open to be changed, it isn't going; its time passing then shows.
     #[test]
     fn one_open_to_be_changed_waits() {
-        let mut s = Scheduled { id: 1, group: GroupId([1; 32]), server: None, draft: Draft::default(), due: 100, asked: 1, missed: None, open: true, making: false, title: String::new(), place: String::new() };
+        let mut s = Scheduled { id: 1, group: GroupId([1; 32]), server: None, draft: Draft::default(), due: 100, asked: 1, missed: None, open: true, making: false, title: String::new(), server_name: String::new(), place: String::new() };
         assert_eq!(s.stopped(99), None);
         assert_eq!(s.stopped(100), Some(WHILE_OPEN));
         s.open = false;

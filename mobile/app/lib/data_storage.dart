@@ -20,6 +20,7 @@ import 'native.dart' show NativeError;
 import 'pure.dart';
 import 'row_sheet.dart';
 import 'store.dart';
+import 'text_spacing.dart';
 import 'theme.dart';
 
 Map<String, dynamic> get _words => (Pure.dataWords['storage'] as Map).cast<String, dynamic>();
@@ -453,8 +454,8 @@ class _StorageFilesScreenState extends State<StorageFilesScreen> {
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
           title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-            if (_line.isNotEmpty) Text(_line, style: TextStyle(fontSize: 12, color: Palette.muted)),
+            Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: textAt(context, 17).copyWith(fontWeight: FontWeight.w700)),
+            if (_line.isNotEmpty) Text(_line, style: textAt(context, 12).copyWith(color: Palette.muted)),
           ]),
           actions: [
             if (_items.isNotEmpty)

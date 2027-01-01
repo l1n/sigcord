@@ -29,6 +29,9 @@ pub struct StatusView {
     pub lasting: Option<String>,
     /// A smaller line under it, on a few of them: "The kettle has been on".
     pub aside: Option<String>,
+    /// The place the line names, as they call it: a card needn't again.
+    #[serde(skip)]
+    pub place: Option<String>,
 }
 
 /// A friend's story, as their pin and card show it: how many moments, and how

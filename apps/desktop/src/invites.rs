@@ -12,6 +12,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use guild_core::lang::sentence;
 use guild_core::{InviteMode, InvitePreview, ServerId};
 
 fn mode_of(word: &str) -> InviteMode {
@@ -525,16 +526,6 @@ impl JoinForm {
 pub fn spinner() -> gpui_kit::component::spinner::Spinner {
     use gpui_kit::component::Sizable as _;
     gpui_kit::component::spinner::Spinner::new().color(t::muted().into()).small()
-}
-
-/// Core's reasons as a sentence: a capital, and a full stop.
-fn sentence(s: &str) -> String {
-    let mut c = s.chars();
-    let mut out: String = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
-    if !out.ends_with(['.', '!', '?']) {
-        out.push('.');
-    }
-    out
 }
 
 /// Signal's "not found" for a link that's wrong, reset or turned off.

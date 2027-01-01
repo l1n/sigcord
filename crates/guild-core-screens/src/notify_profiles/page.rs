@@ -4,9 +4,11 @@
 
 use super::*;
 use crate::admin_view::Confirm;
+use crate::lang::Word;
 use crate::when::{time_of_day, when_label, Local};
+use crate::word;
 
-pub const TITLE: &str = "Notification Profiles";
+pub const TITLE: Word = word!("Notification Profiles");
 /// One's own page.
 pub const ONE: &str = "Notification Profile";
 /// In the menu, under one: to its page.
@@ -316,7 +318,7 @@ pub fn list(ours: &Shared, signal: &SignalProfiles, active: Option<&Active>, r: 
     if signal.off {
         notes.push(SYNC_OFF.into());
     }
-    List { title: TITLE.into(), intro: INTRO.into(), rows: all.iter().map(|p| row(p, active, r)).collect(), new: NEW.into(), view: VIEW.into(), notes }
+    List { title: TITLE.text().into(), intro: INTRO.into(), rows: all.iter().map(|p| row(p, active, r)).collect(), new: NEW.into(), view: VIEW.into(), notes }
 }
 
 pub fn sign(a: &Active, r: &Reading) -> Sign {
@@ -329,17 +331,17 @@ pub fn sign(a: &Active, r: &Reading) -> Sign {
 pub fn page(p: &Profile, active: Option<&Active>, r: &Reading, place_of: impl Fn(&Target) -> Option<Place>) -> Page {
     let can_edit = !p.from_signal();
     let id = || p.id.clone();
-    let mut allowed: Vec<Allowed> = p
-        .allowed
-        .iter()
-        .map(|t| Allowed {
-            place: place_of(t).unwrap_or_else(|| Place { name: UNKNOWN.into(), kind: if matches!(t, Target::Server(_)) { "server" } else { "group" }.into(), ..Default::default() }),
+    let mut allowed: Vec<(&Target, Option<Place>)> = p.allowed.iter().map(|t| (t, place_of(t))).collect();
+    // By name, those it has none for last.
+    allowed.sort_by_key(|(_, place)| (place.is_none(), place.as_ref().map(|p| (p.name.to_lowercase(), p.under.clone()))));
+    let allowed = allowed
+        .into_iter()
+        .map(|(t, place)| Allowed {
+            place: place.unwrap_or_else(|| Place { name: UNKNOWN.into(), kind: if matches!(t, Target::Server(_)) { "server" } else { "group" }.into(), ..Default::default() }),
             on: true,
             op: can_edit.then(|| Op::Allow { id: id(), who: vec![t.clone()], on: false }),
         })
         .collect();
-    let order = |a: &Allowed| (a.place.name == UNKNOWN, a.place.name.to_lowercase(), a.place.under.clone());
-    allowed.sort_by_key(order);
     let s = p.schedule;
     let schedule = |schedule| Op::Schedule { id: id(), schedule };
     Page {

@@ -543,6 +543,9 @@ pub struct MemberList {
 pub struct MemberSection {
     pub title: String,
     pub color: Option<u32>,
+    /// Those who aren't here, whatever it's called: drawn fainter.
+    #[serde(default)]
+    pub offline: bool,
     pub members: Vec<MemberView>,
 }
 
@@ -621,6 +624,11 @@ pub struct MessageView {
     /// The text with formatting and mentions, for display.
     #[serde(default)]
     pub spans: Vec<crate::rich::Span>,
+    /// For each line of `spans`, whether it starts at the right edge.
+    /// Empty for a text without Arabic or Hebrew in it, as nearly all are:
+    /// it's drawn as if this weren't there (docs/design/right-to-left.md).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub right_to_left: Vec<bool>,
     #[serde(default)]
     pub mentions_me: bool,
     /// Passed on from a followed announcement channel: "Server #channel ·
@@ -1189,6 +1197,9 @@ pub struct CallView {
     pub outgoing: bool,
     /// "📞 Missed voice call", "📞 Ada started a group call"…
     pub text: String,
+    /// The same without the picture: the chat's line has an icon of its own.
+    #[serde(default)]
+    pub line: String,
 }
 
 /// A GIF we saved to send again (Discord's favourite GIFs). Kept on this

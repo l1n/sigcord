@@ -74,10 +74,10 @@ class _TypeToConfirmState extends State<_TypeToConfirm> {
   Widget build(BuildContext context) {
     final ask = widget.ask;
     return AlertDialog(
-      title: EmojiText(ask['title'] as String, store: widget.store),
+      title: EmojiText(ask['title'] as String, store: widget.store, ours: true),
       content: SingleChildScrollView(
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          EmojiText(ask['body'] as String, store: widget.store, style: TextStyle(color: Palette.muted)),
+          EmojiText(ask['body'] as String, store: widget.store, ours: true, style: TextStyle(color: Palette.muted)),
           const SizedBox(height: 16),
           TextField(
             key: const ValueKey('type-to-confirm'),

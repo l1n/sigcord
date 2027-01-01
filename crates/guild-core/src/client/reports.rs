@@ -3,6 +3,7 @@
 //! beside the data, never sent anywhere), and acting on one.
 
 use super::*;
+use crate::tr_n;
 use crate::report::{self, Action, Inbox, Payload, Reason, Report, ReportAudience, ReportSent, ReportView, ReportedMessage};
 
 /// What a report is about, before it's sent.
@@ -230,7 +231,13 @@ impl Client {
             return Err(last_err.map(ClientError::from).unwrap_or_else(|| ClientError::Invalid("no moderator reached".into())));
         }
         self.with_reports(|i| i.sent.push(now));
-        let text = format!("Sent to {reached} of {} moderators.", crate::report::possessive(&m.name));
+        let server = &m.name;
+        // English writes a name that ends in "s" its own way.
+        let text = if server.ends_with('s') {
+            tr_n!(reached, "Sent to {reached} of {server}' moderators.")
+        } else {
+            tr_n!(reached, "Sent to {reached} of {server}'s moderators.")
+        };
         Ok(ReportSent { moderators: reached, text })
     }
 

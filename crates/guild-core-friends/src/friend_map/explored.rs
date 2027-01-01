@@ -376,6 +376,9 @@ pub struct CompareRow {
     /// Their place in the table, once we both chose it.
     pub rank: Option<u32>,
     pub line: String,
+    /// They chose us, and wait for our choice: these come first of those
+    /// not in the table.
+    pub asks: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -567,7 +570,7 @@ impl FriendMap {
         let mut rows: Vec<CompareRow> = ranked
             .iter()
             .enumerate()
-            .map(|(i, (t, a))| CompareRow { aci: a.cloned(), name: a.map_or("You".into(), name), on: true, rank: (ranked.len() > 1).then_some(i as u32 + 1), line: totals_line(t) })
+            .map(|(i, (t, a))| CompareRow { aci: a.cloned(), name: a.map_or("You".into(), name), on: true, rank: (ranked.len() > 1).then_some(i as u32 + 1), line: totals_line(t), asks: false })
             .collect();
         let mut rest: Vec<CompareRow> = friends
             .into_iter()
@@ -581,10 +584,10 @@ impl FriendMap {
                     (false, true) => "Wants to compare with you",
                     (false, false) => "",
                 };
-                CompareRow { aci: Some(a.clone()), name: name(a), on, rank: None, line: line.into() }
+                CompareRow { aci: Some(a.clone()), name: name(a), on, rank: None, line: line.into(), asks: they && !on }
             })
             .collect();
-        rest.sort_by_key(|r| (r.line != "Wants to compare with you", !r.on, r.name.to_lowercase()));
+        rest.sort_by_key(|r| (!r.asks, !r.on, r.name.to_lowercase()));
         rows.extend(rest);
         CompareView {
             title: "Compare with friends",

@@ -69,12 +69,12 @@ mod tests {
         assert_eq!(
             ok(h, json!({"method": "copy_items", "target": target})),
             json!([
-                {"label": "Copy Channel ID", "text": general["id"], "id": true},
-                {"label": "Copy Signal Group ID", "text": general["group"], "id": true},
+                {"key": "channel", "label": "Copy Channel ID", "text": general["id"], "id": true},
+                {"key": "group", "label": "Copy Signal Group ID", "text": general["group"], "id": true},
             ])
         );
         let server = ok(h, json!({"method": "copy_items", "target": {"kind": "server", "server": sid}}));
-        assert_eq!(server[0], json!({"label": "Copy Server ID", "text": sid, "id": true}));
+        assert_eq!(server[0], json!({"key": "server", "label": "Copy Server ID", "text": sid, "id": true}));
         let bad: Value = serde_json::from_str(&call(h, &json!({"method": "copy_items", "target": {"kind": "planet"}}).to_string())).unwrap();
         assert!(bad.get("err").is_some(), "{bad}");
     }

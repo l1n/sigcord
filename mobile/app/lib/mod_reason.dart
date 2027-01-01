@@ -34,10 +34,10 @@ Future<String?> confirmModeration(BuildContext context, GuildStore store, Json a
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
-      title: EmojiText(ask['title'] as String, store: store),
+      title: EmojiText(ask['title'] as String, store: store, ours: true),
       content: SingleChildScrollView(
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          EmojiText(ask['body'] as String, store: store, style: TextStyle(color: Palette.muted)),
+          EmojiText(ask['body'] as String, store: store, ours: true, style: TextStyle(color: Palette.muted)),
           if (field != null) ...[const SizedBox(height: 12), reasonBox(c, field)],
         ]),
       ),

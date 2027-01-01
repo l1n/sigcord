@@ -3,6 +3,7 @@
 //! after the app is gone, so the copy carries the words for every age.
 
 use super::{geo, words, Aci, FriendMap, FriendView, MapView};
+use crate::tr;
 use serde::Serialize;
 
 /// Friends in the copy.
@@ -87,19 +88,16 @@ pub const WORDS: Words = Words {
 /// The words for each age, once, so no app counts its own minutes.
 fn ages() -> Vec<(u64, String)> {
     const MIN: u64 = 60_000;
-    let marks = [0, 45_000].into_iter().chain((2..60).map(|m| m * MIN - MIN / 2)).chain((1..24).map(|h| h * 60 * MIN)).chain((1..8).map(|d| d * 24 * 60 * MIN));
+    let marks = [0, words::JUST_NOW_MS].into_iter().chain((2..60).map(|m| m * MIN - MIN / 2)).chain((1..24).map(|h| h * 60 * MIN)).chain((1..8).map(|d| d * 24 * 60 * MIN));
     let mut out: Vec<(u64, String)> = vec![];
     for ms in marks {
-        let said = match words::ago(0, ms).as_str() {
-            "just now" => "just now".to_string(),
-            a => format!("as of {a}"),
-        };
+        let said = if ms < words::JUST_NOW_MS { tr!("just now").into() } else { tr!("as of {ago}", ago = words::ago(0, ms)) };
         if out.last().is_none_or(|(_, w)| *w != said) {
             out.push((ms, said));
         }
     }
     if let Some(last) = out.last_mut() {
-        last.1 = "as of over a week ago".into();
+        last.1 = tr!("as of over a week ago").into();
     }
     out
 }

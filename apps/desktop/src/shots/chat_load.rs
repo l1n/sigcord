@@ -31,8 +31,14 @@ pub(super) async fn run(spec: &str, handle: AnyWindowHandle, app: Entity<GuildAp
     let _ = cx.update(|cx| cx.quit());
 }
 
-fn ms(t: Instant) -> f64 {
+pub(super) fn ms(t: Instant) -> f64 {
     t.elapsed().as_secs_f64() * 1000.
+}
+
+pub(super) fn tell(what: &str, mut took: Vec<f64>) {
+    took.sort_by(f64::total_cmp);
+    let at = |p: f64| took[((took.len() as f64 * p) as usize).min(took.len() - 1)];
+    perf(&format!("{what}: {} times, ms: {:.1} half, {:.1} 95%, {:.1} worst", took.len(), at(0.5), at(0.95), at(1.)));
 }
 
 /// After a wait the processor is slow to come back: twice the time for the
@@ -45,7 +51,7 @@ fn wake() {
 }
 
 /// Lines as people write them: most short, some long, one with a link.
-fn line(i: usize) -> String {
+pub(super) fn line(i: usize) -> String {
     match i % 11 {
         0 => format!("{i}: so I've been reading about the old observatory on the hill, and it turns out they still open the dome on the first clear Friday of the month. Anyone can come, you just have to be there before the lights go down, and bring something warm: it gets cold up there"),
         3 | 7 => format!("{i}: ha 🎉🦉"),
@@ -259,10 +265,8 @@ impl Load {
         Ok(took)
     }
 
-    fn tell(&self, held: usize, what: &str, mut took: Vec<f64>) {
-        took.sort_by(f64::total_cmp);
-        let at = |p: f64| took[((took.len() as f64 * p) as usize).min(took.len() - 1)];
-        perf(&format!("chat: {held} held: {what}: {} times, ms: {:.1} half, {:.1} 95%, {:.1} worst", took.len(), at(0.5), at(0.95), at(1.)));
+    fn tell(&self, held: usize, what: &str, took: Vec<f64>) {
+        tell(&format!("chat: {held} held: {what}"), took);
     }
 
     fn look(&self, what: &str, cx: &mut AsyncApp) -> anyhow::Result<()> {

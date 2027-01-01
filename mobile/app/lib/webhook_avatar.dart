@@ -98,7 +98,7 @@ class WebhookCard extends StatelessWidget {
           const SizedBox(height: 14),
           const Divider(height: 1),
           const SizedBox(height: 12),
-          EmojiText(webhookOrigin(msg), store: store, style: TextStyle(color: Palette.muted)),
+          EmojiText(webhookOrigin(msg), store: store, ours: true, style: TextStyle(color: Palette.muted)),
           const SizedBox(height: 4),
           TextButton(
             key: const ValueKey('webhook-card-host'),

@@ -250,12 +250,12 @@ impl<R: Read> Read for Plain<R> {
 pub fn read(mut from: impl Read, key: &[u8; 32], mut each: impl FnMut(&str, u64, &mut dyn Read) -> io::Result<()>) -> io::Result<()> {
     let bad = |s: &str| io::Error::new(io::ErrorKind::InvalidData, s.to_string());
     let mut magic = vec![0u8; MAGIC.len()];
-    from.read_exact(&mut magic).map_err(|_| bad("not a signal-guilds backup"))?;
+    from.read_exact(&mut magic).map_err(|_| bad("not a sigcord backup"))?;
     if magic != MAGIC {
-        return Err(bad("not a signal-guilds backup"));
+        return Err(bad("not a sigcord backup"));
     }
     let mut salt = [0u8; 32];
-    from.read_exact(&mut salt).map_err(|_| bad("not a signal-guilds backup"))?;
+    from.read_exact(&mut salt).map_err(|_| bad("not a sigcord backup"))?;
     let mut p = Plain { from, aead: cipher(key, &salt), buf: vec![], pos: 0, i: 0, done: false };
     loop {
         let mut nl = [0u8; 2];
@@ -342,6 +342,15 @@ mod tests {
         let full = crate::client_error::ClientError::Invalid(why(&io::ErrorKind::StorageFull.into()));
         assert_eq!(not_restored(&full), "Couldn't restore: there isn't enough free space here for what's in the backup.");
         assert_eq!(not_restored(&crate::client_error::ClientError::Io("no such file".into())), "Couldn't read the backup: no such file.");
+    }
+
+    /// By the app's name now: only what's in the file keeps the old one.
+    #[test]
+    fn a_file_that_isnt_a_backup_is_said_by_the_apps_name() {
+        for file in [&b"GIF89a"[..], &[7; 100]] {
+            let e = read(file, &[0; 32], |_, _, _| Ok(())).unwrap_err();
+            assert_eq!(not_restored(&crate::client_error::ClientError::Invalid(why(&e))), "Couldn't restore: not a sigcord backup.");
+        }
     }
 
     #[test]

@@ -36,11 +36,11 @@ class RemovingCard extends StatelessWidget {
         for (final p in (view['people'] as List).cast<Json>()) ...[
           const SizedBox(height: 8),
           EmojiText(p['name'] as String, store: store, style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15, color: Palette.header)),
-          EmojiText(p['text'] as String, store: store, style: small),
+          EmojiText(p['text'] as String, store: store, ours: true, style: small),
         ],
         if (view['more'] case final String more) ...[const SizedBox(height: 4), Text(more, style: small)],
         const SizedBox(height: 8),
-        EmojiText(view['note'] as String, store: store, style: small),
+        EmojiText(view['note'] as String, store: store, ours: true, style: small),
         if (retry != null) ...[
           const SizedBox(height: 8),
           FilledButton(

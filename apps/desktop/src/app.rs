@@ -92,6 +92,7 @@ mod notify_menu;
 pub mod notify_profiles;
 mod older;
 mod own_username;
+mod long;
 pub mod own_video;
 mod paste;
 mod new_group;
@@ -2938,7 +2939,7 @@ impl GuildApp {
         // (core's rule, the phone's server sheet's too), resting when
         // there's nothing to read.
         let read = if self.tree.can_mark_read {
-            item("menu-read", "check-check", guild_core::app_words::MARK_READ, false)
+            item("menu-read", "check-check", guild_core::app_words::MARK_READ.text(), false)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.server_menu = false;
                     this.mark_server_read(cx);
@@ -2955,7 +2956,7 @@ impl GuildApp {
                 .items_center()
                 .justify_between()
                 .text_color(t::faint())
-                .child(guild_core::app_words::MARK_READ)
+                .child(guild_core::app_words::MARK_READ.text())
                 .child(tw::icon("check-check", px(16.)).text_color(t::faint()))
                 .into_any_element()
         };
@@ -2997,7 +2998,7 @@ impl GuildApp {
                 let me = this.client.me();
                 forms::open_nickname(cx.entity(), this, me, w, cx);
             })))
-            .child(item("menu-style", "palette", guild_core::chat_style::page::MENU, false).on_click(cx.listener(|this, _, w, cx| {
+            .child(item("menu-style", "palette", guild_core::chat_style::page::MENU.text(), false).on_click(cx.listener(|this, _, w, cx| {
                 this.server_menu = false;
                 let Some(server) = this.server_id() else { return };
                 chat_style::page::open(cx.entity(), this, guild_core::chat_style::Place::Server(server), w, cx);
@@ -3458,13 +3459,16 @@ impl GuildApp {
         let history_card = self.render_history_card(cx);
         // Age-restricted and not yet confirmed: the gate instead of messages.
         let age_gate = channel.clone().filter(|c| c.age_gate).map(|ch| self.render_age_gate(&ch, cx));
-        let forum = channel.clone().filter(|_| is_forum).map(|ch| self.render_forum(&ch, cx));
+        let forum = channel.clone().filter(|_| is_forum).map(|ch| self.render_forum(&ch, window, cx));
+        if forum.is_none() {
+            self.nav.posts = None;
+        }
         drop(on_paper);
         // What floats over the messages is its tint, and solid.
         let on_paper = t::beside_paper(&look);
         let (older_note, jump_note, present_bar) = (self.render_older_note(), self.render_jump_note(), self.render_present_bar(cx));
         drop(on_paper);
-        let pins = self.render_pins(cx);
+        let pins = self.render_pins(window, cx);
         // Under the header's button, as pins are.
         let inbox = self.render_inbox(cx);
         let chat_media = self.render_chat_media(window, cx);
@@ -3497,12 +3501,20 @@ impl GuildApp {
                 .flex()
                 .flex_col()
                 .children(unread_bar)
-                .child(self.jumps.place.list(&self.scroll, list))
-                .child(self.jumps.hold.after(&self.scroll))
-                .child(self.part(Part::Messages, cx))
-                .children(older_note)
-                .children(jump_note)
-                .children(present_bar)
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h(px(0.))
+                        .flex()
+                        .flex_col()
+                        .child(self.jumps.place.list(&self.scroll, list))
+                        .child(self.jumps.hold.after(&self.scroll))
+                        .child(self.part(Part::Messages, cx))
+                        .children(older_note)
+                        .children(jump_note)
+                        .children(present_bar),
+                )
                 .into_any_element(),
         }).children(notice).when(!is_forum && !gated, |d| d.child(composer)).children(pins).children(inbox).children(chat_media).children(threads_list).children(timer_menu).children(search_opts)
         // Files dragged in from Finder (or anywhere) wait above the composer,
@@ -3560,24 +3572,24 @@ impl GuildApp {
             // An activity's start line shows as its card instead.
             let has_line = m.poll.is_none() && m.activity.is_none() && (!m.body.trim().is_empty() || (m.sticker.is_some() && !m.view_once) || m.edited);
             body = body.children(Self::crosspost_line(m));
-            if m.poll.is_none() && m.activity.is_none() {
-                body = body.children(self.render_text(m, cx));
-            }
-            body = body.children(self.flagged_mark(ix, m));
+            // What goes on after its words, on their last line.
+            let mut after: Vec<AnyElement> = self.flagged_mark(ix, m).into_iter().collect();
             files = files.children(self.render_special(ix, m, cx));
             if m.view_once {
                 // Opened once, as Signal does (view_once.rs).
                 let beside = if has_line { vec![] } else { std::mem::take(&mut marks) };
                 files = files.child(self.view_once_bubble(m, beside, cx));
             } else if let Some(st) = m.sticker.clone() {
-                body = body.child(self.sticker_in_chat(ix, &st, cx));
+                after.push(self.sticker_in_chat(ix, &st, cx));
             }
             if m.edited {
-                body = body.child(div().ml_1().text_xs().text_color(t::faint()).child("(edited)"));
+                after.push(div().ml_1().text_xs().text_color(t::faint()).child("(edited)").into_any_element());
             }
             if has_line {
-                body = body.children(std::mem::take(&mut marks));
+                after.append(&mut marks);
             }
+            let words = m.poll.is_none() && m.activity.is_none();
+            body = body.children(if words { self.render_text_then(m, after, cx) } else { after });
             if let Some(poll) = m.poll.clone() {
                 files = files.child(self.render_poll(ix, m, &poll, &mref, cx));
             }
@@ -4056,7 +4068,7 @@ impl GuildApp {
     fn render_picker(&mut self, ix: usize, target: PickTarget, in_server: bool, cx: &mut Context<Self>) -> Div {
         // Over the chat, not in it (theme.rs).
         let _off = t::off_paper();
-        use guild_core::emoji::{catalog, CatalogEntry, CATEGORIES};
+        use guild_core::emoji::{catalog, category_name, CatalogEntry, CATEGORIES};
         use std::sync::LazyLock;
         static CATALOG: LazyLock<Vec<CatalogEntry>> = LazyLock::new(catalog);
         const TAB_ICONS: [&str; 9] = ["clock", "face-slightly-smiling", "leaf", "pizza", "gamepad-2", "plane", "lightbulb", "heart", "flag"];
@@ -4108,7 +4120,7 @@ impl GuildApp {
                     .when(selected, |d| d.bg(t::hover_strong()))
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(tw::icon(icon, px(20.)).text_color(if selected { t::text_strong() } else { t::muted() }))
-                    .says_tip(if k == 0 { "Frequently Used".to_string() } else { CATEGORIES[k - 1].to_string() })
+                    .says_tip(if k == 0 { "Frequently Used".to_string() } else { category_name(CATEGORIES[k - 1]).to_string() })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.picker_category = k;
                         cx.notify();
@@ -4147,7 +4159,7 @@ impl GuildApp {
             }
         } else {
             let cat = CATEGORIES[category - 1];
-            grid = grid.child(heading(cat.to_uppercase()));
+            grid = grid.child(heading(guild_core::lang::capitals(category_name(cat)).into()));
             for (n, e) in CATALOG.iter().filter(|e| e.category == cat).enumerate() {
                 let target = target.clone();
                 let emoji = e.emoji.clone();
@@ -4453,7 +4465,7 @@ impl GuildApp {
         }
         // Core's sections: hoisted roles, the rest, then Offline.
         for (si, sec) in list.sections.iter().enumerate() {
-            let offline_sec = sec.title == "Offline" && sec.color.is_none();
+            let offline_sec = sec.offline;
             col = col.child(
                 div()
                     .pt_3()
@@ -4462,7 +4474,7 @@ impl GuildApp {
                     .text_xs()
                     .font_weight(FontWeight::BOLD)
                     .text_color(t::muted())
-                    .child(SharedString::from(format!("{} — {}", sec.title.to_uppercase(), sec.members.len()))),
+                    .child(SharedString::from(format!("{} — {}", guild_core::bidi::apart(&sec.title.to_uppercase()), sec.members.len()))),
             );
             for (mi, mv) in sec.members.iter().enumerate() {
                 let aci = mv.aci.clone();

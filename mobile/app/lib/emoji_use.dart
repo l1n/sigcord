@@ -182,7 +182,7 @@ class _CustomizeReactionsState extends State<CustomizeReactions> {
             indicatorColor: Palette.blurple,
             labelColor: Palette.header,
             unselectedLabelColor: Palette.muted,
-            tabs: [for (final c in categories) Tab(height: 40, text: c)],
+            tabs: [for (final c in categories) Tab(height: 40, text: Pure.emojiCategory(c))],
           ),
           Expanded(
             child: TabBarView(children: [

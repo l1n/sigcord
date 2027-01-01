@@ -6,6 +6,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+# tr!, tr_n! and word!: the words people read (src/lang.rs).
+guild-tr = { path = "../guild-tr" }
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
@@ -16,6 +18,9 @@ emojis.workspace = true
 hex.workspace = true
 imbl = { version = "7", features = ["serde"] }
 unicode-segmentation = "1"
+# Arabic and Hebrew in their order (bidi): Unicode's own rules for it, which
+# the desktop already builds.
+unicode-bidi = "0.3"
 # Profile photos: decode what the person picks, crop, scale and re-encode
 # as JPEG (dropping EXIF and other metadata). The same image crate and
 # version the desktop app already builds through GPUI.
@@ -39,6 +44,10 @@ web-tokio = { path = "../web-tokio" }
 web-std = { path = "../web-std" }
 web-crypto = { path = "../web-crypto" }
 uuid = { version = "1", features = ["js"] }
+
+# build.rs packs the languages.
+[build-dependencies]
+flate2.workspace = true
 
 [dev-dependencies]
 emojis.workspace = true

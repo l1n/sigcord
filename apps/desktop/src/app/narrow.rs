@@ -201,6 +201,11 @@ impl GuildApp {
         })
     }
 
+    /// How wide what's in the chat's place is drawn.
+    pub(super) fn width_there(&self) -> f32 {
+        self.nav.narrow.chat.unwrap_or_else(|| self.room())
+    }
+
     /// The chat's header has less than its buttons and the search box take.
     pub(super) fn tight_header(&self) -> bool {
         // The button to the channels is in it too.

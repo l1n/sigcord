@@ -3,8 +3,10 @@
 //! `scripts/fetch-twemoji.sh`); graphics CC-BY 4.0, Twitter, Inc and other
 //! contributors.
 
+use crate::both_ways::{self, BothWays};
 use crate::pictures::img;
 use gpui_kit::*;
+use guild_core::bidi::{self, Bit};
 use guild_core::emoji::{segment, twemoji_files, Segment};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -75,15 +77,31 @@ pub fn line(text: &str, size: Pixels) -> Div {
     if !segs.iter().any(|s| matches!(s, Segment::Emoji { .. })) {
         return div().truncate().child(SharedString::from(text.to_string()));
     }
-    let mut row = div().flex().flex_row().items_center().min_w(px(0.)).overflow_hidden();
-    for s in segs {
-        row = row.child(match s {
-            Segment::Text { text } => div().flex_none().whitespace_nowrap().child(SharedString::from(text)).into_any_element(),
-            Segment::Emoji { text, files } => div().flex_none().mx(px(1.)).child(emoji_files(&text, &files, size)).into_any_element(),
-            Segment::Custom { fallback, .. } => div().child(SharedString::from(fallback)).into_any_element(),
-        });
+    let row = div().flex().flex_row().items_center().min_w(px(0.)).overflow_hidden();
+    let draw = |s: &Segment| match s {
+        Segment::Text { text } => words(text),
+        Segment::Emoji { text, files } => div().flex_none().mx(px(1.)).child(emoji_files(text, files, size)).into_any_element(),
+        Segment::Custom { fallback, .. } => div().child(SharedString::from(fallback)).into_any_element(),
+    };
+    if bidi::any(text) {
+        return row.child(line_both_ways(&segs, draw));
     }
-    row
+    row.children(segs.iter().map(draw))
+}
+
+fn words(text: &str) -> AnyElement {
+    div().flex_none().whitespace_nowrap().child(SharedString::from(text.to_string())).into_any_element()
+}
+
+/// Arabic or Hebrew with an emoji among it (docs/design/right-to-left.md).
+fn line_both_ways(segs: &[Segment], draw: impl Fn(&Segment) -> AnyElement) -> BothWays {
+    let bits: Vec<Bit> = segs.iter().map(|s| if let Segment::Text { text } = s { Bit::Text(text) } else { Bit::Whole }).collect();
+    let cut = bidi::line(&bits, bidi::starts_right(&bits).unwrap_or(false));
+    let pieces = cut.pieces.iter().map(|p| match bits[p.bit] {
+        Bit::Text(text) => words(p.turned.as_deref().unwrap_or(&text[p.text.clone()])),
+        _ => div().flex_none().child(draw(&segs[p.bit])).into_any_element(),
+    });
+    both_ways::row(cut.clone(), pieces.collect())
 }
 
 /// Lucide icon (bundled by gpui-kit) tinted with the current text colour,

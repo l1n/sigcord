@@ -34,7 +34,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # The crates each group of scripts/test-all.sh tests (its -p's).
 GROUPS = {
-    "core": ["guild-core", "guild-core-base", "guild-core-files", "guild-core-signal", "guild-core-screens", "guild-core-friends", "guild-core-calls", "guild-core-engine",
+    "core": ["guild-tr", "guild-core", "guild-core-base", "guild-core-files", "guild-core-signal", "guild-core-screens", "guild-core-friends", "guild-core-calls", "guild-core-engine",
              "guild-admind", "guild-signalcli", "guild-video-reactions", "guild-log", "web-std", "web-crypto"],
     "desktop": ["guild-desktop", "guild-map", "guild-keystore"],
     "mobile": ["guild-presage", "guild-ffi"],

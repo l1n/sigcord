@@ -11,6 +11,7 @@ use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
 use guild_core::chat_style::custom::{self, Draft, Tone};
 use guild_core::chat_style::page::{self as words, Mini, Page, PaperSwatch};
 use guild_core::chat_style::Color;
+use guild_core::settings_words::CHANGE;
 
 /// The preview beside the choices, which scroll without it; over them in a
 /// window too narrow for both.
@@ -58,8 +59,8 @@ pub fn settings_row(app: Entity<GuildApp>) -> Div {
         .flex()
         .items_center()
         .gap_4()
-        .child(div().flex_1().min_w(px(0.)).child(div().text_color(t::text_strong()).words(w.title)).child(div().text_sm().text_color(t::muted()).words(w.note)))
-        .child(div().flex_none().debug_selector(|| "chat-style-open".into()).child(Button::new("chat-style-open").small().label("Change").accessibility_label(says::of("Change", w.title)).on_click(move |_, w, cx| {
+        .child(div().flex_1().min_w(px(0.)).child(div().text_color(t::text_strong()).words(w.title.text())).child(div().text_sm().text_color(t::muted()).words(w.note.text())))
+        .child(div().flex_none().debug_selector(|| "chat-style-open".into()).child(Button::new("chat-style-open").small().label(CHANGE.text()).accessibility_label(says::of(CHANGE.text(), w.title.text())).on_click(move |_, w, cx| {
             app.update(cx, |a, cx| {
                 open(cx.entity(), a, Place::All, w, cx);
             })
@@ -75,7 +76,7 @@ pub fn open(app: Entity<GuildApp>, this: &GuildApp, place: Place, window: &mut W
         ChatStylePage { app, client, place, picture: Picture::default(), editor: None, about: None, busy: false, said: None }
     });
     let f2 = form.clone();
-    window.open_dialog(cx, move |d, w, _| d.title(words::TITLE).w(px(if wide(w) { WIDTH } else { NARROW })).child(f2.clone()));
+    window.open_dialog(cx, move |d, w, _| d.title(words::TITLE.text()).w(px(if wide(w) { WIDTH } else { NARROW })).child(f2.clone()));
     form
 }
 
@@ -476,7 +477,7 @@ impl ChatStylePage {
                 .justify_between()
                 .gap_4()
                 .child(div().flex_1().min_w(px(0.)).child(div().text_color(t::text_strong()).words(label)).children(s.note.map(|n| div().text_sm().text_color(t::muted()).words(n))))
-                .child(div().flex_none().debug_selector(move || format!("wallpaper-{id:?}")).child(Switch::new(label).accessibility_label(label).checked(on).on_click(cx.listener(move |this, on: &bool, _, cx| {
+                .child(div().flex_none().debug_selector(move || format!("wallpaper-{id:?}")).child(Switch::new(format!("wallpaper-{id:?}")).accessibility_label(label).checked(on).on_click(cx.listener(move |this, on: &bool, _, cx| {
                     this.client.set_wallpaper_switch(&this.place, id, *on);
                     cx.notify();
                 }))))
@@ -490,7 +491,7 @@ impl ChatStylePage {
     fn resets(&self, page: &Page, cx: &mut Context<Self>) -> Div {
         div().pt_4().flex().flex_wrap().gap_2().children(page.resets.iter().map(|r| {
             let (what, ask) = (r.what, r.confirm.clone());
-            div().debug_selector(move || format!("chat-style-reset-{what:?}")).child(Button::new(r.label).small().label(r.label).on_click(cx.listener(move |_, _, w, cx| {
+            div().debug_selector(move || format!("chat-style-reset-{what:?}")).child(Button::new(format!("chat-style-reset-{what:?}")).small().label(r.label).on_click(cx.listener(move |_, _, w, cx| {
                 let this = cx.entity().downgrade();
                 forms::confirm_asked(w, cx, ask.clone(), None, move |_, cx| {
                     let _ = this.update(cx, |f, cx| {

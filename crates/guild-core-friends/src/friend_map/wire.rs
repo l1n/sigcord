@@ -8,6 +8,7 @@
 //! one), so its size doesn't say whether it's a location, a buzz or a
 //! "watching". A handover between our own devices can be bigger.
 
+use crate::tr;
 use serde::{Deserialize, Serialize};
 
 pub use crate::backend::{MAP_MAGIC as MAGIC, PAYLOAD_SIZES as BUCKETS};
@@ -166,18 +167,38 @@ impl Weather {
     /// The WMO code in words.
     pub fn sky(&self) -> &'static str {
         match self.c {
-            0 => "Clear",
-            1 => "Mostly clear",
-            2 => "Partly cloudy",
-            3 => "Cloudy",
-            45 | 48 => "Fog",
-            51..=57 => "Drizzle",
-            61..=67 => "Rain",
-            71..=77 => "Snow",
-            80..=82 => "Showers",
-            85 | 86 => "Snow showers",
-            95..=99 => "Thunderstorms",
+            0 => tr!("Clear", in "the weather"),
+            1 => tr!("Mostly clear"),
+            2 => tr!("Partly cloudy"),
+            3 => tr!("Cloudy"),
+            45 | 48 => tr!("Fog"),
+            51..=57 => tr!("Drizzle"),
+            61..=67 => tr!("Rain"),
+            71..=77 => tr!("Snow"),
+            80..=82 => tr!("Showers"),
+            85 | 86 => tr!("Snow showers"),
+            95..=99 => tr!("Thunderstorms"),
             _ => "",
+        }
+    }
+
+    /// With its temperature: "13°C, cloudy".
+    pub fn line(&self) -> String {
+        let degrees = super::words::temperature(self.t);
+        match self.c {
+            0 => tr!("{degrees}, clear"),
+            1 => tr!("{degrees}, mostly clear"),
+            2 => tr!("{degrees}, partly cloudy"),
+            3 => tr!("{degrees}, cloudy"),
+            45 | 48 => tr!("{degrees}, fog"),
+            51..=57 => tr!("{degrees}, drizzle"),
+            61..=67 => tr!("{degrees}, rain"),
+            71..=77 => tr!("{degrees}, snow"),
+            80..=82 => tr!("{degrees}, showers"),
+            85 | 86 => tr!("{degrees}, snow showers"),
+            95..=99 => tr!("{degrees}, thunderstorms"),
+            // One we don't know, of a newer app.
+            _ => degrees,
         }
     }
 }

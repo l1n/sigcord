@@ -348,14 +348,14 @@ Widget _note(String text) => Center(
 // ------------------------------------------------------------------- emoji
 
 const _categoryIcons = {
-  'People': Icons.emoji_emotions_outlined,
-  'Nature': Icons.eco_outlined,
-  'Food': Icons.fastfood_outlined,
-  'Activities': Icons.sports_basketball_outlined,
-  'Travel': Icons.directions_car_outlined,
-  'Objects': Icons.lightbulb_outline,
-  'Symbols': Icons.emoji_symbols_outlined,
-  'Flags': Icons.flag_outlined,
+  'people': Icons.emoji_emotions_outlined,
+  'nature': Icons.eco_outlined,
+  'food': Icons.fastfood_outlined,
+  'activities': Icons.sports_basketball_outlined,
+  'travel': Icons.directions_car_outlined,
+  'objects': Icons.lightbulb_outline,
+  'symbols': Icons.emoji_symbols_outlined,
+  'flags': Icons.flag_outlined,
 };
 
 /// Frequently Used, the server's own, then every standard emoji by
@@ -430,7 +430,7 @@ class _EmojiChoiceState extends State<EmojiChoice> {
       if (recent.isNotEmpty) _section('recent', Pure.pickerWords['frequent'] as String, pic(Icons.schedule_rounded), recent),
       if (widget.customs && store.emoji.isNotEmpty)
         _section('server', server?['name'] as String? ?? 'Server', icon != null ? EmojiGlyph(icon, store: store, size: 22) : pic(Icons.star_rounded), store.emoji),
-      for (final c in store.emojiCategories) _section(c, c, pic(_categoryIcons[c] ?? Icons.circle_outlined), store.catalogIn(c)),
+      for (final c in store.emojiCategories) _section(c, Pure.emojiCategory(c), pic(_categoryIcons[c] ?? Icons.circle_outlined), store.catalogIn(c)),
     ];
   }
 

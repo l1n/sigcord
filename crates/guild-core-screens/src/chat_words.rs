@@ -21,6 +21,8 @@
 //!   answers again, and named its rows "File" and "Poll" where the
 //!   computer has Discord's "Upload a File" and "Create Poll".
 
+use crate::lang::Word;
+use crate::word;
 use serde::Serialize;
 
 /// A message's actions: the computer's hover bar (as tooltips) and right
@@ -82,7 +84,7 @@ pub fn mention_header(query: &str) -> String {
 /// reactions on a line of their own first, and what official Signal
 /// shows for a custom emoji (`fallback`) after.
 pub fn reaction_tip(users: &[String], burst_users: &[String], label: &str, fallback: Option<&str>) -> String {
-    let and = crate::report::and_list;
+    let and = |names: &[String]| crate::lang::list(names);
     let mut lines = vec![];
     if !burst_users.is_empty() {
         lines.push(format!("✨ {} super reacted with {label}", and(burst_users)));
@@ -188,11 +190,11 @@ pub struct Words {
     pub unpin_message: &'static str,
     pub edit_message: &'static str,
     /// The phone's setting (engine/enter_key.rs).
-    pub enter_sends: &'static str,
-    pub enter_sends_note: &'static str,
+    pub enter_sends: Word,
+    pub enter_sends_note: Word,
     /// The setting for when a chat is read (`engine/read_at_newest.rs`).
-    pub read_at_newest: &'static str,
-    pub read_at_newest_note: &'static str,
+    pub read_at_newest: Word,
+    pub read_at_newest_note: Word,
     /// A notification's chat, left or deleted since (docs/design/
     /// notifications.md, What a tap opens).
     pub chat_gone: &'static str,
@@ -265,10 +267,11 @@ pub const NO_RESULTS: &str = "No results found";
 pub const NO_RESULTS_NOTE: &str = "Try other words, or fewer filters.";
 
 /// Settings the engine keeps (engine/enter_key.rs, read_at_newest.rs).
-pub const ENTER_SENDS: &str = "Enter key sends";
-pub const ENTER_SENDS_NOTE: &str = "Pressing the keyboard's Enter key sends the message. Off, it starts a new line. Only on this phone.";
-pub const READ_AT_NEWEST: &str = "Mark as read only at the newest message";
-pub const READ_AT_NEWEST_NOTE: &str = "A chat you open stays unread, here and for whoever wrote, until you scroll down to its newest message. Off, opening it is enough. Only on this device.";
+pub const ENTER_SENDS: Word = word!("Enter key sends");
+pub const ENTER_SENDS_NOTE: Word = word!("Pressing the keyboard's Enter key sends the message. Off, it starts a new line. Only on this phone.");
+pub const READ_AT_NEWEST: Word = word!("Mark as read only at the newest message");
+pub const READ_AT_NEWEST_NOTE: Word =
+    word!("A chat you open stays unread, here and for whoever wrote, until you scroll down to its newest message. Off, opening it is enough. Only on this device.");
 
 /// The chat went (left, deleted, no longer ours to see) while its
 /// notification was up: the app stays where it is and says so.

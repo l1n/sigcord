@@ -4,6 +4,7 @@ import 'dart:io';
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
+import 'pure.dart';
 import 'theme.dart';
 
 /// Settings → Appearance: Discord's four themes, Nested (ours, from the
@@ -97,7 +98,8 @@ Future<void> showAppearanceSettings(BuildContext context) => showModalBottomShee
 class AppearancePicker extends StatelessWidget {
   const AppearancePicker({super.key});
 
-  static String label(String choice) => choice == 'system' ? 'Sync' : paletteById(choice)!.label;
+  static String label(String choice) =>
+      (Pure.settingsWords['themes'] as List).cast<List<dynamic>>().firstWhere((t) => t[0] == choice)[1] as String;
 
   @override
   Widget build(BuildContext context) {
@@ -105,9 +107,9 @@ class AppearancePicker extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-        Text('Appearance', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: Palette.header)),
+        Text(Pure.settingsWords['appearance'] as String, style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: Palette.header)),
         const SizedBox(height: 6),
-        Text("Discord's themes, and Nested: frames inside frames, as the logo's speech bubbles are. Only on this device.",
+        Text(Pure.settingsWords['about_themes'] as String,
             style: TextStyle(color: Palette.muted, height: 1.35)),
         const SizedBox(height: 18),
         Wrap(spacing: 10, runSpacing: 14, children: [
@@ -129,7 +131,7 @@ class _Swatch extends StatelessWidget {
     return Semantics(
       button: true,
       selected: on,
-      label: choice == 'system' ? 'Sync with the system' : label,
+      label: choice == 'system' ? Pure.settingsWords['sync'] as String : label,
       excludeSemantics: true,
       onTap: () => Appearance.instance.choose(choice),
       child: InkWell(

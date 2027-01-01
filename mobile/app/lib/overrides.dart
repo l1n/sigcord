@@ -9,6 +9,7 @@ import 'dms.dart' show PersonAvatar;
 import 'emoji.dart';
 import 'pure.dart';
 import 'store.dart';
+import 'text_spacing.dart';
 import 'theme.dart';
 
 Future<void> showChannelPermissions(BuildContext context, GuildStore store, Json channel) =>
@@ -120,7 +121,7 @@ class _ChannelPermissionsScreenState extends State<ChannelPermissionsScreen> {
       appBar: AppBar(
         title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text('Permissions'),
-          EmojiText('#${widget.channel['name']}', store: store, style: TextStyle(fontSize: 13, color: Palette.muted)),
+          EmojiText('#${widget.channel['name']}', store: store, style: textAt(context, 13).copyWith(color: Palette.muted)),
         ]),
       ),
       floatingActionButton: FloatingActionButton.extended(

@@ -67,22 +67,15 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
     }
 
     init {
-        if (Build.VERSION.SDK_INT >= 26) {
-            val ch = NotificationChannel(CHANNEL, "Messages", NotificationManager.IMPORTANCE_HIGH)
-            ch.description = "New messages and mentions"
-            // The launcher's badge (the default, said here as it's relied
-            // on: lib/app_badge.dart).
-            ch.setShowBadge(true)
-            manager.createNotificationChannel(ch)
-            // Apart, so Android's own settings can turn it down by itself;
-            // and what's in it is no message, so no badge counts it.
-            val reactions = NotificationChannel(REACTIONS, "Reactions to your messages", NotificationManager.IMPORTANCE_HIGH)
-            reactions.setShowBadge(false)
-            manager.createNotificationChannel(reactions)
-        }
+        channels(app)
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "request" -> request(result)
+                // Another language was chosen in our Settings.
+                "words" -> {
+                    channels(app)
+                    result.success(null)
+                }
                 "show" -> if (call.argument<Boolean>("away") == true && Native.foreground) result.success(null) else {
                     val chat = call.argument<List<Map<String, Any?>>>("messages")?.let { msgs ->
                         Chat(
@@ -459,6 +452,28 @@ class Notify(private val app: Context, private val channel: MethodChannel) {
     }
 
     companion object {
+        /** Our channels, which Android lists in its settings: made, or given
+         * their names again in another language. What's been set for them
+         * there stays. */
+        fun channels(app: Context) {
+            if (Build.VERSION.SDK_INT < 26) return
+            val manager = app.getSystemService(NotificationManager::class.java)
+            val words = Pure.notifyChannels
+            // Android takes no channel without a name.
+            fun name(key: String) = words.optString(key).ifEmpty { "sigcord" }
+            val ch = NotificationChannel(CHANNEL, name("messages"), NotificationManager.IMPORTANCE_HIGH)
+            ch.description = words.optString("messages_about")
+            // The launcher's badge (the default, said here as it's relied
+            // on: lib/app_badge.dart).
+            ch.setShowBadge(true)
+            manager.createNotificationChannel(ch)
+            // Apart, so Android's own settings can turn it down by itself;
+            // and what's in it is no message, so no badge counts it.
+            val reactions = NotificationChannel(REACTIONS, name("reactions"), NotificationManager.IMPORTANCE_HIGH)
+            reactions.setShowBadge(false)
+            manager.createNotificationChannel(reactions)
+        }
+
         const val CHANNEL = "messages"
         private const val REACTIONS = "reactions"
         const val PERMISSION = "android.permission.POST_NOTIFICATIONS"

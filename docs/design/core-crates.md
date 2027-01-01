@@ -62,9 +62,9 @@ crates', and `./dev test-changed` what a change reaches.
 
 ### What it gained
 
-On an M-series Mac with nothing else building, after one line changed: until that crate's own unit tests have run, the desktop's debug
-build is linked, or all of core's tests are built. Seconds, and CPU seconds
-in brackets:
+On an M-series Mac with nothing else building, after one line changed:
+until that crate's own unit tests have run, and until the desktop's debug
+build is linked. Seconds, and CPU seconds in brackets:
 
 | One line changed in | Its unit tests, before | now | The desktop, before | now |
 |---|---|---|---|---|
@@ -88,8 +88,8 @@ Core and its tests compiled from nothing take 363 CPU seconds for 457, and
 the biggest compiler 1.2 GB for 2.6 (core's test program; the crates
 themselves are 0.3 to 1.0 GB each).
 
-The Mac app as people get it is 2.6% bigger (165 MB for 161, stripped):
-each crate makes its own copy of the generic code it uses.
+The Mac app as people get it is 2.6% bigger (165 MB for 161, stripped),
+probably as each crate makes its own copy of the generic code it uses.
 
 The desktop is the next one: a single crate of 104,000 lines, so any edit
 in core or in it costs its 9 CPU seconds and a process of 1.6 GB.

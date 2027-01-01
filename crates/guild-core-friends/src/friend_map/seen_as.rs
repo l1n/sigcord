@@ -57,7 +57,7 @@ impl FriendMap {
             l
         });
         let their_name = |_: &Aci| name.clone();
-        let reader = Reader { now, places: &[], homes: vec![], name: &their_name, you: &name };
+        let reader = Reader { now, places: &[], homes: vec![], name: &their_name, named: Some(&name) };
         // As it reaches them, the rules applied.
         let seen_mode = match heard.as_ref().and_then(|h| h.loc.as_ref()).map(|l| l.m) {
             Some(WireMode::Precise) => "precise",

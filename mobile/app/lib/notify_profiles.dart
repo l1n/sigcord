@@ -593,9 +593,9 @@ class NotifyProfilePage extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Wrap(spacing: 4, runSpacing: 4, children: [
-            for (final d in (times['days'] as List).cast<Json>())
+            for (final (i, d) in (times['days'] as List).cast<Json>().indexed)
               FilterChip(
-                key: ValueKey('profile-day-${d['label']}'),
+                key: ValueKey('profile-day-$i'),
                 label: Text(d['label'] as String, semanticsLabel: d['spoken'] as String),
                 selected: d['on'] == true,
                 showCheckmark: false,

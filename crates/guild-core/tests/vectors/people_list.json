@@ -81,6 +81,7 @@
     "title": "Reactions",
     "tabs": [
      {
+      "key": "all",
       "label": "All",
       "reaction": null,
       "count": 4,
@@ -132,6 +133,7 @@
       ]
      },
      {
+      "key": "🔥",
       "label": "🔥",
       "reaction": 0,
       "count": 3,
@@ -179,6 +181,7 @@
       ]
      },
      {
+      "key": "👀",
       "label": "👀",
       "reaction": 1,
       "count": 1,
@@ -239,6 +242,7 @@
     "title": "Reactions",
     "tabs": [
      {
+      "key": "🔥",
       "label": "🔥",
       "reaction": 0,
       "count": 1,
@@ -301,6 +305,7 @@
     "title": "Votes",
     "tabs": [
      {
+      "key": "0",
       "label": "Yes",
       "reaction": null,
       "count": 1,
@@ -317,6 +322,7 @@
       ]
      },
      {
+      "key": "1",
       "label": "No",
       "reaction": null,
       "count": 0,
@@ -355,6 +361,7 @@
     "title": "Played by",
     "tabs": [
      {
+      "key": "viewers",
       "label": "Played by",
       "reaction": null,
       "count": 2,

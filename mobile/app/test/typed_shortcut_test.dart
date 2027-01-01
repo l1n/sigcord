@@ -23,14 +23,16 @@ import 'package:signal_guilds/threads.dart' show ThreadScreen;
 import 'core_demo.dart';
 import 'pump_until.dart';
 
-const _at = 1790000000000;
+// A minute ago, whatever day it is: another year's date has the year in it,
+// and doesn't fit over a message in the tests' wide letters.
+final _at = DateTime.now().millisecondsSinceEpoch - 60000;
 
-Json _msg(String text, {String author = 'ada', int at = _at}) => {
+Json _msg(String text, {String author = 'ada', int? at}) => {
       'group': 'g1',
       'author': author,
       'author_name': 'Ada',
       'is_me': false,
-      'sent_at': at,
+      'sent_at': at ?? _at,
       'body': text,
       'source': text,
       'spans': [
@@ -176,7 +178,7 @@ void main() {
     tall(tester);
     final g = _Guild();
     final store = GuildStore(g)..serverId = 's';
-    const thread = {'id': 't1', 'name': 'Owls', 'group': 'g1', 'root_author': 'ada', 'root_sent_at': _at, 'archived': false, 'can_manage': false};
+    final thread = {'id': 't1', 'name': 'Owls', 'group': 'g1', 'root_author': 'ada', 'root_sent_at': _at, 'archived': false, 'can_manage': false};
     await tester.pumpWidget(MaterialApp(theme: buildTheme(), home: ThreadScreen(store: store, thread: thread)));
     await pumpUntil(tester, () => find.textContaining('second', findRichText: true).evaluate().isNotEmpty, 'the thread');
     return g;
@@ -288,7 +290,7 @@ void main() {
             await tester.runAsync(
                 () => store.selectChannel(const {'group': 'g1', 'name': 'general', 'kind': 'text', 'can_send': true, 'joined': true}));
           }
-          const thread = {'id': 't1', 'name': 'Owls', 'group': 'g1', 'root_author': 'ada', 'root_sent_at': _at, 'archived': false, 'can_manage': false};
+          final thread = {'id': 't1', 'name': 'Owls', 'group': 'g1', 'root_author': 'ada', 'root_sent_at': _at, 'archived': false, 'can_manage': false};
           await tester.pumpWidget(MaterialApp(
             debugShowCheckedModeBanner: false,
             theme: buildTheme(theme == 'light' ? lightPalette : ashPalette),

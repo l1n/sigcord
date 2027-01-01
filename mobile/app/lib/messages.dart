@@ -571,7 +571,7 @@ class _ChannelViewState extends State<ChannelView> {
             const SizedBox(width: 6),
             Flexible(
               child: EmojiText(Pure.typingLine(store.typing),
-                  store: store,
+                  store: store, ours: true,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 12, color: Palette.text, fontWeight: FontWeight.w600)),
@@ -688,6 +688,8 @@ class _ChannelViewState extends State<ChannelView> {
                         child: TextField(
                           controller: text,
                           focusNode: focus,
+                          // As what's typed reads, and as Signal's box.
+                          textDirection: directionOf(text.text),
                           enabled: boxOpen,
                           contentInsertionConfiguration:
                               boxOpen ? keyboardPictures(_stage, failed: _notice.show, refused: _pasteRefused) : null,
@@ -811,7 +813,7 @@ class _ChannelIntro extends StatelessWidget {
           const SizedBox(height: 12),
           EmojiText(welcome['title'] as String, store: store, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: Palette.header)),
           const SizedBox(height: 4),
-          EmojiText(welcome['body'] as String, store: store, style: TextStyle(color: Palette.muted)),
+          EmojiText(welcome['body'] as String, store: store, ours: true, style: TextStyle(color: Palette.muted)),
           // Signal's "Member of …" (or none in common).
           if (dm && channel['peer'] is String && channel['peer'] != store.me) ...[
             const SizedBox(height: 6),
@@ -840,7 +842,7 @@ class _ChannelIntro extends StatelessWidget {
         const SizedBox(height: 12),
         EmojiText(welcome['title'] as String, store: store, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: Palette.header)),
         const SizedBox(height: 4),
-        EmojiText(welcome['body'] as String, store: store, style: TextStyle(color: Palette.muted)),
+        EmojiText(welcome['body'] as String, store: store, ours: true, style: TextStyle(color: Palette.muted)),
       ]),
     );
   }
@@ -1045,12 +1047,6 @@ class CallLine extends StatelessWidget {
   final int sentAt;
   final VoidCallback? onJoin;
 
-  /// The wording from core, without its leading 📞 (the icon stands in for it).
-  static String wording(Json call) {
-    final t = (call['text'] as String? ?? '').trim();
-    return t.startsWith('📞') ? t.substring('📞'.length).trimLeft() : t;
-  }
-
   @override
   Widget build(BuildContext context) {
     final state = call['state'] as String? ?? '';
@@ -1068,7 +1064,7 @@ class CallLine extends StatelessWidget {
       (false, _) when call['outgoing'] == true => Icons.phone_forwarded_rounded,
       _ => Icons.call_rounded,
     };
-    final text = wording(call);
+    final text = call['line'] as String? ?? '';
     final join = state == 'started' ? onJoin : null;
     final on = Palette.on(context);
     return Semantics(
@@ -1226,6 +1222,7 @@ class MessageTile extends StatelessWidget {
           child: MessageText(
               store: store,
               spans: spans,
+              rightToLeft: rightToLeftOf(msg),
               size: onlyEmoji ? 48 : 22,
               edited: msg['edited'] == true,
               onMention: openMember,
@@ -1238,6 +1235,7 @@ class MessageTile extends StatelessWidget {
             child: MessageText(
                 store: store,
                 spans: spans,
+                rightToLeft: rightToLeftOf(msg),
                 color: sending && Palette.onPaper ? Palette.muted : null,
                 size: onlyEmoji ? 48 : 22,
                 edited: msg['edited'] == true,
@@ -1356,9 +1354,10 @@ class MessageTile extends StatelessWidget {
                     // Spoken: by the message, whose action goes to it.
                     GestureDetector(
                       onLongPress: quote['webhook'] == true || quote['author'] is! String ? null : () => openProfile(quote['author'] as String),
-                      child: EmojiText('@${quote['author_name']} ',
+                      child: EmojiText('@${quote['author_name']}',
                           store: store, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Palette.muted)),
                     ),
+                    const SizedBox(width: 4),
                     Flexible(
                       fit: fit,
                       child: EmojiText(quote['text'] as String? ?? '',

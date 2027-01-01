@@ -8,7 +8,8 @@ use super::shape::StatusView;
 use super::wire::TripWire;
 use super::{geo, words};
 use crate::ids::Aci;
-use crate::report::{and_list, possessive};
+use crate::lang::Word;
+use crate::{tr, word};
 
 /// Newly there: this long.
 const JUST_MS: u64 = 5 * 60_000;
@@ -27,9 +28,9 @@ pub struct Reader<'a> {
     /// Where friends said their homes are, today.
     pub homes: Vec<(Aci, (f64, f64))>,
     pub name: &'a dyn Fn(&Aci) -> String,
-    /// What the lines call whoever they're for: "you", or by name when
-    /// someone else reads them ("How Ada sees you").
-    pub you: &'a str,
+    /// What the lines call whoever they're for, when someone else reads
+    /// them ("How Ada sees you"); none for "you".
+    pub named: Option<&'a str>,
 }
 
 /// What they last sent, apart from where.
@@ -39,23 +40,34 @@ pub struct Said<'a> {
     pub trip: Option<&'a TripWire>,
 }
 
-/// A place in words: its icon, being there, and just having got there.
+/// A place in words: its icon, being there, just having got there, and
+/// having been there when last heard of (none for nowhere to name). Each a
+/// phrase of its own: no language makes one of them from another.
 pub struct There {
     pub icon: &'static str,
     pub at: String,
     pub got: String,
+    pub last: Option<String>,
 }
 
 impl Reader<'_> {
+    /// Who the lines are for, as they say it.
+    pub fn you(&self) -> &str {
+        self.named.unwrap_or("you")
+    }
+
     /// Where a stay is: what they call it, else what we do, else whose home
     /// it is.
     pub fn there(&self, who: Option<&Aci>, stay: &Part) -> There {
-        let t = |icon, at: String, got: String| There { icon, at, got };
-        let named = |icon, n: &str| t(icon, format!("At {n}"), format!("Just got to {n}"));
+        let t = |icon, at: String, got: String, last: String| There { icon, at, got, last: Some(last) };
+        let named = |icon, place: &str| t(icon, tr!("At {place}"), tr!("Just got to {place}"), tr!("Last seen at {place}"));
+        let work = || t("work", tr!("At work").into(), tr!("Just got to work").into(), tr!("Last seen at work").into());
         if let What::Stay { place: Some((n, kind)) } = &stay.what {
             return match kind {
-                PlaceIs::Home => t("home", "At home".into(), "Just got home".into()),
-                PlaceIs::Work if n.eq_ignore_ascii_case("work") => named("work", "work"),
+                PlaceIs::Home => t("home", tr!("At home").into(), tr!("Just got home").into(), tr!("Last seen at home").into()),
+                // What a friend's app calls it, in English whatever they
+                // read: sent so (languages-lists.md).
+                PlaceIs::Work if n.eq_ignore_ascii_case("work") => work(),
                 PlaceIs::Work => named("work", n),
                 PlaceIs::Other => named("place", n),
             };
@@ -63,16 +75,22 @@ impl Reader<'_> {
         if who.is_some() {
             if let Some(p) = super::places::place_at(self.places, stay.at.0, stay.at.1) {
                 return match p.kind {
-                    PlaceKind::Home => named("friend_home", "your place"),
-                    PlaceKind::Work => named("work", "your work"),
+                    PlaceKind::Home => t("friend_home", tr!("At your place").into(), tr!("Just got to your place").into(), tr!("Last seen at your place").into()),
+                    PlaceKind::Work => t("work", tr!("At your work").into(), tr!("Just got to your work").into(), tr!("Last seen at your work").into()),
                     PlaceKind::Custom => named("place", &p.name),
                 };
             }
         }
         if let Some((a, _)) = self.homes.iter().find(|(a, p)| Some(a) != who && geo::distance_m(*p, stay.at) <= super::places::VISIT_RADIUS_M) {
-            return named("friend_home", &format!("{} home", possessive(&(self.name)(a))));
+            let name = (self.name)(a);
+            // English writes a name that ends in "s" its own way.
+            return if name.ends_with('s') {
+                t("friend_home", tr!("At {name}' home"), tr!("Just got to {name}' home"), tr!("Last seen at {name}' home"))
+            } else {
+                t("friend_home", tr!("At {name}'s home"), tr!("Just got to {name}'s home"), tr!("Last seen at {name}'s home"))
+            };
         }
-        t("spot", "Staying put".into(), "Just stopped somewhere".into())
+        There { icon: "spot", at: tr!("Staying put").into(), got: tr!("Just stopped somewhere").into(), last: None }
     }
 }
 
@@ -87,29 +105,29 @@ pub fn lasting(since: u64, cut: bool, now: u64) -> String {
     }
 }
 
-fn going(how: Go) -> (&'static str, &'static str) {
+/// Its icon, the words for it now, and for when they were last heard of.
+fn going(how: Go) -> (&'static str, Word, Word) {
     match how {
-        Go::Walk => ("walking", "Walking"),
-        Go::Cycle => ("cycling", "Cycling, probably"),
-        Go::Wheels => ("driving", "On wheels"),
-        Go::Train => ("train", "On a fast train"),
-        Go::Plane => ("plane", "In the air"),
+        Go::Walk => ("walking", word!("Walking"), word!("Last seen walking")),
+        Go::Cycle => ("cycling", word!("Cycling, probably"), word!("Last seen cycling, probably")),
+        Go::Wheels => ("driving", word!("On wheels"), word!("Last seen on wheels")),
+        Go::Train => ("train", word!("On a fast train"), word!("Last seen on a fast train")),
+        Go::Plane => ("plane", word!("In the air"), word!("Last seen in the air")),
     }
 }
 
 /// `who`: None for ourselves. `quiet_ms`: unheard for this long is out of reach.
 pub fn of(who: Option<&Aci>, life: Option<&Life>, said: &Said, r: &Reader, quiet_ms: u64) -> StatusView {
-    let view = |icon, line: String| StatusView { icon, line, short: None, since: None, lasting: None, aside: None };
+    let view = |icon, line: String| StatusView { icon, line, short: None, since: None, lasting: None, aside: None, place: None };
     // They say so once: silence since says nothing.
     if said.mode == "ghost" {
         return StatusView { short: Some("Place hidden".into()), ..view("ghost", "On the map, place hidden".into()) };
     }
     if who.is_some() && r.now.saturating_sub(said.received) >= quiet_ms {
-        let last = life.and_then(Life::now).filter(|_| said.mode == "precise").and_then(|p| match &p.what {
-            What::Go { how } => Some(going(*how).1.to_string()),
-            _ => Some(r.there(who, p)).filter(|t| t.icon != "spot").map(|t| t.at),
+        let aside = life.and_then(Life::now).filter(|_| said.mode == "precise").and_then(|p| match &p.what {
+            What::Go { how } => Some(going(*how).2.text().into()),
+            _ => r.there(who, p).last,
         });
-        let aside = last.map(|l| format!("Last seen {}{}", l[..1].to_lowercase(), &l[1..]));
         return StatusView { since: Some(said.received), lasting: Some(lasting(said.received, false, r.now)), aside, ..view("offline", "Out of reach".into()) };
     }
     match said.mode {
@@ -119,26 +137,30 @@ pub fn of(who: Option<&Aci>, life: Option<&Life>, said: &Said, r: &Reader, quiet
     }
     if let Some(t) = said.trip.filter(|t| !t.end) {
         let near = t.dm.is_some_and(|d| d <= NEARLY_M) || t.eta.is_some_and(|e| e <= NEARLY_S);
-        let to = if t.you { r.you } else { &t.n };
+        let to = if t.you { r.you() } else { &t.n };
         let line = match (near, t.you) {
             (true, true) => format!("Nearly with {to}"),
             (true, false) => format!("Nearly at {to}"),
             (false, _) => format!("On the way to {to}"),
         };
-        let short = Some(if near { "Nearly there" } else { "On the way" }.into()).filter(|_| !t.you || r.you != "you");
-        return StatusView { short, lasting: t.eta.filter(|_| !near).map(|e| format!("· {} to go", words::eta(e))), ..view(if near { "arriving" } else { "on_my_way" }, line) };
+        let short = Some(if near { "Nearly there" } else { "On the way" }.into()).filter(|_| !t.you || r.named.is_some());
+        return StatusView { short, place: (!t.you).then(|| t.n.clone()), lasting: t.eta.filter(|_| !near).map(|e| format!("· {} to go", words::eta(e))), ..view(if near { "arriving" } else { "on_my_way" }, line) };
     }
     let Some(part) = life.and_then(Life::now) else { return view("spot", "On the map".into()) };
     // With whom: the reader first.
     let life = life.unwrap();
     let with_reader = life.parts.iter().any(|p| p.end.is_none() && p.what == What::Met { who: None });
-    let mut names: Vec<String> = with_reader.then(|| r.you.to_string()).into_iter().collect();
+    let mut names: Vec<String> = with_reader.then(|| r.you().to_string()).into_iter().collect();
     names.extend(life.company().iter().map(|a| (r.name)(a)));
-    let with = and_list(&names);
+    let with = crate::lang::list(&names);
+    let place = match &part.what {
+        What::Stay { place } => place.as_ref().map(|(n, _)| n.clone()),
+        _ => None,
+    };
     let (icon, line, cut) = match &part.what {
         What::Go { how } => {
-            let (icon, line) = going(*how);
-            (icon, line.to_string(), false)
+            let (icon, line, _) = going(*how);
+            (icon, line.text().to_string(), false)
         }
         _ => {
             let there = r.there(who, part);
@@ -147,7 +169,7 @@ pub fn of(who: Option<&Aci>, life: Option<&Life>, said: &Said, r: &Reader, quiet
         }
     };
     let base = match &part.what {
-        What::Go { how: Go::Cycle } => "Cycling".to_string(),
+        What::Go { how: Go::Cycle } => tr!("Cycling").to_string(),
         _ => line.clone(),
     };
     let (icon, line) = match (with.is_empty(), icon) {
@@ -166,7 +188,7 @@ pub fn of(who: Option<&Aci>, life: Option<&Life>, said: &Said, r: &Reader, quiet
     let aside = aside(who, part, icon, r.now).filter(|_| with.is_empty());
     // Only just heard of: how long they've been there, we can't tell.
     let known = !cut || r.now.saturating_sub(part.start) >= 60_000;
-    StatusView { icon, line, short, since: known.then_some(part.start), lasting: known.then(|| lasting(part.start, cut, r.now)), aside: aside.map(Into::into) }
+    StatusView { icon, line, short, since: known.then_some(part.start), lasting: known.then(|| lasting(part.start, cut, r.now)), aside: aside.map(Into::into), place }
 }
 
 /// A smaller line under a long stay, on about half of them: always the same
@@ -214,7 +236,7 @@ mod tests {
         (s.line, s.lasting)
     }
     fn reader(places: &[Place], min: u64) -> Reader<'_> {
-        Reader { now: T0 + min * MIN, places, homes: vec![], name: &name, you: "you" }
+        Reader { now: T0 + min * MIN, places, homes: vec![], name: &name, named: None }
     }
 
     #[test]
@@ -273,6 +295,34 @@ mod tests {
         assert_eq!(say("precise", trip(true, Some(2_000), None), 1).line, "On the way to you");
         let t = say("precise", trip(true, Some(120), Some(90)), 1);
         assert_eq!((t.icon, t.line.as_str(), t.lasting), ("arriving", "Nearly with you", None));
+    }
+
+    /// "Last seen …" was the other line with its first letter made small,
+    /// which took a byte for a letter: whole phrases, in any script.
+    #[test]
+    fn last_seen_in_another_language() {
+        let ada = Aci("ada".into());
+        let out = |feed: &[Point], r: &Reader| {
+            let mut l = Life::default();
+            for p in feed {
+                l.feed(p.clone());
+            }
+            crate::lang::with(crate::lang::MADE_UP, || of(Some(&ada), Some(&l), &Said { mode: "precise", received: T0, trip: None }, r, 40 * MIN).aside)
+        };
+        let r = reader(&[], 600);
+        let stay = |n: &str, kind| out(&[Point { place: Some((n.into(), kind)), ..at(0, 0.0) }], &r).unwrap();
+        for said in [stay("Work", PlaceIs::Work), stay("Casa", PlaceIs::Home), stay("Ørsted", PlaceIs::Other)] {
+            assert!(said.starts_with('[') && said.ends_with(']') && said.matches('[').count() == 1, "one phrase: {said}");
+        }
+        assert!(stay("Ørsted", PlaceIs::Other).contains("Ørsted"));
+        let homes = Reader { homes: vec![(Aci("åsa".into()), (37.77, -122.45))], name: &|a| a.0.clone(), ..reader(&[], 600) };
+        assert!(out(&[at(0, 0.0)], &homes).unwrap().contains("åsa"));
+        for speed in [1.5, 11.0, 60.0, 220.0] {
+            let moved = [at(0, 0.0), Point { speed: Some(speed), ..at(3, speed * 180.0) }, Point { speed: Some(speed), ..at(6, speed * 360.0) }];
+            assert!(out(&moved, &r).is_some_and(|said| said.starts_with('[') && said.ends_with(']')), "{speed}");
+        }
+        // Nothing to say of a spot with no name.
+        assert_eq!(out(&[at(0, 0.0)], &r), None);
     }
 
     /// The same all through a stretch, there on some and not on others.

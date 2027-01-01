@@ -19,6 +19,7 @@ import 'package:flutter/services.dart';
 import 'app_lock.dart';
 import 'calls.dart';
 import 'debug_log.dart';
+import 'pure.dart';
 import 'store.dart';
 
 /// The open account (or the demo), as a shake needs it: Home's, while it's up.
@@ -258,8 +259,8 @@ class ShakeTile extends StatelessWidget {
       listenable: s,
       builder: (context, _) => SwitchListTile(
         secondary: const Icon(Icons.vibration_rounded),
-        title: const Text('Shake to open debug log'),
-        subtitle: Text(s.available ? 'From anywhere but a call. Only on this phone.' : 'This phone has no motion sensor.'),
+        title: Text(Pure.settingsTitle('shake')),
+        subtitle: Text(s.available ? Pure.settingsNote('shake') : Pure.settingsWords['no_sensor'] as String),
         value: s.on && s.available,
         onChanged: s.available ? s.set : null,
       ),

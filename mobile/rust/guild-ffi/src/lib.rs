@@ -41,6 +41,7 @@ mod app_badge;
 mod app_lock;
 mod inbox;
 mod lanes;
+mod language;
 mod map;
 mod map_extras;
 mod map_picture;

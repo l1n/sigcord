@@ -306,6 +306,14 @@ impl Scroll {
         self.list.borrow_mut().hold(of, others);
     }
 
+    /// Now of these rows, which aren't a chat's messages (long.rs).
+    pub(super) fn hold_keys(&self, keys: &[Key]) {
+        let mut list = self.list.borrow_mut();
+        if !list.items.iter().map(|i| &i.key).eq(keys) {
+            list.put(keys.iter().copied());
+        }
+    }
+
     /// The row of `was`, which was `near`.
     pub(super) fn find(&self, was: Key, near: usize) -> Option<usize> {
         let list = self.list.borrow();
@@ -518,31 +526,30 @@ impl List {
         Some(row - before)
     }
 
-    /// Each row as high as it was, one that's new as the others on average.
     fn hold(&mut self, of: &Shared, others: Vec<(usize, Key)>) {
         if self.of.same(of) && self.others == others {
             return;
         }
+        let (mut other, mut messages) = (others.iter().peekable(), of.iter());
+        let keys = (0..of.len() + others.len()).map_while(|row| match other.next_if(|o| o.0 == row) {
+            Some(o) => Some(o.1),
+            None => messages.next().map(key),
+        });
+        self.put(keys);
+        (self.of, self.others) = (of.clone(), others);
+        self.files = None;
+    }
+
+    /// Each row as high as it was, one that's new as the others on average.
+    fn put(&mut self, keys: impl Iterator<Item = Key>) {
         let (n, all) = self.items.iter().filter(|i| i.wide > 0. && i.key > COUNT).fold((0, 0.), |(n, all), i| (n + 1, all + i.slot()));
         let guess = if n > 0 { all / n as f32 } else { GUESS };
         let was = std::mem::take(&mut self.items);
-        (self.of, self.others) = (of.clone(), others);
-        self.files = None;
-        self.items.reserve(of.len() + self.others.len());
+        self.items.reserve(keys.size_hint().1.unwrap_or(0));
         // Both are in the same order: the next is most often the next.
-        let (mut next, mut other, mut messages) = (0, 0, of.iter());
+        let mut next = 0;
         let mut y = 0.;
-        loop {
-            let key = match self.others.get(other).filter(|o| o.0 == self.items.len()) {
-                Some(o) => {
-                    other += 1;
-                    o.1
-                }
-                None => match messages.next() {
-                    Some(m) => key(m),
-                    None => break,
-                },
-            };
+        for key in keys {
             let old = was[next..].iter().position(|i| i.key == key).map(|i| next + i);
             let mut item = match old {
                 Some(i) => {

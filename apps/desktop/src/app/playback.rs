@@ -82,11 +82,27 @@ struct Live {
 pub(super) struct Showing {
     key: String,
     pub(super) player: Player,
+    /// The size its frames are made at.
+    size: Option<(u32, u32)>,
+    /// It's drawn bigger than that, at this size since then ([`outgrown`]).
+    grown: Option<((u32, u32), Instant)>,
+    /// The last frame before it was opened again, till the new one's first.
+    was: Option<player::Frame>,
     /// A view-once video: no controls; it ends the view at its end.
     once: bool,
     gif: bool,
     bar: Rc<RefCell<Option<Bounds<Pixels>>>>,
     scrubbing: bool,
+}
+
+impl Showing {
+    fn frame(&mut self) -> Option<player::Frame> {
+        let now = self.player.frame();
+        if now.is_some() {
+            self.was = None;
+        }
+        now.or_else(|| self.was.clone())
+    }
 }
 
 #[derive(Default)]
@@ -136,6 +152,10 @@ pub(super) fn plan_gifs(seen: &HashMap<String, Instant>, live: &HashSet<String>,
 pub(super) fn outgrown(size: Option<(u32, u32)>, drawn: Option<(u32, u32)>) -> bool {
     size.zip(drawn).is_some_and(|(s, d)| d.0 > s.0 + s.0 / 20)
 }
+
+/// How long the viewer's video has been drawn at one bigger size before it's
+/// opened again at it: not at every step of a window's edge being dragged.
+const GROWN_FOR: Duration = Duration::from_millis(250);
 
 /// "0:01 / 0:04" under the viewer's video.
 pub(super) fn time_line(position: f64, duration: Option<f64>) -> String {
@@ -459,7 +479,8 @@ impl GuildApp {
             .cursor_pointer()
             .child(picture)
             .child(watcher)
-            .child(badge("GIF"))
+            // Core's rule, the phones' too: none on a tiny one (its `text_xs`).
+            .when(guild_core::media::gif_label_fits(w, h, 12.), |d| d.child(badge("GIF")))
             .when(still, |d| {
                 d.child(div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().child(play_circle(44.)))
             })
@@ -698,21 +719,31 @@ impl GuildApp {
             return Some((centred_note("Loading…", "loader", area), None));
         };
         let (bw, bh) = media::fit(info.dims, (aw, ah - if once || gif { 0. } else { 56. }));
-        if self.playback.showing.as_ref().is_none_or(|s| s.key != key) {
+        let size = player::decode_size((bw, bh), window.scale_factor(), Some(info.dims));
+        // (Its file may be gone since: then it plays on as it is.)
+        let again = self.viewer_video_grown(&key, size, cx) && guild_core::files::is_file(&path);
+        if again || self.playback.showing.as_ref().is_none_or(|s| s.key != key) {
             // Trimmed from the core's budget since: fetched again.
             if !once && !guild_core::files::is_file(&path) {
                 self.playback.files.remove(&key);
                 return Some((centred_note("Loading…", "loader", area), None));
             }
-            let size = Some(player::decode_size((bw, bh), window.scale_factor(), Some(info.dims)));
-            match Player::open(&path, player::Opts { looping: gif, muted: gif, size, turned: info.turned }) {
+            // Opened again: it goes on from where it is, as it is.
+            let before = self.playback.showing.take().filter(|_| again).map(|mut s| (s.player.status(), s.frame(), s.bar, s.scrubbing));
+            let muted = before.as_ref().map_or(gif, |b| b.0.muted);
+            match Player::open(&path, player::Opts { looping: gif, muted, size: Some(size), turned: info.turned }) {
                 Ok(p) => {
                     // As Signal Desktop's lightbox: it plays at once (a GIF
                     // under Reduce Motion waits for ▶).
-                    if !(gif && self.still(cx)) {
+                    let plays = before.as_ref().map_or(!(gif && self.still(cx)), |b| b.0.playing);
+                    if let Some((st, ..)) = &before {
+                        p.seek(st.position);
+                    }
+                    if plays {
                         p.play();
                     }
-                    self.playback.showing = Some(Showing { key: key.clone(), player: p, once, gif, bar: Rc::new(RefCell::new(None)), scrubbing: false });
+                    let (was, bar, scrubbing) = before.map_or_else(Default::default, |(_, was, bar, scrubbing)| (was, bar, scrubbing));
+                    self.playback.showing = Some(Showing { key: key.clone(), player: p, size: Some(size), grown: None, was, once, gif, bar, scrubbing });
                     self.watch_activation(window, cx);
                 }
                 Err(e) => {
@@ -722,12 +753,13 @@ impl GuildApp {
             }
             self.ensure_ticker(cx);
         }
+        let frame = self.playback.showing.as_mut()?.frame();
         let s = self.playback.showing.as_ref()?;
         if let Some(why) = s.player.why() {
             return Some((centred_note(cant_play(Some(&why), elsewhere), "image-off", area), None));
         }
         let st = s.player.status();
-        let picture: AnyElement = match s.player.frame() {
+        let picture: AnyElement = match frame {
             Some(f) => frame_el(f),
             None => match info.poster.clone() {
                 Some(p) => img(p).size_full().into_any_element(),
@@ -760,6 +792,28 @@ impl GuildApp {
             out = out.child(self.viewer_video_controls(st, (ax + (aw - bw.max(360.).min(aw)) / 2., top + bh + 8., bw.max(360.).min(aw)), cx));
         }
         Some((out.into_any_element(), Some(info.dims)))
+    }
+
+    /// The viewer's video `key` is drawn at `size` now: bigger than its
+    /// frames are made (the app zoomed in, the window made bigger), and for
+    /// a moment already? Then it's opened again at that size, or it would
+    /// stay blurred.
+    fn viewer_video_grown(&mut self, key: &str, size: (u32, u32), cx: &mut Context<Self>) -> bool {
+        let Some(s) = self.playback.showing.as_mut().filter(|s| s.key == key) else { return false };
+        if !outgrown(s.size, Some(size)) {
+            s.grown = None;
+            return false;
+        }
+        if let Some((_, since)) = s.grown.filter(|g| g.0 == size) {
+            return since.elapsed() >= GROWN_FOR;
+        }
+        s.grown = Some((size, Instant::now()));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(GROWN_FOR).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+        false
     }
 
     /// ▶/❚❚, the time, a seek bar and mute, under the video.

@@ -1,4 +1,6 @@
-use crate::{FontId, GlyphId, Pixels, PlatformTextSystem, Point, SharedString, Size, point, px};
+use crate::{
+    FontId, GlyphId, Pixels, PlatformTextSystem, Point, SharedString, Size, TextAlign, point, px,
+};
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use itertools::Itertools;
 use smallvec::SmallVec;
@@ -14,7 +16,7 @@ use std::{
     },
 };
 
-use super::LineWrapper;
+use super::{LineWrapper, both_ways};
 
 /// A laid out and styled line of text
 #[derive(Default, Debug)]
@@ -482,6 +484,9 @@ pub struct WrappedLineLayout {
 
     /// The width of the line, if it was wrapped
     pub wrap_width: Option<Pixels>,
+
+    /// sigcord: it's on several rows that start at the right edge.
+    pub from_right: bool,
 }
 
 /// A boundary at which a line was wrapped
@@ -504,6 +509,15 @@ impl WrappedLineLayout {
         self.wrap_width
             .unwrap_or(Pixels::MAX)
             .min(self.unwrapped_layout.width)
+    }
+
+    /// sigcord: where its rows are, for a text whose element says nothing
+    /// of it: one from the right starts at the right.
+    pub(super) fn aligned(&self, align: TextAlign) -> TextAlign {
+        match align {
+            TextAlign::Left if self.from_right => TextAlign::Right,
+            align => align,
+        }
     }
 
     /// The size of the whole wrapped text, for the given line_height.
@@ -846,11 +860,30 @@ impl LineLayoutCache {
             } else {
                 SmallVec::new()
             };
-            let layout = Arc::new(WrappedLineLayout {
+            let mut layout = WrappedLineLayout {
                 unwrapped_layout,
                 wrap_boundaries,
                 wrap_width,
-            });
+                from_right: false,
+            };
+            // sigcord: both_ways.rs.
+            if let Some(wrap_width) = wrap_width
+                && !layout.wrap_boundaries.is_empty()
+                && both_ways::any(text.as_ref())
+            {
+                let rows = both_ways::rows(
+                    text.as_ref(),
+                    &layout.unwrapped_layout,
+                    runs,
+                    wrap_width,
+                    max_lines,
+                    self.platform_text_system.as_ref(),
+                );
+                layout.unwrapped_layout = Arc::new(rows.layout);
+                layout.wrap_boundaries = rows.boundaries;
+                layout.from_right = rows.from_right;
+            }
+            let layout = Arc::new(layout);
             let key = Arc::new(CacheKey {
                 text,
                 font_size,

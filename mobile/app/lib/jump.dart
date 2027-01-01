@@ -89,6 +89,10 @@ bool actedSince(Json? marker, Object? acted) => marker != null && acted is int &
 /// each layout. At the newest end, new messages show at the bottom as
 /// before.
 ///
+/// A message the list was sent to (the NEW line, a jump) is held at its
+/// place anywhere, near the newest too, until something else moves the list
+/// ([_Aim]).
+///
 /// The rows themselves go with their messages, by key ([_drew]), whatever
 /// comes in, goes, or loads above: reused by position, every row became
 /// another message's at each new one, so all the pictures loaded again,
@@ -116,6 +120,7 @@ class ChatJumps extends ChangeNotifier implements RowsHolder {
 
   final _rows = <String, _RowState>{};
   List<Json> _messages = const [];
+  _Aim? _aim;
 
   /// The messages' rows, by place, and their places by row ([_drew]).
   List<String> _names = const [];
@@ -224,6 +229,8 @@ class ChatJumps extends ChangeNotifier implements RowsHolder {
     int at(Json m) => m['sent_at'] as int;
     final last = was.moreBelow?.newestAt ?? at(was.messages.last);
     final more = now.moreBelow;
+    // At the newest, what comes in is followed, from the NEW line too.
+    if (atNewest && at(now.messages.last) > last) _aim = null;
     if (more == null && at(now.messages.last) > last && now.messages.last['is_me'] == true) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!_disposed) toNewest();
@@ -309,6 +316,7 @@ class ChatJumps extends ChangeNotifier implements RowsHolder {
   /// To the newest message.
   Future<void> toNewest({bool animate = true}) async {
     _newBelow = 0;
+    _aim = null;
     _changed();
     if (_more case final more?) {
       await more.toNewest();
@@ -355,6 +363,7 @@ class ChatJumps extends ChangeNotifier implements RowsHolder {
         } else {
           controller.jumpTo(to);
         }
+        _hold(key, top);
         return true;
       }
       // Not built yet: go about as far as the rows between us and it.
@@ -373,9 +382,24 @@ class ChatJumps extends ChangeNotifier implements RowsHolder {
     return false;
   }
 
+  /// The list is at [key]'s row, where [_revealAt] has it: hold it there.
+  void _hold(String key, bool top) {
+    if (_disposed || !reverse || !controller.hasClients) return;
+    final p = controller.position;
+    final edge = farEdgeOf(_rows[key]?._slot), to = _revealAt(key, top, clamp: false);
+    // Not there: the reader stopped it on its way.
+    if (edge == null || to == null || (to.clamp(p.minScrollExtent, p.maxScrollExtent) - p.pixels).abs() > 1) return;
+    _aim = (key: key, below: to + p.viewportDimension - edge, at: p.pixels);
+  }
+
+  /// The reader is writing: at the newest message, that's what stays in
+  /// view as the keyboard takes room.
+  void letGo() => _aim = null;
+
   /// Where the list goes to show [key]'s row: its top a little under the
   /// top of the list ([top]), or the middle. Null while it isn't built.
-  double? _revealAt(String key, bool top) {
+  /// [clamp]: as far as the list goes.
+  double? _revealAt(String key, bool top, {bool clamp = true}) {
     final row = _rows[key];
     final box = _edgeOf(row) == null ? null : row?.context.findRenderObject();
     if (box is! RenderBox || !box.attached || !box.hasSize) return null;
@@ -386,7 +410,7 @@ class ChatJumps extends ChangeNotifier implements RowsHolder {
     var to = viewport.getOffsetToReveal(box, align).offset;
     // A little of what's above it shows too.
     if (top) to += reverse ? 8 : -8;
-    return to.clamp(p.minScrollExtent, p.maxScrollExtent);
+    return clamp ? to.clamp(p.minScrollExtent, p.maxScrollExtent) : to;
   }
 
   /// The built rows' average height, to guess how far unbuilt ones are.
@@ -446,6 +470,7 @@ class ChatJumps extends ChangeNotifier implements RowsHolder {
   /// what's shown now. False if it isn't there any more.
   Future<bool> restore(ChatSpot spot, {ReachBack? reachBack}) async {
     if (!await _held(spot.key, reachBack) || !await reveal(spot.key, top: true, animate: false)) return false;
+    _aim = null;
     // Built and laid out now: line its edge up exactly.
     await _frame();
     final edge = _disposed || !controller.hasClients ? null : _edgeOf(_rows[spot.key]);
@@ -466,6 +491,12 @@ typedef ReachBack = Future<bool> Function(String author, int sentAt);
 
 /// A row's message, place in the list and bottom edge, as laid out.
 typedef _Edge = ({String key, int index, double edge});
+
+/// The message a list was sent to: how far [below] the top of the view its
+/// row's top goes (as far as the list goes, for one near its end), and
+/// where the list was as it was last put there. Anywhere else, something
+/// has scrolled it since. The desktop's app/hold.rs.
+typedef _Aim = ({String key, double below, double at});
 
 /// Makes the list's scroll position a [_Keeper].
 class _KeepingController extends ScrollController {
@@ -524,12 +555,31 @@ class _Keeper extends ScrollPositionWithSingleContext {
     if (p != null) {
       _place = (edges: [for (final e in p.edges) (key: e.key, index: e.index, edge: e.edge + correction)], view: p.view);
     }
+    if (jumps._aim case final a?) jumps._aim = (key: a.key, below: a.below, at: a.at + correction);
+  }
+
+  /// Where the list has its [_Aim] in place, as far as it goes. Null
+  /// without one: an aim that's over is let go.
+  double? _toAim(double minScrollExtent, double maxScrollExtent) {
+    final aim = jumps._aim;
+    if (aim == null) return null;
+    if (pixels != aim.at) {
+      jumps._aim = null;
+      return null;
+    }
+    final edge = farEdgeOf(jumps._rows[aim.key]?._slot);
+    return edge == null ? null : (edge + aim.below - viewportDimension).clamp(minScrollExtent, maxScrollExtent);
   }
 
   @override
   bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
+    final to = _toAim(minScrollExtent, maxScrollExtent);
+    if (to != null && (to - pixels).abs() > 0.01) {
+      correctBy(to - pixels);
+      return false;
+    }
     final p = _place;
-    if (p != null && holds) {
+    if (to == null && p != null && holds) {
       for (final was in p.edges) {
         final edge = ChatJumps._edgeOf(jumps._rows[was.key]);
         if (edge == null) continue;
@@ -643,7 +693,7 @@ class JumpList extends StatefulWidget {
   State<JumpList> createState() => _JumpListState();
 }
 
-class _JumpListState extends State<JumpList> {
+class _JumpListState extends State<JumpList> with WidgetsBindingObserver {
   ChatJumps get jumps => widget.jumps;
 
   /// This chat's next open may go back to where it was left (not a jump
@@ -653,9 +703,27 @@ class _JumpListState extends State<JumpList> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     jumps.addListener(_redraw);
     widget.spots?._open = jumps;
     _open();
+  }
+
+  /// How much of the window the keyboard has.
+  double _keyboard = 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _keyboard = View.of(context).viewInsets.bottom;
+  }
+
+  @override
+  void didChangeMetrics() {
+    if (!mounted) return;
+    final now = View.of(context).viewInsets.bottom;
+    if (now > _keyboard) jumps.letGo();
+    _keyboard = now;
   }
 
   @override
@@ -685,6 +753,7 @@ class _JumpListState extends State<JumpList> {
   void dispose() {
     widget.spots?.leave(widget.place, jumps.spot);
     if (widget.spots?._open == jumps) widget.spots?._open = null;
+    WidgetsBinding.instance.removeObserver(this);
     jumps.removeListener(_redraw);
     super.dispose();
   }
@@ -900,15 +969,56 @@ class NewDivider extends StatelessWidget {
 }
 
 /// The bar over the messages: "4 new messages since 22:15", Mark as read.
-/// A tap on it goes back to the NEW line.
+/// A tap on it goes back to the NEW line. Its words are never cut: since
+/// when is at their end in some languages, which is what a cut would take.
+/// They go beside the button on two lines (no higher than it is, with text
+/// of the usual size), or over it where that's too few.
 class UnreadBar extends StatelessWidget {
   const UnreadBar({super.key, required this.text, this.onTap, this.onMarkRead});
   final String text;
   final VoidCallback? onTap;
   final VoidCallback? onMarkRead;
 
+  static const _start = 12.0, _pad = 12.0, _icon = 18.0, _gap = 8.0;
+
+  /// Whether the words have two lines' room in [width], less [button]'s.
+  bool _beside(BuildContext context, double width, TextStyle words, String button, TextStyle on) {
+    final size = MediaQuery.textScalerOf(context), base = DefaultTextStyle.of(context).style;
+    TextPainter of(String text, TextStyle style, int lines) =>
+        TextPainter(text: TextSpan(text: text, style: base.merge(style)), textScaler: size, textDirection: Directionality.of(context), maxLines: lines);
+    final label = of(button, on, 1)..layout();
+    final room = width - _start - (_pad + _icon + _gap + label.width + _pad);
+    label.dispose();
+    if (room <= 0) return false;
+    final said = of(text, words, 2)..layout(maxWidth: room);
+    final fits = !said.didExceedMaxLines && said.minIntrinsicWidth <= room;
+    said.dispose();
+    return fits;
+  }
+
   @override
-  Widget build(BuildContext context) => Padding(
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+        final style = TextStyle(color: Palette.onAccent, fontWeight: FontWeight.w700, fontSize: 13.5);
+        const on = TextStyle(fontSize: 14, fontWeight: FontWeight.w700);
+        final read = Pure.appWords['mark_read'] as String;
+        final words = Text(text, style: style);
+        final button = TextButton.icon(
+          key: const ValueKey('unread-mark-read'),
+          onPressed: onMarkRead,
+          style: TextButton.styleFrom(
+              foregroundColor: Palette.onAccent, visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: _pad)),
+          icon: const Icon(Icons.done_all_rounded, size: _icon),
+          label: Text(read, style: on),
+        );
+        return _around(_beside(context, box.maxWidth - 16, style, read, on)
+            ? Row(children: [Expanded(child: words), button])
+            : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Padding(padding: const EdgeInsetsDirectional.only(top: 8, end: _pad), child: words),
+                Align(alignment: AlignmentDirectional.centerEnd, child: button),
+              ]));
+      });
+
+  Widget _around(Widget inside) => Padding(
         padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
         child: Material(
           color: Palette.accent,
@@ -917,24 +1027,7 @@ class UnreadBar extends StatelessWidget {
             key: const ValueKey('unread-bar'),
             borderRadius: BorderRadius.circular(8),
             onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.only(left: 12),
-              child: Row(children: [
-                Expanded(
-                  child: Text(text,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: Palette.onAccent, fontWeight: FontWeight.w700, fontSize: 13.5)),
-                ),
-                TextButton.icon(
-                  key: const ValueKey('unread-mark-read'),
-                  onPressed: onMarkRead,
-                  style: TextButton.styleFrom(foregroundColor: Palette.onAccent, visualDensity: VisualDensity.compact),
-                  icon: const Icon(Icons.done_all_rounded, size: 18),
-                  label: Text(Pure.appWords['mark_read'] as String, style: const TextStyle(fontWeight: FontWeight.w700)),
-                ),
-              ]),
-            ),
+            child: Padding(padding: const EdgeInsetsDirectional.only(start: _start), child: inside),
           )),
         ),
       );

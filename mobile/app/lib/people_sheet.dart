@@ -71,7 +71,7 @@ class PeopleSheet extends StatefulWidget {
   final Json msg;
   final Json Function(Json msg) of;
 
-  /// The label of the tab to open on.
+  /// The key of the tab to open on: a reaction's label.
   final String? open;
 
   @override
@@ -97,7 +97,7 @@ class _PeopleSheetState extends State<PeopleSheet> {
 
   Widget _sheet(BuildContext context, Json list) {
     final tabs = (list['tabs'] as List).cast<Json>();
-    final at = math.max(0, tabs.indexWhere((t) => t['label'] == tab));
+    final at = math.max(0, tabs.indexWhere((t) => t['key'] == tab));
     final rows = tabs.isEmpty ? const <Json>[] : (tabs[at]['rows'] as List).cast<Json>();
     final most = tabs.fold<int>(0, (n, t) => math.max(n, (t['rows'] as List).length));
     final rowHeight = math.max(52.0, MediaQuery.textScalerOf(context).scale(15) * 1.4 + 20);
@@ -153,15 +153,15 @@ class _PeopleSheetState extends State<PeopleSheet> {
         selected: on,
         label: t['spoken'] as String,
         excludeSemantics: true,
-        onTap: () => setState(() => tab = t['label'] as String),
+        onTap: () => setState(() => tab = t['key'] as String),
         child: Material(
           color: on ? Palette.on(context).mention : Palette.input,
           shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(24), side: BorderSide(color: on ? Palette.blurple : Colors.transparent)),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
-            key: ValueKey('people-tab-${t['label']}'),
-            onTap: () => setState(() => tab = t['label'] as String),
+            key: ValueKey('people-tab-${t['key']}'),
+            onTap: () => setState(() => tab = t['key'] as String),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14),
               child: Row(mainAxisSize: MainAxisSize.min, children: [

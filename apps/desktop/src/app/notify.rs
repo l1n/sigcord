@@ -42,6 +42,12 @@ mod reply_ui_tests;
 #[cfg(any(windows, test))]
 mod toast;
 
+/// The language changed: the system holds the buttons' words for us.
+pub fn words_changed() {
+    #[cfg(all(target_os = "macos", feature = "presage"))]
+    mac::words_changed();
+}
+
 /// How long to gather a burst before folding it (core's, as the phone's).
 pub(super) const GATHER: Duration = Duration::from_millis(notify_fold::GATHER_MS);
 const TOAST_FOR: Duration = Duration::from_secs(6);
@@ -659,8 +665,8 @@ impl GuildApp {
                         .text_color(t::text())
                         .cursor_pointer()
                         .hover(|s| s.bg(t::accent()).text_color(t::on_accent()))
-                        .child(guild_core::app_words::MARK_READ)
-                        .says(guild_core::app_words::MARK_READ)
+                        .child(guild_core::app_words::MARK_READ.text())
+                        .says(guild_core::app_words::MARK_READ.text())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Ok(gid) = group_id(&g) {
                                 this.client.mark_read(&gid);

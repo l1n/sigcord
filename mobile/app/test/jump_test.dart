@@ -37,11 +37,14 @@ List<Json> messages(int from, int to, {Map<int, int> quotes = const {}, Set<int>
 String keyOf(int i) => 'a${i % 3}:${1000 + i}';
 
 class _Chat extends StatefulWidget {
-  const _Chat({super.key, required this.initial, this.newAt, this.reverse = true, this.all, this.base = 1000});
+  const _Chat({super.key, required this.initial, this.newAt, this.reverse = true, this.all, this.base = 1000, this.waits = false});
   final List<Json> initial;
   final int base;
   final int? newAt;
   final bool reverse;
+
+  /// The chat waits for its newest message to be read (store.readWaits).
+  final bool waits;
 
   /// Everything, for paging back (null: nothing more).
   final List<Json>? all;
@@ -71,6 +74,9 @@ class _ChatState extends State<_Chat> {
         };
   Object visit = 1;
   int marked = 0;
+
+  /// Times the list said its newest message is in view.
+  int told = 0;
   final asked = <String>[];
 
   Future<bool> reachBack(String author, int at) async {
@@ -160,6 +166,7 @@ class _ChatState extends State<_Chat> {
                       newKey: newKey,
                       unread: unread,
                       present: widget.reverse,
+                      onNewest: widget.waits ? (_) => told++ : null,
                       onMarkRead: () => setState(() {
                         marked++;
                         unread = null;
@@ -305,6 +312,84 @@ void main() {
     expect(find.byKey(const ValueKey('unread-bar')), findsNothing);
     expect(onScreen(tester, 'on it'), isTrue);
     expect(onScreen(tester, 'message 25'), isTrue);
+  });
+
+  testWidgets('a chat opened at its NEW line stays there as a picture below it loads, near the newest too', (tester) async {
+    double under() => tester.getRect(find.byType(NewDivider)).top - listRect(tester).top;
+    // Two unread messages: all of it fits, the newest at the bottom.
+    var chat = await _pump(tester, _Chat(initial: messages(0, 60), newAt: 58));
+    expect(chat.jumps.atNewest, isTrue);
+    expect(under(), greaterThan(200));
+    // There's room above: the line goes up, the newest stays in view.
+    chat.grow(59);
+    await tester.pumpAndSettle();
+    expect(onScreen(tester, 'message 59'), isTrue);
+    expect(under(), greaterThan(8));
+    // Then not under the bar: 8 px from the top, however much more comes.
+    chat.grow(58);
+    await tester.pumpAndSettle();
+    expect(under(), closeTo(8, 0.1));
+    expect(onScreen(tester, 'message 58'), isTrue);
+
+    // One that opened a little up from the newest already.
+    await tester.pumpWidget(const SizedBox());
+    chat = await _pump(tester, _Chat(initial: messages(0, 60), newAt: 52));
+    final up = chat.jumps.controller.position;
+    expect(up.pixels, inInclusiveRange(1, ChatJumps.keepPlaceFrom), reason: 'the case this is about');
+    expect(under(), closeTo(8, 0.1));
+    chat.grow(59);
+    await tester.pumpAndSettle();
+    expect(under(), closeTo(8, 0.1));
+    // Someone types: a line under the list.
+    chat.setTyping(true);
+    await tester.pumpAndSettle();
+    expect(under(), closeTo(8, 0.1));
+    chat.setTyping(false);
+    await tester.pumpAndSettle();
+    expect(under(), closeTo(8, 0.1));
+  });
+
+  testWidgets('the NEW line is let go once the reader scrolls, writes, or a message comes in at the newest', (tester) async {
+    // Scrolled: at the newest, that one stays in view again.
+    var chat = await _pump(tester, _Chat(initial: messages(0, 60), newAt: 52));
+    await tester.drag(find.byType(HeldRows), const Offset(0, -200));
+    await tester.pumpAndSettle();
+    expect(chat.jumps.controller.position.pixels, 0);
+    chat.grow(59);
+    await tester.pumpAndSettle();
+    expect(onScreen(tester, 'message 59'), isTrue);
+    expect(chat.jumps.controller.position.pixels, 0);
+
+    // A message comes in: followed, as anywhere at the newest.
+    await tester.pumpWidget(const SizedBox());
+    chat = await _pump(tester, _Chat(initial: messages(0, 60), newAt: 54));
+    expect(chat.jumps.controller.position.pixels, 0);
+    for (var i = 60; i < 64; i++) {
+      chat.add(messages(i, i + 1).single);
+      await tester.pumpAndSettle();
+    }
+    expect(onScreen(tester, 'message 63'), isTrue);
+    expect(chat.jumps.controller.position.pixels, 0);
+
+    // The keyboard: what's being answered stays over it.
+    await tester.pumpWidget(const SizedBox());
+    chat = await _pump(tester, _Chat(initial: messages(0, 60), newAt: 54));
+    tester.view.viewInsets = FakeViewPadding(bottom: 250 * tester.view.devicePixelRatio);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpAndSettle();
+    expect(onScreen(tester, 'message 59'), isTrue);
+  });
+
+  testWidgets('"read only at the newest": the first unread message is never pushed out of sight and taken for read', (tester) async {
+    final chat = await _pump(tester, _Chat(initial: messages(0, 60), newAt: 52, waits: true));
+    chat.told = 0;
+    chat.grow(59);
+    await tester.pumpAndSettle();
+    expect(onScreen(tester, 'message 52'), isTrue);
+    expect(chat.told, 0, reason: 'the newest is out of view now: nothing says it was seen');
+    await tester.drag(find.byType(HeldRows), const Offset(0, -400));
+    await tester.pumpAndSettle();
+    expect(chat.told, greaterThan(0));
   });
 
   testWidgets('Jump to present: a screen up, or when newer messages come in below', (tester) async {

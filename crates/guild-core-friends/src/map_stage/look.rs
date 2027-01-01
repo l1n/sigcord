@@ -63,12 +63,12 @@ pub fn friend(f: &FriendView, now: u64) -> Look {
 /// Their card's lines ([`FriendView::facts`]) less what stands over them
 /// there already: their status, how far and how fresh, and the battery.
 pub fn rest(f: &FriendView, l: &Look) -> Vec<Fact> {
-    let (icon, line) = f.status.as_ref().map_or(("", String::new()), |s| (s.icon, s.line.to_lowercase()));
+    let (icon, place) = f.status.as_ref().map_or(("", None), |s| (s.icon, s.place.as_ref()));
     let said = |x: &Fact| match x.icon {
         "distance" => f.distance_m.is_some(),
         "updated" => !l.near.is_empty(),
         "battery" | "charging" => l.battery.is_some(),
-        "place" => line.contains(&x.text.to_lowercase()),
+        "place" => place.is_some() && place == f.place.as_ref(),
         "trip" => matches!(icon, "on_my_way" | "arriving"),
         // "Roughly here" says how roughly, too.
         "frozen" | "ghost" => icon == x.icon,

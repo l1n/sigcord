@@ -20,9 +20,12 @@ fn tag_pill(text: &str) -> Div {
     div().px_1p5().py_0p5().rounded(px(10.)).bg(t::hover_strong()).text_xs().text_color(t::text()).child(tw::line(text, px(14.)))
 }
 
+/// How wide a media post's tile is.
+const TILE: f32 = 220.;
+
 impl GuildApp {
     /// The post list that replaces a forum's messages.
-    pub(super) fn render_forum(&mut self, ch: &ChannelView, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_forum(&mut self, ch: &ChannelView, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let Ok(g) = group_id(&ch.group) else { return div().into_any_element() };
         let posts = self.client.threads(&g);
         // Core's filter (the phone's too): posts with any tag picked; a tag
@@ -70,70 +73,10 @@ impl GuildApp {
                 })))
             });
 
-        let mut list = div().id("forum-posts").flex_1().overflow_y_scroll().px_4().pb_4().flex().gap_2();
-        list = if media { list.flex_row().flex_wrap().content_start() } else { list.flex_col() };
-        for (i, p) in shown.iter().enumerate() {
-            if media {
-                let tile = self.media_tile(i, p, cx);
-                list = list.child(tile);
-                continue;
-            }
-            let id = p.id.clone();
-            // Core's words, the phone's too.
-            let lt = crate::local_time::local;
-            let foot = forum_words::post_words(p.count, &p.created_by_name, Some(lt(p.last_at)), lt(crate::local_time::now_ms()), crate::local_time::clock24());
-            // Ours on its way (or failed): its state in place of the replies.
-            let footer = match p.sending.clone() {
-                Some(s) => self.render_post_sending(i, p, &s, cx),
-                None => div()
-                    .pt_1()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .text_xs()
-                    .text_color(t::faint())
-                    .child(div().flex().items_center().gap_1().child(tw::icon("message-square", px(14.)).text_color(t::faint())).words(foot.replies))
-                    .child(tw::line(&foot.line, px(14.)))
-                    .into_any_element(),
-            };
-            let title = if p.sending.is_some() { t::muted() } else { t::text_strong() };
-            list = list.child(
-                div()
-                    .id(("post", i))
-                    .p_4()
-                    .rounded(px(8.))
-                    .bg(t::sidebar())
-                    .border_1()
-                    .border_color(t::border())
-                    .flex()
-                    .flex_col()
-                    .gap_1p5()
-                    .cursor_pointer()
-                    .hover(|s| s.border_color(t::faint()).bg(t::hover()))
-                    .when(p.archived, |d| d.opacity(0.7))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(div().flex_1().min_w(px(0.)).text_base().font_weight(FontWeight::BOLD).text_color(title).child(tw::line(&p.name, px(18.))))
-                            .when(p.archived, |d| d.child(tag_pill(forum_words::ARCHIVED))),
-                    )
-                    .when(!p.tags.is_empty(), |d| d.child(div().flex().flex_wrap().gap_1().children(p.tags.iter().map(|t| tag_pill(t)))))
-                    .when(!preview_of(p).is_empty(), |d| d.child(div().text_sm().text_color(t::muted()).line_clamp(2).text_ellipsis().child(SharedString::from(preview_of(p)))))
-                    .child(footer)
-                    .says(guild_core::spoken::line([p.name.clone(), preview_of(p), guild_core::forum_words::replies(p.count), p.created_by_name.clone()]))
-                    .on_click(cx.listener(move |this, _, w, cx| this.open_thread(id.clone(), w, cx)))
-                    // Developer Mode's ids (copy_ids.rs).
-                    .on_mouse_down(MouseButton::Right, {
-                        let p = ThreadView::clone(p);
-                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.open_thread_menu(&p, ev.position, cx))
-                    }),
-            );
-        }
-        if shown.is_empty() {
+        let list = div().id("forum-posts").flex_1().px_4();
+        let list = if shown.is_empty() {
             let empty = forum_words::empty(!posts.is_empty(), media);
-            list = list.child(
+            list.pb_4().flex().flex_col().child(
                 div()
                     .py_12()
                     .flex()
@@ -144,16 +87,97 @@ impl GuildApp {
                     .child(div().size(px(72.)).rounded_full().bg(t::sidebar()).flex().items_center().justify_center().child(tw::icon(if media { "image" } else { "message-square-text" }, px(36.)).text_color(t::faint())))
                     .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(empty.title))
                     .child(div().text_sm().text_color(t::muted()).words(empty.body)),
-            );
-        }
+            )
+            .into_any_element()
+        } else {
+            let mut long = self.nav.posts.take().unwrap_or_default();
+            // (The last has the room under a row as well.)
+            let list = list.pb_2();
+            let list = if media {
+                // Also of posts out of sight, as a chat's files are
+                // (downloads.rs, see_held).
+                for a in shown.iter().filter_map(|p| p.cover.as_ref()) {
+                    if !a.content_type.starts_with("video/") && self.comes(a) {
+                        self.attachment_image(&AttSrc::Remote(a.clone()), cx);
+                    }
+                }
+                // As many tiles to a row as there's room for.
+                let per = (((self.width_there() - 32. + long::GAP) / (TILE + long::GAP)) as usize).max(1);
+                let keys: Vec<_> = shown.chunks(per).map(|r| long::key(&r[0].id)).collect();
+                long.draw(&ch.group, list, &keys, window, cx, |r, cx| {
+                    let tiles = shown.iter().enumerate().skip(r * per).take(per).map(|(i, p)| self.media_tile(i, p, cx));
+                    div().flex().flex_wrap().gap(px(long::GAP)).children(tiles).into_any_element()
+                })
+            } else {
+                let keys: Vec<_> = shown.iter().map(|p| long::key(&p.id)).collect();
+                long.draw(&ch.group, list, &keys, window, cx, |i, cx| self.post_row(i, shown[i], cx))
+            };
+            self.nav.posts = Some(long);
+            list
+        };
         div().flex_1().min_h(px(0.)).flex().flex_col().child(top).child(list).into_any_element()
+    }
+
+    /// A post of a forum: its title, tags, first words, and who and how many.
+    fn post_row(&mut self, i: usize, p: &ThreadView, cx: &mut Context<Self>) -> AnyElement {
+        let id = p.id.clone();
+        // Core's words, the phone's too.
+        let lt = crate::local_time::local;
+        let foot = forum_words::post_words(p.count, &p.created_by_name, Some(lt(p.last_at)), lt(crate::local_time::now_ms()), crate::local_time::clock24());
+        // Ours on its way (or failed): its state in place of the replies.
+        let footer = match p.sending.clone() {
+            Some(s) => self.render_post_sending(i, p, &s, cx),
+            None => div()
+                .pt_1()
+                .flex()
+                .items_center()
+                .gap_3()
+                .text_xs()
+                .text_color(t::faint())
+                .child(div().flex().items_center().gap_1().child(tw::icon("message-square", px(14.)).text_color(t::faint())).words(foot.replies))
+                .child(tw::line(&foot.line, px(14.)))
+                .into_any_element(),
+        };
+        let title = if p.sending.is_some() { t::muted() } else { t::text_strong() };
+        div()
+            .id(("post", i))
+            .p_4()
+            .rounded(px(8.))
+            .bg(t::sidebar())
+            .border_1()
+            .border_color(t::border())
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .cursor_pointer()
+            .hover(|s| s.border_color(t::faint()).bg(t::hover()))
+            .when(p.archived, |d| d.opacity(0.7))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w(px(0.)).text_base().font_weight(FontWeight::BOLD).text_color(title).child(tw::line(&p.name, px(18.))))
+                    .when(p.archived, |d| d.child(tag_pill(forum_words::ARCHIVED))),
+            )
+            .when(!p.tags.is_empty(), |d| d.child(div().flex().flex_wrap().gap_1().children(p.tags.iter().map(|t| tag_pill(t)))))
+            .when(!preview_of(p).is_empty(), |d| d.child(div().text_sm().text_color(t::muted()).line_clamp(2).text_ellipsis().child(SharedString::from(preview_of(p)))))
+            .child(footer)
+            .says(guild_core::spoken::line([p.name.clone(), preview_of(p), guild_core::forum_words::replies(p.count), p.created_by_name.clone()]))
+            .on_click(cx.listener(move |this, _, w, cx| this.open_thread(id.clone(), w, cx)))
+            // Developer Mode's ids (copy_ids.rs).
+            .on_mouse_down(MouseButton::Right, {
+                let p = ThreadView::clone(p);
+                cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.open_thread_menu(&p, ev.position, cx))
+            })
+            .into_any_element()
     }
 
     /// A media post: its cover (picture, or a tile for a video), title,
     /// tags and replies. Ours on its way: the cover faded, with its upload
     /// (or "Couldn't send", Retry and Delete) over its foot, as a file's.
     fn media_tile(&mut self, i: usize, p: &ThreadView, cx: &mut Context<Self>) -> AnyElement {
-        const W: f32 = 220.;
+        const W: f32 = TILE;
         const H: f32 = 180.;
         let id = p.id.clone();
         let cover: AnyElement = match p.cover.clone() {

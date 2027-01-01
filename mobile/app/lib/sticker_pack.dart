@@ -260,7 +260,7 @@ class _StickerPackSheetState extends State<StickerPackSheet> {
           ),
         for (final i in _ids)
           TextButton.icon(
-            key: ValueKey('copy-${i['label']}'),
+            key: ValueKey('copy-${i['key']}'),
             onPressed: () => copyOnly(i['text'] as String? ?? '', Copying.text),
             icon: const Icon(Icons.tag_rounded, size: 18),
             label: Text(i['label'] as String? ?? ''),

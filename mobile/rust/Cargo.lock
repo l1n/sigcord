@@ -1314,6 +1314,7 @@ dependencies = [
  "base64 0.22.1",
  "emojis",
  "flate2",
+ "guild-tr",
  "hex",
  "image",
  "imbl",
@@ -1323,6 +1324,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "unicode-bidi",
  "unicode-segmentation",
  "uuid",
  "verified-garbage",
@@ -1542,6 +1544,10 @@ dependencies = [
  "url",
  "uuid",
 ]
+
+[[package]]
+name = "guild-tr"
+version = "0.1.0"
 
 [[package]]
 name = "guild-video-reactions"

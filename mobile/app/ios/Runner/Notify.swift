@@ -143,6 +143,10 @@ final class NotifyChannel: NSObject, UNUserNotificationCenterDelegate {
     let args = call.arguments as? [String: Any] ?? [:]
     let center = UNUserNotificationCenter.current()
     switch call.method {
+    // Another language was chosen in our Settings: the buttons, in it.
+    case "words":
+      center.setNotificationCategories(NotifyChannel.categories().union(NotifyChannel.askCategories()))
+      result(nil)
     case "request":
       var options: UNAuthorizationOptions = [.alert, .sound, .badge]
       // The notification itests ask without sound (scripts/notify-itest.sh,

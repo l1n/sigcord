@@ -376,8 +376,16 @@ impl MapScreen {
             // makes its location up, so it keeps the button everywhere.
             let os = guild_core::desktop_os::DesktopOs::current();
             let gap = if DEMO.load(Ordering::SeqCst) { None } else { os.missing(guild_core::desktop_os::Feature::Location) };
-            let this = os.this_one();
-            let this_cap = format!("{}{}", this[..1].to_uppercase(), &this[1..]);
+            let (chosen_there, stops) = match os {
+                guild_core::desktop_os::DesktopOs::Mac => (
+                    guild_core::tr!("Your phone sends your location, and who sees it is chosen there. This Mac sends nothing and doesn't look up where it is."),
+                    guild_core::tr!("Your phone then stops, and this Mac carries on with the same friends."),
+                ),
+                _ => (
+                    guild_core::tr!("Your phone sends your location, and who sees it is chosen there. This computer sends nothing and doesn't look up where it is."),
+                    guild_core::tr!("Your phone then stops, and this computer carries on with the same friends."),
+                ),
+            };
             // Whom this device knows we share with may still be buzzed.
             let mut rows = vec![];
             for (i, p) in self.view.shares.clone().into_iter().enumerate() {
@@ -396,12 +404,12 @@ impl MapScreen {
                         .flex_col()
                         .gap_2()
                         .child(div().flex().items_center().gap_2().child(tw::icon("smartphone", px(16.)).text_color(t::muted())).child(div().text_color(t::text_strong()).words("Shared from another of your devices")))
-                        .child(note(format!("Your phone sends your location, and who sees it is chosen there. {this_cap} sends nothing and doesn't look up where it is.")))
+                        .child(note(chosen_there))
                         .when_some(gap.clone(), |d, gap| d.child(note(gap)))
                         .when(gap.is_none(), |d| {
                             let label = if cfg!(target_os = "macos") { "Share My Location from This Mac" } else { "Share My Location from This Computer" };
                             d.child(Button::new("map-source-here").small().primary().label(label).on_click(cx.listener(|s, _, _, cx| s.set_source(true, cx))))
-                                .child(note(format!("Your phone then stops, and {this} carries on with the same friends.")))
+                                .child(note(stops))
                         }),
                 )
                 .children(rows);

@@ -195,6 +195,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Android's own made-up languages: en-XA for its words, as
+            // core's (docs/design/languages.md), and ar-XB, from right to
+            // left. In the phone's list once developer options are on.
+            pseudoLocalesEnabled = true
+        }
         release {
             // No signingConfig here: a build type's would override the
             // flavours'. Debug and profile builds keep the debug key.

@@ -20,6 +20,7 @@
 //! countdown {secs}                   → "now", "45s", "5m"
 //! expiry_tip {expires_at?, expires_in?, now} → "Disappears in 5m 3s"
 //! avatar_index {seed}                → 0..5 (the theme's avatarColors)
+//! gif_label_fits {w, h, text}        → whether the "GIF" label goes on a GIF drawn that big
 //! initials {name}                    → "AL", "🦉", "?"
 //! presence_label {state, me}         → "Online", "Do Not Disturb", "Invisible" / "Offline"
 //! when_label {at, now, clock24}      → "Today at 2:05 PM", "Mon, Dec 15 at 14:05"
@@ -51,7 +52,7 @@
 //! automod_words {words, text}        → [word] (typed AutoMod words added)
 //! join_input {text}                  → {kind: "link" | "vanity", value}
 //! template_preview {text}            → {name, summary, error}
-//! default_category {categories: [{id, name}], kind} → id or null
+//! default_category {categories: [{id, name, kinds}], kind} → id or null
 //! invite_choices {max_uses}          → {modes, expiries, max_uses}
 //! audit_groups                       → [{key, label}]
 //! update_config {text}               → {enabled, link, publishers, developer, error} (update.json)
@@ -176,6 +177,7 @@ enum PureReq {
     Countdown { secs: u64 },
     ExpiryTip { expires_at: Option<u64>, expires_in: Option<u32>, now: u64 },
     AvatarIndex { seed: String },
+    GifLabelFits { w: f32, h: f32, text: f32 },
     Initials { name: String },
     PresenceLabel { state: String, me: bool },
     WhenLabel { at: Local, now: Local, clock24: bool },
@@ -190,6 +192,7 @@ enum PureReq {
     GroupEndWords { reason: String },
     PeekWait { failures: u32 },
     ParseCallLink { text: String },
+    FromRight { text: String },
     CallLinkTitle { name: String },
     MapDistance { m: f64 },
     MapEta { secs: u32 },
@@ -207,7 +210,7 @@ enum PureReq {
     AutomodWords { #[serde(default)] words: Vec<String>, text: String },
     JoinInput { text: String },
     TemplatePreview { text: String },
-    DefaultCategory { categories: Vec<Category>, #[serde(default)] kind: String },
+    DefaultCategory { categories: Vec<admin_view::Shelf>, #[serde(default)] kind: String },
     InviteChoices { #[serde(default)] max_uses: Option<u32> },
     AuditGroups,
     UpdateConfig { text: String },
@@ -276,13 +279,6 @@ enum PureReq {
     Other,
 }
 
-/// A category, as the channel tree has it.
-#[derive(Deserialize)]
-struct Category {
-    id: String,
-    name: String,
-}
-
 /// A picked mention in the composer, in UTF-16 code units.
 #[derive(Deserialize)]
 struct Picked {
@@ -305,6 +301,7 @@ fn answer(r: PureReq) -> Option<Value> {
         PureReq::Countdown { secs } => json!(fmt::countdown(secs)),
         PureReq::ExpiryTip { expires_at, expires_in, now } => json!(fmt::expiry_tip(expires_at, expires_in, now)),
         PureReq::AvatarIndex { seed } => json!(fmt::avatar_index(&seed)),
+        PureReq::GifLabelFits { w, h, text } => json!(guild_core::media::gif_label_fits(w, h, text)),
         PureReq::Initials { name } => json!(fmt::initials(&name)),
         PureReq::PresenceLabel { state, me } => json!(fmt::presence_label(&state, me)),
         PureReq::WhenLabel { at, now, clock24 } => json!(when::when_label(at, now, clock24)),
@@ -321,6 +318,7 @@ fn answer(r: PureReq) -> Option<Value> {
         PureReq::GroupEndWords { reason } => json!(calls::group_end_words(&reason)),
         PureReq::PeekWait { failures } => json!(guild_core::calls::peek_wait_ms(failures)),
         PureReq::ParseCallLink { text } => json!(calls::parse_call_link(&text)),
+        PureReq::FromRight { text } => json!(guild_core::bidi::from_right(&text)),
         PureReq::CallLinkTitle { name } => json!(calls::link_title(&name)),
         PureReq::MapDistance { m } => json!(map::distance(m)),
         PureReq::MapEta { secs } => json!(map::eta(secs)),
@@ -342,8 +340,7 @@ fn answer(r: PureReq) -> Option<Value> {
         PureReq::JoinInput { text } => json!(admin_view::join_input(&text)),
         PureReq::TemplatePreview { text } => json!(admin_view::template_preview(&text)),
         PureReq::DefaultCategory { categories, kind } => {
-            let cats: Vec<(String, String)> = categories.into_iter().map(|c| (c.id, c.name)).collect();
-            json!(admin_view::default_category(&cats, admin_view::channel_kind(&kind)))
+            json!(admin_view::default_category(&categories, admin_view::channel_kind(&kind)))
         }
         PureReq::InviteChoices { max_uses } => json!(admin_view::invite_choices(max_uses)),
         PureReq::AuditGroups => json!(admin_view::AUDIT_GROUPS.iter().map(|(key, label)| json!({"key": key, "label": label})).collect::<Vec<_>>()),

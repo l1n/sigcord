@@ -374,8 +374,8 @@ pub fn shortcuts(mac: bool) -> Vec<(&'static str, String)> {
         ("Next or previous button", format!("Tab / {}", chord(mac, &["shift", "Tab"]))),
         ("Next or previous message or channel (on one)", format!("{} / {}", chord(mac, &["down"]), chord(mac, &["up"]))),
         ("What a right click opens", if mac { "⌃↩".to_string() } else { chord(mac, &["shift", "F10"]) }),
-        (guild_core::zoom::SHORTCUT, format!("{} / {}", chord(mac, &["cmd", "+"]), chord(mac, &["cmd", "−"]))),
-        (guild_core::zoom::SHORTCUT_ACTUAL, chord(mac, &["cmd", "0"])),
+        (guild_core::zoom::SHORTCUT.text(), format!("{} / {}", chord(mac, &["cmd", "+"]), chord(mac, &["cmd", "−"]))),
+        (guild_core::zoom::SHORTCUT_ACTUAL.text(), chord(mac, &["cmd", "0"])),
         ("Debug log", chord(mac, &["cmd", "shift", "L"])),
         ("Show these shortcuts", chord(mac, &["cmd", "/"])),
     ]
@@ -400,6 +400,9 @@ pub struct NavState {
     pub(super) composer_live: bool,
     /// Where each channel was scrolled to (spots.rs).
     pub(super) spots: super::spots::Spots,
+    /// The open pins' and forum's rows (long.rs).
+    pub(super) pins: Option<super::long::Long>,
+    pub(super) posts: Option<super::long::Long>,
 }
 
 impl GuildApp {
@@ -747,7 +750,7 @@ impl GuildApp {
         let rows = shortcuts(cfg!(target_os = "macos"));
         window.open_dialog(cx, move |d, _, _| {
             // Taller than a small window: it scrolls.
-            let list = div().id("shortcuts").max_h(px(560.)).overflow_y_scroll().flex().flex_col().gap_1().children(rows.iter().map(|(what, keys)| {
+            let list = div().id("shortcuts").max_h(px(560.)).overflow_y_scroll().flex().flex_col().gap_1().children(rows.iter().enumerate().map(|(i, (what, keys))| {
                 div()
                     .flex()
                     .items_center()
@@ -756,7 +759,7 @@ impl GuildApp {
                     .py_1p5()
                     .border_b_1()
                     .border_color(t::border())
-                    .id(*what)
+                    .id(("shortcut", i))
                     .role(Role::Label)
                     .aria_value(says::of(what, keys))
                     .child(div().text_color(t::text()).child(*what))

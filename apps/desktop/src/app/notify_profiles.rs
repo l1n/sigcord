@@ -88,11 +88,11 @@ impl GuildApp {
                 div()
                     .flex_1()
                     .min_w(px(0.))
-                    .child(div().text_sm().text_color(t::text_strong()).child(page::TITLE))
+                    .child(div().text_sm().text_color(t::text_strong()).child(page::TITLE.text()))
                     .children(on.map(|s| div().text_xs().text_color(t::green()).truncate().child(SharedString::from(format!("{} · {}", s.name, s.line))))),
             )
             .child(tw::icon("chevron-right", px(14.)).text_color(t::muted()))
-            .says(page::TITLE)
+            .says(page::TITLE.text())
             .on_click(cx.listener(|this, _, _, cx| {
                 this.profiles.open = true;
                 cx.notify();

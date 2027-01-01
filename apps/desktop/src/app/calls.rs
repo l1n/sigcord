@@ -20,11 +20,6 @@ fn icon_of(c: &CallView) -> &'static str {
     }
 }
 
-/// Core's wording, without its leading 📞 (the line has its own icon).
-pub(super) fn call_text(c: &CallView) -> String {
-    c.text.trim_start_matches(['📞', '\u{fe0f}']).trim_start().to_string()
-}
-
 impl GuildApp {
     pub(super) fn render_call_line(&mut self, ix: usize, m: &MessageView, c: &CallView, cx: &mut Context<Self>) -> AnyElement {
         // A group call under way: join it here (any channel's group can
@@ -97,7 +92,7 @@ impl GuildApp {
                     .bg(t::alone(t::sidebar()))
                     .when(c.state == "ringing", |d| d.border_1().border_color(t::accent()))
                     .child(badge)
-                    .child(div().min_w(px(0.)).text_sm().font_weight(FontWeight::MEDIUM).text_color(color).child(tw::line(&call_text(c), px(18.))))
+                    .child(div().min_w(px(0.)).text_sm().font_weight(FontWeight::MEDIUM).text_color(color).child(tw::line(&c.line, px(18.))))
                     .children(join)
                     .child(div().flex_none().text_xs().text_color(t::faint()).child(SharedString::from(crate::local_time::when_label(m.sent_at)))),
             )
@@ -120,13 +115,11 @@ mod tests {
     use core::prelude::v1::test;
 
     #[test]
-    fn icons_and_text() {
-        let c = |state: &str, video: bool, group: bool, outgoing: bool, text: &str| CallView { state: state.into(), video, group, outgoing, text: text.into() };
-        assert_eq!(icon_of(&c("missed", false, false, false, "")), "phone-missed");
-        assert_eq!(icon_of(&c("ringing", true, false, false, "")), "video");
-        assert_eq!(icon_of(&c("started", false, true, false, "")), "phone-call");
-        assert_eq!(icon_of(&c("unanswered", false, false, true, "")), "phone-outgoing");
-        assert_eq!(call_text(&c("missed", false, false, false, "📞 Missed voice call")), "Missed voice call");
-        assert_eq!(call_text(&c("started", false, true, false, "Ada started a group call")), "Ada started a group call");
+    fn icons() {
+        let c = |state: &str, video: bool, group: bool, outgoing: bool| CallView { state: state.into(), video, group, outgoing, ..Default::default() };
+        assert_eq!(icon_of(&c("missed", false, false, false)), "phone-missed");
+        assert_eq!(icon_of(&c("ringing", true, false, false)), "video");
+        assert_eq!(icon_of(&c("started", false, true, false)), "phone-call");
+        assert_eq!(icon_of(&c("unanswered", false, false, true)), "phone-outgoing");
     }
 }

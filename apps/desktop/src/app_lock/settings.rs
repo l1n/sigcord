@@ -46,7 +46,7 @@ fn row(id: &'static str, r: Row, change: fn(bool) -> Change) -> Div {
 fn when(rows: LockRows) -> Div {
     let mut picks = div().pt_2().flex().flex_wrap().gap_2();
     for (i, c) in rows.after.into_iter().enumerate() {
-        let (secs, on) = (c.secs, c.label == rows.after_label);
+        let (secs, on) = (c.secs, c.on);
         picks = picks.child(
             div()
                 .id(("app-lock-after", i))

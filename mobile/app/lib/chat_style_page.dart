@@ -624,8 +624,9 @@ class _ColorEditorPageState extends State<ColorEditorPage> {
               _second = false;
             })),
         if (gradient) two(ends, _second, (on) => setState(() => _second = on)),
-        _Track(label: e['hue'] as String, said: slide('hue'), colors: (tracks['hues'] as List).cast<int>(), value: tone['hue'] as int, max: 359, onChanged: (v) => _tone('hue', v)),
+        _Track(name: 'hue', label: e['hue'] as String, said: slide('hue'), colors: (tracks['hues'] as List).cast<int>(), value: tone['hue'] as int, max: 359, onChanged: (v) => _tone('hue', v)),
         _Track(
+            name: 'saturation',
             label: e['saturation'] as String,
             said: slide('saturation'),
             colors: (tracks['saturations'] as List).cast<int>(),
@@ -634,6 +635,7 @@ class _ColorEditorPageState extends State<ColorEditorPage> {
             onChanged: (v) => _tone('saturation', v)),
         if (gradient)
           _Track(
+            name: 'direction',
             label: e['direction'] as String,
             said: said['direction'] as Json,
             value: _draft['degrees'] as int,
@@ -648,8 +650,9 @@ class _ColorEditorPageState extends State<ColorEditorPage> {
 
 /// A slider under the colours it goes through.
 class _Track extends StatelessWidget {
-  const _Track({required this.label, required this.said, required this.value, required this.max, required this.onChanged, this.colors = const [], this.step});
-  final String label;
+  const _Track({required this.name, required this.label, required this.said, required this.value, required this.max, required this.onChanged, this.colors = const [], this.step});
+  /// Which of them, and what it's called.
+  final String name, label;
 
   /// guild_core::chat_style::custom::Slide.
   final Json said;
@@ -686,7 +689,7 @@ class _Track extends StatelessWidget {
             onIncrease: _go('up'),
             onDecrease: _go('down'),
             child: Slider(
-              key: ValueKey('slide-$label'),
+              key: ValueKey('slide-$name'),
               value: value.clamp(0, max).toDouble(),
               max: max.toDouble(),
               divisions: max ~/ (step ?? 1),

@@ -2,7 +2,7 @@
 # ./dev test-all: every suite at once, four groups in parallel, each into its
 # own log in build/logs/test-<group>.log:
 #
-#   core     guild-core and its pieces, guild-admind, guild-signalcli,
+#   core     guild-core and its pieces, guild-tr (no words left bare), guild-admind, guild-signalcli,
 #            guild-video-reactions, guild-log, web-std and web-crypto
 #   desktop  apps/desktop: guild-desktop (demo and mock), guild-map and guild-keystore, with the
 #            `screenshot` feature ./dev ui and shots build, so its own unit tests
@@ -64,7 +64,7 @@ filter_of() {
 # Each group's crates and features. The same for every run, filtered or
 # not: cargo resolves features over the crates named, and another set would
 # build everything again beside the first.
-core_args=(-p guild-core -p guild-core-base -p guild-core-files -p guild-core-signal -p guild-core-screens -p guild-core-friends -p guild-core-calls -p guild-core-engine -p guild-admind -p guild-signalcli -p guild-video-reactions -p guild-log -p web-std -p web-crypto)
+core_args=(-p guild-tr -p guild-core -p guild-core-base -p guild-core-files -p guild-core-signal -p guild-core-screens -p guild-core-friends -p guild-core-calls -p guild-core-engine -p guild-admind -p guild-signalcli -p guild-video-reactions -p guild-log -p web-std -p web-crypto)
 desktop_args=(-p guild-desktop -p guild-map -p guild-keystore --features guild-desktop/screenshot --config dev-loop.toml)
 mobile_args=(-p guild-presage -p guild-ffi --features guild-ffi/presage --offline)
 

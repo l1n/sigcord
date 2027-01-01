@@ -28,5 +28,8 @@ object Pure {
     }
 
     /** A chat notification's buttons: {mark_read, reply, send, reply_placeholder}. */
-    val notifyButtons: JSONObject by lazy { call("notify_buttons") as? JSONObject ?: JSONObject() }
+    val notifyButtons: JSONObject get() = call("notify_buttons") as? JSONObject ?: JSONObject()
+
+    /** Our notification channels' names: {messages, messages_about, reactions}. */
+    val notifyChannels: JSONObject get() = call("notify_channels") as? JSONObject ?: JSONObject()
 }

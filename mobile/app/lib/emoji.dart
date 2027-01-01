@@ -165,9 +165,18 @@ String spokenSegments(String text, List<Json> segs) => !segs.any((s) => s['t'] =
     ? text
     : [for (final s in segs) s['t'] == 'custom' ? ' ${Pure.spokenEmoji(s['name'] as String? ?? '')} ' : s['text'] ?? ''].join().trim();
 
+/// Which way [text] is read, if it has Arabic or Hebrew in it: core says by
+/// its first letter (docs/design/right-to-left.md). Null for all other text,
+/// which goes the app's way; core isn't asked about it.
+TextDirection? directionOf(String text) {
+  bool maybe(int u) => u >= 0x590 && u < 0x900 || u >= 0xD802 && u < 0xD83C || u >= 0xFB1D && u < 0xFF00;
+  if (!text.codeUnits.any(maybe)) return null;
+  return Pure.fromRight(text) ? TextDirection.rtl : TextDirection.ltr;
+}
+
 /// Any string (names, labels, topics) with its emoji drawn as Twemoji.
 class EmojiText extends StatelessWidget {
-  const EmojiText(this.text, {super.key, required this.store, this.style, this.maxLines, this.overflow, this.emojiSize, this.textAlign});
+  const EmojiText(this.text, {super.key, required this.store, this.style, this.maxLines, this.overflow, this.emojiSize, this.textAlign, this.ours = false});
   final String text;
   final GuildStore store;
   final TextStyle? style;
@@ -176,13 +185,19 @@ class EmojiText extends StatelessWidget {
   final double? emojiSize;
   final TextAlign? textAlign;
 
+  /// A phrase of ours with a name in it ("… is typing"): it goes the app's
+  /// way, whatever the name it begins with.
+  final bool ours;
+
   @override
   Widget build(BuildContext context) {
     final st = DefaultTextStyle.of(context).style.merge(style);
     final size = emojiSize ?? (st.fontSize ?? 14) * 1.25;
     final segs = store.segmentsOf(text) ?? pendingSegments(text);
-    return Text.rich(
+    final direction = ours ? null : directionOf(text);
+    final shown = Text.rich(
       TextSpan(children: emojiSpans(store, segs, size)),
+      textDirection: direction,
       // One text for a screen reader: its pictures split it into pieces.
       semanticsLabel: spokenSegments(text, segs),
       style: style,
@@ -190,6 +205,10 @@ class EmojiText extends StatelessWidget {
       overflow: overflow,
       textAlign: textAlign,
     );
+    if (direction != TextDirection.rtl || textAlign != null || DefaultTextStyle.of(context).textAlign != null) return shown;
+    // On one row it stays where names are, at the left. It starts at the
+    // right where it takes more, and so all the width.
+    return Align(alignment: Alignment.topLeft, widthFactor: 1, heightFactor: 1, child: shown);
   }
 }
 

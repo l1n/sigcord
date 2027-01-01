@@ -138,7 +138,9 @@ List<String> wrong(WidgetTester tester) {
     for (final o in all) {
       if (h.pressed && o.pressed && around.contains(o.node) && _covers(h.place, o.place)) out.add('covers what it\'s in: $h over "${o.words}"');
     }
-    final parts = h.words.split('\n').map((p) => p.trim()).where((p) => p.length > 2).toList();
+    // (A safety number's groups of digits are the same now and then, by
+    // chance: it's another number each run.)
+    final parts = h.words.split('\n').map((p) => p.trim()).where((p) => p.length > 2 && !RegExp(r'^\d+$').hasMatch(p)).toList();
     for (final (n, p) in h.kind == 'text field' ? const <(int, String)>[] : parts.indexed) {
       if (parts.indexed.any((o) => o.$1 != n && (o.$2.startsWith('$p, ') || o.$2 == p && o.$1 < n))) out.add('says "$p" twice: $h');
     }

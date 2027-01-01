@@ -10,7 +10,7 @@
 
 use super::wire::{Payload, WireMode};
 use super::{geo, words, Aci, Fix, FriendMap, Out, Person, Share, ShareMode};
-use crate::report::and_list;
+use crate::tr;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -683,7 +683,7 @@ impl FriendMap {
         if whom.is_empty() {
             return None;
         }
-        let names = and_list(&whom.iter().map(|a| name(a)).collect::<Vec<_>>());
+        let names = crate::lang::list(&whom.iter().map(|a| name(a)).collect::<Vec<_>>());
         let why = match here.iter().map(|h| h.1).find(|w| *w == Why::Area).or(here.first().map(|h| h.1)) {
             Some(Why::Area | Why::FrozenArea) => "You're in a protected area.",
             Some(Why::Elsewhere) => "You're not in the same city.",
@@ -744,6 +744,11 @@ impl FriendMap {
         let (close, city) = (rules.is_close(who), rules.city_of(who));
         let mode = share.mode.filter(|_| share.until.is_none_or(|u| now < u));
         let usual = if close { None } else { rules.city.0 };
+        let as_usual = match usual {
+            None => tr!("Usual: as shared"),
+            Some(Instead::Approximate) => tr!("Usual: roughly"),
+            Some(Instead::Nothing) => tr!("Usual: nothing"),
+        };
         let choice = |c: City, label: &str| Choice { id: c.id(), label: label.into(), chosen: c == city };
         PersonRulesView {
             shown: mode.is_some_and(|m| m != ShareMode::Ghost),
@@ -751,7 +756,7 @@ impl FriendMap {
             city: Choices {
                 label: "In another city",
                 note: CITY_NOTE,
-                choices: vec![choice(City::Usual, &format!("Usual: {}", words::instead(usual).to_lowercase())), choice(City::Off, words::instead(None)), choice(City::Approximate, words::instead(Some(Instead::Approximate))), choice(City::Nothing, words::instead(Some(Instead::Nothing)))],
+                choices: vec![choice(City::Usual, as_usual), choice(City::Off, words::instead(None)), choice(City::Approximate, words::instead(Some(Instead::Approximate))), choice(City::Nothing, words::instead(Some(Instead::Nothing)))],
             },
             city_shown: matches!(mode, Some(ShareMode::Precise | ShareMode::Approximate)),
             now: mode.and_then(|m| self.rule_line(&rules, who, m, share, now)),

@@ -207,14 +207,14 @@ class _QuickSwitcherState extends State<QuickSwitcher> {
     final mentions = it['mentions'] as int? ?? 0;
     final unread = (it['unread'] as int? ?? 0) > 0 && it['muted'] != true;
     final style = TextStyle(fontSize: 16, color: Palette.header, fontWeight: mentions > 0 || unread ? FontWeight.w700 : FontWeight.w500);
-    Widget text(String s, TextStyle st) => store == null
+    Widget text(String s, TextStyle st, {bool ours = false}) => store == null
         ? Text(s, maxLines: 1, overflow: TextOverflow.ellipsis, style: st)
-        : EmojiText(s, store: store, maxLines: 1, overflow: TextOverflow.ellipsis, style: st);
+        : EmojiText(s, store: store, ours: ours, maxLines: 1, overflow: TextOverflow.ellipsis, style: st);
     return Said(it['spoken'] as String? ?? name, onTap: () => widget.onPick(it), child: ListTile(
       key: ValueKey('switch:${it['kind']}:${it['id']}'),
       leading: SizedBox(width: 36, child: Center(child: _icon(it))),
       title: text(name, style),
-      subtitle: where.isEmpty ? null : text(where, TextStyle(fontSize: 12.5, color: Palette.muted)),
+      subtitle: where.isEmpty ? null : text(where, TextStyle(fontSize: 12.5, color: Palette.muted), ours: true),
       trailing: mentions > 0
           ? Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),

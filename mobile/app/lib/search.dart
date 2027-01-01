@@ -270,7 +270,7 @@ class SearchHitRow extends StatelessWidget {
                 // The text (a poll's is its question, below), then core's
                 // preview line, as the inbox draws (the computer's too).
                 if (m['poll'] == null && spansOf(m).isNotEmpty)
-                  MessageText(store: store, spans: spansOf(m), size: 18, maxLines: 4, groupMentions: ((m['group_mentions'] as List?) ?? const []).cast<Json>()),
+                  MessageText(store: store, spans: spansOf(m), rightToLeft: rightToLeftOf(m), size: 18, maxLines: 4, groupMentions: ((m['group_mentions'] as List?) ?? const []).cast<Json>()),
                 if (hit['preview'] case final String p)
                   EmojiText(p, store: store, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.muted, fontStyle: FontStyle.italic)),
               ]),

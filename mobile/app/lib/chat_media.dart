@@ -26,6 +26,7 @@ import 'rich.dart' show openLink;
 import 'row_sheet.dart';
 import 'screen_reader.dart' show HeldMenu;
 import 'store.dart';
+import 'text_spacing.dart';
 import 'theme.dart';
 import 'voice.dart' show VoicePlayer;
 
@@ -60,8 +61,8 @@ class ChatMediaScreen extends StatelessWidget {
       child: Scaffold(
         appBar: AppBar(
           title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(words['title'] as String, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-            if (name.isNotEmpty) Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: Palette.muted)),
+            Text(words['title'] as String, style: textAt(context, 17).copyWith(fontWeight: FontWeight.w700)),
+            if (name.isNotEmpty) Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: textAt(context, 12).copyWith(color: Palette.muted)),
           ]),
           bottom: TabBar(
             isScrollable: true,

@@ -2,6 +2,9 @@
 //! steps ⌘+ and ⌘− go through, Discord's, and the words. The app only
 //! applies it. The phones have none: they follow the system's text size.
 
+use crate::lang::Word;
+use crate::{tr, word};
+
 /// In percent of actual size, smallest first.
 pub const STEPS: [u16; 11] = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200];
 
@@ -31,9 +34,9 @@ impl Turn {
     /// The View menu's items, in the words Mac apps use.
     pub fn label(self) -> &'static str {
         match self {
-            Turn::In => "Zoom In",
-            Turn::Out => "Zoom Out",
-            Turn::Actual => "Actual Size",
+            Turn::In => tr!("Zoom In"),
+            Turn::Out => tr!("Zoom Out"),
+            Turn::Actual => tr!("Actual Size"),
         }
     }
 }
@@ -63,16 +66,16 @@ pub fn label(percent: u16) -> String {
 
 /// What a screen reader says as it changes.
 pub fn spoken(percent: u16) -> String {
-    format!("Zoom {}", label(percent))
+    tr!("Zoom {percent}", percent = label(percent))
 }
 
 /// Settings, under Appearance.
-pub const TITLE: &str = "Zoom level";
-pub const ABOUT: &str = "How big everything in the window is. Only on this computer.";
+pub const TITLE: Word = word!("Zoom level");
+pub const ABOUT: Word = word!("How big everything in the window is. Only on this computer.");
 
 /// The shortcut list's two lines.
-pub const SHORTCUT: &str = "Make everything bigger or smaller";
-pub const SHORTCUT_ACTUAL: &str = "Everything at its actual size";
+pub const SHORTCUT: Word = word!("Make everything bigger or smaller");
+pub const SHORTCUT_ACTUAL: Word = word!("Everything at its actual size");
 
 #[cfg(test)]
 mod tests {

@@ -4,8 +4,9 @@ This is `gpui-pre` 0.3.16 from crates.io (sha256
 `1187be100b89c72fde97a3cff45523ea097e8bce74e798d9395f96fdda0ff01c`), the
 gpui-pre snapshot of Zed's `gpui` crate, Apache-2.0 (see `LICENSE-APACHE`).
 The patch gives the app a zoom: everything in its windows drawn bigger or
-smaller (docs/design/zoom.md). `sigcord.patch` is the whole diff against the
-published files.
+smaller (docs/design/zoom.md), and puts Arabic and Hebrew that take more than
+one row in their order (docs/design/right-to-left.md). `sigcord.patch` is the
+whole diff against the published files.
 
 `apps/desktop/Cargo.toml` swaps it in for the crates.io one:
 
@@ -26,8 +27,8 @@ markers.
 ## The patch
 
 Every change is marked `sigcord:` or is one of the turns below, by
-`from_points` or `to_points`. All of it is in `src/window/zoom.rs`, new, but
-for the lines that call it.
+`from_points` or `to_points`. The zoom is all in `src/window/zoom.rs`, new,
+but for the lines that call it.
 
 - **The zoom** (`src/window/zoom.rs`). `App::set_window_zoom` sets it for
   every window, open or opened later, and `App::window_zoom` and
@@ -60,7 +61,15 @@ for the lines that call it.
   gives the system. The test that all there is to press stays in reach in
   the smallest window goes by them (`clicks_ui_tests/small_window.rs`).
 
-At 1 nothing is turned: the values go through as they came.
+- **Text from right to left, wrapped** (`src/text_system/both_ways.rs`, new;
+  called in `line_layout.rs`, `layout_wrapped_line`, and `line.rs`). GPUI
+  shapes a whole line and cuts it where its glyphs, from the left, go past
+  the width, so an Arabic sentence had its last words on the first row. With
+  a letter of those scripts in it, and only if it wraps, it's cut as it's
+  read, each row is shaped by itself, and the rows start at the right edge
+  if its first letter says so (`WrappedLineLayout::from_right`).
+
+At a zoom of 1 nothing is turned: the values go through as they came.
 
 Not turned: `set_exclusive_zone` and `set_exclusive_edge` (Wayland's layer
 shell, which the app has none of), and a display's bounds, which are no
@@ -77,7 +86,8 @@ test platform sends its events through the same `on_input`.
 ## Updating gpui-pre
 
 1. Check whether upstream GPUI has a zoom for a whole window by now (Zed
-   only scales its text): then drop this.
+   only scales its text), and wraps text from right to left in its order
+   (`compute_wrap_boundaries` says what it lacks): then drop that part.
 2. Take the new version from crates.io (the one gpui-kit pins):
    `cargo fetch` puts it under `~/.cargo/registry/src/*/gpui-pre-<ver>`.
    Copy the files named above, and take the targets left out from its

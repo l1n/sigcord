@@ -357,8 +357,8 @@ class OldAppTile extends StatelessWidget {
             ? const SizedBox.shrink()
             : ListTile(
                 leading: const Icon(Icons.drive_file_move_outlined),
-                title: Text(old.stopped ? 'Uninstall the old sigcord' : 'The old sigcord'),
-                subtitle: Text(old.stopped ? 'It has stopped. In Android’s App info, tap Uninstall.' : 'Still running on this phone. What you can do'),
+                title: Text(Pure.settingsTitle(old.stopped ? 'old_app_stopped' : 'old_app')),
+                subtitle: Text(Pure.settingsNote(old.stopped ? 'old_app_stopped' : 'old_app')),
                 onTap: () => old.stopped ? old.native.info(other: true) : openOldApp(old),
               ),
       );

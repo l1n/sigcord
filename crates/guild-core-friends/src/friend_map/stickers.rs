@@ -11,6 +11,7 @@
 use super::{geo, FriendMap, MapEvent, Out, Person};
 use crate::backend::Sticker;
 use crate::ids::{Aci, PackRef};
+use crate::tr;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use unicode_segmentation::UnicodeSegmentation as _;
@@ -494,10 +495,14 @@ impl FriendMap {
                 };
                 let where_ = match (&by, s.p) {
                     (_, Some(_)) => "At this spot".to_string(),
-                    (Some(f), None) => format!("By {} pin", crate::report::possessive(&name(f))),
-                    (None, None) => "By your pin".into(),
+                    (Some(f), None) => match name(f) {
+                        // English writes a name that ends in "s" its own way.
+                        name if name.ends_with('s') => tr!("By {name}' pin"),
+                        name => tr!("By {name}'s pin"),
+                    },
+                    (None, None) => tr!("By your pin").into(),
                 };
-                let names = |to: &BTreeSet<Aci>| crate::report::and_list(&to.iter().map(name).collect::<Vec<_>>());
+                let names = |to: &BTreeSet<Aci>| crate::lang::list(&to.iter().map(name).collect::<Vec<_>>());
                 StickerView {
                     id: s.id,
                     mine: from.is_none(),
@@ -617,7 +622,9 @@ pub const SHELF_EMOJI: usize = 120;
 pub fn editor(pin: Option<&str>) -> Editor {
     Editor {
         title: match pin {
-            Some(n) => format!("A sticker by {} pin", crate::report::possessive(n)),
+            // English writes a name that ends in "s" its own way.
+            Some(name) if name.ends_with('s') => tr!("A sticker by {name}' pin"),
+            Some(name) => tr!("A sticker by {name}'s pin"),
             None => "A sticker at this spot".into(),
         },
         note: match pin {

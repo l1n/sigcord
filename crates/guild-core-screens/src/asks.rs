@@ -257,18 +257,9 @@ pub fn delete_role_confirm(name: &str, holders: u32, orphaned: &[String]) -> Con
     };
     let mut body = format!("Are you sure you want to delete the {name} role? {who} lose it. This can't be undone.");
     if !orphaned.is_empty() {
-        body.push_str(&format!(" Only administrators will still see {}.", and_list(orphaned)));
+        body.push_str(&format!(" Only administrators will still see {}.", crate::lang::list(orphaned)));
     }
     ask("Delete Role".into(), body, "Delete Role", true)
-}
-
-/// "a", "a and b", "a, b and c".
-fn and_list(items: &[String]) -> String {
-    match items {
-        [] => String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    }
 }
 
 /// Removing a server's custom emoji: `:name:` stays in messages as text

@@ -6,12 +6,15 @@ use super::{weather, FriendView, MapEvent};
 use crate::backend::BackendError;
 use serde::Serialize;
 
+/// Until this old, something was just now (ms).
+pub const JUST_NOW_MS: u64 = 45_000;
+
 /// "just now", "5 min ago", "3 h ago", "2 d ago".
 pub fn ago(ms: u64, now: u64) -> String {
     let s = now.saturating_sub(ms) / 1000;
     match s {
-        0..=44 => "just now".into(),
-        45..=3599 => format!("{} min ago", ((s + 30) / 60).min(59)),
+        _ if now.saturating_sub(ms) < JUST_NOW_MS => "just now".into(),
+        ..=3599 => format!("{} min ago", ((s + 30) / 60).min(59)),
         3600..=86_399 => format!("{} h ago", s / 3600),
         _ => format!("{} d ago", s / 86_400),
     }
@@ -192,7 +195,7 @@ pub fn facts_for(you: &str, f: &FriendView, now: u64) -> Vec<Fact> {
         fact("speed", format!("{} km/h", (s * 3.6).round() as u32));
     }
     if let Some(wx) = f.weather {
-        fact("weather", format!("{}, {}", temperature(wx.t), wx.sky().to_lowercase()));
+        fact("weather", wx.line());
     }
     if let Some(tr) = &f.trip {
         let mut line = if tr.you { format!("On the way to {you}") } else { format!("On the way to {}", tr.n) };
@@ -306,5 +309,16 @@ mod tests {
             ("together", "With you now · together 2 times"),
         ];
         assert_eq!(said, want.map(|(i, t)| (i, t.to_string())));
+    }
+
+    /// Said in two places, on its own and after the temperature: the same
+    /// skies, in the same words.
+    #[test]
+    fn the_sky_after_the_temperature() {
+        for c in 0..=120 {
+            let w = Weather { t: 12.6, c };
+            let small = w.sky().to_lowercase();
+            assert_eq!(w.line(), if small.is_empty() { "13°C".into() } else { format!("13°C, {small}") }, "{c}");
+        }
     }
 }

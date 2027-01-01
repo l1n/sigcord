@@ -68,6 +68,8 @@ pub(super) struct Note {
 enum Job {
     Show(Note),
     Dismiss(String),
+    /// The language changed.
+    Words,
 }
 
 /// Posts and withdrawals, in order, off the main thread: the center's
@@ -125,6 +127,11 @@ fn drop_photo(photo: Option<PathBuf>) {
     }
 }
 
+/// The buttons the Mac holds for us, in the language there is now.
+pub(super) fn words_changed() {
+    send(Job::Words);
+}
+
 /// Put our delegate in front of GPUI's and start posting. Main thread,
 /// after GPUI's delegate is set; false (GPUI's buttons are used) if it
 /// isn't.
@@ -173,6 +180,12 @@ fn setup(center: &UNUserNotificationCenter) {
         }
     });
     center.requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound, &asked);
+    categories(center);
+}
+
+/// The buttons, which the Mac keeps with their words: again when those
+/// change.
+fn categories(center: &UNUserNotificationCenter) {
 
     let action = |id: &str, title: &str| UNNotificationAction::actionWithIdentifier_title_options(&NSString::from_str(id), &NSString::from_str(title), UNNotificationActionOptions::empty());
     // Core's words, as every app's notifications say them.
@@ -200,6 +213,8 @@ fn ours_in_place(center: &UNUserNotificationCenter) -> bool {
 
 /// Where notifications are up: the system's center, or a test's.
 trait Desk {
+    /// The buttons again, in other words.
+    fn words_changed(&self) {}
     fn is_up(&self, tag: &str) -> bool;
     /// Done once it's up.
     fn post(&self, note: Note);
@@ -211,10 +226,15 @@ fn work(desk: &(impl Desk + ?Sized), job: Job) {
         Job::Show(note) if note.quiet && !desk.is_up(&note.tag) => drop_photo(note.photo),
         Job::Show(note) => desk.post(note),
         Job::Dismiss(tag) => desk.remove(&tag),
+        Job::Words => desk.words_changed(),
     }
 }
 
 impl Desk for UNUserNotificationCenter {
+    fn words_changed(&self) {
+        categories(self);
+    }
+
     fn is_up(&self, tag: &str) -> bool {
         let (tx, up) = channel();
         let tag = tag.to_string();

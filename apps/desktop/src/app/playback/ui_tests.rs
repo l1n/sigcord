@@ -226,6 +226,36 @@ fn a_video_in_the_chat_then_the_viewer(cx: &mut TestAppContext) {
     assert!(status(&w, cx).is_none());
 }
 
+/// The window made bigger, or the app zoomed in, the video isn't left at the
+/// size it was opened at: opened again, it's where it was, as it was.
+#[gpui_kit::test]
+fn a_video_drawn_bigger_is_opened_again_where_it_was(cx: &mut TestAppContext) {
+    let (w, cx) = open(cx);
+    let a = ada_sends(&w, cx, &slow(), false);
+    cx.simulate_resize(size(px(1320.), px(200.)));
+    view(&w, cx, &a);
+    until(cx, "it plays", |cx| shown(&w, cx) == "red" && status(&w, cx).is_some_and(|s| s.playing));
+    act(&w, cx, |a, cx| a.viewer_video_toggle(cx));
+    act(&w, cx, |a, cx| a.viewer_video_mute(cx));
+    seek(&w, cx, 0.625);
+    until(cx, "the frame there", |cx| shown(&w, cx) == "blue");
+    let wide = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| w.app.read(cx).playback.showing.as_ref().and_then(|s| s.player.frame()).map_or(0, |f| f.size(0).width.0))
+    };
+    let (small, was) = (wide(cx), status(&w, cx).unwrap());
+    assert!(small < 300, "made for the small window: {small}");
+
+    cx.simulate_resize(size(px(1320.), px(840.)));
+    draw(cx);
+    assert_eq!(wide(cx), small, "not at each step of the edge being dragged");
+    until(cx, "all of it", |cx| wide(cx) == 320);
+    assert_eq!(shown(&w, cx), "blue");
+    let s = status(&w, cx).unwrap();
+    assert!(!s.playing && s.muted && (s.position - was.position).abs() < 0.1, "{s:?}, it was {was:?}");
+    act(&w, cx, |a, cx| a.viewer_video_toggle(cx));
+    until(cx, "it plays on from there", |cx| status(&w, cx).is_some_and(|s| s.playing && s.position > was.position));
+}
+
 #[gpui_kit::test]
 fn a_gif_loops_in_the_chat(cx: &mut TestAppContext) {
     let (w, cx) = open(cx);

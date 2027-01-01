@@ -6,10 +6,12 @@
 //! unread", and the server menus, Jump To Present and Pinned Messages in
 //! sentence case on the phone. Discord's words and casing.
 
+use crate::lang::Word;
+use crate::word;
 use serde::Serialize;
 
 /// A chat's, channel's or server's menu item, and the unread bar's.
-pub const MARK_READ: &str = "Mark As Read";
+pub const MARK_READ: Word = word!("Mark As Read");
 
 /// A message's, chat's or channel's menu item.
 pub const MARK_UNREAD: &str = "Mark Unread";
@@ -62,7 +64,7 @@ pub struct Words {
 
 pub fn words() -> Words {
     Words {
-        mark_read: MARK_READ,
+        mark_read: MARK_READ.text(),
         mark_unread: MARK_UNREAD,
         jump_to_present: JUMP_TO_PRESENT,
         pinned_messages: PINNED_MESSAGES,

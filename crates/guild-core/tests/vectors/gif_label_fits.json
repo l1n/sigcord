@@ -1,0 +1,17 @@
+{
+ "about": "Whether the \"GIF\" label goes on a GIF drawn that big: whole, clear of the edges, on no more than half its height. The computer's letters are 12 high, the phone's 11 at its normal text size.",
+ "core": "guild_core::media::gif_label_fits",
+ "pure": "gif_label_fits",
+ "dart": null,
+ "cases": [
+  {"in": {"w": 32, "h": 32, "text": 12}, "out": false},
+  {"in": {"w": 128, "h": 128, "text": 11}, "out": true},
+  {"in": {"w": 40, "h": 300, "text": 12}, "out": false},
+  {"in": {"w": 43, "h": 300, "text": 12}, "out": true},
+  {"in": {"w": 300, "h": 45, "text": 12}, "out": false},
+  {"in": {"w": 300, "h": 50, "text": 12}, "out": true},
+  {"in": {"w": 128, "h": 90, "text": 33}, "out": false},
+  {"in": {"w": 128, "h": 128, "text": 33}, "out": true},
+  {"in": {"w": 0, "h": 0, "text": 12}, "out": false}
+ ]
+}

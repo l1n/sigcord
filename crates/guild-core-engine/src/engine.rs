@@ -3416,7 +3416,7 @@ impl Engine {
             author: msg.author.0.clone(),
             author_name: self.display_name(&msg.author, manifest),
             // Not onto a lock screen: what AutoMod flagged stays hidden.
-            body: if self.flagged_for_notice(&group, msg, manifest) { crate::notify_fold::FLAGGED.into() } else { self.preview(msg, manifest) },
+            body: if self.flagged_for_notice(&group, msg, manifest) { crate::notify_fold::FLAGGED.text().into() } else { self.preview(msg, manifest) },
             read_up_to: self.activity.get(&group).map_or(0, |a| a.read_up_to),
             sent_at: msg.sent_at,
             mention: mentioned,
@@ -3999,7 +3999,7 @@ impl Engine {
                 continue;
             }
             people.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-            sections.push(MemberSection { title: role.name.clone(), color: Some(role.color), members: people });
+            sections.push(MemberSection { title: role.name.clone(), color: Some(role.color), offline: false, members: people });
         }
         let mut rest: Vec<MemberView> = m
             .members
@@ -4009,11 +4009,11 @@ impl Engine {
             .collect();
         rest.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
         if !rest.is_empty() {
-            sections.push(MemberSection { title: "Members".into(), color: None, members: rest });
+            sections.push(MemberSection { title: "Members".into(), color: None, offline: false, members: rest });
         }
         let mut sections = crate::admin_view::by_presence(sections);
         if !pending.is_empty() {
-            sections.push(MemberSection { title: pending::TITLE.into(), color: None, members: pending });
+            sections.push(MemberSection { title: pending::TITLE.into(), color: None, offline: false, members: pending });
         }
         let roles = m
             .sorted_roles()
@@ -4200,12 +4200,14 @@ impl Engine {
         let body = rich::plain(text, ranges, &name_of);
         let call = msg.call.as_ref().map(|c| {
             let now = self.wall();
+            let line = if c.group { format!("{} started a group call", self.display_name(&msg.author, manifest)) } else { c.words(now, msg.sent_at) };
             crate::views::CallView {
                 state: c.state_at(now, msg.sent_at).to_string(),
                 video: c.video,
                 group: c.group,
                 outgoing: c.outgoing,
-                text: if c.group { format!("📞 {} started a group call", self.display_name(&msg.author, manifest)) } else { c.describe(now, msg.sent_at) },
+                text: crate::backend::pictured(&line),
+                line,
             }
         });
         let webhook_avatar = webhook.as_ref().and_then(|name| self.persona_avatar(manifest?, &msg.author, name));
@@ -4258,6 +4260,7 @@ impl Engine {
             sent_at: msg.sent_at,
             segments: if msg.deleted { vec![] } else { emoji::segment(&body, manifest) },
             jumbo: crate::views::message::jumbo(&spans),
+            right_to_left: rich::right_to_left(&spans),
             spans,
             actions,
             grouped: false,
@@ -4365,19 +4368,29 @@ impl Engine {
         result
     }
 
-    fn thread_summary(&self, m: &Manifest, g: &GroupId, t: &Thread) -> ThreadView {
-        let roots = self.thread_roots(m, g);
-        let mut memo = HashMap::new();
-        let (mut count, mut last_at) = (0u32, t.created_at);
-        if let Some(list) = self.messages.get(g) {
-            let start = list.partition_point(|x| x.sent_at < t.root_sent_at);
-            for msg in list.iter().skip(start) {
-                if !msg.deleted && self.thread_of(g, &roots, msg, &mut memo).as_deref() == Some(t.id.as_str()) {
-                    count += 1;
-                    last_at = last_at.max(msg.sent_at);
-                }
+    /// How many messages each of these threads has, and when its last was
+    /// sent. (None: it has none.)
+    fn thread_tallies(&self, g: &GroupId, roots: &HashMap<(Aci, u64), &Thread>, from: u64) -> HashMap<String, (u32, u64)> {
+        let began: HashMap<&str, u64> = roots.values().map(|t| (t.id.as_str(), t.root_sent_at)).collect();
+        let (mut memo, mut out) = (HashMap::new(), HashMap::<String, (u32, u64)>::new());
+        let Some(list) = self.messages.get(g) else { return out };
+        for msg in list.iter().skip(list.partition_point(|x| x.sent_at < from)).filter(|m| !m.deleted) {
+            let Some(id) = self.thread_of(g, roots, msg, &mut memo) else { continue };
+            if began.get(id.as_str()).is_some_and(|at| msg.sent_at >= *at) {
+                let (count, last_at) = out.entry(id).or_default();
+                (*count, *last_at) = (*count + 1, (*last_at).max(msg.sent_at));
             }
         }
+        out
+    }
+
+    fn thread_summary(&self, m: &Manifest, g: &GroupId, t: &Thread) -> ThreadView {
+        let tally = self.thread_tallies(g, &self.thread_roots(m, g), t.root_sent_at).remove(&t.id);
+        self.thread_view(m, g, t, tally)
+    }
+
+    fn thread_view(&self, m: &Manifest, g: &GroupId, t: &Thread, tally: Option<(u32, u64)>) -> ThreadView {
+        let (count, last_at) = tally.map_or((0, t.created_at), |(n, at)| (n, at.max(t.created_at)));
         let root = self.lookup(&MessageRef { group: *g, author: t.root_author.clone(), sent_at: t.root_sent_at });
         ThreadView {
             id: t.id.clone(),
@@ -4410,8 +4423,14 @@ impl Engine {
     /// A chat's threads, most recently active first.
     pub fn threads_view(&self, g: &GroupId) -> Vec<ThreadView> {
         let Some(m) = self.server_of_group(g) else { return vec![] };
-        let mut out: Vec<ThreadView> = self.thread_roots(m, g).values().map(|t| self.thread_summary(m, g, t)).collect();
-        out.sort_by_key(|t| (t.archived, std::cmp::Reverse(t.last_at)));
+        let roots = self.thread_roots(m, g);
+        // All of them in one go through the messages: a forum has hundreds,
+        // and the desktop asks at every frame.
+        let from = roots.values().map(|t| t.root_sent_at).min().unwrap_or(0);
+        let mut tallies = self.thread_tallies(g, &roots, from);
+        let mut out: Vec<ThreadView> = roots.values().map(|t| self.thread_view(m, g, t, tallies.remove(&t.id))).collect();
+        // (The roots come in no order: two of one moment would change places.)
+        out.sort_by(|a, b| (a.archived, b.last_at, b.root_sent_at, &a.id).cmp(&(b.archived, a.last_at, a.root_sent_at, &b.id)));
         out
     }
 

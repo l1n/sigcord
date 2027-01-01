@@ -370,11 +370,14 @@ Future<void> showChannelEditor(BuildContext context, GuildStore store, {Json? ch
   }
   final name = TextEditingController(text: current?['name'] as String? ?? '');
   final topic = TextEditingController(text: current?['topic'] as String? ?? '');
-  // Core's pick: a new voice channel under a Voice category if there is
-  // one, else the first category.
+  // Core's pick: a new voice channel under the category for them if there
+  // is one, else the first category.
   String? cat = editing
       ? current!['category'] as String?
-      : category ?? Pure.defaultCategory([for (final c in cats) {'id': c['id'], 'name': c['name'] ?? ''}], kind);
+      : category ?? Pure.defaultCategory([
+          for (final c in cats)
+            {'id': c['id'], 'name': c['name'] ?? '', 'kinds': [for (final ch in (c['channels'] as List?) ?? const []) (ch as Map)['kind'] ?? 'text']}
+        ], kind);
   if (cat != null && !cats.any((c) => c['id'] == cat)) cat = null;
   final wasKind = current?['kind'] as String? ?? kind;
   kind = wasKind;
@@ -1460,7 +1463,7 @@ class _InviteSheetState extends State<_InviteSheet> {
                     final c = shown[i];
                     return ListTile(
                       leading: PersonAvatar(store: store, name: c['name'] as String? ?? '', seed: c['aci'] as String, radius: 20),
-                      title: EmojiText(c['label'] as String, store: store),
+                      title: EmojiText(c['label'] as String, store: store, ours: true),
                       // The number tells apart people with the same name.
                       subtitle: Text(c['number'] as String? ?? 'Adds them to every open channel’s Signal group',
                           maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -1633,7 +1636,7 @@ Widget? moderationTile(BuildContext context, BuildContext sheet, GuildStore stor
   final red = row['danger'] == true ? Palette.danger : null;
   ListTile tile(IconData icon, String? under, VoidCallback onTap) => ListTile(
         leading: Icon(icon, color: red),
-        title: EmojiText(row['label'] as String, store: store, style: TextStyle(color: red)),
+        title: EmojiText(row['label'] as String, store: store, ours: true, style: TextStyle(color: red)),
         subtitle: under == null ? null : Text(under),
         onTap: onTap,
       );

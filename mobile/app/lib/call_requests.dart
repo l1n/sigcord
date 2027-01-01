@@ -55,7 +55,7 @@ class JoinRequests extends StatelessWidget {
                   PersonAvatar(store: store, name: store.nameOf(a), seed: a, radius: 16),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: EmojiText(one ? line : store.nameOf(a), store: store, maxLines: 2, overflow: TextOverflow.ellipsis, style: style),
+                    child: EmojiText(one ? line : store.nameOf(a), store: store, ours: one, maxLines: 2, overflow: TextOverflow.ellipsis, style: style),
                   ),
                   answers([a], 'refuse', 'let_in'),
                 ]),

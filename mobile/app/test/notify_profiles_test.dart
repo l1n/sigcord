@@ -127,7 +127,7 @@ void main() {
     expect(key('profile-start'), findsNothing);
     await tap(tester, key('profile-automatic'));
     final days = ((page('Work')['times'] as Json)['schedule'] as Json)['days'] as int;
-    await tap(tester, key('profile-day-Sun'));
+    await tap(tester, key('profile-day-0'));
     expect(((page('Work')['times'] as Json)['schedule'] as Json)['days'], days ^ 1);
     // The clock, typed: 18:30.
     await tap(tester, key('profile-end'));

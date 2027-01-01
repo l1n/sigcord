@@ -24,6 +24,16 @@ import 'theme.dart';
 class NativeNotify {
   static const ch = MethodChannel('signal_guilds/notify');
 
+  /// The language changed: the phone holds the buttons' words, and
+  /// Android's channels' names, for us. It asks core for them itself.
+  static Future<void> wordsChanged() async {
+    try {
+      await ch.invokeMethod<void>('words');
+    } on MissingPluginException {
+      // No phone under it.
+    }
+  }
+
   static Future<bool> request() async {
     try {
       return await ch.invokeMethod<bool>('request') ?? false;

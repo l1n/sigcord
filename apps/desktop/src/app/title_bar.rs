@@ -191,7 +191,8 @@ impl GuildApp {
             let photo = f.photo.then(|| self.photo(&who.aci.0, cx)).flatten();
             let face = match photo {
                 Some(photo) => img(photo).size(at(FACE)).rounded(at(FACE / 2.)).object_fit(ObjectFit::Cover).into_any_element(),
-                None => dm::avatar(&who.aci.0, &who.name, f32::from(at(FACE))).into_any_element(),
+                // (Its letters have a least size, which would zoom.)
+                None => dm::avatar(&who.aci.0, &who.name, f32::from(at(FACE))).text_size(at(FACE * 0.42)).into_any_element(),
             };
             let selector = format!("home-face-{}", who.name);
             row = row.child(

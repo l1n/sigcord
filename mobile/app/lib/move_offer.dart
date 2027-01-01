@@ -14,6 +14,7 @@ import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 
 import 'move_in.dart';
+import 'pure.dart';
 import 'store.dart' show Json;
 import 'updates.dart' show UpdateNative;
 
@@ -163,8 +164,8 @@ class MoveTile extends StatelessWidget {
             ? const SizedBox.shrink()
             : ListTile(
                 leading: const Icon(Icons.drive_file_move_outlined),
-                title: const Text('Move to the new sigcord'),
-                subtitle: Text(offer.here ? 'It’s on this phone. Your servers, settings and history come along' : 'With your servers, settings and history'),
+                title: Text(Pure.settingsTitle('move_here')),
+                subtitle: Text(offer.here ? Pure.settingsNote('move_here') : Pure.settingsWords['move_there'] as String),
                 onTap: onTap,
               ),
       );

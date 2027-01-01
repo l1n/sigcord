@@ -5,6 +5,7 @@
 
 use crate::independence::INDEPENDENT;
 use crate::linking::Trouble;
+use crate::tr;
 use serde::{Deserialize, Serialize};
 
 pub mod countdown;
@@ -313,8 +314,8 @@ fn steps(l: Vec<(Option<Tap>, String)>) -> Vec<Step> {
         .enumerate()
         .map(|(i, (tap, s))| {
             let line = Line::of(&s);
-            let said = line.plain();
-            Step { tap, aloud: format!("Step {} of {of}: {}{}", i + 1, said, if said.ends_with(['.', '!']) { "" } else { "." }), line }
+            let said = crate::lang::ended(&line.plain());
+            Step { tap, aloud: tr!("Step {step} of {of}: {said}", step = i + 1), line }
         })
         .collect()
 }

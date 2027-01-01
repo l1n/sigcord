@@ -35,7 +35,9 @@ pub enum Answer {
     /// The dialog is up.
     Thinking,
     Yes,
-    /// Cancel (1), or the desktop's own no (2).
+    /// Cancel (1), or the desktop's own no (2). (The shots' always says
+    /// yes, and its stream is left as it is: `say` below.)
+    #[cfg_attr(not(test), allow(dead_code))]
     No(u32),
 }
 
@@ -111,19 +113,14 @@ impl Desktop {
     }
 
     /// A line to the compositor (stand-ins/compositor.c).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn say(&mut self, line: &str) {
         if let Some(s) = &mut self.say {
             let _ = writeln!(s, "{line}");
         }
     }
 
-    /// The compositor goes, its stream with it.
-    pub fn end_compositor(&mut self) {
-        self.say = None;
-        let _ = self.compositor.wait();
-    }
-
-    /// And PipeWire itself.
+    /// PipeWire goes, and every stream with it.
     pub fn end_pipewire(&mut self) {
         let _ = (self.pipewire.kill(), self.pipewire.wait());
     }

@@ -1,0 +1,16 @@
+{
+ "about": "Android's notification channels' names, which its own settings list (Notify.kt). The phone wrote them itself.",
+ "core": "guild_core::notify_buttons::channels",
+ "pure": "notify_channels",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": {
+    "messages": "Messages",
+    "messages_about": "New messages and mentions",
+    "reactions": "Reactions to your messages"
+   }
+  }
+ ]
+}

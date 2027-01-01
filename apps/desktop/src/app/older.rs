@@ -116,7 +116,7 @@ impl GuildApp {
         Some(
             div()
                 .absolute()
-                .top(self.notes_top())
+                .top(px(10.))
                 .left_0()
                 .right_0()
                 .flex()

@@ -84,11 +84,10 @@ pub fn init(dir: Option<PathBuf>, check: Box<dyn Check>, watch: bool, cx: &mut A
     let view = core.tell(Do::Look, clock::since_boot_ms());
     LOCKED.set(view.locked);
     HIDDEN.set(view.block_shots);
-    let on = view.settings.on;
     let lock = cx.new(|_| Lock { core, view, check, up: None, waiting: None, ready: None, say: None, app: None, _again: None, _app: None, call: false });
     cx.set_global(TheLock(lock.clone()));
     gpui_kit::base::Root::register_plugin::<gate::Gate>(cx, gate::Gate::new);
-    crate::app_menu(on, cx);
+    menu(cx);
     if !watch {
         return;
     }
@@ -106,6 +105,13 @@ pub fn init(dir: Option<PathBuf>, check: Box<dyn Check>, watch: bool, cx: &mut A
         }
     })
     .detach();
+}
+
+/// The menu bar, whose Lock is there once App lock is on; again too when
+/// its words change.
+pub fn menu(cx: &mut App) {
+    let on = cx.try_global::<TheLock>().is_some_and(|l| l.0.read(cx).view.settings.on);
+    crate::app_menu(on, cx);
 }
 
 /// Not in the tests that have none.

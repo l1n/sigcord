@@ -62,7 +62,7 @@ class EntryView extends StatelessWidget {
     final look = EntryLook.of(context);
     final s = screen;
     return Theme(
-      data: look.theme(Theme.of(context)),
+      data: look.theme(Theme.of(context), MediaQuery.textScalerOf(context)),
       child: BehindBars(
         color: look.back,
         child: Scaffold(

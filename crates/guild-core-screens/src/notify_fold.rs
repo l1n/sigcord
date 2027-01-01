@@ -39,7 +39,9 @@
 //! JSON and passes it through `sg_pure`'s `notify_fold`).
 
 use crate::backend::Attachment;
+use crate::lang::Word;
 use crate::views::Notification;
+use crate::{tr, tr_n, word};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -67,7 +69,7 @@ const TIMES: usize = 200;
 const SUMMARY: &str = "summary";
 
 /// A message AutoMod flagged, as its notification says it (never its text).
-pub const FLAGGED: &str = "Flagged by AutoMod";
+pub const FLAGGED: Word = word!("Flagged by AutoMod");
 
 /// What's been shown, per chat, between folds.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -475,11 +477,11 @@ fn chat_shown(group: &str, c: &Chat, locked: bool) -> Shown {
     }
     let newest = messages.last().expect("a held chat has a message");
     // A 1:1 chat is already titled with the sender's name.
-    let line = if c.direct || newest.name.is_empty() { newest.text.clone() } else { format!("{}: {}", newest.name, newest.text) };
+    let line = if c.direct || newest.name.is_empty() { newest.text.clone() } else { tr!("{name}: {message}", in "a notification: who wrote, and what", name = crate::bidi::apart(&newest.name), message = newest.text) };
     Shown {
         tag: group.to_string(),
-        title: if c.request { format!("Message request · {}", c.title) } else { c.title.clone() },
-        body: if c.unseen > 1 { format!("{line} (+{} more)", c.unseen - 1) } else { line },
+        title: if c.request { tr!("Message request · {name}", name = c.title) } else { c.title.clone() },
+        body: if c.unseen > 1 { tr_n!(n = c.unseen - 1, "{line} (+{n} more)", line = crate::bidi::apart(&line)) } else { line },
         group: Some(group.to_string()),
         server: c.server.clone(),
         chat: c.title.clone(),
@@ -500,7 +502,7 @@ fn summary(state: &FoldState, due: &[String]) -> Shown {
     let titles: Vec<&str> = chats.iter().map(|c| c.title.as_str()).collect();
     Shown {
         tag: SUMMARY.into(),
-        title: format!("{total} new messages"),
+        title: tr_n!(n = total, "1 new message", "{n} new messages"),
         body: in_chats(&titles),
         mention: chats.iter().any(|c| c.mention),
         ..Default::default()
@@ -510,8 +512,8 @@ fn summary(state: &FoldState, due: &[String]) -> Shown {
 /// "In #a, #b and 3 more".
 fn in_chats(titles: &[&str]) -> String {
     match titles {
-        [a, b, rest @ ..] if rest.len() > 1 => format!("In {a}, {b} and {} more", rest.len()),
-        _ => format!("In {}", join_and(titles)),
+        [a, b, rest @ ..] if rest.len() > 1 => tr_n!(n = rest.len(), "In {a}, {b} and {n} more"),
+        _ => tr!("In {chats}", in "where new messages are: In #a, #b and #c", chats = crate::lang::list(titles)),
     }
 }
 
@@ -529,7 +531,7 @@ pub fn reply_failed(group: &str, server: Option<String>, why: String) -> Shown {
     Shown {
         stack: Some(tag.clone()),
         tag,
-        title: "Couldn’t send your reply".into(),
+        title: tr!("Couldn’t send your reply").into(),
         body: why,
         group: Some(group.to_string()),
         server,
@@ -542,10 +544,9 @@ pub fn reply_failed(group: &str, server: Option<String>, why: String) -> Shown {
 /// files can't be opened, or not in time: the notification has what was
 /// typed (`text`; none where App lock is on, which shows nothing of a chat).
 pub fn reply_unopened(group: &str, text: Option<&str>) -> Shown {
-    let why = "sigcord couldn't open your messages, so it wasn't sent.";
     reply_failed(group, None, match text {
-        Some(t) => format!("{why} You wrote: “{t}”"),
-        None => why.into(),
+        Some(reply) => tr!("sigcord couldn't open your messages, so it wasn't sent. You wrote: “{reply}”"),
+        None => tr!("sigcord couldn't open your messages, so it wasn't sent.").into(),
     })
 }
 
@@ -555,14 +556,14 @@ pub fn unopened() -> Shown {
     Shown {
         tag: "unopened".into(),
         stack: Some("unopened".into()),
-        title: "sigcord can't open your messages".into(),
-        body: "No messages or calls come in until it can. Open sigcord to see why.".into(),
+        title: tr!("sigcord can't open your messages").into(),
+        body: tr!("No messages or calls come in until it can. Open sigcord to see why.").into(),
         ..Default::default()
     }
 }
 
 /// And a widget's Buzz then, in its friend's line.
-pub const BUZZ_UNOPENED: &str = "Not sent: open sigcord";
+pub const BUZZ_UNOPENED: Word = word!("Not sent: open sigcord");
 
 /// The chat a notification's tag stands for, for an app that gets only the
 /// tag back when it's pressed: a chat's own, a failed reply's, a scheduled
@@ -581,14 +582,6 @@ pub fn tag_chat(tag: &str) -> Option<&str> {
     Some(tag.strip_prefix(REPLY_FAILED).unwrap_or(tag))
 }
 
-fn join_and(xs: &[&str]) -> String {
-    match xs {
-        [] => String::new(),
-        [a] => a.to_string(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    }
-}
-
 /// Chats never read are forgotten, least lately shown first, beyond
 /// [`KEPT`] (one with messages held back is kept). Once read, theirs still
 /// goes: by its tag, as one from before a restart.
@@ -602,6 +595,36 @@ fn forget_extra(state: &mut FoldState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// In another language: our words in it, and what people and servers
+    /// wrote as they wrote it.
+    #[test]
+    fn made_up() {
+        use crate::lang;
+        lang::with(lang::MADE_UP, || {
+            let mut s = FoldState::default();
+            let f = fold(&mut s, vec![note("g1", "#general", "Ada", "one", 10), note("g1", "#general", "Grace", "two", 11)], None, T);
+            assert_eq!(titles(&f), [("#general".into(), "[Grace: two (+1 ɱööŕéé)]".into())]);
+            // More chats at once than one each.
+            let all = (0..9).map(|i| note(&format!("c{i}"), &format!("#c{i}"), "Ada", "hi", 20 + i)).collect();
+            let f = fold(&mut s, all, None, T + 60_000);
+            assert_eq!(f.shown.len(), 1);
+            assert!(f.shown[0].title.starts_with('[') && f.shown[0].title.contains('9'), "{}", f.shown[0].title);
+            let failed = reply_failed("g1", None, "why".into());
+            assert!(failed.title.starts_with('['), "{}", failed.title);
+        });
+    }
+
+    /// A name or words from right to left don't turn round what we say of
+    /// them (docs/design/right-to-left.md), and others have no marks.
+    #[test]
+    fn a_name_from_the_right_turns_nothing_round() {
+        let mut s = FoldState::default();
+        let f = fold(&mut s, vec![note("g1", "#general", "נועה", "see you", 10)], None, T);
+        assert_eq!(titles(&f), [("#general".into(), "\u{2068}נועה\u{2069}: see you".into())]);
+        let f = fold(&mut s, vec![note("g1", "#general", "Ada", "מחר (2)", 11)], None, T + 60_000);
+        assert_eq!(titles(&f), [("#general".into(), "\u{2068}Ada: מחר (2)\u{2069} (+1 more)".into())]);
+    }
 
     fn note(group: &str, title: &str, author: &str, body: &str, at: u64) -> Notification {
         Notification {

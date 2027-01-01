@@ -117,51 +117,57 @@ class _ForumViewState extends State<ForumView> {
           : null,
       body: RefreshIndicator(
         onRefresh: _load,
-        child: ListView(padding: const EdgeInsets.fromLTRB(12, 12, 12, 96), children: [
-          if ((ch['topic'] as String? ?? '').isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
-              child: EmojiText(ch['topic'] as String, store: store, style: TextStyle(color: Palette.muted)),
-            ),
-          if (tags.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Wrap(spacing: 6, runSpacing: 6, children: [
-                for (final t in tags)
-                  FilterChip(
-                    label: EmojiText(t, store: store),
-                    selected: picked.contains(t),
-                    onSelected: (on) => setState(() => on ? picked.add(t) : picked.remove(t)),
-                  ),
-              ]),
-            ),
-          if (shown == null)
-            const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
-          else if (shown.isEmpty)
-            Builder(builder: (context) {
-              final e = Pure.forumEmpty(any: all!.isNotEmpty, media: media);
-              return Padding(
-                padding: const EdgeInsets.all(32),
-                child: Column(children: [
-                  Text(e['title'] as String,
-                      textAlign: TextAlign.center, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Palette.header)),
-                  const SizedBox(height: 6),
-                  Text(e['body'] as String, textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
-                ]),
-              );
-            })
-          else if (media)
-            GridView.count(
-              crossAxisCount: columns,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 10,
-              childAspectRatio: 0.78,
-              children: [for (final p in shown) _MediaTile(store: store, post: p)],
-            )
-          else
-            for (final p in shown) _PostCard(store: store, post: p),
+        // Posts are made as they come near the view: a grid inside a list
+        // made all of them, and fetched every cover, at once.
+        child: CustomScrollView(slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+            sliver: SliverList.list(children: [
+              if ((ch['topic'] as String? ?? '').isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
+                  child: EmojiText(ch['topic'] as String, store: store, style: TextStyle(color: Palette.muted)),
+                ),
+              if (tags.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Wrap(spacing: 6, runSpacing: 6, children: [
+                    for (final t in tags)
+                      FilterChip(
+                        label: EmojiText(t, store: store),
+                        selected: picked.contains(t),
+                        onSelected: (on) => setState(() => on ? picked.add(t) : picked.remove(t)),
+                      ),
+                  ]),
+                ),
+              if (shown == null)
+                const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
+              else if (shown.isEmpty)
+                Builder(builder: (context) {
+                  final e = Pure.forumEmpty(any: all!.isNotEmpty, media: media);
+                  return Padding(
+                    padding: const EdgeInsets.all(32),
+                    child: Column(children: [
+                      Text(e['title'] as String,
+                          textAlign: TextAlign.center, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Palette.header)),
+                      const SizedBox(height: 6),
+                      Text(e['body'] as String, textAlign: TextAlign.center, style: TextStyle(color: Palette.muted)),
+                    ]),
+                  );
+                }),
+            ]),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 96),
+            sliver: media
+                ? SliverGrid.builder(
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: columns, mainAxisSpacing: 10, crossAxisSpacing: 10, childAspectRatio: 0.78),
+                    itemCount: shown?.length ?? 0,
+                    itemBuilder: (_, i) => _MediaTile(store: store, post: shown![i]),
+                  )
+                : SliverList.builder(itemCount: shown?.length ?? 0, itemBuilder: (_, i) => _PostCard(store: store, post: shown![i])),
+          ),
         ]),
       ),
     );
@@ -224,7 +230,7 @@ class _PostCard extends StatelessWidget {
                 const SizedBox(width: 10),
                 Flexible(
                   child: EmojiText(foot['line'] as String,
-                      store: store, maxLines: 1, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Palette.muted)),
+                      store: store, ours: true, maxLines: 1, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Palette.muted)),
                 ),
                 if (post['archived'] == true) ...[
                   const SizedBox(width: 8),
@@ -278,17 +284,15 @@ class _MediaTile extends StatelessWidget {
                   style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Palette.header)),
               const SizedBox(height: 2),
               Row(children: [
-                if (tags.isNotEmpty)
-                  Flexible(
-                    child: EmojiText(tags.join(', '),
-                        store: store,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 12, color: Palette.muted)),
-                  )
-                else
-                  const Spacer(),
-                if (tags.isNotEmpty) const Spacer(),
+                // All the room there is, so the count ends every tile's line.
+                Expanded(
+                  child: EmojiText(tags.join(', '),
+                      store: store,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: Palette.muted)),
+                ),
+                const SizedBox(width: 6),
                 Icon(Icons.chat_bubble_outline_rounded, size: 13, color: Palette.muted),
                 const SizedBox(width: 3),
                 Text(Pure.forumPostWords(n, '', null)['replies'] as String, style: TextStyle(fontSize: 12, color: Palette.muted)),

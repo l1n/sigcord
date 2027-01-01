@@ -141,9 +141,10 @@ pub fn jumbo(spans: &[Span]) -> bool {
 /// Who's typing, as the line under the chat says it: "Ada is typing…",
 /// "Ada and Bo are typing…", "Ada, Bo and Cy are typing…", then
 /// "Several people are typing…" (Discord names up to three). Empty for
-/// no one.
+/// no one. A name from right to left doesn't turn the line round.
 pub fn typing_line(names: &[String]) -> String {
-    match names {
+    let names: Vec<String> = names.iter().map(|n| crate::bidi::apart(n)).collect();
+    match &names[..] {
         [] => String::new(),
         [a] => format!("{a} is typing…"),
         [a, b] => format!("{a} and {b} are typing…"),
@@ -241,6 +242,7 @@ mod tests {
         assert_eq!(n(&[]), "");
         assert_eq!(n(&["Ada"]), "Ada is typing…");
         assert_eq!(n(&["Ada", "Bo"]), "Ada and Bo are typing…");
+        assert_eq!(n(&["נועה", "Bo"]), "\u{2068}נועה\u{2069} and Bo are typing…");
         assert_eq!(n(&["Ada", "Bo", "Cy"]), "Ada, Bo and Cy are typing…");
         assert_eq!(n(&["Ada", "Bo", "Cy", "Di"]), "Several people are typing…");
     }

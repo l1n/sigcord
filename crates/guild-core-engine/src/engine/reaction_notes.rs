@@ -17,11 +17,13 @@
 //! ":party:" as the chat's chips do.
 
 use super::*;
+use crate::lang::Word;
+use crate::{tr, word};
 use crate::views::Reacted;
 use std::collections::VecDeque;
 
-pub const TITLE: &str = "Reactions to your messages";
-pub const NOTE: &str = "Where a reaction to something you wrote notifies you. Muted chats stay quiet. Only on this device.";
+pub const TITLE: Word = word!("Reactions to your messages");
+pub const NOTE: Word = word!("Where a reaction to something you wrote notifies you. Muted chats stay quiet. Only on this device.");
 
 /// One made longer ago than this isn't news: back after a week away, a
 /// message still is, who liked what isn't.
@@ -56,9 +58,9 @@ impl ReactionNotify {
 
     pub fn label(self) -> &'static str {
         match self {
-            ReactionNotify::Everywhere => "Everywhere",
-            ReactionNotify::Plain => "Direct messages and groups",
-            ReactionNotify::Never => "Never",
+            ReactionNotify::Everywhere => tr!("Everywhere"),
+            ReactionNotify::Plain => tr!("Direct messages and groups"),
+            ReactionNotify::Never => tr!("Never"),
         }
     }
 
@@ -141,7 +143,7 @@ fn body(people: &[String], emoji: &[String], to: &str) -> String {
         names.truncate(NAMED - 1);
         names.push(format!("{rest} others"));
     }
-    format!("{} reacted {emoji} to {to}", crate::report::and_list(&names))
+    format!("{} reacted {emoji} to {to}", crate::lang::list(&names))
 }
 
 /// Our words, short and on one line, in quotes.

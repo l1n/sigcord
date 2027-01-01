@@ -479,7 +479,7 @@ impl WrappedLine {
             origin,
             &self.layout.unwrapped_layout,
             line_height,
-            align,
+            self.layout.aligned(align), // sigcord
             align_width,
             &self.decoration_runs,
             &self.wrap_boundaries,
@@ -513,7 +513,7 @@ impl WrappedLine {
             origin,
             &self.layout.unwrapped_layout,
             line_height,
-            align,
+            self.layout.aligned(align), // sigcord
             align_width,
             &self.decoration_runs,
             &self.wrap_boundaries,
@@ -1277,6 +1277,7 @@ mod tests {
                             glyph_ix: 2,
                         }]),
                         wrap_width: Some(px(16.)),
+                        from_right: false, // sigcord
                     }),
                     text: line.text,
                     decoration_runs: line.decoration_runs.into_vec(),

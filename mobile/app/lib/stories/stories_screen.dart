@@ -99,8 +99,8 @@ class StoriesSettingsTile extends StatelessWidget {
       builder: (context, _) => ListTile(
         key: const ValueKey('settings-stories'),
         leading: const Icon(Icons.donut_large_rounded),
-        title: const Text('Stories'),
-        subtitle: Text(m.on ? 'Share and view stories for 24 hours' : 'Off'),
+        title: Text(Pure.settingsTitle('stories')),
+        subtitle: Text(m.on ? Pure.settingsNote('stories') : Pure.settingsWords['off'] as String),
         onTap: onTap,
       ),
     );

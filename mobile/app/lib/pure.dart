@@ -73,7 +73,39 @@ class Pure {
     return out['ok'];
   }
 
+  /// [method]'s words, asked once in each language: a phrase costs its
+  /// first asking, and [forget] when the language changes. Words kept
+  /// anywhere else don't change with it.
+  static Map<String, dynamic> _once(String method) => _memo[method] ??= (call(method) as Map).cast<String, dynamic>();
+  static final _memo = <String, Map<String, dynamic>>{};
+
+  /// The words are in another language now (language.dart).
+  static void forget() => _memo.clear();
+
   // One line per helper (guild-ffi/src/pure.rs lists them).
+
+  /// Core's words in the language that fits what the system asks for
+  /// ([system], its favourite first) or what was chosen in Settings, which
+  /// is kept in [dir]. The app's native side has done this before Dart
+  /// starts.
+  static String startLanguage(String dir, List<String> system) => call('language_start', {'dir': dir, 'system': system}) as String;
+
+  /// Settings' [choice]; null for the system's.
+  static String chooseLanguage(String dir, String? choice, List<String> system) =>
+      call('language_choose', {'dir': dir, 'choice': choice, 'system': system}) as String;
+
+  /// {code, rtl, choice, choices: [{code, name}]}: the one there is now,
+  /// what was chosen (null: the system's), and what there is to choose.
+  static Map<String, dynamic> language(String? dir) => _ask('language', {'dir': dir});
+
+  /// What Settings and Appearance say (guild_core::settings_words): a row's
+  /// title and note by its name, and what's under none.
+  static Map<String, dynamic> get settingsWords => _once('settings_words');
+  static String settingsTitle(String row) => ((settingsWords['rows'] as Map)[row] as Map)['title'] as String;
+  static String settingsNote(String row) => ((settingsWords['rows'] as Map)[row] as Map)['note'] as String;
+
+  /// "Theme: Nested", under Settings' Appearance; [theme] is its key.
+  static String themeLine(String theme) => call('theme_line', {'theme': theme}) as String;
 
   /// "820 B", "2.1 KB", "15 KB", "3.4 MB".
   static String sizeText(int bytes) => call('size_text', {'bytes': bytes}) as String;
@@ -98,6 +130,10 @@ class Pure {
   /// Which of theme.dart's avatarColors someone without a picture gets.
   static int avatarIndex(String seed) => _avatars[seed] ??= call('avatar_index', {'seed': seed}) as int;
   static final _avatars = _Memo<int>();
+
+  /// Whether the "GIF" label ([text] high, as drawn) goes on a GIF drawn
+  /// [w] by [h]: none on one too small for it.
+  static bool gifLabelFits(double w, double h, double text) => call('gif_label_fits', {'w': w, 'h': h, 'text': text}) as bool;
 
   /// "AL", "🦉", or "?": an avatar's letters.
   static String initials(String name) => _initials[name] ??= call('initials', {'name': name}) as String;
@@ -157,6 +193,10 @@ class Pure {
   /// A Signal call link's key, or null for text that isn't one.
   static String? parseCallLink(String text) => call('parse_call_link', {'text': text}) as String?;
 
+  /// Whether a name, a title or a preview is read from the right
+  /// (emoji.dart's `directionOf` asks, where it can be).
+  static bool fromRight(String text) => call('from_right', {'text': text}) as bool;
+
   /// A ring's system notification, {title, body}: a 1:1 call's ([name],
   /// [video]) or a group's (who [from], where: [place] and its [server]).
   static Map<String, dynamic> ringWords({String? name, bool video = false, String? from, String place = '', String? server}) =>
@@ -205,8 +245,7 @@ class Pure {
       (call('map_frame', {'stage': stage, 'acts': acts, 'pins': pins, 'view': view}) as Map).cast<String, dynamic>();
 
   /// The map's words (guild_core::map_stage::look::Words). Asked once.
-  static String mapWord(String key) => (_mapWords ??= (call('map_words') as Map).cast<String, dynamic>())[key] as String;
-  static Map<String, dynamic>? _mapWords;
+  static String mapWord(String key) => _once('map_words')[key] as String;
 
   /// "Ada, Grace and 3 more".
   static String mapTogether(List<String> names) => call('map_together', {'names': names}) as String;
@@ -275,8 +314,7 @@ class Pure {
 
   /// The debug log screen's words: {note, copy_bytes, not_linked, send,
   /// share, clear (each a Confirm), copied, sent}. Asked once.
-  static Map<String, dynamic> get debugLogWords => _debugLog ??= (call('debug_log_words') as Map).cast<String, dynamic>();
-  static Map<String, dynamic>? _debugLog;
+  static Map<String, dynamic> get debugLogWords => _once('debug_log_words');
 
   /// Send to Developer that didn't go, and [why].
   static String debugLogNotSent(String why) => call('debug_log_not_sent', {'why': why}) as String;
@@ -318,8 +356,7 @@ class Pure {
   /// The story composer's choices and words (guild_core::story_compose):
   /// {styles: [{style, label}], colors, text_bgs: [{mode, label}],
   /// max_text, text_hint, caption_hint, too_long, video_note}.
-  static Map<String, dynamic> get storyComposeWords => _storyCompose ??= (call('story_compose_words') as Map).cast<String, dynamic>();
-  static Map<String, dynamic>? _storyCompose;
+  static Map<String, dynamic> get storyComposeWords => _once('story_compose_words');
 
   /// A picked story video's length ("0:12") and whether it's too long.
   static ({String length, bool tooLong}) storyVideo(Duration d) {
@@ -431,8 +468,7 @@ class Pure {
   // An invite link's words (guild_core::invite_words).
 
   /// {looking_up, lookup_failed, unnamed, joining, asked, link_off, link_coming}.
-  static Map<String, dynamic> get inviteWords => _inviteWords ??= (call('invite_words') as Map).cast<String, dynamic>();
-  static Map<String, dynamic>? _inviteWords;
+  static Map<String, dynamic> get inviteWords => _once('invite_words');
 
   /// A link's preview line: "3 members · Signal group · …".
   static String inviteFacts(int members, {required bool server, required bool approval}) =>
@@ -450,8 +486,7 @@ class Pure {
   // A server event's form and words (guild_core::event_rules).
 
   /// Discord's caps: {name, description, location}.
-  static Map<String, dynamic> get eventLimits => _eventLimits ??= (call('event_limits') as Map).cast<String, dynamic>();
-  static Map<String, dynamic>? _eventLimits;
+  static Map<String, dynamic> get eventLimits => _once('event_limits');
 
   /// Why the event form can't be saved, or null. [channel]: the one
   /// picked, if it's in one; [location]: the place typed, if not.
@@ -579,8 +614,7 @@ class Pure {
 
   /// What's said outside the app while it's locked, or App lock is on:
   /// {message, map_title, map_body, widget_title, widget_body}.
-  static Map<String, dynamic> get lockedWords => _lockedWords ??= _ask('app_lock_words');
-  static Map<String, dynamic>? _lockedWords;
+  static Map<String, dynamic> get lockedWords => _once('app_lock_words');
 
   /// The notification for a notification's Reply that didn't go: {tag,
   /// title, body, group, server} (notify_fold::reply_failed).
@@ -603,8 +637,7 @@ class Pure {
   /// onboarding_options, rules, rule_chars, nickname, custom_status, message_page,
   /// history_wait_secs, ring_members, quick_reactions}. Asked
   /// once: they don't change.
-  static Map<String, dynamic> get limits => _limits ??= (call('limits') as Map).cast<String, dynamic>();
-  static Map<String, dynamic>? _limits;
+  static Map<String, dynamic> get limits => _once('limits');
 
   // Rules the apps each decided (guild-ffi's held.rs).
 
@@ -855,7 +888,7 @@ class Pure {
   static Map<String, dynamic> deleteEventConfirm(String name) => _ask('delete_event_confirm', {'name': name});
 
   /// Call links' words that take nothing: {title, about, rename, delete, …}. Asked once.
-  static Map<String, dynamic> get callLinkWords => _wordsMemo['call_link_words'] ??= _words('call_link_words');
+  static Map<String, dynamic> get callLinkWords => _once('call_link_words');
 
   static Map<String, dynamic> deleteCallLinkConfirm(String name) => _ask('delete_call_link_confirm', {'name': name});
 
@@ -891,8 +924,7 @@ class Pure {
 
   /// A chat's photos, files and links: {title, end, loading, go_to,
   /// forward, tabs: [{id, name, empty}]}. Asked once.
-  static Map<String, dynamic> get chatMediaWords => _chatMedia ??= (call('chat_media_words') as Map).cast<String, dynamic>();
-  static Map<String, dynamic>? _chatMedia;
+  static Map<String, dynamic> get chatMediaWords => _once('chat_media_words');
 
   /// "12 KB · Ada · Today at 2:05 PM", a link's without the size.
   static String chatMediaLine(int? size, String author, int sentAt) =>
@@ -905,8 +937,7 @@ class Pure {
 
   /// {title, storage: {title, kinds, chats, nothing, no_files, loading,
   /// delete, delete_all, note}}. Asked once.
-  static Map<String, dynamic> get dataWords => _dataWords ??= (call('data_words') as Map).cast<String, dynamic>();
-  static Map<String, dynamic>? _dataWords;
+  static Map<String, dynamic> get dataWords => _once('data_words');
 
   /// On the button of a file that waits for a tap: "Download · 2.5 MB".
   static String downloadLabel(int size) => call('download_label', {'size': size < 0 ? 0 : size}) as String;
@@ -922,8 +953,7 @@ class Pure {
   /// {menu, menu_note, pick, search, nobody, type_in, type_in_note, device,
   /// device_note, title, note, name, choose, number, email, preview, send,
   /// name_max, number_max, email_max}. Asked once.
-  static Map<String, dynamic> get shareContactWords => _shareContactWords ??= (call('share_contact_words') as Map).cast<String, dynamic>();
-  static Map<String, dynamic>? _shareContactWords;
+  static Map<String, dynamic> get shareContactWords => _once('share_contact_words');
 
   /// The form for [draft]: {rows: [{kind, title, note, on}], preview,
   /// photo, refused}.
@@ -995,20 +1025,17 @@ class Pure {
 
   /// {opens, getting_code, code, code_coming}: opens takes Signal to its
   /// linked devices. Asked once.
-  static Map<String, dynamic> get entryWords => _entryWords ??= (call('entry_words') as Map).cast<String, dynamic>();
-  static Map<String, dynamic>? _entryWords;
+  static Map<String, dynamic> get entryWords => _once('entry_words');
 
   /// A code to send to Note to Self, saying until when it works.
   static String linkStamped(String url, int until) => call('link_stamped', {'url': url, 'until': until}) as String;
 
   /// {mark_read, mark_unread}, Discord's casing. Asked once.
-  static Map<String, dynamic> get appWords => _appWords ??= (call('app_words') as Map).cast<String, dynamic>();
-  static Map<String, dynamic>? _appWords;
+  static Map<String, dynamic> get appWords => _once('app_words');
 
   /// {short, full}: sigcord isn't Signal's, for the first screen and for
   /// About (guild_core::independence). Asked once.
-  static Map<String, dynamic> get independence => _independence ??= (call('independence') as Map).cast<String, dynamic>();
-  static Map<String, dynamic>? _independence;
+  static Map<String, dynamic> get independence => _once('independence');
 
   // What a screen reader says (guild_core::spoken).
 
@@ -1055,19 +1082,17 @@ class Pure {
   /// Names for what shows only a picture (guild_core::spoken::Words), [name]
   /// in the place kept for one. Asked once.
   static String spoken(String key, [String? name]) {
-    final s = (_spoken ??= (call('spoken_words') as Map).cast<String, dynamic>())[key] as String;
+    final s = _once('spoken_words')[key] as String;
     return name == null ? s : s.replaceFirst('{}', name);
   }
 
-  static Map<String, dynamic>? _spoken;
 
   // A 1:1 chat's, New Message's and a plain group's words
   // (guild_core::dm_words, new_message, plain_group).
 
   /// {block, unblock, delete_chat, view_safety_number, safety_number}.
   /// Asked once.
-  static Map<String, dynamic> get dmWords => _dmWords ??= (call('dm_words') as Map).cast<String, dynamic>();
-  static Map<String, dynamic>? _dmWords;
+  static Map<String, dynamic> get dmWords => _once('dm_words');
 
   /// What stands in for the composer in a message request from [name],
   /// or a chat with [name] [blocked]: {title, body, buttons: [{id, label}]}.
@@ -1082,20 +1107,17 @@ class Pure {
 
   /// New Message's words: {open, title, intro, search, empty,
   /// not_in_contacts, username, hint, find, finding}. Asked once.
-  static Map<String, dynamic> get newMessageWords => _newMessageWords ??= (call('new_message_words') as Map).cast<String, dynamic>();
-  static Map<String, dynamic>? _newMessageWords;
+  static Map<String, dynamic> get newMessageWords => _once('new_message_words');
 
   /// A plain group's rows: {invite_people, copy_group_link, group_settings}.
   /// Asked once.
-  static Map<String, dynamic> get plainGroupWords => _plainGroupWords ??= (call('plain_group_words') as Map).cast<String, dynamic>();
-  static Map<String, dynamic>? _plainGroupWords;
+  static Map<String, dynamic> get plainGroupWords => _once('plain_group_words');
 
   /// New Group's and Introduce's words: {new_group, intro, search, empty,
   /// name, photo, change_photo, remove_photo, create, creating,
   /// open_existing, introduce_to, message, introduce, introducing, back}.
   /// Asked once.
-  static Map<String, dynamic> get newGroupWords => _newGroupWords ??= (call('new_group_words') as Map).cast<String, dynamic>();
-  static Map<String, dynamic>? _newGroupWords;
+  static Map<String, dynamic> get newGroupWords => _once('new_group_words');
 
   /// Introduce's title while whom to introduce [name] to is picked.
   static String introduceTitle(String name) => call('introduce_title', {'name': name}) as String;
@@ -1112,11 +1134,18 @@ class Pure {
 
   /// {add_reaction, reply, …, gifs: {save, remove, …}}: words that take
   /// nothing. Asked once.
-  static Map<String, dynamic> get chatWords => _chatWords ??= (call('chat_words') as Map).cast<String, dynamic>();
-  static Map<String, dynamic>? _chatWords;
+  static Map<String, dynamic> get chatWords => _once('chat_words');
 
   /// The GIF favourites' words, from [chatWords].
   static Map<String, dynamic> get pickerWords => chatWords['picker'] as Map<String, dynamic>;
+
+  /// What the catalog's category [key] is called.
+  static String emojiCategory(String key) => _once('emoji_categories')[key] as String? ?? '';
+
+  /// What went wrong, with a capital first, or with a full stop unless it
+  /// has one: both as the language writes them.
+  static String begun(String text) => call('begun', {'text': text}) as String;
+  static String ended(String text) => call('ended', {'text': text}) as String;
   static Map<String, dynamic> get gifWords => (chatWords['gifs'] as Map).cast<String, dynamic>();
 
   /// "MEMBERS AND ROLES", or "MATCHING @AD" for what's typed after "@".
@@ -1167,11 +1196,8 @@ class Pure {
   // chat's call button and AutoMod's notice (thread_words, forum_words,
   // event_rules, rules_words, stage_words, automod_notice).
 
-  static Map<String, dynamic> _words(String method) => (call(method) as Map).cast<String, dynamic>();
-  static final _wordsMemo = <String, Map<String, dynamic>>{};
-
   /// The thread menus' words and the empty threads list's. Asked once.
-  static Map<String, dynamic> get threadWords => _wordsMemo['thread_words'] ??= _words('thread_words');
+  static Map<String, dynamic> get threadWords => _once('thread_words');
 
   /// Over a thread's replies: "No replies yet. Start the conversation.", "3 messages".
   static String threadPanelLine(int count) => call('thread_panel_line', {'count': count}) as String;
@@ -1187,7 +1213,7 @@ class Pure {
           ?.cast<String, dynamic>();
 
   /// {new_post, archived, not_media}. Asked once.
-  static Map<String, dynamic> get forumWords => _wordsMemo['forum_words'] ??= _words('forum_words');
+  static Map<String, dynamic> get forumWords => _once('forum_words');
 
   /// A post's {replies, line}: "3 replies", "Ada · Today at 2:05 PM".
   static Map<String, dynamic> forumPostWords(int count, String by, int? lastAt, {DateTime? now}) => (call('forum_post_words', {
@@ -1223,7 +1249,7 @@ class Pure {
   static Map<String, dynamic> rulesWords(String server) => (call('rules_words', {'server': server}) as Map).cast<String, dynamic>();
 
   /// {end_stage, raise_hand, lower_hand, audience_note, leave, options}. Asked once.
-  static Map<String, dynamic> get stageWords => _wordsMemo['stage_words'] ??= _words('stage_words');
+  static Map<String, dynamic> get stageWords => _once('stage_words');
 
   /// A stage's {speakers, audience, empty}.
   static Map<String, dynamic> stageLines(int speakers, int audience, {int hands = 0, bool moderator = false}) =>
@@ -1242,7 +1268,7 @@ class Pure {
       call('automod_saved', {'lists': lists, 'words': words, 'spam': spam, 'mention_limit': mentionLimit}) as String;
 
   /// The events list's, cards' and form's words. Asked once.
-  static Map<String, dynamic> get eventWords => _wordsMemo['event_words'] ??= _words('event_words');
+  static Map<String, dynamic> get eventWords => _once('event_words');
 
   /// The events list's {line, empty}.
   static Map<String, dynamic> eventListLines(int upcoming, {bool canCreate = false}) =>
@@ -1268,8 +1294,7 @@ class Pure {
   /// A channel's, category's and member's menus and the member list's
   /// crown: {edit_channel, delete_channel, edit_category, create_channel,
   /// server_owner, …}, Discord's casing. Asked once.
-  static Map<String, dynamic> get menuWords => _menuWords ??= (call('menu_words') as Map).cast<String, dynamic>();
-  static Map<String, dynamic>? _menuWords;
+  static Map<String, dynamic> get menuWords => _once('menu_words');
 
   /// "Timed out until Today at 2:05 PM", or null once [untilMs] is past.
   static String? timedOutLine(int untilMs, {DateTime? now}) {
@@ -1283,19 +1308,20 @@ class Pure {
 
   /// The report form's words: {report_message, report, why, note_label,
   /// note_hint, send}. Asked once.
-  static Map<String, dynamic> get reportWords => _reportWords ??= (call('report_words') as Map).cast<String, dynamic>();
-  static Map<String, dynamic>? _reportWords;
+  static Map<String, dynamic> get reportWords => _once('report_words');
+
+  /// Over a server's reports: who sees them.
+  static String reportsAbout({required bool moderator, required String server}) =>
+      call('reports_about', {'moderator': moderator, 'server': server}) as String;
 
   /// A server settings page's name by its key ("rules": "Rules Screening").
-  static String page(String key) => (_pages ??= {
+  static String page(String key) => (_memo['server_pages'] ??= {
         for (final p in call('server_pages') as List) (p as Map)['key'] as String: p['label'] as String,
-      })[key] ??
+      })[key] as String? ??
       '';
-  static Map<String, String>? _pages;
 
   /// The audit log's {title, all, empty, empty_filtered}. Asked once.
-  static Map<String, dynamic> get auditLogWords => _auditLogWords ??= (call('audit_log_words') as Map).cast<String, dynamic>();
-  static Map<String, dynamic>? _auditLogWords;
+  static Map<String, dynamic> get auditLogWords => _once('audit_log_words');
 
   // Servers and folders on the rail (guild_core::server_folders).
 
@@ -1313,8 +1339,7 @@ class Pure {
   // Chat colours and wallpapers (guild_core::chat_style).
 
   /// {title, note, menu}: what leads to a chat's color and wallpaper.
-  static Map<String, dynamic> get chatStyleWords => _chatStyleWords ??= (call('chat_style_words') as Map).cast<String, dynamic>();
-  static Map<String, dynamic>? _chatStyleWords;
+  static Map<String, dynamic> get chatStyleWords => _once('chat_style_words');
 
   /// The editor of a colour of one's own, for [draft] as it is
   /// (guild_core::chat_style::custom).

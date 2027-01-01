@@ -281,7 +281,7 @@ impl GuildApp {
 
     /// The page for `place`, from a menu.
     pub(super) fn chat_style_row(&self, id: &'static str, place: Place, cx: &mut Context<Self>) -> Stateful<Div> {
-        moderation::menu_item(id, guild_core::chat_style::page::MENU, false).on_click(cx.listener(move |this, _, w, cx| {
+        moderation::menu_item(id, guild_core::chat_style::page::MENU.text(), false).on_click(cx.listener(move |this, _, w, cx| {
             this.chan_menu = None;
             this.rail_menu = None;
             this.server_menu = false;

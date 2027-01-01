@@ -38,6 +38,7 @@ import 'staging.dart';
 import 'sticker_suggest.dart';
 import 'store.dart';
 import 'swipe_reply.dart';
+import 'text_spacing.dart';
 import 'theme.dart';
 import 'voice.dart' show MicButton, RecordingBar;
 import 'webhook_avatar.dart' show replyName;
@@ -193,7 +194,7 @@ Future<void> showThreads(BuildContext context, GuildStore store) async {
                             title: EmojiText(t['name'] as String? ?? '', store: store, style: const TextStyle(fontWeight: FontWeight.w600)),
                             subtitle: EmojiText(
                               Pure.threadLine((t['count'] as int?) ?? 0, t['last_at'] as int?, t['created_by_name'] as String? ?? ''),
-                              store: store,
+                              store: store, ours: true,
                               style: TextStyle(fontSize: 12.5, color: Palette.muted),
                             ),
                             onTap: () {
@@ -778,9 +779,9 @@ class _ThreadScreenState extends State<ThreadScreen> {
                   store: store,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                  style: textAt(context, 17).copyWith(fontWeight: FontWeight.w700)),
               EmojiText('#${channel?['name'] ?? ''}${thread['archived'] == true ? ' · archived' : ''}',
-                  store: store, maxLines: 1, style: TextStyle(fontSize: 12, color: Palette.muted)),
+                  store: store, ours: true, maxLines: 1, style: textAt(context, 12).copyWith(color: Palette.muted)),
             ]),
           ),
         ]),
@@ -956,6 +957,8 @@ class _ThreadScreenState extends State<ThreadScreen> {
                           child: TextField(
                             controller: text,
                             focusNode: focus,
+                            // As what's typed reads, and as Signal's box.
+                            textDirection: directionOf(text.text),
                             minLines: 1,
                             maxLines: 5,
                             enabled: boxOpen,

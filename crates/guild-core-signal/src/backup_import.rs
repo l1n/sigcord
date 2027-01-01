@@ -13,6 +13,8 @@ use crate::backend::{Attachment, BackendEvent};
 use crate::stored::StoredMessage;
 use crate::ids::MessageRef;
 use crate::special::Special;
+use crate::lang::Word;
+use crate::word;
 use async_trait::async_trait;
 use serde::Serialize;
 use std::io::{self, Read};
@@ -254,8 +256,8 @@ impl std::error::Error for Refusal {}
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Words {
     /// Its line in settings, and its own title.
-    pub title: &'static str,
-    pub about: &'static str,
+    pub title: Word,
+    pub about: Word,
     /// On the screen itself.
     pub how: &'static str,
     pub choose: &'static str,
@@ -268,8 +270,8 @@ pub struct Words {
 }
 
 pub const WORDS: Words = Words {
-    title: "Import a Signal backup",
-    about: "Add older messages from the backup Signal keeps in a folder.",
+    title: word!("Import a Signal backup"),
+    about: word!("Add older messages from the backup Signal keeps in a folder."),
     how: "In Signal, turn on on-device backups and make one. Then choose its folder, SignalBackups. If the backup was made on another device, copy the whole folder here first.\n\nYour older messages are added to the ones here. Nothing here is changed or removed, and the backup is only read.",
     choose: "Choose Folder",
     choose_again: "Choose Another Folder",

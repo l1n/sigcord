@@ -20,6 +20,7 @@
 
 use crate::ids::*;
 use crate::manifest::{Channel, Manifest, Permissions};
+use crate::{tr, tr_n};
 use serde::{Deserialize, Serialize};
 
 /// The most GUIDs one report names: Signal's server takes three (Signal
@@ -273,46 +274,36 @@ pub fn may_act(m: &Manifest, me: &Aci, member: &Aci, perm: Permissions) -> bool 
 
 /// Who a report will reach, said plainly before it's sent.
 pub fn audience_text(names: &[String], server: &str, official: usize, about_message: bool) -> String {
+    // English writes a name that ends in "s" its own way.
+    let s = server.ends_with('s');
+    let mut says = vec![];
     if names.is_empty() {
-        let mut t = format!("None of {} moderators uses sigcord, so a report would reach no one.", possessive(server));
+        says.push(if s {
+            tr!("None of {server}' moderators uses sigcord, so a report would reach no one.")
+        } else {
+            tr!("None of {server}'s moderators uses sigcord, so a report would reach no one.")
+        });
         if official > 0 {
-            t.push_str(" Its moderators use Signal's own app, which can't receive reports.");
+            says.push(tr!("Its moderators use Signal's own app, which can't receive reports.").into());
         }
-        t.push_str(" You can still block them, or leave the server.");
-        return t;
+        says.push(tr!("You can still block them, or leave the server.").into());
+        return says.join(" ");
     }
-    let what = if about_message { "the message, your reason and note" } else { "who you reported, your reason and note" };
-    let mut t = format!(
-        "Goes to {} moderators: {}. They'll see {what}, and that you sent it. No one else gets it: not the channel, not Signal, not sigcord's developers.",
-        possessive(server),
-        and_list(names)
+    let names = crate::lang::list(names);
+    says.push(if s { tr!("Goes to {server}' moderators: {names}.") } else { tr!("Goes to {server}'s moderators: {names}.") });
+    says.push(
+        if about_message {
+            tr!("They'll see the message, your reason and note, and that you sent it.")
+        } else {
+            tr!("They'll see who you reported, your reason and note, and that you sent it.")
+        }
+        .into(),
     );
+    says.push(tr!("No one else gets it: not the channel, not Signal, not sigcord's developers.").into());
     if official > 0 {
-        t.push_str(&format!(
-            " ({official} other moderator{} use{} only Signal's app and won't get it.)",
-            if official == 1 { "" } else { "s" },
-            if official == 1 { "s" } else { "" }
-        ));
+        says.push(tr_n!(official, "({official} other moderator uses only Signal's app and won't get it.)", "({official} other moderators use only Signal's app and won't get it.)"));
     }
-    t
-}
-
-/// "Night Owls'", "Ada's".
-pub fn possessive(name: &str) -> String {
-    if name.ends_with('s') {
-        format!("{name}'")
-    } else {
-        format!("{name}'s")
-    }
-}
-
-/// "Ada", "Ada and Bo", "Ada, Bo and Cy".
-pub fn and_list(names: &[String]) -> String {
-    match names {
-        [] => String::new(),
-        [a] => a.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    }
+    says.join(" ")
 }
 
 /// Cut text to `max` characters.
@@ -700,10 +691,16 @@ mod tests {
     #[test]
     fn words() {
         let n = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(and_list(&n(&["Ada", "Bo", "Cy"])), "Ada, Bo and Cy");
-        let t = audience_text(&n(&["Ada"]), "Owls", 1, true);
-        assert!(t.starts_with("Goes to Owls' moderators: Ada.") && t.contains("that you sent it") && t.contains("1 other moderator uses"), "{t}");
-        assert!(audience_text(&[], "Owls", 2, false).contains("reach no one"));
+        assert_eq!(
+            audience_text(&n(&["Ada", "Bo", "Cy"]), "Owls", 1, true),
+            "Goes to Owls' moderators: Ada, Bo and Cy. They'll see the message, your reason and note, and that you sent it. No one else gets it: not the channel, not Signal, not sigcord's developers. (1 other moderator uses only Signal's app and won't get it.)"
+        );
+        let t = audience_text(&n(&["Ada"]), "Den", 2, false);
+        assert!(t.starts_with("Goes to Den's moderators: Ada. They'll see who you reported, your") && t.ends_with(" (2 other moderators use only Signal's app and won't get it.)"), "{t}");
+        assert_eq!(
+            audience_text(&[], "Owls", 2, false),
+            "None of Owls' moderators uses sigcord, so a report would reach no one. Its moderators use Signal's own app, which can't receive reports. You can still block them, or leave the server."
+        );
         assert!(spam_text("Bo", 3, false).contains("last 3 messages"));
         assert!(spam_text("Bo", 1, true).contains("who added you to this group"));
         assert_eq!(Reason::parse("minor_safety"), Some(Reason::MinorSafety));

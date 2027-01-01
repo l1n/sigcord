@@ -11,6 +11,7 @@ extern crate web_crypto as verified_garbage;
 
 pub mod activity;
 pub mod app_lock;
+pub mod bidi;
 pub mod challenge;
 pub mod channel_icon;
 pub mod composer_note;
@@ -67,8 +68,11 @@ pub mod stage_words;
 pub mod automod_notice;
 pub mod automod_mentions;
 pub mod copied;
+pub mod settings_words;
 pub mod when;
 pub mod zoom;
+// Last, so its macros are taken by name everywhere (`use crate::tr;`).
+pub mod lang;
 
 pub use control::ReactionEmoji;
 pub use ids::*;

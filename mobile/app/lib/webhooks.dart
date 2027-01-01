@@ -137,7 +137,7 @@ class _WebhooksScreenState extends State<WebhooksScreen> {
                     leading: CircleAvatar(backgroundColor: Palette.rail, child: Icon(Icons.webhook_rounded, color: Palette.text)),
                     title: EmojiText(w['name'] as String? ?? '', store: store),
                     // Core's words, the computer's too.
-                    subtitle: EmojiText('${w['line']}\n${w['made_by']}', store: store),
+                    subtitle: EmojiText('${w['line']}\n${w['made_by']}', store: store, ours: true),
                     isThreeLine: true,
                     trailing: IconButton(
                       tooltip: 'Delete webhook',
@@ -249,7 +249,7 @@ class _NewWebhookState extends State<_NewWebhook> {
               decoration: const InputDecoration(labelText: 'Channel'),
               items: [
                 for (final c in channels)
-                  DropdownMenuItem(value: c['id'] as String, child: EmojiText(c['label'] as String, store: store, maxLines: 1)),
+                  DropdownMenuItem(value: c['id'] as String, child: EmojiText(c['label'] as String, store: store, ours: true, maxLines: 1)),
               ],
               onChanged: (v) => setState(() => channel = v),
             ),
@@ -265,7 +265,7 @@ class _NewWebhookState extends State<_NewWebhook> {
                   for (final h in widget.hosts)
                     DropdownMenuItem(
                       value: h['aci'] as String,
-                      child: EmojiText('${h['name']} · ${h['base_url']}', store: store, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      child: EmojiText('${h['name']} · ${h['base_url']}', store: store, ours: true, maxLines: 1, overflow: TextOverflow.ellipsis),
                     ),
                 ],
                 onChanged: (v) => setState(() => host = v),

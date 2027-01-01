@@ -4,6 +4,9 @@
 //! has golden vectors (crates/guild-core/tests/vectors/; see
 //! docs/design/shared-logic.md). Times of day and dates are in `when`.
 
+use crate::lang::tenths;
+use crate::{tr, tr_n};
+
 /// A size as people read it: "820 B", "2.1 KB", "15 KB", "3.4 MB".
 ///
 /// Counted in thousands, as Finder, the iPhone's Files and Android's
@@ -11,26 +14,32 @@
 /// was picked. A decimal only under 10, so there are always two or three
 /// figures and never a "15.0 MB"; and none when it's ".0".
 pub fn size_text(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["KB", "MB", "GB", "TB", "PB"];
-    if bytes < 1000 {
-        return format!("{bytes} B");
-    }
     let b = u128::from(bytes);
+    if b < 1000 {
+        return tr!("{b} B");
+    }
     let mut unit: u128 = 1000;
-    for (i, name) in UNITS.iter().enumerate() {
-        let tenths = (b * 10 + unit / 2) / unit;
-        if tenths < 100 {
-            return if tenths % 10 == 0 { format!("{} {name}", tenths / 10) } else { format!("{}.{} {name}", tenths / 10, tenths % 10) };
-        }
+    for u in 0.. {
+        let t = (b * 10 + unit / 2) / unit;
         let whole = (b + unit / 2) / unit;
         // Rounding up to 1000 of these is 1 of the next.
-        if whole < 1000 || i == UNITS.len() - 1 {
-            return format!("{whole} {name}");
+        if whole < 1000 || u == PB {
+            let n = if t < 100 && t % 10 != 0 { tenths(t) } else { whole.to_string() };
+            return match u {
+                0 => tr!("{n} KB"),
+                1 => tr!("{n} MB"),
+                2 => tr!("{n} GB"),
+                3 => tr!("{n} TB"),
+                _ => tr!("{n} PB"),
+            };
         }
         unit *= 1000;
     }
     unreachable!("the last unit always answers")
 }
+
+/// The last of its units, counted from KB.
+const PB: i32 = 4;
 
 /// "0:07", "1:15", "1:02:03": a length, or how far into one: a video, a
 /// voice message, a call's timer. To the nearest second, as Signal's
@@ -45,14 +54,15 @@ pub fn clock(ms: u64) -> String {
     }
 }
 
-const UNITS: [(u64, &str, &str); 5] = [(604_800, "w", "week"), (86_400, "d", "day"), (3_600, "h", "hour"), (60, "m", "minute"), (1, "s", "second")];
+/// A week, a day, an hour, a minute and a second.
+const UNITS: [u64; 5] = [604_800, 86_400, 3_600, 60, 1];
 
 /// The two largest parts of `secs`, as (count, unit index).
 fn parts(secs: u64) -> Vec<(u64, usize)> {
     // A whole number of its largest unit is said as one: "5m", not "300s".
     let mut out = vec![];
     let mut left = secs;
-    for (i, (n, _, _)) in UNITS.iter().enumerate() {
+    for (i, n) in UNITS.iter().enumerate() {
         if left >= *n {
             out.push((left / n, i));
             left %= n;
@@ -64,33 +74,56 @@ fn parts(secs: u64) -> Vec<(u64, usize)> {
     out
 }
 
+/// "5m": `n` of the unit `i`, short.
+fn short_part((n, i): (u64, usize)) -> String {
+    match i {
+        0 => tr!("{n}w", in "weeks, short: 2w"),
+        1 => tr!("{n}d", in "days, short: 3d"),
+        2 => tr!("{n}h", in "hours, short: 8h"),
+        3 => tr!("{n}m", in "minutes, short: 5m"),
+        _ => tr!("{n}s", in "seconds, short: 30s"),
+    }
+}
+
+/// "5 minutes".
+fn long_part((n, i): (u64, usize)) -> String {
+    match i {
+        0 => tr_n!(n, "1 week", "{n} weeks"),
+        1 => tr_n!(n, "1 day", "{n} days"),
+        2 => tr_n!(n, "1 hour", "{n} hours"),
+        3 => tr_n!(n, "1 minute", "{n} minutes"),
+        _ => tr_n!(n, "1 second", "{n} seconds"),
+    }
+}
+
+/// The parts of a length of time as one: none of them is no seconds.
+fn both(secs: u64, part: fn((u64, usize)) -> String) -> String {
+    match parts(secs)[..] {
+        [] => part((0, UNITS.len() - 1)),
+        [one] => part(one),
+        [a, b, ..] => tr!("{longer} {shorter}", in "a length of time in two parts: 1m 30s, 1 hour 5 minutes", longer = part(a), shorter = part(b)),
+    }
+}
+
 /// "30s", "5m", "1m 30s", "8h", "1d", "1w": a duration, short (a
 /// disappearing timer, Signal's way; how long slowmode holds you). The two
 /// largest parts; "0s" for none.
 pub fn short_duration(secs: u64) -> String {
-    let p = parts(secs);
-    if p.is_empty() {
-        return "0s".into();
-    }
-    p.iter().map(|(k, i)| format!("{k}{}", UNITS[*i].1)).collect::<Vec<_>>().join(" ")
+    both(secs, short_part)
 }
 
 /// "1 week", "8 hours", "1 minute 30 seconds": a duration in words
 /// (tooltips, settings, menus). The two largest parts.
 pub fn long_duration(secs: u64) -> String {
-    let p = parts(secs);
-    if p.is_empty() {
-        return "0 seconds".into();
-    }
-    p.iter().map(|(k, i)| format!("{k} {}{}", UNITS[*i].2, if *k == 1 { "" } else { "s" })).collect::<Vec<_>>().join(" ")
+    both(secs, long_part)
 }
 
 /// "now", "45s", "5m", "2h", "3d", "1w": what's left, in its largest unit
 /// only, for a label that ticks (a disappearing message's countdown).
 pub fn countdown(secs: u64) -> String {
     match parts(secs).first() {
-        None => "now".into(),
-        Some((k, i)) => format!("{k}{}", UNITS[*i].1),
+        None => tr!("now", in "a countdown that's over").into(),
+        Some(p) => short_part(*p),
     }
 }
 
@@ -100,10 +133,10 @@ pub fn countdown(secs: u64) -> String {
 pub fn expiry_tip(expires_at: Option<u64>, expires_in: Option<u32>, now_ms: u64) -> String {
     match (expires_at, expires_in) {
         (Some(at), _) => match at.saturating_sub(now_ms) / 1000 {
-            0 => "Disappearing now".into(),
-            left => format!("Disappears in {}", short_duration(left)),
+            0 => tr!("Disappearing now").into(),
+            left => tr!("Disappears in {time}", time = short_duration(left)),
         },
-        (None, Some(secs)) => format!("Disappears {} after it's seen", long_duration(u64::from(secs))),
+        (None, Some(secs)) => tr!("Disappears {time} after it's seen", time = long_duration(u64::from(secs))),
         (None, None) => String::new(),
     }
 }
@@ -142,11 +175,11 @@ pub fn initials(name: &str) -> String {
 /// offline); someone else's, "Offline". Empty for no state.
 pub fn presence_label(state: &str, me: bool) -> &'static str {
     match state {
-        "online" => "Online",
-        "idle" => "Idle",
-        "dnd" => "Do Not Disturb",
-        "offline" if me => "Invisible",
-        "offline" => "Offline",
+        "online" => tr!("Online"),
+        "idle" => tr!("Idle"),
+        "dnd" => tr!("Do Not Disturb"),
+        "offline" if me => tr!("Invisible"),
+        "offline" => tr!("Offline"),
         _ => "",
     }
 }
@@ -160,6 +193,22 @@ pub fn spoken_line(parts: impl IntoIterator<Item = String>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// In another language each is one whole phrase, nothing of it bare.
+    #[test]
+    fn made_up() {
+        use crate::lang;
+        lang::with(lang::MADE_UP, || {
+            let all = [size_text(2_100), size_text(820), short_duration(90), long_duration(90), long_duration(604_800), countdown(0), countdown(300), expiry_tip(Some(400_000), None, 1_000), expiry_tip(None, Some(3_600), 0), presence_label("dnd", false).into(), presence_label("offline", true).into()];
+            for s in &all {
+                assert!(s.starts_with('[') && s.ends_with(']'), "{s}");
+            }
+            // Counted by this language's own rule, whatever English has.
+            assert_ne!(long_duration(1), long_duration(2));
+            assert_eq!(clock(62_003), "1:02");
+        });
+        assert_eq!(lang::with(lang::MADE_UP, || lang::english(|| size_text(2_100))), "2.1 KB");
+    }
 
     #[test]
     fn sizes() {

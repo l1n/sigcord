@@ -305,12 +305,12 @@ pub fn by_presence(sections: Vec<crate::views::MemberSection>) -> Vec<crate::vie
         on.sort_by_key(|m| rank(&m.presence));
         offline.extend(off);
         if !on.is_empty() {
-            out.push(MemberSection { title: s.title, color: s.color, members: on });
+            out.push(MemberSection { members: on, ..s });
         }
     }
     if !offline.is_empty() {
         offline.sort_by_key(|m| m.name.to_lowercase());
-        out.push(MemberSection { title: "Offline".into(), color: None, members: offline });
+        out.push(MemberSection { title: "Offline".into(), color: None, offline: true, members: offline });
     }
     out
 }
@@ -730,13 +730,26 @@ pub fn channel_kind(word: &str) -> ChannelKind {
     }
 }
 
-/// Where a new channel goes when no category was picked: a voice or stage
-/// channel under a category called "Voice" or "Voice Channels" if there is
-/// one; else the first category.
-pub fn default_category<'a>(categories: &'a [(String, String)], kind: ChannelKind) -> Option<&'a str> {
-    let voice = matches!(kind, ChannelKind::Voice | ChannelKind::Stage);
-    let named = |c: &&(String, String)| matches!(c.1.trim().to_lowercase().as_str(), "voice" | "voice channels");
-    voice.then(|| categories.iter().find(named)).flatten().or(categories.first()).map(|c| c.0.as_str())
+/// A category a new channel could go in.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shelf {
+    pub id: String,
+    pub name: String,
+    /// The kinds of the channels in it, as their views have them.
+    #[serde(default)]
+    pub kinds: Vec<String>,
+}
+
+/// Where a new channel goes when no category was picked. A voice or stage
+/// channel: under one its owner called "Voice" or "Voice Channels", or that
+/// holds only such channels, whatever it's called in their language. Else
+/// the first category.
+pub fn default_category(categories: &[Shelf], kind: ChannelKind) -> Option<&str> {
+    let talks = |k: ChannelKind| matches!(k, ChannelKind::Voice | ChannelKind::Stage);
+    let named = |c: &&Shelf| matches!(c.name.trim().to_lowercase().as_str(), "voice" | "voice channels");
+    let only = |c: &&Shelf| !c.kinds.is_empty() && c.kinds.iter().all(|k| talks(channel_kind(k)));
+    let voice = || categories.iter().find(named).or_else(|| categories.iter().find(only));
+    talks(kind).then(voice).flatten().or(categories.first()).map(|c| c.id.as_str())
 }
 
 // -------------------------------------------------------------- audit log
@@ -1225,11 +1238,15 @@ mod tests {
         assert_eq!(listing_tags(&["a".into(), "b".into(), "c".into(), "d".into()], "e\nf"), ["a", "b", "c", "d", "e"]);
         assert_eq!(automod_words(&none, "spam, scam\nHeck\nheck\n*\n *darn* "), ["spam", "scam", "heck", "*darn*"]);
         assert_eq!(automod_words(&["spam".into()], "SPAM, eggs"), ["spam", "eggs"]);
-        let cats = [("t".to_string(), "Text Channels".to_string()), ("v".to_string(), "Voice Channels".to_string())];
+        let shelf = |id: &str, name: &str, kinds: &[&str]| Shelf { id: id.into(), name: name.into(), kinds: kinds.iter().map(|k| k.to_string()).collect() };
+        let cats = [shelf("t", "Text Channels", &["text", "voice"]), shelf("v", "Voice Channels", &[])];
         assert_eq!(default_category(&cats, ChannelKind::Voice), Some("v"));
         assert_eq!(default_category(&cats, ChannelKind::Text), Some("t"));
         assert_eq!(default_category(&cats[..1], ChannelKind::Stage), Some("t"));
         assert_eq!(default_category(&[], ChannelKind::Voice), None);
+        // Whatever its owner calls it.
+        let cats = [shelf("t", "Textkanäle", &["text", "voice"]), shelf("e", "Leer", &[]), shelf("s", "Sprachkanäle", &["voice", "stage"])];
+        assert_eq!((default_category(&cats, ChannelKind::Voice), default_category(&cats, ChannelKind::Text)), (Some("s"), Some("t")));
     }
 
     #[test]
@@ -1237,15 +1254,15 @@ mod tests {
         use crate::views::{MemberSection, MemberView};
         let mv = |name: &str, presence: &str| MemberView { aci: name.into(), name: name.into(), presence: presence.into(), ..Default::default() };
         let sections = vec![
-            MemberSection { title: "Moderator".into(), color: Some(1), members: vec![mv("Ada", "offline")] },
-            MemberSection { title: "Members".into(), color: None, members: vec![mv("Bo", ""), mv("Cy", "idle"), mv("Di", "offline"), mv("Ed", "online")] },
+            MemberSection { title: "Moderator".into(), color: Some(1), offline: false, members: vec![mv("Ada", "offline")] },
+            MemberSection { title: "Members".into(), color: None, offline: false, members: vec![mv("Bo", ""), mv("Cy", "idle"), mv("Di", "offline"), mv("Ed", "online")] },
         ];
         let out = by_presence(sections);
         let names: Vec<Vec<&str>> = out.iter().map(|s| s.members.iter().map(|m| m.name.as_str()).collect()).collect();
         assert_eq!(out.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["Members", "Offline"]);
         assert_eq!(names, [vec!["Cy", "Ed", "Bo"], vec!["Ada", "Di"]]);
         // Nobody shares: as they were.
-        let quiet = vec![MemberSection { title: "Members".into(), color: None, members: vec![mv("Bo", "")] }];
+        let quiet = vec![MemberSection { title: "Members".into(), color: None, offline: false, members: vec![mv("Bo", "")] }];
         assert_eq!(by_presence(quiet.clone()), quiet);
     }
 

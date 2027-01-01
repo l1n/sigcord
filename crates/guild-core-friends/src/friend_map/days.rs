@@ -196,7 +196,7 @@ impl FriendMap {
 
     pub(super) fn reader<'a>(&'a self, now: u64, name: &'a dyn Fn(&Aci) -> String) -> Reader<'a> {
         let homes = self.state.lives.iter().flat_map(|(a, l)| l.homes().map(|p| (a.clone(), p))).collect();
-        Reader { now, places: &self.state.places, homes, name, you: "you" }
+        Reader { now, places: &self.state.places, homes, name, named: None }
     }
 
     pub(super) fn status_of(&self, a: &Aci, h: &Heard, r: &Reader) -> StatusView {

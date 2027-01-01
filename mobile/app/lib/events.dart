@@ -130,7 +130,7 @@ class _EventCard extends StatelessWidget {
               Expanded(
                 child: EmojiText(
                   lines['place'] as String,
-                  store: store,
+                  store: store, ours: true,
                   maxLines: 2,
                   style: TextStyle(fontSize: 13, color: Palette.muted),
                 ),
@@ -286,7 +286,7 @@ Future<void> showEventForm(BuildContext context, GuildStore store, {Json? event}
                   initialValue: channels.any((c) => c['id'] == channel) ? channel : null,
                   decoration: InputDecoration(labelText: w['channel'] as String),
                   items: [
-                    for (final c in channels) DropdownMenuItem(value: c['id'] as String, child: EmojiText(c['label'] as String, store: store)),
+                    for (final c in channels) DropdownMenuItem(value: c['id'] as String, child: EmojiText(c['label'] as String, store: store, ours: true)),
                   ],
                   onChanged: (v) => set(() => channel = v),
                 )

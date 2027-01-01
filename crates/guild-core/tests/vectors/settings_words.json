@@ -1,0 +1,117 @@
+{
+ "about": "What the phones' Settings list and Appearance say: a row's title and note by its name, the themes in the picker's order, and the notes of rows that stand otherwise (stories off, a phone with no motion sensor). Language is there once there's more than one.",
+ "core": "guild_core::settings_words::words",
+ "pure": "settings_words",
+ "dart": null,
+ "cases": [
+  {
+   "in": {},
+   "out": {
+    "title": "Settings",
+    "appearance": "Appearance",
+    "about_themes": "Discord's themes, and Nested: frames inside frames, as the logo's speech bubbles are. Only on this device.",
+    "themes": [
+     [
+      "system",
+      "Sync"
+     ],
+     [
+      "light",
+      "Light"
+     ],
+     [
+      "ash",
+      "Ash"
+     ],
+     [
+      "dark",
+      "Dark"
+     ],
+     [
+      "onyx",
+      "Onyx"
+     ],
+     [
+      "nested",
+      "Nested"
+     ],
+     [
+      "nested-light",
+      "Nested Light"
+     ]
+    ],
+    "sync": "Sync with the system",
+    "rows": {
+     "profile": {
+      "title": "My profile",
+      "note": "Your name, photo, About and username on Signal"
+     },
+     "blocked": {
+      "title": "Blocked",
+      "note": "People whose messages you don’t see"
+     },
+     "hide_plain": {
+      "title": "Hide and mute plain Signal chats",
+      "note": "DMs and groups that aren’t servers: off Home, no notifications, no badge. Only on this phone."
+     },
+     "stories": {
+      "title": "Stories",
+      "note": "Share and view stories for 24 hours"
+     },
+     "gifs": {
+      "title": "GIF search",
+      "note": "With your own GIPHY API key"
+     },
+     "background": {
+      "title": "Messages and calls while closed",
+      "note": "Stay connected in the background"
+     },
+     "play_updates": {
+      "title": "Updates",
+      "note": "From Google Play"
+     },
+     "updates": {
+      "title": "Install updates automatically",
+      "note": "When you’re not using the app or in a call. Off: you tap Install, and Android asks."
+     },
+     "move_here": {
+      "title": "Move to the new sigcord",
+      "note": "It’s on this phone. Your servers, settings and history come along"
+     },
+     "old_app": {
+      "title": "The old sigcord",
+      "note": "Still running on this phone. What you can do"
+     },
+     "old_app_stopped": {
+      "title": "Uninstall the old sigcord",
+      "note": "It has stopped. In Android’s App info, tap Uninstall."
+     },
+     "backup": {
+      "title": "Create backup",
+      "note": "Servers, settings and history, encrypted"
+     },
+     "debug_log": {
+      "title": "Debug log",
+      "note": "What the app did, to share when something goes wrong"
+     },
+     "shake": {
+      "title": "Shake to open debug log",
+      "note": "From anywhere but a call. Only on this phone."
+     },
+     "developer": {
+      "title": "Developer Mode",
+      "note": "Adds Copy ID items to long-press menus: servers, categories, channels, threads, messages, people, emoji and sticker packs. IDs only go to your clipboard. Only on this phone."
+     }
+    },
+    "off": "Off",
+    "updates_by_hand": "Needs Android 12 or later. Here you tap Install, and Android asks.",
+    "move_there": "With your servers, settings and history",
+    "no_sensor": "This phone has no motion sensor.",
+    "encryption": "Encryption on this phone",
+    "about": "About sigcord",
+    "language": "Language",
+    "system_language": "The same as the system"
+   }
+  }
+ ]
+}

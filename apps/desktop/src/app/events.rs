@@ -87,9 +87,9 @@ pub(super) fn time_str(ms: u64, off: i32) -> String {
 }
 
 /// On the person's own clock, as every time is said; [`parse_time`] takes
-/// either.
+/// either. It's for a box that's read again: "PM" in every language.
 fn time_on(ms: u64, off: i32, clock24: bool) -> String {
-    guild_core::when::time_of_day(Local::new(ms, off), clock24)
+    guild_core::lang::english(|| guild_core::when::time_of_day(Local::new(ms, off), clock24))
 }
 
 /// An hour as a time box's example, on the clock its own time is on.

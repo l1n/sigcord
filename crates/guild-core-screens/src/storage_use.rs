@@ -9,10 +9,12 @@ use crate::auto_download::Kind as Media;
 use crate::backend::Attachment;
 use crate::ids::MessageRef;
 use crate::fmt::size_text;
+use crate::lang::Word;
+use crate::word;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub const TITLE: &str = "Manage storage";
+pub const TITLE: Word = word!("Manage storage");
 pub const KINDS: &str = "Storage usage";
 pub const CHATS: &str = "Chats";
 pub const NOTHING: &str = "Nothing here takes any space yet";
@@ -337,7 +339,7 @@ pub fn delete_confirm(gone: &[&StoredFile], now: u64) -> Confirm {
 /// The page's words that take nothing, for the phone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Words {
-    pub title: &'static str,
+    pub title: Word,
     pub kinds: &'static str,
     pub chats: &'static str,
     pub nothing: &'static str,

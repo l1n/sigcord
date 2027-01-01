@@ -39,19 +39,19 @@ void main() {
         tester.pumpWidget(MaterialApp(home: Scaffold(body: CallLine(call: call, sentAt: 0, onJoin: join ? () => joined++ : null))));
     Color? colorOf(String text) => tester.widget<RichText>(find.byType(RichText).first).text.style?.color;
 
-    await show({'state': 'missed', 'video': false, 'group': false, 'outgoing': false, 'text': '📞 Missed voice call'});
+    await show({'state': 'missed', 'video': false, 'group': false, 'outgoing': false, 'line': 'Missed voice call'});
     expect(find.text('Missed voice call', findRichText: true), findsOneWidget);
     expect(find.textContaining('📞', findRichText: true), findsNothing);
     expect(find.byIcon(Icons.phone_missed_rounded), findsOneWidget);
     expect(colorOf('Missed voice call'), Palette.danger);
 
     await show(
-        {'state': 'ringing', 'video': true, 'group': false, 'outgoing': false, 'text': '📞 Incoming video call · answer on your phone'});
+        {'state': 'ringing', 'video': true, 'group': false, 'outgoing': false, 'line': 'Incoming video call · answer on your phone'});
     expect(find.byIcon(Icons.videocam_rounded), findsOneWidget);
     expect(colorOf(''), Palette.blurple);
     expect(find.text('Join'), findsNothing, reason: 'only a started group call has Join');
 
-    final started = {'state': 'started', 'video': false, 'group': true, 'outgoing': false, 'text': '📞 Ada started a group call'};
+    final started = {'state': 'started', 'video': false, 'group': true, 'outgoing': false, 'line': 'Ada started a group call'};
     await show(started);
     expect(find.textContaining('Ada started a group call', findRichText: true), findsOneWidget);
     expect(colorOf(''), Palette.muted);

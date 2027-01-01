@@ -274,6 +274,47 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a media tile\'s tags have all the room there is, and its count ends the line', (tester) async {
+    store.channel = {'group': 'f', 'kind': 'media', 'name': 'gallery', 'can_send': true, 'tags': const ['sky']};
+    store.guild.posts = [
+      for (final (i, tags) in const [<String>[], ['sky'], ['sky', 'desk setups', 'sightings']].indexed)
+        {..._sent, 'id': 'p$i', 'name': 'Sky $i', 'tags': tags, 'count': 3},
+    ];
+    await forum(tester);
+    final tiles = [for (var i = 0; i < 3; i++) tester.getRect(find.ancestor(of: find.text('Sky $i'), matching: find.byType(InkWell)).first)];
+    final counts = [for (var i = 0; i < 3; i++) tester.getRect(find.text('3 replies').at(i))];
+    for (var i = 0; i < 3; i++) {
+      expect(tiles[i].right - counts[i].right, closeTo(10, 0.5), reason: 'at the end, whatever its tags: $i');
+    }
+    final long = tester.getRect(find.text('sky, desk setups, sightings', findRichText: true));
+    final icon = tester.getRect(find.byIcon(Icons.chat_bubble_outline_rounded).at(2));
+    expect(icon.left - long.right, closeTo(6, 0.5), reason: 'cut only where the count begins');
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final kind in ['forum', 'media']) {
+    testWidgets('of many posts, only those near the view are made (their covers are fetched as they are): $kind', (tester) async {
+      store.channel = {'group': 'f', 'kind': kind, 'name': 'gallery', 'can_send': true, 'tags': const ['Idea']};
+      store.guild.posts = [
+        for (var i = 0; i < 200; i++)
+          {
+            ..._post(const {}),
+            'id': 'p$i',
+            'name': 'Sky $i',
+            'sending': null,
+            'cover': {'id': 'c$i', 'content_type': 'image/png', 'file_name': 'sky.png', 'size': 2000, 'kind': 'picture'},
+          }
+      ];
+      await forum(tester);
+      expect(find.text('Sky 0'), findsOneWidget);
+      expect(find.textContaining('Sky ', skipOffstage: false).evaluate().length, lessThan(40));
+      // The end is there to scroll to, clear of New Post.
+      await tester.scrollUntilVisible(find.text('Sky 199'), 2000, scrollable: find.byType(Scrollable).first, maxScrolls: 100);
+      expect(find.text('Sky 0'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('a post that went without its thread says so, with Retry and Delete', (tester) async {
     const why = 'Posted, but the thread couldn\'t be made: missing permission send_messages';
     store.guild.posts = [_post(_state('failed', error: why, posted: true))];

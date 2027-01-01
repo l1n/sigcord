@@ -150,7 +150,7 @@ impl GuildApp {
     fn rail_menu_items(&mut self, menu: &RailMenu, panel: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
         let read: AnyElement = if menu.mark_read {
             let s = menu.server.clone();
-            menu_item("rail-menu-read", guild_core::app_words::MARK_READ, false)
+            menu_item("rail-menu-read", guild_core::app_words::MARK_READ.text(), false)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.rail_menu = None;
                     this.client.mark_server_read(&s);
@@ -168,7 +168,7 @@ impl GuildApp {
                 .flex()
                 .items_center()
                 .text_color(t::faint())
-                .child(guild_core::app_words::MARK_READ)
+                .child(guild_core::app_words::MARK_READ.text())
                 .into_any_element()
         };
         let notify = self.notify_rows("rail-menu", &menu.server, &notify_menu::server_place(), |this, page| {

@@ -50,6 +50,10 @@ fn run(name: &str, i: &Value) -> Option<Value> {
     Some(match name {
         "size_text" => json!(fmt::size_text(u("bytes"))),
         "clock" => json!(fmt::clock(u("ms"))),
+        "gif_label_fits" => {
+            let f = |k: &str| i[k].as_f64().unwrap_or_else(|| panic!("{name}: {k} in {i}")) as f32;
+            json!(guild_core::media::gif_label_fits(f("w"), f("h"), f("text")))
+        }
         "short_duration" => json!(fmt::short_duration(u("secs"))),
         "long_duration" => json!(fmt::long_duration(u("secs"))),
         "countdown" => json!(fmt::countdown(u("secs"))),
@@ -58,6 +62,7 @@ fn run(name: &str, i: &Value) -> Option<Value> {
         "peek_wait" => json!(guild_core::calls::peek_wait_ms(u("failures") as u32)),
         "call_link_title" => json!(guild_core::calls::words::link_title(s("name"))),
         "parse_call_link" => json!(guild_core::calls::words::parse_call_link(s("text"))),
+        "from_right" => json!(guild_core::bidi::from_right(s("text"))),
         "map_distance" => json!(guild_core::friend_map::words::distance(i["m"].as_f64().unwrap())),
         "map_eta" => json!(guild_core::friend_map::words::eta(u("secs") as u32)),
         "map_ago" => json!(guild_core::friend_map::words::ago(u("ms"), u("now"))),
@@ -184,6 +189,9 @@ fn run(name: &str, i: &Value) -> Option<Value> {
         "midnight_probes" => json!(when::midnight_probes(at("now"))),
         "composer_placeholder" => json!(guild_core::app_words::placeholder(s("kind"), s("name"), b("note_to_self"))),
         "app_words" => json!(guild_core::app_words::words()),
+        "settings_words" => json!(guild_core::settings_words::words()),
+        "theme_line" => json!(guild_core::settings_words::theme_line(s("theme"))),
+        "notify_channels" => json!(guild_core::notify_buttons::channels()),
         "independence" => json!(guild_core::independence::words()),
         "flavour" => json!(guild_core::flavour::Flavour::parse(s("name")).shows(b("release"))),
         "spoken_message" => json!(guild_core::spoken::message_line(s("who"), at("at"), at("now"), b("clock24"), s("said"))),
@@ -251,8 +259,7 @@ fn run(name: &str, i: &Value) -> Option<Value> {
         "join_input" => json!(admin_view::join_input(i["text"].as_str().unwrap())),
         "template_preview" => json!(admin_view::template_preview(i["text"].as_str().unwrap())),
         "default_category" => {
-            let cats: Vec<(String, String)> =
-                i["categories"].as_array().unwrap().iter().map(|c| (c["id"].as_str().unwrap().to_string(), c["name"].as_str().unwrap().to_string())).collect();
+            let cats: Vec<admin_view::Shelf> = serde_json::from_value(i["categories"].clone()).unwrap();
             json!(admin_view::default_category(&cats, admin_view::channel_kind(i["kind"].as_str().unwrap())))
         }
         "invite_choices" => json!(admin_view::invite_choices(i["max_uses"].as_u64().map(|n| n as u32))),

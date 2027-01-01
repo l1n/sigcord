@@ -41,7 +41,7 @@ Future<void> showFollowPicker(BuildContext context, GuildStore store) async {
               for (final t in targets)
                 ListTile(
                   leading: const Icon(Icons.tag),
-                  title: EmojiText(t['label'] as String? ?? '', store: store),
+                  title: EmojiText(t['label'] as String? ?? '', store: store, ours: true),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.pop(ctx, t),
                 ),
@@ -125,7 +125,7 @@ class _ChannelFollowsScreenState extends State<ChannelFollowsScreen> {
                   ListTile(
                     leading: CircleAvatar(backgroundColor: Palette.rail, child: Icon(Icons.campaign_rounded, color: Palette.text)),
                     title: EmojiText(x['source'] as String? ?? '', store: store),
-                    subtitle: EmojiText('into #${x['target']} · passed on by ${x['mine'] == true ? 'you' : x['by']}', store: store),
+                    subtitle: EmojiText('into #${x['target']} · passed on by ${x['mine'] == true ? 'you' : x['by']}', store: store, ours: true),
                     trailing: manage || x['mine'] == true
                         ? IconButton(
                             tooltip: 'Stop following',

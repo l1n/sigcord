@@ -541,7 +541,7 @@ class _OnboardingSettingsScreenState extends State<OnboardingSettingsScreen> {
                             Chip(
                               avatar:
                                   (o['emoji'] as String? ?? '').isEmpty ? null : EmojiGlyph(o['emoji'] as String, store: store, size: 16),
-                              label: EmojiText([o['label'] ?? '', if (_gives(o).isNotEmpty) '→ ${_gives(o)}'].join('  '), store: store),
+                              label: EmojiText([o['label'] ?? '', if (_gives(o).isNotEmpty) '→ ${_gives(o)}'].join('  '), store: store, ours: true),
                             ),
                         ]),
                       ]),

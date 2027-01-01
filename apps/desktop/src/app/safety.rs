@@ -5,7 +5,7 @@
 use super::*;
 use gpui_kit::component::button::*;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, WindowExt as _};
-use guild_core::RequestAnswer;
+use guild_core::{lang, settings_words as words, RequestAnswer};
 
 impl GuildApp {
     pub(super) fn is_blocked(&self, who: &Aci) -> bool {
@@ -304,8 +304,8 @@ pub fn open_user_settings(app: Entity<GuildApp>, window: &mut Window, cx: &mut A
     });
     let f2 = form.clone();
     window.open_dialog(cx, move |d, _, _| {
-        d.title("Privacy & Safety").w(px(520.)).child(f2.clone()).footer(
-            div().flex().justify_end().pt_3().child(Button::new("done").primary().label("Done").on_click(|_, w, cx| w.close_dialog(cx))),
+        d.title(words::PRIVACY_AND_SAFETY.text()).w(px(520.)).child(f2.clone()).footer(
+            div().flex().justify_end().pt_3().child(Button::new("done").primary().label(words::DONE.text()).on_click(|_, w, cx| w.close_dialog(cx))),
         )
     });
     form
@@ -336,12 +336,12 @@ impl UserSettings {
             .justify_center()
             .child(match (on, pic) {
                 (true, Some(p)) => img(p).size_full().object_fit(ObjectFit::Cover).into_any_element(),
-                (true, None) => div().text_sm().text_color(t::muted()).words("Starting the camera…").into_any_element(),
+                (true, None) => div().text_sm().text_color(t::muted()).words(words::CAMERA_STARTING.text()).into_any_element(),
                 (false, _) if trouble.is_some() => div().debug_selector(|| "camera-trouble".into()).px_4().text_sm().text_center().text_color(t::on_fill()).children(trouble).into_any_element(),
-                (false, _) => div().flex().flex_col().items_center().gap_2().child(tw::icon("video", px(32.)).text_color(t::faint())).child(div().text_sm().text_color(t::muted()).words("Camera preview")).into_any_element(),
+                (false, _) => div().flex().flex_col().items_center().gap_2().child(tw::icon("video", px(32.)).text_color(t::faint())).child(div().text_sm().text_color(t::muted()).words(words::CAMERA_PREVIEW.text())).into_any_element(),
             });
         let note: SharedString = if capture == super::Capture::MadeUp {
-            "The demo shows a made-up picture: it never opens your camera.".into()
+            words::CAMERA_MADE_UP.text().into()
         } else {
             guild_core::capture::check_note(guild_core::desktop_os::DesktopOs::current()).into()
         };
@@ -351,7 +351,7 @@ impl UserSettings {
                 .flex_col()
                 .gap_1()
                 .pb_4()
-                .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("VOICE & VIDEO"))
+                .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(lang::capitals(words::VOICE_AND_VIDEO.text())))
                 .child(div().text_sm().text_color(t::muted()).words(note))
                 .child(
                     div()
@@ -360,7 +360,7 @@ impl UserSettings {
                         .items_end()
                         .gap_3()
                         .child(screen)
-                        .child(div().debug_selector(|| "camera-check".into()).child(Button::new("camera-check").label(if on { "Stop Video" } else { "Test Video" }).when(!on, |b| b.primary()).on_click(move |_, _, cx| {
+                        .child(div().debug_selector(|| "camera-check".into()).child(Button::new("camera-check").label(if on { words::STOP_VIDEO.text() } else { words::TEST_VIDEO.text() }).when(!on, |b| b.primary()).on_click(move |_, _, cx| {
                             a.update(cx, |a, cx| a.camera_test(!on, cx));
                         }))),
                 )
@@ -409,7 +409,7 @@ impl Render for UserSettings {
         }
         if blocked.is_empty() {
             list = list.child(
-                div().py_8().flex().flex_col().items_center().gap_2().text_color(t::muted()).child(tw::icon("shield-check", px(40.)).text_color(t::faint())).words("You haven't blocked anyone."),
+                div().py_8().flex().flex_col().items_center().gap_2().text_color(t::muted()).child(tw::icon("shield-check", px(40.)).text_color(t::faint())).words(words::NONE_BLOCKED.text()),
             );
         }
         let share = client.my_presence().share;
@@ -426,8 +426,10 @@ impl Render for UserSettings {
             .child(self.profile.clone())
             .child(crate::appearance::settings_section(cx))
             .child(crate::zoom::settings_row(cx))
-            .child(super::chat_style::page::settings_row(self.app.clone()))
-            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("ONLINE STATUS"))
+            // One item, whether there are languages to choose from or not:
+            // the places that scroll here go by number.
+            .child(div().child(super::chat_style::page::settings_row(self.app.clone())).children(crate::language::settings_row(cx)))
+            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(lang::capitals(words::ONLINE_STATUS.text())))
             .child(
                 div()
                     .pt_1()
@@ -442,12 +444,12 @@ impl Render for UserSettings {
                             .flex()
                             .flex_col()
                             .gap_0p5()
-                            .child(div().text_color(t::text_strong()).words("Share my status with my servers"))
+                            .child(div().text_color(t::text_strong()).words(words::SHARE_STATUS.text()))
                             .child(div().text_sm().text_color(t::muted()).child(
-                                "Tells everyone in your servers when you're online, idle, or set to Do Not Disturb, as Discord does. Signal has nothing like it, so it's off until you turn it on. Members on the regular Signal app never see it.",
+                                words::ABOUT_STATUS.text(),
                             )),
                     )
-                    .child(div().flex_none().child(gpui_kit::component::switch::Switch::new("share-presence").accessibility_label("Share my status with my servers").checked(share).on_click(move |on: &bool, _, cx| {
+                    .child(div().flex_none().child(gpui_kit::component::switch::Switch::new("share-presence").accessibility_label(words::SHARE_STATUS.text()).checked(share).on_click(move |on: &bool, _, cx| {
                         let on = *on;
                         app.update(cx, |a, cx| a.share_presence(on, cx));
                     }))),
@@ -463,8 +465,8 @@ impl Render for UserSettings {
             .children(crate::app_lock::settings_section(cx))
             .children(crate::at_rest::status_line())
             .child(crate::backup::settings_section(self.app.clone()))
-            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(format!("BLOCKED USERS — {}", blocked.len())))
-            .child(div().pt_1().text_sm().text_color(t::muted()).words("Blocked people can't message or call you, and their messages are hidden in every chat and server. Signal syncs this list with your phone."))
+            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(words::blocked_heading(blocked.len())))
+            .child(div().pt_1().text_sm().text_color(t::muted()).words(words::ABOUT_BLOCKED.text()))
             .child(list)
             .child(div().pt_4().child(self.debug_log.clone()))
             .child(div().pt_4().child(super::copy_ids::settings_section(self.app.clone(), self.app.read(cx).client.developer_mode())))

@@ -15,7 +15,7 @@ import 'core_icons.dart';
 import 'dms.dart' show PersonAvatar;
 import 'emoji.dart' show EmojiText;
 import 'pure.dart';
-import 'rich.dart' show MessageText, spansOf;
+import 'rich.dart' show MessageText, rightToLeftOf, spansOf;
 import 'screen_reader.dart' show Said;
 import 'store.dart';
 import 'theme.dart';
@@ -253,9 +253,9 @@ class InboxRow extends StatelessWidget {
     final webhook = m['webhook'] as String?;
     // Core's words for it (InboxItem: place, why, preview), the desktop's too.
     final why = item['why'] as String?;
-    Widget text(String s, TextStyle st) => store == null
+    Widget text(String s, TextStyle st, {bool ours = false}) => store == null
         ? Text(s, maxLines: 1, overflow: TextOverflow.ellipsis, style: st)
-        : EmojiText(s, store: store, maxLines: 1, overflow: TextOverflow.ellipsis, style: st);
+        : EmojiText(s, store: store, ours: ours, maxLines: 1, overflow: TextOverflow.ellipsis, style: st);
     return Container(
       decoration: unread
           ? BoxDecoration(
@@ -274,7 +274,8 @@ class InboxRow extends StatelessWidget {
               const SizedBox(width: 4),
               Expanded(
                 child: text(item['place'] as String? ?? '',
-                    TextStyle(fontSize: 12.5, color: unread ? Palette.header : Palette.muted, fontWeight: unread ? FontWeight.w700 : FontWeight.w500)),
+                    TextStyle(fontSize: 12.5, color: unread ? Palette.header : Palette.muted, fontWeight: unread ? FontWeight.w700 : FontWeight.w500),
+                    ours: true),
               ),
               if (why != null) Padding(padding: const EdgeInsets.only(left: 6), child: Text(why, style: TextStyle(fontSize: 11.5, color: Palette.muted))),
               if (unread)
@@ -336,7 +337,7 @@ class InboxRow extends StatelessWidget {
       final spans = spansOf(m);
       final body = m['body'] as String? ?? '';
       if (store != null && spans.isNotEmpty) {
-        text = MessageText(store: store, spans: spans, size: 18, maxLines: 4, groupMentions: ((m['group_mentions'] as List?) ?? const []).cast<Json>());
+        text = MessageText(store: store, spans: spans, rightToLeft: rightToLeftOf(m), size: 18, maxLines: 4, groupMentions: ((m['group_mentions'] as List?) ?? const []).cast<Json>());
       } else if (body.trim().isNotEmpty) {
         text = Text(body, maxLines: 4, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.text));
       }

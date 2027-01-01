@@ -21,10 +21,10 @@ import 'package:signal_guilds/video_reactions.dart' show twemojiPng;
 Json _cat(String e, String name, String sc, String cat) => {'emoji': e, 'name': name, 'shortcode': sc, 'category': cat, 'files': <String>[]};
 
 final _catalog = [
-  _cat('😀', 'grinning face', 'grinning', 'People'),
-  _cat('😂', 'face with tears of joy', 'joy', 'People'),
-  _cat('🦉', 'owl', 'owl', 'Nature'),
-  _cat('🔥', 'fire', 'fire', 'Nature'),
+  _cat('😀', 'grinning face', 'grinning', 'people'),
+  _cat('😂', 'face with tears of joy', 'joy', 'people'),
+  _cat('🦉', 'owl', 'owl', 'nature'),
+  _cat('🔥', 'fire', 'fire', 'nature'),
 ];
 
 class _Guild extends Fake implements Guild {
@@ -80,7 +80,7 @@ class _Store extends Fake implements GuildStore {
   @override
   List<Json> get memberList => const [];
   @override
-  List<String> get emojiCategories => const ['People', 'Nature'];
+  List<String> get emojiCategories => const ['people', 'nature'];
   @override
   List<Json> get emojiCatalog => _catalog;
   @override

@@ -19,10 +19,13 @@ mod chat_style;
 mod entry;
 /// What a long chat costs a frame (`SIGNAL_GUILDS_CHAT_LOAD`).
 mod chat_load;
+/// What the lists beside a chat cost a frame (`SIGNAL_GUILDS_LIST_LOAD`).
+mod list_load;
 /// What a chat full of photos costs (`SIGNAL_GUILDS_PICTURE_LOAD`).
 mod picture_load;
 /// The README's GIFs (`./dev gifs`), on the same demo and renderer.
 mod reel;
+mod rtl;
 mod zoom;
 
 static BOTS: OnceLock<Vec<Client>> = OnceLock::new();
@@ -199,7 +202,7 @@ fn all_names() -> Vec<&'static str> {
 /// for. They used to follow the main run, in what it had left: Night Owls
 /// renamed and left, so the reports found no server and drew nothing
 /// (87*), and groups in common looked for it by its old name (86*).
-const APART: [&str; 20] = ["00", "14", "82link", "84", "85", "83", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95", "96", "97", "98", "99"];
+const APART: [&str; 21] = ["00", "14", "15rtl", "82link", "84", "85", "83", "86", "87", "88", "89", "90", "91", "92", "93", "94", "95", "96", "97", "98", "99"];
 
 fn apart(name: &str) -> bool {
     APART.iter().any(|p| name.starts_with(p))
@@ -436,6 +439,9 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
         if let Ok(spec) = std::env::var("SIGNAL_GUILDS_CHAT_LOAD") {
             return chat_load::run(&spec, handle, app, cx).await;
         }
+        if let Ok(n) = std::env::var("SIGNAL_GUILDS_LIST_LOAD") {
+            return list_load::run(&n, handle, app, cx).await;
+        }
         if let Ok(spec) = std::env::var("SIGNAL_GUILDS_PICTURE_LOAD") {
             return picture_load::run(&spec, handle, app, cx).await;
         }
@@ -545,6 +551,12 @@ pub fn run(handle: AnyWindowHandle, app: Entity<GuildApp>, dir: PathBuf, cx: &mu
             zoom::narrow(handle, &app, narrow.map(|n| shot(n)), Some(200), cx).await;
             let least = ["14za-least-channels", "14zb-least-members", "14zc-least-server-settings", "14zd-least-switcher", "14ze-least-search"];
             zoom::narrow(handle, &app, least.map(|n| shot(n)), None, cx).await;
+            finish(&dir, cx);
+            return;
+        }
+        if only().is_some_and(|o| o.hits.iter().all(|n| n.starts_with("15rtl"))) {
+            let names = ["15rtl-chat", "15rtl-chat-spoilers", "15rtl-chat-end", "15rtl-thread", "15rtl-pins", "15rtl-threads", "15rtl-search", "15rtl-home", "15rtl-typed"];
+            rtl::shots(handle, &app, names.map(|n| shot(n)), cx).await;
             finish(&dir, cx);
             return;
         }

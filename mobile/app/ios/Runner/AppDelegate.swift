@@ -40,6 +40,8 @@ import UIKit
     DebugLog.start()
     // Before Dart writes anything.
     keepOutOfBackups()
+    // Before anything has words.
+    Words.start()
     // Before anything's drawn, or Dart runs: locked, if it's on.
     AppLock.shared.start()
     // Normally Main.storyboard has filled the window by now. Builds made
@@ -114,6 +116,23 @@ import UIKit
         DebugLog.e("SGBackup", "\(dir.lastPathComponent) couldn't be kept out of backups")
       }
     }
+  }
+}
+
+/// Which language core's words are in (docs/design/languages.md), started
+/// with the app: a notification's buttons are registered before Dart runs.
+/// iOS's languages for us come in order, the app's own (Settings, sigcord,
+/// Language) first; changing that one starts us again. A choice in sigcord's
+/// own Settings goes before them (core keeps it).
+enum Words {
+  static func start() {
+    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+    let request: [String: Any] = [
+      "method": "language_start", "dir": support?.appendingPathComponent("signal-guilds", isDirectory: true).path ?? "",
+      "system": Locale.preferredLanguages,
+    ]
+    guard let data = try? JSONSerialization.data(withJSONObject: request), let text = String(data: data, encoding: .utf8) else { return }
+    if let out = sg_pure(text) { sg_free(out) }
   }
 }
 
@@ -624,12 +643,12 @@ final class AudioChannel: NSObject {
         result(FlutterError(code: "audio", message: error.localizedDescription, details: nil))
       }
     case .denied:
-      result(FlutterError(code: "denied", message: "Microphone access is off for signal-guilds", details: nil))
+      result(FlutterError(code: "denied", message: "Microphone access is off for sigcord", details: nil))
     default:
       // The press that asked is over by now: report, don't record.
       session.requestRecordPermission { granted in
         DispatchQueue.main.async {
-          result(granted ? nil : FlutterError(code: "denied", message: "Microphone access is off for signal-guilds", details: nil))
+          result(granted ? nil : FlutterError(code: "denied", message: "Microphone access is off for sigcord", details: nil))
         }
       }
     }

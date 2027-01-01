@@ -57,6 +57,7 @@ import 'gifs.dart';
 import 'forum.dart';
 import 'inbox.dart';
 import 'invites.dart';
+import 'language.dart' show LanguageTile;
 import 'link_again.dart';
 import 'members.dart';
 import 'messages.dart';
@@ -87,6 +88,7 @@ import 'shake.dart';
 import 'share_in.dart';
 import 'store.dart';
 import 'stories/stories_screen.dart';
+import 'text_spacing.dart';
 import 'theme.dart';
 import 'video.dart';
 import 'webhooks.dart';
@@ -1548,7 +1550,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           store: store,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                          style: textAt(context, 17).copyWith(fontWeight: FontWeight.w700)),
                     ),
                     if (ch?['age_restricted'] == true) const Padding(padding: EdgeInsets.only(left: 6), child: AgeBadge()),
                   ]),
@@ -1557,17 +1559,17 @@ class _HomeScreenState extends State<HomeScreen> {
                       if (ch?['disappearing'] != null) ...[
                         Icon(Icons.timer_outlined, size: 13, color: Palette.muted),
                         const SizedBox(width: 2),
-                        Text('Disappearing · ${Pure.shortDuration(ch!['disappearing'] as int)}  ', style: TextStyle(fontSize: 12, color: Palette.muted)),
+                        Text('Disappearing · ${Pure.shortDuration(ch!['disappearing'] as int)}  ', style: textAt(context, 12).copyWith(color: Palette.muted)),
                       ],
                       if ((ch?['slowmode'] as int? ?? 0) > 0) ...[
                         Icon(Icons.hourglass_top_rounded, size: 13, color: Palette.muted),
                         const SizedBox(width: 2),
-                        Text('Slowmode · ${Pure.shortDuration(ch!['slowmode'] as int)}', style: TextStyle(fontSize: 12, color: Palette.muted)),
+                        Text('Slowmode · ${Pure.shortDuration(ch!['slowmode'] as int)}', style: textAt(context, 12).copyWith(color: Palette.muted)),
                       ],
                     ])
                   else if ((ch?['topic'] as String? ?? '').isNotEmpty)
                     EmojiText(ch!['topic'] as String,
-                        store: store, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: Palette.muted)),
+                        store: store, maxLines: 1, overflow: TextOverflow.ellipsis, style: textAt(context, 12).copyWith(color: Palette.muted)),
                 ]),
               ),
             ]),
@@ -2466,7 +2468,7 @@ class _SelfBar extends StatelessWidget {
         ),
         NotifyProfileSign(store: store),
         IconButton(
-          tooltip: 'Settings',
+          tooltip: Pure.settingsWords['title'] as String,
           icon: Icon(Icons.settings_rounded, color: Palette.muted, size: 20),
           onPressed: () => showModalBottomSheet<void>(
             context: context,
@@ -2476,8 +2478,8 @@ class _SelfBar extends StatelessWidget {
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
                 ListTile(
                   leading: const Icon(Icons.account_circle_outlined),
-                  title: const Text('My profile'),
-                  subtitle: const Text('Your name, photo, About and username on Signal'),
+                  title: Text(Pure.settingsTitle('profile')),
+                  subtitle: Text(Pure.settingsNote('profile')),
                   onTap: () {
                     Navigator.pop(ctx);
                     showMyProfile(context, store);
@@ -2485,18 +2487,19 @@ class _SelfBar extends StatelessWidget {
                 ),
                 ListTile(
                   leading: const Icon(Icons.palette_outlined),
-                  title: const Text('Appearance'),
-                  subtitle: Text('Theme: ${AppearancePicker.label(Appearance.instance.choice)}'),
+                  title: Text(Pure.settingsWords['appearance'] as String),
+                  subtitle: Text(Pure.themeLine(Appearance.instance.choice)),
                   onTap: () {
                     Navigator.pop(ctx);
                     showAppearanceSettings(context);
                   },
                 ),
+                const LanguageTile(),
                 chatStyleTile(context, ctx, store, ''),
                 ListTile(
                   leading: const Icon(Icons.block_rounded),
-                  title: const Text('Blocked'),
-                  subtitle: const Text('People whose messages you don’t see'),
+                  title: Text(Pure.settingsTitle('blocked')),
+                  subtitle: Text(Pure.settingsNote('blocked')),
                   onTap: () {
                     Navigator.pop(ctx);
                     showBlocked(context, store);
@@ -2530,8 +2533,8 @@ class _SelfBar extends StatelessWidget {
                 ),
                 ListTile(
                   leading: const Icon(Icons.gif_box_outlined),
-                  title: const Text('GIF search'),
-                  subtitle: const Text('With your own GIPHY API key'),
+                  title: Text(Pure.settingsTitle('gifs')),
+                  subtitle: Text(Pure.settingsNote('gifs')),
                   onTap: () {
                     Navigator.pop(ctx);
                     showGifSearchSettings(context, store);
@@ -2540,8 +2543,8 @@ class _SelfBar extends StatelessWidget {
                 if (Platform.isAndroid && !store.demo)
                   ListTile(
                     leading: const Icon(Icons.wifi_tethering_rounded),
-                    title: const Text('Messages and calls while closed'),
-                    subtitle: const Text('Stay connected in the background'),
+                    title: Text(Pure.settingsTitle('background')),
+                    subtitle: Text(Pure.settingsNote('background')),
                     onTap: () {
                       Navigator.pop(ctx);
                       showBackgroundSettings(context);
@@ -2562,13 +2565,13 @@ class _SelfBar extends StatelessWidget {
                 if (store.atRest != null)
                   ListTile(
                     leading: const Icon(Icons.enhanced_encryption_outlined),
-                    title: const Text('Encryption on this phone'),
+                    title: Text(Pure.settingsWords['encryption'] as String),
                     subtitle: Text(store.atRest!),
                   ),
                 ListTile(
                   leading: const Icon(Icons.backup_outlined),
-                  title: const Text('Create backup'),
-                  subtitle: const Text('Servers, settings and history, encrypted'),
+                  title: Text(Pure.settingsTitle('backup')),
+                  subtitle: Text(Pure.settingsNote('backup')),
                   onTap: () {
                     Navigator.pop(ctx);
                     showCreateBackup(context, store);
@@ -2584,8 +2587,8 @@ class _SelfBar extends StatelessWidget {
                 ),
                 ListTile(
                   leading: const Icon(Icons.bug_report_outlined),
-                  title: const Text('Debug log'),
-                  subtitle: const Text('What the app did, to share when something goes wrong'),
+                  title: Text(Pure.settingsTitle('debug_log')),
+                  subtitle: Text(Pure.settingsNote('debug_log')),
                   onTap: () {
                     Navigator.pop(ctx);
                     showAccountDebugLog(context, store);
@@ -2595,7 +2598,7 @@ class _SelfBar extends StatelessWidget {
                 DeveloperModeTile(store: store),
                 ListTile(
                   leading: const Icon(Icons.info_outline_rounded),
-                  title: const Text('About sigcord'),
+                  title: Text(Pure.settingsWords['about'] as String),
                   onTap: () {
                     Navigator.pop(ctx);
                     showAbout(context);

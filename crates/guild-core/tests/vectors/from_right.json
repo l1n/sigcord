@@ -1,0 +1,17 @@
+{
+ "about": "Whether a name, a title or a preview is read from right to left (Arabic, Hebrew): its first letter says, numbers and marks don't, nor does what's marked as a run of its own.",
+ "core": "guild_core::bidi::from_right",
+ "pure": "from_right",
+ "dart": null,
+ "cases": [
+  {"in": {"text": "נועה (ינשוף)"}, "out": true},
+  {"in": {"text": "(2) مرحبا Ada"}, "out": true},
+  {"in": {"text": "Ada נועה"}, "out": false},
+  {"in": {"text": "\u2068נועה\u2069: see you there"}, "out": false},
+  {"in": {"text": "\u2068Ada\u2069: שלום"}, "out": true},
+  {"in": {"text": "🦉 שלום"}, "out": true},
+  {"in": {"text": "Привет, 世界 🦉"}, "out": false},
+  {"in": {"text": "(2)"}, "out": false},
+  {"in": {"text": ""}, "out": false}
+ ]
+}

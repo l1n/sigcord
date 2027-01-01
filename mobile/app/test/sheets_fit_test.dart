@@ -48,7 +48,7 @@ class _Guild extends Fake implements Guild {
   @override
   Future<dynamic> call(String method, [Map<String, dynamic> params = const {}]) async => switch (method) {
         'copy_items' => [
-            for (final l in ['Copy Channel ID', 'Copy Signal Group ID', 'Copy Server ID']) {'label': l, 'text': l, 'id': true}
+            for (final l in ['Copy Channel ID', 'Copy Signal Group ID', 'Copy Server ID']) {'key': l, 'label': l, 'text': l, 'id': true}
           ],
         'notify_setting' => {'level': 'default', 'muted': true, 'forever': true},
         'member_actions' => {

@@ -40,14 +40,7 @@ impl ThemeId {
     }
 
     pub fn label(self) -> &'static str {
-        match self {
-            ThemeId::Light => "Light",
-            ThemeId::Ash => "Ash",
-            ThemeId::Dark => "Dark",
-            ThemeId::Onyx => "Onyx",
-            ThemeId::Nested => "Nested",
-            ThemeId::NestedLight => "Nested Light",
-        }
+        guild_core::settings_words::theme(self.key())
     }
 
     pub fn palette(self) -> &'static Palette {

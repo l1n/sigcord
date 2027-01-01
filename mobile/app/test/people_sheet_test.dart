@@ -64,7 +64,7 @@ Future<void> _open(WidgetTester tester, _Store store, Json msg, Json r) async {
   await tester.pumpAndSettle();
 }
 
-Finder _tab(String label) => find.byKey(ValueKey('people-tab-$label'));
+Finder _tab(String key) => find.byKey(ValueKey('people-tab-$key'));
 
 void main() {
   testWidgets('each row asks for its person’s photo, and one name can be two people', (tester) async {
@@ -78,7 +78,7 @@ void main() {
     expect(tester.widgetList<PersonAvatar>(find.byType(PersonAvatar)).map((a) => a.seed), [_b, _a]);
     expect(store.photos.toSet(), {_a, _b});
     expect(find.text('You'), findsNothing);
-    await tester.tap(_tab('All'));
+    await tester.tap(_tab('all'));
     await tester.pumpAndSettle();
     expect(find.byType(ListTile), findsNWidgets(3));
     expect(find.bySemanticsLabel('🔥, 2 reactions'), findsOneWidget);
@@ -91,7 +91,7 @@ void main() {
     store.messages = [msg];
     await _open(tester, store, msg, fire);
     expect(find.byKey(const ValueKey('remove-reaction-0')), findsOneWidget);
-    await tester.tap(_tab('All'));
+    await tester.tap(_tab('all'));
     await tester.pumpAndSettle();
     expect(find.byType(ListTile), findsNWidgets(2));
     expect(find.descendant(of: find.byKey(ValueKey('person-$_a')), matching: find.byType(ReactionGlyph)), findsNWidgets(2));

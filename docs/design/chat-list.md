@@ -88,6 +88,33 @@ thread all. Milliseconds: the middle one, and the 95th of 100:
 | after | 21 | 17 | 24 | 24 | 33 | 22 |
 
 What's left that grows is core reading every message held again when one
-comes: 2.5 ms for 400, 7.5 for a thread of 890, once and not each frame. The
-other lists with messages in them (pins, search, inbox) make all they show;
-search shows 50 at most and the inbox 100.
+comes: 2.5 ms for 400, 7.5 for a thread of 890, once and not each frame.
+
+### The other lists
+
+Pins and a forum's posts can be hundreds too, and are made the same way
+(`app/long.rs`, on the same `Scroll` and `Place`). They're read from the
+top, where new ones come in: there nothing is held in place, further down
+what's read stays. The row with the keyboard in it and the next either way
+are made for Tab, and for a screen reader all are: these rows have buttons in
+them, which a stand-in hasn't. A media channel's row is as many tiles as fit
+beside each other; covers out of sight are fetched as a chat's files are.
+Search shows 50 results at most and the inbox 100, and those are all made.
+
+`SIGNAL_GUILDS_LIST_LOAD=300 ./dev shots` times each of them open, with 300
+pins and 300 posts. The same Mac, two runs each in turn, 2026-12-31, before
+at f9c94724; the middle one in milliseconds, and the 95th of 100:
+
+| | drawn again, before | after | a step of the wheel, before | after |
+|---|---|---|---|---|
+| 300 pins | 23, 25 | 8.4, 9.7 | 24, 26 | 8.5, 9.4 |
+| a forum of 300 posts | 27, 29 | 7.5, 8.6 | 27, 29 | 8.2, 9.4 |
+| the inbox, 100 | 9.2, 11 | the same | 9.2, 10 | the same |
+| 50 search results | 7.7, 9.7 | the same | 8.1, 9.0 | the same |
+| the window with none of them | 7.4, 9.5 | the same | 8.3, 9.8 | the same |
+
+More than half of the forum's was core, asked for the posts at every frame:
+it went through the channel's messages again for each post (15.5 ms, now
+0.5). It also had posts of the same millisecond in any order, another at each
+frame. The phone's lists were made as they came in sight already, but for a
+media channel's tiles, a grid inside a list: that made them all.

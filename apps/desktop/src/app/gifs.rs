@@ -58,18 +58,12 @@ impl GifSearch {
     }
 }
 
-/// Core's reasons as a sentence: a capital, and a full stop.
+/// Core's reason, without what kind of error it was.
 fn sentence(e: &guild_core::ClientError) -> String {
-    let s = match e {
-        guild_core::ClientError::Invalid(why) => why.clone(),
-        other => other.to_string(),
-    };
-    let mut c = s.chars();
-    let mut out: String = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
-    if !out.ends_with(['.', '!', '?']) {
-        out.push('.');
+    match e {
+        guild_core::ClientError::Invalid(why) => guild_core::lang::sentence(why),
+        other => guild_core::lang::sentence(&other.to_string()),
     }
-    out
 }
 
 /// A result's height in a column: its own shape, within reason.

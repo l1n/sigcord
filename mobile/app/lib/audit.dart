@@ -163,7 +163,7 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
         ]),
       ),
       subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (detail.isNotEmpty) EmojiText(detail, store: store, style: TextStyle(color: Palette.muted)),
+        if (detail.isNotEmpty) EmojiText(detail, store: store, ours: true, style: TextStyle(color: Palette.muted)),
         Text(Pure.whenLabel(e['at'] as int), style: TextStyle(fontSize: 12, color: Palette.muted)),
       ]),
     );

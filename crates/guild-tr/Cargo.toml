@@ -1,0 +1,15 @@
+[package]
+name = "guild-tr"
+description = "The words people read, in their language: tr!, and the tool that finds them for translators."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# The macros. No dependencies: every crate waits for this one.
+[lib]
+proc-macro = true
+
+# `./dev words`: the translators' list, what's left to do, the phones' own files.
+[[bin]]
+name = "guild-words"
+path = "src/main.rs"

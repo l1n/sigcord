@@ -354,6 +354,16 @@ void main() {
     expect(tester.getRect(badge).bottom, greaterThan(image.center.dy), reason: 'bottom left, as Signal shows it');
   });
 
+  testWidgets('a GIF too low or too narrow for its badge has none (core’s rule, the computer’s too)', (tester) async {
+    for (final (w, h, there) in [(300, 24, false), (300, 200, true), (20, 300, false)]) {
+      store.bytes['g$w-$h'] = _png;
+      await show(tester, _msg(attachments: [{..._picture('g$w-$h'), 'gif': true, 'width': w, 'height': h}]));
+      await tester.pump();
+      expect(find.byType(Image), findsOneWidget);
+      expect(find.text('GIF'), there ? findsOneWidget : findsNothing, reason: '$w by $h');
+    }
+  });
+
   group('a reply typed in a notification', () {
     test('goes through the outbox, shows, then waits for the end', () async {
       final g = _ReplyGuild();

@@ -360,10 +360,10 @@ fn a_widget_says_cycling_and_no_more() {
     m.receive(&bea, 1, Payload::Ghost, T0, true);
     let mut v = m.view(T0, &|_| "Bea".to_string());
     let f = &mut v.friends[0];
-    f.status = Some(shape::StatusView { icon: "cycling", line: "Cycling, or something like it".into(), short: Some("Cycling".into()), since: None, lasting: None, aside: None });
+    f.status = Some(shape::StatusView { icon: "cycling", line: "Cycling, or something like it".into(), short: Some("Cycling".into()), since: None, lasting: None, aside: None, place: None });
     let w = m.widget(&v, T0);
     assert_eq!((w.friends[0].line.as_str(), w.friends[0].short.as_str()), ("Cycling", "Cycling"));
-    v.friends[0].status = Some(shape::StatusView { icon: "place", line: "At Dolores Park, with Theo".into(), short: Some("At Dolores Park".into()), since: None, lasting: None, aside: None });
+    v.friends[0].status = Some(shape::StatusView { icon: "place", line: "At Dolores Park, with Theo".into(), short: Some("At Dolores Park".into()), since: None, lasting: None, aside: None, place: None });
     let w = m.widget(&v, T0);
     assert_eq!((w.friends[0].line.as_str(), w.friends[0].short.as_str()), ("At Dolores Park, with Theo", "At Dolores Park"));
 }

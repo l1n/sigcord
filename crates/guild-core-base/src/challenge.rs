@@ -65,7 +65,7 @@ pub fn answered(sent: usize) -> String {
 /// one full stop). The computer showed only the reason in its dialog; the
 /// phone said what failed too, which reads the same in either place.
 pub fn not_verified(why: &str) -> String {
-    format!("Couldn't verify: {}.", why.trim().trim_end_matches('.'))
+    crate::tr!("Couldn't verify: {why}", why = crate::lang::ended(why.trim()))
 }
 
 /// The token stays out of debug output (logs, panics).

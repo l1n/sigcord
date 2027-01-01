@@ -205,14 +205,22 @@
     there reads the chat as seen to its end; our own message goes down to
     it. A jump far back holds what's around its message instead of all
     that came since.
-* **A jump holds its message** (computer, `app/hold.rs`). A picture whose
+* **A jump holds its message** (`app/hold.rs`, `lib/jump.dart`). A picture whose
   size its sender didn't say is a box of ours until it has loaded, then its
   own height, and the message list keeps its place in pixels: a notification,
   a pin, a search hit or a quote went to its message and then slid some rows
   past it, as the pictures above came in. So the message gone to is put back
   at the top at each draw (near the end of a list, where it can't be yet, too), in the channel's list and a thread's, until the
-  list is scrolled in any other way. The phone's list counts from the newest,
-  so nothing above moves it, and `_Keeper` holds it for what's below.
+  list is scrolled in any other way.
+  The phone's list counts from the newest, so nothing above moves it, but
+  what's below does, and `_Keeper` holds only what's further than 48 px from
+  the newest: with two unread messages, a GIF that took its size pushed the
+  NEW line up under the bar, and a chat read only at its newest message
+  counted as read with the first unread one out of sight. So the message gone
+  to (the NEW line, a jump's) is held on the phone too (`_Aim` in
+  `lib/jump.dart`), as far as the list goes, until something else scrolls it.
+  A message coming in at the newest lets it go, as those are followed there;
+  so does the keyboard, as what's being answered is what to see then.
 * **Each channel's place, for the session.** Leaving a channel scrolled
   up keeps where it was, in memory only; leaving it at the bottom forgets
   it, so it opens at the newest. Coming back with something unread opens

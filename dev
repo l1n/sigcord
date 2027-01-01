@@ -125,6 +125,9 @@
 #                   post builds to the update group (= ./dev bot publish); without
 #                   --yes it shows what it would send
 # Other
+#   words [bare FILE|lower|pot|po CODE [NAME]|native]
+#                   the words people read: what's through tr! and what isn't yet, by part;
+#                   a file's that aren't; the lists for translators (docs/design/languages.md)
 #   twemoji         (re)fetch the Twemoji images into assets/twemoji
 #   worktree ...    parallel work: add <name> [core|desktop|signal|mobile|all], rm <name>, ls
 #                   (git worktrees in ../sg-wt with cloned build caches; see scripts/worktree.sh)
@@ -165,7 +168,7 @@ desk_build() { "$desk/build.sh" build -q "${feat[@]}"; }
 core_test() {
   # `--test NAME [FILTER]`, for a file in crates/guild-core/tests/it: they
   # are modules of one program, so its tests are picked there by name.
-  local args=(-p guild-core -p 'guild-core-*' -p guild-signalcli) name="" filter=""
+  local args=(-p guild-core -p 'guild-core-*' -p guild-tr -p guild-signalcli) name="" filter=""
   while [ $# -gt 0 ]; do
     if [ "$1" = -- ]; then break
     elif [ "$1" = --test ] && [ "${2:-main}" != main ] && [ -f "$root/crates/guild-core/tests/it/$2.rs" ]; then
@@ -219,7 +222,7 @@ shots() {
 
 cmd="${1:-help}"; shift || true
 case "$cmd" in
-  help|-h|--help|worktree|emu|phone|bot|publish|prune|disk|keys|room|ci) ;;
+  help|-h|--help|worktree|emu|phone|bot|publish|prune|disk|keys|room|ci|words) ;;
   *) [ -d "$root/assets/twemoji/72x72" ] || { echo "fetching Twemoji (first run)…"; "$root/scripts/fetch-twemoji.sh"; }
      # Remove background's model: fetched once into a shared cache (not
      # git), checked, and put in assets/cutout and the Flutter app's assets.
@@ -234,7 +237,7 @@ gate() { [ "${SG_NO_GATE:-}" = 1 ] || python3 -I "$root/scripts/gate.py" --main 
 gate_done() { [ "${SG_NO_GATE:-}" = 1 ] || python3 -I "$root/scripts/gate.py" --main "$main" --checkout "$root" --pid $$ --done || true; }
 case "$cmd" in
   test-all|apk|aab|listing|ios-sim|itest|release|mobile-run|signal|install|mac-build|fuzz|load) gate --slots "${SG_BUILD_SLOTS:-2}" ;;
-  test|test-kotlin|quick|ui|shots|check) gate ;;
+  test|test-kotlin|quick|ui|shots|check|words) gate ;;
   gifs) [ "${1:-}" = phone ] || gate ;;
   # A slot when it's several groups, as much work as test-all; one group
   # goes ahead like `test`, so a small change doesn't wait for big builds,
@@ -293,6 +296,7 @@ case "$cmd" in
   prune)   python3 -I "$root/scripts/disk.py" sweep --main "$main" "$@"
            df -h "$main" | awk 'NR==2 { print "free: " $4 }' ;;
   disk)    exec python3 -I "$root/scripts/disk.py" report --main "$main" ;;
+  words)   cd "$root" && exec cargo run -q -p guild-tr --bin guild-words -- "$@" ;;
   load)    cd "$root" && exec cargo run --release -q -p guild-core --example load -- "${1:-100000}" "${2:-1000}" "${3:-200000}" ;;
   help|-h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0" ;;
   *)       echo "unknown command: $cmd (./dev help)" >&2; exit 2 ;;

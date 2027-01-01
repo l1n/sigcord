@@ -3261,6 +3261,41 @@ async fn forums() {
     until("retagged for Ada", || w.ada.threads(&g).first().is_some_and(|t| t.tags == ["bug", "idea"])).await;
 }
 
+/// Every post counts its own replies, however they came in between each
+/// other's: a reply to a reply too, and one deleted no more. The list says
+/// the same of each as its root message does.
+#[tokio::test]
+async fn posts_count_their_own_replies() {
+    let w = world().await;
+    let ch = w.owner.create_channel(&w.sid, "ideas", None, ChannelKind::Text, Visibility::Everyone).await.unwrap();
+    w.owner.edit_channel(&w.sid, &ch, ChannelEdit { forum: Some(true), ..Default::default() }).await.unwrap();
+    let g = w.owner.manifest(&w.sid).unwrap().channel(&ch).unwrap().group.id;
+    let mut posts = vec![];
+    for name in ["Moths", "Owls", "Bats", "Newts"] {
+        posts.push(w.owner.create_post(&g, name, "", &[]).await.unwrap());
+    }
+    let mut last = [0; 4];
+    // Newts gets none.
+    for (i, post) in [0, 1, 2, 1, 0, 1].into_iter().enumerate() {
+        last[post] = w.owner.send_in_thread(&w.sid, &posts[post], &format!("reply {i}"), None).await.unwrap();
+    }
+    let to = MessageRef { group: g, author: w.owner.me(), sent_at: last[2] };
+    last[2] = w.owner.send_in_thread(&w.sid, &posts[2], "to that one", Some(&to)).await.unwrap();
+    let gone = w.owner.send_in_thread(&w.sid, &posts[1], "not this", None).await.unwrap();
+    w.owner.delete_message(&g, gone).await.unwrap();
+
+    let list = w.owner.threads(&g);
+    let of = |i: usize| list.iter().find(|t| t.id == posts[i]).unwrap();
+    assert_eq!([0, 1, 2, 3].map(|i| of(i).count), [2, 3, 2, 0]);
+    assert_eq!([0, 1, 2].map(|i| of(i).last_at), [last[0], last[1], last[2]]);
+    assert_eq!(list.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Bats", "Owls", "Moths", "Newts"], "the last active first");
+    let roots = w.owner.messages(&g, 50, None);
+    for t in &list {
+        let root = roots.iter().find(|m| m.sent_at == t.root_sent_at).and_then(|m| m.thread.as_ref()).unwrap();
+        assert_eq!(serde_json::to_value(root).unwrap(), serde_json::to_value(t).unwrap());
+    }
+}
+
 /// AutoMod: our apps won't send blocked words, and flag them when another
 /// app sends them anyway; managers and exempt roles aren't filtered. Rules
 /// screening holds posting until a member agrees, and again after changes.

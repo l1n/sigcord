@@ -180,6 +180,25 @@ void main() {
     expect(find.byType(MediaViewer), findsNothing);
   });
 
+  testWidgets('that a picture couldn’t be loaded fits a small phone at the largest text', (tester) async {
+    tester.view
+      ..physicalSize = const Size(960, 1704)
+      ..devicePixelRatio = 3;
+    tester.platformDispatcher.textScaleFactorTestValue = 3.2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    for (final thumb in [null, png]) {
+      await open(tester, [pic('a.png', thumb: thumb, load: () async => null)]);
+      final note = tester.getRect(find.byKey(const ValueKey('viewer-fallback')));
+      expect(note.left >= 0 && note.right <= 320, isTrue, reason: '$note');
+      for (final words in [find.textContaining('Couldn’t load'), find.text('Retry')]) {
+        final r = tester.getRect(words);
+        expect(note.expandToInclude(r), note, reason: '$r in $note');
+      }
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   testWidgets('a full size that can’t be had leaves the chat’s copy, with Retry', (tester) async {
     var tries = 0;
     await open(tester, [

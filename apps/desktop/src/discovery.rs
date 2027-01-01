@@ -33,18 +33,12 @@ fn chip(text: &str) -> Div {
     div().px_2().py_0p5().rounded(px(10.)).bg(t::hover_strong()).text_xs().text_color(t::text()).words(text.to_string())
 }
 
-/// Core's reasons as a sentence: a capital, and a full stop.
+/// Core's reason, without what kind of error it was.
 fn sentence(e: &ClientError) -> String {
-    let s = match e {
-        ClientError::Invalid(why) => why.clone(),
-        other => other.to_string(),
-    };
-    let mut c = s.chars();
-    let mut out: String = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
-    if !out.ends_with(['.', '!', '?']) {
-        out.push('.');
+    match e {
+        ClientError::Invalid(why) => guild_core::lang::sentence(why),
+        other => guild_core::lang::sentence(&other.to_string()),
     }
-    out
 }
 
 /// What a change did: said in green, or an error in red.

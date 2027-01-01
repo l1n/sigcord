@@ -610,11 +610,13 @@ class MediaViewerState extends State<MediaViewer> with SingleTickerProviderState
             alignment: const Alignment(0, 0.72),
             child: Container(
               key: const ValueKey('viewer-fallback'),
+              margin: const EdgeInsets.symmetric(horizontal: 12),
               padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
               decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.7), borderRadius: BorderRadius.circular(20)),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
+              // In large text, Retry goes under the words, which wrap.
+              child: Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, children: [
                 Text(thumb == null ? 'Couldn’t load this picture' : 'Couldn’t load the full-size picture',
-                    style: const TextStyle(color: Colors.white, fontSize: 13.5)),
+                    textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 13.5)),
                 TextButton(
                   onPressed: () => setState(() {
                     _bytes.remove(it);

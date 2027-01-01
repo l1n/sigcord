@@ -90,9 +90,10 @@ impl Client {
             return Err(ClientError::Invalid(why.into()));
         }
         let asked = self.asked_at(group, now);
-        let (server, title) = {
+        let (server, server_name, title) = {
             let e = self.inner.engine.lock().unwrap();
-            (e.locate(group).and_then(|(s, ch)| ch.map(|_| s.manifest.server_id.clone())), e.place_title(group))
+            let (id, name) = e.locate(group).filter(|(_, ch)| ch.is_some()).map(|(s, _)| (s.manifest.server_id.clone(), s.manifest.name.clone())).unzip();
+            (id, name.unwrap_or_default(), e.place_title(group))
         };
         let id = {
             let fresh = self.inner.outbox.lock().unwrap().fresh_ts(now, 0);
@@ -100,7 +101,7 @@ impl Client {
             // Ones from before a clock was put back may be ahead.
             (fresh..).find(|id| s.items.iter().all(|x| x.id != *id)).unwrap_or(fresh)
         };
-        let mut s = Scheduled { id, group: *group, server, draft, due, asked, missed: None, open: false, making: true, title, place: self.place_of(group) };
+        let mut s = Scheduled { id, group: *group, server, draft, due, asked, missed: None, open: false, making: true, title, server_name, place: self.place_of(group) };
         self.may_schedule(&s, now)?;
         let picked = s.draft.files.clone();
         if !picked.is_empty() {
@@ -452,8 +453,8 @@ impl Client {
         let there = matches!(e.locate(&s.group), Some((st, Some(_))) if st.manifest.server_id == *sid);
         match (e.manifest(sid), &s.draft.thread) {
             (Some(m), _) if !m.members.contains_key(&me) && m.owner != me => Some(scheduled::left_server(&m.name)),
-            // Its name went with the server; the title still has it.
-            (None, _) => Some(scheduled::left_server(s.title.rsplit_once(" · ").map_or("", |(_, name)| name))),
+            // Its name went with the server: kept since.
+            (None, _) => Some(scheduled::left_server(s.server_name())),
             _ if !there => Some(scheduled::CHANNEL_GONE.into()),
             (Some(_), Some(t)) if e.thread_place(sid, t).is_none_or(|(g, _)| g != s.group) => Some(scheduled::THREAD_GONE.into()),
             _ => None,

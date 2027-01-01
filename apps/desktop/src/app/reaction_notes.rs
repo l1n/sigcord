@@ -9,11 +9,11 @@ use guild_core::engine::reaction_notes::{NOTE, TITLE};
 /// `choices`: `Client::reaction_notify_choices`.
 pub fn settings_section(app: Entity<GuildApp>, choices: Vec<guild_core::engine::reaction_notes::Choice>) -> Div {
     let mut rows = div().pt_1().flex().flex_col();
-    for c in choices {
+    for (i, c) in choices.into_iter().enumerate() {
         let app = app.clone();
         rows = rows.child(
             div()
-                .id(c.label)
+                .id(("reaction-notify", i))
                 .debug_selector(move || format!("reaction-notify-{}", c.label))
                 .py_1()
                 .flex()
@@ -36,7 +36,7 @@ pub fn settings_section(app: Entity<GuildApp>, choices: Vec<guild_core::engine::
         .flex()
         .flex_col()
         .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("NOTIFICATIONS"))
-        .child(div().pt_1().text_color(t::text_strong()).child(TITLE))
-        .child(div().text_sm().text_color(t::muted()).child(NOTE))
+        .child(div().pt_1().text_color(t::text_strong()).child(TITLE.text()))
+        .child(div().text_sm().text_color(t::muted()).child(NOTE.text()))
         .child(rows)
 }

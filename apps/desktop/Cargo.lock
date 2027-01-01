@@ -4221,6 +4221,7 @@ dependencies = [
  "base64 0.22.1",
  "emojis",
  "flate2",
+ "guild-tr",
  "hex",
  "image",
  "imbl",
@@ -4230,6 +4231,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "unicode-bidi",
  "unicode-segmentation",
  "uuid",
  "verified-garbage",
@@ -4400,6 +4402,7 @@ dependencies = [
  "roxmltree",
  "rust-embed",
  "serde_json",
+ "sys-locale",
  "tiny-skia",
  "tokio",
  "tracing",
@@ -4501,6 +4504,10 @@ dependencies = [
  "tracing",
  "uuid",
 ]
+
+[[package]]
+name = "guild-tr"
+version = "0.1.0"
 
 [[package]]
 name = "guild-video-reactions"
@@ -10375,7 +10382,10 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
 dependencies = [
+ "js-sys",
  "libc",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

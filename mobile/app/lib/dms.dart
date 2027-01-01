@@ -301,7 +301,7 @@ class RequestBar extends StatelessWidget {
           const SizedBox(height: 4),
           EmojiText(
             gate['body'] as String,
-            store: store,
+            store: store, ours: true,
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 12.5, color: Palette.muted),
           ),
@@ -390,7 +390,7 @@ class SafetyBanner extends StatelessWidget {
         const SizedBox(width: 10),
         Expanded(
           child: EmojiText(Pure.safetyChanged(ch['name'] as String? ?? ''),
-              store: store, style: TextStyle(fontSize: 13.5, color: Palette.header)),
+              store: store, ours: true, style: TextStyle(fontSize: 13.5, color: Palette.header)),
         ),
         if (peer != null) ...[
           TextButton(onPressed: () => showSafetyNumber(context, store, peer, ch['name'] as String? ?? ''), child: const Text('View')),
@@ -463,7 +463,7 @@ Future<void> showSafetyNumber(BuildContext context, GuildStore store, String aci
         const SizedBox(height: 20),
         EmojiText(
           Pure.safetyCompare(name),
-          store: store,
+          store: store, ours: true,
           textAlign: TextAlign.center,
           style: TextStyle(color: Palette.muted),
         ),

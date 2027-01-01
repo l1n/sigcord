@@ -174,7 +174,10 @@ Play Developer API turned on, invited in the Console (Users and permissions)
 for this app with "View app information" and "Release apps to testing
 tracks", and for the store page "Manage store presence" and "Edit and delete
 draft apps" (an app only in internal testing still counts as a draft; without
-it, validating a changed page is a 403). There's no key file: gcloud's own sign-in may stand
+it, validating a changed page is a 403). It's allowed "Release to production"
+too, since 2026-12-27, by the owner's choice: nothing here needs that right or
+uses it, so what keeps us out of production is these commands (a test holds
+them to it), not Play. There's no key file: gcloud's own sign-in may stand
 in for the account (`roles/iam.serviceAccountTokenCreator`) and gets a pass
 for an hour. `~/.config/sigcord/play.json` names the account and the gcloud
 configuration.

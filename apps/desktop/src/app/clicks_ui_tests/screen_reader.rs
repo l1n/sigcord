@@ -270,6 +270,25 @@ pub(super) fn settle(s: &Sweep) {
     }
 }
 
+/// The same, until something `new` is there; false if nothing came. Some
+/// places ask the client first, on a thread of its own ("New message" whom
+/// there is), and how long that takes is the machine's to say.
+pub(super) fn settle_open(s: &Sweep, new: impl Fn(&Stop) -> bool) -> bool {
+    settle(s);
+    let start = Instant::now();
+    while !s.stops().iter().any(&new) {
+        if start.elapsed() > crate::test_wait::WAIT {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        s.draw();
+        if s.stops().iter().any(&new) {
+            settle(s);
+        }
+    }
+    true
+}
+
 fn walk(cx: &mut TestAppContext, part: usize) {
     let mut s = Sweep::new(cx);
     let mut bad = vec![];
@@ -279,11 +298,12 @@ fn walk(cx: &mut TestAppContext, part: usize) {
         doing(format!("reading {place}"));
         s.open(*scene);
         s.update(|a, w, cx| set(a, w, cx));
-        settle(&s);
-        let opened = read_place(&s, place, &mut bad).iter().any(|x| !main.contains(&x.says));
-        if !opened && *place != PLACES[0].0 {
+        if *place == PLACES[0].0 {
+            settle(&s);
+        } else if !settle_open(&s, |x| !main.contains(&x.says)) {
             bad.push(format!("{place} didn't open"));
         }
+        read_place(&s, place, &mut bad);
     }
     if part == 1 {
         let server = s.demo.server.clone();
@@ -297,11 +317,11 @@ fn walk(cx: &mut TestAppContext, part: usize) {
             settle(&s);
             let before: Vec<String> = s.stops().into_iter().map(|x| x.says).collect();
             s.update(|a, w, cx| set(a, w, cx));
-            settle(&s);
             let seen = if place.ends_with("rail") { &main } else { &before };
-            if !read_place(&s, place, &mut bad).iter().any(|x| !seen.contains(&x.says)) {
+            if !settle_open(&s, |x| !seen.contains(&x.says)) {
                 bad.push(format!("{place} didn't open"));
             }
+            read_place(&s, place, &mut bad);
         }
     }
     // Each page of a server's settings.
@@ -318,13 +338,12 @@ fn walk(cx: &mut TestAppContext, part: usize) {
     assert!(bad.is_empty(), "not right for a screen reader (says.rs):\n{}", bad.join("\n"));
 }
 
-fn read_place(s: &Sweep, place: &str, bad: &mut Vec<String>) -> Vec<Stop> {
+fn read_place(s: &Sweep, place: &str, bad: &mut Vec<String>) {
     let stops = s.stops();
     let lines = stops.iter().map(|x| format!("{}{} {:?}{}{}\n", "  ".repeat(x.depth), x.role, x.says, if x.on() { ", on" } else { "" }, if x.pressed() { "" } else { ", not pressed" }));
     // In one go: the tests beside this print too.
     eprintln!("== {place}\n{}", lines.collect::<String>());
     bad.extend(wrong(place, &stops));
-    stops
 }
 
 #[gpui_kit::test]

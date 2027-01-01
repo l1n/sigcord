@@ -193,8 +193,8 @@ class HidePlainSwitch extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SwitchListTile(
         secondary: const Icon(Icons.visibility_off_outlined),
-        title: const Text('Hide and mute plain Signal chats'),
-        subtitle: const Text('DMs and groups that aren’t servers: off Home, no notifications, no badge. Only on this phone.'),
+        title: Text(Pure.settingsTitle('hide_plain')),
+        subtitle: Text(Pure.settingsNote('hide_plain')),
         value: value ?? false,
         onChanged: value == null ? null : onChanged,
       );

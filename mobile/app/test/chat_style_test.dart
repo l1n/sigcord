@@ -542,7 +542,7 @@ void main() {
     await show(tester, ChatStylePage(store: store, place: chat()));
     await tap(tester, key('color-new'));
     await tap(tester, find.text('Gradient'));
-    await tester.drag(key('slide-Hue'), const Offset(80, 0));
+    await tester.drag(key('slide-hue'), const Offset(80, 0));
     await tester.pumpAndSettle();
     await tap(tester, key('color-save'));
     final made = own().single;

@@ -134,7 +134,7 @@ pub fn gone(a: &Attachment) -> String {
 pub fn sent(chats: &[ShareTarget]) -> String {
     let names: Vec<String> = chats.iter().map(|c| chat_name(&c.kind, &c.name)).collect();
     match names.len() {
-        0..=2 => format!("Forwarded to {}", crate::report::and_list(&names)),
+        0..=2 => format!("Forwarded to {}", crate::lang::list(&names)),
         n => format!("Forwarded to {n} chats"),
     }
 }

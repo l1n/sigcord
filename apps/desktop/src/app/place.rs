@@ -72,6 +72,13 @@ impl Place {
         p.marks.extend(fills);
     }
 
+    /// The same for a list whose newest are at its top (long.rs): there,
+    /// the top is what stays.
+    pub(super) fn note_from_top(&self, scroll: &Scroll) {
+        let top = scroll.offset().y > -SAME;
+        self.note(scroll, top, top);
+    }
+
     /// The message being read: the topmost whose row begins in view, or
     /// the one that fills it. None before anything's drawn.
     pub(super) fn reading(&self, scroll: &Scroll) -> Option<(String, u64)> {

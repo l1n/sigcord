@@ -106,7 +106,7 @@ fn args(note: &Note, caps: &Caps) -> Args {
     if caps.actions {
         let mut add = |id: &str, label: &str| actions.extend([id.to_string(), label.to_string()]);
         // A click on it; some draw this as a button with its label.
-        add("default", OPEN);
+        add("default", OPEN.text());
         for (id, label) in &note.buttons {
             if *id == REPLY && caps.inline_reply {
                 let words = buttons();

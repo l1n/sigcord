@@ -48,7 +48,7 @@ class MemberPanel extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 18, 16, 6),
                   child: Semantics(header: true, child: EmojiText('${(s['title'] as String).toUpperCase()} — ${(s['members'] as List).length}',
-                      store: store,
+                      store: store, ours: true,
                       style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: 0.3, color: Palette.muted))),
                 ),
                 for (final mem in (s['members'] as List).cast<Map<String, dynamic>>()) _MemberRow(store: store, m: mem),
@@ -120,6 +120,7 @@ class _MemberRow extends StatelessWidget {
               EmojiText(
                 statusLine(m) ?? (m['sub_line'] as String? ?? ''),
                 store: store,
+                ours: statusLine(m) == null,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 12, color: Palette.muted),

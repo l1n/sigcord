@@ -155,7 +155,7 @@ impl Reactions {
                 chats.push(c);
             }
         }
-        let title = format!("Reactions to {} of your messages", self.many.len());
+        let title = tr_n!(n = self.many.len(), "Reactions to {n} of your messages");
         Shown { tag: MANY.into(), title, body: in_chats(&chats), silent, ..Default::default() }
     }
 

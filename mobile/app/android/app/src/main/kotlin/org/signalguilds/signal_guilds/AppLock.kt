@@ -32,7 +32,15 @@ import java.util.WeakHashMap
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        Words.start(this)
         AppLock.watch(this)
+    }
+
+    /** Android's languages changed, or ours among them: Dart is told itself. */
+    override fun onConfigurationChanged(now: android.content.res.Configuration) {
+        super.onConfigurationChanged(now)
+        Words.start(this)
+        Notify.channels(this)
     }
 }
 

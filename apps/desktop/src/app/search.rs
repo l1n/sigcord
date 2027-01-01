@@ -168,7 +168,7 @@ impl GuildApp {
                     .flex()
                     .flex_col()
                     .child(div().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(count))
-                    .child(div().text_xs().text_color(t::muted()).words_line(&format!("“{query}” in {scope_name}"), px(14.))),
+                    .child(div().text_xs().text_color(t::muted()).words_line(&format!("“{}” in {scope_name}", guild_core::bidi::apart(&query)), px(14.))),
             )
             .child(
                 div()

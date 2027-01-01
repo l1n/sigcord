@@ -6,6 +6,7 @@ use super::*;
 use gpui_kit::component::input::{Input, InputEvent, Textarea, TextareaState};
 use gpui_kit::component::button::*;
 use gpui_kit::component::WindowExt as _;
+use guild_core::lang::sentence;
 use guild_core::modal::ModalField;
 use guild_core::views::ModalView;
 use std::collections::BTreeMap;
@@ -130,16 +131,6 @@ impl BotForm {
     pub(super) fn error_text(&self) -> Option<String> {
         self.error.clone()
     }
-}
-
-/// Core's reasons are lower-case fragments; show them as a sentence.
-fn sentence(s: &str) -> String {
-    let mut c = s.chars();
-    let mut out: String = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
-    if !out.ends_with(['.', '!', '?']) {
-        out.push('.');
-    }
-    out
 }
 
 impl Render for BotForm {
@@ -287,6 +278,5 @@ mod tests {
         assert_eq!(count_text(&f(0), 12), None);
         assert_eq!(count_text(&f(10), 12), Some(("12/10".into(), true)));
         assert_eq!(count_text(&f(100), 12), Some(("12/100".into(), false)));
-        assert_eq!(sentence("what is required"), "What is required.");
     }
 }

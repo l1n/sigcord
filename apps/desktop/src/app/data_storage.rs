@@ -141,7 +141,7 @@ pub fn open_storage(app: Entity<GuildApp>, window: &mut Window, cx: &mut App) ->
         m
     });
     let f2 = form.clone();
-    window.open_dialog(cx, move |d, _, _| d.title(words::TITLE).w(px(WIDTH)).child(f2.clone()));
+    window.open_dialog(cx, move |d, _, _| d.title(words::TITLE.text()).w(px(WIDTH)).child(f2.clone()));
     form
 }
 

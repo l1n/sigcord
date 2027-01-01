@@ -17,7 +17,7 @@ import 'store.dart';
 import 'theme.dart';
 
 /// What copy_items gives for [target] (a CopyTarget: `{'kind':
-/// 'channel', 'group': …}` and so on), each `{label, text, id}`; none if
+/// 'channel', 'group': …}` and so on), each `{key, label, text, id}`; none if
 /// it gives none or can't be asked.
 Future<List<Json>> copyItems(GuildStore store, Json target) async {
   try {
@@ -30,7 +30,7 @@ Future<List<Json>> copyItems(GuildStore store, Json target) async {
 
 /// One item: its words, and a tap that copies and closes the sheet.
 Widget copyTile(BuildContext context, Json item) => ListTile(
-      key: ValueKey('copy-${item['label']}'),
+      key: ValueKey('copy-${item['key']}'),
       leading: Icon(item['id'] == true ? Icons.tag_rounded : Icons.copy_rounded),
       title: Text(item['label'] as String? ?? ''),
       onTap: () {
@@ -139,9 +139,8 @@ class _DeveloperModeTileState extends State<DeveloperModeTile> {
   Widget build(BuildContext context) => SwitchListTile(
         key: const ValueKey('developer-mode'),
         secondary: const Icon(Icons.code_rounded),
-        title: const Text('Developer Mode'),
-        subtitle: const Text(
-            'Adds Copy ID items to long-press menus: servers, categories, channels, threads, messages, people, emoji and sticker packs. IDs only go to your clipboard. Only on this phone.'),
+        title: Text(Pure.settingsTitle('developer')),
+        subtitle: Text(Pure.settingsNote('developer')),
         value: _on ?? false,
         onChanged: _on == null
             ? null

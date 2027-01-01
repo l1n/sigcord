@@ -5,7 +5,9 @@
 
 use crate::auto_download::{self, Connection, Kind, Rules};
 use crate::keep_messages::{self, Keep, Limits, LENGTHS};
+use crate::lang::Word;
 use crate::photo_quality::{self, Quality};
+use crate::word;
 use serde::{Deserialize, Serialize};
 
 /// What's kept of them, with the state.
@@ -41,7 +43,7 @@ impl Device {
     }
 }
 
-pub const TITLE: &str = "Data and storage";
+pub const TITLE: Word = word!("Data and storage");
 
 /// One choice of several, or a switch.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -100,8 +102,8 @@ pub fn page(s: &DataSettings, device: Device) -> Page {
         })
         .collect();
     Page {
-        title: TITLE,
-        storage: crate::storage_use::TITLE,
+        title: TITLE.text(),
+        storage: crate::storage_use::TITLE.text(),
         downloads_title: auto_download::TITLE,
         downloads,
         downloads_note: auto_download::note(device),
@@ -142,7 +144,7 @@ pub fn quality_choice(files: &[crate::staging::File], picked: Quality) -> Option
 /// The words here and on the storage page that take nothing, for the phone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Words {
-    pub title: &'static str,
+    pub title: Word,
     pub storage: crate::storage_use::Words,
 }
 

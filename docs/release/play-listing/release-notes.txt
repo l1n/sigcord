@@ -1,6 +1,7 @@
 <en-US>
-• Your messages are now encrypted on your phone. sigcord does it by itself, the next time or two you open it.
-• No backup yet? Make one: Settings > Create backup, then Save a copy. If you lose or erase this phone, only a backup brings your sigcord messages back.
-• Sharing a backup off the phone never worked. Now it does.
-• Chats full of photos use much less memory.
+• Messages in Arabic and Hebrew start at the right, with names, links and brackets where they belong.
+• A chat opened at its first new message stays there while pictures load.
+• The bar over a chat always says how far back the new messages go.
+• Channels with hundreds of photos scroll more smoothly.
+• No backup yet? Settings > Create backup, then Save a copy. If you lose this phone, only a backup brings your sigcord messages back.
 </en-US>

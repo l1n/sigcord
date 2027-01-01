@@ -232,7 +232,9 @@ adb() { "$SG_ADB" -s "$serial" "$@"; }
 ui() { "$root/scripts/ui.sh" "$serial" "$@"; }
 shot() { adb exec-out screencap -p > "$out/itest-android-update-$1.png"; echo "  shot $out/itest-android-update-$1.png"; }
 # To stderr: a failure inside $(open_with ...) would vanish into the capture.
-fail() { { echo "✗ $*"; shot failed; ui dump | sed 's/^/    /' | head -40; adb logcat -d | grep -E 'SGMove|sigcord: |ANR in' | tail -15 | cut -c1-200; } >&2; exit 1; }
+fail() { { echo "✗ $*"; shot failed; ui dump | sed 's/^/    /' | head -40; adb logcat -d | grep -E 'SGMove|sigcord: |ANR in' | tail -15 | cut -c1-200; activities; } >&2; exit 1; }
+# What Android did with our windows and processes, and the home screen's.
+activities() { adb logcat -d -b events | grep -E ' (wm_|am_(proc|kill|crash|anr))' | grep -E 'sigcord|signal_guilds|launcher' | tail -40 | cut -c1-200; }
 # The demo's message notifications can push ours below the shade's fold:
 # open the shade and scroll it until a label matching $1 shows.
 in_shade() {
@@ -646,11 +648,13 @@ scroll_to() {
 pid_of() { adb shell pidof "$1" | tr -d '\r' || true; }
 hold() { adb shell run-as "$1" kill -STOP "$(pid_of "$1")"; }
 let_go() { adb shell run-as "$1" kill -CONT "$(pid_of "$1")"; }
-# Hold $1 the moment $2 has the file $3. On the phone, with both shells there
-# already: the file's there for a tenth of a second, and a run-as takes a
-# third of that.
+# Hold $1 the moment $2 has the file $3, or that file has the word $4 in it.
+# On the phone, with both shells there already: the file's there for a tenth
+# of a second, and a run-as takes a third of that.
 hold_when() {
-  adb shell "run-as $2 sh -c 'n=0; until [ -e $3 ]; do n=\$((n+1)); [ \$n -lt 12000 ] || exit 1; sleep 0.005; done; echo now' | run-as $1 sh -c 'read now && kill -STOP $(pid_of "$1")'" ||
+  local there="[ -e $3 ]"
+  [ -z "${4:-}" ] || there="grep -qs $4 $3"
+  adb shell "run-as $2 sh -c 'n=0; until $there; do n=\$((n+1)); [ \$n -lt 12000 ] || exit 1; sleep 0.005; done; echo now' | run-as $1 sh -c 'read now && kill -STOP $(pid_of "$1")'" ||
     fail "$2 never had $3, or $1 couldn't be held"
 }
 # $1 is asking $2 how it stands, and $2 ends before it has said: $1 goes on.
@@ -903,10 +907,16 @@ find_up() {
   return 1
 }
 # A message of ours in OLD's demo, once that has filled in (its own messages
-# come one by one, and push ours up the screen).
+# come one by one, and push ours up the screen). The chat may keep its NEW line
+# in view (docs/design/navigation.md, A jump holds its message): then down.
 send_in_old() {
+  local i
   ui wait 'Night Owls|#general|general' 90 >/dev/null || fail "OLD's demo didn't open"
-  ui wait 'pushing the fix now' 60 >/dev/null || fail "OLD's demo didn't fill in"
+  for ((i = 0; i < 20; i++)); do
+    ui wait 'pushing the fix now' 3 >/dev/null 2>&1 && break
+    ui tap 'Jump To Present' >/dev/null 2>&1 || true
+  done
+  (( i < 20 )) || fail "OLD's demo didn't fill in"
   press 'Message #general|\(text field\)' "no composer in OLD"
   sleep 1
   adb shell input text "$1"
@@ -1170,18 +1180,27 @@ move_play() {
   asks_first "ended in the middle of an answer"
 
   # Killed again and again, a little later each time, until it has restored.
-  local n=0 asked=0 wait pid beside; pid="$(pid_of "$old_pkg")" beside="$(beside)"
+  # The first time as the restore begins, which MoveIn.kt notes: in the demo
+  # it can be over before a kill from here arrives.
+  local n=0 asked=0 wait=0 pid beside begins; pid="$(pid_of "$old_pkg")" beside="$(beside)"
+  ! adb shell run-as "$new_pkg" grep -qs restoring shared_prefs/move.xml || fail "PLAY is restoring, unasked"
+  hold_when "$new_pkg" "$new_pkg" shared_prefs/move.xml restoring & begins=$!
   while :; do
-    n=$((n + 1)) wait="$(awk "BEGIN { print ($n - 1) * 0.12 }")"
+    n=$((n + 1))
     [ "$n" -le 25 ] || fail "PLAY never restored in $n tries"
     adb logcat -c
     press 'Bring everything over$' "no Bring everything over (try $n)"
-    t0=$SECONDS
-    until logged "took in the old app's copy"; do
-      (( SECONDS - t0 < 90 )) || fail "OLD gave no other copy (try $n)"
-      sleep 0.05
-    done
-    sleep "$wait"
+    if [ "$n" = 1 ]; then
+      wait "$begins" || fail "PLAY never began to restore"
+    else
+      wait="$(awk "BEGIN { print ($n - 2) * 0.12 }")"
+      t0=$SECONDS
+      until logged "took in the old app's copy"; do
+        (( SECONDS - t0 < 90 )) || fail "OLD gave no other copy (try $n)"
+        sleep 0.05
+      done
+      sleep "$wait"
+    fi
     adb shell am force-stop "$new_pkg"
     ! moved_flag || { has "$new_pkg" files/sg-demo-moved/messages.redb || fail "OLD stopped, and PLAY has nothing (try $n)"; }
     [ "$(pid_of "$old_pkg")" = "$pid" ] || { adb logcat -d | grep -E 'Killing|depends on provider' | tail -5; fail "OLD ended too (try $n)"; }

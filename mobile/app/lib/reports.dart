@@ -41,9 +41,6 @@ Widget reportMemberTile(BuildContext context, BuildContext sheet, GuildStore sto
       },
     );
 
-/// "Night Owls’", "Ada’s".
-String possessive(String name) => name.endsWith('s') ? '$name’' : '$name’s';
-
 /// What the form gives back.
 typedef ReportChoice = ({String reason, String note});
 
@@ -387,9 +384,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                 child: EmojiText(
-                  d['moderator'] == true
-                      ? 'What members of $name reported. Only its moderators get reports, and see who sent each: Signal tells every app who sent a message. Other moderators see what you do here.'
-                      : 'Only ${possessive(name)} moderators see its reports.',
+                  Pure.reportsAbout(moderator: d['moderator'] == true, server: name),
                   store: widget.store,
                   style: TextStyle(fontSize: 12.5, color: Palette.muted),
                 ),
@@ -437,8 +432,8 @@ Future<void> showReportSpam(BuildContext context, GuildStore store, String group
     context: context,
     builder: (d) => AlertDialog(
       scrollable: true,
-      title: EmojiText(ask['title'] as String, store: store),
-      content: EmojiText(ask['body'] as String, store: store),
+      title: EmojiText(ask['title'] as String, store: store, ours: true),
+      content: EmojiText(ask['body'] as String, store: store, ours: true),
       actions: [
         TextButton(onPressed: () => Navigator.pop(d), child: const Text('Cancel')),
         TextButton(key: const ValueKey('spam-report'), onPressed: () => Navigator.pop(d, false), child: Text(ask['report'] as String)),

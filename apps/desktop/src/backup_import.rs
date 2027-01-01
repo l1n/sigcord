@@ -57,7 +57,7 @@ pub fn open(client: Client, rt: Rt, window: &mut Window, cx: &mut App) -> Entity
         ImportView { client, rt, folder: None, key, checking: false, refused: None, _sub: sub }
     });
     let v = view.clone();
-    window.open_dialog(cx, move |d, _, _| d.title(WORDS.title).w(px(520.)).child(v.clone()));
+    window.open_dialog(cx, move |d, _, _| d.title(WORDS.title.text()).w(px(520.)).child(v.clone()));
     view
 }
 
@@ -154,8 +154,8 @@ pub fn settings_row(app: Entity<GuildApp>) -> Option<Div> {
                     .flex()
                     .flex_col()
                     .gap_0p5()
-                    .child(div().text_color(t::text_strong()).words(WORDS.title))
-                    .child(div().text_sm().text_color(t::muted()).words(WORDS.about)),
+                    .child(div().text_color(t::text_strong()).words(WORDS.title.text()))
+                    .child(div().text_sm().text_color(t::muted()).words(WORDS.about.text())),
             )
             .child(div().flex_none().child(Button::new("backup-import").label("Import…").on_click(move |_, w, cx| {
                 let a = app.read(cx);

@@ -10,6 +10,7 @@
 //! already drawn.
 
 use super::*;
+use guild_core::lang::sentence;
 use guild_core::outbox::SendingView;
 use guild_core::send_offers::{offers, SendAct};
 
@@ -200,12 +201,3 @@ impl GuildApp {
     }
 }
 
-/// Core's reasons as a sentence: a capital, and a full stop.
-pub(super) fn sentence(s: &str) -> String {
-    let s = s.trim().trim_end_matches('.');
-    let mut c = s.chars();
-    match c.next() {
-        Some(f) => format!("{}{}.", f.to_uppercase(), c.as_str()),
-        None => String::new(),
-    }
-}

@@ -1137,6 +1137,11 @@ pub enum CallUpdate {
     GroupCall,
 }
 
+/// A call's words where no app draws an icon beside them.
+pub fn pictured(call: &str) -> String {
+    format!("📞 {call}")
+}
+
 /// A call as a line in a chat.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallInfo {
@@ -1158,17 +1163,23 @@ pub struct CallInfo {
 }
 
 impl CallInfo {
-    /// The line's text, as Signal words it.
+    /// The line's text, as Signal words it, with a picture where it's
+    /// among others' ("📞 Missed voice call").
     pub fn describe(&self, now: u64, at: u64) -> String {
+        pictured(&self.words(now, at))
+    }
+
+    /// The same beside a picture the app draws.
+    pub fn words(&self, now: u64, at: u64) -> String {
         let kind = if self.video { "video call" } else { "voice call" };
         match self.state_at(now, at) {
-            "ringing" => format!("📞 Incoming {kind}"),
-            "missed" if self.held => format!("📞 Missed {kind} {}", crate::notify_profiles::WHILE_ON),
-            "missed" => format!("📞 Missed {kind}"),
-            "answered" if self.outgoing => format!("📞 Outgoing {kind}"),
-            "answered" => format!("📞 Incoming {kind}"),
-            "unanswered" => format!("📞 Outgoing {kind} · no answer"),
-            _ => "📞 Group call".into(),
+            "ringing" => format!("Incoming {kind}"),
+            "missed" if self.held => format!("Missed {kind} {}", crate::notify_profiles::WHILE_ON),
+            "missed" => format!("Missed {kind}"),
+            "answered" if self.outgoing => format!("Outgoing {kind}"),
+            "answered" => format!("Incoming {kind}"),
+            "unanswered" => format!("Outgoing {kind} · no answer"),
+            _ => "Group call".into(),
         }
     }
 

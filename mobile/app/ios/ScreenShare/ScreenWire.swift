@@ -64,8 +64,8 @@ enum ScreenWire {
       case .accept: return ""
       case .stopped: return "Screen sharing stopped."
       case .ended: return "The call ended, so screen sharing stopped."
-      case .noCall: return "There's no call to share into. In a call in Signal Guilds, tap Share Screen."
-      case .busy: return "Signal Guilds is already sharing your screen."
+      case .noCall: return "There's no call to share into. In a call in sigcord, tap Share Screen."
+      case .busy: return "sigcord is already sharing your screen."
       }
     }
   }

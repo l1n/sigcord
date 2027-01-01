@@ -27,15 +27,16 @@ impl GuildApp {
     }
 
     /// Discord's pinned-messages popover, under the channel header.
-    pub(super) fn render_pins(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_pins(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.pins_open {
+            self.nav.pins = None;
             return None;
         }
         let g = self.selected_gid()?;
-        let pinned = self.client.pinned(&g);
-        let mut list = div().id("pins-list").max_h(self.list_height(520., 116.)).overflow_y_scroll().p_2().flex().flex_col().gap_2();
-        if pinned.is_empty() {
-            list = list.child(
+        let pinned: Vec<(MessageRef, MessageView)> = self.client.pinned(&g).into_iter().filter_map(|m| Some((self.message_ref(&m)?, m))).collect();
+        let list = div().id("pins-list").max_h(self.list_height(520., 116.)).px_2().pt_2();
+        let list = if pinned.is_empty() {
+            list.pb_2().child(
                 div()
                     .py_8()
                     .px_6()
@@ -45,101 +46,15 @@ impl GuildApp {
                     .gap_3()
                     .child(div().size(px(64.)).rounded_full().bg(t::chat()).flex().items_center().justify_center().child(tw::icon("pin", px(32.)).text_color(t::faint())))
                     .child(div().text_center().text_color(t::muted()).words("This channel doesn't have any pinned messages... yet.")),
-            );
-        }
-        for (pi, m) in pinned.iter().enumerate() {
-            let Some(mref) = self.message_ref(m) else { continue };
-            let group: SharedString = format!("pin-{pi}").into();
-            let text = self.render_text(m, cx);
-            let extra = if let Some(p) = &m.poll {
-                Some(format!("Poll: {}", p.question))
-            } else if m.view_once {
-                Some("View-once media".to_string())
-            } else if m.sticker.is_some() {
-                Some("Sticker".to_string())
-            } else if !m.attachments.is_empty() {
-                guild_core::inbox_words::preview(m)
-            } else {
-                None
-            };
-            let (jump, unpin) = (mref.clone(), mref.clone());
-            list = list.child(
-                div()
-                    .id(("pin", pi))
-                    .group(group.clone())
-                    .relative()
-                    .p_3()
-                    .rounded(px(8.))
-                    .bg(t::chat())
-                    .border_1()
-                    .border_color(t::border())
-                    .flex()
-                    .gap_3()
-                    .child(self.row_face(m, 32., cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_baseline()
-                                    .gap_2()
-                                    .child(webhook_face::row_name(m))
-                                    .child(div().text_xs().text_color(t::faint()).words(crate::local_time::when_label(m.sent_at))),
-                            )
-                            .child(div().flex().flex_row().flex_wrap().items_center().text_color(t::text()).children(text))
-                            .children(extra.map(|e| {
-                                div().mt_1().flex().items_center().gap_1().text_sm().text_color(t::muted()).child(tw::icon("paperclip", px(14.)).text_color(t::faint())).words_line(&e, px(14.))
-                            })),
-                    )
-                    .child(
-                        says::shy(("pin-does", pi), group, div()
-                            .absolute()
-                            .top(px(8.))
-                            .right(px(8.))
-                            .flex()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .id(("pin-jump", pi))
-                                    .px_2()
-                                    .py_0p5()
-                                    .rounded(px(4.))
-                                    .bg(t::hover_strong())
-                                    .text_xs()
-                                    .text_color(t::text())
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(t::accent()))
-                                    .child("Jump")
-                                    .says("Jump")
-                                    .on_click(cx.listener(move |this, _, _, cx| this.jump_to(&jump, cx))),
-                            )
-                            // Only where core's can_pin says, as the
-                            // phone's pins have it: a timeout, or a chat
-                            // we can't post in, holds pins.
-                            .when(m.actions.can_pin, |d| {
-                                d.child(
-                                    div()
-                                        .id(("pin-unpin", pi))
-                                        .size(px(22.))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .rounded(px(4.))
-                                        .bg(t::hover_strong())
-                                        .cursor_pointer()
-                                        .hover(|s| s.bg(t::danger()))
-                                        .child(tw::icon("x", px(14.)).text_color(t::text()))
-                                        .says_tip("Unpin")
-                                        .on_click(cx.listener(move |this, _, _, cx| this.set_pinned(unpin.clone(), false, cx))),
-                                )
-                            })),
-                    ),
-            );
-        }
+            )
+            .into_any_element()
+        } else {
+            let keys: Vec<_> = pinned.iter().map(|(_, m)| rows::key(m)).collect();
+            let mut long = self.nav.pins.take().unwrap_or_default();
+            let list = long.draw(&self.selected_group.clone().unwrap_or_default(), list, &keys, window, cx, |i, cx| self.pin_row(i, &pinned[i].0, &pinned[i].1, cx));
+            self.nav.pins = Some(long);
+            list
+        };
         Some(
             div()
                 .id("pins")
@@ -180,5 +95,97 @@ impl GuildApp {
                 .child(list)
                 .into_any_element(),
         )
+    }
+
+    fn pin_row(&mut self, pi: usize, mref: &MessageRef, m: &MessageView, cx: &mut Context<Self>) -> AnyElement {
+        let group: SharedString = format!("pin-{pi}").into();
+        let text = self.render_text(m, cx);
+        let extra = if let Some(p) = &m.poll {
+            Some(format!("Poll: {}", p.question))
+        } else if m.view_once {
+            Some("View-once media".to_string())
+        } else if m.sticker.is_some() {
+            Some("Sticker".to_string())
+        } else if !m.attachments.is_empty() {
+            guild_core::inbox_words::preview(m)
+        } else {
+            None
+        };
+        let (jump, unpin) = (mref.clone(), mref.clone());
+        div()
+            .id(("pin", pi))
+            .group(group.clone())
+            .relative()
+            .p_3()
+            .rounded(px(8.))
+            .bg(t::chat())
+            .border_1()
+            .border_color(t::border())
+            .flex()
+            .gap_3()
+            .child(self.row_face(m, 32., cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex()
+                            .items_baseline()
+                            .gap_2()
+                            .child(webhook_face::row_name(m))
+                            .child(div().text_xs().text_color(t::faint()).words(crate::local_time::when_label(m.sent_at))),
+                    )
+                    .child(div().flex().flex_row().flex_wrap().items_center().text_color(t::text()).children(text))
+                    .children(extra.map(|e| {
+                        div().mt_1().flex().items_center().gap_1().text_sm().text_color(t::muted()).child(tw::icon("paperclip", px(14.)).text_color(t::faint())).words_line(&e, px(14.))
+                    })),
+            )
+            .child(
+                says::shy(("pin-does", pi), group, div()
+                    .absolute()
+                    .top(px(8.))
+                    .right(px(8.))
+                    .flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .id(("pin-jump", pi))
+                            .px_2()
+                            .py_0p5()
+                            .rounded(px(4.))
+                            .bg(t::hover_strong())
+                            .text_xs()
+                            .text_color(t::text())
+                            .cursor_pointer()
+                            .hover(|s| s.bg(t::accent()))
+                            .child("Jump")
+                            .says("Jump")
+                            .on_click(cx.listener(move |this, _, _, cx| this.jump_to(&jump, cx))),
+                    )
+                    // Only where core's can_pin says, as the
+                    // phone's pins have it: a timeout, or a chat
+                    // we can't post in, holds pins.
+                    .when(m.actions.can_pin, |d| {
+                        d.child(
+                            div()
+                                .id(("pin-unpin", pi))
+                                .size(px(22.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(4.))
+                                .bg(t::hover_strong())
+                                .cursor_pointer()
+                                .hover(|s| s.bg(t::danger()))
+                                .child(tw::icon("x", px(14.)).text_color(t::text()))
+                                .says_tip("Unpin")
+                                .on_click(cx.listener(move |this, _, _, cx| this.set_pinned(unpin.clone(), false, cx))),
+                        )
+                    })),
+            )
+            .into_any_element()
     }
 }

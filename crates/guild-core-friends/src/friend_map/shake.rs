@@ -8,7 +8,6 @@ use super::urgency::Carry;
 use super::wire::{Payload, WireMode};
 use super::{geo, FriendMap, Out, Person, ShareMode};
 use crate::ids::Aci;
-use crate::report::and_list;
 
 /// Both within this long of each other, by when each got here: clocks differ.
 const WINDOW_MS: u64 = 8_000;
@@ -65,7 +64,7 @@ impl FriendMap {
         }
         let people = |v: Vec<Aci>| v.into_iter().map(|a| Person { name: name(&a), aci: a }).collect::<Vec<_>>();
         let (near, bumped) = (people(near.into_iter().map(|n| n.0).collect()), people(bumped));
-        let names = |p: &[Person]| and_list(&p.iter().map(|p| p.name.clone()).collect::<Vec<_>>());
+        let names = |p: &[Person]| crate::lang::list(&p.iter().map(|p| p.name.clone()).collect::<Vec<_>>());
         let line = match (near.is_empty(), bumped.is_empty()) {
             (true, _) => "No friend close enough to bump with.".into(),
             (_, false) => format!("Bumped with {}!", names(&bumped)),

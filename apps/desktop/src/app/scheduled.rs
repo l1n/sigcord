@@ -304,7 +304,7 @@ impl GuildApp {
         let m = &v.message;
         let text = self.render_text(m, cx);
         let files = (!m.attachments.is_empty()).then(|| guild_core::inbox_words::preview(m)).flatten();
-        let quote = m.quote.as_ref().map(|q| format!("Replying to {}: {}", q.author_name, q.text));
+        let quote = m.quote.as_ref().map(|q| format!("Replying to {}: {}", guild_core::bidi::apart(&q.author_name), q.text));
         let faint = |icon: &'static str, s: String| {
             div().flex().items_center().gap_1().text_sm().text_color(t::muted()).child(tw::icon(icon, px(14.)).text_color(t::faint())).child(tw::line(&s, px(14.)))
         };

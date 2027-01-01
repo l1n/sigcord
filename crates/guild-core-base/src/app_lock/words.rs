@@ -2,10 +2,12 @@
 //! for each system: only what's true there. The apps have none of their own.
 
 use super::{Able, Device, Os, Settings, AFTER};
+use crate::lang::Word;
+use crate::{tr, word};
 use serde::Serialize;
 
 /// The page they're on: the computer's settings, and the phone's row for it.
-pub const PAGE: &str = "Privacy & Safety";
+pub const PAGE: Word = word!("Privacy & Safety");
 
 const LOCK: &str = "App lock";
 
@@ -73,6 +75,8 @@ pub struct Row {
 pub struct Choice {
     pub secs: u32,
     pub label: &'static str,
+    /// What's chosen.
+    pub on: bool,
 }
 
 /// App lock's rows. The last two only while it's on.
@@ -209,13 +213,18 @@ pub const fn sharing_note(d: Device, hidden: bool) -> Option<&'static str> {
     }
 }
 
-const fn after_label(secs: u32) -> &'static str {
-    match secs {
+/// The one of [`AFTER`] that `secs` is, or comes before.
+fn choice_of(secs: u32) -> u32 {
+    AFTER.into_iter().find(|a| secs <= *a).unwrap_or(AFTER[AFTER.len() - 1])
+}
+
+fn after_label(secs: u32) -> &'static str {
+    match choice_of(secs) {
         0 => "At once",
-        1..=60 => "After 1 minute",
-        61..=300 => "After 5 minutes",
-        301..=900 => "After 15 minutes",
-        901..=1800 => "After 30 minutes",
+        60 => "After 1 minute",
+        300 => "After 5 minutes",
+        900 => "After 15 minutes",
+        1800 => "After 30 minutes",
         _ => "After 1 hour",
     }
 }
@@ -238,7 +247,7 @@ fn lock_rows(d: Device, able: Able, s: Settings) -> LockRows {
             _ => "Once another app’s in front. It’s always locked when it starts, and when this PC locks or sleeps.",
         },
         after_label: after_label(s.after),
-        after: AFTER.into_iter().map(|secs| Choice { secs, label: after_label(secs) }).collect(),
+        after: AFTER.into_iter().map(|secs| Choice { secs, label: after_label(secs), on: secs == choice_of(s.after) }).collect(),
         now: LOCK_NOW,
     }
 }
@@ -271,11 +280,11 @@ fn hide_row(d: Device, s: Settings) -> Option<Row> {
 pub fn page(d: Device, able: Able, s: Settings) -> Page {
     let lock = (able != Able::Never).then(|| lock_rows(d, able, s));
     Page {
-        title: PAGE,
+        title: PAGE.text(),
         about: match d.os {
-            Os::Android => "App lock, screenshots, incognito keyboard",
-            Os::Ios => "App lock, app switcher",
-            _ => "App lock, screenshots",
+            Os::Android => tr!("App lock, screenshots, incognito keyboard"),
+            Os::Ios => tr!("App lock, app switcher"),
+            _ => tr!("App lock, screenshots"),
         },
         no_lock: lock.is_none().then_some(match d.os {
             Os::Linux => "App lock isn’t on Linux: its desktops have no one way for an app to ask who’s there. Lock your screen instead.",

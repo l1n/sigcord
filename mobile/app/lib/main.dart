@@ -23,6 +23,7 @@ import 'flavour.dart';
 import 'friend_map.dart' show FriendMapHub;
 import 'map_extras.dart' show MapExtrasHub;
 import 'home.dart';
+import 'language.dart';
 import 'move.dart';
 import 'move_in.dart';
 import 'move_restore.dart' show wantWords;
@@ -47,6 +48,9 @@ Future<void> main() async {
   AppLock.instance
     ..start(appDataDir())
     ..onSay = _say;
+  // The language's words are started by the native side; from here it
+  // follows the phone's.
+  AppLanguage.instance.load(appDataDir());
   // Before the first frame, so the app opens in its theme.
   Appearance.instance.load(File('${appDataDir()}/appearance.json'));
   // Shaking opens Debug log, from wherever the app is (shake.dart).
@@ -87,7 +91,7 @@ class SignalGuildsApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       // Rebuilt in the new colours when the theme changes (appearance.dart);
       // at once, as everything else that reads Palette is.
-      theme: buildTheme(),
+      theme: buildTheme(null, MediaQuery.textScalerOf(context)),
       themeAnimationDuration: Duration.zero,
       builder: (context, child) => ReaderOn(child: SystemBars(child: AppLockGate(lock: AppLock.instance, child: child!))),
       home: const StartScreen(),

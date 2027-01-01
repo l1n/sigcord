@@ -1244,6 +1244,7 @@ mod tests {
             open: false,
             making: false,
             title: "Friends".into(),
+            server_name: String::new(),
             place: "group/Friends".into(),
         };
         s.put_scheduled(&one).unwrap();

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'pure.dart';
 import 'skin.dart';
+import 'text_spacing.dart';
 
 /// One theme's colour tokens. The desktop has the same tokens with the
 /// same values (apps/desktop/src/theme.rs), and its tests check that the
@@ -16,7 +17,6 @@ import 'skin.dart';
 class SigPalette {
   const SigPalette({
     required this.id,
-    required this.label,
     required this.dark,
     required this.rail,
     required this.sidebar,
@@ -53,7 +53,6 @@ class SigPalette {
 
   /// How it's saved (the same words the desktop saves).
   final String id;
-  final String label;
   final bool dark;
 
   /// The server rail, and the window behind everything.
@@ -132,7 +131,6 @@ class SigPalette {
     Color ink(String k) => Color(0xFF000000 | (inks[k] as int));
     return SigPalette(
         id: id,
-        label: label,
         dark: dark,
         rail: rail,
         sidebar: sidebar,
@@ -177,7 +175,6 @@ class SigPalette {
 
 const lightPalette = SigPalette(
   id: 'light',
-  label: 'Light',
   dark: false,
   rail: Color(0xFFE8E8EA),
   sidebar: Color(0xFFF3F3F4),
@@ -214,7 +211,6 @@ const lightPalette = SigPalette(
 
 const ashPalette = SigPalette(
   id: 'ash',
-  label: 'Ash',
   dark: true,
   rail: Color(0xFF25262A),
   sidebar: Color(0xFF2C2D32),
@@ -251,7 +247,6 @@ const ashPalette = SigPalette(
 
 const darkPalette = SigPalette(
   id: 'dark',
-  label: 'Dark',
   dark: true,
   rail: Color(0xFF070709),
   sidebar: Color(0xFF121214),
@@ -288,7 +283,6 @@ const darkPalette = SigPalette(
 
 const onyxPalette = SigPalette(
   id: 'onyx',
-  label: 'Onyx',
   dark: true,
   rail: Color(0xFF000000),
   sidebar: Color(0xFF0A0A0C),
@@ -325,7 +319,6 @@ const onyxPalette = SigPalette(
 
 const nestedPalette = SigPalette(
   id: 'nested',
-  label: 'Nested',
   dark: true,
   rail: Color(0xFF0E0F12),
   sidebar: Color(0xFF17181C),
@@ -362,7 +355,6 @@ const nestedPalette = SigPalette(
 
 const nestedLightPalette = SigPalette(
   id: 'nested-light',
-  label: 'Nested Light',
   dark: false,
   rail: Color(0xFFE6E4DD),
   sidebar: Color(0xFFF3F4F1),
@@ -463,12 +455,12 @@ class Palette {
   static Surfaces surfaces(Ground g) => _surfaces[g] ?? themes;
 
   /// The theme for the widgets that take their colours from Flutter's, in
-  /// the same place; null: the app's.
-  static ThemeData? dressed(Ground g) => !onPaper ? null : _dressed[g] ??= _dress(surfaces(g));
-  static final _dressed = <Ground, ThemeData>{};
+  /// the same place, at the phone's text size; null: the app's.
+  static ThemeData? dressed(Ground g, TextScaler text) => !onPaper ? null : _dressed[(g, text)] ??= _dress(surfaces(g), text);
+  static final _dressed = <(Ground, TextScaler), ThemeData>{};
 
-  static ThemeData _dress(Surfaces s) {
-    final t = buildTheme(current);
+  static ThemeData _dress(Surfaces s, TextScaler text) {
+    final t = buildTheme(current, text);
     return t.copyWith(
       scaffoldBackgroundColor: s.bar == null ? s.chat : Colors.transparent,
       appBarTheme: t.appBarTheme.copyWith(backgroundColor: s.bar ?? s.chat),
@@ -530,13 +522,15 @@ class Palette {
   static bool get nested => current.outline != null;
 }
 
-ThemeData buildTheme([SigPalette? palette]) {
+/// [text]: the phone's text size, which iOS spaces its letters by.
+ThemeData buildTheme([SigPalette? palette, TextScaler text = TextScaler.noScaling]) {
   final p = palette ?? Palette.theme;
   final base = p.dark ? ThemeData.dark(useMaterial3: true) : ThemeData.light(useMaterial3: true);
   // Nested frames its sheets and dialogs, and its panes sit on the window
   // (the rail's colour) inside frames of their own (NestFrame).
   final frame = p.outline == null ? BorderSide.none : BorderSide(color: p.outline!, width: 2);
   final behind = p.outline == null ? p.chat : p.rail;
+  final words = base.textTheme.apply(bodyColor: p.text, displayColor: p.header);
   return base.copyWith(
     scaffoldBackgroundColor: behind,
     // onPrimary: text on accent buttons (white on blurple; ink on coral,
@@ -574,7 +568,7 @@ ThemeData buildTheme([SigPalette? palette]) {
     floatingActionButtonTheme: FloatingActionButtonThemeData(backgroundColor: p.accent, foregroundColor: p.onAccent),
     snackBarTheme: SnackBarThemeData(backgroundColor: p.menu, contentTextStyle: TextStyle(color: p.text)),
     dividerColor: p.divider,
-    textTheme: base.textTheme.apply(bodyColor: p.text, displayColor: p.header),
+    textTheme: base.platform == TargetPlatform.iOS ? appleTextTheme(words, text) : words,
     iconTheme: base.iconTheme.copyWith(color: p.muted),
     listTileTheme: ListTileThemeData(iconColor: p.muted, textColor: p.text),
     textSelectionTheme: TextSelectionThemeData(

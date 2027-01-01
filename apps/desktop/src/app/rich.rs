@@ -3,11 +3,14 @@
 //!
 //! Text is laid out word by word in a wrapping row, so bold, code, spoilers,
 //! mention pills and inline emoji all flow and wrap together like a
-//! paragraph.
+//! paragraph. One with Arabic or Hebrew in it goes another way, by
+//! `both_ways` (docs/design/right-to-left.md).
 
 use super::*;
+use crate::both_ways;
 use gpui_kit::component::input::{InlineToken, InputContent};
 use gpui_kit::component::ActiveTheme as _;
+use guild_core::bidi::{self, Bit};
 use guild_core::rich::{Span, Style};
 
 /// Discord's inline code background.
@@ -111,24 +114,111 @@ fn round_edges<E: Styled>(mut e: E, edge: Edge) -> E {
     e
 }
 
+/// How a span is drawn, beside its own style.
+struct Look {
+    /// Its spoiler's: what's been shown goes by it.
+    key: (String, u64, usize),
+    hidden: bool,
+    /// Code and spoiler backgrounds join across neighbouring spans.
+    edge: Edge,
+}
+
 impl GuildApp {
     /// The message's text as wrapping pieces: words, emoji, mention pills
     /// and spoilers.
     pub(super) fn render_text(&mut self, m: &MessageView, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        // Core says when it's just a few emoji, drawn large.
-        let size = if m.jumbo { px(48.) } else { px(22.) };
+        self.render_text_then(m, vec![], cx)
+    }
+
+    /// The text, and what stands after it on its last line.
+    pub(super) fn render_text_then(&mut self, m: &MessageView, after: Vec<AnyElement>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if !m.right_to_left.is_empty() {
+            return self.text_both_ways(m, after, cx);
+        }
         let spans: Vec<Span> = if m.spans.is_empty() {
             m.segments.iter().cloned().map(|segment| Span { segment, style: Style::default(), mention: None, link: None, group: None }).collect()
         } else {
             m.spans.clone()
         };
         let mono = cx.theme().mono_font_family.clone();
-        let me = self.client.me().0;
         let mut out: Vec<AnyElement> = vec![];
+        for (span, look) in spans.iter().zip(self.looks(m, &spans)) {
+            if let Some(whole) = self.whole(m, span, span.text(), &look, &mono, cx) {
+                out.push(whole);
+                continue;
+            }
+            let lines: Vec<&str> = span.text().split('\n').collect();
+            let nlines = lines.len();
+            for (li, line) in lines.into_iter().enumerate() {
+                if li > 0 {
+                    // A line break: a full-width item of no height.
+                    out.push(div().w_full().h(px(0.)).into_any_element());
+                    if line.is_empty() && li + 1 < nlines {
+                        out.push(div().w_full().h(px(20.)).into_any_element());
+                        continue;
+                    }
+                }
+                let ws = words(line);
+                let nw = ws.len();
+                for (wi, w) in ws.into_iter().enumerate() {
+                    let edge = Edge { first: look.edge.first && li == 0 && wi == 0, last: look.edge.last && li + 1 == nlines && wi + 1 == nw };
+                    out.push(self.word(w, &span.style, edge, look.hidden, &look.key, &mono, cx));
+                }
+            }
+        }
+        out.extend(after);
+        out
+    }
+
+    /// The same for a text with Arabic or Hebrew in it: a row of its own for
+    /// each line, whose pieces core puts in order.
+    fn text_both_ways(&mut self, m: &MessageView, after: Vec<AnyElement>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mono = cx.theme().mono_font_family.clone();
+        let looks = self.looks(m, &m.spans);
+        let lines = guild_core::rich::lines(&m.spans);
+        let (end, mut after) = (lines.len() - 1, after);
+        let mut out: Vec<AnyElement> = vec![];
+        for (li, (line, right)) in lines.into_iter().zip(&m.right_to_left).enumerate() {
+            let after = if li == end { std::mem::take(&mut after) } else { vec![] };
+            if line.is_empty() && after.is_empty() {
+                if li < end {
+                    out.push(div().w_full().h(px(20.)).into_any_element());
+                }
+                continue;
+            }
+            let bits: Vec<Bit> = line.iter().map(|(i, at)| m.spans[*i].bit(at.clone())).chain(after.iter().map(|_| Bit::Whole)).collect();
+            let cut = bidi::line(&bits, *right);
+            let mut after = after.into_iter();
+            let mut pieces = vec![];
+            for p in &cut.pieces {
+                let Some((i, at)) = line.get(p.bit) else {
+                    // Its own margin is on its left.
+                    pieces.extend(after.next().map(|a| div().flex_none().when(*right, |d| d.pr(px(4.))).child(a).into_any_element()));
+                    continue;
+                };
+                let (span, look) = (&m.spans[*i], &looks[*i]);
+                let at = if bits[p.bit] == Bit::Whole { at.clone() } else { at.start + p.text.start..at.start + p.text.end };
+                let text = p.turned.as_deref().unwrap_or(&span.text()[at.clone()]);
+                let el = self.whole(m, span, text, look, &mono, cx).unwrap_or_else(|| {
+                    // The first of what reads from the right is at the right.
+                    let (first, last) = (look.edge.first && at.start == 0, look.edge.last && at.end == span.text().len());
+                    let edge = if p.from_right() { Edge { first: last, last: first } } else { Edge { first, last } };
+                    self.word(text, &span.style, edge, look.hidden, &look.key, &mono, cx)
+                });
+                // One that may be wider than the row gives way to what's with it.
+                let long = text.chars().nth(LONG).is_some();
+                pieces.push(div().map(|d| if long { d.min_w(px(0.)).max_w_full() } else { d.flex_none() }).child(el).into_any_element());
+            }
+            out.push(both_ways::rows(cut, pieces).into_any_element());
+        }
+        out
+    }
+
+    fn looks(&self, m: &MessageView, spans: &[Span]) -> Vec<Look> {
         // Spoilers reveal one run at a time, like Discord.
         let mut run = 0usize;
         let mut prev_spoiler = false;
-        for (si, span) in spans.iter().enumerate() {
+        let look = |(i, span): (usize, &Span)| {
             let st = span.style;
             if st.spoiler && !prev_spoiler {
                 run += 1;
@@ -136,111 +226,88 @@ impl GuildApp {
             prev_spoiler = st.spoiler;
             let key = (m.group.clone(), m.sent_at, run);
             let hidden = st.spoiler && !self.revealed.contains(&key);
-            // Code and spoiler backgrounds join across neighbouring spans.
             let joins = |other: Option<&Span>| other.map(|o| (st.monospace && o.style.monospace) || (st.spoiler && o.style.spoiler)).unwrap_or(false);
-            let span_first = !joins(si.checked_sub(1).and_then(|i| spans.get(i)));
-            let span_last = !joins(spans.get(si + 1));
+            let edge = Edge { first: !joins(i.checked_sub(1).and_then(|i| spans.get(i))), last: !joins(spans.get(i + 1)) };
+            Look { key, hidden, edge }
+        };
+        spans.iter().enumerate().map(look).collect()
+    }
 
-            if let Some(aci) = &span.mention {
-                let Segment::Text { text } = &span.segment else { continue };
-                let mine = *aci == me;
-                self.emoji_seq += 1;
-                let aci2 = aci.clone();
-                let key2 = key.clone();
-                let pill = div()
-                    .id(("mention", self.emoji_seq))
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .px(px(2.))
-                    .rounded(px(3.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .cursor_pointer();
-                let pill = style_text(pill, &Style { monospace: false, ..st }, &mono);
-                let pill = if hidden {
-                    pill.bg(spoiler_hidden()).text_color(transparent_black()).says(guild_core::spoken::words().show_spoilers).on_click(cx.listener(move |this, _, _, cx| {
+    /// A span that's drawn in one piece: an emoji, a mention, a link that
+    /// isn't hidden. None for words.
+    fn whole(&mut self, m: &MessageView, span: &Span, text: &str, look: &Look, mono: &SharedString, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (st, hidden, key) = (span.style, look.hidden, &look.key);
+        if let Some(aci) = &span.mention {
+            let mine = *aci == self.client.me().0;
+            self.emoji_seq += 1;
+            let aci2 = aci.clone();
+            let key2 = key.clone();
+            let pill = div()
+                .id(("mention", self.emoji_seq))
+                .flex_none()
+                .whitespace_nowrap()
+                .px(px(2.))
+                .rounded(px(3.))
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer();
+            let pill = style_text(pill, &Style { monospace: false, ..st }, mono);
+            let pill = if hidden {
+                pill.bg(spoiler_hidden()).text_color(transparent_black()).says(guild_core::spoken::words().show_spoilers).on_click(cx.listener(move |this, _, _, cx| {
+                    this.revealed.insert(key2.clone());
+                    cx.notify();
+                }))
+            } else {
+                pill.bg(mention_bg(mine))
+                    .text_color(mention_text(mine))
+                    .hover(|s| s.bg(t::accent()).text_color(t::on_accent()))
+                    .tooltip_text("Show profile")
+                    .on_mouse_down(MouseButton::Right, Self::person_menu_on(Some(aci.clone()), cx))
+                    .says(text.to_string())
+                    .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.show_user(aci2.clone(), ev.position(), cx)))
+            };
+            return Some(pill.child(SharedString::from(text.to_string())).into_any_element());
+        }
+        let seg = match &span.segment {
+            // @everyone, @here and @Role, as core found them: coloured like
+            // the role. And links, core's too. A hidden spoiler hides both.
+            Segment::Text { .. } if hidden => return None,
+            Segment::Text { .. } => {
+                if let Some(k) = span.group {
+                    return Some(self.group_pill(text, m.group_mentions.get(k as usize).and_then(|g| g.color), &st, mono));
+                }
+                return span.link.as_ref().map(|url| self.link(text, url, &st, mono, cx));
+            }
+            seg => seg,
+        };
+        // Core says when it's just a few emoji, drawn large.
+        let el = self.emoji_el(seg, if m.jumbo { px(48.) } else { px(22.) }, cx);
+        if st.spoiler {
+            self.emoji_seq += 1;
+            let key2 = key.clone();
+            let wrap = div()
+                .id(("spoiler-e", self.emoji_seq))
+                .flex_none()
+                .rounded(px(4.))
+                .bg(if hidden { spoiler_hidden() } else { spoiler_shown() })
+                .when(hidden, |d| {
+                    d.cursor_pointer().says(guild_core::spoken::words().show_spoilers).on_click(cx.listener(move |this, _, _, cx| {
                         this.revealed.insert(key2.clone());
                         cx.notify();
                     }))
-                } else {
-                    pill.bg(mention_bg(mine))
-                        .text_color(mention_text(mine))
-                        .hover(|s| s.bg(t::accent()).text_color(t::on_accent()))
-                        .tooltip_text("Show profile")
-                        .on_mouse_down(MouseButton::Right, Self::person_menu_on(Some(aci.clone()), cx))
-                        .says(text.clone())
-                        .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.show_user(aci2.clone(), ev.position(), cx)))
-                };
-                out.push(pill.child(SharedString::from(text.clone())).into_any_element());
-                continue;
-            }
-
-            // @everyone, @here and @Role, as core found them: coloured like
-            // the role. And links, core's too. A hidden spoiler hides both.
-            if let (Some(k), Segment::Text { text }, false) = (span.group, &span.segment, hidden) {
-                out.push(self.group_pill(text, m.group_mentions.get(k as usize).and_then(|g| g.color), &st, &mono));
-                continue;
-            }
-            if let (Some(url), Segment::Text { text }, false) = (&span.link, &span.segment, hidden) {
-                out.push(self.link(text, url, &st, &mono, cx));
-                continue;
-            }
-
-            match &span.segment {
-                Segment::Text { text } => {
-                    let lines: Vec<&str> = text.split('\n').collect();
-                    let nlines = lines.len();
-                    for (li, line) in lines.into_iter().enumerate() {
-                        if li > 0 {
-                            // A line break: a full-width item of no height.
-                            out.push(div().w_full().h(px(0.)).into_any_element());
-                            if line.is_empty() && li + 1 < nlines {
-                                out.push(div().w_full().h(px(20.)).into_any_element());
-                                continue;
-                            }
-                        }
-                        let ws = words(line);
-                        let nw = ws.len();
-                        for (wi, w) in ws.into_iter().enumerate() {
-                            let edge = Edge { first: span_first && li == 0 && wi == 0, last: span_last && li + 1 == nlines && wi + 1 == nw };
-                            out.push(self.word(w, &st, edge, hidden, &key, &mono, cx));
-                        }
-                    }
-                }
-                seg => {
-                    let el = self.emoji_el(seg, size, cx);
-                    if st.spoiler {
-                        self.emoji_seq += 1;
-                        let key2 = key.clone();
-                        let wrap = div()
-                            .id(("spoiler-e", self.emoji_seq))
-                            .flex_none()
-                            .rounded(px(4.))
-                            .bg(if hidden { spoiler_hidden() } else { spoiler_shown() })
-                            .when(hidden, |d| {
-                                d.cursor_pointer().says(guild_core::spoken::words().show_spoilers).on_click(cx.listener(move |this, _, _, cx| {
-                                    this.revealed.insert(key2.clone());
-                                    cx.notify();
-                                }))
-                            })
-                            .child(div().when(hidden, |d| d.opacity(0.)).child(el));
-                        out.push(wrap.into_any_element());
-                    } else if let Segment::Custom { name, pack_id, pack_key, sticker_id, .. } = seg {
-                        // A click: the emoji's card, as Discord's (viewer.rs).
-                        self.emoji_seq += 1;
-                        let (name, pack, id) = (name.clone(), PackRef { pack_id: pack_id.clone(), pack_key: pack_key.clone() }, *sticker_id);
-                        let said = name.clone();
-                        let open = div().id(("emoji-open", self.emoji_seq)).flex_none().cursor_pointer().child(el).says(guild_core::spoken::words().about_emoji.replace("{}", &guild_core::spoken::emoji_name(&said))).on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
-                            cx.stop_propagation();
-                            this.show_emoji_card(name.clone(), pack.clone(), id, ev.position(), cx)
-                        }));
-                        out.push(open.into_any_element());
-                    } else {
-                        out.push(el);
-                    }
-                }
-            }
+                })
+                .child(div().when(hidden, |d| d.opacity(0.)).child(el));
+            return Some(wrap.into_any_element());
         }
-        out
+        let Segment::Custom { name, pack_id, pack_key, sticker_id, .. } = seg else { return Some(el) };
+        // A click: the emoji's card, as Discord's (viewer.rs).
+        self.emoji_seq += 1;
+        let (name, pack, id) = (name.clone(), PackRef { pack_id: pack_id.clone(), pack_key: pack_key.clone() }, *sticker_id);
+        let said = name.clone();
+        let open = div().id(("emoji-open", self.emoji_seq)).flex_none().cursor_pointer().child(el).says(guild_core::spoken::words().about_emoji.replace("{}", &guild_core::spoken::emoji_name(&said))).on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            this.show_emoji_card(name.clone(), pack.clone(), id, ev.position(), cx)
+        }));
+        Some(open.into_any_element())
     }
 
     /// "@Night Shift" in its role's colour; @everyone and @here like a mention.

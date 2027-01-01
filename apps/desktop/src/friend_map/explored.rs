@@ -17,7 +17,7 @@ const AGAIN: Duration = Duration::from_secs(5);
 pub(super) struct Explored {
     view: ExploredView,
     read: Instant,
-    /// The list that's open: countries, regions or cities.
+    /// The list that's open: "countries", "regions" or "cities".
     open: Option<&'static str>,
     pub(super) recap: Option<Card>,
 }
@@ -113,8 +113,8 @@ impl MapScreen {
                 }
                 col = col.child(section(v.recap.to_uppercase())).child(months);
             }
-            for (title, names) in [("Countries", &v.countries), ("Regions", &v.regions), ("Cities", &v.cities)] {
-                col = col.children(self.render_names_seen(title, names, open == Some(title), cx));
+            for (id, title, names) in [("countries", "Countries", &v.countries), ("regions", "Regions", &v.regions), ("cities", "Cities", &v.cities)] {
+                col = col.children(self.render_names_seen(id, title, names, open == Some(id), cx));
             }
         }
         // Friends to compare with, those who chose us too in order.
@@ -155,12 +155,12 @@ impl MapScreen {
         col.child(credit(text, url).text_xs())
     }
 
-    fn render_names_seen(&self, title: &'static str, names: &[Named], open: bool, cx: &mut Context<Self>) -> Option<Div> {
+    fn render_names_seen(&self, id: &'static str, title: &str, names: &[Named], open: bool, cx: &mut Context<Self>) -> Option<Div> {
         if names.is_empty() {
             return None;
         }
         let head = div()
-            .id(title)
+            .id(id)
             .flex()
             .items_center()
             .gap_1()
@@ -171,7 +171,7 @@ impl MapScreen {
             .says(format!("{title} ({})", names.len()))
             .on_click(cx.listener(move |s, _, _, cx| {
                 if let Some(e) = s.explored.as_mut() {
-                    e.open = (!open).then_some(title);
+                    e.open = (!open).then_some(id);
                 }
                 cx.notify();
             }));

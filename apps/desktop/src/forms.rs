@@ -625,7 +625,7 @@ pub fn open_create_channel(app: Entity<GuildApp>, this: &mut GuildApp, window: &
     let sid = this.server_id()?;
     let categories: Vec<CategoryView> = this.tree().categories.iter().filter(|c| c.id.is_some()).cloned().collect();
     // Core's pick for a new text channel: the first category.
-    let cats: Vec<(String, String)> = categories.iter().filter_map(|c| Some((c.id.clone()?, c.name.clone()))).collect();
+    let cats: Vec<_> = categories.iter().filter_map(|c| Some(guild_core::admin_view::Shelf { id: c.id.clone()?, name: c.name.clone(), ..Default::default() })).collect();
     let first = guild_core::admin_view::default_category(&cats, ChannelKind::Text).map(String::from);
     let roles = this.members_list().roles.clone();
     let name = input(window, cx, "new-channel", "");

@@ -11,6 +11,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::lang::Word;
+use crate::{tr, tr_n, word};
+
 /// A moment, and the UTC offset (seconds east) where it's read, then.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Local {
@@ -44,8 +47,29 @@ impl Local {
     }
 }
 
-const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const DAYS: [Word; 7] = [
+    word!("Sun", in "a weekday in a date, short"),
+    word!("Mon", in "a weekday in a date, short"),
+    word!("Tue", in "a weekday in a date, short"),
+    word!("Wed", in "a weekday in a date, short"),
+    word!("Thu", in "a weekday in a date, short"),
+    word!("Fri", in "a weekday in a date, short"),
+    word!("Sat", in "a weekday in a date, short"),
+];
+const MONTHS: [Word; 12] = [
+    word!("Jan", in "a month in a date, short"),
+    word!("Feb", in "a month in a date, short"),
+    word!("Mar", in "a month in a date, short"),
+    word!("Apr", in "a month in a date, short"),
+    word!("May", in "a month in a date, short"),
+    word!("Jun", in "a month in a date, short"),
+    word!("Jul", in "a month in a date, short"),
+    word!("Aug", in "a month in a date, short"),
+    word!("Sep", in "a month in a date, short"),
+    word!("Oct", in "a month in a date, short"),
+    word!("Nov", in "a month in a date, short"),
+    word!("Dec", in "a month in a date, short"),
+];
 
 /// Days since 1970-01-01 to (year, month, day), proleptic Gregorian
 /// (Howard Hinnant's civil_from_days).
@@ -77,30 +101,36 @@ pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
 pub fn time_of_day(at: Local, clock24: bool) -> String {
     let t = at.time();
     let (h, m) = (t / 3600, t % 3600 / 60);
-    if clock24 {
-        format!("{h:02}:{m:02}")
-    } else {
-        format!("{}:{m:02} {}", if h % 12 == 0 { 12 } else { h % 12 }, if h < 12 { "AM" } else { "PM" })
+    let m = format!("{m:02}");
+    let h12 = if h % 12 == 0 { 12 } else { h % 12 };
+    match (clock24, h < 12) {
+        (true, _) => tr!("{h}:{m}", in "a time of day, on a 24-hour clock: 14:05", h = format!("{h:02}")),
+        (false, true) => tr!("{h}:{m} AM", h = h12),
+        (false, false) => tr!("{h}:{m} PM", h = h12),
     }
 }
 
 /// "Mon, Dec 15", with the year when it isn't `now`'s ("Mon, Dec 15, 2025").
 fn day_name(at: Local, now: Local) -> String {
-    let (y, m, d) = at.date();
-    let year = if y == now.date().0 { String::new() } else { format!(", {y}") };
-    format!("{}, {} {d}{year}", DAYS[(at.day() + 4).rem_euclid(7) as usize], MONTHS[m as usize - 1])
+    let (year, m, day) = at.date();
+    let (weekday, month) = (DAYS[(at.day() + 4).rem_euclid(7) as usize], MONTHS[m as usize - 1]);
+    if year == now.date().0 {
+        tr!("{weekday}, {month} {day}", in "a date: Mon, Dec 15")
+    } else {
+        tr!("{weekday}, {month} {day}, {year}", in "a date: Mon, Dec 15, 2025")
+    }
 }
 
 /// When something was or will be: "Today at 2:05 PM", "Yesterday at …",
 /// "Tomorrow at …", else "Mon, Dec 15 at 2:05 PM". A message's header,
 /// a search hit, a timeout's end, an event, an invite's expiry.
 pub fn when_label(at: Local, now: Local, clock24: bool) -> String {
-    let t = time_of_day(at, clock24);
+    let time = time_of_day(at, clock24);
     match at.day() - now.day() {
-        0 => format!("Today at {t}"),
-        -1 => format!("Yesterday at {t}"),
-        1 => format!("Tomorrow at {t}"),
-        _ => format!("{} at {t}", day_name(at, now)),
+        0 => tr!("Today at {time}"),
+        -1 => tr!("Yesterday at {time}"),
+        1 => tr!("Tomorrow at {time}"),
+        _ => tr!("{date} at {time}", in "Mon, Dec 15 at 2:05 PM", date = day_name(at, now)),
     }
 }
 
@@ -117,14 +147,18 @@ pub fn when_short(at: Local, now: Local, clock24: bool) -> String {
 /// Since when, mid-sentence: "10:15 PM" today, "yesterday at 10:15 PM",
 /// else "Dec 13 at 10:15 PM" (", 2025" when it isn't this year).
 pub fn since_label(at: Local, now: Local, clock24: bool) -> String {
-    let t = time_of_day(at, clock24);
+    let time = time_of_day(at, clock24);
     match at.day() - now.day() {
-        0 => t,
-        -1 => format!("yesterday at {t}"),
+        0 => time,
+        -1 => tr!("yesterday at {time}", in "since when: 4 new messages since yesterday at 10:15 PM"),
         _ => {
-            let (y, m, d) = at.date();
-            let year = if y == now.date().0 { String::new() } else { format!(", {y}") };
-            format!("{} {d}{year} at {t}", MONTHS[m as usize - 1])
+            let (year, m, day) = at.date();
+            let month = MONTHS[m as usize - 1];
+            if year == now.date().0 {
+                tr!("{month} {day} at {time}", in "since when: 4 new messages since Dec 13 at 10:15 PM")
+            } else {
+                tr!("{month} {day}, {year} at {time}", in "since when: 4 new messages since Dec 13, 2025 at 10:15 PM")
+            }
         }
     }
 }
@@ -132,25 +166,39 @@ pub fn since_label(at: Local, now: Local, clock24: bool) -> String {
 /// The heading over a month's photos: "December", or "December 2025" when
 /// it isn't this year.
 pub fn month_label(at: Local, now: Local) -> String {
-    const LONG: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-    let (y, m, _) = at.date();
-    let name = LONG[m as usize - 1];
-    if y == now.date().0 {
-        name.into()
+    // Alone, a month can have another form than in a date.
+    const LONG: [Word; 12] = [
+        word!("January", in "a month alone, as a heading"),
+        word!("February", in "a month alone, as a heading"),
+        word!("March", in "a month alone, as a heading"),
+        word!("April", in "a month alone, as a heading"),
+        word!("May", in "a month alone, as a heading"),
+        word!("June", in "a month alone, as a heading"),
+        word!("July", in "a month alone, as a heading"),
+        word!("August", in "a month alone, as a heading"),
+        word!("September", in "a month alone, as a heading"),
+        word!("October", in "a month alone, as a heading"),
+        word!("November", in "a month alone, as a heading"),
+        word!("December", in "a month alone, as a heading"),
+    ];
+    let (year, m, _) = at.date();
+    let month = LONG[m as usize - 1];
+    if year == now.date().0 {
+        month.text().into()
     } else {
-        format!("{name} {y}")
+        tr!("{month} {year}", in "a month as a heading: December 2025")
     }
 }
 
 /// The bar over the first unread message: "4 new messages since 10:15 PM",
 /// "50+ new messages since …" when core stopped counting.
 pub fn unread_bar(count: usize, more: bool, at: Local, now: Local, clock24: bool) -> String {
-    let n = match (count, more) {
-        (c, true) => format!("{c}+ new messages"),
-        (1, false) => "1 new message".into(),
-        (c, false) => format!("{c} new messages"),
-    };
-    format!("{n} since {}", since_label(at, now, clock24))
+    let when = since_label(at, now, clock24);
+    if more {
+        tr_n!(n = count, "{n}+ new messages since {when}")
+    } else {
+        tr_n!(n = count, "1 new message since {when}", "{n} new messages since {when}")
+    }
 }
 
 /// "20261215-191402-123", local: a file we name (a pasted picture). It
@@ -203,6 +251,29 @@ pub fn next_midnight(now: Local, probes: &[Local]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// In another language: a whole phrase each, with the time a part of
+    /// it, for a language to put where it belongs.
+    #[test]
+    fn made_up() {
+        use crate::lang;
+        const DAY: u64 = 86_400_000;
+        let now = Local::new(1_797_000_000_000, 0);
+        lang::with(lang::MADE_UP, || {
+            for ago in [0, 1, 2, 30, 400] {
+                let at = Local::new(now.ms - ago * DAY, 0);
+                for clock24 in [false, true] {
+                    for s in [when_label(at, now, clock24), unread_bar(3, false, at, now, clock24), unread_bar(50, true, at, now, clock24), month_label(at, now)] {
+                        // "{month} {year}" has no letters of its own to mark.
+                        assert!(s.starts_with('[') && s.ends_with(|c: char| c == ']' || c.is_ascii_digit()), "{s}");
+                        let bare = |w: &str| w.chars().filter(|c| c.is_ascii_alphabetic()).count() > 1;
+                        assert!(!s.split(' ').any(bare), "{s}");
+                    }
+                }
+            }
+            assert_eq!(time_of_day(now, true).matches('[').count(), 0);
+        });
+    }
 
     /// A zone whose offset changes from `before` to `after` at `change`
     /// (UTC ms), as an app's OS would answer.

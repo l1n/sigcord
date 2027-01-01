@@ -72,7 +72,7 @@ pub fn menu() -> Menu {
         MenuItem::separator(),
         MenuItem::action(Turn::Actual.label(), ActualSize),
     ];
-    Menu { name: "View".into(), items, disabled: false }
+    Menu { name: guild_core::tr!("View", in "the menu bar").into(), items, disabled: false }
 }
 
 /// The step kept in `path`; actual size when there's none, or it can't be
@@ -205,9 +205,9 @@ pub fn settings_row(cx: &App) -> Div {
         .pb_4()
         .flex()
         .flex_col()
-        .child(div().text_color(t::text_strong()).words(rule::TITLE))
+        .child(div().text_color(t::text_strong()).words(rule::TITLE.text()))
         .child(div().pt_1().flex().flex_wrap().gap_1p5().children(steps))
-        .child(div().pt_1().text_sm().text_color(t::muted()).words(rule::ABOUT))
+        .child(div().pt_1().text_sm().text_color(t::muted()).words(rule::ABOUT.text()))
 }
 
 #[cfg(test)]

@@ -13,17 +13,19 @@
 //! in this order, and what a press asks for, from [`chat`] and [`press`].
 
 use crate::notify_fold::tag_chat;
+use crate::lang::Word;
+use crate::word;
 use serde::Serialize;
 
 /// Reply, typed in the notification.
-pub const REPLY: &str = "Reply";
+pub const REPLY: Word = word!("Reply");
 /// The typed reply's send button.
-pub const SEND: &str = "Send";
+pub const SEND: Word = word!("Send");
 /// The reply box's placeholder.
-pub const REPLY_PLACEHOLDER: &str = "Message";
+pub const REPLY_PLACEHOLDER: Word = word!("Message", in "an empty box to type a message in");
 /// A click on the notification itself, where a desktop lists it with the
 /// buttons (some of Linux's do).
-pub const OPEN: &str = "Open";
+pub const OPEN: Word = word!("Open", in "a button: opens what the notification is about");
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Buttons {
@@ -34,7 +36,20 @@ pub struct Buttons {
 }
 
 pub fn buttons() -> Buttons {
-    Buttons { mark_read: crate::app_words::MARK_READ, reply: REPLY, send: SEND, reply_placeholder: REPLY_PLACEHOLDER }
+    Buttons { mark_read: crate::app_words::MARK_READ.text(), reply: REPLY.text(), send: SEND.text(), reply_placeholder: REPLY_PLACEHOLDER.text() }
+}
+
+/// What Android's own settings call the channels messages and reactions
+/// come in (Notify.kt).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Channels {
+    pub messages: Word,
+    pub messages_about: Word,
+    pub reactions: Word,
+}
+
+pub fn channels() -> Channels {
+    Channels { messages: word!("Messages"), messages_about: word!("New messages and mentions"), reactions: word!("Reactions to your messages") }
 }
 
 /// The buttons' ids, as a desktop's system hands them back.
@@ -132,7 +147,7 @@ mod tests {
     #[test]
     fn the_menus_mark_as_read() {
         let b = buttons();
-        assert_eq!(b.mark_read, crate::app_words::MARK_READ);
+        assert_eq!(b.mark_read, crate::app_words::MARK_READ.text());
         assert_eq!((b.mark_read, b.reply, b.send, b.reply_placeholder), ("Mark As Read", "Reply", "Send", "Message"));
     }
 }

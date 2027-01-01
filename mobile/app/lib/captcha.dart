@@ -79,10 +79,7 @@ Future<void> verifyChallenge(BuildContext context, GuildStore store, {bool ask =
   }
 }
 
-String _said(Object e) {
-  final s = (e is NativeError ? e.message : '$e').trim();
-  return s.endsWith('.') ? s : '$s.';
-}
+String _said(Object e) => Pure.ended((e is NativeError ? e.message : '$e').trim());
 
 /// SG_OPEN=challenge, challenge-verify or challenge-page (home.dart), for
 /// screenshots and the emulator's smoke test: the demo asks for the check

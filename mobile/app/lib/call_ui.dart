@@ -448,7 +448,7 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
                             const Padding(
                                 padding: EdgeInsets.only(right: 4), child: Icon(Icons.mic_off_rounded, size: 15, color: Colors.white)),
                           EmojiText(calls.remoteScreen ? '$name’s screen' : name,
-                              store: store, style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600)),
+                              store: store, ours: true, style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600)),
                           Text('  ·  ${calls.directStatus}', style: const TextStyle(color: Colors.white70, fontSize: 13)),
                         ]),
                       ),
@@ -500,7 +500,7 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               Icon(Icons.mic_off_rounded, size: 16, color: _night.header),
               const SizedBox(width: 6),
-              EmojiText('$name is muted', store: store, style: TextStyle(color: _night.header, fontSize: 13.5)),
+              EmojiText('$name is muted', store: store, ours: true, style: TextStyle(color: _night.header, fontSize: 13.5)),
             ]),
           ),
         ],
@@ -625,7 +625,7 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
                     ),
                     const SizedBox(width: 6),
                     EmojiText('$name’s screen',
-                        store: store, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                        store: store, ours: true, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
                   ]),
                 ),
               ),
@@ -1341,7 +1341,7 @@ class _InCallBarState extends State<InCallBar> with _Ticking {
               const SizedBox(width: 8),
               Expanded(
                 child: ExcludeSemantics(child: EmojiText('$what · $when',
-                    store: store,
+                    store: store, ours: true,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14))),
@@ -1603,7 +1603,7 @@ class _GroupRingScreenState extends State<GroupRingScreen> {
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 28),
                     child: EmojiText(words['body'] as String,
-                        store: store,
+                        store: store, ours: true,
                         textAlign: TextAlign.center,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,

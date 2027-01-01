@@ -46,7 +46,11 @@ decodes itself, in Rust (see DESIGN.md, Videos on Linux and Windows).
   A 30 Hz tick pulls frames while something plays and stops when nothing
   does. A GIF file's frames are decoded once at the size drawn (as
   stickers' are), within a 64 MB budget. `surface()` can't round its
-  corners, so a playing GIF is square-cornered.
+  corners, so a playing GIF is square-cornered. Drawn bigger than its
+  frames are made (a window made bigger, the app zoomed in), one is opened
+  again at the new size: a GIF at once, the viewer's video once the size
+  has kept still for a quarter of a second, from where it was, with its
+  last frame up till then.
 * **Phones (`player.dart`).** It's the platform's player behind a Flutter
   texture, on the `signal_guilds/player` channel: `MediaPlayer` into a
   `SurfaceTexture` on Android, and `AVPlayer` with a BGRA

@@ -9,6 +9,7 @@ use crate::twemoji as tw;
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use guild_core::{lang, settings_words as words};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -42,10 +43,7 @@ impl Choice {
     }
 
     pub fn label(self) -> &'static str {
-        match self {
-            Choice::System => "Sync",
-            Choice::Theme(id) => id.label(),
-        }
+        words::theme(self.key())
     }
 
     /// The theme it shows. A dark system gets Discord's Dark, as Discord's
@@ -239,7 +237,7 @@ pub fn settings_section(cx: &App) -> Div {
             )
             .child(div().text_xs().text_color(if on { t::text_strong() } else { t::muted() }).child(c.label()))
             .says_tip(match c {
-                Choice::System => if cfg!(target_os = "macos") { "Sync with the system: Light or Dark, as your Mac is" } else { "Sync with the system: Light or Dark, as your computer is" },
+                Choice::System => words::sync_tip(cfg!(target_os = "macos")),
                 Choice::Theme(id) => id.label(),
             })
             .on_click(move |_, _, cx| choose(c, cx))
@@ -250,8 +248,8 @@ pub fn settings_section(cx: &App) -> Div {
         .flex()
         .flex_col()
         .pb_4()
-        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words("APPEARANCE"))
-        .child(div().pt_1().text_sm().text_color(t::muted()).words("Discord's themes, and Nested: frames inside frames, as the logo's speech bubbles are. Only on this computer."))
+        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(lang::capitals(words::APPEARANCE.text())))
+        .child(div().pt_1().text_sm().text_color(t::muted()).words(words::about_themes(true)))
         .child(div().pt_3().flex().flex_col().gap_3().child(row(&[sync, light, ash, dark, onyx])).child(row(&[nested, nested_light])))
 }
 

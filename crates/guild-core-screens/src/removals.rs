@@ -283,16 +283,16 @@ fn who_can(names: &[String]) -> String {
     match names {
         [] => "Nobody else we know of can either.".into(),
         [one] => format!("{one} can: it happens when they next open sigcord."),
-        many => format!("{} can: it happens when one of them next opens sigcord.", crate::report::and_list(&many.iter().take(4).cloned().collect::<Vec<_>>())),
+        many => format!("{} can: it happens when one of them next opens sigcord.", crate::lang::list(&many.iter().take(4).cloned().collect::<Vec<_>>())),
     }
 }
 
 /// "#a, #b and #c"; past three, "#a, #b and 4 more".
 fn some(places: &[String]) -> String {
     if places.len() <= 3 {
-        return crate::report::and_list(places);
+        return crate::lang::list(places);
     }
-    crate::report::and_list(&[places[0].clone(), places[1].clone(), format!("{} more", places.len() - 2)])
+    crate::lang::list(&[places[0].clone(), places[1].clone(), format!("{} more", places.len() - 2)])
 }
 
 #[cfg(test)]

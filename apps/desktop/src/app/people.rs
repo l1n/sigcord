@@ -23,7 +23,7 @@ pub struct PeopleDialog {
     /// As it last was: the chat may be left while this is open.
     msg: MessageView,
     what: What,
-    /// The label of the tab shown.
+    /// The tab shown, by its key.
     tab: Option<String>,
     _observe: Subscription,
 }
@@ -132,7 +132,7 @@ impl Render for PeopleDialog {
             What::Votes => self.msg.poll.clone().map(|p| people::list(&PeopleOf::Poll(p))).unwrap_or_default(),
             What::Viewers => self.msg.viewed.as_ref().map(people::viewers).unwrap_or_default(),
         };
-        let at = list.tabs.iter().position(|t| Some(&t.label) == self.tab.as_ref()).unwrap_or(0);
+        let at = list.tabs.iter().position(|t| Some(&t.key) == self.tab.as_ref()).unwrap_or(0);
         let mut strip = div().flex().flex_wrap().gap_1().pb_2();
         if list.tabs.len() > 1 {
             for (i, tab) in list.tabs.iter().enumerate() {
@@ -141,7 +141,7 @@ impl Render for PeopleDialog {
                     Some(r) => self.app.update(cx, |a, cx| a.reaction_face(&r, 18., cx)),
                     None => div().max_w(px(140.)).truncate().child(tw::line(&tab.label, px(16.))).into_any_element(),
                 };
-                let label = tab.label.clone();
+                let key = tab.key.clone();
                 strip = strip.child(
                     div()
                         .id(("people-tab", i))
@@ -160,7 +160,7 @@ impl Render for PeopleDialog {
                         .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(SharedString::from(tab.count.to_string())))
                         .says_tab(guild_core::spoken::reaction(&tab.label, tab.count as u32, false), i == at)
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.tab = Some(label.clone());
+                            this.tab = Some(key.clone());
                             cx.notify();
                         })),
                 );

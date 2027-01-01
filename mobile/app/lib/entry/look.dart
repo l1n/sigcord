@@ -8,6 +8,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import '../pure.dart';
+import '../text_spacing.dart';
 
 typedef Json = Map<String, dynamic>;
 
@@ -46,22 +47,26 @@ class EntryLook {
   static EntryDrawing drawing(String kind, String name) =>
       _drawings['$kind/$name'] ??= EntryDrawing((((_all[kind] as Map)[name]) as Map).cast<String, dynamic>());
 
-  ThemeData theme(ThemeData base) => ThemeData(
-        useMaterial3: true,
-        platform: base.platform,
+  /// [text]: the phone's text size.
+  ThemeData theme(ThemeData base, TextScaler text) {
+    final t = ThemeData(
+      useMaterial3: true,
+      platform: base.platform,
+      brightness: dark ? Brightness.dark : Brightness.light,
+      scaffoldBackgroundColor: back,
+      // As drawn: Material sets its letters further apart.
+      textTheme: const TextTheme(bodyMedium: TextStyle(letterSpacing: 0)),
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: accent,
         brightness: dark ? Brightness.dark : Brightness.light,
-        scaffoldBackgroundColor: back,
-        // As drawn: Material sets its letters further apart.
-        textTheme: const TextTheme(bodyMedium: TextStyle(letterSpacing: 0)),
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: accent,
-          brightness: dark ? Brightness.dark : Brightness.light,
-          primary: accent,
-          onPrimary: onAccent,
-          surface: back,
-          onSurface: head,
-        ),
-      );
+        primary: accent,
+        onPrimary: onAccent,
+        surface: back,
+        onSurface: head,
+      ),
+    );
+    return base.platform == TargetPlatform.iOS ? t.copyWith(textTheme: appleTextTheme(t.textTheme, text)) : t;
+  }
 }
 
 /// One of core's paths, ready to draw.

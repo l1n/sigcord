@@ -6,7 +6,7 @@
 use super::*;
 use gpui_kit::component::button::*;
 use gpui_kit::component::WindowExt as _;
-use guild_core::emoji::{catalog, CatalogEntry, CATEGORIES};
+use guild_core::emoji::{catalog, category_name, CatalogEntry, CATEGORIES};
 use guild_core::emoji_use::{QuickSource, RecentEmoji};
 use std::sync::LazyLock;
 
@@ -209,7 +209,7 @@ impl Render for QuickEditor {
                     .when(on, |d| d.bg(t::hover_strong()))
                     .hover(|s| s.bg(t::hover_strong()))
                     .child(tw::icon(icon, px(18.)).text_color(if on { t::text_strong() } else { t::muted() }))
-                    .says_tip(CATEGORIES[k])
+                    .says_tip(category_name(CATEGORIES[k]))
                     .on_click(cx.listener(move |q, _, _, cx| {
                         q.category = k + 1;
                         cx.notify()

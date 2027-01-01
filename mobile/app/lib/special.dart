@@ -59,7 +59,7 @@ class SpecialPart extends StatelessWidget {
           child: Row(children: [
             Icon(_icon(kind), size: 14, color: Palette.muted),
             const SizedBox(width: 6),
-            Flexible(child: EmojiText(text, store: store, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: Palette.muted))),
+            Flexible(child: EmojiText(text, store: store, ours: true, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: Palette.muted))),
             if (quote != null) ...[const SizedBox(width: 6), Flexible(child: quote)],
           ]),
         );
@@ -90,7 +90,7 @@ class _QuietLine extends StatelessWidget {
           Row(children: [
             Icon(_icon(kind), size: 16, color: Palette.muted),
             const SizedBox(width: 6),
-            Flexible(child: EmojiText(text, store: store, style: TextStyle(color: Palette.muted, fontStyle: FontStyle.italic))),
+            Flexible(child: EmojiText(text, store: store, ours: true, style: TextStyle(color: Palette.muted, fontStyle: FontStyle.italic))),
           ]),
           if (detail.isNotEmpty) Text(detail, style: TextStyle(fontSize: 12, color: Palette.muted)),
         ]),
@@ -120,7 +120,7 @@ class _Notice extends StatelessWidget {
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(special['title'] as String? ?? '', style: TextStyle(fontWeight: FontWeight.w700, color: Palette.header)),
-            EmojiText(special['text'] as String? ?? '', store: store, style: TextStyle(color: Palette.text)),
+            EmojiText(special['text'] as String? ?? '', store: store, ours: true, style: TextStyle(color: Palette.text)),
             if (note.isNotEmpty) EmojiText('“$note”', store: store, style: TextStyle(color: Palette.text, fontStyle: FontStyle.italic)),
             if (detail.isNotEmpty)
               Padding(padding: const EdgeInsets.only(top: 2), child: Text(detail, style: TextStyle(fontSize: 12.5, color: Palette.muted))),

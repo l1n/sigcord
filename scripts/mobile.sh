@@ -37,6 +37,9 @@
 # keep their old times. SG_FORCE_RUST=1 rebuilds anyway; `release` always runs
 # cargo. Logs: build/logs/.
 #
+# SG_MADE_UP_WORDS=1 ./dev apk debug, or ios-sim: with the made-up language, en-XA
+# (docs/design/languages.md).
+#
 # iOS simulator: SG_SIM_DEVICE (default "iPhone 17"), SG_SIM_RUNTIME ("iOS 26.3"),
 # SG_SIM_WAIT (seconds before the screenshot, default 20).
 set -euo pipefail
@@ -50,12 +53,17 @@ stamps="$root/build/stamps"
 mkdir -p "$out" "$logs" "$stamps"
 
 # What the FFI library is built from (guild-ffi and its path dependencies).
-ffi_srcs=(crates/guild-core{,-base,-files,-signal,-screens,-friends,-calls,-engine} crates/guild-keystore crates/guild-map crates/guild-video-reactions
+ffi_srcs=(crates/guild-core{,-base,-files,-signal,-screens,-friends,-calls,-engine} crates/guild-tr words crates/guild-keystore crates/guild-map crates/guild-video-reactions
           mobile/rust/guild-ffi mobile/rust/guild-presage third_party/presage
           third_party/libsqlite3-sys
           mobile/rust/Cargo.toml mobile/rust/Cargo.lock mobile/rust/rust-toolchain
           mobile/build.sh)
 rust_mode="presage release"
+# SG_MADE_UP_WORDS=1: the made-up language in the library (docs/design/languages.md),
+# which is a release one in every app. Recorded, so no other build takes it
+# for its own; and never in what people get.
+case "${1:-}" in release|aab) unset SG_MADE_UP_WORDS ;; esac
+[ "${SG_MADE_UP_WORDS:-}" != 1 ] || rust_mode="$rust_mode, made-up language"
 
 # The source files under PATHS (relative to the repo), build outputs and
 # tests left out.
@@ -235,6 +243,7 @@ apk_build() {
 
 apk() {
   local mode="${1:-release}" flavour="${2:-direct}"
+  [ "${SG_MADE_UP_WORDS:-}" != 1 ] || [ "$mode" = debug ] || { echo "SG_MADE_UP_WORDS=1 is for ./dev apk debug" >&2; exit 2; }
   [ "$mode" != bridge ] || { bridge; return; }
   case "$mode" in release|profile|debug) ;; *) echo "usage: ./dev apk [release|profile|debug] [play] | bridge" >&2; exit 2 ;; esac
   case "$flavour" in direct|play) ;; *) echo "usage: ./dev apk [release|profile|debug] [play]" >&2; exit 2 ;; esac
@@ -416,5 +425,5 @@ case "$cmd" in
   build-number) set_build_number; echo "$build_no" ;;   # the next APK's (scripts/bot-test.sh)
   android-lib) ringrtc_android; android_lib ;;          # for scripts/itest.sh
   sim-udid) sim_udid ;;
-  *) sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,44p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

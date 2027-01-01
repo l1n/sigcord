@@ -6,6 +6,7 @@
 //! copy, Discord's: a member's row says "Report", as Block does, and the
 //! form names them.
 
+use crate::tr;
 use serde::Serialize;
 
 /// A message's action (the computer's hover bar, the phone's message
@@ -26,6 +27,18 @@ pub fn title(message: bool, name: &str) -> String {
         REPORT_MESSAGE.into()
     } else {
         format!("Report {name}")
+    }
+}
+
+/// Over a server's Reports: who sees them. To one who doesn't, that.
+pub fn about(moderator: bool, server: &str) -> String {
+    if moderator {
+        tr!("What members of {server} reported. Only its moderators get reports, and see who sent each: Signal tells every app who sent a message. Other moderators see what you do here.")
+    } else if server.ends_with('s') {
+        // English writes a name that ends in "s" its own way.
+        tr!("Only {server}’ moderators see its reports.")
+    } else {
+        tr!("Only {server}’s moderators see its reports.")
     }
 }
 
@@ -51,6 +64,7 @@ mod tests {
     #[test]
     fn discords_words() {
         assert_eq!(title(true, "Ada"), "Report Message");
+        assert_eq!((about(false, "Night Owls").as_str(), about(false, "Den").as_str()), ("Only Night Owls’ moderators see its reports.", "Only Den’s moderators see its reports."));
         assert_eq!(title(false, "Ada"), "Report Ada");
         let w = words();
         assert_eq!((w.report_message, w.report, w.send), ("Report Message", "Report", "Send Report"));

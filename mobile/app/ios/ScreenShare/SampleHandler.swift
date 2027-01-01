@@ -4,7 +4,7 @@ import QuartzCore
 import ReplayKit
 
 /// The ScreenShare broadcast upload extension: when the user starts iOS's
-/// screen broadcast for Signal Guilds (its sheet, from Share Screen in a
+/// screen broadcast for sigcord (its sheet, from Share Screen in a
 /// call, or Control Center), this process gets the screen and passes it to
 /// the app, which sends it into the call (Runner/ScreenShare.swift). How the
 /// two talk: ScreenWire.swift.
@@ -39,13 +39,13 @@ final class SampleHandler: RPBroadcastSampleHandler {
   private func connect() {
     let group = Bundle.main.object(forInfoDictionaryKey: ScreenWire.groupKey) as? String
     guard let path = ScreenWire.socketPath(group: group) else {
-      return finish("Screen sharing isn't set up in this build of Signal Guilds (its app group is missing).")
+      return finish("Screen sharing isn't set up in this build of sigcord (its app group is missing).")
     }
     guard let s = try? ScreenSocket.connect(path: path) else { return finish(ScreenWire.Reply.noCall.message) }
     s.timeouts(send: 3, receive: 3)
     // The app answers at once.
     guard let b = s.readByte(within: 3), let reply = ScreenWire.Reply(rawValue: b) else {
-      return finish("Signal Guilds didn't answer.")
+      return finish("sigcord didn't answer.")
     }
     guard reply == .accept else { return finish(reply.message) }
     lock.lock()
@@ -66,7 +66,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
       guard s.readable(within: 0.5) else { continue }
       var b: UInt8 = 0
       let said = s.read(into: &b, count: 1) ? ScreenWire.Reply(rawValue: b) : nil
-      return finish(said?.message ?? "Signal Guilds stopped screen sharing.")
+      return finish(said?.message ?? "sigcord stopped screen sharing.")
     }
   }
 

@@ -69,7 +69,7 @@ fn new_in(was: &Seen, now: &Seen, messages: &[MessageView]) -> Vec<String> {
     }
     for m in messages.iter().filter(|m| now.failed.contains(&m.sent_at) && !was.failed.contains(&m.sent_at)) {
         if let Some(s) = &m.sending {
-            let why = s.error.clone().map(|e| sending::sentence(&e)).unwrap_or_default();
+            let why = s.error.clone().map(|e| guild_core::lang::sentence(&e)).unwrap_or_default();
             out.push(says::of(&s.label(), &why));
         }
     }

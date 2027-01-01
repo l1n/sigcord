@@ -1,0 +1,26 @@
+{
+ "about": "Under Settings' Appearance, by the chosen theme's key.",
+ "core": "guild_core::settings_words::theme_line",
+ "pure": "theme_line",
+ "dart": null,
+ "cases": [
+  {
+   "in": {
+    "theme": "nested"
+   },
+   "out": "Theme: Nested"
+  },
+  {
+   "in": {
+    "theme": "system"
+   },
+   "out": "Theme: Sync"
+  },
+  {
+   "in": {
+    "theme": "nested-light"
+   },
+   "out": "Theme: Nested Light"
+  }
+ ]
+}

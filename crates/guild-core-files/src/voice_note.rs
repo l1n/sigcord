@@ -81,11 +81,9 @@ pub fn mic_busy(on: System) -> &'static str {
 
 /// The recorder failed to start or to finish: `why` is the system's.
 pub fn record_failed(why: &str) -> String {
-    let why = why.trim().trim_end_matches('.');
-    if why.is_empty() {
-        "Couldn't record a voice message.".into()
-    } else {
-        format!("Couldn't record a voice message: {why}.")
+    match why.trim() {
+        "" => crate::tr!("Couldn't record a voice message.").into(),
+        why => crate::tr!("Couldn't record a voice message: {why}", why = crate::lang::ended(why)),
     }
 }
 

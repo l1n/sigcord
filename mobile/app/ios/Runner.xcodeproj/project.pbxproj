@@ -388,6 +388,7 @@
 				97C146EA1CF9000F007C117D /* Sources */,
 				97C146EB1CF9000F007C117D /* Frameworks */,
 				97C146EC1CF9000F007C117D /* Resources */,
+				574F52445300000000000001 /* Words */,
 				5A6C0E342F0A000100C0FFEE /* Embed Foundation Extensions */,
 				9705A1C41CF9048500538489 /* Embed Frameworks */,
 				3B06AD1E1E4923F5004D2608 /* Thin Binary */,
@@ -609,6 +610,21 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "# The App Store's build names no update group (scripts/store_check.py); ours is left alone.\n[ \"$SG_FLAVOUR\" = app-store ] || exit 0\ncase \",$DART_DEFINES,\" in\n  *\",$(printf %s SG_FLAVOUR=app-store | base64),\"*) ;;\n  *) echo \"error: an App Store build whose Dart isn't told so: ./dev ios-store builds it\"; exit 1 ;;\nesac\nexec /usr/bin/python3 -I \"$SRCROOT/../../../scripts/store_check.py\" blank \"$BUILT_PRODUCTS_DIR/App.framework/flutter_assets/assets/update.json\"\n";
+		};
+		574F52445300000000000001 /* Words */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = Words;
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# What iOS reads of ours in each language: why we ask for the camera, and so\n# on (ios/Words, written by ./dev words native). The made-up one is ours alone.\nout=\"$BUILT_PRODUCTS_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"\nfor l in \"$SRCROOT\"/Words/*.lproj; do\n  [ -d \"$l\" ] || continue\n  case \"$CONFIGURATION:$l\" in Debug*:*) ;; *:*/en-XA.lproj) rm -rf \"$out/en-XA.lproj\"; continue ;; esac\n  mkdir -p \"$out/$(basename \"$l\")\" && cp \"$l\"/*.strings \"$out/$(basename \"$l\")/\"\ndone\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 

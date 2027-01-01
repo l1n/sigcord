@@ -82,11 +82,10 @@ class _BotFormSheetState extends State<BotFormSheet> {
       });
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
-      final msg = '$e';
       if (mounted) {
         setState(() {
           _sending = false;
-          _error = msg.isEmpty ? msg : msg[0].toUpperCase() + msg.substring(1);
+          _error = Pure.begun('$e');
         });
       }
     }

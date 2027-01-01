@@ -19,6 +19,7 @@ import 'pure.dart';
 import 'screen_reader.dart' show SpoilersShown;
 import 'steady.dart';
 import 'store.dart';
+import 'text_spacing.dart';
 import 'theme.dart';
 
 Color get linkColor => Palette.link;
@@ -39,11 +40,17 @@ List<Json> spansOf(Json msg) {
   ];
 }
 
+/// The message's `right_to_left`: for each line of its text, whether it
+/// starts at the right edge. Empty for a text without Arabic or Hebrew
+/// (docs/design/right-to-left.md).
+List<bool> rightToLeftOf(Json msg) => ((msg['right_to_left'] as List?) ?? const []).cast<bool>();
+
 class MessageText extends StatefulWidget {
   const MessageText({
     super.key,
     required this.store,
     required this.spans,
+    this.rightToLeft = const [],
     this.size = 22,
     this.edited = false,
     this.onMention,
@@ -53,6 +60,7 @@ class MessageText extends StatefulWidget {
   });
   final GuildStore store;
   final List<Json> spans;
+  final List<bool> rightToLeft;
 
   /// Emoji size (jumbo when the message is only emoji).
   final double size;
@@ -97,7 +105,21 @@ class _MessageTextState extends State<MessageText> {
     _recognizers.clear();
     final store = widget.store;
     final size = widget.size;
-    final out = <InlineSpan>[];
+    // Its lines, where they don't all start at the same edge; else all of
+    // it in one.
+    final lines = <List<InlineSpan>>[[]];
+    final bothWays = widget.rightToLeft.isNotEmpty;
+    void add(String text, InlineSpan Function(String) span) {
+      if (!bothWays) return lines.last.add(span(text));
+      for (final (i, part) in text.split('\n').indexed) {
+        if (i > 0) lines.add([]);
+        if (part.isNotEmpty) lines.last.add(span(part));
+      }
+    }
+
+    // What's round a mention, a link or code doesn't change how it reads,
+    // nor does it change that.
+    String apart(String text) => bothWays ? '\u2068$text\u2069' : text;
     final asked = SpoilersShown.of(context);
     final on = Palette.on(context);
     var run = -1;
@@ -143,7 +165,7 @@ class _MessageTextState extends State<MessageText> {
               : Semantics(
                   label: Pure.spokenEmoji(seg['name'] as String? ?? ''),
                   child: GestureDetector(onTap: () => showEmojiInfo(context, store, seg), child: PackImage.segment(store, seg, size)));
-          out.add(WidgetSpan(
+          lines.last.add(WidgetSpan(
             alignment: PlaceholderAlignment.middle,
             child: Padding(
               padding: EdgeInsets.symmetric(horizontal: size * 0.06),
@@ -162,34 +184,62 @@ class _MessageTextState extends State<MessageText> {
           final link = span['link'] as String?;
           final group = (span['group'] as num?)?.toInt();
           final groups = widget.groupMentions;
+          final alone = mention != null || link != null || group != null || st['monospace'] == true;
+          String said(String part) => alone ? apart(part) : part;
           if (hidden) {
-            out.add(TextSpan(text: text, style: style, recognizer: _tap(reveal), semanticsLabel: 'Spoiler, tap to reveal'));
+            add(text, (t) => TextSpan(text: said(t), style: style, recognizer: _tap(reveal), semanticsLabel: 'Spoiler, tap to reveal'));
           } else if (mention != null) {
             final on = widget.onMention;
-            out.add(TextSpan(text: text, style: style, recognizer: on == null ? null : _tap(() => on(mention))));
+            add(text, (t) => TextSpan(text: said(t), style: style, recognizer: on == null ? null : _tap(() => on(mention))));
           } else if (link != null) {
-            out.add(TextSpan(
-              text: text,
-              style: style.copyWith(color: linkColor, decoration: TextDecoration.underline, decorationColor: linkColor),
-              recognizer: _tap(() => openLink(store, link)),
-            ));
+            add(
+              text,
+              (t) => TextSpan(
+                text: said(t),
+                style: style.copyWith(color: linkColor, decoration: TextDecoration.underline, decorationColor: linkColor),
+                recognizer: _tap(() => openLink(store, link)),
+              ),
+            );
           } else if (group != null) {
             // In the role's colour; the accent for @everyone and @here.
             final c = group < groups.length ? groups[group]['color'] as int? : null;
             final fg = c == null || c == 0 ? Palette.mentionText : roleColor(c)!;
-            out.add(TextSpan(text: text, style: style.copyWith(color: fg, fontWeight: FontWeight.w600, backgroundColor: on.wash(fg, 0x2E))));
+            add(text, (t) => TextSpan(text: said(t), style: style.copyWith(color: fg, fontWeight: FontWeight.w600, backgroundColor: on.wash(fg, 0x2E))));
           } else {
-            out.add(TextSpan(text: text, style: style));
+            add(text, (t) => TextSpan(text: said(t), style: style));
           }
       }
     }
-    if (widget.edited) out.add(TextSpan(text: ' (edited)', style: TextStyle(fontSize: 11, color: Palette.muted)));
-    return Text.rich(
-      TextSpan(children: out),
-      maxLines: widget.maxLines,
-      overflow: widget.maxLines == null ? null : TextOverflow.ellipsis,
-      style: TextStyle(fontSize: 15.5, height: 1.35, color: widget.color ?? Palette.text),
-    );
+    if (widget.edited) lines.last.add(TextSpan(text: ' ${apart('(edited)')}', style: TextStyle(fontSize: 11, color: Palette.muted)));
+    Widget text(List<InlineSpan> spans, TextDirection? direction) => Text.rich(
+          TextSpan(children: spans),
+          textDirection: direction,
+          maxLines: widget.maxLines,
+          overflow: widget.maxLines == null ? null : TextOverflow.ellipsis,
+          style: textAt(context, 15.5).copyWith(height: 1.35, color: widget.color ?? Palette.text),
+        );
+    if (!bothWays) return text(lines.single, null);
+    return _lines(lines, text);
+  }
+
+  /// Each run of lines that start at one edge is a text by itself, as
+  /// Android has each paragraph. Cut off after so many, they're one text,
+  /// by the first.
+  Widget _lines(List<List<InlineSpan>> lines, Widget Function(List<InlineSpan>, TextDirection) text) {
+    final right = widget.rightToLeft;
+    bool at(int line) => right[widget.maxLines != null ? 0 : line.clamp(0, right.length - 1)];
+    final blocks = <Widget>[];
+    for (var from = 0, to = 1; to <= lines.length; to++) {
+      if (to < lines.length && at(to) == at(from)) continue;
+      final spans = [
+        for (var i = from; i < to; i++) ...[if (i > from) const TextSpan(text: '\n'), ...lines[i]],
+      ];
+      blocks.add(at(from)
+          ? Align(alignment: Alignment.centerRight, heightFactor: 1, child: text(spans, TextDirection.rtl))
+          : text(spans, TextDirection.ltr));
+      from = to;
+    }
+    return blocks.length == 1 ? blocks.single : Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: blocks);
   }
 }
 

@@ -84,6 +84,16 @@ if [ -n "$others" ]; then
   exit 1
 fi
 
+# Only over the app that's there. Once the account has moved to
+# com.noblejury.sigcord the old package is gone, and installing it again would
+# put an empty sigcord beside the real one (2026-12-31).
+have="$(ph_retry "$ADB shell pm list packages --user 0" | tr -d '\r' | sed -n 's/^package://p' | grep -xE 'com\.noblejury\.sigcord|org\.signalguilds\.signal_guilds' || true)"
+if [ -n "$have" ] && ! grep -qxF "$pkg" <<<"$have"; then
+  echo "✗ $pkg isn't on the phone, but $have is: not installing an empty one beside it" >&2
+  [ "$have" != com.noblejury.sigcord ] || echo "  That one comes from Google Play: ./dev play upload, then Update there." >&2
+  exit 1
+fi
+
 # 3. Copy, then install in the background on the phone.
 echo "… copying $(basename "$apk") ($(( $(wc -c < "$apk") / 1024 / 1024 )) MB)"
 # In one go if the link holds. If it breaks off, in 4 MB pieces, each sent

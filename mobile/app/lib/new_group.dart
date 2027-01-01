@@ -354,7 +354,7 @@ class _NewGroupScreenState extends State<NewGroupScreen> {
                       key: const ValueKey('introduce-existing'),
                       controlAffinity: ListTileControlAffinity.leading,
                       value: inExisting,
-                      title: EmojiText(there['label'] as String, store: store),
+                      title: EmojiText(there['label'] as String, store: store, ours: true),
                       onChanged: busy ? null : (v) => setState(() => inExisting = v == true),
                     ),
                   _label(w['message'] as String),
@@ -407,7 +407,7 @@ class _NewGroupScreenState extends State<NewGroupScreen> {
             if (e != null && r == null)
               ListTile(
                 key: const ValueKey('new-group-existing'),
-                title: EmojiText(e['label'] as String, store: store, style: TextStyle(fontSize: 13.5, color: Palette.text)),
+                title: EmojiText(e['label'] as String, store: store, ours: true, style: TextStyle(fontSize: 13.5, color: Palette.text)),
                 trailing: TextButton(onPressed: () => _open(e['group'] as String), child: Text(w['open_existing'] as String)),
               ),
             if (said != null)

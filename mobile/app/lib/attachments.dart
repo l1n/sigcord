@@ -361,26 +361,34 @@ class AttachmentView extends StatelessWidget {
 bool isSendingFile(Json a) => (a['id'] as String? ?? '').startsWith('sending:');
 
 /// "GIF" in the corner of an animation: at the top while it's sending, as
-/// the sending strip covers its foot (sending.dart).
+/// the sending strip covers its foot (sending.dart). None where it doesn't
+/// fit on one of [size] (null: not known yet).
 class _GifBadge extends StatelessWidget {
-  const _GifBadge({required this.child, this.sending = false});
+  const _GifBadge({required this.child, this.size, this.sending = false});
   final Widget child;
+  final Size? size;
   final bool sending;
   @override
   Widget build(BuildContext context) => Stack(children: [
         child,
-        Positioned(
-          left: 6,
-          top: sending ? 6 : null,
-          bottom: sending ? null : 6,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-            decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.65), borderRadius: BorderRadius.circular(4)),
-            child: const Text('GIF', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Colors.white)),
+        if (gifLabelOn(context, size))
+          Positioned(
+            left: 6,
+            top: sending ? 6 : null,
+            bottom: sending ? null : 6,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.65), borderRadius: BorderRadius.circular(4)),
+              child: const Text('GIF', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Colors.white)),
+            ),
           ),
-        ),
       ]);
 }
+
+/// Asks core whether the label goes on a GIF of [size], its 11 points as
+/// high as the phone's text size makes them.
+bool gifLabelOn(BuildContext context, Size? size) =>
+    size == null || Pure.gifLabelFits(size.width, size.height, MediaQuery.textScalerOf(context).scale(11));
 
 String attachmentMime(Json a) {
   final t = a['content_type'] as String? ?? '';
@@ -444,11 +452,11 @@ class _InlineImage extends StatelessWidget {
           // A GIF's size is in its header if the sender didn't say.
           final header = known == null && gif ? gifHeaderSize(b) : null;
           final size = known ?? (header == null ? null : PictureSizes.drew(id, header, said, max));
+          final shown = size == null || size.isEmpty ? null : (tiny(size) ? size * (_minGif / size.longestSide) : size);
           final Widget img;
           if (tiny(size)) {
-            final shown = size! * (_minGif / size.longestSide);
             img = Image.memory(b,
-                width: shown.width,
+                width: shown!.width,
                 height: shown.height,
                 fit: BoxFit.contain,
                 filterQuality: FilterQuality.none,
@@ -464,7 +472,7 @@ class _InlineImage extends StatelessWidget {
               child: Semantics(
                 label: 'Image ${attachmentName(a)}',
                 image: true,
-                child: gif ? GifImageSlot(child: _GifBadge(sending: isSendingFile(a), child: img)) : img,
+                child: gif ? GifImageSlot(child: _GifBadge(size: shown, sending: isSendingFile(a), child: img)) : img,
               ),
             ),
           ));

@@ -124,6 +124,8 @@ class PollCard extends StatelessWidget {
                   ),
                   const SizedBox(width: 8),
                   Expanded(child: EmojiText(o['text'] as String? ?? '', store: store, style: const TextStyle(fontSize: 14.5))),
+                  // One of several rows from the right would touch the number.
+                  if (directionOf(o['text'] as String? ?? '') != null) const SizedBox(width: 8),
                   Text('$votes', style: TextStyle(fontWeight: FontWeight.w700, color: Palette.text)),
                   if (voters > 0) Text('  $percent%', style: TextStyle(fontSize: 12, color: Palette.muted)),
                 ]),

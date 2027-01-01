@@ -22,6 +22,7 @@ mod app;
 mod app_lock;
 mod at_rest;
 mod appearance;
+mod both_ways;
 mod bridge;
 mod copied;
 mod demo_bot;
@@ -32,6 +33,7 @@ mod entry;
 mod forms;
 mod friend_map;
 mod installed;
+mod language;
 mod invites;
 #[cfg_attr(not(feature = "presage"), allow(dead_code))]
 mod link;
@@ -450,6 +452,8 @@ fn launch(application: Application, start: Start, b: Begin) {
         {
             gpui_kit::component::Theme::global_mut(cx).mono_font_family = theme::MONO.into();
         }
+        // The language first: everything after has words in it.
+        language::init(shots_off.then(data_root), cx);
         forms::init(cx);
         // Linux's notifications carry the app's name, and Windows' toasts
         // need an AppUserModelID (the bundle id, as the Mac's).

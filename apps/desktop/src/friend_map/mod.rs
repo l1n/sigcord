@@ -1293,7 +1293,7 @@ fn place_icon(kind: PlaceKind) -> &'static str {
 
 /// Whose data we show, linked to them, as their licences ask.
 fn credit(text: &'static str, url: &'static str) -> Stateful<Div> {
-    div().id(text).text_color(t::muted()).cursor_pointer().hover(|s| s.underline()).child(text).says_row(Role::Link, text).on_click(move |_, _, cx| cx.open_url(url))
+    div().id(url).text_color(t::muted()).cursor_pointer().hover(|s| s.underline()).child(text).says_row(Role::Link, text).on_click(move |_, _, cx| cx.open_url(url))
 }
 
 #[track_caller]

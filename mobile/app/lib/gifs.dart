@@ -500,8 +500,7 @@ class _GifSearchSettingsScreenState extends State<GifSearchSettingsScreen> {
       key.clear();
       store.showNotice(value == null ? 'GIF search is off.' : 'GIF search is on.');
     } catch (e) {
-      final m = '$e';
-      if (mounted) setState(() => error = m.isEmpty ? m : m[0].toUpperCase() + m.substring(1));
+      if (mounted) setState(() => error = Pure.begun('$e'));
     } finally {
       if (mounted) setState(() => busy = false);
     }

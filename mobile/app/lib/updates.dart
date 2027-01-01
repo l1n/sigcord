@@ -33,6 +33,7 @@ import 'move.dart';
 import 'move_in.dart' show MoveNative;
 import 'move_offer.dart';
 import 'native.dart';
+import 'pure.dart';
 import 'store.dart' show Json;
 import 'theme.dart';
 import 'updates_ios.dart';
@@ -1034,18 +1035,16 @@ class AutoUpdateTile extends StatelessWidget {
           if (u.flavour == 'play') {
             return ListTile(
               leading: const Icon(Icons.system_update_rounded),
-              title: const Text('Updates'),
-              subtitle: const Text('From Google Play'),
+              title: Text(Pure.settingsTitle('play_updates')),
+              subtitle: Text(Pure.settingsNote('play_updates')),
               onTap: store ?? MoveNative().store,
             );
           }
           if (!u.watching || u.native.opensLinks) return const SizedBox.shrink();
           return SwitchListTile(
             secondary: const Icon(Icons.system_update_rounded),
-            title: const Text('Install updates automatically'),
-            subtitle: Text(u.autoPossible
-                ? 'When you’re not using the app or in a call. Off: you tap Install, and Android asks.'
-                : 'Needs Android 12 or later. Here you tap Install, and Android asks.'),
+            title: Text(Pure.settingsTitle('updates')),
+            subtitle: Text(u.autoPossible ? Pure.settingsNote('updates') : Pure.settingsWords['updates_by_hand'] as String),
             value: u.auto && u.autoPossible,
             onChanged: u.autoPossible ? u.setAuto : null,
           );

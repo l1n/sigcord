@@ -2,6 +2,7 @@
 //! splitting message text into plain text and `:custom:` emoji.
 
 use crate::manifest::{CustomEmoji, Manifest};
+use crate::tr;
 use serde::{Deserialize, Serialize};
 
 pub mod complete;
@@ -179,20 +180,36 @@ fn push_plain(out: &mut Vec<Segment>, s: &str) {
 }
 
 /// Discord's emoji picker categories, in its order, mapped from the
-/// Unicode CLDR groups.
-pub const CATEGORIES: [&str; 8] = ["People", "Nature", "Food", "Activities", "Travel", "Objects", "Symbols", "Flags"];
+/// Unicode CLDR groups: what each goes by ([`category_name`] is what it's
+/// called).
+pub const CATEGORIES: [&str; 8] = ["people", "nature", "food", "activities", "travel", "objects", "symbols", "flags"];
+
+/// A category's heading, and its tab to a screen reader.
+pub fn category_name(key: &str) -> &'static str {
+    match key {
+        "people" => tr!("People", in "a kind of emoji"),
+        "nature" => tr!("Nature", in "a kind of emoji"),
+        "food" => tr!("Food", in "a kind of emoji"),
+        "activities" => tr!("Activities", in "a kind of emoji"),
+        "travel" => tr!("Travel", in "a kind of emoji"),
+        "objects" => tr!("Objects", in "a kind of emoji"),
+        "symbols" => tr!("Symbols", in "a kind of emoji"),
+        "flags" => tr!("Flags", in "a kind of emoji"),
+        _ => "",
+    }
+}
 
 fn category_of(g: emojis::Group) -> &'static str {
     use emojis::Group::*;
     match g {
-        SmileysAndEmotion | PeopleAndBody => "People",
-        AnimalsAndNature => "Nature",
-        FoodAndDrink => "Food",
-        Activities => "Activities",
-        TravelAndPlaces => "Travel",
-        Objects => "Objects",
-        Symbols => "Symbols",
-        Flags => "Flags",
+        SmileysAndEmotion | PeopleAndBody => "people",
+        AnimalsAndNature => "nature",
+        FoodAndDrink => "food",
+        Activities => "activities",
+        TravelAndPlaces => "travel",
+        Objects => "objects",
+        Symbols => "symbols",
+        Flags => "flags",
     }
 }
 
@@ -399,9 +416,10 @@ mod tests {
     fn catalog_is_in_picker_order() {
         let c = catalog();
         assert!(c.len() > 1800);
-        assert_eq!(c[0].category, "People");
-        assert_eq!(c.last().unwrap().category, "Flags");
+        assert_eq!(c[0].category, "people");
+        assert_eq!(c.last().unwrap().category, "flags");
         let order: Vec<usize> = c.iter().map(|e| CATEGORIES.iter().position(|x| *x == e.category).unwrap()).collect();
         assert!(order.windows(2).all(|w| w[0] <= w[1]));
+        assert_eq!(CATEGORIES.map(category_name), ["People", "Nature", "Food", "Activities", "Travel", "Objects", "Symbols", "Flags"]);
     }
 }

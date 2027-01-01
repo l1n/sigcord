@@ -114,6 +114,19 @@ pub fn saveable_gif(a: &Attachment) -> bool {
     gif_ext(a).is_some() && a.size <= MAX_GIF_BYTES
 }
 
+/// Whether the "GIF" label goes on a GIF drawn `w` by `h`, with its letters
+/// `text` high as they're drawn (the phone's text size counted): all of the
+/// word, 6 clear of the edges on both sides, on no more than half the
+/// picture's height. On a smaller one it was cut off, as "GI", and hid most
+/// of the picture, which shows what it is by moving.
+pub fn gif_label_fits(w: f32, h: f32, text: f32) -> bool {
+    const CLEAR: f32 = 6.;
+    // The word in bold, with its padding: 1.7 times as wide as its letters
+    // are high in San Francisco and Roboto, and a line's height.
+    let (wide, high) = (text * 1.7 + 10., text * 1.4 + 2.);
+    w >= wide + 2. * CLEAR && h >= 2. * (high + CLEAR)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,6 +176,18 @@ mod tests {
         assert_eq!(kind(&att("image/heic", false, false)), Kind::File);
         assert_eq!(kind(&att("image/svg+xml", false, false)), Kind::File);
         assert_eq!(kind(&att("audio/mpeg", false, false)), Kind::File, "audio without the voice flag is a file");
+    }
+
+    #[test]
+    fn the_gif_label_fits_whole_or_isnt_there() {
+        // The demo's owl on the computer; the least a phone shows one at.
+        assert!(!gif_label_fits(32., 32., 12.));
+        assert!(gif_label_fits(128., 128., 11.));
+        // Too narrow for the word, or too low.
+        assert!(!gif_label_fits(40., 300., 12.) && gif_label_fits(60., 300., 12.));
+        assert!(!gif_label_fits(300., 40., 12.) && gif_label_fits(300., 60., 12.));
+        // Large text needs more of it.
+        assert!(!gif_label_fits(128., 90., 33.) && gif_label_fits(128., 128., 33.));
     }
 
     #[test]

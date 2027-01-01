@@ -3,7 +3,8 @@
 //! before Dart runs, so it can't take them from Dart.
 //!
 //! ```text
-//! notify_buttons → {mark_read, reply, send, reply_placeholder}
+//! notify_buttons  → {mark_read, reply, send, reply_placeholder}
+//! notify_channels → {messages, messages_about, reactions} (Android's channels' names)
 //! ```
 //!
 //! Swift calls `sg_pure` itself (Runner/Pure.h). Kotlin can't call C, so
@@ -17,13 +18,15 @@ use serde_json::json;
 #[serde(tag = "method", rename_all = "snake_case")]
 enum Req {
     NotifyButtons,
+    NotifyChannels,
 }
 
-pub(crate) const METHODS: [&str; 1] = ["notify_buttons"];
+pub(crate) const METHODS: [&str; 2] = ["notify_buttons", "notify_channels"];
 
 pub(crate) fn route(request: &str) -> Option<String> {
     crate::pure_route::route(request, &METHODS, |r: Req| match r {
         Req::NotifyButtons => json!(notify_buttons::buttons()),
+        Req::NotifyChannels => json!(notify_buttons::channels()),
     })
 }
 
