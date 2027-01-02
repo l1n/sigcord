@@ -22,7 +22,6 @@ import 'emoji.dart';
 import 'forum.dart';
 import 'jump.dart';
 import 'mention_field.dart';
-import 'name_tag.dart' show afterName;
 import 'messages.dart';
 import 'mod_reason.dart' show confirmAsk;
 import 'native.dart' show NativeError;
@@ -43,8 +42,7 @@ import 'swipe_reply.dart';
 import 'text_spacing.dart';
 import 'theme.dart';
 import 'voice.dart' show MicButton, RecordingBar;
-import 'webhook_avatar.dart' show replyName;
-import 'bold_line.dart';
+import 'reply_bar.dart';
 
 /// "🧵 name · N messages" under a thread's root.
 class ThreadChip extends StatelessWidget {
@@ -100,7 +98,7 @@ Future<void> openThread(BuildContext context, GuildStore store, Json thread) =>
 /// Name a new thread on [msg] and open it.
 Future<void> startThread(BuildContext context, GuildStore store, Json msg) async {
   // Core's dialog: the suggested name, Discord's longest, its words.
-  final f = Pure.threadCreateForm(msg['body'] as String? ?? '');
+  final f = Pure.threadCreateForm((msg['body'] as String? ?? '').trim().isEmpty ? '' : inALine(msg));
   final name = TextEditingController(text: f['name'] as String);
   name.selection = TextSelection(baseOffset: 0, extentOffset: name.text.length);
   final ok = await showDialog<bool>(
@@ -919,19 +917,7 @@ class _ThreadScreenState extends State<ThreadScreen> {
                 IconButton(tooltip: Pure.chat('composer', 'cancel_edit'), icon: const Icon(Icons.close, size: 18), onPressed: _cancelEdit),
               ]),
             ),
-          if (replyTo != null)
-            Container(
-              color: Palette.on(context).sidebar,
-              padding: const EdgeInsets.fromLTRB(16, 6, 4, 6),
-              child: Row(children: [
-                Expanded(
-                    child: Row(children: [
-                  Flexible(child: BoldLine(Pure.replying(replyName(replyTo!)), store: store, style: TextStyle(color: Palette.muted))),
-                  ...afterName(replyTo!['tag'], app: false),
-                ])),
-                IconButton(tooltip: Pure.spoken('cancel_reply'), icon: const Icon(Icons.close, size: 18), onPressed: () => setState(() => replyTo = null)),
-              ]),
-            ),
+          if (replyTo case final Json to) ReplyBar(store: store, to: to, onCancel: () => setState(() => replyTo = null)),
           if (boxOpen) ComposerListsView(lists: _lists),
           if (now && staged.isEmpty && !_panelOpen)
             StickerSuggestions(

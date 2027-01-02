@@ -343,7 +343,7 @@ fn devices() -> Result<Vec<(String, CameraInfo)>, CameraTrouble> {
                 if same > 0 {
                     id = format!("{id} {}", same + 1);
                 }
-                let name = if name.is_empty() { format!("Camera {}", out.len() + 1) } else { name };
+                let name = if name.is_empty() { guild_core::capture::camera_numbered(out.len() + 1) } else { name };
                 out.push((path, CameraInfo { id, name }));
             }
             Err(e) => refused |= e.kind() == io::ErrorKind::PermissionDenied,
@@ -445,6 +445,7 @@ impl Stream {
         (r.count, r.kind, r.memory) = (4, sys::CAPTURE, sys::MMAP);
         self.device.ask(sys::REQBUFS, &mut r)?;
         if r.count == 0 {
+            // Not translated: a cause for us.
             return Err(io::Error::other("it has no memory for its picture"));
         }
         for index in 0..r.count.min(32) {

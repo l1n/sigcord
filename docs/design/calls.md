@@ -14,7 +14,7 @@ message. presage maps both ways (`mapping::call_signals`,
 `call_message_of`); the mock carries them between accounts.
 
 **1:1 calls (desktop, real Signal).** `crates/guild-calls` drives RingRTC
-v2.78.1 (AGPL-3.0, as this project is) with that signaling: RingRTC's
+v2.78.2 (AGPL-3.0, as this project is) with that signaling: RingRTC's
 `CallManager` and `NativePlatform` on their own thread, signaling out one
 message at a time in RingRTC's order, in with both identity keys (the 32 key
 bytes after the type byte, as Signal's apps pass them; `Client::call_keys`)
@@ -308,7 +308,7 @@ own task and out of Recents), never the app: chats, servers and settings
 stay behind the lock. It draws core's `calls::screen`
 (`GroupCallState::call_screen`, the `call_screen` pure method): who's
 calling with Decline and Accept (Join for a group's ring), then the
-call's status with Mute, Speaker and End (Leave for a group), then why
+call's status with Mute, Speaker and Hang Up (Leave for a group), then why
 it ended. Dart (`lock_call.dart`) sends it on as it changes, each second
 while the timer runs, and does what its buttons say as the app's own
 do. "Open sigcord" asks to unlock first (`requestDismissKeyguard`).
@@ -364,7 +364,7 @@ through untouched unless a reaction is showing. On Android, while one
 is, each is read back as I420 and drawn into a copy. That costs a GPU
 read per frame for 2.5 s, and a hardware encoder restarts when the
 buffer type changes. With both camera and screen off there's nothing to
-draw into, so Reactions is greyed out and says to turn the camera on.
+draw into, so React is greyed out and says to turn the camera on.
 That's simpler than an emoji nobody would see. When the button shows
 and why it rests is core's (`calls::words::video_react`). Group calls keep
 RingRTC's reactions, which Signal's apps already show, so they don't
@@ -392,7 +392,7 @@ and only we see the crossed headphones. We don't add a field of our own.
 `CallControl::can_deafen` hides the button where the engine can't stop
 playout. Upstream RingRTC's Rust build keeps playout private to each
 connection, and group calls turn it back on themselves as people join, so
-every app builds RingRTC from `third_party/ringrtc`: v2.78.1
+every app builds RingRTC from `third_party/ringrtc`: v2.78.2
 with a small patch, marked `sigcord:` and kept as `sigcord.patch`, applied
 to the desktop workspace through `[patch]` and taken by
 `third_party/ringrtc-android/build.sh` and `third_party/ringrtc-ios/build.sh`
@@ -414,7 +414,7 @@ showed as talking.
 
 **Calls on phones.** The phone runs Signal's own RingRTC, and the
 Rust side only carries signaling. Android uses `ringrtc-android`
-(`RtcEngine.kt`, `Calls.kt`) built from RingRTC v2.78.1's source with
+(`RtcEngine.kt`, `Calls.kt`) built from RingRTC v2.78.2's source with
 Signal's prebuilt WebRTC, arm64 only, by
 `third_party/ringrtc-android/build.sh`, and carries the same patch as
 the desktop. Its Java API is Signal's 2.78.0 AAR's plus Deafen's two

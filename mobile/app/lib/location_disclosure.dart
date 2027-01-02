@@ -9,13 +9,15 @@ import 'dart:io' show Platform;
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
+import 'fit_title.dart';
+import 'pure.dart';
 import 'theme.dart';
 
 /// Play's required sentence ("[This app] collects location data to enable
-/// [feature] even when the app is closed or not in use"), kept word for
-/// word: the Play Console declaration and its video quote it.
-const backgroundLocationSentence = 'sigcord collects location data to enable sharing your location with the friends you choose on the friend map, '
-    'including On My Way arrival notices, even when the app is closed or not in use.';
+/// [feature] even when the app is closed or not in use"), in core's words
+/// (chat_pages/location.rs): the Play Console declaration and its video
+/// quote it.
+String get backgroundLocationSentence => Pure.chat('location', 'sentence');
 
 /// The phone's location permission, one step at a time. [state] gives
 /// {precise, coarse, background}; [ask] asks for "foreground" or
@@ -44,14 +46,11 @@ Future<bool> askForLocation(
             context: context,
             builder: (ctx) => AlertDialog(
               scrollable: true,
-              title: const Text('Your location, while you use the app'),
-              content: Text('To share where you are, the app needs your phone’s location. '
-                  'It goes only to the friends you pick, end-to-end encrypted through Signal. '
-                  '${demo ? 'In the demo your friends are made up, and it stays on this phone. ' : ''}'
-                  'Next, your phone will ask.'),
+              title: Text(Pure.chat('location', 'open_title')),
+              content: Text(Pure.chatLine('where_while_open', {'demo': demo})),
               actions: [
-                TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Not now')),
-                FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Continue')),
+                TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(Pure.chat('location', 'not_now'))),
+                FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(Pure.chat('location', 'go_on'))),
               ],
             ),
           );
@@ -103,7 +102,7 @@ class BackgroundLocationDisclosure extends StatelessWidget {
           ]),
         );
     return Scaffold(
-      appBar: AppBar(title: const Text('Location in the background')),
+      appBar: AppBar(title: FitTitle(Pure.chat('location', 'title'))),
       body: SafeArea(
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Expanded(
@@ -112,21 +111,12 @@ class BackgroundLocationDisclosure extends StatelessWidget {
               const SizedBox(height: 12),
               Text(backgroundLocationSentence, style: TextStyle(color: Palette.header, fontSize: 18, fontWeight: FontWeight.w600, height: 1.35)),
               const SizedBox(height: 12),
-              point(Icons.group_outlined, 'Who gets it',
-                  'Only the friends you pick, each for as long as you chose (an hour, until tomorrow, or until you stop), end-to-end encrypted through Signal. Signal can’t read it, and sigcord has no server of its own.'),
-              point(Icons.cloud_outlined, 'Weather and map tiles',
-                  'If you include your weather for a friend, a spot rounded to about 10 km goes to Open-Meteo for the forecast, also in the background. While the map is open, OpenFreeMap serves its tiles and sees the area you look at.'),
-              point(Icons.notifications_none, 'You’ll see it',
-                  'A notification, “Sharing your location”, shows while sigcord uses your location with the app closed. Stop any time from the map’s Sharing list, or turn the map off.'),
-              point(
-                  Icons.phone_android,
-                  'If you say no',
-                  oneGrant
-                      ? 'Nothing is shared: on this version of Android, one permission covers the app open and closed alike.'
-                      : 'Sharing still works while sigcord is open. Once your phone closes it in the background, friends see where you were last, until you open it again.'),
+              point(Icons.group_outlined, Pure.chat('location', 'who'), Pure.chat('location', 'who_about')),
+              point(Icons.cloud_outlined, Pure.chat('location', 'tiles'), Pure.chat('location', 'tiles_about')),
+              point(Icons.notifications_none, Pure.chat('location', 'see'), Pure.chat('location', 'see_about')),
+              point(Icons.phone_android, Pure.chat('location', 'no'), Pure.chat('location', oneGrant ? 'no_one_grant' : 'no_about')),
               if (demo)
-                point(Icons.science_outlined, 'This is the demo',
-                    'Its friends are made up, and your location stays on this phone: nothing is sent anywhere.'),
+                point(Icons.science_outlined, Pure.chat('location', 'demo'), Pure.chat('location', 'demo_about')),
             ]),
           ),
           // Always in view, however long the text: the choice is never
@@ -135,16 +125,18 @@ class BackgroundLocationDisclosure extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
               Text(
-                  ios
-                      ? 'Next, iOS asks: choose “Change to Always Allow”.'
-                      : oneGrant
-                          ? 'Next, Android asks: choose “Allow”.'
-                          : 'Next, Android asks: choose “Allow all the time”.',
+                  Pure.chat(
+                      'location',
+                      ios
+                          ? 'next_ios'
+                          : oneGrant
+                              ? 'next_one_grant'
+                              : 'next_android'),
                   style: TextStyle(color: Palette.text)),
               const SizedBox(height: 12),
-              FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Continue')),
+              FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(Pure.chat('location', 'go_on'))),
               const SizedBox(height: 4),
-              TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Not now')),
+              TextButton(onPressed: () => Navigator.pop(context, false), child: Text(Pure.chat('location', 'not_now'))),
             ]),
           ),
         ]),

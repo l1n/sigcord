@@ -13,17 +13,19 @@ pub enum Pane {
     /// A server's channels, or Home's chats.
     Channels,
     Members,
+    /// What a search found.
+    Search,
     Thread,
 }
 
 impl Pane {
-    pub const ALL: [Pane; 3] = [Pane::Channels, Pane::Members, Pane::Thread];
+    pub const ALL: [Pane; 4] = [Pane::Channels, Pane::Members, Pane::Search, Pane::Thread];
 
     /// Everything in it still fits, and a name can be told from the next.
     pub const fn least(self) -> f32 {
         match self {
             Pane::Channels | Pane::Members => 200.,
-            Pane::Thread => 360.,
+            Pane::Search | Pane::Thread => 360.,
         }
     }
 
@@ -31,15 +33,16 @@ impl Pane {
     pub const fn usual(self) -> f32 {
         match self {
             Pane::Channels | Pane::Members => 240.,
+            Pane::Search => 420.,
             Pane::Thread => 440.,
         }
     }
 
-    /// Wide enough for the longest names, and a thread to be read as a chat.
+    /// Wide enough for the longest names, and messages to be read as in a chat.
     pub const fn most(self) -> f32 {
         match self {
             Pane::Channels | Pane::Members => 400.,
-            Pane::Thread => 800.,
+            Pane::Search | Pane::Thread => 800.,
         }
     }
 
@@ -49,6 +52,7 @@ impl Pane {
         match self {
             Pane::Channels => "channels",
             Pane::Members => "members",
+            Pane::Search => "search",
             Pane::Thread => "thread",
         }
     }
@@ -58,6 +62,7 @@ impl Pane {
         match self {
             Pane::Channels => tr!("Sidebar width"),
             Pane::Members => tr!("Member list width"),
+            Pane::Search => tr!("Search results width"),
             Pane::Thread => tr!("Thread width"),
         }
     }
@@ -74,7 +79,7 @@ pub fn how() -> &'static str {
 
 /// The widths picked, or the usual ones.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Picked([f32; 3]);
+pub struct Picked([f32; 4]);
 
 impl Default for Picked {
     fn default() -> Self {
@@ -157,8 +162,10 @@ mod tests {
     #[test]
     fn whats_kept_is_read_back() {
         let w = Picked::default().with(Pane::Channels, 311.).with(Pane::Thread, 600.);
-        assert_eq!(w.kept(), json!({ "channels": 311, "members": 240, "thread": 600 }));
+        assert_eq!(w.kept(), json!({ "channels": 311, "members": 240, "search": 420, "thread": 600 }));
         assert_eq!(Picked::read(&w.kept()), w);
+        // By a version whose search results had one width.
+        assert_eq!(Picked::read(&json!({ "channels": 311, "members": 240, "thread": 600 })), w);
         for (kept, channels) in [(json!({ "channels": 5 }), 200.), (json!({ "channels": 1e300 }), 240.), (json!({ "channels": "wide" }), 240.), (json!([1]), 240.), (json!(null), 240.), (json!({ "channels": 300.4, "more": 1 }), 300.)] {
             assert_eq!(Picked::read(&kept), Picked::default().with(Pane::Channels, channels), "{kept}");
         }
@@ -194,6 +201,6 @@ mod tests {
         words.push(how());
         words.sort_unstable();
         words.dedup();
-        assert_eq!(words.len(), 4);
+        assert_eq!(words.len(), 5);
     }
 }

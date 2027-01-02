@@ -100,7 +100,7 @@ it. Where it shows is core's `ChannelView::can_report_spam`.
   some envelopes (1:1 sends, sealed or not, when its spam checker gives
   one; never group sends). Signal-Android keeps the latest per sender,
   once it has opened the envelope, and sends it with the report; with
-  none, `null`. presage (81815ab) decodes and
+  none, `null`. presage (9702e80) decodes and
   opens envelopes itself and drops the field, and no log line of
   libsignal-service's carries it. tungstenite's does: it logs each frame
   it reads at TRACE, payload in hex, and libsignal-service's websocket

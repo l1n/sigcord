@@ -25,10 +25,10 @@ pub const NAME_MAX: usize = 100;
 pub fn name_of(typed: &str) -> Result<String, &'static str> {
     let name = typed.trim();
     if name.is_empty() {
-        return Err(tr!("a thread needs a name", in "why it wasn't made or renamed"));
+        return Err(tr!("A thread needs a name."));
     }
     if name.chars().count() > NAME_MAX {
-        return Err(tr!("a thread's name is 100 characters at most", in "why it wasn't made or renamed"));
+        return Err(tr!("A thread's name is 100 characters at most."));
     }
     Ok(name.into())
 }
@@ -37,9 +37,13 @@ pub fn name_of(typed: &str) -> Result<String, &'static str> {
 const SUGGEST: usize = 40;
 
 /// The name Create Thread suggests for a thread on a message saying
-/// `body`: its start, on one line.
+/// `body`: its start, on one line, without what's covered in it: everybody
+/// reads a thread's name.
 pub fn suggested_name(body: &str) -> String {
-    let flat = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    let flat = body.replace(crate::rich::COVER, "…").split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.trim_matches(['…', ' ']).is_empty() {
+        return String::new();
+    }
     flat.chars().take(SUGGEST).collect::<String>().trim_end().to_string()
 }
 
@@ -238,6 +242,8 @@ mod tests {
         let s = suggested_name(&long);
         assert!(s.chars().count() <= 40 && !s.ends_with(' '), "{s:?}");
         assert_eq!(suggested_name(""), "");
+        assert_eq!(suggested_name("the killer is ■■■■, sorry"), "the killer is …, sorry");
+        assert_eq!(suggested_name("■■■■\n■■■■"), "", "nothing of it may be said");
         // Characters, not bytes.
         assert_eq!(suggested_name(&"é".repeat(50)).chars().count(), 40);
     }

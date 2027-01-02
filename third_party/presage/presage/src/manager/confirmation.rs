@@ -103,6 +103,7 @@ impl<S: Store> Manager<S, Confirmation> {
                         spqr: true,
                         profiles_v2: false,
                         username_change_sync_message: true,
+                        reply_privately: true,
                     }),
                     discoverable_by_phone_number: true,
                     recovery_password: None,
@@ -128,7 +129,7 @@ impl<S: Store> Manager<S, Confirmation> {
                 device_id: None,
                 registration_id,
                 pni_registration_id: Some(pni_registration_id),
-                profile_key,
+                profile_key: profile_key.into(),
                 ephemeral_backup_key: None,
             }),
         };

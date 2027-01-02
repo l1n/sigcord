@@ -297,9 +297,13 @@ class CommandOptionsHint extends StatelessWidget {
             ])),
           ),
         if (choices.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Wrap(spacing: 6, runSpacing: 6, children: [for (final c in choices) ActionChip(label: Text(c), onPressed: () => onChoice(c))]),
+          // There can be 25 long ones: more than is left over a keyboard.
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 180),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 6),
+              child: Wrap(spacing: 6, runSpacing: 6, children: [for (final c in choices) ActionChip(label: Text(c), onPressed: () => onChoice(c))]),
+            ),
           ),
         if (problem.isNotEmpty)
           Padding(padding: const EdgeInsets.only(top: 4), child: Text(problem, style: TextStyle(fontSize: 12, color: Palette.muted))),

@@ -137,6 +137,10 @@ enum Config {
     Demo {
         #[serde(default = "yes")]
         live: bool,
+        /// The same each run, for pictures that are compared
+        /// (guild_core::demo::same_each_run).
+        #[serde(default)]
+        still: bool,
         /// Where the demo keeps "your" data, so backups work: a fresh
         /// `sg-demo` folder in here each start. Without it, memory only.
         #[serde(default)]
@@ -361,7 +365,10 @@ fn start(config_json: &str) -> anyhow::Result<u64> {
             s.attach(demo.you.clone());
             *s.demo.lock().unwrap() = Some(demo);
         }
-        Config::Demo { live, data_dir, .. } => {
+        Config::Demo { live, still, data_dir, .. } => {
+            if *still {
+                guild_core::demo::same_each_run();
+            }
             // A clean folder each time: the demo's world is made anew.
             let dir = data_dir.as_ref().map(|d| std::path::Path::new(d).join("sg-demo"));
             let mut last = None;
@@ -1251,6 +1258,9 @@ struct CommandJson {
 struct RefJson {
     author: String,
     sent_at: u64,
+    /// Its chat, if that may be another: a private reply's.
+    #[serde(default)]
+    group: Option<String>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -1283,9 +1293,15 @@ fn channel_kind(kind: &str) -> ChannelKind {
     }
 }
 
-/// The message in `group` that a request's `reply_to` names.
+/// The message a request's `reply_to` names: in `group`, if it names no
+/// other chat.
 fn replied(group: guild_core::GroupId, reply_to: Option<RefJson>) -> anyhow::Result<Option<MessageRef>> {
-    reply_to.map(|r| Ok(MessageRef { group, author: parse_aci(&r.author)?, sent_at: r.sent_at })).transpose()
+    reply_to
+        .map(|r| {
+            let group = r.group.as_deref().map(group_id).transpose()?.unwrap_or(group);
+            Ok(MessageRef { group, author: parse_aci(&r.author)?, sent_at: r.sent_at })
+        })
+        .transpose()
 }
 
 /// Signal's attachment size limit (core's, for staging too).
@@ -1876,10 +1892,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
 
         Req::SendText { group, text, reply_to } => {
             let g = group_id(&group)?;
-            let r = match reply_to {
-                Some(r) => Some(MessageRef { group: g, author: parse_aci(&r.author)?, sent_at: r.sent_at }),
-                None => None,
-            };
+            let r = replied(g, reply_to)?;
             json!(rt.block_on(c.send_text(&g, &text, r.as_ref()))?)
         }
         Req::React { group, author, sent_at, emoji, add } => {
@@ -1899,7 +1912,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         Req::ChannelSettings { server, channel } => {
             let m = c.manifest(&sid(&server)).ok_or(ClientError::NoServer)?;
             let id = ChannelId(channel);
-            let ch = m.channel(&id).ok_or_else(|| no(word!("no such channel")))?;
+            let ch = m.channel(&id).ok_or_else(|| no(word!("There's no such channel.")))?;
             json!({
                 "name": ch.name,
                 "topic": ch.topic,
@@ -1927,10 +1940,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         Req::SendAttachment { group, path, caption, reply_to } => {
             let g = group_id(&group)?;
             check_attachment_path(&path)?;
-            let r = match reply_to {
-                Some(r) => Some(MessageRef { group: g, author: parse_aci(&r.author)?, sent_at: r.sent_at }),
-                None => None,
-            };
+            let r = replied(g, reply_to)?;
             json!(rt.block_on(c.start_attachment_reply(&g, &path, &caption, r.as_ref()))?)
         }
         Req::CancelSend { group, sent_at } => {
@@ -1962,7 +1972,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
                     .into_iter()
                     .find(|(k, _)| k.map(|k| &k.id) == category.as_ref())
                     .and_then(|(_, chans)| chans.iter().filter(|c| c.id.0 != channel).position(|c| c.id.0 == b))
-                    .ok_or_else(|| no(word!("no such channel")))?,
+                    .ok_or_else(|| no(word!("There's no such channel.")))?,
                 None => index.unwrap_or(usize::MAX),
             };
             rt.block_on(c.move_channel(&server, &ChannelId(channel), category, index))?;
@@ -1975,7 +1985,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
                 Some(b) => {
                     let mut cats: Vec<_> = m.categories.iter().filter(|k| k.id.0 != category).collect();
                     cats.sort_by_key(|k| (k.position, k.name.clone()));
-                    cats.iter().position(|k| k.id.0 == b).ok_or_else(|| no(word!("no such category")))?
+                    cats.iter().position(|k| k.id.0 == b).ok_or_else(|| no(word!("There's no such category.")))?
                 }
                 None => index.unwrap_or(usize::MAX),
             };
@@ -1983,7 +1993,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             Value::Null
         }
         Req::AddStickerPack { server, pack_id, pack_key, title } => {
-            anyhow::ensure!(pack_id.len() <= 128 && pack_key.len() <= 128, no(word!("that isn't a sticker pack")));
+            anyhow::ensure!(pack_id.len() <= 128 && pack_key.len() <= 128, no(word!("That isn't a sticker pack.")));
             let title: String = title.trim().chars().take(100).collect();
             // Not translated: it's the server's own from then on, and everyone's.
             let title = if title.is_empty() { "Stickers".to_string() } else { title };
@@ -2014,7 +2024,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         Req::CreateServer { name, icon } => json!(rt.block_on(c.create_server(&name, icon.as_deref()))?.0),
         Req::ExportTemplate { server } => json!(c.export_template(&sid(&server))?),
         Req::CreateServerFromTemplate { template, name } => {
-            anyhow::ensure!(template.len() <= 1 << 20, no(word!("that template is too big", in "a server's template: a file")));
+            anyhow::ensure!(template.len() <= 1 << 20, no(word!("That template is too big.", in "a server's template: a file")));
             json!(rt.block_on(c.create_server_from_template(&template, name.as_deref()))?.0)
         }
         Req::EditServer { server, name, description, icon } => {
@@ -2094,7 +2104,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         }
         Req::EditRole { server, role, name, color, emoji, permissions: perms, hoist, position, mentionable } => {
             if name.as_deref().map(|n| n.trim().is_empty()).unwrap_or(false) {
-                anyhow::bail!(no(word!("a role needs a name")));
+                anyhow::bail!(no(word!("A role needs a name.")));
             }
             let edit = RoleEdit {
                 name: name.map(|n| n.trim().to_string()),
@@ -2130,7 +2140,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         }
         Req::Search { query, scope, limit } => {
             if query.len() > 1024 {
-                anyhow::bail!(no(word!("search for something shorter")));
+                anyhow::bail!(no(word!("Search for something shorter.")));
             }
             to_value(rt.block_on(c.search(&query, scope.as_deref().filter(|s| !s.is_empty()), limit.clamp(1, 200))))?
         }
@@ -2290,18 +2300,18 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             })
         }
         Req::SetVanity { server, name } => {
-            anyhow::ensure!(name.as_ref().map_or(true, |n| n.len() <= 64), no(word!("that's too long for a Signal username")));
+            anyhow::ensure!(name.as_ref().map_or(true, |n| n.len() <= 64), no(word!("That's too long for a Signal username.")));
             rt.block_on(c.set_vanity(&sid(&server), name.as_deref()))?;
             Value::Null
         }
         Req::ResolveVanity { name } => {
-            anyhow::ensure!(name.len() <= 300, no(word!("that isn't a server's name (they look like nightowls.01)")));
+            anyhow::ensure!(name.len() <= 300, no(word!("That isn't a server's name (they look like nightowls.01).")));
             json!(rt.block_on(c.resolve_vanity(&name))?)
         }
         Req::SetListing { server, description, tags } => {
             if let Some(d) = &description {
                 anyhow::ensure!(d.trim().chars().count() <= guild_core::manifest::MAX_LISTING && tags.len() <= guild_core::manifest::MAX_LISTING_TAGS, no(word!("A server's listing needs a description of up to 300 characters, and has 5 tags at most.")));
-                anyhow::ensure!(tags.iter().all(|t| t.len() <= 40), no(word!("keep tags short", in "the tags of a server's listing")));
+                anyhow::ensure!(tags.iter().all(|t| t.len() <= 40), no(word!("Keep tags short.", in "the tags of a server's listing")));
             }
             rt.block_on(c.set_listing(&sid(&server), description.as_deref().map(|d| (d, tags.as_slice()))))?;
             Value::Null
@@ -2314,13 +2324,13 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         Req::PostListing { server, group } => json!(rt.block_on(c.post_listing(&sid(&server), &group_id(&group)?))?),
         Req::GifSearchOn => json!(c.gif_search_on()),
         Req::SetGifSearchKey { key } => {
-            anyhow::ensure!(key.as_ref().map_or(true, |k| k.len() <= 200), no(word!("that doesn't look like a GIPHY API key")));
+            anyhow::ensure!(key.as_ref().map_or(true, |k| k.len() <= 200), no(word!("That doesn't look like a GIPHY API key.")));
             c.set_gif_search_key(key.as_deref())?;
             json!(c.gif_search_on())
         }
         Req::SearchGifs { query, offset } => {
-            anyhow::ensure!(query.chars().count() <= 100, no(word!("search for something shorter")));
-            anyhow::ensure!(offset <= 5000, no(word!("that's as far as GIF search goes")));
+            anyhow::ensure!(query.chars().count() <= 100, no(word!("Search for something shorter.")));
+            anyhow::ensure!(offset <= 5000, no(word!("That's as far as GIF search goes.")));
             to_value(rt.block_on(c.search_gifs(&query, offset))?)?
         }
         Req::GifBytes { url } => {
@@ -2338,11 +2348,11 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
         }
         Req::SaveFoundGif { gif } => to_value(rt.block_on(c.save_found_gif(&gif))?)?,
         Req::Discover { query } => {
-            anyhow::ensure!(query.len() <= 200, no(word!("search for something shorter")));
+            anyhow::ensure!(query.len() <= 200, no(word!("Search for something shorter.")));
             to_value(c.discover(&query))?
         }
         Req::AppDirectory { query } => {
-            anyhow::ensure!(query.len() <= 200, no(word!("search for something shorter")));
+            anyhow::ensure!(query.len() <= 200, no(word!("Search for something shorter.")));
             to_value(c.app_directory(&query))?
         }
         Req::AddApp { server, bot } => {
@@ -2746,8 +2756,8 @@ fn invite_json(p: guild_core::InvitePreview) -> Value {
 /// A pasted invite link, trimmed; only Signal group links.
 fn invite_url(url: &str) -> anyhow::Result<String> {
     let url = url.trim();
-    anyhow::ensure!(url.len() <= 2048, no(word!("that link is too long")));
-    anyhow::ensure!(url.starts_with("https://") && !url.contains(char::is_whitespace), no(word!("paste a https:// invite link")));
+    anyhow::ensure!(url.len() <= 2048, no(word!("That link is too long.")));
+    anyhow::ensure!(url.starts_with("https://") && !url.contains(char::is_whitespace), no(word!("That isn't an invite link. Paste one that begins with “https://”.")));
     Ok(url.to_string())
 }
 
@@ -3220,7 +3230,7 @@ mod tests {
     /// A session just linked to `backend`, its data folder fresh: as
     /// `link` leaves one, waiting for restore_backup or skip_restore.
     fn just_linked(backend: Arc<dyn guild_core::backend::Backend>, data_dir: std::path::PathBuf) -> u64 {
-        let s = new_session(Config::Demo { live: false, data_dir: None, linked_as: None, resume: false }).unwrap();
+        let s = new_session(Config::Demo { live: false, still: false, data_dir: None, linked_as: None, resume: false }).unwrap();
         *s.pending.lock().unwrap() = Some(PendingStart { backend, data_dir, vault: Default::default() });
         let h = NEXT.fetch_add(1, Ordering::SeqCst);
         SESSIONS.lock().unwrap().insert(h, s);
@@ -4490,7 +4500,7 @@ mod tests {
         assert_eq!(owl["actions"]["save_gifs"], json!([0]), "{owl}");
         let r = json!({"group": memes, "author": owl["author"], "sent_at": owl["sent_at"]});
         let save = |index: usize| json!({"method": "save_gif", "group": r["group"], "author": r["author"], "sent_at": r["sent_at"], "index": index});
-        assert!(err(h, save(3)).contains("attachment"));
+        assert!(err(h, save(3)).contains("no such file"));
         let gif = ok(h, save(0));
         assert!(std::path::Path::new(gif["path"].as_str().unwrap()).exists(), "{gif}");
         assert_eq!(ok(h, save(0))["id"], gif["id"], "saving again keeps one");
@@ -4742,7 +4752,7 @@ mod tests {
         // Keys: checked, and none turns search off.
         assert!(err(h, json!({"method": "set_gif_search_key", "key": "not a key!"})).contains("GIPHY API key"));
         assert_eq!(ok(h, json!({"method": "set_gif_search_key", "key": null})), false);
-        assert!(err(h, json!({"method": "search_gifs", "query": "owl"})).contains("add yours in settings"));
+        assert!(err(h, json!({"method": "search_gifs", "query": "owl"})).contains("add yours in Settings"));
         assert_eq!(ok(h, json!({"method": "set_gif_search_key", "key": "abcdefghijklmnop1234"})), true);
         stop(h);
     }

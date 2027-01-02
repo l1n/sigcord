@@ -21,6 +21,8 @@
   {"in": {"error": {"code": "no_send"}, "now": 0}, "out": "You don't have permission to send messages in this channel."},
   {"in": {"error": {"code": "not_joined", "server": true}, "now": 0}, "out": "You're not in this channel yet."},
   {"in": {"error": {"code": "not_joined", "server": false}, "now": 0}, "out": "You're not a member of this group."},
+  {"in": {"error": {"code": "group_ended", "server": true}, "now": 0}, "out": "You can't send messages because this channel's Signal group has ended."},
+  {"in": {"error": {"code": "group_ended", "server": false}, "now": 0}, "out": "You can't send messages because the group has ended."},
   {"in": {"error": {"code": "admins_only", "server": true}, "now": 0}, "out": "Only admins can post in this announcement channel."},
   {"in": {"error": {"code": "admins_only", "server": false}, "now": 0}, "out": "Only admins can send messages in this group."},
   {"in": {"error": {"code": "age_gate"}, "now": 0}, "out": "This channel is age-restricted: confirm you're old enough first."},

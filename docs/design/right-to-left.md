@@ -108,7 +108,9 @@ search) it's one text, by its first line.
 the whole file of 91,707 with `SG_BIDI_CASES` naming it. Beside them,
 whatever is written is drawn once, in any rows. In the apps:
 `clicks_ui_tests/right_to_left.rs` (GPUI's wrapping too, though with a
-shaper that knows no right to left: the pictures are what shows that), and
+shaper that knows no right to left: the pictures are what shows that, and
+on Linux a test with its own, whose glyphs came in another order: a toast, a
+topic or a poll's question from the right was one row there, cut off), and
 `mobile/app/test/right_to_left_test.dart`.
 Pictures of the same made-up messages: `./dev shots --only '15rtl*'` and
 `./dev itest android right_to_left_test.dart`.

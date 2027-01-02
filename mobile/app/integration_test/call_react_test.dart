@@ -28,12 +28,12 @@ void main() {
     final store = await openDemo(tester);
     final calls = store.calls;
 
-    // Ada's chat, and its Voice call.
+    // Ada's chat, and its Call Ada.
     final ada = (await store.contacts()).firstWhere((c) => c['name'] == 'Ada')['aci'] as String;
     await store.openDm(ada);
     await pumpUntil(tester, () => store.channel?['peer'] == ada, 'Ada’s chat');
     await pumpFor(tester, const Duration(milliseconds: 600));
-    await tapStill(tester, find.byTooltip('Voice call'));
+    await tapStill(tester, find.byTooltip('Call Ada'));
     await showsUp(tester, find.byType(CallScreen));
     await pumpUntil(tester, () => calls.phase == 'connected', 'Ada to answer', timeout: const Duration(seconds: 30));
     await pumpFor(tester, const Duration(milliseconds: 800));
@@ -69,7 +69,7 @@ void main() {
     await pumpFor(tester, const Duration(milliseconds: 500));
     await shot(tester, 'call-react-rising');
     await pumpFor(tester, const Duration(milliseconds: 300));
-    expect(find.text('That reaction couldn’t be shown.'), findsNothing, reason: 'drawn: the native side took it');
+    expect(find.text('That reaction couldn\'t be shown.'), findsNothing, reason: 'drawn: the native side took it');
     // Straight through the controller too: the native side answers true
     // only while it draws into our video.
     await calls.videoReact('❤️');
@@ -82,8 +82,8 @@ void main() {
     expect(calls.videoReactHint, hint);
     await expectLater(calls.videoReact('👍'), throwsA(anything));
 
-    // End.
-    await tapStill(tester, roundButton('End'));
+    // Hang Up.
+    await tapStill(tester, roundButton('Hang Up'));
     await pumpUntil(tester, () => !calls.inDirect || calls.phase == 'ended', 'the call over');
   });
 }

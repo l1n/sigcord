@@ -42,7 +42,7 @@ use base64::Engine as _;
 use guild_core::backend::WhoMay;
 use guild_core::client::{group_id, Seen, TypedIn};
 use guild_core::plain_group::Permission;
-use guild_core::{MessageRef, ServerId};
+use guild_core::ServerId;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -129,10 +129,7 @@ fn handle(s: &Arc<Session>, r: PlainReq) -> anyhow::Result<Value> {
         },
         PlainReq::RunCommand { group, text, reply_to, confirmed, seen, thread } => {
             let g = group_id(&group)?;
-            let reply = match reply_to {
-                Some(r) => Some(MessageRef { group: g, author: parse_aci(&r.author)?, sent_at: r.sent_at }),
-                None => None,
-            };
+            let reply = super::replied(g, reply_to)?;
             let at = TypedIn { group: g, thread: thread.map(|t| (ServerId(t.server), t.id)), seen };
             serde_json::to_value(rt.block_on(c.run_typed(&at, &text, reply.as_ref(), confirmed))?)?
         }

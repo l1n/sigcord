@@ -270,6 +270,13 @@ pub async fn start(data_dir: Option<PathBuf>, live: bool) -> anyhow::Result<Demo
     }
     net.call(&ada_b, &memes, now + 2, 2, CallUpdate::GroupCall);
 
+    // Grace answers ours in #general privately, from her phone
+    // (docs/design/private-replies.md): the quote names #general.
+    if let Some(dm) = dm_group(&you.me()) {
+        let quote = Quote { author: you.me(), sent_at: mine.sent_at, text: "ship it :shipit:".into(), group: Some(general), ..Default::default() };
+        grace_b.send(&dm, OutgoingMessage { body: "between us: it only passed on the third try 🤫".into(), quote: Some(quote), ..Default::default() }).await?;
+    }
+
     // What only official Signal sends (crate::special), as Signal Desktop
     // shows it: Grace's phone answers and reacts to our demo story, sends a
     // gift badge and a payment; Linus shares Ada's contact, then sends

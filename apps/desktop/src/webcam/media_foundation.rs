@@ -109,7 +109,7 @@ impl Started {
             for i in 0..n as usize {
                 if let Some(a) = (*list.add(i)).take() {
                     let id = string(&a, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK);
-                    let name = string(&a, &MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME).unwrap_or_else(|| format!("Camera {}", i + 1));
+                    let name = string(&a, &MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME).unwrap_or_else(|| guild_core::capture::camera_numbered(i + 1));
                     out.push((CameraInfo { id: id.unwrap_or_else(|| name.clone()), name }, a));
                 }
             }
@@ -153,6 +153,7 @@ fn trouble(e: HRESULT) -> CameraTrouble {
         MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED | NOT_CONNECTED => CameraTrouble::Unplugged,
         MF_E_NO_CAPTURE_DEVICES_AVAILABLE => CameraTrouble::None,
         _ => CameraTrouble::Failed(match e.message() {
+            // Not translated: a cause for us.
             m if m.is_empty() => format!("Windows' error 0x{:08X}", e.0),
             m => m,
         }),

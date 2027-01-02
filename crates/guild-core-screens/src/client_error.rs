@@ -46,6 +46,9 @@ pub enum ClientError {
     /// group set to "Only admins" may send.
     #[error("only admins can send messages here")]
     AdminsOnly { server: bool },
+    /// An admin ended its Signal group, for good (docs/design/ended-groups.md).
+    #[error("this chat's Signal group has ended")]
+    GroupEnded { server: bool },
     /// Age-restricted, and we haven't said we're old enough.
     #[error("this channel is age-restricted")]
     AgeGate,
@@ -155,14 +158,16 @@ impl ClientError {
             ClientError::NotJoined { server: false } => tr!("You're not a member of this group.").into(),
             ClientError::AdminsOnly { server: true } => tr!("Only admins can post in this announcement channel.").into(),
             ClientError::AdminsOnly { server: false } => tr!("Only admins can send messages in this group.").into(),
+            ClientError::GroupEnded { server: true } => tr!("You can't send messages because this channel's Signal group has ended.").into(),
+            ClientError::GroupEnded { server: false } => tr!("You can't send messages because the group has ended.").into(),
             ClientError::AgeGate => crate::paste::AGE_GATED.to_string(),
             ClientError::ThreadArchived => crate::paste::ARCHIVED.to_string(),
             ClientError::PostsOnly { files: true } => crate::paste::FILES_IN_POSTS.to_string(),
             ClientError::PostsOnly { files: false } => tr!("Messages go in a post here: start one with New Post.").into(),
             ClientError::NoReact => tr!("You don't have permission to add reactions in this channel.").into(),
             ClientError::SendRefused { what, .. } => what.refused().into(),
-            ClientError::NoServer => tr!("unknown server", in "why something in a server didn't work, often after a colon").into(),
-            ClientError::NotDownloaded => tr!("not downloaded", in "why a file can't be used, often after a colon").into(),
+            ClientError::NoServer => tr!("There's no such server.").into(),
+            ClientError::NotDownloaded => tr!("It isn't downloaded.", in "why a file can't be used").into(),
             ClientError::Gone => crate::files_again::words(crate::files_again::Standing::NotAsked { phone_only: true }).text,
             ClientError::Rejected(why) => why.user_text(),
             ClientError::Io(why) if crate::at_rest::is_full(why, None) => BackendError::Full.user_text(),
@@ -189,6 +194,7 @@ impl ClientError {
             ClientError::NoSend => "no_send",
             ClientError::NotJoined { .. } => "not_joined",
             ClientError::AdminsOnly { .. } => "admins_only",
+            ClientError::GroupEnded { .. } => "group_ended",
             ClientError::AgeGate => "age_gate",
             ClientError::ThreadArchived => "thread_archived",
             ClientError::PostsOnly { .. } => "posts_only",
@@ -226,7 +232,7 @@ mod tests {
             said(ClientError::AutoMod { reason: Reason::Spam { spam: Spam::SameInChannels { channels: 3 } } }),
             "Blocked by AutoMod: the same message in 3 channels."
         );
-        assert_eq!(said(ClientError::NoServer), "unknown server");
+        assert_eq!(said(ClientError::NoServer), "There's no such server.");
         assert_eq!(ClientError::AutoMod { reason: Reason::Word { word: "darn".into() } }.to_string(), "blocked by AutoMod: darn", "the error's own words stay");
         assert_eq!(ClientError::Slowmode { wait: 3 }.code(), Some("slowmode"));
         assert_eq!(ClientError::Invalid("x".into()).code(), None);
@@ -256,6 +262,7 @@ mod tests {
             ClientError::NotJoined { server: true },
             ClientError::NotJoined { server: false },
             ClientError::AdminsOnly { server: true },
+            ClientError::GroupEnded { server: true },
             ClientError::AgeGate,
             ClientError::ThreadArchived,
             ClientError::PostsOnly { files: false },
@@ -286,8 +293,10 @@ mod tests {
     #[test]
     fn the_logs_words_and_the_peoples() {
         use crate::backend::BackendError;
-        let plain = [ClientError::NoServer, ClientError::NotDownloaded, ClientError::Invalid(word!("no such channel").into()), ClientError::Io("no space".into())];
+        let plain = [ClientError::Invalid(word!("There's no such channel.").into()), ClientError::Io("no space".into())];
         let others = [
+            ClientError::NoServer,
+            ClientError::NotDownloaded,
             ClientError::RulesFirst,
             ClientError::SendRefused { what: Attempt::Send, cause: BackendError::Other(String::new()) },
             ClientError::AutoMod { reason: Reason::Spam { spam: Spam::LinkFromNewMember } },

@@ -265,7 +265,7 @@ impl GuildApp {
                     .on_click(cx.listener(move |this, _, _, cx| this.open_hit(&hit, cx))),
             );
         }
-        Some(div().w(self.side_width(narrow::Side::Search)).h_full().flex_none().flex().flex_col().bg(t::sidebar()).child(header).child(list).into_any_element())
+        Some(div().debug_selector(|| "search-panel".into()).w(self.side_width(narrow::Side::Search)).h_full().flex_none().flex().flex_col().bg(t::sidebar()).child(header).child(list).into_any_element())
     }
 }
 

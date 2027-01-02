@@ -46,6 +46,8 @@ impl From<Hold> for ClientError {
             Hold::NoSend => ClientError::NoSend,
             Hold::NotJoined { server } => ClientError::NotJoined { server },
             Hold::AdminsOnly { server } => ClientError::AdminsOnly { server },
+            Hold::Ended { server } => ClientError::GroupEnded { server },
+            Hold::Blocked => ClientError::Invalid(crate::dm_words::BLOCKED_THEM.into()),
             Hold::AgeGate => ClientError::AgeGate,
             Hold::NoReact => ClientError::NoReact,
         }
@@ -60,12 +62,16 @@ impl Engine {
     }
 
     /// Why we may not post in server channel `c` of `m`, if we may not,
-    /// the first reason found: a timeout, the rules and onboarding, its
+    /// the first reason found: its Signal group ended (nothing else to wait
+    /// for), a timeout, the rules and onboarding, its
     /// permissions, not yet in its Signal group, and an announcement
     /// channel is its Signal admins'. The channel list's `can_send` is
     /// none of these, and core's refusal of a send names the one found
     /// (`Client::may_post`), so the two never disagree.
     pub(crate) fn channel_send_hold(&self, m: &Manifest, c: &Channel) -> Option<Hold> {
+        if self.has_ended(&c.group.id) {
+            return Some(Hold::Ended { server: true });
+        }
         if let Some(until) = m.timed_out(&self.me, self.wall()) {
             return Some(Hold::TimedOut { until });
         }
@@ -93,6 +99,9 @@ impl Engine {
     /// Signal group. An announcement channel takes reactions from
     /// everyone, as Signal's announcement-only groups do.
     pub(crate) fn channel_react_hold(&self, m: &Manifest, c: &Channel) -> Option<Hold> {
+        if self.has_ended(&c.group.id) {
+            return Some(Hold::Ended { server: true });
+        }
         if let Some(until) = m.timed_out(&self.me, self.wall()) {
             return Some(Hold::TimedOut { until });
         }
@@ -124,6 +133,12 @@ impl Engine {
 
     pub(crate) fn group_send_hold(&self, info: Option<&GroupInfo>) -> Option<Hold> {
         let info = info?;
+        if self.with_blocked(&info.group.id) {
+            return Some(Hold::Blocked);
+        }
+        if info.ended {
+            return Some(Hold::Ended { server: false });
+        }
         if !info.members.contains(&self.me) {
             return Some(Hold::NotJoined { server: false });
         }
@@ -134,9 +149,13 @@ impl Engine {
     }
 
     /// Why we may not react in a plain Signal group or 1:1 chat: only
-    /// when we're not in it.
+    /// when it has ended or we're not in it.
     pub(crate) fn group_react_hold(&self, info: Option<&GroupInfo>) -> Option<Hold> {
-        info.filter(|i| !i.members.contains(&self.me)).map(|_| Hold::NotJoined { server: false })
+        let info = info?;
+        if info.ended {
+            return Some(Hold::Ended { server: false });
+        }
+        (!info.members.contains(&self.me)).then_some(Hold::NotJoined { server: false })
     }
 
     /// Why we may not post in `group` now, as its `can_send` has it
@@ -156,6 +175,8 @@ impl Engine {
                 }
                 m.must_onboard(&self.me).then_some(Hold::Onboarding)
             }
+            // Also where the chat isn't listed.
+            None if self.with_blocked(group) => Some(Hold::Blocked),
             None => self.group_send_hold(self.groups.get(group)),
         }
     }
@@ -206,7 +227,8 @@ impl Engine {
     /// [`Self::group_rights`], and what the message menu needs besides.
     pub fn chat_powers(&self, group: &GroupId) -> ChatPowers {
         let info = self.groups.get(group);
-        let left = info.is_some_and(|i| !i.members.contains(&self.me));
+        // Ended: no edit, delete or pin reaches anyone there either.
+        let left = info.is_some_and(|i| i.ended || !i.members.contains(&self.me));
         match self.locate(group) {
             Some((s, Some(c))) => {
                 let m = &s.manifest;
@@ -242,6 +264,7 @@ impl Engine {
         let mine = msg.author == self.me;
         MessageActions {
             can_reply: chat.send,
+            can_reply_privately: self.answers_privately(group, msg, webhook || crosspost),
             can_edit: !chat.left && Self::editable(&self.me, msg, webhook || crosspost),
             can_delete: !chat.left && (mine || self.groups.get(group).is_some_and(|g| g.admins.contains(&self.me))),
             can_pin: !chat.left && chat.free,

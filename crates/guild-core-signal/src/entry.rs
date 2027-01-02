@@ -74,6 +74,8 @@ pub enum At {
     Lost,
     RanOut,
     NoRoom,
+    /// Signal allows an account without a phone number; we can't link it.
+    NoNumber,
     Offline,
     /// This device has no room for sigcord's files.
     Full,
@@ -537,6 +539,14 @@ pub fn screen(at: At, f: &Facts) -> Screen {
             s.main = if here { button(tr!("Open Signal", in "a button: opens Signal's app"), Go::OpenSignal) } else { button(tr!("Done, show me a new code", in "a button"), Go::NewCode { at: again(way) }) };
             s.link = if here { button(tr!("Done, show me a new code", in "a button"), Go::NewCode { at: again(way) }) } else { None };
         }
+        At::NoNumber => {
+            s.back = Some(way);
+            s.icon = Some(Icon::Phone);
+            title(&mut s, tr!("This account has no phone number"));
+            says(&mut s, &[tr!("sigcord can’t be added to one like that yet. Nothing has changed in your Signal.")]);
+            s.note = Some(Line::of(tr!("**With another Signal account:** it works as long as that one has a phone number. Get a new code for it.")));
+            s.main = button(tr!("Show me a new one", in "a button: a new code"), Go::NewCode { at: again(way) });
+        }
         At::Offline => {
             s.back = Some(if way == At::Window { At::Window } else { At::Which });
             s.then = Some(again(way));
@@ -647,6 +657,7 @@ pub fn after(t: &Trouble) -> At {
         Trouble::RanOut => At::RanOut,
         Trouble::Offline => At::Offline,
         Trouble::NoRoom => At::NoRoom,
+        Trouble::NoNumber => At::NoNumber,
         Trouble::Full => At::Full,
         Trouble::NotOpen => At::NotOpen,
         Trouble::Other => At::Failed,

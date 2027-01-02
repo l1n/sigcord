@@ -191,7 +191,7 @@ class _Me extends StatelessWidget {
         child: Semantics(
           container: true,
           identifier: _mine,
-          label: 'Your location',
+          label: Pure.chat('map', 'here'),
           excludeSemantics: true,
           // Not for touching: a sticker under it still is.
           child: IgnorePointer(child: _ourFace(host, 42)),

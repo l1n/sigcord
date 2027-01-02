@@ -24,6 +24,7 @@ mod claim;
 mod conflict;
 mod contacts;
 mod download;
+mod ended;
 mod group_send;
 mod link_cards;
 mod linking;
@@ -31,6 +32,7 @@ pub mod mapping;
 mod names;
 mod new_group;
 mod notify_profiles;
+mod own_key;
 mod pack_list;
 mod phone_files;
 mod profile;
@@ -79,6 +81,7 @@ use guild_core::at_rest::Vault;
 use guild_core::backend::*;
 use guild_core::files_again::Seal;
 use guild_core::ids::{now_ms, Aci, GroupId, GroupRef, MessageRef, PackRef};
+use presage::libsignal_service::configuration::ServiceConfiguration;
 use presage::libsignal_service::content::ContentBody;
 use presage::libsignal_service::prelude::Uuid;
 use presage::libsignal_service::protocol::ServiceId;
@@ -909,9 +912,9 @@ pub(crate) struct State {
     asked_packs: std::cell::Cell<bool>,
     /// Group id -> master key, for every group in the store.
     keys: RefCell<HashMap<GroupId, [u8; 32]>>,
-    /// Last group revision and announcement-only flag we told the client
-    /// about (None = left).
-    emitted: RefCell<HashMap<[u8; 32], Option<(u32, Option<bool>)>>>,
+    /// Last group revision, announcement-only flag and whether it has ended
+    /// that we told the client about (None = left).
+    emitted: RefCell<HashMap<[u8; 32], Option<(u32, Option<bool>, Option<bool>)>>>,
     /// Whose names we've looked up (names.rs).
     names: names::Names,
     /// Lazily built group administration context.
@@ -1114,8 +1117,16 @@ async fn receive_loop(cur: Rc<RefCell<Mgr>>, ev: mpsc::UnboundedSender<BackendEv
                                 // the group as it now is (an announcement-only
                                 // group's rule; see DESIGN.md, Announcement-only
                                 // groups).
-                                if let Some(mk) = mapping::data_message_of(&c.body).and_then(mapping::master_key_of) {
+                                let group = mapping::data_message_of(&c.body).and_then(|d| Some((mapping::master_key_of(d)?, d.group_v2.as_ref()?)));
+                                if let Some((mk, ctx)) = group {
+                                    let end = ctx.group_change.as_ref().and_then(|_| ended::ends(&ServiceConfiguration::from(m.registration_data().signal_servers).zkgroup_server_public_params, ctx));
+                                    if let Some(revision) = end {
+                                        ended::keep(m.store(), mk, revision).await;
+                                    }
                                     emit_group(&m, &ev, &st, mk).await;
+                                    if end.is_some() {
+                                        events.push(BackendEvent::GroupEnded { group: group_id_of(&mk), at: took });
+                                    }
                                     names::spoke(&m, &ev, &st, mk, sender_uuid).await;
                                 }
                                 events.extend(block_list::event_of(&mut m.store().clone(), &c.body).await);
@@ -1270,7 +1281,7 @@ pub(crate) async fn emit_group(m: &Mgr, ev: &mpsc::UnboundedSender<BackendEvent>
     };
     let me = m.registration_data().service_ids.aci();
     let present = !left && (group.is_member(&me) || group.pending_members.iter().any(|p| p.uuid == Uuid::from(me)));
-    let now = present.then_some((group.revision, group.announcements_only));
+    let now = present.then_some((group.revision, group.announcements_only, group.terminated));
     let before = st.emitted.borrow_mut().insert(mk, now);
     if before == Some(now) {
         return;
@@ -1283,7 +1294,7 @@ pub(crate) async fn emit_group(m: &Mgr, ev: &mpsc::UnboundedSender<BackendEvent>
     }
     let _ = ev.send(BackendEvent::GroupUpdated { info: mapping::group_info(&mk, &group) });
     names::resolve(m, ev, st, names::people_of(&group));
-    // Stored before our presage kept announcement-only: learn it once.
+    // Stored before our presage kept all of it: learn the rest once.
     if stored_group::lacks_flag(&group, &me) {
         stored_group::fill(m, ev, st, mk);
     }
@@ -1407,7 +1418,7 @@ async fn handle(m: Mgr, cmd: Cmd, ev: mpsc::UnboundedSender<BackendEvent>, st: R
             let _ = r.send(res);
         }
         Cmd::ChatOrganisation(r) => {
-            let _ = r.send(chats::read(&m, &st.chats).await);
+            let _ = r.send(chats::read(&m, &st.chats, &ev).await);
         }
         Cmd::InstalledPacks(r) => {
             let res = async {
@@ -1567,7 +1578,13 @@ async fn handle(m: Mgr, cmd: Cmd, ev: mpsc::UnboundedSender<BackendEvent>, st: R
             let _ = r.send(res);
         }
         Cmd::SetProfile(u, r) => {
-            let _ = r.send(profile::set(m, &ev, *u).await);
+            // An old key's holders, blocked since, could read what we write
+            // with it: make sure first that ours is the phone's.
+            let res = match chats::read(&m, &st.chats, &ev).await {
+                Ok(_) => profile::set(m, &ev, *u).await,
+                Err(e) => Err(other(lang::because(tr!("could not reach Signal", in "why something wasn't saved or sent, and what the system says follows"), &e.to_string()))),
+            };
+            let _ = r.send(res);
         }
         Cmd::GroupCallAuth(g, r) => {
             let auth = async {
@@ -1896,6 +1913,7 @@ async fn send(mut m: Mgr, st: &State, g: GroupId, msg: OutgoingMessage, progress
             text: Some(q.text.clone()),
             body_ranges: mapping::body_ranges(&q.ranges),
             r#type: Some(data_message::quote::Type::Normal as i32),
+            group_id: q.group.map(|g| g.0.to_vec()),
             ..Default::default()
         });
     }

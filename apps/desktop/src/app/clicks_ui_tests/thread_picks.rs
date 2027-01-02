@@ -68,7 +68,7 @@ fn what_a_threads_buttons_pick_goes_in_the_thread(cx: &mut TestAppContext) {
     for (i, (tool, send)) in sends.iter().enumerate() {
         s.update(|a, _, _| {
             a.reply = Some(Reply { target: chat.clone(), author_name: "Ada".into(), text: "owls?".into() });
-            a.thread.as_mut().unwrap().reply = Some((theirs.clone(), "Ada".into()));
+            a.thread.as_mut().unwrap().reply = Some(Reply { target: theirs.clone(), author_name: "Ada".into(), text: "owls?".into() });
         });
         press_tool(&s, tool);
         s.update(|a, _, cx| send(a, cx));

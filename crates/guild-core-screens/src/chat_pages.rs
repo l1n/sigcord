@@ -28,17 +28,21 @@ macro_rules! words {
 }
 
 pub mod bots;
+pub mod calls;
 pub mod composer;
 pub mod emoji;
 pub mod find;
 pub mod gifs;
 pub mod group;
 pub mod home;
+pub mod location;
+pub mod map;
 mod line;
 pub mod media;
 pub mod message;
 pub mod posts;
 pub mod stickers;
+pub mod stories;
 pub mod voice;
 
 pub use line::Line;
@@ -70,16 +74,20 @@ pub fn with_key(action: &str, key: &str) -> String {
 pub fn page(key: &str) -> Option<serde_json::Value> {
     Some(match key {
         "bots" => serde_json::json!(bots::WORDS),
+        "calls" => serde_json::json!(calls::WORDS),
         "composer" => serde_json::json!(composer::WORDS),
         "emoji" => serde_json::json!(emoji::WORDS),
         "find" => serde_json::json!(find::WORDS),
         "gifs" => serde_json::json!(gifs::WORDS),
         "group" => serde_json::json!(group::WORDS),
         "home" => serde_json::json!(home::WORDS),
+        "location" => serde_json::json!(location::WORDS),
+        "map" => serde_json::json!(map::WORDS),
         "media" => serde_json::json!(media::WORDS),
         "message" => serde_json::json!(message::WORDS),
         "posts" => serde_json::json!(posts::WORDS),
         "stickers" => serde_json::json!(stickers::WORDS),
+        "stories" => serde_json::json!(stories::WORDS),
         "voice" => serde_json::json!(voice::WORDS),
         _ => return None,
     })
@@ -90,7 +98,7 @@ mod tests {
     use super::*;
     use crate::all_whole::all_whole;
 
-    const PAGES: [&str; 12] = ["bots", "composer", "emoji", "find", "gifs", "group", "home", "media", "message", "posts", "stickers", "voice"];
+    const PAGES: [&str; 16] = ["bots", "calls", "composer", "emoji", "find", "gifs", "group", "home", "location", "map", "media", "message", "posts", "stickers", "stories", "voice"];
 
     /// Each word is a phrase of its own: nothing glued, nothing bare.
     #[test]

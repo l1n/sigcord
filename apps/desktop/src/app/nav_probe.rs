@@ -169,7 +169,7 @@ impl GuildApp {
     pub fn debug_reply_to_last_own(&mut self, cx: &mut Context<Self>) {
         let Some(m) = self.messages.iter().rev().find(|m| m.is_me).cloned() else { return };
         if let Some(r) = self.message_ref(&m) {
-            self.reply = Some(Reply { target: r, author_name: m.author_name.clone(), text: m.body.clone() });
+            self.reply = Some(Reply::to(r, &m));
             cx.notify();
         }
     }

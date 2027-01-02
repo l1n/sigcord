@@ -74,7 +74,8 @@ impl Client {
     pub(super) fn in_chat(&self, group: &GroupId) -> CResult<()> {
         let e = self.inner.engine.lock().unwrap();
         if e.chat_powers(group).left {
-            return Err(ClientError::NotJoined { server: e.locate(group).is_some() });
+            let server = e.locate(group).is_some();
+            return Err(if e.has_ended(group) { ClientError::GroupEnded { server } } else { ClientError::NotJoined { server } });
         }
         Ok(())
     }

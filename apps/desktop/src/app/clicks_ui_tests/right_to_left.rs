@@ -3,6 +3,8 @@
 //! what a click meets. Every sentence is made up.
 
 use super::*;
+#[cfg(target_os = "linux")]
+use core::prelude::v1::test;
 
 impl Sweep {
     /// `#memes` with `said` in it, by Ada, in turn.
@@ -123,4 +125,42 @@ fn text_that_wraps_is_cut_as_it_is_read(cx: &mut TestAppContext) {
     // All other text is none of this.
     let (cut, right) = rows("see you there, and bring a lamp", 150.);
     assert!(!right && cut.len() > 1, "{cut:?}");
+}
+
+/// GPUI's own wrapping with Linux's own shaper, which gives the glyphs of a
+/// line that starts at the right from there: GPUI found no width in it, and
+/// all of a poll's question was on one row, off the card's edge.
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_cuts_a_line_from_the_right_into_rows() {
+    let cx = gpui::HeadlessAppContext::new(gpui::Platform::text_system(&*gpui_linux::current_platform(true)));
+    let system = gpui::WindowTextSystem::new(cx.text_system().clone());
+    for text in [
+        "איזה יום מתאים לכולם לביקור במצפה הכוכבים הישן שעל הגבעה, לפני שמכבים את האורות?",
+        "הלילה Ada, which of the nights מתאים לכולם לביקור at the old observatory שעל הגבעה?",
+        "Which of the nights after the new moon works for everyone at the observatory?",
+    ] {
+        let run = TextRun { len: text.len(), font: font("DejaVu Sans"), color: gpui::black(), background_color: None, underline: None, strikethrough: None };
+        let lines = system.shape_text(SharedString::from(text), px(18.), &[run], Some(px(300.)), None).unwrap();
+        let [line] = &lines[..] else { panic!("{text}: {} lines", lines.len()) };
+        let whole = &line.unwrapped_layout;
+        // Each glyph's place among the runs, in the text, and from the left.
+        let glyphs: Vec<_> = whole.runs.iter().enumerate().flat_map(|(r, run)| run.glyphs.iter().enumerate().map(move |(g, glyph)| ((r, g), glyph.index, glyph.position.x))).collect();
+        let starts: Vec<usize> = line.wrap_boundaries().iter().map(|b| glyphs.iter().position(|g| g.0 == (b.run_ix, b.glyph_ix)).unwrap()).collect();
+        assert!(whole.width > px(600.) && starts.len() >= 2, "{text}: {:?} wide, cut at {starts:?}", whole.width);
+
+        // No row is wider than there's room for, and each goes on where the
+        // one over it stops.
+        let edges: Vec<usize> = [0].into_iter().chain(starts).chain([glyphs.len()]).collect();
+        let mut read = 0;
+        for row in edges.windows(2) {
+            let in_it = &glyphs[row[0]..row[1]];
+            let wide = glyphs.get(row[1]).map_or(whole.width, |g| g.2) - in_it[0].2;
+            // (GPUI lets the space a row ends in stand out.)
+            assert!(wide > px(20.) && wide <= px(308.), "{text}: {row:?} is {wide:?} wide");
+            let (first, last) = (in_it.iter().map(|g| g.1).min().unwrap(), in_it.iter().map(|g| g.1).max().unwrap());
+            assert!(first >= read && last > first, "{text}: {row:?} says {first} to {last}, after {read}");
+            read = last;
+        }
+    }
 }

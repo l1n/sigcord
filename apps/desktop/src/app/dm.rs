@@ -62,7 +62,6 @@ impl GuildApp {
         if server != self.selected_server {
             // One visit (history.rs): not the server's first channel on the way.
             self.go_to_server(server, Some(group), cx);
-            self.notification_seen(cx);
         } else if self.selected_group.as_deref() != Some(group.as_str()) {
             self.select_channel(group, cx);
         } else {

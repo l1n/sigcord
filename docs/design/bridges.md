@@ -174,8 +174,9 @@ rule is above the others: nobody reads more here than on Discord.
   server's own, so nobody is out of its moderators' reach by one of them.
   A role of the server's own with the same name is somebody else's choice
   of people, so it's never taken for Discord's: ours has "(Discord)" after
-  its name. The server's admins give them to people, and the bridge never
-  touches whom they gave one.
+  its name. People who link their accounts have theirs (below); the server's
+  admins can give them to anybody else, and the bridge never touches whom
+  they gave one.
 * **What's chosen here stays.** The bridge keeps whom it last set as a
   channel's readers (`ChannelState::readers`, and `setting` while that's
   being done, so one cut off halfway isn't taken for somebody's choice).
@@ -216,15 +217,28 @@ rule is above the others: nobody reads more here than on Discord.
   before a sidecar was killed was missing there, and what was deleted wasn't.)
   A stop
   waits for what was asked, and begins nothing that comes after it, which the
-  next one is asked for. Reactions made meanwhile are lost.
+  next one is asked for. Reactions have a line of their own on disk, behind
+  the posts they're to; only those made while Fletcher itself is away are
+  lost.
 * **What never gets an answer** is asked for once only, for the sidecar does
   one thing at a time and asked again it would wait behind itself. A try is
-  150 s in which the sidecar is at it, not at what was asked before; five are
-  more than it can take (600 s until it gives signal-cli up, after 75 s for
-  room on Signal's servers). Then it's let go, `!sigcord-status` links to it,
-  and the sidecar, which would answer nobody any more, is started anew. The
-  count is on disk with the line. Time in which the sidecar is away, the
-  channel held or Discord in trouble isn't counted.
+  150 s in which the sidecar is at it, not at what was asked before (signal-cli
+  has 90 s for a post, after up to 75 s for room on Signal's servers, and more
+  for big files). After five the sidecar is started anew and the post let go,
+  which `!sigcord-status` links to. The count is on disk with the line. Time in
+  which the sidecar is away, the channel held or Discord in trouble isn't
+  counted.
+* **A bridge that's broken keeps its line.** Once one is let go, no other is
+  until something has got through to Signal: it isn't the post's fault then. So
+  a signal-cli that hangs costs the one post it may have sent, one that's gone
+  costs none, and neither does having no way to Signal: these are tried again,
+  and the status says that they wait.
+* **Never two signal-clis on one account.** Told to stop, the sidecar has 60 s
+  (it needs 15 at most), then it's killed. What's left of its process group,
+  signal-cli too, is given 5 s and killed before there's another sidecar.
+* **Nothing left in /tmp.** signal-cli unpacks 200 MB at each start and leaves
+  them there when it's stopped; on our server /tmp is in memory. So it has a
+  folder in the sidecar's data, emptied before each start (`unpack.rs`).
 * **A past that isn't everyone's.** A channel everyone reads on Discord, but
   without Read Message History, has no past copied: here it would be for
   all. What's posted from then on is there for whoever comes later, as in any
@@ -257,6 +271,66 @@ rule is above the others: nobody reads more here than on Discord.
   Fletcher doesn't say `private`: it posts into channels for admins only as
   before, and is refused in one that's open to roles, as nobody would take
   them from who lost them.
+
+### Linking two accounts (guild-admind `bridge/links.rs`)
+
+Somebody on Discord can say which Signal account is theirs, and has their
+Discord roles here from then on. Nothing else joins the two: Fletcher knows
+nobody's Signal account.
+
+* **A code, from Discord to Signal.** `!sigcord-link`, for anybody, has
+  Fletcher DM them a code, and they send it to the bridge's account 1:1. So
+  who asked is a Discord account, and who sent it a Signal account, and
+  neither needs to be believed. The code is 8 of 29 letters and digits, for
+  one person in one guild, once, for 30 minutes, kept in memory only. Another
+  asked for voids it. It's never posted in a channel or logged.
+* **One to one**, per guild, and for the server the guild is bridged into:
+  into another one it comes without its links. A new link ends what either
+  account had before.
+* **Exactly Discord's, while linked.** Of the bridge's roles a linked person
+  has those they have on Discord, and not one they were given here by hand.
+  But a role here opens every channel it's in, and on Discord a person can be
+  kept out of one, or let in, by themselves. So a role that opens something
+  they can't read there isn't given, and what they read by none of theirs they
+  read by "Discord access 1", a role for that channel alone that doesn't name
+  it. It goes when nobody needs it. What each person reads is Fletcher's to
+  say (`permissions_for(member)`), for the people `links` names, looked up
+  afresh at each picture as its cache may be from before a restart.
+* **Losing one is at once**: a role less on Discord, a link that's over,
+  leaving the guild. Posts wait for it as for any other narrowing. A link
+  that's over is noted before its roles are taken (`GuildLinks::over`), and
+  private channels wait while there's one.
+* **Whoever isn't linked is left alone**, and so is who ranks as high as the
+  bridge's role here, or higher, as it can't change them: that's counted and
+  said.
+
+What somebody could try, and what stands against it:
+
+* **Guessing a code.** One guess in 5·10¹¹ for each code out. An account has 20
+  wrong ones in half an hour, each message counts as one guess at most, and
+  then it isn't heard or answered, so it can't have the bridge write without
+  end either.
+* **Getting somebody's code**, by asking for it or by calling oneself what the
+  bridge is called on Signal. That's the real one: whoever sends the code has
+  that person's roles. So the DM says to give it to nobody and to open the
+  chat from a message the bridge posted, the person is told at once whose
+  account it was, by its name here, and `!sigcord-unlink` ends it. It's open
+  from the theft to that answer, and what was read by then is read.
+* **Getting somebody to send one's own code.** They then have the other's
+  roles, which is nothing gained, but lose those of their own link. They're
+  told whose Discord account it is, by the name nobody else can have rather
+  than the one it shows, and "unlink" ends it.
+* **Somebody else's Discord account**, taken over for a while, can link a
+  Signal account that stays linked after. The DM about it goes to that Discord
+  account too; the account that was linked before is told on Signal; and
+  `!sigcord-link` says when there's a link already.
+* **Two Signal accounts for one person** read no more than one.
+* **Who's linked** isn't public. The bridge keeps the two ids. Fletcher says
+  only how many, and tells each of the two the other's name. But who has which
+  role here is in the manifest, as of anybody, and a linked person's roles are
+  their Discord roles: somebody in both places may work out who they are.
+* **While Fletcher is away** a role lost on Discord stays here, as said above,
+  and a link ended on Signal is done all the same.
 
 ### Copied history
 
@@ -562,16 +636,36 @@ to them on sigcord is undone at the next sync.
 * **Text.** Discord writes `<:name:id>` (`<a:name:id>` if it moves). In a
   post, edit or copied message the guild's become `:ours:`, which our
   apps draw and official Signal shows as the name between colons, as for
-  any custom emoji. Another guild's, or one not synced yet, becomes
-  `:name:`, which is what Discord shows when it can't draw one. Going
+  any custom emoji. Another guild's ([guests](bridges-fletcher-emoji.md)), or
+  one not synced yet, becomes `:name:`, which is what Discord shows when it
+  can't draw one, in the letters it'll have here if its picture comes. Going
   out, `:ours:` becomes Discord's markup; the server's own emoji stay
   `:name:`. An emoji of the guild's sent as a sticker goes as its markup
   (Discord draws it big); a sticker of the guild's goes as `[sticker
   name]` with `sticker: {id, name}` for Fletcher.
+* **Stickers** (`bridge/stickers.rs`). A live post's sticker, once the
+  guild's are here, is a Signal sticker, by its author as any bridged post
+  is. It's a message of its own, also if the post has words: each of Signal's
+  apps shows either a sticker or a message's words, and Android and the
+  iPhone differ in which. Its words are the author and `[sticker: Wave]`, for
+  who sees only those; our apps leave the name out (`beside_sticker`). The
+  first sticker of a post with nothing else is the post; any other follows
+  it, and in a thread it answers the thread's first message, as what's in a
+  thread does. The bridge keeps which messages are a post's, so that what's
+  said to a sticker is said to the post, and a deleted post takes them
+  along. An edit is the words'. A post that's only a sticker can get words on
+  Discord later. Signal's iPhone app takes no edit of a sticker, and its
+  Android app would have the words in the sticker's place, so they go as an
+  answer to it, in a message that later edits change, and that's deleted if
+  they're taken out again. An edit that changes no words (Discord
+  calls more than that one) sends nothing. A sticker that isn't here (another guild's, a
+  drawn one, one Signal refuses just then), and all in copied history, are a
+  line of words; where other guilds' are wanted too, one of those is its
+  picture, a file of the post's, until it's here.
 * **Reactions.** A Discord reaction with one of the guild's emoji is the
   bridge account's custom reaction here (official Signal sees its
-  fallback); one with another guild's is skipped, as one Signal can't
-  carry always was. A member's reaction with one goes out as its markup,
+  fallback). Until that's here, and for another guild's, it's the nearest real
+  emoji, by Fletcher's choice. A member's reaction with one goes out as its markup,
   with `custom: {id, name, animated}` for Fletcher; with the server's own
   emoji, as its fallback, as before.
 * **Who reacted.** On either side all of the other's reactions are one

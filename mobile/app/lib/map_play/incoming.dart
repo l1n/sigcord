@@ -162,7 +162,9 @@ class _More extends StatelessWidget {
       );
 }
 
+// Not translated: a key.
 String askKey(Json a) => 'ask ${a['aci']} ${a['kind']} ${a['at']}';
+// Not translated: a key.
 String burstKey(Json b) => 'burst ${b['aci']} ${b['id']}';
 
 /// In from above, with a little weight; still, it only fades. Until it's

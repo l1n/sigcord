@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""The desktop's pictures on one of GitHub's Linux runners, for
-`./dev ci shots` (docs/design/ci.md, Pictures): builds the demo, draws the
-states that were asked for and leaves them in OUT.
+"""The desktop's pictures, or the phone app's, on one of GitHub's Linux
+runners, for `./dev ci shots` (docs/design/ci.md, Pictures): builds the demo,
+draws the states that were asked for and leaves them in OUT.
 
   scripts/ci_shots.py OUT
 
 What was asked for is in the pushed commit's message (scripts/ci.py wrote
-it), a line each: "only: GLOB,…" and "lang: CODE". Linux reads a window back
+it), a line each: "only: GLOB,…" or "phone: NAME,…", "lang: CODE" and so on
+(ASKED). Linux reads a window back
 from its X server, so every program gets a display of its own, and the parts
 shots.rs keeps apart (APART) draw beside the long main one instead of after
 it."""
@@ -25,20 +26,41 @@ DESK = os.path.join(ROOT, "apps/desktop")
 BUILD = ["cargo", "build", "--locked", "-p", "guild-desktop", "-p", "guild-map", "-p", "guild-keystore", "--features", "guild-desktop/screenshot", "--config", "dev-loop.toml"]
 # How many draw at once, on four processors which also play the GPU.
 AT_ONCE = int(os.environ.get("SG_SHOTS_AT_ONCE", "3"))
-# What the demo logs of a wait that gave up or a key that did nothing (`dev`,
-# shots()).
-WRONG = re.compile(r"^.* guild_desktop::shots[a-z:]*: ((?:SGSHOT (?:not rendered|waited)|SGTRY FAIL).*)$", re.M)
+# What the demo logs of a wait that gave up, a key that did nothing or a
+# control that can't be got at (`dev`, shots()).
+WRONG = re.compile(r"^.* guild_desktop::shots[a-z:]*: ((?:SGSHOT (?:not rendered|waited)|SGTRY FAIL|SGCUT).*)$", re.M)
 # A part that hangs is stopped: the others' pictures still count.
 MOST = 20 * 60
 
 
+# What the commit's message can ask for: the desktop's states or the phone's,
+# and how they're to look.
+ASKED = {
+    "only": r"[a-z0-9*?-]+(,[a-z0-9*?-]+)*",
+    "phone": r"[a-z0-9-]+(,[a-z0-9-]+)*",
+    "lang": r"[A-Za-z]{2,3}(-[A-Za-z]{2,4})?",
+    "size": r"\d{3,4}x\d{3,4}|small",
+    "text": r"\d(\.\d+)?",
+    "theme": r"[a-z]+",
+}
+
+
 def asked(message):
     """{"only": …, "lang": …} from the commit's message; what isn't a list
-    of globs or a language's code is refused, whoever wrote it."""
-    found = dict(re.findall(r"^(only|lang): (.*)$", message, re.M))
-    if not re.fullmatch(r"[a-z0-9*?-]+(,[a-z0-9*?-]+)*", found.get("only", "*")) or not re.fullmatch(r"[A-Za-z]{2,3}(-[A-Za-z]{2,4})?", found.get("lang", "en")):
-        sys.exit("the commit's message asks for no states or language")
+    of states, a language's code and so on is refused, whoever wrote it."""
+    found = dict(re.findall(rf"^({'|'.join(ASKED)}): (.*)$", message, re.M))
+    for k, v in found.items():
+        if not re.fullmatch(ASKED[k], v):
+            sys.exit(f"the commit's message asks for no {k} there is")
     return found
+
+
+def phone(want, out):
+    """The phone app's: as ./dev shot --phone draws them here, on core built
+    for Linux."""
+    print("== phone: " + ", ".join(f"{k} {v}" for k, v in want.items()), flush=True)
+    look = [x for k in ("lang", "size", "text", "theme") if k in want for x in (f"--{k}", want[k])]
+    return subprocess.run([sys.executable, "-I", os.path.join(ROOT, "scripts/phone_shots.py"), want["phone"], "--out", out, *look]).returncode
 
 
 def apart():
@@ -59,7 +81,22 @@ def parts(names, prefixes, but):
     return sorted(found.items(), key=lambda x: (x[0] != "", x[0]))
 
 
-def draw(part, only, out, lang, display=90):
+def pick(only, names):
+    """The states that `only` asks for, as shots.rs reads it: a number or a
+    word of a name does for it (`29`, `polls`)."""
+    def wide(g):
+        return g if "*" in g or "?" in g or g in names else f"{g}*" if g[0].isdigit() else f"*{g}*"
+    globs = [re.compile("".join({"*": ".*", "?": "."}.get(c, re.escape(c)) for c in wide(g))) for g in only.split(",")]
+    return [n for n in names if any(g.fullmatch(n) for g in globs)]
+
+
+# Matches no state, and the demo then says their names and ends. Anything
+# without a * or ? is looked for inside the names: "-" was in all of them, and
+# all of them were drawn.
+NONE = "?"
+
+
+def draw(part, only, out, lang, display=90, most=MOST):
     """One program on a display, a home and a session bus of its own:
     (its exit code, what it logged, seconds). The display is numbered here:
     xvfb-run's own search gives two that start at once the same."""
@@ -74,7 +111,7 @@ def draw(part, only, out, lang, display=90):
         "LC_TIME": "en_US.UTF-8", "RUST_LOG": "info", "SIGNAL_GUILDS_SHOTS_ONLY": only} | ({"SG_LANGUAGE": lang} if lang else {}) | ({"SIGNAL_GUILDS_SHOTS_APART": "1"} if part else {})
     t = time.monotonic()
     cmd = ["dbus-run-session", "--", "xvfb-run", "-n", str(display), "-s", "-screen 0 1320x868x24 -nolisten tcp -noreset", os.path.join(DESK, "target/debug/guild-desktop"), "--demo", "--screenshot", out]
-    r = subprocess.run(["timeout", "-k", "10", str(MOST), *cmd], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    r = subprocess.run(["timeout", "-k", "10", str(most), *cmd], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     return r.returncode, re.sub(r"\x1b\[[0-9;]*m", "", r.stdout), time.monotonic() - t
 
 
@@ -82,18 +119,18 @@ def main(argv):
     out = os.path.abspath(argv[0])
     os.makedirs(out, exist_ok=True)
     want = asked(subprocess.run(["git", "-C", ROOT, "log", "-1", "--format=%B"], check=True, capture_output=True, text=True).stdout)
+    if "phone" in want:
+        return phone(want, out)
     t = time.monotonic()
     if subprocess.run(BUILD, cwd=DESK).returncode:
         return 1
     # From here on `./dev ci shots` prints the log.
     print(f"== shots: the demo built in {time.monotonic() - t:.0f}s", flush=True)
-    # A glob nothing matches: it says the states' names and ends.
     t = time.monotonic()
-    _, text, _ = draw("names", "-", out, None)
+    _, text, _ = draw("names", NONE, out, None, most=60)
     names = re.findall(r"^  (\d\d[a-z]*-[a-z0-9-]+)$", text, re.M)
     only = want.get("only", "*")
-    globs = [re.compile("".join({"*": ".*", "?": "."}.get(c, re.escape(c)) for c in g)) for g in only.split(",")]
-    picked = [n for n in names if any(g.fullmatch(n) for g in globs)]
+    picked = pick(only, names)
     if not picked:
         print(text[-3000:] if not names else f"✗ no state matches {only}; the states are:\n  " + "\n  ".join(names))
         return 1

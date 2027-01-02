@@ -5,12 +5,12 @@
 
 import 'dart:async';
 import 'dart:ffi';
-import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
+import 'core_library.dart';
 import 'worker.dart';
 
 typedef _TileC = Pointer<Uint8> Function(Uint64, Uint32, Uint32, Uint32, Pointer<Size>);
@@ -19,7 +19,7 @@ typedef _FreeC = Void Function(Pointer<Uint8>, Size);
 typedef _FreeD = void Function(Pointer<Uint8>, int);
 
 void _tileWorker(SendPort out) {
-  final lib = Platform.isAndroid ? DynamicLibrary.open('libguild_ffi.so') : DynamicLibrary.process();
+  final lib = coreLibrary();
   final tile = lib.lookupFunction<_TileC, _TileD>('sg_map_tile');
   final free = lib.lookupFunction<_FreeC, _FreeD>('sg_free_bytes');
   final inbox = ReceivePort();

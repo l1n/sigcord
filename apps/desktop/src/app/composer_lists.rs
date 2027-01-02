@@ -144,6 +144,12 @@ impl GuildApp {
         self.render_slash_popup(cx).or_else(|| self.render_mention_popup(cx)).or_else(|| self.render_emoji_popup(cx)).or_else(|| self.render_command_hint(cx))
     }
 
+    /// The rows of one, which scroll: as tall as Discord's, or what the
+    /// window has over the box. All of a server's commands went off its top.
+    pub(super) fn list_over_box(&self, scroll: &ScrollHandle) -> Stateful<Div> {
+        div().id("list-over-box").debug_selector(|| "list-over-box".into()).max_h(self.list_height(440., 260.)).overflow_y_scroll().track_scroll(scroll).flex().flex_col().p_1()
+    }
+
     /// A command missing what it takes stays in the box, as on Discord,
     /// with core's words for what's missing.
     pub(super) fn command_unfinished(&mut self, text: &str, in_thread: bool, cx: &mut Context<Self>) -> bool {

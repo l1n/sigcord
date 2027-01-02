@@ -11,7 +11,7 @@ workspace = "../../apps/desktop"
 guild-core = { path = "../guild-core" }
 # Signal's calling library (AGPL-3.0, as this project is). `prebuilt_webrtc`
 # fetches Signal's checksummed WebRTC build into $OUTPUT_DIR at build time.
-ringrtc = { git = "https://github.com/signalapp/ringrtc", tag = "v2.78.1", features = ["native", "prebuilt_webrtc"] }
+ringrtc = { git = "https://github.com/signalapp/ringrtc", tag = "v2.78.2", features = ["native", "prebuilt_webrtc"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 tracing = "0.1"
 anyhow = "1"

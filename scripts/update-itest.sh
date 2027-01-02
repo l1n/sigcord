@@ -283,6 +283,21 @@ stay_connected() {
 installer() { pkginfo | sed -n 's/.*installerPackageName=\([^ ]*\).*/\1/p' | head -1; }
 # What's in front: our window, Settings or Android's installer.
 focus() { adb shell dumpsys window | tr -d '\r' | sed -n 's/.*mCurrentFocus=Window{[^ ]* [^ ]* \([^ }]*\)}.*/\1/p' | head -1; }
+front() {
+  local t0=$SECONDS f
+  until f="$(focus)" && [[ "$f" == "$1/"* ]]; do
+    (( SECONDS - t0 < 30 )) || fail "$1 isn't in front, $f is"
+    sleep 1
+  done
+}
+start() { ui start "$@" || fail "$* didn't start"; }
+# Uninstall $1, which may be in front: from the home screen. Android brings that
+# up itself a moment after, over whatever was started meanwhile.
+remove() {
+  adb shell input keyevent KEYCODE_HOME
+  front "$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tail -1 | cut -d/ -f1)"
+  adb uninstall "$1" >/dev/null
+}
 
 # The demo's update group, with these posts ($1, JSON) and APKs (the rest,
 # from build/update-itest/), opened fresh; prints the app's SGUPDATE line.
@@ -304,7 +319,7 @@ open_with() {
   adb shell run-as "$pkg" cp /data/local/tmp/sg-update-posts.json cache/update-demo/posts.json
   adb shell rm -f /data/local/tmp/sg-update-posts.json
   adb logcat -c
-  adb shell am start -W -n "$activity" --es sg_open update-demo >/dev/null
+  start -n "$activity" --es sg_open update-demo
   until line="$(adb logcat -d -s flutter:I | tr -d '\r' | grep -m1 -o 'SGUPDATE .*')"; do
     (( SECONDS - t0 < 120 )) || fail "the demo's update group didn't open"
     sleep 2
@@ -390,7 +405,7 @@ android() {
   fi
   # A clean install of A: notifications allowed, none popping up over the
   # screen, "Install unknown apps" not yet allowed (a fresh install's).
-  adb uninstall "$pkg" >/dev/null 2>&1 || true
+  remove "$pkg" || true
   adb install "$work/a.apk" | tail -1
   adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
   adb shell settings put global heads_up_notifications_enabled 0
@@ -506,7 +521,7 @@ android() {
   echo "✓ no \"sigcord updated\" after an adb install"
   asks_anyway
   adb shell am force-stop "$pkg"
-  adb uninstall "$pkg" >/dev/null 2>&1 || true
+  remove "$pkg" || true
   move
   move_play
   silent_reset
@@ -584,7 +599,7 @@ quietly() {
 # before: the notification, Android's question, the update.
 asks_anyway() {
   echo "… asks anyway: B by adb, its updates owned by another installer"
-  adb uninstall "$pkg" >/dev/null 2>&1 || true
+  remove "$pkg" || true
   adb install --update-ownership "$work/b.apk" | tail -1
   adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
   adb shell appops set "$pkg" REQUEST_INSTALL_PACKAGES allow
@@ -614,7 +629,7 @@ asks_anyway() {
   adb shell cmd statusbar collapse
   # As before: the banner's Install (the notification's tap is above), and
   # Android asks.
-  adb shell am start -W -n "$activity" >/dev/null
+  start -n "$activity"
   ui wait 'Update available: 1\.0\.2' 30 >/dev/null || fail "no banner offering it"
   ui tap 'Install$' >/dev/null || fail "no Install on the banner"
   ui wait '(Update anyway|UPDATE ANYWAY|Update|UPDATE)$' 60 >/dev/null || fail "Android didn't ask"
@@ -735,8 +750,8 @@ new_sessions() { adb shell dumpsys package installs | tr -d ' \r\n' | { grep -o 
 move() {
   echo "… the move: $old_pkg (debug key, knowing the new key) offered $new_pkg"
   pkg="$old_pkg"
-  adb uninstall "$old_pkg" >/dev/null 2>&1 || true
-  adb uninstall "$new_pkg" >/dev/null 2>&1 || true
+  remove "$old_pkg" || true
+  remove "$new_pkg" || true
   adb install "$work/old.apk" | tail -1
   adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
   adb shell appops set "$pkg" REQUEST_INSTALL_PACKAGES allow
@@ -849,12 +864,12 @@ move() {
     (( SECONDS - t0 < 30 )) || fail "OLD didn't hear it had moved"
     sleep 1
   done
-  adb shell am start -W -n "$activity" >/dev/null
+  start -n "$activity"
   ui wait 'sigcord moved' 30 >/dev/null || fail "OLD doesn't say it moved"
   shot moved
   adb shell am force-stop "$pkg"
   adb logcat -c
-  adb shell am start -W -n "$activity" >/dev/null
+  start -n "$activity"
   ui wait 'sigcord moved' 60 >/dev/null || fail "OLD doesn't say it moved after a restart"
   sleep 5
   info="$(adb logcat -d -s flutter:I | tr -d '\r')"
@@ -875,9 +890,9 @@ move() {
   [[ "$(focus)" == "$new_pkg/"* ]] || fail "the new app didn't open: $(focus)"
   echo "✓ OLD's App info and Open the new sigcord"
   # The person's part: uninstall OLD. What Android does there isn't ours.
-  adb uninstall "$old_pkg" | tail -1
+  remove "$old_pkg"
   adb shell am force-stop "$new_pkg"
-  adb shell am start -W -n "$new_pkg/org.signalguilds.signal_guilds.MainActivity" >/dev/null
+  start_app "$new_pkg"
   ui wait 'Night Owls|#general|general' 90 >/dev/null || fail "the new app didn't open without OLD"
   shot move-done
   ours="$(( $(new_sessions) - new_before ))"
@@ -889,13 +904,6 @@ move() {
 
 # Tap $1 once it's there, or fail with $2.
 press() { ui wait "$1" "${3:-30}" >/dev/null && ui tap "$1" >/dev/null || fail "$2"; }
-front() {
-  local t0=$SECONDS f
-  until f="$(focus)" && [[ "$f" == "$1/"* ]]; do
-    (( SECONDS - t0 < 30 )) || fail "$1 isn't in front, $f is"
-    sleep 1
-  done
-}
 # Whether $1 is in the chat on screen, or a few screens up.
 find_up() {
   local i
@@ -924,7 +932,7 @@ send_in_old() {
   find_up "You.*$1" || fail "OLD didn't send $1"
 }
 main_of() { echo "$1/org.signalguilds.signal_guilds.MainActivity"; }
-start_app() { adb shell am start -W -n "$(main_of "$1")" ${2:+--es sg_open "$2"} >/dev/null; }
+start_app() { start -n "$(main_of "$1")" ${2:+--es sg_open "$2"}; }
 # A boolean or a string of one of an app's preferences: pref PKG FILE NAME.
 pref() { adb shell run-as "$1" cat "shared_prefs/$2.xml" 2>/dev/null | tr -d '\r' | sed -n -E "s/.*name=\"$3\"( value=\"([^\"]*)\"|>([^<]*)<).*/\2\3/p" | head -1; }
 
@@ -934,8 +942,8 @@ move_play() {
   local offer='The new sigcord is on this phone' t0 before before_new line
   echo "… the move to $new_pkg from Google Play (another key, no updater)"
   pkg="$old_pkg"
-  adb uninstall "$old_pkg" >/dev/null 2>&1 || true
-  adb uninstall "$new_pkg" >/dev/null 2>&1 || true
+  remove "$old_pkg" || true
+  remove "$new_pkg" || true
   adb install "$work/old.apk" | tail -1
   adb shell pm grant "$old_pkg" android.permission.POST_NOTIFICATIONS
   adb shell appops set "$old_pkg" REQUEST_INSTALL_PACKAGES allow
@@ -957,8 +965,8 @@ move_play() {
   sleep 5
   line="$(ui dump)"
   ! grep -q "$offer" <<<"$line" || fail "OLD offers to move to a stranger's $new_pkg"
-  adb uninstall "$new_pkg" >/dev/null
-  adb uninstall "$old_pkg" >/dev/null
+  remove "$new_pkg"
+  remove "$old_pkg"
   adb install "$work/old-wrong-key.apk" | tail -1
   adb install -i com.android.vending "$work/play.apk" | tail -1
   adb shell pm grant "$new_pkg" android.permission.POST_NOTIFICATIONS
@@ -968,8 +976,8 @@ move_play() {
   line="$(ui dump)"
   ! grep -q 'Welcome back' <<<"$line" || fail "PLAY offers to move from a stranger's $old_pkg"
   shot play-start-alone
-  adb uninstall "$new_pkg" >/dev/null
-  adb uninstall "$old_pkg" >/dev/null
+  remove "$new_pkg"
+  remove "$old_pkg"
   echo "✓ nothing offered to or from a stranger's package"
 
   adb install "$work/old.apk" | tail -1
@@ -1248,15 +1256,14 @@ move_play() {
   shot play-old-stopped
   survives "$new_pkg" "$old_pkg"
   # Half-way regrets: PLAY uninstalled, all there is is OLD's.
-  adb uninstall "$new_pkg" >/dev/null
-  adb shell input keyevent KEYCODE_HOME
+  remove "$new_pkg"
   start_app "$old_pkg"
   press 'Use this copy again$' "OLD can't be used again with PLAY gone"
   ui wait 'Night Owls|#general|general' 90 >/dev/null || fail "OLD didn't open again"
   ! moved_flag || fail "OLD still says it moved"
   shot play-old-again
   echo "✓ PLAY uninstalled: OLD runs again"
-  adb uninstall "$old_pkg" >/dev/null
+  remove "$old_pkg"
   pkg="$new_pkg"
 }
 

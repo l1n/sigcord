@@ -370,7 +370,7 @@ impl GuildApp {
 
     /// Signal's GIF (a looping silent video), inline. None if it can't be
     /// played here: the caller shows it as a file.
-    pub(super) fn render_gif_video(&mut self, id: usize, a: Attachment, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_gif_video(&mut self, id: usize, a: Attachment, max: (f32, f32), cx: &mut Context<Self>) -> Option<AnyElement> {
         let (_, info) = self.video_state(&a, cx).ok()?;
         let dims = info.as_ref().map(|i| i.dims).or_else(|| (a.width > 0 && a.height > 0).then_some((a.width, a.height)));
         let frame = self.playback.gifs.get(&a.id).and_then(|l| l.player.as_ref()?.frame());
@@ -379,13 +379,13 @@ impl GuildApp {
             (None, Some(p)) => Some(img(p).size_full().into_any_element()),
             (None, None) => None,
         };
-        Some(self.gif_tile(id, a, dims, picture, cx))
+        Some(self.gif_tile(id, a, max, dims, picture, cx))
     }
 
     /// A GIF file sent as a picture, inline, its frames ours (decoded once
     /// at the size drawn, off the UI thread). None if it isn't one we can
     /// read: the caller shows it as a picture.
-    pub(super) fn render_gif_image(&mut self, id: usize, a: Attachment, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_gif_image(&mut self, id: usize, a: Attachment, max: (f32, f32), cx: &mut Context<Self>) -> Option<AnyElement> {
         let art = match self.playback.art.get_mut(&a.id) {
             Some(Art::Ready(art, used)) => {
                 *used = Instant::now();
@@ -404,7 +404,7 @@ impl GuildApp {
             let at = self.playback.gifs.get(&a.id).map(|l| art.frame_at(l.epoch.elapsed()).0).unwrap_or(0);
             img(ImageSource::Render(art.frames[at].clone())).size_full().into_any_element()
         });
-        Some(self.gif_tile(id, a, dims, picture, cx))
+        Some(self.gif_tile(id, a, max, dims, picture, cx))
     }
 
     /// Fetch and decode a GIF file's frames.
@@ -461,10 +461,9 @@ impl GuildApp {
     /// An inline GIF: its picture (the frame now, or the first), a GIF
     /// badge, ▶ under Reduce Motion until clicked; a click on a playing
     /// one opens the viewer.
-    fn gif_tile(&mut self, id: usize, a: Attachment, dims: Option<(u32, u32)>, picture: Option<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
+    fn gif_tile(&mut self, id: usize, a: Attachment, max: (f32, f32), dims: Option<(u32, u32)>, picture: Option<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
         let key = a.id.clone();
-        let max = if self.in_thread.is_some() { THREAD_THUMB_MAX } else { THUMB_MAX };
-        let (w, h) = dims.map(|d| media::fit(d, max)).unwrap_or((240., 240.));
+        let (w, h) = media::fit(dims.unwrap_or((240, 240)), max);
         let still = self.still(cx) && !self.playback.started.contains(&key);
         let picture = picture.unwrap_or_else(|| div().size_full().flex().items_center().justify_center().child(tw::icon("loader", px(24.)).text_color(t::faint())).into_any_element());
         // Note where it's drawn, so it plays only while on screen.
@@ -486,6 +485,7 @@ impl GuildApp {
         self.ensure_ticker(cx);
         div()
             .id(("gif-play", id))
+            .debug_selector(|| "box-gif".into())
             .relative()
             .mt_1()
             .w(px(w))
@@ -520,7 +520,7 @@ impl GuildApp {
     pub(super) fn render_video(&mut self, id: usize, a: Attachment, max: (f32, f32), cx: &mut Context<Self>) -> Option<AnyElement> {
         let (path, info) = self.video_state(&a, cx).ok()?;
         let dims = info.as_ref().map(|i| i.dims).or_else(|| (a.width > 0 && a.height > 0).then_some((a.width, a.height)));
-        let (w, h) = dims.map(|d| media::fit(d, max)).unwrap_or((320., 180.));
+        let (w, h) = media::fit(dims.unwrap_or((320, 180)), max);
         let length = info.as_ref().and_then(|i| i.duration).map(|d| guild_core::media::clock((d * 1000.) as u64));
         let poster = info.as_ref().and_then(|i| i.poster.clone());
         let group: SharedString = format!("video-{id}").into();
@@ -548,6 +548,7 @@ impl GuildApp {
         Some(
             div()
                 .id(("video", id))
+                .debug_selector(|| "box-video".into())
                 .group(group.clone())
                 .relative()
                 .mt_1()
@@ -583,7 +584,7 @@ impl GuildApp {
                         .text_xs()
                         .text_color(t::on_fill())
                         .child(tw::icon("film", px(12.)).text_color(t::on_fill()))
-                        .child(SharedString::from(length.unwrap_or_else(|| "Video".into()))),
+                        .child(SharedString::from(length.unwrap_or_else(|| guild_core::chat_pages::media::WORDS.video.text().into()))),
                 )
                 .child(says::shy(("video-save", id), group, div().absolute().top(px(6.)).right(px(6.)).child(save)))
                 .says_tip(format!("{} ({})", src.name(), guild_core::fmt::size_text(src.size())))
@@ -614,6 +615,12 @@ impl GuildApp {
         .detach();
     }
 
+    /// The pixels a GIF that's playing is made at.
+    #[cfg(test)]
+    pub(super) fn gif_made_at(&mut self, id: &str) -> Option<&mut Option<(u32, u32)>> {
+        self.playback.gifs.get_mut(id).map(|l| &mut l.size)
+    }
+
     /// One tick: start and stop inline GIFs, keep the viewer's going, and
     /// redraw if anything plays. False: nothing left to do.
     fn playback_tick(&mut self, cx: &mut Context<Self>) -> bool {
@@ -624,7 +631,11 @@ impl GuildApp {
         let still = self.still(cx);
         let seen: HashMap<String, Instant> = if covered { HashMap::new() } else { self.playback.seen.borrow().iter().map(|(k, v)| (k.clone(), v.0)).collect() };
         let drawn = self.playback.seen.clone();
-        self.playback.gifs.retain(|k, l| !outgrown(l.size, drawn.borrow().get(k).map(|s| s.1)));
+        // (Not at each step of a pane's edge being dragged: a narrow chat's
+        // GIFs are as wide as it is.)
+        if self.nav.narrow.held.is_none() {
+            self.playback.gifs.retain(|k, l| !outgrown(l.size, drawn.borrow().get(k).map(|s| s.1)));
+        }
         let live: HashSet<String> = self.playback.gifs.keys().cloned().collect();
         let p = &self.playback;
         let video_in = |k: &str| matches!(p.files.get(k), Some(File::Ready(_))) && matches!(p.infos.get(k), Some(Info::Ready(_)));

@@ -114,7 +114,7 @@ mod tests {
         let a = said(ClientError::AdminsOnly { server: true }, 0);
         assert_eq!((a["code"].as_str(), a["text"].as_str()), (Some("admins_only"), Some("Only admins can post in this announcement channel.")));
         // Not a refusal: only its words.
-        assert_eq!(said(ClientError::NoServer, 0), json!({"err": "unknown server"}));
+        assert_eq!(said(ClientError::NoServer, 0), json!({"err": "unknown server", "text": "There's no such server."}));
         // Which the log has in English, whatever language they're in.
         let other = guild_core::lang::with(guild_core::lang::MADE_UP, || said(ClientError::NoServer, 0));
         assert_eq!(other["err"], "unknown server");
@@ -127,15 +127,15 @@ mod tests {
     /// only words go (a start that failed).
     #[test]
     fn ours_are_in_their_language_and_the_logs() {
-        let ours = || anyhow::Error::from(no(guild_core::word!("search for something shorter")));
-        let presages = || anyhow::Error::from(Reason(guild_core::word!("search for something shorter").into()));
+        let ours = || anyhow::Error::from(no(guild_core::word!("Search for something shorter.")));
+        let presages = || anyhow::Error::from(Reason(guild_core::word!("Search for something shorter.").into()));
         let json = || serde_json::from_str::<Value>(&err_json(&ours())).unwrap();
-        assert_eq!(json(), json!({"err": "search for something shorter"}));
-        assert_eq!((words(&ours()), words(&presages())), ("search for something shorter".into(), "search for something shorter".into()));
+        assert_eq!(json(), json!({"err": "Search for something shorter."}));
+        assert_eq!((words(&ours()), words(&presages())), ("Search for something shorter.".into(), "Search for something shorter.".into()));
         guild_core::lang::with(guild_core::lang::MADE_UP, || {
             let (j, said) = (json(), words(&ours()));
             assert!(said.starts_with('['), "{said}");
-            assert_eq!((j["err"].as_str(), j["text"].as_str()), (Some("search for something shorter"), Some(said.as_str())));
+            assert_eq!((j["err"].as_str(), j["text"].as_str()), (Some("Search for something shorter."), Some(said.as_str())));
             assert_eq!(words(&presages()), said);
         });
         // Anything else with all its causes, as it came.

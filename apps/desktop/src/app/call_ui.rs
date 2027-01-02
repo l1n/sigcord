@@ -7,6 +7,7 @@
 //! and voice channels are in `group_call`.
 
 use super::*;
+use guild_core::chat_pages::calls::{self, WORDS};
 use guild_core::calls::words::{ring_words, Ring};
 use guild_core::calls::{Card, CallControl, CallEvent, CallInput, VideoFrom};
 
@@ -248,7 +249,7 @@ impl GuildApp {
         }
         let peer = dm::dm_peer(&ch.group)?;
         let busy = self.in_any_call();
-        let btn = Self::icon_btn("call-btn", "phone", if busy { "You're in a call".to_string() } else { format!("Call {}", ch.name) }, false);
+        let btn = Self::icon_btn("call-btn", "phone", if busy { guild_core::stage_words::BUSY.text().to_string() } else { calls::call(&ch.name) }, false);
         Some(if busy { btn.opacity(0.4).cursor_default().into_any_element() } else { btn.on_click(cx.listener(move |this, _, _, cx| this.place_call(peer.clone(), cx))).into_any_element() })
     }
 
@@ -311,8 +312,8 @@ impl GuildApp {
                                 .pt_3()
                                 .flex()
                                 .gap_10()
-                                .child(answer_btn("call-decline", "phone-off", "Decline", rgb(0xda373c), rgb(0xa12828)).on_click(cx.listener(|this, _, _, cx| this.hang_up(cx))))
-                                .child(answer_btn("call-accept", "phone", "Accept", rgb(0x248046), rgb(0x1a6334)).on_click(cx.listener(|this, _, _, cx| this.accept_call(cx)))),
+                                .child(answer_btn("call-decline", "phone-off", WORDS.decline.text(), rgb(0xda373c), rgb(0xa12828)).on_click(cx.listener(|this, _, _, cx| this.hang_up(cx))))
+                                .child(answer_btn("call-accept", "phone", WORDS.accept.text(), rgb(0x248046), rgb(0x1a6334)).on_click(cx.listener(|this, _, _, cx| this.accept_call(cx)))),
                         ),
                 )
                 .into_any_element(),
@@ -363,8 +364,9 @@ impl GuildApp {
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if connected { t::green() } else { t::muted() })
-                            .child(tw::icon(if connected { "audio-lines" } else { "phone-outgoing" }, px(16.)).text_color(if connected { t::green() } else { t::muted() }))
-                            .words(status),
+                            .child(div().flex_none().child(tw::icon(if connected { "audio-lines" } else { "phone-outgoing" }, px(16.)).text_color(if connected { t::green() } else { t::muted() })))
+                            // In two rows where there's no room: the time is last.
+                            .child(div().flex_1().min_w(px(0.)).debug_selector(|| "call-status".into()).words(status)),
                     )
                     .child(
                         div()
@@ -413,11 +415,12 @@ impl GuildApp {
                                             .cursor_pointer()
                                             .hover(|s| s.underline())
                                             .child(tw::line(&name, px(16.)))
-                                            .says_tip("Open chat")
+                                            .says_tip(WORDS.open_chat.text())
                                             .on_click(cx.listener(move |this, _, _, cx| this.open_dm(open.clone(), cx))),
                                     )
                                     .when(remote_muted, |d| {
-                                        d.child(div().flex().items_center().gap_1().text_xs().text_color(t::danger_text()).child(tw::icon("mic-off", px(11.)).text_color(t::danger_text())).words("muted"))
+                                        // (The microphone is on their picture, right beside it.)
+                                        d.child(div().id("call-peer-muted").text_xs().text_color(t::danger_text()).child(tw::line(WORDS.muted.text(), px(16.))).says(WORDS.muted.text()))
                                     }),
                             )
                             .child(
@@ -426,9 +429,9 @@ impl GuildApp {
                                     .ml_auto()
                                     .flex()
                                     .gap_2()
-                                    .child(ctl("call-mute", if muted { "mic-off" } else { "mic" }, if muted { "Unmute" } else { "Mute" }, muted, false).on_click(cx.listener(|this, _, _, cx| this.toggle_call_mute(cx))))
+                                    .child(ctl("call-mute", if muted { "mic-off" } else { "mic" }, if muted { WORDS.unmute.text() } else { WORDS.mute.text() }, muted, false).on_click(cx.listener(|this, _, _, cx| this.toggle_call_mute(cx))))
                                     .children(deafen_btn)
-                                    .child(ctl("call-hangup", "phone-off", "Hang Up", false, true).on_click(cx.listener(|this, _, _, cx| this.hang_up(cx)))),
+                                    .child(ctl("call-hangup", "phone-off", WORDS.hang_up.text(), false, true).on_click(cx.listener(|this, _, _, cx| this.hang_up(cx)))),
                             ),
                     )
                     .children(video_row)

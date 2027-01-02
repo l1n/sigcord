@@ -189,6 +189,15 @@ void main() {
     expect(at(tester, 'and one line in English').$2.left, lessThan(20));
   });
 
+  testWidgets('a quote has its bar where its words start', (tester) async {
+    await show(tester, drawn(post('רשימה')));
+    // (The bar is 4 wide and 10 from them.)
+    final quote = tester.getRect(find.byKey(const ValueKey('quoted-3')));
+    expect(at(tester, 'הינשוף').$2.right, moreOrLessEquals(quote.right - 14, epsilon: 1));
+    final border = (tester.widget<Container>(find.byKey(const ValueKey('quoted-3'))).decoration! as BoxDecoration).border! as Border;
+    expect((border.left.width, border.right.width), (0, 4));
+  });
+
   testWidgets('the largest text fits the narrowest phone', (tester) async {
     await show(tester, Column(children: [for (final m in posts) drawn(m)]), text: 3.1, width: 320);
     expect(tester.takeException(), isNull);

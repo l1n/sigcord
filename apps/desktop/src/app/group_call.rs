@@ -5,6 +5,7 @@
 //! a time; clicking another voice channel switches, as Discord does.
 
 use super::*;
+use guild_core::chat_pages::calls::WORDS;
 use guild_core::calls::words::place_label;
 use guild_core::calls::{CallInput, CallPerson, GroupCallPhase, VideoFrom};
 
@@ -38,7 +39,7 @@ impl GuildApp {
                 }
             }
         }
-        let title = self.client.group_info(g).map(|i| i.title).filter(|t| !t.is_empty()).unwrap_or_else(|| "Group call".into());
+        let title = self.client.group_info(g).map(|i| i.title).filter(|t| !t.is_empty()).unwrap_or_else(|| place_label("", None));
         (title, None, None)
     }
 
@@ -231,9 +232,10 @@ impl GuildApp {
     }
 
     /// A group chat's (or a voice channel's chat's) header button: Start
-    /// call, Join call when someone's in it, In call when we are.
+    /// call, Join call when someone's in it, In call when we are. None once
+    /// its Signal group has ended.
     pub(super) fn render_group_call_button(&mut self, ch: &ChannelView, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !matches!(ch.kind.as_str(), "group" | "voice" | "stage") || !ch.joined || ch.request || ch.blocked {
+        if !matches!(ch.kind.as_str(), "group" | "voice" | "stage") || !ch.joined || ch.request || ch.blocked || ch.ended {
             return None;
         }
         if self.call.engine.is_none() {
@@ -288,18 +290,14 @@ impl GuildApp {
         })
     }
 
-    /// The panel above your name in a group call: "Voice Connected", where,
-    /// Mute and Disconnect.
+    /// The panel above your name in a group call: "Voice connected", where,
+    /// Mute and Leave.
     pub(super) fn render_group_panel(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let panel = || div().px_2().py_2().bg(t::panel()).border_b_1().border_color(t::border()).flex().flex_col().gap_1();
         if let Some(l) = self.call.state.live.as_ref() {
             let (g, muted, deaf) = (l.group.clone(), l.mute.mic_off(), l.mute.deafened());
-            let (status, color) = match l.phase {
-                GroupCallPhase::Joined => ("Voice Connected", t::green()),
-                GroupCallPhase::Reconnecting => ("Reconnecting…", t::warning()),
-                GroupCallPhase::Waiting => (guild_core::calls::screen::group_status(&l.phase), t::warning()),
-                _ => ("Connecting…", t::warning()),
-            };
+            let status = guild_core::calls::screen::group_status(&l.phase);
+            let color = if l.phase == GroupCallPhase::Joined { t::green() } else { t::warning() };
             let (channel, server, sid) = self.call_place(&g);
             let place = place_label(&channel, server.as_deref());
             let ctl = |id: &'static str, icon: &'static str, tip: &'static str, on: bool| {
@@ -339,8 +337,8 @@ impl GuildApp {
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(color)
-                            .child(tw::icon("audio-lines", px(16.)).text_color(color))
-                            .child(status),
+                            .child(div().flex_none().child(tw::icon("audio-lines", px(16.)).text_color(color)))
+                            .child(div().flex_1().min_w(px(0.)).child(status)),
                     )
                     .child(
                         div()
@@ -362,7 +360,7 @@ impl GuildApp {
                                             .cursor_pointer()
                                             .hover(|s| s.underline().text_color(t::text()))
                                             .child(tw::line(&place, px(14.)))
-                                            .says_tip(if has_view { "Open call" } else { "Open chat" })
+                                            .says_tip(if has_view { guild_core::stage_words::OPEN_CALL.text() } else { WORDS.open_chat.text() })
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 if !this.call.links.contains_key(&open.2) {
                                                     this.navigate(open.0.clone(), open.1.clone(), cx);
@@ -373,7 +371,7 @@ impl GuildApp {
                                             })),
                                     ),
                             )
-                            .child(ctl("group-mute", if muted { "mic-off" } else { "mic" }, if muted { "Unmute" } else { "Mute" }, muted).on_click(cx.listener(|this, _, _, cx| this.toggle_group_mute(cx))))
+                            .child(ctl("group-mute", if muted { "mic-off" } else { "mic" }, if muted { WORDS.unmute.text() } else { WORDS.mute.text() }, muted).on_click(cx.listener(|this, _, _, cx| this.toggle_group_mute(cx))))
                             .children(deafen_btn)
                             .child(
                                 div()
@@ -387,7 +385,7 @@ impl GuildApp {
                                     .cursor_pointer()
                                     .hover(|s| s.bg(t::hover_strong()))
                                     .child(tw::icon("phone-off", px(18.)).text_color(t::text()))
-                                    .says_tip("Disconnect")
+                                    .says_tip(WORDS.leave.text())
                                     .on_click(cx.listener(|this, _, _, cx| this.leave_group_call(cx))),
                             ),
                     )

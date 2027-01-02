@@ -11,7 +11,7 @@
 //! files: name length (u16 LE), name, size (u64 LE), bytes; then a zero
 //! name length.
 
-use crate::lang::Word;
+use crate::lang::{self, Word};
 use crate::{tr, word};
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -308,7 +308,7 @@ pub fn why(e: &io::Error) -> String {
 pub fn not_restored(e: &crate::client_error::ClientError) -> String {
     match e {
         crate::client_error::ClientError::Io(why) => tr!("Couldn't read the backup: {why}."),
-        e => tr!("Couldn't restore: {why}.", in "a backup, and why it can't be", why = e.user_text(0)),
+        e => lang::ended(&lang::because(tr!("Couldn't restore", in "a backup, before why it can't be"), &lang::after_colon(&e.user_text(0)))),
     }
 }
 

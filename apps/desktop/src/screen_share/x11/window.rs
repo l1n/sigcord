@@ -8,6 +8,8 @@
 //! again. That's when we first ask, at each new size, and when it's back
 //! from being minimised. So we keep count of what's been drawn since (the
 //! Damage extension), and the rest is never sent.
+//!
+//! Not translated: causes for us.
 
 use super::*;
 use guild_core::capture::SeenWindow;

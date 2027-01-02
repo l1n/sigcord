@@ -114,10 +114,12 @@ impl GuildApp {
         let copied = first_number.as_deref().is_some_and(just_copied);
         let peer = c.aci.clone();
         card(id, c, photo)
+            .max_w(px(self.in_message(340.)))
             .when(peer.is_some() || first_number.is_some(), |d| {
                 d.child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .gap_2()
                         .pt_1()
                         .when_some(peer, |d, aci| {
@@ -160,11 +162,12 @@ fn card(id: usize, c: &ContactView, photo: Option<AnyElement>) -> Stateful<Div> 
             .gap_2()
             .text_sm()
             .child(tw::icon(icon, px(14.)).text_color(t::muted()))
-            .child(div().text_color(t::text()).child(SharedString::from(value.to_string())))
+            .child(div().debug_selector(|| format!("contact-{icon}")).min_w(px(0.)).text_color(t::text()).child(SharedString::from(value.to_string())))
             .when(!label.is_empty(), |d| d.child(div().text_xs().text_color(t::faint()).child(SharedString::from(label.to_string()))))
     };
     div()
         .id(("contact-card", id))
+        .debug_selector(|| "box-contact".into())
         .w(px(340.))
         .mt_1()
         .p_3()
@@ -217,7 +220,9 @@ pub(super) fn contact_preview(c: &ContactView, face: Option<Div>) -> AnyElement 
 /// A payment or gift badge: what happened, and that the phone has it.
 fn notice(s: &SpecialView) -> AnyElement {
     div()
+        .debug_selector(|| "box-notice".into())
         .w(px(340.))
+        .max_w_full()
         .mt_1()
         .px_4()
         .py_3()

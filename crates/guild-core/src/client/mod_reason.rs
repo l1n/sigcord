@@ -10,7 +10,7 @@ impl Client {
     pub async fn kick_with_reason(&self, server: &ServerId, who: &Aci, reason: &str) -> CResult<()> {
         self.edit(server, |m| {
             if m.members.remove(who).is_none() {
-                return Err(ClientError::Invalid(word!("not a member", in "why something in a server didn't work: this person isn't in it").into()));
+                return Err(ClientError::Invalid(refusals::NOT_IN.into()));
             }
             m.removed.insert(who.clone());
             m.reason = ChangeReason(clean(reason));
@@ -39,7 +39,7 @@ impl Client {
     /// post or react.
     pub async fn timeout_with_reason(&self, server: &ServerId, who: &Aci, until: Option<u64>, reason: &str) -> CResult<()> {
         self.edit(server, |m| {
-            let mm = m.members.get_mut(who).ok_or_else(|| ClientError::Invalid(word!("not a member", in "why something in a server didn't work: this person isn't in it").into()))?;
+            let mm = m.members.get_mut(who).ok_or_else(|| ClientError::Invalid(refusals::NOT_IN.into()))?;
             mm.timeout_until = until;
             m.reason = ChangeReason(clean(reason));
             Ok(())

@@ -22,13 +22,13 @@ impl Engine {
         Some(discord::read(&text, &ranges))
     }
 
-    /// A quoted post's words: as the post itself shows them, for a quote of
-    /// ours has an address after each link's.
+    /// A quoted post's words, its spoilers covered: as the post itself shows
+    /// them, for a quote of ours has an address after each link's.
     pub(super) fn discord_quoted(&self, m: Option<&Manifest>, g: &GroupId, q: &Quote) -> Option<String> {
         let quoted = Self::discord_post(m?, g, &q.author, &q.text, &q.ranges)?;
         let post = self.lookup(&MessageRef { group: *g, author: q.author.clone(), sent_at: q.sent_at }).filter(|p| !p.deleted && !p.edited);
         let post = post.and_then(|p| Self::discord_post(m?, g, &p.author, &p.body, &p.ranges));
-        Some(discord::words(&post.unwrap_or(quoted)))
+        Some(discord::covered(&post.unwrap_or(quoted)))
     }
 
     /// A message's text as it's quoted or given to someone else, who may

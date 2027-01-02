@@ -168,6 +168,10 @@ class Release:
         there = subprocess.run([self.dev, "ci", "passed"], cwd=self.root, stdin=subprocess.DEVNULL, capture_output=True, text=True)
         if there.returncode == 0:
             self.say("  " + there.stdout.strip() + "; here only what a Mac alone can test")
+        else:
+            # Minutes more, and maybe only for a push somebody forgot.
+            self.say("  ✗ THE LONG WAY: all of test-all runs on this Mac, because GitHub's word for it is missing:\n    "
+                     + ((there.stderr + there.stdout).strip() or f"./dev ci passed: exit {there.returncode}").replace("\n", "\n    "))
         self.run("test-all", self.dev, "test-all", *(["--mac"] if there.returncode == 0 else []))
 
     def smoke(self):

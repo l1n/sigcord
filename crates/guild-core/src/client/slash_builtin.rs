@@ -384,7 +384,7 @@ impl Client {
                 ranges.sort_by_key(|r| (r.start, r.length));
             }
         }
-        let quote = reply_to.map(|r| self.quote_of(r)).transpose()?;
+        let quote = reply_to.map(|r| self.quote_of(group, r)).transpose()?;
         let msg = self.with_timer(group, OutgoingMessage { body, ranges, quote, ..Default::default() });
         self.slowmode_queued(group)?;
         self.note_text(group, &msg.body);

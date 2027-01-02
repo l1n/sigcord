@@ -829,7 +829,10 @@ publish() {
   local i
   for i in "${!q_text[@]}"; do
     post "${q_text[i]}" "${q_file[i]}" || die "✗ the ${q_kind[i]} post failed; nothing recorded for it."
-    if [ "$send" = 1 ]; then record "${q_kind[i]}" "${q_rec[i]}"; fi
+    if [ "$send" = 1 ]; then
+      record "${q_kind[i]}" "${q_rec[i]}"
+      [ "${q_kind[i]}" != mac ] || bash "$mac_publish" --published "${q_file[i]}" || echo "  (its older zips are still there)"
+    fi
   done
   [ "$send" != 1 ] || echo "Recorded in $(tilde "$published")."
   dry_note

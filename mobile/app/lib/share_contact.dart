@@ -13,6 +13,7 @@ import 'package:flutter/services.dart';
 import 'dms.dart';
 import 'emoji.dart';
 import 'pure.dart';
+import 'reply_privately.dart' show replyRef;
 import 'special.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -29,7 +30,7 @@ Future<void> showShareContact(BuildContext context, GuildStore store, {String? s
         to: {
           'group': thread == null ? store.group : thread['group'],
           if (thread != null) ...{'server': server, 'thread': thread['id']},
-          if (reply != null) 'reply_to': {'author': reply['author'], 'sent_at': reply['sent_at']},
+          if (reply != null) 'reply_to': replyRef(reply),
         },
         onSent: reply == null ? null : () => replied?.call(reply),
       ),

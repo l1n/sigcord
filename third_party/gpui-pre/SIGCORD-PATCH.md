@@ -60,6 +60,12 @@ but for the lines that call it.
   accessibility tree a test reads has each one's bounds, which GPUI already
   gives the system. The test that all there is to press stays in reach in
   the smallest window goes by them (`clicks_ui_tests/small_window.rs`).
+  Each also has `within`, what cuts it off: the masks it's drawn in, without
+  an edge on an axis that scrolls (`push_within` in `src/window/a11y.rs`,
+  called where a div, a list and a uniform list put their mask on). With
+  `Window::debug_a11y_ask` a window of the app's own has the tree too, so
+  the demo looks for controls that are cut off in every state it draws
+  (`apps/desktop/src/cut_off.rs`). `within` is kept in debug builds only.
 
 - **Text from right to left, wrapped** (`src/text_system/both_ways.rs`, new;
   called in `line_layout.rs`, `layout_wrapped_line`, and `line.rs`). GPUI
@@ -68,6 +74,10 @@ but for the lines that call it.
   a letter of those scripts in it, and only if it wraps, it's cut as it's
   read, each row is shaped by itself, and the rows start at the right edge
   if its first letter says so (`WrappedLineLayout::from_right`).
+  And `from_the_left`, for every line shaped: Linux's shaper gives the
+  glyphs of one that starts at the right from there, where all that reads
+  them wants them from the left, as macOS and Windows give them. No width
+  was found in such a line, and it never took a second row.
 
 At a zoom of 1 nothing is turned: the values go through as they came.
 

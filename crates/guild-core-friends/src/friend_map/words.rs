@@ -145,6 +145,32 @@ pub fn went(last: Option<u64>, failing: bool, located: bool, now: u64) -> String
     }
 }
 
+/// Over a trip of ours that's being picked; `name` as `places::said` has it.
+pub fn way_to(name: &str) -> String {
+    tr!("On my way to {name}", in "you, to a friend or a place")
+}
+
+/// How a trip of ours goes: where to, how far it still is, and how long.
+pub fn trip(name: &str, distance_m: Option<f64>, eta_s: Option<u32>) -> String {
+    let far = distance_m.map(|m| tr!("{distance} as the crow flies", in "how far it still is: 1.3 km as the crow flies", distance = distance(m)));
+    lang::facts([Some(way_to(name)), far, eta_s.map(eta)].into_iter().flatten())
+}
+
+/// Under it on the computer: who's been told.
+pub fn can_follow(names: &[&str]) -> String {
+    tr!("{names} can follow you precisely until you arrive.", in "on a trip of yours: friends", names = lang::list(names))
+}
+
+/// How much of the map we've been to, in squares.
+pub fn squares(n: usize) -> String {
+    tr_n!(n, "1 square of about 1 ha explored", "{n} squares of about 1 ha explored", in "the streets you've been to; ha: hectare")
+}
+
+/// And how much of the square around us; `percent`: "12%".
+pub fn around_us(percent: &str) -> String {
+    tr!("{percent} of the area around you explored", in "how much of the map somebody has been to")
+}
+
 /// A buzz that went, said to us.
 pub fn buzzed(name: &str) -> String {
     tr!("Buzzed {name}", in "their phone buzzed because you pressed a button")
@@ -158,7 +184,7 @@ pub fn buzz_failed(name: &str, e: &BackendError) -> String {
 /// Something else that didn't go: `couldnt` is "Couldn't ask Ada".
 pub fn not_sent(couldnt: String, e: &BackendError) -> String {
     match e {
-        BackendError::Unsupported(_) | BackendError::RateLimited { .. } | BackendError::Challenge(_) => lang::because(&couldnt, &e.to_string()),
+        BackendError::Unsupported(_) | BackendError::RateLimited { .. } | BackendError::Challenge(_) => lang::because(&couldnt, &e.user_text()),
         _ => lang::sentences([lang::ended(&couldnt).as_str(), tr!("Check your connection and try again.")]),
     }
 }
@@ -290,7 +316,7 @@ mod tests {
         assert_eq!(moment(&MapEvent::Sticker { from: ada.clone(), emoji: String::new(), by_pin: false }, name).unwrap().1, "At a spot on the friend map");
         assert_eq!(moment(&MapEvent::Watching { by: ada }, name), None);
         assert_eq!(buzz_failed("Ada", &BackendError::Other("io".into())), "Couldn't buzz Ada. Check your connection and try again.");
-        assert_eq!(buzz_failed("Ada", &BackendError::RateLimited { retry_after: None }), "Couldn't buzz Ada: Signal is limiting how fast this device sends");
+        assert_eq!(buzz_failed("Ada", &BackendError::RateLimited { retry_after: None }), "Couldn't buzz Ada: Signal is limiting how fast this device sends.");
     }
 
     #[test]
@@ -338,6 +364,21 @@ mod tests {
             ("together", "With you now · together 2 times"),
         ];
         assert_eq!(said, want.map(|(i, t)| (i, t.to_string())));
+    }
+
+    #[test]
+    fn a_trip_of_ours() {
+        assert_eq!(trip("Ada", Some(1290.), Some(600)), "On my way to Ada · 1.3 km as the crow flies · about 10 min");
+        assert_eq!(trip("Ada", None, None), way_to("Ada"));
+        assert_eq!(can_follow(&["Ada", "Grace"]), "Ada and Grace can follow you precisely until you arrive.");
+        assert_eq!((squares(1), squares(40)), ("1 square of about 1 ha explored".into(), "40 squares of about 1 ha explored".into()));
+        // Each whole, whatever the language.
+        lang::with(lang::MADE_UP, || {
+            let whole = |s: &str| assert!(s.starts_with('[') && s.ends_with(']') && s.matches('[').count() == 1, "{s}");
+            let trip = trip("x", Some(1290.), Some(600));
+            assert_eq!(trip.split(" · ").inspect(|s| assert!(s.starts_with('[') && s.ends_with(']'), "{s}")).count(), 3);
+            [way_to("x"), can_follow(&["x"]), squares(3), around_us("12%")].iter().for_each(|s| whole(s));
+        });
     }
 
     /// Said in two places, on its own and after the temperature: the same

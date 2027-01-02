@@ -250,7 +250,7 @@ impl Engine {
 
     fn want(&mut self, server: ServerId, mut w: Wanted) {
         let now = self.wall();
-        if !w.again && self.files.asking(&w.of, now) {
+        if !w.again && self.files.under_way(&w.of, now) {
             // Wanted lately: it goes before those scrolled past since.
             if let Some(q) = self.files.waiting.get_mut(&server) {
                 if let Some(mut had) = q.iter().position(|x| x.of == w.of).and_then(|i| q.remove(i)) {
@@ -602,12 +602,7 @@ impl Engine {
     /// Whether a file is being asked for now, and of whom.
     pub fn file_asked(&self, of: &str) -> Option<Standing> {
         let now = self.wall();
-        if self.files.asking(of, now) {
-            return Some(Standing::AskingMembers);
-        }
-        // Until it's been said that it's over (`files_due`).
-        let late = |f: &Ask| f.of == of && !f.came && f.until != 0;
-        if self.files.ending.contains(of) || self.files.kept.asked.iter().flat_map(|a| &a.files).any(late) {
+        if self.files.under_way(of, now) {
             return Some(Standing::AskingMembers);
         }
         self.files.phone.iter().any(|p| p.of == of).then_some(Standing::AskingPhone)
@@ -617,6 +612,12 @@ impl Engine {
 impl Files {
     fn asking(&self, of: &str, now: u64) -> bool {
         self.waiting.values().flatten().any(|w| w.of == of) || self.kept.asked.iter().flat_map(|a| &a.files).any(|f| f.of == of && !f.came && f.until > now)
+    }
+
+    /// The same until it's been said that it's over (`files_due`).
+    fn under_way(&self, of: &str, now: u64) -> bool {
+        let late = |f: &Ask| f.of == of && !f.came && f.until != 0;
+        self.asking(of, now) || self.ending.contains(of) || self.kept.asked.iter().flat_map(|a| &a.files).any(late)
     }
 
     fn heard_of(&mut self, id: &str) -> &mut Heard {

@@ -85,3 +85,8 @@ pub fn shown(doc: &Doc) -> (String, Vec<BodyRange>) {
 pub fn words(doc: &Doc) -> String {
     view::words(doc)
 }
+
+/// The same with what's behind a spoiler covered ([`crate::rich::covered`]).
+pub fn covered(doc: &Doc) -> String {
+    view::covered(doc)
+}

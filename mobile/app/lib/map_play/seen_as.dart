@@ -8,6 +8,7 @@ import 'dart:async';
 // ignore: deprecated_member_use (the SDK's Material, kept on purpose: see DESIGN.md)
 import 'package:flutter/material.dart';
 
+import '../fit_title.dart';
 import '../map_gates.dart' show PersonRules;
 import '../map_host.dart' show MapSource;
 import '../pure.dart';
@@ -132,7 +133,7 @@ class _SeenAsScreenState extends State<SeenAsScreen> {
     final items = rowsOf(story?['items']);
     return Scaffold(
       backgroundColor: Palette.chat,
-      appBar: AppBar(title: Text(s?['title'] as String? ?? '')),
+      appBar: AppBar(title: FitTitle(s?['title'] as String? ?? '')),
       body: Column(children: [
         Expanded(child: SeenMap(src: widget.src, seen: s, face: widget.face)),
         Material(

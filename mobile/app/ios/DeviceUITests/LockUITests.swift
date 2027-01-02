@@ -192,7 +192,7 @@ final class LockUITests: DemoUITestCase {
     XCTAssertTrue(having("Connected").waitForExistence(timeout: 20), app.debugDescription)
     onlyTheLock("in the call", but: ["Ada"])
     shot("in-the-call")
-    app.buttons["End"].tap()
+    app.buttons["Hang Up"].tap()
     // "Call ended" stands there a moment.
     let gone = NSPredicate(format: "exists == false")
     expectation(for: gone, evaluatedWith: having("Ada"))

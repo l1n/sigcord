@@ -44,6 +44,7 @@ impl Playback {
         {
             // aplay reads only WAV, and plays anything else as noise.
             if program() == Some("aplay") && !is_wav(path) {
+                // Not translated: the caller opens it in another program.
                 return Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "aplay plays only WAV"));
             }
             spawn(path).map(Playback::Program)
@@ -135,6 +136,7 @@ fn on_path(name: &str) -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(windows, allow(dead_code))]
 pub fn spawn(path: &Path) -> std::io::Result<Child> {
+    // Not translated: the caller opens it in another program.
     let prog = program().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no sound player program here"))?;
     Command::new(prog).arg(path).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
 }

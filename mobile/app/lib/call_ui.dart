@@ -31,6 +31,8 @@ import 'system_bars.dart' show BehindBars;
 import 'theme.dart';
 import 'video.dart';
 
+String _w(String word) => Pure.chat('calls', word);
+
 /// Full-screen calls stay dark in every theme, as Discord's do; text on
 /// that backdrop uses Dark's colours.
 const _night = darkPalette;
@@ -143,7 +145,7 @@ class _StartCallSheetState extends State<StartCallSheet> {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Palette.header)),
                 const SizedBox(height: 2),
-                Text('Start a voice call · ${widget.members.length} members', style: TextStyle(color: Palette.muted, fontSize: 13.5)),
+                Text(Pure.chatLine('starting_call', {'members': widget.members.length}), style: TextStyle(color: Palette.muted, fontSize: 13.5)),
               ]),
             ),
           ]),
@@ -165,11 +167,10 @@ class _StartCallSheetState extends State<StartCallSheet> {
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             value: ring,
-            activeThumbColor: Palette.green,
             onChanged: (v) => setState(() => ring = v),
             secondary: Icon(ring ? Icons.notifications_active_rounded : Icons.notifications_off_outlined, color: Palette.header),
-            title: Text('Ring members', style: TextStyle(color: Palette.header, fontWeight: FontWeight.w600)),
-            subtitle: Text(ring ? 'Their phones ring, as Signal’s do.' : 'They see the call in the chat.',
+            title: Text(_w('ring'), style: TextStyle(color: Palette.header, fontWeight: FontWeight.w600)),
+            subtitle: Text(_w(ring ? 'rings' : 'rings_not'),
                 style: TextStyle(color: Palette.muted, fontSize: 13)),
           ),
           const SizedBox(height: 10),
@@ -177,7 +178,7 @@ class _StartCallSheetState extends State<StartCallSheet> {
             style: FilledButton.styleFrom(backgroundColor: Palette.green, padding: const EdgeInsets.symmetric(vertical: 14)),
             onPressed: () => Navigator.pop(context, ring),
             icon: const Icon(Icons.call_rounded),
-            label: const Text('Start call', style: TextStyle(fontWeight: FontWeight.w700)),
+            label: Text(Pure.callButton('group', widget.title)['label'] as String, style: const TextStyle(fontWeight: FontWeight.w700)),
           ),
         ]),
       ),
@@ -346,12 +347,9 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
   }
 
   String _groupStatus() => switch (calls.groupPhase) {
-        'connecting' => 'Connecting…',
-        'joining' => 'Joining…',
-        'reconnecting' => 'Reconnecting…',
-        'waiting' => calls.waitingWords,
-        'joined' => 'Voice connected · ${Pure.clock(DateTime.now().difference(calls.joinedAt ?? DateTime.now()).inMilliseconds)}',
-        _ => 'Call ended',
+        'joined' => Pure.facts([calls.groupStatus, Pure.clock(DateTime.now().difference(calls.joinedAt ?? DateTime.now()).inMilliseconds)]),
+        '' => _w('ended'),
+        _ => calls.groupStatus,
       };
 
   @override
@@ -373,26 +371,32 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
                 padding: const EdgeInsets.fromLTRB(4, 4, 12, 0),
                 child: Row(children: [
                   IconButton(
-                    tooltip: 'Back to the chat',
+                    tooltip: Pure.spoken('back_to_chat'),
                     icon: Icon(Icons.keyboard_arrow_down_rounded, size: 30, color: _night.header),
                     onPressed: () => Navigator.of(context).maybePop(),
                   ),
-                  const Spacer(),
-                  Icon(Icons.lock_rounded, size: 13, color: _night.muted),
-                  const SizedBox(width: 4),
-                  Text('End-to-end encrypted', style: TextStyle(color: _night.muted, fontSize: 12.5)),
+                  Expanded(
+                    child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                      Icon(Icons.lock_rounded, size: 13, color: _night.muted),
+                      const SizedBox(width: 4),
+                      // On two lines rather than push the buttons out.
+                      Flexible(
+                        child: Text(_w('encrypted'), maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: _night.muted, fontSize: 12.5)),
+                      ),
+                    ]),
+                  ),
                   if (calls.service.canShareScreen && _canSend)
                     IconButton(
-                      tooltip: calls.screenOn ? 'Stop sharing your screen' : 'Share your screen',
+                      tooltip: _w(calls.screenOn ? 'stop_share' : 'share'),
                       icon: Icon(calls.screenOn ? Icons.stop_screen_share_rounded : Icons.screen_share_outlined,
                           color: calls.screenOn ? Palette.green : _night.header),
                       onPressed: _shareScreen,
                     ),
                   if (calls.link != null)
                     IconButton(
-                      tooltip: 'Copy the call link',
+                      tooltip: Pure.callLinkWords['copy'] as String,
                       icon: Icon(Icons.link_rounded, color: _night.header),
-                      onPressed: () => copyText(calls.link!, 'Call link copied.', store.showNotice, what: Copying.link),
+                      onPressed: () => copyText(calls.link!, '${Pure.callLinkWords['copied']}.', store.showNotice, what: Copying.link),
                     ),
                   if (calls.stage && calls.moderator && _stageChannel != null)
                     PopupMenuButton<String>(
@@ -433,19 +437,27 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
                     ),
                     Positioned(
                       left: 12,
+                      right: 12,
                       bottom: 12,
-                      child: Container(
+                      child: Align(alignment: Alignment.centerLeft, child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                         decoration: BoxDecoration(color: const Color(0xB3000000), borderRadius: BorderRadius.circular(10)),
                         child: Row(mainAxisSize: MainAxisSize.min, children: [
                           if (calls.remoteMuted)
                             const Padding(
                                 padding: EdgeInsets.only(right: 4), child: Icon(Icons.mic_off_rounded, size: 15, color: Colors.white)),
-                          EmojiText(calls.remoteScreen ? '$name’s screen' : name,
-                              store: store, ours: true, style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600)),
+                          // (The name gives way, not how long it's been.)
+                          Flexible(
+                            child: EmojiText(calls.remoteScreen ? Pure.chatLine('their_screen', {'name': name}) : name,
+                                store: store,
+                                ours: true,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600)),
+                          ),
                           Text('  ·  ${calls.directStatus}', style: const TextStyle(color: Colors.white70, fontSize: 13)),
                         ]),
-                      ),
+                      )),
                     ),
                   ]),
                 ),
@@ -485,7 +497,10 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
         const SizedBox(height: 22),
         EmojiText(name, store: store, style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: _night.header)),
         const SizedBox(height: 8),
-        Text(calls.directStatus, style: TextStyle(fontSize: 16, color: _night.text)),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Text(calls.directStatus, textAlign: TextAlign.center, style: TextStyle(fontSize: 16, color: _night.text)),
+        ),
         if (calls.remoteMuted && calls.phase == 'connected') ...[
           const SizedBox(height: 14),
           Container(
@@ -494,7 +509,10 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               Icon(Icons.mic_off_rounded, size: 16, color: _night.header),
               const SizedBox(width: 6),
-              EmojiText('$name is muted', store: store, ours: true, style: TextStyle(color: _night.header, fontSize: 13.5)),
+              Flexible(
+                child: EmojiText(Pure.chatLine('is_muted', {'name': name}),
+                    store: store, ours: true, style: TextStyle(color: _night.header, fontSize: 13.5)),
+              ),
             ]),
           ),
         ],
@@ -519,7 +537,7 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
     final ch = _stageChannel;
     if (ch == null || !calls.moderator) return;
     final up = calls.speakers.contains(aci);
-    final name = aci == store.me ? 'You' : store.nameOf(aci);
+    final name = aci == store.me ? Pure.notice('you') : store.nameOf(aci);
     // Core's words, the computer's too.
     final words = Pure.stagePerson(speaking: up, hand: calls.hands.contains(aci), me: aci == store.me);
     await showRows<void>(context, (ctx) => [
@@ -607,21 +625,28 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
               VideoView(feed: calls.service.feed(aci: aci, demux: p['demux'] as int?, screen: true, label: name), fit: BoxFit.contain),
               Positioned(
                 left: 10,
+                right: 10,
                 top: 10,
-                child: Container(
+                child: Align(alignment: Alignment.centerLeft, child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(color: const Color(0xB3000000), borderRadius: BorderRadius.circular(8)),
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                       decoration: BoxDecoration(color: Palette.dangerFill, borderRadius: BorderRadius.circular(4)),
-                      child: const Text('LIVE', style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w800)),
+                      child: Text(_w('live'), style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w800)),
                     ),
                     const SizedBox(width: 6),
-                    EmojiText('$name’s screen',
-                        store: store, ours: true, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                    Flexible(
+                      child: EmojiText(Pure.chatLine('their_screen', {'name': name}),
+                          store: store,
+                          ours: true,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                    ),
                   ]),
-                ),
+                )),
               ),
             ]),
           ),
@@ -696,7 +721,7 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
             size: 22),
         const SizedBox(width: 6),
         Flexible(
-          child: EmojiText(calls.title ?? 'Group call',
+          child: EmojiText(calls.title ?? Pure.callPlaceLabel(''),
               store: store,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -709,69 +734,76 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
               fontSize: 14.5, color: calls.groupPhase == 'joined' ? const Color(0xFF3BD67F) : _night.text, fontWeight: FontWeight.w600)),
       if (calls.stage && calls.audience)
         Padding(
-          padding: const EdgeInsets.only(top: 4),
-          child: Text(Pure.stageWords['audience_note'] as String, style: TextStyle(color: _night.muted)),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+          child: Text(Pure.stageWords['audience_note'] as String, textAlign: TextAlign.center, style: TextStyle(color: _night.muted)),
         ),
-      JoinRequests(store: store),
-      const SizedBox(height: 14),
       Expanded(
-        child: layout.presenter != null
-            ? _presenting(layout)
-            : LayoutBuilder(builder: (context, box) => CustomScrollView(slivers: [
-                if (!calls.stage)
-                  _grid(everyone, room: box.biggest)
-                else ...[
-                  _section(stageLines['speakers'] as String),
-                  if (speakers.isEmpty)
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-                        child: Text(stageLines['empty'] as String, style: TextStyle(color: _night.muted)),
-                      ),
-                    ),
-                  _grid(speakers),
-                  _section(stageLines['audience'] as String),
-                  _grid(audience, aspect: 0.85),
-                ],
-                const SliverToBoxAdapter(child: SizedBox(height: callTileGap)),
-              ])),
+        child: LayoutBuilder(builder: (context, rest) => Column(children: [
+          // (Of what's left under the title, for letters twice as large.)
+          ConstrainedBox(constraints: BoxConstraints(maxHeight: rest.maxHeight * 0.6), child: JoinRequests(store: store)),
+          SizedBox(height: math.min(14, rest.maxHeight * 0.4)),
+          Expanded(child: _tiles(layout, everyone, speakers, audience, stageLines)),
+        ])),
       ),
-      if (calls.people.isEmpty && calls.groupPhase == 'joined')
+      if (calls.people.isEmpty && calls.groupPhase == 'joined' && !picking && !showActivities)
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
-          child: Text('No one else is here yet.', style: TextStyle(color: _night.muted)),
+          child: Text(_w('alone'), textAlign: TextAlign.center, style: TextStyle(color: _night.muted)),
         ),
     ]);
   }
 
+  Widget _tiles(TileLayout layout, List<Map<String, dynamic>> everyone, List<Map<String, dynamic>> speakers,
+          List<Map<String, dynamic>> audience, Map<String, dynamic> stageLines) =>
+      layout.presenter != null
+          ? _presenting(layout)
+          : LayoutBuilder(builder: (context, box) => CustomScrollView(slivers: [
+              if (!calls.stage)
+                _grid(everyone, room: box.biggest)
+              else ...[
+                _section(stageLines['speakers'] as String),
+                if (speakers.isEmpty)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+                      child: Text(stageLines['empty'] as String, style: TextStyle(color: _night.muted)),
+                    ),
+                  ),
+                _grid(speakers),
+                _section(stageLines['audience'] as String),
+                _grid(audience, aspect: 0.85),
+              ],
+              const SliverToBoxAdapter(child: SizedBox(height: callTileGap)),
+            ]));
+
   Widget _answer() => Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-        _RoundButton(icon: Icons.call_end_rounded, label: 'Decline', color: Palette.dangerFill, size: 72, onTap: () => calls.hangup()),
+        _RoundButton(icon: Icons.call_end_rounded, label: _w('decline'), color: Palette.dangerFill, size: 72, onTap: () => calls.hangup()),
         _RoundButton(
           icon: Icons.call_rounded,
-          label: 'Accept',
+          label: _w('accept'),
           color: Palette.green,
           size: 72,
           onTap: () => calls.accept().catchError((Object e) => store.showNotice('$e')),
         ),
       ]);
 
-  /// The call's buttons, each an equal share of the width and shrunk to
-  /// fit it (six of them don't fit a small phone at full size).
-  Widget _controls(bool group) => Row(children: [
-        for (final b in _controlButtons(group)) Expanded(child: FittedBox(fit: BoxFit.scaleDown, child: b)),
+  /// The call's buttons, each an equal share of the width, which they
+  /// shrink to (six of them don't fit a small phone at full size).
+  Widget _controls(bool group) => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (final b in _controlButtons(group)) Expanded(child: b),
       ]);
 
   List<Widget> _controlButtons(bool group) => [
         _RoundButton(
           icon: calls.speaker ? Icons.volume_up_rounded : Icons.phone_in_talk_rounded,
-          label: calls.speaker ? 'Speaker' : 'Phone',
+          label: _w('speaker'),
           on: calls.speaker,
           onTap: calls.toggleSpeaker,
         ),
         if (calls.canSendVideo && calls.phase != 'ended')
           _RoundButton(
             icon: calls.cameraOn ? Icons.videocam_rounded : Icons.videocam_off_rounded,
-            label: 'Camera',
+            label: _w('camera'),
             on: calls.cameraOn,
             onTap: () => calls.toggleCamera().catchError((Object e) => store.showNotice('$e')),
           ),
@@ -790,7 +822,7 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
         if (group)
           _RoundButton(
             icon: Icons.add_reaction_outlined,
-            label: 'React',
+            label: _w('react'),
             on: picking,
             onTap: () => setState(() {
               picking = !picking;
@@ -801,7 +833,7 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
         else if (calls.canVideoReact)
           _RoundButton(
             icon: Icons.add_reaction_outlined,
-            label: 'React',
+            label: _w('react'),
             on: picking && calls.sendingVideo,
             dim: calls.videoReactHint != null,
             onTap: () {
@@ -814,11 +846,11 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
             },
           ),
         if (calls.phase != 'ended')
-          _RoundButton(icon: Icons.rocket_launch_rounded, label: 'Activities', on: showActivities, onTap: _toggleActivities),
+          _RoundButton(icon: Icons.rocket_launch_rounded, label: _w('activities'), on: showActivities, onTap: _toggleActivities),
         _RoundButton(
           icon: Icons.call_end_rounded,
           // A stage's is Discord's Leave Quietly (core's), as the computer's.
-          label: calls.stage ? Pure.stageWords['leave'] as String : (group ? 'Leave' : 'End'),
+          label: calls.stage ? Pure.stageWords['leave'] as String : _w(group ? 'leave' : 'hang_up'),
           color: Palette.dangerFill,
           onTap: () {
             // Over already: only its end is still being said.
@@ -835,10 +867,12 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
       margin: const EdgeInsets.symmetric(horizontal: 16),
       padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
       decoration: BoxDecoration(color: Palette.sidebar, borderRadius: BorderRadius.circular(22)),
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
+      constraints: BoxConstraints(maxHeight: trayHeight(context)),
+      child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Row(children: [
           for (final r in quickReactionsOf(store).call)
-            Semantics(button: true, label: Pure.spokenDoes('react_with', r), child: InkResponse(
+            // (Smaller where letters twice as large wouldn't fit.)
+            Expanded(child: FittedBox(fit: BoxFit.scaleDown, child: Semantics(button: true, label: Pure.spokenDoes('react_with', r), child: InkResponse(
               radius: 24,
               onTap: () {
                 if (group) {
@@ -849,7 +883,7 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
                 setState(() => picking = false);
               },
               child: Padding(padding: const EdgeInsets.all(6), child: ExcludeSemantics(child: EmojiText(r, store: store, style: const TextStyle(fontSize: 26)))),
-            )),
+            )))),
         ]),
         if (sounds.isNotEmpty) ...[
           Padding(
@@ -857,7 +891,7 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
             child: Row(children: [
               Icon(Icons.graphic_eq_rounded, size: 15, color: Palette.muted),
               const SizedBox(width: 6),
-              Text('SOUNDBOARD', style: TextStyle(color: Palette.muted, fontSize: 11.5, fontWeight: FontWeight.w700, letterSpacing: 0.4)),
+              Text(_w('sounds_heading'), style: TextStyle(color: Palette.muted, fontSize: 11.5, fontWeight: FontWeight.w700, letterSpacing: 0.4)),
             ]),
           ),
           Wrap(spacing: 6, runSpacing: 6, alignment: WrapAlignment.center, children: [
@@ -875,7 +909,7 @@ class _CallScreenState extends State<CallScreen> with _Ticking {
               ),
           ]),
         ],
-      ]),
+      ])),
     );
   }
 }
@@ -928,17 +962,17 @@ class _PersonTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Said(
-        Pure.spokenInCall(aci == store.me ? 'You' : store.nameOf(aci),
+        Pure.spokenInCall(aci == store.me ? Pure.notice('you') : store.nameOf(aci),
             talking: speaking, hand: hand, video: feed != null, muted: muted, deafened: deafened),
         button: onTap != null,
         onTap: onTap,
-        actions: {if (onFlip != null) 'Flip camera': onFlip!},
+        actions: {if (onFlip != null) _w('flip'): onFlip!},
         child: _tile(context),
       );
 
   Widget _tile(BuildContext context) {
     final name = store.nameOf(aci);
-    final label = aci == store.me ? 'You' : name;
+    final label = aci == store.me ? Pure.notice('you') : name;
     final f = feed;
     if (f != null) {
       return Container(
@@ -1046,9 +1080,9 @@ class _FlipButton extends StatelessWidget {
         child: InkWell(
           customBorder: const CircleBorder(),
           onTap: onTap,
-          child: const Padding(
-            padding: EdgeInsets.all(6),
-            child: Icon(Icons.flip_camera_android_rounded, size: 18, color: Colors.white, semanticLabel: 'Flip camera'),
+          child: Padding(
+            padding: const EdgeInsets.all(6),
+            child: Icon(Icons.flip_camera_android_rounded, size: 18, color: Colors.white, semanticLabel: _w('flip')),
           ),
         ),
       );
@@ -1061,7 +1095,7 @@ List<Widget> micButtons(CallController calls, {required void Function(Object) on
       hand ??
           _RoundButton(
             icon: calls.muted ? Icons.mic_off_rounded : Icons.mic_rounded,
-            label: calls.muted ? 'Unmute' : 'Mute',
+            label: _w(calls.muted ? 'unmute' : 'mute'),
             turns: true,
             on: calls.muted,
             onTap: () => calls.toggleMute().catchError(onError),
@@ -1069,7 +1103,7 @@ List<Widget> micButtons(CallController calls, {required void Function(Object) on
       if (calls.service.canDeafen && calls.active)
         _RoundButton(
           icon: calls.deafened ? Icons.headset_off_rounded : Icons.headset_rounded,
-          label: calls.deafened ? 'Undeafen' : 'Deafen',
+          label: _w(calls.deafened ? 'undeafen' : 'deafen'),
           turns: true,
           on: calls.deafened,
           onTap: () => calls.toggleDeafen().catchError(onError),
@@ -1104,21 +1138,50 @@ class _RoundButton extends StatelessWidget {
       enabled: true,
       onTap: onTap,
       excludeSemantics: true,
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Material(
-          color: bg,
-          shape: const CircleBorder(),
-          child: InkWell(
-            customBorder: const CircleBorder(),
-            onTap: onTap,
-            child: SizedBox(width: size, height: size, child: Icon(icon, color: fg, size: size * 0.45)),
+      child: LayoutBuilder(builder: (context, box) {
+        final circle = math.min(size, box.maxWidth - 4);
+        return Column(mainAxisSize: MainAxisSize.min, children: [
+          Material(
+            color: bg,
+            shape: const CircleBorder(),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: onTap,
+              child: SizedBox(width: circle, height: circle, child: Icon(icon, color: fg, size: circle * 0.45)),
+            ),
           ),
-        ),
-        const SizedBox(height: 6),
-        Text(label, style: TextStyle(color: _night.text, fontSize: 12.5)),
-      ]),
+          const SizedBox(height: 6),
+          // (As far from the next one's as the circles are.)
+          _under(context, math.min(box.maxWidth - 4, size + 60)),
+        ]);
+      }),
     );
     return dim ? Opacity(opacity: 0.45, child: button) : button;
+  }
+
+  /// The label in [room]: on two lines where one won't do, and smaller
+  /// where its longest word won't, so the circles stay alike.
+  Widget _under(BuildContext context, double room) {
+    final usual = DefaultTextStyle.of(context).style;
+    final it = TextPainter(textDirection: Directionality.of(context), textScaler: MediaQuery.textScalerOf(context));
+    // (Measured again at each size: the space between letters is the
+    // theme's, and large letters are scaled less than small ones.)
+    var size = 12.5;
+    TextStyle style() => TextStyle(color: _night.text, fontSize: size, letterSpacing: (usual.letterSpacing ?? 0) * size / 12.5);
+    for (var i = 0; i < 4; i++) {
+      it
+        ..text = TextSpan(text: label, style: usual.merge(style()))
+        ..layout();
+      // (Half a point over: a width just enough isn't always.)
+      final over = it.minIntrinsicWidth / math.max(room - 0.5, 1);
+      if (over <= 1) break;
+      size /= over;
+    }
+    it.dispose();
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: room),
+      child: Text(label, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis, style: style()),
+    );
   }
 }
 
@@ -1291,6 +1354,31 @@ class _InCallBarState extends State<InCallBar> with _Ticking {
     if (mounted) setState(() {});
   }
 
+  /// "Lounge · 3 in call · 0:42": where there's no room, the name is cut,
+  /// not the time; and where the rest would leave it less than a third
+  /// (large letters), it's above the rest.
+  Widget _line(String what, String when) {
+    const style = TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14);
+    Widget text(String t, [int lines = 1]) =>
+        EmojiText(t, store: store, ours: true, maxLines: lines, overflow: TextOverflow.ellipsis, style: style);
+    final all = Pure.facts([what, when]);
+    // A language that puts them another way: in one.
+    if (!all.startsWith(what)) return text(all, 2);
+    final rest = all.substring(what.length);
+    return LayoutBuilder(builder: (context, box) {
+      final it = TextPainter(
+        text: TextSpan(text: rest, style: DefaultTextStyle.of(context).style.merge(style)),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout();
+      final beside = it.width <= box.maxWidth * 2 / 3;
+      it.dispose();
+      return beside
+          ? Row(children: [Flexible(child: text(what)), text(rest)])
+          : Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [text(what), text(when, 2)]);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = store.calls;
@@ -1300,20 +1388,21 @@ class _InCallBarState extends State<InCallBar> with _Ticking {
     final String what;
     final String when;
     if (c.inGroup) {
-      what = c.title ?? 'Group call';
+      what = c.title ?? Pure.callPlaceLabel('');
       when = askingLine(store) ??
           (c.groupPhase == 'joined'
-          ? '${c.people.length + 1} in call · ${Pure.clock(DateTime.now().difference(c.joinedAt ?? DateTime.now()).inMilliseconds)}'
-          : c.groupPhase == 'waiting'
-              ? c.waitingWords
-              : 'Connecting…');
+          ? Pure.facts([
+              Pure.chatLine('in_call', {'n': c.people.length + 1}),
+              Pure.clock(DateTime.now().difference(c.joinedAt ?? DateTime.now()).inMilliseconds),
+            ])
+          : c.groupStatus);
     } else {
       what = store.nameOf(c.peer ?? '');
       when = c.directStatus;
     }
     return Semantics(
       button: true,
-      label: 'In a call: $what, $when. Tap to return to it.',
+      label: Pure.chatLine('back_to_call', {'call': what, 'status': when}),
       child: Material(
         color: Palette.green,
         child: InkWell(
@@ -1331,27 +1420,23 @@ class _InCallBarState extends State<InCallBar> with _Ticking {
                   size: 18),
               const SizedBox(width: 8),
               Expanded(
-                child: ExcludeSemantics(child: EmojiText('$what · $when',
-                    store: store, ours: true,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14))),
+                child: ExcludeSemantics(child: _line(what, when)),
               ),
               IconButton(
-                tooltip: c.muted ? 'Unmute' : 'Mute',
+                tooltip: _w(c.muted ? 'unmute' : 'mute'),
                 visualDensity: VisualDensity.compact,
                 icon: Icon(c.muted ? Icons.mic_off_rounded : Icons.mic_rounded, color: Colors.white, size: 20),
                 onPressed: c.toggleMute,
               ),
               if (c.service.canDeafen)
                 IconButton(
-                  tooltip: c.deafened ? 'Undeafen' : 'Deafen',
+                  tooltip: _w(c.deafened ? 'undeafen' : 'deafen'),
                   visualDensity: VisualDensity.compact,
                   icon: Icon(c.deafened ? Icons.headset_off_rounded : Icons.headset_rounded, color: Colors.white, size: 20),
                   onPressed: () => c.toggleDeafen().catchError((Object e) => store.showNotice('$e')),
                 ),
               IconButton(
-                tooltip: c.inGroup ? 'Leave' : 'Hang up',
+                tooltip: _w(c.inGroup ? 'leave' : 'hang_up'),
                 visualDensity: VisualDensity.compact,
                 icon: const Icon(Icons.call_end_rounded, color: Colors.white, size: 20),
                 onPressed: c.hangup,
@@ -1384,7 +1469,7 @@ class VoicePeople extends StatelessWidget {
             child: Builder(builder: (_) {
               final talking = ours && calls.talking(p['aci'] as String, muted: p['muted'] == true);
               final you = p['aci'] == store.me;
-              return Said(Pure.spokenInCall(you ? 'You' : store.nameOf(p['aci'] as String),
+              return Said(Pure.spokenInCall(you ? Pure.notice('you') : store.nameOf(p['aci'] as String),
                   talking: talking,
                   presenting: p['presenting'] == true,
                   video: p['video'] == true,
@@ -1397,7 +1482,7 @@ class VoicePeople extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: EmojiText(p['aci'] == store.me ? 'You' : store.nameOf(p['aci'] as String),
+                  child: EmojiText(p['aci'] == store.me ? Pure.notice('you') : store.nameOf(p['aci'] as String),
                       store: store,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -1408,7 +1493,7 @@ class VoicePeople extends StatelessWidget {
                     margin: const EdgeInsets.only(left: 4),
                     padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                     decoration: BoxDecoration(color: Palette.dangerFill, borderRadius: BorderRadius.circular(4)),
-                    child: const Text('LIVE', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w800)),
+                    child: Text(_w('live'), style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w800)),
                   )
                 else if (p['video'] == true)
                   Padding(padding: const EdgeInsets.only(left: 4), child: Icon(Icons.videocam_rounded, size: 15, color: Palette.muted)),
@@ -1507,7 +1592,7 @@ class _GroupRingScreenState extends State<GroupRingScreen> {
   }
 
   Future<void> _join() async {
-    final title = chat?['name'] as String? ?? 'Group call';
+    final title = Pure.callPlaceLabel(chat?['name'] as String? ?? '');
     final server = chat?['server'] as String?;
     // Joining answers the ring (this screen goes, under the call's).
     await joinGroupCall(context, store, ring.group, title);
@@ -1535,7 +1620,7 @@ class _GroupRingScreenState extends State<GroupRingScreen> {
               child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                 Icon(Icons.lock_rounded, size: 13, color: _night.muted),
                 const SizedBox(width: 4),
-                Text('End-to-end encrypted', style: TextStyle(color: _night.muted, fontSize: 12.5)),
+                Text(_w('encrypted'), style: TextStyle(color: _night.muted, fontSize: 12.5)),
               ]),
             ),
             Expanded(
@@ -1577,7 +1662,7 @@ class _GroupRingScreenState extends State<GroupRingScreen> {
                         style: TextStyle(fontSize: 16, color: _night.text)),
                   ),
                   const SizedBox(height: 4),
-                  Text('Signal group voice call', style: TextStyle(fontSize: 13.5, color: _night.muted)),
+                  Text(_w('group_ring'), style: TextStyle(fontSize: 13.5, color: _night.muted)),
                 ]),
               ),
             ),
@@ -1585,8 +1670,8 @@ class _GroupRingScreenState extends State<GroupRingScreen> {
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
               child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
                 _RoundButton(
-                    icon: Icons.call_end_rounded, label: 'Decline', color: Palette.dangerFill, size: 72, onTap: () => calls.declineRing()),
-                _RoundButton(icon: Icons.call_rounded, label: 'Join', color: Palette.green, size: 72, onTap: _join),
+                    icon: Icons.call_end_rounded, label: _w('decline'), color: Palette.dangerFill, size: 72, onTap: () => calls.declineRing()),
+                _RoundButton(icon: Icons.call_rounded, label: _w('join'), color: Palette.green, size: 72, onTap: _join),
               ]),
             ),
           ]),
@@ -1612,6 +1697,7 @@ Future<void> showVoiceChannel(BuildContext context, GuildStore store, Map<String
         // A stage: its speakers first.
         final live = store.allChannels.where((c) => c['group'] == group).firstOrNull ?? ch;
         final stage = live['kind'] == 'stage';
+        final words = Pure.callButton(stage ? 'stage' : 'voice', '', here: here);
         final speakers = ((live['speakers'] as List?) ?? const []).cast<String>();
         final people = [...store.inVoice(group)]
           ..sort((a, b) => (speakers.contains(a['aci']) ? 0 : 1).compareTo(speakers.contains(b['aci']) ? 0 : 1));
@@ -1629,7 +1715,7 @@ Future<void> showVoiceChannel(BuildContext context, GuildStore store, Map<String
                     style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: Palette.header)),
               ),
               IconButton.filledTonal(
-                tooltip: 'Open the chat',
+                tooltip: _w('open_chat'),
                 icon: const Icon(Icons.chat_bubble_rounded, size: 20),
                 onPressed: () {
                   Navigator.pop(ctx);
@@ -1640,14 +1726,15 @@ Future<void> showVoiceChannel(BuildContext context, GuildStore store, Map<String
             const SizedBox(height: 4),
             Text(
               here
-                  ? (stage ? 'On the stage’s call' : 'Voice connected')
+                  ? (stage ? _w('on_stage') : store.calls.groupStatus)
                   : people.isEmpty
-                      ? 'No one’s here yet.'
+                      ? _w('none_here')
                       : stage
-                          ? '${speakers.length} speaking · ${people.length - people.where((p) => speakers.contains(p['aci'])).length} listening'
-                          : people.length == 1
-                              ? '1 person in voice'
-                              : '${people.length} people in voice',
+                          ? Pure.chatLine('on_stage', {
+                              'speaking': speakers.length,
+                              'listening': people.length - people.where((p) => speakers.contains(p['aci'])).length,
+                            })
+                          : Pure.chatLine('in_voice', {'n': people.length, 'short': false}),
               style: TextStyle(color: here ? const Color(0xFF3BD67F) : Palette.muted, fontWeight: FontWeight.w600),
             ),
             if (people.isNotEmpty) ...[
@@ -1664,10 +1751,10 @@ Future<void> showVoiceChannel(BuildContext context, GuildStore store, Map<String
                         width: 2,
                         child: PersonAvatar(store: store, name: store.nameOf(p['aci'] as String), seed: p['aci'] as String, radius: 15),
                       ),
-                      title: EmojiText(p['aci'] == store.me ? 'You' : store.nameOf(p['aci'] as String),
+                      title: EmojiText(p['aci'] == store.me ? Pure.notice('you') : store.nameOf(p['aci'] as String),
                           store: store, style: TextStyle(fontSize: 15.5, color: Palette.header, fontWeight: FontWeight.w600)),
                       subtitle: stage && speakers.contains(p['aci'])
-                          ? Text('Speaker', style: TextStyle(color: Palette.muted, fontSize: 12))
+                          ? Text(Pure.stagePerson(speaking: true, hand: false, me: false)['line'] as String, style: TextStyle(color: Palette.muted, fontSize: 12))
                           : null,
                       trailing: here && p['aci'] == store.me && store.calls.deafened
                           ? Icon(Icons.headset_off_rounded, size: 18, color: Palette.muted)
@@ -1689,7 +1776,7 @@ Future<void> showVoiceChannel(BuildContext context, GuildStore store, Map<String
                       showCallScreen(context, store);
                     },
                     icon: const Icon(Icons.open_in_full_rounded),
-                    label: const Text('Open'),
+                    label: Text(words['label'] as String),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -1698,7 +1785,7 @@ Future<void> showVoiceChannel(BuildContext context, GuildStore store, Map<String
                     style: FilledButton.styleFrom(backgroundColor: Palette.dangerFill, minimumSize: const Size(0, 48)),
                     onPressed: () => store.calls.hangup(),
                     icon: const Icon(Icons.call_end_rounded),
-                    label: const Text('Leave'),
+                    label: Text(_w('leave')),
                   ),
                 ),
               ])
@@ -1707,10 +1794,10 @@ Future<void> showVoiceChannel(BuildContext context, GuildStore store, Map<String
                 style: FilledButton.styleFrom(backgroundColor: Palette.green, minimumSize: const Size(0, 50)),
                 onPressed: () {
                   Navigator.pop(ctx);
-                  joinGroupCall(context, store, group, ch['name'] as String? ?? 'Voice');
+                  joinGroupCall(context, store, group, Pure.callPlaceLabel(ch['name'] as String? ?? ''));
                 },
                 icon: Icon(stage ? Icons.podcasts_rounded : Icons.volume_up_rounded),
-                label: Text(stage ? 'Join Stage' : 'Join Voice', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                label: Text(words['label'] as String, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
               ),
           ]),
         );
@@ -1733,10 +1820,10 @@ class VoiceJoinBar extends StatelessWidget {
           final people = store.inVoice(group);
           final stage = ch['kind'] == 'stage';
           final words = here
-              ? 'You’re in voice'
+              ? _w('in_voice')
               : people.isEmpty
-                  ? (stage ? 'Stage · no one’s here' : 'Voice channel · no one’s in voice')
-                  : '${people.length} in voice';
+                  ? Pure.chatLine('no_one_there', {'stage': stage})
+                  : Pure.chatLine('in_voice', {'n': people.length, 'short': true});
           return Container(
             width: double.infinity,
             color: Palette.blurple.withValues(alpha: 0.16),
@@ -1760,8 +1847,8 @@ class VoiceJoinBar extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                 ),
                 onPressed: () =>
-                    here ? showCallScreen(context, store) : joinGroupCall(context, store, group, ch['name'] as String? ?? 'Voice'),
-                child: Text(here ? 'Open' : (stage ? 'Join Stage' : 'Join Voice')),
+                    here ? showCallScreen(context, store) : joinGroupCall(context, store, group, Pure.callPlaceLabel(ch['name'] as String? ?? '')),
+                child: Text(Pure.callButton(stage ? 'stage' : 'voice', '', here: here)['label'] as String),
               ),
             ]),
           );
@@ -1795,7 +1882,7 @@ class _GroupCallButtonState extends State<GroupCallButton> {
   Widget build(BuildContext context) {
     final store = widget.store;
     final group = widget.ch['group'] as String;
-    final title = widget.ch['name'] as String? ?? 'Group call';
+    final title = Pure.callPlaceLabel(widget.ch['name'] as String? ?? '');
     final people = store.inVoice(group);
     final here = store.calls.inGroup && store.calls.group == group;
     // Core's words, tip and what it does, the computer's too.

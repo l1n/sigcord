@@ -532,15 +532,18 @@ proptest! {
             if was.settings.on && now + SLACK_MS < before {
                 prop_assert!(v.locked || answered);
             }
-            let gone = out_since.is_some_and(|t| now >= before && now.saturating_sub(t) >= (u64::from(was.settings.after) * 1000).max(CHECK_MS));
+            let out = out_since.filter(|_| was.settings.on && now >= before).map_or(0, |t| now.saturating_sub(t));
+            let wait = u64::from(was.settings.after) * 1000;
+            let (over, gone) = (was.settings.on && out >= wait, out >= wait.max(CHECK_MS));
             if was.settings.on && gone {
                 prop_assert!(v.locked || answered, "{:?} after {:?}", what, out_since);
             }
             match what {
                 Do::InSight { .. } => out_since = None,
                 Do::OutOfSight if out_since.is_none() => out_since = Some(now),
-                // Let in from behind the question, the wait starts there.
-                Do::Answer { .. } if !v.locked && was.locked && out_since.is_some() => out_since = Some(now),
+                // Let in from behind the question, the wait starts there: also
+                // if it ran out unseen before the answer, which locked it.
+                Do::Answer { .. } if !v.locked && (was.locked || over) && out_since.is_some() => out_since = Some(now),
                 _ if now < before => out_since = out_since.map(|_| now),
                 _ => {}
             }

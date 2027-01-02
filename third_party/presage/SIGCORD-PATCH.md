@@ -1,7 +1,7 @@
 # presage, vendored and patched for sigcord
 
 This is whisperfish's presage at commit
-`81815abf15f7c7efe476f7476481a86171cd2e40` (the rev `guild-presage` names),
+`9702e805fd5ffb75d054dd9e5d3da5103f4e1d88` (the rev `guild-presage` names),
 from https://github.com/whisperfish/presage, AGPL-3.0-only (see
 `LICENSE.md`), with one small patch so a stored group keeps Signal's
 **announcement-only** flag ("only admins can send messages").
@@ -58,9 +58,12 @@ See DESIGN.md, Announcement-only groups.
   Without the patch, `AccessControl` ignores the extra field. A group with
   no access control (Signal's groups always have one) reads the flag back
   as unknown.
+- Both files the same way for `terminated`: an admin ended the group
+  (docs/design/ended-groups.md). libsignal-service reads it since the
+  January 2027 update, and presage's `Group` drops it too.
 - `presage-store-sqlite/Cargo.toml`: `serde` with `derive`, for that
   struct. `src/content.rs`: upstream's own test builds a `Group`, so it
-  names the new field.
+  names the new fields.
 
 **Linking, why.** Linking read the account's whole Storage Service before
 it returned: 84 seconds on a tester's phone, with the link code still
@@ -144,10 +147,23 @@ one, or whoever writes next waits for it until SQLite gives up
 
 **The account's settings are the phone's.** `presage/src/manager/registered.rs`:
 on each connection `receive_messages` sends what this device can do
-(`declare_capabilities`), and no longer the account's attributes, which
-switched off the person's registration lock. Keep that out when updating:
+(`declare_capabilities`, private replies among it), and no longer the
+account's attributes, which switched off the person's registration lock. Keep that out when updating:
 docs/design/account-settings.md; the test is guild-presage's
-(`connect_tests.rs`).
+(`connect_tests.rs`). In the same file, what another of our devices asks for
+(contacts, keys) is answered only by the primary device, as Signal's apps do.
+
+**Our profile key follows the phone's.** `presage/src/manager/our_key.rs`, a
+file of ours: the key in `RegistrationData` is shared by all clones of a
+manager, and `Manager::follow_profile_key` saves a new one and goes over to
+it. It's stored as before. guild-presage's `own_key.rs` calls it, and has the
+tests. See docs/design/own-profile.md, Our profile key.
+
+**Seeing that it opens.** `presage-store-sqlite/src/lib.rs`: `try_open`
+opens a database as the app will and closes it, by one connection. The
+pool's several, all coming back as it closes, could close at once and leave
+SQLite's log beside the file, and an account's encrypted copy was then taken
+to be still open. The test is guild-presage's (`at_rest.rs`).
 
 **Holding messages back.** `presage/src/manager/registered.rs`: while
 `Manager::hold_messages` is set, the receive stream goes on with its own

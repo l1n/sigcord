@@ -50,7 +50,7 @@ mod tests {
     use crate::*;
 
     fn a_session() -> (u64, Arc<Session>) {
-        let s = new_session(Config::Demo { live: false, data_dir: None, linked_as: None, resume: false }).unwrap();
+        let s = new_session(Config::Demo { live: false, still: false, data_dir: None, linked_as: None, resume: false }).unwrap();
         let h = NEXT.fetch_add(1, Ordering::SeqCst);
         SESSIONS.lock().unwrap().insert(h, s.clone());
         (h, s)

@@ -378,6 +378,7 @@ mod tests {
             disappearing_timer: None,
             access: Default::default(),
             avatar: String::new(),
+            ended: false,
         };
         (m, [control, general].map(|g| (g, info(g))).into())
     }

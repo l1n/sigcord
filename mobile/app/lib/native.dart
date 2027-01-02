@@ -6,12 +6,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
-import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
+import 'core_library.dart';
 import 'lanes.dart';
 import 'worker.dart';
 
@@ -27,18 +27,11 @@ typedef _StopC = Void Function(Uint64);
 typedef _StopD = void Function(int);
 typedef _ErrC = Pointer<Utf8> Function();
 
-DynamicLibrary _library() => Platform.isAndroid
-    ? DynamicLibrary.open('libguild_ffi.so')
-    // iOS: linked statically into Runner, with what's named in
-    // ios/Flutter/Rust.xcconfig alone: a function looked up here and not
-    // named there is in no iPhone's app (test/ios_library_test.dart).
-    : DynamicLibrary.process();
-
 /// What every session needs, and nothing else: one of these missing, and
 /// nothing starts.
 class _Lib {
   _Lib() {
-    final lib = _library();
+    final lib = coreLibrary();
     start = lib.lookupFunction<_StartC, _StartD>('sg_start');
     call = lib.lookupFunction<_CallC, _CallD>('sg_call');
     next = lib.lookupFunction<_NextC, _NextD>('sg_next_change');
@@ -143,10 +136,23 @@ class Guild {
   final _netPorts = <ReceivePort>[];
   final _netIsolates = <Isolate>[];
   final _pending = <int, Completer<String>>{};
+  // What each of them asked, in a debug build.
+  final _asked = <int, String>{};
   int _next = 1;
   Isolate? _pollIsolate;
   final _bytesPending = <int, Completer<Uint8List>>{};
   final _changes = StreamController<Map<String, dynamic>>.broadcast();
+
+  /// The calls core hasn't answered yet, by name: a picture is taken once
+  /// there are none (shots/shots.dart). Debug builds only.
+  Iterable<String> get unanswered => _asked.entries.where((e) => _pending.containsKey(e.key) || _bytesPending.containsKey(e.key)).map((e) => e.value);
+
+  bool _ask(int id, String method) {
+    _asked
+      ..removeWhere((id, _) => !_pending.containsKey(id) && !_bytesPending.containsKey(id))
+      ..[id] = method;
+    return true;
+  }
 
   /// guild-core changes: {"type":"messages","group":...}, {"type":"servers"}, ...
   Stream<Map<String, dynamic>> get changes => _changes.stream;
@@ -210,6 +216,7 @@ class Guild {
     final id = _next++;
     final c = Completer<String>();
     _pending[id] = c;
+    assert(_ask(id, method));
     final lane = _lanes.of(method);
     final w = lane == Lane.local || _net.isEmpty ? -1 : _pool.take(lane);
     (w < 0 ? _toWorker : _net[w]).send((id, 'call', handle, jsonEncode({'method': method, ...params})));
@@ -260,6 +267,7 @@ class Guild {
     final id = _next++;
     final c = Completer<Uint8List>();
     _bytesPending[id] = c;
+    assert(_ask(id, method));
     final lane = _lanes.of(method);
     final w = lane == Lane.local || _net.isEmpty ? -1 : _pool.take(lane);
     (w < 0 ? _toWorker : _net[w]).send((id, 'bytes', handle, jsonEncode({'method': method, ...params})));
@@ -316,7 +324,7 @@ class Guild {
 /// This phone's key store, and a made-up account encrypted with it, in
 /// [dir] (`sg_at_rest_selftest`): "PASS …", or why not.
 Future<String> atRestSelftest(String dir) => Isolate.run(() {
-      final test = _library().lookupFunction<Pointer<Utf8> Function(Pointer<Utf8>), Pointer<Utf8> Function(Pointer<Utf8>)>('sg_at_rest_selftest');
+      final test = coreLibrary().lookupFunction<Pointer<Utf8> Function(Pointer<Utf8>), Pointer<Utf8> Function(Pointer<Utf8>)>('sg_at_rest_selftest');
       final d = dir.toNativeUtf8();
       try {
         return _Lib().take(test(d));
@@ -328,6 +336,6 @@ Future<String> atRestSelftest(String dir) => Isolate.run(() {
 /// HTTPS from Rust, checked on this device (`sg_tls_selftest`): a page with
 /// a good certificate, then two with bad ones; one line each.
 Future<String> tlsSelftest() => Isolate.run(() {
-      final test = _library().lookupFunction<_ErrC, _ErrC>('sg_tls_selftest');
+      final test = coreLibrary().lookupFunction<_ErrC, _ErrC>('sg_tls_selftest');
       return _Lib().take(test());
     });

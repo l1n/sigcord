@@ -5,6 +5,7 @@
 //! (see docs/design/calls.md, One call state).
 
 use super::*;
+use guild_core::chat_pages::calls;
 use guild_core::calls::{Around, CallAction, CallEvent, CallInput, Stage};
 
 impl GuildApp {
@@ -83,7 +84,7 @@ impl GuildApp {
                     let n = self.call.state.live.as_ref().and_then(|l| self.ring_size(&l.group)).unwrap_or(0).saturating_sub(1);
                     self.engine_do(|e| e.ring_group());
                     if n > 0 {
-                        self.show_call_note(if n == 1 { "Ringing 1 member".to_string() } else { format!("Ringing {n} members") }, cx);
+                        self.show_call_note(calls::ringing(n), cx);
                     }
                 }
                 CallAction::DeclineRing { group, ring } => self.engine_do(|e| e.decline_ring(&group, ring)),
@@ -96,7 +97,7 @@ impl GuildApp {
                 CallAction::StopRinging => {}
                 CallAction::MutedBy { by } => {
                     let name = self.client.display_name(&by);
-                    self.show_call_note(format!("{name} muted you"), cx);
+                    self.show_call_note(guild_core::notice_words::muted_you(&name), cx);
                 }
                 CallAction::Note { text } => self.show_call_note(text, cx),
                 CallAction::Over { group, words } => self.group_call_over(group, words, cx),
@@ -131,7 +132,7 @@ impl GuildApp {
             if let Some(e) = err {
                 let _ = this.update(cx, |app, cx| {
                     app.group_input(CallInput::JoinFailed { group: g }, cx);
-                    app.notify_error(format!("Couldn't join the call: {e}"), cx)
+                    app.notify_error(calls::not_joined(&e), cx)
                 });
             }
         })

@@ -158,6 +158,26 @@ diff -ruN a/presage/src/manager/block_list.rs b/presage/src/manager/block_list.r
 +    }
 +    message
 +}
+diff -ruN a/presage/src/manager/confirmation.rs b/presage/src/manager/confirmation.rs
+--- a/presage/src/manager/confirmation.rs
++++ b/presage/src/manager/confirmation.rs
+@@ -103,6 +103,7 @@
+                         spqr: true,
+                         profiles_v2: false,
+                         username_change_sync_message: true,
++                        reply_privately: true,
+                     }),
+                     discoverable_by_phone_number: true,
+                     recovery_password: None,
+@@ -128,7 +129,7 @@
+                 device_id: None,
+                 registration_id,
+                 pni_registration_id: Some(pni_registration_id),
+-                profile_key,
++                profile_key: profile_key.into(),
+                 ephemeral_backup_key: None,
+             }),
+         };
 diff -ruN a/presage/src/manager/contact_seen.rs b/presage/src/manager/contact_seen.rs
 --- a/presage/src/manager/contact_seen.rs
 +++ b/presage/src/manager/contact_seen.rs
@@ -555,7 +575,7 @@ diff -ruN a/presage/src/manager/linking.rs b/presage/src/manager/linking.rs
 +            device_id: Some(device_id.into()),
 +            registration_id,
 +            pni_registration_id: Some(pni_registration_id),
-+            profile_key,
++            profile_key: profile_key.into(),
 +            ephemeral_backup_key,
 +        };
 +        on_registered(&registration_data);
@@ -602,7 +622,7 @@ diff -ruN a/presage/src/manager/linking.rs b/presage/src/manager/linking.rs
 diff -ruN a/presage/src/manager/mod.rs b/presage/src/manager/mod.rs
 --- a/presage/src/manager/mod.rs
 +++ b/presage/src/manager/mod.rs
-@@ -1,6 +1,11 @@
+@@ -1,7 +1,14 @@
  //! Signal manager and its states
  
 +mod again;
@@ -612,9 +632,12 @@ diff -ruN a/presage/src/manager/mod.rs b/presage/src/manager/mod.rs
 +// sigcord: ours.
 +mod contact_seen;
  mod linking;
++// sigcord: ours.
++mod our_key;
  mod registered;
  mod registration;
-@@ -9,6 +14,10 @@
+ mod settings;
+@@ -9,6 +16,10 @@
  use std::fmt;
  
  pub use self::confirmation::Confirmation;
@@ -624,13 +647,78 @@ diff -ruN a/presage/src/manager/mod.rs b/presage/src/manager/mod.rs
 +pub use self::block_list::block_list_answer;
  pub use self::linking::Linking;
  pub use self::registered::{
-     Registered, RegistrationData, RegistrationType, LONG_TEXT_CONTENT_TYPE,
+     Registered, RegistrationData, RegistrationType, TransferArchive, LONG_TEXT_CONTENT_TYPE,
+diff -ruN a/presage/src/manager/our_key.rs b/presage/src/manager/our_key.rs
+--- a/presage/src/manager/our_key.rs
++++ b/presage/src/manager/our_key.rs
+@@ -0,0 +1,61 @@
++//! sigcord: a file of ours (see SIGCORD-PATCH.md). Our own profile key. The
++//! phone makes a new one when the person blocks somebody who had it.
++
++use std::sync::{Arc, RwLock};
++
++use libsignal_service::prelude::ProfileKey;
++use serde::{Deserialize, Deserializer, Serialize, Serializer};
++
++use crate::serde::serde_profile_key;
++use crate::store::Store;
++use crate::{Error, Manager};
++
++use super::{Registered, RegistrationData};
++
++/// The same one for every clone of a manager, so that a running one goes
++/// over to a new key too. Stored as the bare key was.
++#[derive(Clone)]
++pub(crate) struct OurKey(Arc<RwLock<ProfileKey>>);
++
++impl OurKey {
++    pub(crate) fn get(&self) -> ProfileKey {
++        *self.0.read().expect("our key's lock poisoned")
++    }
++}
++
++impl From<ProfileKey> for OurKey {
++    fn from(key: ProfileKey) -> Self {
++        Self(Arc::new(RwLock::new(key)))
++    }
++}
++
++impl Serialize for OurKey {
++    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
++        serde_profile_key::serialize(&self.get(), serializer)
++    }
++}
++
++impl<'de> Deserialize<'de> for OurKey {
++    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
++        serde_profile_key::deserialize(deserializer).map(Self::from)
++    }
++}
++
++impl<S: Store> Manager<S, Registered> {
++    /// Keeps the key the account's record names now, for the next start, and
++    /// goes over to it: all that this manager and its clones send from here
++    /// on carries it. Whether it's a new one.
++    pub async fn follow_profile_key(&self, key: ProfileKey) -> Result<bool, Error<S::Error>> {
++        let data = self.registration_data();
++        if data.profile_key().get_bytes() == key.get_bytes() {
++            return Ok(false);
++        }
++        let kept = RegistrationData {
++            profile_key: key.into(),
++            ..data.clone()
++        };
++        self.store.clone().save_registration_data(&kept).await?;
++        *data.profile_key.0.write().expect("our key's lock poisoned") = key;
++        Ok(true)
++    }
++}
 diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.rs
 --- a/presage/src/manager/registered.rs
 +++ b/presage/src/manager/registered.rs
 @@ -16,9 +16,8 @@
      cipher,
-     configuration::{ServiceConfiguration, SignalServers},
+     configuration::{Endpoint, ServiceConfiguration, SignalServers},
      content::{Content, ContentBody, Metadata},
 -    encrypt_device_name,
      groups_v2::{decrypt_group, GroupsManager, InMemoryCredentialsCache},
@@ -647,8 +735,8 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
 +        NullMessage, ReceiptMessage, StoryMessage, SyncMessage,
      },
      protocol::{
-         Aci, DeviceId, IdentityKey, IdentityKeyStore, SenderCertificate, ServiceId, ServiceIdKind,
-@@ -42,7 +41,7 @@
+         Aci, DeviceId, IdentityKey, IdentityKeyStore, PublicKey, SenderCertificate, ServiceId,
+@@ -43,7 +42,7 @@
      utils::TryIntoE164,
      websocket::{
          self,
@@ -657,24 +745,25 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
          calling::TurnServer,
          SignalWebSocket,
      },
-@@ -63,12 +62,15 @@
+@@ -64,12 +63,15 @@
  use tracing::{debug, error, info, trace, warn};
  use url::Url;
  
 +use super::again::Again;
 +use super::block_list::block_list_answer;
 +use super::contact_seen::{contact_seen, ContactSaved};
++use super::our_key::OurKey;
  use crate::model::contacts::Contact;
  use crate::model::previews;
  use crate::model::settings::Settings;
  use crate::model::stories::Story;
- use crate::serde::serde_profile_key;
+-use crate::serde::serde_profile_key;
 -use crate::store::{ContentsStore, Sticker, StickerPack, StickerPackManifest, Store, Thread};
 +use crate::store::{ContentsStore, Journaled, Sticker, StickerPack, StickerPackManifest, Store, Thread};
  use crate::{model::groups::Group, AvatarBytes, Error, Manager};
  use libsignal_service::master_key::StorageServiceKey;
  use libsignal_service::proto::{manifest_record, storage_record};
-@@ -98,6 +100,10 @@
+@@ -127,6 +129,10 @@
      pub(crate) unidentified_sender_certificate: Arc<Mutex<Option<SenderCertificate>>>,
      pub(crate) link_preview_client: OnceLock<reqwest::Client>,
      pub(crate) settings: Arc<RwLock<Settings>>,
@@ -685,7 +774,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
  
      pub(crate) data: Arc<RegistrationData>,
  }
-@@ -118,6 +124,8 @@
+@@ -148,6 +154,8 @@
              unidentified_sender_certificate: Default::default(),
              link_preview_client: Default::default(),
              settings: Default::default(),
@@ -694,7 +783,27 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
              data: Arc::new(data),
          }
      }
-@@ -236,6 +244,37 @@
+@@ -198,8 +206,8 @@
+     pub registration_id: u32,
+     #[serde(default)]
+     pub pni_registration_id: Option<u32>,
+-    #[serde(with = "serde_profile_key")]
+-    pub(crate) profile_key: ProfileKey,
++    // sigcord: changes with the phone's (our_key.rs).
++    pub(crate) profile_key: OurKey,
+     /// Decrypts the link-time message history archive. Single-use, so not persisted.
+     #[serde(skip)]
+     pub(crate) ephemeral_backup_key: Option<[u8; 32]>,
+@@ -214,7 +222,7 @@
+ 
+     /// Our own profile key
+     pub fn profile_key(&self) -> ProfileKey {
+-        self.profile_key
++        self.profile_key.get()
+     }
+ 
+     /// The name of the device (if linked as secondary)
+@@ -269,6 +277,37 @@
          &self.state.data
      }
  
@@ -732,7 +841,34 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
      /// Returns a clone of a cached push service (with credentials).
      ///
      /// If no service is yet cached, it will create and cache one.
-@@ -682,19 +721,16 @@
+@@ -501,7 +540,7 @@
+ 
+     /// Fetches the profile (name, about, status emoji) of the registered user.
+     pub async fn retrieve_profile(&mut self) -> Result<Profile, Error<S::Error>> {
+-        self.retrieve_profile_by_uuid(self.state.data.service_ids.aci, self.state.data.profile_key)
++        self.retrieve_profile_by_uuid(self.state.data.service_ids.aci, self.state.data.profile_key())
+             .await
+     }
+ 
+@@ -574,7 +613,7 @@
+         let mut account_manager = AccountManager::new(
+             self.identified_push_service(),
+             self.identified_websocket(false).await?,
+-            Some(self.state.data.profile_key),
++            Some(self.state.data.profile_key()),
+         );
+ 
+         account_manager
+@@ -592,7 +631,7 @@
+         let profile = account_manager.retrieve_profile(aci).await?;
+         let _ = self
+             .store
+-            .save_profile(aci.into(), self.state.data.profile_key, profile, Utc::now())
++            .save_profile(aci.into(), self.state.data.profile_key(), profile, Utc::now())
+             .await;
+ 
+         Ok(())
+@@ -747,19 +786,16 @@
          );
  
          let store_inner = self.store.clone();
@@ -756,7 +892,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
              }
  
              if let Err(error) = register_pre_keys(&store_inner, &mut account_manager).await {
-@@ -712,11 +748,43 @@
+@@ -777,11 +813,43 @@
          let incoming_messages_stream = futures::stream::unfold(init, |mut state| {
              async move {
                  loop {
@@ -802,8 +938,8 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
 +                                let opened = match envelope.parse_destination_service_id() {
                                      None => {
                                          warn!("Message has no destination service ID, dropping.");
-                                         continue;
-@@ -724,7 +792,7 @@
+                                         ack.ack();
+@@ -790,7 +858,7 @@
                                      Some(ServiceId::Aci(_)) => {
                                          state
                                              .manager
@@ -812,7 +948,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
                                              .open_envelope(envelope, &mut rand::rng())
                                              .await
                                      }
-@@ -737,17 +805,41 @@
+@@ -804,17 +872,41 @@
                                          }
                                          state
                                              .manager
@@ -852,10 +988,24 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
 +                                                    warn!(%error, "couldn't forget a blocked message");
 +                                                }
 +                                            }
+                                             ack.ack();
                                              continue;
                                          }
-                                         Ok(false) => {}
-@@ -847,25 +939,21 @@
+@@ -844,6 +936,13 @@
+                                         use libsignal_service::content::sync_message::request::Type as RequestType;
+ 
+                                         match request.r#type() {
++                                            // sigcord: only the primary device answers, as in
++                                            // Signal's apps (docs/design/account-settings.md).
++                                            t if state.manager.device_id()
++                                                != *DEFAULT_DEVICE_ID =>
++                                            {
++                                                debug!(type = ?t, "leaving a sync request to the primary device")
++                                            }
+                                             RequestType::Contacts => {
+                                                 let contacts = state
+                                                     .manager
+@@ -915,25 +1014,21 @@
                                                  });
                                              }
                                              RequestType::Blocked => {
@@ -890,7 +1040,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
                                                              )),
                                                              ..SyncMessage::with_padding(
                                                                  &mut rand::rng(),
-@@ -1149,6 +1237,7 @@
+@@ -1217,6 +1312,7 @@
                                                  save_message(
                                                      &mut state.manager.store,
                                                      &mut websocket,
@@ -898,7 +1048,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
                                                      content.clone(),
                                                      None,
                                                  )
-@@ -1161,7 +1250,10 @@
+@@ -1229,7 +1325,10 @@
                                      }
  
                                      ack.ack();
@@ -910,7 +1060,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
                                  }
                                  Ok(None) => {
                                      debug!("empty envelope, message will be skipped!")
-@@ -1270,8 +1362,10 @@
+@@ -1338,8 +1437,10 @@
      ///
      /// This method will automatically update the [DataMessage::expire_timer] if it is set to
      /// [None] such that the chat will keep the current expire timer. If the expire timer is set,
@@ -923,15 +1073,15 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
      pub async fn send_message(
          &mut self,
          recipient: impl Into<ServiceId>,
-@@ -1290,7 +1384,6 @@
-         let mut content_body: ContentBody = message.into();
+@@ -1359,7 +1460,6 @@
  
-         self.restore_thread_timer(&thread, &mut content_body).await;
+         self.restore_thread_timer(&thread, &mut content_body)
+             .await?;
 -        self.fetch_link_previews(&mut content_body).await;
  
          let sender_certificate = self.sender_certificate().await?;
          let unidentified_access = self
-@@ -1347,6 +1440,7 @@
+@@ -1416,6 +1516,7 @@
          save_message(
              &mut self.store,
              &mut identified_websocket,
@@ -939,7 +1089,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
              content.clone(),
              Some(thread),
          )
-@@ -1404,26 +1498,6 @@
+@@ -1473,26 +1574,6 @@
          }))
      }
  
@@ -966,7 +1116,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
      /// Uploads one attachment prior to linking them in a message.
      pub async fn upload_attachment(
          &self,
-@@ -1437,6 +1511,19 @@
+@@ -1506,6 +1587,19 @@
              .await)
      }
  
@@ -986,7 +1136,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
      /// Uploads attachments prior to linking them in a message.
      pub async fn upload_attachments(
          &self,
-@@ -1456,8 +1543,10 @@
+@@ -1525,8 +1619,10 @@
      /// Sends one message in a group (v2). The `master_key_bytes` is required to have 32 elements.
      ///
      /// This method will automatically update the [DataMessage::expire_timer] if it is set to
@@ -999,15 +1149,15 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
      pub async fn send_message_to_group(
          &mut self,
          master_key_bytes: &[u8],
-@@ -1471,7 +1560,6 @@
-         let thread = Thread::Group(master_key_bytes);
+@@ -1541,7 +1637,6 @@
  
-         self.restore_thread_timer(&thread, &mut content_body).await;
+         self.restore_thread_timer(&thread, &mut content_body)
+             .await?;
 -        self.fetch_link_previews(&mut content_body).await;
          ensure_data_message_timestamp(&mut content_body, timestamp);
  
          let mut sender = self.new_message_sender().await?;
-@@ -1557,6 +1645,7 @@
+@@ -1627,6 +1722,7 @@
          save_message(
              &mut self.store,
              &mut identified_websocket,
@@ -1015,7 +1165,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
              content.clone(),
              Some(thread),
          )
-@@ -1952,6 +2041,7 @@
+@@ -2026,6 +2122,7 @@
          save_message(
              &mut self.store,
              &mut identified_websocket,
@@ -1023,7 +1173,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
              content.clone(),
              None,
          )
-@@ -2000,8 +2090,13 @@
+@@ -2074,19 +2171,24 @@
      }
  
      fn new_service_cipher_aci(&self) -> ServiceCipher<S::AciStore> {
@@ -1032,25 +1182,53 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
 +
 +    // sigcord: on this copy of the store (`Journal::begin_envelope`).
 +    fn new_service_cipher_aci_on(&self, store: &S) -> ServiceCipher<S::AciStore> {
+         let context = &self.state.service_cipher_context;
          ServiceCipher::new(
 -            self.store.aci_protocol_store(),
 +            store.aci_protocol_store(),
-             self.state
-                 .service_configuration()
-                 .unidentified_sender_trust_roots,
-@@ -2012,9 +2107,9 @@
+             context.trust_roots.clone(),
+             context.aci_address.clone(),
          )
+         .with_session_lock(context.session_lock.clone())
      }
  
 -    fn new_service_cipher_pni(&self) -> ServiceCipher<S::PniStore> {
 +    fn new_service_cipher_pni_on(&self, store: &S) -> ServiceCipher<S::PniStore> {
+         let context = &self.state.service_cipher_context;
          ServiceCipher::new(
 -            self.store.pni_protocol_store(),
 +            store.pni_protocol_store(),
-             self.state
-                 .service_configuration()
-                 .unidentified_sender_trust_roots,
-@@ -2484,6 +2579,16 @@
+             context.trust_roots.clone(),
+             context.pni_address.clone(),
+         )
+@@ -2136,7 +2238,7 @@
+         let mut account_manager = AccountManager::new(
+             self.identified_push_service(),
+             self.identified_websocket(false).await?,
+-            Some(self.state.data.profile_key),
++            Some(self.state.data.profile_key()),
+         );
+ 
+         account_manager
+@@ -2182,7 +2284,7 @@
+         let mut account_manager = AccountManager::new(
+             self.identified_push_service(),
+             self.identified_websocket(false).await?,
+-            Some(self.state.data.profile_key),
++            Some(self.state.data.profile_key()),
+         );
+ 
+         Ok(account_manager.linked_devices(&aci_protocol_store).await?)
+@@ -2207,7 +2309,7 @@
+         let mut account_manager = AccountManager::new(
+             self.identified_push_service(),
+             self.identified_websocket(false).await?,
+-            Some(self.state.data.profile_key),
++            Some(self.state.data.profile_key()),
+         );
+         account_manager
+             .update_device_name(
+@@ -2625,6 +2727,16 @@
      pending_delivery_receipts: HashMap<ServiceId, Vec<u64>>,
      pending_delivery_receipts_count: usize,
      queue_empty: bool,
@@ -1067,7 +1245,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
  }
  
  // Same batch size as Signal-Android's `IncomingMessageObserver`.
-@@ -2501,6 +2606,7 @@
+@@ -2642,6 +2754,7 @@
              pending_delivery_receipts: HashMap::new(),
              pending_delivery_receipts_count: 0,
              queue_empty: false,
@@ -1075,7 +1253,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
              manager,
          })
      }
-@@ -2595,34 +2701,13 @@
+@@ -2736,34 +2849,13 @@
      }
  }
  
@@ -1111,7 +1289,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
      message: Content,
      override_thread: Option<Thread>,
  ) -> Result<(), Error<S::Error>> {
-@@ -2667,17 +2752,28 @@
+@@ -2808,17 +2900,28 @@
                  // TODO: mark this contact as "created by us" maybe to know whether we should update it or not
                  // NOTE: this needs to happen in the background!
                  let store_inner = store.clone();
@@ -1150,7 +1328,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
                      {
                          error!(%error, "failed to upsert newly seen contact!");
                      }
-@@ -2910,106 +3006,23 @@
+@@ -3051,106 +3154,24 @@
      Ok(())
  }
  
@@ -1262,6 +1440,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
 +            spqr: true,
 +            profiles_v2: false,
 +            username_change_sync_message: true,
++            reply_privately: true,
          })
 -        .await?;
 -
@@ -1274,7 +1453,7 @@ diff -ruN a/presage/src/manager/registered.rs b/presage/src/manager/registered.r
 diff -ruN a/presage/src/model/groups.rs b/presage/src/model/groups.rs
 --- a/presage/src/model/groups.rs
 +++ b/presage/src/model/groups.rs
-@@ -34,6 +34,10 @@
+@@ -34,6 +34,13 @@
      pub requesting_members: Vec<RequestingMember>,
      pub invite_link_password: Vec<u8>,
      pub description: Option<String>,
@@ -1282,15 +1461,19 @@ diff -ruN a/presage/src/model/groups.rs b/presage/src/model/groups.rs
 +    /// stored before presage kept it: fetch the group to learn it.
 +    #[serde(default)]
 +    pub announcements_only: Option<bool>,
++    /// sigcord: an admin ended the group, for good. `None` as above.
++    #[serde(default)]
++    pub terminated: Option<bool>,
  }
  
  impl Group {
-@@ -96,6 +100,8 @@
+@@ -96,6 +103,9 @@
                  .collect(),
              invite_link_password: val.invite_link_password,
              description: val.description_text,
 +            // sigcord: kept, where upstream drops it.
 +            announcements_only: Some(val.announcements_only),
++            terminated: Some(val.terminated),
          }
      }
  }
@@ -2072,11 +2255,12 @@ diff -ruN a/presage-store-sqlite/src/content.rs b/presage-store-sqlite/src/conte
      }
  
      async fn message(
-@@ -1087,6 +1096,7 @@
+@@ -1087,6 +1096,8 @@
              requesting_members: vec![],
              invite_link_password: vec![],
              description: None,
 +            announcements_only: None,
++            terminated: None,
          };
          store.save_group(master_key, group).await?;
          assert!(!store.is_group_left(master_key).await?);
@@ -2100,59 +2284,63 @@ diff -ruN a/presage-store-sqlite/src/data.rs b/presage-store-sqlite/src/data.rs
      pub(crate) avatar: String,
      pub(crate) description: Option<String>,
      pub(crate) members: Json<Vec<Member>>,
-@@ -129,6 +130,19 @@
+@@ -129,6 +130,21 @@
      pub(crate) disappearing_messages_timer: Option<i64>,
  }
  
 +/// sigcord: the `access_control` column's JSON, which also keeps whether the
-+/// group is announcement-only. Kept there rather than in a new column, so
-+/// no migration: a build without this patch reads the same database (its
-+/// `AccessControl` ignores the extra field, and sqlx would refuse a
-+/// database with a migration it doesn't know).
++/// group is announcement-only, and whether it was ended. Kept there rather
++/// than in new columns, so no migration: a build without this patch reads
++/// the same database (its `AccessControl` ignores the extra fields, and sqlx
++/// would refuse a database with a migration it doesn't know).
 +#[derive(Debug, Serialize, Deserialize)]
 +pub(crate) struct SqlAccessControl {
 +    #[serde(flatten)]
 +    pub(crate) access: AccessControl,
 +    #[serde(default, skip_serializing_if = "Option::is_none")]
 +    pub(crate) announcements_only: Option<bool>,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub(crate) terminated: Option<bool>,
 +}
 +
  impl SqlGroup<'_> {
      #[tracing::instrument(level = "trace")]
      pub fn from_group(master_key: &GroupMasterKeyBytes, group: Group) -> SqlGroup<'_> {
-@@ -137,7 +151,14 @@
+@@ -137,7 +153,15 @@
              title: group.title,
              revision: group.revision,
              invite_link_password: Some(group.invite_link_password),
 -            access_control: group.access_control.map(Json),
 +            // sigcord: a group without access control (Signal's always
-+            // have it) can't keep the flag, so it reads back as unknown.
++            // have it) can't keep the flags, so they read back as unknown.
 +            access_control: group.access_control.map(|access| {
 +                Json(SqlAccessControl {
 +                    access,
 +                    announcements_only: group.announcements_only,
++                    terminated: group.terminated,
 +                })
 +            }),
              avatar: group.avatar,
              description: group.description,
              members: Json(group.members),
-@@ -168,7 +189,10 @@
+@@ -168,7 +192,10 @@
              .as_ref()
              .try_into()
              .map_err(|_| SqliteStoreError::InvalidFormat)?;
 -        let access_control = access_control.map(|Json(x)| x);
-+        let (access_control, announcements_only) = match access_control {
-+            Some(Json(a)) => (Some(a.access), a.announcements_only),
-+            None => (None, None),
++        let (access_control, announcements_only, terminated) = match access_control {
++            Some(Json(a)) => (Some(a.access), a.announcements_only, a.terminated),
++            None => (None, None, None),
 +        };
          let group = Group {
              title,
              avatar,
-@@ -181,6 +205,7 @@
+@@ -181,6 +208,8 @@
              requesting_members,
              invite_link_password: invite_link_password.unwrap_or_default(),
              description,
 +            announcements_only,
++            terminated,
          };
          Ok((master_key, group))
      }
@@ -2486,7 +2674,64 @@ diff -ruN a/presage-store-sqlite/src/lib.rs b/presage-store-sqlite/src/lib.rs
      }
  
      pub async fn open(
-@@ -82,9 +120,12 @@
+@@ -53,38 +91,64 @@
+         passphrase: Option<&str>,
+         trust_new_identities: OnNewIdentity,
+     ) -> Result<Self, SqliteStoreError> {
++        Self::open_with_options(Self::options(url, passphrase)?, trust_new_identities).await
++    }
++
++    /// sigcord: opens it as above and closes it, to see that it can be. By one connection:
++    /// several that close at once each find another there, and then none of them, as the last
++    /// would, deletes the write-ahead log.
++    pub async fn try_open(url: &str, passphrase: Option<&str>) -> Result<(), SqliteStoreError> {
++        let options = Self::options(url, passphrase)?;
++        let store = Self::open_pool(options, OnNewIdentity::Trust, 1).await?;
++        store.close().await
++    }
++
++    fn options(
++        url: &str,
++        passphrase: Option<&str>,
++    ) -> Result<SqliteConnectOptions, SqliteStoreError> {
+         // Escape the passphrase.
+         let passphrase = passphrase.map(|p| p.replace("'", "''"));
+ 
+         let options: SqliteConnectOptions = url.parse()?;
+         let options = options.create_if_missing(true).foreign_keys(true);
+-        let options = if let Some(passphrase) = &passphrase {
++        Ok(if let Some(passphrase) = &passphrase {
+             options.pragma("key", format!("'{passphrase}'"))
+         } else {
+             options
+-        };
+-        Self::open_with_options(options.clone(), trust_new_identities.clone()).await
++        })
+     }
+ 
+     pub async fn open_with_options(
+         options: SqliteConnectOptions,
+         trust_new_identities: OnNewIdentity,
+     ) -> Result<Self, SqliteStoreError> {
++        // Each connection carries its own page cache; sqlx's default of 10 is more than we need.
++        Self::open_pool(options, trust_new_identities, 3).await
++    }
++
++    async fn open_pool(
++        options: SqliteConnectOptions,
++        trust_new_identities: OnNewIdentity,
++        connections: u32,
++    ) -> Result<Self, SqliteStoreError> {
+         // A commit syncs to disk, which can take seconds on slow storage; sqlx waits 5 s by default.
+         let options = options
+             .journal_mode(SqliteJournalMode::Wal)
+             .synchronous(SqliteSynchronous::Full)
+             .busy_timeout(Duration::from_secs(30));
+-        // Each connection carries its own page cache; sqlx's default of 10 is more than we need.
+         let db = SqlitePoolOptions::new()
+-            .max_connections(3)
++            .max_connections(connections)
+             .connect_with(options)
              .await?;
  
          sqlx::migrate!().run(&db).await?;
@@ -2499,7 +2744,7 @@ diff -ruN a/presage-store-sqlite/src/lib.rs b/presage-store-sqlite/src/lib.rs
          })
      }
  }
-@@ -196,6 +237,7 @@
+@@ -196,6 +260,7 @@
          query!("DELETE FROM sender_keys")
              .execute(&mut *transaction)
              .await?;

@@ -147,7 +147,7 @@ impl GuildApp {
                 s.page = Page::Viewer(v);
                 self.ensure_story_ticker(cx);
             }
-            None => self.story_note("This story is no longer available", cx),
+            None => self.story_note(W.gone.text(), cx),
         }
     }
 
@@ -211,8 +211,8 @@ impl GuildApp {
         let (c, r) = (self.client.clone(), story_ref(&story));
         let h = self.rt.spawn(async move { c.reply_to_story(&r, &text).await });
         cx.spawn(async move |this, cx| {
-            let ok = matches!(h.await, Ok(Ok(_)));
-            let _ = this.update(cx, |a, cx| a.story_note(if ok { "Reply sent" } else { "Couldn't send the reply" }, cx));
+            let note = went(h.await).map_or_else(|why| words::not_replied(&why), |_| W.reply_sent.to_string());
+            let _ = this.update(cx, |a, cx| a.story_note(note, cx));
         })
         .detach();
     }
@@ -222,8 +222,8 @@ impl GuildApp {
         let (c, r) = (self.client.clone(), story_ref(&story));
         let h = self.rt.spawn(async move { c.react_to_story(&r, &emoji).await });
         cx.spawn(async move |this, cx| {
-            let ok = matches!(h.await, Ok(Ok(_)));
-            let _ = this.update(cx, |a, cx| a.story_note(if ok { "Reaction sent" } else { "Couldn't send the reaction" }, cx));
+            let note = went(h.await).map_or_else(|why| words::not_reacted(&why), |_| W.reaction_sent.to_string());
+            let _ = this.update(cx, |a, cx| a.story_note(note, cx));
         })
         .detach();
     }
@@ -331,8 +331,8 @@ impl GuildApp {
             }
             StoryBody::File { attachment, .. } => match self.attachment_image(&AttSrc::Remote(attachment.clone()), cx) {
                 Some(Loaded::Image(i, _)) => img(i).size_full().object_fit(ObjectFit::Contain).into_any_element(),
-                Some(_) => card::note("Couldn't load this photo", "image-off"),
-                None => card::note("Loading…", "loader"),
+                Some(_) => card::note(W.photo_not_loaded.text(), "image-off"),
+                None => card::note(guild_core::chat_pages::media::WORDS.loading.text(), "loader"),
             },
         };
 
@@ -382,7 +382,7 @@ impl GuildApp {
                         .cursor_pointer()
                         .hover(|s| s.bg(rgba(0xffffff33)))
                         .child(tw::icon("trash", px(18.)).text_color(rgb(0xffffff)))
-                        .says_tip("Delete for everyone")
+                        .says_tip(W.delete.text())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(s) = this.stories.open.as_mut() {
                                 s.confirm = Some(Confirm::Delete(r_del));
@@ -412,9 +412,9 @@ impl GuildApp {
                         .text_color(rgb(0xffffff))
                         // Cut short, it's one button: what shows, and what a click does.
                         .child(if more || expanded { div().child(SharedString::from(text.clone())) } else { div().words(text.clone()) })
-                        .when(more, |d| d.child(div().font_weight(FontWeight::SEMIBOLD).child("...Read more")))
+                        .when(more, |d| d.child(div().font_weight(FontWeight::SEMIBOLD).child(W.more_after.text())))
                         .when(more || expanded, |d| {
-                            d.cursor_pointer().says(guild_core::spoken::line([text.to_string(), if expanded { "Read less" } else { "Read more" }.to_string()])).aria_expanded(expanded).on_click(cx.listener(|this, _, _, cx| {
+                            d.cursor_pointer().says(guild_core::spoken::line([text.to_string(), if expanded { W.less } else { W.more }.to_string()])).aria_expanded(expanded).on_click(cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
                                 if let Some(v) = this.viewing() {
                                     v.expanded = !v.expanded;
@@ -489,7 +489,8 @@ impl GuildApp {
                     .items_center()
                     .gap_2()
                     .child(div().flex_1().min_w(px(0.)).rounded(px(18.)).bg(rgb(0x2b2d31)).px_3().py_1().text_color(rgb(0xffffff)).child(message_box::frame(message_box::draw(&reply))))
-                    .children(quick.into_iter().take(6).enumerate().map(|(i, e)| {
+                    // (Side by side, so the reply's hint has room.)
+                    .child(div().flex().flex_none().children(quick.into_iter().take(6).enumerate().map(|(i, e)| {
                         let e2 = e.clone();
                         div()
                             .id(("story-react", i))
@@ -503,12 +504,12 @@ impl GuildApp {
                             .child(tw::line(&e, px(22.)))
                             .says(guild_core::spoken::does(guild_core::spoken::Does::ReactWith, &e))
                             .on_click(cx.listener(move |this, _, _, cx| this.send_story_reaction(e2.clone(), cx)))
-                    }))
+                    })))
                     .into_any_element(),
             )
         } else if cur.is_me {
             let views = cur.views.clone();
-            let label = views.as_ref().map(|v| v.label.clone()).unwrap_or_else(|| "Views".into());
+            let label = views.as_ref().map(|v| v.label.clone()).unwrap_or_else(|| W.views.to_string());
             Some(
                 div()
                     .absolute()
@@ -536,7 +537,7 @@ impl GuildApp {
                             .says(label)
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_story_views(cx))),
                     )
-                    .children(logic::replies_label(cur.replies).map(|r| div().flex().items_center().gap_1p5().px_3().py_1p5().child(tw::icon("message-circle", px(16.)).text_color(rgb(0xffffff))).words(r)))
+                    .children(words::replies(cur.replies as usize).map(|r| div().flex().items_center().gap_1p5().px_3().py_1p5().child(tw::icon("message-circle", px(16.)).text_color(rgb(0xffffff))).words(r)))
                     .into_any_element(),
             )
         } else {
@@ -559,7 +560,7 @@ impl GuildApp {
                 .items_center()
                 .justify_center()
                 .child(tw::icon(icon, px(22.)).text_color(rgb(0xffffff)))
-                .says(if next { "Next" } else { "Previous" })
+                .says(if next { W.next } else { W.previous }.text())
                 .on_click(cx.listener(move |this, _, _, cx| this.story_step(next, cx)))
         };
         let prev = can_prev.then(|| arrow("story-prev", "chevron-left", left - 60., false, cx));
@@ -588,7 +589,7 @@ impl GuildApp {
                     .items_center()
                     .justify_center()
                     .child(tw::icon("x", px(22.)).text_color(rgb(0xffffff)))
-                    .says_tip("Close (Esc)")
+                    .says_tip(with_key(buttons::CLOSE.text(), &keys::chord(cfg!(target_os = "macos"), &["esc"])))
                     .on_click(cx.listener(|this, _, _, cx| this.to_story_list(cx))),
             )
             .children(views)
@@ -601,10 +602,10 @@ impl GuildApp {
         let mut list = div().flex().flex_col().gap_1();
         if !views.receipts_on {
             list = list
-                .child(div().font_weight(FontWeight::SEMIBOLD).words("Views off"))
-                .child(div().text_sm().text_color(rgba(0xffffffb3)).words("Enable view receipts to see who's viewed your stories."));
+                .child(div().font_weight(FontWeight::SEMIBOLD).words(views.label.clone()))
+                .child(div().text_sm().text_color(rgba(0xffffffb3)).words(W.views_off.text()));
         } else if views.by.is_empty() {
-            list = list.child(div().text_sm().text_color(rgba(0xffffffb3)).words("No views yet"));
+            list = list.child(div().text_sm().text_color(rgba(0xffffffb3)).words(views.label.clone()));
         } else {
             for p in &views.by {
                 let face = self.face(&p.aci.0, &p.name, 32., cx);
@@ -646,7 +647,7 @@ impl GuildApp {
                             .id("story-views-close")
                             .cursor_pointer()
                             .child(tw::icon("x", px(18.)).text_color(rgb(0xffffff)))
-                            .says("Close")
+                            .says(buttons::CLOSE.text())
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_story_views(cx))),
                     ),
             )

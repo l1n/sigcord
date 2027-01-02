@@ -14,6 +14,7 @@ use guild_core::chat_pages::bots::{self, WORDS as W};
 pub(super) struct SlashPopup {
     pub prefix: String,
     pub selected: usize,
+    pub scroll: ScrollHandle,
 }
 
 /// "/wea" with no space yet: the command being typed.
@@ -39,7 +40,7 @@ impl GuildApp {
         let next = typed_command(&text).map(str::to_string).filter(|p| !self.slash_matches(p).is_empty());
         self.slash = match (next, self.slash.take()) {
             (Some(prefix), Some(old)) if old.prefix == prefix => Some(old),
-            (Some(prefix), _) => Some(SlashPopup { prefix, selected: 0 }),
+            (Some(prefix), _) => Some(SlashPopup { prefix, selected: 0, scroll: ScrollHandle::new() }),
             (None, _) => None,
         };
         let source = rich::content_to_source(&self.list_box().read(cx).content());
@@ -92,13 +93,14 @@ impl GuildApp {
         let detail = h.hint.options.iter().find(|o| o.name == h.hint.current).map(|o| {
             crate::settings::bold_names(&bots::option(&o.name, &o.kind, &o.description)).truncate().text_sm().text_color(t::muted())
         });
-        let mut choices = div().flex().flex_col();
+        let mut choices = div().id("option-choices").max_h(self.list_height(320., 300.)).overflow_y_scroll().flex().flex_col();
         let typed = h.hint.typed.len();
         for (i, c) in h.hint.choices.iter().enumerate() {
             let pick = c.clone();
             choices = choices.child(
                 div()
                     .id(("option-choice", i))
+                    .flex_none()
                     .px_2()
                     .py_1()
                     .rounded(px(4.))
@@ -137,6 +139,7 @@ impl GuildApp {
         let n = self.slash_matches(&prefix).len().max(1) as isize;
         if let Some(p) = self.slash.as_mut() {
             p.selected = ((p.selected as isize + delta).rem_euclid(n)) as usize;
+            p.scroll.scroll_to_item(p.selected);
         }
         cx.notify();
     }
@@ -159,17 +162,18 @@ impl GuildApp {
     /// The list above the composer.
     pub(super) fn render_slash_popup(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.slash.as_ref()?;
-        let selected = p.selected;
+        let (selected, scroll) = (p.selected, p.scroll.clone());
         let cmds = self.slash_matches(&p.prefix);
         if cmds.is_empty() {
             return None;
         }
-        let mut list = div().flex().flex_col().p_1();
+        let mut list = self.list_over_box(&scroll);
         for (i, c) in cmds.into_iter().enumerate() {
             let on = i == selected;
             list = list.child(
                 div()
                     .id(("slash-pick", i))
+                    .flex_none()
                     .min_h(px(40.))
                     .px_2()
                     .py_1()

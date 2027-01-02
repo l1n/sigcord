@@ -7,7 +7,7 @@ version = "0.1.0"
 edition = "2021"
 license = "AGPL-3.0-only"
 
-# Same patches as presage's own workspace (rev 81815ab): presage-store-sqlite
+# Same patches as presage's own workspace (rev 9702e80): presage-store-sqlite
 # needs whisperfish's libsqlite3-sys fork.
 [patch.crates-io]
 # Vendored with a small patch (nothing is cleaned up at exit): see

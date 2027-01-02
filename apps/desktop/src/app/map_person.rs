@@ -43,6 +43,14 @@ impl GuildApp {
         self.window_active && self.map.is_none() && !self.nav.narrow.covered
     }
 
+    /// The chat that needs no notification, as on the phone: the one on
+    /// screen, in front, or the one whose thread is there in its place (a
+    /// small window). What came in that one isn't read yet.
+    pub(super) fn chat_before_us(&self) -> Option<&String> {
+        let thread = self.window_active && self.map.is_none() && self.thread.is_some() && !self.channels_up();
+        self.selected_group.as_ref().filter(|_| thread || self.chat_in_sight())
+    }
+
     /// The friend map is on screen, in front.
     pub fn looking_at_map(&self) -> bool {
         self.window_active && self.map.is_some()
@@ -112,7 +120,7 @@ impl GuildApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(t::selected()).text_color(t::text_strong()))
                     .child(tw::icon(icon, px(12.)).text_color(t::muted()))
-                    .child(div().min_w(px(0.)).child(SharedString::from(row.label.clone())))
+                    .child(div().debug_selector(move || format!("{id}-words")).min_w(px(0.)).child(SharedString::from(row.label.clone())))
                     .says(row.label)
                     .on_click(cx.listener(move |a, _, w, cx| match id {
                         "person-buzz" => a.buzz_person(who.clone(), cx),

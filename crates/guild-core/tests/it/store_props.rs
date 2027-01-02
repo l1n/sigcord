@@ -133,6 +133,7 @@ proptest! {
                 disappearing_timer: None,
                 access: Default::default(),
                 avatar: String::new(),
+                ended: false,
             };
             e.handle(BackendEvent::GroupUpdated { info: info.clone() });
             model.handle(BackendEvent::GroupUpdated { info });

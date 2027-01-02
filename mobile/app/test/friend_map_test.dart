@@ -207,7 +207,7 @@ Map<String, dynamic> enabledView() => {
       'watchers': [],
       'trip': null,
       'places': [],
-      'footprint': {'cells': 12, 'km2': 0.42, 'around_explored': 12, 'around_total': 256},
+      'footprint': {'cells': 12, 'km2': 0.4, 'area': '0.4 km²', 'squares': '12 squares of about 1 ha explored', 'around': '4.7% of the area around you explored'},
     };
 
 /// Ada's pin on the map.
@@ -269,7 +269,7 @@ void main() {
           builder: (context, child) => MediaQuery(data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(text)), child: child!),
           home: FriendMapScreen(source: FakeSource({'enabled': false, 'friends': [], 'shares': [], 'places': [], 'footprint': {}}))));
       await tester.pumpAndSettle();
-      final button = find.widgetWithText(FilledButton, 'Turn on the friend map'), at = tester.getRect(button);
+      final button = find.widgetWithText(FilledButton, 'Turn On the Friend Map'), at = tester.getRect(button);
       expect(button.hitTestable(), findsOneWidget, reason: '$screen $text');
       expect(at.bottom, lessThanOrEqualTo(screen.height - 24), reason: 'over the phone’s bar: $screen $text');
       expect(at.height, lessThan(screen.height / 2), reason: 'room to read: $screen $text');
@@ -287,7 +287,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('See where your friends are'), findsOneWidget);
     expect(src.calls.where((c) => c.$1 != 'map_view' && c.$1 != 'map_look'), isEmpty, reason: 'nothing happens before turning it on');
-    await tester.tap(find.text('Turn on the friend map'));
+    await tester.tap(find.text('Turn On the Friend Map'));
     await tester.pumpAndSettle();
     expect(src.calls.map((c) => c.$1), contains('map_enable'));
     expect(find.text('See where your friends are'), findsNothing);
@@ -513,7 +513,7 @@ void main() {
       final src = await open(tester, enabled: false, shareWith: sam);
       expect(find.byType(ShareChooser), findsNothing);
       expect(src.calls.any((c) => c.$1 == 'map_enable' || c.$1 == 'map_share'), isFalse);
-      await tester.tap(find.text('Turn on the friend map'));
+      await tester.tap(find.text('Turn On the Friend Map'));
       await tester.pumpAndSettle();
       expect(find.byType(ShareChooser), findsOneWidget);
       expect(src.calls.any((c) => c.$1 == 'map_share'), isFalse);
@@ -523,7 +523,7 @@ void main() {
     testWidgets('from their menu, another device shares: that comes first', (tester) async {
       final src = await open(tester, here: false, shareWith: sam);
       expect(find.byType(ShareChooser), findsNothing);
-      await tester.tap(find.text('Share my location from this phone'));
+      await tester.tap(find.text('Share My Location from This Phone'));
       await tester.pumpAndSettle();
       expect(src.calls.any((c) => c.$1 == 'map_source'), isTrue);
       expect(find.byType(ShareChooser), findsOneWidget);
@@ -597,7 +597,7 @@ void main() {
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(Whereabouts.ch, (call) async => call.method == 'state' ? {'precise': true, 'coarse': true, 'background': true} : null);
     addTearDown(() => messenger.setMockMethodCallHandler(Whereabouts.ch, null));
-    await tester.tap(find.text('Share my location from this phone'));
+    await tester.tap(find.text('Share My Location from This Phone'));
     await tester.pumpAndSettle();
     expect(src.calls.any((c) => c.$1 == 'map_source' && c.$2['on'] == true), isTrue);
     await tester.pumpWidget(const SizedBox());

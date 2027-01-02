@@ -74,7 +74,11 @@ class MapActions extends StatelessWidget {
                     child: Icon(a.icon, size: 22, color: a.main ? Palette.onAccent : Palette.header),
                   ),
                   const SizedBox(height: 4),
-                  Text(a.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette.text, fontSize: 12)),
+                  // A quarter of the width each: whole, if smaller.
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(a.label, maxLines: 1, textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.3), style: TextStyle(color: Palette.text, fontSize: 12)),
+                  ),
                 ]),
               ),
             )),

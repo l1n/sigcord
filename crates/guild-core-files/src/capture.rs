@@ -8,7 +8,7 @@ use crate::{lang, tr};
 use crate::desktop_os::DesktopOs;
 
 mod share_list;
-pub use share_list::{share_heading, share_list, share_note, SeenWindow, ShareChoice, ShareKind};
+pub use share_list::{camera_numbered, numbered, share_heading, share_list, share_note, SeenWindow, ShareChoice, ShareKind, NO_SCREEN, REFUSED};
 
 /// What we ask a camera for, as Signal's apps send: 1280×720, 30 a second.
 pub const CAMERA_SIZE: (u32, u32) = (1280, 720);

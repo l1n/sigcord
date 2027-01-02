@@ -2474,8 +2474,18 @@ impl Interactivity {
                 }
 
                 window.with_text_style(style.text_style().cloned(), |window| {
+                    let mask = style.overflow_mask(bounds, window.rem_size());
+                    // sigcord: what it cuts off, for the tree's check.
+                    #[cfg(debug_assertions)]
+                    let cuts = window.a11y.is_active() && mask.is_some();
+                    #[cfg(debug_assertions)]
+                    if let Some(mask) = mask.as_ref().filter(|_| cuts) {
+                        let scrolls = |o: Overflow| o == Overflow::Scroll;
+                        let axes = (scrolls(style.overflow.x), scrolls(style.overflow.y));
+                        window.a11y_push_within(mask.bounds, axes);
+                    }
                     window.with_content_mask(
-                        style.overflow_mask(bounds, window.rem_size()),
+                        mask,
                         |window| {
                             let hitbox = if self.should_insert_hitbox(&style, window, cx) {
                                 Some(window.insert_hitbox(bounds, self.hitbox_behavior))
@@ -2501,6 +2511,10 @@ impl Interactivity {
                             let result = window.with_element_opacity(style.opacity, |window| {
                                 f(&style, scroll_offset, hitbox, window, cx)
                             });
+                            #[cfg(debug_assertions)]
+                            if cuts {
+                                window.a11y.pop_within();
+                            }
                             (result, element_state)
                         },
                     )

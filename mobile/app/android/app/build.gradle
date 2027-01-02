@@ -289,15 +289,15 @@ flutter {
     source = "../.."
 }
 
-// Calls: RingRTC built from source (2.78.1-sigcord, the version
+// Calls: RingRTC built from source (2.78.2-sigcord, the version
 // third_party/ringrtc-android/build.sh publishes, with our Deafen patch), or
 // Signal's own 2.78.0 with sigcord.ringrtc.local=false (see the root
 // build.gradle; it has no Deafen, so RtcEngine.kt won't compile with it).
 def ringrtc = rootProject.ext.sigcordRingrtcLocal
-    ? "org.signal:ringrtc-android:2.78.1-sigcord"
+    ? "org.signal:ringrtc-android:2.78.2-sigcord"
     : "org.signal:ringrtc-android:2.78.0"
 if (rootProject.ext.sigcordRingrtcLocal
-        && !new File(rootProject.ext.sigcordRingrtcMaven, "org/signal/ringrtc-android/2.78.1-sigcord").isDirectory()) {
+        && !new File(rootProject.ext.sigcordRingrtcMaven, "org/signal/ringrtc-android/2.78.2-sigcord").isDirectory()) {
     throw new GradleException("RingRTC for Android isn't built yet: run third_party/ringrtc-android/build.sh " +
         "(see its BUILDING-SIGCORD.md); the app's Deafen needs it")
 }

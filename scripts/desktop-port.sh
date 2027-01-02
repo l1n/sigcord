@@ -43,15 +43,16 @@
 #
 # The server's Rust is our own rustup in ~/sigcord/rustup and ~/sigcord/cargo,
 # pinned to rust-toolchain.toml, never the system's and never ~/.cargo or
-# ~/.rustup. Builds wait while the server is busy and stop if its memory runs
-# low, since other services live there.
+# ~/.rustup. Builds wait while the server is busy, may take 10 GB of its
+# memory and no more (a systemd scope), and stop if it runs low all the same,
+# since other services live there. Without systemd-run nothing is built.
 #
 # Never runs a real account there: the app runs only with --demo, or (`run
 # --link`) unlinked, its link code shown to nobody, and tests use the mock
 # network.
 #
 # Settings (.dev.local): SG_BUILD_REMOTE=user@host (default: SG_BOT_REMOTE),
-# SG_BUILD_JOBS (default 8).
+# SG_BUILD_JOBS (default and most: 6).
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 git() { env -u DEVELOPER_DIR -u SDKROOT /usr/bin/git -C "$root" "$@"; }
@@ -62,7 +63,8 @@ for conf in "$root/.dev.local" "$main/.dev.local"; do
 done
 remote="${SG_BUILD_REMOTE:-${SG_BOT_REMOTE:-}}"
 [ -n "$remote" ] || { echo "✗ set SG_BUILD_REMOTE=user@host in .dev.local (the Linux build server)" >&2; exit 1; }
-jobs="${SG_BUILD_JOBS:-8}"
+jobs="${SG_BUILD_JOBS:-6}"
+[ "$jobs" -le 6 ] || jobs=6
 channel="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$root/rust-toolchain.toml")"
 logs="$root/build/logs"
 mkdir -p "$logs"
@@ -217,8 +219,6 @@ echo '"$(sq "$id")"' > "$base/src/.tree"'
 }
 
 # The server-side preamble: our toolchain, our folders, a quiet machine.
-# QUIET_LOAD, QUIET_MEM: wait until the load is below and the available
-# memory above these; STOP_MEM: kill the build if memory falls below.
 preamble() {
   cat <<EOF
 set -euo pipefail
@@ -231,7 +231,15 @@ export CARGO_TARGET_DIR="\$base/target" CARGO_TERM_COLOR=never
 # and seldom helped.
 export CARGO_INCREMENTAL=0
 jobs=$jobs
+# What builds, tests and demos put in the temporary folder: on the disk, for
+# the server's /tmp is in its memory. What the last run left goes now.
+export TMPDIR="\$HOME/.cache/sigcord/tmp"
+rm -rf "\$TMPDIR"; mkdir -p "\$TMPDIR"
 cd "\$base/src/apps/desktop"
+# What a build may take of the server's 31 GB: a build without a limit left
+# the services there 2.8 GB. It's slowed down over 8 GB and ended at 10.
+limit=(systemd-run --user --scope --quiet -p MemoryHigh=8G -p MemoryMax=10G -p MemorySwapMax=0)
+"\${limit[@]}" true || { echo "✗ systemd-run gives no scope with a memory limit here, and nothing is built without one"; exit 1; }
 mem_gb() { awk '/MemAvailable/ { printf "%d", \$2 / 1048576 }' /proc/meminfo; }
 load1() { awk '{ printf "%d", \$1 }' /proc/loadavg; }
 health() { echo "  [\$(date +%H:%M:%S)] load \$(cut -d' ' -f1-3 /proc/loadavg), \$(mem_gb) GB available"; }
@@ -247,7 +255,8 @@ died() {
 }
 quiet() {
   local waited=0
-  while [ "\$(load1)" -ge 24 ] || [ "\$(mem_gb)" -lt 8 ]; do
+  # (Its 10 GB, and 4 for everyone else.)
+  while [ "\$(load1)" -ge 24 ] || [ "\$(mem_gb)" -lt 14 ]; do
     [ \$waited = 0 ] && echo "  server busy, waiting:" && health
     waited=1; sleep 20
   done
@@ -266,10 +275,12 @@ guard() {
     fi
   done
 }
-# niced CMD...: CMD at nice 10 in its own process group, watched by guard.
+# niced CMD...: CMD at nice 10, under the limit, in its own process group,
+# watched by guard. (setsid and systemd-run --scope both become the command
+# they run: the group is still \$pid's.)
 niced() {
   set +e
-  setsid nice -n 10 "\$@" &
+  setsid "\${limit[@]}" nice -n 10 "\$@" &
   local pid=\$!
   guard \$pid &
   local g=\$!
@@ -623,7 +634,7 @@ $(cat <<'EOF'
 echo "== the tests of $pkgs, built for Windows"
 p=(--tests); for x in $pkgs; do p+=(-p "$x"); done
 niced cargo test -j $jobs --no-run --target $t "${p[@]}" 2>&1 | grep -vE '^ +(Compiling|Checking|Fresh) ' | tail -150
-exes=$(cargo test -q --no-run --target $t "${p[@]}" --message-format=json 2>/dev/null | sed -n 's/.*"executable":"\([^"]*\.exe\)".*/\1/p')
+exes=$("${limit[@]}" cargo test -q --no-run --target $t "${p[@]}" --message-format=json 2>/dev/null | sed -n 's/.*"executable":"\([^"]*\.exe\)".*/\1/p')
 [ -n "$exes" ] || { echo "✗ no test executables"; exit 1; }
 export WINEPREFIX="$base/wine" WINEARCH=win64 WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml,winedbg.exe='
 wine_fonts

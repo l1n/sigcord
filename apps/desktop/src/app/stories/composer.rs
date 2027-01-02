@@ -72,7 +72,7 @@ impl GuildApp {
     }
 
     fn pick_story_file(&mut self, cx: &mut Context<Self>) {
-        let rx = crate::dialogs::choose(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Choose".into()) }, cx);
+        let rx = crate::dialogs::choose(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(W.choose.text().into()) }, cx);
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else { return };
             let Some(path) = paths.into_iter().next() else { return };
@@ -86,7 +86,7 @@ impl GuildApp {
         let video = kind.starts_with("video/");
         let Some(c) = self.compose() else { return };
         if !video && !kind.starts_with("image/") {
-            c.error = Some("A story is a photo, a video or text.".into());
+            c.error = Some(W.kinds.to_string());
             cx.notify();
             return;
         }
@@ -133,16 +133,16 @@ impl GuildApp {
         let client = self.client.clone();
         let h = self.rt.spawn(async move { client.post_story(draft, &to).await });
         cx.spawn(async move |this, cx| {
-            let got = h.await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.to_string()));
+            let got = went(h.await);
             let _ = this.update(cx, |a, cx| match got {
                 Ok(_) => {
                     a.to_story_list(cx);
-                    a.story_note("Story sent", cx);
+                    a.story_note(W.sent.text(), cx);
                 }
                 Err(e) => {
                     if let Some(c) = a.compose() {
                         c.sending = false;
-                        c.error = Some(format!("Couldn't send: {e}"));
+                        c.error = Some(words::not_sent(&e));
                     }
                     cx.notify();
                 }
@@ -173,8 +173,8 @@ impl GuildApp {
         let preview: AnyElement = match (has_file, image) {
             (false, _) => card::text_card(&story, None, cw, ch, true, cx).into_any_element(),
             (true, Some(i)) => img(i).size_full().object_fit(ObjectFit::Contain).into_any_element(),
-            (true, None) if video => card::note("Video", "film"),
-            (true, None) => card::note("Loading…", "loader"),
+            (true, None) if video => card::note(compose::file_label(true, None), "film"),
+            (true, None) => card::note(guild_core::chat_pages::media::WORDS.loading.text(), "loader"),
         };
         let stage = div()
             .flex_1()
@@ -185,7 +185,7 @@ impl GuildApp {
             .bg(rgb(0x111214))
             .child(div().w(px(cw)).h(px(ch)).rounded(px(12.)).overflow_hidden().bg(rgb(0x000000)).child(preview));
 
-        let label = |s: &'static str| div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(s);
+        let label = |s: guild_core::chat_pages::Heading| div().pt_3().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(t::muted()).words(s.text());
         let tab = |id: &'static str, icon: &'static str, text: &'static str, on: bool| {
             div()
                 .id(id)
@@ -209,20 +209,20 @@ impl GuildApp {
             .p_1()
             .rounded(px(8.))
             .bg(t::chat())
-            .child(tab("story-kind-text", "type", "Text", !has_file).on_click(cx.listener(|this, _, _, cx| {
+            .child(tab("story-kind-text", "type", W.text.text(), !has_file).on_click(cx.listener(|this, _, _, cx| {
                 if let Some(c) = this.compose() {
                     c.file = None;
                     c.error = None;
                 }
                 cx.notify();
             })))
-            .child(tab("story-kind-file", "image", "Photo or Video", has_file).on_click(cx.listener(|this, _, _, cx| this.pick_story_file(cx))));
+            .child(tab("story-kind-file", "image", W.file.text(), has_file).on_click(cx.listener(|this, _, _, cx| this.pick_story_file(cx))));
 
-        let words = compose::words();
+        let choices = compose::words();
         let mut form = div().flex().flex_col();
         if has_file {
             form = form
-                .child(label("FILE"))
+                .child(label(W.file_heading))
                 .child(
                     div()
                         .flex()
@@ -234,20 +234,20 @@ impl GuildApp {
                         // core names it the same everywhere.
                         .child(div().flex_1().min_w(px(0.)).truncate().text_color(t::text_strong()).words(compose::file_label(video, length.map(|l| (l * 1000.) as u64)))),
                 )
-                .when(too_long, |d| d.child(div().pt_1().text_sm().text_color(t::danger_text()).words(words.too_long.clone())));
+                .when(too_long, |d| d.child(div().pt_1().text_sm().text_color(t::danger_text()).words(choices.too_long.clone())));
             if video {
-                form = form.child(div().pt_2().text_sm().text_color(t::muted()).words(words.video_note.clone()));
+                form = form.child(div().pt_2().text_sm().text_color(t::muted()).words(choices.video_note.clone()));
             } else {
-                form = form.child(label("CAPTION")).child(div().rounded(px(4.)).bg(t::input_bg()).px_2().py_1().child(TextBox::new(&caption_e).appearance(false)));
+                form = form.child(label(W.caption)).child(div().rounded(px(4.)).bg(t::input_bg()).px_2().py_1().child(TextBox::new(&caption_e).appearance(false)));
             }
         } else {
             let count = text.chars().count();
             form = form
-                .child(label("TEXT"))
+                .child(label(W.text_heading))
                 .child(div().rounded(px(4.)).bg(t::input_bg()).px_2().py_1().child(TextBox::new(&text_e).appearance(false)))
                 .children(compose::text_count(count).map(|n| div().text_xs().text_color(if count > MAX_TEXT { t::danger_text() } else { t::muted() }).words(n)))
-                .child(label("STYLE"))
-                .child(div().flex().flex_wrap().gap_1().children(words.styles.iter().enumerate().map(|(i, choice)| {
+                .child(label(W.style))
+                .child(div().flex().flex_wrap().gap_1().children(choices.styles.iter().enumerate().map(|(i, choice)| {
                     let (st, name) = (choice.style, SharedString::from(choice.label.clone()));
                     let probe = TextStory { style: st, ..Default::default() };
                     let l = guild_core::stories::text_layout(&probe);
@@ -271,7 +271,7 @@ impl GuildApp {
                             cx.notify();
                         }))
                 })))
-                .child(label("BACKGROUND"))
+                .child(label(W.background))
                 .child(div().flex().flex_wrap().gap_2().children(backgrounds().into_iter().enumerate().map(|(i, b)| {
                     card::swatch(&b, div())
                         .id(("story-bg", i))
@@ -288,7 +288,7 @@ impl GuildApp {
                             cx.notify();
                         }))
                 })))
-                .child(label("TEXT COLOR"))
+                .child(label(W.text_color))
                 .child(div().flex().flex_wrap().gap_2().children(COLORS.iter().enumerate().map(|(i, c)| {
                     div()
                         .id(("story-color", i))
@@ -306,7 +306,7 @@ impl GuildApp {
                             cx.notify();
                         }))
                 })))
-                .child(label("TEXT BACKGROUND"))
+                .child(label(W.text_background))
                 .child(Button::new("story-text-bg").small().outline().label(text_bg.label()).on_click(cx.listener(|this, _, _, cx| {
                     if let Some(c) = this.compose() {
                         c.text_bg = c.text_bg.next();
@@ -369,8 +369,8 @@ impl GuildApp {
                     .gap_2()
                     .border_b_1()
                     .border_color(t::border())
-                    .child(Self::icon_btn("story-compose-back", "arrow-left", "Back", false).on_click(cx.listener(|this, _, _, cx| this.to_story_list(cx))))
-                    .child(div().flex_1().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words("New story")),
+                    .child(Self::icon_btn("story-compose-back", "arrow-left", buttons::BACK.text(), false).on_click(cx.listener(|this, _, _, cx| this.to_story_list(cx))))
+                    .child(div().flex_1().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(W.new.text())),
             )
             .child(
                 div()
@@ -383,7 +383,7 @@ impl GuildApp {
                     .flex_col()
                     .child(tabs)
                     .child(form)
-                    .child(label("SEND TO"))
+                    .child(label(W.to))
                     .child(send_to)
                     .children(error.map(|e| div().pt_2().text_sm().text_color(t::danger_text()).words(e))),
             )
@@ -391,7 +391,7 @@ impl GuildApp {
                 div().p_3().border_t_1().border_color(t::border()).flex().justify_end().child(
                     Button::new("story-send")
                         .primary()
-                        .label(if sending { "Sending…" } else { "Send Story" })
+                        .label(if sending { W.sending } else { W.send }.text())
                         .disabled(!ready)
                         .on_click(cx.listener(|this, _, _, cx| this.post_story_now(cx))),
                 ),

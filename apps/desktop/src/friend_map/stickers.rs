@@ -353,7 +353,7 @@ impl MapScreen {
         let p = self.stickers.putting.as_ref()?;
         let e = editor(p.pin.as_deref());
         let (pin, to, chosen) = (p.pin.is_some(), p.to.clone(), p.art.clone());
-        let cancel = Button::new("map-sticker-cancel").small().ghost().label("Cancel").on_click(cx.listener(|s, _, _, cx| {
+        let cancel = Button::new("map-sticker-cancel").small().ghost().label(buttons::CANCEL.text()).on_click(cx.listener(|s, _, _, cx| {
             s.stickers.putting = None;
             cx.notify();
         }));

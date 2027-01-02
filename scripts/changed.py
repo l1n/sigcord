@@ -53,7 +53,7 @@ EVERYTHING = re.compile(r"(Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|flake
 WORKSPACES = {"apps/desktop": ["desktop"], "mobile/rust": ["mobile", "flutter"]}
 # No test reads these (one that does is found by its path first).
 NOTHING = re.compile(r"(docs/.*|.*\.md|LICENSE|\.gitignore|\.dev\.local\.example|deploy/.*|fuzz/.*|dev|scripts/.*)$")
-GATE_TESTS = re.compile(r"scripts/((gate|disk|release|store_check|play_listing|public|public_pictures|ci|ci_shots|flutter_parts|test_gate|test_changed|test_release|test_store_check|test_play_listing|test_public|test_ci)\.py|public-allow\.toml|ci-setup\.sh)$|\.github/.*")
+GATE_TESTS = re.compile(r"scripts/((gate|disk|release|store_check|play_listing|public|public_pictures|ci|ci_shots|shots_against|flutter_parts|test_gate|test_changed|test_release|test_store_check|test_play_listing|test_public|test_ci|test_shots_against|test_dev)\.py|public-allow\.toml|(ci-setup|ui|desktop-port)\.sh)$|dev$|\.github/.*")
 SKIP_DIRS = {"target", "build", "out", ".dart_tool", ".git", "node_modules", "Pods"}
 OUTWARD = re.compile(r"""["'](?:\{\})?(/?(?:[\w./-]*/)?\.\./[\w./-]+)["']""")
 
@@ -223,11 +223,18 @@ def on_a_mac(tree):
             continue
         tests = []
         for c in crates:
-            src = os.path.join(tree.root, tree.dir[c], "src")
-            for f in sorted(walk(src, ".rs")):
-                if ON_A_MAC.search(read(f)):
-                    at = os.path.relpath(f, src)[:-3].removesuffix("/mod").replace("/", "::")
-                    tests.append(f"package(={c})" if at in ("lib", "main") else f"(package(={c}) & test(/^{at}::/))")
+            for folder in ("src", "tests"):
+                top = os.path.join(tree.root, tree.dir[c], folder)
+                for f in sorted(walk(top, ".rs")):
+                    if ON_A_MAC.search(read(f)):
+                        which = f"package(={c})"
+                        at = os.path.relpath(f, top)[:-3].removesuffix("/mod").split("/")
+                        # Of tests/, each file and each folder is a program.
+                        if folder == "tests":
+                            which += f" & binary(={at.pop(0)})"
+                        if at and at not in (["lib"], ["main"]):
+                            which += f" & test(/^{'::'.join(at)}::/)"
+                        tests.append(f"({which})")
         out.append(f"{group}\t{' + '.join(tests) or 'none()'}")
     return out
 

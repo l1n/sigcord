@@ -1,6 +1,8 @@
 //! A Mac's screen that isn't there, for the tests and the shots: it
 //! answers as macOS's picker and ScreenCaptureKit do (mac.rs's `System`),
 //! and reads nothing.
+//!
+//! Not translated: for the tests.
 
 use super::*;
 use std::sync::{Mutex, MutexGuard};

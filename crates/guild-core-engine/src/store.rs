@@ -1228,7 +1228,7 @@ mod tests {
             msg: OutgoingMessage {
                 body,
                 ranges,
-                quote: Some(Quote { author: Aci("abc".into()), sent_at: 1_765_799_999_000, text: "hi".into(), ranges: vec![] }),
+                quote: Some(Quote { author: Aci("abc".into()), sent_at: 1_765_799_999_000, text: "hi".into(), ranges: vec![], group: None }),
                 expire_timer: Some(3600),
                 sent_at: Some(1_765_800_000_123),
                 ..Default::default()

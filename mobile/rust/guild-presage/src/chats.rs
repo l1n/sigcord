@@ -17,9 +17,9 @@
 //! storage credentials and the manifest; the records themselves only when
 //! the manifest's version moved since our last read.
 
-use crate::{admin, call_link_sync, mapping, notify_profiles, other, stories, Mgr};
+use crate::{admin, call_link_sync, mapping, notify_profiles, other, own_key, stories, Mgr};
 use base64::Engine as _;
-use guild_core::backend::BResult;
+use guild_core::backend::{BResult, BackendEvent};
 use guild_core::chats::{ChatFolder, ChatMarks, ChatOrganisation};
 use guild_core::ids::{dm_group, Aci, GroupId};
 use guild_core::own_username::OwnUsername;
@@ -33,6 +33,7 @@ use presage::proto::storage_record::Record;
 use presage::proto::sync_message::{fetch_latest, Content as SyncContent};
 use presage::proto::{recipient, AccountRecord, ChatFolderRecord, ManifestRecord, Recipient, StorageRecord, SyncMessage};
 use presage::store::StateStore;
+use tokio::sync::mpsc::UnboundedSender;
 
 /// Records per read request (as presage reads them).
 const READ_CHUNK: usize = 100;
@@ -44,7 +45,7 @@ pub(crate) struct Cache(tokio::sync::Mutex<Option<(u64, ChatOrganisation)>>);
 
 /// Read Signal's chat organisation, from the last reading if the storage
 /// manifest hasn't changed since.
-pub(crate) async fn read(m: &Mgr, cache: &Cache) -> BResult<ChatOrganisation> {
+pub(crate) async fn read(m: &Mgr, cache: &Cache, ev: &UnboundedSender<BackendEvent>) -> BResult<ChatOrganisation> {
     let mut last = cache.0.lock().await;
     let master_key = m
         .store()
@@ -68,6 +69,7 @@ pub(crate) async fn read(m: &Mgr, cache: &Cache) -> BResult<ChatOrganisation> {
     for chunk in ids.chunks(READ_CHUNK) {
         records.extend(storage.read_items(chunk.to_vec(), Some(&manifest.record_ikm)).await.map_err(other)?);
     }
+    let kept = own_key::follow(m, ev, &records).await;
     let mut org = organise(&crate::me_of(m), records);
     org.profiles.version = manifest.version;
     tracing::info!(
@@ -78,7 +80,8 @@ pub(crate) async fn read(m: &Mgr, cache: &Cache) -> BResult<ChatOrganisation> {
         marked = org.chats.len(),
         "read Signal's chat organisation"
     );
-    *last = Some((manifest.version, org.clone()));
+    // Without our new key kept, the next reading is a whole one again.
+    *last = kept.then(|| (manifest.version, org.clone()));
     Ok(org)
 }
 

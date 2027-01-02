@@ -245,6 +245,27 @@
   },
   {
    "in": {
+    "line": "replying",
+    "name": "Ada",
+    "text": "see you\nthere, **Ada**"
+   },
+   "out": [
+    {
+     "bold": false,
+     "text": "Replying to "
+    },
+    {
+     "bold": true,
+     "text": "Ada"
+    },
+    {
+     "bold": false,
+     "text": ": see you there, **Ada**"
+    }
+   ]
+  },
+  {
+   "in": {
     "line": "not_pasted",
     "why": null
    },
@@ -402,6 +423,267 @@
     "archived": true
    },
    "out": "#general · archived"
+  },
+  {
+   "in": {
+    "line": "call",
+    "name": "Ada"
+   },
+   "out": "Call Ada"
+  },
+  {
+   "in": {
+    "line": "is_muted",
+    "name": "Ada"
+   },
+   "out": "Ada is muted"
+  },
+  {
+   "in": {
+    "line": "their_screen",
+    "name": "Ada"
+   },
+   "out": "Ada’s screen"
+  },
+  {
+   "in": {
+    "line": "starting_call",
+    "members": 1
+   },
+   "out": "Start a voice call · 1 member"
+  },
+  {
+   "in": {
+    "line": "starting_call",
+    "members": 5
+   },
+   "out": "Start a voice call · 5 members"
+  },
+  {
+   "in": {
+    "line": "in_call",
+    "n": 1
+   },
+   "out": "1 in call"
+  },
+  {
+   "in": {
+    "line": "in_call",
+    "n": 3
+   },
+   "out": "3 in call"
+  },
+  {
+   "in": {
+    "line": "in_voice",
+    "n": 1,
+    "short": false
+   },
+   "out": "1 person in voice"
+  },
+  {
+   "in": {
+    "line": "in_voice",
+    "n": 3,
+    "short": false
+   },
+   "out": "3 people in voice"
+  },
+  {
+   "in": {
+    "line": "in_voice",
+    "n": 3,
+    "short": true
+   },
+   "out": "3 in voice"
+  },
+  {
+   "in": {
+    "line": "on_stage",
+    "speaking": 1,
+    "listening": 4
+   },
+   "out": "1 speaking · 4 listening"
+  },
+  {
+   "in": {
+    "line": "no_one_there",
+    "stage": true
+   },
+   "out": "Stage · no one’s here"
+  },
+  {
+   "in": {
+    "line": "no_one_there",
+    "stage": false
+   },
+   "out": "Voice channel · no one’s in voice"
+  },
+  {
+   "in": {
+    "line": "back_to_call",
+    "call": "Lounge",
+    "status": "3 in call · 0:42"
+   },
+   "out": "In a call: Lounge, 3 in call · 0:42. Tap to return to it."
+  },
+  {
+   "in": {
+    "line": "started_by",
+    "name": "Ada",
+    "site": "owl.example"
+   },
+   "out": "Started by Ada · owl.example"
+  },
+  {
+   "in": {
+    "line": "call_not_joined",
+    "why": "The call is full"
+   },
+   "out": "Couldn't join the call: The call is full"
+  },
+  {
+   "in": {
+    "line": "call_needs_mic",
+    "ios": true
+   },
+   "out": "Calls need the microphone: allow it for sigcord in Settings."
+  },
+  {
+   "in": {
+    "line": "call_needs_mic",
+    "ios": false
+   },
+   "out": "Calls need the microphone: allow it for sigcord in Android settings."
+  },
+  {
+   "in": {
+    "line": "call_needs_camera",
+    "ios": true
+   },
+   "out": "Video needs the camera: allow it for sigcord in Settings."
+  },
+  {
+   "in": {
+    "line": "call_needs_camera",
+    "ios": false
+   },
+   "out": "Video needs the camera: allow it for sigcord in Android settings."
+  },
+  {
+   "in": {
+    "line": "stories",
+    "unseen": 0
+   },
+   "out": "Stories"
+  },
+  {
+   "in": {
+    "line": "stories",
+    "unseen": 1
+   },
+   "out": "Stories · 1 new"
+  },
+  {
+   "in": {
+    "line": "stories",
+    "unseen": 12
+   },
+   "out": "Stories · 12 new"
+  },
+  {
+   "in": {
+    "line": "story_replies",
+    "n": 0
+   },
+   "out": ""
+  },
+  {
+   "in": {
+    "line": "story_replies",
+    "n": 1
+   },
+   "out": "1 reply"
+  },
+  {
+   "in": {
+    "line": "story_replies",
+    "n": 3
+   },
+   "out": "3 replies"
+  },
+  {
+   "in": {
+    "line": "story_text_background",
+    "now": "Inverse"
+   },
+   "out": "Text background: Inverse"
+  },
+  {
+   "in": {
+    "line": "story_not_sent",
+    "why": "Stories are turned off."
+   },
+   "out": "Couldn't send: Stories are turned off."
+  },
+  {
+   "in": {
+    "line": "story_not_replied",
+    "why": "This story takes no replies."
+   },
+   "out": "Couldn't send the reply: This story takes no replies."
+  },
+  {
+   "in": {
+    "line": "story_not_reacted",
+    "why": "That story is gone."
+   },
+   "out": "Couldn't send the reaction: That story is gone."
+  },
+  {
+   "in": {
+    "line": "story_not_deleted",
+    "why": "You have no such story."
+   },
+   "out": "Couldn't delete the story: You have no such story."
+  },
+  {
+   "in": {
+    "line": "map_visit",
+    "when": "2 h ago",
+    "minutes": 95
+   },
+   "out": "2 h ago · 95 min"
+  },
+  {
+   "in": {
+    "line": "map_visit",
+    "when": "2 h ago",
+    "minutes": null
+   },
+   "out": "Since 2 h ago"
+  },
+  {
+   "in": {
+    "line": "map_counted",
+    "heading": "Countries",
+    "n": 4
+   },
+   "out": "Countries (4)"
+  },
+  {
+   "in": {
+    "line": "where_while_open",
+    "demo": false
+   },
+   "out": "To share where you are, the app needs your phone’s location. It goes only to the friends you pick, end-to-end encrypted through Signal. Next, your phone will ask."
+  },
+  {
+   "in": {
+    "line": "where_while_open",
+    "demo": true
+   },
+   "out": "To share where you are, the app needs your phone’s location. It goes only to the friends you pick, end-to-end encrypted through Signal. In the demo your friends are made up, and it stays on this phone. Next, your phone will ask."
   }
  ]
 }

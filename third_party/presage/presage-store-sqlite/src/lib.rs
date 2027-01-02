@@ -91,31 +91,54 @@ impl SqliteStore {
         passphrase: Option<&str>,
         trust_new_identities: OnNewIdentity,
     ) -> Result<Self, SqliteStoreError> {
+        Self::open_with_options(Self::options(url, passphrase)?, trust_new_identities).await
+    }
+
+    /// sigcord: opens it as above and closes it, to see that it can be. By one connection:
+    /// several that close at once each find another there, and then none of them, as the last
+    /// would, deletes the write-ahead log.
+    pub async fn try_open(url: &str, passphrase: Option<&str>) -> Result<(), SqliteStoreError> {
+        let options = Self::options(url, passphrase)?;
+        let store = Self::open_pool(options, OnNewIdentity::Trust, 1).await?;
+        store.close().await
+    }
+
+    fn options(
+        url: &str,
+        passphrase: Option<&str>,
+    ) -> Result<SqliteConnectOptions, SqliteStoreError> {
         // Escape the passphrase.
         let passphrase = passphrase.map(|p| p.replace("'", "''"));
 
         let options: SqliteConnectOptions = url.parse()?;
         let options = options.create_if_missing(true).foreign_keys(true);
-        let options = if let Some(passphrase) = &passphrase {
+        Ok(if let Some(passphrase) = &passphrase {
             options.pragma("key", format!("'{passphrase}'"))
         } else {
             options
-        };
-        Self::open_with_options(options.clone(), trust_new_identities.clone()).await
+        })
     }
 
     pub async fn open_with_options(
         options: SqliteConnectOptions,
         trust_new_identities: OnNewIdentity,
     ) -> Result<Self, SqliteStoreError> {
+        // Each connection carries its own page cache; sqlx's default of 10 is more than we need.
+        Self::open_pool(options, trust_new_identities, 3).await
+    }
+
+    async fn open_pool(
+        options: SqliteConnectOptions,
+        trust_new_identities: OnNewIdentity,
+        connections: u32,
+    ) -> Result<Self, SqliteStoreError> {
         // A commit syncs to disk, which can take seconds on slow storage; sqlx waits 5 s by default.
         let options = options
             .journal_mode(SqliteJournalMode::Wal)
             .synchronous(SqliteSynchronous::Full)
             .busy_timeout(Duration::from_secs(30));
-        // Each connection carries its own page cache; sqlx's default of 10 is more than we need.
         let db = SqlitePoolOptions::new()
-            .max_connections(3)
+            .max_connections(connections)
             .connect_with(options)
             .await?;
 

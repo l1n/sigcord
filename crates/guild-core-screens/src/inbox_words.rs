@@ -70,13 +70,15 @@ pub const DELETED: Word = word!("This message was deleted.");
 /// plain text. A search hit's too (`SearchHit::preview`): the phone said
 /// only "Attachment" there.
 pub fn preview(m: &MessageView) -> Option<String> {
-    // Photos and videos come without a name.
+    // Photos and videos come without a name, and a voice message's says
+    // nothing.
     let word = |a: &crate::backend::Attachment| match &a.content_type {
+        _ if a.voice => Some(crate::chat_pages::voice::WORDS.voice_message.text()),
         t if t.starts_with("image/") => Some(PHOTO.text()),
         t if t.starts_with("video/") => Some(VIDEO.text()),
         _ => None,
     };
-    let files: Vec<Option<&str>> = m.attachments.iter().map(|a| a.file_name.as_deref().filter(|n| !n.trim().is_empty()).or_else(|| word(a))).collect();
+    let files: Vec<Option<&str>> = m.attachments.iter().map(|a| a.file_name.as_deref().filter(|n| !a.voice && !n.trim().is_empty()).or_else(|| word(a))).collect();
     preview_of(m.deleted, m.poll.as_ref().map(|p| p.question.as_str()), m.view_once, m.special.as_ref().map(|s| s.summary.as_str()), m.sticker.is_some(), &files)
 }
 

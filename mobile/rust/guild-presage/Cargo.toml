@@ -10,8 +10,8 @@ description = "signal-guilds backend on presage/libsignal (mobile and desktop), 
 # a change in the engine, the screens or the friend map doesn't build this
 # crate again (docs/design/core-crates.md).
 guild-core = { package = "guild-core-signal", path = "../../../crates/guild-core-signal" }
-presage = { git = "https://github.com/whisperfish/presage", rev = "81815ab" }
-presage-store-sqlite = { git = "https://github.com/whisperfish/presage", rev = "81815ab" }
+presage = { git = "https://github.com/whisperfish/presage", rev = "9702e80" }
+presage-store-sqlite = { git = "https://github.com/whisperfish/presage", rev = "9702e80" }
 anyhow = "1"
 async-trait = "0.1"
 base64 = "0.22"

@@ -52,6 +52,7 @@ fn build(device: &cpal::Device, config: cpal::StreamConfig, format: cpal::Sample
         F::U16 => stream::<u16>(device, config, out),
         F::U8 => stream::<u8>(device, config, out),
         F::F64 => stream::<f64>(device, config, out),
+        // Not translated: for the log.
         other => Err(cpal::Error::with_message(cpal::ErrorKind::UnsupportedConfig, format!("the output takes {other:?}, which sigcord doesn't make"))),
     }
 }

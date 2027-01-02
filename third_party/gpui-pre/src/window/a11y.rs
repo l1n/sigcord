@@ -162,7 +162,14 @@ pub(crate) struct A11y {
     /// Maps a view's [`EntityId`] to its `Render` type name
     #[cfg(debug_assertions)]
     pub(crate) view_type_names: FxHashMap<EntityId, &'static str>,
+    /// sigcord: where what's being laid out can be seen or scrolled to.
+    #[cfg(debug_assertions)]
+    within: Vec<Bounds<Pixels>>,
 }
+
+/// sigcord: no edge, on an axis that scrolls: from `-FAR` to `FAR`.
+#[cfg(debug_assertions)]
+const FAR: Pixels = crate::px(1e6);
 
 impl A11y {
     pub(crate) fn new(
@@ -183,7 +190,45 @@ impl A11y {
             debug: debug::A11yDebug::default(),
             #[cfg(debug_assertions)]
             view_type_names: FxHashMap::default(),
+            #[cfg(debug_assertions)]
+            within: Vec::new(),
         }
+    }
+
+    /// sigcord: builds the tree from the next frame on, or no longer, as if
+    /// a screen reader had asked: for the check that no control is cut off,
+    /// in a window of the app's own.
+    pub(crate) fn debug_ask(&self, on: bool) {
+        self.active_flag.store(on, Ordering::SeqCst);
+    }
+
+    /// sigcord: what's laid out next is in `mask`, which cuts it off but
+    /// where it scrolls. The window, `room`, cuts off what's in nothing else.
+    #[cfg(debug_assertions)]
+    pub(crate) fn push_within(
+        &mut self,
+        mask: Bounds<Pixels>,
+        scrolls: (bool, bool),
+        room: Bounds<Pixels>,
+    ) {
+        let mask = mask.intersect(self.within.last().unwrap_or(&room));
+        let axis = |from: Pixels, to: Pixels, scrolls: bool| if scrolls { (-FAR, FAR) } else { (from, to) };
+        let (left, right) = axis(mask.left(), mask.right(), scrolls.0);
+        let (top, bottom) = axis(mask.top(), mask.bottom(), scrolls.1);
+        self.within.push(Bounds::from_corners(
+            crate::point(left, top),
+            crate::point(right, bottom),
+        ));
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn pop_within(&mut self) {
+        self.within.pop();
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn within(&self) -> Option<Bounds<Pixels>> {
+        self.within.last().copied()
     }
 
     /// Logs (once per focus change) that the focused element is not exposed to
@@ -277,6 +322,8 @@ impl A11y {
         self.focus_ids.clear();
         self.node_bounds.clear();
         self.action_listeners.clear();
+        #[cfg(debug_assertions)]
+        self.within.clear();
         self.nodes.begin_frame(self.window_title.as_ref());
     }
 
@@ -355,6 +402,7 @@ impl<'a> A11ySubtreeBuilder<'a> {
                     view: self.creator.view,
                     element_id: self.creator.element_id.clone(),
                     source_location: self.creator.source_location,
+                    within: None,
                 },
             );
         }

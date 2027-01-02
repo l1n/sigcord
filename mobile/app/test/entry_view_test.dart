@@ -19,7 +19,7 @@ import 'screen_reader.dart';
 
 const _steps = [
   'welcome', 'which', 'computer_send', 'computer_point', 'photo_take', 'photo_point', 'other_phone', 'only', 'no_signal', //
-  'hello', 'help', 'not_valid', 'lost', 'ran_out', 'no_room', 'offline', 'failed',
+  'hello', 'help', 'not_valid', 'lost', 'ran_out', 'no_room', 'no_number', 'offline', 'failed',
 ];
 const _code = 'sgnl://linkdevice?uuid=0123456789abcdef0123456789abcdef&pub_key=BQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&capabilities=backup5';
 

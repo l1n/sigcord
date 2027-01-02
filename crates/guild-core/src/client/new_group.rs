@@ -202,7 +202,7 @@ impl Client {
         // Known here before the message goes, and to say who's in.
         self.refresh_group(&gid).await;
         if let Some(text) = message {
-            self.start_text(&gid, text, None).await.map_err(|e| ClientError::said(|| tr!("The group is there, but your message didn't go: {why}", why = e.user_text(now_ms()))))?;
+            self.start_text(&gid, text, None).await.map_err(|e| ClientError::said(|| tr!("The group is there, but your message didn't go: {why}", why = crate::lang::after_colon(&e.user_text(now_ms())))))?;
         }
         let done = NewGroupMade { group: gid.to_base64(), notice: self.who_isnt_in(&gid, &who, message.is_some()) };
         a.done = Some(done.clone());

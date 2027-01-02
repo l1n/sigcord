@@ -17,15 +17,17 @@ impl GuildApp {
         let (host, title) = (p.host(), p.display_title());
         // (Its ids are apart from the message's own files'.)
         let video = video.and_then(|v| self.render_card_video(id + 50, v, p.image.as_ref(), cx));
+        let most = self.card_picture_most();
         let image: Option<AnyElement> = p.image.clone().filter(|_| video.is_none()).map(|a| {
             let att = a.clone();
             let src = AttSrc::Remote(a);
             let url = p.url.clone();
             match self.attachment_image(&src, cx) {
                 Some(Loaded::Image(image, dims)) => {
-                    let (w, h) = media::fit(dims, EMBED_IMAGE_MAX);
+                    let (w, h) = media::fit(dims, most);
                     div()
                         .id(("embed-img", id))
+                        .debug_selector(|| "box-link-picture".into())
                         .mt_2()
                         .w(px(w))
                         .h(px(h))
@@ -42,16 +44,17 @@ impl GuildApp {
                 // Not drawable: the card is enough.
                 Some(_) => div().into_any_element(),
                 None => {
-                    let (w, h) = src.dims_hint().map(|d| media::fit(d, EMBED_IMAGE_MAX)).unwrap_or((400., 225.));
-                    div().mt_2().w(px(w)).h(px(h)).rounded(px(4.)).bg(t::chat()).into_any_element()
+                    let (w, h) = media::fit(src.dims_hint().unwrap_or((400, 225)), most);
+                    div().debug_selector(|| "box-link-picture".into()).mt_2().w(px(w)).h(px(h)).rounded(px(4.)).bg(t::chat()).into_any_element()
                 }
             }
         });
         let url = p.url.clone();
         let tip = p.url.clone();
         div()
+            .debug_selector(|| "box-link".into())
             .mt_1()
-            .max_w(px(432.))
+            .max_w(px(self.in_message(432.)))
             .flex()
             .rounded(px(4.))
             .overflow_hidden()
@@ -98,8 +101,10 @@ impl GuildApp {
         let (size, modules) = crate::link::qr_modules(url).ok()?;
         Some(
             div()
+                .debug_selector(|| "box-link-code".into())
                 .mt_1()
                 .w(px(432.))
+                .max_w_full()
                 .flex()
                 .items_center()
                 .gap_4()
@@ -130,8 +135,10 @@ impl GuildApp {
     pub(super) fn render_activity_card(&mut self, id: usize, a: &guild_core::activity::Started, cx: &mut Context<Self>) -> AnyElement {
         let url = a.url.clone();
         div()
+            .debug_selector(|| "box-activity".into())
             .mt_1()
             .w(px(432.))
+            .max_w_full()
             .flex()
             .items_center()
             .gap_3()

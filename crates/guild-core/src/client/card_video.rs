@@ -63,7 +63,7 @@ impl Client {
     fn queue_video(&self, group: GroupId, at: u64, video: CardVideo, gif: bool) {
         let card = MessageRef { group, author: self.me(), sent_at: at };
         // Where it belongs nowhere, or may not go (any more), it doesn't.
-        let Ok(quote) = self.quote_of(&card) else { return };
+        let Ok(quote) = self.quote_of(&card.group, &card) else { return };
         if self.card_gone(&card, &video.link) || self.may_post_video(&group).is_err() {
             return;
         }

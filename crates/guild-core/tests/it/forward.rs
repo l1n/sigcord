@@ -107,7 +107,7 @@ async fn it_says_nothing_of_where_it_came_from() {
     let photo = file("signal-2026-09-01-101112.png", &[1; 30]);
     let source = OutgoingMessage {
         attachments: vec![photo.clone(), file("Minutes.pdf", &[2; 50])],
-        quote: Some(Quote { author: w.you.me(), sent_at: long_ago, text: "quoted words".into(), ranges: vec![] }),
+        quote: Some(Quote { author: w.you.me(), sent_at: long_ago, text: "quoted words".into(), ranges: vec![], group: None }),
         ranges: vec![mention(3, &w.ada.me()), mention(9, &stranger), BodyRange { start: 0, length: 4, kind: RangeKind::Bold }],
         previews: vec![LinkPreview { url: link.into(), title: "Owls".into(), description: "Of the night".into(), image: Some(picture.clone()) }],
         sent_at: Some(long_ago + 1),

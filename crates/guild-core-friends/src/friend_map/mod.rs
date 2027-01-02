@@ -800,11 +800,11 @@ impl FriendMap {
     pub fn set_share_as(&mut self, friend: &Aci, share: Share, person: Option<gates::PersonRules>, now: u64) -> Result<Vec<Out>, String> {
         if let Some((lat, lon)) = share.frozen {
             if !geo::valid(lat, lon) {
-                return Err(tr!("that isn't a place on Earth").into());
+                return Err(tr!("That isn't a place on Earth.").into());
             }
         }
         if share.mode == Some(ShareMode::Frozen) && share.frozen.is_none() && self.state.me.is_none() {
-            return Err(tr!("pick a spot to freeze at", in "where friends see you from then on").into());
+            return Err(tr!("Pick a spot to freeze at.", in "where friends see you from then on").into());
         }
         let mut share = share;
         if share.mode == Some(ShareMode::Frozen) && share.frozen.is_none() {
@@ -816,7 +816,7 @@ impl FriendMap {
                 gates::set_person(&mut rules, friend, p, now);
             }
             if self.keeps_from(&rules, friend, spot) {
-                return Err(tr!("that spot is in one of your protected areas: pick another way to share, or make them a close friend").into());
+                return Err(tr!("That spot is in one of your protected areas: pick another way to share, or make them a close friend.").into());
             }
         }
         let mut out = vec![];
@@ -906,10 +906,10 @@ impl FriendMap {
 
     pub fn buzz(&mut self, friend: &Aci, now: u64) -> Result<Vec<Out>, String> {
         if !self.state.enabled {
-            return Err(tr!("turn the map on first").into());
+            return Err(tr!("Turn the map on first.").into());
         }
         if !self.is_friend(friend, now) {
-            return Err(tr!("you can only buzz friends on your map").into());
+            return Err(tr!("You can only buzz friends on your map.").into());
         }
         let t = self.timings;
         let q = self.buzzes.entry(friend.clone()).or_default();
@@ -917,13 +917,13 @@ impl FriendMap {
             q.pop_front();
         }
         if q.back().is_some_and(|x| now.saturating_sub(*x) < t.buzz_gap_ms) {
-            return Err(tr!("give it a few seconds before buzzing again").into());
+            return Err(tr!("Give it a few seconds before buzzing again.").into());
         }
         if q.len() >= t.buzz_per_hour {
-            return Err(tr!("that's a lot of buzzing: try again later").into());
+            return Err(tr!("That's a lot of buzzing: try again later.").into());
         }
         if !self.limiter.allow_act(now, &t.caps) {
-            return Err(tr!("too many updates to your friends just now: try again in a minute").into());
+            return Err(tr!("Too many updates to your friends just now: try again in a minute.").into());
         }
         q.push_back(now);
         Ok(vec![Out::send(friend.clone(), Payload::Buzz)])
@@ -946,16 +946,16 @@ impl FriendMap {
     /// the person chose when asked ([`Self::trip_ask`]).
     pub fn start_trip_as(&mut self, dest: TripDest, to: BTreeSet<Aci>, open: bool, now: u64) -> Result<Vec<Out>, String> {
         if !self.state.enabled {
-            return Err(tr!("turn the map on first").into());
+            return Err(tr!("Turn the map on first.").into());
         }
         let mut to = to;
         match &dest {
             TripDest::Place { lat, lon, name } => {
                 if !geo::valid(*lat, *lon) {
-                    return Err(tr!("that isn't a place on Earth").into());
+                    return Err(tr!("That isn't a place on Earth.").into());
                 }
                 if name.trim().is_empty() {
-                    return Err(tr!("name the place", in "you're on your way to").into());
+                    return Err(tr!("Name the place.", in "you're on your way to").into());
                 }
             }
             TripDest::Friend { aci, .. } => {
@@ -963,7 +963,7 @@ impl FriendMap {
             }
         }
         if to.is_empty() {
-            return Err(tr!("choose who sees your trip").into());
+            return Err(tr!("Choose who sees your trip.").into());
         }
         self.state.next_id = self.state.next_id.wrapping_add(1);
         let name = self.dest_name(&dest);
@@ -1022,13 +1022,13 @@ impl FriendMap {
     pub fn add_place(&mut self, name: &str, kind: PlaceKind, lat: f64, lon: f64, radius_m: Option<u32>, now: u64) -> Result<(String, Vec<Out>), String> {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > wire::MAX_NAME {
-            return Err(tr_n!(n = wire::MAX_NAME, "a place's name is 1 to {n} characters"));
+            return Err(tr_n!(n = wire::MAX_NAME, "A place's name is 1 to {n} characters."));
         }
         if !geo::valid(lat, lon) {
-            return Err(tr!("that isn't a place on Earth").into());
+            return Err(tr!("That isn't a place on Earth.").into());
         }
         if self.state.places.len() >= places::MAX_PLACES {
-            return Err(tr!("that's as many places as you can name").into());
+            return Err(tr!("That's as many places as you can name.").into());
         }
         // One home and one work: naming another moves it.
         let old: Vec<Place> = self.state.places.iter().filter(|p| kind != PlaceKind::Custom && p.kind == kind).cloned().collect();
@@ -1842,17 +1842,20 @@ impl FriendMap {
                     None => (None, None),
                 },
             };
+            let to_name = places::said(&self.dest_name(&t.dest)).into_owned();
+            let (distance_m, eta_s) = (left.map(|l| l.0.round()), left.and_then(|l| l.1));
             TripView {
                 id: t.id,
-                name: places::said(&self.dest_name(&t.dest)).into_owned(),
+                line: words::trip(&to_name, distance_m, eta_s),
+                name: to_name,
                 friend: match &t.dest {
                     TripDest::Friend { aci, .. } => Some(aci.clone()),
                     _ => None,
                 },
                 lat,
                 lon,
-                distance_m: left.map(|l| l.0.round()),
-                eta_s: left.and_then(|l| l.1),
+                distance_m,
+                eta_s,
                 to: t.to.iter().map(|a| Person { aci: a.clone(), name: name(a) }).collect(),
                 started: t.started,
             }
@@ -1876,8 +1879,9 @@ impl FriendMap {
             footprint: FootprintView {
                 cells: s.footprint.len(),
                 km2: (footprint::area_km2(&s.footprint) * 10.0).round() / 10.0,
-                around_explored: around.map(|a| a.0),
-                around_total: around.map(|a| a.1),
+                area: explored::km2(footprint::area_km2(&s.footprint)),
+                squares: words::squares(s.footprint.len()),
+                around: around.filter(|a| a.1 > 0).map(|(n, all)| words::around_us(&explored::percent(n, all))),
             },
             intro: looking::INTRO.to_vec(),
             stories: self.story_heads(&reader),
@@ -2065,6 +2069,8 @@ pub struct ShareView {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct TripView {
     pub id: u32,
+    /// "On my way to Ada · 1.3 km as the crow flies · about 10 min".
+    pub line: String,
     pub name: String,
     pub friend: Option<Aci>,
     pub lat: Option<f64>,
@@ -2080,9 +2086,11 @@ pub struct TripView {
 pub struct FootprintView {
     pub cells: usize,
     pub km2: f64,
-    /// Explored cells of the ~20 km square we're in, and how many it has.
-    pub around_explored: Option<u32>,
-    pub around_total: Option<u32>,
+    /// "0.4 km²".
+    pub area: String,
+    pub squares: String,
+    /// How much of the ~20 km square we're in is explored.
+    pub around: Option<String>,
 }
 
 /// One of our places. A trip to it goes by `name`, as friends get it;

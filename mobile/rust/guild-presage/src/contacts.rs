@@ -102,6 +102,9 @@ fn contact_of(c: &ContactCard) -> Contact {
             .collect(),
         avatar: None,
         aci_binary: c.aci.as_ref().and_then(mapping::uuid_of).map(|u| u.as_bytes().to_vec()),
+        // What we call and note about them ourselves: nobody else's to read.
+        nickname: None,
+        note: None,
     }
 }
 
@@ -154,6 +157,16 @@ mod tests {
     #[test]
     fn no_account_unless_its_on_the_card() {
         assert_eq!(contact_of(&ContactCard { aci: None, ..ada() }).aci_binary, None);
+    }
+
+    /// Nor what somebody calls and notes about them: a card that came with it
+    /// goes on without.
+    #[test]
+    fn private_names_and_notes_stay_behind() {
+        let nickname = contact::SignalNickname { given: Some("Addie".into()), family: None };
+        let came = Contact { nickname: Some(nickname), note: Some("owes me a book".into()), ..contact_of(&ada()) };
+        let goes = contact_of(&mapping::contact_card(&came));
+        assert_eq!((goes.nickname, goes.note), (None, None));
     }
 
     /// Its photo goes up anew: never the file it came as.

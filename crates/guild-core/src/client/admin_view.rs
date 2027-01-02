@@ -36,7 +36,7 @@ impl Client {
         let e = self.inner.engine.lock().unwrap();
         let m = e.manifest(server).ok_or(ClientError::NoServer)?;
         if role.is_some_and(|r| m.role(r).is_none()) {
-            return Err(ClientError::Invalid(word!("no such role").into()));
+            return Err(ClientError::Invalid(refusals::NO_ROLE.into()));
         }
         Ok(admin_view::role_editor(m, e.me(), role))
     }

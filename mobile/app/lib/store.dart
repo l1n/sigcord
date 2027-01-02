@@ -30,6 +30,7 @@ import 'notify_profiles.dart';
 import 'peeks.dart';
 import 'pictures.dart' show Kept;
 import 'pure.dart';
+import 'reply_privately.dart' show replyRef;
 import 'sending.dart' show Uploads, replyThrough;
 import 'share_in.dart';
 import 'updates.dart';
@@ -1229,7 +1230,7 @@ class GuildStore extends ChangeNotifier {
       await guild.call('start_text', {
         'group': g,
         'text': text,
-        if (r != null) 'reply_to': {'author': r['author'], 'sent_at': r['sent_at']},
+        if (r != null) 'reply_to': replyRef(r),
       });
       taken = true;
       if (identical(replyTo, r)) replyTo = null;
@@ -1247,7 +1248,7 @@ class GuildStore extends ChangeNotifier {
         await guild.call('send_gif', {
           'group': g,
           'id': id,
-          if (r != null) 'reply_to': {'author': r['author'], 'sent_at': r['sent_at']},
+          if (r != null) 'reply_to': replyRef(r),
         });
         if (identical(replyTo, r)) replyTo = null;
         await _afterSend();
@@ -1261,7 +1262,7 @@ class GuildStore extends ChangeNotifier {
         await guild.callApart('send_found_gif', {
           'group': g,
           'gif': gif,
-          if (r != null) 'reply_to': {'author': r['author'], 'sent_at': r['sent_at']},
+          if (r != null) 'reply_to': replyRef(r),
         });
         if (identical(replyTo, r)) replyTo = null;
         await _afterSend();
@@ -1280,7 +1281,7 @@ class GuildStore extends ChangeNotifier {
         'group': g,
         'path': file.path,
         'caption': caption,
-        if (r != null) 'reply_to': {'author': r['author'], 'sent_at': r['sent_at']},
+        if (r != null) 'reply_to': replyRef(r),
       });
       taken = true;
       if (identical(replyTo, r)) replyTo = null;
@@ -1307,7 +1308,7 @@ class GuildStore extends ChangeNotifier {
         'paths': [for (final f in files) f.path],
         'caption': caption,
         if (photos != null) 'photos': photos,
-        if (r != null) 'reply_to': {'author': r['author'], 'sent_at': r['sent_at']},
+        if (r != null) 'reply_to': replyRef(r),
       });
       taken = true;
       if (identical(replyTo, r)) replyTo = null;
@@ -1353,7 +1354,7 @@ class GuildStore extends ChangeNotifier {
       await guild.call('send_voice', {
         'group': g,
         'path': path,
-        if (r != null) 'reply_to': {'author': r['author'], 'sent_at': r['sent_at']},
+        if (r != null) 'reply_to': replyRef(r),
       });
       taken = true;
       if (identical(replyTo, r)) replyTo = null;
@@ -1821,7 +1822,7 @@ class GuildStore extends ChangeNotifier {
           'pack_key': seg['pack_key'],
           'sticker_id': seg['sticker_id'],
           'emoji': seg['fallback'] ?? seg['emoji'] ?? '',
-          if (r != null) 'reply_to': {'author': r['author'], 'sent_at': r['sent_at']},
+          if (r != null) 'reply_to': replyRef(r),
         });
         if (identical(replyTo, r)) replyTo = null;
         await _afterSend();

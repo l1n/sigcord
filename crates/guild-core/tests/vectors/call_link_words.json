@@ -13,6 +13,8 @@
     "none": "Links you make show up here.",
     "name": "Call name (optional)",
     "create": "Create a call link",
+    "make": "Create",
+    "making": "Creating…",
     "join_with": "Join with a link",
     "open": "Open the link",
     "not_a_link": "That isn't a Signal call link.",

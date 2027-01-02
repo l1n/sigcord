@@ -1618,12 +1618,12 @@ class _HomeScreenState extends State<HomeScreen> {
             // message request we haven't accepted.
             if (ch != null && ch['can_call'] == true && ch['peer'] != null)
               IconButton(
-                tooltip: 'Voice call',
+                tooltip: Pure.chatLine('call', {'name': ch['name'] as String? ?? ''}),
                 visualDensity: VisualDensity.compact,
                 icon: const Icon(Icons.call_outlined),
                 onPressed: () => startDirectCall(context, store, ch['peer'] as String),
               ),
-            if (ch != null && ch['kind'] == 'group') GroupCallButton(key: ValueKey('gc:${ch['group']}'), store: store, ch: ch),
+            if (ch != null && ch['kind'] == 'group' && ch['ended'] != true) GroupCallButton(key: ValueKey('gc:${ch['group']}'), store: store, ch: ch),
             if (ch != null && !store.isHome)
               IconButton(
                 tooltip: Pure.chat('posts', 'threads'),
@@ -1785,7 +1785,7 @@ class ServerAndChannels extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Center(
                   child: Tooltip(
-                    message: 'Friend Map',
+                    message: Pure.mapWord('title'),
                     child: Semantics(button: true, child: InkWell(
                       customBorder: const CircleBorder(),
                       onTap: () => showFriendMap(context, store),
@@ -2189,7 +2189,7 @@ class _ChannelListState extends State<ChannelList> {
               child: Row(children: [
                 Icon(Icons.add_link_rounded, size: 20, color: Palette.muted),
                 const SizedBox(width: 8),
-                Text('Call links', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: Palette.muted)),
+                Text(Pure.callLinkWords['title'] as String, style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: Palette.muted)),
               ]),
             ),
           )),

@@ -30,7 +30,7 @@ class JoinRequests extends StatelessWidget {
     final w = Pure.callLinkWords;
     final line = askingLine(store)!;
     final one = who.length == 1;
-    Widget answers(List<String> them, String no, String yes) => Row(mainAxisSize: MainAxisSize.min, children: [
+    Widget answers(List<String> them, String no, String yes) => Wrap(alignment: WrapAlignment.end, crossAxisAlignment: WrapCrossAlignment.center, children: [
           TextButton(onPressed: () => store.calls.answerRequests(them, letIn: false), child: Text(w[no] as String)),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: Palette.green, visualDensity: VisualDensity.compact),
@@ -38,31 +38,52 @@ class JoinRequests extends StatelessWidget {
             child: Text(w[yes] as String),
           ),
         ]);
+    /// [what] and its answers: beside it, or under it where they'd leave it
+    /// less than a third of the room (words longer than English, or large
+    /// letters).
+    Widget row(List<Widget> what, List<String> them, String no, String yes) => LayoutBuilder(builder: (context, box) {
+          double wide(String key) {
+            final it = TextPainter(
+              text: TextSpan(text: w[key] as String, style: Theme.of(context).textTheme.labelLarge),
+              textDirection: Directionality.of(context),
+              textScaler: MediaQuery.textScalerOf(context),
+            )..layout();
+            final width = it.width;
+            it.dispose();
+            return width;
+          }
+
+          // (The two buttons' own edges: 12 and 24 a side.)
+          final beside = wide(no) + wide(yes) + 72 < box.maxWidth * 2 / 3;
+          return beside
+              ? Row(children: [...what, answers(them, no, yes)])
+              : Column(crossAxisAlignment: CrossAxisAlignment.end, children: [Row(children: what), answers(them, no, yes)]);
+        });
     final style = TextStyle(color: darkPalette.header, fontWeight: FontWeight.w600, fontSize: 15);
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 6, 12, 0),
       padding: const EdgeInsets.fromLTRB(12, 6, 10, 6),
       decoration: BoxDecoration(color: const Color(0xFF2B2D31), borderRadius: BorderRadius.circular(14)),
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        if (!one) Row(children: [Expanded(child: Text(line, style: style)), answers(who, 'refuse_all', 'let_all_in')]),
+      // (It scrolls where even the first line hasn't the room: large letters.)
+      child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        if (!one) row([Expanded(child: Text(line, style: style))], who, 'refuse_all', 'let_all_in'),
         ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 168),
           child: ListView(shrinkWrap: true, padding: EdgeInsets.zero, children: [
             for (final a in who)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 2),
-                child: Row(children: [
+                child: row([
                   PersonAvatar(store: store, name: store.nameOf(a), seed: a, radius: 16),
                   const SizedBox(width: 10),
                   Expanded(
                     child: EmojiText(one ? line : store.nameOf(a), store: store, ours: one, maxLines: 2, overflow: TextOverflow.ellipsis, style: style),
                   ),
-                  answers([a], 'refuse', 'let_in'),
-                ]),
+                ], [a], 'refuse', 'let_in'),
               ),
           ]),
         ),
-      ]),
+      ])),
     );
   }
 }
@@ -78,7 +99,7 @@ Future<void> askRemoveFromCall(BuildContext context, GuildStore store, String ac
       title: Text(ask['title'] as String),
       content: Text(ask['body'] as String, style: TextStyle(color: Palette.muted)),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(ctx), child: Text(Pure.button('cancel'))),
         TextButton(
           style: TextButton.styleFrom(foregroundColor: Palette.danger),
           onPressed: () => Navigator.pop(ctx, true),

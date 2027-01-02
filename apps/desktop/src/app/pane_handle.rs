@@ -1,9 +1,9 @@
-//! The handle at the edge of the sidebar, the member list and a thread,
-//! towards the chat (docs/design/navigation.md, The sidebar's width): dragged
-//! it makes that pane wider or narrower, a double click puts it back, and
-//! with the keyboard on it ← and → move it. How wide each may be is core's
-//! (`guild_core::pane_width`), and what there's room for narrow.rs's. The
-//! choice belongs to this computer: it's kept in `panes.json` beside the
+//! The handle at the edge of the sidebar, the member list, a thread and what a
+//! search found, towards the chat (docs/design/navigation.md, The sidebar's
+//! width): dragged it makes that pane wider or narrower, a double click puts
+//! it back, and with the keyboard on it ← and → move it. How wide each may be
+//! is core's (`guild_core::pane_width`), and what there's room for narrow.rs's.
+//! The choice belongs to this computer: it's kept in `panes.json` beside the
 //! app's data and read before any window opens.
 
 use super::*;

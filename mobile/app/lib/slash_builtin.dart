@@ -11,6 +11,7 @@ import 'admin.dart' show showInvite;
 import 'expressions.dart' show showGifPicker;
 import 'mod_reason.dart' show confirmAsk;
 import 'plain_group.dart' show showAddPeople;
+import 'reply_privately.dart' show replyRef;
 import 'store.dart';
 import 'theme.dart';
 import 'threads.dart' show openThread;
@@ -39,7 +40,7 @@ Future<bool> runSlash(BuildContext context, GuildStore store, String group, Stri
         'confirmed': confirmed,
         if (seen != null) 'seen': seen,
         if (thread != null) 'thread': thread,
-        if (r != null) 'reply_to': {'author': r['author'], 'sent_at': r['sent_at']},
+        if (r != null) 'reply_to': replyRef(r),
       }) as Json?;
     } catch (_) {
       ok = false;

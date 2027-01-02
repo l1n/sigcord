@@ -271,8 +271,9 @@ pub struct ChannelView {
     /// notifications only for mentions.
     #[serde(default)]
     pub muted: bool,
-    /// A 1:1 chat from someone we haven't accepted: show Accept, Block and
-    /// Delete. Until accepted they get no read receipts or typing.
+    /// Someone we haven't accepted wrote or called in this 1:1 chat: show
+    /// Accept, Block and Delete. Until accepted they get no read receipts
+    /// or typing.
     #[serde(default)]
     pub request: bool,
     /// A 1:1 chat with someone we've blocked.
@@ -283,6 +284,10 @@ pub struct ChannelView {
     /// those either).
     #[serde(default)]
     pub can_call: bool,
+    /// An admin ended its Signal group, for good: no call to start in it
+    /// either (docs/design/ended-groups.md).
+    #[serde(default)]
+    pub ended: bool,
     /// A 1:1 chat whose person's safety number changed since we last
     /// acknowledged it (a new phone, or someone in the middle).
     #[serde(default)]
@@ -625,8 +630,14 @@ pub struct MessageView {
     pub author_name: String,
     pub author_color: Option<u32>,
     pub sent_at: u64,
-    /// The text as shown: mentions as "@Name", without formatting.
+    /// The text as shown: mentions as "@Name", without formatting. What's
+    /// behind a spoiler is in it: see `line`.
     pub body: String,
+    /// What stands for it in a line somewhere else, where that isn't its
+    /// `body`: its hidden words covered, or a word for what it is
+    /// ([`crate::message_line::of`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
     pub segments: Vec<Segment>,
     /// The text with formatting and mentions, for display.
     #[serde(default)]
@@ -928,6 +939,22 @@ pub struct QuoteView {
     /// What's after that name, as on the post itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<crate::name_tag::NameTag>,
+    /// A private reply's: the chat the original is in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<QuotedIn>,
+}
+
+/// Where a private reply's original is, to name it and to go there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuotedIn {
+    /// Base64.
+    pub group: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<String>,
+    /// "#general · Night Owls", or the group's name.
+    pub name: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

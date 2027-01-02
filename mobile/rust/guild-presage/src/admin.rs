@@ -45,6 +45,10 @@ pub(crate) fn service_err(e: ServiceError) -> BackendError {
         ServiceError::UnhandledResponseCode { status, body } if status.as_u16() == 403 => {
             BackendError::Forbidden(lang::because(tr!("the group server refused the change"), &body))
         }
+        // The group server's word for one that has ended; its body isn't the
+        // JSON other servers send with it.
+        ServiceError::Locked(_) => BackendError::Forbidden(tr!("the group has ended").into()),
+        ServiceError::UnhandledResponseCode { status, .. } if status.as_u16() == 423 => BackendError::Forbidden(tr!("the group has ended").into()),
         ServiceError::NotFoundError => BackendError::NotFound(tr!("group", in "what Signal didn't find").into()),
         ServiceError::RateLimitExceeded { retry_after } => BackendError::RateLimited { retry_after: retry_after.and_then(|d| d.to_std().ok()) },
         ServiceError::ProofRequiredError(p) => BackendError::Challenge(guild_core::challenge::Challenge { token: p.token, options: p.options }),
@@ -201,7 +205,10 @@ pub(crate) async fn with_admin<T>(
     if guard.is_none() {
         *guard = Some(Admin::new(m).await?);
     }
-    let res = f(guard.as_mut().expect("just set")).await;
+    let admin = guard.as_mut().expect("just set");
+    // The phone may have made a new one since (own_key.rs).
+    admin.my_key = m.registration_data().profile_key();
+    let res = f(admin).await;
     if matches!(&res, Err(e) if dead_websocket(e)) {
         // Rebuild it next time.
         *guard = None;
@@ -732,6 +739,12 @@ pub(crate) async fn join_by_link(
 
 pub(crate) async fn leave_group(m: Mgr, st: &Rc<State>, ev: &mpsc::UnboundedSender<BackendEvent>, gid: GroupId) -> BResult<()> {
     let mk = master_key(&m, st, &gid).await?;
+    if m.store().group(mk).await.ok().flatten().is_some_and(|g| g.terminated == Some(true)) {
+        // Signal takes no change to one that has ended: it goes from here alone.
+        m.store().mark_group_left(mk).await.map_err(other)?;
+        emit_group(&m, ev, st, mk).await;
+        return Ok(());
+    }
     let after = with_admin(&m, st, async |a| {
         let me = a.me;
         let landed = change_group(&mut Member { admin: a, mk }, async |_, current: &Group| {

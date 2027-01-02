@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'app_lock.dart';
+import 'fit_title.dart';
 import 'friend_map.dart' show FriendMapHub, showFriendMap;
 import 'main.dart' show appNavigator;
 import 'map_host.dart';
@@ -247,7 +248,7 @@ class _WidgetsScreenState extends State<WidgetsScreen> {
           ]),
         );
     return Scaffold(
-      appBar: AppBar(title: Text(w['settings'] as String)),
+      appBar: AppBar(title: FitTitle(w['settings'] as String)),
       body: ListView(children: [
         Padding(padding: const EdgeInsets.all(16), child: Text(w['intro'] as String, style: TextStyle(color: Palette.muted))),
         kind(Icons.person_pin_circle_outlined, w['one'] as String, w['one_about'] as String, 'one'),

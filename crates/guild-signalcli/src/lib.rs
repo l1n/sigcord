@@ -34,6 +34,7 @@ use tokio::sync::{mpsc, oneshot};
 
 pub mod parse;
 mod revisions;
+mod unpack;
 pub mod uploads;
 
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
@@ -47,6 +48,9 @@ pub struct SignalCliOptions {
     pub prefix_args: Vec<String>,
     /// signal-cli `--config` directory (default: signal-cli's own default).
     pub config_dir: Option<PathBuf>,
+    /// Where the one that stays running unpacks its libraries; emptied first
+    /// (`unpack.rs`). None: where Java puts such things.
+    pub unpack: Option<PathBuf>,
     /// Account number (`+15551234567`); if None and exactly one account is
     /// registered, that one is used.
     pub account: Option<String>,
@@ -66,6 +70,7 @@ impl Default for SignalCliOptions {
             binary: std::env::var_os("SIGNAL_CLI").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("signal-cli")),
             prefix_args: vec![],
             config_dir: None,
+            unpack: None,
             account: None,
             timeout: Duration::from_secs(90),
             direct: false,
@@ -89,6 +94,9 @@ impl Rpc {
     fn spawn(opts: &SignalCliOptions, account: Option<&str>, notify: Option<mpsc::UnboundedSender<Value>>) -> anyhow::Result<Arc<Rpc>> {
         let mut cmd = Command::new(&opts.binary);
         cmd.args(&opts.prefix_args);
+        if let (Some(dir), Some(_)) = (&opts.unpack, account) {
+            unpack::into(&mut cmd, &opts.binary, dir).with_context(|| format!("emptying {}", dir.display()))?;
+        }
         if let Some(c) = &opts.config_dir {
             cmd.arg("--config").arg(c);
         }
@@ -774,7 +782,10 @@ impl Backend for SignalCliBackend {
         });
         let mpath = dir.join("manifest.json");
         std::fs::write(&mpath, serde_json::to_vec_pretty(&manifest).expect("json")).map_err(|e| BackendError::Other(e.to_string()))?;
-        let r = self.rpc.call("uploadStickerPack", json!({"path": mpath.to_string_lossy()})).await;
+        // One picture goes up after the other.
+        let size = upload.stickers.iter().map(|(b, _)| b.len() as u64).sum();
+        let time = time_to_send(self.rpc.timeout, size) + Duration::from_secs(upload.stickers.len() as u64);
+        let r = self.rpc.call_for("uploadStickerPack", json!({"path": mpath.to_string_lossy()}), time).await;
         let _ = std::fs::remove_dir_all(&dir);
         let v = r?;
         let url = v.get("url").and_then(Value::as_str).unwrap_or_default();

@@ -22,7 +22,7 @@ impl Client {
     /// [`Client::start_attachments`], the photos among them at `photos`
     /// (None: the setting's).
     pub async fn start_attachments_at(&self, group: &GroupId, paths: &[String], caption: &str, reply_to: Option<&MessageRef>, photos: Option<Quality>) -> CResult<Vec<u64>> {
-        let quote = reply_to.map(|r| self.quote_of(r)).transpose()?;
+        let quote = reply_to.map(|r| self.quote_of(group, r)).transpose()?;
         self.start_files(group, paths, caption, quote, None, photos)
     }
 
@@ -38,8 +38,8 @@ impl Client {
     pub async fn start_attachments_in_thread_at(&self, server: &ServerId, id: &str, paths: &[String], caption: &str, reply_to: Option<&MessageRef>, photos: Option<Quality>) -> CResult<Vec<u64>> {
         let (g, target) = self.thread_target(server, id, reply_to)?;
         let (_, root) = self.thread_target(server, id, None)?;
-        let first = self.quote_of(&target)?;
-        let rest = self.quote_of(&root)?;
+        let first = self.quote_of(&g, &target)?;
+        let rest = self.quote_of(&g, &root)?;
         self.start_files(&g, paths, caption, Some(first), Some(rest), photos)
     }
 
@@ -50,10 +50,10 @@ impl Client {
     /// The messages they go as, all checked, none queued.
     pub(super) fn file_messages(&self, group: &GroupId, paths: &[String], caption: &str, first: Option<Quote>, rest: Option<Quote>, photos: Option<Quality>) -> CResult<Vec<OutgoingMessage>> {
         if paths.is_empty() {
-            return Err(ClientError::Invalid(word!("no files to send").into()));
+            return Err(ClientError::Invalid(word!("There are no files to send.").into()));
         }
         if paths.len() > MAX_WAITING {
-            return Err(ClientError::said(|| crate::tr_n!(n = MAX_WAITING, "up to {n} files go at once")));
+            return Err(ClientError::said(|| crate::tr_n!(n = MAX_WAITING, "Up to {n} files go at once.")));
         }
         let photos = Some(photos.unwrap_or_else(|| self.photo_quality()));
         let mut msgs = Vec::with_capacity(paths.len());

@@ -7,8 +7,7 @@
 use crate::claim;
 use futures::TryStreamExt;
 use guild_core::at_rest::SignalDb;
-use presage::store::Store;
-use presage_store_sqlite::{OnNewIdentity, SqliteStore};
+use presage_store_sqlite::SqliteStore;
 use sha2::{Digest, Sha256};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
 use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Row};
@@ -119,8 +118,7 @@ async fn seal(from: &Path, to: &Path, key: &str, said: &dyn Fn(u64)) -> anyhow::
         }
     }
     // And as the app will open it.
-    let store = SqliteStore::open_with_passphrase(&format!("sqlite://{path}"), Some(key), OnNewIdentity::Trust).await?;
-    store.close().await?;
+    SqliteStore::try_open(&format!("sqlite://{path}"), Some(key)).await?;
     said(size * 2);
     Ok(())
 }
@@ -159,4 +157,60 @@ async fn digest(c: &mut SqliteConnection, db: &str, table: &str, said: &dyn Fn(u
         said(bytes);
     }
     Ok((n, h.finalize().to_vec()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use presage::store::Store;
+    use presage_store_sqlite::OnNewIdentity;
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::task::{Context, Poll, Waker};
+    use std::time::Instant;
+
+    /// Every answer that comes within 20 ms is there by the time it's asked
+    /// for, so what the future spawned has no turn until then: a busy
+    /// computer does that now and then.
+    struct Eager<F>(Pin<Box<F>>);
+
+    impl<F: Future> Future for Eager<F> {
+        type Output = F::Output;
+        fn poll(mut self: Pin<&mut Self>, cx: &mut Context) -> Poll<F::Output> {
+            let from = Instant::now();
+            while from.elapsed() < Duration::from_millis(20) {
+                if let Poll::Ready(r) = self.0.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+                    return Poll::Ready(r);
+                }
+                std::thread::yield_now();
+            }
+            self.0.as_mut().poll(cx)
+        }
+    }
+
+    /// Nothing of SQLite's is left beside either file, or the account isn't
+    /// moved at this start (guild-core-files' at_rest/moving.rs, `seal_one`).
+    #[test]
+    fn a_sealed_database_is_closed_however_its_connections_come_back() {
+        let dir = std::env::temp_dir().join(format!("sg-sealed-{}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (from, to) = (dir.join("store.db"), dir.join("store.sealing"));
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let s = SqliteStore::open(&format!("sqlite://{}", from.display()), OnNewIdentity::Trust).await.unwrap();
+            s.close().await.unwrap();
+        });
+        // With three connections, one time in three or so left them.
+        for n in 0..12 {
+            rt.block_on(Eager(Box::pin(seal(&from, &to, "x'00'", &|_| {})))).unwrap();
+            for of in [&from, &to] {
+                for more in ["-wal", "-shm", "-journal"] {
+                    let f = beside(of, more);
+                    assert!(!f.exists(), "time {n}: {} is left", f.display());
+                }
+            }
+            std::fs::remove_file(&to).unwrap();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

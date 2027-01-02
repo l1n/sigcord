@@ -3,7 +3,8 @@
 //! windows count, their order and the words are decided here, so they're
 //! the same everywhere (docs/design/desktop-capture.md, Single windows).
 
-use crate::tr;
+use crate::lang::Word;
+use crate::{tr, word};
 
 /// The longest title listed: a program can give its window any.
 const TITLE_MAX: usize = 200;
@@ -92,6 +93,22 @@ pub fn share_list<T>(screens: Vec<(T, ShareChoice)>, windows: Vec<(T, SeenWindow
     let windows = windows.into_iter().filter_map(|(t, w)| Some((t, w.listed()?)));
     screens.into_iter().chain(windows).collect()
 }
+
+/// A screen the system has no name for, by its number.
+pub fn numbered(n: usize) -> String {
+    tr!("Screen {n}", in "one of a computer's screens, by its number")
+}
+
+/// The same of a camera.
+pub fn camera_numbered(n: usize) -> String {
+    tr!("Camera {n}", in "one of a computer's cameras, by its number")
+}
+
+/// Why there's nothing to share (after `ScreenTrouble::words`'s "Couldn't
+/// share your screen").
+pub const NO_SCREEN: Word = word!("there's no screen to share.", in "after: Couldn't share your screen:");
+/// The desktop was asked and said no.
+pub const REFUSED: Word = word!("your desktop refused.", in "after: Couldn't share your screen:");
 
 /// Over the picker's list.
 pub fn share_note(list: &[ShareChoice]) -> &'static str {

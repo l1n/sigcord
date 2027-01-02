@@ -59,7 +59,7 @@ fn in_reply_in_a_thread(cx: &mut TestAppContext) {
     let chat = s.see(|a| a.debug_ref_containing("owls?")).unwrap();
     s.update(|a, _, _| {
         a.reply = Some(Reply { target: chat.clone(), author_name: "Ada".into(), text: "owls?".into() });
-        a.thread.as_mut().unwrap().reply = Some((theirs.clone(), "Ada".into()));
+        a.thread.as_mut().unwrap().reply = Some(Reply { target: theirs.clone(), author_name: "Ada".into(), text: "owls?".into() });
     });
     let form = s.vcx().update(|w, cx| s.app().update(cx, |a, cx| a.open_share_contact(paste::Stage::Thread, w, cx))).expect("a thread");
     s.settle();

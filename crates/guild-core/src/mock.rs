@@ -706,6 +706,32 @@ impl MockNetwork {
         self.net.lock().unwrap().chat_attempts.iter().filter(|(a, g, _)| a == who && g == group).map(|(_, _, what)| *what).collect()
     }
 
+    /// An admin ends the group in an official app, for good. Its members
+    /// hear of it with [`Self::tell_ended`]. When, by the network's clock.
+    pub fn end_group_unheard(&self, g: &GroupId) -> u64 {
+        let mut n = self.net.lock().unwrap();
+        if let Some(info) = n.groups.get_mut(g) {
+            info.ended = true;
+        }
+        n.tick()
+    }
+
+    /// The message that it ended, sent at `at`, reaches `who`.
+    pub fn tell_ended(&self, g: &GroupId, at: u64, who: &[&Aci]) {
+        let n = self.net.lock().unwrap();
+        let Some(info) = n.groups.get(g).cloned() else { return };
+        let to: BTreeSet<Aci> = who.iter().map(|a| (*a).clone()).collect();
+        n.deliver(&to, None, &BackendEvent::GroupUpdated { info });
+        n.deliver(&to, None, &BackendEvent::GroupEnded { group: *g, at });
+    }
+
+    /// Both at once, for everyone in it.
+    pub fn end_group(&self, g: &GroupId) {
+        let at = self.end_group_unheard(g);
+        let all: Vec<Aci> = self.net.lock().unwrap().groups.get(g).into_iter().flat_map(|i| i.members.clone()).collect();
+        self.tell_ended(g, at, &all.iter().collect::<Vec<_>>());
+    }
+
     /// Make a group announcement-only (or not) without telling anyone, as
     /// when the change hasn't reached us yet: a send then meets the
     /// network's refusal rather than core's.
@@ -2001,6 +2027,7 @@ impl Backend for MockBackend {
                 disappearing_timer: None,
                 access: Default::default(),
                 avatar: String::new(),
+                ended: false,
             },
         );
         MockBackend::group_changed(&mut n, &g.id, &BTreeSet::new());
@@ -2042,6 +2069,7 @@ impl Backend for MockBackend {
             disappearing_timer: new.timer,
             access: GroupAccess { details: WhoMay::Members, members: WhoMay::Members },
             avatar: avatar.unwrap_or_default(),
+            ended: false,
         };
         n.groups.insert(group.id, info);
         MockBackend::group_changed(&mut n, &group.id, &BTreeSet::new());

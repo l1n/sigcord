@@ -11,12 +11,8 @@ impl GuildApp {
         let Some(s) = self.stories.open.as_ref() else { return div().into_any_element() };
         let (mine, rows, hidden, hidden_open, menu) = (s.view.mine.clone(), s.view.rows.clone(), s.view.hidden.clone(), s.hidden_open, s.menu.clone());
         let me = self.client.me();
-        let my_face = self.face(&me.0, "You", 40., cx);
-        let my_sub = match mine.last() {
-            None => "Add a story".to_string(),
-            Some(last) if mine.len() == 1 => last.time.clone(),
-            Some(last) => format!("{} stories · {}", mine.len(), last.time),
-        };
+        let my_face = self.face(&me.0, guild_core::notice_words::WORDS.you.text(), 40., cx);
+        let my_sub = words::mine_line(mine.len(), mine.last().map_or("", |last| &last.time));
         let has_mine = !mine.is_empty();
         let my_thumb = mine.last().map(|m| self.story_thumb(m, cx));
         let my_row = div()
@@ -52,11 +48,11 @@ impl GuildApp {
                     .min_w(px(0.))
                     .flex()
                     .flex_col()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child("My Stories"))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t::text_strong()).child(W.mine.text()))
                     .child(div().text_xs().text_color(t::muted()).child(SharedString::from(my_sub))),
             )
             .children(my_thumb)
-            .says("My Stories")
+            .says(W.mine.text())
             .on_click(cx.listener(move |this, _, window, cx| {
                 if has_mine {
                     this.open_story_row(viewer::From::Mine, 0, cx);
@@ -67,7 +63,7 @@ impl GuildApp {
 
         let mut list = div().id("story-rows").flex_1().min_h(px(0.)).overflow_y_scroll().flex().flex_col().gap_0p5().px_2().child(my_row);
         if rows.is_empty() && hidden.is_empty() {
-            list = list.child(div().px_3().py_4().text_sm().text_color(t::muted()).words("No stories from your contacts yet. Stories disappear after 24 hours."));
+            list = list.child(div().px_3().py_4().text_sm().text_color(t::muted()).words(W.none.text()));
         }
         for (i, row) in rows.iter().enumerate() {
             let open = menu.as_ref() == Some(&row.chat);
@@ -89,8 +85,8 @@ impl GuildApp {
                     .text_color(t::muted())
                     .cursor_pointer()
                     .child(tw::icon(if hidden_open { "chevron-down" } else { "chevron-right" }, px(14.)).text_color(t::muted()))
-                    .child(SharedString::from(format!("HIDDEN STORIES — {}", hidden.len())))
-                    .says(format!("Hidden stories, {}", hidden.len())).aria_expanded(hidden_open)
+                    .child(SharedString::from(words::hidden_heading(hidden.len())))
+                    .says(guild_core::spoken::line([W.hidden.to_string(), hidden.len().to_string()])).aria_expanded(hidden_open)
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(s) = this.stories.open.as_mut() {
                             s.hidden_open = !s.hidden_open;
@@ -115,11 +111,11 @@ impl GuildApp {
             .gap_2()
             .border_b_1()
             .border_color(t::border())
-            .child(div().flex_1().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words("Stories"))
+            .child(div().flex_1().text_lg().font_weight(FontWeight::BOLD).text_color(t::text_strong()).words(W.title.text()))
             .child(
-                Self::icon_btn("story-add", "plus", "Add a story", false).on_click(cx.listener(|this, _, window, cx| this.open_story_composer(window, cx))),
+                Self::icon_btn("story-add", "plus", W.add.text(), false).on_click(cx.listener(|this, _, window, cx| this.open_story_composer(window, cx))),
             );
-        let foot = div().p_3().border_t_1().border_color(t::border()).child(Button::new("stories-turn-off").ghost().small().label("Turn Off Stories").on_click(cx.listener(|this, _, _, cx| {
+        let foot = div().p_3().border_t_1().border_color(t::border()).child(Button::new("stories-turn-off").ghost().small().label(W.turn_off.text()).on_click(cx.listener(|this, _, _, cx| {
             if let Some(s) = this.stories.open.as_mut() {
                 s.confirm = Some(Confirm::TurnOff);
             }
@@ -137,7 +133,7 @@ impl GuildApp {
             .gap_3()
             .text_color(t::muted())
             .child(tw::icon("circle-dashed", px(48.)).text_color(t::faint()))
-            .words("Click a story to view it")
+            .words(W.click.text())
             .child(
                 div()
                     .id("stories-close")
@@ -152,7 +148,7 @@ impl GuildApp {
                     .items_center()
                     .justify_center()
                     .child(tw::icon("x", px(22.)).text_color(t::muted()))
-                    .says_tip("Close (Esc)")
+                    .says_tip(with_key(buttons::CLOSE.text(), &keys::chord(cfg!(target_os = "macos"), &["esc"])))
                     .on_click(cx.listener(|this, _, _, cx| this.close_stories(cx))),
             );
         div().size_full().flex().child(left).child(right).into_any_element()
@@ -205,7 +201,7 @@ impl GuildApp {
                     })),
             )
             .children(thumb)
-            .says(guild_core::spoken::line([row.name.clone(), if row.unviewed { "new".into() } else { String::new() }, row.time.clone()]))
+            .says(guild_core::spoken::line([row.name.clone(), if row.unviewed { W.unseen.to_string() } else { String::new() }, row.time.clone()]))
             .on_click(cx.listener(move |this, _, _, cx| this.open_story_row(from, i, cx)));
         let menu = menu_open.then(|| {
             div()
@@ -224,8 +220,8 @@ impl GuildApp {
                 .cursor_pointer()
                 .hover(|s| s.bg(t::hover_strong()))
                 .child(tw::icon(if hidden { "eye" } else { "eye-off" }, px(16.)).text_color(t::muted()))
-                .child(if hidden { "Unhide story" } else { "Hide story" })
-                .says(if hidden { "Unhide story" } else { "Hide story" })
+                .child(if hidden { W.unhide } else { W.hide }.text())
+                .says(if hidden { W.unhide } else { W.hide }.text())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if hidden {
                         this.client.hide_stories(&chat2, false);

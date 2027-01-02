@@ -12,6 +12,9 @@ const POST: &str = "# Night *owls*\nsee [the plan](https://example.org/plan) and
 
 const WORDS: &str = "Night owls\nsee the plan and the end\n• one\n  ◦ two\nsaid a * b\nlet x = a * b;\nsent at night";
 
+/// Where they stand for the post somewhere else.
+const COVERED: &str = "Night owls\nsee the plan and ■■■■\n• one\n  ◦ two\nsaid a * b\nlet x = a * b;\nsent at night";
+
 /// Quoted or forwarded, where nothing says it's from Discord.
 const IN_SIGNAL: &str = "Night owls\nsee the plan (https://example.org/plan) and the end\n• one\n  • two\n▎ said a * b\nlet x = a * b;\nsent at night";
 
@@ -74,15 +77,15 @@ async fn whatever_reads_a_post_reads_its_words() {
     let w = world().await;
     let notes = std::sync::Mutex::new(w.ada.notifications());
     let m = posted(&w, POST, None).await;
-    let first = WORDS.to_string();
+    let first = COVERED.to_string();
     until("it notifies", || notes.lock().unwrap().try_recv().is_ok_and(|n| n.body == first)).await;
     w.linus.drain();
 
     // Quoted by Ada, and by someone on Discord.
     let mine = w.ada.send_text(&w.general, "nice", Some(&at(&m))).await.unwrap();
-    assert_eq!(find(&w.ada, &w.general, mine).unwrap().quote.unwrap().text, WORDS);
+    assert_eq!(find(&w.ada, &w.general, mine).unwrap().quote.unwrap().text, COVERED);
     let back = posted(&w, "**yes**", Some(&at(&m))).await;
-    assert_eq!(back.quote.unwrap().text, WORDS);
+    assert_eq!(back.quote.unwrap().text, COVERED);
     // Forwarded, to where there's no bridge.
     let other = w.ada.create_server("Elsewhere", None).await.unwrap();
     let there = w.ada.manifest(&other).unwrap().channels[0].group.id;
@@ -110,8 +113,8 @@ async fn whatever_reads_a_post_reads_its_words() {
     }
 
     // A thread on one.
-    w.ada.create_thread(&at(&posted(&w, "**Plans** for *June*", None).await), "June").await.unwrap();
-    assert_eq!(w.ada.threads(&w.general)[0].preview, "Plans for June");
+    w.ada.create_thread(&at(&posted(&w, "**Plans** for *June* ||or not||", None).await), "June").await.unwrap();
+    assert_eq!(w.ada.threads(&w.general)[0].preview, "Plans for June ■■■■");
 }
 
 /// An edit is a post too.

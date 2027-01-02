@@ -9,6 +9,7 @@
    "out": {
     "add_reaction": "Add Reaction",
     "reply": "Reply",
+    "reply_privately": "Reply Privately",
     "create_thread": "Create Thread",
     "apps": "Apps",
     "pin_message": "Pin Message",

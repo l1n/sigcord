@@ -4,8 +4,8 @@ This is `gpui-component` 0.13.0 from crates.io (sha256
 `e2e4f712c3556b092e2865b46ad21f24f991161420ecdba3ca86ad065c3e9406`),
 Apache-2.0 (see `LICENSE-APACHE`): the buttons, text fields, dialogs and
 menus gpui-kit gives the app. The patch is two small changes for the app's
-zoom (docs/design/zoom.md). `sigcord.patch` is the whole diff against the
-published files.
+zoom (docs/design/zoom.md) and one for what an empty field says.
+`sigcord.patch` is the whole diff against the published files.
 
 `apps/desktop/Cargo.toml` swaps it in for the crates.io one:
 
@@ -41,14 +41,25 @@ one), without the `[[test]]` entries. Left out: `tests/`, its `Cargo.lock`
   reaction from) stood still. So under 800 of the window's pixels a dialog
   has no bounce, and a scroll area without one leaves the scrolling to GPUI.
 
+- **An empty field's words end with "…"** (`src/input/input.rs`,
+  `Input::hint`, marked `sigcord:`). The text engine (gpui-base) draws a
+  placeholder itself and cuts one too long for the field in the middle of a
+  letter: "Message Owl watc" in a narrow thread. Now it draws it unseen, and
+  the field lays the same words over it, cut by GPUI as any line is. Unseen
+  is a colour that's all but transparent (`UNSEEN`): a fully transparent one
+  means "not set" there, and it drew its own in the theme's, under ours. The
+  text engine still has them for a screen reader.
+
 The second is tested from the app (`apps/desktop/src/app/clicks_ui_tests/small_window.rs`
-scrolls every dialog); no test can open the first, a menu of macOS's own.
+scrolls every dialog), and the third (`little_room.rs` beside it); no test can
+open the first, a menu of macOS's own.
 
 ## Updating gpui-component
 
 1. Check whether `NativeMenu::show` still hands macOS the position as it
-   is (drop that change if not, or once GPUI has a zoom of its own), and
-   whether a list in a dialog too tall for its window scrolls.
+   is (drop that change if not, or once GPUI has a zoom of its own),
+   whether a list in a dialog too tall for its window scrolls, and whether
+   gpui-base cuts a placeholder with "…" by now.
 2. Take the new version from crates.io (the one gpui-kit pins):
    `cargo fetch` puts it under
    `~/.cargo/registry/src/*/gpui-component-<ver>`. Copy the files named

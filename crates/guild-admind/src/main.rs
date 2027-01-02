@@ -111,6 +111,7 @@ async fn run() -> anyhow::Result<()> {
     let mut opts = SignalCliOptions::default();
     opts.account = get("--account");
     opts.config_dir = get("--config").map(Into::into);
+    opts.unpack = get("--data").map(|d| std::path::Path::new(&d).join("signal-cli-tmp"));
     anyhow::ensure!(!bridging || get("--data").is_some(), "--bridge needs --data DIR: what it bridged where has to outlive it");
     // The codes that let a guild into a server come 1:1 (bridge/attach.rs).
     opts.direct = bridging;

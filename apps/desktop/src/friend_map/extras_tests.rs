@@ -63,6 +63,8 @@ fn explored_and_a_month_of_it(cx: &mut TestAppContext) {
     until(cx, "squares are uncovered", |cx| cx.update(|_, cx| w.map.update(cx, |m, _| m.fog_over(cells::covers(&paint::Flat::of(&m.stage.camera, 1248.0, 840.0)), m.stage.camera.zoom).is_some_and(|l| l.iter().any(|(_, c)| !c.is_empty())))));
     click(cx, "map-month-0");
     assert!(shows(cx, "map-recap") && !shows(cx, "map-explored"));
+    let card = cx.update(|_, cx| w.map.read(cx).recap().unwrap().picture.clone());
+    until(cx, "its picture", |cx| cx.update(|_, cx| crate::pictures::has(cx, &card)));
     let before = bounds(cx, "map-recap");
     click(cx, "map-recap-squares");
     assert_eq!(bounds(cx, "map-recap").size, before.size, "the squares take the quilt's room");
