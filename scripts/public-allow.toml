@@ -1110,3 +1110,60 @@ values = [
   '2.4228, 5.9929',
 ]
 why = "the curves of Discord's logo, from Simple Icons (CC0): the same as its discord.svg, compared"
+
+
+[[file]]
+path = 'crates/guild-calls/certs/signal/signal-root-ca-2026-12-04.pem'
+sha256 = 'fb81c1b04b8ce4ab7201acc7b8b1e01c0894f28340c0c56cbb6c38c1645ebe96'
+kinds = ["random"]
+coming = "wt/newroot"
+why = "Signal's public ML-DSA-87 root certificate, from libsignal (rust/net/res/signal-mldsa-87.cer, v0.110.0); libsignal-service has the same file"
+
+[[text]]
+path = 'crates/guild-calls/certs/README.md'
+kind = "random"
+values = ['83:EF:44:58:0D:6A:C6:07:E8:39:02:8B:49:B3:77:73:65:D7:DE:71:21:AA:64:47:A5:C3:91:2E:05:C6:1B:D2']
+coming = "wt/newroot"
+why = "that certificate's SHA-256 fingerprint"
+
+[[text]]
+path = 'crates/guild-calls/src/tls.rs'
+kind = "random"
+values = ['83EF44580D6AC607E839028B49B3777365D7DE7121AA6447A5C3912E05C61BD2']
+coming = "wt/newroot"
+why = "that certificate's SHA-256 fingerprint"
+
+[[text]]
+path = 'third_party/presage/SIGCORD-PATCH.md'
+kind = "random"
+values = ['9702e805fd5ffb75d054dd9e5d3da5103f4e1d88']
+coming = "wt/upstream"
+why = "the commit of presage on GitHub that we vendor"
+
+[[text]]
+path = 'third_party/presage/libsignal-service/SIGCORD-PATCH.md'
+kind = "random"
+values = ['e9c7fdb66bbeb7fac3f117059cbff4e4168d0888']
+coming = "wt/upstream"
+why = "the commit of libsignal-service-rs on GitHub that we vendor"
+
+[[text]]
+path = 'third_party/presage/presage/Cargo.toml'
+kind = "random"
+values = ['e9c7fdb66bbeb7fac3f117059cbff4e4168d0888']
+coming = "wt/upstream"
+why = "the same commit, as presage itself names it"
+
+[[text]]
+path = 'third_party/ringrtc-android/BUILDING-SIGCORD.md'
+kind = "random"
+values = ['ad6559b730e8ddea2a4efd46e825c332a4e056e3']
+coming = "wt/upstream"
+why = "the commit of RingRTC v2.78.2 on GitHub"
+
+[[text]]
+path = 'third_party/ringrtc/SIGCORD-PATCH.md'
+kind = "random"
+values = ['ad6559b730e8ddea2a4efd46e825c332a4e056e3']
+coming = "wt/upstream"
+why = "the same commit"

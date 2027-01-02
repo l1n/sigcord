@@ -259,9 +259,12 @@ pub fn describe(a: &Manifest, b: &Manifest, name_of: &dyn Fn(&Aci) -> String) ->
         }
     }
 
-    // Emoji, stickers, events, threads.
+    // Emoji, stickers, events, threads. Not the guests a bridge brings and
+    // takes as they're used, which nobody decided.
+    let bridge = b.bridges.iter().any(|x| x.host == b.updated_by);
+    let passing = |m: &Manifest, pack: &str| bridge && m.is_guest(pack);
     if a.emoji != b.emoji {
-        let names = |m: &Manifest| m.emoji.iter().map(|e| e.name.clone()).collect::<BTreeSet<_>>();
+        let names = |m: &Manifest| m.emoji.iter().filter(|e| !passing(m, &e.pack.pack_id)).map(|e| e.name.clone()).collect::<BTreeSet<_>>();
         let (o, n) = (names(a), names(b));
         for e in n.difference(&o) {
             log("emoji_create", format!(":{e}:"), String::new());
@@ -270,7 +273,8 @@ pub fn describe(a: &Manifest, b: &Manifest, name_of: &dyn Fn(&Aci) -> String) ->
             log("emoji_delete", format!(":{e}:"), String::new());
         }
     }
-    if a.sticker_packs != b.sticker_packs {
+    let packs = |m: &Manifest| m.sticker_packs.iter().filter(|p| !passing(m, &p.pack.pack_id)).cloned().collect::<Vec<_>>();
+    if a.sticker_packs != b.sticker_packs && packs(a) != packs(b) {
         log("sticker_update", server.clone(), String::new());
     }
     if a.events != b.events {

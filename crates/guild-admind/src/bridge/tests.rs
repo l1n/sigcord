@@ -5,6 +5,7 @@
 //! Signal's app (we read his raw events).
 
 use super::*;
+use guild_core::above::Above;
 use guild_core::backend::{Backend, BackendEvent};
 use guild_core::client::ClientOptions;
 use guild_core::control::ReactionEmoji;
@@ -24,6 +25,7 @@ mod files;
 mod later;
 mod member;
 mod quiet;
+mod reactions;
 mod refused;
 mod roles;
 
@@ -632,7 +634,8 @@ async fn attaches_to_a_server_its_admins_let_it_into() {
     use guild_core::manifest::{ChannelKind, InviteMode, Permissions, Visibility};
     let dir = tmp();
     let net = MockNetwork::new();
-    let s = start(net.account("Bridge"), &dir).await;
+    let account = net.account("Bridge");
+    let s = start(account.clone(), &dir).await;
     let me = s.bridge.client.me();
     let owen = Client::start(Arc::new(net.account("Owen")), opts()).await;
     let ada = Client::start(Arc::new(net.account("Ada")), opts()).await;
@@ -740,6 +743,20 @@ async fn attaches_to_a_server_its_admins_let_it_into() {
     until("Ada sees it as Dee", || ada.messages(&general, 50, None).iter().any(|m| m.sent_at == at && m.webhook.as_deref() == Some("Dee"))).await;
     let hers = ada.send_text(&general, "hi Discord", None).await.unwrap();
     until("hers goes to Discord", || s.said("message").iter().any(|m| m["content"] == "hi Discord" && m["channel"] == "20")).await;
+    // Where its own channel begins the bridge knows; in #general people may
+    // have written before it came.
+    let news_group = news.group.id;
+    let begins = async |who: &str| {
+        let c = Client::start(Arc::new(net.account(who)), opts()).await;
+        owen.invite(&hall, &c.me(), true).await.unwrap();
+        for (g, above) in [(news_group, Above::Start), (general, Above::More)] {
+            until("they're in the channel", || c.group_info(&g).is_some_and(|i| i.members.contains(&c.me()))).await;
+            c.open_chat(&g);
+            until("they have the bridge's answer", || c.above(&g) != Above::Asking).await;
+            assert_eq!(c.above(&g), above, "{who}");
+        }
+    };
+    begins("Zed").await;
     // A Discord moderator doesn't take a Lantern member's message down.
     until("its Discord id is kept", || s.bridge.store.discord_of(&general, hers, Some(&ada.me())).unwrap().is_some()).await;
     let id = s.bridge.store.discord_of(&general, hers, Some(&ada.me())).unwrap().unwrap();
@@ -752,6 +769,12 @@ async fn attaches_to_a_server_its_admins_let_it_into() {
     owen.send_text(&guild_core::ids::dm_group(&me).unwrap(), &other, None).await.unwrap();
     until("the second guild is turned away", || said_to(&owen, "bridged to another Discord server already")).await;
     assert!(err(s.bridge.handle("mirror", attach(1, "Discord Guild", &own.0)).await).contains("already"));
+    // It knows so of a server that an earlier version bridged into, which
+    // didn't say which channels were there.
+    s.bridge.client.set_there_before(Default::default());
+    s.stop().await;
+    let s = start(account, &dir).await;
+    begins("Yan").await;
 
     // Unbridged: detached, nothing deleted; what the bridge made is named.
     let u = s.call("unmirror", json!({"guild": 1})).await;

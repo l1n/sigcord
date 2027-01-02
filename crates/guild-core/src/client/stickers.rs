@@ -138,12 +138,12 @@ impl Client {
         if let Some(m) = server.filter(|s| s.0 != crate::HOME).and_then(|s| self.manifest(s)) {
             let holds_emoji = |p: &PackRef| m.emoji.iter().any(|e| e.pack == *p);
             // An emoji pack the list doesn't name (made before it did) first.
-            for e in &m.emoji {
+            for e in m.own_emoji() {
                 if !m.sticker_packs.iter().any(|p| p.pack == e.pack) {
                     push(&mut shelf, &e.pack, &m.name, ShelfSource::Server, true);
                 }
             }
-            for p in &m.sticker_packs {
+            for p in m.sticker_packs.iter().filter(|p| !m.is_guest(&p.pack.pack_id)) {
                 let title = if p.title.trim().is_empty() { m.name.as_str() } else { p.title.as_str() };
                 push(&mut shelf, &p.pack, title, ShelfSource::Server, holds_emoji(&p.pack));
             }

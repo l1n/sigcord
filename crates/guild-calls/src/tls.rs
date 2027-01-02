@@ -11,10 +11,11 @@
 /// server). Ours, not a Signal app's.
 pub const USER_AGENT: &str = concat!("sigcord-desktop/", env!("CARGO_PKG_VERSION"));
 
-/// Signal's roots (certs/README.md): the one in use, and its successor.
-pub(crate) const SIGNAL_ROOTS: [&str; 2] = [
+/// Signal's roots (certs/README.md): the one in use, and its successors.
+pub(crate) const SIGNAL_ROOTS: [&str; 3] = [
     include_str!("../certs/signal/signal-root-ca-2022-01-26.pem"),
     include_str!("../certs/signal/signal-root-ca-2026-06-16.pem"),
+    include_str!("../certs/signal/signal-root-ca-2026-12-04.pem"),
 ];
 
 /// Whether `url` is on one of Signal's hosts (`*.signal.org`).
@@ -40,6 +41,10 @@ pub(crate) fn signal_client() -> reqwest::Result<reqwest::Client> {
 pub(crate) fn other_client() -> reqwest::Result<reqwest::Client> {
     reqwest::Client::builder().user_agent(USER_AGENT).build()
 }
+
+#[cfg(test)]
+#[path = "../tests/tls/picks_chain.rs"]
+mod picks_chain;
 
 #[cfg(test)]
 mod tests {
@@ -68,6 +73,7 @@ mod tests {
             [
                 "DDB0F92BB95C8D6FD202EA6E8CC5CCD182B544F8CD696F47D580659DDC9DF65A",
                 "2642F1F90B389FED2558D7324CA26D70E750B06F87C595C5DE955E2560821657",
+                "83EF44580D6AC607E839028B49B3777365D7DE7121AA6447A5C3912E05C61BD2",
             ]
         );
         signal_client().unwrap();
@@ -139,6 +145,19 @@ mod tests {
         let sfu = fake_sfu();
         let err = get(pinned(&SIGNAL_ROOTS).unwrap(), "sfu.voip.signal.org", sfu).await.unwrap_err();
         assert!(format!("{err:?}").contains("UnknownIssuer"), "{err:?}");
+    }
+
+    /// Signal's servers give whoever offers ML-DSA, as we do, the chain from
+    /// that root, once they have one.
+    #[tokio::test]
+    async fn pinned_client_takes_an_ml_dsa_chain_from_its_root() {
+        let host = "sfu.voip.signal.org";
+        let sfu = picks_chain::Server::start(host);
+        assert_eq!(get(pinned(&[&sfu.old_root, &sfu.new_root]).unwrap(), host, sfu.addr).await.unwrap(), 204);
+        assert!(sfu.gave_new() && sfu.heard().is_some());
+        let err = get(pinned(&[&sfu.old_root]).unwrap(), host, sfu.addr).await.unwrap_err();
+        assert!(sfu.gave_new() && format!("{err:?}").contains("InvalidCertificate"), "{err:?}");
+        assert_eq!(sfu.heard(), None);
     }
 
     /// Signal's call server turns away (400) any request without a

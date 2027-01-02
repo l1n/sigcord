@@ -16,9 +16,10 @@ use std::time::Duration;
 
 /// Signal's servers' certificates are signed by its own authority, and no
 /// other's will do (libsignal-service's copies).
-const AUTHORITIES: [&str; 2] = [
+const AUTHORITIES: [&str; 3] = [
     include_str!("../../../../third_party/presage/libsignal-service/certs/signal-root-ca-2022-01-26.pem"),
     include_str!("../../../../third_party/presage/libsignal-service/certs/signal-root-ca-2026-06-16.pem"),
+    include_str!("../../../../third_party/presage/libsignal-service/certs/signal-root-ca-2026-12-04.pem"),
 ];
 /// An answer without a file in it.
 const ANSWER: Duration = Duration::from_secs(30);
@@ -116,18 +117,22 @@ fn time_for(len: u64) -> Duration {
     FILE + Duration::from_secs(len / SLOWEST)
 }
 
+/// A client that trusts only `authorities` (PEM).
+fn trusting(authorities: &[&str]) -> Result<reqwest::Client, String> {
+    let authorities = authorities.iter().map(|pem| reqwest::Certificate::from_pem(pem.as_bytes())).collect::<Result<Vec<_>, _>>();
+    reqwest::Client::builder()
+        .tls_certs_only(authorities.map_err(|e| e.to_string())?)
+        .connect_timeout(Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(concat!("signal-guilds-admind/", env!("CARGO_PKG_VERSION")))
+        .http1_only()
+        .build()
+        .map_err(|e| e.to_string())
+}
+
 impl Web {
     pub fn new(at: Servers) -> Result<Web, String> {
-        let authorities = AUTHORITIES.iter().map(|pem| reqwest::Certificate::from_pem(pem.as_bytes())).collect::<Result<Vec<_>, _>>();
-        let http = reqwest::Client::builder()
-            .tls_certs_only(authorities.map_err(|e| e.to_string())?)
-            .connect_timeout(Duration::from_secs(10))
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("signal-guilds-admind/", env!("CARGO_PKG_VERSION")))
-            .http1_only()
-            .build()
-            .map_err(|e| e.to_string())?;
-        Ok(Web { http, at })
+        Ok(Web { http: trusting(&AUTHORITIES)?, at })
     }
 
     /// The upload form for a file `len` bytes long, encrypted.
@@ -262,5 +267,40 @@ impl Web {
             out.extend_from_slice(&piece);
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../guild-calls/tests/tls/picks_chain.rs"]
+mod picks_chain;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustls::pki_types::{pem::PemObject, CertificateDer};
+
+    /// Each can be read: one that can't is no trust at all.
+    #[test]
+    fn signal_roots_can_all_be_read() {
+        let mut store = rustls::RootCertStore::empty();
+        for pem in AUTHORITIES {
+            store.add(CertificateDer::from_pem_slice(pem.as_bytes()).unwrap()).unwrap();
+        }
+        assert_eq!(store.len(), 3);
+        Web::new(Servers::signal()).unwrap();
+    }
+
+    /// We offer ML-DSA, so that root must be in the list (picks_chain.rs).
+    #[tokio::test]
+    async fn an_ml_dsa_chain_is_taken_if_its_root_is_listed() {
+        let server = picks_chain::Server::start("127.0.0.1");
+        let url = format!("https://{}/", server.addr);
+        let r = trusting(&[&server.old_root, &server.new_root]).unwrap().get(&url).send().await.unwrap();
+        assert_eq!((r.status(), server.gave_new()), (StatusCode::NO_CONTENT, true));
+        assert!(server.heard().unwrap().starts_with("GET / "));
+
+        let e = trusting(&[&server.old_root]).unwrap().get(&url).send().await.unwrap_err();
+        assert!(server.gave_new() && format!("{e:?}").contains("InvalidCertificate"), "{e:?}");
+        assert_eq!(server.heard(), None);
     }
 }

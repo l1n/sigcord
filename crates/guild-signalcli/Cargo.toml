@@ -28,3 +28,8 @@ prost = "0.14"
 guild-core = { path = "../guild-core" }
 # Time that passes at once (`uploads/room.rs`).
 tokio = { workspace = true, features = ["test-util"] }
+# Signal's roots: a server on this computer with a certificate made up as the
+# test runs (uploads/servers.rs), and the roots' fingerprints.
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
+sha2 = "0.11"

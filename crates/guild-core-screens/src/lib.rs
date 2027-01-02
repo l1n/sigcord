@@ -9,6 +9,7 @@ extern crate web_crypto as verified_garbage;
 
 pub use guild_core_signal::*;
 
+pub mod above;
 pub mod admin_view;
 pub mod asks;
 pub mod attach_menu;

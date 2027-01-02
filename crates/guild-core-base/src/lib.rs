@@ -23,6 +23,7 @@ pub mod discord;
 pub mod desktop_os;
 pub mod emoji;
 pub mod emoji_use;
+mod guest_emoji;
 pub mod feed;
 pub mod fmt;
 pub mod ids;

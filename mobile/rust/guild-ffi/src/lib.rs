@@ -752,6 +752,7 @@ enum Req {
     UploadEmoji { server: String, emoji: Vec<EmojiJson> },
     /// Names of the server's animated (APNG / animated WebP) emoji.
     AnimatedEmoji { server: String },
+    GuestEmoji { server: String },
     RemoveEmoji { server: String, name: String },
     RequestSync { server: String },
     Reconcile { server: String },
@@ -1113,10 +1114,12 @@ enum Req {
     /// Someone by Signal username ("name.42", with or without @): their
     /// account id, or null when nobody has it.
     FindByUsername { username: String },
-    /// Ask for the (up to) 200 shared messages before `before` in a
-    /// channel whose oldest shown message is shared history; false if that
-    /// page was just asked for (or we can't ask).
-    LoadOlderHistory { group: String, before: u64 },
+    /// What's above the oldest message here of a chat: {begins, line,
+    /// asking}, core's `above::Top`.
+    Above { group: String },
+    /// Someone's reading there: the same, with the page before asked for if
+    /// there may be one.
+    ReachedTop { group: String },
     /// A server's incoming webhooks.
     Webhooks { server: String },
     /// Members whose apps take webhook posts for a server, and where.
@@ -2480,7 +2483,8 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             Value::Null
         }
         Req::ChannelFollows { server } => to_value(c.channel_follows(&sid(&server)))?,
-        Req::LoadOlderHistory { group, before } => json!(rt.block_on(c.load_older_history(&group_id(&group)?, before))?),
+        Req::Above { group } => to_value(c.above(&group_id(&group)?).top())?,
+        Req::ReachedTop { group } => to_value(c.reached_top(&group_id(&group)?).top())?,
         Req::FindByUsername { username } => {
             // A username, or a signal.me username link.
             // Not translated: the app asks find_person, which says it itself.
@@ -2618,6 +2622,7 @@ fn handle(s: &Arc<Session>, req: Req) -> anyhow::Result<Value> {
             Value::Null
         }
         Req::AnimatedEmoji { server } => json!(c.animated_emoji(&sid(&server))),
+        Req::GuestEmoji { server } => to_value(c.guest_emoji(&sid(&server)))?,
         Req::UploadEmoji { server, emoji } => {
             let mut list = vec![];
             for e in emoji {
@@ -3920,10 +3925,18 @@ mod tests {
         let tree = ok(h, json!({"method": "channels", "server": owls}));
         let og = tree["categories"].as_array().unwrap().iter().flat_map(|c| c["channels"].as_array().unwrap().iter()).next().unwrap()["group"].as_str().unwrap().to_string();
         assert!(wait_for(|| msgs(&og).iter().any(|m| m["imported"] == true)), "{:?}", msgs(&og));
-        // Scrolling up past it asks for the page before, once.
-        let oldest = msgs(&og).into_iter().find(|m| m["imported"] == true).unwrap()["sent_at"].clone();
-        assert_eq!(ok(h, json!({"method": "load_older_history", "group": og, "before": oldest})), json!(true));
-        assert_eq!(ok(h, json!({"method": "load_older_history", "group": og, "before": oldest})), json!(false));
+        // Scrolling up past it asks for the page before.
+        let above = ok(h, json!({"method": "above", "group": og}));
+        assert_eq!(above, json!({"begins": false, "line": "That's everything shared so far", "asking": false}), "it was less than a page");
+        for _ in 0..2 {
+            let above = ok(h, json!({"method": "reached_top", "group": og}));
+            assert_eq!(above, json!({"begins": false, "line": "Asking for earlier messages…", "asking": true}));
+        }
+        // #general is bridged, by Ada's account: once we open it, that says
+        // that it begins here.
+        assert_eq!(ok(h, json!({"method": "above", "group": general}))["begins"], false);
+        ok(h, json!({"method": "open_chat", "group": general}));
+        assert!(wait_for(|| ok(h, json!({"method": "above", "group": general})) == json!({"begins": true, "line": null, "asking": false})));
 
         // Onboarding: Grace's questions hold our posting until answered.
         assert_eq!(ok(h, json!({"method": "demo.onboarding"})), json!(owls));
@@ -4359,6 +4372,8 @@ mod tests {
         let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
         ok(h, json!({"method": "upload_emoji", "server": sid, "emoji": [{"name": "spinny", "image": b64(&apng), "fallback": "🌀"}]}));
         assert!(wait_for(|| ok(h, json!({"method": "animated_emoji", "server": sid})).as_array().unwrap().iter().any(|n| n == "spinny")));
+        // Nothing bridged, so none of other servers'.
+        assert_eq!(ok(h, json!({"method": "guest_emoji", "server": sid})), json!([]));
         let gif = err(h, json!({"method": "upload_emoji", "server": sid, "emoji": [{"name": "gifty", "image": b64(b"GIF89a\x01\x00\x01\x00"), "fallback": "🌀"}]}));
         assert!(gif.contains("GIF"), "{gif}");
 

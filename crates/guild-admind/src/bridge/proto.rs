@@ -254,7 +254,7 @@ pub struct CardVideoIn {
 }
 
 /// A file that isn't sent: a line that links to it on Discord.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct LinkIn {
     pub filename: String,
     #[serde(default)]
@@ -349,7 +349,7 @@ pub struct Edit {
     pub private: Option<bool>,
 }
 
-/// `delete`, and `react`.
+/// `delete`, `react`, and `reactions`.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub struct Target {
     #[serde(deserialize_with = "snowflake")]

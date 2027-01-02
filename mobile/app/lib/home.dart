@@ -863,7 +863,7 @@ class _HomeScreenState extends State<HomeScreen> {
         if (!mounted) break;
         if (open == 'rules-sheet') showRulesSheet(context, store);
         if (open == 'rules-edit') showRulesEditor(context, store);
-      case 'invite' || 'join-requests' || 'join' || 'join-asked' || 'imported' || 'older-history' || 'older-history-done':
+      case 'invite' || 'join-requests' || 'join' || 'join-asked' || 'imported' || 'older-history':
         await _extrasPosted();
         await store.run(() => store.guild.call('set_invites', {'server': store.serverId, 'mode': 'approval'}));
         for (var i = 0; i < 40 && mounted && store.tree?['invite_link'] == null; i++) {
@@ -889,7 +889,7 @@ class _HomeScreenState extends State<HomeScreen> {
             showInvite(context, store);
           case 'join-requests':
             showJoinRequests(context, store);
-          case 'imported' || 'older-history' || 'older-history-done':
+          case 'imported' || 'older-history':
             final url = demo?['link'] as String?;
             if (url == null) break;
             await store.guild.call('join_by_link', {'url': url});
@@ -905,7 +905,6 @@ class _HomeScreenState extends State<HomeScreen> {
               await Future<void>.delayed(const Duration(milliseconds: 200));
               if (store.channel != null) await store.selectChannel(store.channel!);
             }
-            if (open == 'older-history') store.historyWait = const Duration(minutes: 1);
             await store.reachedTop();
           default:
             final url = demo?['link'] as String?;

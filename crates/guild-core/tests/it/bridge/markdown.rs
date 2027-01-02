@@ -50,7 +50,7 @@ async fn live_and_copied_posts_look_as_on_discord() {
     let live = posted(&w, POST, None).await;
     let old = live.sent_at - 1000;
     w.bot.bridge_import(&w.general, vec![item(old, "Dee", POST)]).unwrap();
-    assert!(w.ada.load_older_history(&w.general, live.sent_at).await.unwrap());
+    w.bot.announce_history(&w.sid, vec![w.general]).await.unwrap();
     until("Ada has the copy", || find(&w.ada, &w.general, old).is_some()).await;
     let copied = find(&w.ada, &w.general, old).unwrap();
 

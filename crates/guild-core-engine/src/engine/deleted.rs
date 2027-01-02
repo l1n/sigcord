@@ -104,6 +104,7 @@ impl Engine {
             self.asked_unknown.remove(g);
             self.heard.remove(g);
             self.history_last_ask.remove(g);
+            self.above_forgotten(g);
             changes.push(Change::Messages { group: *g });
         }
         self.notify.remove(&sid.0);

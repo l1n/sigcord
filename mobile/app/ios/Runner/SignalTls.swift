@@ -8,8 +8,8 @@ import Security
 /// resources, from crates/guild-calls/certs/signal. Foundation and Security
 /// only, so it builds on its own for a check on the Mac.
 enum SignalTls {
-  /// The root in use, and its successor (crates/guild-calls/certs/README.md).
-  static let rootNames = ["signal-root-ca-2022-01-26", "signal-root-ca-2026-06-16"]
+  /// The root in use, and its successors (crates/guild-calls/certs/README.md).
+  static let rootNames = ["signal-root-ca-2022-01-26", "signal-root-ca-2026-06-16", "signal-root-ca-2026-12-04"]
 
   /// Signal's roots, from the app's resources.
   static let roots: [SecCertificate] = load(from: .main)

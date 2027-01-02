@@ -415,6 +415,67 @@ fn a_cards_video_is_the_same_message_from_the_next() {
     assert_eq!(videos(), [posts[0] + 1, posts[0] + 1, posts[1] + 1]);
 }
 
+/// Killed as soon as it has answered, as Fletcher kills one that hangs: what
+/// it was asked for is done in its own copy too, which new members have their
+/// past from.
+#[test]
+fn what_it_has_answered_is_in_its_copy_if_its_killed() {
+    let dir = tmp("killed");
+    let groups = dir.join("groups.json");
+    let env = [("FAKE_SIGNAL_KEEP", groups.to_str().unwrap())];
+    let post = |id: u64, words: &str| serde_json::json!({"channel": 20, "id": id, "author": {"name": "Dee"}, "content": words});
+    // Each asked of the one after the one that was killed.
+    let asked = [
+        ("post", post(1001, "an owl"), vec!["an owl"]),
+        ("edit", post(1001, "two owls"), vec!["two owls"]),
+        ("post", post(1002, "a third"), vec!["two owls", "a third"]),
+        ("delete", serde_json::json!({"id": 1001}), vec!["a third"]),
+    ];
+    let mirror = serde_json::json!({"id": 2, "op": "mirror", "data": {"guild": {"id": 1, "name": "Guild"}, "channels": [{"id": 20, "name": "general"}]}});
+    for (n, (op, data, copy)) in asked.into_iter().enumerate() {
+        let mut d = start_in(dir.clone(), FLETCHER, &env);
+        bridge_answers(&mut d);
+        if n == 0 {
+            writeln!(d.stdin.as_mut().unwrap(), "{mirror}").unwrap();
+        }
+        writeln!(d.stdin.as_mut().unwrap(), "{}", serde_json::json!({"id": 3, "op": op, "data": data})).unwrap();
+        let answer = loop {
+            let v: serde_json::Value = serde_json::from_str(&d.line()).unwrap();
+            if v["re"] == 3 {
+                break v;
+            }
+        };
+        d.child.kill().unwrap();
+        d.child.wait().unwrap();
+        assert!(answer["ok"].is_object() && answer["ok"]["skipped"].is_null(), "{op}: {answer}");
+        assert_eq!(in_its_copy(&d), copy, "after the {op}");
+        // (Its folder stays for the next.)
+        std::mem::forget(d);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The words of Discord's posts on the daemon's disk, oldest first, but for
+/// deleted ones.
+fn in_its_copy(d: &Daemon) -> Vec<String> {
+    use redb::{ReadableDatabase, ReadableTable};
+    const MESSAGES: redb::TableDefinition<(&[u8], u64, &str), &[u8]> = redb::TableDefinition::new("messages");
+    let db = redb::Database::open(d.data().join("messages.redb")).unwrap();
+    let all = db.begin_read().unwrap().open_table(MESSAGES).unwrap();
+    let mut posts: Vec<(u64, String)> = all
+        .iter()
+        .unwrap()
+        .map(|r| {
+            let (k, v) = r.unwrap();
+            (k.value().1, serde_json::from_slice::<serde_json::Value>(v.value()).unwrap())
+        })
+        .filter(|(_, m)| m["deleted"] != true)
+        .filter_map(|(at, m)| Some((at, m["body"].as_str()?.strip_prefix("🪝 Dee\n")?.to_string())))
+        .collect();
+    posts.sort();
+    posts.into_iter().map(|(_, words)| words).collect()
+}
+
 /// What it always did, now on its own stdin thread: Fletcher gone (stdin
 /// closed) stops it too.
 #[test]

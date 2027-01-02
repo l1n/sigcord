@@ -5,6 +5,7 @@
 
 mod account_manager;
 pub mod attachment_cipher;
+mod block_list; // sigcord
 pub mod cipher;
 pub mod profile_cipher;
 pub mod sticker_cipher;

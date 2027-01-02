@@ -651,6 +651,9 @@ impl Backend for SignalCliBackend {
         if msg.view_once {
             p["viewOnce"] = json!(true);
         }
+        if msg.voice {
+            p["voiceNote"] = json!(true);
+        }
         if let Some(e) = msg.edit_of {
             p["editTimestamp"] = json!(e);
         }

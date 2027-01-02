@@ -44,8 +44,8 @@ pub struct BridgeRolesDone {
 
 impl Client {
     /// Make the bridge's roles, who has them and what they open as `want`
-    /// has it. One edit, or none if it's so already; another for a role's
-    /// first holders, as only a role that's there can be given.
+    /// has it. One edit, or none if it's so already; another before it for
+    /// new roles, as only one that's there can be given ([`step`]).
     pub async fn bridge_roles(&self, server: &ServerId, want: &BridgeRoles) -> CResult<BridgeRolesDone> {
         let me = self.me();
         let mut done = BridgeRolesDone::default();
@@ -53,14 +53,13 @@ impl Client {
             let (mut now, mut more, mut changed) = (BridgeRolesDone::default(), false, false);
             self.edit(server, |m| {
                 let before = m.clone();
-                (now, more) = apply(m, &me, want);
+                (now, more) = step(m, &me, want);
                 changed = *m != before;
                 Ok(())
             })
             .await?;
-            let first = !done.changed;
             done = BridgeRolesDone { changed: done.changed || changed, ..now };
-            if !(first && changed && more) {
+            if !more {
                 return Ok(done);
             }
         }
@@ -82,12 +81,26 @@ impl Client {
     }
 }
 
-/// `want` in `m`, by the account `me`; and whether someone is to get a role
-/// that has only just been made.
-fn apply(m: &mut Manifest, me: &Aci, want: &BridgeRoles) -> (BridgeRolesDone, bool) {
+/// The next edit, and whether there's one more. If someone is to get a role
+/// that isn't there yet, this one only makes the new ones, which nobody has
+/// and which open nothing. All else is in the next, together: who has one role
+/// for another is never without both, which would take them out of a channel
+/// they may read and put them in again, and never has one that opens
+/// something to them only until it's taken away.
+fn step(m: &mut Manifest, me: &Aci, want: &BridgeRoles) -> (BridgeRolesDone, bool) {
+    let there = |id: &RoleId| m.role(id).is_some();
+    let new: BTreeSet<&RoleId> = want.roles.iter().map(|r| &r.id).filter(|id| !there(id) && !want.gone.contains(id)).collect();
+    let mut given = want.people.iter().filter(|(who, _)| m.is_member(who)).flat_map(|(_, roles)| roles.iter().filter(|(_, on)| **on).map(|(id, _)| id));
+    if given.any(|id| new.contains(id)) {
+        return (apply(m, me, &BridgeRoles { roles: want.roles.clone(), ..Default::default() }), true);
+    }
+    (apply(m, me, want), false)
+}
+
+/// `want` in `m`, by the account `me`.
+fn apply(m: &mut Manifest, me: &Aci, want: &BridgeRoles) -> BridgeRolesDone {
     let mut done = BridgeRolesDone::default();
     let (mine, held) = (m.top_position(me), m.permissions_of(me));
-    let was: BTreeSet<RoleId> = m.roles.iter().map(|r| r.id.clone()).collect();
 
     // A role that somebody out of its reach has can't be deleted, as nobody
     // may have one that isn't there: it's emptied, and opens nothing.
@@ -129,15 +142,12 @@ fn apply(m: &mut Manifest, me: &Aci, want: &BridgeRoles) -> (BridgeRolesDone, bo
         }
     }
 
-    let mut more = false;
     for (who, roles) in &want.people {
         let Some(mut has) = m.members.get(who).map(|x| x.roles.clone()) else { continue };
         let before = has.clone();
         for (id, on) in roles {
             let Some(r) = m.role(id).filter(|_| !want.gone.contains(id)) else { continue };
-            if *on && !was.contains(id) {
-                more = true;
-            } else if (r.position as i64) >= mine || (*on && !before.contains(id) && !m.everyone_permissions.contains(r.permissions)) {
+            if (r.position as i64) >= mine || (*on && !before.contains(id) && !m.everyone_permissions.contains(r.permissions)) {
                 // Given a permission here, it would be one to whoever gets it
                 // on Discord.
                 done.stuck.insert(id.clone());
@@ -156,7 +166,7 @@ fn apply(m: &mut Manifest, me: &Aci, want: &BridgeRoles) -> (BridgeRolesDone, bo
             x.roles = has;
         }
     }
-    (done, more)
+    done
 }
 
 /// The bridge's roles in `want`'s order, right below the server's own.
@@ -233,7 +243,7 @@ mod tests {
         let mut m = m.clone();
         for _ in 0..2 {
             let mut next = m.next_version(&me);
-            let (done, more) = apply(&mut next, &me, want);
+            let (done, more) = step(&mut next, &me, want);
             assert_eq!(m.validate_update(&next, &me), Ok(()), "what every app would refuse");
             m = next;
             if !more {
@@ -275,6 +285,60 @@ mod tests {
         for id in ["mods", "bridge", "lamps"] {
             assert_eq!(m.role(&RoleId(id.into())), hall().role(&RoleId(id.into())), "the server's own are as they were");
         }
+    }
+
+    /// Bob is to have blue for red, as red opens another channel from now on,
+    /// which he may not read. With each edit on the way he reads the one he
+    /// may before and after, and never that other one.
+    #[test]
+    fn one_role_for_another_is_one_edit() {
+        let (staff, open) = (ChannelId("staff".into()), ChannelId("open".into()));
+        let to = |roles: &[&str]| Visibility::Roles(roles.iter().map(|r| RoleId((*r).into())).collect());
+        let was = BridgeRoles { roles: vec![ours("red")], people: [give("bob", &[("red", true)])].into(), readers: [(staff.clone(), to(&["red"])), (open.clone(), to(&[]))].into(), ..Default::default() };
+        let (mut m, _) = run(&hall(), &was);
+        let want = BridgeRoles {
+            roles: vec![ours("red"), ours("blue")],
+            people: [give("bob", &[("red", false), ("blue", true)])].into(),
+            readers: [(staff.clone(), to(&["blue"])), (open.clone(), to(&["red"]))].into(),
+            ..Default::default()
+        };
+        let reads = |m: &Manifest, c: &ChannelId| m.can_view(&aci("bob"), m.channel(c).unwrap());
+        assert!(reads(&m, &staff) && !reads(&m, &open));
+        loop {
+            let (_, more) = step(&mut m, &aci("bridge"), &want);
+            assert!(reads(&m, &staff), "he's never taken out of it");
+            assert!(!reads(&m, &open), "nor let into this one");
+            if !more {
+                break;
+            }
+        }
+        assert_eq!(m.members[&aci("bob")].roles, [RoleId("blue".into())].into());
+    }
+
+    /// The first channel that it closes needs a role of its own, which it has
+    /// with the same edit: the owner's app, which acts on each, would take it
+    /// out of the group otherwise.
+    #[test]
+    fn its_never_out_of_what_it_closes() {
+        let (open, me) = (ChannelId("open".into()), aci("bridge"));
+        let own = BridgeRole { name: "Discord bridge".into(), ..ours("own") };
+        let want = BridgeRoles {
+            roles: vec![ours("red"), own],
+            people: [give("bridge", &[("own", true)])].into(),
+            readers: [(open.clone(), Visibility::Roles([RoleId("red".into()), RoleId("own".into())].into()))].into(),
+            ..Default::default()
+        };
+        let mut m = hall();
+        assert!(!m.permissions_of(&me).contains(Permissions::ADMINISTRATOR));
+        loop {
+            let (_, more) = step(&mut m, &me, &want);
+            let ix = Index::new(&m);
+            assert!(!ix.must_go(&ix.channel_target(m.channel(&open).unwrap()), &me));
+            if !more {
+                break;
+            }
+        }
+        assert!(!m.can_view(&aci("bob"), m.channel(&open).unwrap()), "and it's closed");
     }
 
     #[test]

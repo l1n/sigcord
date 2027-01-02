@@ -38,9 +38,7 @@ use crate::push_service::{
 };
 use crate::service_address::ServiceIdExt;
 use crate::utils::BASE64_RELAXED;
-use crate::websocket::account::{
-    AccountAttributes, DeviceCapabilities, DeviceInfo,
-};
+use crate::websocket::account::{DeviceCapabilities, DeviceInfo};
 use crate::websocket::registration::CaptchaAttributes;
 use crate::websocket::{self, SignalWebSocket};
 
@@ -629,16 +627,6 @@ impl AccountManager {
                 avatar,
             )
             .await?)
-    }
-
-    /// Set profile attributes
-    ///
-    /// Signal Android does not allow unsetting voice/video.
-    pub async fn set_account_attributes(
-        &mut self,
-        attributes: AccountAttributes,
-    ) -> Result<(), ServiceError> {
-        self.websocket.set_account_attributes(attributes).await
     }
 
     /// Replace this device's capabilities, as Signal-Desktop does after linking:

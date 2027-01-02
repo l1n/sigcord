@@ -48,7 +48,8 @@ impl Client {
     /// already open too), or at start. A new visit, so what was marked
     /// unread there is read by the `read_open` that follows. Its NEW line,
     /// taken before that read (as `unread_marker`).
-    /// An empty channel asks for its history (engine/history_again.rs).
+    /// One with none of its history here asks for it
+    /// (engine/history_again.rs).
     pub fn open_chat(&self, group: &GroupId) -> Option<UnreadMarker> {
         let (marker, ask) = {
             let mut e = self.inner.engine.lock().unwrap();
@@ -57,6 +58,8 @@ impl Client {
         if let Some(ask) = ask {
             let c = self.clone();
             self.inner.rt.spawn(async move { c.run(vec![ask]).await });
+            // For what's shown above its messages.
+            self.emit(vec![Change::Messages { group: *group }]);
         }
         marker
     }

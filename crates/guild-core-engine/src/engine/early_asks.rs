@@ -53,7 +53,7 @@ impl Engine {
         let may = m.can_view(who, ch)
             && info.members.contains(&self.me)
             && (ours || info.admins.contains(&self.me))
-            && !self.history_answered.contains(&(id.to_string(), *g));
+            && self.history_answered.get(&(id.to_string(), *g)) != Some(&false);
         match (may, info.members.contains(who)) {
             (false, _) => Share::No,
             (true, true) => Share::Now,
@@ -201,7 +201,7 @@ mod tests {
             m.members.insert(aci(2), Default::default());
             m.members.insert(aci(1), Default::default());
             let channels = Some([m.channels[0].id.clone()].into());
-            m.bridges.push(Bridge { id: "b".into(), name: "Discord".into(), host: aci(host), created_by: aci(host), channels });
+            m.bridges.push(Bridge { id: "b".into(), name: "Discord".into(), host: aci(host), created_by: aci(host), channels, guests: Default::default() });
             let now = |e: &mut Engine, id: &str| -> BTreeMap<GroupId, bool> {
                 let of = |c| match c {
                     Command::AnswerHistory { groups, now, .. } => groups.into_iter().map(move |g| (g, now)),
@@ -212,8 +212,8 @@ mod tests {
             assert_eq!(now(&mut e, "one"), [(CHANS[0], first), (CHANS[1], owner == 1)].into(), "bridged by {host} in {owner}'s");
 
             // Somebody else was quicker: only the bridge has more.
-            let ask = ControlEvent::HistoryRef { groups: CHANS[..2].to_vec(), id: "two".into(), key: "k".into(), count: 1, sha256: String::new() };
-            e.handle_control(CONTROL, &aci(2), ask, &[]);
+            let ask = ControlEvent::HistoryRef { groups: CHANS[..2].to_vec(), id: "two".into(), key: "k".into(), count: 1, sha256: String::new(), all: vec![] };
+            e.handle_control(CONTROL, &aci(4), ask, &[]);
             assert_eq!(now(&mut e, "two").keys().eq([&CHANS[0]]), host == 1);
             assert_eq!(now(&mut e, "two").is_empty(), host != 1);
         }
@@ -284,7 +284,7 @@ mod tests {
     fn what_somebody_else_answered_isnt_answered_twice() {
         let mut e = letting_in();
         asks(&mut e, 3, "one", &CHANS);
-        let answer = ControlEvent::HistoryRef { groups: CHANS[1..].to_vec(), id: "one".into(), key: "k".into(), count: 1, sha256: String::new() };
+        let answer = ControlEvent::HistoryRef { groups: CHANS[1..].to_vec(), id: "one".into(), key: "k".into(), count: 1, sha256: String::new(), all: vec![] };
         e.handle_control(CONTROL, &aci(1), answer, &[]);
         for g in CHANS {
             sees(&mut e, g);

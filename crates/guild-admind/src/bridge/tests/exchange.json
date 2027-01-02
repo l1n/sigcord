@@ -4,6 +4,7 @@
    "aci": "x",
    "cards": true,
    "max_file": 102224512,
+   "reactions": true,
    "roles": true
   },
   "op": "ready"
@@ -407,6 +408,15 @@
   },
   "ok": {},
   "op": "react"
+ },
+ {
+  "data": {
+   "id": 37748736000000
+  },
+  "ok": {
+   "reactions": []
+  },
+  "op": "reactions"
  },
  {
   "data": {

@@ -11,7 +11,7 @@ use zkgroup::ServerPublicParams;
 
 use crate::push_service::{HttpAuth, DEFAULT_DEVICE_ID};
 
-const SIGNAL_ROOT_CERTIFICATE_AUTHORITIES: [&str; 2] = [
+const SIGNAL_ROOT_CERTIFICATE_AUTHORITIES: [&str; 3] = [
     include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/certs/signal-root-ca-2022-01-26.pem"
@@ -19,6 +19,11 @@ const SIGNAL_ROOT_CERTIFICATE_AUTHORITIES: [&str; 2] = [
     include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/certs/signal-root-ca-2026-06-16.pem"
+    )),
+    // sigcord: the ML-DSA-87 one, from libsignal (../SIGCORD-PATCH.md).
+    include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/certs/signal-root-ca-2026-12-04.pem"
     )),
 ];
 

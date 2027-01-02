@@ -55,8 +55,19 @@ class HeldMessages {
         return _load(reading);
       });
 
-  /// Room for a page before the oldest, asked of the chat's members.
-  void room() => _window = (limit: _held.length + _page, before: _window.before);
+  /// What's above the oldest one here, by core (guild_core::above): `begins`,
+  /// or the `line` to show there in place of the chat's welcome, and whether
+  /// something's on its way (`asking`).
+  Json above = _begins;
+  static const Json _begins = {'begins': true};
+
+  /// Read up to there: core asks for a page from before it, if there may be
+  /// one, and here's room for it.
+  Future<void> reachedTop() => _turn(() async {
+        _window = (limit: _held.length + _page, before: _window.before);
+        above = await _ask('reached_top', {'group': group}) as Json? ?? _begins;
+        return _held;
+      });
 
   /// A page more, after the newest one held.
   Future<List<Json>?> newer(Reading reading) => _turn(() async {
@@ -148,7 +159,8 @@ class HeldMessages {
     if (moreBelow && newestAt > 0 && newest > newestAt) came += (await _after(newestAt))['others'] as int;
     if (_left) return null;
     newestAt = newest;
-    return _held = now;
+    above = await _ask('above', {'group': group}) as Json? ?? _begins;
+    return _left ? null : _held = now;
   }
 
   /// Past three pages, the ends far from the one read ([at]) go.

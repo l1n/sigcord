@@ -123,11 +123,13 @@ fn hash_hex(parts: &[&[u8]]) -> String {
     hex::encode(&h.finalize()[..16])
 }
 
-/// Bridges as an app from before [`Bridge::channels`] has them, to hash: it
-/// drops the field, and would refuse an edit whose id had it in.
+/// Bridges as an app from before [`Bridge::channels`] and
+/// [`Bridge::guests`] has them, to hash: it drops the fields, and would
+/// refuse an edit whose id had them in.
 fn unsaid(bridges: &mut [Bridge]) {
     for b in bridges {
         b.channels = None;
+        b.guests.clear();
     }
 }
 

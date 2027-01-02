@@ -32,6 +32,8 @@ zkgroup = { git = "https://github.com/signalapp/libsignal", tag = "v0.99.1" }
 libsignal-core = { git = "https://github.com/signalapp/libsignal", tag = "v0.99.1" }
 hex = "0.4"
 serde_json = "1"
-# tls.rs's tests: a loopback TLS server, and the roots' fingerprints.
+# tls.rs's tests: a loopback TLS server, certificates made up as they run,
+# and the roots' fingerprints.
 rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
 sha2 = "0.10"

@@ -302,13 +302,6 @@ pub fn map_content(me: &Aci, sender: Aci, client_ts: u64, body: &ContentBody) ->
             if let Some(SyncContent::AttachmentBackfillResponse(a)) = &s.content {
                 out.extend(crate::phone_files::answer(a));
             }
-            // The phone's whole blocked list (people only; we don't block
-            // groups).
-            if let Some(SyncContent::Blocked(b)) = &s.content {
-                let mut acis: BTreeSet<Aci> = b.acis.iter().filter_map(|a| aci_from(Some(a), None)).collect();
-                acis.extend(b.acis_binary.iter().filter_map(|a| aci_from(None, Some(a))));
-                out.push(BackendEvent::BlockedList { acis: acis.into_iter().collect() });
-            }
             // How we answered a 1:1 message request on another device.
             // A report there (see DESIGN.md, Reporting) does what it does in
             // Signal's apps, less their chat event: BLOCK_AND_SPAM blocks,
@@ -534,16 +527,10 @@ mod tests {
     }
 
     #[test]
-    fn blocks_and_message_requests_from_the_phone() {
-        use presage::proto::sync_message::{message_request_response::Type, Blocked, MessageRequestResponse};
+    fn message_requests_answered_on_the_phone() {
+        use presage::proto::sync_message::{message_request_response::Type, MessageRequestResponse};
         let sync = |c: SyncContent| ContentBody::SynchronizeMessage(SyncMessage { content: Some(c), ..Default::default() });
         let a = aci_of(alice());
-        let blocked = sync(SyncContent::Blocked(Blocked {
-            acis: vec![alice().to_string(), "not an aci".into()],
-            acis_binary: vec![alice().as_bytes().to_vec()],
-            ..Default::default()
-        }));
-        assert_eq!(map_content(&me(), me(), 1, &blocked), vec![BackendEvent::BlockedList { acis: vec![a.clone()] }]);
         let answer = |t: Type| {
             map_content(&me(), me(), 1, &sync(SyncContent::MessageRequestResponse(MessageRequestResponse {
                 thread_aci_binary: Some(alice().as_bytes().to_vec()),

@@ -50,6 +50,7 @@
 		534655544C53000000000011 /* SignalTls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 534655544C53000000000001 /* SignalTls.swift */; };
 		534655544C53000000000012 /* signal-root-ca-2022-01-26.pem in Resources */ = {isa = PBXBuildFile; fileRef = 534655544C53000000000002 /* signal-root-ca-2022-01-26.pem */; };
 		534655544C53000000000013 /* signal-root-ca-2026-06-16.pem in Resources */ = {isa = PBXBuildFile; fileRef = 534655544C53000000000003 /* signal-root-ca-2026-06-16.pem */; };
+		534655544C53000000000014 /* signal-root-ca-2026-12-04.pem in Resources */ = {isa = PBXBuildFile; fileRef = 534655544C53000000000004 /* signal-root-ca-2026-12-04.pem */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
 		4D4150574447540000000011 /* MapWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4150574447540000000001 /* MapWidget.swift */; };
 		4D4150574447540000000012 /* WidgetCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4150574447540000000002 /* WidgetCopy.swift */; };
@@ -178,6 +179,7 @@
 		534655544C53000000000001 /* SignalTls.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SignalTls.swift; sourceTree = "<group>"; };
 		534655544C53000000000002 /* signal-root-ca-2022-01-26.pem */ = {isa = PBXFileReference; lastKnownFileType = text; name = "signal-root-ca-2022-01-26.pem"; path = "../../../crates/guild-calls/certs/signal/signal-root-ca-2022-01-26.pem"; sourceTree = SOURCE_ROOT; };
 		534655544C53000000000003 /* signal-root-ca-2026-06-16.pem */ = {isa = PBXFileReference; lastKnownFileType = text; name = "signal-root-ca-2026-06-16.pem"; path = "../../../crates/guild-calls/certs/signal/signal-root-ca-2026-06-16.pem"; sourceTree = SOURCE_ROOT; };
+		534655544C53000000000004 /* signal-root-ca-2026-12-04.pem */ = {isa = PBXFileReference; lastKnownFileType = text; name = "signal-root-ca-2026-12-04.pem"; path = "../../../crates/guild-calls/certs/signal/signal-root-ca-2026-12-04.pem"; sourceTree = SOURCE_ROOT; };
 		78E0A7A72DC9AD7400C4905E /* FlutterGeneratedPluginSwiftPackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = FlutterGeneratedPluginSwiftPackage; path = Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage; sourceTree = "<group>"; };
 		4D4150574447540000000001 /* MapWidget.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = MapWidget.swift; sourceTree = "<group>"; };
 		4D4150574447540000000002 /* WidgetCopy.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = WidgetCopy.swift; sourceTree = "<group>"; };
@@ -311,6 +313,7 @@
 				534655544C53000000000001 /* SignalTls.swift */,
 				534655544C53000000000002 /* signal-root-ca-2022-01-26.pem */,
 				534655544C53000000000003 /* signal-root-ca-2026-06-16.pem */,
+				534655544C53000000000004 /* signal-root-ca-2026-12-04.pem */,
 				5A6C0E522F0A000100C0FFEE /* DebugLog.h */,
 				5A6C0E542F0A000100C0FFEE /* Pure.h */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
@@ -535,6 +538,7 @@
 				97C146FC1CF9000F007C117D /* Main.storyboard in Resources */,
 				534655544C53000000000012 /* signal-root-ca-2022-01-26.pem in Resources */,
 				534655544C53000000000013 /* signal-root-ca-2026-06-16.pem in Resources */,
+				534655544C53000000000014 /* signal-root-ca-2026-12-04.pem in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

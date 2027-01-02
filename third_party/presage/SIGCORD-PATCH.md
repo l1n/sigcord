@@ -142,6 +142,13 @@ stream; guild-presage must not leave that stream unpolled in the middle of
 one, or whoever writes next waits for it until SQLite gives up
 (`session_lock.rs`).
 
+**The account's settings are the phone's.** `presage/src/manager/registered.rs`:
+on each connection `receive_messages` sends what this device can do
+(`declare_capabilities`), and no longer the account's attributes, which
+switched off the person's registration lock. Keep that out when updating:
+docs/design/account-settings.md; the test is guild-presage's
+(`connect_tests.rs`).
+
 **Holding messages back.** `presage/src/manager/registered.rs`: while
 `Manager::hold_messages` is set, the receive stream goes on with its own
 work and takes in no envelope. presage tells Signal it has a message before
@@ -169,6 +176,22 @@ saved it"; the tests are guild-presage's (`unsaved_tests.rs`).
 - `presage/src/manager/registered.rs`: `upload_encrypted` hands it to
   libsignal-service's (its own SIGCORD-PATCH.md), for a file that Signal has
   deleted and must be the same again. Why: docs/design/files-again.md.
+
+### Who answers with the block list
+
+**Why.** Another device of the account can ask for the block list, and takes
+what it gets for the whole of it. presage answered from any device, in the
+fields Signal is about to drop, and with an empty list if it couldn't read
+its own: see docs/design/block-lists.md.
+
+- `presage/src/manager/block_list.rs`: a file of ours, with upstream's
+  `blocked_sync_message`, which writes the new fields too. Its
+  `block_list_answer` gives a list only from the primary device, and none
+  that couldn't be read.
+- `presage/src/manager/registered.rs` asks it; `presage/src/manager/mod.rs`:
+  the module.
+
+The tests are guild-presage's (`block_list/tests.rs`).
 
 ## Updating presage
 

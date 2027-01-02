@@ -5,6 +5,7 @@
 //! Cast: `bot` is the bridge's own account (it owns the server), `ada`
 //! runs sigcord, `linus` has only Signal's app (we read his raw events).
 
+use guild_core::above::Above;
 use guild_core::backend::*;
 use guild_core::client::{Client, ClientOptions, LayoutCategory, LayoutChannel, LayoutThread};
 use guild_core::control::ReactionEmoji;
@@ -18,6 +19,7 @@ use std::time::Duration;
 use crate::support::*;
 
 mod files;
+mod guests;
 mod markdown;
 mod marks;
 
@@ -218,12 +220,16 @@ async fn copied_history_reaches_members_in_place() {
     assert_eq!((got[0].body.as_str(), got[0].sent_at), ("old 51", start + 51 * 60_000), "original times");
     assert!(got.iter().all(|m| m.imported && m.webhook.is_some()));
     assert_eq!(got.iter().find(|m| m.body == "old 100").unwrap().quote.as_ref().unwrap().sent_at, start + 99 * 60_000);
-    assert!(zed.load_older_history(&general, got[0].sent_at).await.unwrap());
+    assert_eq!(zed.above(&general), Above::More);
+    assert_eq!(zed.reached_top(&general), Above::Asking);
     until("and the 50 before", || old(&zed).len() == 250).await;
+    until("which are the first", || zed.above(&general) == Above::Start).await;
 
-    // Ada, a member all along, gets them by scrolling up from the live post.
-    assert!(ada.load_older_history(&general, live).await.unwrap());
-    until("Ada gets the copy", || old(&ada).len() == 200).await;
+    // Ada, a member all along, is told of it, and reads up for the rest.
+    bot.announce_history(&sid, vec![general]).await.unwrap();
+    until("Ada gets the copy", || old(&ada).len() == 199).await;
+    assert_eq!(ada.reached_top(&general), Above::Asking);
+    until("and what's before", || old(&ada).len() == 250).await;
 
     // The bot restarts on its data folder: a resent copy is still known.
     bot.save_now();
@@ -259,6 +265,37 @@ async fn held_history_waits_for_the_copy() {
     let old = |c: &Client| c.messages(&w.general, 100, None).iter().filter(|m| m.body.starts_with("old ")).count();
     until("Zed asks again and gets it all", || old(&zed) == 40).await;
     until("so does Ada", || old(&w.ada) == 40).await;
+}
+
+/// Ben was there before the copy, and has more than a page of newer posts:
+/// so none of the past came with what he was told of, and no message of his
+/// is from a share. Opening the channel gets him the page before the first
+/// post he saw, and reading up the rest, to where it begins.
+#[tokio::test]
+async fn the_past_comes_under_a_page_of_newer_posts() {
+    let w = world().await;
+    let quick = ClientOptions { history_retry: Duration::from_millis(1500), save_interval: Duration::from_millis(20), ..opts() };
+    let ben = Client::start(Arc::new(w.net.account("Ben")), quick).await;
+    w.bot.invite(&w.sid, &ben.me(), true).await.unwrap();
+    until("Ben is in", || ben.group_info(&w.general).is_some_and(|i| i.members.contains(&ben.me()))).await;
+    until("where it begins", || ben.above(&w.general) == Above::Start).await;
+    for i in 0..210 {
+        w.bot.bridge_post(&w.general, "Dee", &format!("new {i}"), vec![], None).await.unwrap();
+    }
+    let count = |what: &str| ben.messages(&w.general, 1000, None).iter().filter(|m| m.body.starts_with(what)).count();
+    until("Ben has them", || count("new ") == 210).await;
+    w.bot.bridge_import(&w.general, (0..350).map(|i| item(1_700_000_000_000 + i, "Eve", &format!("old {i}"))).collect()).unwrap();
+    w.bot.announce_history(&w.sid, vec![w.general]).await.unwrap();
+    until("there's more", || ben.above(&w.general) == Above::More).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(count("old "), 0);
+
+    ben.open_chat(&w.general);
+    until("the page before", || count("old ") == 200).await;
+    assert_eq!(ben.above(&w.general), Above::More);
+    assert_eq!(ben.reached_top(&w.general), Above::Asking);
+    until("and the rest", || count("old ") == 350).await;
+    until("which begins there", || ben.above(&w.general) == Above::Start).await;
 }
 
 /// An app asks for all channels of a server at once. The answer that names

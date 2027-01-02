@@ -82,6 +82,9 @@ struct State {
 #[derive(Clone, Debug, Default, PartialEq)]
 struct SoFar {
     went: u32,
+    /// Those of them that are live posts: no answer with history, no picture
+    /// of an author's or a card's, and no card's video.
+    live: u32,
     waited: u32,
     longest: Duration,
     given_up: u32,
@@ -155,8 +158,8 @@ impl Room {
         (f != SoFar::default()).then(|| {
             let (longest, each) = (f.longest.as_secs(), s.each.as_secs_f64());
             format!(
-                "Signal took {} messages with files ({} after a wait, {longest} s at most; {} given up) and {} old files; refused {} times; one each {each:.1} s",
-                f.went, f.waited, f.given_up, f.old, f.refused
+                "Signal took {} messages with files ({} of them live posts; {} after a wait, {longest} s at most; {} given up) and {} old files; refused {} times; one each {each:.1} s",
+                f.went, f.live, f.waited, f.given_up, f.old, f.refused
             )
         })
     }
@@ -259,6 +262,7 @@ impl Room {
                     self.used(files);
                     let mut s = self.state();
                     s.so_far.went += 1;
+                    s.so_far.live += u32::from(turn == FilesTurn::Live);
                     if last.is_some() {
                         let all = begun.elapsed();
                         tracing::info!("A message's files went after {} s ({turn:?})", all.as_secs());
@@ -587,6 +591,17 @@ mod tests {
         let unsure = Mutex::new(0);
         let r: BResult<()> = room.send(History, 1, || async { *unsure.lock().unwrap() += 1; Err(BackendError::Other("signal-cli timed out on send".into())) }).await;
         assert!(r.is_err() && *unsure.lock().unwrap() == 1);
+    }
+
+    /// The log says how many of what went were live posts.
+    #[tokio::test(start_paused = true)]
+    async fn live_posts_are_counted_by_themselves() {
+        let (signal, room) = (Signal::new(9.0, 7.5), Room::new(EACH));
+        for turn in [Live, History, Live, Picture, Video] {
+            signal.send(&room, "it", turn, 1).await.unwrap();
+        }
+        let said = room.so_far().unwrap();
+        assert!(said.starts_with("Signal took 5 messages with files (2 of them live posts; "), "{said}");
     }
 
     /// An old file doesn't go beside a message that's on its way: signal-cli

@@ -20,6 +20,7 @@ pub mod faces;
 #[cfg(any(test, feature = "pictures"))]
 pub mod garden;
 pub mod old_backup;
+pub mod past;
 pub mod photos;
 pub mod reports;
 pub mod stories;
@@ -76,7 +77,7 @@ pub async fn start(data_dir: Option<PathBuf>, live: bool) -> anyhow::Result<Demo
 
     // The demo's bots answer more than 5 commands a minute, so it can be
     // shown off in one go.
-    let fast = ClientOptions { data_dir: None, admin_reconcile_delay: Duration::from_millis(300), commands_per_minute: 30, ..Default::default() };
+    let fast = ClientOptions { data_dir: None, admin_reconcile_delay: Duration::from_millis(300), history_spread: Duration::ZERO, commands_per_minute: 30, ..Default::default() };
     // GIF search answers from the mock network, with a stand-in key that
     // is never saved.
     // Measured (apps/desktop/src/shots/picture_load.rs) as people have it.
@@ -84,7 +85,7 @@ pub async fn start(data_dir: Option<PathBuf>, live: bool) -> anyhow::Result<Demo
     let vault = if measuring { crate::at_rest::Vault::made_up() } else { Default::default() };
     let you = Client::start(
         Arc::new(you_b.clone()),
-        ClientOptions { data_dir: data_dir.clone(), vault, admin_reconcile_delay: Duration::ZERO, gif_key: Some("demo0000demo0000".into()), ..Default::default() },
+        ClientOptions { data_dir: data_dir.clone(), vault, admin_reconcile_delay: Duration::ZERO, history_spread: Duration::ZERO, history_retry: Duration::from_secs(1), gif_key: Some("demo0000demo0000".into()), ..Default::default() },
     )
     .await;
     serve_demo_gifs(&net);
@@ -159,7 +160,7 @@ pub async fn start(data_dir: Option<PathBuf>, live: bool) -> anyhow::Result<Demo
     let (ada_id, you_id) = (ada.me(), you.me());
     you.edit(&sid, move |m| {
         let channels = Some([general_id].into());
-        m.bridges.push(Bridge { id: ChannelId::random().0, name: "Discord".into(), host: ada_id, created_by: you_id, channels });
+        m.bridges.push(Bridge { id: ChannelId::random().0, name: "Discord".into(), host: ada_id, created_by: you_id, channels, guests: Default::default() });
         Ok(())
     })
     .await?;

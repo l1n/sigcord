@@ -54,8 +54,8 @@ closes it. Tests run a group join against a fake call server on this machine
 CA, which no public trust store has, so with the system's trust every peek,
 join and call link failed ("Trust anchor for certification path not
 found"). Signal's apps pin their servers to that root; so do we. RingRTC's
-requests to `*.signal.org` trust exactly Signal's two roots (the one in use
-and its 2026 successor, as libsignal-service trusts both), never the
+requests to `*.signal.org` trust exactly Signal's three roots (the one in use
+and its two successors of 2026, Ed25519 and ML-DSA-87), never the
 system's, so no other CA can vouch for Signal; other hosts (the tests' fake
 call server) keep the system's trust. The roots' one copy is
 `crates/guild-calls/certs` (where they come from, and their fingerprints);
@@ -63,6 +63,26 @@ the desktop builds them in (`guild-calls/src/tls.rs`, a reqwest client of
 its own), Android has them as assets (`SignalTls.kt`, an `SSLContext` for
 those hosts), iOS as resources (`SignalTls.swift`, the session's server
 trust check with them as the only anchors). Hostnames are still checked.
+
+The newest root can't wait until Signal uses it. Signal's server picks its
+certificate by the signatures a client offers, and since 4 December 2026 it
+can have an ML-DSA one (`BoringSslServerKeyManager`). Our TLS library (rustls
+on aws-lc-rs) offers ML-DSA unasked, so without that root we'd be handed a
+chain we don't know and couldn't connect at all, though the old one is still
+there. libsignal has the root since 0.109.2, and so do Signal's own apps. It
+goes for all we ask of Signal, not only calls: presage's connections and the
+sidecar's uploads have lists of their own, and a test holds all five to the
+same roots (guild-signalcli's `tests/signal_roots.rs`). The Rust ones are
+tried against a server here that picks as Signal's does
+(`guild-calls/tests/tls/picks_chain.rs`).
+
+On the phones the call server's requests go through the system's TLS, and
+only those. Tried on Android 14 and iOS 26.3: both take the newer roots into
+their trust without complaint, but offer neither ML-DSA nor Ed25519, so they
+get the oldest chain and the newer roots do nothing for them yet. libsignal
+can already be told from afar to stop trusting the RSA root, and then the
+Ed25519 one. If the call server ever drops its RSA certificate, the phones'
+calls need a TLS of our own (rustls, as the rest has).
 
 **Signal's call server.** It answers 400 to any request without a
 User-Agent, before it looks at the token (401 once there is one, for a

@@ -15,6 +15,8 @@
 //!   (Linus, in the demo's Family or Book Club; or Grace, in a server's thread)
 //! demo_discord_posts {group} → [sent_at]
 //!   (Ada's bridge in the demo: `guild_core::demo::DISCORD_POSTS`, for pictures)
+//! demo_past {group, old, since} → null
+//!   (Ada's bridge in the demo has copied its past: `guild_core::demo::past`)
 //! demo_writes {who, text} → sent_at
 //!   (Ada, Grace or Linus to us alone; any other name is someone new, who asks)
 //! ```
@@ -36,13 +38,14 @@ enum ReadReq {
     DemoReadElsewhere { group: String, #[serde(default)] sent_at: Option<u64> },
     DemoPost { group: String, text: String, #[serde(default)] thread: Option<String> },
     DemoDiscordPosts { group: String },
+    DemoPast { group: String, old: usize, since: usize },
     DemoWrites { who: String, text: String },
 }
 
 /// One of these requests, answered; None for every other method.
 pub(crate) fn route(s: &Arc<Session>, request: &str) -> Option<String> {
     let head: Value = serde_json::from_str(request).ok()?;
-    if !matches!(head.get("method")?.as_str()?, "notes_at_start" | "demo_read_elsewhere" | "demo_post" | "demo_discord_posts" | "demo_writes") {
+    if !matches!(head.get("method")?.as_str()?, "notes_at_start" | "demo_read_elsewhere" | "demo_post" | "demo_discord_posts" | "demo_past" | "demo_writes") {
         return None;
     }
     let out = serde_json::from_value::<ReadReq>(head).map_err(bad_request).and_then(|r| handle(s, r));
@@ -77,6 +80,7 @@ fn handle(s: &Arc<Session>, r: ReadReq) -> anyhow::Result<Value> {
             let post = |(name, text)| s.rt.block_on(ada.bridge_post(&group, name, text, vec![], None));
             json!(guild_core::demo::DISCORD_POSTS.into_iter().map(post).collect::<Result<Vec<_>, _>>()?)
         }
+        ReadReq::DemoPast { group, old, since } => json!(s.rt.block_on(guild_core::demo::past::copied(&ada, &server, &group_id(&group)?, old, since))?),
         ReadReq::DemoWrites { who, text } => {
             // Not translated: the demo.
             let us = dm_group(&you.me()).ok_or_else(|| anyhow::anyhow!("bad account id"))?;

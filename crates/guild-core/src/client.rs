@@ -5,6 +5,7 @@
 use crate::at_rest::Vault;
 use crate::backend::*;
 use crate::control::{self, ControlEvent, ReactionEmoji};
+use crate::above::Above;
 use crate::engine::{Change, Command, CrosspostWait, Engine, EngineSnapshot};
 use crate::ids::*;
 use crate::manifest::*;
@@ -87,7 +88,7 @@ pub use view_once::OpenedOnce;
 pub use slash_builtin::{SlashOpen, SlashOutcome};
 pub use typed_shortcut::{Seen, TypedIn};
 pub use call_links::{LinkAsk, LinkJob};
-pub use bridge::{BridgeFile, LayoutCategory, LayoutChannel, LayoutThread};
+pub use bridge::{BridgeFile, BridgeFiles, LayoutCategory, LayoutChannel, LayoutThread};
 pub use bridge_cards::BridgeCard;
 pub use bridge_roles::{BridgeRole, BridgeRoles, BridgeRolesDone};
 pub use stickers::{sticker_matches, ShelfPack, ShelfSource, RECENT_STICKERS};
@@ -798,7 +799,7 @@ impl Client {
                 self.tell_notes(&mut e);
                 // What was held back, and the minutes waited; a notification
                 // profile that started or ended.
-                news = [e.progress_news(), e.profile_news()];
+                news = e.progress_news().into_iter().chain(e.profile_news()).chain(e.above_news()).collect();
                 e.settle_owed(now_ms());
                 let mut cmds = e.update_presence(|_| {}, false);
                 cmds.extend(e.invite_expiries());
@@ -806,11 +807,12 @@ impl Client {
                 cmds.extend(e.greet_servers());
                 cmds.extend(e.take_deferred());
                 cmds.extend(e.ask_history_due());
+                cmds.extend(e.ask_above_due());
                 cmds.extend(e.early_asks_due());
                 e.pieces_lost();
                 cmds
             };
-            self.emit(news.into_iter().flatten().collect());
+            self.emit(news);
             self.run(cmds).await;
             self.go_due();
             self.tell_folders();
@@ -1290,20 +1292,19 @@ impl Client {
                     if !now && !c.inner.opts.admin_reconcile_delay.is_zero() {
                         tokio::time::sleep(c.inner.opts.admin_reconcile_delay).await;
                     }
-                    let mut chans: Vec<crate::history::ChannelHistory> = {
-                        let mut e = c.inner.engine.lock().unwrap();
-                        let groups = e.claim_history(&id, groups);
-                        let per = crate::history::per_channel(groups.len());
-                        groups
-                            .into_iter()
-                            .map(|group| crate::history::ChannelHistory { group, items: e.history_items(&group, before, per) })
-                            .filter(|h| !h.items.is_empty())
-                            .collect()
-                    };
+                    let (chans, all) = c.inner.engine.lock().unwrap().history_answer(&id, groups, before);
                     if chans.is_empty() {
+                        if !all.is_empty() {
+                            // That there's nothing, or they'd go on asking.
+                            let none = ControlEvent::HistoryRef { groups: vec![], id, key: String::new(), count: 0, sha256: String::new(), all };
+                            for body in control::encode(&none) {
+                                if let Err(e) = c.inner.backend.send(&control, OutgoingMessage { body, ..Default::default() }).await {
+                                    return tracing::warn!("saying that there's no more history failed: {e}");
+                                }
+                            }
+                        }
                         return;
                     }
-                    crate::history::fit(&mut chans);
                     let count = chans.iter().map(|h| h.items.len() as u32).sum();
                     let groups: Vec<GroupId> = chans.iter().map(|h| h.group).collect();
                     let items = chans;
@@ -1326,7 +1327,7 @@ impl Client {
                     }
                     let lost = groups.clone();
                     tracing::info!("sending the history of {} channels, {count} messages", groups.len());
-                    let head = ControlEvent::HistoryRef { groups, id, key: mine, count, sha256 };
+                    let head = ControlEvent::HistoryRef { groups, id, key: mine, count, sha256, all };
                     // From 27 channels on it takes several messages. The
                     // file goes with the last, which makes it whole.
                     let mut bodies = control::encode(&head);
@@ -1487,8 +1488,8 @@ impl Client {
                     c.change_crosspost(target, copy_sent_at, header, edit).await;
                 });
             }
-            Command::FetchHistory { groups, sender, attachment, sha256, id, key, secret } => {
-                self.fetch_history(groups, sender, attachment, sha256, id, key, secret);
+            Command::FetchHistory { groups, sender, attachment, sha256, id, key, secret, page, all } => {
+                self.fetch_history(groups, sender, attachment, sha256, id, key, secret, page, all);
             }
             Command::Send { group, msg } => {
                 let at = b.send(&group, msg.clone()).await?;
@@ -2239,20 +2240,26 @@ impl Client {
 
     /// Find someone by their Signal username (`name.42`, with or without
     /// the `@`), to message them without their number.
-    /// Ask for a channel's messages from before `before` (the oldest one
-    /// shown), as a new member scrolling up would. They arrive like other
-    /// shared history (`imported`). `false`: not asked, as it was just
-    /// asked for, or we're not a member who syncs. No answer means nobody
-    /// has older messages to share.
-    pub async fn load_older_history(&self, group: &GroupId, before: u64) -> CResult<bool> {
-        let cmd = self.inner.engine.lock().unwrap().ask_older_history(group, before);
-        match cmd {
-            Some(c) => {
-                self.run(vec![c]).await;
-                Ok(true)
-            }
-            None => Ok(false),
+    /// What's above the oldest message we have of a channel: its beginning,
+    /// more to ask for, or what we've asked for (engine/above.rs). Changes
+    /// come as `Change::Messages`.
+    pub fn above(&self, group: &GroupId) -> Above {
+        self.inner.engine.lock().unwrap().above(group)
+    }
+
+    /// The reader has come to the oldest message we have: ask for the page
+    /// before it, if there may be one and it's time. It arrives like other
+    /// shared history (`imported`). What's above now.
+    pub fn reached_top(&self, group: &GroupId) -> Above {
+        let (ask, above) = {
+            let mut e = self.inner.engine.lock().unwrap();
+            (e.ask_above(group), e.above(group))
+        };
+        if let Some(ask) = ask {
+            let c = self.clone();
+            self.inner.rt.spawn(async move { c.run(vec![ask]).await });
         }
+        above
     }
 
     /// Who has this username (`name.42`), or this username link
@@ -2585,6 +2592,11 @@ impl Client {
     }
     pub fn emoji(&self, server: &str) -> Vec<crate::emoji::Segment> {
         self.inner.engine.lock().unwrap().emoji_view(server)
+    }
+    /// Those of other servers that messages here have (`guest_emoji.rs`),
+    /// for its settings: nothing else offers them.
+    pub fn guest_emoji(&self, server: &ServerId) -> Vec<crate::emoji::Segment> {
+        self.manifest(server).map(|m| m.guest_emoji().map(crate::emoji::custom_segment).collect()).unwrap_or_default()
     }
     /// The names of a server's animated emoji (APNG or animated WebP), so
     /// pickers and messages can play them.

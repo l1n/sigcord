@@ -14,6 +14,7 @@
 pub mod admin;
 mod app_payload;
 pub mod at_rest;
+mod block_list;
 pub mod call_link_sync;
 mod call_links;
 mod cdn;
@@ -57,6 +58,8 @@ mod viewed;
 mod web;
 
 #[cfg(test)]
+mod connect_tests;
+#[cfg(test)]
 mod live_map;
 #[cfg(test)]
 mod made_up;
@@ -88,7 +91,7 @@ use presage::store::ContentsStore;
 use presage::Manager;
 use presage_store_sqlite::{OnNewIdentity, SqliteStore};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Instant;
@@ -1115,10 +1118,10 @@ async fn receive_loop(cur: Rc<RefCell<Mgr>>, ev: mpsc::UnboundedSender<BackendEv
                                     emit_group(&m, &ev, &st, mk).await;
                                     names::spoke(&m, &ev, &st, mk, sender_uuid).await;
                                 }
+                                events.extend(block_list::event_of(&mut m.store().clone(), &c.body).await);
                                 for mut e in mapping::map_content(&me, sender, ts, &c.body) {
                                     report_spam::stamp(&mut e, &me, c.metadata.server_guid);
                                     match &e {
-                                        BackendEvent::BlockedList { acis } => apply_blocked_list(&m, acis).await,
                                         BackendEvent::RequestAnswered { peer, answer } => apply_answer(&m, peer, *answer).await,
                                         // With read receipts off, Signal's apps ignore viewed ones too.
                                         BackendEvent::Viewed { .. } if !m.settings().read_receipts => continue,
@@ -1251,7 +1254,10 @@ async fn emit_store(m: &Mgr, ev: &mpsc::UnboundedSender<BackendEvent>, st: &Rc<S
     }
     names::resolve(m, ev, st, people);
     // Including any change from the phone's storage (where blocks live).
-    let _ = ev.send(BackendEvent::BlockedList { acis: blocked_people(m).await });
+    match block_list::people(m.store()).await {
+        Ok(acis) => drop(ev.send(BackendEvent::BlockedList { acis: acis.into_iter().collect() })),
+        Err(e) => tracing::warn!("reading the blocked list: {e}"),
+    }
 }
 
 pub(crate) async fn emit_group(m: &Mgr, ev: &mpsc::UnboundedSender<BackendEvent>, st: &Rc<State>, mk: [u8; 32]) {
@@ -1780,35 +1786,6 @@ async fn apply_answer(m: &Mgr, peer: &Aci, answer: RequestAnswer) {
         let mut s = m.store().clone();
         if let Err(e) = s.set_blocked(&presage::store::Thread::Contact(ServiceId::Aci(u.into())), blocked).await {
             tracing::warn!("could not update the blocked list: {e}");
-        }
-    }
-}
-
-/// The same for a whole list from the phone: people on it are blocked, any
-/// other person is not. (Groups are left alone.)
-async fn apply_blocked_list(m: &Mgr, acis: &[Aci]) {
-    let mut s = m.store().clone();
-    let want: HashSet<Uuid> = acis.iter().filter_map(mapping::uuid_of).collect();
-    let had: HashSet<Uuid> = blocked_people(m).await.iter().filter_map(mapping::uuid_of).collect();
-    for (u, b) in had.difference(&want).map(|u| (u, false)).chain(want.difference(&had).map(|u| (u, true))) {
-        if let Err(e) = s.set_blocked(&presage::store::Thread::Contact(ServiceId::Aci((*u).into())), b).await {
-            tracing::warn!("could not update the blocked list: {e}");
-        }
-    }
-}
-
-async fn blocked_people(m: &Mgr) -> Vec<Aci> {
-    match m.store().blocked().await {
-        Ok(threads) => threads
-            .into_iter()
-            .filter_map(|t| match t {
-                presage::store::Thread::Contact(ServiceId::Aci(a)) => Some(mapping::aci_of(Uuid::from(a))),
-                _ => None,
-            })
-            .collect(),
-        Err(e) => {
-            tracing::warn!("reading the blocked list: {e}");
-            vec![]
         }
     }
 }

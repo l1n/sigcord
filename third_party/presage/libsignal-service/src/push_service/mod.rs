@@ -85,24 +85,7 @@ impl PushService {
         user_agent: impl AsRef<str>,
     ) -> Self {
         let cfg: ServiceConfiguration = env.into();
-
-        // Use the aws-lc-rs provider except if the application already installed one.
-        if rustls::crypto::CryptoProvider::get_default().is_none() {
-            let _ =
-                rustls::crypto::aws_lc_rs::default_provider().install_default();
-        }
-
-        let client = reqwest::ClientBuilder::new()
-            .tls_certs_only(cfg.certificate_authorities.iter().map(|ca| {
-                reqwest::Certificate::from_pem(ca.as_bytes()).unwrap()
-            }))
-            .connect_timeout(Duration::from_secs(10))
-            // Not a total timeout: attachments take as long as they take to transfer.
-            .read_timeout(Duration::from_secs(65))
-            .user_agent(user_agent.as_ref())
-            .http1_only()
-            .build()
-            .unwrap();
+        let client = Self::http_client(&cfg, user_agent.as_ref());
 
         Self {
             servers: env,
@@ -111,6 +94,31 @@ impl PushService {
             client,
             user_agent: user_agent.as_ref().to_owned(),
         }
+    }
+
+    // sigcord: `new`'s client, on its own and public, for a test to have it
+    // trust a root of its own.
+    pub fn http_client(
+        cfg: &ServiceConfiguration,
+        user_agent: &str,
+    ) -> reqwest::Client {
+        // Use the aws-lc-rs provider except if the application already installed one.
+        if rustls::crypto::CryptoProvider::get_default().is_none() {
+            let _ =
+                rustls::crypto::aws_lc_rs::default_provider().install_default();
+        }
+
+        reqwest::ClientBuilder::new()
+            .tls_certs_only(cfg.certificate_authorities.iter().map(|ca| {
+                reqwest::Certificate::from_pem(ca.as_bytes()).unwrap()
+            }))
+            .connect_timeout(Duration::from_secs(10))
+            // Not a total timeout: attachments take as long as they take to transfer.
+            .read_timeout(Duration::from_secs(65))
+            .user_agent(user_agent)
+            .http1_only()
+            .build()
+            .unwrap()
     }
 
     #[tracing::instrument(skip(self), fields(endpoint = %endpoint))]

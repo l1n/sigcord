@@ -18,6 +18,17 @@ pub struct BridgeFile {
     pub dimensions: Option<(u32, u32)>,
 }
 
+/// A Discord post's files as they go ([`Client::bridge_files`]). The copies
+/// made for that are there as long as this is.
+#[derive(Default)]
+pub struct BridgeFiles {
+    ready: Vec<super::clean_files::Ready>,
+    /// Which of them can't.
+    pub left_out: Vec<usize>,
+    /// It's a voice message.
+    pub voice: bool,
+}
+
 /// A category to mirror: an existing one (`id`) or a new one.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LayoutCategory {
@@ -66,7 +77,7 @@ impl Client {
             return Ok(b.id.clone());
         }
         let id = ChannelId::random().0;
-        let b = Bridge { id: id.clone(), name: name.trim().chars().take(crate::webhook::MAX_NAME).collect(), host: me.clone(), created_by: me, channels: None };
+        let b = Bridge { id: id.clone(), name: name.trim().chars().take(crate::webhook::MAX_NAME).collect(), host: me.clone(), created_by: me, channels: None, guests: Default::default() };
         self.edit(server, move |m| {
             m.bridges.push(b);
             Ok(())
@@ -220,29 +231,39 @@ impl Client {
 
     /// [`Client::bridge_post_card`] with no card.
     pub async fn bridge_post(&self, group: &GroupId, name: &str, text: &str, attachments: Vec<String>, reply_to: Option<&MessageRef>) -> CResult<u64> {
-        self.bridge_post_card(group, name, text, attachments, reply_to, None).await
+        let files = self.bridge_files(attachments).await;
+        self.bridge_post_card(group, name, text, &files, reply_to, None).await
+    }
+
+    /// A Discord post's files (local paths) for [`Client::bridge_post_card`],
+    /// cleaned. One that can't be (it's damaged, say) mustn't lose the post:
+    /// it's left out, and the post's words are to say so.
+    pub async fn bridge_files(&self, paths: Vec<String>) -> BridgeFiles {
+        let mut out = BridgeFiles::default();
+        for (i, path) in paths.into_iter().enumerate() {
+            match self.ready_files(&[path], None, &crate::outbox::SendProgress::none()).await {
+                Ok(r) => out.ready.push(r),
+                Err(e) => {
+                    tracing::warn!("a bridged post goes without a file: {e}");
+                    out.left_out.push(i);
+                }
+            }
+        }
+        out
     }
 
     /// Post as `name` (a Discord author): `🪝 name` and the text, which is in
-    /// Discord's markdown, with files (local paths), a reply and a link's
-    /// card. Needs our bridge in the server.
-    pub async fn bridge_post_card(&self, group: &GroupId, name: &str, text: &str, attachments: Vec<String>, reply_to: Option<&MessageRef>, card: Option<&BridgeCard>) -> CResult<u64> {
+    /// Discord's markdown, with files, a reply and a link's card. Needs our
+    /// bridge in the server.
+    pub async fn bridge_post_card(&self, group: &GroupId, name: &str, text: &str, files: &BridgeFiles, reply_to: Option<&MessageRef>, card: Option<&BridgeCard>) -> CResult<u64> {
         self.bridged_here(group)?;
         let body = crate::bridge::body(name, text);
         let quote = reply_to.map(|r| {
             let (text, ranges) = self.quoted(r).unwrap_or_default();
             Quote { author: r.author.clone(), sent_at: r.sent_at, text, ranges }
         });
-        // One damaged file mustn't lose the message.
-        let mut ready = vec![];
-        for a in attachments {
-            match self.ready_files(&[a], None, &crate::outbox::SendProgress::none()).await {
-                Ok(r) => ready.push(r),
-                Err(e) => tracing::warn!("a bridged post goes without a file: {e}"),
-            }
-        }
-        let attachments = ready.iter().flat_map(|r| r.paths.clone()).collect();
-        let msg = self.with_timer(group, OutgoingMessage { body, quote, attachments, ..Default::default() });
+        let attachments = files.ready.iter().flat_map(|r| r.paths.clone()).collect();
+        let msg = self.with_timer(group, OutgoingMessage { body, quote, attachments, voice: files.voice, ..Default::default() });
         let msg = self.with_card(card, msg).await;
         let sent = Self::cards_sent(self.inner.backend.send_full(group, msg.clone()).await?, &msg);
         let at = sent.sent_at;
@@ -303,6 +324,12 @@ impl Client {
         let (n, ch) = self.inner.engine.lock().unwrap().bridge_import(*group, items);
         self.emit(ch);
         Ok(n)
+    }
+
+    /// Which bridged channels were there before the bridge: of them it can't
+    /// say where they begin (engine/above.rs).
+    pub fn set_there_before(&self, groups: BTreeSet<GroupId>) {
+        self.inner.engine.lock().unwrap().set_there_before(groups);
     }
 
     /// Hold copied history from before `at` back from history answers

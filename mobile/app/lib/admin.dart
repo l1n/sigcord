@@ -33,6 +33,7 @@ import 'emoji.dart';
 import 'events.dart';
 import 'follows.dart';
 import 'forum.dart';
+import 'guest_emoji.dart';
 import 'image_viewer.dart' show viewAvatar;
 import 'in_common.dart';
 import 'invites.dart';
@@ -1173,32 +1174,8 @@ Future<void> showEmojiManager(BuildContext context, GuildStore store) async {
                 ),
                 if (store.emoji.isEmpty)
                   Padding(padding: const EdgeInsets.all(24), child: Text(_w('emoji', 'none'), style: TextStyle(color: Palette.muted))),
-                for (final e in store.emoji)
-                  ListTile(
-                    leading: PackImage.segment(store, e, 36),
-                    title: Text(':${e['name']}:'),
-                    subtitle: Row(children: [
-                      if (store.animatedEmoji.contains(e['name']))
-                        Container(
-                          margin: const EdgeInsets.only(right: 6),
-                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                          decoration: BoxDecoration(color: Palette.rail, borderRadius: BorderRadius.circular(4)),
-                          child: Text(_w('emoji', 'animated'), style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Palette.muted)),
-                        ),
-                      Flexible(child: Text(_w('emoji', 'signal_shows'), style: TextStyle(color: Palette.muted))),
-                      const SizedBox(width: 4),
-                      EmojiGlyph(e['fallback'] as String? ?? '', store: store, size: 16),
-                    ]),
-                    trailing: IconButton(
-                      tooltip: Pure.spokenDoes('remove_emoji', e['name'] as String? ?? ''),
-                      icon: Icon(Icons.delete_outline_rounded, color: Palette.danger),
-                      onPressed: () async {
-                        if (await confirmAsk(ctx, store, Pure.removeEmojiConfirm(e['name'] as String? ?? ''))) {
-                          await store.run(() => store.guild.call('remove_emoji', {'server': store.serverId, 'name': e['name']}));
-                        }
-                      },
-                    ),
-                  ),
+                for (final e in store.emoji) _emojiRow(ctx, store, e),
+                GuestEmoji(store: store, own: store.emoji, row: (e) => _emojiRow(ctx, store, e)),
                 StickerPacksSection(store: store),
               ]),
             ),
@@ -1206,6 +1183,35 @@ Future<void> showEmojiManager(BuildContext context, GuildStore store) async {
           ]),
         ),
       ),
+    ),
+  );
+}
+
+/// One of the server's emoji, and its bin.
+Widget _emojiRow(BuildContext ctx, GuildStore store, Json e) {
+  return ListTile(
+    leading: PackImage.segment(store, e, 36),
+    title: Text(':${e['name']}:'),
+    subtitle: Row(children: [
+      if (store.animatedEmoji.contains(e['name']))
+        Container(
+          margin: const EdgeInsets.only(right: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+          decoration: BoxDecoration(color: Palette.rail, borderRadius: BorderRadius.circular(4)),
+          child: Text(_w('emoji', 'animated'), style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Palette.muted)),
+        ),
+      Flexible(child: Text(_w('emoji', 'signal_shows'), style: TextStyle(color: Palette.muted))),
+      const SizedBox(width: 4),
+      EmojiGlyph(e['fallback'] as String? ?? '', store: store, size: 16),
+    ]),
+    trailing: IconButton(
+      tooltip: Pure.spokenDoes('remove_emoji', e['name'] as String? ?? ''),
+      icon: Icon(Icons.delete_outline_rounded, color: Palette.danger),
+      onPressed: () async {
+        if (await confirmAsk(ctx, store, Pure.removeEmojiConfirm(e['name'] as String? ?? ''))) {
+          await store.run(() => store.guild.call('remove_emoji', {'server': store.serverId, 'name': e['name']}));
+        }
+      },
     ),
   );
 }

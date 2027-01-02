@@ -11,6 +11,7 @@ words! {
     // Over the messages.
     shared_before: Word = word!("Earlier messages, shared from before you joined", in "a line in a chat: those above it"),
     asking_older: Word = word!("Asking for earlier messages…"),
+    older_to_come: Word = word!("There may be earlier messages that haven't come yet", in "above a chat's first message here"),
     all_shared: Word = word!("That's everything shared so far", in "a chat's earlier messages"),
     not_in_thread: Word = word!("That message isn't in the thread any more."),
     original_deleted: Word = word!("Original message was deleted", in "where a reply leads"),

@@ -135,7 +135,7 @@ class MainActivity : FlutterActivity() {
                 }
             }
             // `--es sg_check sfu-tls`: calls' TLS to Signal's SFU (SignalTls.kt).
-            if (intent?.getStringExtra("sg_check") == "sfu-tls") SignalTls.selfCheck(this)
+            if (intent?.getStringExtra("sg_check") == "sfu-tls") SignalTls.selfCheck(this, intent?.getStringExtra("sg_at"))
         }
         // Signal's spam check, in a web view of our own (Captcha.kt).
         Captcha.register(this, messenger)

@@ -39,11 +39,11 @@ fn fresh(k: &Kept) -> bool {
 }
 
 impl Bridge {
-    /// `ready`: who we are, the biggest file Signal takes, that roles and
-    /// cards are taken, and, if copied messages' files can be uploaded, how
-    /// fast that goes.
+    /// `ready`: who we are, the biggest file Signal takes, that roles, cards
+    /// and who reacted are taken, and, if copied messages' files can be
+    /// uploaded, how fast that goes.
     pub(super) async fn hello(&self) -> Value {
-        let mut v = json!({"aci": self.client.me().0, "max_file": seal::max_len(), "roles": true, "cards": true});
+        let mut v = json!({"aci": self.client.me().0, "max_file": seal::max_len(), "roles": true, "cards": true, "reactions": true});
         let Some(up) = &self.uploads else { return v };
         match up.ready().await {
             Ok(()) => v["files"] = json!({"gap": up.gap().as_secs_f64(), "rate": up.pace().bytes}),
