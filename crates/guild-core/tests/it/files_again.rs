@@ -402,7 +402,10 @@ async fn five_hundred_dead_photos_are_a_few_requests() {
     let files: usize = asked.iter().map(|r| r.2.len()).sum();
     assert!(files <= 500 && asked.iter().all(|r| r.2.len() <= again::MOST_FILES), "{files}: each once at most");
     assert!(asked.len() <= 20, "never more than a day's: {}", asked.len());
-    assert_eq!(w.net.fetch_log().len(), 500, "the file servers were asked once of each");
+    // (A server's history can come as a file too, when it's answered late.)
+    let fetched = w.net.fetch_log();
+    let not_once: Vec<_> = all.iter().enumerate().map(|(i, a)| (i, fetched.iter().filter(|(_, id)| *id == a.id).count())).filter(|(_, n)| *n != 1).collect();
+    assert!(not_once.is_empty(), "the file servers weren't asked once of each, but (which, how often): {not_once:?}");
 }
 
 /// Nobody has it: said so, and Ask Again asks again.
